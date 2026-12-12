@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { join } from "node:path";
-import pgDemo from "../../fixtures/pg-demo.report.json" with { type: "json" };
+import pgDemo from "../../fixtures/demo/pg-demo.report.json" with { type: "json" };
 
 const fixture = "/e2e/engine-registry-fixture.tsx";
 const screenshotDir = process.env.CULPRIT_UI_SHOTS;
@@ -48,7 +48,7 @@ test("A restored demo connection for an unknown engine is refused and can still 
   });
   await page.addInitScript(() => localStorage.setItem("culprit.last", "pg-demo"));
   const report = { ...pgDemo, snapshot: { ...pgDemo.snapshot, server: { ...pgDemo.snapshot.server, engine: "eighth" } } };
-  await page.route(/\/fixtures\/pg-demo\.report\.json(?:\?|$)/, (route) =>
+  await page.route(/\/fixtures\/demo\/pg-demo\.report\.json(?:\?|$)/, (route) =>
     route.fulfill({ contentType: "application/javascript", body: `export default ${JSON.stringify(report)};` }));
   await page.goto("/");
   const main = page.getByRole("main");

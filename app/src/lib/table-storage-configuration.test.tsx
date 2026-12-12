@@ -5,7 +5,7 @@ import type { SourceState } from "../gen/SourceState";
 import type { TableStat } from "../gen/TableStat";
 import type { Report } from "../gen/Report";
 import { fromRust, partial } from "../test/fixtures";
-import demo from "../../../fixtures/mssql-demo.report.json";
+import demo from "../../../fixtures/demo/mssql-demo.report.json";
 import { Header } from "../views/schema-table/Header";
 import { StorageConfiguration } from "../views/mssql/StorageConfiguration";
 import { t } from "./i18n";

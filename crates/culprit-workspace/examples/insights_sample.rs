@@ -28,7 +28,13 @@ fn generate() -> Result<(), Box<dyn std::error::Error>> {
                     culprit_core::analysis::plan_presentation::PlanInput::from_view(view),
                     Some(culprit_core::EngineAccess::admitted(report_owner)),
                 );
-                queries.insert(query.id.clone(), serde_json::to_value(set)?);
+                let presented = culprit_model::present_json_for_engine(
+                    &set,
+                    roster.require(&plan.engine)?,
+                    &roster,
+                    culprit_model::AdviceDisclosure::Granted,
+                )?;
+                queries.insert(query.id.clone(), presented);
             }
         }
         insights.insert(report.snapshot.connection.clone(), queries);

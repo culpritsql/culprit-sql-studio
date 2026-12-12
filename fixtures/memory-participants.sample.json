@@ -106,7 +106,7 @@
                 "id": "0"
               },
               "session": {
-                "generation": "login-1",
+                "generation": "2020-01-01T07:00:00.1533333",
                 "id": "61"
               },
               "transaction": null
@@ -129,7 +129,8 @@
             },
             "state": "running",
             "statement": {
-              "redaction_version": 1,
+              "recompile_on_execution": false,
+              "redaction_version": 2,
               "sha256": "093c3e573f2e5bcbea5ba1fc368fb6c17adc2c6186594e6c16d226a186748672",
               "state": "available",
               "text": "SELECT payload FROM dbo.orders WHERE customer_id=?"
@@ -236,7 +237,7 @@
                 "id": "0"
               },
               "session": {
-                "generation": "login-1",
+                "generation": "2020-01-01T07:00:00.1533333",
                 "id": "62"
               },
               "transaction": null
@@ -259,7 +260,8 @@
             },
             "state": "running",
             "statement": {
-              "redaction_version": 1,
+              "recompile_on_execution": false,
+              "redaction_version": 2,
               "sha256": "093c3e573f2e5bcbea5ba1fc368fb6c17adc2c6186594e6c16d226a186748672",
               "state": "available",
               "text": "SELECT payload FROM dbo.orders WHERE customer_id=?"
@@ -354,7 +356,7 @@
               "id": "0"
             },
             "session": {
-              "generation": "login-1",
+              "generation": "2020-01-01T07:00:00.1533333",
               "id": "62"
             },
             "transaction": null
@@ -380,7 +382,7 @@
               "id": "0"
             },
             "session": {
-              "generation": "login-1",
+              "generation": "2020-01-01T07:00:00.1533333",
               "id": "61"
             },
             "transaction": null
@@ -511,7 +513,7 @@
                 "id": "0"
               },
               "session": {
-                "generation": "login-1",
+                "generation": "2020-01-01T07:00:00.1533333",
                 "id": "61"
               },
               "transaction": null
@@ -534,7 +536,8 @@
             },
             "state": "running",
             "statement": {
-              "redaction_version": 1,
+              "recompile_on_execution": false,
+              "redaction_version": 2,
               "sha256": "093c3e573f2e5bcbea5ba1fc368fb6c17adc2c6186594e6c16d226a186748672",
               "state": "available",
               "text": "SELECT payload FROM dbo.orders WHERE customer_id=?"
@@ -643,7 +646,7 @@
                 "id": "0"
               },
               "session": {
-                "generation": "login-1",
+                "generation": "2020-01-01T07:00:00.1533333",
                 "id": "62"
               },
               "transaction": null
@@ -666,7 +669,8 @@
             },
             "state": "running",
             "statement": {
-              "redaction_version": 1,
+              "recompile_on_execution": false,
+              "redaction_version": 2,
               "sha256": "093c3e573f2e5bcbea5ba1fc368fb6c17adc2c6186594e6c16d226a186748672",
               "state": "available",
               "text": "SELECT payload FROM dbo.orders WHERE customer_id=?"
@@ -761,7 +765,7 @@
               "id": "0"
             },
             "session": {
-              "generation": "login-1",
+              "generation": "2020-01-01T07:00:00.1533333",
               "id": "62"
             },
             "transaction": null
@@ -906,7 +910,7 @@
                 "id": "0"
               },
               "session": {
-                "generation": "login-1",
+                "generation": "2020-01-01T07:00:00.1533333",
                 "id": "61"
               },
               "transaction": null
@@ -929,7 +933,8 @@
             },
             "state": "running",
             "statement": {
-              "redaction_version": 1,
+              "recompile_on_execution": false,
+              "redaction_version": 2,
               "sha256": "093c3e573f2e5bcbea5ba1fc368fb6c17adc2c6186594e6c16d226a186748672",
               "state": "available",
               "text": "SELECT payload FROM dbo.orders WHERE customer_id=?"
@@ -1042,7 +1047,7 @@
                 "id": "0"
               },
               "session": {
-                "generation": "login-1",
+                "generation": "2020-01-01T07:00:00.1533333",
                 "id": "62"
               },
               "transaction": null
@@ -1065,7 +1070,8 @@
             },
             "state": "running",
             "statement": {
-              "redaction_version": 1,
+              "recompile_on_execution": false,
+              "redaction_version": 2,
               "sha256": "093c3e573f2e5bcbea5ba1fc368fb6c17adc2c6186594e6c16d226a186748672",
               "state": "available",
               "text": "SELECT payload FROM dbo.orders WHERE customer_id=?"
@@ -1178,7 +1184,7 @@
                 "id": "1"
               },
               "session": {
-                "generation": "login-1",
+                "generation": "2020-01-01T07:00:00.1533333",
                 "id": "61"
               },
               "transaction": null
@@ -1209,7 +1215,8 @@
             },
             "state": "running",
             "statement": {
-              "redaction_version": 1,
+              "recompile_on_execution": false,
+              "redaction_version": 2,
               "sha256": "093c3e573f2e5bcbea5ba1fc368fb6c17adc2c6186594e6c16d226a186748672",
               "state": "available",
               "text": "SELECT payload FROM dbo.orders WHERE customer_id=?"
@@ -1291,7 +1298,7 @@
               "id": "0"
             },
             "session": {
-              "generation": "login-1",
+              "generation": "2020-01-01T07:00:00.1533333",
               "id": "62"
             },
             "transaction": null
@@ -1453,7 +1460,7 @@
                 "id": "0"
               },
               "session": {
-                "generation": "login-1",
+                "generation": "2020-01-01T07:00:00.1533333",
                 "id": "61"
               },
               "transaction": null
@@ -1476,7 +1483,8 @@
             },
             "state": "running",
             "statement": {
-              "redaction_version": 1,
+              "recompile_on_execution": false,
+              "redaction_version": 2,
               "sha256": "093c3e573f2e5bcbea5ba1fc368fb6c17adc2c6186594e6c16d226a186748672",
               "state": "available",
               "text": "SELECT payload FROM dbo.orders WHERE customer_id=?"
@@ -1589,7 +1597,7 @@
                 "id": "0"
               },
               "session": {
-                "generation": "login-1",
+                "generation": "2020-01-01T07:00:00.1533333",
                 "id": "62"
               },
               "transaction": null
@@ -1612,7 +1620,8 @@
             },
             "state": "running",
             "statement": {
-              "redaction_version": 1,
+              "recompile_on_execution": false,
+              "redaction_version": 2,
               "sha256": "093c3e573f2e5bcbea5ba1fc368fb6c17adc2c6186594e6c16d226a186748672",
               "state": "available",
               "text": "SELECT payload FROM dbo.orders WHERE customer_id=?"
@@ -1716,7 +1725,7 @@
               "id": "0"
             },
             "session": {
-              "generation": "login-1",
+              "generation": "2020-01-01T07:00:00.1533333",
               "id": "62"
             },
             "transaction": null
@@ -1748,7 +1757,7 @@
               "id": "0"
             },
             "session": {
-              "generation": "login-1",
+              "generation": "2020-01-01T07:00:00.1533333",
               "id": "61"
             },
             "transaction": null
@@ -1878,7 +1887,7 @@
                 "id": "0"
               },
               "session": {
-                "generation": "login-1",
+                "generation": "2020-01-01T07:00:00.1533333",
                 "id": "61"
               },
               "transaction": null
@@ -1901,7 +1910,8 @@
             },
             "state": "running",
             "statement": {
-              "redaction_version": 1,
+              "recompile_on_execution": false,
+              "redaction_version": 2,
               "sha256": "093c3e573f2e5bcbea5ba1fc368fb6c17adc2c6186594e6c16d226a186748672",
               "state": "available",
               "text": "SELECT payload FROM dbo.orders WHERE customer_id=?"
@@ -2014,7 +2024,7 @@
                 "id": "0"
               },
               "session": {
-                "generation": "login-1",
+                "generation": "2020-01-01T07:00:00.1533333",
                 "id": "62"
               },
               "transaction": null
@@ -2037,7 +2047,8 @@
             },
             "state": "running",
             "statement": {
-              "redaction_version": 1,
+              "recompile_on_execution": false,
+              "redaction_version": 2,
               "sha256": "093c3e573f2e5bcbea5ba1fc368fb6c17adc2c6186594e6c16d226a186748672",
               "state": "available",
               "text": "SELECT payload FROM dbo.orders WHERE customer_id=?"
@@ -2150,7 +2161,7 @@
                 "id": "1"
               },
               "session": {
-                "generation": "login-1",
+                "generation": "2020-01-01T07:00:00.1533333",
                 "id": "61"
               },
               "transaction": null
@@ -2181,7 +2192,8 @@
             },
             "state": "running",
             "statement": {
-              "redaction_version": 1,
+              "recompile_on_execution": false,
+              "redaction_version": 2,
               "sha256": "093c3e573f2e5bcbea5ba1fc368fb6c17adc2c6186594e6c16d226a186748672",
               "state": "available",
               "text": "SELECT payload FROM dbo.orders WHERE customer_id=?"
@@ -2272,7 +2284,7 @@
               "id": "0"
             },
             "session": {
-              "generation": "login-1",
+              "generation": "2020-01-01T07:00:00.1533333",
               "id": "62"
             },
             "transaction": null
@@ -2304,7 +2316,7 @@
               "id": "0"
             },
             "session": {
-              "generation": "login-1",
+              "generation": "2020-01-01T07:00:00.1533333",
               "id": "61"
             },
             "transaction": null
@@ -2329,7 +2341,7 @@
               "id": "1"
             },
             "session": {
-              "generation": "login-1",
+              "generation": "2020-01-01T07:00:00.1533333",
               "id": "61"
             },
             "transaction": null
@@ -2460,7 +2472,7 @@
                 "id": "0"
               },
               "session": {
-                "generation": "login-1",
+                "generation": "2020-01-01T07:00:00.1533333",
                 "id": "61"
               },
               "transaction": null
@@ -2594,7 +2606,7 @@
                 "id": "0"
               },
               "session": {
-                "generation": "login-1",
+                "generation": "2020-01-01T07:00:00.1533333",
                 "id": "62"
               },
               "transaction": null
@@ -2617,7 +2629,8 @@
             },
             "state": "running",
             "statement": {
-              "redaction_version": 1,
+              "recompile_on_execution": false,
+              "redaction_version": 2,
               "sha256": "093c3e573f2e5bcbea5ba1fc368fb6c17adc2c6186594e6c16d226a186748672",
               "state": "available",
               "text": "SELECT payload FROM dbo.orders WHERE customer_id=?"
@@ -2721,7 +2734,7 @@
               "id": "0"
             },
             "session": {
-              "generation": "login-1",
+              "generation": "2020-01-01T07:00:00.1533333",
               "id": "62"
             },
             "transaction": null
@@ -2753,7 +2766,7 @@
               "id": "0"
             },
             "session": {
-              "generation": "login-1",
+              "generation": "2020-01-01T07:00:00.1533333",
               "id": "61"
             },
             "transaction": null
@@ -2872,7 +2885,7 @@
                 "id": "0"
               },
               "session": {
-                "generation": "login-1",
+                "generation": "2020-01-01T07:00:00.1533333",
                 "id": "61"
               },
               "transaction": null
@@ -2895,7 +2908,8 @@
             },
             "state": "running",
             "statement": {
-              "redaction_version": 1,
+              "recompile_on_execution": false,
+              "redaction_version": 2,
               "sha256": "093c3e573f2e5bcbea5ba1fc368fb6c17adc2c6186594e6c16d226a186748672",
               "state": "available",
               "text": "SELECT payload FROM dbo.orders WHERE customer_id=?"
@@ -3008,7 +3022,7 @@
                 "id": "0"
               },
               "session": {
-                "generation": "login-1",
+                "generation": "2020-01-01T07:00:00.1533333",
                 "id": "62"
               },
               "transaction": null
@@ -3031,7 +3045,8 @@
             },
             "state": "running",
             "statement": {
-              "redaction_version": 1,
+              "recompile_on_execution": false,
+              "redaction_version": 2,
               "sha256": "093c3e573f2e5bcbea5ba1fc368fb6c17adc2c6186594e6c16d226a186748672",
               "state": "available",
               "text": "SELECT payload FROM dbo.orders WHERE customer_id=?"

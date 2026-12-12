@@ -656,7 +656,43 @@
       },
       "fix": {
         "cost": "Frees 9.5 MB.",
-        "sql": "ALTER TABLE `shop`.`orders` DROP INDEX `ix_orders_status`, ALGORITHM=INPLACE, LOCK=NONE;",
+        "sql": {
+          "kind": "advice",
+          "parts": [
+            {
+              "kind": "product",
+              "text": "ALTER TABLE "
+            },
+            {
+              "kind": "sensitive-identifier",
+              "quote": "engine",
+              "sensitive": "database-name",
+              "value": "shop"
+            },
+            {
+              "kind": "product",
+              "text": "."
+            },
+            {
+              "kind": "schema-object",
+              "name": "orders",
+              "quote": "engine"
+            },
+            {
+              "kind": "product",
+              "text": " DROP INDEX "
+            },
+            {
+              "kind": "schema-object",
+              "name": "ix_orders_status",
+              "quote": "engine"
+            },
+            {
+              "kind": "product",
+              "text": ", ALGORITHM=INPLACE, LOCK=NONE;"
+            }
+          ]
+        },
         "summary": "Drop ix_orders_status and keep ix_orders_status_created."
       },
       "id": "duplicate-index:shop.orders.ix_orders_status",
@@ -740,7 +776,43 @@
       },
       "fix": {
         "cost": "Frees 432 KB.",
-        "sql": "ALTER TABLE `shop`.`products` DROP INDEX `ix_products_sku`, ALGORITHM=INPLACE, LOCK=NONE;",
+        "sql": {
+          "kind": "advice",
+          "parts": [
+            {
+              "kind": "product",
+              "text": "ALTER TABLE "
+            },
+            {
+              "kind": "sensitive-identifier",
+              "quote": "engine",
+              "sensitive": "database-name",
+              "value": "shop"
+            },
+            {
+              "kind": "product",
+              "text": "."
+            },
+            {
+              "kind": "schema-object",
+              "name": "products",
+              "quote": "engine"
+            },
+            {
+              "kind": "product",
+              "text": " DROP INDEX "
+            },
+            {
+              "kind": "schema-object",
+              "name": "ix_products_sku",
+              "quote": "engine"
+            },
+            {
+              "kind": "product",
+              "text": ", ALGORITHM=INPLACE, LOCK=NONE;"
+            }
+          ]
+        },
         "summary": "Drop ix_products_sku and keep uq_products_sku."
       },
       "id": "duplicate-index:shop.products.ix_products_sku",
@@ -842,6 +914,23 @@
       ],
       "check": "temp-spill",
       "confidence": "high",
+      "facts": {
+        "bloat": null,
+        "histogram_columns": [],
+        "index_keys": [],
+        "large_rows": null,
+        "lock_wait": null,
+        "log_write": null,
+        "messages": {
+          "summary": {
+            "arguments": {},
+            "key": "view.temporary_work.tables.summary",
+            "kind": "catalog"
+          }
+        },
+        "plan_change": null,
+        "recommended_plan": null
+      },
       "fix": {
         "cost": null,
         "sql": null,
@@ -1039,11 +1128,7 @@
         "identical complete caveats are shown once"
       ]
     },
-    "previous_analyzer": {
-      "component": "culprit-checks",
-      "revision": null,
-      "version": "0.6.4"
-    }
+    "previous_analyzer": null
   },
   "refinement": [
     {
@@ -1432,6 +1517,7 @@
       "counted_since": null,
       "deadlocks": [
         {
+          "advice_engine": "mysql",
           "at": "2026-10-11T16:05:39Z",
           "explanation": "Each transaction had already changed rows the other one wanted next: session 202 was running “UPDATE shop.customers SET name = name WHERE id = 1” and session 201 “UPDATE shop.orders SET status = status WHERE id = 1”. With the same order in both, the second would simply wait instead of deadlocking.",
           "fixes": [
@@ -1439,6 +1525,36 @@
               "detail": "Make every code path that changes shop.customers and shop.orders do it in one order (for example, always the parent row first, and rows sorted by key). Then the second transaction waits instead of deadlocking.",
               "finding": null,
               "kind": "same-order",
+              "messages": {
+                "detail": {
+                  "arguments": {
+                    "tables": {
+                      "kind": "message",
+                      "value": {
+                        "arguments": {
+                          "first": {
+                            "kind": "text",
+                            "value": "shop.customers"
+                          },
+                          "last": {
+                            "kind": "text",
+                            "value": "shop.orders"
+                          }
+                        },
+                        "key": "common.list.pair",
+                        "kind": "catalog"
+                      }
+                    }
+                  },
+                  "key": "core.deadlock.fix.same_order.detail",
+                  "kind": "catalog"
+                },
+                "title": {
+                  "arguments": {},
+                  "key": "core.deadlock.fix.same_order.title",
+                  "kind": "catalog"
+                }
+              },
               "sql": null,
               "title": "Touch tables and rows in the same order everywhere"
             },
@@ -1446,6 +1562,18 @@
               "detail": "Do reads, validation and outside calls before the transaction starts; hold locks only for the writes.",
               "finding": null,
               "kind": "short-transactions",
+              "messages": {
+                "detail": {
+                  "arguments": {},
+                  "key": "core.deadlock.fix.short_transactions.detail",
+                  "kind": "catalog"
+                },
+                "title": {
+                  "arguments": {},
+                  "key": "core.deadlock.fix.short_transactions.title",
+                  "kind": "catalog"
+                }
+              },
               "sql": null,
               "title": "Keep transactions short"
             },
@@ -1453,12 +1581,116 @@
               "detail": "A deadlock victim can be retried safely; the application should catch error 1213 and run the transaction again.",
               "finding": null,
               "kind": "retry",
+              "messages": {
+                "detail": {
+                  "arguments": {
+                    "error": {
+                      "kind": "text",
+                      "value": "1213"
+                    }
+                  },
+                  "key": "core.deadlock.fix.retry.detail_error",
+                  "kind": "catalog"
+                },
+                "title": {
+                  "arguments": {},
+                  "key": "core.deadlock.fix.retry.title",
+                  "kind": "catalog"
+                }
+              },
               "sql": null,
               "title": "Retry the victim"
             }
           ],
           "headline": "Two transactions locked shop.customers and shop.orders in opposite order and waited on each other; session 202's transaction was rolled back.",
           "id": "9540028af0a4c7d5",
+          "messages": {
+            "explanation": {
+              "arguments": {
+                "story": {
+                  "kind": "message",
+                  "value": {
+                    "arguments": {
+                      "first": {
+                        "kind": "message",
+                        "value": {
+                          "arguments": {
+                            "id": {
+                              "kind": "text",
+                              "value": "202"
+                            }
+                          },
+                          "key": "core.deadlock.participant.session",
+                          "kind": "catalog"
+                        }
+                      },
+                      "first_sql": {
+                        "kind": "text",
+                        "value": "UPDATE shop.customers SET name = name WHERE id = 1"
+                      },
+                      "second": {
+                        "kind": "message",
+                        "value": {
+                          "arguments": {
+                            "id": {
+                              "kind": "text",
+                              "value": "201"
+                            }
+                          },
+                          "key": "core.deadlock.participant.session",
+                          "kind": "catalog"
+                        }
+                      },
+                      "second_sql": {
+                        "kind": "text",
+                        "value": "UPDATE shop.orders SET status = status WHERE id = 1"
+                      }
+                    },
+                    "key": "core.deadlock.story.ran",
+                    "kind": "catalog"
+                  }
+                }
+              },
+              "key": "core.deadlock.explanation.opposite_order_story",
+              "kind": "catalog"
+            },
+            "headline": {
+              "arguments": {
+                "tables": {
+                  "kind": "message",
+                  "value": {
+                    "arguments": {
+                      "first": {
+                        "kind": "text",
+                        "value": "shop.customers"
+                      },
+                      "last": {
+                        "kind": "text",
+                        "value": "shop.orders"
+                      }
+                    },
+                    "key": "common.list.pair",
+                    "kind": "catalog"
+                  }
+                },
+                "victim": {
+                  "kind": "message",
+                  "value": {
+                    "arguments": {
+                      "id": {
+                        "kind": "text",
+                        "value": "202"
+                      }
+                    },
+                    "key": "core.deadlock.participant.session",
+                    "kind": "catalog"
+                  }
+                }
+              },
+              "key": "core.deadlock.headline.opposite_order_victim",
+              "kind": "catalog"
+            }
+          },
           "objects": [
             "shop.customers",
             "shop.orders"
@@ -4848,7 +5080,7 @@
               "value": {
                 "arguments": {
                   "of": {
-                    "kind": "text",
+                    "kind": "keyword",
                     "value": "database"
                   },
                   "share": {
@@ -5066,70 +5298,1187 @@
       {
         "items": [
           {
-            "sql": "CREATE TABLE `shop`.`customers` (\n  `id` int(11) AUTO_INCREMENT NOT NULL,\n  `email` varchar(120) NOT NULL,\n  `name` varchar(80) NOT NULL,\n  `region` varchar(16) NOT NULL,\n  `created_at` datetime NOT NULL,\n  CONSTRAINT `PRIMARY` PRIMARY KEY (`id`)\n);"
+            "sql": {
+              "kind": "advice",
+              "parts": [
+                {
+                  "kind": "product",
+                  "text": "CREATE TABLE "
+                },
+                {
+                  "kind": "sensitive-identifier",
+                  "quote": "strict",
+                  "sensitive": "database-name",
+                  "value": "shop"
+                },
+                {
+                  "kind": "product",
+                  "text": "."
+                },
+                {
+                  "kind": "schema-object",
+                  "name": "customers",
+                  "quote": "strict"
+                },
+                {
+                  "kind": "product",
+                  "text": " (\n"
+                },
+                {
+                  "kind": "product",
+                  "text": "  "
+                },
+                {
+                  "kind": "schema-object",
+                  "name": "id",
+                  "quote": "strict"
+                },
+                {
+                  "kind": "product",
+                  "text": " "
+                },
+                {
+                  "kind": "user-expression",
+                  "text": "int(11)"
+                },
+                {
+                  "kind": "product",
+                  "text": " "
+                },
+                {
+                  "kind": "product",
+                  "text": "AUTO_INCREMENT "
+                },
+                {
+                  "kind": "product",
+                  "text": "NOT NULL"
+                },
+                {
+                  "kind": "product",
+                  "text": ",\n"
+                },
+                {
+                  "kind": "product",
+                  "text": "  "
+                },
+                {
+                  "kind": "schema-object",
+                  "name": "email",
+                  "quote": "strict"
+                },
+                {
+                  "kind": "product",
+                  "text": " "
+                },
+                {
+                  "kind": "user-expression",
+                  "text": "varchar(120)"
+                },
+                {
+                  "kind": "product",
+                  "text": " "
+                },
+                {
+                  "kind": "product",
+                  "text": "NOT NULL"
+                },
+                {
+                  "kind": "product",
+                  "text": ",\n"
+                },
+                {
+                  "kind": "product",
+                  "text": "  "
+                },
+                {
+                  "kind": "schema-object",
+                  "name": "name",
+                  "quote": "strict"
+                },
+                {
+                  "kind": "product",
+                  "text": " "
+                },
+                {
+                  "kind": "user-expression",
+                  "text": "varchar(80)"
+                },
+                {
+                  "kind": "product",
+                  "text": " "
+                },
+                {
+                  "kind": "product",
+                  "text": "NOT NULL"
+                },
+                {
+                  "kind": "product",
+                  "text": ",\n"
+                },
+                {
+                  "kind": "product",
+                  "text": "  "
+                },
+                {
+                  "kind": "schema-object",
+                  "name": "region",
+                  "quote": "strict"
+                },
+                {
+                  "kind": "product",
+                  "text": " "
+                },
+                {
+                  "kind": "user-expression",
+                  "text": "varchar(16)"
+                },
+                {
+                  "kind": "product",
+                  "text": " "
+                },
+                {
+                  "kind": "product",
+                  "text": "NOT NULL"
+                },
+                {
+                  "kind": "product",
+                  "text": ",\n"
+                },
+                {
+                  "kind": "product",
+                  "text": "  "
+                },
+                {
+                  "kind": "schema-object",
+                  "name": "created_at",
+                  "quote": "strict"
+                },
+                {
+                  "kind": "product",
+                  "text": " "
+                },
+                {
+                  "kind": "user-expression",
+                  "text": "datetime"
+                },
+                {
+                  "kind": "product",
+                  "text": " "
+                },
+                {
+                  "kind": "product",
+                  "text": "NOT NULL"
+                },
+                {
+                  "kind": "product",
+                  "text": ",\n"
+                },
+                {
+                  "kind": "product",
+                  "text": "  CONSTRAINT "
+                },
+                {
+                  "kind": "schema-object",
+                  "name": "PRIMARY",
+                  "quote": "strict"
+                },
+                {
+                  "kind": "product",
+                  "text": " PRIMARY KEY ("
+                },
+                {
+                  "kind": "schema-object",
+                  "name": "id",
+                  "quote": "strict"
+                },
+                {
+                  "kind": "product",
+                  "text": ")"
+                },
+                {
+                  "kind": "product",
+                  "text": "\n)"
+                },
+                {
+                  "kind": "product",
+                  "text": ";"
+                }
+              ]
+            }
           },
           {
-            "sql": "CREATE INDEX `ix_customers_region` ON `shop`.`customers` (region);"
+            "sql": {
+              "kind": "statement",
+              "source": "engine",
+              "text": "CREATE INDEX `ix_customers_region` ON `shop`.`customers` (region);"
+            }
           }
         ],
         "original": false,
         "schema": "shop",
-        "table": "customers",
-        "text": "CREATE TABLE `shop`.`customers` (\n  `id` int(11) AUTO_INCREMENT NOT NULL,\n  `email` varchar(120) NOT NULL,\n  `name` varchar(80) NOT NULL,\n  `region` varchar(16) NOT NULL,\n  `created_at` datetime NOT NULL,\n  CONSTRAINT `PRIMARY` PRIMARY KEY (`id`)\n);\n\nCREATE INDEX `ix_customers_region` ON `shop`.`customers` (region);"
+        "table": "customers"
       },
       {
         "items": [
           {
-            "sql": "CREATE TABLE `shop`.`products` (\n  `id` int(11) AUTO_INCREMENT NOT NULL,\n  `sku` varchar(32) NOT NULL,\n  `name` varchar(80) NOT NULL,\n  `category` varchar(32) NOT NULL,\n  `price` decimal(10,2) NOT NULL,\n  CONSTRAINT `PRIMARY` PRIMARY KEY (`id`)\n);"
+            "sql": {
+              "kind": "advice",
+              "parts": [
+                {
+                  "kind": "product",
+                  "text": "CREATE TABLE "
+                },
+                {
+                  "kind": "sensitive-identifier",
+                  "quote": "strict",
+                  "sensitive": "database-name",
+                  "value": "shop"
+                },
+                {
+                  "kind": "product",
+                  "text": "."
+                },
+                {
+                  "kind": "schema-object",
+                  "name": "products",
+                  "quote": "strict"
+                },
+                {
+                  "kind": "product",
+                  "text": " (\n"
+                },
+                {
+                  "kind": "product",
+                  "text": "  "
+                },
+                {
+                  "kind": "schema-object",
+                  "name": "id",
+                  "quote": "strict"
+                },
+                {
+                  "kind": "product",
+                  "text": " "
+                },
+                {
+                  "kind": "user-expression",
+                  "text": "int(11)"
+                },
+                {
+                  "kind": "product",
+                  "text": " "
+                },
+                {
+                  "kind": "product",
+                  "text": "AUTO_INCREMENT "
+                },
+                {
+                  "kind": "product",
+                  "text": "NOT NULL"
+                },
+                {
+                  "kind": "product",
+                  "text": ",\n"
+                },
+                {
+                  "kind": "product",
+                  "text": "  "
+                },
+                {
+                  "kind": "schema-object",
+                  "name": "sku",
+                  "quote": "strict"
+                },
+                {
+                  "kind": "product",
+                  "text": " "
+                },
+                {
+                  "kind": "user-expression",
+                  "text": "varchar(32)"
+                },
+                {
+                  "kind": "product",
+                  "text": " "
+                },
+                {
+                  "kind": "product",
+                  "text": "NOT NULL"
+                },
+                {
+                  "kind": "product",
+                  "text": ",\n"
+                },
+                {
+                  "kind": "product",
+                  "text": "  "
+                },
+                {
+                  "kind": "schema-object",
+                  "name": "name",
+                  "quote": "strict"
+                },
+                {
+                  "kind": "product",
+                  "text": " "
+                },
+                {
+                  "kind": "user-expression",
+                  "text": "varchar(80)"
+                },
+                {
+                  "kind": "product",
+                  "text": " "
+                },
+                {
+                  "kind": "product",
+                  "text": "NOT NULL"
+                },
+                {
+                  "kind": "product",
+                  "text": ",\n"
+                },
+                {
+                  "kind": "product",
+                  "text": "  "
+                },
+                {
+                  "kind": "schema-object",
+                  "name": "category",
+                  "quote": "strict"
+                },
+                {
+                  "kind": "product",
+                  "text": " "
+                },
+                {
+                  "kind": "user-expression",
+                  "text": "varchar(32)"
+                },
+                {
+                  "kind": "product",
+                  "text": " "
+                },
+                {
+                  "kind": "product",
+                  "text": "NOT NULL"
+                },
+                {
+                  "kind": "product",
+                  "text": ",\n"
+                },
+                {
+                  "kind": "product",
+                  "text": "  "
+                },
+                {
+                  "kind": "schema-object",
+                  "name": "price",
+                  "quote": "strict"
+                },
+                {
+                  "kind": "product",
+                  "text": " "
+                },
+                {
+                  "kind": "user-expression",
+                  "text": "decimal(10,2)"
+                },
+                {
+                  "kind": "product",
+                  "text": " "
+                },
+                {
+                  "kind": "product",
+                  "text": "NOT NULL"
+                },
+                {
+                  "kind": "product",
+                  "text": ",\n"
+                },
+                {
+                  "kind": "product",
+                  "text": "  CONSTRAINT "
+                },
+                {
+                  "kind": "schema-object",
+                  "name": "PRIMARY",
+                  "quote": "strict"
+                },
+                {
+                  "kind": "product",
+                  "text": " PRIMARY KEY ("
+                },
+                {
+                  "kind": "schema-object",
+                  "name": "id",
+                  "quote": "strict"
+                },
+                {
+                  "kind": "product",
+                  "text": ")"
+                },
+                {
+                  "kind": "product",
+                  "text": "\n)"
+                },
+                {
+                  "kind": "product",
+                  "text": ";"
+                }
+              ]
+            }
           },
           {
-            "sql": "CREATE INDEX `ix_products_sku` ON `shop`.`products` (sku);"
+            "sql": {
+              "kind": "statement",
+              "source": "engine",
+              "text": "CREATE INDEX `ix_products_sku` ON `shop`.`products` (sku);"
+            }
           },
           {
-            "sql": "CREATE UNIQUE INDEX `uq_products_sku` ON `shop`.`products` (sku);"
+            "sql": {
+              "kind": "statement",
+              "source": "engine",
+              "text": "CREATE UNIQUE INDEX `uq_products_sku` ON `shop`.`products` (sku);"
+            }
           }
         ],
         "original": false,
         "schema": "shop",
-        "table": "products",
-        "text": "CREATE TABLE `shop`.`products` (\n  `id` int(11) AUTO_INCREMENT NOT NULL,\n  `sku` varchar(32) NOT NULL,\n  `name` varchar(80) NOT NULL,\n  `category` varchar(32) NOT NULL,\n  `price` decimal(10,2) NOT NULL,\n  CONSTRAINT `PRIMARY` PRIMARY KEY (`id`)\n);\n\nCREATE INDEX `ix_products_sku` ON `shop`.`products` (sku);\n\nCREATE UNIQUE INDEX `uq_products_sku` ON `shop`.`products` (sku);"
+        "table": "products"
       },
       {
         "items": [
           {
-            "sql": "CREATE TABLE `shop`.`orders` (\n  `id` int(11) AUTO_INCREMENT NOT NULL,\n  `customer_id` int(11) NOT NULL,\n  `status` varchar(16) NOT NULL,\n  `channel` varchar(16) NOT NULL,\n  `promo_code` varchar(16) NULL DEFAULT NULL,\n  `total` decimal(12,2) NOT NULL,\n  `created_at` datetime NOT NULL,\n  `shipped_at` datetime NULL DEFAULT NULL,\n  CONSTRAINT `PRIMARY` PRIMARY KEY (`id`),\n  CONSTRAINT `fk_orders_customer` FOREIGN KEY (`customer_id`) REFERENCES `shop`.`customers` (`id`)\n);"
+            "sql": {
+              "kind": "advice",
+              "parts": [
+                {
+                  "kind": "product",
+                  "text": "CREATE TABLE "
+                },
+                {
+                  "kind": "sensitive-identifier",
+                  "quote": "strict",
+                  "sensitive": "database-name",
+                  "value": "shop"
+                },
+                {
+                  "kind": "product",
+                  "text": "."
+                },
+                {
+                  "kind": "schema-object",
+                  "name": "orders",
+                  "quote": "strict"
+                },
+                {
+                  "kind": "product",
+                  "text": " (\n"
+                },
+                {
+                  "kind": "product",
+                  "text": "  "
+                },
+                {
+                  "kind": "schema-object",
+                  "name": "id",
+                  "quote": "strict"
+                },
+                {
+                  "kind": "product",
+                  "text": " "
+                },
+                {
+                  "kind": "user-expression",
+                  "text": "int(11)"
+                },
+                {
+                  "kind": "product",
+                  "text": " "
+                },
+                {
+                  "kind": "product",
+                  "text": "AUTO_INCREMENT "
+                },
+                {
+                  "kind": "product",
+                  "text": "NOT NULL"
+                },
+                {
+                  "kind": "product",
+                  "text": ",\n"
+                },
+                {
+                  "kind": "product",
+                  "text": "  "
+                },
+                {
+                  "kind": "schema-object",
+                  "name": "customer_id",
+                  "quote": "strict"
+                },
+                {
+                  "kind": "product",
+                  "text": " "
+                },
+                {
+                  "kind": "user-expression",
+                  "text": "int(11)"
+                },
+                {
+                  "kind": "product",
+                  "text": " "
+                },
+                {
+                  "kind": "product",
+                  "text": "NOT NULL"
+                },
+                {
+                  "kind": "product",
+                  "text": ",\n"
+                },
+                {
+                  "kind": "product",
+                  "text": "  "
+                },
+                {
+                  "kind": "schema-object",
+                  "name": "status",
+                  "quote": "strict"
+                },
+                {
+                  "kind": "product",
+                  "text": " "
+                },
+                {
+                  "kind": "user-expression",
+                  "text": "varchar(16)"
+                },
+                {
+                  "kind": "product",
+                  "text": " "
+                },
+                {
+                  "kind": "product",
+                  "text": "NOT NULL"
+                },
+                {
+                  "kind": "product",
+                  "text": ",\n"
+                },
+                {
+                  "kind": "product",
+                  "text": "  "
+                },
+                {
+                  "kind": "schema-object",
+                  "name": "channel",
+                  "quote": "strict"
+                },
+                {
+                  "kind": "product",
+                  "text": " "
+                },
+                {
+                  "kind": "user-expression",
+                  "text": "varchar(16)"
+                },
+                {
+                  "kind": "product",
+                  "text": " "
+                },
+                {
+                  "kind": "product",
+                  "text": "NOT NULL"
+                },
+                {
+                  "kind": "product",
+                  "text": ",\n"
+                },
+                {
+                  "kind": "product",
+                  "text": "  "
+                },
+                {
+                  "kind": "schema-object",
+                  "name": "promo_code",
+                  "quote": "strict"
+                },
+                {
+                  "kind": "product",
+                  "text": " "
+                },
+                {
+                  "kind": "user-expression",
+                  "text": "varchar(16)"
+                },
+                {
+                  "kind": "product",
+                  "text": " "
+                },
+                {
+                  "kind": "product",
+                  "text": "NULL"
+                },
+                {
+                  "kind": "product",
+                  "text": " DEFAULT "
+                },
+                {
+                  "kind": "user-expression",
+                  "text": "NULL"
+                },
+                {
+                  "kind": "product",
+                  "text": ",\n"
+                },
+                {
+                  "kind": "product",
+                  "text": "  "
+                },
+                {
+                  "kind": "schema-object",
+                  "name": "total",
+                  "quote": "strict"
+                },
+                {
+                  "kind": "product",
+                  "text": " "
+                },
+                {
+                  "kind": "user-expression",
+                  "text": "decimal(12,2)"
+                },
+                {
+                  "kind": "product",
+                  "text": " "
+                },
+                {
+                  "kind": "product",
+                  "text": "NOT NULL"
+                },
+                {
+                  "kind": "product",
+                  "text": ",\n"
+                },
+                {
+                  "kind": "product",
+                  "text": "  "
+                },
+                {
+                  "kind": "schema-object",
+                  "name": "created_at",
+                  "quote": "strict"
+                },
+                {
+                  "kind": "product",
+                  "text": " "
+                },
+                {
+                  "kind": "user-expression",
+                  "text": "datetime"
+                },
+                {
+                  "kind": "product",
+                  "text": " "
+                },
+                {
+                  "kind": "product",
+                  "text": "NOT NULL"
+                },
+                {
+                  "kind": "product",
+                  "text": ",\n"
+                },
+                {
+                  "kind": "product",
+                  "text": "  "
+                },
+                {
+                  "kind": "schema-object",
+                  "name": "shipped_at",
+                  "quote": "strict"
+                },
+                {
+                  "kind": "product",
+                  "text": " "
+                },
+                {
+                  "kind": "user-expression",
+                  "text": "datetime"
+                },
+                {
+                  "kind": "product",
+                  "text": " "
+                },
+                {
+                  "kind": "product",
+                  "text": "NULL"
+                },
+                {
+                  "kind": "product",
+                  "text": " DEFAULT "
+                },
+                {
+                  "kind": "user-expression",
+                  "text": "NULL"
+                },
+                {
+                  "kind": "product",
+                  "text": ",\n"
+                },
+                {
+                  "kind": "product",
+                  "text": "  CONSTRAINT "
+                },
+                {
+                  "kind": "schema-object",
+                  "name": "PRIMARY",
+                  "quote": "strict"
+                },
+                {
+                  "kind": "product",
+                  "text": " PRIMARY KEY ("
+                },
+                {
+                  "kind": "schema-object",
+                  "name": "id",
+                  "quote": "strict"
+                },
+                {
+                  "kind": "product",
+                  "text": ")"
+                },
+                {
+                  "kind": "product",
+                  "text": ",\n"
+                },
+                {
+                  "kind": "product",
+                  "text": "  CONSTRAINT "
+                },
+                {
+                  "kind": "schema-object",
+                  "name": "fk_orders_customer",
+                  "quote": "strict"
+                },
+                {
+                  "kind": "product",
+                  "text": " FOREIGN KEY ("
+                },
+                {
+                  "kind": "schema-object",
+                  "name": "customer_id",
+                  "quote": "strict"
+                },
+                {
+                  "kind": "product",
+                  "text": ") REFERENCES "
+                },
+                {
+                  "kind": "sensitive-identifier",
+                  "quote": "strict",
+                  "sensitive": "database-name",
+                  "value": "shop"
+                },
+                {
+                  "kind": "product",
+                  "text": "."
+                },
+                {
+                  "kind": "schema-object",
+                  "name": "customers",
+                  "quote": "strict"
+                },
+                {
+                  "kind": "product",
+                  "text": " ("
+                },
+                {
+                  "kind": "schema-object",
+                  "name": "id",
+                  "quote": "strict"
+                },
+                {
+                  "kind": "product",
+                  "text": ")"
+                },
+                {
+                  "kind": "product",
+                  "text": "\n)"
+                },
+                {
+                  "kind": "product",
+                  "text": ";"
+                }
+              ]
+            }
           },
           {
-            "sql": "CREATE INDEX `fk_orders_customer` ON `shop`.`orders` (customer_id);"
+            "sql": {
+              "kind": "statement",
+              "source": "engine",
+              "text": "CREATE INDEX `fk_orders_customer` ON `shop`.`orders` (customer_id);"
+            }
           },
           {
-            "sql": "CREATE INDEX `ix_orders_status` ON `shop`.`orders` (status);"
+            "sql": {
+              "kind": "statement",
+              "source": "engine",
+              "text": "CREATE INDEX `ix_orders_status` ON `shop`.`orders` (status);"
+            }
           },
           {
-            "sql": "CREATE INDEX `ix_orders_status_created` ON `shop`.`orders` (status, created_at);"
+            "sql": {
+              "kind": "statement",
+              "source": "engine",
+              "text": "CREATE INDEX `ix_orders_status_created` ON `shop`.`orders` (status, created_at);"
+            }
           }
         ],
         "original": false,
         "schema": "shop",
-        "table": "orders",
-        "text": "CREATE TABLE `shop`.`orders` (\n  `id` int(11) AUTO_INCREMENT NOT NULL,\n  `customer_id` int(11) NOT NULL,\n  `status` varchar(16) NOT NULL,\n  `channel` varchar(16) NOT NULL,\n  `promo_code` varchar(16) NULL DEFAULT NULL,\n  `total` decimal(12,2) NOT NULL,\n  `created_at` datetime NOT NULL,\n  `shipped_at` datetime NULL DEFAULT NULL,\n  CONSTRAINT `PRIMARY` PRIMARY KEY (`id`),\n  CONSTRAINT `fk_orders_customer` FOREIGN KEY (`customer_id`) REFERENCES `shop`.`customers` (`id`)\n);\n\nCREATE INDEX `fk_orders_customer` ON `shop`.`orders` (customer_id);\n\nCREATE INDEX `ix_orders_status` ON `shop`.`orders` (status);\n\nCREATE INDEX `ix_orders_status_created` ON `shop`.`orders` (status, created_at);"
+        "table": "orders"
       },
       {
         "items": [
           {
-            "sql": "CREATE TABLE `shop`.`order_items` (\n  `id` int(11) AUTO_INCREMENT NOT NULL,\n  `order_id` int(11) NOT NULL,\n  `product_id` int(11) NOT NULL,\n  `quantity` int(11) NOT NULL,\n  `price` decimal(10,2) NOT NULL,\n  CONSTRAINT `PRIMARY` PRIMARY KEY (`id`),\n  CONSTRAINT `fk_items_order` FOREIGN KEY (`order_id`) REFERENCES `shop`.`orders` (`id`),\n  CONSTRAINT `fk_items_product` FOREIGN KEY (`product_id`) REFERENCES `shop`.`products` (`id`)\n);"
+            "sql": {
+              "kind": "advice",
+              "parts": [
+                {
+                  "kind": "product",
+                  "text": "CREATE TABLE "
+                },
+                {
+                  "kind": "sensitive-identifier",
+                  "quote": "strict",
+                  "sensitive": "database-name",
+                  "value": "shop"
+                },
+                {
+                  "kind": "product",
+                  "text": "."
+                },
+                {
+                  "kind": "schema-object",
+                  "name": "order_items",
+                  "quote": "strict"
+                },
+                {
+                  "kind": "product",
+                  "text": " (\n"
+                },
+                {
+                  "kind": "product",
+                  "text": "  "
+                },
+                {
+                  "kind": "schema-object",
+                  "name": "id",
+                  "quote": "strict"
+                },
+                {
+                  "kind": "product",
+                  "text": " "
+                },
+                {
+                  "kind": "user-expression",
+                  "text": "int(11)"
+                },
+                {
+                  "kind": "product",
+                  "text": " "
+                },
+                {
+                  "kind": "product",
+                  "text": "AUTO_INCREMENT "
+                },
+                {
+                  "kind": "product",
+                  "text": "NOT NULL"
+                },
+                {
+                  "kind": "product",
+                  "text": ",\n"
+                },
+                {
+                  "kind": "product",
+                  "text": "  "
+                },
+                {
+                  "kind": "schema-object",
+                  "name": "order_id",
+                  "quote": "strict"
+                },
+                {
+                  "kind": "product",
+                  "text": " "
+                },
+                {
+                  "kind": "user-expression",
+                  "text": "int(11)"
+                },
+                {
+                  "kind": "product",
+                  "text": " "
+                },
+                {
+                  "kind": "product",
+                  "text": "NOT NULL"
+                },
+                {
+                  "kind": "product",
+                  "text": ",\n"
+                },
+                {
+                  "kind": "product",
+                  "text": "  "
+                },
+                {
+                  "kind": "schema-object",
+                  "name": "product_id",
+                  "quote": "strict"
+                },
+                {
+                  "kind": "product",
+                  "text": " "
+                },
+                {
+                  "kind": "user-expression",
+                  "text": "int(11)"
+                },
+                {
+                  "kind": "product",
+                  "text": " "
+                },
+                {
+                  "kind": "product",
+                  "text": "NOT NULL"
+                },
+                {
+                  "kind": "product",
+                  "text": ",\n"
+                },
+                {
+                  "kind": "product",
+                  "text": "  "
+                },
+                {
+                  "kind": "schema-object",
+                  "name": "quantity",
+                  "quote": "strict"
+                },
+                {
+                  "kind": "product",
+                  "text": " "
+                },
+                {
+                  "kind": "user-expression",
+                  "text": "int(11)"
+                },
+                {
+                  "kind": "product",
+                  "text": " "
+                },
+                {
+                  "kind": "product",
+                  "text": "NOT NULL"
+                },
+                {
+                  "kind": "product",
+                  "text": ",\n"
+                },
+                {
+                  "kind": "product",
+                  "text": "  "
+                },
+                {
+                  "kind": "schema-object",
+                  "name": "price",
+                  "quote": "strict"
+                },
+                {
+                  "kind": "product",
+                  "text": " "
+                },
+                {
+                  "kind": "user-expression",
+                  "text": "decimal(10,2)"
+                },
+                {
+                  "kind": "product",
+                  "text": " "
+                },
+                {
+                  "kind": "product",
+                  "text": "NOT NULL"
+                },
+                {
+                  "kind": "product",
+                  "text": ",\n"
+                },
+                {
+                  "kind": "product",
+                  "text": "  CONSTRAINT "
+                },
+                {
+                  "kind": "schema-object",
+                  "name": "PRIMARY",
+                  "quote": "strict"
+                },
+                {
+                  "kind": "product",
+                  "text": " PRIMARY KEY ("
+                },
+                {
+                  "kind": "schema-object",
+                  "name": "id",
+                  "quote": "strict"
+                },
+                {
+                  "kind": "product",
+                  "text": ")"
+                },
+                {
+                  "kind": "product",
+                  "text": ",\n"
+                },
+                {
+                  "kind": "product",
+                  "text": "  CONSTRAINT "
+                },
+                {
+                  "kind": "schema-object",
+                  "name": "fk_items_order",
+                  "quote": "strict"
+                },
+                {
+                  "kind": "product",
+                  "text": " FOREIGN KEY ("
+                },
+                {
+                  "kind": "schema-object",
+                  "name": "order_id",
+                  "quote": "strict"
+                },
+                {
+                  "kind": "product",
+                  "text": ") REFERENCES "
+                },
+                {
+                  "kind": "sensitive-identifier",
+                  "quote": "strict",
+                  "sensitive": "database-name",
+                  "value": "shop"
+                },
+                {
+                  "kind": "product",
+                  "text": "."
+                },
+                {
+                  "kind": "schema-object",
+                  "name": "orders",
+                  "quote": "strict"
+                },
+                {
+                  "kind": "product",
+                  "text": " ("
+                },
+                {
+                  "kind": "schema-object",
+                  "name": "id",
+                  "quote": "strict"
+                },
+                {
+                  "kind": "product",
+                  "text": ")"
+                },
+                {
+                  "kind": "product",
+                  "text": ",\n"
+                },
+                {
+                  "kind": "product",
+                  "text": "  CONSTRAINT "
+                },
+                {
+                  "kind": "schema-object",
+                  "name": "fk_items_product",
+                  "quote": "strict"
+                },
+                {
+                  "kind": "product",
+                  "text": " FOREIGN KEY ("
+                },
+                {
+                  "kind": "schema-object",
+                  "name": "product_id",
+                  "quote": "strict"
+                },
+                {
+                  "kind": "product",
+                  "text": ") REFERENCES "
+                },
+                {
+                  "kind": "sensitive-identifier",
+                  "quote": "strict",
+                  "sensitive": "database-name",
+                  "value": "shop"
+                },
+                {
+                  "kind": "product",
+                  "text": "."
+                },
+                {
+                  "kind": "schema-object",
+                  "name": "products",
+                  "quote": "strict"
+                },
+                {
+                  "kind": "product",
+                  "text": " ("
+                },
+                {
+                  "kind": "schema-object",
+                  "name": "id",
+                  "quote": "strict"
+                },
+                {
+                  "kind": "product",
+                  "text": ")"
+                },
+                {
+                  "kind": "product",
+                  "text": "\n)"
+                },
+                {
+                  "kind": "product",
+                  "text": ";"
+                }
+              ]
+            }
           },
           {
-            "sql": "CREATE INDEX `fk_items_order` ON `shop`.`order_items` (order_id);"
+            "sql": {
+              "kind": "statement",
+              "source": "engine",
+              "text": "CREATE INDEX `fk_items_order` ON `shop`.`order_items` (order_id);"
+            }
           },
           {
-            "sql": "CREATE INDEX `fk_items_product` ON `shop`.`order_items` (product_id);"
+            "sql": {
+              "kind": "statement",
+              "source": "engine",
+              "text": "CREATE INDEX `fk_items_product` ON `shop`.`order_items` (product_id);"
+            }
           }
         ],
         "original": false,
         "schema": "shop",
-        "table": "order_items",
-        "text": "CREATE TABLE `shop`.`order_items` (\n  `id` int(11) AUTO_INCREMENT NOT NULL,\n  `order_id` int(11) NOT NULL,\n  `product_id` int(11) NOT NULL,\n  `quantity` int(11) NOT NULL,\n  `price` decimal(10,2) NOT NULL,\n  CONSTRAINT `PRIMARY` PRIMARY KEY (`id`),\n  CONSTRAINT `fk_items_order` FOREIGN KEY (`order_id`) REFERENCES `shop`.`orders` (`id`),\n  CONSTRAINT `fk_items_product` FOREIGN KEY (`product_id`) REFERENCES `shop`.`products` (`id`)\n);\n\nCREATE INDEX `fk_items_order` ON `shop`.`order_items` (order_id);\n\nCREATE INDEX `fk_items_product` ON `shop`.`order_items` (product_id);"
+        "table": "order_items"
       }
     ],
     "takeaway": "The top ones touch 53.7 s of database time over the 1 minute since statistics were reset (95%).",
@@ -5143,7 +6492,7 @@
               "value": {
                 "arguments": {
                   "of": {
-                    "kind": "text",
+                    "kind": "keyword",
                     "value": "database"
                   },
                   "share": {

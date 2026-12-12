@@ -65,7 +65,7 @@
             "id": "258e3c9b580f1ecc",
             "runs_per_day": null,
             "share": 0.03995229630841756,
-            "text": "SELECT `o` . `id` , `o` . `customer_id` , `o` . `total` FROM `orders` `o` WHERE `o` . `promo_code` = ? ORDER BY `o` . `total` DESC LIMIT ?"
+            "text": "SELECT `o` . `id` , `o` . `customer_id` , `o` . `total` FROM `orders` `o` WHERE `o` . `promo_code` = ? ORDER BY `o` . `total` DESC LIMIT ? "
           }
         ],
         "reason": "Read in full 80 times since the server started or its performance_schema counters were last reset (40.0M rows without an index). Explain the statement listed with it to check its access path, then measure rows kept in representative runs.",
@@ -101,7 +101,7 @@
             "id": "249",
             "runs_per_day": null,
             "share": 0.040328933964958874,
-            "text": "SELECT COUNT(*) FROM shop.orders o1 JOIN shop.customers c1 ON c1.id = o1.customer_id JOIN shop.order_items i1 ON i1.order_id = o1.id JOIN shop.products p1 ON p1.id = i1.product_id JOIN shop.orders o2 ON o2.customer_id = c1.id JOIN shop.orde"
+            "text": "SELECT COUNT(*) FROM shop.orders o1 JOIN shop.customers c1 ON c1.id = o1.customer_id JOIN shop.order_items i1 ON i1.order_id = o1.id JOIN shop.products p1 ON p1.id = i1.product_id JOIN shop.orders o2 ON o2.customer_id = c1.id JOIN shop.order_items i2 ON i2.order_id = o2.id JOIN shop.products p2 ON p2.id = i2.product_id JOIN shop.customers c2 ON c2.id = o2.customer_id WHERE o1.id = @id AND p1.price > 0 AND p2.price > 0 AND c2.segment IS NOT NULL OPTION (RECOMPILE)"
           }
         ],
         "reason": "SQL Server's optimizer asked for it 300 times in the recorded counters and estimates those lookups would be about 99% cheaper. The 2 queries behind it account for 6% of database time.",

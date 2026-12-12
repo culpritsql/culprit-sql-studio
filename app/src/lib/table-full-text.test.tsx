@@ -5,7 +5,7 @@ import type { TableFullTextReport } from "../gen/TableFullTextReport";
 import { FullText } from "../views/mssql/FullText";
 import { Header } from "../views/schema-table/Header";
 import { fromRust } from "../test/fixtures";
-import demo from "../../../fixtures/mssql-demo.report.json";
+import demo from "../../../fixtures/demo/mssql-demo.report.json";
 import { t } from "./i18n";
 
 function details(): TableFullTextReport {

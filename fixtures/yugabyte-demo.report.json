@@ -302,7 +302,63 @@
       },
       "fix": {
         "cost": null,
-        "sql": "CREATE INDEX ix_orders_customer_id\n    ON public.orders (customer_id ASC);",
+        "sql": {
+          "kind": "advice",
+          "parts": [
+            {
+              "kind": "product",
+              "text": "CREATE "
+            },
+            {
+              "kind": "product",
+              "text": "INDEX "
+            },
+            {
+              "kind": "schema-object",
+              "name": "ix_orders_customer_id",
+              "quote": "engine"
+            },
+            {
+              "kind": "product",
+              "text": "\n    ON "
+            },
+            {
+              "kind": "schema-object",
+              "name": "public",
+              "quote": "engine"
+            },
+            {
+              "kind": "product",
+              "text": "."
+            },
+            {
+              "kind": "schema-object",
+              "name": "orders",
+              "quote": "engine"
+            },
+            {
+              "kind": "product",
+              "text": " ("
+            },
+            {
+              "kind": "schema-object",
+              "name": "customer_id",
+              "quote": "engine"
+            },
+            {
+              "kind": "product",
+              "text": " ASC"
+            },
+            {
+              "kind": "product",
+              "text": ")"
+            },
+            {
+              "kind": "product",
+              "text": ";"
+            }
+          ]
+        },
         "summary": "Index the foreign key column on public.orders."
       },
       "id": "unindexed-fk:public.orders(customer_id)",
@@ -791,11 +847,7 @@
         "identical complete caveats are shown once"
       ]
     },
-    "previous_analyzer": {
-      "component": "culprit-checks",
-      "revision": null,
-      "version": "0.6.4"
-    }
+    "previous_analyzer": null
   },
   "refinement": [
     {
@@ -8198,7 +8250,7 @@
               "value": {
                 "arguments": {
                   "of": {
-                    "kind": "text",
+                    "kind": "keyword",
                     "value": "database"
                   },
                   "share": {
@@ -8264,13 +8316,171 @@
             }
           },
           {
-            "sql": "CREATE TABLE \"public\".\"customers\" (\n  \"id\" integer NOT NULL,\n  \"region\" text NOT NULL,\n  \"name\" text NOT NULL,\n  CONSTRAINT \"customers_pkey\" PRIMARY KEY (\"id\" HASH)\n) WITH (colocation = false);"
+            "sql": {
+              "kind": "advice",
+              "parts": [
+                {
+                  "kind": "product",
+                  "text": "CREATE TABLE "
+                },
+                {
+                  "kind": "schema-object",
+                  "name": "public",
+                  "quote": "strict"
+                },
+                {
+                  "kind": "product",
+                  "text": "."
+                },
+                {
+                  "kind": "schema-object",
+                  "name": "customers",
+                  "quote": "strict"
+                },
+                {
+                  "kind": "product",
+                  "text": " (\n"
+                },
+                {
+                  "kind": "product",
+                  "text": "  "
+                },
+                {
+                  "kind": "schema-object",
+                  "name": "id",
+                  "quote": "strict"
+                },
+                {
+                  "kind": "product",
+                  "text": " "
+                },
+                {
+                  "kind": "user-expression",
+                  "text": "integer"
+                },
+                {
+                  "kind": "product",
+                  "text": " "
+                },
+                {
+                  "kind": "product",
+                  "text": "NOT NULL"
+                },
+                {
+                  "kind": "product",
+                  "text": ",\n"
+                },
+                {
+                  "kind": "product",
+                  "text": "  "
+                },
+                {
+                  "kind": "schema-object",
+                  "name": "region",
+                  "quote": "strict"
+                },
+                {
+                  "kind": "product",
+                  "text": " "
+                },
+                {
+                  "kind": "user-expression",
+                  "text": "text"
+                },
+                {
+                  "kind": "product",
+                  "text": " "
+                },
+                {
+                  "kind": "product",
+                  "text": "NOT NULL"
+                },
+                {
+                  "kind": "product",
+                  "text": ",\n"
+                },
+                {
+                  "kind": "product",
+                  "text": "  "
+                },
+                {
+                  "kind": "schema-object",
+                  "name": "name",
+                  "quote": "strict"
+                },
+                {
+                  "kind": "product",
+                  "text": " "
+                },
+                {
+                  "kind": "user-expression",
+                  "text": "text"
+                },
+                {
+                  "kind": "product",
+                  "text": " "
+                },
+                {
+                  "kind": "product",
+                  "text": "NOT NULL"
+                },
+                {
+                  "kind": "product",
+                  "text": ",\n"
+                },
+                {
+                  "kind": "product",
+                  "text": "  CONSTRAINT "
+                },
+                {
+                  "kind": "schema-object",
+                  "name": "customers_pkey",
+                  "quote": "strict"
+                },
+                {
+                  "kind": "product",
+                  "text": " PRIMARY KEY ("
+                },
+                {
+                  "kind": "schema-object",
+                  "name": "id",
+                  "quote": "strict"
+                },
+                {
+                  "kind": "product",
+                  "text": " HASH"
+                },
+                {
+                  "kind": "product",
+                  "text": ")"
+                },
+                {
+                  "kind": "product",
+                  "text": "\n)"
+                },
+                {
+                  "kind": "product",
+                  "text": " WITH (colocation = "
+                },
+                {
+                  "kind": "product",
+                  "text": "false"
+                },
+                {
+                  "kind": "product",
+                  "text": ")"
+                },
+                {
+                  "kind": "product",
+                  "text": ";"
+                }
+              ]
+            }
           }
         ],
         "original": false,
         "schema": "public",
-        "table": "customers",
-        "text": "-- Logical YSQL schema with captured sharding. Review tablespaces, placement, tablegroups and range split points against a native schema export.\n\nCREATE TABLE \"public\".\"customers\" (\n  \"id\" integer NOT NULL,\n  \"region\" text NOT NULL,\n  \"name\" text NOT NULL,\n  CONSTRAINT \"customers_pkey\" PRIMARY KEY (\"id\" HASH)\n) WITH (colocation = false);"
+        "table": "customers"
       },
       {
         "items": [
@@ -8282,16 +8492,318 @@
             }
           },
           {
-            "sql": "CREATE TABLE \"public\".\"orders\" (\n  \"id\" bigint NOT NULL,\n  \"customer_id\" integer NOT NULL,\n  \"status\" text NOT NULL,\n  \"total\" numeric(12,2) NOT NULL,\n  \"created_at\" timestamp with time zone NOT NULL,\n  \"notes\" text NULL,\n  CONSTRAINT \"orders_pkey\" PRIMARY KEY (\"id\" HASH),\n  CONSTRAINT \"orders_customer_id_fkey\" FOREIGN KEY (\"customer_id\") REFERENCES \"public\".\"customers\" (\"id\")\n) WITH (colocation = false);"
+            "sql": {
+              "kind": "advice",
+              "parts": [
+                {
+                  "kind": "product",
+                  "text": "CREATE TABLE "
+                },
+                {
+                  "kind": "schema-object",
+                  "name": "public",
+                  "quote": "strict"
+                },
+                {
+                  "kind": "product",
+                  "text": "."
+                },
+                {
+                  "kind": "schema-object",
+                  "name": "orders",
+                  "quote": "strict"
+                },
+                {
+                  "kind": "product",
+                  "text": " (\n"
+                },
+                {
+                  "kind": "product",
+                  "text": "  "
+                },
+                {
+                  "kind": "schema-object",
+                  "name": "id",
+                  "quote": "strict"
+                },
+                {
+                  "kind": "product",
+                  "text": " "
+                },
+                {
+                  "kind": "user-expression",
+                  "text": "bigint"
+                },
+                {
+                  "kind": "product",
+                  "text": " "
+                },
+                {
+                  "kind": "product",
+                  "text": "NOT NULL"
+                },
+                {
+                  "kind": "product",
+                  "text": ",\n"
+                },
+                {
+                  "kind": "product",
+                  "text": "  "
+                },
+                {
+                  "kind": "schema-object",
+                  "name": "customer_id",
+                  "quote": "strict"
+                },
+                {
+                  "kind": "product",
+                  "text": " "
+                },
+                {
+                  "kind": "user-expression",
+                  "text": "integer"
+                },
+                {
+                  "kind": "product",
+                  "text": " "
+                },
+                {
+                  "kind": "product",
+                  "text": "NOT NULL"
+                },
+                {
+                  "kind": "product",
+                  "text": ",\n"
+                },
+                {
+                  "kind": "product",
+                  "text": "  "
+                },
+                {
+                  "kind": "schema-object",
+                  "name": "status",
+                  "quote": "strict"
+                },
+                {
+                  "kind": "product",
+                  "text": " "
+                },
+                {
+                  "kind": "user-expression",
+                  "text": "text"
+                },
+                {
+                  "kind": "product",
+                  "text": " "
+                },
+                {
+                  "kind": "product",
+                  "text": "NOT NULL"
+                },
+                {
+                  "kind": "product",
+                  "text": ",\n"
+                },
+                {
+                  "kind": "product",
+                  "text": "  "
+                },
+                {
+                  "kind": "schema-object",
+                  "name": "total",
+                  "quote": "strict"
+                },
+                {
+                  "kind": "product",
+                  "text": " "
+                },
+                {
+                  "kind": "user-expression",
+                  "text": "numeric(12,2)"
+                },
+                {
+                  "kind": "product",
+                  "text": " "
+                },
+                {
+                  "kind": "product",
+                  "text": "NOT NULL"
+                },
+                {
+                  "kind": "product",
+                  "text": ",\n"
+                },
+                {
+                  "kind": "product",
+                  "text": "  "
+                },
+                {
+                  "kind": "schema-object",
+                  "name": "created_at",
+                  "quote": "strict"
+                },
+                {
+                  "kind": "product",
+                  "text": " "
+                },
+                {
+                  "kind": "user-expression",
+                  "text": "timestamp with time zone"
+                },
+                {
+                  "kind": "product",
+                  "text": " "
+                },
+                {
+                  "kind": "product",
+                  "text": "NOT NULL"
+                },
+                {
+                  "kind": "product",
+                  "text": ",\n"
+                },
+                {
+                  "kind": "product",
+                  "text": "  "
+                },
+                {
+                  "kind": "schema-object",
+                  "name": "notes",
+                  "quote": "strict"
+                },
+                {
+                  "kind": "product",
+                  "text": " "
+                },
+                {
+                  "kind": "user-expression",
+                  "text": "text"
+                },
+                {
+                  "kind": "product",
+                  "text": " "
+                },
+                {
+                  "kind": "product",
+                  "text": "NULL"
+                },
+                {
+                  "kind": "product",
+                  "text": ",\n"
+                },
+                {
+                  "kind": "product",
+                  "text": "  CONSTRAINT "
+                },
+                {
+                  "kind": "schema-object",
+                  "name": "orders_pkey",
+                  "quote": "strict"
+                },
+                {
+                  "kind": "product",
+                  "text": " PRIMARY KEY ("
+                },
+                {
+                  "kind": "schema-object",
+                  "name": "id",
+                  "quote": "strict"
+                },
+                {
+                  "kind": "product",
+                  "text": " HASH"
+                },
+                {
+                  "kind": "product",
+                  "text": ")"
+                },
+                {
+                  "kind": "product",
+                  "text": ",\n"
+                },
+                {
+                  "kind": "product",
+                  "text": "  CONSTRAINT "
+                },
+                {
+                  "kind": "schema-object",
+                  "name": "orders_customer_id_fkey",
+                  "quote": "strict"
+                },
+                {
+                  "kind": "product",
+                  "text": " FOREIGN KEY ("
+                },
+                {
+                  "kind": "schema-object",
+                  "name": "customer_id",
+                  "quote": "strict"
+                },
+                {
+                  "kind": "product",
+                  "text": ") REFERENCES "
+                },
+                {
+                  "kind": "schema-object",
+                  "name": "public",
+                  "quote": "strict"
+                },
+                {
+                  "kind": "product",
+                  "text": "."
+                },
+                {
+                  "kind": "schema-object",
+                  "name": "customers",
+                  "quote": "strict"
+                },
+                {
+                  "kind": "product",
+                  "text": " ("
+                },
+                {
+                  "kind": "schema-object",
+                  "name": "id",
+                  "quote": "strict"
+                },
+                {
+                  "kind": "product",
+                  "text": ")"
+                },
+                {
+                  "kind": "product",
+                  "text": "\n)"
+                },
+                {
+                  "kind": "product",
+                  "text": " WITH (colocation = "
+                },
+                {
+                  "kind": "product",
+                  "text": "false"
+                },
+                {
+                  "kind": "product",
+                  "text": ")"
+                },
+                {
+                  "kind": "product",
+                  "text": ";"
+                }
+              ]
+            }
           },
           {
-            "sql": "CREATE INDEX orders_created_idx ON public.orders USING lsm (created_at HASH);"
+            "sql": {
+              "kind": "statement",
+              "source": "engine",
+              "text": "CREATE INDEX orders_created_idx ON public.orders USING lsm (created_at HASH);"
+            }
           }
         ],
         "original": false,
         "schema": "public",
-        "table": "orders",
-        "text": "-- Logical YSQL schema with captured sharding. Review tablespaces, placement, tablegroups and range split points against a native schema export.\n\nCREATE TABLE \"public\".\"orders\" (\n  \"id\" bigint NOT NULL,\n  \"customer_id\" integer NOT NULL,\n  \"status\" text NOT NULL,\n  \"total\" numeric(12,2) NOT NULL,\n  \"created_at\" timestamp with time zone NOT NULL,\n  \"notes\" text NULL,\n  CONSTRAINT \"orders_pkey\" PRIMARY KEY (\"id\" HASH),\n  CONSTRAINT \"orders_customer_id_fkey\" FOREIGN KEY (\"customer_id\") REFERENCES \"public\".\"customers\" (\"id\")\n) WITH (colocation = false);\n\nCREATE INDEX orders_created_idx ON public.orders USING lsm (created_at HASH);"
+        "table": "orders"
       }
     ],
     "takeaway": "The top ones touch 474 ms of database time over the 1 minute since statistics were reset (88%).",
@@ -8305,7 +8817,7 @@
               "value": {
                 "arguments": {
                   "of": {
-                    "kind": "text",
+                    "kind": "keyword",
                     "value": "database"
                   },
                   "share": {

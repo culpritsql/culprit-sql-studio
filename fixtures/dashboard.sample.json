@@ -38,7 +38,7 @@
             "value": 0.016666666666666666
           }
         ],
-        "next": "culprit changes mariadb-demo",
+        "next": null,
         "status": "info",
         "takeaway": "56.4 s of database time over the 1 minute since statistics were reset.",
         "title": "Database time"
@@ -108,7 +108,7 @@
             "value": 1.0
           }
         ],
-        "next": "culprit findings mariadb-demo",
+        "next": null,
         "status": "info",
         "takeaway": "7 opportunities; the top ones touch 53.7 s of database time over the 1 minute since statistics were reset (95%).",
         "title": "Findings"
@@ -194,7 +194,7 @@
             "value": 6.0
           }
         ],
-        "next": "culprit top mariadb-demo",
+        "next": null,
         "status": "info",
         "takeaway": "One query is 89% of database time: a read from orders.",
         "title": "Top queries"
@@ -246,7 +246,7 @@
             "value": 463670.20672615495
           }
         ],
-        "next": "culprit waits mariadb-demo",
+        "next": null,
         "status": "info",
         "takeaway": "Largest recorded category: row access (99% of recorded totals).",
         "title": "Where time goes"
@@ -257,7 +257,7 @@
         "items": [],
         "key": "now",
         "metrics": [],
-        "next": "culprit live mariadb-demo",
+        "next": null,
         "status": "info",
         "takeaway": "Sessions weren't read for this dashboard.",
         "title": "Right now"
@@ -376,7 +376,7 @@
             "value": 0.0
           }
         ],
-        "next": "culprit waits mariadb-demo",
+        "next": null,
         "status": "info",
         "takeaway": "10 signals recorded; none has a threshold to grade.",
         "title": "Health"
@@ -387,7 +387,7 @@
         "items": [],
         "key": "deadlocks",
         "metrics": [],
-        "next": "culprit deadlocks mariadb-demo",
+        "next": null,
         "status": "unavailable",
         "takeaway": "The source does not establish deadlock counts for this database. Recorded incidents remain available in deadlock history.",
         "title": "Deadlocks"
@@ -446,7 +446,7 @@
             "value": 1.0
           }
         ],
-        "next": "culprit indexes mariadb-demo",
+        "next": null,
         "status": "info",
         "takeaway": "No new indexes needed; 2 existing indexes can go (9.9 MB).",
         "title": "Indexes"
@@ -533,7 +533,7 @@
             "value": 0.015467493542058269
           }
         ],
-        "next": "culprit waits mariadb-demo",
+        "next": null,
         "status": "info",
         "takeaway": "Recorded storage averages: reads average 15 µs.",
         "title": "Storage"
@@ -556,7 +556,7 @@
         ],
         "key": "connections",
         "metrics": [],
-        "next": "culprit waits mariadb-demo",
+        "next": null,
         "status": "info",
         "takeaway": "This scan has no count of new connections; the ones in use are below.",
         "title": "Connections"
@@ -567,7 +567,7 @@
         "items": [],
         "key": "replication",
         "metrics": [],
-        "next": "culprit waits mariadb-demo",
+        "next": null,
         "status": "good",
         "takeaway": "MariaDB isn't a replica here and reports none: nothing can fall behind.",
         "title": "Replication"
@@ -578,7 +578,7 @@
         "items": [],
         "key": "failures",
         "metrics": [],
-        "next": "culprit findings mariadb-demo",
+        "next": null,
         "status": "unavailable",
         "takeaway": "MariaDB reported no failed or cancelled runs per statement in this scan.",
         "title": "Failing queries"
@@ -614,7 +614,7 @@
             "value": 1.0
           }
         ],
-        "next": "culprit doctor mariadb-demo",
+        "next": null,
         "status": "watch",
         "takeaway": "performance_schema covers only the 1 minute since statistics were reset, so the numbers are thin until it has seen more.",
         "title": "Query statistics"
@@ -669,7 +669,7 @@
             "value": 4.563055555555556
           }
         ],
-        "next": "culprit changes mssql-demo",
+        "next": null,
         "status": "good",
         "takeaway": "Database time is steady: 6 min over the last 5 hours.",
         "title": "Database time"
@@ -739,7 +739,7 @@
             "value": 5.0
           }
         ],
-        "next": "culprit findings mssql-demo",
+        "next": null,
         "status": "bad",
         "takeaway": "22 opportunities; the top ones touch 3 min of database time over the last 5 hours (61%).",
         "title": "Findings"
@@ -825,7 +825,7 @@
             "value": 16.0
           }
         ],
-        "next": "culprit top mssql-demo",
+        "next": null,
         "status": "info",
         "takeaway": "One query is 34% of database time: an update of orders.",
         "title": "Top queries"
@@ -899,7 +899,7 @@
             "value": 106491.0
           }
         ],
-        "next": "culprit waits mssql-demo",
+        "next": null,
         "status": "watch",
         "takeaway": "Largest recorded categories: in-memory contention (77%), then parallel queries (17%).",
         "title": "Where time goes"
@@ -910,7 +910,7 @@
         "items": [],
         "key": "now",
         "metrics": [],
-        "next": "culprit live mssql-demo",
+        "next": null,
         "status": "info",
         "takeaway": "Sessions weren't read for this dashboard.",
         "title": "Right now"
@@ -1007,7 +1007,7 @@
             "value": 1.0
           }
         ],
-        "next": "culprit waits mssql-demo",
+        "next": null,
         "status": "good",
         "takeaway": "The one graded signal looks healthy.",
         "title": "Health"
@@ -1018,7 +1018,7 @@
         "items": [],
         "key": "deadlocks",
         "metrics": [],
-        "next": "culprit deadlocks mssql-demo",
+        "next": null,
         "status": "unavailable",
         "takeaway": "The source does not establish deadlock counts for this database. Recorded incidents remain available in deadlock history.",
         "title": "Deadlocks"
@@ -1110,7 +1110,7 @@
             "value": 0.0
           }
         ],
-        "next": "culprit indexes mssql-demo",
+        "next": null,
         "status": "info",
         "takeaway": "3 new indexes would help queries that take 8% of database time; 2 indexes can go (27.1 MB).",
         "title": "Indexes"
@@ -1179,7 +1179,7 @@
             "value": 5.0
           }
         ],
-        "next": "culprit explain mssql-demo --query-id 249",
+        "next": null,
         "status": "watch",
         "takeaway": "5 of 12 current query plans have something to fix; a missing index shows up in 3 plans (8% of database time).",
         "title": "Plans"
@@ -1235,7 +1235,7 @@
         ],
         "key": "storage",
         "metrics": [],
-        "next": "culprit waits mssql-demo",
+        "next": null,
         "status": "info",
         "takeaway": "Native I/O timings are recorded; their accounting does not establish physical storage speed.",
         "title": "Storage"
@@ -1246,7 +1246,7 @@
         "items": [],
         "key": "connections",
         "metrics": [],
-        "next": "culprit waits mssql-demo",
+        "next": null,
         "status": "unavailable",
         "takeaway": "This scan has no connection counters.",
         "title": "Connections"
@@ -1257,7 +1257,7 @@
         "items": [],
         "key": "replication",
         "metrics": [],
-        "next": "culprit waits mssql-demo",
+        "next": null,
         "status": "good",
         "takeaway": "No availability group or geo-replica: nothing can fall behind.",
         "title": "Replication"
@@ -1315,7 +1315,7 @@
             "value": 57.0
           }
         ],
-        "next": "culprit findings mssql-demo",
+        "next": null,
         "status": "bad",
         "takeaway": "A read from order_items times out on every run, at about 15 s.",
         "title": "Failing queries"
@@ -1363,7 +1363,7 @@
             "value": 1.0
           }
         ],
-        "next": "culprit doctor mssql-demo",
+        "next": null,
         "status": "info",
         "takeaway": "Query Store covers the last 5 hours: 16 queries, 13 with plans.",
         "title": "Query statistics"
@@ -1392,7 +1392,7 @@
         "items": [],
         "key": "db-time",
         "metrics": [],
-        "next": "culprit changes mssql-demo-staging",
+        "next": null,
         "status": "unavailable",
         "takeaway": "No query history, so database time isn't measured.",
         "title": "Database time"
@@ -1456,7 +1456,7 @@
             "value": 5.0
           }
         ],
-        "next": "culprit findings mssql-demo-staging",
+        "next": null,
         "status": "bad",
         "takeaway": "6 opportunities, 1 of them high.",
         "title": "Findings"
@@ -1467,7 +1467,7 @@
         "items": [],
         "key": "top-queries",
         "metrics": [],
-        "next": "culprit top mssql-demo-staging",
+        "next": null,
         "status": "unavailable",
         "takeaway": "No query history, so there is no query list.",
         "title": "Top queries"
@@ -1541,7 +1541,7 @@
             "value": 106491.0
           }
         ],
-        "next": "culprit waits mssql-demo-staging",
+        "next": null,
         "status": "info",
         "takeaway": "Largest recorded categories: in-memory contention (77%), then parallel queries (17%).",
         "title": "Where time goes"
@@ -1552,7 +1552,7 @@
         "items": [],
         "key": "now",
         "metrics": [],
-        "next": "culprit live mssql-demo-staging",
+        "next": null,
         "status": "info",
         "takeaway": "Sessions weren't read for this dashboard.",
         "title": "Right now"
@@ -1638,7 +1638,7 @@
             "value": 2.0
           }
         ],
-        "next": "culprit waits mssql-demo-staging",
+        "next": null,
         "status": "bad",
         "takeaway": "Log throughput used against its limit: 66.71%; 7d selected; 60 minutes of resource samples available. Average over 60 minutes of recorded samples; peak 99.6%. At or above 95% of this database's limit in 38% of samples. A warning needs at least 10% of samples near the limit.",
         "title": "Health"
@@ -1649,7 +1649,7 @@
         "items": [],
         "key": "deadlocks",
         "metrics": [],
-        "next": "culprit deadlocks mssql-demo-staging",
+        "next": null,
         "status": "unavailable",
         "takeaway": "The source does not establish deadlock counts for this database. Recorded incidents remain available in deadlock history.",
         "title": "Deadlocks"
@@ -1719,7 +1719,7 @@
             "value": 0.0
           }
         ],
-        "next": "culprit indexes mssql-demo-staging",
+        "next": null,
         "status": "info",
         "takeaway": "One new index is worth a look; 2 indexes can go (27.1 MB).",
         "title": "Indexes"
@@ -1741,7 +1741,7 @@
         "items": [],
         "key": "storage",
         "metrics": [],
-        "next": "culprit waits mssql-demo-staging",
+        "next": null,
         "status": "unavailable",
         "takeaway": "This scan has no storage timings.",
         "title": "Storage"
@@ -1752,7 +1752,7 @@
         "items": [],
         "key": "connections",
         "metrics": [],
-        "next": "culprit waits mssql-demo-staging",
+        "next": null,
         "status": "unavailable",
         "takeaway": "This scan has no connection counters.",
         "title": "Connections"
@@ -1763,7 +1763,7 @@
         "items": [],
         "key": "replication",
         "metrics": [],
-        "next": "culprit waits mssql-demo-staging",
+        "next": null,
         "status": "good",
         "takeaway": "No availability group or geo-replica: nothing can fall behind.",
         "title": "Replication"
@@ -1774,14 +1774,14 @@
         "items": [],
         "key": "failures",
         "metrics": [],
-        "next": "culprit findings mssql-demo-staging",
+        "next": null,
         "status": "unavailable",
         "takeaway": "No query history, so failed runs aren't counted.",
         "title": "Failing queries"
       },
       {
         "detail": "Until they're on, Culprit checks tables, indexes and settings only: no query list, plans or trends.",
-        "fix_sql": "ALTER DATABASE CURRENT SET QUERY_STORE = ON;",
+        "fix_sql": "ALTER DATABASE CURRENT SET QUERY_STORE = ON (OPERATION_MODE = READ_WRITE);",
         "items": [
           {
             "at": null,
@@ -1804,7 +1804,7 @@
             "value": 6.0
           }
         ],
-        "next": "culprit doctor mssql-demo-staging",
+        "next": null,
         "status": "bad",
         "takeaway": "No query history: Query Store is OFF on this database.",
         "title": "Query statistics"
@@ -1852,7 +1852,7 @@
             "value": 0.029722222222222223
           }
         ],
-        "next": "culprit changes mysql-demo",
+        "next": null,
         "status": "info",
         "takeaway": "5 min of database time over the 2 minutes since statistics were reset.",
         "title": "Database time"
@@ -1922,7 +1922,7 @@
             "value": 1.0
           }
         ],
-        "next": "culprit findings mysql-demo",
+        "next": null,
         "status": "bad",
         "takeaway": "13 opportunities; the top ones touch 4 min of database time over the 2 minutes since statistics were reset (84%).",
         "title": "Findings"
@@ -2008,7 +2008,7 @@
             "value": 10.0
           }
         ],
-        "next": "culprit top mysql-demo",
+        "next": null,
         "status": "info",
         "takeaway": "One query is 40% of database time: a read from orders.",
         "title": "Top queries"
@@ -2060,7 +2060,7 @@
             "value": 82095.7673703
           }
         ],
-        "next": "culprit waits mysql-demo",
+        "next": null,
         "status": "info",
         "takeaway": "Largest recorded categories: row access (61%), then disk reads (39%).",
         "title": "Where time goes"
@@ -2071,7 +2071,7 @@
         "items": [],
         "key": "now",
         "metrics": [],
-        "next": "culprit live mysql-demo",
+        "next": null,
         "status": "info",
         "takeaway": "Sessions weren't read for this dashboard.",
         "title": "Right now"
@@ -2201,7 +2201,7 @@
             "value": 0.0
           }
         ],
-        "next": "culprit waits mysql-demo",
+        "next": null,
         "status": "info",
         "takeaway": "11 signals recorded; none has a threshold to grade.",
         "title": "Health"
@@ -2212,7 +2212,7 @@
         "items": [],
         "key": "deadlocks",
         "metrics": [],
-        "next": "culprit deadlocks mysql-demo",
+        "next": null,
         "status": "unavailable",
         "takeaway": "The source does not establish deadlock counts for this database. Recorded incidents remain available in deadlock history.",
         "title": "Deadlocks"
@@ -2271,7 +2271,7 @@
             "value": 1.0
           }
         ],
-        "next": "culprit indexes mysql-demo",
+        "next": null,
         "status": "info",
         "takeaway": "No new indexes needed; 2 existing indexes can go (10.9 MB).",
         "title": "Indexes"
@@ -2358,7 +2358,7 @@
             "value": 0.00460215403164557
           }
         ],
-        "next": "culprit waits mysql-demo",
+        "next": null,
         "status": "info",
         "takeaway": "Recorded storage averages: log writes 5 µs.",
         "title": "Storage"
@@ -2381,7 +2381,7 @@
         ],
         "key": "connections",
         "metrics": [],
-        "next": "culprit waits mysql-demo",
+        "next": null,
         "status": "info",
         "takeaway": "This scan has no count of new connections; the ones in use are below.",
         "title": "Connections"
@@ -2392,7 +2392,7 @@
         "items": [],
         "key": "replication",
         "metrics": [],
-        "next": "culprit waits mysql-demo",
+        "next": null,
         "status": "good",
         "takeaway": "MySQL isn't a replica here and reports none: nothing can fall behind.",
         "title": "Replication"
@@ -2439,7 +2439,7 @@
             "value": 13.0
           }
         ],
-        "next": "culprit findings mysql-demo",
+        "next": null,
         "status": "bad",
         "takeaway": "An update of orders fails 28% of the time (1205 lock wait timeout).",
         "title": "Failing queries"
@@ -2475,7 +2475,7 @@
             "value": 1.0
           }
         ],
-        "next": "culprit doctor mysql-demo",
+        "next": null,
         "status": "watch",
         "takeaway": "performance_schema covers only the 2 minutes since statistics were reset, so the numbers are thin until it has seen more.",
         "title": "Query statistics"
@@ -2523,7 +2523,7 @@
             "value": 4.87542468
           }
         ],
-        "next": "culprit changes pg-demo",
+        "next": null,
         "status": "good",
         "takeaway": "Database time is steady: 3 min over the 5 hours since statistics were reset.",
         "title": "Database time"
@@ -2593,7 +2593,7 @@
             "value": 4.0
           }
         ],
-        "next": "culprit findings pg-demo",
+        "next": null,
         "status": "watch",
         "takeaway": "13 opportunities; the top ones touch 2 min of database time over the 5 hours since statistics were reset (67%).",
         "title": "Findings"
@@ -2679,7 +2679,7 @@
             "value": 19.0
           }
         ],
-        "next": "culprit top pg-demo",
+        "next": null,
         "status": "info",
         "takeaway": "One query is 44% of database time: a read from orders.",
         "title": "Top queries"
@@ -2709,7 +2709,7 @@
             "value": 12553.594992000002
           }
         ],
-        "next": "culprit waits pg-demo",
+        "next": null,
         "status": "info",
         "takeaway": "Largest recorded category: disk reads (100% of recorded totals).",
         "title": "Where time goes"
@@ -2720,7 +2720,7 @@
         "items": [],
         "key": "now",
         "metrics": [],
-        "next": "culprit live pg-demo",
+        "next": null,
         "status": "info",
         "takeaway": "Sessions weren't read for this dashboard.",
         "title": "Right now"
@@ -2850,7 +2850,7 @@
             "value": 0.0
           }
         ],
-        "next": "culprit waits pg-demo",
+        "next": null,
         "status": "info",
         "takeaway": "9 signals recorded; none has a threshold to grade.",
         "title": "Health"
@@ -2868,7 +2868,7 @@
             "value": 1.0
           }
         ],
-        "next": "culprit deadlocks pg-demo",
+        "next": null,
         "status": "info",
         "takeaway": "PostgreSQL counted 1 deadlock in the 4 h 53 min since its statistics were reset; it keeps no details to explain them.",
         "title": "Deadlocks"
@@ -2960,7 +2960,7 @@
             "value": 0.0
           }
         ],
-        "next": "culprit indexes pg-demo",
+        "next": null,
         "status": "watch",
         "takeaway": "3 new indexes would help queries that take 28% of database time; 2 indexes can go (13.6 MB).",
         "title": "Indexes"
@@ -2996,7 +2996,7 @@
             "value": 2.0
           }
         ],
-        "next": "culprit explain pg-demo --query-id 5308963031944094559",
+        "next": null,
         "status": "watch",
         "takeaway": "2 of 8 current query plans have something to fix; a scan reading far more rows than it keeps shows up in 2 plans (28% of database time).",
         "title": "Plans"
@@ -3026,7 +3026,7 @@
             "value": 0.0025107618709221523
           }
         ],
-        "next": "culprit waits pg-demo",
+        "next": null,
         "status": "info",
         "takeaway": "Recorded storage averages: reads average 3 µs.",
         "title": "Storage"
@@ -3049,7 +3049,7 @@
         ],
         "key": "connections",
         "metrics": [],
-        "next": "culprit waits pg-demo",
+        "next": null,
         "status": "info",
         "takeaway": "This scan has no count of new connections; the ones in use are below.",
         "title": "Connections"
@@ -3072,7 +3072,7 @@
         ],
         "key": "replication",
         "metrics": [],
-        "next": "culprit waits pg-demo",
+        "next": null,
         "status": "info",
         "takeaway": "Replication state recorded for 1 copy.",
         "title": "Replication"
@@ -3083,7 +3083,7 @@
         "items": [],
         "key": "failures",
         "metrics": [],
-        "next": "culprit findings pg-demo",
+        "next": null,
         "status": "unavailable",
         "takeaway": "PostgreSQL doesn't count failed runs per statement; its log does (log_min_error_statement).",
         "title": "Failing queries"
@@ -3119,7 +3119,7 @@
             "value": 1.0
           }
         ],
-        "next": "culprit doctor pg-demo",
+        "next": null,
         "status": "good",
         "takeaway": "pg_stat_statements covers the 5 hours since statistics were reset: 19 queries, 12 with plans.",
         "title": "Query statistics"
@@ -3230,7 +3230,7 @@
             "value": 4.0
           }
         ],
-        "next": "culprit findings sqlite-demo",
+        "next": null,
         "status": "bad",
         "takeaway": "5 opportunities; the top ones touch 43.9 s of database time over the 90 minutes the Rails log covers (99%).",
         "title": "Findings"
@@ -3316,7 +3316,7 @@
             "value": 7.0
           }
         ],
-        "next": "culprit top sqlite-demo",
+        "next": null,
         "status": "info",
         "takeaway": "One query is 50% of database time: a read from orders.",
         "title": "Top queries"
@@ -3430,7 +3430,7 @@
             "value": 0.0
           }
         ],
-        "next": "culprit indexes sqlite-demo",
+        "next": null,
         "status": "watch",
         "takeaway": "2 new indexes would help queries that take 99% of database time; 1 index can go (3.5 MB).",
         "title": "Indexes"
@@ -3498,7 +3498,7 @@
         "items": [],
         "key": "failures",
         "metrics": [],
-        "next": "culprit findings sqlite-demo",
+        "next": null,
         "status": "unavailable",
         "takeaway": "The Rails log records how long statements took, not whether they failed.",
         "title": "Failing queries"
@@ -3580,7 +3580,7 @@
             "value": 0.007630272222222222
           }
         ],
-        "next": "culprit changes timescale-demo",
+        "next": null,
         "status": "info",
         "takeaway": "777 ms of database time over the 1 minute since statistics were reset.",
         "title": "Database time"
@@ -3633,7 +3633,7 @@
             "value": 2.0
           }
         ],
-        "next": "culprit findings timescale-demo",
+        "next": null,
         "status": "info",
         "takeaway": "2 opportunities; the top ones touch 767 ms of database time over the 1 minute since statistics were reset (99%).",
         "title": "Findings"
@@ -3697,7 +3697,7 @@
             "value": 3.0
           }
         ],
-        "next": "culprit top timescale-demo",
+        "next": null,
         "status": "info",
         "takeaway": "One query is 99% of database time: a read from sensor_readings.",
         "title": "Top queries"
@@ -3708,7 +3708,7 @@
         "items": [],
         "key": "waits",
         "metrics": [],
-        "next": "culprit waits timescale-demo",
+        "next": null,
         "status": "unavailable",
         "takeaway": "PostgreSQL keeps no history of what sessions wait on.",
         "title": "Where time goes"
@@ -3719,7 +3719,7 @@
         "items": [],
         "key": "now",
         "metrics": [],
-        "next": "culprit live timescale-demo",
+        "next": null,
         "status": "info",
         "takeaway": "Sessions weren't read for this dashboard.",
         "title": "Right now"
@@ -3838,7 +3838,7 @@
             "value": 0.0
           }
         ],
-        "next": "culprit waits timescale-demo",
+        "next": null,
         "status": "info",
         "takeaway": "9 signals recorded; none has a threshold to grade.",
         "title": "Health"
@@ -3856,7 +3856,7 @@
             "value": 0.0
           }
         ],
-        "next": "culprit deadlocks timescale-demo",
+        "next": null,
         "status": "good",
         "takeaway": "No deadlocks counted.",
         "title": "Deadlocks"
@@ -3892,7 +3892,7 @@
             "value": 0.0
           }
         ],
-        "next": "culprit indexes timescale-demo",
+        "next": null,
         "status": "good",
         "takeaway": "No index changes stand out.",
         "title": "Indexes"
@@ -3927,7 +3927,7 @@
         "items": [],
         "key": "storage",
         "metrics": [],
-        "next": "culprit waits timescale-demo",
+        "next": null,
         "status": "unavailable",
         "takeaway": "PostgreSQL times reads and writes only with track_io_timing on.",
         "title": "Storage"
@@ -3950,7 +3950,7 @@
         ],
         "key": "connections",
         "metrics": [],
-        "next": "culprit waits timescale-demo",
+        "next": null,
         "status": "info",
         "takeaway": "This scan has no count of new connections; the ones in use are below.",
         "title": "Connections"
@@ -3961,7 +3961,7 @@
         "items": [],
         "key": "replication",
         "metrics": [],
-        "next": "culprit waits timescale-demo",
+        "next": null,
         "status": "good",
         "takeaway": "No replicas or replication slots: nothing can fall behind or hold WAL back.",
         "title": "Replication"
@@ -3972,7 +3972,7 @@
         "items": [],
         "key": "failures",
         "metrics": [],
-        "next": "culprit findings timescale-demo",
+        "next": null,
         "status": "unavailable",
         "takeaway": "PostgreSQL doesn't count failed runs per statement; its log does (log_min_error_statement).",
         "title": "Failing queries"
@@ -4008,7 +4008,7 @@
             "value": 1.0
           }
         ],
-        "next": "culprit doctor timescale-demo",
+        "next": null,
         "status": "watch",
         "takeaway": "pg_stat_statements covers only the 1 minute since statistics were reset, so the numbers are thin until it has seen more.",
         "title": "Query statistics"
@@ -4054,7 +4054,7 @@
             "value": 0.001489345563782586
           }
         ],
-        "next": "culprit changes yugabyte-demo",
+        "next": null,
         "status": "info",
         "takeaway": "537 ms of database time over the 1 minute since statistics were reset.",
         "title": "Database time"
@@ -4124,7 +4124,7 @@
             "value": 1.0
           }
         ],
-        "next": "culprit findings yugabyte-demo",
+        "next": null,
         "status": "info",
         "takeaway": "4 opportunities; the top ones touch 474 ms of database time over the 1 minute since statistics were reset (88%).",
         "title": "Findings"
@@ -4210,7 +4210,7 @@
             "value": 5.0
           }
         ],
-        "next": "culprit top yugabyte-demo",
+        "next": null,
         "status": "info",
         "takeaway": "One query is 47% of database time: a read from orders.",
         "title": "Top queries"
@@ -4290,7 +4290,7 @@
             "value": 720.0
           }
         ],
-        "next": "culprit waits yugabyte-demo",
+        "next": null,
         "status": "info",
         "takeaway": "Distributed RPCs account for 55% of retained active-task sample weight.",
         "title": "Recorded activity"
@@ -4301,7 +4301,7 @@
         "items": [],
         "key": "now",
         "metrics": [],
-        "next": "culprit live yugabyte-demo",
+        "next": null,
         "status": "info",
         "takeaway": "Sessions weren't read for this dashboard.",
         "title": "Right now"
@@ -4325,7 +4325,7 @@
             "value": 1.0
           }
         ],
-        "next": "culprit waits yugabyte-demo",
+        "next": null,
         "status": "info",
         "takeaway": "Shared resource measurements from 1 node. They do not grade this database's pressure.",
         "title": "Health"
@@ -4372,7 +4372,7 @@
             "value": 0.0
           }
         ],
-        "next": "culprit indexes yugabyte-demo",
+        "next": null,
         "status": "good",
         "takeaway": "No index changes stand out.",
         "title": "Indexes"
@@ -4407,7 +4407,7 @@
         "items": [],
         "key": "storage",
         "metrics": [],
-        "next": "culprit waits yugabyte-demo",
+        "next": null,
         "status": "unavailable",
         "takeaway": "This scan has no storage timings.",
         "title": "Storage"
@@ -4418,7 +4418,7 @@
         "items": [],
         "key": "connections",
         "metrics": [],
-        "next": "culprit waits yugabyte-demo",
+        "next": null,
         "status": "unavailable",
         "takeaway": "This scan has no connection counters.",
         "title": "Connections"
@@ -4429,7 +4429,7 @@
         "items": [],
         "key": "replication",
         "metrics": [],
-        "next": "culprit waits yugabyte-demo",
+        "next": null,
         "status": "unavailable",
         "takeaway": "Raft replica lag was not measured; an empty PostgreSQL replication view cannot establish DocDB replication health.",
         "title": "Replication"
@@ -4492,7 +4492,7 @@
             "value": 25.0
           }
         ],
-        "next": "culprit findings yugabyte-demo",
+        "next": null,
         "status": "info",
         "takeaway": "25 unexpected termination records remain in the native buffer; this is not a failure rate.",
         "title": "Recorded terminations"
@@ -4528,7 +4528,7 @@
             "value": 3.0
           }
         ],
-        "next": "culprit doctor yugabyte-demo",
+        "next": null,
         "status": "watch",
         "takeaway": "YSQL pg_stat_statements (node 3d2d9e10555b4ae2a683a8402505e416) covers only the 1 minute since statistics were reset, so the numbers are thin until it has seen more.",
         "title": "Query statistics"

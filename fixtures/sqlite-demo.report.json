@@ -147,7 +147,59 @@
       },
       "fix": {
         "cost": null,
-        "sql": "CREATE INDEX IF NOT EXISTS \"main\".\"ix_orders_customer_id\"\n    ON \"orders\" (\"customer_id\");\n-- SQLite builds an index under the database's write lock: writers wait until it finishes.",
+        "sql": {
+          "kind": "advice",
+          "parts": [
+            {
+              "kind": "product",
+              "text": "CREATE "
+            },
+            {
+              "kind": "product",
+              "text": "INDEX IF NOT EXISTS "
+            },
+            {
+              "kind": "schema-object",
+              "name": "main",
+              "quote": "engine"
+            },
+            {
+              "kind": "product",
+              "text": "."
+            },
+            {
+              "kind": "schema-object",
+              "name": "ix_orders_customer_id",
+              "quote": "engine"
+            },
+            {
+              "kind": "product",
+              "text": "\n    ON "
+            },
+            {
+              "kind": "schema-object",
+              "name": "orders",
+              "quote": "engine"
+            },
+            {
+              "kind": "product",
+              "text": " ("
+            },
+            {
+              "kind": "schema-object",
+              "name": "customer_id",
+              "quote": "engine"
+            },
+            {
+              "kind": "product",
+              "text": ")"
+            },
+            {
+              "kind": "product",
+              "text": ";\n-- SQLite builds an index under the database's write lock: writers wait until it finishes."
+            }
+          ]
+        },
         "summary": "Index the foreign key column on main.orders."
       },
       "id": "unindexed-fk:main.orders(customer_id)",
@@ -261,7 +313,59 @@
       },
       "fix": {
         "cost": null,
-        "sql": "CREATE INDEX IF NOT EXISTS \"main\".\"ix_order_items_product_id\"\n    ON \"order_items\" (\"product_id\");\n-- SQLite builds an index under the database's write lock: writers wait until it finishes.",
+        "sql": {
+          "kind": "advice",
+          "parts": [
+            {
+              "kind": "product",
+              "text": "CREATE "
+            },
+            {
+              "kind": "product",
+              "text": "INDEX IF NOT EXISTS "
+            },
+            {
+              "kind": "schema-object",
+              "name": "main",
+              "quote": "engine"
+            },
+            {
+              "kind": "product",
+              "text": "."
+            },
+            {
+              "kind": "schema-object",
+              "name": "ix_order_items_product_id",
+              "quote": "engine"
+            },
+            {
+              "kind": "product",
+              "text": "\n    ON "
+            },
+            {
+              "kind": "schema-object",
+              "name": "order_items",
+              "quote": "engine"
+            },
+            {
+              "kind": "product",
+              "text": " ("
+            },
+            {
+              "kind": "schema-object",
+              "name": "product_id",
+              "quote": "engine"
+            },
+            {
+              "kind": "product",
+              "text": ")"
+            },
+            {
+              "kind": "product",
+              "text": ";\n-- SQLite builds an index under the database's write lock: writers wait until it finishes."
+            }
+          ]
+        },
         "summary": "Index the foreign key column on main.order_items."
       },
       "id": "unindexed-fk:main.order_items(product_id)",
@@ -351,7 +455,33 @@
       },
       "fix": {
         "cost": "Frees 3.5 MB.",
-        "sql": "DROP INDEX IF EXISTS \"main\".\"ix_orders_status_again\";",
+        "sql": {
+          "kind": "advice",
+          "parts": [
+            {
+              "kind": "product",
+              "text": "DROP INDEX IF EXISTS "
+            },
+            {
+              "kind": "schema-object",
+              "name": "main",
+              "quote": "engine"
+            },
+            {
+              "kind": "product",
+              "text": "."
+            },
+            {
+              "kind": "schema-object",
+              "name": "ix_orders_status_again",
+              "quote": "engine"
+            },
+            {
+              "kind": "product",
+              "text": ";"
+            }
+          ]
+        },
         "summary": "Drop ix_orders_status_again and keep ix_orders_status."
       },
       "id": "duplicate-index:main.orders.ix_orders_status_again",
@@ -413,7 +543,15 @@
       },
       "fix": {
         "cost": "ANALYZE reads every index once and holds the write lock while it stores the results: on a large file, run it when writes are quiet.",
-        "sql": "ANALYZE;",
+        "sql": {
+          "kind": "advice",
+          "parts": [
+            {
+              "kind": "product",
+              "text": "ANALYZE;"
+            }
+          ]
+        },
         "summary": "Run ANALYZE once, then PRAGMA optimize from time to time (when a connection closes is the usual place): it re-analyzes only what changed."
       },
       "id": "config:sqlite-statistics",
@@ -455,7 +593,15 @@
       "confidence": "high",
       "fix": {
         "cost": "VACUUM holds the write lock for its whole run and can need up to twice the original file's size in free disk space.",
-        "sql": "PRAGMA auto_vacuum = INCREMENTAL;\nVACUUM;",
+        "sql": {
+          "kind": "advice",
+          "parts": [
+            {
+              "kind": "product",
+              "text": "PRAGMA auto_vacuum = INCREMENTAL;\nVACUUM;"
+            }
+          ]
+        },
         "summary": "VACUUM rewrites the file without its free pages. To give space back after large deletes from then on, switch auto_vacuum to INCREMENTAL first (it takes effect with that VACUUM) and run PRAGMA incremental_vacuum when convenient."
       },
       "id": "config:sqlite-free-pages",
@@ -629,11 +775,7 @@
         "identical complete caveats are shown once"
       ]
     },
-    "previous_analyzer": {
-      "component": "culprit-checks",
-      "revision": null,
-      "version": "0.6.4"
-    }
+    "previous_analyzer": null
   },
   "refinement": [
     {
@@ -1911,7 +2053,49 @@
                   "area": "index",
                   "detail": "No index on orders fits this join, so SQLite builds one on customer_id for each run and throws it away.",
                   "fix": "Create that index once, so the work happens one time instead of on every run.",
-                  "fix_sql": "CREATE INDEX IF NOT EXISTS \"ix_orders_customer_id\"\n    ON \"orders\" (\"customer_id\");\n-- SQLite builds an index under the database's write lock: writers wait until it finishes.",
+                  "fix_sql": {
+                    "parts": [
+                      {
+                        "kind": "product",
+                        "text": "CREATE "
+                      },
+                      {
+                        "kind": "product",
+                        "text": "INDEX IF NOT EXISTS "
+                      },
+                      {
+                        "kind": "schema-object",
+                        "name": "ix_orders_customer_id",
+                        "quote": "engine"
+                      },
+                      {
+                        "kind": "product",
+                        "text": "\n    ON "
+                      },
+                      {
+                        "kind": "schema-object",
+                        "name": "orders",
+                        "quote": "engine"
+                      },
+                      {
+                        "kind": "product",
+                        "text": " ("
+                      },
+                      {
+                        "kind": "schema-object",
+                        "name": "customer_id",
+                        "quote": "engine"
+                      },
+                      {
+                        "kind": "product",
+                        "text": ")"
+                      },
+                      {
+                        "kind": "product",
+                        "text": ";\n-- SQLite builds an index under the database's write lock: writers wait until it finishes."
+                      }
+                    ]
+                  },
                   "fixed_weight": true,
                   "impact": 1.0,
                   "nodes": [
@@ -2707,7 +2891,7 @@
               "value": {
                 "arguments": {
                   "of": {
-                    "kind": "text",
+                    "kind": "keyword",
                     "value": "database"
                   },
                   "share": {
@@ -2800,63 +2984,903 @@
       {
         "items": [
           {
-            "sql": "CREATE TABLE \"main\".\"customers\" (\n  \"id\" INTEGER NOT NULL,\n  \"email\" TEXT NOT NULL,\n  \"region\" TEXT NOT NULL,\n  \"created_at\" TEXT NOT NULL\n);"
+            "sql": {
+              "kind": "advice",
+              "parts": [
+                {
+                  "kind": "product",
+                  "text": "CREATE TABLE "
+                },
+                {
+                  "kind": "schema-object",
+                  "name": "main",
+                  "quote": "strict"
+                },
+                {
+                  "kind": "product",
+                  "text": "."
+                },
+                {
+                  "kind": "schema-object",
+                  "name": "customers",
+                  "quote": "strict"
+                },
+                {
+                  "kind": "product",
+                  "text": " (\n"
+                },
+                {
+                  "kind": "product",
+                  "text": "  "
+                },
+                {
+                  "kind": "schema-object",
+                  "name": "id",
+                  "quote": "strict"
+                },
+                {
+                  "kind": "product",
+                  "text": " "
+                },
+                {
+                  "kind": "user-expression",
+                  "text": "INTEGER"
+                },
+                {
+                  "kind": "product",
+                  "text": " "
+                },
+                {
+                  "kind": "product",
+                  "text": "NOT NULL"
+                },
+                {
+                  "kind": "product",
+                  "text": ",\n"
+                },
+                {
+                  "kind": "product",
+                  "text": "  "
+                },
+                {
+                  "kind": "schema-object",
+                  "name": "email",
+                  "quote": "strict"
+                },
+                {
+                  "kind": "product",
+                  "text": " "
+                },
+                {
+                  "kind": "user-expression",
+                  "text": "TEXT"
+                },
+                {
+                  "kind": "product",
+                  "text": " "
+                },
+                {
+                  "kind": "product",
+                  "text": "NOT NULL"
+                },
+                {
+                  "kind": "product",
+                  "text": ",\n"
+                },
+                {
+                  "kind": "product",
+                  "text": "  "
+                },
+                {
+                  "kind": "schema-object",
+                  "name": "region",
+                  "quote": "strict"
+                },
+                {
+                  "kind": "product",
+                  "text": " "
+                },
+                {
+                  "kind": "user-expression",
+                  "text": "TEXT"
+                },
+                {
+                  "kind": "product",
+                  "text": " "
+                },
+                {
+                  "kind": "product",
+                  "text": "NOT NULL"
+                },
+                {
+                  "kind": "product",
+                  "text": ",\n"
+                },
+                {
+                  "kind": "product",
+                  "text": "  "
+                },
+                {
+                  "kind": "schema-object",
+                  "name": "created_at",
+                  "quote": "strict"
+                },
+                {
+                  "kind": "product",
+                  "text": " "
+                },
+                {
+                  "kind": "user-expression",
+                  "text": "TEXT"
+                },
+                {
+                  "kind": "product",
+                  "text": " "
+                },
+                {
+                  "kind": "product",
+                  "text": "NOT NULL"
+                },
+                {
+                  "kind": "product",
+                  "text": "\n)"
+                },
+                {
+                  "kind": "product",
+                  "text": ";"
+                }
+              ]
+            }
           }
         ],
         "original": false,
         "schema": "main",
-        "table": "customers",
-        "text": "CREATE TABLE \"main\".\"customers\" (\n  \"id\" INTEGER NOT NULL,\n  \"email\" TEXT NOT NULL,\n  \"region\" TEXT NOT NULL,\n  \"created_at\" TEXT NOT NULL\n);"
+        "table": "customers"
       },
       {
         "items": [
           {
-            "sql": "CREATE TABLE \"main\".\"import_staging\" (\n  \"id\" INTEGER NOT NULL,\n  \"payload\" TEXT NOT NULL\n);"
+            "sql": {
+              "kind": "advice",
+              "parts": [
+                {
+                  "kind": "product",
+                  "text": "CREATE TABLE "
+                },
+                {
+                  "kind": "schema-object",
+                  "name": "main",
+                  "quote": "strict"
+                },
+                {
+                  "kind": "product",
+                  "text": "."
+                },
+                {
+                  "kind": "schema-object",
+                  "name": "import_staging",
+                  "quote": "strict"
+                },
+                {
+                  "kind": "product",
+                  "text": " (\n"
+                },
+                {
+                  "kind": "product",
+                  "text": "  "
+                },
+                {
+                  "kind": "schema-object",
+                  "name": "id",
+                  "quote": "strict"
+                },
+                {
+                  "kind": "product",
+                  "text": " "
+                },
+                {
+                  "kind": "user-expression",
+                  "text": "INTEGER"
+                },
+                {
+                  "kind": "product",
+                  "text": " "
+                },
+                {
+                  "kind": "product",
+                  "text": "NOT NULL"
+                },
+                {
+                  "kind": "product",
+                  "text": ",\n"
+                },
+                {
+                  "kind": "product",
+                  "text": "  "
+                },
+                {
+                  "kind": "schema-object",
+                  "name": "payload",
+                  "quote": "strict"
+                },
+                {
+                  "kind": "product",
+                  "text": " "
+                },
+                {
+                  "kind": "user-expression",
+                  "text": "TEXT"
+                },
+                {
+                  "kind": "product",
+                  "text": " "
+                },
+                {
+                  "kind": "product",
+                  "text": "NOT NULL"
+                },
+                {
+                  "kind": "product",
+                  "text": "\n)"
+                },
+                {
+                  "kind": "product",
+                  "text": ";"
+                }
+              ]
+            }
           }
         ],
         "original": false,
         "schema": "main",
-        "table": "import_staging",
-        "text": "CREATE TABLE \"main\".\"import_staging\" (\n  \"id\" INTEGER NOT NULL,\n  \"payload\" TEXT NOT NULL\n);"
+        "table": "import_staging"
       },
       {
         "items": [
           {
-            "sql": "CREATE TABLE \"main\".\"order_items\" (\n  \"order_id\" INTEGER NOT NULL,\n  \"product_id\" INTEGER NOT NULL,\n  \"quantity\" INTEGER NOT NULL,\n  CONSTRAINT \"sqlite_autoindex_order_items_1\" PRIMARY KEY (\"order_id\", \"product_id\"),\n  CONSTRAINT \"order_items_fk_0\" FOREIGN KEY (\"product_id\") REFERENCES \"main\".\"products\" (\"id\"),\n  CONSTRAINT \"order_items_fk_1\" FOREIGN KEY (\"order_id\") REFERENCES \"main\".\"orders\" (\"id\")\n);"
+            "sql": {
+              "kind": "advice",
+              "parts": [
+                {
+                  "kind": "product",
+                  "text": "CREATE TABLE "
+                },
+                {
+                  "kind": "schema-object",
+                  "name": "main",
+                  "quote": "strict"
+                },
+                {
+                  "kind": "product",
+                  "text": "."
+                },
+                {
+                  "kind": "schema-object",
+                  "name": "order_items",
+                  "quote": "strict"
+                },
+                {
+                  "kind": "product",
+                  "text": " (\n"
+                },
+                {
+                  "kind": "product",
+                  "text": "  "
+                },
+                {
+                  "kind": "schema-object",
+                  "name": "order_id",
+                  "quote": "strict"
+                },
+                {
+                  "kind": "product",
+                  "text": " "
+                },
+                {
+                  "kind": "user-expression",
+                  "text": "INTEGER"
+                },
+                {
+                  "kind": "product",
+                  "text": " "
+                },
+                {
+                  "kind": "product",
+                  "text": "NOT NULL"
+                },
+                {
+                  "kind": "product",
+                  "text": ",\n"
+                },
+                {
+                  "kind": "product",
+                  "text": "  "
+                },
+                {
+                  "kind": "schema-object",
+                  "name": "product_id",
+                  "quote": "strict"
+                },
+                {
+                  "kind": "product",
+                  "text": " "
+                },
+                {
+                  "kind": "user-expression",
+                  "text": "INTEGER"
+                },
+                {
+                  "kind": "product",
+                  "text": " "
+                },
+                {
+                  "kind": "product",
+                  "text": "NOT NULL"
+                },
+                {
+                  "kind": "product",
+                  "text": ",\n"
+                },
+                {
+                  "kind": "product",
+                  "text": "  "
+                },
+                {
+                  "kind": "schema-object",
+                  "name": "quantity",
+                  "quote": "strict"
+                },
+                {
+                  "kind": "product",
+                  "text": " "
+                },
+                {
+                  "kind": "user-expression",
+                  "text": "INTEGER"
+                },
+                {
+                  "kind": "product",
+                  "text": " "
+                },
+                {
+                  "kind": "product",
+                  "text": "NOT NULL"
+                },
+                {
+                  "kind": "product",
+                  "text": ",\n"
+                },
+                {
+                  "kind": "product",
+                  "text": "  CONSTRAINT "
+                },
+                {
+                  "kind": "schema-object",
+                  "name": "sqlite_autoindex_order_items_1",
+                  "quote": "strict"
+                },
+                {
+                  "kind": "product",
+                  "text": " PRIMARY KEY ("
+                },
+                {
+                  "kind": "schema-object",
+                  "name": "order_id",
+                  "quote": "strict"
+                },
+                {
+                  "kind": "product",
+                  "text": ", "
+                },
+                {
+                  "kind": "schema-object",
+                  "name": "product_id",
+                  "quote": "strict"
+                },
+                {
+                  "kind": "product",
+                  "text": ")"
+                },
+                {
+                  "kind": "product",
+                  "text": ",\n"
+                },
+                {
+                  "kind": "product",
+                  "text": "  CONSTRAINT "
+                },
+                {
+                  "kind": "schema-object",
+                  "name": "order_items_fk_0",
+                  "quote": "strict"
+                },
+                {
+                  "kind": "product",
+                  "text": " FOREIGN KEY ("
+                },
+                {
+                  "kind": "schema-object",
+                  "name": "product_id",
+                  "quote": "strict"
+                },
+                {
+                  "kind": "product",
+                  "text": ") REFERENCES "
+                },
+                {
+                  "kind": "schema-object",
+                  "name": "main",
+                  "quote": "strict"
+                },
+                {
+                  "kind": "product",
+                  "text": "."
+                },
+                {
+                  "kind": "schema-object",
+                  "name": "products",
+                  "quote": "strict"
+                },
+                {
+                  "kind": "product",
+                  "text": " ("
+                },
+                {
+                  "kind": "schema-object",
+                  "name": "id",
+                  "quote": "strict"
+                },
+                {
+                  "kind": "product",
+                  "text": ")"
+                },
+                {
+                  "kind": "product",
+                  "text": ",\n"
+                },
+                {
+                  "kind": "product",
+                  "text": "  CONSTRAINT "
+                },
+                {
+                  "kind": "schema-object",
+                  "name": "order_items_fk_1",
+                  "quote": "strict"
+                },
+                {
+                  "kind": "product",
+                  "text": " FOREIGN KEY ("
+                },
+                {
+                  "kind": "schema-object",
+                  "name": "order_id",
+                  "quote": "strict"
+                },
+                {
+                  "kind": "product",
+                  "text": ") REFERENCES "
+                },
+                {
+                  "kind": "schema-object",
+                  "name": "main",
+                  "quote": "strict"
+                },
+                {
+                  "kind": "product",
+                  "text": "."
+                },
+                {
+                  "kind": "schema-object",
+                  "name": "orders",
+                  "quote": "strict"
+                },
+                {
+                  "kind": "product",
+                  "text": " ("
+                },
+                {
+                  "kind": "schema-object",
+                  "name": "id",
+                  "quote": "strict"
+                },
+                {
+                  "kind": "product",
+                  "text": ")"
+                },
+                {
+                  "kind": "product",
+                  "text": "\n)"
+                },
+                {
+                  "kind": "product",
+                  "text": ";"
+                }
+              ]
+            }
           }
         ],
         "original": false,
         "schema": "main",
-        "table": "order_items",
-        "text": "CREATE TABLE \"main\".\"order_items\" (\n  \"order_id\" INTEGER NOT NULL,\n  \"product_id\" INTEGER NOT NULL,\n  \"quantity\" INTEGER NOT NULL,\n  CONSTRAINT \"sqlite_autoindex_order_items_1\" PRIMARY KEY (\"order_id\", \"product_id\"),\n  CONSTRAINT \"order_items_fk_0\" FOREIGN KEY (\"product_id\") REFERENCES \"main\".\"products\" (\"id\"),\n  CONSTRAINT \"order_items_fk_1\" FOREIGN KEY (\"order_id\") REFERENCES \"main\".\"orders\" (\"id\")\n);"
+        "table": "order_items"
       },
       {
         "items": [
           {
-            "sql": "CREATE TABLE \"main\".\"orders\" (\n  \"id\" INTEGER NOT NULL,\n  \"customer_id\" INTEGER NOT NULL,\n  \"status\" TEXT NOT NULL,\n  \"total\" REAL NOT NULL,\n  \"created_at\" TEXT NOT NULL,\n  CONSTRAINT \"orders_fk_0\" FOREIGN KEY (\"customer_id\") REFERENCES \"main\".\"customers\" (\"id\")\n);"
+            "sql": {
+              "kind": "advice",
+              "parts": [
+                {
+                  "kind": "product",
+                  "text": "CREATE TABLE "
+                },
+                {
+                  "kind": "schema-object",
+                  "name": "main",
+                  "quote": "strict"
+                },
+                {
+                  "kind": "product",
+                  "text": "."
+                },
+                {
+                  "kind": "schema-object",
+                  "name": "orders",
+                  "quote": "strict"
+                },
+                {
+                  "kind": "product",
+                  "text": " (\n"
+                },
+                {
+                  "kind": "product",
+                  "text": "  "
+                },
+                {
+                  "kind": "schema-object",
+                  "name": "id",
+                  "quote": "strict"
+                },
+                {
+                  "kind": "product",
+                  "text": " "
+                },
+                {
+                  "kind": "user-expression",
+                  "text": "INTEGER"
+                },
+                {
+                  "kind": "product",
+                  "text": " "
+                },
+                {
+                  "kind": "product",
+                  "text": "NOT NULL"
+                },
+                {
+                  "kind": "product",
+                  "text": ",\n"
+                },
+                {
+                  "kind": "product",
+                  "text": "  "
+                },
+                {
+                  "kind": "schema-object",
+                  "name": "customer_id",
+                  "quote": "strict"
+                },
+                {
+                  "kind": "product",
+                  "text": " "
+                },
+                {
+                  "kind": "user-expression",
+                  "text": "INTEGER"
+                },
+                {
+                  "kind": "product",
+                  "text": " "
+                },
+                {
+                  "kind": "product",
+                  "text": "NOT NULL"
+                },
+                {
+                  "kind": "product",
+                  "text": ",\n"
+                },
+                {
+                  "kind": "product",
+                  "text": "  "
+                },
+                {
+                  "kind": "schema-object",
+                  "name": "status",
+                  "quote": "strict"
+                },
+                {
+                  "kind": "product",
+                  "text": " "
+                },
+                {
+                  "kind": "user-expression",
+                  "text": "TEXT"
+                },
+                {
+                  "kind": "product",
+                  "text": " "
+                },
+                {
+                  "kind": "product",
+                  "text": "NOT NULL"
+                },
+                {
+                  "kind": "product",
+                  "text": ",\n"
+                },
+                {
+                  "kind": "product",
+                  "text": "  "
+                },
+                {
+                  "kind": "schema-object",
+                  "name": "total",
+                  "quote": "strict"
+                },
+                {
+                  "kind": "product",
+                  "text": " "
+                },
+                {
+                  "kind": "user-expression",
+                  "text": "REAL"
+                },
+                {
+                  "kind": "product",
+                  "text": " "
+                },
+                {
+                  "kind": "product",
+                  "text": "NOT NULL"
+                },
+                {
+                  "kind": "product",
+                  "text": ",\n"
+                },
+                {
+                  "kind": "product",
+                  "text": "  "
+                },
+                {
+                  "kind": "schema-object",
+                  "name": "created_at",
+                  "quote": "strict"
+                },
+                {
+                  "kind": "product",
+                  "text": " "
+                },
+                {
+                  "kind": "user-expression",
+                  "text": "TEXT"
+                },
+                {
+                  "kind": "product",
+                  "text": " "
+                },
+                {
+                  "kind": "product",
+                  "text": "NOT NULL"
+                },
+                {
+                  "kind": "product",
+                  "text": ",\n"
+                },
+                {
+                  "kind": "product",
+                  "text": "  CONSTRAINT "
+                },
+                {
+                  "kind": "schema-object",
+                  "name": "orders_fk_0",
+                  "quote": "strict"
+                },
+                {
+                  "kind": "product",
+                  "text": " FOREIGN KEY ("
+                },
+                {
+                  "kind": "schema-object",
+                  "name": "customer_id",
+                  "quote": "strict"
+                },
+                {
+                  "kind": "product",
+                  "text": ") REFERENCES "
+                },
+                {
+                  "kind": "schema-object",
+                  "name": "main",
+                  "quote": "strict"
+                },
+                {
+                  "kind": "product",
+                  "text": "."
+                },
+                {
+                  "kind": "schema-object",
+                  "name": "customers",
+                  "quote": "strict"
+                },
+                {
+                  "kind": "product",
+                  "text": " ("
+                },
+                {
+                  "kind": "schema-object",
+                  "name": "id",
+                  "quote": "strict"
+                },
+                {
+                  "kind": "product",
+                  "text": ")"
+                },
+                {
+                  "kind": "product",
+                  "text": "\n)"
+                },
+                {
+                  "kind": "product",
+                  "text": ";"
+                }
+              ]
+            }
           },
           {
-            "sql": "CREATE INDEX ix_orders_status_again ON orders (status);"
+            "sql": {
+              "kind": "statement",
+              "source": "engine",
+              "text": "CREATE INDEX ix_orders_status_again ON orders (status);"
+            }
           },
           {
-            "sql": "CREATE INDEX ix_orders_status ON orders (status);"
+            "sql": {
+              "kind": "statement",
+              "source": "engine",
+              "text": "CREATE INDEX ix_orders_status ON orders (status);"
+            }
           }
         ],
         "original": false,
         "schema": "main",
-        "table": "orders",
-        "text": "CREATE TABLE \"main\".\"orders\" (\n  \"id\" INTEGER NOT NULL,\n  \"customer_id\" INTEGER NOT NULL,\n  \"status\" TEXT NOT NULL,\n  \"total\" REAL NOT NULL,\n  \"created_at\" TEXT NOT NULL,\n  CONSTRAINT \"orders_fk_0\" FOREIGN KEY (\"customer_id\") REFERENCES \"main\".\"customers\" (\"id\")\n);\n\nCREATE INDEX ix_orders_status_again ON orders (status);\n\nCREATE INDEX ix_orders_status ON orders (status);"
+        "table": "orders"
       },
       {
         "items": [
           {
-            "sql": "CREATE TABLE \"main\".\"products\" (\n  \"id\" INTEGER NOT NULL,\n  \"name\" TEXT NOT NULL,\n  \"price\" REAL NOT NULL\n);"
+            "sql": {
+              "kind": "advice",
+              "parts": [
+                {
+                  "kind": "product",
+                  "text": "CREATE TABLE "
+                },
+                {
+                  "kind": "schema-object",
+                  "name": "main",
+                  "quote": "strict"
+                },
+                {
+                  "kind": "product",
+                  "text": "."
+                },
+                {
+                  "kind": "schema-object",
+                  "name": "products",
+                  "quote": "strict"
+                },
+                {
+                  "kind": "product",
+                  "text": " (\n"
+                },
+                {
+                  "kind": "product",
+                  "text": "  "
+                },
+                {
+                  "kind": "schema-object",
+                  "name": "id",
+                  "quote": "strict"
+                },
+                {
+                  "kind": "product",
+                  "text": " "
+                },
+                {
+                  "kind": "user-expression",
+                  "text": "INTEGER"
+                },
+                {
+                  "kind": "product",
+                  "text": " "
+                },
+                {
+                  "kind": "product",
+                  "text": "NOT NULL"
+                },
+                {
+                  "kind": "product",
+                  "text": ",\n"
+                },
+                {
+                  "kind": "product",
+                  "text": "  "
+                },
+                {
+                  "kind": "schema-object",
+                  "name": "name",
+                  "quote": "strict"
+                },
+                {
+                  "kind": "product",
+                  "text": " "
+                },
+                {
+                  "kind": "user-expression",
+                  "text": "TEXT"
+                },
+                {
+                  "kind": "product",
+                  "text": " "
+                },
+                {
+                  "kind": "product",
+                  "text": "NOT NULL"
+                },
+                {
+                  "kind": "product",
+                  "text": ",\n"
+                },
+                {
+                  "kind": "product",
+                  "text": "  "
+                },
+                {
+                  "kind": "schema-object",
+                  "name": "price",
+                  "quote": "strict"
+                },
+                {
+                  "kind": "product",
+                  "text": " "
+                },
+                {
+                  "kind": "user-expression",
+                  "text": "REAL"
+                },
+                {
+                  "kind": "product",
+                  "text": " "
+                },
+                {
+                  "kind": "product",
+                  "text": "NOT NULL"
+                },
+                {
+                  "kind": "product",
+                  "text": "\n)"
+                },
+                {
+                  "kind": "product",
+                  "text": ";"
+                }
+              ]
+            }
           }
         ],
         "original": false,
         "schema": "main",
-        "table": "products",
-        "text": "CREATE TABLE \"main\".\"products\" (\n  \"id\" INTEGER NOT NULL,\n  \"name\" TEXT NOT NULL,\n  \"price\" REAL NOT NULL\n);"
+        "table": "products"
       }
     ],
     "takeaway": "The top ones touch 43.9 s of database time over the 90 minutes the Rails log covers (99%).",
@@ -2870,7 +3894,7 @@
               "value": {
                 "arguments": {
                   "of": {
-                    "kind": "text",
+                    "kind": "keyword",
                     "value": "database"
                   },
                   "share": {

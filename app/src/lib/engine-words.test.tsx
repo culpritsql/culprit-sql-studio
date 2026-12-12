@@ -1,7 +1,7 @@
 import { test } from "bun:test";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import demo from "../../../fixtures/pg-demo.report.json";
+import demo from "../../../fixtures/demo/pg-demo.report.json";
 import type { Engine } from "../gen/Engine";
 import type { Report } from "../gen/Report";
 import type { Finding } from "../gen/Finding";

@@ -42,7 +42,7 @@ test("automatic finding plan focus follows the finding's explicit flag", () => {
 });
 
 test("saved demo reports retain their query marks, advisor counts and automatic plan focus", async () => {
-  const root = join(import.meta.dir, "../../../fixtures");
+  const root = join(import.meta.dir, "../../../fixtures/demo");
   const paths = [...new Bun.Glob("**/*.report.json").scanSync({ cwd: root })].sort();
   const additionChecks = new Set(["missing-index", "filtered-scan", "unindexed-fk"]);
   const cleanupChecks = new Set(["duplicate-index", "unused-index", "overlapping-index"]);

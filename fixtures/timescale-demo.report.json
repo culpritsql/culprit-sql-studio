@@ -422,7 +422,40 @@
       "confidence": "medium",
       "fix": {
         "cost": null,
-        "sql": "ALTER SYSTEM SET track_io_timing = 'on';\nSELECT pg_reload_conf();",
+        "sql": {
+          "kind": "advice",
+          "parts": [
+            {
+              "kind": "product",
+              "text": "ALTER SYSTEM SET "
+            },
+            {
+              "kind": "schema-object",
+              "name": "track_io_timing",
+              "quote": "engine"
+            },
+            {
+              "kind": "product",
+              "text": " = "
+            },
+            {
+              "kind": "product",
+              "text": "'"
+            },
+            {
+              "kind": "product",
+              "text": "on"
+            },
+            {
+              "kind": "product",
+              "text": "'"
+            },
+            {
+              "kind": "product",
+              "text": ";\nSELECT pg_reload_conf();"
+            }
+          ]
+        },
         "summary": "Turn it on; the overhead is negligible on modern systems. Set track_io_timing to on and reload the configuration (settings marked as needing a restart take effect after one)."
       },
       "id": "config:track_io_timing",
@@ -603,11 +636,7 @@
         "identical complete caveats are shown once"
       ]
     },
-    "previous_analyzer": {
-      "component": "culprit-checks",
-      "revision": null,
-      "version": "0.6.4"
-    }
+    "previous_analyzer": null
   },
   "refinement": [
     {
@@ -7024,7 +7053,7 @@
               "value": {
                 "arguments": {
                   "of": {
-                    "kind": "text",
+                    "kind": "keyword",
                     "value": "database"
                   },
                   "share": {
@@ -7281,19 +7310,131 @@
         ],
         "original": false,
         "schema": "public",
-        "table": "sensor_readings",
-        "text": "-- TimescaleDB manages this table's partitioning, chunks, compression and policies.\n-- The collected column/index metadata is not a complete recreation script.\n-- Export its schema with the TimescaleDB tools before recreating it."
+        "table": "sensor_readings"
       },
       {
         "items": [
           {
-            "sql": "CREATE TABLE \"public\".\"devices\" (\n  \"id\" integer NOT NULL,\n  \"name\" text NOT NULL,\n  CONSTRAINT \"devices_pkey\" PRIMARY KEY (\"id\")\n);"
+            "sql": {
+              "kind": "advice",
+              "parts": [
+                {
+                  "kind": "product",
+                  "text": "CREATE TABLE "
+                },
+                {
+                  "kind": "schema-object",
+                  "name": "public",
+                  "quote": "strict"
+                },
+                {
+                  "kind": "product",
+                  "text": "."
+                },
+                {
+                  "kind": "schema-object",
+                  "name": "devices",
+                  "quote": "strict"
+                },
+                {
+                  "kind": "product",
+                  "text": " (\n"
+                },
+                {
+                  "kind": "product",
+                  "text": "  "
+                },
+                {
+                  "kind": "schema-object",
+                  "name": "id",
+                  "quote": "strict"
+                },
+                {
+                  "kind": "product",
+                  "text": " "
+                },
+                {
+                  "kind": "user-expression",
+                  "text": "integer"
+                },
+                {
+                  "kind": "product",
+                  "text": " "
+                },
+                {
+                  "kind": "product",
+                  "text": "NOT NULL"
+                },
+                {
+                  "kind": "product",
+                  "text": ",\n"
+                },
+                {
+                  "kind": "product",
+                  "text": "  "
+                },
+                {
+                  "kind": "schema-object",
+                  "name": "name",
+                  "quote": "strict"
+                },
+                {
+                  "kind": "product",
+                  "text": " "
+                },
+                {
+                  "kind": "user-expression",
+                  "text": "text"
+                },
+                {
+                  "kind": "product",
+                  "text": " "
+                },
+                {
+                  "kind": "product",
+                  "text": "NOT NULL"
+                },
+                {
+                  "kind": "product",
+                  "text": ",\n"
+                },
+                {
+                  "kind": "product",
+                  "text": "  CONSTRAINT "
+                },
+                {
+                  "kind": "schema-object",
+                  "name": "devices_pkey",
+                  "quote": "strict"
+                },
+                {
+                  "kind": "product",
+                  "text": " PRIMARY KEY ("
+                },
+                {
+                  "kind": "schema-object",
+                  "name": "id",
+                  "quote": "strict"
+                },
+                {
+                  "kind": "product",
+                  "text": ")"
+                },
+                {
+                  "kind": "product",
+                  "text": "\n)"
+                },
+                {
+                  "kind": "product",
+                  "text": ";"
+                }
+              ]
+            }
           }
         ],
         "original": false,
         "schema": "public",
-        "table": "devices",
-        "text": "CREATE TABLE \"public\".\"devices\" (\n  \"id\" integer NOT NULL,\n  \"name\" text NOT NULL,\n  CONSTRAINT \"devices_pkey\" PRIMARY KEY (\"id\")\n);"
+        "table": "devices"
       }
     ],
     "takeaway": "The top ones touch 767 ms of database time over the 1 minute since statistics were reset (99%).",
@@ -7307,7 +7448,7 @@
               "value": {
                 "arguments": {
                   "of": {
-                    "kind": "text",
+                    "kind": "keyword",
                     "value": "database"
                   },
                   "share": {

@@ -275,7 +275,7 @@ brief:
 
     ## What to do in the codebase
 
-    The fix is upkeep of the database, not a change to the application's code: run it against the database outside busy hours, and if the fix says to repeat it, do that where this project runs its recurring database work (a scheduled job). After any change is live, run `culprit scan sqlite-demo` and check `config:sqlite-free-pages` the way *How to verify* says.
+    The upkeep in the fix's SQL isn't a change to the application's code: run it against the database outside busy hours, and if the fix says to repeat it, do that where this project runs its recurring database work (a scheduled job). After any change is live, run `culprit scan sqlite-demo` and check `config:sqlite-free-pages` the way *How to verify* says.
 
 === plan c1b0de997fac4faa
 no insights

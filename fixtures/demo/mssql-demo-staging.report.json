@@ -1,0 +1,5804 @@
+{
+  "assessments": [
+    {
+      "check": "missing-index",
+      "reason": null,
+      "status": "assessed",
+      "title": "Missing indexes"
+    },
+    {
+      "check": "filtered-scan",
+      "reason": "QueryPlans was not collected",
+      "status": "unavailable",
+      "title": "Scans an index would avoid"
+    },
+    {
+      "check": "unused-index",
+      "reason": "At least a week of comparable index-usage counters is needed to assess absence of reads.",
+      "status": "insufficient-evidence",
+      "title": "Unused indexes"
+    },
+    {
+      "check": "duplicate-index",
+      "reason": null,
+      "status": "findings",
+      "title": "Duplicate and redundant indexes"
+    },
+    {
+      "check": "unindexed-fk",
+      "reason": null,
+      "status": "findings",
+      "title": "Foreign keys without an index"
+    },
+    {
+      "check": "overlapping-index",
+      "reason": "At least a week of comparable index-usage counters is needed to assess absence of reads.",
+      "status": "insufficient-evidence",
+      "title": "Overlapping indexes"
+    },
+    {
+      "check": "over-indexed",
+      "reason": "Some tables lack the measurements this check needs.",
+      "status": "insufficient-evidence",
+      "title": "Many indexes on write-heavy tables"
+    },
+    {
+      "check": "tuning-advice",
+      "reason": "Query Store is OFF on this database.",
+      "status": "unavailable",
+      "title": "SQL Server's own tuning advice"
+    },
+    {
+      "check": "query-family",
+      "reason": "Query Store is OFF on this database.",
+      "status": "unavailable",
+      "title": "Statements with literals baked in"
+    },
+    {
+      "check": "repeated-request",
+      "reason": "QueryLog was not collected",
+      "status": "unavailable",
+      "title": "Repeated statements within logged requests"
+    },
+    {
+      "check": "heavy-query",
+      "reason": "Query Store is OFF on this database.",
+      "status": "unavailable",
+      "title": "Queries that dominate database time"
+    },
+    {
+      "check": "chatty-query",
+      "reason": "Query Store is OFF on this database.",
+      "status": "unavailable",
+      "title": "Chatty queries"
+    },
+    {
+      "check": "plan-warnings",
+      "reason": "QueryPlans was not collected",
+      "status": "unavailable",
+      "title": "Plan warnings"
+    },
+    {
+      "check": "plan-insights",
+      "reason": "QueryPlans was not collected",
+      "status": "unavailable",
+      "title": "Plan insights"
+    },
+    {
+      "check": "plan-regression",
+      "reason": "Query Store is OFF on this database.",
+      "status": "unavailable",
+      "title": "Plan regressions"
+    },
+    {
+      "check": "regression",
+      "reason": "Query Store is OFF on this database.",
+      "status": "unavailable",
+      "title": "Queries that got slower"
+    },
+    {
+      "check": "unstable-query",
+      "reason": "Query Store is OFF on this database.",
+      "status": "unavailable",
+      "title": "Unstable queries"
+    },
+    {
+      "check": "parameter-sensitive",
+      "reason": "Query Store is OFF on this database.",
+      "status": "unavailable",
+      "title": "Recorded query runtime differences"
+    },
+    {
+      "check": "temp-spill",
+      "reason": "Query Store is OFF on this database.",
+      "status": "unavailable",
+      "title": "Temporary resource work"
+    },
+    {
+      "check": "stale-stats",
+      "reason": null,
+      "status": "assessed",
+      "title": "Stale statistics"
+    },
+    {
+      "check": "heap-table",
+      "reason": null,
+      "status": "assessed",
+      "title": "Large tables without a clustered index"
+    },
+    {
+      "check": "config",
+      "reason": null,
+      "status": "findings",
+      "title": "Configuration"
+    },
+    {
+      "check": "public-endpoint",
+      "reason": "Security and backup posture metadata was not collected in this scan.",
+      "status": "insufficient-evidence",
+      "title": "Public network endpoint enabled"
+    },
+    {
+      "check": "unencrypted-connections",
+      "reason": "Security and backup posture metadata was not collected in this scan.",
+      "status": "insufficient-evidence",
+      "title": "Unencrypted client connections"
+    },
+    {
+      "check": "password-auth-enabled",
+      "reason": "Security and backup posture metadata was not collected in this scan.",
+      "status": "insufficient-evidence",
+      "title": "Password authentication enabled"
+    },
+    {
+      "check": "audit-disabled",
+      "reason": "Security and backup posture metadata was not collected in this scan.",
+      "status": "insufficient-evidence",
+      "title": "Database auditing disabled"
+    },
+    {
+      "check": "backup-retention-short",
+      "reason": "Security and backup posture metadata was not collected in this scan.",
+      "status": "insufficient-evidence",
+      "title": "Short backup retention or stale backup"
+    },
+    {
+      "check": "integrity-check-overdue",
+      "reason": "Security and backup posture metadata was not collected in this scan.",
+      "status": "insufficient-evidence",
+      "title": "Physical integrity check overdue"
+    },
+    {
+      "check": "deadlocks",
+      "reason": "The source does not establish deadlock counts for this database. Recorded incidents remain available in deadlock history.",
+      "status": "insufficient-evidence",
+      "title": "Deadlocks"
+    },
+    {
+      "check": "memory-grant",
+      "reason": "This scan did not record the required source's collection outcome.",
+      "status": "insufficient-evidence",
+      "title": "Recorded memory grant/use imbalance"
+    },
+    {
+      "check": "memory-queue",
+      "reason": "The required pressure measurement was not recorded by this scan.",
+      "status": "insufficient-evidence",
+      "title": "Queries waiting in line for memory"
+    },
+    {
+      "check": "compile-pressure",
+      "reason": "The required pressure measurement was not recorded by this scan.",
+      "status": "insufficient-evidence",
+      "title": "Instance compilation context"
+    },
+    {
+      "check": "compile-queue",
+      "reason": "The required pressure measurement was not recorded by this scan.",
+      "status": "insufficient-evidence",
+      "title": "Compiler admission"
+    },
+    {
+      "check": "compilation-policy",
+      "reason": "This scan did not record the required source's collection outcome.",
+      "status": "insufficient-evidence",
+      "title": "Repeated compilation policy"
+    },
+    {
+      "check": "sync-stats-refresh",
+      "reason": null,
+      "status": "assessed",
+      "title": "Queries stalling on synchronous statistics refresh"
+    },
+    {
+      "check": "worker-pressure",
+      "reason": "The required pressure measurement was not recorded by this scan.",
+      "status": "insufficient-evidence",
+      "title": "Running out of workers or connections"
+    },
+    {
+      "check": "held-cleanup",
+      "reason": "The available evidence does not establish complete coverage of this check.",
+      "status": "insufficient-evidence",
+      "title": "A long open transaction holds cleanup back"
+    },
+    {
+      "check": "network-wait",
+      "reason": "Query Store is OFF on this database.",
+      "status": "unavailable",
+      "title": "Queries with recorded network waits"
+    },
+    {
+      "check": "tier-limit",
+      "reason": "The available evidence does not establish complete coverage of this check.",
+      "status": "findings",
+      "title": "Resource use near the cloud tier's limits"
+    },
+    {
+      "check": "storage-capacity",
+      "reason": "This source was not recorded, was not applicable, or did not expose visible objects. No clean result can be established from its absence.",
+      "status": "insufficient-evidence",
+      "title": "Files and logs near their allocation limits"
+    },
+    {
+      "check": "log-reuse-blocked",
+      "reason": "This source was not recorded, was not applicable, or did not expose visible objects. No clean result can be established from its absence.",
+      "status": "insufficient-evidence",
+      "title": "Transaction log reuse held back near capacity"
+    },
+    {
+      "check": "sequence-capacity",
+      "reason": "This source was not recorded, was not applicable, or did not expose visible objects. No clean result can be established from its absence.",
+      "status": "insufficient-evidence",
+      "title": "Identity and sequence allocation limits"
+    },
+    {
+      "check": "operational-errors",
+      "reason": "This source was not recorded, was not applicable, or did not expose visible objects. No clean result can be established from its absence.",
+      "status": "insufficient-evidence",
+      "title": "Archive, replication and redo failures"
+    },
+    {
+      "check": "failing-query",
+      "reason": "Query Store is OFF on this database.",
+      "status": "unavailable",
+      "title": "Queries that fail or time out"
+    },
+    {
+      "check": "planning-time",
+      "reason": "Query Store is OFF on this database.",
+      "status": "unavailable",
+      "title": "Queries that spend their time being planned"
+    },
+    {
+      "check": "log-volume",
+      "reason": "Query Store is OFF on this database.",
+      "status": "unavailable",
+      "title": "Writes that produce most of the log"
+    },
+    {
+      "check": "lock-time",
+      "reason": "Query Store is OFF on this database.",
+      "status": "unavailable",
+      "title": "Queries with material recorded lock waits"
+    },
+    {
+      "check": "big-result",
+      "reason": "Query Store is OFF on this database.",
+      "status": "unavailable",
+      "title": "Queries that return huge results"
+    },
+    {
+      "check": "hot-rows",
+      "reason": "This scan did not record the required source's collection outcome.",
+      "status": "insufficient-evidence",
+      "title": "Rows that many sessions fight over"
+    },
+    {
+      "check": "lock-escalations",
+      "reason": "This scan did not record the required source's collection outcome.",
+      "status": "insufficient-evidence",
+      "title": "Statements that lock a whole table"
+    },
+    {
+      "check": "last-page-insert",
+      "reason": "This scan did not record the required source's collection outcome.",
+      "status": "insufficient-evidence",
+      "title": "Index page-latch contention"
+    },
+    {
+      "check": "untrusted-constraint",
+      "reason": "This scan did not record the required source's collection outcome.",
+      "status": "insufficient-evidence",
+      "title": "Unvalidated or disabled constraints"
+    },
+    {
+      "check": "large-rows",
+      "reason": "Some tables lack the measurements this check needs.",
+      "status": "insufficient-evidence",
+      "title": "Tables whose rows are mostly large values"
+    },
+    {
+      "check": "slow-storage",
+      "reason": "This scan did not record the required source's collection outcome.",
+      "status": "insufficient-evidence",
+      "title": "Storage that's slow to read or write"
+    },
+    {
+      "check": "connection-churn",
+      "reason": "The available evidence does not establish complete coverage of this check.",
+      "status": "insufficient-evidence",
+      "title": "Applications that connect for every request"
+    },
+    {
+      "check": "replica-lag",
+      "reason": "The available evidence does not establish complete coverage of this check.",
+      "status": "insufficient-evidence",
+      "title": "Replicas that fall behind"
+    },
+    {
+      "check": "last-actual-plans",
+      "reason": "Query Store is OFF on this database.",
+      "status": "unavailable",
+      "title": "Actual plans without re-running queries"
+    }
+  ],
+  "change_capture": {},
+  "findings": [
+    {
+      "actionability": "needs-attention",
+      "category": "configuration",
+      "caveats": [],
+      "check": "tier-limit",
+      "confidence": "high",
+      "facts": {
+        "advice": {
+          "application": "unspecified",
+          "batch_writes_before_capacity_change": true,
+          "diagnostic_cleanup": false,
+          "disappears_after_rescan": false,
+          "disposition": "change",
+          "running_totals_explained": false,
+          "statement_quote": null,
+          "upkeep_on_connection_close": false
+        },
+        "bloat": null,
+        "histogram_columns": [],
+        "index_keys": [],
+        "large_rows": null,
+        "lock_wait": null,
+        "log_write": null,
+        "plan_change": null,
+        "recommended_plan": null,
+        "refine_role": "tier-limit"
+      },
+      "fix": {
+        "cost": null,
+        "sql": null,
+        "summary": "Batch small writes into fewer transactions and avoid row-by-row changes; then consider a tier with more log throughput."
+      },
+      "id": "tier-limit:log-write",
+      "impact": {
+        "db_time_share": null,
+        "label": "near limit 38%",
+        "score": 56.25,
+        "time_ms_per_day": null
+      },
+      "inactive": false,
+      "last_seen": null,
+      "metrics": [
+        {
+          "key": "check.tier_limit.metric.at_limit",
+          "label": "Samples at or above 95%",
+          "text": null,
+          "unit": "ratio",
+          "value": 0.375
+        },
+        {
+          "key": "check.tier_limit.metric.peak",
+          "label": "Peak",
+          "text": null,
+          "unit": "ratio",
+          "value": 0.996
+        }
+      ],
+      "queries": [],
+      "severity": "high",
+      "subject": {
+        "kind": "database",
+        "name": "culprit_demo"
+      },
+      "summary": "Azure caps each tier's log writes. In the last 60 minutes it was at 95% or more of that cap in 38% of the 15-second samples (peak 100%). This is measured resource use, not a share of waits: writes can be throttled at the cap. At the cap, Azure makes requests wait rather than fail, so it shows up as slowness. Samples near the cap alone do not prove throttling or failed requests occurred.",
+      "title": "Log writes reached 95% of the tier's limit in 38% of samples over the last 60 minutes",
+      "verification_basis": "rescan",
+      "verify": [
+        "Re-scan: log writes should stay under 95% for most of the time (the Health strip on Dashboard shows it)."
+      ]
+    },
+    {
+      "actionability": "optional-improvement",
+      "category": "indexes",
+      "caveats": [],
+      "check": "unindexed-fk",
+      "confidence": "high",
+      "facts": {
+        "advice": {
+          "application": "unspecified",
+          "diagnostic_cleanup": false,
+          "disappears_after_rescan": true,
+          "disposition": "change",
+          "running_totals_explained": false,
+          "statement_quote": null,
+          "upkeep_on_connection_close": false
+        },
+        "bloat": null,
+        "catalog_refs": [
+          {
+            "kind": "table",
+            "schema": "shop",
+            "table": "ticket_events"
+          },
+          {
+            "kind": "foreign-key",
+            "name": "fk_ticket_events_ticket",
+            "schema": "shop",
+            "table": "ticket_events"
+          },
+          {
+            "column": "ticket_id",
+            "kind": "column",
+            "schema": "shop",
+            "table": "ticket_events"
+          }
+        ],
+        "explains_elapsed_time": "direct",
+        "fix_kind": "create-index",
+        "histogram_columns": [],
+        "index_advice": "add",
+        "index_keys": [
+          "ticket_id"
+        ],
+        "large_rows": null,
+        "lock_wait": null,
+        "log_write": null,
+        "plan_change": null,
+        "recommended_plan": null,
+        "refine_role": "unindexed-foreign-key"
+      },
+      "fix": {
+        "cost": null,
+        "sql": "CREATE NONCLUSTERED INDEX [IX_ticket_events_ticket_id]\n    ON [shop].[ticket_events] ([ticket_id])\n    WITH (ONLINE = ON);",
+        "summary": "Index the foreign key column on shop.ticket_events."
+      },
+      "id": "unindexed-fk:shop.ticket_events(ticket_id)",
+      "impact": {
+        "db_time_share": null,
+        "label": "800K rows unindexed",
+        "score": 11.806179973983888,
+        "time_ms_per_day": null
+      },
+      "inactive": false,
+      "last_seen": null,
+      "metrics": [
+        {
+          "key": "common.metric.rows_in_table",
+          "label": "Rows in table",
+          "text": null,
+          "unit": "rows",
+          "value": 800000.0
+        },
+        {
+          "key": "check.unindexed_fk.metric.foreign_key",
+          "label": "Foreign key",
+          "text": "fk_ticket_events_ticket",
+          "unit": "text",
+          "value": 0.0
+        }
+      ],
+      "queries": [],
+      "severity": "low",
+      "subject": {
+        "kind": "table",
+        "name": "shop.ticket_events"
+      },
+      "summary": "Deleting a row from shop.support_tickets, or changing its key, makes the database look for matching rows in shop.ticket_events (800K rows) without an index, which means reading the whole table. Queries that load ticket_events rows for one support_tickets row can't seek either.",
+      "title": "ticket_events has no index on ticket_id, its foreign key to support_tickets",
+      "verification_basis": "rescan",
+      "verify": [
+        "Re-scan once the index exists: this finding should be gone, and a delete from shop.support_tickets then finds the rows of shop.ticket_events it checks through the index, not by scanning the table."
+      ]
+    },
+    {
+      "actionability": "optional-improvement",
+      "category": "indexes",
+      "caveats": [
+        "ix_orders_status is narrower, so scans of it read fewer pages. Keep it if a hot query scans it rather than seeking."
+      ],
+      "check": "duplicate-index",
+      "confidence": "medium",
+      "facts": {
+        "advice": {
+          "application": "unspecified",
+          "diagnostic_cleanup": false,
+          "disappears_after_rescan": true,
+          "disposition": "change",
+          "running_totals_explained": false,
+          "statement_quote": null,
+          "upkeep_on_connection_close": false
+        },
+        "bloat": null,
+        "catalog_refs": [
+          {
+            "index": "ix_orders_status",
+            "kind": "index",
+            "schema": "shop",
+            "table": "orders"
+          },
+          {
+            "index": "ix_orders_status_created",
+            "kind": "index",
+            "schema": "shop",
+            "table": "orders"
+          },
+          {
+            "kind": "table",
+            "schema": "shop",
+            "table": "orders"
+          }
+        ],
+        "fix_kind": "drop-index",
+        "histogram_columns": [],
+        "index_advice": "cleanup",
+        "index_keys": [],
+        "large_rows": null,
+        "lock_wait": null,
+        "log_write": null,
+        "plan_change": null,
+        "recommended_plan": null,
+        "table": "shop.orders"
+      },
+      "fix": {
+        "cost": "Frees 26.5 MB.",
+        "sql": "DROP INDEX [ix_orders_status] ON [shop].[orders];",
+        "summary": "Drop ix_orders_status and keep ix_orders_status_created."
+      },
+      "id": "duplicate-index:shop.orders.ix_orders_status",
+      "impact": {
+        "db_time_share": null,
+        "label": "26.5 MB redundant",
+        "score": 8.025886535644531,
+        "time_ms_per_day": null
+      },
+      "inactive": false,
+      "last_seen": null,
+      "metrics": [
+        {
+          "key": "common.metric.size",
+          "label": "Size",
+          "text": null,
+          "unit": "bytes",
+          "value": 27795456.0
+        }
+      ],
+      "queries": [],
+      "severity": "low",
+      "subject": {
+        "kind": "index",
+        "name": "shop.orders.ix_orders_status"
+      },
+      "summary": "ix_orders_status has keys (status) and ix_orders_status_created has keys (status, created_at). Any query that can seek on ix_orders_status can seek on ix_orders_status_created instead. Every write to shop.orders maintains both.",
+      "title": "ix_orders_status is covered by the wider ix_orders_status_created on orders",
+      "verification_basis": "rescan",
+      "verify": [
+        "Re-scan after removing ix_orders_status: this finding should be gone, and ix_orders_status_created should still exist.",
+        "Compare queries on shop.orders over comparable periods before and after the change, under a similar workload: their time per run should stay the same or drop. If a query gets slower, check its plan before keeping the index removed."
+      ]
+    },
+    {
+      "actionability": "optional-improvement",
+      "category": "indexes",
+      "caveats": [],
+      "check": "duplicate-index",
+      "confidence": "high",
+      "facts": {
+        "advice": {
+          "application": "unspecified",
+          "diagnostic_cleanup": false,
+          "disappears_after_rescan": true,
+          "disposition": "change",
+          "running_totals_explained": false,
+          "statement_quote": null,
+          "upkeep_on_connection_close": false
+        },
+        "bloat": null,
+        "catalog_refs": [
+          {
+            "index": "ix_products_sku",
+            "kind": "index",
+            "schema": "shop",
+            "table": "products"
+          },
+          {
+            "index": "uq_products_sku",
+            "kind": "index",
+            "schema": "shop",
+            "table": "products"
+          },
+          {
+            "kind": "table",
+            "schema": "shop",
+            "table": "products"
+          }
+        ],
+        "fix_kind": "drop-index",
+        "histogram_columns": [],
+        "index_advice": "cleanup",
+        "index_keys": [],
+        "large_rows": null,
+        "lock_wait": null,
+        "log_write": null,
+        "plan_change": null,
+        "recommended_plan": null,
+        "table": "shop.products"
+      },
+      "fix": {
+        "cost": "Frees 648 KB.",
+        "sql": "DROP INDEX [ix_products_sku] ON [shop].[products];",
+        "summary": "Drop ix_products_sku and keep uq_products_sku."
+      },
+      "id": "duplicate-index:shop.products.ix_products_sku",
+      "impact": {
+        "db_time_share": null,
+        "label": "648 KB redundant",
+        "score": 8.000617980957031,
+        "time_ms_per_day": null
+      },
+      "inactive": false,
+      "last_seen": null,
+      "metrics": [
+        {
+          "key": "common.metric.size",
+          "label": "Size",
+          "text": null,
+          "unit": "bytes",
+          "value": 663552.0
+        }
+      ],
+      "queries": [],
+      "severity": "low",
+      "subject": {
+        "kind": "index",
+        "name": "shop.products.ix_products_sku"
+      },
+      "summary": "ix_products_sku has keys (sku) and uq_products_sku has keys (sku). They are the same index twice. Every write to shop.products maintains both.",
+      "title": "ix_products_sku duplicates uq_products_sku on products",
+      "verification_basis": "rescan",
+      "verify": [
+        "Re-scan after removing ix_products_sku: this finding should be gone, and uq_products_sku should still exist.",
+        "Compare queries on shop.products over comparable periods before and after the change, under a similar workload: their time per run should stay the same or drop. If a query gets slower, check its plan before keeping the index removed."
+      ]
+    },
+    {
+      "actionability": "optional-improvement",
+      "category": "configuration",
+      "caveats": [],
+      "check": "config",
+      "confidence": "medium",
+      "fix": {
+        "cost": null,
+        "sql": "EXEC sp_configure 'show advanced options', 1;\nRECONFIGURE;\nEXEC sp_configure 'cost threshold for parallelism', 50;\nRECONFIGURE;",
+        "summary": "A common starting point is 50; adjust with your workload. Set cost threshold for parallelism to 50."
+      },
+      "id": "config:cost-threshold-for-parallelism",
+      "impact": {
+        "db_time_share": null,
+        "label": "Setting",
+        "score": 6.4,
+        "time_ms_per_day": null
+      },
+      "inactive": false,
+      "last_seen": null,
+      "metrics": [],
+      "queries": [],
+      "severity": "low",
+      "subject": {
+        "kind": "setting",
+        "name": "cost-threshold-for-parallelism"
+      },
+      "summary": "Even cheap queries go parallel, which wastes CPU on coordination and shows up as CXPACKET/CXCONSUMER waits.",
+      "title": "Cost threshold for parallelism is still the 1990s default of 5",
+      "verification_basis": "rescan",
+      "verify": [
+        "Re-scan once the change has taken effect: this finding is gone."
+      ]
+    },
+    {
+      "actionability": "optional-improvement",
+      "category": "configuration",
+      "caveats": [],
+      "check": "config",
+      "confidence": "medium",
+      "facts": {
+        "bloat": null,
+        "cause": "statistics-capture",
+        "histogram_columns": [],
+        "index_keys": [],
+        "large_rows": null,
+        "lock_wait": null,
+        "log_write": null,
+        "plan_change": null,
+        "recommended_plan": null
+      },
+      "fix": {
+        "cost": null,
+        "sql": "ALTER DATABASE [culprit_demo] SET QUERY_STORE (QUERY_CAPTURE_MODE = AUTO);",
+        "summary": "Switch to automatic capture."
+      },
+      "id": "config:query-store-capture",
+      "impact": {
+        "db_time_share": null,
+        "label": "Setting",
+        "score": 6.4,
+        "time_ms_per_day": null
+      },
+      "inactive": false,
+      "last_seen": null,
+      "metrics": [],
+      "queries": [],
+      "severity": "low",
+      "subject": {
+        "kind": "setting",
+        "name": "query-store-capture"
+      },
+      "summary": "Capture mode ALL keeps statements that ran once or cost nothing. On a busy database they crowd the store, shorten how far back it can look and add overhead; AUTO keeps what matters.",
+      "title": "Query Store records every statement, including one-off ones",
+      "verification_basis": "rescan",
+      "verify": [
+        "Re-scan once the change has taken effect: this finding is gone."
+      ]
+    }
+  ],
+  "index_configuration": [],
+  "indexed_views": [],
+  "locked": [
+    {
+      "check": {
+        "category": "indexes",
+        "description": "Heavy queries whose plan reads a large table in full and keeps only the rows matching a filter that no index supports.",
+        "engines": [
+          "mssql",
+          "postgres",
+          "yugabyte",
+          "mysql"
+        ],
+        "id": "filtered-scan",
+        "requires": [
+          "query-plans"
+        ],
+        "title": "Scans an index would avoid"
+      },
+      "missing": [
+        "query-plans"
+      ]
+    },
+    {
+      "check": {
+        "category": "queries",
+        "description": "Plan-forcing and index recommendations from automatic tuning, forced plans (those that stopped applying, and those that scan where an index added since could seek), Query Store hints that stopped applying, and automatic plan correction left off.",
+        "engines": [
+          "mssql"
+        ],
+        "id": "tuning-advice",
+        "requires": [
+          "query-store"
+        ],
+        "title": "SQL Server's own tuning advice"
+      },
+      "missing": [
+        "query-store"
+      ]
+    },
+    {
+      "check": {
+        "category": "queries",
+        "description": "Repeated SQL shapes correlated by explicit request_id in structured logs. Repetition identifies a caller to inspect; it does not prove an N+1 bug or removable work.",
+        "engines": [
+          "mssql",
+          "postgres",
+          "yugabyte",
+          "mysql",
+          "sqlite"
+        ],
+        "id": "repeated-request",
+        "requires": [
+          "query-log"
+        ],
+        "title": "Repeated statements within logged requests"
+      },
+      "missing": [
+        "query-log"
+      ]
+    },
+    {
+      "check": {
+        "category": "queries",
+        "description": "Implicit conversions, spills, missing join predicates and missing statistics in the plans of heavy queries.",
+        "engines": [
+          "mssql",
+          "postgres",
+          "yugabyte",
+          "mysql"
+        ],
+        "id": "plan-warnings",
+        "requires": [
+          "query-plans"
+        ],
+        "title": "Plan warnings"
+      },
+      "missing": [
+        "query-plans"
+      ]
+    },
+    {
+      "check": {
+        "category": "queries",
+        "description": "Key lookups, functions on filtered columns, leading wildcards, NOT IN, scalar functions, eager spools, misestimates and repeated loops in the plans of queries that matter.",
+        "engines": [
+          "mssql",
+          "postgres",
+          "yugabyte",
+          "mysql",
+          "sqlite"
+        ],
+        "id": "plan-insights",
+        "requires": [
+          "query-plans"
+        ],
+        "title": "Plan insights"
+      },
+      "missing": [
+        "query-plans"
+      ]
+    },
+    {
+      "check": {
+        "category": "queries",
+        "description": "Queries whose current plan is much slower than a plan they used before.",
+        "engines": [
+          "mssql"
+        ],
+        "id": "plan-regression",
+        "requires": [
+          "query-store"
+        ],
+        "title": "Plan regressions"
+      },
+      "missing": [
+        "query-store"
+      ]
+    }
+  ],
+  "performance_counters": [],
+  "provenance": {
+    "analyzer": {
+      "component": "culprit-checks",
+      "revision": null,
+      "version": "0.6.5"
+    },
+    "baselines": [],
+    "collection": null,
+    "extensions": [],
+    "origin": "prepared-report",
+    "pipeline": {
+      "checks": [
+        "missing-index",
+        "filtered-scan",
+        "unused-index",
+        "duplicate-index",
+        "unindexed-fk",
+        "overlapping-index",
+        "over-indexed",
+        "scan-heavy",
+        "tuning-advice",
+        "query-family",
+        "logged-errors",
+        "repeated-request",
+        "heavy-query",
+        "internal-retries",
+        "chatty-query",
+        "plan-warnings",
+        "plan-insights",
+        "plan-regression",
+        "regression",
+        "unstable-query",
+        "parameter-sensitive",
+        "parallel-worker-shortfall",
+        "temp-spill",
+        "clickhouse-health",
+        "stale-stats",
+        "heap-table",
+        "dead-rows",
+        "xid-age",
+        "multixact-age",
+        "config",
+        "public-endpoint",
+        "unencrypted-connections",
+        "password-auth-enabled",
+        "audit-disabled",
+        "backup-retention-short",
+        "integrity-check-overdue",
+        "deadlocks",
+        "memory-grant",
+        "memory-queue",
+        "compile-pressure",
+        "compile-queue",
+        "compilation-policy",
+        "sync-stats-refresh",
+        "worker-pressure",
+        "held-cleanup",
+        "network-wait",
+        "tier-limit",
+        "checkpoint-pressure",
+        "row-lock-waits",
+        "storage-capacity",
+        "log-reuse-blocked",
+        "sequence-capacity",
+        "operational-errors",
+        "cluster-health",
+        "sqlite-wal",
+        "failing-query",
+        "planning-time",
+        "jit-overhead",
+        "log-volume",
+        "lock-time",
+        "big-result",
+        "hot-rows",
+        "lock-escalations",
+        "last-page-insert",
+        "untrusted-constraint",
+        "missing-histogram",
+        "hot-updates",
+        "table-bloat",
+        "large-rows",
+        "slow-storage",
+        "connection-churn",
+        "replica-lag",
+        "last-actual-plans"
+      ],
+      "prepare": [
+        "retained observations are worded for this reader",
+        "measurement context identifies this database and its clock",
+        "observed runtime groups do not establish complete membership",
+        "index availability and maintenance follow the engine",
+        "CTE writes named for their base table",
+        "plans captured before a column changed type",
+        "MySQL's possible keys named with their columns",
+        "plan operators marked with their index's kind",
+        "health counters graded only on the evidence",
+        "MariaDB's lock time unknown where it counts the whole run",
+        "a scan's filter judged by what its runs measured"
+      ],
+      "refine": [
+        "a missing-index request absorbs the scan behind it",
+        "a plan's index request is the finding for its table and key",
+        "a rewrite, not an index, fixes a scan behind a function or wildcard",
+        "a spill explains the big sort",
+        "an index to add covers the foreign key",
+        "an index the engine builds for itself is the foreign key's",
+        "an index to add replaces a histogram",
+        "a regression carries its plan change",
+        "one plan story per query",
+        "a scan that came with a plan change carries the regression",
+        "dead rows are the table's empty space",
+        "updates that aren't HOT explain their WAL",
+        "large values explain the log their writes make",
+        "the plan cache finding carries the compile load",
+        "dead rows absorb the table's stale statistics",
+        "a replication slot's finding carries the cleanup it holds back",
+        "a heavy query another finding explains",
+        "statements that stopped running",
+        "nothing is created for statements that stopped",
+        "statements that ran once",
+        "a table that is gone has nothing to change",
+        "a finding whose statements stopped has nothing to check",
+        "query-driven index changes need measured work",
+        "query evidence leads with absolute cost and period",
+        "names without the database",
+        "identical complete caveats are shown once"
+      ]
+    },
+    "previous_analyzer": null
+  },
+  "snapshot": {
+    "columns": [
+      {
+        "data_type": "int",
+        "default": null,
+        "generated": true,
+        "name": "id",
+        "nullable": false,
+        "ordinal": 1,
+        "schema": "shop",
+        "table": "customers"
+      },
+      {
+        "data_type": "nvarchar(200)",
+        "default": null,
+        "generated": false,
+        "name": "email",
+        "nullable": false,
+        "ordinal": 2,
+        "schema": "shop",
+        "table": "customers"
+      },
+      {
+        "data_type": "nvarchar(100)",
+        "default": null,
+        "generated": false,
+        "name": "name",
+        "nullable": false,
+        "ordinal": 3,
+        "schema": "shop",
+        "table": "customers"
+      },
+      {
+        "data_type": "char(2)",
+        "default": null,
+        "generated": false,
+        "name": "country_code",
+        "nullable": false,
+        "ordinal": 4,
+        "schema": "shop",
+        "table": "customers"
+      },
+      {
+        "data_type": "varchar(20)",
+        "default": null,
+        "generated": false,
+        "name": "segment",
+        "nullable": false,
+        "ordinal": 5,
+        "schema": "shop",
+        "table": "customers"
+      },
+      {
+        "data_type": "datetime2(0)",
+        "default": null,
+        "generated": false,
+        "name": "created_at",
+        "nullable": false,
+        "ordinal": 6,
+        "schema": "shop",
+        "table": "customers"
+      },
+      {
+        "data_type": "bigint",
+        "default": null,
+        "generated": true,
+        "name": "id",
+        "nullable": false,
+        "ordinal": 1,
+        "schema": "shop",
+        "table": "order_items"
+      },
+      {
+        "data_type": "bigint",
+        "default": null,
+        "generated": false,
+        "name": "order_id",
+        "nullable": false,
+        "ordinal": 2,
+        "schema": "shop",
+        "table": "order_items"
+      },
+      {
+        "data_type": "int",
+        "default": null,
+        "generated": false,
+        "name": "product_id",
+        "nullable": false,
+        "ordinal": 3,
+        "schema": "shop",
+        "table": "order_items"
+      },
+      {
+        "data_type": "int",
+        "default": null,
+        "generated": false,
+        "name": "quantity",
+        "nullable": false,
+        "ordinal": 4,
+        "schema": "shop",
+        "table": "order_items"
+      },
+      {
+        "data_type": "decimal(10,2)",
+        "default": null,
+        "generated": false,
+        "name": "unit_price",
+        "nullable": false,
+        "ordinal": 5,
+        "schema": "shop",
+        "table": "order_items"
+      },
+      {
+        "data_type": "bigint",
+        "default": null,
+        "generated": true,
+        "name": "id",
+        "nullable": false,
+        "ordinal": 1,
+        "schema": "shop",
+        "table": "orders"
+      },
+      {
+        "data_type": "int",
+        "default": null,
+        "generated": false,
+        "name": "customer_id",
+        "nullable": false,
+        "ordinal": 2,
+        "schema": "shop",
+        "table": "orders"
+      },
+      {
+        "data_type": "varchar(20)",
+        "default": null,
+        "generated": false,
+        "name": "status",
+        "nullable": false,
+        "ordinal": 3,
+        "schema": "shop",
+        "table": "orders"
+      },
+      {
+        "data_type": "varchar(20)",
+        "default": null,
+        "generated": false,
+        "name": "channel",
+        "nullable": false,
+        "ordinal": 4,
+        "schema": "shop",
+        "table": "orders"
+      },
+      {
+        "data_type": "decimal(12,2)",
+        "default": null,
+        "generated": false,
+        "name": "total",
+        "nullable": false,
+        "ordinal": 5,
+        "schema": "shop",
+        "table": "orders"
+      },
+      {
+        "data_type": "datetime2(0)",
+        "default": null,
+        "generated": false,
+        "name": "created_at",
+        "nullable": false,
+        "ordinal": 6,
+        "schema": "shop",
+        "table": "orders"
+      },
+      {
+        "data_type": "datetime2(0)",
+        "default": null,
+        "generated": false,
+        "name": "shipped_at",
+        "nullable": true,
+        "ordinal": 7,
+        "schema": "shop",
+        "table": "orders"
+      },
+      {
+        "data_type": "int",
+        "default": null,
+        "generated": true,
+        "name": "id",
+        "nullable": false,
+        "ordinal": 1,
+        "schema": "shop",
+        "table": "products"
+      },
+      {
+        "data_type": "varchar(32)",
+        "default": null,
+        "generated": false,
+        "name": "sku",
+        "nullable": false,
+        "ordinal": 2,
+        "schema": "shop",
+        "table": "products"
+      },
+      {
+        "data_type": "nvarchar(200)",
+        "default": null,
+        "generated": false,
+        "name": "name",
+        "nullable": false,
+        "ordinal": 3,
+        "schema": "shop",
+        "table": "products"
+      },
+      {
+        "data_type": "varchar(40)",
+        "default": null,
+        "generated": false,
+        "name": "category",
+        "nullable": false,
+        "ordinal": 4,
+        "schema": "shop",
+        "table": "products"
+      },
+      {
+        "data_type": "decimal(10,2)",
+        "default": null,
+        "generated": false,
+        "name": "price",
+        "nullable": false,
+        "ordinal": 5,
+        "schema": "shop",
+        "table": "products"
+      },
+      {
+        "data_type": "bit",
+        "default": null,
+        "generated": false,
+        "name": "is_active",
+        "nullable": false,
+        "ordinal": 6,
+        "schema": "shop",
+        "table": "products"
+      },
+      {
+        "data_type": "int",
+        "default": null,
+        "generated": true,
+        "name": "id",
+        "nullable": false,
+        "ordinal": 1,
+        "schema": "shop",
+        "table": "support_tickets"
+      },
+      {
+        "data_type": "int",
+        "default": null,
+        "generated": false,
+        "name": "customer_id",
+        "nullable": false,
+        "ordinal": 2,
+        "schema": "shop",
+        "table": "support_tickets"
+      },
+      {
+        "data_type": "tinyint",
+        "default": null,
+        "generated": false,
+        "name": "priority",
+        "nullable": false,
+        "ordinal": 3,
+        "schema": "shop",
+        "table": "support_tickets"
+      },
+      {
+        "data_type": "varchar(20)",
+        "default": null,
+        "generated": false,
+        "name": "status",
+        "nullable": false,
+        "ordinal": 4,
+        "schema": "shop",
+        "table": "support_tickets"
+      },
+      {
+        "data_type": "nvarchar(200)",
+        "default": null,
+        "generated": false,
+        "name": "subject",
+        "nullable": false,
+        "ordinal": 5,
+        "schema": "shop",
+        "table": "support_tickets"
+      },
+      {
+        "data_type": "datetime2(0)",
+        "default": null,
+        "generated": false,
+        "name": "opened_at",
+        "nullable": false,
+        "ordinal": 6,
+        "schema": "shop",
+        "table": "support_tickets"
+      },
+      {
+        "data_type": "datetime2(0)",
+        "default": null,
+        "generated": false,
+        "name": "closed_at",
+        "nullable": true,
+        "ordinal": 7,
+        "schema": "shop",
+        "table": "support_tickets"
+      },
+      {
+        "data_type": "bigint",
+        "default": null,
+        "generated": true,
+        "name": "id",
+        "nullable": false,
+        "ordinal": 1,
+        "schema": "shop",
+        "table": "ticket_events"
+      },
+      {
+        "data_type": "int",
+        "default": null,
+        "generated": false,
+        "name": "ticket_id",
+        "nullable": false,
+        "ordinal": 2,
+        "schema": "shop",
+        "table": "ticket_events"
+      },
+      {
+        "data_type": "varchar(30)",
+        "default": null,
+        "generated": false,
+        "name": "event_type",
+        "nullable": false,
+        "ordinal": 3,
+        "schema": "shop",
+        "table": "ticket_events"
+      },
+      {
+        "data_type": "datetime2(0)",
+        "default": null,
+        "generated": false,
+        "name": "created_at",
+        "nullable": false,
+        "ordinal": 4,
+        "schema": "shop",
+        "table": "ticket_events"
+      },
+      {
+        "data_type": "nvarchar(200)",
+        "default": null,
+        "generated": false,
+        "name": "note",
+        "nullable": true,
+        "ordinal": 5,
+        "schema": "shop",
+        "table": "ticket_events"
+      }
+    ],
+    "connection": "mssql-demo-staging",
+    "constraints": [],
+    "contention_before": null,
+    "deadlocks": {
+      "counted": null,
+      "counted_since": null,
+      "deadlocks": [
+        {
+          "advice_engine": "mssql",
+          "at": "2026-10-11T11:42:17Z",
+          "explanation": "The read finds rows through ix_customers_email and then looks each one up in the table's main index; the write changes the main index first and then ix_customers_email. Each ends up holding the lock the other needs next. It recurs whenever the two statements touch the same rows at the same time.",
+          "fixes": [
+            {
+              "detail": "Add the columns the read needs to ix_customers_email (as INCLUDE columns) so it never touches the main index the write locks. The query's plan in Queries shows the Key Lookup and its output columns.",
+              "finding": null,
+              "kind": "skip-lookup",
+              "messages": {
+                "detail": {
+                  "arguments": {
+                    "index": {
+                      "kind": "text",
+                      "value": "ix_customers_email"
+                    }
+                  },
+                  "key": "core.deadlock.fix.skip_lookup.detail",
+                  "kind": "catalog"
+                },
+                "title": {
+                  "arguments": {},
+                  "key": "core.deadlock.fix.skip_lookup.title",
+                  "kind": "catalog"
+                }
+              },
+              "sql": null,
+              "title": "Make the read skip the lookup"
+            },
+            {
+              "detail": "With READ_COMMITTED_SNAPSHOT on, reads use row versions instead of shared locks, so a read can't be part of this cycle. It costs some tempdb space for the versions.",
+              "finding": "config:read-committed-snapshot",
+              "kind": "read-committed-snapshot",
+              "messages": {
+                "detail": {
+                  "arguments": {},
+                  "key": "core.deadlock.fix.rcsi.detail",
+                  "kind": "catalog"
+                },
+                "title": {
+                  "arguments": {},
+                  "key": "core.deadlock.fix.rcsi.title",
+                  "kind": "catalog"
+                }
+              },
+              "sql": "ALTER DATABASE [culprit_demo] SET READ_COMMITTED_SNAPSHOT ON WITH ROLLBACK IMMEDIATE;",
+              "title": "Let reads stop taking shared locks"
+            },
+            {
+              "detail": "A deadlock victim can be retried safely; the application should catch error 1205 and run the transaction again.",
+              "finding": null,
+              "kind": "retry",
+              "messages": {
+                "detail": {
+                  "arguments": {
+                    "error": {
+                      "kind": "text",
+                      "value": "1205"
+                    }
+                  },
+                  "key": "core.deadlock.fix.retry.detail_error",
+                  "kind": "catalog"
+                },
+                "title": {
+                  "arguments": {},
+                  "key": "core.deadlock.fix.retry.title",
+                  "kind": "catalog"
+                }
+              },
+              "sql": null,
+              "title": "Retry the victim"
+            }
+          ],
+          "headline": "Key-lookup deadlock on shop.customers: a read through ix_customers_email and a write to the same rows took their locks in opposite order; session 61's transaction was rolled back.",
+          "id": "948217a42dfae823",
+          "messages": {
+            "explanation": {
+              "arguments": {
+                "index": {
+                  "kind": "text",
+                  "value": "ix_customers_email"
+                }
+              },
+              "key": "core.deadlock.explanation.key_lookup",
+              "kind": "catalog"
+            },
+            "headline": {
+              "arguments": {
+                "index": {
+                  "kind": "text",
+                  "value": "ix_customers_email"
+                },
+                "table": {
+                  "kind": "text",
+                  "value": "shop.customers"
+                },
+                "victim": {
+                  "kind": "message",
+                  "value": {
+                    "arguments": {
+                      "id": {
+                        "kind": "text",
+                        "value": "61"
+                      }
+                    },
+                    "key": "core.deadlock.participant.session",
+                    "kind": "catalog"
+                  }
+                }
+              },
+              "key": "core.deadlock.headline.key_lookup_victim",
+              "kind": "catalog"
+            }
+          },
+          "objects": [
+            "shop.customers"
+          ],
+          "pattern": "key-lookup",
+          "processes": [
+            {
+              "application": "orders-api",
+              "database": "culprit_demo",
+              "host": "web-1",
+              "id": "process61",
+              "isolation": "read committed",
+              "log_used": 0.0,
+              "login": "app",
+              "procedure": null,
+              "session": "61",
+              "statement": "SELECT id, name, segment FROM shop.customers WHERE email = @P1",
+              "victim": true,
+              "wait_mode": "S"
+            },
+            {
+              "application": "billing",
+              "database": "culprit_demo",
+              "host": "worker-2",
+              "id": "process64",
+              "isolation": "read committed",
+              "log_used": 1240.0,
+              "login": "app",
+              "procedure": null,
+              "session": "64",
+              "statement": "UPDATE shop.customers SET email = @P1 WHERE id = @P2",
+              "victim": false,
+              "wait_mode": "X"
+            }
+          ],
+          "resources": [
+            {
+              "holders": [
+                {
+                  "mode": "X",
+                  "process": "process64"
+                }
+              ],
+              "id": "lock1",
+              "index": "ix_customers_email",
+              "kind": "keylock",
+              "object": "shop.customers",
+              "waiters": [
+                {
+                  "mode": "S",
+                  "process": "process61"
+                }
+              ]
+            },
+            {
+              "holders": [
+                {
+                  "mode": "S",
+                  "process": "process61"
+                }
+              ],
+              "id": "lock2",
+              "index": "PK_customers",
+              "kind": "keylock",
+              "object": "shop.customers",
+              "waiters": [
+                {
+                  "mode": "X",
+                  "process": "process64"
+                }
+              ]
+            }
+          ],
+          "source": "system_health"
+        }
+      ],
+      "note": null,
+      "scope": "server",
+      "since_hours": 6.0,
+      "source": "system_health event files and ring buffer"
+    },
+    "duration_ms": 456.244667,
+    "environment": "staging",
+    "escalations_before": null,
+    "evictions_before": null,
+    "foreign_keys": [
+      {
+        "columns": [
+          "order_id"
+        ],
+        "name": "fk_order_items_order",
+        "ref_columns": [
+          "id"
+        ],
+        "ref_schema": "shop",
+        "ref_table": "orders",
+        "schema": "shop",
+        "table": "order_items"
+      },
+      {
+        "columns": [
+          "product_id"
+        ],
+        "name": "fk_order_items_product",
+        "ref_columns": [
+          "id"
+        ],
+        "ref_schema": "shop",
+        "ref_table": "products",
+        "schema": "shop",
+        "table": "order_items"
+      },
+      {
+        "columns": [
+          "customer_id"
+        ],
+        "name": "fk_orders_customer",
+        "ref_columns": [
+          "id"
+        ],
+        "ref_schema": "shop",
+        "ref_table": "customers",
+        "schema": "shop",
+        "table": "orders"
+      },
+      {
+        "columns": [
+          "customer_id"
+        ],
+        "name": "fk_support_tickets_customer",
+        "ref_columns": [
+          "id"
+        ],
+        "ref_schema": "shop",
+        "ref_table": "customers",
+        "schema": "shop",
+        "table": "support_tickets"
+      },
+      {
+        "columns": [
+          "ticket_id"
+        ],
+        "name": "fk_ticket_events_ticket",
+        "ref_columns": [
+          "id"
+        ],
+        "ref_schema": "shop",
+        "ref_table": "support_tickets",
+        "schema": "shop",
+        "table": "ticket_events"
+      }
+    ],
+    "format": 71,
+    "histograms": null,
+    "id": "20261011T121512.204Z",
+    "identity": {
+      "database": "culprit_demo",
+      "engine": "mssql",
+      "incarnation": null,
+      "location": {
+        "host": "mssql-staging.example.test",
+        "instance": null,
+        "kind": "server",
+        "port": 1433
+      }
+    },
+    "indexes": [
+      {
+        "columns": [
+          "id"
+        ],
+        "contention": null,
+        "counters_since": null,
+        "created_at_latest": null,
+        "definition": null,
+        "filter": null,
+        "has_statistics": null,
+        "include": [],
+        "is_clustered": true,
+        "is_disabled": false,
+        "is_primary_key": true,
+        "is_unique": true,
+        "kind": "clustered",
+        "last_read": "2026-10-11T12:13:36Z",
+        "lookups": 600.0,
+        "maintained": true,
+        "name": "pk_customers",
+        "opclasses": null,
+        "partition_of": null,
+        "reads": 600.0,
+        "scans": 0.0,
+        "schema": "shop",
+        "seeks": 0.0,
+        "size_bytes": 17506304.0,
+        "state": "active",
+        "table": "customers",
+        "writes": 0.0
+      },
+      {
+        "columns": [
+          "email"
+        ],
+        "contention": null,
+        "counters_since": null,
+        "created_at_latest": null,
+        "definition": null,
+        "filter": null,
+        "has_statistics": null,
+        "include": [],
+        "is_clustered": false,
+        "is_disabled": false,
+        "is_primary_key": false,
+        "is_unique": false,
+        "kind": "nonclustered",
+        "last_read": "2026-10-11T12:13:36Z",
+        "lookups": 0.0,
+        "maintained": true,
+        "name": "ix_customers_email",
+        "opclasses": null,
+        "partition_of": null,
+        "reads": 602.0,
+        "scans": 602.0,
+        "schema": "shop",
+        "seeks": 0.0,
+        "size_bytes": 7413760.0,
+        "state": "active",
+        "table": "customers",
+        "writes": 0.0
+      },
+      {
+        "columns": [
+          "id"
+        ],
+        "contention": null,
+        "counters_since": null,
+        "created_at_latest": null,
+        "definition": null,
+        "filter": null,
+        "has_statistics": null,
+        "include": [],
+        "is_clustered": true,
+        "is_disabled": false,
+        "is_primary_key": true,
+        "is_unique": true,
+        "kind": "clustered",
+        "last_read": "2026-10-11T12:13:25Z",
+        "lookups": 0.0,
+        "maintained": true,
+        "name": "pk_products",
+        "opclasses": null,
+        "partition_of": null,
+        "reads": 30000.0,
+        "scans": 0.0,
+        "schema": "shop",
+        "seeks": 30000.0,
+        "size_bytes": 1646592.0,
+        "state": "active",
+        "table": "products",
+        "writes": 0.0
+      },
+      {
+        "columns": [
+          "sku"
+        ],
+        "contention": null,
+        "counters_since": null,
+        "created_at_latest": null,
+        "definition": null,
+        "filter": null,
+        "has_statistics": null,
+        "include": [],
+        "is_clustered": false,
+        "is_disabled": false,
+        "is_primary_key": false,
+        "is_unique": true,
+        "kind": "nonclustered",
+        "last_read": null,
+        "lookups": 0.0,
+        "maintained": true,
+        "name": "uq_products_sku",
+        "opclasses": null,
+        "partition_of": null,
+        "reads": 0.0,
+        "scans": 0.0,
+        "schema": "shop",
+        "seeks": 0.0,
+        "size_bytes": 663552.0,
+        "state": "active",
+        "table": "products",
+        "writes": 0.0
+      },
+      {
+        "columns": [
+          "sku"
+        ],
+        "contention": null,
+        "counters_since": null,
+        "created_at_latest": null,
+        "definition": null,
+        "filter": null,
+        "has_statistics": null,
+        "include": [],
+        "is_clustered": false,
+        "is_disabled": false,
+        "is_primary_key": false,
+        "is_unique": false,
+        "kind": "nonclustered",
+        "last_read": "2026-10-11T12:13:19Z",
+        "lookups": 0.0,
+        "maintained": true,
+        "name": "ix_products_sku",
+        "opclasses": null,
+        "partition_of": null,
+        "reads": 1.0,
+        "scans": 1.0,
+        "schema": "shop",
+        "seeks": 0.0,
+        "size_bytes": 663552.0,
+        "state": "active",
+        "table": "products",
+        "writes": 0.0
+      },
+      {
+        "columns": [
+          "id"
+        ],
+        "contention": null,
+        "counters_since": null,
+        "created_at_latest": null,
+        "definition": null,
+        "filter": null,
+        "has_statistics": null,
+        "include": [],
+        "is_clustered": true,
+        "is_disabled": false,
+        "is_primary_key": true,
+        "is_unique": true,
+        "kind": "clustered",
+        "last_read": "2026-10-11T12:13:40Z",
+        "lookups": 2000.0,
+        "maintained": true,
+        "name": "pk_orders",
+        "opclasses": null,
+        "partition_of": null,
+        "reads": 2150.0,
+        "scans": 150.0,
+        "schema": "shop",
+        "seeks": 0.0,
+        "size_bytes": 62070784.0,
+        "state": "active",
+        "table": "orders",
+        "writes": 0.0
+      },
+      {
+        "columns": [
+          "customer_id",
+          "created_at"
+        ],
+        "contention": null,
+        "counters_since": null,
+        "created_at_latest": null,
+        "definition": null,
+        "filter": null,
+        "has_statistics": null,
+        "include": [],
+        "is_clustered": false,
+        "is_disabled": false,
+        "is_primary_key": false,
+        "is_unique": false,
+        "kind": "nonclustered",
+        "last_read": "2026-10-11T12:13:20Z",
+        "lookups": 0.0,
+        "maintained": true,
+        "name": "ix_orders_customer_id",
+        "opclasses": null,
+        "partition_of": null,
+        "reads": 2000.0,
+        "scans": 0.0,
+        "schema": "shop",
+        "seeks": 2000.0,
+        "size_bytes": 24649728.0,
+        "state": "active",
+        "table": "orders",
+        "writes": 0.0
+      },
+      {
+        "columns": [
+          "status"
+        ],
+        "contention": null,
+        "counters_since": null,
+        "created_at_latest": null,
+        "definition": null,
+        "filter": null,
+        "has_statistics": null,
+        "include": [],
+        "is_clustered": false,
+        "is_disabled": false,
+        "is_primary_key": false,
+        "is_unique": false,
+        "kind": "nonclustered",
+        "last_read": null,
+        "lookups": 0.0,
+        "maintained": true,
+        "name": "ix_orders_status",
+        "opclasses": null,
+        "partition_of": null,
+        "reads": 0.0,
+        "scans": 0.0,
+        "schema": "shop",
+        "seeks": 0.0,
+        "size_bytes": 27795456.0,
+        "state": "active",
+        "table": "orders",
+        "writes": 0.0
+      },
+      {
+        "columns": [
+          "status",
+          "created_at"
+        ],
+        "contention": null,
+        "counters_since": null,
+        "created_at_latest": null,
+        "definition": null,
+        "filter": null,
+        "has_statistics": null,
+        "include": [],
+        "is_clustered": false,
+        "is_disabled": false,
+        "is_primary_key": false,
+        "is_unique": false,
+        "kind": "nonclustered",
+        "last_read": null,
+        "lookups": 0.0,
+        "maintained": true,
+        "name": "ix_orders_status_created",
+        "opclasses": null,
+        "partition_of": null,
+        "reads": 0.0,
+        "scans": 0.0,
+        "schema": "shop",
+        "seeks": 0.0,
+        "size_bytes": 33890304.0,
+        "state": "active",
+        "table": "orders",
+        "writes": 0.0
+      },
+      {
+        "columns": [
+          "channel"
+        ],
+        "contention": null,
+        "counters_since": null,
+        "created_at_latest": null,
+        "definition": null,
+        "filter": null,
+        "has_statistics": null,
+        "include": [],
+        "is_clustered": false,
+        "is_disabled": false,
+        "is_primary_key": false,
+        "is_unique": false,
+        "kind": "nonclustered",
+        "last_read": "2026-10-11T12:13:19Z",
+        "lookups": 0.0,
+        "maintained": true,
+        "name": "ix_orders_by_channel",
+        "opclasses": null,
+        "partition_of": null,
+        "reads": 1.0,
+        "scans": 1.0,
+        "schema": "shop",
+        "seeks": 0.0,
+        "size_bytes": 22290432.0,
+        "state": "active",
+        "table": "orders",
+        "writes": 0.0
+      },
+      {
+        "columns": [
+          "id"
+        ],
+        "contention": null,
+        "counters_since": null,
+        "created_at_latest": null,
+        "definition": null,
+        "filter": null,
+        "has_statistics": null,
+        "include": [],
+        "is_clustered": true,
+        "is_disabled": false,
+        "is_primary_key": true,
+        "is_unique": true,
+        "kind": "clustered",
+        "last_read": "2026-10-11T12:13:44Z",
+        "lookups": 0.0,
+        "maintained": true,
+        "name": "pk_order_items",
+        "opclasses": null,
+        "partition_of": null,
+        "reads": 300.0,
+        "scans": 300.0,
+        "schema": "shop",
+        "seeks": 0.0,
+        "size_bytes": 64495616.0,
+        "state": "active",
+        "table": "order_items",
+        "writes": 0.0
+      },
+      {
+        "columns": [
+          "product_id"
+        ],
+        "contention": null,
+        "counters_since": null,
+        "created_at_latest": null,
+        "definition": null,
+        "filter": null,
+        "has_statistics": null,
+        "include": [],
+        "is_clustered": false,
+        "is_disabled": false,
+        "is_primary_key": false,
+        "is_unique": false,
+        "kind": "nonclustered",
+        "last_read": null,
+        "lookups": 0.0,
+        "maintained": true,
+        "name": "ix_order_items_product_id",
+        "opclasses": null,
+        "partition_of": null,
+        "reads": 0.0,
+        "scans": 0.0,
+        "schema": "shop",
+        "seeks": 0.0,
+        "size_bytes": 27729920.0,
+        "state": "active",
+        "table": "order_items",
+        "writes": 0.0
+      },
+      {
+        "columns": [
+          "id"
+        ],
+        "contention": null,
+        "counters_since": null,
+        "created_at_latest": null,
+        "definition": null,
+        "filter": null,
+        "has_statistics": null,
+        "include": [],
+        "is_clustered": true,
+        "is_disabled": false,
+        "is_primary_key": true,
+        "is_unique": true,
+        "kind": "clustered",
+        "last_read": "2026-10-11T12:13:47Z",
+        "lookups": 2005.0,
+        "maintained": true,
+        "name": "pk_support_tickets",
+        "opclasses": null,
+        "partition_of": null,
+        "reads": 2005.0,
+        "scans": 0.0,
+        "schema": "shop",
+        "seeks": 0.0,
+        "size_bytes": 27992064.0,
+        "state": "active",
+        "table": "support_tickets",
+        "writes": 0.0
+      },
+      {
+        "columns": [
+          "customer_id"
+        ],
+        "contention": null,
+        "counters_since": null,
+        "created_at_latest": null,
+        "definition": null,
+        "filter": null,
+        "has_statistics": null,
+        "include": [],
+        "is_clustered": false,
+        "is_disabled": false,
+        "is_primary_key": false,
+        "is_unique": false,
+        "kind": "nonclustered",
+        "last_read": null,
+        "lookups": 0.0,
+        "maintained": true,
+        "name": "ix_support_tickets_customer_id",
+        "opclasses": null,
+        "partition_of": null,
+        "reads": 0.0,
+        "scans": 0.0,
+        "schema": "shop",
+        "seeks": 0.0,
+        "size_bytes": 4464640.0,
+        "state": "active",
+        "table": "support_tickets",
+        "writes": 0.0
+      },
+      {
+        "columns": [
+          "id"
+        ],
+        "contention": null,
+        "counters_since": null,
+        "created_at_latest": null,
+        "definition": null,
+        "filter": null,
+        "has_statistics": null,
+        "include": [],
+        "is_clustered": true,
+        "is_disabled": false,
+        "is_primary_key": true,
+        "is_unique": true,
+        "kind": "clustered",
+        "last_read": null,
+        "lookups": 0.0,
+        "maintained": true,
+        "name": "pk_ticket_events",
+        "opclasses": null,
+        "partition_of": null,
+        "reads": 0.0,
+        "scans": 0.0,
+        "schema": "shop",
+        "seeks": 0.0,
+        "size_bytes": 39460864.0,
+        "state": "active",
+        "table": "ticket_events",
+        "writes": 0.0
+      },
+      {
+        "columns": [
+          "order_id"
+        ],
+        "contention": null,
+        "counters_since": null,
+        "created_at_latest": null,
+        "definition": null,
+        "filter": null,
+        "has_statistics": null,
+        "include": [],
+        "is_clustered": false,
+        "is_disabled": false,
+        "is_primary_key": false,
+        "is_unique": false,
+        "kind": "nonclustered",
+        "last_read": null,
+        "lookups": null,
+        "maintained": true,
+        "name": "ix_order_items_order_id",
+        "opclasses": null,
+        "partition_of": null,
+        "reads": null,
+        "scans": null,
+        "schema": "shop",
+        "seeks": null,
+        "size_bytes": 27729920.0,
+        "state": "active",
+        "table": "order_items",
+        "writes": null
+      }
+    ],
+    "missing_indexes": [],
+    "notes": [],
+    "observations": [
+      {
+        "body": {
+          "data": "all-read-members",
+          "kind": "index-usage-scope"
+        },
+        "scope": "database",
+        "source": "indexes"
+      }
+    ],
+    "plan_cache": null,
+    "pressure": {
+      "cpus": null,
+      "files": [],
+      "grants": [],
+      "numa_nodes": null,
+      "oldest_transaction": null,
+      "replicas": [],
+      "signals": [
+        {
+          "healthy": "7d selected; 60 minutes of resource samples available. Average over 60 minutes of recorded samples; peak 77.09%. At or above 95% of this database's limit in 0% of samples. A warning needs at least 10% of samples near the limit.",
+          "key": "cpu-use",
+          "label": "CPU used against its limit",
+          "label_message": {
+            "kind": "text",
+            "text": "CPU used against its limit"
+          },
+          "scope": "last-hour",
+          "status": "good",
+          "unit": "percent",
+          "value": 43.00887499999999
+        },
+        {
+          "healthy": "The native source reports I/O utilization against its limit, but does not establish which I/O it accounts for. 7d selected; 60 minutes of resource samples available. Average over 60 minutes of recorded samples; peak 26.25%. At or above 95% of this database's limit in 0% of samples. A warning needs at least 10% of samples near the limit.",
+          "key": "data-io",
+          "label": "Data I/O (accounting unknown)",
+          "label_message": {
+            "kind": "text",
+            "text": "Data I/O (accounting unknown)"
+          },
+          "scope": "last-hour",
+          "status": "info",
+          "unit": "percent",
+          "value": 14.772333333333329
+        },
+        {
+          "healthy": "7d selected; 60 minutes of resource samples available. Average over 60 minutes of recorded samples; peak 99.6%. At or above 95% of this database's limit in 38% of samples. A warning needs at least 10% of samples near the limit.",
+          "key": "log-write-use",
+          "label": "Log throughput used against its limit",
+          "label_message": {
+            "kind": "text",
+            "text": "Log throughput used against its limit"
+          },
+          "scope": "last-hour",
+          "status": "bad",
+          "unit": "percent",
+          "value": 66.7080833333334
+        },
+        {
+          "healthy": "7d selected; 60 minutes of resource samples available. Average over 60 minutes of recorded samples; peak 9.94%. At or above 95% of this database's limit in 0% of samples. A warning needs at least 10% of samples near the limit.",
+          "key": "workers-use",
+          "label": "Worker slots used against their limit",
+          "label_message": {
+            "kind": "text",
+            "text": "Worker slots used against their limit"
+          },
+          "scope": "last-hour",
+          "status": "good",
+          "unit": "percent",
+          "value": 6.413875
+        },
+        {
+          "healthy": "7d selected; 60 minutes of resource samples available. Average over 60 minutes of recorded samples; peak 76%. At or above 95% of this database's limit in 0% of samples. Allocated memory includes cache; a full cache is normal and is not graded as memory pressure.",
+          "key": "memory-use",
+          "label": "Memory allocated against its limit",
+          "label_message": {
+            "kind": "text",
+            "text": "Memory allocated against its limit"
+          },
+          "scope": "last-hour",
+          "status": "info",
+          "unit": "percent",
+          "value": 73.97654166666666
+        }
+      ],
+      "uptime_hours": null
+    },
+    "query_families": [],
+    "resources": [
+      {
+        "at": "2026-10-11T11:00:00Z",
+        "cpu_pct": 35.89,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 11.21,
+        "log_write_pct": 48.41,
+        "measurement": null,
+        "memory_pct": 72.29,
+        "workers_pct": 6.07
+      },
+      {
+        "at": "2026-10-11T11:00:15Z",
+        "cpu_pct": 37.55,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 10.75,
+        "log_write_pct": 47.75,
+        "measurement": null,
+        "memory_pct": 72.15,
+        "workers_pct": 6.0
+      },
+      {
+        "at": "2026-10-11T11:00:30Z",
+        "cpu_pct": 35.15,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 11.31,
+        "log_write_pct": 48.05,
+        "measurement": null,
+        "memory_pct": 75.31,
+        "workers_pct": 5.51
+      },
+      {
+        "at": "2026-10-11T11:00:45Z",
+        "cpu_pct": 38.14,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 15.89,
+        "log_write_pct": 58.01,
+        "measurement": null,
+        "memory_pct": 74.31,
+        "workers_pct": 6.18
+      },
+      {
+        "at": "2026-10-11T11:01:00Z",
+        "cpu_pct": 48.31,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 11.53,
+        "log_write_pct": 58.14,
+        "measurement": null,
+        "memory_pct": 73.16,
+        "workers_pct": 5.81
+      },
+      {
+        "at": "2026-10-11T11:01:15Z",
+        "cpu_pct": 39.14,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 13.91,
+        "log_write_pct": 58.96,
+        "measurement": null,
+        "memory_pct": 72.72,
+        "workers_pct": 6.81
+      },
+      {
+        "at": "2026-10-11T11:01:30Z",
+        "cpu_pct": 46.5,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 14.71,
+        "log_write_pct": 56.1,
+        "measurement": null,
+        "memory_pct": 72.25,
+        "workers_pct": 5.89
+      },
+      {
+        "at": "2026-10-11T11:01:45Z",
+        "cpu_pct": 42.39,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 17.46,
+        "log_write_pct": 55.54,
+        "measurement": null,
+        "memory_pct": 73.26,
+        "workers_pct": 7.07
+      },
+      {
+        "at": "2026-10-11T11:02:00Z",
+        "cpu_pct": 60.43,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 14.7,
+        "log_write_pct": 99.6,
+        "measurement": null,
+        "memory_pct": 75.18,
+        "workers_pct": 7.42
+      },
+      {
+        "at": "2026-10-11T11:02:15Z",
+        "cpu_pct": 58.96,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 17.17,
+        "log_write_pct": 99.6,
+        "measurement": null,
+        "memory_pct": 74.1,
+        "workers_pct": 7.89
+      },
+      {
+        "at": "2026-10-11T11:02:30Z",
+        "cpu_pct": 65.81,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 15.16,
+        "log_write_pct": 99.6,
+        "measurement": null,
+        "memory_pct": 75.92,
+        "workers_pct": 6.5
+      },
+      {
+        "at": "2026-10-11T11:02:45Z",
+        "cpu_pct": 63.05,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 19.18,
+        "log_write_pct": 99.6,
+        "measurement": null,
+        "memory_pct": 72.61,
+        "workers_pct": 7.36
+      },
+      {
+        "at": "2026-10-11T11:03:00Z",
+        "cpu_pct": 59.46,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 18.74,
+        "log_write_pct": 99.6,
+        "measurement": null,
+        "memory_pct": 75.06,
+        "workers_pct": 7.64
+      },
+      {
+        "at": "2026-10-11T11:03:15Z",
+        "cpu_pct": 70.41,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 16.17,
+        "log_write_pct": 99.6,
+        "measurement": null,
+        "memory_pct": 74.78,
+        "workers_pct": 7.8
+      },
+      {
+        "at": "2026-10-11T11:03:30Z",
+        "cpu_pct": 67.74,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 17.58,
+        "log_write_pct": 99.6,
+        "measurement": null,
+        "memory_pct": 75.36,
+        "workers_pct": 8.6
+      },
+      {
+        "at": "2026-10-11T11:03:45Z",
+        "cpu_pct": 67.31,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 19.5,
+        "log_write_pct": 99.6,
+        "measurement": null,
+        "memory_pct": 72.24,
+        "workers_pct": 8.22
+      },
+      {
+        "at": "2026-10-11T11:04:00Z",
+        "cpu_pct": 70.18,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 22.39,
+        "log_write_pct": 99.6,
+        "measurement": null,
+        "memory_pct": 75.29,
+        "workers_pct": 7.49
+      },
+      {
+        "at": "2026-10-11T11:04:15Z",
+        "cpu_pct": 67.79,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 20.04,
+        "log_write_pct": 99.6,
+        "measurement": null,
+        "memory_pct": 72.09,
+        "workers_pct": 7.94
+      },
+      {
+        "at": "2026-10-11T11:04:30Z",
+        "cpu_pct": 65.88,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 15.87,
+        "log_write_pct": 99.6,
+        "measurement": null,
+        "memory_pct": 72.24,
+        "workers_pct": 8.65
+      },
+      {
+        "at": "2026-10-11T11:04:45Z",
+        "cpu_pct": 66.06,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 17.16,
+        "log_write_pct": 99.6,
+        "measurement": null,
+        "memory_pct": 73.56,
+        "workers_pct": 8.95
+      },
+      {
+        "at": "2026-10-11T11:05:00Z",
+        "cpu_pct": 66.08,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 19.01,
+        "log_write_pct": 99.6,
+        "measurement": null,
+        "memory_pct": 74.2,
+        "workers_pct": 9.06
+      },
+      {
+        "at": "2026-10-11T11:05:15Z",
+        "cpu_pct": 75.49,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 22.55,
+        "log_write_pct": 99.6,
+        "measurement": null,
+        "memory_pct": 73.11,
+        "workers_pct": 8.2
+      },
+      {
+        "at": "2026-10-11T11:05:30Z",
+        "cpu_pct": 70.46,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 22.94,
+        "log_write_pct": 99.6,
+        "measurement": null,
+        "memory_pct": 75.83,
+        "workers_pct": 7.75
+      },
+      {
+        "at": "2026-10-11T11:05:45Z",
+        "cpu_pct": 54.7,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 17.94,
+        "log_write_pct": 57.35,
+        "measurement": null,
+        "memory_pct": 73.94,
+        "workers_pct": 8.7
+      },
+      {
+        "at": "2026-10-11T11:06:00Z",
+        "cpu_pct": 56.12,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 16.33,
+        "log_write_pct": 59.45,
+        "measurement": null,
+        "memory_pct": 73.48,
+        "workers_pct": 8.73
+      },
+      {
+        "at": "2026-10-11T11:06:15Z",
+        "cpu_pct": 64.73,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 22.02,
+        "log_write_pct": 59.99,
+        "measurement": null,
+        "memory_pct": 74.47,
+        "workers_pct": 9.01
+      },
+      {
+        "at": "2026-10-11T11:06:30Z",
+        "cpu_pct": 54.2,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 23.89,
+        "log_write_pct": 63.11,
+        "measurement": null,
+        "memory_pct": 75.5,
+        "workers_pct": 9.31
+      },
+      {
+        "at": "2026-10-11T11:06:45Z",
+        "cpu_pct": 58.46,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 20.08,
+        "log_write_pct": 51.07,
+        "measurement": null,
+        "memory_pct": 74.54,
+        "workers_pct": 7.89
+      },
+      {
+        "at": "2026-10-11T11:07:00Z",
+        "cpu_pct": 54.7,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 18.74,
+        "log_write_pct": 50.7,
+        "measurement": null,
+        "memory_pct": 73.36,
+        "workers_pct": 7.92
+      },
+      {
+        "at": "2026-10-11T11:07:15Z",
+        "cpu_pct": 53.98,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 18.45,
+        "log_write_pct": 48.34,
+        "measurement": null,
+        "memory_pct": 73.45,
+        "workers_pct": 7.91
+      },
+      {
+        "at": "2026-10-11T11:07:30Z",
+        "cpu_pct": 64.49,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 22.33,
+        "log_write_pct": 47.62,
+        "measurement": null,
+        "memory_pct": 73.01,
+        "workers_pct": 8.59
+      },
+      {
+        "at": "2026-10-11T11:07:45Z",
+        "cpu_pct": 58.33,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 18.56,
+        "log_write_pct": 57.3,
+        "measurement": null,
+        "memory_pct": 75.97,
+        "workers_pct": 8.86
+      },
+      {
+        "at": "2026-10-11T11:08:00Z",
+        "cpu_pct": 59.66,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 18.41,
+        "log_write_pct": 43.78,
+        "measurement": null,
+        "memory_pct": 73.37,
+        "workers_pct": 8.48
+      },
+      {
+        "at": "2026-10-11T11:08:15Z",
+        "cpu_pct": 63.64,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 19.16,
+        "log_write_pct": 40.91,
+        "measurement": null,
+        "memory_pct": 75.8,
+        "workers_pct": 9.03
+      },
+      {
+        "at": "2026-10-11T11:08:30Z",
+        "cpu_pct": 55.24,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 22.35,
+        "log_write_pct": 39.34,
+        "measurement": null,
+        "memory_pct": 74.11,
+        "workers_pct": 9.94
+      },
+      {
+        "at": "2026-10-11T11:08:45Z",
+        "cpu_pct": 63.56,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 23.71,
+        "log_write_pct": 41.45,
+        "measurement": null,
+        "memory_pct": 73.47,
+        "workers_pct": 8.33
+      },
+      {
+        "at": "2026-10-11T11:09:00Z",
+        "cpu_pct": 62.12,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 22.52,
+        "log_write_pct": 48.11,
+        "measurement": null,
+        "memory_pct": 73.32,
+        "workers_pct": 8.45
+      },
+      {
+        "at": "2026-10-11T11:09:15Z",
+        "cpu_pct": 62.2,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 26.25,
+        "log_write_pct": 47.68,
+        "measurement": null,
+        "memory_pct": 75.22,
+        "workers_pct": 9.63
+      },
+      {
+        "at": "2026-10-11T11:09:30Z",
+        "cpu_pct": 60.88,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 20.28,
+        "log_write_pct": 40.74,
+        "measurement": null,
+        "memory_pct": 73.42,
+        "workers_pct": 8.05
+      },
+      {
+        "at": "2026-10-11T11:09:45Z",
+        "cpu_pct": 51.83,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 20.8,
+        "log_write_pct": 35.07,
+        "measurement": null,
+        "memory_pct": 74.77,
+        "workers_pct": 9.89
+      },
+      {
+        "at": "2026-10-11T11:10:00Z",
+        "cpu_pct": 56.3,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 26.14,
+        "log_write_pct": 45.26,
+        "measurement": null,
+        "memory_pct": 75.82,
+        "workers_pct": 8.69
+      },
+      {
+        "at": "2026-10-11T11:10:15Z",
+        "cpu_pct": 52.96,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 20.54,
+        "log_write_pct": 31.2,
+        "measurement": null,
+        "memory_pct": 72.82,
+        "workers_pct": 9.18
+      },
+      {
+        "at": "2026-10-11T11:10:30Z",
+        "cpu_pct": 60.45,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 25.51,
+        "log_write_pct": 34.4,
+        "measurement": null,
+        "memory_pct": 74.61,
+        "workers_pct": 9.5
+      },
+      {
+        "at": "2026-10-11T11:10:45Z",
+        "cpu_pct": 49.95,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 24.13,
+        "log_write_pct": 40.06,
+        "measurement": null,
+        "memory_pct": 75.13,
+        "workers_pct": 9.37
+      },
+      {
+        "at": "2026-10-11T11:11:00Z",
+        "cpu_pct": 53.91,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 20.33,
+        "log_write_pct": 37.0,
+        "measurement": null,
+        "memory_pct": 73.33,
+        "workers_pct": 9.43
+      },
+      {
+        "at": "2026-10-11T11:11:15Z",
+        "cpu_pct": 59.02,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 22.1,
+        "log_write_pct": 29.79,
+        "measurement": null,
+        "memory_pct": 75.79,
+        "workers_pct": 9.23
+      },
+      {
+        "at": "2026-10-11T11:11:30Z",
+        "cpu_pct": 48.56,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 19.98,
+        "log_write_pct": 24.89,
+        "measurement": null,
+        "memory_pct": 75.62,
+        "workers_pct": 9.34
+      },
+      {
+        "at": "2026-10-11T11:11:45Z",
+        "cpu_pct": 47.38,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 25.6,
+        "log_write_pct": 37.4,
+        "measurement": null,
+        "memory_pct": 74.63,
+        "workers_pct": 8.37
+      },
+      {
+        "at": "2026-10-11T11:12:00Z",
+        "cpu_pct": 65.28,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 20.05,
+        "log_write_pct": 99.6,
+        "measurement": null,
+        "memory_pct": 72.06,
+        "workers_pct": 9.55
+      },
+      {
+        "at": "2026-10-11T11:12:15Z",
+        "cpu_pct": 65.53,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 23.21,
+        "log_write_pct": 99.6,
+        "measurement": null,
+        "memory_pct": 75.73,
+        "workers_pct": 8.41
+      },
+      {
+        "at": "2026-10-11T11:12:30Z",
+        "cpu_pct": 67.2,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 25.6,
+        "log_write_pct": 99.6,
+        "measurement": null,
+        "memory_pct": 72.84,
+        "workers_pct": 7.97
+      },
+      {
+        "at": "2026-10-11T11:12:45Z",
+        "cpu_pct": 59.23,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 20.9,
+        "log_write_pct": 99.6,
+        "measurement": null,
+        "memory_pct": 74.35,
+        "workers_pct": 7.91
+      },
+      {
+        "at": "2026-10-11T11:13:00Z",
+        "cpu_pct": 59.69,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 20.0,
+        "log_write_pct": 99.6,
+        "measurement": null,
+        "memory_pct": 75.64,
+        "workers_pct": 8.02
+      },
+      {
+        "at": "2026-10-11T11:13:15Z",
+        "cpu_pct": 59.09,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 23.58,
+        "log_write_pct": 99.6,
+        "measurement": null,
+        "memory_pct": 75.62,
+        "workers_pct": 8.07
+      },
+      {
+        "at": "2026-10-11T11:13:30Z",
+        "cpu_pct": 63.5,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 22.88,
+        "log_write_pct": 99.6,
+        "measurement": null,
+        "memory_pct": 74.13,
+        "workers_pct": 8.19
+      },
+      {
+        "at": "2026-10-11T11:13:45Z",
+        "cpu_pct": 51.6,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 22.34,
+        "log_write_pct": 99.6,
+        "measurement": null,
+        "memory_pct": 72.73,
+        "workers_pct": 7.05
+      },
+      {
+        "at": "2026-10-11T11:14:00Z",
+        "cpu_pct": 59.84,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 20.13,
+        "log_write_pct": 99.6,
+        "measurement": null,
+        "memory_pct": 73.89,
+        "workers_pct": 8.4
+      },
+      {
+        "at": "2026-10-11T11:14:15Z",
+        "cpu_pct": 55.78,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 21.29,
+        "log_write_pct": 99.6,
+        "measurement": null,
+        "memory_pct": 74.07,
+        "workers_pct": 7.96
+      },
+      {
+        "at": "2026-10-11T11:14:30Z",
+        "cpu_pct": 57.37,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 19.45,
+        "log_write_pct": 99.6,
+        "measurement": null,
+        "memory_pct": 74.24,
+        "workers_pct": 7.24
+      },
+      {
+        "at": "2026-10-11T11:14:45Z",
+        "cpu_pct": 50.12,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 24.69,
+        "log_write_pct": 99.6,
+        "measurement": null,
+        "memory_pct": 74.03,
+        "workers_pct": 7.76
+      },
+      {
+        "at": "2026-10-11T11:15:00Z",
+        "cpu_pct": 54.76,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 25.71,
+        "log_write_pct": 99.6,
+        "measurement": null,
+        "memory_pct": 73.77,
+        "workers_pct": 7.75
+      },
+      {
+        "at": "2026-10-11T11:15:15Z",
+        "cpu_pct": 50.55,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 22.4,
+        "log_write_pct": 99.6,
+        "measurement": null,
+        "memory_pct": 74.77,
+        "workers_pct": 7.32
+      },
+      {
+        "at": "2026-10-11T11:15:30Z",
+        "cpu_pct": 49.73,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 22.01,
+        "log_write_pct": 99.6,
+        "measurement": null,
+        "memory_pct": 75.77,
+        "workers_pct": 7.69
+      },
+      {
+        "at": "2026-10-11T11:15:45Z",
+        "cpu_pct": 38.71,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 25.6,
+        "log_write_pct": 32.65,
+        "measurement": null,
+        "memory_pct": 74.24,
+        "workers_pct": 8.06
+      },
+      {
+        "at": "2026-10-11T11:16:00Z",
+        "cpu_pct": 37.13,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 19.02,
+        "log_write_pct": 31.87,
+        "measurement": null,
+        "memory_pct": 73.77,
+        "workers_pct": 6.2
+      },
+      {
+        "at": "2026-10-11T11:16:15Z",
+        "cpu_pct": 28.82,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 18.37,
+        "log_write_pct": 42.13,
+        "measurement": null,
+        "memory_pct": 75.14,
+        "workers_pct": 7.72
+      },
+      {
+        "at": "2026-10-11T11:16:30Z",
+        "cpu_pct": 26.68,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 23.36,
+        "log_write_pct": 43.53,
+        "measurement": null,
+        "memory_pct": 72.57,
+        "workers_pct": 7.57
+      },
+      {
+        "at": "2026-10-11T11:16:45Z",
+        "cpu_pct": 35.35,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 19.23,
+        "log_write_pct": 49.8,
+        "measurement": null,
+        "memory_pct": 73.59,
+        "workers_pct": 6.65
+      },
+      {
+        "at": "2026-10-11T11:17:00Z",
+        "cpu_pct": 34.56,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 23.97,
+        "log_write_pct": 38.76,
+        "measurement": null,
+        "memory_pct": 73.73,
+        "workers_pct": 6.58
+      },
+      {
+        "at": "2026-10-11T11:17:15Z",
+        "cpu_pct": 25.72,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 18.7,
+        "log_write_pct": 42.91,
+        "measurement": null,
+        "memory_pct": 74.89,
+        "workers_pct": 5.46
+      },
+      {
+        "at": "2026-10-11T11:17:30Z",
+        "cpu_pct": 27.29,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 20.48,
+        "log_write_pct": 39.74,
+        "measurement": null,
+        "memory_pct": 73.33,
+        "workers_pct": 6.54
+      },
+      {
+        "at": "2026-10-11T11:17:45Z",
+        "cpu_pct": 25.81,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 17.28,
+        "log_write_pct": 56.83,
+        "measurement": null,
+        "memory_pct": 75.15,
+        "workers_pct": 7.11
+      },
+      {
+        "at": "2026-10-11T11:18:00Z",
+        "cpu_pct": 19.98,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 18.7,
+        "log_write_pct": 43.3,
+        "measurement": null,
+        "memory_pct": 75.12,
+        "workers_pct": 5.57
+      },
+      {
+        "at": "2026-10-11T11:18:15Z",
+        "cpu_pct": 19.37,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 19.75,
+        "log_write_pct": 58.81,
+        "measurement": null,
+        "memory_pct": 75.28,
+        "workers_pct": 5.42
+      },
+      {
+        "at": "2026-10-11T11:18:30Z",
+        "cpu_pct": 18.75,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 23.52,
+        "log_write_pct": 54.86,
+        "measurement": null,
+        "memory_pct": 74.8,
+        "workers_pct": 4.95
+      },
+      {
+        "at": "2026-10-11T11:18:45Z",
+        "cpu_pct": 16.82,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 21.46,
+        "log_write_pct": 53.98,
+        "measurement": null,
+        "memory_pct": 72.29,
+        "workers_pct": 6.52
+      },
+      {
+        "at": "2026-10-11T11:19:00Z",
+        "cpu_pct": 22.96,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 22.14,
+        "log_write_pct": 49.88,
+        "measurement": null,
+        "memory_pct": 75.42,
+        "workers_pct": 4.65
+      },
+      {
+        "at": "2026-10-11T11:19:15Z",
+        "cpu_pct": 24.97,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 19.13,
+        "log_write_pct": 55.25,
+        "measurement": null,
+        "memory_pct": 74.21,
+        "workers_pct": 6.24
+      },
+      {
+        "at": "2026-10-11T11:19:30Z",
+        "cpu_pct": 17.15,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 16.3,
+        "log_write_pct": 59.44,
+        "measurement": null,
+        "memory_pct": 72.95,
+        "workers_pct": 4.48
+      },
+      {
+        "at": "2026-10-11T11:19:45Z",
+        "cpu_pct": 15.23,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 15.43,
+        "log_write_pct": 55.31,
+        "measurement": null,
+        "memory_pct": 73.25,
+        "workers_pct": 4.74
+      },
+      {
+        "at": "2026-10-11T11:20:00Z",
+        "cpu_pct": 21.83,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 17.11,
+        "log_write_pct": 61.05,
+        "measurement": null,
+        "memory_pct": 72.71,
+        "workers_pct": 4.7
+      },
+      {
+        "at": "2026-10-11T11:20:15Z",
+        "cpu_pct": 12.4,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 16.54,
+        "log_write_pct": 54.12,
+        "measurement": null,
+        "memory_pct": 74.93,
+        "workers_pct": 4.99
+      },
+      {
+        "at": "2026-10-11T11:20:30Z",
+        "cpu_pct": 13.98,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 18.08,
+        "log_write_pct": 69.54,
+        "measurement": null,
+        "memory_pct": 72.43,
+        "workers_pct": 5.4
+      },
+      {
+        "at": "2026-10-11T11:20:45Z",
+        "cpu_pct": 16.47,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 17.99,
+        "log_write_pct": 68.5,
+        "measurement": null,
+        "memory_pct": 73.57,
+        "workers_pct": 4.66
+      },
+      {
+        "at": "2026-10-11T11:21:00Z",
+        "cpu_pct": 19.18,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 21.63,
+        "log_write_pct": 61.06,
+        "measurement": null,
+        "memory_pct": 75.33,
+        "workers_pct": 4.95
+      },
+      {
+        "at": "2026-10-11T11:21:15Z",
+        "cpu_pct": 18.26,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 16.74,
+        "log_write_pct": 61.42,
+        "measurement": null,
+        "memory_pct": 72.22,
+        "workers_pct": 3.68
+      },
+      {
+        "at": "2026-10-11T11:21:30Z",
+        "cpu_pct": 11.23,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 19.16,
+        "log_write_pct": 60.08,
+        "measurement": null,
+        "memory_pct": 72.65,
+        "workers_pct": 3.48
+      },
+      {
+        "at": "2026-10-11T11:21:45Z",
+        "cpu_pct": 20.29,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 19.92,
+        "log_write_pct": 66.7,
+        "measurement": null,
+        "memory_pct": 73.13,
+        "workers_pct": 3.69
+      },
+      {
+        "at": "2026-10-11T11:22:00Z",
+        "cpu_pct": 27.59,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 16.36,
+        "log_write_pct": 99.6,
+        "measurement": null,
+        "memory_pct": 72.63,
+        "workers_pct": 3.99
+      },
+      {
+        "at": "2026-10-11T11:22:15Z",
+        "cpu_pct": 27.17,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 20.1,
+        "log_write_pct": 99.6,
+        "measurement": null,
+        "memory_pct": 75.89,
+        "workers_pct": 4.1
+      },
+      {
+        "at": "2026-10-11T11:22:30Z",
+        "cpu_pct": 26.94,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 19.85,
+        "log_write_pct": 99.6,
+        "measurement": null,
+        "memory_pct": 73.24,
+        "workers_pct": 3.62
+      },
+      {
+        "at": "2026-10-11T11:22:45Z",
+        "cpu_pct": 24.08,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 14.89,
+        "log_write_pct": 99.6,
+        "measurement": null,
+        "memory_pct": 73.9,
+        "workers_pct": 3.82
+      },
+      {
+        "at": "2026-10-11T11:23:00Z",
+        "cpu_pct": 26.6,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 15.59,
+        "log_write_pct": 99.6,
+        "measurement": null,
+        "memory_pct": 72.02,
+        "workers_pct": 3.26
+      },
+      {
+        "at": "2026-10-11T11:23:15Z",
+        "cpu_pct": 25.44,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 14.47,
+        "log_write_pct": 99.6,
+        "measurement": null,
+        "memory_pct": 72.17,
+        "workers_pct": 2.69
+      },
+      {
+        "at": "2026-10-11T11:23:30Z",
+        "cpu_pct": 28.26,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 12.84,
+        "log_write_pct": 99.6,
+        "measurement": null,
+        "memory_pct": 74.34,
+        "workers_pct": 3.63
+      },
+      {
+        "at": "2026-10-11T11:23:45Z",
+        "cpu_pct": 33.91,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 15.95,
+        "log_write_pct": 99.6,
+        "measurement": null,
+        "memory_pct": 74.86,
+        "workers_pct": 4.25
+      },
+      {
+        "at": "2026-10-11T11:24:00Z",
+        "cpu_pct": 29.94,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 13.01,
+        "log_write_pct": 99.6,
+        "measurement": null,
+        "memory_pct": 75.94,
+        "workers_pct": 2.72
+      },
+      {
+        "at": "2026-10-11T11:24:15Z",
+        "cpu_pct": 34.37,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 15.26,
+        "log_write_pct": 99.6,
+        "measurement": null,
+        "memory_pct": 72.18,
+        "workers_pct": 4.03
+      },
+      {
+        "at": "2026-10-11T11:24:30Z",
+        "cpu_pct": 36.85,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 14.84,
+        "log_write_pct": 99.6,
+        "measurement": null,
+        "memory_pct": 74.94,
+        "workers_pct": 3.93
+      },
+      {
+        "at": "2026-10-11T11:24:45Z",
+        "cpu_pct": 28.35,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 13.72,
+        "log_write_pct": 99.6,
+        "measurement": null,
+        "memory_pct": 74.02,
+        "workers_pct": 3.92
+      },
+      {
+        "at": "2026-10-11T11:25:00Z",
+        "cpu_pct": 36.91,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 15.85,
+        "log_write_pct": 99.6,
+        "measurement": null,
+        "memory_pct": 74.34,
+        "workers_pct": 3.98
+      },
+      {
+        "at": "2026-10-11T11:25:15Z",
+        "cpu_pct": 36.08,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 14.5,
+        "log_write_pct": 99.6,
+        "measurement": null,
+        "memory_pct": 72.92,
+        "workers_pct": 2.22
+      },
+      {
+        "at": "2026-10-11T11:25:30Z",
+        "cpu_pct": 30.16,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 11.55,
+        "log_write_pct": 99.6,
+        "measurement": null,
+        "memory_pct": 72.42,
+        "workers_pct": 3.79
+      },
+      {
+        "at": "2026-10-11T11:25:45Z",
+        "cpu_pct": 22.0,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 13.4,
+        "log_write_pct": 49.12,
+        "measurement": null,
+        "memory_pct": 74.72,
+        "workers_pct": 3.06
+      },
+      {
+        "at": "2026-10-11T11:26:00Z",
+        "cpu_pct": 16.11,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 14.48,
+        "log_write_pct": 49.44,
+        "measurement": null,
+        "memory_pct": 74.01,
+        "workers_pct": 3.12
+      },
+      {
+        "at": "2026-10-11T11:26:15Z",
+        "cpu_pct": 24.81,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 8.34,
+        "log_write_pct": 47.62,
+        "measurement": null,
+        "memory_pct": 73.01,
+        "workers_pct": 2.18
+      },
+      {
+        "at": "2026-10-11T11:26:30Z",
+        "cpu_pct": 20.94,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 13.37,
+        "log_write_pct": 37.5,
+        "measurement": null,
+        "memory_pct": 74.96,
+        "workers_pct": 3.97
+      },
+      {
+        "at": "2026-10-11T11:26:45Z",
+        "cpu_pct": 24.59,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 10.31,
+        "log_write_pct": 40.3,
+        "measurement": null,
+        "memory_pct": 74.73,
+        "workers_pct": 3.54
+      },
+      {
+        "at": "2026-10-11T11:27:00Z",
+        "cpu_pct": 27.0,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 12.12,
+        "log_write_pct": 32.34,
+        "measurement": null,
+        "memory_pct": 72.59,
+        "workers_pct": 2.51
+      },
+      {
+        "at": "2026-10-11T11:27:15Z",
+        "cpu_pct": 29.49,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 9.14,
+        "log_write_pct": 38.7,
+        "measurement": null,
+        "memory_pct": 72.05,
+        "workers_pct": 2.12
+      },
+      {
+        "at": "2026-10-11T11:27:30Z",
+        "cpu_pct": 24.8,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 11.82,
+        "log_write_pct": 39.28,
+        "measurement": null,
+        "memory_pct": 74.7,
+        "workers_pct": 2.59
+      },
+      {
+        "at": "2026-10-11T11:27:45Z",
+        "cpu_pct": 28.81,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 9.89,
+        "log_write_pct": 34.34,
+        "measurement": null,
+        "memory_pct": 72.47,
+        "workers_pct": 3.81
+      },
+      {
+        "at": "2026-10-11T11:28:00Z",
+        "cpu_pct": 26.06,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 13.74,
+        "log_write_pct": 40.62,
+        "measurement": null,
+        "memory_pct": 72.07,
+        "workers_pct": 2.95
+      },
+      {
+        "at": "2026-10-11T11:28:15Z",
+        "cpu_pct": 34.59,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 13.4,
+        "log_write_pct": 31.69,
+        "measurement": null,
+        "memory_pct": 73.07,
+        "workers_pct": 2.48
+      },
+      {
+        "at": "2026-10-11T11:28:30Z",
+        "cpu_pct": 37.2,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 7.09,
+        "log_write_pct": 32.78,
+        "measurement": null,
+        "memory_pct": 72.57,
+        "workers_pct": 3.14
+      },
+      {
+        "at": "2026-10-11T11:28:45Z",
+        "cpu_pct": 38.41,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 6.22,
+        "log_write_pct": 35.69,
+        "measurement": null,
+        "memory_pct": 74.03,
+        "workers_pct": 3.9
+      },
+      {
+        "at": "2026-10-11T11:29:00Z",
+        "cpu_pct": 36.55,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 6.77,
+        "log_write_pct": 36.16,
+        "measurement": null,
+        "memory_pct": 73.94,
+        "workers_pct": 2.21
+      },
+      {
+        "at": "2026-10-11T11:29:15Z",
+        "cpu_pct": 29.29,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 8.61,
+        "log_write_pct": 28.36,
+        "measurement": null,
+        "memory_pct": 73.21,
+        "workers_pct": 2.49
+      },
+      {
+        "at": "2026-10-11T11:29:30Z",
+        "cpu_pct": 34.53,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 6.98,
+        "log_write_pct": 34.09,
+        "measurement": null,
+        "memory_pct": 72.01,
+        "workers_pct": 3.76
+      },
+      {
+        "at": "2026-10-11T11:29:45Z",
+        "cpu_pct": 41.63,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 5.18,
+        "log_write_pct": 35.1,
+        "measurement": null,
+        "memory_pct": 74.85,
+        "workers_pct": 4.12
+      },
+      {
+        "at": "2026-10-11T11:30:00Z",
+        "cpu_pct": 36.2,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 6.98,
+        "log_write_pct": 26.35,
+        "measurement": null,
+        "memory_pct": 76.0,
+        "workers_pct": 3.55
+      },
+      {
+        "at": "2026-10-11T11:30:15Z",
+        "cpu_pct": 38.2,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 7.21,
+        "log_write_pct": 24.4,
+        "measurement": null,
+        "memory_pct": 72.19,
+        "workers_pct": 2.64
+      },
+      {
+        "at": "2026-10-11T11:30:30Z",
+        "cpu_pct": 45.04,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 5.87,
+        "log_write_pct": 35.05,
+        "measurement": null,
+        "memory_pct": 73.0,
+        "workers_pct": 3.04
+      },
+      {
+        "at": "2026-10-11T11:30:45Z",
+        "cpu_pct": 42.3,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 4.9,
+        "log_write_pct": 26.28,
+        "measurement": null,
+        "memory_pct": 75.82,
+        "workers_pct": 4.35
+      },
+      {
+        "at": "2026-10-11T11:31:00Z",
+        "cpu_pct": 47.04,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 8.24,
+        "log_write_pct": 35.3,
+        "measurement": null,
+        "memory_pct": 75.76,
+        "workers_pct": 3.76
+      },
+      {
+        "at": "2026-10-11T11:31:15Z",
+        "cpu_pct": 47.05,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 3.4,
+        "log_write_pct": 32.92,
+        "measurement": null,
+        "memory_pct": 73.8,
+        "workers_pct": 4.25
+      },
+      {
+        "at": "2026-10-11T11:31:30Z",
+        "cpu_pct": 47.24,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 5.11,
+        "log_write_pct": 22.65,
+        "measurement": null,
+        "memory_pct": 75.71,
+        "workers_pct": 3.09
+      },
+      {
+        "at": "2026-10-11T11:31:45Z",
+        "cpu_pct": 46.25,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 5.4,
+        "log_write_pct": 27.42,
+        "measurement": null,
+        "memory_pct": 74.96,
+        "workers_pct": 4.88
+      },
+      {
+        "at": "2026-10-11T11:32:00Z",
+        "cpu_pct": 58.76,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 7.74,
+        "log_write_pct": 99.6,
+        "measurement": null,
+        "memory_pct": 73.2,
+        "workers_pct": 4.14
+      },
+      {
+        "at": "2026-10-11T11:32:15Z",
+        "cpu_pct": 61.4,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 3.67,
+        "log_write_pct": 99.6,
+        "measurement": null,
+        "memory_pct": 72.65,
+        "workers_pct": 3.54
+      },
+      {
+        "at": "2026-10-11T11:32:30Z",
+        "cpu_pct": 68.54,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 6.16,
+        "log_write_pct": 99.6,
+        "measurement": null,
+        "memory_pct": 72.88,
+        "workers_pct": 5.04
+      },
+      {
+        "at": "2026-10-11T11:32:45Z",
+        "cpu_pct": 70.59,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 5.64,
+        "log_write_pct": 99.6,
+        "measurement": null,
+        "memory_pct": 72.56,
+        "workers_pct": 3.72
+      },
+      {
+        "at": "2026-10-11T11:33:00Z",
+        "cpu_pct": 60.65,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 4.65,
+        "log_write_pct": 99.6,
+        "measurement": null,
+        "memory_pct": 72.36,
+        "workers_pct": 3.93
+      },
+      {
+        "at": "2026-10-11T11:33:15Z",
+        "cpu_pct": 63.55,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 6.35,
+        "log_write_pct": 99.6,
+        "measurement": null,
+        "memory_pct": 75.55,
+        "workers_pct": 5.06
+      },
+      {
+        "at": "2026-10-11T11:33:30Z",
+        "cpu_pct": 66.26,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 4.99,
+        "log_write_pct": 99.6,
+        "measurement": null,
+        "memory_pct": 74.1,
+        "workers_pct": 4.43
+      },
+      {
+        "at": "2026-10-11T11:33:45Z",
+        "cpu_pct": 66.17,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 2.07,
+        "log_write_pct": 99.6,
+        "measurement": null,
+        "memory_pct": 73.11,
+        "workers_pct": 5.73
+      },
+      {
+        "at": "2026-10-11T11:34:00Z",
+        "cpu_pct": 64.39,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 5.5,
+        "log_write_pct": 99.6,
+        "measurement": null,
+        "memory_pct": 74.52,
+        "workers_pct": 5.64
+      },
+      {
+        "at": "2026-10-11T11:34:15Z",
+        "cpu_pct": 66.19,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 3.55,
+        "log_write_pct": 99.6,
+        "measurement": null,
+        "memory_pct": 72.99,
+        "workers_pct": 4.84
+      },
+      {
+        "at": "2026-10-11T11:34:30Z",
+        "cpu_pct": 69.62,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 8.94,
+        "log_write_pct": 99.6,
+        "measurement": null,
+        "memory_pct": 75.39,
+        "workers_pct": 5.91
+      },
+      {
+        "at": "2026-10-11T11:34:45Z",
+        "cpu_pct": 65.15,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 1.49,
+        "log_write_pct": 99.6,
+        "measurement": null,
+        "memory_pct": 74.84,
+        "workers_pct": 6.08
+      },
+      {
+        "at": "2026-10-11T11:35:00Z",
+        "cpu_pct": 71.14,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 5.87,
+        "log_write_pct": 99.6,
+        "measurement": null,
+        "memory_pct": 72.0,
+        "workers_pct": 5.2
+      },
+      {
+        "at": "2026-10-11T11:35:15Z",
+        "cpu_pct": 77.09,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 7.73,
+        "log_write_pct": 99.6,
+        "measurement": null,
+        "memory_pct": 75.42,
+        "workers_pct": 6.49
+      },
+      {
+        "at": "2026-10-11T11:35:30Z",
+        "cpu_pct": 69.41,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 1.95,
+        "log_write_pct": 99.6,
+        "measurement": null,
+        "memory_pct": 72.62,
+        "workers_pct": 5.72
+      },
+      {
+        "at": "2026-10-11T11:35:45Z",
+        "cpu_pct": 61.01,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 8.58,
+        "log_write_pct": 57.11,
+        "measurement": null,
+        "memory_pct": 74.59,
+        "workers_pct": 6.33
+      },
+      {
+        "at": "2026-10-11T11:36:00Z",
+        "cpu_pct": 58.66,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 5.43,
+        "log_write_pct": 47.65,
+        "measurement": null,
+        "memory_pct": 75.13,
+        "workers_pct": 5.4
+      },
+      {
+        "at": "2026-10-11T11:36:15Z",
+        "cpu_pct": 64.5,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 6.17,
+        "log_write_pct": 53.25,
+        "measurement": null,
+        "memory_pct": 72.51,
+        "workers_pct": 5.57
+      },
+      {
+        "at": "2026-10-11T11:36:30Z",
+        "cpu_pct": 61.32,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 6.59,
+        "log_write_pct": 51.48,
+        "measurement": null,
+        "memory_pct": 72.28,
+        "workers_pct": 6.24
+      },
+      {
+        "at": "2026-10-11T11:36:45Z",
+        "cpu_pct": 60.84,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 4.11,
+        "log_write_pct": 54.46,
+        "measurement": null,
+        "memory_pct": 74.4,
+        "workers_pct": 5.34
+      },
+      {
+        "at": "2026-10-11T11:37:00Z",
+        "cpu_pct": 57.57,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 4.7,
+        "log_write_pct": 67.31,
+        "measurement": null,
+        "memory_pct": 74.58,
+        "workers_pct": 7.22
+      },
+      {
+        "at": "2026-10-11T11:37:15Z",
+        "cpu_pct": 59.7,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 2.92,
+        "log_write_pct": 56.89,
+        "measurement": null,
+        "memory_pct": 75.84,
+        "workers_pct": 6.99
+      },
+      {
+        "at": "2026-10-11T11:37:30Z",
+        "cpu_pct": 57.67,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 1.25,
+        "log_write_pct": 61.76,
+        "measurement": null,
+        "memory_pct": 74.7,
+        "workers_pct": 6.55
+      },
+      {
+        "at": "2026-10-11T11:37:45Z",
+        "cpu_pct": 56.99,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 6.45,
+        "log_write_pct": 69.31,
+        "measurement": null,
+        "memory_pct": 72.91,
+        "workers_pct": 5.9
+      },
+      {
+        "at": "2026-10-11T11:38:00Z",
+        "cpu_pct": 57.82,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 4.53,
+        "log_write_pct": 66.01,
+        "measurement": null,
+        "memory_pct": 72.79,
+        "workers_pct": 7.55
+      },
+      {
+        "at": "2026-10-11T11:38:15Z",
+        "cpu_pct": 62.44,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 5.26,
+        "log_write_pct": 58.82,
+        "measurement": null,
+        "memory_pct": 75.88,
+        "workers_pct": 6.71
+      },
+      {
+        "at": "2026-10-11T11:38:30Z",
+        "cpu_pct": 63.15,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 3.14,
+        "log_write_pct": 59.37,
+        "measurement": null,
+        "memory_pct": 75.04,
+        "workers_pct": 6.79
+      },
+      {
+        "at": "2026-10-11T11:38:45Z",
+        "cpu_pct": 64.41,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 5.34,
+        "log_write_pct": 58.98,
+        "measurement": null,
+        "memory_pct": 72.89,
+        "workers_pct": 7.15
+      },
+      {
+        "at": "2026-10-11T11:39:00Z",
+        "cpu_pct": 60.6,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 9.05,
+        "log_write_pct": 58.32,
+        "measurement": null,
+        "memory_pct": 73.57,
+        "workers_pct": 6.86
+      },
+      {
+        "at": "2026-10-11T11:39:15Z",
+        "cpu_pct": 63.87,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 2.69,
+        "log_write_pct": 56.66,
+        "measurement": null,
+        "memory_pct": 72.24,
+        "workers_pct": 7.34
+      },
+      {
+        "at": "2026-10-11T11:39:30Z",
+        "cpu_pct": 62.47,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 8.73,
+        "log_write_pct": 67.26,
+        "measurement": null,
+        "memory_pct": 75.99,
+        "workers_pct": 8.52
+      },
+      {
+        "at": "2026-10-11T11:39:45Z",
+        "cpu_pct": 55.1,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 3.25,
+        "log_write_pct": 70.08,
+        "measurement": null,
+        "memory_pct": 74.99,
+        "workers_pct": 6.83
+      },
+      {
+        "at": "2026-10-11T11:40:00Z",
+        "cpu_pct": 58.53,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 4.92,
+        "log_write_pct": 60.5,
+        "measurement": null,
+        "memory_pct": 73.33,
+        "workers_pct": 7.21
+      },
+      {
+        "at": "2026-10-11T11:40:15Z",
+        "cpu_pct": 49.94,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 4.26,
+        "log_write_pct": 59.43,
+        "measurement": null,
+        "memory_pct": 75.82,
+        "workers_pct": 7.22
+      },
+      {
+        "at": "2026-10-11T11:40:30Z",
+        "cpu_pct": 60.78,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 3.82,
+        "log_write_pct": 58.66,
+        "measurement": null,
+        "memory_pct": 75.29,
+        "workers_pct": 8.71
+      },
+      {
+        "at": "2026-10-11T11:40:45Z",
+        "cpu_pct": 53.66,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 2.7,
+        "log_write_pct": 59.56,
+        "measurement": null,
+        "memory_pct": 73.49,
+        "workers_pct": 9.0
+      },
+      {
+        "at": "2026-10-11T11:41:00Z",
+        "cpu_pct": 49.99,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 5.38,
+        "log_write_pct": 65.25,
+        "measurement": null,
+        "memory_pct": 72.12,
+        "workers_pct": 8.07
+      },
+      {
+        "at": "2026-10-11T11:41:15Z",
+        "cpu_pct": 56.59,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 8.76,
+        "log_write_pct": 50.36,
+        "measurement": null,
+        "memory_pct": 72.14,
+        "workers_pct": 7.46
+      },
+      {
+        "at": "2026-10-11T11:41:30Z",
+        "cpu_pct": 57.01,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 4.85,
+        "log_write_pct": 60.37,
+        "measurement": null,
+        "memory_pct": 75.59,
+        "workers_pct": 8.09
+      },
+      {
+        "at": "2026-10-11T11:41:45Z",
+        "cpu_pct": 48.32,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 10.63,
+        "log_write_pct": 56.91,
+        "measurement": null,
+        "memory_pct": 73.05,
+        "workers_pct": 8.92
+      },
+      {
+        "at": "2026-10-11T11:42:00Z",
+        "cpu_pct": 61.9,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 5.36,
+        "log_write_pct": 99.6,
+        "measurement": null,
+        "memory_pct": 72.02,
+        "workers_pct": 9.07
+      },
+      {
+        "at": "2026-10-11T11:42:15Z",
+        "cpu_pct": 68.12,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 8.42,
+        "log_write_pct": 99.6,
+        "measurement": null,
+        "memory_pct": 75.77,
+        "workers_pct": 7.67
+      },
+      {
+        "at": "2026-10-11T11:42:30Z",
+        "cpu_pct": 58.91,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 7.35,
+        "log_write_pct": 99.6,
+        "measurement": null,
+        "memory_pct": 75.83,
+        "workers_pct": 9.59
+      },
+      {
+        "at": "2026-10-11T11:42:45Z",
+        "cpu_pct": 59.7,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 5.76,
+        "log_write_pct": 99.6,
+        "measurement": null,
+        "memory_pct": 73.72,
+        "workers_pct": 8.73
+      },
+      {
+        "at": "2026-10-11T11:43:00Z",
+        "cpu_pct": 65.14,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 5.43,
+        "log_write_pct": 99.6,
+        "measurement": null,
+        "memory_pct": 75.21,
+        "workers_pct": 9.27
+      },
+      {
+        "at": "2026-10-11T11:43:15Z",
+        "cpu_pct": 62.78,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 10.37,
+        "log_write_pct": 99.6,
+        "measurement": null,
+        "memory_pct": 74.43,
+        "workers_pct": 8.49
+      },
+      {
+        "at": "2026-10-11T11:43:30Z",
+        "cpu_pct": 55.64,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 7.3,
+        "log_write_pct": 99.6,
+        "measurement": null,
+        "memory_pct": 75.13,
+        "workers_pct": 8.03
+      },
+      {
+        "at": "2026-10-11T11:43:45Z",
+        "cpu_pct": 53.05,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 10.66,
+        "log_write_pct": 99.6,
+        "measurement": null,
+        "memory_pct": 72.99,
+        "workers_pct": 8.04
+      },
+      {
+        "at": "2026-10-11T11:44:00Z",
+        "cpu_pct": 49.95,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 9.3,
+        "log_write_pct": 99.6,
+        "measurement": null,
+        "memory_pct": 73.3,
+        "workers_pct": 9.9
+      },
+      {
+        "at": "2026-10-11T11:44:15Z",
+        "cpu_pct": 58.99,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 13.02,
+        "log_write_pct": 99.6,
+        "measurement": null,
+        "memory_pct": 73.06,
+        "workers_pct": 8.13
+      },
+      {
+        "at": "2026-10-11T11:44:30Z",
+        "cpu_pct": 48.4,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 9.35,
+        "log_write_pct": 99.6,
+        "measurement": null,
+        "memory_pct": 74.84,
+        "workers_pct": 8.87
+      },
+      {
+        "at": "2026-10-11T11:44:45Z",
+        "cpu_pct": 48.89,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 8.95,
+        "log_write_pct": 99.6,
+        "measurement": null,
+        "memory_pct": 74.48,
+        "workers_pct": 9.34
+      },
+      {
+        "at": "2026-10-11T11:45:00Z",
+        "cpu_pct": 53.9,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 12.65,
+        "log_write_pct": 99.6,
+        "measurement": null,
+        "memory_pct": 74.66,
+        "workers_pct": 8.24
+      },
+      {
+        "at": "2026-10-11T11:45:15Z",
+        "cpu_pct": 53.86,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 8.48,
+        "log_write_pct": 99.6,
+        "measurement": null,
+        "memory_pct": 74.27,
+        "workers_pct": 8.75
+      },
+      {
+        "at": "2026-10-11T11:45:30Z",
+        "cpu_pct": 51.48,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 7.99,
+        "log_write_pct": 99.6,
+        "measurement": null,
+        "memory_pct": 72.99,
+        "workers_pct": 8.49
+      },
+      {
+        "at": "2026-10-11T11:45:45Z",
+        "cpu_pct": 29.32,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 13.74,
+        "log_write_pct": 32.84,
+        "measurement": null,
+        "memory_pct": 73.31,
+        "workers_pct": 8.78
+      },
+      {
+        "at": "2026-10-11T11:46:00Z",
+        "cpu_pct": 38.27,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 10.99,
+        "log_write_pct": 26.37,
+        "measurement": null,
+        "memory_pct": 75.23,
+        "workers_pct": 9.27
+      },
+      {
+        "at": "2026-10-11T11:46:15Z",
+        "cpu_pct": 37.14,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 8.03,
+        "log_write_pct": 29.47,
+        "measurement": null,
+        "memory_pct": 75.28,
+        "workers_pct": 9.63
+      },
+      {
+        "at": "2026-10-11T11:46:30Z",
+        "cpu_pct": 35.13,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 7.81,
+        "log_write_pct": 25.91,
+        "measurement": null,
+        "memory_pct": 72.48,
+        "workers_pct": 8.3
+      },
+      {
+        "at": "2026-10-11T11:46:45Z",
+        "cpu_pct": 34.76,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 12.43,
+        "log_write_pct": 35.58,
+        "measurement": null,
+        "memory_pct": 73.49,
+        "workers_pct": 9.62
+      },
+      {
+        "at": "2026-10-11T11:47:00Z",
+        "cpu_pct": 27.43,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 10.13,
+        "log_write_pct": 32.76,
+        "measurement": null,
+        "memory_pct": 75.78,
+        "workers_pct": 8.06
+      },
+      {
+        "at": "2026-10-11T11:47:15Z",
+        "cpu_pct": 28.17,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 13.29,
+        "log_write_pct": 23.57,
+        "measurement": null,
+        "memory_pct": 73.47,
+        "workers_pct": 8.09
+      },
+      {
+        "at": "2026-10-11T11:47:30Z",
+        "cpu_pct": 22.48,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 10.66,
+        "log_write_pct": 29.59,
+        "measurement": null,
+        "memory_pct": 74.61,
+        "workers_pct": 8.16
+      },
+      {
+        "at": "2026-10-11T11:47:45Z",
+        "cpu_pct": 19.21,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 11.52,
+        "log_write_pct": 30.92,
+        "measurement": null,
+        "memory_pct": 72.74,
+        "workers_pct": 8.33
+      },
+      {
+        "at": "2026-10-11T11:48:00Z",
+        "cpu_pct": 20.6,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 15.56,
+        "log_write_pct": 29.05,
+        "measurement": null,
+        "memory_pct": 72.25,
+        "workers_pct": 7.84
+      },
+      {
+        "at": "2026-10-11T11:48:15Z",
+        "cpu_pct": 22.02,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 13.88,
+        "log_write_pct": 30.86,
+        "measurement": null,
+        "memory_pct": 72.36,
+        "workers_pct": 7.9
+      },
+      {
+        "at": "2026-10-11T11:48:30Z",
+        "cpu_pct": 24.78,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 13.05,
+        "log_write_pct": 25.67,
+        "measurement": null,
+        "memory_pct": 73.23,
+        "workers_pct": 9.41
+      },
+      {
+        "at": "2026-10-11T11:48:45Z",
+        "cpu_pct": 19.39,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 14.6,
+        "log_write_pct": 27.5,
+        "measurement": null,
+        "memory_pct": 73.67,
+        "workers_pct": 9.16
+      },
+      {
+        "at": "2026-10-11T11:49:00Z",
+        "cpu_pct": 26.85,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 13.26,
+        "log_write_pct": 25.71,
+        "measurement": null,
+        "memory_pct": 74.91,
+        "workers_pct": 7.76
+      },
+      {
+        "at": "2026-10-11T11:49:15Z",
+        "cpu_pct": 14.26,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 17.86,
+        "log_write_pct": 30.24,
+        "measurement": null,
+        "memory_pct": 75.28,
+        "workers_pct": 8.09
+      },
+      {
+        "at": "2026-10-11T11:49:30Z",
+        "cpu_pct": 24.13,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 14.62,
+        "log_write_pct": 27.08,
+        "measurement": null,
+        "memory_pct": 72.06,
+        "workers_pct": 8.29
+      },
+      {
+        "at": "2026-10-11T11:49:45Z",
+        "cpu_pct": 20.62,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 18.5,
+        "log_write_pct": 27.04,
+        "measurement": null,
+        "memory_pct": 74.49,
+        "workers_pct": 7.84
+      },
+      {
+        "at": "2026-10-11T11:50:00Z",
+        "cpu_pct": 18.43,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 12.68,
+        "log_write_pct": 31.39,
+        "measurement": null,
+        "memory_pct": 74.08,
+        "workers_pct": 8.85
+      },
+      {
+        "at": "2026-10-11T11:50:15Z",
+        "cpu_pct": 13.19,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 15.72,
+        "log_write_pct": 41.06,
+        "measurement": null,
+        "memory_pct": 75.87,
+        "workers_pct": 7.29
+      },
+      {
+        "at": "2026-10-11T11:50:30Z",
+        "cpu_pct": 12.96,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 19.62,
+        "log_write_pct": 45.2,
+        "measurement": null,
+        "memory_pct": 73.93,
+        "workers_pct": 6.9
+      },
+      {
+        "at": "2026-10-11T11:50:45Z",
+        "cpu_pct": 22.17,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 15.46,
+        "log_write_pct": 45.54,
+        "measurement": null,
+        "memory_pct": 74.48,
+        "workers_pct": 8.34
+      },
+      {
+        "at": "2026-10-11T11:51:00Z",
+        "cpu_pct": 12.66,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 18.92,
+        "log_write_pct": 36.16,
+        "measurement": null,
+        "memory_pct": 73.62,
+        "workers_pct": 8.27
+      },
+      {
+        "at": "2026-10-11T11:51:15Z",
+        "cpu_pct": 20.42,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 14.38,
+        "log_write_pct": 37.68,
+        "measurement": null,
+        "memory_pct": 73.6,
+        "workers_pct": 7.5
+      },
+      {
+        "at": "2026-10-11T11:51:30Z",
+        "cpu_pct": 14.86,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 14.17,
+        "log_write_pct": 39.76,
+        "measurement": null,
+        "memory_pct": 74.9,
+        "workers_pct": 8.15
+      },
+      {
+        "at": "2026-10-11T11:51:45Z",
+        "cpu_pct": 10.6,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 17.96,
+        "log_write_pct": 49.55,
+        "measurement": null,
+        "memory_pct": 72.15,
+        "workers_pct": 7.91
+      },
+      {
+        "at": "2026-10-11T11:52:00Z",
+        "cpu_pct": 25.44,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 18.52,
+        "log_write_pct": 99.6,
+        "measurement": null,
+        "memory_pct": 74.2,
+        "workers_pct": 7.37
+      },
+      {
+        "at": "2026-10-11T11:52:15Z",
+        "cpu_pct": 27.67,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 17.35,
+        "log_write_pct": 99.6,
+        "measurement": null,
+        "memory_pct": 74.33,
+        "workers_pct": 6.85
+      },
+      {
+        "at": "2026-10-11T11:52:30Z",
+        "cpu_pct": 31.94,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 17.82,
+        "log_write_pct": 99.6,
+        "measurement": null,
+        "memory_pct": 73.75,
+        "workers_pct": 5.92
+      },
+      {
+        "at": "2026-10-11T11:52:45Z",
+        "cpu_pct": 31.56,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 18.41,
+        "log_write_pct": 99.6,
+        "measurement": null,
+        "memory_pct": 72.94,
+        "workers_pct": 7.27
+      },
+      {
+        "at": "2026-10-11T11:53:00Z",
+        "cpu_pct": 33.65,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 18.41,
+        "log_write_pct": 99.6,
+        "measurement": null,
+        "memory_pct": 72.72,
+        "workers_pct": 6.56
+      },
+      {
+        "at": "2026-10-11T11:53:15Z",
+        "cpu_pct": 25.79,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 16.02,
+        "log_write_pct": 99.6,
+        "measurement": null,
+        "memory_pct": 73.72,
+        "workers_pct": 5.67
+      },
+      {
+        "at": "2026-10-11T11:53:30Z",
+        "cpu_pct": 30.09,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 19.31,
+        "log_write_pct": 99.6,
+        "measurement": null,
+        "memory_pct": 72.16,
+        "workers_pct": 6.63
+      },
+      {
+        "at": "2026-10-11T11:53:45Z",
+        "cpu_pct": 26.11,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 21.33,
+        "log_write_pct": 99.6,
+        "measurement": null,
+        "memory_pct": 75.11,
+        "workers_pct": 6.25
+      },
+      {
+        "at": "2026-10-11T11:54:00Z",
+        "cpu_pct": 26.16,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 19.72,
+        "log_write_pct": 99.6,
+        "measurement": null,
+        "memory_pct": 73.51,
+        "workers_pct": 7.0
+      },
+      {
+        "at": "2026-10-11T11:54:15Z",
+        "cpu_pct": 27.6,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 22.77,
+        "log_write_pct": 99.6,
+        "measurement": null,
+        "memory_pct": 75.98,
+        "workers_pct": 6.43
+      },
+      {
+        "at": "2026-10-11T11:54:30Z",
+        "cpu_pct": 36.25,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 17.68,
+        "log_write_pct": 99.6,
+        "measurement": null,
+        "memory_pct": 75.93,
+        "workers_pct": 5.82
+      },
+      {
+        "at": "2026-10-11T11:54:45Z",
+        "cpu_pct": 38.51,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 23.67,
+        "log_write_pct": 99.6,
+        "measurement": null,
+        "memory_pct": 72.66,
+        "workers_pct": 6.29
+      },
+      {
+        "at": "2026-10-11T11:55:00Z",
+        "cpu_pct": 38.81,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 17.06,
+        "log_write_pct": 99.6,
+        "measurement": null,
+        "memory_pct": 73.4,
+        "workers_pct": 6.09
+      },
+      {
+        "at": "2026-10-11T11:55:15Z",
+        "cpu_pct": 30.21,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 23.91,
+        "log_write_pct": 99.6,
+        "measurement": null,
+        "memory_pct": 73.1,
+        "workers_pct": 6.08
+      },
+      {
+        "at": "2026-10-11T11:55:30Z",
+        "cpu_pct": 30.74,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 20.94,
+        "log_write_pct": 99.6,
+        "measurement": null,
+        "memory_pct": 75.68,
+        "workers_pct": 4.74
+      },
+      {
+        "at": "2026-10-11T11:55:45Z",
+        "cpu_pct": 18.93,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 21.16,
+        "log_write_pct": 60.91,
+        "measurement": null,
+        "memory_pct": 72.15,
+        "workers_pct": 4.56
+      },
+      {
+        "at": "2026-10-11T11:56:00Z",
+        "cpu_pct": 18.51,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 24.77,
+        "log_write_pct": 66.85,
+        "measurement": null,
+        "memory_pct": 75.58,
+        "workers_pct": 4.41
+      },
+      {
+        "at": "2026-10-11T11:56:15Z",
+        "cpu_pct": 26.84,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 18.37,
+        "log_write_pct": 64.48,
+        "measurement": null,
+        "memory_pct": 74.55,
+        "workers_pct": 4.67
+      },
+      {
+        "at": "2026-10-11T11:56:30Z",
+        "cpu_pct": 28.79,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 22.05,
+        "log_write_pct": 65.14,
+        "measurement": null,
+        "memory_pct": 75.53,
+        "workers_pct": 4.04
+      },
+      {
+        "at": "2026-10-11T11:56:45Z",
+        "cpu_pct": 31.15,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 22.8,
+        "log_write_pct": 61.89,
+        "measurement": null,
+        "memory_pct": 75.19,
+        "workers_pct": 4.24
+      },
+      {
+        "at": "2026-10-11T11:57:00Z",
+        "cpu_pct": 32.08,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 22.52,
+        "log_write_pct": 60.92,
+        "measurement": null,
+        "memory_pct": 75.06,
+        "workers_pct": 4.48
+      },
+      {
+        "at": "2026-10-11T11:57:15Z",
+        "cpu_pct": 23.31,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 23.99,
+        "log_write_pct": 55.37,
+        "measurement": null,
+        "memory_pct": 75.28,
+        "workers_pct": 3.99
+      },
+      {
+        "at": "2026-10-11T11:57:30Z",
+        "cpu_pct": 29.88,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 26.04,
+        "log_write_pct": 63.27,
+        "measurement": null,
+        "memory_pct": 74.65,
+        "workers_pct": 3.99
+      },
+      {
+        "at": "2026-10-11T11:57:45Z",
+        "cpu_pct": 23.28,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 18.55,
+        "log_write_pct": 55.45,
+        "measurement": null,
+        "memory_pct": 74.46,
+        "workers_pct": 4.12
+      },
+      {
+        "at": "2026-10-11T11:58:00Z",
+        "cpu_pct": 30.49,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 25.55,
+        "log_write_pct": 54.21,
+        "measurement": null,
+        "memory_pct": 72.91,
+        "workers_pct": 4.46
+      },
+      {
+        "at": "2026-10-11T11:58:15Z",
+        "cpu_pct": 25.7,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 18.51,
+        "log_write_pct": 56.71,
+        "measurement": null,
+        "memory_pct": 72.43,
+        "workers_pct": 3.77
+      },
+      {
+        "at": "2026-10-11T11:58:30Z",
+        "cpu_pct": 29.24,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 23.25,
+        "log_write_pct": 59.27,
+        "measurement": null,
+        "memory_pct": 72.82,
+        "workers_pct": 4.2
+      },
+      {
+        "at": "2026-10-11T11:58:45Z",
+        "cpu_pct": 33.37,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 19.74,
+        "log_write_pct": 63.55,
+        "measurement": null,
+        "memory_pct": 72.97,
+        "workers_pct": 3.16
+      },
+      {
+        "at": "2026-10-11T11:59:00Z",
+        "cpu_pct": 29.96,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 23.85,
+        "log_write_pct": 61.14,
+        "measurement": null,
+        "memory_pct": 75.13,
+        "workers_pct": 3.58
+      },
+      {
+        "at": "2026-10-11T11:59:15Z",
+        "cpu_pct": 33.13,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 18.9,
+        "log_write_pct": 56.08,
+        "measurement": null,
+        "memory_pct": 74.25,
+        "workers_pct": 3.39
+      },
+      {
+        "at": "2026-10-11T11:59:30Z",
+        "cpu_pct": 38.87,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 22.41,
+        "log_write_pct": 59.25,
+        "measurement": null,
+        "memory_pct": 74.93,
+        "workers_pct": 3.1
+      },
+      {
+        "at": "2026-10-11T11:59:45Z",
+        "cpu_pct": 43.12,
+        "data_io_accounting": "unknown",
+        "data_io_pct": 19.26,
+        "log_write_pct": 51.2,
+        "measurement": null,
+        "memory_pct": 73.62,
+        "workers_pct": 3.01
+      }
+    ],
+    "scan_request": {
+      "collect_memory_failures": false,
+      "collect_native_failures": false,
+      "collect_page_wait_targets": false,
+      "collect_request_memory": false,
+      "collect_session_memory": false,
+      "collect_shared_resources": false,
+      "collect_task_space": false,
+      "plans": 25,
+      "population": "default",
+      "top_queries": 60,
+      "window_minutes": 10080
+    },
+    "server": {
+      "capabilities": [
+        "table-stats",
+        "index-usage",
+        "missing-indexes",
+        "statistics",
+        "wait-stats",
+        "sessions",
+        "estimated-plans"
+      ],
+      "cloud": null,
+      "database": "culprit_demo",
+      "database_size_bytes": 411041792.0,
+      "edition": "Developer Edition (64-bit)",
+      "engine": "mssql",
+      "missing": [
+        {
+          "action": {
+            "detail": null,
+            "sql": "ALTER DATABASE CURRENT SET QUERY_STORE = ON (OPERATION_MODE = READ_WRITE);"
+          },
+          "capability": "query-store",
+          "fix": null,
+          "reason": {
+            "text": "Query Store is OFF on this database."
+          }
+        }
+      ],
+      "platform": null,
+      "product": "SQL Server 2022",
+      "read_only_session": false,
+      "started_at": "2026-10-11T12:13:03Z",
+      "version": "16.0.4175.1"
+    },
+    "settings": [
+      {
+        "default_value": null,
+        "name": "compatibility_level",
+        "scope": "database",
+        "value": "150"
+      },
+      {
+        "default_value": null,
+        "name": "is_read_committed_snapshot_on",
+        "scope": "database",
+        "value": "1"
+      },
+      {
+        "default_value": null,
+        "name": "snapshot_isolation_state_desc",
+        "scope": "database",
+        "value": "OFF"
+      },
+      {
+        "default_value": null,
+        "name": "is_auto_create_stats_on",
+        "scope": "database",
+        "value": "1"
+      },
+      {
+        "default_value": null,
+        "name": "is_auto_update_stats_on",
+        "scope": "database",
+        "value": "1"
+      },
+      {
+        "default_value": null,
+        "name": "is_auto_update_stats_async_on",
+        "scope": "database",
+        "value": "0"
+      },
+      {
+        "default_value": null,
+        "name": "is_parameterization_forced",
+        "scope": "database",
+        "value": "0"
+      },
+      {
+        "default_value": null,
+        "name": "is_query_store_on",
+        "scope": "database",
+        "value": "1"
+      },
+      {
+        "default_value": null,
+        "name": "page_verify_option_desc",
+        "scope": "database",
+        "value": "CHECKSUM"
+      },
+      {
+        "default_value": null,
+        "name": "recovery_model_desc",
+        "scope": "database",
+        "value": "SIMPLE"
+      },
+      {
+        "default_value": null,
+        "name": "target_recovery_time_in_seconds",
+        "scope": "database",
+        "value": "60"
+      },
+      {
+        "default_value": "0",
+        "name": "MAXDOP",
+        "scope": "database",
+        "value": "0"
+      },
+      {
+        "default_value": "0",
+        "name": "LEGACY_CARDINALITY_ESTIMATION",
+        "scope": "database",
+        "value": "0"
+      },
+      {
+        "default_value": "1",
+        "name": "PARAMETER_SNIFFING",
+        "scope": "database",
+        "value": "1"
+      },
+      {
+        "default_value": "0",
+        "name": "QUERY_OPTIMIZER_HOTFIXES",
+        "scope": "database",
+        "value": "0"
+      },
+      {
+        "default_value": "1",
+        "name": "IDENTITY_CACHE",
+        "scope": "database",
+        "value": "1"
+      },
+      {
+        "default_value": "1",
+        "name": "INTERLEAVED_EXECUTION_TVF",
+        "scope": "database",
+        "value": "1"
+      },
+      {
+        "default_value": "1",
+        "name": "BATCH_MODE_MEMORY_GRANT_FEEDBACK",
+        "scope": "database",
+        "value": "1"
+      },
+      {
+        "default_value": "1",
+        "name": "BATCH_MODE_ADAPTIVE_JOINS",
+        "scope": "database",
+        "value": "1"
+      },
+      {
+        "default_value": "1",
+        "name": "TSQL_SCALAR_UDF_INLINING",
+        "scope": "database",
+        "value": "1"
+      },
+      {
+        "default_value": "OFF",
+        "name": "ELEVATE_ONLINE",
+        "scope": "database",
+        "value": "OFF"
+      },
+      {
+        "default_value": "OFF",
+        "name": "ELEVATE_RESUMABLE",
+        "scope": "database",
+        "value": "OFF"
+      },
+      {
+        "default_value": "0",
+        "name": "OPTIMIZE_FOR_AD_HOC_WORKLOADS",
+        "scope": "database",
+        "value": "0"
+      },
+      {
+        "default_value": "0",
+        "name": "XTP_PROCEDURE_EXECUTION_STATISTICS",
+        "scope": "database",
+        "value": "0"
+      },
+      {
+        "default_value": "0",
+        "name": "XTP_QUERY_EXECUTION_STATISTICS",
+        "scope": "database",
+        "value": "0"
+      },
+      {
+        "default_value": "1",
+        "name": "ROW_MODE_MEMORY_GRANT_FEEDBACK",
+        "scope": "database",
+        "value": "1"
+      },
+      {
+        "default_value": "0",
+        "name": "ISOLATE_SECURITY_POLICY_CARDINALITY",
+        "scope": "database",
+        "value": "0"
+      },
+      {
+        "default_value": "1",
+        "name": "BATCH_MODE_ON_ROWSTORE",
+        "scope": "database",
+        "value": "1"
+      },
+      {
+        "default_value": "1",
+        "name": "DEFERRED_COMPILATION_TV",
+        "scope": "database",
+        "value": "1"
+      },
+      {
+        "default_value": "1",
+        "name": "ACCELERATED_PLAN_FORCING",
+        "scope": "database",
+        "value": "1"
+      },
+      {
+        "default_value": "1",
+        "name": "GLOBAL_TEMPORARY_TABLE_AUTO_DROP",
+        "scope": "database",
+        "value": "1"
+      },
+      {
+        "default_value": "1",
+        "name": "LIGHTWEIGHT_QUERY_PROFILING",
+        "scope": "database",
+        "value": "1"
+      },
+      {
+        "default_value": "1",
+        "name": "VERBOSE_TRUNCATION_WARNINGS",
+        "scope": "database",
+        "value": "1"
+      },
+      {
+        "default_value": "0",
+        "name": "LAST_QUERY_PLAN_STATS",
+        "scope": "database",
+        "value": "0"
+      },
+      {
+        "default_value": "1440",
+        "name": "PAUSED_RESUMABLE_INDEX_ABORT_DURATION_MINUTES",
+        "scope": "database",
+        "value": "1440"
+      },
+      {
+        "default_value": "0",
+        "name": "DW_COMPATIBILITY_LEVEL",
+        "scope": "database",
+        "value": "0"
+      },
+      {
+        "default_value": "1",
+        "name": "EXEC_QUERY_STATS_FOR_SCALAR_FUNCTIONS",
+        "scope": "database",
+        "value": "1"
+      },
+      {
+        "default_value": "1",
+        "name": "PARAMETER_SENSITIVE_PLAN_OPTIMIZATION",
+        "scope": "database",
+        "value": "1"
+      },
+      {
+        "default_value": "0",
+        "name": "ASYNC_STATS_UPDATE_WAIT_AT_LOW_PRIORITY",
+        "scope": "database",
+        "value": "0"
+      },
+      {
+        "default_value": "1",
+        "name": "CE_FEEDBACK",
+        "scope": "database",
+        "value": "1"
+      },
+      {
+        "default_value": "1",
+        "name": "MEMORY_GRANT_FEEDBACK_PERSISTENCE",
+        "scope": "database",
+        "value": "1"
+      },
+      {
+        "default_value": "1",
+        "name": "MEMORY_GRANT_FEEDBACK_PERCENTILE_GRANT",
+        "scope": "database",
+        "value": "1"
+      },
+      {
+        "default_value": "1",
+        "name": "OPTIMIZED_PLAN_FORCING",
+        "scope": "database",
+        "value": "1"
+      },
+      {
+        "default_value": "0",
+        "name": "DOP_FEEDBACK",
+        "scope": "database",
+        "value": "0"
+      },
+      {
+        "default_value": "OFF",
+        "name": "LEDGER_DIGEST_STORAGE_ENDPOINT",
+        "scope": "database",
+        "value": "OFF"
+      },
+      {
+        "default_value": "0",
+        "name": "FORCE_SHOWPLAN_RUNTIME_PARAMETER_COLLECTION",
+        "scope": "database",
+        "value": "0"
+      },
+      {
+        "default_value": "5",
+        "name": "cost threshold for parallelism",
+        "scope": "server",
+        "value": "5"
+      },
+      {
+        "default_value": "0",
+        "name": "max degree of parallelism",
+        "scope": "server",
+        "value": "0"
+      },
+      {
+        "default_value": "2147483647",
+        "name": "max server memory (MB)",
+        "scope": "server",
+        "value": "2147483647"
+      },
+      {
+        "default_value": "0",
+        "name": "optimize for ad hoc workloads",
+        "scope": "server",
+        "value": "0"
+      },
+      {
+        "default_value": null,
+        "name": "query_store_options.desired_state",
+        "scope": "database",
+        "value": "2"
+      },
+      {
+        "default_value": null,
+        "name": "query_store_options.desired_state_desc",
+        "scope": "database",
+        "value": "READ_WRITE"
+      },
+      {
+        "default_value": null,
+        "name": "query_store_options.actual_state",
+        "scope": "database",
+        "value": "2"
+      },
+      {
+        "default_value": null,
+        "name": "query_store_options.actual_state_desc",
+        "scope": "database",
+        "value": "READ_WRITE"
+      },
+      {
+        "default_value": null,
+        "name": "query_store_options.readonly_reason",
+        "scope": "database",
+        "value": "0"
+      },
+      {
+        "default_value": null,
+        "name": "query_store_options.current_storage_size_mb",
+        "scope": "database",
+        "value": "1"
+      },
+      {
+        "default_value": null,
+        "name": "query_store_options.flush_interval_seconds",
+        "scope": "database",
+        "value": "60"
+      },
+      {
+        "default_value": null,
+        "name": "query_store_options.interval_length_minutes",
+        "scope": "database",
+        "value": "5"
+      },
+      {
+        "default_value": null,
+        "name": "query_store_options.max_storage_size_mb",
+        "scope": "database",
+        "value": "1000"
+      },
+      {
+        "default_value": null,
+        "name": "query_store_options.stale_query_threshold_days",
+        "scope": "database",
+        "value": "30"
+      },
+      {
+        "default_value": null,
+        "name": "query_store_options.max_plans_per_query",
+        "scope": "database",
+        "value": "200"
+      },
+      {
+        "default_value": null,
+        "name": "query_store_options.query_capture_mode",
+        "scope": "database",
+        "value": "1"
+      },
+      {
+        "default_value": null,
+        "name": "query_store_options.query_capture_mode_desc",
+        "scope": "database",
+        "value": "ALL"
+      },
+      {
+        "default_value": null,
+        "name": "query_store_options.size_based_cleanup_mode",
+        "scope": "database",
+        "value": "1"
+      },
+      {
+        "default_value": null,
+        "name": "query_store_options.size_based_cleanup_mode_desc",
+        "scope": "database",
+        "value": "AUTO"
+      },
+      {
+        "default_value": null,
+        "name": "query_store_options.wait_stats_capture_mode",
+        "scope": "database",
+        "value": "1"
+      },
+      {
+        "default_value": null,
+        "name": "query_store_options.wait_stats_capture_mode_desc",
+        "scope": "database",
+        "value": "ON"
+      },
+      {
+        "default_value": null,
+        "name": "query_store_options.actual_state_additional_info",
+        "scope": "database",
+        "value": ""
+      }
+    ],
+    "sizes_before": null,
+    "sources": [
+      {
+        "reason": {
+          "text": "Query Store is OFF on this database."
+        },
+        "source": "query_store",
+        "state": "unavailable"
+      },
+      {
+        "reason": null,
+        "source": "tables",
+        "state": "collected"
+      },
+      {
+        "reason": null,
+        "source": "indexes",
+        "state": "collected"
+      },
+      {
+        "reason": null,
+        "source": "columns",
+        "state": "collected"
+      },
+      {
+        "reason": null,
+        "source": "foreign_keys",
+        "state": "collected"
+      },
+      {
+        "reason": null,
+        "source": "statistics",
+        "state": "collected"
+      },
+      {
+        "reason": null,
+        "source": "missing_indexes",
+        "state": "empty"
+      },
+      {
+        "reason": null,
+        "source": "waits",
+        "state": "collected"
+      },
+      {
+        "reason": null,
+        "source": "settings",
+        "state": "collected"
+      },
+      {
+        "reason": null,
+        "source": "resources",
+        "state": "collected"
+      }
+    ],
+    "statistics": [
+      {
+        "auto_created": false,
+        "last_updated": "2026-10-11T07:44:06Z",
+        "modifications": 0.0,
+        "name": "pk_customers",
+        "rows": 200000.0,
+        "rows_sampled": 110814.0,
+        "schema": "shop",
+        "table": "customers"
+      },
+      {
+        "auto_created": false,
+        "last_updated": "2026-10-11T12:13:25Z",
+        "modifications": 0.0,
+        "name": "ix_customers_email",
+        "rows": 200000.0,
+        "rows_sampled": 111593.0,
+        "schema": "shop",
+        "table": "customers"
+      },
+      {
+        "auto_created": false,
+        "last_updated": "2026-10-11T12:13:20Z",
+        "modifications": 0.0,
+        "name": "pk_products",
+        "rows": 20000.0,
+        "rows_sampled": 20000.0,
+        "schema": "shop",
+        "table": "products"
+      },
+      {
+        "auto_created": false,
+        "last_updated": null,
+        "modifications": null,
+        "name": "uq_products_sku",
+        "rows": null,
+        "rows_sampled": null,
+        "schema": "shop",
+        "table": "products"
+      },
+      {
+        "auto_created": false,
+        "last_updated": null,
+        "modifications": null,
+        "name": "ix_products_sku",
+        "rows": null,
+        "rows_sampled": null,
+        "schema": "shop",
+        "table": "products"
+      },
+      {
+        "auto_created": false,
+        "last_updated": "2026-10-11T07:44:27Z",
+        "modifications": 0.0,
+        "name": "pk_orders",
+        "rows": 1000000.0,
+        "rows_sampled": 175627.0,
+        "schema": "shop",
+        "table": "orders"
+      },
+      {
+        "auto_created": false,
+        "last_updated": "2026-10-11T07:44:27Z",
+        "modifications": 0.0,
+        "name": "ix_orders_customer_id",
+        "rows": 1000000.0,
+        "rows_sampled": 168777.0,
+        "schema": "shop",
+        "table": "orders"
+      },
+      {
+        "auto_created": false,
+        "last_updated": "2026-10-11T07:44:27Z",
+        "modifications": 0.0,
+        "name": "ix_orders_status",
+        "rows": 1000000.0,
+        "rows_sampled": 168777.0,
+        "schema": "shop",
+        "table": "orders"
+      },
+      {
+        "auto_created": false,
+        "last_updated": "2026-10-11T07:44:27Z",
+        "modifications": 0.0,
+        "name": "ix_orders_status_created",
+        "rows": 1000000.0,
+        "rows_sampled": 168777.0,
+        "schema": "shop",
+        "table": "orders"
+      },
+      {
+        "auto_created": false,
+        "last_updated": "2026-10-11T07:44:27Z",
+        "modifications": 0.0,
+        "name": "ix_orders_channel",
+        "rows": 1000000.0,
+        "rows_sampled": 168777.0,
+        "schema": "shop",
+        "table": "orders"
+      },
+      {
+        "auto_created": true,
+        "last_updated": "2026-10-11T07:44:27Z",
+        "modifications": 0.0,
+        "name": "_WA_Sys_00000006_3A81B327",
+        "rows": 1000000.0,
+        "rows_sampled": 178273.0,
+        "schema": "shop",
+        "table": "orders"
+      },
+      {
+        "auto_created": true,
+        "last_updated": "2026-10-11T07:44:45Z",
+        "modifications": 0.0,
+        "name": "_WA_Sys_00000007_3A81B327",
+        "rows": 1000000.0,
+        "rows_sampled": 168777.0,
+        "schema": "shop",
+        "table": "orders"
+      },
+      {
+        "auto_created": false,
+        "last_updated": "2026-10-11T07:44:47Z",
+        "modifications": 0.0,
+        "name": "pk_order_items",
+        "rows": 1500000.0,
+        "rows_sampled": 243358.0,
+        "schema": "shop",
+        "table": "order_items"
+      },
+      {
+        "auto_created": false,
+        "last_updated": "2026-10-11T07:44:47Z",
+        "modifications": 0.0,
+        "name": "ix_order_items_product_id",
+        "rows": 1500000.0,
+        "rows_sampled": 220800.0,
+        "schema": "shop",
+        "table": "order_items"
+      },
+      {
+        "auto_created": true,
+        "last_updated": "2026-10-11T07:44:47Z",
+        "modifications": 0.0,
+        "name": "_WA_Sys_00000002_3D5E1FD2",
+        "rows": 1500000.0,
+        "rows_sampled": 220800.0,
+        "schema": "shop",
+        "table": "order_items"
+      },
+      {
+        "auto_created": false,
+        "last_updated": "2026-10-11T07:44:50Z",
+        "modifications": 0.0,
+        "name": "pk_support_tickets",
+        "rows": 300000.0,
+        "rows_sampled": 100832.0,
+        "schema": "shop",
+        "table": "support_tickets"
+      },
+      {
+        "auto_created": false,
+        "last_updated": "2026-10-11T07:44:50Z",
+        "modifications": 0.0,
+        "name": "ix_support_tickets_customer_id",
+        "rows": 300000.0,
+        "rows_sampled": 108383.0,
+        "schema": "shop",
+        "table": "support_tickets"
+      },
+      {
+        "auto_created": false,
+        "last_updated": "2026-10-11T07:44:50Z",
+        "modifications": 0.0,
+        "name": "ix_support_tickets_priority",
+        "rows": 300000.0,
+        "rows_sampled": 108383.0,
+        "schema": "shop",
+        "table": "support_tickets"
+      },
+      {
+        "auto_created": false,
+        "last_updated": null,
+        "modifications": null,
+        "name": "pk_ticket_events",
+        "rows": null,
+        "rows_sampled": null,
+        "schema": "shop",
+        "table": "ticket_events"
+      }
+    ],
+    "tables": [
+      {
+        "counters_since": null,
+        "data_bytes": 17506304.0,
+        "dead_rows": null,
+        "deletes": null,
+        "forwarded_fetches": null,
+        "forwarded_records": null,
+        "has_primary_key": true,
+        "in_row_bytes": null,
+        "index_bytes": 7413760.0,
+        "index_scans": null,
+        "inserts": null,
+        "is_heap": false,
+        "last_analyze": null,
+        "last_vacuum": null,
+        "lob_bytes": null,
+        "modifications_since_analyze": null,
+        "name": "customers",
+        "overflow_bytes": null,
+        "partition_of": null,
+        "rows": 200000.0,
+        "schema": "shop",
+        "seq_rows_read": null,
+        "seq_scans": null,
+        "storage": null,
+        "total_bytes": 24920064.0,
+        "updates": null,
+        "xid_age": null
+      },
+      {
+        "counters_since": null,
+        "data_bytes": 64495616.0,
+        "dead_rows": null,
+        "deletes": null,
+        "forwarded_fetches": null,
+        "forwarded_records": null,
+        "has_primary_key": true,
+        "in_row_bytes": null,
+        "index_bytes": 27729920.0,
+        "index_scans": null,
+        "inserts": null,
+        "is_heap": false,
+        "last_analyze": null,
+        "last_vacuum": null,
+        "lob_bytes": null,
+        "modifications_since_analyze": null,
+        "name": "order_items",
+        "overflow_bytes": null,
+        "partition_of": null,
+        "rows": 1500000.0,
+        "schema": "shop",
+        "seq_rows_read": null,
+        "seq_scans": null,
+        "storage": null,
+        "total_bytes": 92225536.0,
+        "updates": null,
+        "xid_age": null
+      },
+      {
+        "counters_since": null,
+        "data_bytes": 62070784.0,
+        "dead_rows": null,
+        "deletes": null,
+        "forwarded_fetches": null,
+        "forwarded_records": null,
+        "has_primary_key": true,
+        "in_row_bytes": null,
+        "index_bytes": 108625920.0,
+        "index_scans": null,
+        "inserts": null,
+        "is_heap": false,
+        "last_analyze": null,
+        "last_vacuum": null,
+        "lob_bytes": null,
+        "modifications_since_analyze": null,
+        "name": "orders",
+        "overflow_bytes": null,
+        "partition_of": null,
+        "rows": 1000000.0,
+        "schema": "shop",
+        "seq_rows_read": null,
+        "seq_scans": null,
+        "storage": null,
+        "total_bytes": 170696704.0,
+        "updates": null,
+        "xid_age": null
+      },
+      {
+        "counters_since": null,
+        "data_bytes": 1646592.0,
+        "dead_rows": null,
+        "deletes": null,
+        "forwarded_fetches": null,
+        "forwarded_records": null,
+        "has_primary_key": true,
+        "in_row_bytes": null,
+        "index_bytes": 1327104.0,
+        "index_scans": null,
+        "inserts": null,
+        "is_heap": false,
+        "last_analyze": null,
+        "last_vacuum": null,
+        "lob_bytes": null,
+        "modifications_since_analyze": null,
+        "name": "products",
+        "overflow_bytes": null,
+        "partition_of": null,
+        "rows": 20000.0,
+        "schema": "shop",
+        "seq_rows_read": null,
+        "seq_scans": null,
+        "storage": null,
+        "total_bytes": 2973696.0,
+        "updates": null,
+        "xid_age": null
+      },
+      {
+        "counters_since": null,
+        "data_bytes": 27992064.0,
+        "dead_rows": null,
+        "deletes": null,
+        "forwarded_fetches": null,
+        "forwarded_records": null,
+        "has_primary_key": true,
+        "in_row_bytes": null,
+        "index_bytes": 7946240.0,
+        "index_scans": null,
+        "inserts": null,
+        "is_heap": false,
+        "last_analyze": null,
+        "last_vacuum": null,
+        "lob_bytes": null,
+        "modifications_since_analyze": null,
+        "name": "support_tickets",
+        "overflow_bytes": null,
+        "partition_of": null,
+        "rows": 300000.0,
+        "schema": "shop",
+        "seq_rows_read": null,
+        "seq_scans": null,
+        "storage": null,
+        "total_bytes": 35938304.0,
+        "updates": null,
+        "xid_age": null
+      },
+      {
+        "counters_since": null,
+        "data_bytes": 39460864.0,
+        "dead_rows": null,
+        "deletes": null,
+        "forwarded_fetches": null,
+        "forwarded_records": null,
+        "has_primary_key": true,
+        "in_row_bytes": null,
+        "index_bytes": 0.0,
+        "index_scans": null,
+        "inserts": null,
+        "is_heap": false,
+        "last_analyze": null,
+        "last_vacuum": null,
+        "lob_bytes": null,
+        "modifications_since_analyze": null,
+        "name": "ticket_events",
+        "overflow_bytes": null,
+        "partition_of": null,
+        "rows": 800000.0,
+        "schema": "shop",
+        "seq_rows_read": null,
+        "seq_scans": null,
+        "storage": null,
+        "total_bytes": 39460864.0,
+        "updates": null,
+        "xid_age": null
+      }
+    ],
+    "taken_at": "2026-10-11T12:15:12Z",
+    "tuning": null,
+    "waits": [
+      {
+        "category": "Latch",
+        "mechanism": null,
+        "tasks": null,
+        "wait_ms": 82441.0,
+        "wait_type": "Latch"
+      },
+      {
+        "category": "Parallelism",
+        "mechanism": null,
+        "tasks": null,
+        "wait_ms": 17665.0,
+        "wait_type": "Parallelism"
+      },
+      {
+        "category": "Memory",
+        "mechanism": null,
+        "tasks": null,
+        "wait_ms": 5947.0,
+        "wait_type": "Memory"
+      },
+      {
+        "category": "CPU",
+        "mechanism": null,
+        "tasks": null,
+        "wait_ms": 423.0,
+        "wait_type": "CPU"
+      },
+      {
+        "category": "Lock",
+        "mechanism": null,
+        "tasks": null,
+        "wait_ms": 15.0,
+        "wait_type": "Lock"
+      }
+    ],
+    "workload": null
+  },
+  "source_acquisitions": [],
+  "summary": {
+    "by_category": [
+      {
+        "category": "indexes",
+        "count": 3
+      },
+      {
+        "category": "configuration",
+        "count": 3
+      }
+    ],
+    "by_severity": [
+      {
+        "count": 1,
+        "severity": "high"
+      },
+      {
+        "count": 5,
+        "severity": "low"
+      }
+    ],
+    "foreign_key_indexes": [
+      {
+        "indexed": true,
+        "name": "fk_order_items_order",
+        "schema": "shop",
+        "table": "order_items"
+      },
+      {
+        "indexed": true,
+        "name": "fk_order_items_product",
+        "schema": "shop",
+        "table": "order_items"
+      },
+      {
+        "indexed": true,
+        "name": "fk_orders_customer",
+        "schema": "shop",
+        "table": "orders"
+      },
+      {
+        "indexed": true,
+        "name": "fk_support_tickets_customer",
+        "schema": "shop",
+        "table": "support_tickets"
+      },
+      {
+        "indexed": false,
+        "name": "fk_ticket_events_ticket",
+        "schema": "shop",
+        "table": "ticket_events"
+      }
+    ],
+    "headline": "6 opportunities.",
+    "headline_message": {
+      "kind": "sequence",
+      "messages": [
+        {
+          "arguments": {
+            "count": {
+              "kind": "digits",
+              "value": "6"
+            },
+            "n": {
+              "kind": "number",
+              "value": 6.0
+            }
+          },
+          "key": "summary.headline.opportunities",
+          "kind": "catalog"
+        }
+      ],
+      "separator": " "
+    },
+    "index_counting": "in the recorded counters",
+    "index_notes": [
+      {
+        "finding": null,
+        "index": "uq_products_sku",
+        "schema": "shop",
+        "table": "products",
+        "text": "Never read in the recorded counters; it still enforces uniqueness",
+        "tone": "low"
+      },
+      {
+        "finding": "duplicate-index:shop.products.ix_products_sku",
+        "index": "ix_products_sku",
+        "schema": "shop",
+        "table": "products",
+        "text": "Same keys as uq_products_sku: one of them is enough",
+        "tone": "medium"
+      },
+      {
+        "finding": "duplicate-index:shop.orders.ix_orders_status",
+        "index": "ix_orders_status",
+        "schema": "shop",
+        "table": "orders",
+        "text": "Covered by ix_orders_status_created: it leads with the same keys",
+        "tone": "medium"
+      },
+      {
+        "finding": null,
+        "index": "ix_orders_status_created",
+        "schema": "shop",
+        "table": "orders",
+        "text": "No reads recorded over a period the counters don't establish; a week of known counting is needed before calling it unused",
+        "tone": "low"
+      },
+      {
+        "finding": null,
+        "index": "ix_order_items_product_id",
+        "schema": "shop",
+        "table": "order_items",
+        "text": "Never read in the recorded counters, but it backs foreign key fk_order_items_product: without it, deleting or updating a products row scans order_items",
+        "tone": "low"
+      },
+      {
+        "finding": null,
+        "index": "ix_support_tickets_customer_id",
+        "schema": "shop",
+        "table": "support_tickets",
+        "text": "Never read in the recorded counters, but it backs foreign key fk_support_tickets_customer: without it, deleting or updating a customers row scans support_tickets",
+        "tone": "low"
+      }
+    ],
+    "no_workload": "Query Store is OFF on this database.",
+    "no_workload_capability": "query-store",
+    "no_workload_message": {
+      "kind": "text",
+      "text": "Query Store is OFF on this database."
+    },
+    "opportunities": 6,
+    "over_scans": [],
+    "runs_said": [],
+    "table_ddls": [
+      {
+        "items": [
+          {
+            "sql": "CREATE TABLE [shop].[customers] (\n  [id] int IDENTITY NOT NULL,\n  [email] nvarchar(200) NOT NULL,\n  [name] nvarchar(100) NOT NULL,\n  [country_code] char(2) NOT NULL,\n  [segment] varchar(20) NOT NULL,\n  [created_at] datetime2(0) NOT NULL,\n  CONSTRAINT [pk_customers] PRIMARY KEY ([id])\n);"
+          },
+          {
+            "sql": "CREATE NONCLUSTERED INDEX [ix_customers_email] ON [shop].[customers] ([email]);"
+          }
+        ],
+        "original": false,
+        "schema": "shop",
+        "table": "customers"
+      },
+      {
+        "items": [
+          {
+            "sql": "CREATE TABLE [shop].[order_items] (\n  [id] bigint IDENTITY NOT NULL,\n  [order_id] bigint NOT NULL,\n  [product_id] int NOT NULL,\n  [quantity] int NOT NULL,\n  [unit_price] decimal(10,2) NOT NULL,\n  CONSTRAINT [pk_order_items] PRIMARY KEY ([id]),\n  CONSTRAINT [fk_order_items_order] FOREIGN KEY ([order_id]) REFERENCES [shop].[orders] ([id]),\n  CONSTRAINT [fk_order_items_product] FOREIGN KEY ([product_id]) REFERENCES [shop].[products] ([id])\n);"
+          },
+          {
+            "sql": "CREATE NONCLUSTERED INDEX [ix_order_items_product_id] ON [shop].[order_items] ([product_id]);"
+          },
+          {
+            "sql": "CREATE NONCLUSTERED INDEX [ix_order_items_order_id] ON [shop].[order_items] ([order_id]);"
+          }
+        ],
+        "original": false,
+        "schema": "shop",
+        "table": "order_items"
+      },
+      {
+        "items": [
+          {
+            "sql": "CREATE TABLE [shop].[orders] (\n  [id] bigint IDENTITY NOT NULL,\n  [customer_id] int NOT NULL,\n  [status] varchar(20) NOT NULL,\n  [channel] varchar(20) NOT NULL,\n  [total] decimal(12,2) NOT NULL,\n  [created_at] datetime2(0) NOT NULL,\n  [shipped_at] datetime2(0) NULL,\n  CONSTRAINT [pk_orders] PRIMARY KEY ([id]),\n  CONSTRAINT [fk_orders_customer] FOREIGN KEY ([customer_id]) REFERENCES [shop].[customers] ([id])\n);"
+          },
+          {
+            "sql": "CREATE NONCLUSTERED INDEX [ix_orders_customer_id] ON [shop].[orders] ([customer_id], [created_at]);"
+          },
+          {
+            "sql": "CREATE NONCLUSTERED INDEX [ix_orders_status] ON [shop].[orders] ([status]);"
+          },
+          {
+            "sql": "CREATE NONCLUSTERED INDEX [ix_orders_status_created] ON [shop].[orders] ([status], [created_at]);"
+          },
+          {
+            "sql": "CREATE NONCLUSTERED INDEX [ix_orders_by_channel] ON [shop].[orders] ([channel]);"
+          }
+        ],
+        "original": false,
+        "schema": "shop",
+        "table": "orders"
+      },
+      {
+        "items": [
+          {
+            "sql": "CREATE TABLE [shop].[products] (\n  [id] int IDENTITY NOT NULL,\n  [sku] varchar(32) NOT NULL,\n  [name] nvarchar(200) NOT NULL,\n  [category] varchar(40) NOT NULL,\n  [price] decimal(10,2) NOT NULL,\n  [is_active] bit NOT NULL,\n  CONSTRAINT [pk_products] PRIMARY KEY ([id])\n);"
+          },
+          {
+            "sql": "CREATE UNIQUE NONCLUSTERED INDEX [uq_products_sku] ON [shop].[products] ([sku]);"
+          },
+          {
+            "sql": "CREATE NONCLUSTERED INDEX [ix_products_sku] ON [shop].[products] ([sku]);"
+          }
+        ],
+        "original": false,
+        "schema": "shop",
+        "table": "products"
+      },
+      {
+        "items": [
+          {
+            "sql": "CREATE TABLE [shop].[support_tickets] (\n  [id] int IDENTITY NOT NULL,\n  [customer_id] int NOT NULL,\n  [priority] tinyint NOT NULL,\n  [status] varchar(20) NOT NULL,\n  [subject] nvarchar(200) NOT NULL,\n  [opened_at] datetime2(0) NOT NULL,\n  [closed_at] datetime2(0) NULL,\n  CONSTRAINT [pk_support_tickets] PRIMARY KEY ([id]),\n  CONSTRAINT [fk_support_tickets_customer] FOREIGN KEY ([customer_id]) REFERENCES [shop].[customers] ([id])\n);"
+          },
+          {
+            "sql": "CREATE NONCLUSTERED INDEX [ix_support_tickets_customer_id] ON [shop].[support_tickets] ([customer_id]);"
+          }
+        ],
+        "original": false,
+        "schema": "shop",
+        "table": "support_tickets"
+      },
+      {
+        "items": [
+          {
+            "sql": "CREATE TABLE [shop].[ticket_events] (\n  [id] bigint IDENTITY NOT NULL,\n  [ticket_id] int NOT NULL,\n  [event_type] varchar(30) NOT NULL,\n  [created_at] datetime2(0) NOT NULL,\n  [note] nvarchar(200) NULL,\n  CONSTRAINT [pk_ticket_events] PRIMARY KEY ([id]),\n  CONSTRAINT [fk_ticket_events_ticket] FOREIGN KEY ([ticket_id]) REFERENCES [shop].[support_tickets] ([id])\n);"
+          }
+        ],
+        "original": false,
+        "schema": "shop",
+        "table": "ticket_events"
+      }
+    ],
+    "takeaway": null,
+    "top_share": null
+  }
+}

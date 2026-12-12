@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
-import mssql from "../../../fixtures/report-sections/mssql-agent-and-suspect-pages.report.json";
-import mysql from "../../../fixtures/report-sections/mysql-events.report.json";
+import mssql from "../../../fixtures/demo/report-sections/mssql-agent-and-suspect-pages.report.json";
+import mysql from "../../../fixtures/demo/report-sections/mysql-events.report.json";
 import coverage from "../../../fixtures/report-sections/mysql-events-coverage.json";
 
 const modelSource = readFileSync(new URL("../../../crates/culprit-core/src/model/mod.rs", import.meta.url), "utf8");

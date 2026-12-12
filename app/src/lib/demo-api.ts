@@ -48,21 +48,21 @@ function parsePlanJson(text: string): Plan | null {
   }
 }
 
-/** The fixture reports, served as saved. The staging connection's resource samples are synthetic, to show the tier-limit chart. */
+/** Desktop projections of the saved demo reports. The staging connection's resource samples are synthetic, to show the tier-limit chart. */
 const reports: Record<string, () => Promise<Report>> = import.meta.env.DEV
-  ? import.meta.glob<Report>("../../../fixtures/*.report.json", { import: "default" })
+  ? import.meta.glob<Report>("../../../fixtures/demo/*.report.json", { import: "default" })
   : {};
 
 const discoverSample: () => Promise<DiscoveredDatabase[]> = import.meta.env.DEV
   ? () => import("../../../fixtures/discover.sample.json").then((m) => m.default as DiscoveredDatabase[])
   : async () => [];
 
-/** The advisor's output for each demo connection, made with `culprit indexes fixtures/<name>.report.json --json`. */
+/** The advisor's output for each demo connection, presented with the local desktop policy. */
 const adviceSample: () => Promise<Record<string, IndexAdvice>> = import.meta.env.DEV
   ? () => import("../../../fixtures/index-advice.sample.json").then((m) => fromRust<Record<string, IndexAdvice>>(m.default))
   : async () => ({});
 
-/** The dashboard for each demo connection, made with `culprit dashboard <report> --no-live --json` from the fixture reports. */
+/** The dashboard for each demo connection, projected from the saved report without a live read. */
 const dashboardSample: () => Promise<Record<string, Dashboard>> = import.meta.env.DEV
   ? () => import("../../../fixtures/dashboard.sample.json").then((m) => fromRust<Record<string, Dashboard>>(m.default))
   : async () => ({});

@@ -1,0 +1,2910 @@
+{
+  "assessments": [
+    {
+      "check": "duplicate-index",
+      "reason": null,
+      "status": "findings",
+      "title": "Duplicate and redundant indexes"
+    },
+    {
+      "check": "unindexed-fk",
+      "reason": null,
+      "status": "findings",
+      "title": "Foreign keys without an index"
+    },
+    {
+      "check": "logged-errors",
+      "reason": "This source was not recorded, was not applicable, or did not expose visible objects. No clean result can be established from its absence.",
+      "status": "insufficient-evidence",
+      "title": "SQL errors recorded by the application"
+    },
+    {
+      "check": "repeated-request",
+      "reason": "This source was not recorded, was not applicable, or did not expose visible objects. No clean result can be established from its absence.",
+      "status": "insufficient-evidence",
+      "title": "Repeated statements within logged requests"
+    },
+    {
+      "check": "heavy-query",
+      "reason": null,
+      "status": "assessed",
+      "title": "Queries that dominate database time"
+    },
+    {
+      "check": "plan-insights",
+      "reason": "Captured plans were inspected. Actual rows, timing and runtime-only problems are assessed only where that plan records them.",
+      "status": "insufficient-evidence",
+      "title": "Plan insights"
+    },
+    {
+      "assessed_queries": [
+        "c1b0de997fac4faa",
+        "3c81e035bd6f73fa",
+        "500217f7b40055be",
+        "4971a2de8aecdcc6"
+      ],
+      "check": "unstable-query",
+      "reason": "Some statements lack the measurements this check needs; only measured statements were assessed.",
+      "status": "insufficient-evidence",
+      "title": "Unstable queries"
+    },
+    {
+      "check": "parameter-sensitive",
+      "reason": "This scan did not record the measurements this check needs.",
+      "status": "insufficient-evidence",
+      "title": "Recorded query runtime differences"
+    },
+    {
+      "check": "temp-spill",
+      "reason": "This scan did not record the measurements this check needs.",
+      "status": "insufficient-evidence",
+      "title": "Temporary resource work"
+    },
+    {
+      "check": "config",
+      "reason": null,
+      "status": "findings",
+      "title": "Configuration"
+    },
+    {
+      "check": "network-wait",
+      "reason": "This scan did not record the measurements this check needs.",
+      "status": "insufficient-evidence",
+      "title": "Queries with recorded network waits"
+    },
+    {
+      "check": "sqlite-wal",
+      "reason": "This source was not recorded, was not applicable, or did not expose visible objects. No clean result can be established from its absence.",
+      "status": "insufficient-evidence",
+      "title": "SQLite WAL file size and growth"
+    },
+    {
+      "check": "lock-time",
+      "reason": "This scan did not record the measurements this check needs.",
+      "status": "insufficient-evidence",
+      "title": "Queries with material recorded lock waits"
+    },
+    {
+      "check": "slow-storage",
+      "reason": "The source measurements needed for this assessment were not collected.",
+      "status": "unavailable",
+      "title": "Storage that's slow to read or write"
+    }
+  ],
+  "change_capture": {},
+  "findings": [
+    {
+      "actionability": "needs-attention",
+      "category": "indexes",
+      "caveats": [
+        "SQLite looks for matching child rows only on connections that enable PRAGMA foreign_keys; queries that join or filter on the key need the index either way."
+      ],
+      "check": "unindexed-fk",
+      "confidence": "high",
+      "facts": {
+        "advice": {
+          "application": "unspecified",
+          "diagnostic_cleanup": false,
+          "disappears_after_rescan": true,
+          "disposition": "change",
+          "running_totals_explained": false,
+          "statement_quote": null,
+          "upkeep_on_connection_close": false
+        },
+        "bloat": null,
+        "catalog_refs": [
+          {
+            "kind": "table",
+            "schema": "main",
+            "table": "orders"
+          },
+          {
+            "kind": "foreign-key",
+            "name": "orders_fk_0",
+            "schema": "main",
+            "table": "orders"
+          },
+          {
+            "column": "customer_id",
+            "kind": "column",
+            "schema": "main",
+            "table": "orders"
+          }
+        ],
+        "explains_elapsed_time": "direct",
+        "fix_kind": "create-index",
+        "histogram_columns": [],
+        "index_advice": "add",
+        "index_keys": [
+          "customer_id"
+        ],
+        "large_rows": null,
+        "lock_wait": null,
+        "log_write": null,
+        "plan_change": null,
+        "recommended_plan": null,
+        "refine_role": "unindexed-foreign-key"
+      },
+      "fix": {
+        "cost": null,
+        "sql": "CREATE INDEX IF NOT EXISTS \"main\".\"ix_orders_customer_id\"\n    ON \"orders\" (\"customer_id\");\n-- SQLite builds an index under the database's write lock: writers wait until it finishes.",
+        "summary": "Index the foreign key column on main.orders."
+      },
+      "id": "unindexed-fk:main.orders(customer_id)",
+      "impact": {
+        "db_time_share": 0.9887727501019123,
+        "label": "99% of DB time",
+        "label_key": "support.impact.share",
+        "score": 99.43705295823646,
+        "time_ms_per_day": null
+      },
+      "inactive": false,
+      "last_seen": null,
+      "metrics": [
+        {
+          "key": "common.metric.rows_in_table",
+          "label": "Rows in table",
+          "text": null,
+          "unit": "rows",
+          "value": 200000.0
+        },
+        {
+          "key": "check.unindexed_fk.metric.foreign_key",
+          "label": "Foreign key",
+          "text": "orders_fk_0",
+          "unit": "text",
+          "value": 0.0
+        }
+      ],
+      "queries": [
+        {
+          "id": "c1b0de997fac4faa",
+          "note": null,
+          "plan_node": null
+        },
+        {
+          "id": "3c81e035bd6f73fa",
+          "note": null,
+          "plan_node": null
+        },
+        {
+          "id": "500217f7b40055be",
+          "note": null,
+          "plan_node": 22
+        }
+      ],
+      "severity": "high",
+      "subject": {
+        "kind": "table",
+        "name": "main.orders"
+      },
+      "summary": "The associated statements used 43.9 s of database time over the 90 minutes the Rails log covers (99%). Deleting a row from main.customers, or changing its key, makes the database look for matching rows in main.orders (200K rows) without an index, which means reading the whole table. Queries that load orders rows for one customers row can't seek either. The statements that go through it take 99% of database time. SQLite already builds this index for itself on every run of one of these statements, and drops it after.",
+      "title": "orders has no index on customer_id, its foreign key to customers",
+      "verification_basis": "rescan",
+      "verify": [
+        "Explain the queries listed again: each reads main.orders through ix_orders_customer_id (`SEARCH … USING INDEX ix_orders_customer_id`) instead of reading all of it.",
+        "Re-scan once the index exists: this finding should be gone, and a delete from main.customers then finds the rows of main.orders it checks through the index, not by scanning the table.",
+        "Re-scan after the workload has run: the queries' time per run should drop."
+      ]
+    },
+    {
+      "actionability": "optional-improvement",
+      "category": "indexes",
+      "caveats": [
+        "SQLite looks for matching child rows only on connections that enable PRAGMA foreign_keys; queries that join or filter on the key need the index either way."
+      ],
+      "check": "unindexed-fk",
+      "confidence": "high",
+      "facts": {
+        "advice": {
+          "application": "unspecified",
+          "diagnostic_cleanup": false,
+          "disappears_after_rescan": true,
+          "disposition": "change",
+          "running_totals_explained": false,
+          "statement_quote": null,
+          "upkeep_on_connection_close": false
+        },
+        "bloat": null,
+        "catalog_refs": [
+          {
+            "kind": "table",
+            "schema": "main",
+            "table": "order_items"
+          },
+          {
+            "kind": "foreign-key",
+            "name": "order_items_fk_0",
+            "schema": "main",
+            "table": "order_items"
+          },
+          {
+            "column": "product_id",
+            "kind": "column",
+            "schema": "main",
+            "table": "order_items"
+          }
+        ],
+        "explains_elapsed_time": "direct",
+        "fix_kind": "create-index",
+        "histogram_columns": [],
+        "index_advice": "add",
+        "index_keys": [
+          "product_id"
+        ],
+        "large_rows": null,
+        "lock_wait": null,
+        "log_write": null,
+        "plan_change": null,
+        "recommended_plan": null,
+        "refine_role": "unindexed-foreign-key"
+      },
+      "fix": {
+        "cost": null,
+        "sql": "CREATE INDEX IF NOT EXISTS \"main\".\"ix_order_items_product_id\"\n    ON \"order_items\" (\"product_id\");\n-- SQLite builds an index under the database's write lock: writers wait until it finishes.",
+        "summary": "Index the foreign key column on main.order_items."
+      },
+      "id": "unindexed-fk:main.order_items(product_id)",
+      "impact": {
+        "db_time_share": null,
+        "label": "200K rows unindexed",
+        "score": 10.602059991327963,
+        "time_ms_per_day": null
+      },
+      "inactive": false,
+      "last_seen": null,
+      "metrics": [
+        {
+          "key": "common.metric.rows_in_table",
+          "label": "Rows in table",
+          "text": null,
+          "unit": "rows",
+          "value": 200000.0
+        },
+        {
+          "key": "check.unindexed_fk.metric.foreign_key",
+          "label": "Foreign key",
+          "text": "order_items_fk_0",
+          "unit": "text",
+          "value": 0.0
+        }
+      ],
+      "queries": [],
+      "severity": "low",
+      "subject": {
+        "kind": "table",
+        "name": "main.order_items"
+      },
+      "summary": "Deleting a row from main.products, or changing its key, makes the database look for matching rows in main.order_items (200K rows) without an index, which means reading the whole table. Queries that load order_items rows for one products row can't seek either.",
+      "title": "order_items has no index on product_id, its foreign key to products",
+      "verification_basis": "rescan",
+      "verify": [
+        "Re-scan once the index exists: this finding should be gone, and a delete from main.products then finds the rows of main.order_items it checks through the index, not by scanning the table."
+      ]
+    },
+    {
+      "actionability": "optional-improvement",
+      "category": "indexes",
+      "caveats": [],
+      "check": "duplicate-index",
+      "confidence": "high",
+      "facts": {
+        "advice": {
+          "application": "unspecified",
+          "diagnostic_cleanup": false,
+          "disappears_after_rescan": true,
+          "disposition": "change",
+          "running_totals_explained": false,
+          "statement_quote": null,
+          "upkeep_on_connection_close": false
+        },
+        "bloat": null,
+        "catalog_refs": [
+          {
+            "index": "ix_orders_status_again",
+            "kind": "index",
+            "schema": "main",
+            "table": "orders"
+          },
+          {
+            "index": "ix_orders_status",
+            "kind": "index",
+            "schema": "main",
+            "table": "orders"
+          },
+          {
+            "kind": "table",
+            "schema": "main",
+            "table": "orders"
+          }
+        ],
+        "fix_kind": "drop-index",
+        "histogram_columns": [],
+        "index_advice": "cleanup",
+        "index_keys": [],
+        "large_rows": null,
+        "lock_wait": null,
+        "log_write": null,
+        "plan_change": null,
+        "recommended_plan": null,
+        "table": "main.orders"
+      },
+      "fix": {
+        "cost": "Frees 3.5 MB.",
+        "sql": "DROP INDEX IF EXISTS \"main\".\"ix_orders_status_again\";",
+        "summary": "Drop ix_orders_status_again and keep ix_orders_status."
+      },
+      "id": "duplicate-index:main.orders.ix_orders_status_again",
+      "impact": {
+        "db_time_share": null,
+        "label": "3.5 MB redundant",
+        "score": 8.003398895263672,
+        "time_ms_per_day": null
+      },
+      "inactive": false,
+      "last_seen": null,
+      "metrics": [
+        {
+          "key": "common.metric.size",
+          "label": "Size",
+          "text": null,
+          "unit": "bytes",
+          "value": 3649536.0
+        }
+      ],
+      "queries": [],
+      "severity": "low",
+      "subject": {
+        "kind": "index",
+        "name": "main.orders.ix_orders_status_again"
+      },
+      "summary": "ix_orders_status_again has keys (status) and ix_orders_status has keys (status). They are the same index twice. Every write to main.orders maintains both.",
+      "title": "ix_orders_status_again duplicates ix_orders_status on orders",
+      "verification_basis": "rescan",
+      "verify": [
+        "Re-scan after removing ix_orders_status_again: this finding should be gone, and ix_orders_status should still exist.",
+        "Compare queries on main.orders over comparable periods before and after the change, under a similar workload: their time per run should stay the same or drop. If a query gets slower, check its plan before keeping the index removed."
+      ]
+    },
+    {
+      "actionability": "optional-improvement",
+      "category": "maintenance",
+      "caveats": [],
+      "check": "config",
+      "confidence": "high",
+      "facts": {
+        "advice": {
+          "application": "unspecified",
+          "diagnostic_cleanup": false,
+          "disappears_after_rescan": false,
+          "disposition": "change",
+          "running_totals_explained": false,
+          "statement_quote": null,
+          "upkeep_on_connection_close": true
+        },
+        "bloat": null,
+        "histogram_columns": [],
+        "index_keys": [],
+        "large_rows": null,
+        "lock_wait": null,
+        "log_write": null,
+        "plan_change": null,
+        "recommended_plan": null
+      },
+      "fix": {
+        "cost": "ANALYZE reads every index once and holds the write lock while it stores the results: on a large file, run it when writes are quiet.",
+        "sql": "ANALYZE;",
+        "summary": "Run ANALYZE once, then PRAGMA optimize from time to time (when a connection closes is the usual place): it re-analyzes only what changed."
+      },
+      "id": "config:sqlite-statistics",
+      "impact": {
+        "db_time_share": null,
+        "label": "No statistics",
+        "score": 8.0,
+        "time_ms_per_day": null
+      },
+      "inactive": false,
+      "last_seen": null,
+      "metrics": [
+        {
+          "key": "check.config.sqlite_statistics.metric.secondary",
+          "label": "Secondary indexes",
+          "text": null,
+          "unit": "count",
+          "value": 3.0
+        }
+      ],
+      "queries": [],
+      "severity": "low",
+      "subject": {
+        "kind": "database",
+        "name": "demo.db"
+      },
+      "summary": "The file has no current sqlite_stat1 statistics, so SQLite falls back on fixed guesses about how big each table is and how well each index narrows a search. With 3 secondary indexes to choose from, a guess can pick the wrong one, or a full scan.",
+      "title": "SQLite has no statistics to choose between this file's indexes",
+      "verification_basis": "rescan",
+      "verify": [
+        "Scan again: the file has sqlite_stat1, and this finding is gone."
+      ]
+    },
+    {
+      "actionability": "optional-improvement",
+      "category": "maintenance",
+      "caveats": [],
+      "check": "config",
+      "confidence": "high",
+      "fix": {
+        "cost": "VACUUM holds the write lock for its whole run and can need up to twice the original file's size in free disk space.",
+        "sql": "PRAGMA auto_vacuum = INCREMENTAL;\nVACUUM;",
+        "summary": "VACUUM rewrites the file without its free pages. To give space back after large deletes from then on, switch auto_vacuum to INCREMENTAL first (it takes effect with that VACUUM) and run PRAGMA incremental_vacuum when convenient."
+      },
+      "id": "config:sqlite-free-pages",
+      "impact": {
+        "db_time_share": null,
+        "label": "47.0 MB free",
+        "score": 8.0,
+        "time_ms_per_day": null
+      },
+      "inactive": false,
+      "last_seen": null,
+      "metrics": [
+        {
+          "key": "check.config.sqlite_free_pages.metric.free_pages",
+          "label": "Free pages",
+          "text": null,
+          "unit": "bytes",
+          "value": 49270784.0
+        },
+        {
+          "key": "check.config.sqlite_free_pages.metric.share",
+          "label": "Share of the file",
+          "text": null,
+          "unit": "ratio",
+          "value": 0.7079630392560767
+        }
+      ],
+      "queries": [],
+      "severity": "low",
+      "subject": {
+        "kind": "database",
+        "name": "demo.db"
+      },
+      "summary": "Deleted rows leave their pages in the file for SQLite to reuse; the file doesn't shrink on its own. That's fine when new rows will fill them again. If not, the file stays larger than its data, which every backup and copy pays for.",
+      "title": "47.0 MB of the file is free pages (71% of it)",
+      "verification_basis": "rescan",
+      "verify": [
+        "Scan again: free pages are a small part of the file."
+      ]
+    }
+  ],
+  "index_configuration": [],
+  "indexed_views": [],
+  "locked": [],
+  "performance_counters": [],
+  "provenance": {
+    "analyzer": {
+      "component": "culprit-checks",
+      "revision": null,
+      "version": "0.6.5"
+    },
+    "baselines": [],
+    "collection": null,
+    "extensions": [],
+    "origin": "prepared-report",
+    "pipeline": {
+      "checks": [
+        "missing-index",
+        "filtered-scan",
+        "unused-index",
+        "duplicate-index",
+        "unindexed-fk",
+        "overlapping-index",
+        "over-indexed",
+        "scan-heavy",
+        "tuning-advice",
+        "query-family",
+        "logged-errors",
+        "repeated-request",
+        "heavy-query",
+        "internal-retries",
+        "chatty-query",
+        "plan-warnings",
+        "plan-insights",
+        "plan-regression",
+        "regression",
+        "unstable-query",
+        "parameter-sensitive",
+        "parallel-worker-shortfall",
+        "temp-spill",
+        "clickhouse-health",
+        "stale-stats",
+        "heap-table",
+        "dead-rows",
+        "xid-age",
+        "multixact-age",
+        "config",
+        "public-endpoint",
+        "unencrypted-connections",
+        "password-auth-enabled",
+        "audit-disabled",
+        "backup-retention-short",
+        "integrity-check-overdue",
+        "deadlocks",
+        "memory-grant",
+        "memory-queue",
+        "compile-pressure",
+        "compile-queue",
+        "compilation-policy",
+        "sync-stats-refresh",
+        "worker-pressure",
+        "held-cleanup",
+        "network-wait",
+        "tier-limit",
+        "checkpoint-pressure",
+        "row-lock-waits",
+        "storage-capacity",
+        "log-reuse-blocked",
+        "sequence-capacity",
+        "operational-errors",
+        "cluster-health",
+        "sqlite-wal",
+        "failing-query",
+        "planning-time",
+        "jit-overhead",
+        "log-volume",
+        "lock-time",
+        "big-result",
+        "hot-rows",
+        "lock-escalations",
+        "last-page-insert",
+        "untrusted-constraint",
+        "missing-histogram",
+        "hot-updates",
+        "table-bloat",
+        "large-rows",
+        "slow-storage",
+        "connection-churn",
+        "replica-lag",
+        "last-actual-plans"
+      ],
+      "prepare": [
+        "retained observations are worded for this reader",
+        "measurement context identifies this database and its clock",
+        "observed runtime groups do not establish complete membership",
+        "index availability and maintenance follow the engine",
+        "CTE writes named for their base table",
+        "plans captured before a column changed type",
+        "MySQL's possible keys named with their columns",
+        "plan operators marked with their index's kind",
+        "health counters graded only on the evidence",
+        "MariaDB's lock time unknown where it counts the whole run",
+        "a scan's filter judged by what its runs measured"
+      ],
+      "refine": [
+        "a missing-index request absorbs the scan behind it",
+        "a plan's index request is the finding for its table and key",
+        "a rewrite, not an index, fixes a scan behind a function or wildcard",
+        "a spill explains the big sort",
+        "an index to add covers the foreign key",
+        "an index the engine builds for itself is the foreign key's",
+        "an index to add replaces a histogram",
+        "a regression carries its plan change",
+        "one plan story per query",
+        "a scan that came with a plan change carries the regression",
+        "dead rows are the table's empty space",
+        "updates that aren't HOT explain their WAL",
+        "large values explain the log their writes make",
+        "the plan cache finding carries the compile load",
+        "dead rows absorb the table's stale statistics",
+        "a replication slot's finding carries the cleanup it holds back",
+        "a heavy query another finding explains",
+        "statements that stopped running",
+        "nothing is created for statements that stopped",
+        "statements that ran once",
+        "a table that is gone has nothing to change",
+        "a finding whose statements stopped has nothing to check",
+        "query-driven index changes need measured work",
+        "query evidence leads with absolute cost and period",
+        "names without the database",
+        "identical complete caveats are shown once"
+      ]
+    },
+    "previous_analyzer": null
+  },
+  "refinement": [
+    {
+      "finding": "plan-insights:automatic-index:orders",
+      "outcome": {
+        "into": "unindexed-fk:main.orders(customer_id)",
+        "kind": "absorbed"
+      },
+      "queries": [
+        "500217f7b40055be"
+      ],
+      "rule": "foreign-key-carries-automatic-index",
+      "tables": [
+        "orders"
+      ]
+    },
+    {
+      "finding": "heavy-query:c1b0de997fac4faa",
+      "outcome": {
+        "by": [
+          "unindexed-fk:main.orders(customer_id)"
+        ],
+        "kind": "covered"
+      },
+      "queries": [
+        "c1b0de997fac4faa"
+      ],
+      "rule": "cause-covers-heavy-query",
+      "tables": []
+    },
+    {
+      "finding": "heavy-query:3c81e035bd6f73fa",
+      "outcome": {
+        "by": [
+          "unindexed-fk:main.orders(customer_id)"
+        ],
+        "kind": "covered"
+      },
+      "queries": [
+        "3c81e035bd6f73fa"
+      ],
+      "rule": "cause-covers-heavy-query",
+      "tables": []
+    },
+    {
+      "finding": "heavy-query:500217f7b40055be",
+      "outcome": {
+        "by": [
+          "unindexed-fk:main.orders(customer_id)"
+        ],
+        "kind": "covered"
+      },
+      "queries": [
+        "500217f7b40055be"
+      ],
+      "rule": "cause-covers-heavy-query",
+      "tables": []
+    },
+    {
+      "finding": "unindexed-fk:main.orders(customer_id)",
+      "outcome": {
+        "aspect": "absolute-cost",
+        "kind": "presentation"
+      },
+      "queries": [
+        "c1b0de997fac4faa",
+        "3c81e035bd6f73fa",
+        "500217f7b40055be"
+      ],
+      "rule": "absolute-query-cost",
+      "tables": []
+    }
+  ],
+  "snapshot": {
+    "columns": [
+      {
+        "data_type": "INTEGER",
+        "default": null,
+        "generated": false,
+        "name": "id",
+        "nullable": false,
+        "ordinal": 1,
+        "schema": "main",
+        "table": "customers"
+      },
+      {
+        "data_type": "TEXT",
+        "default": null,
+        "generated": false,
+        "name": "email",
+        "nullable": false,
+        "ordinal": 2,
+        "schema": "main",
+        "table": "customers"
+      },
+      {
+        "data_type": "TEXT",
+        "default": null,
+        "generated": false,
+        "name": "region",
+        "nullable": false,
+        "ordinal": 3,
+        "schema": "main",
+        "table": "customers"
+      },
+      {
+        "data_type": "TEXT",
+        "default": null,
+        "generated": false,
+        "name": "created_at",
+        "nullable": false,
+        "ordinal": 4,
+        "schema": "main",
+        "table": "customers"
+      },
+      {
+        "data_type": "INTEGER",
+        "default": null,
+        "generated": false,
+        "name": "id",
+        "nullable": false,
+        "ordinal": 1,
+        "schema": "main",
+        "table": "import_staging"
+      },
+      {
+        "data_type": "TEXT",
+        "default": null,
+        "generated": false,
+        "name": "payload",
+        "nullable": false,
+        "ordinal": 2,
+        "schema": "main",
+        "table": "import_staging"
+      },
+      {
+        "data_type": "INTEGER",
+        "default": null,
+        "generated": false,
+        "name": "order_id",
+        "nullable": false,
+        "ordinal": 1,
+        "schema": "main",
+        "table": "order_items"
+      },
+      {
+        "data_type": "INTEGER",
+        "default": null,
+        "generated": false,
+        "name": "product_id",
+        "nullable": false,
+        "ordinal": 2,
+        "schema": "main",
+        "table": "order_items"
+      },
+      {
+        "data_type": "INTEGER",
+        "default": null,
+        "generated": false,
+        "name": "quantity",
+        "nullable": false,
+        "ordinal": 3,
+        "schema": "main",
+        "table": "order_items"
+      },
+      {
+        "data_type": "INTEGER",
+        "default": null,
+        "generated": false,
+        "name": "id",
+        "nullable": false,
+        "ordinal": 1,
+        "schema": "main",
+        "table": "orders"
+      },
+      {
+        "data_type": "INTEGER",
+        "default": null,
+        "generated": false,
+        "name": "customer_id",
+        "nullable": false,
+        "ordinal": 2,
+        "schema": "main",
+        "table": "orders"
+      },
+      {
+        "data_type": "TEXT",
+        "default": null,
+        "generated": false,
+        "name": "status",
+        "nullable": false,
+        "ordinal": 3,
+        "schema": "main",
+        "table": "orders"
+      },
+      {
+        "data_type": "REAL",
+        "default": null,
+        "generated": false,
+        "name": "total",
+        "nullable": false,
+        "ordinal": 4,
+        "schema": "main",
+        "table": "orders"
+      },
+      {
+        "data_type": "TEXT",
+        "default": null,
+        "generated": false,
+        "name": "created_at",
+        "nullable": false,
+        "ordinal": 5,
+        "schema": "main",
+        "table": "orders"
+      },
+      {
+        "data_type": "INTEGER",
+        "default": null,
+        "generated": false,
+        "name": "id",
+        "nullable": false,
+        "ordinal": 1,
+        "schema": "main",
+        "table": "products"
+      },
+      {
+        "data_type": "TEXT",
+        "default": null,
+        "generated": false,
+        "name": "name",
+        "nullable": false,
+        "ordinal": 2,
+        "schema": "main",
+        "table": "products"
+      },
+      {
+        "data_type": "REAL",
+        "default": null,
+        "generated": false,
+        "name": "price",
+        "nullable": false,
+        "ordinal": 3,
+        "schema": "main",
+        "table": "products"
+      }
+    ],
+    "connection": "sqlite-demo",
+    "constraints": [],
+    "contention_before": null,
+    "deadlocks": null,
+    "duration_ms": 214.635166,
+    "environment": "development",
+    "escalations_before": null,
+    "evictions_before": null,
+    "foreign_keys": [
+      {
+        "columns": [
+          "product_id"
+        ],
+        "name": "order_items_fk_0",
+        "ref_columns": [
+          "id"
+        ],
+        "ref_schema": "main",
+        "ref_table": "products",
+        "schema": "main",
+        "table": "order_items"
+      },
+      {
+        "columns": [
+          "order_id"
+        ],
+        "name": "order_items_fk_1",
+        "ref_columns": [
+          "id"
+        ],
+        "ref_schema": "main",
+        "ref_table": "orders",
+        "schema": "main",
+        "table": "order_items"
+      },
+      {
+        "columns": [
+          "customer_id"
+        ],
+        "name": "orders_fk_0",
+        "ref_columns": [
+          "id"
+        ],
+        "ref_schema": "main",
+        "ref_table": "customers",
+        "schema": "main",
+        "table": "orders"
+      }
+    ],
+    "format": 71,
+    "histograms": null,
+    "id": "20261016T210115.862Z",
+    "identity": {
+      "database": "demo.db",
+      "engine": "sqlite",
+      "incarnation": null,
+      "location": {
+        "kind": "file",
+        "path": "/data/demo.db"
+      }
+    },
+    "indexes": [
+      {
+        "columns": [
+          "email"
+        ],
+        "contention": null,
+        "counters_since": null,
+        "created_at_latest": null,
+        "definition": null,
+        "filter": null,
+        "has_statistics": null,
+        "include": [],
+        "is_clustered": false,
+        "is_disabled": false,
+        "is_primary_key": false,
+        "is_unique": true,
+        "kind": "BTREE",
+        "last_read": null,
+        "lookups": null,
+        "maintained": true,
+        "name": "sqlite_autoindex_customers_1",
+        "opclasses": null,
+        "partition_of": null,
+        "reads": null,
+        "scans": null,
+        "schema": "main",
+        "seeks": null,
+        "size_bytes": 180224.0,
+        "state": "active",
+        "table": "customers",
+        "writes": null
+      },
+      {
+        "columns": [
+          "order_id",
+          "product_id"
+        ],
+        "contention": null,
+        "counters_since": null,
+        "created_at_latest": null,
+        "definition": null,
+        "filter": null,
+        "has_statistics": null,
+        "include": [],
+        "is_clustered": true,
+        "is_disabled": false,
+        "is_primary_key": true,
+        "is_unique": true,
+        "kind": "BTREE",
+        "last_read": null,
+        "lookups": null,
+        "maintained": true,
+        "name": "sqlite_autoindex_order_items_1",
+        "opclasses": null,
+        "partition_of": null,
+        "reads": null,
+        "scans": null,
+        "schema": "main",
+        "seeks": null,
+        "size_bytes": null,
+        "state": "active",
+        "table": "order_items",
+        "writes": null
+      },
+      {
+        "columns": [
+          "status"
+        ],
+        "contention": null,
+        "counters_since": null,
+        "created_at_latest": null,
+        "definition": "CREATE INDEX ix_orders_status_again ON orders (status)",
+        "filter": null,
+        "has_statistics": null,
+        "include": [],
+        "is_clustered": false,
+        "is_disabled": false,
+        "is_primary_key": false,
+        "is_unique": false,
+        "kind": "BTREE",
+        "last_read": null,
+        "lookups": null,
+        "maintained": true,
+        "name": "ix_orders_status_again",
+        "opclasses": null,
+        "partition_of": null,
+        "reads": null,
+        "scans": null,
+        "schema": "main",
+        "seeks": null,
+        "size_bytes": 3649536.0,
+        "state": "active",
+        "table": "orders",
+        "writes": null
+      },
+      {
+        "columns": [
+          "status"
+        ],
+        "contention": null,
+        "counters_since": null,
+        "created_at_latest": null,
+        "definition": "CREATE INDEX ix_orders_status ON orders (status)",
+        "filter": null,
+        "has_statistics": null,
+        "include": [],
+        "is_clustered": false,
+        "is_disabled": false,
+        "is_primary_key": false,
+        "is_unique": false,
+        "kind": "BTREE",
+        "last_read": null,
+        "lookups": null,
+        "maintained": true,
+        "name": "ix_orders_status",
+        "opclasses": null,
+        "partition_of": null,
+        "reads": null,
+        "scans": null,
+        "schema": "main",
+        "seeks": null,
+        "size_bytes": 3649536.0,
+        "state": "active",
+        "table": "orders",
+        "writes": null
+      }
+    ],
+    "missing_indexes": [],
+    "notes": [
+      {
+        "collector": "query log",
+        "message": {
+          "text": "Read 3.5K statements from development.log (Rails): 7 shapes, the 5 heaviest kept, 5 planned."
+        }
+      }
+    ],
+    "plan_cache": null,
+    "pressure": null,
+    "query_families": [],
+    "resources": [],
+    "scan_request": {
+      "collect_memory_failures": false,
+      "collect_native_failures": false,
+      "collect_page_wait_targets": false,
+      "collect_request_memory": false,
+      "collect_session_memory": false,
+      "collect_shared_resources": false,
+      "collect_task_space": false,
+      "plans": 25,
+      "population": "default",
+      "top_queries": 60,
+      "window_minutes": 10080
+    },
+    "server": {
+      "capabilities": [
+        "table-stats",
+        "estimated-plans",
+        "query-log",
+        "query-plans"
+      ],
+      "cloud": null,
+      "database": "demo.db",
+      "database_size_bytes": 69595136.0,
+      "edition": null,
+      "engine": "sqlite",
+      "missing": [
+        {
+          "capability": "statistics",
+          "fix": {
+            "text": "ANALYZE;"
+          },
+          "reason": {
+            "text": "The file has no planner statistics (sqlite_stat1): the planner guesses how many rows each step reads."
+          }
+        },
+        {
+          "capability": "index-usage",
+          "fix": null,
+          "reason": {
+            "text": "SQLite keeps no record of which indexes queries use."
+          }
+        },
+        {
+          "capability": "wait-stats",
+          "fix": null,
+          "reason": {
+            "text": "SQLite has no server, so nothing records waits."
+          }
+        },
+        {
+          "capability": "sessions",
+          "fix": null,
+          "reason": {
+            "text": "SQLite has no server, so no sessions to list."
+          }
+        }
+      ],
+      "platform": null,
+      "product": "SQLite",
+      "read_only_session": true,
+      "started_at": null,
+      "version": "3.53.2"
+    },
+    "settings": [
+      {
+        "default_value": null,
+        "name": "journal_mode",
+        "scope": "file",
+        "value": "delete"
+      },
+      {
+        "default_value": null,
+        "name": "auto_vacuum",
+        "scope": "file",
+        "value": "0"
+      },
+      {
+        "default_value": null,
+        "name": "page_size",
+        "scope": "file",
+        "value": "4096"
+      },
+      {
+        "default_value": null,
+        "name": "page_count",
+        "scope": "file",
+        "value": "16991"
+      },
+      {
+        "default_value": null,
+        "name": "freelist_count",
+        "scope": "file",
+        "value": "12029"
+      },
+      {
+        "default_value": null,
+        "name": "encoding",
+        "scope": "file",
+        "value": "UTF-8"
+      }
+    ],
+    "sizes_before": null,
+    "sources": [
+      {
+        "reason": null,
+        "source": "catalog",
+        "state": "collected"
+      },
+      {
+        "reason": null,
+        "source": "sizes",
+        "state": "collected"
+      },
+      {
+        "reason": {
+          "text": "The file has no sqlite_stat1 table; ANALYZE has not recorded planner statistics."
+        },
+        "source": "statistics",
+        "state": "not-applicable"
+      },
+      {
+        "reason": null,
+        "source": "settings",
+        "state": "collected"
+      },
+      {
+        "reason": null,
+        "source": "query log",
+        "state": "collected"
+      }
+    ],
+    "statistics": [],
+    "tables": [
+      {
+        "counters_since": null,
+        "data_bytes": 241664.0,
+        "dead_rows": null,
+        "deletes": null,
+        "forwarded_fetches": null,
+        "forwarded_records": null,
+        "has_primary_key": true,
+        "in_row_bytes": null,
+        "index_bytes": 180224.0,
+        "index_scans": null,
+        "inserts": null,
+        "is_heap": null,
+        "last_analyze": null,
+        "last_vacuum": null,
+        "lob_bytes": null,
+        "modifications_since_analyze": null,
+        "name": "customers",
+        "overflow_bytes": null,
+        "partition_of": null,
+        "rows": 5000.0,
+        "schema": "main",
+        "seq_rows_read": null,
+        "seq_scans": null,
+        "storage": null,
+        "total_bytes": 421888.0,
+        "updates": null,
+        "xid_age": null
+      },
+      {
+        "counters_since": null,
+        "data_bytes": 4096.0,
+        "dead_rows": null,
+        "deletes": null,
+        "forwarded_fetches": null,
+        "forwarded_records": null,
+        "has_primary_key": true,
+        "in_row_bytes": null,
+        "index_bytes": 0.0,
+        "index_scans": null,
+        "inserts": null,
+        "is_heap": null,
+        "last_analyze": null,
+        "last_vacuum": null,
+        "lob_bytes": null,
+        "modifications_since_analyze": null,
+        "name": "import_staging",
+        "overflow_bytes": null,
+        "partition_of": null,
+        "rows": 0.0,
+        "schema": "main",
+        "seq_rows_read": null,
+        "seq_scans": null,
+        "storage": null,
+        "total_bytes": 4096.0,
+        "updates": null,
+        "xid_age": null
+      },
+      {
+        "counters_since": null,
+        "data_bytes": 2813952.0,
+        "dead_rows": null,
+        "deletes": null,
+        "forwarded_fetches": null,
+        "forwarded_records": null,
+        "has_primary_key": true,
+        "in_row_bytes": null,
+        "index_bytes": 0.0,
+        "index_scans": null,
+        "inserts": null,
+        "is_heap": null,
+        "last_analyze": null,
+        "last_vacuum": null,
+        "lob_bytes": null,
+        "modifications_since_analyze": null,
+        "name": "order_items",
+        "overflow_bytes": null,
+        "partition_of": null,
+        "rows": 200000.0,
+        "schema": "main",
+        "seq_rows_read": null,
+        "seq_scans": null,
+        "storage": null,
+        "total_bytes": 2813952.0,
+        "updates": null,
+        "xid_age": null
+      },
+      {
+        "counters_since": null,
+        "data_bytes": 9760768.0,
+        "dead_rows": null,
+        "deletes": null,
+        "forwarded_fetches": null,
+        "forwarded_records": null,
+        "has_primary_key": true,
+        "in_row_bytes": null,
+        "index_bytes": 7299072.0,
+        "index_scans": null,
+        "inserts": null,
+        "is_heap": null,
+        "last_analyze": null,
+        "last_vacuum": null,
+        "lob_bytes": null,
+        "modifications_since_analyze": null,
+        "name": "orders",
+        "overflow_bytes": null,
+        "partition_of": null,
+        "rows": 200000.0,
+        "schema": "main",
+        "seq_rows_read": null,
+        "seq_scans": null,
+        "storage": null,
+        "total_bytes": 17059840.0,
+        "updates": null,
+        "xid_age": null
+      },
+      {
+        "counters_since": null,
+        "data_bytes": 20480.0,
+        "dead_rows": null,
+        "deletes": null,
+        "forwarded_fetches": null,
+        "forwarded_records": null,
+        "has_primary_key": true,
+        "in_row_bytes": null,
+        "index_bytes": 0.0,
+        "index_scans": null,
+        "inserts": null,
+        "is_heap": null,
+        "last_analyze": null,
+        "last_vacuum": null,
+        "lob_bytes": null,
+        "modifications_since_analyze": null,
+        "name": "products",
+        "overflow_bytes": null,
+        "partition_of": null,
+        "rows": 500.0,
+        "schema": "main",
+        "seq_rows_read": null,
+        "seq_scans": null,
+        "storage": null,
+        "total_bytes": 20480.0,
+        "updates": null,
+        "xid_age": null
+      }
+    ],
+    "taken_at": "2026-10-16T21:01:15Z",
+    "tuning": null,
+    "waits": [],
+    "workload": {
+      "hourly_time_ms": null,
+      "kind": "query-log",
+      "log": "Rails",
+      "min_logged_ms": null,
+      "queries": [
+        {
+          "costs": null,
+          "cpu_time_ms": null,
+          "executions": 1116.0,
+          "first_seen": "2026-10-15T09:00:03Z",
+          "id": "c1b0de997fac4faa",
+          "last_seen": "2026-10-15T10:29:57Z",
+          "logical_reads": null,
+          "max_time_ms": 25.0,
+          "mean_time_ms": 19.897491039426537,
+          "object_name": null,
+          "parameters": null,
+          "physical_reads": null,
+          "plan": {
+            "engine": "sqlite",
+            "facts": {
+              "changed_columns": [],
+              "conversions": [],
+              "generic_plan_reason": "Planned without parameter values: with statistics that hold value distributions, the chosen index can depend on them.",
+              "trigger_timings": []
+            },
+            "index_hints": [],
+            "insights": {
+              "items": [],
+              "note": "Planned with Culprit's SQLite library and unknown parameter values. The application's version, modules and build options may differ. This plan shows access paths, without row counts, costs or timings. Compare application-log durations and a plan from the application's connection with representative values.",
+              "scan_context": true
+            },
+            "kind": "estimated",
+            "plan_version": 1,
+            "props": {
+              "Generic Plan": "Planned without parameter values: with statistics that hold value distributions, the chosen index can depend on them."
+            },
+            "raw": "SCAN orders\nUSE TEMP B-TREE FOR ORDER BY",
+            "root": {
+              "act_executions": null,
+              "act_rows": null,
+              "act_time_ms": null,
+              "children": [
+                {
+                  "act_executions": null,
+                  "act_rows": null,
+                  "act_time_ms": null,
+                  "children": [],
+                  "detail": "SCAN orders",
+                  "est_executions": 1.0,
+                  "est_rows": 0.0,
+                  "facts": {
+                    "columns_without_statistics": [],
+                    "conditions": [],
+                    "conversions": [],
+                    "expression_cache": false,
+                    "possible_index_names": [],
+                    "table_indexes": [
+                      {
+                        "columns": [
+                          "status"
+                        ],
+                        "name": "ix_orders_status_again"
+                      },
+                      {
+                        "columns": [
+                          "status"
+                        ],
+                        "name": "ix_orders_status"
+                      }
+                    ],
+                    "user_functions": []
+                  },
+                  "id": 6,
+                  "index": null,
+                  "kind": "scan",
+                  "names": {
+                    "relation": {
+                      "relation": "orders",
+                      "schema": "main"
+                    }
+                  },
+                  "object": "orders",
+                  "op": "Scan",
+                  "predicate": null,
+                  "props": {
+                    "Indexes on the table (catalog)": "ix_orders_status_again=status\nix_orders_status=status"
+                  },
+                  "rows_read": null,
+                  "runtime": null,
+                  "seek_predicate": null,
+                  "self_cost": 0.0,
+                  "subtree_cost": 0.0,
+                  "table_rows": null,
+                  "warnings": []
+                },
+                {
+                  "act_executions": null,
+                  "act_rows": null,
+                  "act_time_ms": null,
+                  "children": [],
+                  "detail": "USE TEMP B-TREE FOR ORDER BY",
+                  "est_executions": 1.0,
+                  "est_rows": 0.0,
+                  "facts": {
+                    "columns_without_statistics": [],
+                    "conditions": [],
+                    "conversions": [],
+                    "expression_cache": false,
+                    "possible_index_names": [],
+                    "user_functions": []
+                  },
+                  "id": 24,
+                  "index": null,
+                  "kind": "sort",
+                  "object": null,
+                  "op": "Temp B-Tree",
+                  "predicate": null,
+                  "props": {
+                    "Temp B-Tree": "FOR ORDER BY"
+                  },
+                  "rows_read": null,
+                  "runtime": null,
+                  "seek_predicate": null,
+                  "self_cost": 0.0,
+                  "subtree_cost": 0.0,
+                  "table_rows": null,
+                  "warnings": []
+                }
+              ],
+              "detail": null,
+              "est_executions": 1.0,
+              "est_rows": 0.0,
+              "facts": {
+                "columns_without_statistics": [],
+                "conditions": [],
+                "conversions": [],
+                "expression_cache": false,
+                "possible_index_names": [],
+                "user_functions": []
+              },
+              "id": 0,
+              "index": null,
+              "kind": "other",
+              "object": null,
+              "op": "QUERY PLAN",
+              "predicate": null,
+              "props": {},
+              "rows_read": null,
+              "runtime": null,
+              "seek_predicate": null,
+              "self_cost": 0.0,
+              "subtree_cost": 0.0,
+              "table_rows": null,
+              "warnings": []
+            },
+            "statement": "SELECT \"orders\".* FROM \"orders\" WHERE \"orders\".\"customer_id\" = ? ORDER BY \"orders\".\"created_at\" DESC LIMIT ?",
+            "total_cost": 0.0,
+            "view": {
+              "actual": null,
+              "cost_basis": 1.0,
+              "cost_note": null,
+              "focus_checks": [
+                "heavy-query",
+                "regression",
+                "plan-regression",
+                "parameter-sensitive",
+                "plan-warnings",
+                "memory-grant",
+                "missing-index",
+                "filtered-scan",
+                "scan-heavy",
+                "missing-histogram",
+                "tuning-advice"
+              ],
+              "hottest_cost": null,
+              "hottest_time": null,
+              "insights": [],
+              "kind": "estimated",
+              "nodes": [
+                {
+                  "cost_share": null,
+                  "estimated_rows": 0.0,
+                  "estimated_rows_for_runs": 0.0,
+                  "finding_no_share_reason": null,
+                  "guess": null,
+                  "id": 0,
+                  "layout_own_share": 0.0,
+                  "layout_subtree_share": 0.0,
+                  "misestimate": null,
+                  "no_share_reason": null,
+                  "own_ms": null,
+                  "rows_out": 0.0,
+                  "rows_read": null,
+                  "runs": 1.0,
+                  "subtree_cost_share": null,
+                  "subtree_time_share": null,
+                  "time_share": null,
+                  "uncosted": false
+                },
+                {
+                  "cost_share": null,
+                  "estimated_rows": 0.0,
+                  "estimated_rows_for_runs": 0.0,
+                  "finding_no_share_reason": null,
+                  "guess": null,
+                  "id": 6,
+                  "layout_own_share": 0.0,
+                  "layout_subtree_share": 0.0,
+                  "misestimate": null,
+                  "no_share_reason": null,
+                  "own_ms": null,
+                  "rows_out": 0.0,
+                  "rows_read": null,
+                  "runs": 1.0,
+                  "subtree_cost_share": null,
+                  "subtree_time_share": null,
+                  "time_share": null,
+                  "uncosted": false
+                },
+                {
+                  "cost_share": null,
+                  "estimated_rows": 0.0,
+                  "estimated_rows_for_runs": 0.0,
+                  "finding_no_share_reason": null,
+                  "guess": null,
+                  "id": 24,
+                  "layout_own_share": 0.0,
+                  "layout_subtree_share": 0.0,
+                  "misestimate": null,
+                  "no_share_reason": null,
+                  "own_ms": null,
+                  "rows_out": 0.0,
+                  "rows_read": null,
+                  "runs": 1.0,
+                  "subtree_cost_share": null,
+                  "subtree_time_share": null,
+                  "time_share": null,
+                  "uncosted": false
+                }
+              ],
+              "query": {
+                "plan_id": null,
+                "query_id": "c1b0de997fac4faa"
+              },
+              "real_work": false,
+              "states_shares": false,
+              "time_note": null,
+              "timed_total_ms": null,
+              "weighed": false
+            },
+            "warnings": []
+          },
+          "plan_id": null,
+          "plans": [],
+          "query_hash": null,
+          "requests": null,
+          "resolved_write_target": null,
+          "rows": null,
+          "rows_affected": null,
+          "spread": null,
+          "stddev_time_ms": 2.8860983347054323,
+          "temporary_work": null,
+          "text": "SELECT \"orders\".* FROM \"orders\" WHERE \"orders\".\"customer_id\" = ? ORDER BY \"orders\".\"created_at\" DESC LIMIT ?",
+          "total_time_ms": 22205.600000000013,
+          "trend": null,
+          "waits": []
+        },
+        {
+          "costs": null,
+          "cpu_time_ms": null,
+          "executions": 558.0,
+          "first_seen": "2026-10-15T09:00:09Z",
+          "id": "3c81e035bd6f73fa",
+          "last_seen": "2026-10-15T10:29:51Z",
+          "logical_reads": null,
+          "max_time_ms": 30.0,
+          "mean_time_ms": 23.949820788530452,
+          "object_name": null,
+          "parameters": null,
+          "physical_reads": null,
+          "plan": {
+            "engine": "sqlite",
+            "facts": {
+              "changed_columns": [],
+              "conversions": [],
+              "generic_plan_reason": "Planned without parameter values: with statistics that hold value distributions, the chosen index can depend on them.",
+              "trigger_timings": []
+            },
+            "index_hints": [],
+            "insights": {
+              "items": [],
+              "note": "Planned with Culprit's SQLite library and unknown parameter values. The application's version, modules and build options may differ. This plan shows access paths, without row counts, costs or timings. Compare application-log durations and a plan from the application's connection with representative values.",
+              "scan_context": true
+            },
+            "kind": "estimated",
+            "plan_version": 1,
+            "props": {
+              "Generic Plan": "Planned without parameter values: with statistics that hold value distributions, the chosen index can depend on them."
+            },
+            "raw": "SEARCH orders USING INDEX ix_orders_status_again (status=?)\nUSE TEMP B-TREE FOR ORDER BY",
+            "root": {
+              "act_executions": null,
+              "act_rows": null,
+              "act_time_ms": null,
+              "children": [
+                {
+                  "act_executions": null,
+                  "act_rows": null,
+                  "act_time_ms": null,
+                  "children": [],
+                  "detail": "SEARCH orders USING INDEX ix_orders_status_again (status=?)",
+                  "est_executions": 1.0,
+                  "est_rows": 0.0,
+                  "facts": {
+                    "columns_without_statistics": [],
+                    "conditions": [],
+                    "conversions": [],
+                    "expression_cache": false,
+                    "index_method": "btree",
+                    "possible_index_names": [],
+                    "user_functions": []
+                  },
+                  "id": 7,
+                  "index": "ix_orders_status_again",
+                  "kind": "seek",
+                  "names": {
+                    "index": "ix_orders_status_again",
+                    "relation": {
+                      "relation": "orders",
+                      "schema": "main"
+                    }
+                  },
+                  "object": "orders",
+                  "op": "Search",
+                  "predicate": null,
+                  "props": {
+                    "Index Kind": "btree"
+                  },
+                  "rows_read": null,
+                  "runtime": null,
+                  "seek_predicate": "status=?",
+                  "self_cost": 0.0,
+                  "subtree_cost": 0.0,
+                  "table_rows": null,
+                  "warnings": []
+                },
+                {
+                  "act_executions": null,
+                  "act_rows": null,
+                  "act_time_ms": null,
+                  "children": [],
+                  "detail": "USE TEMP B-TREE FOR ORDER BY",
+                  "est_executions": 1.0,
+                  "est_rows": 0.0,
+                  "facts": {
+                    "columns_without_statistics": [],
+                    "conditions": [],
+                    "conversions": [],
+                    "expression_cache": false,
+                    "possible_index_names": [],
+                    "user_functions": []
+                  },
+                  "id": 30,
+                  "index": null,
+                  "kind": "sort",
+                  "object": null,
+                  "op": "Temp B-Tree",
+                  "predicate": null,
+                  "props": {
+                    "Temp B-Tree": "FOR ORDER BY"
+                  },
+                  "rows_read": null,
+                  "runtime": null,
+                  "seek_predicate": null,
+                  "self_cost": 0.0,
+                  "subtree_cost": 0.0,
+                  "table_rows": null,
+                  "warnings": []
+                }
+              ],
+              "detail": null,
+              "est_executions": 1.0,
+              "est_rows": 0.0,
+              "facts": {
+                "columns_without_statistics": [],
+                "conditions": [],
+                "conversions": [],
+                "expression_cache": false,
+                "possible_index_names": [],
+                "user_functions": []
+              },
+              "id": 0,
+              "index": null,
+              "kind": "other",
+              "object": null,
+              "op": "QUERY PLAN",
+              "predicate": null,
+              "props": {},
+              "rows_read": null,
+              "runtime": null,
+              "seek_predicate": null,
+              "self_cost": 0.0,
+              "subtree_cost": 0.0,
+              "table_rows": null,
+              "warnings": []
+            },
+            "statement": "SELECT \"orders\".* FROM \"orders\" WHERE \"orders\".\"customer_id\" = ? AND \"orders\".\"status\" = ? ORDER BY \"orders\".\"total\" DESC LIMIT ?",
+            "total_cost": 0.0,
+            "view": {
+              "actual": null,
+              "cost_basis": 1.0,
+              "cost_note": null,
+              "focus_checks": [
+                "heavy-query",
+                "regression",
+                "plan-regression",
+                "parameter-sensitive",
+                "plan-warnings",
+                "memory-grant",
+                "missing-index",
+                "filtered-scan",
+                "scan-heavy",
+                "missing-histogram",
+                "tuning-advice"
+              ],
+              "hottest_cost": null,
+              "hottest_time": null,
+              "insights": [],
+              "kind": "estimated",
+              "nodes": [
+                {
+                  "cost_share": null,
+                  "estimated_rows": 0.0,
+                  "estimated_rows_for_runs": 0.0,
+                  "finding_no_share_reason": null,
+                  "guess": null,
+                  "id": 0,
+                  "layout_own_share": 0.0,
+                  "layout_subtree_share": 0.0,
+                  "misestimate": null,
+                  "no_share_reason": null,
+                  "own_ms": null,
+                  "rows_out": 0.0,
+                  "rows_read": null,
+                  "runs": 1.0,
+                  "subtree_cost_share": null,
+                  "subtree_time_share": null,
+                  "time_share": null,
+                  "uncosted": false
+                },
+                {
+                  "cost_share": null,
+                  "estimated_rows": 0.0,
+                  "estimated_rows_for_runs": 0.0,
+                  "finding_no_share_reason": null,
+                  "guess": null,
+                  "id": 7,
+                  "layout_own_share": 0.0,
+                  "layout_subtree_share": 0.0,
+                  "misestimate": null,
+                  "no_share_reason": null,
+                  "own_ms": null,
+                  "rows_out": 0.0,
+                  "rows_read": null,
+                  "runs": 1.0,
+                  "subtree_cost_share": null,
+                  "subtree_time_share": null,
+                  "time_share": null,
+                  "uncosted": false
+                },
+                {
+                  "cost_share": null,
+                  "estimated_rows": 0.0,
+                  "estimated_rows_for_runs": 0.0,
+                  "finding_no_share_reason": null,
+                  "guess": null,
+                  "id": 30,
+                  "layout_own_share": 0.0,
+                  "layout_subtree_share": 0.0,
+                  "misestimate": null,
+                  "no_share_reason": null,
+                  "own_ms": null,
+                  "rows_out": 0.0,
+                  "rows_read": null,
+                  "runs": 1.0,
+                  "subtree_cost_share": null,
+                  "subtree_time_share": null,
+                  "time_share": null,
+                  "uncosted": false
+                }
+              ],
+              "query": {
+                "plan_id": null,
+                "query_id": "3c81e035bd6f73fa"
+              },
+              "real_work": false,
+              "states_shares": false,
+              "time_note": null,
+              "timed_total_ms": null,
+              "weighed": false
+            },
+            "warnings": []
+          },
+          "plan_id": null,
+          "plans": [],
+          "query_hash": null,
+          "requests": null,
+          "resolved_write_target": null,
+          "rows": null,
+          "rows_affected": null,
+          "spread": null,
+          "stddev_time_ms": 3.419639404913988,
+          "temporary_work": null,
+          "text": "SELECT \"orders\".* FROM \"orders\" WHERE \"orders\".\"customer_id\" = ? AND \"orders\".\"status\" = ? ORDER BY \"orders\".\"total\" DESC LIMIT ?",
+          "total_time_ms": 13363.999999999993,
+          "trend": null,
+          "waits": []
+        },
+        {
+          "costs": null,
+          "cpu_time_ms": null,
+          "executions": 90.0,
+          "first_seen": "2026-10-15T09:00:15Z",
+          "id": "500217f7b40055be",
+          "last_seen": "2026-10-15T10:29:15Z",
+          "logical_reads": null,
+          "max_time_ms": 119.5,
+          "mean_time_ms": 92.5866666666667,
+          "object_name": null,
+          "parameters": null,
+          "physical_reads": null,
+          "plan": {
+            "engine": "sqlite",
+            "facts": {
+              "changed_columns": [],
+              "conversions": [],
+              "generic_plan_reason": "Planned without parameter values: with statistics that hold value distributions, the chosen index can depend on them.",
+              "trigger_timings": []
+            },
+            "index_hints": [],
+            "insights": {
+              "items": [
+                {
+                  "area": "index",
+                  "detail": "No index on orders fits this join, so SQLite builds one on customer_id for each run and throws it away.",
+                  "fix": "Create that index once, so the work happens one time instead of on every run.",
+                  "fix_sql": "CREATE INDEX IF NOT EXISTS \"ix_orders_customer_id\"\n    ON \"orders\" (\"customer_id\");\n-- SQLite builds an index under the database's write lock: writers wait until it finishes.",
+                  "fixed_weight": true,
+                  "impact": 1.0,
+                  "nodes": [
+                    22
+                  ],
+                  "rule": "automatic-index",
+                  "scan_context": true,
+                  "severity": "low",
+                  "title": "SQLite builds a temporary index on orders every time this runs",
+                  "verify": "Explain again: no AUTOMATIC INDEX, and a SEARCH using the new index."
+                }
+              ],
+              "note": "Planned with Culprit's SQLite library and unknown parameter values. The application's version, modules and build options may differ. This plan shows access paths, without row counts, costs or timings. Compare application-log durations and a plan from the application's connection with representative values.",
+              "scan_context": true
+            },
+            "kind": "estimated",
+            "plan_version": 1,
+            "props": {
+              "Generic Plan": "Planned without parameter values: with statistics that hold value distributions, the chosen index can depend on them."
+            },
+            "raw": "SCAN customers\nBLOOM FILTER ON orders (customer_id=?)\nSEARCH orders USING AUTOMATIC COVERING INDEX (customer_id=?) LEFT-JOIN",
+            "root": {
+              "act_executions": null,
+              "act_rows": null,
+              "act_time_ms": null,
+              "children": [
+                {
+                  "act_executions": null,
+                  "act_rows": null,
+                  "act_time_ms": null,
+                  "children": [],
+                  "detail": "SCAN customers",
+                  "est_executions": 1.0,
+                  "est_rows": 0.0,
+                  "facts": {
+                    "columns_without_statistics": [],
+                    "conditions": [],
+                    "conversions": [],
+                    "expression_cache": false,
+                    "possible_index_names": [],
+                    "table_indexes": [
+                      {
+                        "columns": [
+                          "email"
+                        ],
+                        "name": "sqlite_autoindex_customers_1"
+                      }
+                    ],
+                    "user_functions": []
+                  },
+                  "id": 7,
+                  "index": null,
+                  "kind": "scan",
+                  "names": {
+                    "relation": {
+                      "relation": "customers",
+                      "schema": "main"
+                    }
+                  },
+                  "object": "customers",
+                  "op": "Scan",
+                  "predicate": null,
+                  "props": {
+                    "Indexes on the table (catalog)": "sqlite_autoindex_customers_1=email"
+                  },
+                  "rows_read": null,
+                  "runtime": null,
+                  "seek_predicate": null,
+                  "self_cost": 0.0,
+                  "subtree_cost": 0.0,
+                  "table_rows": null,
+                  "warnings": []
+                },
+                {
+                  "act_executions": null,
+                  "act_rows": null,
+                  "act_time_ms": null,
+                  "children": [],
+                  "detail": "BLOOM FILTER ON orders (customer_id=?)",
+                  "est_executions": 1.0,
+                  "est_rows": 0.0,
+                  "facts": {
+                    "columns_without_statistics": [],
+                    "conditions": [],
+                    "conversions": [],
+                    "expression_cache": false,
+                    "possible_index_names": [],
+                    "user_functions": []
+                  },
+                  "id": 13,
+                  "index": null,
+                  "kind": "other",
+                  "names": {
+                    "relation": {
+                      "relation": "orders",
+                      "schema": "main"
+                    }
+                  },
+                  "object": "orders",
+                  "op": "Bloom Filter",
+                  "predicate": null,
+                  "props": {},
+                  "rows_read": null,
+                  "runtime": null,
+                  "seek_predicate": null,
+                  "self_cost": 0.0,
+                  "subtree_cost": 0.0,
+                  "table_rows": null,
+                  "warnings": []
+                },
+                {
+                  "act_executions": null,
+                  "act_rows": null,
+                  "act_time_ms": null,
+                  "children": [],
+                  "detail": "SEARCH orders USING AUTOMATIC COVERING INDEX (customer_id=?) LEFT-JOIN",
+                  "est_executions": 1.0,
+                  "est_rows": 0.0,
+                  "facts": {
+                    "automatic_index": {
+                      "columns": [
+                        "customer_id"
+                      ],
+                      "table": "orders"
+                    },
+                    "columns_without_statistics": [],
+                    "conditions": [],
+                    "conversions": [],
+                    "expression_cache": false,
+                    "possible_index_names": [],
+                    "user_functions": []
+                  },
+                  "id": 22,
+                  "index": "automatic index",
+                  "kind": "seek",
+                  "names": {
+                    "relation": {
+                      "relation": "orders",
+                      "schema": "main"
+                    }
+                  },
+                  "object": "orders",
+                  "op": "Search",
+                  "predicate": null,
+                  "props": {
+                    "Automatic Index": "orders(customer_id)",
+                    "Join": "left"
+                  },
+                  "rows_read": null,
+                  "runtime": null,
+                  "seek_predicate": "customer_id=?",
+                  "self_cost": 0.0,
+                  "subtree_cost": 0.0,
+                  "table_rows": null,
+                  "warnings": []
+                }
+              ],
+              "detail": null,
+              "est_executions": 1.0,
+              "est_rows": 0.0,
+              "facts": {
+                "columns_without_statistics": [],
+                "conditions": [],
+                "conversions": [],
+                "expression_cache": false,
+                "possible_index_names": [],
+                "user_functions": []
+              },
+              "id": 0,
+              "index": null,
+              "kind": "other",
+              "object": null,
+              "op": "QUERY PLAN",
+              "predicate": null,
+              "props": {},
+              "rows_read": null,
+              "runtime": null,
+              "seek_predicate": null,
+              "self_cost": 0.0,
+              "subtree_cost": 0.0,
+              "table_rows": null,
+              "warnings": []
+            },
+            "statement": "SELECT \"customers\".\"email\", COUNT(\"orders\".\"id\") AS \"orders_count\" FROM \"customers\" LEFT OUTER JOIN \"orders\" ON \"orders\".\"customer_id\" = \"customers\".\"id\" WHERE \"customers\".\"region\" = ? GROUP BY \"customers\".\"id\"",
+            "total_cost": 0.0,
+            "view": {
+              "actual": null,
+              "cost_basis": 1.0,
+              "cost_note": null,
+              "focus_checks": [
+                "heavy-query",
+                "regression",
+                "plan-regression",
+                "parameter-sensitive",
+                "plan-warnings",
+                "memory-grant",
+                "missing-index",
+                "filtered-scan",
+                "scan-heavy",
+                "missing-histogram",
+                "tuning-advice"
+              ],
+              "hottest_cost": null,
+              "hottest_time": null,
+              "insights": [
+                {
+                  "nodes": [
+                    22
+                  ],
+                  "rule": "automatic-index",
+                  "share": null
+                }
+              ],
+              "kind": "estimated",
+              "nodes": [
+                {
+                  "cost_share": null,
+                  "estimated_rows": 0.0,
+                  "estimated_rows_for_runs": 0.0,
+                  "finding_no_share_reason": null,
+                  "guess": null,
+                  "id": 0,
+                  "layout_own_share": 0.0,
+                  "layout_subtree_share": 0.0,
+                  "misestimate": null,
+                  "no_share_reason": null,
+                  "own_ms": null,
+                  "rows_out": 0.0,
+                  "rows_read": null,
+                  "runs": 1.0,
+                  "subtree_cost_share": null,
+                  "subtree_time_share": null,
+                  "time_share": null,
+                  "uncosted": false
+                },
+                {
+                  "cost_share": null,
+                  "estimated_rows": 0.0,
+                  "estimated_rows_for_runs": 0.0,
+                  "finding_no_share_reason": null,
+                  "guess": null,
+                  "id": 7,
+                  "layout_own_share": 0.0,
+                  "layout_subtree_share": 0.0,
+                  "misestimate": null,
+                  "no_share_reason": null,
+                  "own_ms": null,
+                  "rows_out": 0.0,
+                  "rows_read": null,
+                  "runs": 1.0,
+                  "subtree_cost_share": null,
+                  "subtree_time_share": null,
+                  "time_share": null,
+                  "uncosted": false
+                },
+                {
+                  "cost_share": null,
+                  "estimated_rows": 0.0,
+                  "estimated_rows_for_runs": 0.0,
+                  "finding_no_share_reason": null,
+                  "guess": null,
+                  "id": 13,
+                  "layout_own_share": 0.0,
+                  "layout_subtree_share": 0.0,
+                  "misestimate": null,
+                  "no_share_reason": null,
+                  "own_ms": null,
+                  "rows_out": 0.0,
+                  "rows_read": null,
+                  "runs": 1.0,
+                  "subtree_cost_share": null,
+                  "subtree_time_share": null,
+                  "time_share": null,
+                  "uncosted": false
+                },
+                {
+                  "cost_share": null,
+                  "estimated_rows": 0.0,
+                  "estimated_rows_for_runs": 0.0,
+                  "finding_no_share_reason": null,
+                  "guess": null,
+                  "id": 22,
+                  "layout_own_share": 0.0,
+                  "layout_subtree_share": 0.0,
+                  "misestimate": null,
+                  "no_share_reason": null,
+                  "own_ms": null,
+                  "rows_out": 0.0,
+                  "rows_read": null,
+                  "runs": 1.0,
+                  "subtree_cost_share": null,
+                  "subtree_time_share": null,
+                  "time_share": null,
+                  "uncosted": false
+                }
+              ],
+              "query": {
+                "plan_id": null,
+                "query_id": "500217f7b40055be"
+              },
+              "real_work": false,
+              "states_shares": false,
+              "time_note": null,
+              "timed_total_ms": null,
+              "weighed": false
+            },
+            "warnings": []
+          },
+          "plan_id": null,
+          "plans": [],
+          "query_hash": null,
+          "requests": null,
+          "resolved_write_target": null,
+          "rows": null,
+          "rows_affected": null,
+          "spread": null,
+          "stddev_time_ms": 16.534913902943906,
+          "temporary_work": null,
+          "text": "SELECT \"customers\".\"email\", COUNT(\"orders\".\"id\") AS \"orders_count\" FROM \"customers\" LEFT OUTER JOIN \"orders\" ON \"orders\".\"customer_id\" = \"customers\".\"id\" WHERE \"customers\".\"region\" = ? GROUP BY \"customers\".\"id\"",
+          "total_time_ms": 8332.800000000003,
+          "trend": null,
+          "waits": []
+        },
+        {
+          "costs": null,
+          "cpu_time_ms": null,
+          "executions": 1674.0,
+          "first_seen": "2026-10-15T09:00:03Z",
+          "id": "4971a2de8aecdcc6",
+          "last_seen": "2026-10-15T10:29:57Z",
+          "logical_reads": null,
+          "max_time_ms": 0.3,
+          "mean_time_ms": 0.2003584229390671,
+          "object_name": null,
+          "parameters": null,
+          "physical_reads": null,
+          "plan": {
+            "engine": "sqlite",
+            "facts": {
+              "changed_columns": [],
+              "conversions": [],
+              "generic_plan_reason": "Planned without parameter values: with statistics that hold value distributions, the chosen index can depend on them.",
+              "trigger_timings": []
+            },
+            "index_hints": [],
+            "insights": {
+              "items": [],
+              "note": "Planned with Culprit's SQLite library and unknown parameter values. The application's version, modules and build options may differ. This plan shows access paths, without row counts, costs or timings. Compare application-log durations and a plan from the application's connection with representative values.",
+              "scan_context": true
+            },
+            "kind": "estimated",
+            "plan_version": 1,
+            "props": {
+              "Generic Plan": "Planned without parameter values: with statistics that hold value distributions, the chosen index can depend on them."
+            },
+            "raw": "SEARCH customers USING INTEGER PRIMARY KEY (rowid=?)",
+            "root": {
+              "act_executions": null,
+              "act_rows": null,
+              "act_time_ms": null,
+              "children": [
+                {
+                  "act_executions": null,
+                  "act_rows": null,
+                  "act_time_ms": null,
+                  "children": [],
+                  "detail": "SEARCH customers USING INTEGER PRIMARY KEY (rowid=?)",
+                  "est_executions": 1.0,
+                  "est_rows": 0.0,
+                  "facts": {
+                    "columns_without_statistics": [],
+                    "conditions": [],
+                    "conversions": [],
+                    "expression_cache": false,
+                    "possible_index_names": [],
+                    "user_functions": []
+                  },
+                  "id": 5,
+                  "index": "integer primary key",
+                  "kind": "seek",
+                  "names": {
+                    "relation": {
+                      "relation": "customers",
+                      "schema": "main"
+                    }
+                  },
+                  "object": "customers",
+                  "op": "Search",
+                  "predicate": null,
+                  "props": {},
+                  "rows_read": null,
+                  "runtime": null,
+                  "seek_predicate": "rowid=?",
+                  "self_cost": 0.0,
+                  "subtree_cost": 0.0,
+                  "table_rows": null,
+                  "warnings": []
+                }
+              ],
+              "detail": null,
+              "est_executions": 1.0,
+              "est_rows": 0.0,
+              "facts": {
+                "columns_without_statistics": [],
+                "conditions": [],
+                "conversions": [],
+                "expression_cache": false,
+                "possible_index_names": [],
+                "user_functions": []
+              },
+              "id": 0,
+              "index": null,
+              "kind": "other",
+              "object": null,
+              "op": "QUERY PLAN",
+              "predicate": null,
+              "props": {},
+              "rows_read": null,
+              "runtime": null,
+              "seek_predicate": null,
+              "self_cost": 0.0,
+              "subtree_cost": 0.0,
+              "table_rows": null,
+              "warnings": []
+            },
+            "statement": "SELECT \"customers\".* FROM \"customers\" WHERE \"customers\".\"id\" = ? LIMIT ?",
+            "total_cost": 0.0,
+            "view": {
+              "actual": null,
+              "cost_basis": 1.0,
+              "cost_note": null,
+              "focus_checks": [
+                "heavy-query",
+                "regression",
+                "plan-regression",
+                "parameter-sensitive",
+                "plan-warnings",
+                "memory-grant",
+                "missing-index",
+                "filtered-scan",
+                "scan-heavy",
+                "missing-histogram",
+                "tuning-advice"
+              ],
+              "hottest_cost": null,
+              "hottest_time": null,
+              "insights": [],
+              "kind": "estimated",
+              "nodes": [
+                {
+                  "cost_share": null,
+                  "estimated_rows": 0.0,
+                  "estimated_rows_for_runs": 0.0,
+                  "finding_no_share_reason": null,
+                  "guess": null,
+                  "id": 0,
+                  "layout_own_share": 0.0,
+                  "layout_subtree_share": 0.0,
+                  "misestimate": null,
+                  "no_share_reason": null,
+                  "own_ms": null,
+                  "rows_out": 0.0,
+                  "rows_read": null,
+                  "runs": 1.0,
+                  "subtree_cost_share": null,
+                  "subtree_time_share": null,
+                  "time_share": null,
+                  "uncosted": false
+                },
+                {
+                  "cost_share": null,
+                  "estimated_rows": 0.0,
+                  "estimated_rows_for_runs": 0.0,
+                  "finding_no_share_reason": null,
+                  "guess": null,
+                  "id": 5,
+                  "layout_own_share": 0.0,
+                  "layout_subtree_share": 0.0,
+                  "misestimate": null,
+                  "no_share_reason": null,
+                  "own_ms": null,
+                  "rows_out": 0.0,
+                  "rows_read": null,
+                  "runs": 1.0,
+                  "subtree_cost_share": null,
+                  "subtree_time_share": null,
+                  "time_share": null,
+                  "uncosted": false
+                }
+              ],
+              "query": {
+                "plan_id": null,
+                "query_id": "4971a2de8aecdcc6"
+              },
+              "real_work": false,
+              "states_shares": false,
+              "time_note": null,
+              "timed_total_ms": null,
+              "weighed": false
+            },
+            "warnings": []
+          },
+          "plan_id": null,
+          "plans": [],
+          "query_hash": null,
+          "requests": null,
+          "resolved_write_target": null,
+          "rows": null,
+          "rows_affected": null,
+          "spread": null,
+          "stddev_time_ms": 0.07032857237380571,
+          "temporary_work": null,
+          "text": "SELECT \"customers\".* FROM \"customers\" WHERE \"customers\".\"id\" = ? LIMIT ?",
+          "total_time_ms": 335.3999999999984,
+          "trend": null,
+          "waits": []
+        },
+        {
+          "costs": null,
+          "cpu_time_ms": null,
+          "executions": 36.0,
+          "first_seen": "2026-10-15T09:00:00Z",
+          "id": "84456a5661cab4aa",
+          "last_seen": "2026-10-15T10:27:30Z",
+          "logical_reads": null,
+          "max_time_ms": 0.9,
+          "mean_time_ms": 0.5722222222222223,
+          "object_name": null,
+          "parameters": null,
+          "physical_reads": null,
+          "plan": {
+            "engine": "sqlite",
+            "facts": {
+              "changed_columns": [],
+              "conversions": [],
+              "generic_plan_reason": "Planned without parameter values: with statistics that hold value distributions, the chosen index can depend on them.",
+              "trigger_timings": []
+            },
+            "index_hints": [],
+            "insights": {
+              "items": [],
+              "note": "Planned with Culprit's SQLite library and unknown parameter values. The application's version, modules and build options may differ. This plan shows access paths, without row counts, costs or timings. Compare application-log durations and a plan from the application's connection with representative values.",
+              "scan_context": true
+            },
+            "kind": "estimated",
+            "plan_version": 1,
+            "props": {
+              "Generic Plan": "Planned without parameter values: with statistics that hold value distributions, the chosen index can depend on them."
+            },
+            "raw": "SEARCH order_items USING PRIMARY KEY (order_id=?)",
+            "root": {
+              "act_executions": null,
+              "act_rows": null,
+              "act_time_ms": null,
+              "children": [
+                {
+                  "act_executions": null,
+                  "act_rows": null,
+                  "act_time_ms": null,
+                  "children": [],
+                  "detail": "SEARCH order_items USING PRIMARY KEY (order_id=?)",
+                  "est_executions": 1.0,
+                  "est_rows": 0.0,
+                  "facts": {
+                    "columns_without_statistics": [],
+                    "conditions": [],
+                    "conversions": [],
+                    "expression_cache": false,
+                    "possible_index_names": [],
+                    "user_functions": []
+                  },
+                  "id": 33,
+                  "index": "primary key",
+                  "kind": "seek",
+                  "names": {
+                    "relation": {
+                      "relation": "order_items",
+                      "schema": "main"
+                    }
+                  },
+                  "object": "order_items",
+                  "op": "Search",
+                  "predicate": null,
+                  "props": {},
+                  "rows_read": null,
+                  "runtime": null,
+                  "seek_predicate": "order_id=?",
+                  "self_cost": 0.0,
+                  "subtree_cost": 0.0,
+                  "table_rows": null,
+                  "warnings": []
+                }
+              ],
+              "detail": null,
+              "est_executions": 1.0,
+              "est_rows": 0.0,
+              "facts": {
+                "columns_without_statistics": [],
+                "conditions": [],
+                "conversions": [],
+                "expression_cache": false,
+                "possible_index_names": [],
+                "user_functions": []
+              },
+              "id": 0,
+              "index": null,
+              "kind": "other",
+              "object": null,
+              "op": "QUERY PLAN",
+              "predicate": null,
+              "props": {},
+              "rows_read": null,
+              "runtime": null,
+              "seek_predicate": null,
+              "self_cost": 0.0,
+              "subtree_cost": 0.0,
+              "table_rows": null,
+              "warnings": []
+            },
+            "statement": "INSERT INTO \"orders\" (\"customer_id\", \"status\", \"total\", \"created_at\") VALUES (?, ?, ?, ?) RETURNING \"id\"",
+            "total_cost": 0.0,
+            "view": {
+              "actual": null,
+              "cost_basis": 1.0,
+              "cost_note": null,
+              "focus_checks": [
+                "heavy-query",
+                "regression",
+                "plan-regression",
+                "parameter-sensitive",
+                "plan-warnings",
+                "memory-grant",
+                "missing-index",
+                "filtered-scan",
+                "scan-heavy",
+                "missing-histogram",
+                "tuning-advice"
+              ],
+              "hottest_cost": null,
+              "hottest_time": null,
+              "insights": [],
+              "kind": "estimated",
+              "nodes": [
+                {
+                  "cost_share": null,
+                  "estimated_rows": 0.0,
+                  "estimated_rows_for_runs": 0.0,
+                  "finding_no_share_reason": null,
+                  "guess": null,
+                  "id": 0,
+                  "layout_own_share": 0.0,
+                  "layout_subtree_share": 0.0,
+                  "misestimate": null,
+                  "no_share_reason": null,
+                  "own_ms": null,
+                  "rows_out": 0.0,
+                  "rows_read": null,
+                  "runs": 1.0,
+                  "subtree_cost_share": null,
+                  "subtree_time_share": null,
+                  "time_share": null,
+                  "uncosted": false
+                },
+                {
+                  "cost_share": null,
+                  "estimated_rows": 0.0,
+                  "estimated_rows_for_runs": 0.0,
+                  "finding_no_share_reason": null,
+                  "guess": null,
+                  "id": 33,
+                  "layout_own_share": 0.0,
+                  "layout_subtree_share": 0.0,
+                  "misestimate": null,
+                  "no_share_reason": null,
+                  "own_ms": null,
+                  "rows_out": 0.0,
+                  "rows_read": null,
+                  "runs": 1.0,
+                  "subtree_cost_share": null,
+                  "subtree_time_share": null,
+                  "time_share": null,
+                  "uncosted": false
+                }
+              ],
+              "query": {
+                "plan_id": null,
+                "query_id": "84456a5661cab4aa"
+              },
+              "real_work": false,
+              "states_shares": false,
+              "time_note": null,
+              "timed_total_ms": null,
+              "weighed": false
+            },
+            "warnings": []
+          },
+          "plan_id": null,
+          "plans": [],
+          "query_hash": null,
+          "requests": null,
+          "resolved_write_target": null,
+          "rows": null,
+          "rows_affected": null,
+          "spread": null,
+          "stddev_time_ms": 0.1865045592399391,
+          "temporary_work": null,
+          "text": "INSERT INTO \"orders\" (\"customer_id\", \"status\", \"total\", \"created_at\") VALUES (?, ?, ?, ?) RETURNING \"id\"",
+          "total_time_ms": 20.6,
+          "trend": null,
+          "waits": []
+        }
+      ],
+      "query_count": 7.0,
+      "source": "Rails log",
+      "source_label": {
+        "text": "Rails log"
+      },
+      "timeline": null,
+      "total_cpu_ms": null,
+      "total_executions": 3546.0,
+      "total_time_ms": 44400.90000000001,
+      "untracked_time_ms": null,
+      "window_end": "2026-10-15T10:29:57Z",
+      "window_hours": 1.4991666666666668,
+      "window_start": "2026-10-15T09:00:00Z",
+      "windowed": true
+    }
+  },
+  "source_acquisitions": [],
+  "summary": {
+    "by_category": [
+      {
+        "category": "indexes",
+        "count": 3
+      },
+      {
+        "category": "maintenance",
+        "count": 2
+      }
+    ],
+    "by_severity": [
+      {
+        "count": 1,
+        "severity": "high"
+      },
+      {
+        "count": 4,
+        "severity": "low"
+      }
+    ],
+    "foreign_key_indexes": [
+      {
+        "indexed": false,
+        "name": "order_items_fk_0",
+        "schema": "main",
+        "table": "order_items"
+      },
+      {
+        "indexed": true,
+        "name": "order_items_fk_1",
+        "schema": "main",
+        "table": "order_items"
+      },
+      {
+        "indexed": false,
+        "name": "orders_fk_0",
+        "schema": "main",
+        "table": "orders"
+      }
+    ],
+    "headline": "5 opportunities. The top ones touch 43.9 s of database time over the 90 minutes the Rails log covers (99%).",
+    "headline_message": {
+      "kind": "sequence",
+      "messages": [
+        {
+          "arguments": {
+            "count": {
+              "kind": "digits",
+              "value": "5"
+            },
+            "n": {
+              "kind": "number",
+              "value": 5.0
+            }
+          },
+          "key": "summary.headline.opportunities",
+          "kind": "catalog"
+        },
+        {
+          "arguments": {
+            "cost": {
+              "kind": "message",
+              "value": {
+                "arguments": {
+                  "of": {
+                    "kind": "keyword",
+                    "value": "database"
+                  },
+                  "share": {
+                    "kind": "percent",
+                    "value": 0.9887727501019123
+                  },
+                  "span": {
+                    "kind": "message",
+                    "value": {
+                      "arguments": {
+                        "count": {
+                          "kind": "digits",
+                          "value": "90"
+                        },
+                        "log": {
+                          "kind": "text",
+                          "value": "Rails"
+                        },
+                        "n": {
+                          "kind": "number",
+                          "value": 90.0
+                        }
+                      },
+                      "key": "model.window.log_minutes",
+                      "kind": "catalog"
+                    }
+                  },
+                  "time": {
+                    "kind": "duration",
+                    "value": 43902.40000000001
+                  }
+                },
+                "key": "support.cost.time_over",
+                "kind": "catalog"
+              }
+            }
+          },
+          "key": "summary.headline.top_cost",
+          "kind": "catalog"
+        }
+      ],
+      "separator": " "
+    },
+    "index_counting": "",
+    "index_notes": [
+      {
+        "finding": "duplicate-index:main.orders.ix_orders_status_again",
+        "index": "ix_orders_status_again",
+        "schema": "main",
+        "table": "orders",
+        "text": "Same keys as ix_orders_status: one of them is enough",
+        "tone": "medium"
+      }
+    ],
+    "index_usage": [
+      {
+        "key": "main.orders.ix_orders_status_again",
+        "ops": [
+          "Search"
+        ],
+        "query_id": "3c81e035bd6f73fa"
+      },
+      {
+        "key": "main.orders.automatic index",
+        "ops": [
+          "Search"
+        ],
+        "query_id": "500217f7b40055be"
+      },
+      {
+        "key": "main.customers.integer primary key",
+        "ops": [
+          "Search"
+        ],
+        "query_id": "4971a2de8aecdcc6"
+      },
+      {
+        "key": "main.order_items.primary key",
+        "ops": [
+          "Search"
+        ],
+        "query_id": "84456a5661cab4aa"
+      }
+    ],
+    "no_workload": null,
+    "opportunities": 5,
+    "over_scans": [],
+    "runs_said": [],
+    "table_ddls": [
+      {
+        "items": [
+          {
+            "sql": "CREATE TABLE \"main\".\"customers\" (\n  \"id\" INTEGER NOT NULL,\n  \"email\" TEXT NOT NULL,\n  \"region\" TEXT NOT NULL,\n  \"created_at\" TEXT NOT NULL\n);"
+          }
+        ],
+        "original": false,
+        "schema": "main",
+        "table": "customers"
+      },
+      {
+        "items": [
+          {
+            "sql": "CREATE TABLE \"main\".\"import_staging\" (\n  \"id\" INTEGER NOT NULL,\n  \"payload\" TEXT NOT NULL\n);"
+          }
+        ],
+        "original": false,
+        "schema": "main",
+        "table": "import_staging"
+      },
+      {
+        "items": [
+          {
+            "sql": "CREATE TABLE \"main\".\"order_items\" (\n  \"order_id\" INTEGER NOT NULL,\n  \"product_id\" INTEGER NOT NULL,\n  \"quantity\" INTEGER NOT NULL,\n  CONSTRAINT \"sqlite_autoindex_order_items_1\" PRIMARY KEY (\"order_id\", \"product_id\"),\n  CONSTRAINT \"order_items_fk_0\" FOREIGN KEY (\"product_id\") REFERENCES \"main\".\"products\" (\"id\"),\n  CONSTRAINT \"order_items_fk_1\" FOREIGN KEY (\"order_id\") REFERENCES \"main\".\"orders\" (\"id\")\n);"
+          }
+        ],
+        "original": false,
+        "schema": "main",
+        "table": "order_items"
+      },
+      {
+        "items": [
+          {
+            "sql": "CREATE TABLE \"main\".\"orders\" (\n  \"id\" INTEGER NOT NULL,\n  \"customer_id\" INTEGER NOT NULL,\n  \"status\" TEXT NOT NULL,\n  \"total\" REAL NOT NULL,\n  \"created_at\" TEXT NOT NULL,\n  CONSTRAINT \"orders_fk_0\" FOREIGN KEY (\"customer_id\") REFERENCES \"main\".\"customers\" (\"id\")\n);"
+          },
+          {
+            "sql": "CREATE INDEX ix_orders_status_again ON orders (status);"
+          },
+          {
+            "sql": "CREATE INDEX ix_orders_status ON orders (status);"
+          }
+        ],
+        "original": false,
+        "schema": "main",
+        "table": "orders"
+      },
+      {
+        "items": [
+          {
+            "sql": "CREATE TABLE \"main\".\"products\" (\n  \"id\" INTEGER NOT NULL,\n  \"name\" TEXT NOT NULL,\n  \"price\" REAL NOT NULL\n);"
+          }
+        ],
+        "original": false,
+        "schema": "main",
+        "table": "products"
+      }
+    ],
+    "takeaway": "The top ones touch 43.9 s of database time over the 90 minutes the Rails log covers (99%).",
+    "takeaway_message": {
+      "kind": "sequence",
+      "messages": [
+        {
+          "arguments": {
+            "cost": {
+              "kind": "message",
+              "value": {
+                "arguments": {
+                  "of": {
+                    "kind": "keyword",
+                    "value": "database"
+                  },
+                  "share": {
+                    "kind": "percent",
+                    "value": 0.9887727501019123
+                  },
+                  "span": {
+                    "kind": "message",
+                    "value": {
+                      "arguments": {
+                        "count": {
+                          "kind": "digits",
+                          "value": "90"
+                        },
+                        "log": {
+                          "kind": "text",
+                          "value": "Rails"
+                        },
+                        "n": {
+                          "kind": "number",
+                          "value": 90.0
+                        }
+                      },
+                      "key": "model.window.log_minutes",
+                      "kind": "catalog"
+                    }
+                  },
+                  "time": {
+                    "kind": "duration",
+                    "value": 43902.40000000001
+                  }
+                },
+                "key": "support.cost.time_over",
+                "kind": "catalog"
+              }
+            }
+          },
+          "key": "summary.headline.top_cost",
+          "kind": "catalog"
+        }
+      ],
+      "separator": " "
+    },
+    "top_share": 0.9887727501019123
+  }
+}

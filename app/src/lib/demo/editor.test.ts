@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import pgDemo from "../../../../fixtures/pg-demo.report.json";
+import pgDemo from "../../../../fixtures/demo/pg-demo.report.json";
 import type { Engine } from "../../gen/Engine";
 import type { Report } from "../../gen/Report";
 import type { TablePreviewOptions } from "../../gen/TablePreviewOptions";

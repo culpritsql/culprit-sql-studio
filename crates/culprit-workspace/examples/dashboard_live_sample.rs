@@ -2,7 +2,7 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use culprit_core::{BlockNode, DashboardLive, LiveState, LockWait};
+use culprit_core::{BlockNode, LiveState, LockWait};
 
 fn locks(node: &BlockNode, out: &mut Vec<LockWait>) {
     out.extend(node.lock.iter().cloned());
@@ -16,7 +16,7 @@ fn main() {
     let recorded: BTreeMap<String, LiveState> =
         serde_json::from_slice(&std::fs::read(root.join("fixtures/live.sample.json")).unwrap()).unwrap();
     let roster = culprit_portable_roster::builtin_roster();
-    let mut output: BTreeMap<String, BTreeMap<String, DashboardLive>> = BTreeMap::new();
+    let mut output = BTreeMap::new();
     for entry in std::fs::read_dir(root.join("fixtures")).unwrap() {
         let path = entry.unwrap().path();
         if !path.to_string_lossy().ends_with(".report.json") {
@@ -79,7 +79,10 @@ fn main() {
                 )),
             ),
         );
-        output.insert(report.snapshot.connection, cases);
+        let presented =
+            culprit_model::present_json_for_engine(&cases, engine, &roster, culprit_model::AdviceDisclosure::Granted)
+                .unwrap();
+        output.insert(report.snapshot.connection, presented);
     }
     let path = root.join("fixtures/dashboard-live.sample.json");
     std::fs::write(&path, serde_json::to_vec(&output).unwrap()).unwrap();

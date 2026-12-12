@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 import english from "../../locales/en.json" with { type: "json" };
-import demo from "../../fixtures/mssql-demo.report.json" with { type: "json" };
+import demo from "../../fixtures/demo/mssql-demo.report.json" with { type: "json" };
 import type { Plan } from "../src/gen/Plan";
 import type { Report } from "../src/gen/Report";
 import { unknownEngine } from "../src/test/seventh-engine";

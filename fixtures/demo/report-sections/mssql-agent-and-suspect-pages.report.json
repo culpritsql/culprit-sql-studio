@@ -1,0 +1,229 @@
+{
+  "assessments": [],
+  "change_capture": {},
+  "findings": [],
+  "index_configuration": [],
+  "indexed_views": [],
+  "job_section": {
+    "header": {
+      "id": "jobs",
+      "limitations": [],
+      "observed_rows": 1,
+      "provenance": {
+        "database": {
+          "database": "culprit_demo",
+          "engine": "mssql",
+          "incarnation": null,
+          "location": {
+            "host": "agent.example",
+            "instance": null,
+            "kind": "server",
+            "port": 14333
+          }
+        },
+        "engine": "mssql",
+        "scan_id": "20261011T120001.000Z",
+        "taken_at": "2026-10-11T12:00:01Z"
+      },
+      "sources": [
+        {
+          "source": "mssql-agent-job-history",
+          "state": "collected"
+        }
+      ],
+      "status": "collected",
+      "title": {
+        "text": "Recorded SQL Server Agent jobs"
+      },
+      "unavailable_reasons": []
+    },
+    "rows": [
+      {
+        "entry": {
+          "explanation": {
+            "text": "This retained execution failed."
+          },
+          "investigation": [],
+          "title": {
+            "text": "Retained SQL Server Agent execution"
+          },
+          "values": [],
+          "verification": []
+        },
+        "job_id": "aaaaaaaa-1111-2222-3333-bbbbbbbbbbbb",
+        "metrics": [],
+        "observation_key": "original-agent-history",
+        "occurred_at": null,
+        "source": "mssql-agent-job-history",
+        "state": "failed"
+      }
+    ]
+  },
+  "locked": [],
+  "performance_counters": [],
+  "sections": [
+    {
+      "body": {
+        "entries": [],
+        "prose": [],
+        "summary": {
+          "text": "Retained page-error entries: 3. Still marked with an error: 0."
+        },
+        "tables": [],
+        "values": [
+          {
+            "cell": {
+              "kind": "text",
+              "text": {
+                "text": "culprit_demo"
+              }
+            },
+            "key": "database",
+            "label": {
+              "text": "Database selected for this read"
+            }
+          },
+          {
+            "cell": {
+              "kind": "text",
+              "text": {
+                "text": "3"
+              }
+            },
+            "key": "retained_rows",
+            "label": {
+              "text": "All retained history entries"
+            }
+          },
+          {
+            "cell": {
+              "kind": "text",
+              "text": {
+                "text": "0"
+              }
+            },
+            "key": "active_rows",
+            "label": {
+              "text": "Entries still marked with an error"
+            }
+          }
+        ]
+      },
+      "header": {
+        "id": "suspect_pages",
+        "limitations": [],
+        "observed_rows": 1,
+        "provenance": {
+          "database": {
+            "database": "culprit_demo",
+            "engine": "mssql",
+            "incarnation": null,
+            "location": {
+              "host": "agent.example",
+              "instance": null,
+              "kind": "server",
+              "port": 14333
+            }
+          },
+          "engine": "mssql",
+          "scan_id": "20261011T120001.000Z",
+          "taken_at": "2026-10-11T12:00:01Z"
+        },
+        "sources": [
+          {
+            "source": "suspect_pages",
+            "state": "collected"
+          }
+        ],
+        "status": "collected",
+        "title": {
+          "text": "Retained page-error history"
+        },
+        "unavailable_reasons": []
+      }
+    }
+  ],
+  "snapshot": {
+    "columns": [],
+    "connection": "mssql-section-fixture",
+    "constraints": [],
+    "contention_before": null,
+    "deadlocks": null,
+    "duration_ms": 15.0,
+    "environment": "local",
+    "escalations_before": null,
+    "evictions_before": null,
+    "foreign_keys": [],
+    "format": 71,
+    "histograms": null,
+    "id": "20261011T120001.000Z",
+    "identity": {
+      "database": "culprit_demo",
+      "engine": "mssql",
+      "incarnation": null,
+      "location": {
+        "host": "agent.example",
+        "instance": null,
+        "kind": "server",
+        "port": 14333
+      }
+    },
+    "indexes": [],
+    "missing_indexes": [],
+    "notes": [],
+    "plan_cache": null,
+    "pressure": null,
+    "query_families": [],
+    "resources": [],
+    "scan_request": null,
+    "server": {
+      "capabilities": [],
+      "cloud": null,
+      "database": "culprit_demo",
+      "database_size_bytes": null,
+      "edition": "Developer Edition (64-bit)",
+      "engine": "mssql",
+      "missing": [],
+      "platform": null,
+      "product": "SQL Server 2022",
+      "read_only_session": false,
+      "started_at": null,
+      "version": "16.0.4295.3"
+    },
+    "settings": [],
+    "sizes_before": null,
+    "sources": [
+      {
+        "reason": null,
+        "source": "suspect_pages",
+        "state": "collected"
+      },
+      {
+        "reason": null,
+        "source": "mssql-agent-job-history",
+        "state": "collected"
+      }
+    ],
+    "statistics": [],
+    "tables": [],
+    "taken_at": "2026-10-11T12:00:01Z",
+    "tuning": null,
+    "waits": [],
+    "workload": null
+  },
+  "source_acquisitions": [],
+  "summary": {
+    "by_category": [],
+    "by_severity": [],
+    "foreign_key_indexes": [],
+    "headline": "",
+    "index_counting": "",
+    "index_notes": [],
+    "no_workload": null,
+    "opportunities": 0,
+    "over_scans": [],
+    "runs_said": [],
+    "takeaway": null,
+    "top_share": null
+  }
+}

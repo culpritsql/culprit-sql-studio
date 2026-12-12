@@ -1,0 +1,5344 @@
+{
+  "assessments": [
+    {
+      "assessed_queries": [
+        "375c64398248650e",
+        "decf59629e790076",
+        "258e3c9b580f1ecc",
+        "46db559fdff712fd",
+        "d1f45c9664edccf9"
+      ],
+      "check": "filtered-scan",
+      "reason": "Some statements lack the measurements this check needs; only measured statements were assessed.",
+      "status": "insufficient-evidence",
+      "title": "Scans an index would avoid"
+    },
+    {
+      "check": "unused-index",
+      "reason": "At least a week of comparable index-usage counters is needed to assess absence of reads.",
+      "status": "insufficient-evidence",
+      "title": "Unused indexes"
+    },
+    {
+      "check": "duplicate-index",
+      "reason": null,
+      "status": "findings",
+      "title": "Duplicate and redundant indexes"
+    },
+    {
+      "check": "unindexed-fk",
+      "reason": null,
+      "status": "assessed",
+      "title": "Foreign keys without an index"
+    },
+    {
+      "check": "overlapping-index",
+      "reason": "At least a week of comparable index-usage counters is needed to assess absence of reads.",
+      "status": "insufficient-evidence",
+      "title": "Overlapping indexes"
+    },
+    {
+      "check": "over-indexed",
+      "reason": null,
+      "status": "assessed",
+      "title": "Many indexes on write-heavy tables"
+    },
+    {
+      "check": "scan-heavy",
+      "reason": null,
+      "status": "findings",
+      "title": "Tables read in full over and over"
+    },
+    {
+      "check": "repeated-request",
+      "reason": "QueryLog was not collected",
+      "status": "unavailable",
+      "title": "Repeated statements within logged requests"
+    },
+    {
+      "check": "heavy-query",
+      "reason": null,
+      "status": "findings",
+      "title": "Queries that dominate database time"
+    },
+    {
+      "check": "chatty-query",
+      "reason": null,
+      "status": "findings",
+      "title": "Chatty queries"
+    },
+    {
+      "check": "plan-warnings",
+      "reason": "Only some statements have captured plans; unmeasured runs and uncaptured statements remain unassessed.",
+      "status": "insufficient-evidence",
+      "title": "Plan warnings"
+    },
+    {
+      "check": "plan-insights",
+      "reason": "Only some statements have captured plans; unmeasured runs and uncaptured statements remain unassessed.",
+      "status": "insufficient-evidence",
+      "title": "Plan insights"
+    },
+    {
+      "assessed_queries": [
+        "375c64398248650e",
+        "decf59629e790076",
+        "258e3c9b580f1ecc",
+        "a92bb0be330ac53a",
+        "46db559fdff712fd",
+        "d1f45c9664edccf9"
+      ],
+      "check": "regression",
+      "reason": null,
+      "status": "assessed",
+      "title": "Queries that got slower"
+    },
+    {
+      "check": "unstable-query",
+      "reason": "This scan did not record the measurements this check needs.",
+      "status": "insufficient-evidence",
+      "title": "Unstable queries"
+    },
+    {
+      "check": "parameter-sensitive",
+      "reason": "This scan did not record the measurements this check needs.",
+      "status": "insufficient-evidence",
+      "title": "Recorded query runtime differences"
+    },
+    {
+      "assessed_queries": [
+        "375c64398248650e",
+        "decf59629e790076",
+        "258e3c9b580f1ecc",
+        "a92bb0be330ac53a",
+        "46db559fdff712fd",
+        "d1f45c9664edccf9"
+      ],
+      "check": "temp-spill",
+      "reason": null,
+      "status": "findings",
+      "title": "Temporary resource work"
+    },
+    {
+      "check": "config",
+      "reason": null,
+      "status": "assessed",
+      "title": "Configuration"
+    },
+    {
+      "check": "public-endpoint",
+      "reason": "Security and backup posture metadata was not collected in this scan.",
+      "status": "insufficient-evidence",
+      "title": "Public network endpoint enabled"
+    },
+    {
+      "check": "unencrypted-connections",
+      "reason": "Security and backup posture metadata was not collected in this scan.",
+      "status": "insufficient-evidence",
+      "title": "Unencrypted client connections"
+    },
+    {
+      "check": "password-auth-enabled",
+      "reason": "Security and backup posture metadata was not collected in this scan.",
+      "status": "insufficient-evidence",
+      "title": "Password authentication enabled"
+    },
+    {
+      "check": "audit-disabled",
+      "reason": "Security and backup posture metadata was not collected in this scan.",
+      "status": "insufficient-evidence",
+      "title": "Database auditing disabled"
+    },
+    {
+      "check": "backup-retention-short",
+      "reason": "Security and backup posture metadata was not collected in this scan.",
+      "status": "insufficient-evidence",
+      "title": "Short backup retention or stale backup"
+    },
+    {
+      "check": "integrity-check-overdue",
+      "reason": "Security and backup posture metadata was not collected in this scan.",
+      "status": "insufficient-evidence",
+      "title": "Physical integrity check overdue"
+    },
+    {
+      "check": "deadlocks",
+      "reason": "The source does not establish deadlock counts for this database. Recorded incidents remain available in deadlock history.",
+      "status": "insufficient-evidence",
+      "title": "Deadlocks"
+    },
+    {
+      "check": "worker-pressure",
+      "reason": "This pressure measurement's scope or observation period does not support a health assessment.",
+      "status": "insufficient-evidence",
+      "title": "Running out of workers or connections"
+    },
+    {
+      "check": "held-cleanup",
+      "reason": "The available evidence does not establish complete coverage of this check.",
+      "status": "insufficient-evidence",
+      "title": "A long open transaction holds cleanup back"
+    },
+    {
+      "check": "network-wait",
+      "reason": "This scan did not record the measurements this check needs.",
+      "status": "insufficient-evidence",
+      "title": "Queries with recorded network waits"
+    },
+    {
+      "check": "row-lock-waits",
+      "reason": "This pressure measurement's scope or observation period does not support a health assessment.",
+      "status": "findings",
+      "title": "Transactions waiting for row locks"
+    },
+    {
+      "check": "sequence-capacity",
+      "reason": "This source was not recorded, was not applicable, or did not expose visible objects. No clean result can be established from its absence.",
+      "status": "insufficient-evidence",
+      "title": "Identity and sequence allocation limits"
+    },
+    {
+      "check": "operational-errors",
+      "reason": "This source was not recorded, was not applicable, or did not expose visible objects. No clean result can be established from its absence.",
+      "status": "insufficient-evidence",
+      "title": "Archive, replication and redo failures"
+    },
+    {
+      "check": "cluster-health",
+      "reason": "This source was not recorded, was not applicable, or did not expose visible objects. No clean result can be established from its absence.",
+      "status": "insufficient-evidence",
+      "title": "Galera node readiness and flow control"
+    },
+    {
+      "check": "failing-query",
+      "reason": "This scan did not record the measurements this check needs.",
+      "status": "insufficient-evidence",
+      "title": "Queries that fail or time out"
+    },
+    {
+      "check": "lock-time",
+      "reason": "This scan did not record the measurements this check needs.",
+      "status": "insufficient-evidence",
+      "title": "Queries with material recorded lock waits"
+    },
+    {
+      "assessed_queries": [
+        "375c64398248650e",
+        "decf59629e790076",
+        "258e3c9b580f1ecc",
+        "a92bb0be330ac53a",
+        "46db559fdff712fd",
+        "d1f45c9664edccf9"
+      ],
+      "check": "big-result",
+      "reason": null,
+      "status": "assessed",
+      "title": "Queries that return huge results"
+    },
+    {
+      "check": "missing-histogram",
+      "reason": "This scan did not record the measurements this check needs.",
+      "status": "insufficient-evidence",
+      "title": "Filter columns the optimizer has to guess about"
+    },
+    {
+      "check": "slow-storage",
+      "reason": "Some native I/O populations lack qualified storage-operation accounting, timing or enough operations for a storage-speed assessment.",
+      "status": "insufficient-evidence",
+      "title": "Storage that's slow to read or write"
+    },
+    {
+      "check": "connection-churn",
+      "reason": "The available evidence does not establish complete coverage of this check.",
+      "status": "insufficient-evidence",
+      "title": "Applications that connect for every request"
+    },
+    {
+      "check": "replica-lag",
+      "reason": "The available evidence does not establish complete coverage of this check.",
+      "status": "insufficient-evidence",
+      "title": "Replicas that fall behind"
+    }
+  ],
+  "change_capture": {},
+  "findings": [
+    {
+      "actionability": "optional-improvement",
+      "category": "queries",
+      "caveats": [],
+      "check": "heavy-query",
+      "confidence": "high",
+      "facts": {
+        "advice": {
+          "application": "unspecified",
+          "diagnostic_cleanup": false,
+          "disappears_after_rescan": false,
+          "disposition": "change",
+          "running_totals_explained": true,
+          "statement_quote": null,
+          "upkeep_on_connection_close": false
+        },
+        "bloat": null,
+        "focuses_plan_view": true,
+        "histogram_columns": [],
+        "index_keys": [],
+        "large_rows": null,
+        "lock_wait": null,
+        "log_write": null,
+        "plan_change": null,
+        "recommended_plan": null,
+        "refine_role": "heavy-query",
+        "uncosted_plan_explained": true
+      },
+      "fix": {
+        "cost": null,
+        "sql": null,
+        "summary": "Find this statement in the application and check whether it aggregates more rows than it needs, or whether the result could be kept up to date instead of recomputed on every run."
+      },
+      "id": "heavy-query:375c64398248650e",
+      "impact": {
+        "db_time_share": 0.8855883790586936,
+        "label": "50.0 s of database time over the 1 minute since statistics were reset (89%)",
+        "label_key": "support.impact.share",
+        "score": 94.10570540932646,
+        "time_ms_per_day": null
+      },
+      "inactive": false,
+      "last_seen": "2026-10-11T16:05:36Z",
+      "metrics": [
+        {
+          "label": "Share of DB time",
+          "text": null,
+          "unit": "ratio",
+          "value": 0.8855883790586936
+        },
+        {
+          "key": "common.metric.average_duration",
+          "label": "Average duration",
+          "text": null,
+          "unit": "ms",
+          "value": 2498.19707065
+        },
+        {
+          "label": "Rows examined per run",
+          "text": null,
+          "unit": "rows",
+          "value": 1000020.0
+        },
+        {
+          "label": "Rows returned per run",
+          "text": null,
+          "unit": "rows",
+          "value": 20.0
+        }
+      ],
+      "queries": [
+        {
+          "id": "375c64398248650e",
+          "note": null,
+          "plan_node": 3
+        }
+      ],
+      "severity": "low",
+      "subject": {
+        "kind": "query",
+        "name": "375c64398248650e"
+      },
+      "summary": "50.0 s of database time over the 1 minute since statistics were reset (89%). It ran 20 times in 1 minute at 2.5 s on average: 89% of all database time in the 1 minute since statistics were reset. Its only step with a cost is a table scan of shop.orders that examines 1.0M rows a run (MariaDB puts no cost on the sort and the temporary table). Latest activity: 60 runs observed over 16 minutes of Culprit's scans on Oct 11, 15:49–16:05 UTC. This count is shown without extrapolating a daily rate.",
+      "title": "A read from orders takes 50.0 s of database time over the 1 minute since statistics were reset (89%)",
+      "verification_basis": "rescan",
+      "verify": [
+        "performance_schema keeps running totals, so a later scan's runs, share and averages for this query still hold every run from before the change. Scan when the change ships and again a day or more later, then compare the two in What changed, with Since at the ship time (`culprit changes <connection> --since <ship time>`): there its time per run should drop. A rewritten statement is a new entry with an id of its own, and this one then shows as stopped running."
+      ]
+    },
+    {
+      "actionability": "optional-improvement",
+      "category": "queries",
+      "caveats": [
+        "Some high-frequency single-row lookups are legitimate (for example, by primary key on a hot path). Check the calling code before batching."
+      ],
+      "check": "chatty-query",
+      "confidence": "medium",
+      "facts": {
+        "advice": {
+          "application": "unspecified",
+          "diagnostic_cleanup": false,
+          "disappears_after_rescan": false,
+          "disposition": "change",
+          "running_totals_explained": true,
+          "statement_quote": null,
+          "upkeep_on_connection_close": false
+        },
+        "bloat": null,
+        "explains_elapsed_time": "direct",
+        "histogram_columns": [],
+        "index_keys": [],
+        "large_rows": null,
+        "lock_wait": null,
+        "log_write": null,
+        "plan_change": null,
+        "recommended_plan": null,
+        "refine_role": "chatty-query"
+      },
+      "fix": {
+        "cost": null,
+        "sql": null,
+        "summary": "Reuse a result the application already has, or cache it for as long as it remains valid; access checks must still reflect permission changes. If the caller loops over items, load their rows in one query (WHERE key IN (…) or a join) before the loop; ORMs usually have an eager-loading option for this."
+      },
+      "id": "chatty-query:a92bb0be330ac53a",
+      "impact": {
+        "db_time_share": 0.010408117938943744,
+        "label": "587 ms of database time over the 1 minute since statistics were reset (1%)",
+        "score": 40.142138158298046,
+        "time_ms_per_day": null
+      },
+      "inactive": false,
+      "last_seen": "2026-10-11T16:04:50Z",
+      "metrics": [
+        {
+          "label": "Share of executions",
+          "text": null,
+          "unit": "ratio",
+          "value": 0.7485029940119761
+        },
+        {
+          "key": "common.metric.average_duration",
+          "label": "Average duration",
+          "text": null,
+          "unit": "ms",
+          "value": 0.019573826366666665
+        }
+      ],
+      "queries": [
+        {
+          "id": "a92bb0be330ac53a",
+          "note": null,
+          "plan_node": null
+        }
+      ],
+      "severity": "low",
+      "subject": {
+        "kind": "query",
+        "name": "a92bb0be330ac53a"
+      },
+      "summary": "587 ms of database time over the 1 minute since statistics were reset (1%). Its runs are 75% of all statement runs, and each run returns about 1 row. Repeated lookups can be per-request checks or a loop in application code (N+1). Each run is cheap (1% of database time in all), but each call can add a network round trip. Latest activity: 90K runs observed over 16 minutes of Culprit's scans on Oct 11, 15:49–16:05 UTC. This count is shown without extrapolating a daily rate.",
+      "title": "A read from products runs 30K times in 1 minute, one key at a time",
+      "verification_basis": "rescan",
+      "verify": [
+        "It ran 30K times in 1 minute. performance_schema keeps running totals, so a later scan's runs, share and averages for this query still hold every run from before the change. Scan when the change ships and again a day or more later, then compare the two in What changed, with Since at the ship time (`culprit changes <connection> --since <ship time>`): there it should run fewer times and take less time in all. A rewritten statement is a new entry with an id of its own, and this one then shows as stopped running."
+      ]
+    },
+    {
+      "actionability": "optional-improvement",
+      "category": "queries",
+      "caveats": [],
+      "check": "heavy-query",
+      "confidence": "high",
+      "facts": {
+        "advice": {
+          "application": "unspecified",
+          "diagnostic_cleanup": false,
+          "disappears_after_rescan": false,
+          "disposition": "change",
+          "running_totals_explained": true,
+          "statement_quote": null,
+          "upkeep_on_connection_close": false
+        },
+        "bloat": null,
+        "focuses_plan_view": true,
+        "histogram_columns": [],
+        "index_keys": [],
+        "large_rows": null,
+        "lock_wait": null,
+        "log_write": null,
+        "plan_change": null,
+        "recommended_plan": null,
+        "refine_role": "heavy-query"
+      },
+      "fix": {
+        "cost": null,
+        "sql": null,
+        "summary": "Find this statement in the application and check whether it aggregates more rows than it needs, or whether the result could be kept up to date instead of recomputed on every run."
+      },
+      "id": "heavy-query:decf59629e790076",
+      "impact": {
+        "db_time_share": 0.05613893923861639,
+        "label": "3.2 s of database time over the 1 minute since statistics were reset (6%)",
+        "label_key": "support.impact.share",
+        "score": 23.693657218465955,
+        "time_ms_per_day": null
+      },
+      "inactive": false,
+      "last_seen": "2026-10-11T16:04:51Z",
+      "metrics": [
+        {
+          "label": "Share of DB time",
+          "text": null,
+          "unit": "ratio",
+          "value": 0.05613893923861639
+        },
+        {
+          "key": "common.metric.average_duration",
+          "label": "Average duration",
+          "text": null,
+          "unit": "ms",
+          "value": 1.5836492085
+        },
+        {
+          "label": "Rows examined per run",
+          "text": null,
+          "unit": "rows",
+          "value": 10715.355
+        },
+        {
+          "label": "Rows returned per run",
+          "text": null,
+          "unit": "rows",
+          "value": 1.0
+        }
+      ],
+      "queries": [
+        {
+          "id": "decf59629e790076",
+          "note": null,
+          "plan_node": 1
+        }
+      ],
+      "severity": "low",
+      "subject": {
+        "kind": "query",
+        "name": "decf59629e790076"
+      },
+      "summary": "3.2 s of database time over the 1 minute since statistics were reset (6%). It ran 2.0K times in 1 minute at 1.6 ms on average: 6% of all database time in the 1 minute since statistics were reset. 100% of its estimated cost is an index range scan of shop.orders that examines 11K rows a run. Latest activity: 6.0K runs observed over 16 minutes of Culprit's scans on Oct 11, 15:49–16:05 UTC. This count is shown without extrapolating a daily rate.",
+      "title": "A read from orders takes 3.2 s of database time over the 1 minute since statistics were reset (6%)",
+      "verification_basis": "rescan",
+      "verify": [
+        "performance_schema keeps running totals, so a later scan's runs, share and averages for this query still hold every run from before the change. Scan when the change ships and again a day or more later, then compare the two in What changed, with Since at the ship time (`culprit changes <connection> --since <ship time>`): there its time per run should drop. A rewritten statement is a new entry with an id of its own, and this one then shows as stopped running."
+      ]
+    },
+    {
+      "actionability": "optional-improvement",
+      "category": "indexes",
+      "caveats": [
+        "Counters accumulate since statistics were last reset; one nightly report can make up much of them."
+      ],
+      "check": "scan-heavy",
+      "confidence": "medium",
+      "facts": {
+        "advice": {
+          "application": "unspecified",
+          "diagnostic_cleanup": false,
+          "disappears_after_rescan": false,
+          "disposition": "gather-runtime-evidence",
+          "running_totals_explained": true,
+          "statement_quote": null,
+          "upkeep_on_connection_close": false
+        },
+        "bloat": null,
+        "explains_elapsed_time": "direct",
+        "focuses_plan_view": true,
+        "histogram_columns": [],
+        "index_keys": [],
+        "large_rows": null,
+        "lock_wait": null,
+        "log_write": null,
+        "plan_change": null,
+        "recommended_plan": null,
+        "refine_role": "scan-heavy",
+        "workload_dependency": "current-statements"
+      },
+      "fix": {
+        "cost": "shop.orders had no writes in what its counters cover, which may be short: performance_schema's counters start over when they are reset, and a weekly job may not have run since; each write it gets will also update any index you add.",
+        "sql": null,
+        "summary": "Explain the statements listed with this finding to check their access paths. To measure each filter, capture an actual plan with representative values in a controlled environment: this runs the statement. Compare rows kept with rows read. If a filter keeps at most 10% of the rows read, consider an index on the columns it searches by; if it keeps more, read fewer rows or columns instead. Small lookup tables are fine to scan."
+      },
+      "id": "scan-heavy:shop.orders",
+      "impact": {
+        "db_time_share": 0.03995229630841756,
+        "label": "4% of DB time",
+        "label_key": "support.impact.share",
+        "score": 19.98807051929164,
+        "time_ms_per_day": null
+      },
+      "inactive": false,
+      "last_seen": "2026-10-11T16:04:49Z",
+      "metrics": [
+        {
+          "key": "check.scan_heavy.metric.full_reads",
+          "label": "Full reads",
+          "text": null,
+          "unit": "count",
+          "value": 80.0
+        },
+        {
+          "key": "check.scan_heavy.metric.rows_read",
+          "label": "Rows read without an index",
+          "text": null,
+          "unit": "rows",
+          "value": 40000300.0
+        },
+        {
+          "key": "common.metric.rows_in_table",
+          "label": "Rows in table",
+          "text": null,
+          "unit": "rows",
+          "value": 498573.0
+        }
+      ],
+      "queries": [
+        {
+          "id": "258e3c9b580f1ecc",
+          "note": null,
+          "plan_node": null
+        }
+      ],
+      "severity": "low",
+      "subject": {
+        "kind": "table",
+        "name": "shop.orders"
+      },
+      "summary": "The associated statements used 2.3 s of database time over the 1 minute since statistics were reset (4%). shop.orders has 499K rows, and queries have read all of it 80 times since the server started or its performance_schema counters were last reset: 40.0M rows read without an index. 1 of the captured statements reads it in full (its plan scans it); explain it to check the access path, then measure rows kept in representative runs. A read from orders (query 375c64398248650e) reads it in full too, on purpose: it has no WHERE clause, so no index on a filter changes that.",
+      "title": "orders is read in full 80 times since the server started or its performance_schema counters were last reset (40.0M rows)",
+      "verification_basis": "rescan",
+      "verify": [
+        "After adding an index for a selective filter, the full reads of orders should grow far slower. Compare how much its scan counters grow between a scan taken once the change is live and one a day or more later (80 full reads in this scan).",
+        "Whether the fix adds an index or reads fewer rows or columns: performance_schema keeps running totals, so a later scan's runs, share and averages for the query still hold every run from before the change. Scan when the change ships and again a day or more later, then compare the two in What changed, with Since at the ship time (`culprit changes <connection> --since <ship time>`): there its time per run should drop."
+      ]
+    },
+    {
+      "actionability": "optional-improvement",
+      "category": "indexes",
+      "caveats": [
+        "ix_orders_status is narrower, so scans of it read fewer pages. Keep it if a hot query scans it rather than seeking."
+      ],
+      "check": "duplicate-index",
+      "confidence": "medium",
+      "facts": {
+        "advice": {
+          "application": "unspecified",
+          "diagnostic_cleanup": false,
+          "disappears_after_rescan": true,
+          "disposition": "change",
+          "running_totals_explained": false,
+          "statement_quote": null,
+          "upkeep_on_connection_close": false
+        },
+        "bloat": null,
+        "catalog_refs": [
+          {
+            "index": "ix_orders_status",
+            "kind": "index",
+            "schema": "shop",
+            "table": "orders"
+          },
+          {
+            "index": "ix_orders_status_created",
+            "kind": "index",
+            "schema": "shop",
+            "table": "orders"
+          },
+          {
+            "kind": "table",
+            "schema": "shop",
+            "table": "orders"
+          }
+        ],
+        "fix_kind": "drop-index",
+        "histogram_columns": [],
+        "index_advice": "cleanup",
+        "index_keys": [],
+        "large_rows": null,
+        "lock_wait": null,
+        "log_write": null,
+        "plan_change": null,
+        "recommended_plan": null,
+        "table": "shop.orders"
+      },
+      "fix": {
+        "cost": "Frees 9.5 MB.",
+        "sql": "ALTER TABLE `shop`.`orders` DROP INDEX `ix_orders_status`, ALGORITHM=INPLACE, LOCK=NONE;",
+        "summary": "Drop ix_orders_status and keep ix_orders_status_created."
+      },
+      "id": "duplicate-index:shop.orders.ix_orders_status",
+      "impact": {
+        "db_time_share": null,
+        "label": "9.5 MB redundant",
+        "score": 8.009292602539062,
+        "time_ms_per_day": null
+      },
+      "inactive": false,
+      "last_seen": null,
+      "metrics": [
+        {
+          "key": "common.metric.size",
+          "label": "Size",
+          "text": null,
+          "unit": "bytes",
+          "value": 9977856.0
+        }
+      ],
+      "queries": [],
+      "severity": "low",
+      "subject": {
+        "kind": "index",
+        "name": "shop.orders.ix_orders_status"
+      },
+      "summary": "ix_orders_status has keys (status) and ix_orders_status_created has keys (status, created_at). Any query that can seek on ix_orders_status can seek on ix_orders_status_created instead. Every write to shop.orders maintains both.",
+      "title": "ix_orders_status is covered by the wider ix_orders_status_created on orders",
+      "verification_basis": "rescan",
+      "verify": [
+        "Re-scan after removing ix_orders_status: this finding should be gone, and ix_orders_status_created should still exist.",
+        "Compare queries on shop.orders over comparable periods before and after the change, under a similar workload: their time per run should stay the same or drop. If a query gets slower, check its plan before keeping the index removed."
+      ]
+    },
+    {
+      "actionability": "optional-improvement",
+      "category": "indexes",
+      "caveats": [],
+      "check": "duplicate-index",
+      "confidence": "high",
+      "facts": {
+        "advice": {
+          "application": "unspecified",
+          "diagnostic_cleanup": false,
+          "disappears_after_rescan": true,
+          "disposition": "change",
+          "running_totals_explained": false,
+          "statement_quote": null,
+          "upkeep_on_connection_close": false
+        },
+        "bloat": null,
+        "catalog_refs": [
+          {
+            "index": "ix_products_sku",
+            "kind": "index",
+            "schema": "shop",
+            "table": "products"
+          },
+          {
+            "index": "uq_products_sku",
+            "kind": "index",
+            "schema": "shop",
+            "table": "products"
+          },
+          {
+            "kind": "table",
+            "schema": "shop",
+            "table": "products"
+          }
+        ],
+        "fix_kind": "drop-index",
+        "histogram_columns": [],
+        "index_advice": "cleanup",
+        "index_keys": [],
+        "large_rows": null,
+        "lock_wait": null,
+        "log_write": null,
+        "plan_change": null,
+        "recommended_plan": null,
+        "table": "shop.products"
+      },
+      "fix": {
+        "cost": "Frees 432 KB.",
+        "sql": "ALTER TABLE `shop`.`products` DROP INDEX `ix_products_sku`, ALGORITHM=INPLACE, LOCK=NONE;",
+        "summary": "Drop ix_products_sku and keep uq_products_sku."
+      },
+      "id": "duplicate-index:shop.products.ix_products_sku",
+      "impact": {
+        "db_time_share": null,
+        "label": "432 KB redundant",
+        "score": 8.000411987304688,
+        "time_ms_per_day": null
+      },
+      "inactive": false,
+      "last_seen": null,
+      "metrics": [
+        {
+          "key": "common.metric.size",
+          "label": "Size",
+          "text": null,
+          "unit": "bytes",
+          "value": 442368.0
+        }
+      ],
+      "queries": [],
+      "severity": "low",
+      "subject": {
+        "kind": "index",
+        "name": "shop.products.ix_products_sku"
+      },
+      "summary": "ix_products_sku has keys (sku) and uq_products_sku has keys (sku). They are the same index twice. Every write to shop.products maintains both.",
+      "title": "ix_products_sku duplicates uq_products_sku on products",
+      "verification_basis": "rescan",
+      "verify": [
+        "Re-scan after removing ix_products_sku: this finding should be gone, and uq_products_sku should still exist.",
+        "Compare queries on shop.products over comparable periods before and after the change, under a similar workload: their time per run should stay the same or drop. If a query gets slower, check its plan before keeping the index removed."
+      ]
+    },
+    {
+      "actionability": "optional-improvement",
+      "category": "queries",
+      "caveats": [
+        "MariaDB counts row-lock waits for the whole server, so other databases' waits are in these numbers."
+      ],
+      "check": "row-lock-waits",
+      "confidence": "medium",
+      "fix": {
+        "cost": null,
+        "sql": null,
+        "summary": "Keep transactions short (no user input or slow calls inside them), make UPDATE and DELETE filter on indexed columns, and touch tables in the same order everywhere. Live shows who blocks whom right now."
+      },
+      "id": "row-lock-waits:server",
+      "impact": {
+        "db_time_share": null,
+        "label": "2 min/h lock waits",
+        "score": 8.0,
+        "time_ms_per_day": null
+      },
+      "inactive": false,
+      "last_seen": null,
+      "metrics": [
+        {
+          "key": "check.row_lock_waits.metric.waits",
+          "label": "Lock waits since start",
+          "text": null,
+          "unit": "count",
+          "value": 20.0
+        },
+        {
+          "key": "check.row_lock_waits.metric.time",
+          "label": "Time waiting since start",
+          "text": null,
+          "unit": "ms",
+          "value": 152020.0
+        },
+        {
+          "key": "check.row_lock_waits.metric.average",
+          "label": "Average wait",
+          "text": null,
+          "unit": "ms",
+          "value": 7601.0
+        }
+      ],
+      "queries": [],
+      "severity": "low",
+      "subject": {
+        "kind": "database",
+        "name": "shop"
+      },
+      "summary": "Since MariaDB started 69 minutes ago, InnoDB made transactions across the whole server (it counts every database together) wait for row locks 20 times, 2 min 32 s in all and about 7.6 s each: about 2 min an hour on average; the counters don't say when. Lock waits grow with long transactions, and with UPDATE or DELETE statements whose filter isn't indexed: they lock every row they scan.",
+      "title": "Transactions on this server waited 2 min 32 s for row locks since MariaDB started 69 minutes ago, 7.6 s each on average",
+      "verification_basis": "rescan",
+      "verify": [
+        "Sample Where time goes → Right now during normal load: it counts row-lock waits over the sample, which should be rare and short."
+      ]
+    },
+    {
+      "actionability": "information",
+      "category": "queries",
+      "caveats": [
+        "Disk tables can be created directly or after memory-backed work. Native counts may omit other temporary-storage paths; zero disk tables does not prove that all temporary work stayed in memory.",
+        "These observations identify statement resource work, without establishing memory exhaustion, an allocating operator or the cause of a slow run."
+      ],
+      "check": "temp-spill",
+      "confidence": "high",
+      "facts": {
+        "bloat": null,
+        "histogram_columns": [],
+        "index_keys": [],
+        "large_rows": null,
+        "lock_wait": null,
+        "log_write": null,
+        "messages": {
+          "summary": {
+            "arguments": {},
+            "key": "view.temporary_work.tables.summary",
+            "kind": "catalog"
+          }
+        },
+        "plan_change": null,
+        "recommended_plan": null
+      },
+      "fix": {
+        "cost": null,
+        "sql": null,
+        "summary": "Inspect a representative measured plan and the statement’s input size to locate temporary work. Test a query, index or input-size change under comparable load; establish the mechanism before changing memory limits."
+      },
+      "id": "temp-spill:375c64398248650e",
+      "impact": {
+        "db_time_share": null,
+        "label": "",
+        "score": 8.0,
+        "time_ms_per_day": null
+      },
+      "inactive": false,
+      "last_seen": "2026-10-11T16:05:36Z",
+      "metrics": [
+        {
+          "key": "view.temporary_work.disk_tables",
+          "label": "Native internal disk tables created",
+          "text": "20",
+          "unit": "text",
+          "value": 0.0
+        }
+      ],
+      "queries": [
+        {
+          "id": "375c64398248650e",
+          "note": null,
+          "plan_node": null
+        }
+      ],
+      "severity": "low",
+      "subject": {
+        "kind": "query",
+        "name": "375c64398248650e"
+      },
+      "summary": "The source recorded internal temporary-table and sort-pass counts for this statement. Their byte volume and elapsed cost remain unknown.",
+      "title": "A read from orders: Recorded internal temporary-table work",
+      "verification_basis": "rescan",
+      "verify": [
+        "Compare the same native resource metrics and independently measured query latency under comparable load. Only derive counter differences when source identity, scope and reset continuity are verified; do not reset production statistics to measure a change."
+      ]
+    }
+  ],
+  "index_configuration": [],
+  "indexed_views": [],
+  "locked": [
+    {
+      "check": {
+        "category": "queries",
+        "description": "Repeated SQL shapes correlated by explicit request_id in structured logs. Repetition identifies a caller to inspect; it does not prove an N+1 bug or removable work.",
+        "engines": [
+          "mssql",
+          "postgres",
+          "yugabyte",
+          "mysql",
+          "sqlite"
+        ],
+        "id": "repeated-request",
+        "requires": [
+          "query-log"
+        ],
+        "title": "Repeated statements within logged requests"
+      },
+      "missing": [
+        "query-log"
+      ]
+    }
+  ],
+  "performance_counters": [],
+  "provenance": {
+    "analyzer": {
+      "component": "culprit-checks",
+      "revision": null,
+      "version": "0.6.5"
+    },
+    "baselines": [],
+    "collection": null,
+    "extensions": [],
+    "origin": "prepared-report",
+    "pipeline": {
+      "checks": [
+        "missing-index",
+        "filtered-scan",
+        "unused-index",
+        "duplicate-index",
+        "unindexed-fk",
+        "overlapping-index",
+        "over-indexed",
+        "scan-heavy",
+        "tuning-advice",
+        "query-family",
+        "logged-errors",
+        "repeated-request",
+        "heavy-query",
+        "internal-retries",
+        "chatty-query",
+        "plan-warnings",
+        "plan-insights",
+        "plan-regression",
+        "regression",
+        "unstable-query",
+        "parameter-sensitive",
+        "parallel-worker-shortfall",
+        "temp-spill",
+        "clickhouse-health",
+        "stale-stats",
+        "heap-table",
+        "dead-rows",
+        "xid-age",
+        "multixact-age",
+        "config",
+        "public-endpoint",
+        "unencrypted-connections",
+        "password-auth-enabled",
+        "audit-disabled",
+        "backup-retention-short",
+        "integrity-check-overdue",
+        "deadlocks",
+        "memory-grant",
+        "memory-queue",
+        "compile-pressure",
+        "compile-queue",
+        "compilation-policy",
+        "sync-stats-refresh",
+        "worker-pressure",
+        "held-cleanup",
+        "network-wait",
+        "tier-limit",
+        "checkpoint-pressure",
+        "row-lock-waits",
+        "storage-capacity",
+        "log-reuse-blocked",
+        "sequence-capacity",
+        "operational-errors",
+        "cluster-health",
+        "sqlite-wal",
+        "failing-query",
+        "planning-time",
+        "jit-overhead",
+        "log-volume",
+        "lock-time",
+        "big-result",
+        "hot-rows",
+        "lock-escalations",
+        "last-page-insert",
+        "untrusted-constraint",
+        "missing-histogram",
+        "hot-updates",
+        "table-bloat",
+        "large-rows",
+        "slow-storage",
+        "connection-churn",
+        "replica-lag",
+        "last-actual-plans"
+      ],
+      "prepare": [
+        "retained observations are worded for this reader",
+        "measurement context identifies this database and its clock",
+        "observed runtime groups do not establish complete membership",
+        "index availability and maintenance follow the engine",
+        "CTE writes named for their base table",
+        "plans captured before a column changed type",
+        "MySQL's possible keys named with their columns",
+        "plan operators marked with their index's kind",
+        "health counters graded only on the evidence",
+        "MariaDB's lock time unknown where it counts the whole run",
+        "a scan's filter judged by what its runs measured"
+      ],
+      "refine": [
+        "a missing-index request absorbs the scan behind it",
+        "a plan's index request is the finding for its table and key",
+        "a rewrite, not an index, fixes a scan behind a function or wildcard",
+        "a spill explains the big sort",
+        "an index to add covers the foreign key",
+        "an index the engine builds for itself is the foreign key's",
+        "an index to add replaces a histogram",
+        "a regression carries its plan change",
+        "one plan story per query",
+        "a scan that came with a plan change carries the regression",
+        "dead rows are the table's empty space",
+        "updates that aren't HOT explain their WAL",
+        "large values explain the log their writes make",
+        "the plan cache finding carries the compile load",
+        "dead rows absorb the table's stale statistics",
+        "a replication slot's finding carries the cleanup it holds back",
+        "a heavy query another finding explains",
+        "statements that stopped running",
+        "nothing is created for statements that stopped",
+        "statements that ran once",
+        "a table that is gone has nothing to change",
+        "a finding whose statements stopped has nothing to check",
+        "query-driven index changes need measured work",
+        "query evidence leads with absolute cost and period",
+        "names without the database",
+        "identical complete caveats are shown once"
+      ]
+    },
+    "previous_analyzer": null
+  },
+  "refinement": [
+    {
+      "finding": "scan-heavy:shop.orders",
+      "outcome": {
+        "kind": "last-execution",
+        "last_seen": "2026-10-11T16:04:49Z"
+      },
+      "queries": [
+        "258e3c9b580f1ecc"
+      ],
+      "rule": "stopped-running",
+      "tables": []
+    },
+    {
+      "finding": "heavy-query:375c64398248650e",
+      "outcome": {
+        "kind": "last-execution",
+        "last_seen": "2026-10-11T16:05:36Z"
+      },
+      "queries": [
+        "375c64398248650e"
+      ],
+      "rule": "stopped-running",
+      "tables": []
+    },
+    {
+      "finding": "heavy-query:decf59629e790076",
+      "outcome": {
+        "kind": "last-execution",
+        "last_seen": "2026-10-11T16:04:51Z"
+      },
+      "queries": [
+        "decf59629e790076"
+      ],
+      "rule": "stopped-running",
+      "tables": []
+    },
+    {
+      "finding": "chatty-query:a92bb0be330ac53a",
+      "outcome": {
+        "kind": "last-execution",
+        "last_seen": "2026-10-11T16:04:50Z"
+      },
+      "queries": [
+        "a92bb0be330ac53a"
+      ],
+      "rule": "stopped-running",
+      "tables": []
+    },
+    {
+      "finding": "temp-spill:375c64398248650e",
+      "outcome": {
+        "kind": "last-execution",
+        "last_seen": "2026-10-11T16:05:36Z"
+      },
+      "queries": [
+        "375c64398248650e"
+      ],
+      "rule": "stopped-running",
+      "tables": []
+    },
+    {
+      "finding": "scan-heavy:shop.orders",
+      "outcome": {
+        "aspect": "absolute-cost",
+        "kind": "presentation"
+      },
+      "queries": [
+        "258e3c9b580f1ecc"
+      ],
+      "rule": "absolute-query-cost",
+      "tables": []
+    },
+    {
+      "finding": "heavy-query:375c64398248650e",
+      "outcome": {
+        "aspect": "absolute-cost",
+        "kind": "presentation"
+      },
+      "queries": [
+        "375c64398248650e"
+      ],
+      "rule": "absolute-query-cost",
+      "tables": []
+    },
+    {
+      "finding": "heavy-query:375c64398248650e",
+      "outcome": {
+        "aspect": "observed-activity",
+        "kind": "presentation"
+      },
+      "queries": [
+        "375c64398248650e"
+      ],
+      "rule": "absolute-query-cost",
+      "tables": []
+    },
+    {
+      "finding": "heavy-query:decf59629e790076",
+      "outcome": {
+        "aspect": "absolute-cost",
+        "kind": "presentation"
+      },
+      "queries": [
+        "decf59629e790076"
+      ],
+      "rule": "absolute-query-cost",
+      "tables": []
+    },
+    {
+      "finding": "heavy-query:decf59629e790076",
+      "outcome": {
+        "aspect": "observed-activity",
+        "kind": "presentation"
+      },
+      "queries": [
+        "decf59629e790076"
+      ],
+      "rule": "absolute-query-cost",
+      "tables": []
+    },
+    {
+      "finding": "chatty-query:a92bb0be330ac53a",
+      "outcome": {
+        "aspect": "absolute-cost",
+        "kind": "presentation"
+      },
+      "queries": [
+        "a92bb0be330ac53a"
+      ],
+      "rule": "absolute-query-cost",
+      "tables": []
+    },
+    {
+      "finding": "chatty-query:a92bb0be330ac53a",
+      "outcome": {
+        "aspect": "observed-activity",
+        "kind": "presentation"
+      },
+      "queries": [
+        "a92bb0be330ac53a"
+      ],
+      "rule": "absolute-query-cost",
+      "tables": []
+    }
+  ],
+  "snapshot": {
+    "columns": [
+      {
+        "data_type": "int(11)",
+        "default": null,
+        "generated": true,
+        "name": "id",
+        "nullable": false,
+        "ordinal": 1,
+        "schema": "shop",
+        "table": "customers"
+      },
+      {
+        "data_type": "varchar(120)",
+        "default": null,
+        "generated": false,
+        "name": "email",
+        "nullable": false,
+        "ordinal": 2,
+        "schema": "shop",
+        "table": "customers"
+      },
+      {
+        "data_type": "varchar(80)",
+        "default": null,
+        "generated": false,
+        "name": "name",
+        "nullable": false,
+        "ordinal": 3,
+        "schema": "shop",
+        "table": "customers"
+      },
+      {
+        "data_type": "varchar(16)",
+        "default": null,
+        "generated": false,
+        "name": "region",
+        "nullable": false,
+        "ordinal": 4,
+        "schema": "shop",
+        "table": "customers"
+      },
+      {
+        "data_type": "datetime",
+        "default": null,
+        "generated": false,
+        "name": "created_at",
+        "nullable": false,
+        "ordinal": 5,
+        "schema": "shop",
+        "table": "customers"
+      },
+      {
+        "data_type": "int(11)",
+        "default": null,
+        "generated": true,
+        "name": "id",
+        "nullable": false,
+        "ordinal": 1,
+        "schema": "shop",
+        "table": "orders"
+      },
+      {
+        "data_type": "int(11)",
+        "default": null,
+        "generated": false,
+        "name": "customer_id",
+        "nullable": false,
+        "ordinal": 2,
+        "schema": "shop",
+        "table": "orders"
+      },
+      {
+        "data_type": "varchar(16)",
+        "default": null,
+        "generated": false,
+        "name": "status",
+        "nullable": false,
+        "ordinal": 3,
+        "schema": "shop",
+        "table": "orders"
+      },
+      {
+        "data_type": "varchar(16)",
+        "default": null,
+        "generated": false,
+        "name": "channel",
+        "nullable": false,
+        "ordinal": 4,
+        "schema": "shop",
+        "table": "orders"
+      },
+      {
+        "data_type": "varchar(16)",
+        "default": "NULL",
+        "generated": false,
+        "name": "promo_code",
+        "nullable": true,
+        "ordinal": 5,
+        "schema": "shop",
+        "table": "orders"
+      },
+      {
+        "data_type": "decimal(12,2)",
+        "default": null,
+        "generated": false,
+        "name": "total",
+        "nullable": false,
+        "ordinal": 6,
+        "schema": "shop",
+        "table": "orders"
+      },
+      {
+        "data_type": "datetime",
+        "default": null,
+        "generated": false,
+        "name": "created_at",
+        "nullable": false,
+        "ordinal": 7,
+        "schema": "shop",
+        "table": "orders"
+      },
+      {
+        "data_type": "datetime",
+        "default": "NULL",
+        "generated": false,
+        "name": "shipped_at",
+        "nullable": true,
+        "ordinal": 8,
+        "schema": "shop",
+        "table": "orders"
+      },
+      {
+        "data_type": "int(11)",
+        "default": null,
+        "generated": true,
+        "name": "id",
+        "nullable": false,
+        "ordinal": 1,
+        "schema": "shop",
+        "table": "order_items"
+      },
+      {
+        "data_type": "int(11)",
+        "default": null,
+        "generated": false,
+        "name": "order_id",
+        "nullable": false,
+        "ordinal": 2,
+        "schema": "shop",
+        "table": "order_items"
+      },
+      {
+        "data_type": "int(11)",
+        "default": null,
+        "generated": false,
+        "name": "product_id",
+        "nullable": false,
+        "ordinal": 3,
+        "schema": "shop",
+        "table": "order_items"
+      },
+      {
+        "data_type": "int(11)",
+        "default": null,
+        "generated": false,
+        "name": "quantity",
+        "nullable": false,
+        "ordinal": 4,
+        "schema": "shop",
+        "table": "order_items"
+      },
+      {
+        "data_type": "decimal(10,2)",
+        "default": null,
+        "generated": false,
+        "name": "price",
+        "nullable": false,
+        "ordinal": 5,
+        "schema": "shop",
+        "table": "order_items"
+      },
+      {
+        "data_type": "int(11)",
+        "default": null,
+        "generated": true,
+        "name": "id",
+        "nullable": false,
+        "ordinal": 1,
+        "schema": "shop",
+        "table": "products"
+      },
+      {
+        "data_type": "varchar(32)",
+        "default": null,
+        "generated": false,
+        "name": "sku",
+        "nullable": false,
+        "ordinal": 2,
+        "schema": "shop",
+        "table": "products"
+      },
+      {
+        "data_type": "varchar(80)",
+        "default": null,
+        "generated": false,
+        "name": "name",
+        "nullable": false,
+        "ordinal": 3,
+        "schema": "shop",
+        "table": "products"
+      },
+      {
+        "data_type": "varchar(32)",
+        "default": null,
+        "generated": false,
+        "name": "category",
+        "nullable": false,
+        "ordinal": 4,
+        "schema": "shop",
+        "table": "products"
+      },
+      {
+        "data_type": "decimal(10,2)",
+        "default": null,
+        "generated": false,
+        "name": "price",
+        "nullable": false,
+        "ordinal": 5,
+        "schema": "shop",
+        "table": "products"
+      }
+    ],
+    "connection": "mariadb-demo",
+    "constraints": [],
+    "contention_before": null,
+    "deadlocks": {
+      "counted": null,
+      "counted_since": null,
+      "deadlocks": [
+        {
+          "advice_engine": "mysql",
+          "at": "2026-10-11T16:05:39Z",
+          "explanation": "Each transaction had already changed rows the other one wanted next: session 202 was running “UPDATE shop.customers SET name = name WHERE id = 1” and session 201 “UPDATE shop.orders SET status = status WHERE id = 1”. With the same order in both, the second would simply wait instead of deadlocking.",
+          "fixes": [
+            {
+              "detail": "Make every code path that changes shop.customers and shop.orders do it in one order (for example, always the parent row first, and rows sorted by key). Then the second transaction waits instead of deadlocking.",
+              "finding": null,
+              "kind": "same-order",
+              "messages": {
+                "detail": {
+                  "arguments": {
+                    "tables": {
+                      "kind": "message",
+                      "value": {
+                        "arguments": {
+                          "first": {
+                            "kind": "text",
+                            "value": "shop.customers"
+                          },
+                          "last": {
+                            "kind": "text",
+                            "value": "shop.orders"
+                          }
+                        },
+                        "key": "common.list.pair",
+                        "kind": "catalog"
+                      }
+                    }
+                  },
+                  "key": "core.deadlock.fix.same_order.detail",
+                  "kind": "catalog"
+                },
+                "title": {
+                  "arguments": {},
+                  "key": "core.deadlock.fix.same_order.title",
+                  "kind": "catalog"
+                }
+              },
+              "sql": null,
+              "title": "Touch tables and rows in the same order everywhere"
+            },
+            {
+              "detail": "Do reads, validation and outside calls before the transaction starts; hold locks only for the writes.",
+              "finding": null,
+              "kind": "short-transactions",
+              "messages": {
+                "detail": {
+                  "arguments": {},
+                  "key": "core.deadlock.fix.short_transactions.detail",
+                  "kind": "catalog"
+                },
+                "title": {
+                  "arguments": {},
+                  "key": "core.deadlock.fix.short_transactions.title",
+                  "kind": "catalog"
+                }
+              },
+              "sql": null,
+              "title": "Keep transactions short"
+            },
+            {
+              "detail": "A deadlock victim can be retried safely; the application should catch error 1213 and run the transaction again.",
+              "finding": null,
+              "kind": "retry",
+              "messages": {
+                "detail": {
+                  "arguments": {
+                    "error": {
+                      "kind": "text",
+                      "value": "1213"
+                    }
+                  },
+                  "key": "core.deadlock.fix.retry.detail_error",
+                  "kind": "catalog"
+                },
+                "title": {
+                  "arguments": {},
+                  "key": "core.deadlock.fix.retry.title",
+                  "kind": "catalog"
+                }
+              },
+              "sql": null,
+              "title": "Retry the victim"
+            }
+          ],
+          "headline": "Two transactions locked shop.customers and shop.orders in opposite order and waited on each other; session 202's transaction was rolled back.",
+          "id": "9540028af0a4c7d5",
+          "messages": {
+            "explanation": {
+              "arguments": {
+                "story": {
+                  "kind": "message",
+                  "value": {
+                    "arguments": {
+                      "first": {
+                        "kind": "message",
+                        "value": {
+                          "arguments": {
+                            "id": {
+                              "kind": "text",
+                              "value": "202"
+                            }
+                          },
+                          "key": "core.deadlock.participant.session",
+                          "kind": "catalog"
+                        }
+                      },
+                      "first_sql": {
+                        "kind": "text",
+                        "value": "UPDATE shop.customers SET name = name WHERE id = 1"
+                      },
+                      "second": {
+                        "kind": "message",
+                        "value": {
+                          "arguments": {
+                            "id": {
+                              "kind": "text",
+                              "value": "201"
+                            }
+                          },
+                          "key": "core.deadlock.participant.session",
+                          "kind": "catalog"
+                        }
+                      },
+                      "second_sql": {
+                        "kind": "text",
+                        "value": "UPDATE shop.orders SET status = status WHERE id = 1"
+                      }
+                    },
+                    "key": "core.deadlock.story.ran",
+                    "kind": "catalog"
+                  }
+                }
+              },
+              "key": "core.deadlock.explanation.opposite_order_story",
+              "kind": "catalog"
+            },
+            "headline": {
+              "arguments": {
+                "tables": {
+                  "kind": "message",
+                  "value": {
+                    "arguments": {
+                      "first": {
+                        "kind": "text",
+                        "value": "shop.customers"
+                      },
+                      "last": {
+                        "kind": "text",
+                        "value": "shop.orders"
+                      }
+                    },
+                    "key": "common.list.pair",
+                    "kind": "catalog"
+                  }
+                },
+                "victim": {
+                  "kind": "message",
+                  "value": {
+                    "arguments": {
+                      "id": {
+                        "kind": "text",
+                        "value": "202"
+                      }
+                    },
+                    "key": "core.deadlock.participant.session",
+                    "kind": "catalog"
+                  }
+                }
+              },
+              "key": "core.deadlock.headline.opposite_order_victim",
+              "kind": "catalog"
+            }
+          },
+          "objects": [
+            "shop.customers",
+            "shop.orders"
+          ],
+          "pattern": "opposite-order",
+          "processes": [
+            {
+              "application": null,
+              "database": null,
+              "host": "localhost",
+              "id": "(1)",
+              "isolation": null,
+              "log_used": null,
+              "login": "root",
+              "procedure": null,
+              "session": "202",
+              "statement": "UPDATE shop.customers SET name = name WHERE id = 1",
+              "victim": true,
+              "wait_mode": null
+            },
+            {
+              "application": null,
+              "database": null,
+              "host": "localhost",
+              "id": "(2)",
+              "isolation": null,
+              "log_used": null,
+              "login": "root",
+              "procedure": null,
+              "session": "201",
+              "statement": "UPDATE shop.orders SET status = status WHERE id = 1",
+              "victim": false,
+              "wait_mode": null
+            }
+          ],
+          "resources": [
+            {
+              "holders": [
+                {
+                  "mode": "X (row)",
+                  "process": "(1)"
+                }
+              ],
+              "id": "shop.customers/PRIMARY/10:5/2",
+              "index": "PRIMARY",
+              "kind": "RECORD",
+              "object": "shop.customers",
+              "waiters": [
+                {
+                  "mode": "X (row)",
+                  "process": "(1)"
+                }
+              ]
+            },
+            {
+              "holders": [
+                {
+                  "mode": "X (row)",
+                  "process": "(1)"
+                }
+              ],
+              "id": "shop.orders/PRIMARY/12:7/2",
+              "index": "PRIMARY",
+              "kind": "RECORD",
+              "object": "shop.orders",
+              "waiters": [
+                {
+                  "mode": "X (row)",
+                  "process": "(2)"
+                }
+              ]
+            }
+          ],
+          "source": "InnoDB status"
+        }
+      ],
+      "note": "InnoDB keeps only its most recent deadlock. Turn on innodb_print_all_deadlocks to write every one to the error log.",
+      "scope": "server",
+      "since_hours": 24.0,
+      "source": "InnoDB status"
+    },
+    "duration_ms": 64.63325,
+    "environment": "development",
+    "escalations_before": null,
+    "evictions_before": null,
+    "foreign_keys": [
+      {
+        "columns": [
+          "customer_id"
+        ],
+        "name": "fk_orders_customer",
+        "ref_columns": [
+          "id"
+        ],
+        "ref_schema": "shop",
+        "ref_table": "customers",
+        "schema": "shop",
+        "table": "orders"
+      },
+      {
+        "columns": [
+          "order_id"
+        ],
+        "name": "fk_items_order",
+        "ref_columns": [
+          "id"
+        ],
+        "ref_schema": "shop",
+        "ref_table": "orders",
+        "schema": "shop",
+        "table": "order_items"
+      },
+      {
+        "columns": [
+          "product_id"
+        ],
+        "name": "fk_items_product",
+        "ref_columns": [
+          "id"
+        ],
+        "ref_schema": "shop",
+        "ref_table": "products",
+        "schema": "shop",
+        "table": "order_items"
+      }
+    ],
+    "format": 71,
+    "histograms": null,
+    "id": "20261011T160540.394Z",
+    "identity": {
+      "database": "shop",
+      "engine": "mysql",
+      "incarnation": null,
+      "location": {
+        "host": "127.0.0.1",
+        "instance": null,
+        "kind": "server",
+        "port": 33307
+      }
+    },
+    "indexes": [
+      {
+        "columns": [
+          "id"
+        ],
+        "contention": null,
+        "counters_since": null,
+        "created_at_latest": null,
+        "definition": "ALTER TABLE `shop`.`customers` ADD PRIMARY KEY (id)",
+        "filter": null,
+        "has_statistics": null,
+        "include": [],
+        "is_clustered": true,
+        "is_disabled": false,
+        "is_primary_key": true,
+        "is_unique": true,
+        "kind": "btree",
+        "last_read": null,
+        "lookups": null,
+        "maintained": true,
+        "name": "PRIMARY",
+        "opclasses": null,
+        "partition_of": null,
+        "reads": 2.0,
+        "scans": null,
+        "schema": "shop",
+        "seeks": null,
+        "size_bytes": 17317888.0,
+        "state": "active",
+        "table": "customers",
+        "writes": 0.0
+      },
+      {
+        "columns": [
+          "region"
+        ],
+        "contention": null,
+        "counters_since": null,
+        "created_at_latest": null,
+        "definition": "CREATE INDEX `ix_customers_region` ON `shop`.`customers` (region)",
+        "filter": null,
+        "has_statistics": null,
+        "include": [],
+        "is_clustered": false,
+        "is_disabled": false,
+        "is_primary_key": false,
+        "is_unique": false,
+        "kind": "btree",
+        "last_read": null,
+        "lookups": null,
+        "maintained": true,
+        "name": "ix_customers_region",
+        "opclasses": null,
+        "partition_of": null,
+        "reads": 0.0,
+        "scans": null,
+        "schema": "shop",
+        "seeks": null,
+        "size_bytes": 4734976.0,
+        "state": "active",
+        "table": "customers",
+        "writes": 0.0
+      },
+      {
+        "columns": [
+          "id"
+        ],
+        "contention": null,
+        "counters_since": null,
+        "created_at_latest": null,
+        "definition": "ALTER TABLE `shop`.`order_items` ADD PRIMARY KEY (id)",
+        "filter": null,
+        "has_statistics": null,
+        "include": [],
+        "is_clustered": true,
+        "is_disabled": false,
+        "is_primary_key": true,
+        "is_unique": true,
+        "kind": "btree",
+        "last_read": null,
+        "lookups": null,
+        "maintained": true,
+        "name": "PRIMARY",
+        "opclasses": null,
+        "partition_of": null,
+        "reads": 0.0,
+        "scans": null,
+        "schema": "shop",
+        "seeks": null,
+        "size_bytes": 34144256.0,
+        "state": "active",
+        "table": "order_items",
+        "writes": 0.0
+      },
+      {
+        "columns": [
+          "order_id"
+        ],
+        "contention": null,
+        "counters_since": null,
+        "created_at_latest": null,
+        "definition": "CREATE INDEX `fk_items_order` ON `shop`.`order_items` (order_id)",
+        "filter": null,
+        "has_statistics": null,
+        "include": [],
+        "is_clustered": false,
+        "is_disabled": false,
+        "is_primary_key": false,
+        "is_unique": false,
+        "kind": "btree",
+        "last_read": null,
+        "lookups": null,
+        "maintained": true,
+        "name": "fk_items_order",
+        "opclasses": null,
+        "partition_of": null,
+        "reads": 10398.0,
+        "scans": null,
+        "schema": "shop",
+        "seeks": null,
+        "size_bytes": 22593536.0,
+        "state": "active",
+        "table": "order_items",
+        "writes": 0.0
+      },
+      {
+        "columns": [
+          "product_id"
+        ],
+        "contention": null,
+        "counters_since": null,
+        "created_at_latest": null,
+        "definition": "CREATE INDEX `fk_items_product` ON `shop`.`order_items` (product_id)",
+        "filter": null,
+        "has_statistics": null,
+        "include": [],
+        "is_clustered": false,
+        "is_disabled": false,
+        "is_primary_key": false,
+        "is_unique": false,
+        "kind": "btree",
+        "last_read": null,
+        "lookups": null,
+        "maintained": true,
+        "name": "fk_items_product",
+        "opclasses": null,
+        "partition_of": null,
+        "reads": 0.0,
+        "scans": null,
+        "schema": "shop",
+        "seeks": null,
+        "size_bytes": 19447808.0,
+        "state": "active",
+        "table": "order_items",
+        "writes": 0.0
+      },
+      {
+        "columns": [
+          "id"
+        ],
+        "contention": null,
+        "counters_since": null,
+        "created_at_latest": null,
+        "definition": "ALTER TABLE `shop`.`orders` ADD PRIMARY KEY (id)",
+        "filter": null,
+        "has_statistics": null,
+        "include": [],
+        "is_clustered": true,
+        "is_disabled": false,
+        "is_primary_key": true,
+        "is_unique": true,
+        "kind": "btree",
+        "last_read": null,
+        "lookups": null,
+        "maintained": true,
+        "name": "PRIMARY",
+        "opclasses": null,
+        "partition_of": null,
+        "reads": 2.0,
+        "scans": null,
+        "schema": "shop",
+        "seeks": null,
+        "size_bytes": 28901376.0,
+        "state": "active",
+        "table": "orders",
+        "writes": 0.0
+      },
+      {
+        "columns": [
+          "customer_id"
+        ],
+        "contention": null,
+        "counters_since": null,
+        "created_at_latest": null,
+        "definition": "CREATE INDEX `fk_orders_customer` ON `shop`.`orders` (customer_id)",
+        "filter": null,
+        "has_statistics": null,
+        "include": [],
+        "is_clustered": false,
+        "is_disabled": false,
+        "is_primary_key": false,
+        "is_unique": false,
+        "kind": "btree",
+        "last_read": null,
+        "lookups": null,
+        "maintained": true,
+        "name": "fk_orders_customer",
+        "opclasses": null,
+        "partition_of": null,
+        "reads": 19982.0,
+        "scans": null,
+        "schema": "shop",
+        "seeks": null,
+        "size_bytes": 9977856.0,
+        "state": "active",
+        "table": "orders",
+        "writes": 0.0
+      },
+      {
+        "columns": [
+          "status"
+        ],
+        "contention": null,
+        "counters_since": null,
+        "created_at_latest": null,
+        "definition": "CREATE INDEX `ix_orders_status` ON `shop`.`orders` (status)",
+        "filter": null,
+        "has_statistics": null,
+        "include": [],
+        "is_clustered": false,
+        "is_disabled": false,
+        "is_primary_key": false,
+        "is_unique": false,
+        "kind": "btree",
+        "last_read": null,
+        "lookups": null,
+        "maintained": true,
+        "name": "ix_orders_status",
+        "opclasses": null,
+        "partition_of": null,
+        "reads": 0.0,
+        "scans": null,
+        "schema": "shop",
+        "seeks": null,
+        "size_bytes": 9977856.0,
+        "state": "active",
+        "table": "orders",
+        "writes": 0.0
+      },
+      {
+        "columns": [
+          "status",
+          "created_at"
+        ],
+        "contention": null,
+        "counters_since": null,
+        "created_at_latest": null,
+        "definition": "CREATE INDEX `ix_orders_status_created` ON `shop`.`orders` (status, created_at)",
+        "filter": null,
+        "has_statistics": null,
+        "include": [],
+        "is_clustered": false,
+        "is_disabled": false,
+        "is_primary_key": false,
+        "is_unique": false,
+        "kind": "btree",
+        "last_read": null,
+        "lookups": null,
+        "maintained": true,
+        "name": "ix_orders_status_created",
+        "opclasses": null,
+        "partition_of": null,
+        "reads": 21430710.0,
+        "scans": null,
+        "schema": "shop",
+        "seeks": null,
+        "size_bytes": 19447808.0,
+        "state": "active",
+        "table": "orders",
+        "writes": 0.0
+      },
+      {
+        "columns": [
+          "id"
+        ],
+        "contention": null,
+        "counters_since": null,
+        "created_at_latest": null,
+        "definition": "ALTER TABLE `shop`.`products` ADD PRIMARY KEY (id)",
+        "filter": null,
+        "has_statistics": null,
+        "include": [],
+        "is_clustered": true,
+        "is_disabled": false,
+        "is_primary_key": true,
+        "is_unique": true,
+        "kind": "btree",
+        "last_read": null,
+        "lookups": null,
+        "maintained": true,
+        "name": "PRIMARY",
+        "opclasses": null,
+        "partition_of": null,
+        "reads": 34000.0,
+        "scans": null,
+        "schema": "shop",
+        "seeks": null,
+        "size_bytes": 1589248.0,
+        "state": "active",
+        "table": "products",
+        "writes": 0.0
+      },
+      {
+        "columns": [
+          "sku"
+        ],
+        "contention": null,
+        "counters_since": null,
+        "created_at_latest": null,
+        "definition": "CREATE INDEX `ix_products_sku` ON `shop`.`products` (sku)",
+        "filter": null,
+        "has_statistics": null,
+        "include": [],
+        "is_clustered": false,
+        "is_disabled": false,
+        "is_primary_key": false,
+        "is_unique": false,
+        "kind": "btree",
+        "last_read": null,
+        "lookups": null,
+        "maintained": true,
+        "name": "ix_products_sku",
+        "opclasses": null,
+        "partition_of": null,
+        "reads": 0.0,
+        "scans": null,
+        "schema": "shop",
+        "seeks": null,
+        "size_bytes": 442368.0,
+        "state": "active",
+        "table": "products",
+        "writes": 0.0
+      },
+      {
+        "columns": [
+          "sku"
+        ],
+        "contention": null,
+        "counters_since": null,
+        "created_at_latest": null,
+        "definition": "CREATE UNIQUE INDEX `uq_products_sku` ON `shop`.`products` (sku)",
+        "filter": null,
+        "has_statistics": null,
+        "include": [],
+        "is_clustered": false,
+        "is_disabled": false,
+        "is_primary_key": false,
+        "is_unique": true,
+        "kind": "btree",
+        "last_read": null,
+        "lookups": null,
+        "maintained": true,
+        "name": "uq_products_sku",
+        "opclasses": null,
+        "partition_of": null,
+        "reads": 0.0,
+        "scans": null,
+        "schema": "shop",
+        "seeks": null,
+        "size_bytes": 442368.0,
+        "state": "active",
+        "table": "products",
+        "writes": 0.0
+      }
+    ],
+    "missing_indexes": [],
+    "notes": [
+      {
+        "collector": "plans",
+        "message": {
+          "text": "Planned 5 queries; 1 had no recorded statement text."
+        }
+      },
+      {
+        "collector": "workload",
+        "message": {
+          "text": "MariaDB counts the whole run of a statement the slow query log writes to its table as lock time, so the lock time of 2 statements is left out as unknown rather than read as waiting."
+        }
+      }
+    ],
+    "observations": [
+      {
+        "body": {
+          "data": "all-read-members",
+          "kind": "index-usage-scope"
+        },
+        "scope": "database",
+        "source": "indexes"
+      }
+    ],
+    "plan_cache": null,
+    "pressure": {
+      "cpus": null,
+      "files": [
+        {
+          "context": {
+            "read": "storage-operation",
+            "replica_id": null,
+            "write": "storage-operation"
+          },
+          "database": null,
+          "kind": "data",
+          "name": "shop/order_items.ibd",
+          "read_bytes": 22806528.0,
+          "read_ms": 30.31880907,
+          "reads": 1392.0,
+          "scope": "server",
+          "write_bytes": 74891264.0,
+          "write_ms": 136.151442735,
+          "writes": 4571.0
+        },
+        {
+          "context": {
+            "read": "storage-operation",
+            "replica_id": null,
+            "write": "storage-operation"
+          },
+          "database": null,
+          "kind": "data",
+          "name": "shop/orders.ibd",
+          "read_bytes": 89260032.0,
+          "read_ms": 40.54917273,
+          "reads": 5448.0,
+          "scope": "server",
+          "write_bytes": 63438848.0,
+          "write_ms": 77.026663395,
+          "writes": 3872.0
+        },
+        {
+          "context": {
+            "read": "storage-operation",
+            "replica_id": null,
+            "write": "storage-operation"
+          },
+          "database": null,
+          "kind": "data",
+          "name": "shop/customers.ibd",
+          "read_bytes": 17580032.0,
+          "read_ms": 46.082931675,
+          "reads": 1073.0,
+          "scope": "server",
+          "write_bytes": 20561920.0,
+          "write_ms": 26.243035995,
+          "writes": 1255.0
+        },
+        {
+          "context": {
+            "read": "storage-operation",
+            "replica_id": null,
+            "write": "storage-operation"
+          },
+          "database": null,
+          "kind": "data",
+          "name": "mysql/ibdata1",
+          "read_bytes": 2703360.0,
+          "read_ms": 6.107669205,
+          "reads": 36.0,
+          "scope": "server",
+          "write_bytes": 9388032.0,
+          "write_ms": 4.440373905,
+          "writes": 58.0
+        },
+        {
+          "context": {
+            "read": "storage-operation",
+            "replica_id": null,
+            "write": "storage-operation"
+          },
+          "database": null,
+          "kind": "data",
+          "name": "mysql/undo002",
+          "read_bytes": 2359296.0,
+          "read_ms": 6.1256613,
+          "reads": 144.0,
+          "scope": "server",
+          "write_bytes": 2048000.0,
+          "write_ms": 4.175209665,
+          "writes": 125.0
+        },
+        {
+          "context": {
+            "read": "storage-operation",
+            "replica_id": null,
+            "write": "storage-operation"
+          },
+          "database": null,
+          "kind": "data",
+          "name": "mysql/undo003",
+          "read_bytes": 4489216.0,
+          "read_ms": 1.73033025,
+          "reads": 274.0,
+          "scope": "server",
+          "write_bytes": 8044544.0,
+          "write_ms": 8.511763755,
+          "writes": 491.0
+        },
+        {
+          "context": {
+            "read": "storage-operation",
+            "replica_id": null,
+            "write": "storage-operation"
+          },
+          "database": null,
+          "kind": "other",
+          "name": "mysql/slow_log.CSV",
+          "read_bytes": 2249981.0,
+          "read_ms": 6.132632715,
+          "reads": 587.0,
+          "scope": "server",
+          "write_bytes": 90160.0,
+          "write_ms": 1.758675105,
+          "writes": 368.0
+        },
+        {
+          "context": {
+            "read": "storage-operation",
+            "replica_id": null,
+            "write": "storage-operation"
+          },
+          "database": null,
+          "kind": "other",
+          "name": "mysql/8f6a0d435752-slow.log",
+          "read_bytes": 0.0,
+          "read_ms": 0.0,
+          "reads": 0.0,
+          "scope": "server",
+          "write_bytes": 131377.0,
+          "write_ms": 7.107127995,
+          "writes": 369.0
+        },
+        {
+          "context": {
+            "read": "storage-operation",
+            "replica_id": null,
+            "write": "storage-operation"
+          },
+          "database": null,
+          "kind": "other",
+          "name": "mysql/proc.MAD",
+          "read_bytes": 458752.0,
+          "read_ms": 6.40167924,
+          "reads": 56.0,
+          "scope": "server",
+          "write_bytes": 0.0,
+          "write_ms": 0.0,
+          "writes": 0.0
+        },
+        {
+          "context": {
+            "read": "storage-operation",
+            "replica_id": null,
+            "write": "storage-operation"
+          },
+          "database": null,
+          "kind": "data",
+          "name": "mysql/undo001",
+          "read_bytes": 1310720.0,
+          "read_ms": 0.33663168,
+          "reads": 80.0,
+          "scope": "server",
+          "write_bytes": 655360.0,
+          "write_ms": 2.689338135,
+          "writes": 40.0
+        },
+        {
+          "context": {
+            "read": "storage-operation",
+            "replica_id": null,
+            "write": "storage-operation"
+          },
+          "database": null,
+          "kind": "data",
+          "name": "shop/products.ibd",
+          "read_bytes": 802816.0,
+          "read_ms": 0.204592245,
+          "reads": 49.0,
+          "scope": "server",
+          "write_bytes": 2211840.0,
+          "write_ms": 2.410147575,
+          "writes": 135.0
+        },
+        {
+          "context": {
+            "read": "storage-operation",
+            "replica_id": null,
+            "write": "storage-operation"
+          },
+          "database": null,
+          "kind": "temp",
+          "name": "mysql/ibtmp1",
+          "read_bytes": 0.0,
+          "read_ms": 0.0,
+          "reads": 0.0,
+          "scope": "server",
+          "write_bytes": 2146304.0,
+          "write_ms": 1.68850176,
+          "writes": 131.0
+        },
+        {
+          "context": {
+            "read": "storage-operation",
+            "replica_id": null,
+            "write": "storage-operation"
+          },
+          "database": null,
+          "kind": "other",
+          "name": "mysql/ddl_recovery.log",
+          "read_bytes": 0.0,
+          "read_ms": 0.0,
+          "reads": 0.0,
+          "scope": "server",
+          "write_bytes": 307496.0,
+          "write_ms": 0.65355972,
+          "writes": 167.0
+        },
+        {
+          "context": {
+            "read": "storage-operation",
+            "replica_id": null,
+            "write": "storage-operation"
+          },
+          "database": null,
+          "kind": "other",
+          "name": "mysql/help_keyword.frm",
+          "read_bytes": 1640.0,
+          "read_ms": 0.527030625,
+          "reads": 2.0,
+          "scope": "server",
+          "write_bytes": 0.0,
+          "write_ms": 0.0,
+          "writes": 0.0
+        },
+        {
+          "context": {
+            "read": "storage-operation",
+            "replica_id": null,
+            "write": "storage-operation"
+          },
+          "database": null,
+          "kind": "other",
+          "name": "performance_schema/db.opt",
+          "read_bytes": 134.0,
+          "read_ms": 0.376080705,
+          "reads": 2.0,
+          "scope": "server",
+          "write_bytes": 0.0,
+          "write_ms": 0.0,
+          "writes": 0.0
+        },
+        {
+          "context": {
+            "read": "storage-operation",
+            "replica_id": null,
+            "write": "storage-operation"
+          },
+          "database": null,
+          "kind": "other",
+          "name": "sys/x@0024user_summary_by_statement_type.frm",
+          "read_bytes": 4667.0,
+          "read_ms": 0.352786995,
+          "reads": 6.0,
+          "scope": "server",
+          "write_bytes": 0.0,
+          "write_ms": 0.0,
+          "writes": 0.0
+        },
+        {
+          "context": {
+            "read": "storage-operation",
+            "replica_id": null,
+            "write": "storage-operation"
+          },
+          "database": null,
+          "kind": "other",
+          "name": "sys/db.opt",
+          "read_bytes": 134.0,
+          "read_ms": 0.234732135,
+          "reads": 2.0,
+          "scope": "server",
+          "write_bytes": 0.0,
+          "write_ms": 0.0,
+          "writes": 0.0
+        },
+        {
+          "context": {
+            "read": "storage-operation",
+            "replica_id": null,
+            "write": "storage-operation"
+          },
+          "database": null,
+          "kind": "other",
+          "name": "mysql/time_zone_leap_second.MAI",
+          "read_bytes": 944.0,
+          "read_ms": 0.21749145,
+          "reads": 4.0,
+          "scope": "server",
+          "write_bytes": 0.0,
+          "write_ms": 0.0,
+          "writes": 0.0
+        },
+        {
+          "context": {
+            "read": "storage-operation",
+            "replica_id": null,
+            "write": "storage-operation"
+          },
+          "database": null,
+          "kind": "other",
+          "name": "mysql/time_zone_transition.MAI",
+          "read_bytes": 1048.0,
+          "read_ms": 0.200250765,
+          "reads": 4.0,
+          "scope": "server",
+          "write_bytes": 0.0,
+          "write_ms": 0.0,
+          "writes": 0.0
+        },
+        {
+          "context": {
+            "read": "storage-operation",
+            "replica_id": null,
+            "write": "storage-operation"
+          },
+          "database": null,
+          "kind": "other",
+          "name": "mysql/general_log.frm",
+          "read_bytes": 804.0,
+          "read_ms": 0.16188711,
+          "reads": 2.0,
+          "scope": "server",
+          "write_bytes": 0.0,
+          "write_ms": 0.0,
+          "writes": 0.0
+        },
+        {
+          "context": {
+            "read": "storage-operation",
+            "replica_id": null,
+            "write": "storage-operation"
+          },
+          "database": null,
+          "kind": "data",
+          "name": "mysql/innodb_index_stats.ibd",
+          "read_bytes": 81920.0,
+          "read_ms": 0.056314005,
+          "reads": 5.0,
+          "scope": "server",
+          "write_bytes": 49152.0,
+          "write_ms": 0.102316995,
+          "writes": 3.0
+        },
+        {
+          "context": {
+            "read": "storage-operation",
+            "replica_id": null,
+            "write": "storage-operation"
+          },
+          "database": null,
+          "kind": "data",
+          "name": "mysql/innodb_table_stats.ibd",
+          "read_bytes": 65536.0,
+          "read_ms": 0.046044735,
+          "reads": 4.0,
+          "scope": "server",
+          "write_bytes": 49152.0,
+          "write_ms": 0.072594555,
+          "writes": 3.0
+        },
+        {
+          "context": {
+            "read": "storage-operation",
+            "replica_id": null,
+            "write": "storage-operation"
+          },
+          "database": null,
+          "kind": "data",
+          "name": "mysql/transaction_registry.ibd",
+          "read_bytes": 163840.0,
+          "read_ms": 0.101148135,
+          "reads": 7.0,
+          "scope": "server",
+          "write_bytes": 0.0,
+          "write_ms": 0.0,
+          "writes": 0.0
+        },
+        {
+          "context": {
+            "read": "storage-operation",
+            "replica_id": null,
+            "write": "storage-operation"
+          },
+          "database": null,
+          "kind": "other",
+          "name": "mysql/slow_log.CSM",
+          "read_bytes": 140.0,
+          "read_ms": 0.011062425,
+          "reads": 4.0,
+          "scope": "server",
+          "write_bytes": 315.0,
+          "write_ms": 0.084283155,
+          "writes": 9.0
+        }
+      ],
+      "grants": [],
+      "numa_nodes": null,
+      "oldest_transaction": null,
+      "replicas": [],
+      "signals": [
+        {
+          "healthy": "The share of reads served by InnoDB's buffer pool across the whole server. A miss ratio alone does not establish a memory shortage in this database.",
+          "key": "buffer-pool-hit",
+          "label": "Reads served from memory (whole server)",
+          "label_message": {
+            "arguments": {
+              "label": {
+                "kind": "message",
+                "value": {
+                  "arguments": {},
+                  "key": "provider.mysql.signal.buffer_pool_hit",
+                  "kind": "catalog"
+                }
+              }
+            },
+            "key": "health.label.whole_server",
+            "kind": "catalog"
+          },
+          "measurement_scope": "server",
+          "scope": "since-startup",
+          "status": "info",
+          "unit": "percent",
+          "value": 99.95581781413362
+        },
+        {
+          "healthy": "The share of internal temporary tables written to disk across the whole server. Table sizes and the statements' measured cost determine whether this needs work.",
+          "key": "tmp-disk-tables",
+          "label": "Temporary tables on disk (whole server)",
+          "label_message": {
+            "arguments": {
+              "label": {
+                "kind": "message",
+                "value": {
+                  "arguments": {},
+                  "key": "provider.mysql.signal.tmp_disk_tables",
+                  "kind": "catalog"
+                }
+              }
+            },
+            "key": "health.label.whole_server",
+            "kind": "catalog"
+          },
+          "measurement_scope": "server",
+          "scope": "since-startup",
+          "status": "info",
+          "unit": "percent",
+          "value": 17.161769454310623
+        },
+        {
+          "healthy": null,
+          "key": "questions",
+          "label": "Statements (whole server)",
+          "label_message": {
+            "arguments": {
+              "label": {
+                "kind": "message",
+                "value": {
+                  "arguments": {},
+                  "key": "provider.mysql.signal.statements",
+                  "kind": "catalog"
+                }
+              }
+            },
+            "key": "health.label.whole_server",
+            "kind": "catalog"
+          },
+          "measurement_scope": "server",
+          "scope": "since-startup",
+          "status": "info",
+          "unit": "per-second",
+          "value": 58.19716618635927
+        },
+        {
+          "healthy": null,
+          "key": "threads-running",
+          "label": "Statements running now (whole server)",
+          "label_message": {
+            "arguments": {
+              "label": {
+                "kind": "message",
+                "value": {
+                  "arguments": {},
+                  "key": "provider.mysql.signal.statements_running",
+                  "kind": "catalog"
+                }
+              }
+            },
+            "key": "health.label.whole_server",
+            "kind": "catalog"
+          },
+          "measurement_scope": "server",
+          "scope": "now",
+          "status": "info",
+          "unit": "count",
+          "value": 0.0
+        },
+        {
+          "healthy": null,
+          "key": "row-lock-waits",
+          "label": "Row-lock waits (whole server)",
+          "label_message": {
+            "arguments": {
+              "label": {
+                "kind": "message",
+                "value": {
+                  "arguments": {},
+                  "key": "provider.mysql.signal.row_lock_waits",
+                  "kind": "catalog"
+                }
+              }
+            },
+            "key": "health.label.whole_server",
+            "kind": "catalog"
+          },
+          "measurement_scope": "server",
+          "scope": "since-startup",
+          "status": "info",
+          "unit": "per-hour",
+          "value": 17.291066282420747
+        },
+        {
+          "healthy": null,
+          "key": "row-lock-time",
+          "label": "Time waiting for row locks since start (whole server)",
+          "label_message": {
+            "arguments": {},
+            "key": "provider.mysql.signal.row_lock_time",
+            "kind": "catalog"
+          },
+          "measurement_scope": "server",
+          "scope": "since-startup",
+          "status": "info",
+          "unit": "milliseconds",
+          "value": 152020.0
+        },
+        {
+          "healthy": "An average across the whole server's recorded row-lock waits, not a current wait. The lock findings use the amount of waiting too.",
+          "key": "row-lock-avg",
+          "label": "Average row-lock wait (whole server)",
+          "label_message": {
+            "arguments": {
+              "label": {
+                "kind": "message",
+                "value": {
+                  "arguments": {},
+                  "key": "provider.mysql.signal.row_lock_avg",
+                  "kind": "catalog"
+                }
+              }
+            },
+            "key": "health.label.whole_server",
+            "kind": "catalog"
+          },
+          "measurement_scope": "server",
+          "scope": "since-startup",
+          "status": "info",
+          "unit": "milliseconds",
+          "value": 7601.0
+        },
+        {
+          "healthy": "under 80% of max_connections is healthy",
+          "key": "connections",
+          "label": "Connections in use (whole server)",
+          "label_message": {
+            "arguments": {
+              "label": {
+                "kind": "message",
+                "value": {
+                  "arguments": {},
+                  "key": "provider.mysql.signal.connections",
+                  "kind": "catalog"
+                }
+              }
+            },
+            "key": "health.label.whole_server",
+            "kind": "catalog"
+          },
+          "measurement_scope": "server",
+          "scope": "now",
+          "status": "info",
+          "unit": "percent",
+          "value": 2.6490066225165565
+        },
+        {
+          "healthy": "The busiest moment since these counters started, compared with today's limit. This does not establish a connection shortage now.",
+          "key": "max-used-connections",
+          "label": "Busiest moment (whole server)",
+          "label_message": {
+            "arguments": {
+              "label": {
+                "kind": "message",
+                "value": {
+                  "arguments": {},
+                  "key": "provider.mysql.signal.max_used_connections",
+                  "kind": "catalog"
+                }
+              }
+            },
+            "key": "health.label.whole_server",
+            "kind": "catalog"
+          },
+          "measurement_scope": "server",
+          "scope": "since-startup",
+          "status": "info",
+          "unit": "percent",
+          "value": 3.9735099337748343
+        },
+        {
+          "healthy": "Committed undo logs awaiting purge across the whole server. This is not a count of rows, and a large value alone does not establish a purge problem in this database.",
+          "key": "history-length",
+          "label": "Undo logs not yet purged (whole server)",
+          "label_message": {
+            "arguments": {},
+            "key": "provider.mysql.signal.history_length",
+            "kind": "catalog"
+          },
+          "measurement_scope": "server",
+          "scope": "now",
+          "status": "info",
+          "unit": "count",
+          "value": 0.0
+        }
+      ],
+      "uptime_hours": 1.1566666666666667
+    },
+    "query_families": [],
+    "resources": [],
+    "scan_request": {
+      "collect_memory_failures": false,
+      "collect_native_failures": false,
+      "collect_page_wait_targets": false,
+      "collect_request_memory": false,
+      "collect_session_memory": false,
+      "collect_shared_resources": false,
+      "collect_task_space": false,
+      "plans": 25,
+      "population": "default",
+      "top_queries": 60,
+      "window_minutes": 10080
+    },
+    "server": {
+      "capabilities": [
+        "table-stats",
+        "sessions",
+        "estimated-plans",
+        "performance-schema",
+        "index-usage",
+        "query-plans",
+        "wait-stats"
+      ],
+      "cloud": null,
+      "database": "shop",
+      "database_size_bytes": 169017344.0,
+      "edition": "mariadb.org binary distribution",
+      "engine": "mysql",
+      "missing": [],
+      "platform": null,
+      "product": "MariaDB 11.8.9",
+      "read_only_session": true,
+      "started_at": "2026-10-11T14:56:16Z",
+      "version": "11.8.9-MariaDB-ubu2404"
+    },
+    "settings": [
+      {
+        "default_value": "134217728",
+        "name": "innodb_buffer_pool_size",
+        "scope": "server",
+        "value": "134217728"
+      },
+      {
+        "default_value": "1",
+        "name": "innodb_flush_log_at_trx_commit",
+        "scope": "server",
+        "value": "1"
+      },
+      {
+        "default_value": "16384",
+        "name": "innodb_page_size",
+        "scope": "server",
+        "value": "16384"
+      },
+      {
+        "default_value": "262144",
+        "name": "join_buffer_size",
+        "scope": "server",
+        "value": "262144"
+      },
+      {
+        "default_value": "FILE",
+        "name": "log_output",
+        "scope": "server",
+        "value": "FILE,TABLE"
+      },
+      {
+        "default_value": "10.000000",
+        "name": "long_query_time",
+        "scope": "server",
+        "value": "0.020000"
+      },
+      {
+        "default_value": "151",
+        "name": "max_connections",
+        "scope": "server",
+        "value": "151"
+      },
+      {
+        "default_value": "1024",
+        "name": "max_digest_length",
+        "scope": "server",
+        "value": "1024"
+      },
+      {
+        "default_value": "16777216",
+        "name": "max_heap_table_size",
+        "scope": "server",
+        "value": "16777216"
+      },
+      {
+        "default_value": "0.000000",
+        "name": "max_statement_time",
+        "scope": "server",
+        "value": "0.000000"
+      },
+      {
+        "default_value": "OFF",
+        "name": "performance_schema",
+        "scope": "server",
+        "value": "ON"
+      },
+      {
+        "default_value": "-1",
+        "name": "performance_schema_digests_size",
+        "scope": "server",
+        "value": "5000"
+      },
+      {
+        "default_value": "1024",
+        "name": "performance_schema_max_digest_length",
+        "scope": "server",
+        "value": "1024"
+      },
+      {
+        "default_value": "1024",
+        "name": "performance_schema_max_sql_text_length",
+        "scope": "server",
+        "value": "1024"
+      },
+      {
+        "default_value": "OFF",
+        "name": "slow_query_log",
+        "scope": "server",
+        "value": "ON"
+      },
+      {
+        "default_value": "2097152",
+        "name": "sort_buffer_size",
+        "scope": "server",
+        "value": "2097152"
+      },
+      {
+        "default_value": "16777216",
+        "name": "tmp_table_size",
+        "scope": "server",
+        "value": "16777216"
+      },
+      {
+        "default_value": "REPEATABLE-READ",
+        "name": "transaction_isolation",
+        "scope": "server",
+        "value": "REPEATABLE-READ"
+      },
+      {
+        "default_value": "REPEATABLE-READ",
+        "name": "tx_isolation",
+        "scope": "server",
+        "value": "REPEATABLE-READ"
+      },
+      {
+        "default_value": "OFF",
+        "name": "userstat",
+        "scope": "server",
+        "value": "OFF"
+      },
+      {
+        "default_value": null,
+        "name": "performance_schema_digest_lost",
+        "scope": "status",
+        "value": "0"
+      },
+      {
+        "default_value": null,
+        "name": "performance_schema.consumer.events_statements_current",
+        "scope": "status",
+        "value": "YES"
+      },
+      {
+        "default_value": null,
+        "name": "performance_schema.consumer.global_instrumentation",
+        "scope": "status",
+        "value": "YES"
+      },
+      {
+        "default_value": null,
+        "name": "performance_schema.consumer.statements_digest",
+        "scope": "status",
+        "value": "YES"
+      }
+    ],
+    "sizes_before": null,
+    "sources": [
+      {
+        "reason": null,
+        "source": "workload",
+        "state": "collected"
+      },
+      {
+        "reason": null,
+        "source": "indexes",
+        "state": "collected"
+      },
+      {
+        "reason": null,
+        "source": "tables",
+        "state": "collected"
+      },
+      {
+        "reason": null,
+        "source": "columns",
+        "state": "collected"
+      },
+      {
+        "reason": null,
+        "source": "foreign_keys",
+        "state": "collected"
+      },
+      {
+        "reason": null,
+        "source": "waits",
+        "state": "collected"
+      },
+      {
+        "reason": null,
+        "source": "settings",
+        "state": "collected"
+      },
+      {
+        "reason": null,
+        "source": "file latency",
+        "state": "collected"
+      }
+    ],
+    "statistics": [],
+    "tables": [
+      {
+        "counters_since": null,
+        "data_bytes": 17317888.0,
+        "dead_rows": null,
+        "deletes": 0.0,
+        "forwarded_fetches": null,
+        "forwarded_records": null,
+        "has_primary_key": true,
+        "in_row_bytes": null,
+        "index_bytes": 4734976.0,
+        "index_scans": null,
+        "inserts": 0.0,
+        "is_heap": null,
+        "last_analyze": "2026-10-11T14:56:58Z",
+        "last_vacuum": null,
+        "lob_bytes": null,
+        "modifications_since_analyze": null,
+        "name": "customers",
+        "overflow_bytes": null,
+        "partition_of": null,
+        "rows": 199116.0,
+        "schema": "shop",
+        "seq_rows_read": 0.0,
+        "seq_scans": null,
+        "storage": null,
+        "total_bytes": 22052864.0,
+        "updates": 0.0,
+        "xid_age": null
+      },
+      {
+        "counters_since": null,
+        "data_bytes": 1589248.0,
+        "dead_rows": null,
+        "deletes": 0.0,
+        "forwarded_fetches": null,
+        "forwarded_records": null,
+        "has_primary_key": true,
+        "in_row_bytes": null,
+        "index_bytes": 884736.0,
+        "index_scans": null,
+        "inserts": 0.0,
+        "is_heap": null,
+        "last_analyze": "2026-10-11T14:56:58Z",
+        "last_vacuum": null,
+        "lob_bytes": null,
+        "modifications_since_analyze": null,
+        "name": "products",
+        "overflow_bytes": null,
+        "partition_of": null,
+        "rows": 20174.0,
+        "schema": "shop",
+        "seq_rows_read": 0.0,
+        "seq_scans": null,
+        "storage": null,
+        "total_bytes": 2473984.0,
+        "updates": 0.0,
+        "xid_age": null
+      },
+      {
+        "counters_since": null,
+        "data_bytes": 28901376.0,
+        "dead_rows": null,
+        "deletes": 0.0,
+        "forwarded_fetches": null,
+        "forwarded_records": null,
+        "has_primary_key": true,
+        "in_row_bytes": null,
+        "index_bytes": 39403520.0,
+        "index_scans": null,
+        "inserts": 0.0,
+        "is_heap": null,
+        "last_analyze": "2026-10-11T16:01:10Z",
+        "last_vacuum": null,
+        "lob_bytes": null,
+        "modifications_since_analyze": null,
+        "name": "orders",
+        "overflow_bytes": null,
+        "partition_of": null,
+        "rows": 498573.0,
+        "schema": "shop",
+        "seq_rows_read": 40000300.0,
+        "seq_scans": null,
+        "storage": null,
+        "total_bytes": 68304896.0,
+        "updates": 0.0,
+        "xid_age": null
+      },
+      {
+        "counters_since": null,
+        "data_bytes": 34144256.0,
+        "dead_rows": null,
+        "deletes": 0.0,
+        "forwarded_fetches": null,
+        "forwarded_records": null,
+        "has_primary_key": true,
+        "in_row_bytes": null,
+        "index_bytes": 42041344.0,
+        "index_scans": null,
+        "inserts": 0.0,
+        "is_heap": null,
+        "last_analyze": "2026-10-11T14:56:58Z",
+        "last_vacuum": null,
+        "lob_bytes": null,
+        "modifications_since_analyze": null,
+        "name": "order_items",
+        "overflow_bytes": null,
+        "partition_of": null,
+        "rows": 798336.0,
+        "schema": "shop",
+        "seq_rows_read": 0.0,
+        "seq_scans": null,
+        "storage": null,
+        "total_bytes": 76185600.0,
+        "updates": 0.0,
+        "xid_age": null
+      }
+    ],
+    "taken_at": "2026-10-11T16:05:40Z",
+    "tuning": null,
+    "waits": [
+      {
+        "category": "Table IO",
+        "mechanism": null,
+        "tasks": 373065458.0,
+        "wait_ms": 461172.709408455,
+        "wait_type": "wait/io/table/sql/handler"
+      },
+      {
+        "category": "IO",
+        "mechanism": null,
+        "tasks": 187720.0,
+        "wait_ms": 2478.81208872,
+        "wait_type": "wait/io/file/innodb/innodb_data_file"
+      },
+      {
+        "category": "Lock",
+        "mechanism": null,
+        "tasks": 264642.0,
+        "wait_ms": 18.68522898,
+        "wait_type": "wait/lock/table/sql/handler"
+      }
+    ],
+    "workload": {
+      "hourly_time_ms": null,
+      "kind": "performance-schema",
+      "log": null,
+      "min_logged_ms": null,
+      "queries": [
+        {
+          "costs": null,
+          "cpu_time_ms": null,
+          "executions": 20.0,
+          "first_seen": "2026-10-11T16:04:49Z",
+          "id": "375c64398248650e",
+          "last_seen": "2026-10-11T16:05:36Z",
+          "logical_reads": 20000400.0,
+          "max_time_ms": 3412.595976,
+          "mean_time_ms": 2498.19707065,
+          "object_name": null,
+          "parameters": null,
+          "physical_reads": null,
+          "plan": {
+            "engine": "mysql",
+            "facts": {
+              "changed_columns": [],
+              "conversions": [],
+              "flavor": "MariaDB",
+              "trigger_timings": []
+            },
+            "index_hints": [],
+            "insights": {
+              "items": [
+                {
+                  "area": "query",
+                  "detail": "The native plan identifies an internal temporary result whose purpose is unresolved. Missing or unrelated SQL cannot establish whether it serves grouping, duplicate removal, windowing or another operation. The native filesort is a separate sorting step. Its name does not establish disk I/O or the time spent sorting. A temporary-table strategy alone establishes neither storage placement, elapsed impact nor a safe memory setting.",
+                  "fix": "Inspect the selected query block to determine the temporary result’s purpose. Reduce unnecessary intermediate rows or columns only through a semantically equivalent query.",
+                  "fix_sql": null,
+                  "fixed_weight": false,
+                  "impact": 0.0,
+                  "nodes": [
+                    2,
+                    1
+                  ],
+                  "rule": "temp-table-sort",
+                  "scan_context": false,
+                  "severity": "low",
+                  "title": "Sorts 500K rows from an internal temporary result (filesort)",
+                  "verify": "Compare equivalent inputs and concurrency: intermediate rows, native temporary-work or sort measurements, latency and CPU. A remaining temporary table or filesort can be the correct plan. Digest totals alone do not identify this operator or execution."
+                }
+              ],
+              "note": "MariaDB's EXPLAIN has no actual rows or timings; ANALYZE adds them, with pages read and sort spills.",
+              "scan_context": true
+            },
+            "kind": "estimated",
+            "plan_version": 1,
+            "props": {
+              "flavor": "MariaDB"
+            },
+            "raw": "{\n  \"query_block\": {\n    \"select_id\": 1,\n    \"cost\": 83.0178672,\n    \"filesort\": {\n      \"sort_key\": \"sum(orders.total) desc\",\n      \"temporary_table\": {\n        \"nested_loop\": [\n          {\n            \"table\": {\n              \"table_name\": \"orders\",\n              \"access_type\": \"ALL\",\n              \"loops\": 1,\n              \"rows\": 500000,\n              \"cost\": 83.0178672,\n              \"filtered\": 100\n            }\n          }\n        ]\n      }\n    }\n  }\n}",
+            "root": {
+              "act_executions": null,
+              "act_rows": null,
+              "act_time_ms": null,
+              "children": [
+                {
+                  "act_executions": null,
+                  "act_rows": null,
+                  "act_time_ms": null,
+                  "children": [
+                    {
+                      "act_executions": null,
+                      "act_rows": null,
+                      "act_time_ms": null,
+                      "children": [
+                        {
+                          "act_executions": null,
+                          "act_rows": null,
+                          "act_time_ms": null,
+                          "children": [],
+                          "detail": null,
+                          "est_executions": 1.0,
+                          "est_rows": 500000.0,
+                          "facts": {
+                            "columns_without_statistics": [],
+                            "conditions": [],
+                            "conversions": [],
+                            "estimated_filtered_percent": 100.0,
+                            "expression_cache": false,
+                            "possible_index_names": [],
+                            "table_alias": "orders",
+                            "table_indexes": [
+                              {
+                                "columns": [
+                                  "id"
+                                ],
+                                "name": "PRIMARY"
+                              },
+                              {
+                                "columns": [
+                                  "customer_id"
+                                ],
+                                "name": "fk_orders_customer"
+                              },
+                              {
+                                "columns": [
+                                  "status"
+                                ],
+                                "name": "ix_orders_status"
+                              },
+                              {
+                                "columns": [
+                                  "status",
+                                  "created_at"
+                                ],
+                                "name": "ix_orders_status_created"
+                              }
+                            ],
+                            "user_functions": []
+                          },
+                          "id": 3,
+                          "index": null,
+                          "kind": "scan",
+                          "names": {
+                            "relation": {
+                              "relation": "orders",
+                              "schema": "shop"
+                            }
+                          },
+                          "object": "shop.orders",
+                          "op": "Table scan",
+                          "predicate": null,
+                          "props": {
+                            "Indexes on the table (catalog)": "PRIMARY=id\nfk_orders_customer=customer_id\nix_orders_status=status\nix_orders_status_created=status,created_at",
+                            "cost": "83.0178672",
+                            "filtered": "100",
+                            "loops": "1",
+                            "rows": "500000"
+                          },
+                          "rows_read": 500000.0,
+                          "runtime": null,
+                          "seek_predicate": null,
+                          "self_cost": 83.0178672,
+                          "subtree_cost": 83.0178672,
+                          "table_rows": null,
+                          "warnings": []
+                        }
+                      ],
+                      "detail": null,
+                      "est_executions": 1.0,
+                      "est_rows": 500000.0,
+                      "facts": {
+                        "columns_without_statistics": [],
+                        "conditions": [],
+                        "conversions": [],
+                        "expression_cache": false,
+                        "possible_index_names": [],
+                        "temporary_table": "unknown",
+                        "user_functions": []
+                      },
+                      "id": 2,
+                      "index": null,
+                      "kind": "other",
+                      "object": null,
+                      "op": "Temporary table",
+                      "predicate": null,
+                      "props": {},
+                      "rows_read": null,
+                      "runtime": null,
+                      "seek_predicate": null,
+                      "self_cost": 0.0,
+                      "subtree_cost": 83.0178672,
+                      "table_rows": null,
+                      "warnings": []
+                    }
+                  ],
+                  "detail": "sum(orders.total) desc",
+                  "est_executions": 1.0,
+                  "est_rows": 500000.0,
+                  "facts": {
+                    "columns_without_statistics": [],
+                    "conditions": [],
+                    "conversions": [],
+                    "expression_cache": false,
+                    "filesort": true,
+                    "possible_index_names": [],
+                    "user_functions": []
+                  },
+                  "id": 1,
+                  "index": null,
+                  "kind": "sort",
+                  "object": null,
+                  "op": "Sort",
+                  "predicate": null,
+                  "props": {
+                    "sort_key": "sum(orders.total) desc"
+                  },
+                  "rows_read": null,
+                  "runtime": null,
+                  "seek_predicate": null,
+                  "self_cost": 0.0,
+                  "subtree_cost": 83.0178672,
+                  "table_rows": null,
+                  "warnings": []
+                }
+              ],
+              "detail": null,
+              "est_executions": 1.0,
+              "est_rows": 500000.0,
+              "facts": {
+                "columns_without_statistics": [],
+                "conditions": [],
+                "conversions": [],
+                "expression_cache": false,
+                "possible_index_names": [],
+                "user_functions": []
+              },
+              "id": 0,
+              "index": null,
+              "kind": "other",
+              "object": null,
+              "op": "Query block",
+              "predicate": null,
+              "props": {
+                "select_id": "1"
+              },
+              "rows_read": null,
+              "runtime": null,
+              "seek_predicate": null,
+              "self_cost": 0.0,
+              "subtree_cost": 83.0178672,
+              "table_rows": null,
+              "warnings": []
+            },
+            "statement": "SELECT `customer_id` , CHANNEL , SUM ( `total` ) AS `spent` , COUNT ( * ) AS `orders` FROM `orders` GROUP BY `customer_id` , CHANNEL ORDER BY `spent` DESC LIMIT ? ",
+            "total_cost": 83.0178672,
+            "view": {
+              "actual": null,
+              "cost_basis": 83.0178672,
+              "cost_note": "`Sort` (sum(orders.total) desc) and `Temporary table` have no cost of their own in the plan, so no share is given.",
+              "focus_checks": [
+                "heavy-query",
+                "regression",
+                "plan-regression",
+                "parameter-sensitive",
+                "plan-warnings",
+                "memory-grant",
+                "missing-index",
+                "filtered-scan",
+                "scan-heavy",
+                "missing-histogram",
+                "tuning-advice"
+              ],
+              "hottest_cost": null,
+              "hottest_time": null,
+              "insights": [
+                {
+                  "nodes": [
+                    2,
+                    1
+                  ],
+                  "rule": "temp-table-sort",
+                  "share": null
+                }
+              ],
+              "kind": "estimated",
+              "nodes": [
+                {
+                  "cost_share": null,
+                  "estimated_rows": 500000.0,
+                  "estimated_rows_for_runs": 500000.0,
+                  "finding_no_share_reason": "`Sort` (sum(orders.total) desc) and `Temporary table` have no cost of their own in the plan, so no share is given.",
+                  "guess": null,
+                  "id": 0,
+                  "layout_own_share": 0.0,
+                  "layout_subtree_share": 1.0,
+                  "misestimate": null,
+                  "no_share_reason": "`Sort` (sum(orders.total) desc) and `Temporary table` have no cost of their own in the plan, so no share is given.",
+                  "own_ms": null,
+                  "rows_out": 500000.0,
+                  "rows_read": null,
+                  "runs": 1.0,
+                  "subtree_cost_share": null,
+                  "subtree_time_share": null,
+                  "time_share": null,
+                  "uncosted": false
+                },
+                {
+                  "cost_share": null,
+                  "estimated_rows": 500000.0,
+                  "estimated_rows_for_runs": 500000.0,
+                  "finding_no_share_reason": "`Sort` (sum(orders.total) desc) and `Temporary table` have no cost of their own in the plan, so no share is given.",
+                  "guess": null,
+                  "id": 1,
+                  "layout_own_share": 0.0,
+                  "layout_subtree_share": 1.0,
+                  "misestimate": null,
+                  "no_share_reason": "`Sort` (sum(orders.total) desc) and `Temporary table` have no cost of their own in the plan, so no share is given.",
+                  "own_ms": null,
+                  "rows_out": 500000.0,
+                  "rows_read": null,
+                  "runs": 1.0,
+                  "subtree_cost_share": null,
+                  "subtree_time_share": null,
+                  "time_share": null,
+                  "uncosted": true
+                },
+                {
+                  "cost_share": null,
+                  "estimated_rows": 500000.0,
+                  "estimated_rows_for_runs": 500000.0,
+                  "finding_no_share_reason": "`Sort` (sum(orders.total) desc) and `Temporary table` have no cost of their own in the plan, so no share is given.",
+                  "guess": null,
+                  "id": 2,
+                  "layout_own_share": 0.0,
+                  "layout_subtree_share": 1.0,
+                  "misestimate": null,
+                  "no_share_reason": "`Sort` (sum(orders.total) desc) and `Temporary table` have no cost of their own in the plan, so no share is given.",
+                  "own_ms": null,
+                  "rows_out": 500000.0,
+                  "rows_read": null,
+                  "runs": 1.0,
+                  "subtree_cost_share": null,
+                  "subtree_time_share": null,
+                  "time_share": null,
+                  "uncosted": true
+                },
+                {
+                  "cost_share": null,
+                  "estimated_rows": 500000.0,
+                  "estimated_rows_for_runs": 500000.0,
+                  "finding_no_share_reason": "`Sort` (sum(orders.total) desc) and `Temporary table` have no cost of their own in the plan, so no share is given.",
+                  "guess": null,
+                  "id": 3,
+                  "layout_own_share": 1.0,
+                  "layout_subtree_share": 1.0,
+                  "misestimate": null,
+                  "no_share_reason": "`Sort` (sum(orders.total) desc) and `Temporary table` have no cost of their own in the plan, so no share is given.",
+                  "own_ms": null,
+                  "rows_out": 500000.0,
+                  "rows_read": 500000.0,
+                  "runs": 1.0,
+                  "subtree_cost_share": null,
+                  "subtree_time_share": null,
+                  "time_share": null,
+                  "uncosted": false
+                }
+              ],
+              "query": {
+                "plan_id": null,
+                "query_id": "375c64398248650e"
+              },
+              "real_work": true,
+              "states_shares": false,
+              "time_note": null,
+              "timed_total_ms": null,
+              "weighed": true
+            },
+            "warnings": []
+          },
+          "plan_id": null,
+          "plans": [],
+          "query_hash": "375c64398248650e848f6c600d7e2143",
+          "requests": null,
+          "resolved_write_target": null,
+          "rows": 400.0,
+          "rows_affected": null,
+          "spread": {
+            "distributions": [],
+            "lock_ms": null,
+            "min_ms": 2106.280311
+          },
+          "stddev_time_ms": null,
+          "temporary_work": {
+            "created_tables": null,
+            "disk_tables": "20",
+            "kind": "table-creation",
+            "sort_merge_passes": null,
+            "source": "performance_schema.events_statements_summary_by_digest"
+          },
+          "text": "SELECT `customer_id` , CHANNEL , SUM ( `total` ) AS `spent` , COUNT ( * ) AS `orders` FROM `orders` GROUP BY `customer_id` , CHANNEL ORDER BY `spent` DESC LIMIT ? ",
+          "total_time_ms": 49963.941413,
+          "trend": {
+            "executions": [
+              0.0,
+              0.0,
+              40.0,
+              60.0
+            ],
+            "time_ms": [
+              0.0,
+              0.0,
+              87963.01,
+              142911.23
+            ]
+          },
+          "waits": []
+        },
+        {
+          "costs": null,
+          "cpu_time_ms": null,
+          "executions": 2000.0,
+          "first_seen": "2026-10-11T16:04:46Z",
+          "id": "decf59629e790076",
+          "last_seen": "2026-10-11T16:04:51Z",
+          "logical_reads": 21430710.0,
+          "max_time_ms": 6.471161,
+          "mean_time_ms": 1.5836492085,
+          "object_name": null,
+          "parameters": null,
+          "physical_reads": null,
+          "plan": {
+            "engine": "mysql",
+            "facts": {
+              "changed_columns": [],
+              "conversions": [],
+              "flavor": "MariaDB",
+              "trigger_timings": []
+            },
+            "index_hints": [],
+            "insights": {
+              "items": [],
+              "note": "MariaDB's EXPLAIN has no actual rows or timings; ANALYZE adds them, with pages read and sort spills.",
+              "scan_context": true
+            },
+            "kind": "estimated",
+            "plan_version": 1,
+            "props": {
+              "flavor": "MariaDB"
+            },
+            "raw": "{\n  \"query_block\": {\n    \"select_id\": 1,\n    \"cost\": 2.15041973,\n    \"nested_loop\": [\n      {\n        \"table\": {\n          \"table_name\": \"orders\",\n          \"access_type\": \"range\",\n          \"possible_keys\": [\"ix_orders_status\", \"ix_orders_status_created\"],\n          \"key\": \"ix_orders_status_created\",\n          \"key_length\": \"71\",\n          \"used_key_parts\": [\"status\", \"created_at\"],\n          \"loops\": 1,\n          \"rows\": 14154,\n          \"cost\": 2.15041973,\n          \"filtered\": 100,\n          \"attached_condition\": \"orders.`status` = 'shipped' and orders.created_at >= '2026-09-23'\",\n          \"using_index\": true\n        }\n      }\n    ]\n  }\n}",
+            "root": {
+              "act_executions": null,
+              "act_rows": null,
+              "act_time_ms": null,
+              "children": [
+                {
+                  "act_executions": null,
+                  "act_rows": null,
+                  "act_time_ms": null,
+                  "children": [],
+                  "detail": "covering index",
+                  "est_executions": 1.0,
+                  "est_rows": 14154.0,
+                  "facts": {
+                    "columns_without_statistics": [],
+                    "conditions": [],
+                    "conversions": [],
+                    "estimated_filtered_percent": 100.0,
+                    "expression_cache": false,
+                    "index_method": "btree",
+                    "possible_index_columns": [
+                      {
+                        "columns": [
+                          "status"
+                        ],
+                        "name": "ix_orders_status"
+                      },
+                      {
+                        "columns": [
+                          "status",
+                          "created_at"
+                        ],
+                        "name": "ix_orders_status_created"
+                      }
+                    ],
+                    "possible_index_names": [
+                      "ix_orders_status",
+                      "ix_orders_status_created"
+                    ],
+                    "table_alias": "orders",
+                    "used_key_parts": [
+                      "status",
+                      "created_at"
+                    ],
+                    "user_functions": []
+                  },
+                  "id": 1,
+                  "index": "ix_orders_status_created",
+                  "kind": "seek",
+                  "names": {
+                    "index": "ix_orders_status_created",
+                    "relation": {
+                      "relation": "orders",
+                      "schema": "shop"
+                    }
+                  },
+                  "object": "shop.orders",
+                  "op": "Index range scan",
+                  "predicate": "orders.status = '?' and orders.created_at >= '?'",
+                  "props": {
+                    "Index Kind": "btree",
+                    "cost": "2.15041973",
+                    "filtered": "100",
+                    "key_length": "71",
+                    "loops": "1",
+                    "possible_keys": "ix_orders_status, ix_orders_status_created",
+                    "possible_keys_columns": "ix_orders_status=status\nix_orders_status_created=status,created_at",
+                    "rows": "14154",
+                    "used_key_parts": "status, created_at",
+                    "using_index": "true"
+                  },
+                  "rows_read": 14154.0,
+                  "runtime": null,
+                  "seek_predicate": "range on status, created_at",
+                  "self_cost": 2.15041973,
+                  "subtree_cost": 2.15041973,
+                  "table_rows": null,
+                  "warnings": []
+                }
+              ],
+              "detail": null,
+              "est_executions": 1.0,
+              "est_rows": 14154.0,
+              "facts": {
+                "columns_without_statistics": [],
+                "conditions": [],
+                "conversions": [],
+                "expression_cache": false,
+                "possible_index_names": [],
+                "user_functions": []
+              },
+              "id": 0,
+              "index": null,
+              "kind": "other",
+              "object": null,
+              "op": "Query block",
+              "predicate": null,
+              "props": {
+                "select_id": "1"
+              },
+              "rows_read": null,
+              "runtime": null,
+              "seek_predicate": null,
+              "self_cost": 0.0,
+              "subtree_cost": 2.15041973,
+              "table_rows": null,
+              "warnings": []
+            },
+            "statement": "SELECT COUNT ( * ) FROM `orders` WHERE STATUS = ? AND `created_at` >= ? ",
+            "total_cost": 2.15041973,
+            "view": {
+              "actual": null,
+              "cost_basis": 2.15041973,
+              "cost_note": null,
+              "focus_checks": [
+                "heavy-query",
+                "regression",
+                "plan-regression",
+                "parameter-sensitive",
+                "plan-warnings",
+                "memory-grant",
+                "missing-index",
+                "filtered-scan",
+                "scan-heavy",
+                "missing-histogram",
+                "tuning-advice"
+              ],
+              "hottest_cost": 1,
+              "hottest_time": null,
+              "insights": [],
+              "kind": "estimated",
+              "nodes": [
+                {
+                  "cost_share": null,
+                  "estimated_rows": 14154.0,
+                  "estimated_rows_for_runs": 14154.0,
+                  "finding_no_share_reason": "`Query block` has no cost of its own in the plan, so no share is given.",
+                  "guess": null,
+                  "id": 0,
+                  "layout_own_share": 0.0,
+                  "layout_subtree_share": 1.0,
+                  "misestimate": null,
+                  "no_share_reason": "`Query block` has no cost of its own in the plan, so no share is given.",
+                  "own_ms": null,
+                  "rows_out": 14154.0,
+                  "rows_read": null,
+                  "runs": 1.0,
+                  "subtree_cost_share": 1.0,
+                  "subtree_time_share": null,
+                  "time_share": null,
+                  "uncosted": false
+                },
+                {
+                  "cost_share": 1.0,
+                  "estimated_rows": 14154.0,
+                  "estimated_rows_for_runs": 14154.0,
+                  "finding_no_share_reason": null,
+                  "guess": null,
+                  "id": 1,
+                  "layout_own_share": 1.0,
+                  "layout_subtree_share": 1.0,
+                  "misestimate": null,
+                  "no_share_reason": null,
+                  "own_ms": null,
+                  "rows_out": 14154.0,
+                  "rows_read": 14154.0,
+                  "runs": 1.0,
+                  "subtree_cost_share": 1.0,
+                  "subtree_time_share": null,
+                  "time_share": null,
+                  "uncosted": false
+                }
+              ],
+              "query": {
+                "plan_id": null,
+                "query_id": "decf59629e790076"
+              },
+              "real_work": true,
+              "states_shares": true,
+              "time_note": null,
+              "timed_total_ms": null,
+              "weighed": true
+            },
+            "warnings": []
+          },
+          "plan_id": null,
+          "plans": [],
+          "query_hash": "decf59629e790076bee034e582b5053a",
+          "requests": null,
+          "resolved_write_target": null,
+          "rows": 2000.0,
+          "rows_affected": null,
+          "spread": {
+            "distributions": [],
+            "lock_ms": 21.033,
+            "min_ms": 0.520413
+          },
+          "stddev_time_ms": null,
+          "temporary_work": {
+            "created_tables": null,
+            "disk_tables": "0",
+            "kind": "table-creation",
+            "sort_merge_passes": null,
+            "source": "performance_schema.events_statements_summary_by_digest"
+          },
+          "text": "SELECT COUNT ( * ) FROM `orders` WHERE STATUS = ? AND `created_at` >= ? ",
+          "total_time_ms": 3167.298417,
+          "trend": {
+            "executions": [
+              0.0,
+              0.0,
+              4000.0,
+              6000.0
+            ],
+            "time_ms": [
+              0.0,
+              0.0,
+              6843.33,
+              9621.76
+            ]
+          },
+          "waits": [
+            {
+              "category": "Lock",
+              "mechanism": null,
+              "tasks": null,
+              "wait_ms": 21.033,
+              "wait_type": "lock time"
+            }
+          ]
+        },
+        {
+          "costs": null,
+          "cpu_time_ms": null,
+          "executions": 60.0,
+          "first_seen": "2026-10-11T16:04:46Z",
+          "id": "258e3c9b580f1ecc",
+          "last_seen": "2026-10-11T16:04:49Z",
+          "logical_reads": 30000300.0,
+          "max_time_ms": 53.403773,
+          "mean_time_ms": 37.56775795,
+          "object_name": null,
+          "parameters": null,
+          "physical_reads": null,
+          "plan": {
+            "engine": "mysql",
+            "facts": {
+              "changed_columns": [],
+              "conversions": [],
+              "flavor": "MariaDB",
+              "trigger_timings": []
+            },
+            "index_hints": [],
+            "insights": {
+              "items": [],
+              "note": "MariaDB's EXPLAIN has no actual rows or timings; ANALYZE adds them, with pages read and sort spills.",
+              "scan_context": true
+            },
+            "kind": "estimated",
+            "plan_version": 1,
+            "props": {
+              "flavor": "MariaDB"
+            },
+            "raw": "{\n  \"query_block\": {\n    \"select_id\": 1,\n    \"cost\": 83.0178672,\n    \"nested_loop\": [\n      {\n        \"read_sorted_file\": {\n          \"filesort\": {\n            \"sort_key\": \"o.total desc\",\n            \"table\": {\n              \"table_name\": \"o\",\n              \"access_type\": \"ALL\",\n              \"loops\": 1,\n              \"rows\": 500000,\n              \"cost\": 83.0178672,\n              \"filtered\": 100,\n              \"attached_condition\": \"o.promo_code = 'SPRING9'\"\n            }\n          }\n        }\n      }\n    ]\n  }\n}",
+            "root": {
+              "act_executions": null,
+              "act_rows": null,
+              "act_time_ms": null,
+              "children": [
+                {
+                  "act_executions": null,
+                  "act_rows": null,
+                  "act_time_ms": null,
+                  "children": [
+                    {
+                      "act_executions": null,
+                      "act_rows": null,
+                      "act_time_ms": null,
+                      "children": [],
+                      "detail": null,
+                      "est_executions": 1.0,
+                      "est_rows": 500000.0,
+                      "facts": {
+                        "columns_without_statistics": [],
+                        "conditions": [],
+                        "conversions": [],
+                        "estimated_filtered_percent": 100.0,
+                        "expression_cache": false,
+                        "possible_index_names": [],
+                        "table_alias": "o",
+                        "table_indexes": [
+                          {
+                            "columns": [
+                              "id"
+                            ],
+                            "name": "PRIMARY"
+                          },
+                          {
+                            "columns": [
+                              "customer_id"
+                            ],
+                            "name": "fk_orders_customer"
+                          },
+                          {
+                            "columns": [
+                              "status"
+                            ],
+                            "name": "ix_orders_status"
+                          },
+                          {
+                            "columns": [
+                              "status",
+                              "created_at"
+                            ],
+                            "name": "ix_orders_status_created"
+                          }
+                        ],
+                        "user_functions": []
+                      },
+                      "id": 2,
+                      "index": null,
+                      "kind": "scan",
+                      "names": {
+                        "relation": {
+                          "relation": "orders",
+                          "schema": "shop"
+                        }
+                      },
+                      "object": "shop.orders",
+                      "op": "Table scan",
+                      "predicate": "o.promo_code = '?'",
+                      "props": {
+                        "Indexes on the table (catalog)": "PRIMARY=id\nfk_orders_customer=customer_id\nix_orders_status=status\nix_orders_status_created=status,created_at",
+                        "cost": "83.0178672",
+                        "filtered": "100",
+                        "loops": "1",
+                        "rows": "500000"
+                      },
+                      "rows_read": 500000.0,
+                      "runtime": null,
+                      "seek_predicate": null,
+                      "self_cost": 83.0178672,
+                      "subtree_cost": 83.0178672,
+                      "table_rows": null,
+                      "warnings": []
+                    }
+                  ],
+                  "detail": "o.total desc",
+                  "est_executions": 1.0,
+                  "est_rows": 500000.0,
+                  "facts": {
+                    "columns_without_statistics": [],
+                    "conditions": [],
+                    "conversions": [],
+                    "expression_cache": false,
+                    "filesort": true,
+                    "possible_index_names": [],
+                    "user_functions": []
+                  },
+                  "id": 1,
+                  "index": null,
+                  "kind": "sort",
+                  "object": null,
+                  "op": "Sort",
+                  "predicate": null,
+                  "props": {
+                    "sort_key": "o.total desc"
+                  },
+                  "rows_read": null,
+                  "runtime": null,
+                  "seek_predicate": null,
+                  "self_cost": 0.0,
+                  "subtree_cost": 83.0178672,
+                  "table_rows": null,
+                  "warnings": []
+                }
+              ],
+              "detail": null,
+              "est_executions": 1.0,
+              "est_rows": 500000.0,
+              "facts": {
+                "columns_without_statistics": [],
+                "conditions": [],
+                "conversions": [],
+                "expression_cache": false,
+                "possible_index_names": [],
+                "user_functions": []
+              },
+              "id": 0,
+              "index": null,
+              "kind": "other",
+              "object": null,
+              "op": "Query block",
+              "predicate": null,
+              "props": {
+                "select_id": "1"
+              },
+              "rows_read": null,
+              "runtime": null,
+              "seek_predicate": null,
+              "self_cost": 0.0,
+              "subtree_cost": 83.0178672,
+              "table_rows": null,
+              "warnings": []
+            },
+            "statement": "SELECT `o` . `id` , `o` . `customer_id` , `o` . `total` FROM `orders` `o` WHERE `o` . `promo_code` = ? ORDER BY `o` . `total` DESC LIMIT ? ",
+            "total_cost": 83.0178672,
+            "view": {
+              "actual": null,
+              "cost_basis": 83.0178672,
+              "cost_note": "`Sort` (o.total desc) has no cost of its own in the plan, so no share is given.",
+              "focus_checks": [
+                "heavy-query",
+                "regression",
+                "plan-regression",
+                "parameter-sensitive",
+                "plan-warnings",
+                "memory-grant",
+                "missing-index",
+                "filtered-scan",
+                "scan-heavy",
+                "missing-histogram",
+                "tuning-advice"
+              ],
+              "hottest_cost": null,
+              "hottest_time": null,
+              "insights": [],
+              "kind": "estimated",
+              "nodes": [
+                {
+                  "cost_share": null,
+                  "estimated_rows": 500000.0,
+                  "estimated_rows_for_runs": 500000.0,
+                  "finding_no_share_reason": "`Sort` (o.total desc) has no cost of its own in the plan, so no share is given.",
+                  "guess": null,
+                  "id": 0,
+                  "layout_own_share": 0.0,
+                  "layout_subtree_share": 1.0,
+                  "misestimate": null,
+                  "no_share_reason": "`Sort` (o.total desc) has no cost of its own in the plan, so no share is given.",
+                  "own_ms": null,
+                  "rows_out": 500000.0,
+                  "rows_read": null,
+                  "runs": 1.0,
+                  "subtree_cost_share": null,
+                  "subtree_time_share": null,
+                  "time_share": null,
+                  "uncosted": false
+                },
+                {
+                  "cost_share": null,
+                  "estimated_rows": 500000.0,
+                  "estimated_rows_for_runs": 500000.0,
+                  "finding_no_share_reason": "`Sort` (o.total desc) has no cost of its own in the plan, so no share is given.",
+                  "guess": null,
+                  "id": 1,
+                  "layout_own_share": 0.0,
+                  "layout_subtree_share": 1.0,
+                  "misestimate": null,
+                  "no_share_reason": "`Sort` (o.total desc) has no cost of its own in the plan, so no share is given.",
+                  "own_ms": null,
+                  "rows_out": 500000.0,
+                  "rows_read": null,
+                  "runs": 1.0,
+                  "subtree_cost_share": null,
+                  "subtree_time_share": null,
+                  "time_share": null,
+                  "uncosted": true
+                },
+                {
+                  "cost_share": null,
+                  "estimated_rows": 500000.0,
+                  "estimated_rows_for_runs": 500000.0,
+                  "finding_no_share_reason": "`Sort` (o.total desc) has no cost of its own in the plan, so no share is given.",
+                  "guess": null,
+                  "id": 2,
+                  "layout_own_share": 1.0,
+                  "layout_subtree_share": 1.0,
+                  "misestimate": null,
+                  "no_share_reason": "`Sort` (o.total desc) has no cost of its own in the plan, so no share is given.",
+                  "own_ms": null,
+                  "rows_out": 500000.0,
+                  "rows_read": 500000.0,
+                  "runs": 1.0,
+                  "subtree_cost_share": null,
+                  "subtree_time_share": null,
+                  "time_share": null,
+                  "uncosted": false
+                }
+              ],
+              "query": {
+                "plan_id": null,
+                "query_id": "258e3c9b580f1ecc"
+              },
+              "real_work": true,
+              "states_shares": false,
+              "time_note": null,
+              "timed_total_ms": null,
+              "weighed": true
+            },
+            "warnings": []
+          },
+          "plan_id": null,
+          "plans": [],
+          "query_hash": "258e3c9b580f1ecccd48f76c4f83acb1",
+          "requests": null,
+          "resolved_write_target": null,
+          "rows": 300.0,
+          "rows_affected": null,
+          "spread": {
+            "distributions": [],
+            "lock_ms": null,
+            "min_ms": 32.453053
+          },
+          "stddev_time_ms": null,
+          "temporary_work": {
+            "created_tables": null,
+            "disk_tables": "0",
+            "kind": "table-creation",
+            "sort_merge_passes": null,
+            "source": "performance_schema.events_statements_summary_by_digest"
+          },
+          "text": "SELECT `o` . `id` , `o` . `customer_id` , `o` . `total` FROM `orders` `o` WHERE `o` . `promo_code` = ? ORDER BY `o` . `total` DESC LIMIT ? ",
+          "total_time_ms": 2254.065477,
+          "trend": {
+            "executions": [
+              0.0,
+              0.0,
+              120.0,
+              180.0
+            ],
+            "time_ms": [
+              0.0,
+              0.0,
+              4654.71,
+              6810.19
+            ]
+          },
+          "waits": []
+        },
+        {
+          "costs": null,
+          "cpu_time_ms": null,
+          "executions": 30000.0,
+          "first_seen": "2026-10-11T16:04:46Z",
+          "id": "a92bb0be330ac53a",
+          "last_seen": "2026-10-11T16:04:50Z",
+          "logical_reads": 30000.0,
+          "max_time_ms": 2.13136,
+          "mean_time_ms": 0.019573826366666665,
+          "object_name": null,
+          "parameters": null,
+          "physical_reads": null,
+          "plan": null,
+          "plan_id": null,
+          "plans": [],
+          "query_hash": "a92bb0be330ac53ad0b54014b3f02efa",
+          "requests": null,
+          "resolved_write_target": null,
+          "rows": 30000.0,
+          "rows_affected": null,
+          "spread": {
+            "distributions": [],
+            "lock_ms": 177.46,
+            "min_ms": 0.011083
+          },
+          "stddev_time_ms": null,
+          "temporary_work": {
+            "created_tables": null,
+            "disk_tables": "0",
+            "kind": "table-creation",
+            "sort_merge_passes": null,
+            "source": "performance_schema.events_statements_summary_by_digest"
+          },
+          "text": "SELECT ID , NAME , `price` FROM `products` WHERE ID = ? ",
+          "total_time_ms": 587.214791,
+          "trend": {
+            "executions": [
+              0.0,
+              0.0,
+              60000.0,
+              90000.0
+            ],
+            "time_ms": [
+              0.0,
+              0.0,
+              2164.9,
+              1804.12
+            ]
+          },
+          "waits": [
+            {
+              "category": "Lock",
+              "mechanism": null,
+              "tasks": null,
+              "wait_ms": 177.46,
+              "wait_type": "lock time"
+            }
+          ]
+        },
+        {
+          "costs": null,
+          "cpu_time_ms": null,
+          "executions": 4000.0,
+          "first_seen": "2026-10-11T16:04:46Z",
+          "id": "46db559fdff712fd",
+          "last_seen": "2026-10-11T16:04:51Z",
+          "logical_reads": 19982.0,
+          "max_time_ms": 0.205915,
+          "mean_time_ms": 0.058405757,
+          "object_name": null,
+          "parameters": null,
+          "physical_reads": null,
+          "plan": {
+            "engine": "mysql",
+            "facts": {
+              "changed_columns": [],
+              "conversions": [],
+              "flavor": "MariaDB",
+              "trigger_timings": []
+            },
+            "index_hints": [],
+            "insights": {
+              "items": [],
+              "note": "MariaDB's EXPLAIN has no actual rows or timings; ANALYZE adds them, with pages read and sort spills.",
+              "scan_context": true
+            },
+            "kind": "estimated",
+            "plan_version": 1,
+            "props": {
+              "flavor": "MariaDB"
+            },
+            "raw": "{\n  \"query_block\": {\n    \"select_id\": 1,\n    \"cost\": 0.00708384,\n    \"nested_loop\": [\n      {\n        \"read_sorted_file\": {\n          \"filesort\": {\n            \"sort_key\": \"orders.created_at desc\",\n            \"table\": {\n              \"table_name\": \"orders\",\n              \"access_type\": \"ref\",\n              \"possible_keys\": [\"fk_orders_customer\"],\n              \"key\": \"fk_orders_customer\",\n              \"key_length\": \"4\",\n              \"used_key_parts\": [\"customer_id\"],\n              \"ref\": [\"const\"],\n              \"loops\": 1,\n              \"rows\": 3,\n              \"cost\": 0.00708384,\n              \"filtered\": 100,\n              \"attached_condition\": \"orders.customer_id <=> 11272\"\n            }\n          }\n        }\n      }\n    ]\n  }\n}",
+            "root": {
+              "act_executions": null,
+              "act_rows": null,
+              "act_time_ms": null,
+              "children": [
+                {
+                  "act_executions": null,
+                  "act_rows": null,
+                  "act_time_ms": null,
+                  "children": [
+                    {
+                      "act_executions": null,
+                      "act_rows": null,
+                      "act_time_ms": null,
+                      "children": [],
+                      "detail": null,
+                      "est_executions": 1.0,
+                      "est_rows": 3.0,
+                      "facts": {
+                        "columns_without_statistics": [],
+                        "conditions": [],
+                        "conversions": [],
+                        "estimated_filtered_percent": 100.0,
+                        "expression_cache": false,
+                        "index_method": "btree",
+                        "possible_index_columns": [
+                          {
+                            "columns": [
+                              "customer_id"
+                            ],
+                            "name": "fk_orders_customer"
+                          }
+                        ],
+                        "possible_index_names": [
+                          "fk_orders_customer"
+                        ],
+                        "table_alias": "orders",
+                        "used_key_parts": [
+                          "customer_id"
+                        ],
+                        "user_functions": []
+                      },
+                      "id": 2,
+                      "index": "fk_orders_customer",
+                      "kind": "seek",
+                      "names": {
+                        "index": "fk_orders_customer",
+                        "relation": {
+                          "relation": "orders",
+                          "schema": "shop"
+                        }
+                      },
+                      "object": "shop.orders",
+                      "op": "Index lookup",
+                      "predicate": "orders.customer_id <=> ?",
+                      "props": {
+                        "Index Kind": "btree",
+                        "cost": "0.00708384",
+                        "filtered": "100",
+                        "key_length": "4",
+                        "loops": "1",
+                        "possible_keys": "fk_orders_customer",
+                        "possible_keys_columns": "fk_orders_customer=customer_id",
+                        "ref": "const",
+                        "rows": "3",
+                        "used_key_parts": "customer_id"
+                      },
+                      "rows_read": 3.0,
+                      "runtime": null,
+                      "seek_predicate": "customer_id = const",
+                      "self_cost": 0.00708384,
+                      "subtree_cost": 0.00708384,
+                      "table_rows": null,
+                      "warnings": []
+                    }
+                  ],
+                  "detail": "orders.created_at desc",
+                  "est_executions": 1.0,
+                  "est_rows": 3.0,
+                  "facts": {
+                    "columns_without_statistics": [],
+                    "conditions": [],
+                    "conversions": [],
+                    "expression_cache": false,
+                    "filesort": true,
+                    "possible_index_names": [],
+                    "user_functions": []
+                  },
+                  "id": 1,
+                  "index": null,
+                  "kind": "sort",
+                  "object": null,
+                  "op": "Sort",
+                  "predicate": null,
+                  "props": {
+                    "sort_key": "orders.created_at desc"
+                  },
+                  "rows_read": null,
+                  "runtime": null,
+                  "seek_predicate": null,
+                  "self_cost": 0.0,
+                  "subtree_cost": 0.00708384,
+                  "table_rows": null,
+                  "warnings": []
+                }
+              ],
+              "detail": null,
+              "est_executions": 1.0,
+              "est_rows": 3.0,
+              "facts": {
+                "columns_without_statistics": [],
+                "conditions": [],
+                "conversions": [],
+                "expression_cache": false,
+                "possible_index_names": [],
+                "user_functions": []
+              },
+              "id": 0,
+              "index": null,
+              "kind": "other",
+              "object": null,
+              "op": "Query block",
+              "predicate": null,
+              "props": {
+                "select_id": "1"
+              },
+              "rows_read": null,
+              "runtime": null,
+              "seek_predicate": null,
+              "self_cost": 0.0,
+              "subtree_cost": 0.00708384,
+              "table_rows": null,
+              "warnings": []
+            },
+            "statement": "SELECT ID , STATUS , `total` , `created_at` FROM `orders` WHERE `customer_id` = ? ORDER BY `created_at` DESC LIMIT ? ",
+            "total_cost": 0.00708384,
+            "view": {
+              "actual": null,
+              "cost_basis": 0.00708384,
+              "cost_note": "`Sort` (orders.created_at desc) has no cost of its own in the plan, so no share is given.",
+              "focus_checks": [
+                "heavy-query",
+                "regression",
+                "plan-regression",
+                "parameter-sensitive",
+                "plan-warnings",
+                "memory-grant",
+                "missing-index",
+                "filtered-scan",
+                "scan-heavy",
+                "missing-histogram",
+                "tuning-advice"
+              ],
+              "hottest_cost": null,
+              "hottest_time": null,
+              "insights": [],
+              "kind": "estimated",
+              "nodes": [
+                {
+                  "cost_share": null,
+                  "estimated_rows": 3.0,
+                  "estimated_rows_for_runs": 3.0,
+                  "finding_no_share_reason": "`Sort` (orders.created_at desc) has no cost of its own in the plan, so no share is given.",
+                  "guess": null,
+                  "id": 0,
+                  "layout_own_share": 0.0,
+                  "layout_subtree_share": 1.0,
+                  "misestimate": null,
+                  "no_share_reason": "`Sort` (orders.created_at desc) has no cost of its own in the plan, so no share is given.",
+                  "own_ms": null,
+                  "rows_out": 3.0,
+                  "rows_read": null,
+                  "runs": 1.0,
+                  "subtree_cost_share": null,
+                  "subtree_time_share": null,
+                  "time_share": null,
+                  "uncosted": false
+                },
+                {
+                  "cost_share": null,
+                  "estimated_rows": 3.0,
+                  "estimated_rows_for_runs": 3.0,
+                  "finding_no_share_reason": "`Sort` (orders.created_at desc) has no cost of its own in the plan, so no share is given.",
+                  "guess": null,
+                  "id": 1,
+                  "layout_own_share": 0.0,
+                  "layout_subtree_share": 1.0,
+                  "misestimate": null,
+                  "no_share_reason": "`Sort` (orders.created_at desc) has no cost of its own in the plan, so no share is given.",
+                  "own_ms": null,
+                  "rows_out": 3.0,
+                  "rows_read": null,
+                  "runs": 1.0,
+                  "subtree_cost_share": null,
+                  "subtree_time_share": null,
+                  "time_share": null,
+                  "uncosted": true
+                },
+                {
+                  "cost_share": null,
+                  "estimated_rows": 3.0,
+                  "estimated_rows_for_runs": 3.0,
+                  "finding_no_share_reason": "`Sort` (orders.created_at desc) has no cost of its own in the plan, so no share is given.",
+                  "guess": null,
+                  "id": 2,
+                  "layout_own_share": 1.0,
+                  "layout_subtree_share": 1.0,
+                  "misestimate": null,
+                  "no_share_reason": "`Sort` (orders.created_at desc) has no cost of its own in the plan, so no share is given.",
+                  "own_ms": null,
+                  "rows_out": 3.0,
+                  "rows_read": 3.0,
+                  "runs": 1.0,
+                  "subtree_cost_share": null,
+                  "subtree_time_share": null,
+                  "time_share": null,
+                  "uncosted": false
+                }
+              ],
+              "query": {
+                "plan_id": null,
+                "query_id": "46db559fdff712fd"
+              },
+              "real_work": false,
+              "states_shares": false,
+              "time_note": null,
+              "timed_total_ms": null,
+              "weighed": true
+            },
+            "warnings": []
+          },
+          "plan_id": null,
+          "plans": [],
+          "query_hash": "46db559fdff712fd13e0107d6e1cd6f2",
+          "requests": null,
+          "resolved_write_target": null,
+          "rows": 9991.0,
+          "rows_affected": null,
+          "spread": {
+            "distributions": [],
+            "lock_ms": 44.303,
+            "min_ms": 0.027
+          },
+          "stddev_time_ms": null,
+          "temporary_work": {
+            "created_tables": null,
+            "disk_tables": "0",
+            "kind": "table-creation",
+            "sort_merge_passes": null,
+            "source": "performance_schema.events_statements_summary_by_digest"
+          },
+          "text": "SELECT ID , STATUS , `total` , `created_at` FROM `orders` WHERE `customer_id` = ? ORDER BY `created_at` DESC LIMIT ? ",
+          "total_time_ms": 233.623028,
+          "trend": {
+            "executions": [
+              0.0,
+              0.0,
+              8000.0,
+              12000.0
+            ],
+            "time_ms": [
+              0.0,
+              0.0,
+              885.21,
+              764.57
+            ]
+          },
+          "waits": [
+            {
+              "category": "Lock",
+              "mechanism": null,
+              "tasks": null,
+              "wait_ms": 44.303,
+              "wait_type": "lock time"
+            }
+          ]
+        },
+        {
+          "costs": null,
+          "cpu_time_ms": null,
+          "executions": 4000.0,
+          "first_seen": "2026-10-11T16:04:46Z",
+          "id": "d1f45c9664edccf9",
+          "last_seen": "2026-10-11T16:04:51Z",
+          "logical_reads": 12796.0,
+          "max_time_ms": 2.223608,
+          "mean_time_ms": 0.0531946425,
+          "object_name": null,
+          "parameters": null,
+          "physical_reads": null,
+          "plan": {
+            "engine": "mysql",
+            "facts": {
+              "changed_columns": [],
+              "conversions": [],
+              "flavor": "MariaDB",
+              "trigger_timings": []
+            },
+            "index_hints": [],
+            "insights": {
+              "items": [],
+              "note": "MariaDB's EXPLAIN has no actual rows or timings; ANALYZE adds them, with pages read and sort spills.",
+              "scan_context": true
+            },
+            "kind": "estimated",
+            "plan_version": 1,
+            "props": {
+              "flavor": "MariaDB"
+            },
+            "raw": "{\n  \"query_block\": {\n    \"select_id\": 1,\n    \"cost\": 0.0051722,\n    \"nested_loop\": [\n      {\n        \"table\": {\n          \"table_name\": \"oi\",\n          \"access_type\": \"ref\",\n          \"possible_keys\": [\"fk_items_order\", \"fk_items_product\"],\n          \"key\": \"fk_items_order\",\n          \"key_length\": \"4\",\n          \"used_key_parts\": [\"order_id\"],\n          \"ref\": [\"const\"],\n          \"loops\": 1,\n          \"rows\": 1,\n          \"cost\": 0.00345856,\n          \"filtered\": 100\n        }\n      },\n      {\n        \"table\": {\n          \"table_name\": \"p\",\n          \"access_type\": \"eq_ref\",\n          \"possible_keys\": [\"PRIMARY\"],\n          \"key\": \"PRIMARY\",\n          \"key_length\": \"4\",\n          \"used_key_parts\": [\"id\"],\n          \"ref\": [\"shop.oi.product_id\"],\n          \"loops\": 1,\n          \"rows\": 1,\n          \"cost\": 0.00171364,\n          \"filtered\": 100\n        }\n      }\n    ]\n  }\n}",
+            "root": {
+              "act_executions": null,
+              "act_rows": null,
+              "act_time_ms": null,
+              "children": [
+                {
+                  "act_executions": null,
+                  "act_rows": null,
+                  "act_time_ms": null,
+                  "children": [
+                    {
+                      "act_executions": null,
+                      "act_rows": null,
+                      "act_time_ms": null,
+                      "children": [],
+                      "detail": null,
+                      "est_executions": 1.0,
+                      "est_rows": 1.0,
+                      "facts": {
+                        "columns_without_statistics": [],
+                        "conditions": [],
+                        "conversions": [],
+                        "estimated_filtered_percent": 100.0,
+                        "expression_cache": false,
+                        "index_method": "btree",
+                        "possible_index_columns": [
+                          {
+                            "columns": [
+                              "order_id"
+                            ],
+                            "name": "fk_items_order"
+                          },
+                          {
+                            "columns": [
+                              "product_id"
+                            ],
+                            "name": "fk_items_product"
+                          }
+                        ],
+                        "possible_index_names": [
+                          "fk_items_order",
+                          "fk_items_product"
+                        ],
+                        "table_alias": "oi",
+                        "used_key_parts": [
+                          "order_id"
+                        ],
+                        "user_functions": []
+                      },
+                      "id": 1,
+                      "index": "fk_items_order",
+                      "kind": "seek",
+                      "names": {
+                        "index": "fk_items_order",
+                        "relation": {
+                          "relation": "order_items",
+                          "schema": "shop"
+                        }
+                      },
+                      "object": "shop.order_items",
+                      "op": "Index lookup",
+                      "predicate": null,
+                      "props": {
+                        "Index Kind": "btree",
+                        "cost": "0.00345856",
+                        "filtered": "100",
+                        "key_length": "4",
+                        "loops": "1",
+                        "possible_keys": "fk_items_order, fk_items_product",
+                        "possible_keys_columns": "fk_items_order=order_id\nfk_items_product=product_id",
+                        "ref": "const",
+                        "rows": "1",
+                        "used_key_parts": "order_id"
+                      },
+                      "rows_read": 1.0,
+                      "runtime": null,
+                      "seek_predicate": "order_id = const",
+                      "self_cost": 0.00345856,
+                      "subtree_cost": 0.00345856,
+                      "table_rows": null,
+                      "warnings": []
+                    },
+                    {
+                      "act_executions": null,
+                      "act_rows": null,
+                      "act_time_ms": null,
+                      "children": [],
+                      "detail": null,
+                      "est_executions": 1.0,
+                      "est_rows": 1.0,
+                      "facts": {
+                        "columns_without_statistics": [],
+                        "conditions": [],
+                        "conversions": [],
+                        "estimated_filtered_percent": 100.0,
+                        "expression_cache": false,
+                        "index_method": "btree",
+                        "possible_index_columns": [
+                          {
+                            "columns": [
+                              "id"
+                            ],
+                            "name": "PRIMARY"
+                          }
+                        ],
+                        "possible_index_names": [
+                          "PRIMARY"
+                        ],
+                        "table_alias": "p",
+                        "used_key_parts": [
+                          "id"
+                        ],
+                        "user_functions": []
+                      },
+                      "id": 2,
+                      "index": "PRIMARY",
+                      "kind": "seek",
+                      "names": {
+                        "index": "PRIMARY",
+                        "relation": {
+                          "relation": "products",
+                          "schema": "shop"
+                        }
+                      },
+                      "object": "shop.products",
+                      "op": "Unique index lookup",
+                      "predicate": null,
+                      "props": {
+                        "Index Kind": "btree",
+                        "cost": "0.00171364",
+                        "filtered": "100",
+                        "key_length": "4",
+                        "loops": "1",
+                        "possible_keys": "PRIMARY",
+                        "possible_keys_columns": "PRIMARY=id",
+                        "ref": "shop.oi.product_id",
+                        "rows": "1",
+                        "used_key_parts": "id"
+                      },
+                      "rows_read": 1.0,
+                      "runtime": null,
+                      "seek_predicate": "id = shop.oi.product_id",
+                      "self_cost": 0.00171364,
+                      "subtree_cost": 0.00171364,
+                      "table_rows": null,
+                      "warnings": []
+                    }
+                  ],
+                  "detail": null,
+                  "est_executions": 1.0,
+                  "est_rows": 1.0,
+                  "facts": {
+                    "columns_without_statistics": [],
+                    "conditions": [],
+                    "conversions": [],
+                    "expression_cache": false,
+                    "possible_index_names": [],
+                    "user_functions": []
+                  },
+                  "id": 3,
+                  "index": null,
+                  "kind": "join",
+                  "object": null,
+                  "op": "Nested loop",
+                  "predicate": null,
+                  "props": {},
+                  "rows_read": null,
+                  "runtime": null,
+                  "seek_predicate": null,
+                  "self_cost": 0.0,
+                  "subtree_cost": 0.0051722,
+                  "table_rows": null,
+                  "warnings": []
+                }
+              ],
+              "detail": null,
+              "est_executions": 1.0,
+              "est_rows": 1.0,
+              "facts": {
+                "columns_without_statistics": [],
+                "conditions": [],
+                "conversions": [],
+                "expression_cache": false,
+                "possible_index_names": [],
+                "user_functions": []
+              },
+              "id": 0,
+              "index": null,
+              "kind": "other",
+              "object": null,
+              "op": "Query block",
+              "predicate": null,
+              "props": {
+                "select_id": "1"
+              },
+              "rows_read": null,
+              "runtime": null,
+              "seek_predicate": null,
+              "self_cost": 0.0,
+              "subtree_cost": 0.0051722,
+              "table_rows": null,
+              "warnings": []
+            },
+            "statement": "SELECT `oi` . `quantity` , `oi` . `price` , `p` . `name` FROM `order_items` `oi` JOIN `products` `p` ON `p` . `id` = `oi` . `product_id` WHERE `oi` . `order_id` = ? ",
+            "total_cost": 0.0051722,
+            "view": {
+              "actual": null,
+              "cost_basis": 0.0051722,
+              "cost_note": "The plan as a whole is cheap, so no share of its cost is put on one step.",
+              "focus_checks": [
+                "heavy-query",
+                "regression",
+                "plan-regression",
+                "parameter-sensitive",
+                "plan-warnings",
+                "memory-grant",
+                "missing-index",
+                "filtered-scan",
+                "scan-heavy",
+                "missing-histogram",
+                "tuning-advice"
+              ],
+              "hottest_cost": null,
+              "hottest_time": null,
+              "insights": [],
+              "kind": "estimated",
+              "nodes": [
+                {
+                  "cost_share": null,
+                  "estimated_rows": 1.0,
+                  "estimated_rows_for_runs": 1.0,
+                  "finding_no_share_reason": "The plan as a whole is cheap, so no share of its cost is put on one step.",
+                  "guess": null,
+                  "id": 0,
+                  "layout_own_share": 0.0,
+                  "layout_subtree_share": 1.0,
+                  "misestimate": null,
+                  "no_share_reason": "The plan as a whole is cheap, so no share of its cost is put on one step.",
+                  "own_ms": null,
+                  "rows_out": 1.0,
+                  "rows_read": null,
+                  "runs": 1.0,
+                  "subtree_cost_share": null,
+                  "subtree_time_share": null,
+                  "time_share": null,
+                  "uncosted": false
+                },
+                {
+                  "cost_share": null,
+                  "estimated_rows": 1.0,
+                  "estimated_rows_for_runs": 1.0,
+                  "finding_no_share_reason": "The plan as a whole is cheap, so no share of its cost is put on one step.",
+                  "guess": null,
+                  "id": 3,
+                  "layout_own_share": 0.0,
+                  "layout_subtree_share": 1.0,
+                  "misestimate": null,
+                  "no_share_reason": "The plan as a whole is cheap, so no share of its cost is put on one step.",
+                  "own_ms": null,
+                  "rows_out": 1.0,
+                  "rows_read": null,
+                  "runs": 1.0,
+                  "subtree_cost_share": null,
+                  "subtree_time_share": null,
+                  "time_share": null,
+                  "uncosted": false
+                },
+                {
+                  "cost_share": null,
+                  "estimated_rows": 1.0,
+                  "estimated_rows_for_runs": 1.0,
+                  "finding_no_share_reason": "The plan as a whole is cheap, so no share of its cost is put on one step.",
+                  "guess": null,
+                  "id": 1,
+                  "layout_own_share": 0.6686825722129848,
+                  "layout_subtree_share": 0.6686825722129848,
+                  "misestimate": null,
+                  "no_share_reason": "The plan as a whole is cheap, so no share of its cost is put on one step.",
+                  "own_ms": null,
+                  "rows_out": 1.0,
+                  "rows_read": 1.0,
+                  "runs": 1.0,
+                  "subtree_cost_share": null,
+                  "subtree_time_share": null,
+                  "time_share": null,
+                  "uncosted": false
+                },
+                {
+                  "cost_share": null,
+                  "estimated_rows": 1.0,
+                  "estimated_rows_for_runs": 1.0,
+                  "finding_no_share_reason": "The plan as a whole is cheap, so no share of its cost is put on one step.",
+                  "guess": null,
+                  "id": 2,
+                  "layout_own_share": 0.3313174277870152,
+                  "layout_subtree_share": 0.3313174277870152,
+                  "misestimate": null,
+                  "no_share_reason": "The plan as a whole is cheap, so no share of its cost is put on one step.",
+                  "own_ms": null,
+                  "rows_out": 1.0,
+                  "rows_read": 1.0,
+                  "runs": 1.0,
+                  "subtree_cost_share": null,
+                  "subtree_time_share": null,
+                  "time_share": null,
+                  "uncosted": false
+                }
+              ],
+              "query": {
+                "plan_id": null,
+                "query_id": "d1f45c9664edccf9"
+              },
+              "real_work": false,
+              "states_shares": false,
+              "time_note": null,
+              "timed_total_ms": null,
+              "weighed": true
+            },
+            "warnings": []
+          },
+          "plan_id": null,
+          "plans": [],
+          "query_hash": "d1f45c9664edccf9dc77a3076d1ad0b7",
+          "requests": null,
+          "resolved_write_target": null,
+          "rows": 6398.0,
+          "rows_affected": null,
+          "spread": {
+            "distributions": [],
+            "lock_ms": 52.766,
+            "min_ms": 0.024417
+          },
+          "stddev_time_ms": null,
+          "temporary_work": {
+            "created_tables": null,
+            "disk_tables": "0",
+            "kind": "table-creation",
+            "sort_merge_passes": null,
+            "source": "performance_schema.events_statements_summary_by_digest"
+          },
+          "text": "SELECT `oi` . `quantity` , `oi` . `price` , `p` . `name` FROM `order_items` `oi` JOIN `products` `p` ON `p` . `id` = `oi` . `product_id` WHERE `oi` . `order_id` = ? ",
+          "total_time_ms": 212.77857,
+          "trend": {
+            "executions": [
+              0.0,
+              0.0,
+              8000.0,
+              12000.0
+            ],
+            "time_ms": [
+              0.0,
+              0.0,
+              685.64,
+              686.69
+            ]
+          },
+          "waits": [
+            {
+              "category": "Lock",
+              "mechanism": null,
+              "tasks": null,
+              "wait_ms": 52.766,
+              "wait_type": "lock time"
+            }
+          ]
+        }
+      ],
+      "query_count": 6.0,
+      "source": "performance_schema",
+      "timeline": {
+        "end": "2026-10-11T16:05:40Z",
+        "executions": [
+          55.0,
+          49.0,
+          80170.0,
+          120256.0
+        ],
+        "source": "scans",
+        "starts": [
+          "2026-10-11T14:59:37Z",
+          "2026-10-11T15:23:26Z",
+          "2026-10-11T15:44:06Z",
+          "2026-10-11T15:49:48Z"
+        ],
+        "time_ms": [
+          34.31,
+          103814.91,
+          103200.46,
+          168149.38
+        ],
+        "unknown": null
+      },
+      "total_cpu_ms": null,
+      "total_executions": 40080.0,
+      "total_time_ms": 56418.921696,
+      "untracked_time_ms": null,
+      "window_end": "2026-10-11T16:05:40Z",
+      "window_hours": 0.016666666666666666,
+      "window_start": "2026-10-11T16:04:46Z",
+      "windowed": false
+    }
+  },
+  "source_acquisitions": [],
+  "summary": {
+    "by_category": [
+      {
+        "category": "indexes",
+        "count": 3
+      },
+      {
+        "category": "queries",
+        "count": 4
+      }
+    ],
+    "by_severity": [
+      {
+        "count": 7,
+        "severity": "low"
+      }
+    ],
+    "foreign_key_indexes": [
+      {
+        "indexed": true,
+        "name": "fk_orders_customer",
+        "schema": "shop",
+        "table": "orders"
+      },
+      {
+        "indexed": true,
+        "name": "fk_items_order",
+        "schema": "shop",
+        "table": "order_items"
+      },
+      {
+        "indexed": true,
+        "name": "fk_items_product",
+        "schema": "shop",
+        "table": "order_items"
+      }
+    ],
+    "headline": "7 opportunities. The top ones touch 53.7 s of database time over the 1 minute since statistics were reset (95%).",
+    "headline_message": {
+      "kind": "sequence",
+      "messages": [
+        {
+          "arguments": {
+            "count": {
+              "kind": "digits",
+              "value": "7"
+            },
+            "n": {
+              "kind": "number",
+              "value": 7.0
+            }
+          },
+          "key": "summary.headline.opportunities",
+          "kind": "catalog"
+        },
+        {
+          "arguments": {
+            "cost": {
+              "kind": "message",
+              "value": {
+                "arguments": {
+                  "of": {
+                    "kind": "keyword",
+                    "value": "database"
+                  },
+                  "share": {
+                    "kind": "percent",
+                    "value": 0.9521354362362536
+                  },
+                  "span": {
+                    "kind": "message",
+                    "value": {
+                      "arguments": {
+                        "count": {
+                          "kind": "digits",
+                          "value": "1"
+                        },
+                        "n": {
+                          "kind": "number",
+                          "value": 1.0
+                        }
+                      },
+                      "key": "model.window.since_reset_minutes",
+                      "kind": "catalog"
+                    }
+                  },
+                  "time": {
+                    "kind": "duration",
+                    "value": 53718.454621
+                  }
+                },
+                "key": "support.cost.time_over",
+                "kind": "catalog"
+              }
+            }
+          },
+          "key": "summary.headline.top_cost",
+          "kind": "catalog"
+        }
+      ],
+      "separator": " "
+    },
+    "index_counting": "since the server started or its performance_schema counters were last reset",
+    "index_notes": [
+      {
+        "finding": null,
+        "index": "ix_customers_region",
+        "schema": "shop",
+        "table": "customers",
+        "text": "No reads since the server started or its performance_schema counters were last reset; a week of counting is needed before calling it unused",
+        "tone": "low"
+      },
+      {
+        "finding": null,
+        "index": "fk_items_product",
+        "schema": "shop",
+        "table": "order_items",
+        "text": "Never read since the server started or its performance_schema counters were last reset, but it backs foreign key fk_items_product: InnoDB requires it",
+        "tone": "low"
+      },
+      {
+        "finding": "duplicate-index:shop.orders.ix_orders_status",
+        "index": "ix_orders_status",
+        "schema": "shop",
+        "table": "orders",
+        "text": "Covered by ix_orders_status_created: it leads with the same keys",
+        "tone": "medium"
+      },
+      {
+        "finding": "duplicate-index:shop.products.ix_products_sku",
+        "index": "ix_products_sku",
+        "schema": "shop",
+        "table": "products",
+        "text": "Same keys as uq_products_sku: one of them is enough",
+        "tone": "medium"
+      },
+      {
+        "finding": null,
+        "index": "uq_products_sku",
+        "schema": "shop",
+        "table": "products",
+        "text": "Never read since the server started or its performance_schema counters were last reset; it still enforces uniqueness",
+        "tone": "low"
+      }
+    ],
+    "index_usage": [
+      {
+        "key": "shop.orders.ix_orders_status_created",
+        "ops": [
+          "Index range scan"
+        ],
+        "query_id": "decf59629e790076"
+      },
+      {
+        "key": "shop.orders.fk_orders_customer",
+        "ops": [
+          "Index lookup"
+        ],
+        "query_id": "46db559fdff712fd"
+      },
+      {
+        "key": "shop.order_items.fk_items_order",
+        "ops": [
+          "Index lookup"
+        ],
+        "query_id": "d1f45c9664edccf9"
+      },
+      {
+        "key": "shop.products.primary",
+        "ops": [
+          "Unique index lookup"
+        ],
+        "query_id": "d1f45c9664edccf9"
+      }
+    ],
+    "no_workload": null,
+    "opportunities": 7,
+    "over_scans": [
+      {
+        "activity": {
+          "incomplete": false,
+          "over": "16 minutes of Culprit's scans on Oct 11, 15:49–16:05 UTC",
+          "runs": 60.0,
+          "time_ms": 142911.23
+        },
+        "counted": 60.0,
+        "mean_ms": 2498.19707065,
+        "over": null,
+        "query": "375c64398248650e",
+        "runs": "60 runs observed over 16 minutes of Culprit's scans on Oct 11, 15:49–16:05 UTC",
+        "runs_per_day": null,
+        "share": 0.8855883790586936,
+        "totals": null
+      },
+      {
+        "activity": {
+          "incomplete": false,
+          "over": "16 minutes of Culprit's scans on Oct 11, 15:49–16:05 UTC",
+          "runs": 6000.0,
+          "time_ms": 9621.76
+        },
+        "counted": 6000.0,
+        "mean_ms": 1.5836492085,
+        "over": null,
+        "query": "decf59629e790076",
+        "runs": "6.0K runs observed over 16 minutes of Culprit's scans on Oct 11, 15:49–16:05 UTC",
+        "runs_per_day": null,
+        "share": 0.05613893923861639,
+        "totals": null
+      },
+      {
+        "activity": {
+          "incomplete": false,
+          "over": "16 minutes of Culprit's scans on Oct 11, 15:49–16:05 UTC",
+          "runs": 180.0,
+          "time_ms": 6810.19
+        },
+        "counted": 180.0,
+        "mean_ms": 37.56775795,
+        "over": null,
+        "query": "258e3c9b580f1ecc",
+        "runs": "180 runs observed over 16 minutes of Culprit's scans on Oct 11, 15:49–16:05 UTC",
+        "runs_per_day": null,
+        "share": 0.03995229630841756,
+        "totals": null
+      },
+      {
+        "activity": {
+          "incomplete": false,
+          "over": "16 minutes of Culprit's scans on Oct 11, 15:49–16:05 UTC",
+          "runs": 90000.0,
+          "time_ms": 1804.12
+        },
+        "counted": 90000.0,
+        "mean_ms": 0.019573826366666665,
+        "over": null,
+        "query": "a92bb0be330ac53a",
+        "runs": "90K runs observed over 16 minutes of Culprit's scans on Oct 11, 15:49–16:05 UTC",
+        "runs_per_day": null,
+        "share": 0.010408117938943744,
+        "totals": null
+      },
+      {
+        "activity": {
+          "incomplete": false,
+          "over": "16 minutes of Culprit's scans on Oct 11, 15:49–16:05 UTC",
+          "runs": 12000.0,
+          "time_ms": 764.57
+        },
+        "counted": 12000.0,
+        "mean_ms": 0.058405757,
+        "over": null,
+        "query": "46db559fdff712fd",
+        "runs": "12K runs observed over 16 minutes of Culprit's scans on Oct 11, 15:49–16:05 UTC",
+        "runs_per_day": null,
+        "share": 0.00414086304695475,
+        "totals": null
+      },
+      {
+        "activity": {
+          "incomplete": false,
+          "over": "16 minutes of Culprit's scans on Oct 11, 15:49–16:05 UTC",
+          "runs": 12000.0,
+          "time_ms": 686.69
+        },
+        "counted": 12000.0,
+        "mean_ms": 0.0531946425,
+        "over": null,
+        "query": "d1f45c9664edccf9",
+        "runs": "12K runs observed over 16 minutes of Culprit's scans on Oct 11, 15:49–16:05 UTC",
+        "runs_per_day": null,
+        "share": 0.0037714044083739665,
+        "totals": null
+      }
+    ],
+    "runs_said": [],
+    "table_ddls": [
+      {
+        "items": [
+          {
+            "sql": "CREATE TABLE `shop`.`customers` (\n  `id` int(11) AUTO_INCREMENT NOT NULL,\n  `email` varchar(120) NOT NULL,\n  `name` varchar(80) NOT NULL,\n  `region` varchar(16) NOT NULL,\n  `created_at` datetime NOT NULL,\n  CONSTRAINT `PRIMARY` PRIMARY KEY (`id`)\n);"
+          },
+          {
+            "sql": "CREATE INDEX `ix_customers_region` ON `shop`.`customers` (region);"
+          }
+        ],
+        "original": false,
+        "schema": "shop",
+        "table": "customers"
+      },
+      {
+        "items": [
+          {
+            "sql": "CREATE TABLE `shop`.`products` (\n  `id` int(11) AUTO_INCREMENT NOT NULL,\n  `sku` varchar(32) NOT NULL,\n  `name` varchar(80) NOT NULL,\n  `category` varchar(32) NOT NULL,\n  `price` decimal(10,2) NOT NULL,\n  CONSTRAINT `PRIMARY` PRIMARY KEY (`id`)\n);"
+          },
+          {
+            "sql": "CREATE INDEX `ix_products_sku` ON `shop`.`products` (sku);"
+          },
+          {
+            "sql": "CREATE UNIQUE INDEX `uq_products_sku` ON `shop`.`products` (sku);"
+          }
+        ],
+        "original": false,
+        "schema": "shop",
+        "table": "products"
+      },
+      {
+        "items": [
+          {
+            "sql": "CREATE TABLE `shop`.`orders` (\n  `id` int(11) AUTO_INCREMENT NOT NULL,\n  `customer_id` int(11) NOT NULL,\n  `status` varchar(16) NOT NULL,\n  `channel` varchar(16) NOT NULL,\n  `promo_code` varchar(16) NULL DEFAULT NULL,\n  `total` decimal(12,2) NOT NULL,\n  `created_at` datetime NOT NULL,\n  `shipped_at` datetime NULL DEFAULT NULL,\n  CONSTRAINT `PRIMARY` PRIMARY KEY (`id`),\n  CONSTRAINT `fk_orders_customer` FOREIGN KEY (`customer_id`) REFERENCES `shop`.`customers` (`id`)\n);"
+          },
+          {
+            "sql": "CREATE INDEX `fk_orders_customer` ON `shop`.`orders` (customer_id);"
+          },
+          {
+            "sql": "CREATE INDEX `ix_orders_status` ON `shop`.`orders` (status);"
+          },
+          {
+            "sql": "CREATE INDEX `ix_orders_status_created` ON `shop`.`orders` (status, created_at);"
+          }
+        ],
+        "original": false,
+        "schema": "shop",
+        "table": "orders"
+      },
+      {
+        "items": [
+          {
+            "sql": "CREATE TABLE `shop`.`order_items` (\n  `id` int(11) AUTO_INCREMENT NOT NULL,\n  `order_id` int(11) NOT NULL,\n  `product_id` int(11) NOT NULL,\n  `quantity` int(11) NOT NULL,\n  `price` decimal(10,2) NOT NULL,\n  CONSTRAINT `PRIMARY` PRIMARY KEY (`id`),\n  CONSTRAINT `fk_items_order` FOREIGN KEY (`order_id`) REFERENCES `shop`.`orders` (`id`),\n  CONSTRAINT `fk_items_product` FOREIGN KEY (`product_id`) REFERENCES `shop`.`products` (`id`)\n);"
+          },
+          {
+            "sql": "CREATE INDEX `fk_items_order` ON `shop`.`order_items` (order_id);"
+          },
+          {
+            "sql": "CREATE INDEX `fk_items_product` ON `shop`.`order_items` (product_id);"
+          }
+        ],
+        "original": false,
+        "schema": "shop",
+        "table": "order_items"
+      }
+    ],
+    "takeaway": "The top ones touch 53.7 s of database time over the 1 minute since statistics were reset (95%).",
+    "takeaway_message": {
+      "kind": "sequence",
+      "messages": [
+        {
+          "arguments": {
+            "cost": {
+              "kind": "message",
+              "value": {
+                "arguments": {
+                  "of": {
+                    "kind": "keyword",
+                    "value": "database"
+                  },
+                  "share": {
+                    "kind": "percent",
+                    "value": 0.9521354362362536
+                  },
+                  "span": {
+                    "kind": "message",
+                    "value": {
+                      "arguments": {
+                        "count": {
+                          "kind": "digits",
+                          "value": "1"
+                        },
+                        "n": {
+                          "kind": "number",
+                          "value": 1.0
+                        }
+                      },
+                      "key": "model.window.since_reset_minutes",
+                      "kind": "catalog"
+                    }
+                  },
+                  "time": {
+                    "kind": "duration",
+                    "value": 53718.454621
+                  }
+                },
+                "key": "support.cost.time_over",
+                "kind": "catalog"
+              }
+            }
+          },
+          "key": "summary.headline.top_cost",
+          "kind": "catalog"
+        }
+      ],
+      "separator": " "
+    },
+    "top_share": 0.9521354362362536
+  }
+}
