@@ -81,22 +81,22 @@ pub enum ClickHousePostponement {
 }
 
 impl ClickHouseReplica {
+    pub(crate) fn matches_postponement(&self, task: &ClickHouseReplicationTask) -> bool {
+        task.num_postponed >= 2
+            && task.created_seconds > 0
+            && task.node == self.node
+            && task.database == self.database
+            && task.table == self.table
+            && task.replica_name == self.replica_name
+    }
+
     pub fn oldest_postponement<'a>(
         &self,
         points: impl Iterator<Item = &'a ClickHouseObservation>,
     ) -> Option<&'a ClickHouseReplicationTask> {
         points
             .filter_map(|point| match point {
-                ClickHouseObservation::ReplicationTask(task)
-                    if task.num_postponed >= 2
-                        && task.created_seconds > 0
-                        && task.node == self.node
-                        && task.database == self.database
-                        && task.table == self.table
-                        && task.replica_name == self.replica_name =>
-                {
-                    Some(task)
-                }
+                ClickHouseObservation::ReplicationTask(task) if self.matches_postponement(task) => Some(task),
                 _ => None,
             })
             .min_by_key(|task| (task.created_seconds, &task.node_name))

@@ -76,14 +76,20 @@ pub(super) fn closed_minute(seconds: i64) -> bool {
 
 impl ClickHousePartsMinute {
     pub fn summary(&self) -> String {
-        culprit_model::t!(
+        self.summary_message().render()
+    }
+
+    pub(crate) fn summary_message(&self) -> culprit_model::i18n::Message {
+        use culprit_model::i18n::MessageValue;
+        let time = DateTime::<Utc>::from_timestamp(self.minute, 0).map(|at| at.to_rfc3339()).unwrap_or_default();
+        culprit_model::message!(
             "provider.clickhouse.part_flow",
             table = &self.table,
-            at = DateTime::<Utc>::from_timestamp(self.minute, 0).map(|at| at.to_rfc3339()).unwrap_or_default(),
-            created = culprit_model::format::count(self.new_parts as f64),
-            inserted = culprit_model::format::count(self.inserted_rows as f64),
-            merged = culprit_model::format::count(self.merged_parts as f64),
-            inputs = culprit_model::format::count(self.merge_input_parts as f64)
+            at = MessageValue::Timestamp(time),
+            created = MessageValue::Count(self.new_parts as f64),
+            inserted = MessageValue::Count(self.inserted_rows as f64),
+            merged = MessageValue::Count(self.merged_parts as f64),
+            inputs = MessageValue::Count(self.merge_input_parts as f64)
         )
     }
 }

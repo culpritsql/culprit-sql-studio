@@ -286,6 +286,19 @@ mod tests {
             let sentence =
                 format!("ClickHouse postponed PRIVATE_TASK_TYPE (private-queue-entry) 13 times. {explanation}");
             assert_eq!(report.summary, format!("{} {sentence}", replica.summary()));
+            let original =
+                super::super::original::explain_original(&replica, [(4, &unrelated), (5, &matching)]).unwrap();
+            let [context] = original.context.as_slice() else { panic!("only the matching queue entry is evidence") };
+            assert_eq!(context.position, 5);
+            assert!(context.label.contains(explanation), "{}", context.label);
+            assert!(context.label.contains("13 times"), "{}", context.label);
+            let mechanism = original.words.mechanism.render();
+            assert!(mechanism.contains("….orders"), "{mechanism}");
+            for marker in ["private-node", "shop", "private-replica", "PRIVATE_TASK_TYPE", "private-queue-entry"] {
+                assert!(!context.label.contains(marker), "{}", context.label);
+                assert!(!mechanism.contains(marker), "{mechanism}");
+                assert!(!original.words.verify.contains(marker), "{}", original.words.verify);
+            }
             assert!(report.caveats.is_empty());
             let mut summary = report.messages.summary.unwrap();
             assert_eq!(summary.render(), report.summary);
