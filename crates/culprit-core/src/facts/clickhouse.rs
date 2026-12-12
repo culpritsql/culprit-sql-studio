@@ -147,10 +147,8 @@ impl CaptureEnvelope for ClickhouseFact {
     }
 
     fn fits_current_request_work_source(&self, source: &CollectionDescription) -> bool {
-        let profile = CurrentRequestWorkProfile::ClickHouseProcess;
-        request_work_fits_source(profile, source, |context, result| {
-            self.matches_current_request_work_snapshot(profile, context, result)
-        })
+        let ClickhouseFact::CurrentRequestWork(point) = self else { return false };
+        request_work_fits_source(CurrentRequestWorkProfile::ClickHouseProcess, source, point.as_ref())
     }
 
     fn matches_current_request_work_snapshot(
@@ -160,17 +158,7 @@ impl CaptureEnvelope for ClickhouseFact {
         result: &FocusedRequestResult,
     ) -> bool {
         let ClickhouseFact::CurrentRequestWork(point) = self else { return false };
-        profile == CurrentRequestWorkProfile::ClickHouseProcess
-            && request_work_matches_result(
-                point.is_valid(),
-                profile.engine(),
-                &point.database,
-                &point.actor,
-                &point.statement_identity,
-                &point.observed_at,
-                context,
-                result,
-            )
+        profile == CurrentRequestWorkProfile::ClickHouseProcess && result.matches_work(context, point.as_ref())
     }
 
     fn request_work_entry(&self) -> crate::Result<crate::CurrentRequestWorkEntry> {

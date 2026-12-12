@@ -239,6 +239,31 @@ fn exact_request_counters_and_untimed_linked_stages_roundtrip_without_inventing_
 }
 
 #[test]
+fn a_valid_native_point_requires_its_owner_database_and_acquisition_clock() {
+    let read = snapshot();
+    let point = mysql_row(&read);
+    assert!(read.result.matches_work(&read.context, point));
+
+    let mut foreign = read.context.clone();
+    foreign.target =
+        DatabaseIdentity::server(crate::engine_ids::POSTGRES, "sample", "owned.invalid", 5432, None).into();
+    let SourcePartition::InstanceLocal { member: Some(member), .. } = &mut foreign.partition else { panic!() };
+    member.engine = crate::engine_ids::POSTGRES;
+    assert!(foreign.is_valid());
+    assert!(!read.result.matches_work(&foreign, point));
+
+    let mut wrong_database = point.clone();
+    wrong_database.database = "other".into();
+    assert!(wrong_database.is_valid());
+    assert!(!read.result.matches_work(&read.context, &wrong_database));
+
+    let mut late = point.clone();
+    late.observed_at = "2020-01-02T00:00:00Z".into();
+    assert!(late.is_valid());
+    assert!(!read.result.matches_work(&read.context, &late));
+}
+
+#[test]
 fn thread_statement_event_timer_and_native_stage_parent_mismatches_never_attach_work() {
     for case in ["thread", "event", "start", "statement", "stage-thread", "stage-parent", "stage-type", "stage-event"] {
         let mut input = snapshot();

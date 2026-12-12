@@ -6,7 +6,7 @@ use super::{
 };
 
 pub use culprit_protocol::MAX_FOCUSED_REQUEST_OBSERVATIONS;
-use culprit_protocol::request_work::FocusedRequestOutcome;
+use culprit_protocol::request_work::{FocusedRequestOutcome, RequestWorkEvidence};
 
 pub use culprit_model::identity::{FocusedRequestBinding, FocusedRequestMembership};
 
@@ -96,6 +96,10 @@ impl FocusedRequestResult {
         self.database_writable == context.database_writable
             && self.focus.as_deref().is_none_or(ActivityRequestFocus::is_valid)
             && self.outcome().fits_context(self.focus.as_deref().map(ActivityRequestFocus::request_origin), context)
+    }
+
+    pub(crate) fn matches_work(&self, context: &NativeReadContext, work: &impl RequestWorkEvidence) -> bool {
+        self.outcome().matches_work(self.focus.as_deref().map(ActivityRequestFocus::request_origin), context, work)
     }
 
     /// The same original request and statement must own the point; a current reader supplies no missing origin.

@@ -594,8 +594,7 @@ impl MssqlHostFact for MssqlFact {
     ) -> bool {
         match self {
             Self::CurrentRequestWork(point) => {
-                profile == CurrentRequestWorkProfile::MssqlRequest
-                    && mssql_request_work_matches_result(point, context, result)
+                profile == CurrentRequestWorkProfile::MssqlRequest && result.matches_work(context, point.as_ref())
             }
             _ => false,
         }

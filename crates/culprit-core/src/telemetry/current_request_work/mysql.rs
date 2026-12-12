@@ -1,11 +1,6 @@
 //! Native MySQL Performance Schema statement and stage events retain parentage without implying completion.
-use super::{
-    CollectionDescription, CurrentRequestWorkProfile, EngineId, FocusedRequestResult, NativeReadContext,
-    request_work_fits_source, request_work_matches_result,
-};
+use super::{CollectionDescription, CurrentRequestWorkProfile, request_work_fits_source};
 use crate::Result;
-
-pub(super) const ENGINE: EngineId = crate::engine_ids::MYSQL;
 
 pub use culprit_mysql_knowledge::request_work::{
     MysqlCurrentRequestWork, MysqlCurrentRequestWorkObservation, MysqlStageEvent, MysqlStageObservation,
@@ -16,26 +11,7 @@ pub fn mysql_request_work_fits_source(
     point: &MysqlCurrentRequestWorkObservation,
     source: &CollectionDescription,
 ) -> bool {
-    request_work_fits_source(CurrentRequestWorkProfile::MysqlStatementEvent, source, |context, result| {
-        mysql_request_work_matches_result(point, context, result)
-    })
-}
-
-pub(crate) fn mysql_request_work_matches_result(
-    point: &MysqlCurrentRequestWorkObservation,
-    context: &NativeReadContext,
-    result: &FocusedRequestResult,
-) -> bool {
-    request_work_matches_result(
-        point.is_valid(),
-        ENGINE,
-        &point.database,
-        &point.actor,
-        &point.statement_identity,
-        &point.observed_at,
-        context,
-        result,
-    )
+    request_work_fits_source(CurrentRequestWorkProfile::MysqlStatementEvent, source, point)
 }
 
 pub fn bind_mysql_request_work(
