@@ -3,6 +3,7 @@ use super::{
     SourcePartition, StateSnapshotDescription, StateSourceCoverage, WaitCounterObservation, WaitCounterSnapshot,
     redact,
 };
+use crate::redact::SourceLabels;
 use crate::telemetry::MssqlDataset;
 use crate::{SnapshotDraft as Snapshot, SourceOutcome, SourceState};
 use culprit_model::{RedactionStamps, RedactionToken, SensitiveKind, StampLookup};
@@ -50,7 +51,13 @@ fn sharing_preserves_exact_counter_semantics_counts_and_partial_body_while_maski
     snapshot.pressure.get_or_insert_with(Default::default).native.wait_counters = Some(original.clone());
     crate::redact::stamp_snapshot_for_test(&mut snapshot);
     let stamps = snapshot.redaction_stamps.unwrap();
-    let shared = redact(original, &snapshot.server, &stamps.lookup()).unwrap();
+    let shared = redact(
+        original,
+        &snapshot.server,
+        &stamps.lookup(),
+        &mut SourceLabels::new(&snapshot.server.engine, &stamps.lookup()),
+    )
+    .unwrap();
     assert!(shared.is_valid_for(crate::engine_ids::MSSQL));
     assert_eq!(
         shared.observations.iter().map(WaitCounterObservation::resource_wait_time_ms).collect::<Vec<_>>(),
@@ -66,7 +73,16 @@ fn sharing_preserves_exact_counter_semantics_counts_and_partial_body_while_maski
     assert!(encoded.contains("9007199254740993"));
     assert!(encoded.contains("2020-01-01T00:00:00.000000001Z"));
     assert_eq!(
-        serde_json::to_string(&redact(shared, &snapshot.server, &StampLookup::shared()).unwrap()).unwrap(),
+        serde_json::to_string(
+            &redact(
+                shared,
+                &snapshot.server,
+                &StampLookup::shared(),
+                &mut SourceLabels::new(&snapshot.server.engine, &StampLookup::shared())
+            )
+            .unwrap()
+        )
+        .unwrap(),
         encoded
     );
 }
@@ -94,6 +110,12 @@ fn invalid_originals_and_masking_collisions_are_withheld_with_a_stable_explicit_
         let mut snapshot: Snapshot =
             serde_json::from_str(include_str!("../../../../../fixtures/mssql-demo.json")).unwrap();
         snapshot.pressure.get_or_insert_with(Default::default).native.wait_counters = Some(read);
+        // An unrelated surviving source must get the same label after this rejected read disappears.
+        snapshot.sources.push(SourceOutcome {
+            source: culprit_model::SourceId::parse("surviving-private-source").unwrap(),
+            state: SourceState::Empty,
+            reason: None,
+        });
         if let Some(stamps) = colliding_stamps {
             snapshot.redaction_stamps = Some(stamps);
         } else {
@@ -110,6 +132,7 @@ fn invalid_originals_and_masking_collisions_are_withheld_with_a_stable_explicit_
         let encoded = serde_json::to_string(&shared).unwrap();
         assert!(!encoded.contains("private-source-canary"));
         assert!(!encoded.contains("private-reset-canary"));
+        assert!(!encoded.contains("surviving-private-source"));
         assert_eq!(
             serde_json::to_value(
                 crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &shared)).unwrap()

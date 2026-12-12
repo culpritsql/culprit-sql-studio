@@ -61,12 +61,7 @@ pub(super) trait MysqlRecords: Sized {
     ) -> Result<Option<bool>>;
     fn fits_unscoped_operational_source(&self, source: &CollectionDescription) -> bool;
     fn withdraw_for_sharing(&mut self) -> crate::redact::FactShareDisposition;
-    fn redact_for_sharing(
-        &mut self,
-        _obs_source: &mut crate::SourceId,
-        _sources: &mut [crate::SourceOutcome],
-        lookup: &culprit_model::StampLookup<'_>,
-    ) -> crate::redact::FactShareDisposition;
+    fn redact_for_sharing(&mut self, lookup: &culprit_model::StampLookup<'_>) -> crate::redact::FactShareDisposition;
     fn visit_sensitive(&self, visit: &mut dyn FnMut(culprit_model::SensitiveKind, &str));
     fn fits_current_request_work_source(&self, source: &CollectionDescription) -> bool;
     fn matches_current_request_work_snapshot(
@@ -270,12 +265,7 @@ impl MysqlRecords for MysqlFact {
         crate::redact::mysql::withdraw_for_sharing(self)
     }
 
-    fn redact_for_sharing(
-        &mut self,
-        _obs_source: &mut crate::SourceId,
-        _sources: &mut [crate::SourceOutcome],
-        lookup: &culprit_model::StampLookup<'_>,
-    ) -> crate::redact::FactShareDisposition {
+    fn redact_for_sharing(&mut self, lookup: &culprit_model::StampLookup<'_>) -> crate::redact::FactShareDisposition {
         crate::redact::mysql::redact_for_sharing(self, lookup)
     }
 

@@ -3,6 +3,7 @@ use super::{
     SourcePartition, StateSourceCoverage, StatementCounter, StatementCounterSample, StatementCounterSnapshot, digest,
     redact,
 };
+use crate::redact::SourceLabels;
 use crate::telemetry::StatementCounterEvidence as _;
 use crate::{DatabaseIdentity, ErrorDetail, MeasurementScope, ResetMarker, SourceState};
 
@@ -95,7 +96,13 @@ fn malformed_native_carriers_cannot_become_valid_through_masking_or_canonical_ke
             crate::redact::visit::visit_statement_work(&original, record);
         });
         assert_eq!(
-            redact(original.clone(), &stamps.lookup()).unwrap_err().detail,
+            redact(
+                original.clone(),
+                &stamps.lookup(),
+                &mut SourceLabels::new(&crate::engine_ids::MYSQL, &stamps.lookup())
+            )
+            .unwrap_err()
+            .detail,
             Some(ErrorDetail::CollectionStopped(CollectionStop::InvalidPage)),
             "{change}"
         );
@@ -134,8 +141,13 @@ fn a_genuine_partial_archive_roster_keeps_its_original_counts_and_exact_positive
     let stamps = crate::redact::visit::test_stamps::stamps_for(|record| {
         crate::redact::visit::visit_statement_work(&original, record);
     });
-    let shared = redact(original, &stamps.lookup()).unwrap();
+    let shared =
+        redact(original, &stamps.lookup(), &mut SourceLabels::new(&crate::engine_ids::MYSQL, &stamps.lookup()))
+            .unwrap();
     assert_eq!(shared.coverage.records, 2);
+    assert!(!serde_json::to_string(&shared).unwrap().contains("private-source-canary"));
+    assert_eq!(shared.coverage.source, shared.source);
+    assert_eq!(shared.observations[0].source.as_str(), shared.source);
     assert_eq!(shared.observations.len(), 1);
     assert!(shared.is_valid_read(false) && !shared.is_valid());
     let crate::ObservationBody::StatementCounters(point) = &shared.observations[0].body else { panic!() };

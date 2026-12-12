@@ -1,14 +1,16 @@
-use super::*;
+use super::{BTreeMap, Reader, RetentionHorizon, RetentionObservation, RetentionSnapshot};
 use crate::{
-    CleanupHolder, OpenTransaction, Replica, ReplicaRole, SnapshotDraft, SourceState, TransactionActivity,
+    CleanupHolder, CollectorNote, OpenTransaction, Replica, ReplicaRole, SnapshotDraft, SourceOutcome, SourceState,
+    TransactionActivity,
     redact::{redact_snapshot_in, visit_snapshot_sensitive},
     telemetry::{
         CleanupHorizon, RetentionCoverage, RetentionQueryContext, RetentionQueryRelationship, RetentionSourceCoverage,
-        RetentionTransactionContext,
+        RetentionTransactionContext, StateSourceCoverage, WaitCounterSnapshot,
     },
 };
 use culprit_model::{
     MeasurementScope, NativeActivityIdentity, NativeIdentity, NativeQueryIdentity, RedactionStamps, RedactionToken,
+    SourceId,
     plan::{ActivityClient, PayloadUnavailable},
 };
 
@@ -90,6 +92,13 @@ fn original() -> SnapshotDraft {
     };
     assert!(retention.is_valid());
     pressure.native.retention = Some(retention);
+    pressure.native.wait_counters = Some(Box::new(WaitCounterSnapshot {
+        pool_current: None,
+        context: None,
+        sources: vec![StateSourceCoverage::collected(SOURCE.into(), 0)],
+        observations: vec![],
+        read_complete: true,
+    }));
     snapshot.sources.push(SourceOutcome {
         source: SourceId::parse(SOURCE).unwrap(),
         state: SourceState::Collected,
@@ -136,6 +145,7 @@ fn shared_holders_keep_ties_and_references_without_promoting_claimed_tokens() {
         assert_eq!(holder.transactions_behind(CleanupHorizon::Data), Some(73482));
         assert_eq!(holder.age_seconds, Some(23.0));
         assert!(holder.client.is_none() && holder.native_state.is_none());
+        assert_eq!(pressure.native.wait_counters.as_ref().unwrap().sources[0].source, holder.source);
         assert!(copy.sources.iter().any(|outcome| outcome.source.as_str() == holder.source));
         assert!(copy.notes.iter().any(|note| note.collector == holder.source));
         let replay = shared(&copy);

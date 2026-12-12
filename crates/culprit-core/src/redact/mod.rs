@@ -19,6 +19,7 @@ pub(in crate::redact) use culprit_protocol::redact::{redact_partition, redact_re
 
 mod catalog;
 mod connection_outcomes;
+mod labels;
 pub(crate) mod mssql;
 pub(crate) mod mysql;
 mod page_server_reads;
@@ -28,6 +29,7 @@ mod pressure;
 mod replication;
 mod resource_counters;
 mod resources;
+mod sources;
 mod sql;
 mod statement_work;
 pub(crate) mod visit;
@@ -37,6 +39,7 @@ pub use plan::is_showplan_xml_document;
 pub(crate) use plan::redact_native_for_profile;
 pub use plan::{redact_native_in, redact_parameter_context_in, redact_plan_in};
 pub use pressure::redact_pressure_signal;
+pub(crate) use sources::SourceLabels;
 pub use sql::{MAX_REDACT_TOKENS, ProseSource, RedactLimit, redact_prose_for_grammar};
 pub use sql::{
     redact_expression_checked, redact_expression_for_grammar, redact_prose_checked, redact_prose_in_mode_for_grammar,
@@ -153,6 +156,7 @@ fn redact_snapshot_with<E>(
     let mut s = snapshot.clone();
     let stamps = s.redaction_stamps.take().unwrap_or_default();
     let lookup = stamps.lookup();
+    let mut source_labels = SourceLabels::new(profile.id, &lookup);
     s.withdraw_declared_originals_for_sharing();
     if page_server_reads::redact(&mut s).is_err() {
         s.record_unavailable_evidence(crate::source_id::QUERY_STORE, crate::message!("view.page_server_reads.invalid"));
@@ -170,8 +174,7 @@ fn redact_snapshot_with<E>(
     .unwrap_or_default();
     if let Some(read) = s.pressure.as_mut().and_then(|pressure| pressure.native.wait_counters.take()) {
         // The raw carrier is validated before masking. Sharing never repairs an invalid original population.
-        let names = read.sources.iter().map(|source| source.source.clone()).collect::<Vec<_>>();
-        let result = wait_counters::redact(read, &snapshot.server, &lookup);
+        let result = source_labels.try_read(|labels| wait_counters::redact(read, &snapshot.server, &lookup, labels));
         let redacted = admit_shared_evidence(
             &mut s,
             crate::source_id::WAITS,
@@ -180,12 +183,6 @@ fn redact_snapshot_with<E>(
         );
         if let Some(pressure) = &mut s.pressure {
             pressure.native.wait_counters = redacted;
-        }
-        for source in &mut s.sources {
-            if names.iter().any(|name| source.source == name.as_str()) {
-                source.source = culprit_model::SourceId::try_from(wait_counters::source_name(&source.source, &lookup))
-                    .expect("a redacted source name keeps a valid ID");
-            }
         }
     }
     let mut withheld_before_scrub = Vec::new();
@@ -258,20 +255,10 @@ fn redact_snapshot_with<E>(
         redact_native_identity(population, &lookup);
     }
     for note in &mut s.notes {
-        if note.table.is_none() && public_evidence_issue(&note.collector, note.message.source()) {
-            note.refresh_language();
-            continue;
-        }
-        note.message.set(crate::message!("core.redact.collection_omitted"));
+        source_labels.note(note, profile.grammar());
     }
     for source in &mut s.sources {
-        if public_evidence_issue(&source.source, source.reason.as_ref().and_then(crate::LocalizedText::source)) {
-            source.refresh_language();
-            continue;
-        }
-        if let Some(reason) = &mut source.reason {
-            reason.set(crate::message!("core.redact.collection_omitted"));
-        }
+        source_labels.outcome(source);
     }
     for missing in &mut s.server.missing {
         missing.reason.set(crate::message!("core.redact.capability_omitted"));
@@ -285,11 +272,13 @@ fn redact_snapshot_with<E>(
     for failure in s.log_failures_mut() {
         failure.statement = redact_stmt(&failure.statement);
     }
+    // The statement roster owns its outer observation label and publishes it with the native rows below.
+    let statement_work = s.take_statement_work();
     let mut withheld_after_scrub = Vec::new();
     let mut observations = std::mem::take(&mut s.observations);
     observations.retain_mut(|obs| match &mut obs.body {
         crate::ObservationBody::Engine(fact) => {
-            match fact.redact_for_sharing(grammar, &mut obs.source, &mut s.sources, &lookup) {
+            match fact.redact_for_sharing(grammar, &mut obs.source, &mut source_labels, &lookup) {
                 FactShareDisposition::Keep => true,
                 FactShareDisposition::DropAndRecordUnavailable { order, source, message } => {
                     withheld_after_scrub.push((order, source, message));
@@ -299,6 +288,9 @@ fn redact_snapshot_with<E>(
         }
         _ => true,
     });
+    for observation in &mut observations {
+        source_labels.observation(observation);
+    }
     s.observations = observations;
     withheld_after_scrub.sort_by_key(|(order, _, _)| *order);
     for (_, source, message) in withheld_after_scrub {
@@ -328,10 +320,10 @@ fn redact_snapshot_with<E>(
             pressure.native.connection_outcomes = redacted;
         }
     }
-    let redacted_statement_work = s.take_statement_work().map(|read| {
+    let redacted_statement_work = statement_work.map(|read| {
         // Invalid original evidence remains an explicit gap; masking must not repair it into native proof.
-        let source = lookup.mask(SensitiveKind::SourceName, &read.source);
-        statement_work::redact(read, &lookup).unwrap_or_else(|error| {
+        let source = source_labels.name(&read.source);
+        source_labels.try_read(|labels| statement_work::redact(read, &lookup, labels)).unwrap_or_else(|error| {
             Box::new(crate::telemetry::StatementCounterSnapshot::unavailable(
                 &source,
                 error.code,
@@ -560,8 +552,7 @@ fn redact_snapshot_with<E>(
                 retention,
                 &snapshot.server.database,
                 profile,
-                &mut s.sources,
-                &mut s.notes,
+                &mut source_labels,
                 &mut labels,
             );
             let redacted = admit_shared_evidence(

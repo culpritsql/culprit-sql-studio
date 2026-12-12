@@ -29,6 +29,7 @@ pub(super) fn redact(
     mut read: Box<WaitCounterSnapshot>,
     owner: &ServerInfo,
     lookup: &StampLookup<'_>,
+    sources: &mut super::SourceLabels<'_, '_>,
 ) -> Result<Box<WaitCounterSnapshot>> {
     let engine = owner.engine.clone();
     if !read.is_valid_for(engine.clone()) {
@@ -41,10 +42,10 @@ pub(super) fn redact(
         redact_read_context(context, lookup);
     }
     for source in &mut read.sources {
-        source.source = source_name(&source.source, lookup);
+        source.source = sources.name(&source.source);
     }
     for row in &mut read.observations {
-        row.source = source_name(&row.source, lookup);
+        row.source = sources.name(&row.source);
         // Only a positively mapped native name establishes public schema semantics.
         if !declared_native_type(&engine, &row.wait_type) {
             row.wait_type = lookup.mask(SensitiveKind::WaitType, &row.wait_type);
@@ -54,10 +55,6 @@ pub(super) fn redact(
         }
     }
     read.is_valid_for(engine.clone()).then_some(read).ok_or_else(|| CollectionStop::InvalidPage.error())
-}
-
-pub(super) fn source_name(source: &str, lookup: &StampLookup<'_>) -> String {
-    if source == crate::source_id::WAITS { source.into() } else { lookup.mask(SensitiveKind::SourceName, source) }
 }
 
 #[cfg(test)]

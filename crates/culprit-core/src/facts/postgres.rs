@@ -105,7 +105,6 @@ pub(super) trait PostgresRecords {
     fn redact_for_sharing(
         &mut self,
         obs_source: &mut crate::SourceId,
-        _sources: &mut [crate::SourceOutcome],
         lookup: &culprit_model::StampLookup<'_>,
     ) -> crate::redact::FactShareDisposition;
     fn redact_maintenance_statement(&mut self, redact_fn: &dyn Fn(&mut NativeIdentity));
@@ -453,7 +452,6 @@ impl PostgresRecords for PostgresFact {
     fn redact_for_sharing(
         &mut self,
         obs_source: &mut crate::SourceId,
-        _sources: &mut [crate::SourceOutcome],
         lookup: &culprit_model::StampLookup<'_>,
     ) -> crate::redact::FactShareDisposition {
         crate::redact::postgres::redact_for_sharing(self, obs_source, lookup)

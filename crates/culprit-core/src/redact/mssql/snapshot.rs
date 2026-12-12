@@ -1,7 +1,8 @@
 //! SQL Server snapshot observation withdrawal and sharing redaction.
 
 use super::super::{
-    FactShareDisposition, redact_activity_context_for_sharing, redact_native_qualifiers, redact_read_context,
+    FactShareDisposition, SourceLabels, redact_activity_context_for_sharing, redact_native_qualifiers,
+    redact_read_context,
 };
 use crate::facts::{EngineFact, MssqlFact};
 use crate::telemetry::{
@@ -9,7 +10,7 @@ use crate::telemetry::{
     PageIndexOperationRelation, PageIndexOperations, PageWaitResolution, RecordedManagedInstanceResourceRead,
     RecordedOperationalRead, RecordedPerformanceCounters, RecordedPoolSettingsRead, RecordedQueryHistoryRead,
 };
-use crate::{ObservationBody, SourceId, SourceOutcome, dialect::GrammarProfile, source_id};
+use crate::{ObservationBody, SourceId, dialect::GrammarProfile, source_id};
 
 pub(crate) fn withdraw_for_sharing(fact: &mut MssqlFact) -> FactShareDisposition {
     match fact {
@@ -114,7 +115,7 @@ pub(crate) fn redact_for_sharing(
     fact: &mut MssqlFact,
     grammar: &GrammarProfile,
     obs_source: &mut SourceId,
-    sources: &mut [SourceOutcome],
+    sources: &mut SourceLabels<'_, '_>,
     lookup: &culprit_model::StampLookup<'_>,
 ) -> FactShareDisposition {
     match fact {
@@ -122,17 +123,19 @@ pub(crate) fn redact_for_sharing(
             culprit_mssql::redact::redact_memory_failures(evidence, lookup);
             FactShareDisposition::Keep
         }
-        MssqlFact::CachedRuntime(read) => match super::cached_runtime::redact(sources, read, lookup) {
-            Ok(()) => {
-                *obs_source = CACHED_RUNTIME_READ_SOURCE.into();
-                FactShareDisposition::Keep
+        MssqlFact::CachedRuntime(read) => {
+            match sources.try_read(|labels| super::cached_runtime::redact(labels, read, lookup)) {
+                Ok(()) => {
+                    *obs_source = CACHED_RUNTIME_READ_SOURCE.into();
+                    FactShareDisposition::Keep
+                }
+                Err(_) => FactShareDisposition::DropAndRecordUnavailable {
+                    order: 0,
+                    source: CACHED_RUNTIME_READ_SOURCE,
+                    message: crate::message!("view.completed_spills.invalid"),
+                },
             }
-            Err(_) => FactShareDisposition::DropAndRecordUnavailable {
-                order: 0,
-                source: CACHED_RUNTIME_READ_SOURCE,
-                message: crate::message!("view.completed_spills.invalid"),
-            },
-        },
+        }
         MssqlFact::AgentJobs { snapshot, read_complete } => {
             let message = if snapshot.is_valid_read(*read_complete) {
                 crate::message!("view.mssql_agent_jobs.sharing_withheld")
