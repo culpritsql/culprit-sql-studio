@@ -32,7 +32,11 @@ pub(super) fn query_progress_json(progress: &culprit_core::QueryProgress, again:
 
 pub(super) fn index_advice_json(a: &culprit_core::IndexAdvice) -> culprit_core::Result<Value> {
     let projected = super::disclosure::index_advice(a)?;
-    Ok(json!(projected))
+    culprit_model::present_json_for_owners(
+        &projected,
+        &culprit_portable_roster::builtin_roster(),
+        culprit_model::AdviceDisclosure::Redacted,
+    )
 }
 
 impl Out {
@@ -526,14 +530,16 @@ impl Out {
         println!("{}", query.sql.trim());
     }
 
-    pub fn index_advice(&self, a: &culprit_core::IndexAdvice) {
+    pub fn index_advice(&self, a: &culprit_core::IndexAdvice) -> culprit_core::Result<()> {
         if self.format == Format::Json {
-            let value = match index_advice_json(a) {
-                Ok(value) => value,
-                Err(error) => return self.error(&error),
-            };
-            return self.json(&value);
+            self.json(&index_advice_json(a)?);
+            return Ok(());
         }
+        let a = &super::disclosure::index_advice(a)?;
+        let roster = culprit_portable_roster::builtin_roster();
+        let owner =
+            a.engine.as_ref().ok_or_else(|| culprit_core::telemetry::DeliveryProblem::InvalidContract.error())?;
+        let policy = SqlDisclosure::redacted(roster.require(owner)?);
         let indent =
             |text: &str, prefix: &str| text.lines().map(|l| format!("{prefix}{l}")).collect::<Vec<_>>().join("\n");
         println!(
@@ -578,7 +584,7 @@ impl Out {
                     println!("{}", self.paint(DIM, &format!("      {merges}")));
                 }
                 if let Some(sql) = &c.sql {
-                    println!("{}", self.paint(BLUE, &indent(sql, "      ")));
+                    println!("{}", self.paint(BLUE, &indent(&policy.present_suggested(sql)?, "      ")));
                 }
                 if let Some(cost) = &c.write_cost {
                     println!("{}", self.paint(DIM, &format!("      {cost}")));
@@ -602,7 +608,7 @@ impl Out {
                 );
                 println!("{}", indent(&c.reason, "             "));
                 if let Some(sql) = &c.sql {
-                    println!("{}", self.paint(BLUE, &indent(sql, "             ")));
+                    println!("{}", self.paint(BLUE, &indent(&policy.present_suggested(sql)?, "             ")));
                 }
             }
         }
@@ -615,6 +621,7 @@ impl Out {
         for note in &a.notes {
             println!("\n{}", self.paint(DIM, note));
         }
+        Ok(())
     }
 }
 

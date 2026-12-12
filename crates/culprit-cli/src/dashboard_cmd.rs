@@ -4,7 +4,6 @@
 use clap::Args;
 use culprit_core::{Dashboard, Result, SnapshotOptions, Tile, TileStatus, dashboard::TileAction};
 use culprit_workspace::Workspace;
-use serde_json::json;
 
 use crate::{
     ReportSource,
@@ -106,13 +105,18 @@ thread_local! {
 fn print_dashboard(mut dashboard: Dashboard, out: &Out, roster: &culprit_core::Roster) -> Result<()> {
     let connection = dashboard.connection.clone();
     let engine = roster.require(&dashboard.engine)?;
+    let policy = culprit_model::disclosure::SqlDisclosure::redacted(engine);
+    let masker = culprit_workspace::presentation::mask::IdentityMasker::unstamped();
+    culprit_workspace::presentation::dashboard::project(&mut dashboard, engine, policy, &masker, None)?;
     for tile in &mut dashboard.tiles {
         tile.next = next(tile, &connection, engine.spec());
     }
     match out.format() {
-        Format::Json | Format::Sarif => out.value(&json!(dashboard)),
-        Format::Md => print_markdown(&dashboard),
-        Format::Text => print_text(&dashboard, out),
+        Format::Json | Format::Sarif => {
+            out.value(&culprit_model::present_json_value(&dashboard, policy.advice_presentation())?)
+        }
+        Format::Md => print_markdown(&dashboard, policy)?,
+        Format::Text => print_text(&dashboard, out, policy)?,
     }
     Ok(())
 }
@@ -164,7 +168,7 @@ fn status_word(status: TileStatus) -> String {
 
 const PAD: usize = 18;
 
-fn print_text(d: &Dashboard, out: &Out) {
+fn print_text(d: &Dashboard, out: &Out, policy: culprit_model::disclosure::SqlDisclosure) -> Result<()> {
     println!("{}", out.bold(&format!("{} · {} · {}", d.connection, d.product, d.database)));
     let scanned = age(&d.taken_at).map(|a| culprit_core::t!("cli.dashboard.scanned", age = a)).unwrap_or_default();
     let under = [d.coverage.clone().unwrap_or_default(), crate::output::environment_word(d.environment), scanned]
@@ -202,6 +206,7 @@ fn print_text(d: &Dashboard, out: &Out) {
             println!("{indent}{dot}{}{value}{id}", item.label);
         }
         if let Some(sql) = &tile.fix_sql {
+            let sql = policy.present_suggested(sql)?;
             // Settings files and multi-line statements keep the tile's indent on every line.
             for line in sql.lines() {
                 println!("{indent}{}", out.blue(line));
@@ -211,9 +216,10 @@ fn print_text(d: &Dashboard, out: &Out) {
             println!("{indent}{}", out.dim(&format!("→ {next}")));
         }
     }
+    Ok(())
 }
 
-fn print_markdown(d: &Dashboard) {
+fn print_markdown(d: &Dashboard, policy: culprit_model::disclosure::SqlDisclosure) -> Result<()> {
     println!("## {} · {}", d.connection, d.product);
     println!();
     if let Some(coverage) = &d.coverage {
@@ -237,6 +243,7 @@ fn print_markdown(d: &Dashboard) {
             println!("  - {}{value}", item.label);
         }
         if let Some(sql) = &tile.fix_sql {
+            let sql = policy.present_suggested(sql)?;
             if sql.contains('\n') {
                 println!();
                 println!("  ```");
@@ -249,6 +256,7 @@ fn print_markdown(d: &Dashboard) {
             }
         }
     }
+    Ok(())
 }
 
 #[cfg(test)]

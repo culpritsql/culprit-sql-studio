@@ -47,17 +47,17 @@ impl Out {
         }
     }
 
-    pub fn drift(&self, drift: &Drift) {
-        let drift = match super::disclosure::drift(drift) {
-            Ok(drift) => drift,
-            Err(error) => return self.error(&error),
-        };
-        let drift = &drift;
+    pub fn drift(&self, drift: &Drift) -> culprit_core::Result<()> {
+        let drift = &super::disclosure::drift(drift)?;
+        let roster = culprit_portable_roster::builtin_roster();
+        let policy = culprit_model::AdvicePresentation::redacted_for(roster.require(&drift.a.engine)?);
         if self.format == Format::Json {
-            return self.json(&json!(drift));
+            self.json(&culprit_model::present_json_value(drift, policy)?);
+            return Ok(());
         }
         if self.format == Format::Sarif {
-            return self.json(&super::sarif::drift_sarif(drift));
+            self.json(&super::sarif::drift_sarif(drift, policy)?);
+            return Ok(());
         }
         let side = |s: &culprit_core::DriftSide| {
             format!("{} ({}, {})", s.connection, environment_word(s.environment), s.server())
@@ -86,7 +86,7 @@ impl Out {
                 println!("  {mark} {}", item.title);
                 if let (Some(sql), Some(target)) = (&item.sql, &item.sql_for) {
                     println!("{}", self.paint(DIM, &format!("      {}", t!("cli.drift.on", target = target))));
-                    for line in sql.lines() {
+                    for line in policy.present_suggested(sql)?.lines() {
                         println!("      {}", self.paint(GREEN, line));
                     }
                 } else {
@@ -105,6 +105,7 @@ impl Out {
             }
             println!();
         }
+        Ok(())
     }
 
     pub fn changes(&self, c: &Changes) {

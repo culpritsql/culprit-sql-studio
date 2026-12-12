@@ -108,6 +108,20 @@ struct ReportJson<'a, T> {
     report: T,
 }
 
+fn published_report_json(
+    source: &culprit_core::ResolvedReport<'_>,
+    report: &Report,
+    path: Option<&Path>,
+) -> culprit_core::Result<Value> {
+    let owner = source.snapshot();
+    culprit_model::present_json_for_engine(
+        &report_json(report, path),
+        owner.engine(),
+        owner.roster(),
+        culprit_model::AdviceDisclosure::Redacted,
+    )
+}
+
 fn report_json<'a>(report: &'a Report, report_path: Option<&'a Path>) -> impl serde::Serialize + 'a {
     ReportJson { schema_version: REPORT_JSON_VERSION, report_path, report: culprit_workspace::reports::display(report) }
 }
@@ -556,10 +570,15 @@ impl Out {
         let report = &disclosure::report(admitted)?;
         let path = dir.join(format!("{}.json", report.snapshot.id));
         match self.format {
-            Format::Json => self.json(&report_json(report, (!full).then_some(path.as_path()))),
+            Format::Json => self.json(&published_report_json(admitted, report, (!full).then_some(path.as_path()))?),
             Format::Sarif => {
                 let list: Vec<&Finding> = report.findings.iter().collect();
-                self.json(&sarif::findings_sarif(&list, None, None));
+                self.json(&sarif::findings_sarif(
+                    culprit_model::AdvicePresentation::redacted_for(admitted.snapshot().engine()),
+                    &list,
+                    None,
+                    None,
+                )?);
             }
             Format::Md => print!("{}", markdown_report(report)),
             Format::Text => {
@@ -600,7 +619,10 @@ impl Out {
             println!("{}", self.paint(DIM, &format!("{queries} · {time}")));
         }
         println!();
-        self.findings_published(report, Severity::Low);
+        self.findings_text(
+            report,
+            &culprit_workspace::presentation::findings::select(report, None, Severity::Low).collect::<Vec<_>>(),
+        );
         for section in ReportSections::prepared(&report.operational).iter() {
             println!("\n{}", section.text());
         }
@@ -617,14 +639,25 @@ impl Out {
         println!("{}", self.paint(DIM, &t!("cli.scan.saved", path = path.display().to_string())));
     }
 
-    pub fn lint_sql(&self, report: &Report, batches: &[(Option<String>, String, Vec<Finding>)]) {
+    pub fn lint_sql(
+        &self,
+        report: &Report,
+        batches: &[(Option<String>, String, Vec<Finding>)],
+        engine: ResolvedEngine,
+    ) -> culprit_core::Result<()> {
+        // The local lint command returns edits to the exact script supplied by its caller.
+        let target = culprit_model::AdvicePresentation::granted_for(engine);
         if self.format == Format::Sarif {
             let refs: Vec<(Option<&str>, Option<&str>, &[Finding])> =
                 batches.iter().map(|(uri, sql, fs)| (uri.as_deref(), Some(sql.as_str()), fs.as_slice())).collect();
-            return self.json(&sarif::findings_sarif_batches(&refs));
+            self.json(&sarif::findings_sarif_batches(target, &refs)?);
+            return Ok(());
         }
         if self.format == Format::Json {
-            return self.json(&json!({ "summary": report.summary, "findings": report.findings }));
+            let summary = culprit_model::present_json_value(&report.summary, target)?;
+            let findings = culprit_model::present_json_value(&report.findings, target)?;
+            self.json(&json!({ "summary": summary, "findings": findings }));
+            return Ok(());
         }
         if self.format == Format::Md {
             let mut md = markdown_report(report);
@@ -633,11 +666,13 @@ impl Out {
                 if let Some(fix) = &f.fix {
                     md.push_str(&format!("\n**{}** {}\n", t!("cli.fix"), fix.summary));
                     if let Some(sql) = &fix.sql {
+                        let sql = target.present_suggested(sql)?;
                         md.push_str(&format!("\n```sql\n{}\n```\n", sql.trim()));
                     }
                 }
             }
-            return print!("{md}");
+            print!("{md}");
+            return Ok(());
         }
         println!("{}", self.paint(BOLD, &report.summary.headline));
         for (i, f) in report.findings.iter().enumerate() {
@@ -654,20 +689,25 @@ impl Out {
             if let Some(fix) = &f.fix {
                 println!("       {} {}", self.paint(BOLD, &t!("cli.fix")), fix.summary);
                 if let Some(sql) = &fix.sql {
-                    for line in sql.lines() {
+                    for line in target.present_suggested(sql)?.lines() {
                         println!("           {}", self.paint(BLUE, line));
                     }
                 }
             }
         }
-    }
-
-    pub fn findings(&self, report: &culprit_core::ResolvedReport<'_>, min: Severity) -> culprit_core::Result<()> {
-        self.findings_published(&disclosure::report(report)?, min);
         Ok(())
     }
 
-    fn findings_published(&self, report: &Report, min: Severity) {
+    pub fn findings(&self, report: &culprit_core::ResolvedReport<'_>, min: Severity) -> culprit_core::Result<()> {
+        self.findings_published(report, &disclosure::report(report)?, min)
+    }
+
+    fn findings_published(
+        &self,
+        admitted: &culprit_core::ResolvedReport<'_>,
+        report: &Report,
+        min: Severity,
+    ) -> culprit_core::Result<()> {
         let list: Vec<_> = culprit_workspace::presentation::findings::select(report, None, min).collect();
         if self.format == Format::Json {
             let filtered;
@@ -677,14 +717,27 @@ impl Out {
                 filtered = Report { findings: list.into_iter().cloned().collect(), ..report.clone() };
                 &filtered
             };
-            return self.json(&report_json(report, None));
+            self.json(&published_report_json(admitted, report, None)?);
+            return Ok(());
         }
         if self.format == Format::Sarif {
-            return self.json(&sarif::findings_sarif(&list, None, None));
+            self.json(&sarif::findings_sarif(
+                culprit_model::AdvicePresentation::redacted_for(admitted.snapshot().engine()),
+                &list,
+                None,
+                None,
+            )?);
+            return Ok(());
         }
         if self.format == Format::Md {
-            return print!("{}", markdown_report_with(report, &list));
+            print!("{}", markdown_report_with(report, &list));
+            return Ok(());
         }
+        self.findings_text(report, &list);
+        Ok(())
+    }
+
+    fn findings_text(&self, report: &Report, list: &[&Finding]) {
         println!("{}", self.paint(BOLD, &report.summary.headline));
         println!();
         // Findings whose queries stopped running come last, under their own heading: likely fixed or changed by a deploy.
@@ -769,6 +822,7 @@ impl Out {
                 .filter_map(|r| report.snapshot.workload.as_ref()?.query(&r.id))
                 .map(|q| query_json_in(admitted, q))
                 .collect::<culprit_core::Result<Vec<_>>>()?;
+            let finding = culprit_model::present_json_value(&finding, policy.advice_presentation())?;
             self.json(&json!({ "finding": finding, "queries": queries, "brief": brief }));
         } else {
             print!("{brief}");

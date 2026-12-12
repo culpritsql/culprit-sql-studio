@@ -145,7 +145,7 @@ pub(super) fn drift(ws: &Workspace, a: String, b: String, out: &Out) -> Result<u
         Ok(report)
     };
     let drift = culprit_workspace::drift_reports_in(&side(&a)?, &side(&b)?, ws.roster())?;
-    out.drift(&drift);
+    out.drift(&drift)?;
     Ok(0)
 }
 
@@ -164,7 +164,7 @@ pub(super) fn indexes(ws: &Workspace, connection: String, out: &Out) -> Result<u
         ReportSource::Saved(source) => source.index_advice()?,
         ReportSource::Alias => ws.index_advice(&connection)?,
     };
-    out.index_advice(&advice);
+    out.index_advice(&advice)?;
     Ok(0)
 }
 

@@ -123,7 +123,7 @@ pub(crate) fn run(ws: &Workspace, args: LintSqlArgs, out: &Out) -> culprit_core:
     base_report.findings = all_findings;
     base_report.locked.clear();
     base_report.assessments.clear();
-    out.lint_sql(&base_report, &batches);
+    out.lint_sql(&base_report, &batches, ws.roster().require(&base_report.snapshot.server.engine)?)?;
     Ok(fail_code(&base_report, fail_on))
 }
 

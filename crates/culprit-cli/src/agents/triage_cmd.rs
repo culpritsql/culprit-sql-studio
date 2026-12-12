@@ -142,12 +142,16 @@ pub fn evaluate_triage_brief(input: TriageEvaluationInput<'_>) -> Result<Warehou
             continue;
         }
         let source_locations = raw_query.as_deref().map(extract_source_locations).unwrap_or_default();
-        let fix_sql = finding.fix.as_ref().and_then(|fix| fix.sql.clone());
+        let fix = finding.fix.as_ref().and_then(|fix| fix.sql.as_ref());
         if proposed_sql.is_none()
-            && let Some(sql) = &fix_sql
+            && let Some(sql) = fix
         {
-            sql_candidates.push(sql.clone());
+            sql_candidates
+                .push(culprit_model::AdvicePresentation::granted_for(snapshot.engine()).present_suggested(sql)?);
         }
+        let fix_sql = fix
+            .map(|sql| culprit_model::AdvicePresentation::redacted_for(snapshot.engine()).present_suggested(sql))
+            .transpose()?;
         let verify_command = format!("culprit verify {alias} --finding '{}'", finding.id);
         let finding = finding.base;
         briefs.push(TriageFindingBrief {
@@ -218,8 +222,7 @@ fn render_pr_markdown(
             lines.push(format!("- **Source provenance:** `{}`", f.source_locations.join("`, `")));
         }
         if let Some(sql) = &f.fix_sql {
-            let redacted = redact::redact_sql_for_grammar(sql, engine.grammar());
-            lines.push(format!("```sql\n{redacted}\n```"));
+            lines.push(format!("```sql\n{sql}\n```"));
         }
         lines.push(format!("- **Post-deploy verification:** `{}`", f.verify_command));
         lines.push(String::new());

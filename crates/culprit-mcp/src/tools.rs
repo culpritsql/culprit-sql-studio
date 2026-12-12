@@ -841,7 +841,13 @@ impl CulpritMcp {
                         .map_err(|error| saved_report_error(&a.connection, error))?;
                     report.map(|report| report.findings)
                 };
-                crate::disclosure::dashboard(&mut dashboard, engine, policy, &masker, findings.as_deref())?;
+                culprit_workspace::presentation::dashboard::project(
+                    &mut dashboard,
+                    engine,
+                    policy,
+                    &masker,
+                    findings.as_deref(),
+                )?;
                 for tile in &mut dashboard.tiles {
                     tile.next = next_tool(tile, engine.spec()).map(|tool| tool.name().to_owned());
                 }

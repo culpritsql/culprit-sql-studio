@@ -3,13 +3,21 @@ use std::collections::BTreeMap;
 use culprit_core::{Drift, DriftKind, DriftPresence, Finding, Severity};
 use serde_json::{Value, json};
 
-pub(crate) fn findings_sarif(findings: &[&Finding], sql_text: Option<&str>, file_uri: Option<&str>) -> Value {
+pub(crate) fn findings_sarif(
+    target: culprit_model::AdvicePresentation,
+    findings: &[&Finding],
+    sql_text: Option<&str>,
+    file_uri: Option<&str>,
+) -> culprit_core::Result<Value> {
     let owned: Vec<Finding> = findings.iter().map(|f| (*f).clone()).collect();
     let batch = [(file_uri, sql_text, owned.as_slice())];
-    findings_sarif_batches(&batch)
+    findings_sarif_batches(target, &batch)
 }
 
-pub(crate) fn findings_sarif_batches(batches: &[(Option<&str>, Option<&str>, &[Finding])]) -> Value {
+pub(crate) fn findings_sarif_batches(
+    target: culprit_model::AdvicePresentation,
+    batches: &[(Option<&str>, Option<&str>, &[Finding])],
+) -> culprit_core::Result<Value> {
     let mut rules_by_id: BTreeMap<String, Value> = BTreeMap::new();
     let total_len: usize = batches.iter().map(|(_, _, fs)| fs.len()).sum();
     let mut results = Vec::with_capacity(total_len);
@@ -30,6 +38,7 @@ pub(crate) fn findings_sarif_batches(batches: &[(Option<&str>, Option<&str>, &[F
             if let Some(fix) = &f.fix {
                 text.push_str(&format!("\n\nFix: {}", fix.summary));
                 if let Some(sql) = &fix.sql {
+                    let sql = target.present_suggested(sql)?;
                     text.push_str(&format!("\n```sql\n{sql}\n```"));
                 }
             }
@@ -50,10 +59,10 @@ pub(crate) fn findings_sarif_batches(batches: &[(Option<&str>, Option<&str>, &[F
         }
     }
 
-    sarif_envelope(rules_by_id.into_values().collect(), results)
+    Ok(sarif_envelope(rules_by_id.into_values().collect(), results))
 }
 
-pub(crate) fn drift_sarif(drift: &Drift) -> Value {
+pub(crate) fn drift_sarif(drift: &Drift, policy: culprit_model::AdvicePresentation) -> culprit_core::Result<Value> {
     let mut rules_by_id: BTreeMap<String, Value> = BTreeMap::new();
     let mut results = Vec::with_capacity(drift.items.len());
     let uri = format!("{}-vs-{}", drift.a.connection, drift.b.connection);
@@ -81,6 +90,7 @@ pub(crate) fn drift_sarif(drift: &Drift) -> Value {
 
         let mut text = item.title.clone();
         if let (Some(sql), Some(target)) = (&item.sql, &item.sql_for) {
+            let sql = policy.present_suggested(sql)?;
             text.push_str(&format!("\n\n{}\n```sql\n{sql}\n```", culprit_core::t!("cli.sarif.align", target = target)));
         }
         results.push(json!({
@@ -97,7 +107,7 @@ pub(crate) fn drift_sarif(drift: &Drift) -> Value {
         }));
     }
 
-    sarif_envelope(rules_by_id.into_values().collect(), results)
+    Ok(sarif_envelope(rules_by_id.into_values().collect(), results))
 }
 
 fn sarif_envelope(rules: Vec<Value>, results: Vec<Value>) -> Value {
@@ -159,7 +169,8 @@ mod tests {
         let snapshot = culprit_workspace::resolve_snapshot(&s, &roster).unwrap();
         let findings = culprit_workspace::lint_sql_in(&snapshot, &sql).unwrap();
         let refs: Vec<&Finding> = findings.iter().collect();
-        let sarif = findings_sarif(&refs, Some(&sql), Some("migrations/0042_add_idx.sql"));
+        let target = culprit_model::AdvicePresentation::granted_for(snapshot.engine());
+        let sarif = findings_sarif(target, &refs, Some(&sql), Some("migrations/0042_add_idx.sql")).unwrap();
         assert_eq!(sarif["version"], "2.1.0");
         let result = &sarif["runs"][0]["results"][0];
         assert_eq!(result["ruleId"], "sql-lint:blocking-index");
@@ -183,7 +194,7 @@ mod tests {
             (Some("migrations/0001_first.sql"), Some(sql.as_str()), findings.as_slice()),
             (Some("migrations/0002_second.sql"), Some(sql2.as_str()), findings2.as_slice()),
         ];
-        let multi_sarif = findings_sarif_batches(&batches);
+        let multi_sarif = findings_sarif_batches(target, &batches).unwrap();
         let results = multi_sarif["runs"][0]["results"].as_array().unwrap();
         assert_eq!(results.len(), 2);
         assert_eq!(
