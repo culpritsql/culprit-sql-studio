@@ -8,8 +8,20 @@ pub use culprit_model::deadlock::{
 
 /// Retained event identity comes from its validated position and graph ordinal. A
 /// timestamp plus graph-local session labels would collapse simultaneous events.
+pub(crate) fn from_capture(
+    source: &crate::telemetry::CollectionDescription,
+    event: &crate::telemetry::DeadlockEvent,
+    owner: culprit_model::ResolvedEngine,
+) -> crate::Result<Deadlock> {
+    if source.target.engine() != owner.id() || !source.is_partition_qualified() {
+        return Err(crate::Error::invalid(crate::t!("collection.invalid_source")));
+    }
+    from_event(&source.source, source.target.measurement_scope(), event, owner)
+}
+
 pub(crate) fn from_event(
     source: &str,
+    scope: crate::MeasurementScope,
     event: &crate::telemetry::DeadlockEvent,
     owner: culprit_model::ResolvedEngine,
 ) -> crate::Result<Deadlock> {
@@ -20,7 +32,7 @@ pub(crate) fn from_event(
     graph.id = culprit_model::plan::digest(
         format!("retained-deadlock-v1:{}:{}", event.position, event.graph_ordinal).as_bytes(),
     );
-    classify_in(owner.spec(), &mut graph);
+    culprit_model::deadlock::classify_retained_in(owner.spec(), &mut graph, scope);
     redact_in(&mut graph, owner.spec());
     Ok(graph)
 }
@@ -86,6 +98,23 @@ mod tests {
         let owner = roster.require(&crate::engine_ids::MSSQL).unwrap();
         let fixes = d.present_fixes(culprit_model::AdvicePresentation::granted_for(owner)).unwrap();
         assert!(fixes.iter().any(|(_, sql)| sql.as_ref().is_some_and(|sql| sql.contains("[shop]"))));
+
+        // A retained target may corroborate database scope, never the process-supplied name.
+        for scope in
+            [crate::MeasurementScope::Server, crate::MeasurementScope::Unknown, crate::MeasurementScope::Database]
+        {
+            culprit_model::deadlock::classify_retained_in(spec, &mut d, scope);
+            let fixes = d.present_fixes(culprit_model::AdvicePresentation::granted_for(owner)).unwrap();
+            let (_, sql) =
+                fixes.iter().find(|(fix, _)| fix.kind == Some(super::DeadlockFixKind::ReadCommittedSnapshot)).unwrap();
+            if scope == crate::MeasurementScope::Database {
+                let template = sql.as_deref().unwrap();
+                assert!(template.contains(culprit_model::SensitiveKind::DatabaseName.sql_placeholder()));
+                assert!(!template.contains("[shop]"));
+            } else {
+                assert!(sql.is_none());
+            }
+        }
     }
 
     #[test]
@@ -617,7 +646,9 @@ Both took a shared lock to read, then asked for an exclusive lock to write. A sh
             resources: graph.resources,
             pattern: graph.pattern,
         };
-        let project = |event: &crate::telemetry::DeadlockEvent| super::from_event("system_health", event, owner);
+        let project = |event: &crate::telemetry::DeadlockEvent| {
+            super::from_event("system_health", crate::MeasurementScope::Unknown, event, owner)
+        };
         let first = project(&event).unwrap();
         event.redact_in(owner.spec());
         let again = project(&event).unwrap();

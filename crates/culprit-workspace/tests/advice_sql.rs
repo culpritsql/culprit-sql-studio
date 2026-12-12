@@ -2117,7 +2117,12 @@ fn warehouse_deadlock_replay_routes_projected_deadlocks_through_redaction() {
         ],
         pattern: DeadlockPattern::KeyLookup,
     };
-    let projected = EvidenceService::project_deadlock_for_test("system_health", &mssql_event, mssql);
+    let projected = EvidenceService::project_deadlock_for_test(
+        "system_health",
+        culprit_model::MeasurementScope::Database,
+        &mssql_event,
+        mssql,
+    );
     assert_eq!(projected.advice_engine(), Some(&MSSQL));
     assert!(projected.processes.iter().all(|p| p.database.is_none() && p.login.is_none()));
     assert_eq!(projected.resources[0].object.as_deref(), Some("….dbo.orders"));
@@ -2176,7 +2181,12 @@ fn warehouse_deadlock_replay_routes_projected_deadlocks_through_redaction() {
         }],
         pattern: DeadlockPattern::Cycle,
     };
-    let mysql_projected = EvidenceService::project_deadlock_for_test("InnoDB status", &mysql_event, mysql);
+    let mysql_projected = EvidenceService::project_deadlock_for_test(
+        "InnoDB status",
+        culprit_model::MeasurementScope::Server,
+        &mysql_event,
+        mysql,
+    );
     assert_eq!(mysql_projected.advice_engine(), Some(&MYSQL));
     assert_eq!(mysql_projected.resources[0].object.as_deref(), Some("….orders"));
     assert_eq!(mysql_projected.processes[0].procedure.as_deref(), Some("….sp_replay"));

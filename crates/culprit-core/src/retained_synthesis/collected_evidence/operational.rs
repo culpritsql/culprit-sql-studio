@@ -279,7 +279,7 @@ fn populate_deadlocks(
     let mut deadlocks = Vec::new();
     for row in original.records() {
         let TelemetryRecord::Deadlock(event) = &row.row().record else { return Err(locate_error!(invalid())) };
-        let graph = crate::deadlock::from_event(&original.source().source, event, engine.owner())?;
+        let graph = crate::deadlock::from_capture(original.source(), event, engine.owner())?;
         deadlocks.push(graph);
     }
     deadlocks.sort_by(|a, b| b.at.cmp(&a.at));

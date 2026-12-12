@@ -556,6 +556,17 @@ fn row_level(kind: &str) -> bool {
 }
 
 pub fn classify_for(policy: DeadlockPolicy, deadlock: &mut Deadlock) {
+    let database = deadlock.processes.iter().find_map(|p| p.database.as_ref()).map(|name| {
+        crate::AdvicePart::sensitive(crate::SensitiveKind::DatabaseName, name, crate::AdviceIdentifierQuote::Strict)
+    });
+    classify_with_database(policy, deadlock, database);
+}
+
+pub(crate) fn classify_with_database(
+    policy: DeadlockPolicy,
+    deadlock: &mut Deadlock,
+    database: Option<crate::AdvicePart>,
+) {
     let d = &*deadlock;
     let objects: Vec<String> =
         d.resources.iter().filter_map(|r| r.object.clone()).collect::<BTreeSet<_>>().into_iter().collect();
@@ -735,7 +746,7 @@ pub fn classify_for(policy: DeadlockPolicy, deadlock: &mut Deadlock) {
                 None,
                 Some(DeadlockFixKind::SkipLookup),
             ),
-            rcsi(d, policy.rcsi_sql),
+            rcsi(database, policy.rcsi_sql),
         ],
         DeadlockPattern::KeyLookup => vec![fix_from_messages(
             Message::catalog(catalog_key!("core.deadlock.fix.primary_key.title"), &[]),
@@ -912,19 +923,21 @@ fn who_ran_what_message(d: &Deadlock) -> Option<Message> {
     ))
 }
 
-fn rcsi(d: &Deadlock, rcsi_sql: Option<(crate::AdviceFragment, crate::AdviceFragment)>) -> DeadlockFix {
-    let database = d.processes.iter().find_map(|p| p.database.clone());
+fn rcsi(
+    database: Option<crate::AdvicePart>,
+    rcsi_sql: Option<(crate::AdviceFragment, crate::AdviceFragment)>,
+) -> DeadlockFix {
     let title_msg = Message::catalog(catalog_key!("core.deadlock.fix.rcsi.title"), &[]);
     let detail_msg = Message::catalog(catalog_key!("core.deadlock.fix.rcsi.detail"), &[]);
     DeadlockFix {
         title: title_msg.render(),
         detail: detail_msg.render(),
         sql: database.zip(rcsi_sql).map(|(db, (prefix, suffix))| {
-            let mut b = crate::AdviceSql::builder();
-            b.fragment(prefix)
-                .sensitive(crate::SensitiveKind::DatabaseName, db, crate::AdviceIdentifierQuote::Strict)
-                .fragment(suffix);
-            b.build()
+            crate::AdviceSql::from_parts(vec![
+                crate::AdvicePart::fragment(prefix),
+                db,
+                crate::AdvicePart::fragment(suffix),
+            ])
         }),
         finding: Some(RCSI_FINDING.into()),
         kind: Some(DeadlockFixKind::ReadCommittedSnapshot),

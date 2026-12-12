@@ -568,7 +568,7 @@ fn deadlock_observation(
     else {
         return Err(locate_error!(invalid()));
     };
-    let graph = crate::deadlock::from_event(&original.source().source, event, engine.owner())?;
+    let graph = crate::deadlock::from_capture(original.source(), event, engine.owner())?;
     let mut actions = Vec::new();
     let target = culprit_model::AdvicePresentation::redacted_for(engine.owner());
     for (fix, sql) in graph.present_fixes(target)? {
