@@ -285,6 +285,16 @@ impl DurableFileDeduplicationStore {
         replacing: bool,
         announce: impl FnOnce(&str) -> io::Result<bool>,
     ) -> Result<Option<String>> {
+        self.commit_using(state, replacing, announce, durable_fs::replace_file)
+    }
+
+    pub(super) fn commit_using<'a>(
+        &'a self,
+        state: &DeduplicationState,
+        replacing: bool,
+        announce: impl FnOnce(&str) -> io::Result<bool>,
+        replace: impl FnOnce(&'a Path, &[u8]) -> io::Result<durable_fs::ReplacedFile<'a>>,
+    ) -> Result<Option<String>> {
         let preserve = |error: Error| if replacing { error.with_hint(t!("notify.store.preserved")) } else { error };
         let bytes = state.journal_bytes().map_err(preserve)?;
         let failed = |_| Error::internal(t!("notify.store.failed"));
@@ -294,8 +304,9 @@ impl DurableFileDeduplicationStore {
         } else {
             None
         };
-        let _ = std::fs::remove_file(self.state_path.with_file_name(".notify-dedup.json.new"));
-        let replaced = durable_fs::replace_file(&self.state_path, &bytes).map_err(failed).map_err(preserve)?;
+        // The atomic writer creates and removes its own exclusive temporary. A predictable legacy
+        // pathname cannot be assumed to belong to this journal.
+        let replaced = replace(&self.state_path, &bytes).map_err(failed).map_err(preserve)?;
         replaced
             .sync_parent()
             .map_err(failed)

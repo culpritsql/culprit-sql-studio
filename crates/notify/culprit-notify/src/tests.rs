@@ -778,13 +778,34 @@ fn failed_replacement_preserves_the_journal_without_a_discard_notice() {
     let path = dir.path().join("notify-dedup.json");
     let old = b"{}";
     std::fs::write(&path, old).unwrap();
-    std::fs::create_dir(dir.path().join(".notify-dedup.json.new")).unwrap();
     let candidate = store.load().unwrap();
     assert!(candidate.requires_replacement);
-    let error = store.commit_update(&candidate.state, true, |_| Ok(true)).unwrap_err();
+    let error = store
+        .commit_using(
+            &candidate.state,
+            true,
+            |_| Ok(true),
+            |destination, replacement| {
+                assert_eq!(destination, path);
+                assert!(!replacement.is_empty());
+                Err(std::io::ErrorKind::PermissionDenied.into())
+            },
+        )
+        .unwrap_err();
     assert_eq!(error.message, t!("notify.store.failed"));
     assert_eq!(error.hint, Some(t!("notify.store.preserved")));
     assert_eq!(std::fs::read(path).unwrap(), old);
+}
+
+#[test]
+fn a_journal_write_never_unlinks_a_preexisting_legacy_temp_name() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = DurableFileDeduplicationStore::open(dir.path(), &fixture_evaluator()).unwrap();
+    let unrelated = dir.path().join(".notify-dedup.json.new");
+    std::fs::write(&unrelated, b"other owner").unwrap();
+    store.save(&DeduplicationState::default()).unwrap();
+    assert_eq!(std::fs::read(unrelated).unwrap(), b"other owner");
+    assert!(!store.load().unwrap().requires_replacement);
 }
 
 #[test]
