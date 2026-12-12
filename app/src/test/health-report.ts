@@ -31,9 +31,9 @@ export function sharedSection(detail: SharedDetail): ReportSection {
   return { kind: "shared", header: detailHeader(detail.kind), detail };
 }
 
-/** Remove just one explanation while retaining the original observations and sibling sections. */
-export function removeDetail(report: Report, kind: NativeDetail["kind"] | SharedDetail["kind"]) {
-  report.sections = report.sections.filter((section) => !("detail" in section) || section.detail.kind !== kind);
+/** Removing explanations must retain the original observations and unrelated sections. */
+export function removeDetail(report: Report, ...kinds: (NativeDetail["kind"] | SharedDetail["kind"])[]) {
+  report.sections = report.sections.filter((section) => !("detail" in section) || !kinds.includes(section.detail.kind));
 }
 
 export function healthReportFixture(fields: DeepPartial<Report>): Report {

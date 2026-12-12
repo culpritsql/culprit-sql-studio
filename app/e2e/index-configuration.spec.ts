@@ -4,13 +4,13 @@ import { openConnection, waitForReport } from "./demo";
 
 async function setConfiguration(page: Page, mode: "health" | "schema") {
   await page.evaluate(async ({ storePath, fixturePath, mode }) => {
-    const { getState, setState } = await import(storePath) as typeof import("../src/lib/store");
+    const { getState, setState, sectionBody, setNative } = await import(storePath) as typeof import("./report-store");
     const { selectedIndexConfiguration } = await import(fixturePath) as typeof import("../src/test/index-configuration");
     const current = getState().report;
     if (current.status !== "ready") throw new Error("A settled report is required");
     const report = structuredClone(current.report);
     const { report: fixture, index: selected } = selectedIndexConfiguration();
-    const view = fixture.index_configuration[0]!;
+    const view = sectionBody(fixture, "native", "index-configuration")![0]!;
     const entry = view.entries[0]!;
     const index = report.snapshot.indexes[0]!;
     const native = selected.mssql!.configuration!;
@@ -25,13 +25,13 @@ async function setConfiguration(page: Page, mode: "health" | "schema") {
       }));
       view.observed_rows = view.presented_rows = view.entries.length;
     }
-    report.index_configuration = [view];
+    setNative(report, { kind: "index-configuration", body: [view] });
     report.snapshot.sources = [
       ...(report.snapshot.sources ?? []).filter((source) => source.source !== "indexes"),
       { source: "indexes", state: "partial", reason: null },
     ];
     setState({ report: { ...current, report }, view: mode === "schema" ? "schema" : "dashboard", advisor: false, schemaTable: `${index.schema}.${index.table}` });
-  }, { storePath: "/src/lib/store.ts", fixturePath: "/src/test/index-configuration.ts", mode });
+  }, { storePath: "/e2e/report-store.ts", fixturePath: "/src/test/index-configuration.ts", mode });
 }
 
 test("Health folds and pages parents, and preserves exact individual partition values on narrow screens", async ({ page }, info) => {

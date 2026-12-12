@@ -6,14 +6,14 @@ test("Health folds indexed views separately from table indexes and resets a with
   await openConnection(page, "mssql-demo");
   await waitForReport(page);
   await page.evaluate(async ({ storePath, fixturePath }) => {
-    const { getState, setState } = await import(storePath) as typeof import("../src/lib/store");
+    const { getState, setState, setNative } = await import(storePath) as typeof import("./report-store");
     const { indexedViewsReport } = await import(fixturePath) as typeof import("../src/test/indexed-views");
     const current = getState().report;
     if (current.status !== "ready") throw new Error("A settled report is required");
     const report = structuredClone(current.report);
-    report.indexed_views = [indexedViewsReport()];
+    setNative(report, { kind: "indexed-views", body: [indexedViewsReport()] });
     setState({ report: { ...current, report }, view: "dashboard", advisor: false });
-  }, { storePath: "/src/lib/store.ts", fixturePath: "/src/test/indexed-views.ts" });
+  }, { storePath: "/e2e/report-store.ts", fixturePath: "/src/test/indexed-views.ts" });
   await page.locator('[data-tile="health"]').click();
   const region = page.getByRole("region", { name: english["view.indexed_views.title"], exact: true });
   await expect(region).toBeVisible();
@@ -30,14 +30,15 @@ test("Health folds indexed views separately from table indexes and resets a with
   expect(await region.evaluate((node) => node.scrollWidth <= node.clientWidth + 1)).toBe(true);
   await page.screenshot({ path: info.outputPath("indexed-view-original-narrow.png") });
   await page.evaluate(async ({ storePath, reason, summary }) => {
-    const { getState, setState } = await import(storePath) as typeof import("../src/lib/store");
+    const { getState, setState, setScanId, sectionBody, setNative } = await import(storePath) as typeof import("./report-store");
     const current = getState().report;
     if (current.status !== "ready") throw new Error("A settled report is required");
     const report = structuredClone(current.report);
-    report.snapshot.id += "-withdrawn";
-    report.indexed_views = report.indexed_views.map((view) => ({ ...view, entries: [], context: null, native_index_rows: null, observed_index_rows: 0, observed_view_indexes: 0, source: { source: "indexes", state: "unavailable", reason: { text: reason } }, summary }));
+    setScanId(report, `${report.snapshot.id}-withdrawn`);
+    const views = sectionBody(report, "native", "indexed-views")!;
+    setNative(report, { kind: "indexed-views", body: views.map((view) => ({ ...view, entries: [], context: null, native_index_rows: null, observed_index_rows: 0, observed_view_indexes: 0, source: { source: "indexes", state: "unavailable", reason: { text: reason } }, summary })) });
     setState({ report: { ...current, report } });
-  }, { storePath: "/src/lib/store.ts", reason: english["view.indexed_views.sharing_withheld"], summary: english["view.indexed_views.unavailable"] });
+  }, { storePath: "/e2e/report-store.ts", reason: english["view.indexed_views.sharing_withheld"], summary: english["view.indexed_views.unavailable"] });
   await expect(region.getByText("reporting.Revenue · ix_revenue", { exact: true })).toHaveCount(0);
   await expect(region.getByText(english["view.indexed_views.unavailable"], { exact: true })).toBeVisible();
   await expect(region.locator("details[open]")).toHaveCount(0);

@@ -4,14 +4,14 @@ import { openConnection, waitForReport } from "./demo";
 
 async function setHistory(page: Page, withdrawn = false) {
   await page.evaluate(async ({ storePath, fixturePath, withdrawn }) => {
-    const { getState, setState } = await import(storePath) as typeof import("../src/lib/store");
+    const { getState, setState, setNative } = await import(storePath) as typeof import("./report-store");
     const { cdcHistoryCase, changeFeedHistoryCase } = await import(fixturePath) as typeof import("../src/test/change-capture");
     const current = getState().report;if (current.status !== "ready") throw new Error("A settled report is required");
     const report = structuredClone(current.report);
-    report.change_capture.cdc = [cdcHistoryCase(withdrawn ? "withdrawn" : "cdc_exact")];
-    report.change_capture.change_feed = withdrawn ? [] : [changeFeedHistoryCase("change_feed_many")];
+    setNative(report, { kind: "cdc", body: [cdcHistoryCase(withdrawn ? "withdrawn" : "cdc_exact")] });
+    setNative(report, { kind: "change-feed", body: withdrawn ? [] : [changeFeedHistoryCase("change_feed_many")] });
     setState({ report: { ...current, report } });
-  }, { storePath: "/src/lib/store.ts", fixturePath: "/src/test/change-capture.ts", withdrawn });
+  }, { storePath: "/e2e/report-store.ts", fixturePath: "/src/test/change-capture.ts", withdrawn });
 }
 
 test("independent original histories fold, page by keyboard and remain bounded on narrow screens", async ({ page }, info) => {

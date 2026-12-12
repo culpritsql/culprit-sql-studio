@@ -1,18 +1,17 @@
 import { expect, test, type Page } from "@playwright/test";
 import english from "../../locales/en.json" with { type: "json" };
-import type { State } from "../src/lib/store";
 import { openConnection, waitForReport } from "./demo";
 
 async function setStorage(page: Page, name: "file_census_large" | "file_census_unknown_basis" | "file_census_denied") {
   await page.evaluate(async ({ storePath, fixturePath, name }) => {
-    const { getState, setState } = await import(storePath) as { getState: () => State; setState: (patch: Partial<State>) => void };
+    const { getState, setState, setNative } = await import(storePath) as typeof import("./report-store");
     const { storageReport } = await import(fixturePath);
     const current = getState().report;
     if (current.status !== "ready") throw new Error("The original demo report must be settled");
     const report = structuredClone(current.report);
-    report.storage = storageReport(name);
+    setNative(report, { kind: "storage", body: storageReport(name) });
     setState({ report: { ...current, report } });
-  }, { storePath: "/src/lib/store.ts", fixturePath: "/src/test/storage.ts", name });
+  }, { storePath: "/e2e/report-store.ts", fixturePath: "/src/test/storage.ts", name });
 }
 
 test("original file census is folded, keyboard accessible, exact before row limits and resets on withdrawn quantities", async ({ page }, info) => {

@@ -6,14 +6,14 @@ test("original CPU and memory node sources fold and page independently with narr
   await openConnection(page, "mssql-demo");
   await waitForReport(page);
   await page.evaluate(async ({ storePath, fixturePath }) => {
-    const { getState, setState } = await import(storePath) as typeof import("../src/lib/store");
+    const { getState, setState, setNative } = await import(storePath) as typeof import("./report-store");
     const { numaNodeReport } = await import(fixturePath) as typeof import("../src/test/numa-nodes");
     const current = getState().report;
     if (current.status !== "ready") throw new Error("A settled report is required");
     const report = structuredClone(current.report);
-    report.numa_nodes = [numaNodeReport("numa_limited")];
+    setNative(report, { kind: "numa-nodes", body: [numaNodeReport("numa_limited")] });
     setState({ report: { ...current, report } });
-  }, { storePath: "/src/lib/store.ts", fixturePath: "/src/test/numa-nodes.ts" });
+  }, { storePath: "/e2e/report-store.ts", fixturePath: "/src/test/numa-nodes.ts" });
   await page.locator('[data-tile="health"]').click();
   const cpu = page.getByRole("region", { name: english["view.numa_nodes.cpu"], exact: true });
   const memory = page.getByRole("region", { name: english["view.numa_nodes.memory"], exact: true });

@@ -3,14 +3,13 @@ import english from "../../locales/en.json" with { type: "json" };
 import type { CompilerAdmissionReport } from "../src/gen/CompilerAdmissionReport";
 import type { CompilerAdmissionSnapshot } from "../src/gen/CompilerAdmissionSnapshot";
 import type { SourceOutcome } from "../src/gen/SourceOutcome";
-import type { State } from "../src/lib/store";
 import { compilerAdmissionEvidence, compilerAdmissionReport, compilerGateway, compilerWaiter, COMPILER_ADMISSION_SOURCE } from "../src/test/compiler-admission";
 import { openConnection, waitForReport } from "./demo";
 
 async function inject(page: Page, evidence: CompilerAdmissionSnapshot | null, view: CompilerAdmissionReport | null, source: SourceOutcome) {
   await waitForReport(page);
   await page.evaluate(async ({ path, evidence, view, source }) => {
-    const { getState, setState } = await import(path) as { getState: () => State; setState: (patch: Partial<State>) => void };
+    const { getState, setState, removeDetail, setNative } = await import(path) as typeof import("./report-store");
     const state = getState();
     if (state.report.status !== "ready") throw new Error("A ready report is required");
     const report = structuredClone(state.report.report);
@@ -21,9 +20,10 @@ async function inject(page: Page, evidence: CompilerAdmissionSnapshot | null, vi
       ...(evidence ? [{ source: evidence.source, scope: "database" as const, body: { kind: "engine" as const, data: { engine: "mssql" as const, fact: { kind: "compiler-admission" as const, data: evidence } } } }] : []),
     ];
     report.snapshot.sources = [source];
-    report.compiler_admission = view ?? undefined;
+    removeDetail(report, "compiler-admission");
+    if (view) setNative(report, { kind: "compiler-admission", body: view });
     setState({ report: { ...state.report, report } });
-  }, { path: "/src/lib/store.ts", evidence, view, source });
+  }, { path: "/e2e/report-store.ts", evidence, view, source });
 }
 
 test("compiler admission separates the affected actor from gateway context and keeps limits, paging and failures explicit", async ({ page }) => {

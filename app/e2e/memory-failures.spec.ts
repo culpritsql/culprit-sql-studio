@@ -79,9 +79,7 @@ async function injectMemory(page: Page, evidence: MemoryFailureSnapshot | null, 
     return report.status === "ready" && !report.scanning;
   }, "/src/lib/store.ts")).toBe(true);
   await page.evaluate(async ({ path, evidence, view, source }) => {
-    const { getState, setState } = await import(path) as {
-      getState: () => State; setState: (patch: Partial<State>) => void;
-    };
+    const { getState, setState, removeDetail, setNative } = await import(path) as typeof import("./report-store");
     const state = getState();
     if (state.report.status !== "ready") throw new Error("The fixture report must be loaded");
     const report = structuredClone(state.report.report);
@@ -89,9 +87,10 @@ async function injectMemory(page: Page, evidence: MemoryFailureSnapshot | null, 
     report.snapshot.resources = [];
     report.snapshot.observations = evidence ? [{ source: evidence.source, scope: "server", body: { kind: "engine", data: { engine: "mssql", fact: { kind: "memory-failures", data: evidence } } } }] : [];
     report.snapshot.sources = [source];
-    report.memory_failures = view ?? undefined;
+    removeDetail(report, "memory-failures");
+    if (view) setNative(report, { kind: "memory-failures", body: view });
     setState({ report: { ...state.report, report } });
-  }, { path: "/src/lib/store.ts", evidence, view, source });
+  }, { path: "/e2e/report-store.ts", evidence, view, source });
 }
 
 test("retained memory evidence stays compact and preserves native rows, clocks and opaque documents", async ({ page }, info) => {

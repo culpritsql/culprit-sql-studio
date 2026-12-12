@@ -4,15 +4,15 @@ import { openConnection, waitForReport } from "./demo";
 async function inject(page: Page, withheld = false) {
   await waitForReport(page);
   await page.evaluate(async ({ storePath, fixturePath, withheld, words }) => {
-    const { getState, setState } = await import(storePath) as typeof import("../src/lib/store");
+    const { getState, setState, setShared } = await import(storePath) as typeof import("./report-store");
     const { historicalAcquisition } = await import(fixturePath) as typeof import("../src/test/source-acquisitions");
     const current = getState().report;
     if (current.status !== "ready") throw new Error("The demo report must be ready");
     const report = structuredClone(current.report);
-    report.source_acquisitions = withheld ? [{ kind: "unavailable", reason: words["view.source_overhead.sharing_withheld"] }]
-      : Array.from({ length: 13 }, (_, index) => historicalAcquisition(index));
+    setShared(report, { kind: "source-acquisitions", body: withheld ? [{ kind: "unavailable", reason: words["view.source_overhead.sharing_withheld"] }]
+      : Array.from({ length: 13 }, (_, index) => historicalAcquisition(index)) });
     setState({ report: { ...current, report } });
-  }, { storePath: "/src/lib/store.ts", fixturePath: "/src/test/source-acquisitions.ts", withheld, words: english });
+  }, { storePath: "/e2e/report-store.ts", fixturePath: "/src/test/source-acquisitions.ts", withheld, words: english });
 }
 test("historical acquisition metadata is folded and paged independently of current scan scope", async ({ page }, info) => {
   await openConnection(page, "mssql-demo"); await inject(page);

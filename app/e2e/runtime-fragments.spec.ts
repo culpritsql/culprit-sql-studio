@@ -4,7 +4,7 @@ import { openConnection, waitForReport } from "./demo";
 
 async function setHistory(page: Page, unavailable: boolean) {
   await page.evaluate(async ({ storePath, runtimePath, waitsPath, unavailable, words }) => {
-    const { getState, setState } = await import(storePath) as typeof import("../src/lib/store");
+    const { getState, setState, setNative } = await import(storePath) as typeof import("./report-store");
     const { runtimeFragmentReport } = await import(runtimePath) as typeof import("../src/test/runtime-fragments");
     const { queryWaitFragmentReport } = await import(waitsPath) as typeof import("../src/test/query-wait-fragments");
     const current = getState().report;
@@ -21,11 +21,11 @@ async function setHistory(page: Page, unavailable: boolean) {
       runtime.source_reason = words["view.runtime_fragments.sharing_withheld"];
       runtime.limitations = [runtime.source_reason];
     }
-    report.runtime_fragments = runtime;
-    report.query_wait_fragments = queryWaitFragmentReport(1);
+    setNative(report, { kind: "runtime-fragments", body: runtime });
+    setNative(report, { kind: "query-wait-fragments", body: queryWaitFragmentReport(1) });
     setState({ report: { ...current, report } });
   }, {
-    storePath: "/src/lib/store.ts", runtimePath: "/src/test/runtime-fragments.ts",
+    storePath: "/e2e/report-store.ts", runtimePath: "/src/test/runtime-fragments.ts",
     waitsPath: "/src/test/query-wait-fragments.ts", unavailable, words: english,
   });
 }

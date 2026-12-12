@@ -50,8 +50,7 @@ export async function openFixtureWorkspace(unsupportedReport = false) {
   const snapshot = sample.snapshot;
   const table = { ...snapshot.tables[0]!, schema: "observed", name: "orders", storage: null, last_analyze: null };
   const report: Report = {
-    findings: [], locked: [], assessments: [], index_configuration: [], indexed_views: [], change_capture: {},
-    source_acquisitions: [], performance_counters: [],
+    findings: [], locked: [], assessments: [], sections: [],
     summary: { ...sample.summary, opportunities: 0, table_ddls: [] },
     snapshot: {
       ...snapshot, connection: name, server: {

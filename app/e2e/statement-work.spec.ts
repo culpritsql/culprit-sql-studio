@@ -2,25 +2,23 @@ import { expect, test, type Page } from "@playwright/test";
 import english from "../../locales/en.json" with { type: "json" };
 import type { StatementCounterSnapshot } from "../src/gen/StatementCounterSnapshot";
 import type { StatementWorkReport } from "../src/gen/StatementWorkReport";
-import type { State } from "../src/lib/store";
 import { statementEvidence, statementPoint, statementReport } from "../src/test/statement-work";
 import { openConnection, waitForReport } from "./demo";
 
 async function inject(page: Page, evidence: StatementCounterSnapshot, view: StatementWorkReport | null) {
   await waitForReport(page);
   await page.evaluate(async ({ path, evidence, view }) => {
-    const { getState, setState } = await import(path) as {
-      getState: () => State; setState: (patch: Partial<State>) => void;
-    };
+    const { getState, setState, removeDetail, setShared } = await import(path) as typeof import("./report-store");
     const state = getState();
     if (state.report.status !== "ready") throw new Error("A ready report is required");
     const report = structuredClone(state.report.report);
     report.snapshot.pressure = null;
     report.snapshot.resources = [];
     report.snapshot.observations = [...(report.snapshot.observations ?? []).filter((o) => o.body.kind !== "statement-work"), { source: evidence.source, scope: "database", body: { kind: "statement-work", data: evidence } }];
-    report.statement_work = view ?? undefined;
+    removeDetail(report, "statement-work");
+    if (view) setShared(report, { kind: "statement-work", body: view });
     setState({ report: { ...state.report, report } });
-  }, { path: "/src/lib/store.ts", evidence, view });
+  }, { path: "/e2e/report-store.ts", evidence, view });
 }
 
 test("statement outcomes stay folded and paged while preserving exact errors, measured zero and native context", async ({ page }, info) => {

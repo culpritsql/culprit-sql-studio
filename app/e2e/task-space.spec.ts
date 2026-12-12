@@ -16,7 +16,7 @@ async function inject(page: Page, evidence: TaskSpaceSnapshot | null, view: Task
     return report.status === "ready" && !report.scanning;
   }, "/src/lib/store.ts")).toBe(true);
   await page.evaluate(async ({ path, evidence, view, source }) => {
-    const { getState, setState } = await import(path) as { getState: () => State; setState: (patch: Partial<State>) => void };
+    const { getState, setState, removeDetail, setNative } = await import(path) as typeof import("./report-store");
     const state = getState();
     if (state.report.status !== "ready") throw new Error("A ready fixture report is required");
     const report = structuredClone(state.report.report);
@@ -26,14 +26,10 @@ async function inject(page: Page, evidence: TaskSpaceSnapshot | null, view: Task
     report.snapshot.resources = [];
     report.snapshot.observations = evidence ? [{ source: evidence.source, scope: "database", body: { kind: "engine", data: { engine: "mssql", fact: { kind: "task-space-read", data: evidence } } } }] : [];
     report.snapshot.sources = [source];
-    report.memory_failures = undefined;
-    report.native_failures = undefined;
-    report.request_memory = undefined;
-    report.session_memory = undefined;
-    report.page_waits = undefined;
-    report.task_space = view ?? undefined;
+    removeDetail(report, "memory-failures", "native-failures", "request-memory", "session-memory", "page-waits", "task-space");
+    if (view) setNative(report, { kind: "task-space", body: view });
     setState({ report: { ...state.report, report } });
-  }, { path: "/src/lib/store.ts", evidence, view, source });
+  }, { path: "/e2e/report-store.ts", evidence, view, source });
 }
 
 test("task tempdb counts retain exact native tuples and checked SQL context in collapsed bounded records", async ({ page }, info) => {

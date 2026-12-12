@@ -4,7 +4,7 @@ import { openConnection, waitForReport } from "./demo";
 
 async function setCatalog(page: Page, enabled: boolean | null) {
   await page.evaluate(async ({ path, enabled, words }) => {
-    const { getState, setState } = await import(path) as typeof import("../src/lib/store");
+    const { getState, setState, setNative } = await import(path) as typeof import("./report-store");
     const current = getState().report;
     if (current.status !== "ready") throw new Error("The owned demo report must be ready");
     const report = structuredClone(current.report);
@@ -21,7 +21,7 @@ async function setCatalog(page: Page, enabled: boolean | null) {
         },
       },
     };
-    report.table_full_text = {
+    setNative(report, { kind: "table-full-text", body: {
       title: words["view.table_full_text.title"], summary: "One owned catalog entry",
       source_state: "collected", source_reason: null,
       observed_from: null, observed_until: null, native_rows: null, observed_rows: 1,
@@ -35,9 +35,9 @@ async function setCatalog(page: Page, enabled: boolean | null) {
           value: 0, unit: "text", text: words[enabled ? "view.storage.yes" : "view.storage.no"],
         }],
       }],
-    };
+    } });
     setState({ report: { ...current, report }, view: "schema", advisor: false, schemaTable: `${table.schema}.${table.name}` });
-  }, { path: "/src/lib/store.ts", enabled, words: english });
+  }, { path: "/e2e/report-store.ts", enabled, words: english });
 }
 
 test("full-text details fold, support the keyboard and reset when native catalog values change", async ({ page }, info) => {

@@ -21,7 +21,7 @@ async function inject(page: Page, reads: CleanupSnapshot[], retention: Retention
     return report.status === "ready" && !report.scanning;
   }, "/src/lib/store.ts")).toBe(true);
   await page.evaluate(async ({ path, reads, pressure, view, sources }) => {
-    const { getState, setState } = await import(path) as { getState: () => State; setState: (patch: Partial<State>) => void };
+    const { getState, setState, removeDetail, setShared } = await import(path) as typeof import("./report-store");
     const state = getState();
     if (state.report.status !== "ready") throw new Error("A ready fixture report is required");
     const report = structuredClone(state.report.report);
@@ -33,16 +33,10 @@ async function inject(page: Page, reads: CleanupSnapshot[], retention: Retention
       scope: "database" as const,
       body: { kind: "engine" as const, data: { engine: "mssql" as const, fact: { kind: "cleanup" as const, data: read } } },
     }));
-    report.memory_failures = undefined;
-    report.native_failures = undefined;
-    report.request_memory = undefined;
-    report.session_memory = undefined;
-    report.page_waits = undefined;
-    report.task_space = undefined;
-    report.query_compilation = undefined;
-    report.cleanup = view ?? undefined;
+    removeDetail(report, "memory-failures", "native-failures", "request-memory", "session-memory", "page-waits", "task-space", "query-compilation", "cleanup");
+    if (view) setShared(report, { kind: "cleanup", body: view });
     setState({ report: { ...state.report, report } });
-  }, { path: "/src/lib/store.ts", reads, pressure: retention ? cleanupPressure(retention) : null, view, sources });
+  }, { path: "/e2e/report-store.ts", reads, pressure: retention ? cleanupPressure(retention) : null, view, sources });
 }
 
 test("native PVS cleanup counts and columns stay exact escaped and source-qualified in collapsed evidence", async ({ page }, info) => {

@@ -3,7 +3,6 @@ import english from "../../locales/en.json" with { type: "json" };
 import type { PageWaitReport } from "../src/gen/PageWaitReport";
 import type { PageWaitSnapshot } from "../src/views/mssql/facts";
 import type { SourceOutcome } from "../src/gen/SourceOutcome";
-import type { State } from "../src/lib/store";
 import { PAGE_AFTER, PAGE_BEFORE, PAGE_EARLIER, PAGE_FROM, PAGE_SOURCE, PAGE_UNTIL, pageEvidence, pageReport, pageTaskWait, pageWait, recordedPageIncident, recordedPageRequest } from "../src/test/page-waits";
 import { openConnection, waitForReport } from "./demo";
 
@@ -32,7 +31,7 @@ function fixture(): { evidence: PageWaitSnapshot; report: PageWaitReport } {
 async function inject(page: Page, evidence: PageWaitSnapshot | null, view: PageWaitReport | null, source: SourceOutcome) {
   await waitForReport(page);
   await page.evaluate(async ({ path, evidence, view, source }) => {
-    const { getState, setState } = await import(path) as { getState: () => State; setState: (patch: Partial<State>) => void };
+    const { getState, setState, removeDetail, setNative } = await import(path) as typeof import("./report-store");
     const state = getState();
     if (state.report.status !== "ready") throw new Error("A ready fixture report is required");
     const report = structuredClone(state.report.report);
@@ -42,13 +41,10 @@ async function inject(page: Page, evidence: PageWaitSnapshot | null, view: PageW
     report.snapshot.resources = [];
     report.snapshot.observations = evidence ? [{ source: evidence.source, scope: "database", body: { kind: "engine", data: { engine: "mssql", fact: { kind: "page-waits", data: evidence } } } }] : [];
     report.snapshot.sources = [source];
-    report.memory_failures = undefined;
-    report.native_failures = undefined;
-    report.request_memory = undefined;
-    report.session_memory = undefined;
-    report.page_waits = view ?? undefined;
+    removeDetail(report, "memory-failures", "native-failures", "request-memory", "session-memory", "page-waits");
+    if (view) setNative(report, { kind: "page-waits", body: view });
     setState({ report: { ...state.report, report } });
-  }, { path: "/src/lib/store.ts", evidence, view, source });
+  }, { path: "/e2e/report-store.ts", evidence, view, source });
 }
 
 test("recorded waits survive an empty current read with bounded lazy SQL and a fresh disclosure per payload", async ({ page }, info) => {

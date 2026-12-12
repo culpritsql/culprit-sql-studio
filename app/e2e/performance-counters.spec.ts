@@ -1,12 +1,11 @@
 import { expect, test, type Page } from "@playwright/test";
 import english from "../../locales/en.json" with { type: "json" };
-import type { State } from "../src/lib/store";
 import { openConnection, waitForReport } from "./demo";
 
 async function inject(page: Page, scenario: "shared" | "unavailable" | "both" = "shared") {
   await waitForReport(page);
   await page.evaluate(async ({ storePath, fixturePath, scenario, withheld }) => {
-    const { getState, setState } = await import(storePath) as { getState: () => State; setState: (patch: Partial<State>) => void };
+    const { getState, setState, copyDetail, sectionBody } = await import(storePath) as typeof import("./report-store");
     const { performanceCounterHealthReport, performanceCounterReport } = await import(fixturePath);
     const state = getState(); if (state.report.status !== "ready") throw new Error("A settled report is required");
     const report = structuredClone(state.report.report);
@@ -23,11 +22,11 @@ async function inject(page: Page, scenario: "shared" | "unavailable" | "both" = 
       selected.observed_observations = 0;
       selected.native_counter_rows = null;
       selected.missing_fields = [];
-      fixture.performance_counters.push(selected);
+      sectionBody(fixture, "native", "performance-counters")!.push(selected);
     }
-    report.performance_counters = fixture.performance_counters; report.snapshot.sources = fixture.snapshot.sources;
+    copyDetail(report, fixture, "performance-counters"); report.snapshot.sources = fixture.snapshot.sources;
     setState({ report: { ...state.report, report } });
-  }, { storePath: "/src/lib/store.ts", fixturePath: "/src/test/performance-counters.ts", scenario,
+  }, { storePath: "/e2e/report-store.ts", fixturePath: "/src/test/performance-counters.ts", scenario,
     withheld: english["view.performance_counters.sharing_withheld"] });
 }
 
