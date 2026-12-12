@@ -230,6 +230,30 @@ fn valid_read_proves_owner_scope_and_closed_clock_before_meaning() {
 }
 
 #[test]
+fn restored_health_samples_keep_native_time_and_close_at_the_settled_clock() {
+    use culprit_protocol::{ObservedSample, ObservedSourceId};
+
+    let minute = fixture().clock().unwrap().timestamp() - 60;
+    let original = database_capture(node_minute(minute, Some(0.0)).into());
+    let row = &original.rows[0];
+    let source = ObservedSourceId::new(row.source.as_str());
+    let sample = || ObservedSample { source: &source, key: &row.key, identity: None, window: None };
+    let restored =
+        Operational::bind_snapshot(original.description.clone(), [(sample(), Some(&row.row))], true).unwrap();
+    assert_eq!(restored.rows[0].observed_at.as_str(), UNTIL);
+    assert_eq!(restored.rows[0].row, row.row);
+    assert_eq!(restored.rows[0].key, row.key);
+    let frame = &original.description;
+    assert!(check_operational(&restored, &frame.target, &frame.partition, &roster()).is_ok());
+    assert!(Operational::bind_snapshot(frame.clone(), [(sample(), None)], true).is_err());
+    let repeated = [(sample(), Some(&row.row)), (sample(), Some(&row.row))];
+    assert!(Operational::bind_snapshot(frame.clone(), repeated, false).is_err());
+    let mut wrong = frame.clone();
+    wrong.source = SourceId::parse(CLICKHOUSE_NODE_SOURCE).unwrap();
+    assert!(Operational::bind_snapshot(wrong, [(sample(), Some(&row.row))], true).is_err());
+}
+
+#[test]
 fn original_scope_uses_only_the_source_declared_for_its_target() {
     let owner = fixture();
     let database = CollectionTarget::Database(owner.target("db.example.test", 8443));
@@ -412,6 +436,16 @@ fn the_recorded_request_must_match_its_typed_focus_before_it_is_interpreted() {
         table: None,
         earlier_request: None,
     };
+    let database = CollectionTarget::Database(target.clone());
+    assert!(focus.matches_capture(CLICKHOUSE_OPERATIONAL_SOURCE, &database, &SourcePartition::Target));
+    assert!(!focus.matches_capture(CLICKHOUSE_NODE_SOURCE, &database, &SourcePartition::Target));
+    let local =
+        SourcePartition::InstanceLocal { member: Some(fixture().node_identity()), epoch: Some("generation".into()) };
+    assert!(local.is_qualified());
+    assert!(!focus.matches_capture(CLICKHOUSE_OPERATIONAL_SOURCE, &database, &local));
+    let mut replacement = target.clone();
+    replacement.incarnation = Some("replacement-incarnation".into());
+    assert!(ReadScope::bind_operational(&replacement.into(), CLICKHOUSE_OPERATIONAL_SOURCE, Some(&focus)).is_err());
     let point = ClickHouseExecution {
         focus: focus.request.clone(),
         tables: vec![],

@@ -7,7 +7,7 @@ use culprit_model::{
 };
 use culprit_protocol::{
     CapturedRead, CollectionDescriptionFields, CollectionStop, CollectionTarget, EngineTypes, ObservationFrame,
-    SourcePartition,
+    ObservedSample, SourcePartition,
 };
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -25,6 +25,19 @@ pub enum ReadScope {
     ProcessList { request: Option<Box<ActivityKey>> },
 }
 
+impl ClickHouseInvestigation {
+    /// A recorded query belongs to its original database incarnation and coordinator.
+    pub fn matches_target(&self, target: &CollectionTarget) -> bool {
+        self.is_valid() && target.database() == Some(&self.target)
+    }
+
+    pub fn matches_capture(&self, source: &str, target: &CollectionTarget, partition: &SourcePartition) -> bool {
+        source == OperationalSource::Database.name()
+            && matches!(partition, SourcePartition::Target)
+            && self.matches_target(target)
+    }
+}
+
 impl ReadScope {
     /// Validate the stored source discriminator against the native type carried by the host.
     pub fn bind_operational(
@@ -35,7 +48,9 @@ impl ReadScope {
         let scope = match (target, focus) {
             (CollectionTarget::Shared(_), None) => Self::Node,
             (CollectionTarget::Database(_), None) => Self::Database,
-            (CollectionTarget::Database(_), Some(focus)) => Self::RecordedRequest { focus: Box::new(focus.clone()) },
+            (CollectionTarget::Database(_), Some(focus)) if focus.matches_target(target) => {
+                Self::RecordedRequest { focus: Box::new(focus.clone()) }
+            }
             _ => return Err(invalid_page()),
         };
         if scope.operational_source().map(OperationalSource::name) != Some(source) {
@@ -69,6 +84,31 @@ impl EngineTypes for Operational {
     type Scope = ReadScope;
     type Target = ReadScope;
     type Dataset = ClickHouseDataset;
+}
+
+impl Operational {
+    /// Restore the original acquisition clock, retaining each row's own native timestamps.
+    /// The caller still qualifies the complete read against its independently authenticated owner.
+    pub fn bind_snapshot<'a>(
+        description: CollectionDescriptionFields<ReadScope>,
+        observations: impl IntoIterator<Item = (ObservedSample<'a>, Option<&'a ClickHouseObservation>)>,
+        read_complete: bool,
+    ) -> Result<CapturedRead<Self>> {
+        description.validate()?;
+        check_operational_header(&description)?;
+        let ObservationFrame::Snapshot { observed_until, records, .. } = &description.observation else {
+            return Err(invalid_page());
+        };
+        let mut rows = Vec::new();
+        for (sample, point) in observations {
+            if rows.len() >= *records as usize {
+                return Err(invalid_page());
+            }
+            let point = point.ok_or_else(invalid_page)?;
+            rows.push(sample.bind(observed_until.clone(), point.clone()).map_err(|_| invalid_page())?);
+        }
+        Ok(CapturedRead::<Self> { description, rows, read_complete })
+    }
 }
 
 pub trait NativeRow: EngineOwners<EngineId> {
@@ -272,9 +312,7 @@ fn valid_scope(description: &Description) -> bool {
         (ReadScope::Database, CollectionTarget::Database(target), SourcePartition::Target) => {
             server_node(target).is_some()
         }
-        (ReadScope::RecordedRequest { focus }, CollectionTarget::Database(target), SourcePartition::Target) => {
-            focus.is_valid() && &focus.target == target
-        }
+        (ReadScope::RecordedRequest { focus }, target, SourcePartition::Target) => focus.matches_target(target),
         (
             ReadScope::Node,
             CollectionTarget::Shared(node),

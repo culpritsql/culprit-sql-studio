@@ -1,11 +1,10 @@
 use super::{
-    ClickHouseObservation, ClickhouseFact, CollectionDescription, CollectionStop, EngineFact, SnapshotDataset,
-    TelemetryRecord,
+    ClickHouseObservation, CollectionDescription, CollectionStop, EngineFact, SnapshotDataset, TelemetryRecord,
 };
 use crate::Result;
 use culprit_clickhouse_knowledge::reads::{self, NativeRow, Operational, QualifiedOperationalPoint, ReadScope};
 use culprit_model::SourceId;
-use culprit_protocol::{CapturedRead, CollectionDescriptionFields, ObservationFrame};
+use culprit_protocol::{CapturedRead, CollectionDescriptionFields};
 
 fn invalid() -> crate::Error {
     CollectionStop::InvalidPage.error()
@@ -15,9 +14,7 @@ fn description(source: &CollectionDescription) -> Result<CollectionDescriptionFi
     source.declared_snapshot(SnapshotDataset::Operational, |scope| {
         let focus = match scope {
             None => None,
-            Some(EngineFact::Clickhouse(ClickhouseFact::ClickHouseInvestigationScope { focus })) => {
-                Some(focus.as_ref())
-            }
+            Some(EngineFact::Clickhouse(fact)) => Some(fact.investigation().ok_or_else(invalid)?),
             Some(_) => return Err(invalid()),
         };
         let scope = ReadScope::bind_operational(&source.target, &source.source, focus)?;
@@ -95,16 +92,9 @@ fn capture_read<'a>(
     observations: impl IntoIterator<Item = &'a crate::Observation>,
     read_complete: bool,
 ) -> Result<CapturedRead<Operational>> {
-    let description = description(source)?;
-    let ObservationFrame::Snapshot { observed_until, .. } = &description.observation else {
-        return Err(invalid());
-    };
-    let mut rows = Vec::new();
-    for row in observations {
-        // Health samples use the completed acquisition clock. The native clocks remain in the row.
-        rows.push(
-            row.observed_sample().bind(observed_until.clone(), observation(row)?.clone()).map_err(|_| invalid())?,
-        );
-    }
-    Ok(CapturedRead::<Operational> { description, rows, read_complete })
+    Operational::bind_snapshot(
+        description(source)?,
+        observations.into_iter().map(|row| (row.observed_sample(), observation(row).ok())),
+        read_complete,
+    )
 }

@@ -43,11 +43,15 @@ impl ClickhouseFact {
         false
     }
 
-    pub fn investigation_key(&self) -> Result<Option<String>> {
+    pub fn investigation(&self) -> Option<&ClickHouseInvestigation> {
         match self {
-            Self::ClickHouseInvestigationScope { focus } => focus.key().map(Some),
-            _ => Ok(None),
+            Self::ClickHouseInvestigationScope { focus } => Some(focus.as_ref()),
+            Self::Observation(_) | Self::CurrentRequestWork(_) => None,
         }
+    }
+
+    pub fn investigation_key(&self) -> Result<Option<String>> {
+        self.investigation().map(ClickHouseInvestigation::key).transpose()
     }
 
     /// Publish only the validated focus digest alongside the host's public snapshot header.

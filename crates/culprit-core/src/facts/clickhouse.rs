@@ -69,12 +69,8 @@ impl CaptureEnvelope for ClickhouseFact {
     }
 
     fn snapshot_collection(&self, snapshot: &StateSnapshotDescription) -> TelemetryCollection {
-        match self {
-            ClickhouseFact::ClickHouseInvestigationScope { .. } => {
-                TelemetryCollection::Snapshot(SnapshotDataset::Operational)
-            }
-            _ => TelemetryCollection::Snapshot(snapshot.dataset),
-        }
+        let dataset = if self.investigation().is_some() { SnapshotDataset::Operational } else { snapshot.dataset };
+        TelemetryCollection::Snapshot(dataset)
     }
 
     fn scope_focus_key(&self) -> crate::Result<Option<String>> {
@@ -82,12 +78,9 @@ impl CaptureEnvelope for ClickhouseFact {
     }
 
     fn snapshot_scope_covers_request(&self, snapshot: &StateSnapshotDescription) -> bool {
-        match self {
-            ClickhouseFact::ClickHouseInvestigationScope { focus } => {
-                snapshot.is_valid() && snapshot.dataset == SnapshotDataset::Operational && focus.is_valid()
-            }
-            _ => false,
-        }
+        snapshot.dataset == SnapshotDataset::Operational
+            && snapshot.is_valid()
+            && self.investigation().is_some_and(ClickHouseInvestigation::is_valid)
     }
 
     fn scope_partition_is_consistent(
@@ -95,14 +88,10 @@ impl CaptureEnvelope for ClickhouseFact {
         source: &CollectionDescription,
         snapshot: &StateSnapshotDescription,
     ) -> bool {
-        match self {
-            ClickhouseFact::ClickHouseInvestigationScope { focus } => {
-                snapshot.dataset == SnapshotDataset::Operational
-                    && source.target.database() == Some(&focus.target)
-                    && source.is_partition_qualified()
-            }
-            _ => false,
-        }
+        snapshot.dataset == SnapshotDataset::Operational
+            && self
+                .investigation()
+                .is_some_and(|focus| focus.matches_capture(&source.source, &source.target, &source.partition))
     }
 
     fn matches_selection_scope(
@@ -111,62 +100,43 @@ impl CaptureEnvelope for ClickhouseFact {
         snapshot: &StateSnapshotDescription,
         request: &CollectionRequest,
     ) -> bool {
-        match (self, &request.selection) {
-            (
-                ClickhouseFact::ClickHouseInvestigationScope { focus },
-                CollectionSelection::Snapshot {
-                    dataset: SnapshotDataset::Operational,
-                    source: None,
-                    focus: None,
-                    target: Some(target),
-                    partition: None,
-                },
-            ) => matches!(
-                target.as_ref(),
-                EngineFact::Clickhouse(ClickhouseFact::ClickHouseInvestigationScope { focus: requested })
-                    if focus == requested
-                        && source.target == CollectionTarget::Database(requested.target.clone())
-                        && source.observation.covers_request()
-                        && snapshot.records <= request.budget.max_snapshot_rows
-            ),
-            _ => false,
-        }
+        let CollectionSelection::Snapshot {
+            dataset: SnapshotDataset::Operational,
+            source: None,
+            focus: None,
+            target: Some(target),
+            partition: None,
+        } = &request.selection
+        else {
+            return false;
+        };
+        let EngineFact::Clickhouse(requested) = target.as_ref() else { return false };
+        self.investigation().is_some_and(|focus| {
+            requested.investigation() == Some(focus)
+                && focus.matches_capture(&source.source, &source.target, &source.partition)
+        }) && source.observation.covers_request()
+            && snapshot.records <= request.budget.max_snapshot_rows
     }
 
     fn selection_recipe_kind(&self, dataset: SnapshotDataset) -> Option<FocusedRecipeKind> {
-        match (dataset, self) {
-            (SnapshotDataset::Operational, ClickhouseFact::ClickHouseInvestigationScope { .. }) => {
-                Some(FocusedRecipeKind::RecordedExecution)
-            }
-            _ => None,
-        }
+        self.is_recorded_execution_selection(dataset).then_some(FocusedRecipeKind::RecordedExecution)
     }
 
     fn is_valid_snapshot_selection(&self, subject: &CollectionSubject, dataset: SnapshotDataset) -> bool {
-        match (subject, dataset, self) {
-            (
-                CollectionSubject::Database,
-                SnapshotDataset::Operational,
-                ClickhouseFact::ClickHouseInvestigationScope { focus },
-            ) => focus.is_valid(),
-            _ => false,
-        }
+        dataset == SnapshotDataset::Operational
+            && matches!(subject, CollectionSubject::Database)
+            && self.investigation().is_some_and(ClickHouseInvestigation::is_valid)
     }
 
     fn is_recorded_execution_selection(&self, dataset: SnapshotDataset) -> bool {
-        dataset == SnapshotDataset::Operational && matches!(self, ClickhouseFact::ClickHouseInvestigationScope { .. })
+        dataset == SnapshotDataset::Operational && self.investigation().is_some()
     }
 
     fn matches_recorded_execution_scope(&self, dataset: SnapshotDataset, scope: &DiagnosticScope) -> bool {
-        match (dataset, self) {
-            (SnapshotDataset::Operational, ClickhouseFact::ClickHouseInvestigationScope { focus }) => {
-                focus.is_valid()
-                    && scope.target.database() == Some(&focus.target)
-                    && scope.recorded_execution_selector()
-                        == Some(RecipeSelector::Focused(FocusedRecipeKind::RecordedExecution))
-            }
-            _ => false,
-        }
+        dataset == SnapshotDataset::Operational
+            && self.investigation().is_some_and(|focus| focus.matches_target(&scope.target))
+            && scope.recorded_execution_selector()
+                == Some(RecipeSelector::Focused(FocusedRecipeKind::RecordedExecution))
     }
 
     fn fits_unscoped_operational_source(&self, source: &CollectionDescription) -> bool {
