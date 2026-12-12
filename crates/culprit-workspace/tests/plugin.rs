@@ -505,7 +505,10 @@ fn memory_clerk_read() -> culprit_core::telemetry::CapturedOperationalRead {
     CapturedOperationalRead::captured(description, capture, vec![], vec![], true).unwrap()
 }
 
-async fn scan_shared_resource_replay(engine: EngineId, evidence: SharedResourceEvidence) -> Box<culprit_core::Report> {
+async fn scan_shared_resource_replay(
+    engine: EngineId,
+    evidence: SharedResourceEvidence,
+) -> Result<Box<culprit_core::Report>> {
     let root = tempfile::tempdir().unwrap();
     let replay_engine = engine.clone();
     let registration = culprit_workspace::ProviderRegistration::new(
@@ -525,7 +528,6 @@ async fn scan_shared_resource_replay(engine: EngineId, evidence: SharedResourceE
         workspace.scan("shop", &options, operation).await
     })
     .await
-    .unwrap()
 }
 
 fn assert_shared_resource_fallbacks(snapshot: &Snapshot, expected: usize) {
@@ -551,23 +553,34 @@ fn assert_shared_resource_fallbacks(snapshot: &Snapshot, expected: usize) {
 
 #[tokio::test]
 async fn a_plugged_in_provider_can_answer_shared_resources_with_matching_typed_coverage() {
-    for (engine, count) in [(engine_ids::MSSQL, 0), (engine_ids::POSTGRES, 1)] {
-        let report = scan_shared_resource_replay(engine, SharedResourceEvidence::Instance).await;
-        let snapshot = &report.snapshot;
-        assert_shared_resource_fallbacks(snapshot, count);
-        assert!(snapshot.pressure.as_ref().unwrap().native.instance_resources.as_ref().unwrap().is_valid());
-        assert!(snapshot.source_outcome(culprit_core::telemetry::INSTANCE_RESOURCES_SOURCE).is_none());
-    }
+    let report = scan_shared_resource_replay(engine_ids::MSSQL, SharedResourceEvidence::Instance).await.unwrap();
+    let snapshot = &report.snapshot;
+    assert_shared_resource_fallbacks(snapshot, 0);
+    assert!(snapshot.pressure.as_ref().unwrap().native.instance_resources.as_ref().unwrap().is_valid());
+    assert!(snapshot.source_outcome(culprit_core::telemetry::INSTANCE_RESOURCES_SOURCE).is_none());
+}
+
+#[tokio::test]
+async fn a_plugged_in_provider_cannot_claim_another_engines_shared_resources() {
+    use culprit_core::{ErrorDetail, telemetry::CollectionStop};
+
+    // InstanceResourceRead is SQL Server evidence. The acquisition boundary rejects the
+    // mismatched native owner before the workspace can record any optional-source fallback.
+    let error = scan_shared_resource_replay(engine_ids::POSTGRES, SharedResourceEvidence::Instance).await.unwrap_err();
+    assert_eq!(error.detail, Some(ErrorDetail::CollectionStopped(CollectionStop::InvalidPage)));
+    let missing = scan_shared_resource_replay(engine_ids::POSTGRES, SharedResourceEvidence::None).await.unwrap();
+    assert_shared_resource_fallbacks(&missing.snapshot, 1);
+    assert!(missing.snapshot.source_outcome(culprit_core::telemetry::INSTANCE_RESOURCES_SOURCE).is_none());
 }
 
 #[tokio::test]
 async fn a_plugged_in_provider_can_answer_shared_resources_with_captured_memory_clerk_coverage() {
-    let report = scan_shared_resource_replay(engine_ids::MSSQL, SharedResourceEvidence::MemoryClerks).await;
+    let report = scan_shared_resource_replay(engine_ids::MSSQL, SharedResourceEvidence::MemoryClerks).await.unwrap();
     let snapshot = &report.snapshot;
     assert!(culprit_core::analysis::memory_clerks::explain_snapshot(snapshot).unwrap().is_some());
     assert!(snapshot.source_outcome(culprit_core::source_id::MEMORY_CLERKS).is_none());
     assert_shared_resource_fallbacks(snapshot, 0);
-    let no_read = scan_shared_resource_replay(engine_ids::MSSQL, SharedResourceEvidence::None).await;
+    let no_read = scan_shared_resource_replay(engine_ids::MSSQL, SharedResourceEvidence::None).await.unwrap();
     assert_shared_resource_fallbacks(&no_read.snapshot, 1);
 }
 
