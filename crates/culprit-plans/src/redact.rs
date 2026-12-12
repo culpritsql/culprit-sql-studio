@@ -332,6 +332,8 @@ fn redact_plan_for(plan: &Plan, policy: PlanRedaction) -> Plan {
     };
     {
         let f = &mut portable.facts;
+        f.statement_hints =
+            policy.plan.query_work.statement_hints(plan).filter(|hints| hints.maxdop_one || hints.forced_loop_join);
         f.flavor = f.flavor.as_deref().and_then(|v| policy.plan.declared_fact("flavor", v));
         f.server_version = f
             .server_version

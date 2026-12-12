@@ -7,7 +7,9 @@ mod apply;
 mod cte;
 mod derived;
 mod expressions;
+mod hints;
 mod options;
+pub(crate) use hints::statement_hints;
 mod projection;
 mod table_hints;
 

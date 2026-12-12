@@ -189,6 +189,7 @@ pub const DEADLOCK_RETRY_DETAIL: TextSpec =
     TextSpec { key: catalog_key!("core.deadlock.fix.retry.detail_code"), args: &[("code", "SQLSTATE 40P01")] };
 
 pub static QUERY_WORK: culprit_model::PlanQueryWork = culprit_model::PlanQueryWork {
+    inspect_hints: None,
     not_in: Some(culprit_model::PlanNotInWork {
         kind: culprit_model::NotInWorkKind::Subplan,
         repeated_nodes: not_in_subplans,

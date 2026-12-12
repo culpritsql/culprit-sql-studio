@@ -867,6 +867,7 @@ fn connection_churn_spec(server: ServerPolicyInput<'_>) -> Option<ConnectionChur
 }
 
 static QUERY_WORK: culprit_model::PlanQueryWork = culprit_model::PlanQueryWork {
+    inspect_hints: Some(crate::plan::sql::statement_hints),
     not_in: Some(culprit_model::PlanNotInWork {
         kind: culprit_model::NotInWorkKind::AntiJoin,
         repeated_nodes: not_in_spools,

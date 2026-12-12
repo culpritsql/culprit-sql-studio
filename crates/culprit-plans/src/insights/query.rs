@@ -202,6 +202,7 @@ pub(super) fn not_in(cx: &Cx) -> Vec<Draft> {
 }
 
 pub(super) fn nested_loops(cx: &Cx) -> Vec<Draft> {
+    let hinted = cx.input.policy().query_work().statement_hints(cx.plan).is_some_and(|hints| hints.forced_loop_join);
     let cross = cross_joins(cx);
     let not_in_ids: Vec<u32> = not_in(cx).iter().flat_map(|d| d.nodes.clone()).collect();
     let mut out = Vec::new();
@@ -269,10 +270,6 @@ pub(super) fn nested_loops(cx: &Cx) -> Vec<Draft> {
         let grammar = cx.input.policy().grammar();
         let outer_name = first_object_label(grammar, outer).unwrap_or_else(|| outer.op.clone());
         let inner_name = first_object_label(grammar, inner).unwrap_or_else(|| inner.op.clone());
-        let hinted = {
-            let s = cx.statement();
-            s.contains("loop join") || s.contains("option (loop")
-        };
         // The optimizer's choice stands unless the plan shows it was made on wrong numbers, or is forced, or each run
         // rereads much of a table: an accurate outer estimate means a loop was costed against a hash join and won.
         let expected = outer.est_rows_for_runs();

@@ -210,6 +210,24 @@ fn each_showplan_annotation_is_sufficient_to_claim_sql_server() {
 }
 
 #[test]
+fn captured_statement_hints_need_their_showplan_owner_and_corroborating_plan() {
+    let owner = crate::engine_ids::MSSQL;
+    let hints = culprit_model::plan::PlanStatementHints { maxdop_one: true, forced_loop_join: false };
+    assert_producer("statement hints", owner.clone(), |plan| {
+        plan.statement = Some("SELECT * FROM orders …".into());
+        plan.facts.parallelism_blocker = Some("MaxDOPSetToOne".into());
+        plan.facts.statement_hints = Some(hints);
+    });
+    let mut invalid = crate::plan::plan_fixture(owner);
+    invalid.facts.statement_hints = Some(hints);
+    invalid.statement = Some("SELECT * FROM orders …".into());
+    assert!(Plan::new(invalid.clone()).is_err(), "a hint cannot supply a missing native blocker");
+    invalid.facts.parallelism_blocker = Some("MaxDOPSetToOne".into());
+    invalid.statement = Some("SELECT * FROM orders OPTION (MAXDOP 2)".into());
+    assert!(Plan::new(invalid).is_err(), "a typed hint cannot override the recorded statement");
+}
+
+#[test]
 fn each_native_option_is_sufficient_to_claim_its_format_owner() {
     let empty = culprit_portable_roster::builtin_subset(&[]).unwrap();
     assert_eq!(empty.admit_value(&PlanFacts::default()), Ok(()));
