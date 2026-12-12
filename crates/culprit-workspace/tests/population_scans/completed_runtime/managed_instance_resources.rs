@@ -40,11 +40,11 @@ async fn selected_original_mi_history_settles_once_and_survives_source_free_save
             .is_none()
                 && report.sections.managed_instance_resources().is_none())
         );
-        let expected = serde_json::to_value(&result.requested.managed_instance_resources).unwrap();
+        let expected = serde_json::to_value(&result.requested.sections.managed_instance_resources()).unwrap();
         let id = result.requested.snapshot.id.clone();
         drop(captured);
         let replay = workspace.report_at("shop", &id).unwrap();
-        assert_eq!(serde_json::to_value(&replay.managed_instance_resources).unwrap(), expected);
+        assert_eq!(serde_json::to_value(&replay.sections.managed_instance_resources()).unwrap(), expected);
         assert_eq!(
             serde_json::to_value(culprit_workspace::reports::display(&replay)).unwrap()["managed_instance_resources"],
             expected
@@ -57,7 +57,7 @@ async fn selected_original_mi_history_settles_once_and_survives_source_free_save
         )
         .unwrap();
         let shared = culprit_core::analysis::analyze_admitted(shared, &[], roster, owner).unwrap();
-        let report = shared.operational.managed_instance_resources.unwrap();
+        let report = shared.sections.managed_instance_resources().unwrap();
         assert_eq!(report.source_state, SourceState::Unavailable);
         assert!(report.intervals.is_empty());
         assert!(report.native_rows.is_none() && report.observed_at.is_none());

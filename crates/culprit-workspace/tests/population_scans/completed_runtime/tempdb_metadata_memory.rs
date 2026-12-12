@@ -140,7 +140,8 @@ async fn sharing_withholds_indivisible_original_receipts_and_preserves_a_repeata
     assert!(
         culprit_core::analysis::analyze_admitted(shared.clone(), &[], roster, owner)
             .unwrap()
-            .tempdb_metadata_memory
+            .sections
+            .tempdb_metadata_memory()
             .is_none()
     );
     let again = culprit_core::redact::redact_snapshot_in(

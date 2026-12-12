@@ -95,7 +95,7 @@ async fn conflicting_selected_originals_refuse_and_sharing_withdraws_native_hist
         owner,
     )
     .unwrap();
-    let report = replay.query_wait_fragments.as_ref().unwrap();
+    let report = replay.sections.query_wait_fragments().unwrap();
     assert_eq!(report.source_state, SourceState::Unavailable);
     assert!(report.read.is_none() && report.description.is_none() && report.entries.is_empty());
     let twice =
@@ -153,8 +153,8 @@ async fn saved_runtime_and_wait_originals_coexist_with_independent_capture_clock
         owner,
     )
     .unwrap();
-    let native = replay.runtime_fragments.as_ref().unwrap();
-    let native_wait = replay.query_wait_fragments.as_ref().unwrap();
+    let native = replay.sections.runtime_fragments().unwrap();
+    let native_wait = replay.sections.query_wait_fragments().unwrap();
     assert_eq!(native.description.as_deref(), Some(&runtime_source));
     assert_eq!(native_wait.description.as_deref(), Some(&wait_source));
     assert_eq!(
@@ -172,14 +172,14 @@ async fn saved_runtime_and_wait_originals_coexist_with_independent_capture_clock
     let shared = culprit_core::analysis::analyze_admitted(shared, &[], &roster, owner).unwrap();
     for (state, empty, original) in [
         (
-            shared.runtime_fragments.as_ref().unwrap().source_state,
-            shared.runtime_fragments.as_ref().unwrap().entries.is_empty(),
-            shared.runtime_fragments.as_ref().unwrap().read.is_none(),
+            shared.sections.runtime_fragments().unwrap().source_state,
+            shared.sections.runtime_fragments().unwrap().entries.is_empty(),
+            shared.sections.runtime_fragments().unwrap().read.is_none(),
         ),
         (
-            shared.query_wait_fragments.as_ref().unwrap().source_state,
-            shared.query_wait_fragments.as_ref().unwrap().entries.is_empty(),
-            shared.query_wait_fragments.as_ref().unwrap().read.is_none(),
+            shared.sections.query_wait_fragments().unwrap().source_state,
+            shared.sections.query_wait_fragments().unwrap().entries.is_empty(),
+            shared.sections.query_wait_fragments().unwrap().read.is_none(),
         ),
     ] {
         assert_eq!(state, SourceState::Unavailable);

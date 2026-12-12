@@ -99,8 +99,8 @@ async fn scoped_counter_populations_attach_once_after_shutdown_and_replay_after_
         .await
         .unwrap();
         assert_original(&reports.requested, &source);
-        assert_eq!(reports.requested.performance_counters.len(), 2);
-        let shared = &reports.requested.performance_counters[0];
+        assert_eq!(reports.requested.sections.performance_counters().unwrap().len(), 2);
+        let shared = &reports.requested.sections.performance_counters().unwrap()[0];
         assert_eq!(shared.population, Population::SharedServer);
         assert_eq!(shared.native_database_id, None);
         assert_eq!(shared.native_counter_rows, Some(11));
@@ -130,7 +130,7 @@ async fn scoped_counter_populations_attach_once_after_shutdown_and_replay_after_
         assert_eq!(state.active.load(Ordering::SeqCst), 0);
         assert_eq!(state.acquisitions.load(Ordering::SeqCst), 1);
         let id = reports.requested.snapshot.id.clone();
-        let expected = serde_json::to_value(&reports.requested.performance_counters).unwrap();
+        let expected = serde_json::to_value(&reports.requested.sections.performance_counters().unwrap()).unwrap();
         drop(captured);
         let restored = workspace.report_at("shop", &id).unwrap();
         assert_original(&restored, &source);
@@ -266,9 +266,9 @@ async fn sharing_keeps_an_independent_typed_database_gap_and_the_shared_populati
     ));
     let reparsed: Snapshot = serde_json::from_slice(&serde_json::to_vec(&shared).unwrap()).unwrap();
     let replay = culprit_core::analysis::analyze_admitted(reparsed, &[], roster, owner).unwrap();
-    assert_eq!(replay.performance_counters.len(), 2);
-    assert_eq!(replay.performance_counters[0].population, Population::SharedServer);
-    assert_eq!(replay.performance_counters[0].source_state, Some(SourceState::Collected));
+    assert_eq!(replay.sections.performance_counters().unwrap().len(), 2);
+    assert_eq!(replay.sections.performance_counters().unwrap()[0].population, Population::SharedServer);
+    assert_eq!(replay.sections.performance_counters().unwrap()[0].source_state, Some(SourceState::Collected));
     assert_eq!(selected(&replay).population, Population::SelectedDatabase);
     assert_eq!(selected(&replay).source_state, Some(SourceState::Unavailable));
     assert!(selected(&replay).context.is_none() && selected(&replay).native_database_id.is_none());
@@ -386,8 +386,8 @@ async fn saved_common_inputs_replay_independently_of_selected_database_counters_
     )
     .unwrap();
     let replay = culprit_core::analysis::analyze_admitted(shared_snapshot, &[], roster, owner).unwrap();
-    assert!(replay.performance_counters[0].fields_withheld);
-    assert!(replay.performance_counters[0].entries.is_empty());
+    assert!(replay.sections.performance_counters().unwrap()[0].fields_withheld);
+    assert!(replay.sections.performance_counters().unwrap()[0].entries.is_empty());
     assert_eq!(selected(&replay).source_state, Some(SourceState::Unavailable));
     assert!(selected(&replay).entries.is_empty());
 }

@@ -52,8 +52,9 @@ async fn shared_native_errors_reuse_scan_diagnoses_without_provider_credentials_
             let owner = roster.require(&snapshot.server.engine).unwrap();
             culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
         }
-        .operational
-        .native_failures
+        .sections
+        .native_failures()
+        .cloned()
         .unwrap();
         expected.qualify_incident_input(&source);
         let fixture = Fixture::new(source.clone(), records.clone()).await;

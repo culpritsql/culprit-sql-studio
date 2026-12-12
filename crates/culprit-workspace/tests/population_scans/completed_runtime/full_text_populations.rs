@@ -39,7 +39,7 @@ async fn completed_full_text_original_attaches_only_after_scan_shutdown_and_repl
         let [RecordedOperationalRead::Captured { read }] = populations.as_slice() else { panic!() };
         assert_eq!(read.description, source);
         assert!(read.is_valid());
-        let reports = result.requested.full_text_populations.as_ref().unwrap();
+        let reports = result.requested.sections.full_text_populations().unwrap();
         assert_eq!(reports.len(), 1);
         assert_eq!(reports[0].original.as_ref().unwrap().context, read.context().unwrap());
         assert_eq!(reports[0].source.state, source.observation.snapshot().unwrap().sources[0].state);
@@ -51,11 +51,11 @@ async fn completed_full_text_original_attaches_only_after_scan_shutdown_and_repl
                 .all(|report| culprit_core::facts::mssql::full_text_populations(&report.snapshot).is_empty()
                     && report.sections.full_text_populations().is_none())
         );
-        let expected = serde_json::to_value(&result.requested.full_text_populations).unwrap();
+        let expected = serde_json::to_value(&result.requested.sections.full_text_populations()).unwrap();
         let id = result.requested.snapshot.id.clone();
         drop(captured);
         let replay = workspace.report_at("shop", &id).unwrap();
-        assert_eq!(serde_json::to_value(&replay.full_text_populations).unwrap(), expected);
+        assert_eq!(serde_json::to_value(&replay.sections.full_text_populations()).unwrap(), expected);
         assert_eq!(
             serde_json::to_value(culprit_workspace::reports::display(&replay)).unwrap()["full_text_populations"],
             expected
@@ -77,7 +77,7 @@ async fn imported_exact_repeats_and_late_same_identity_conflicts_follow_the_sing
     let roster = workspace.roster();
     let owner = roster.require(&culprit_core::engine_ids::MSSQL).unwrap();
     let replay = culprit_core::analysis::analyze_admitted(restored, &[], roster, owner).unwrap();
-    assert_eq!(replay.full_text_populations.as_ref().unwrap().len(), 1);
+    assert_eq!(replay.sections.full_text_populations().unwrap().len(), 1);
     assert_eq!(
         culprit_core::facts::mssql::full_text_populations(&replay.snapshot).len(),
         2,
@@ -101,7 +101,7 @@ async fn imported_exact_repeats_and_late_same_identity_conflicts_follow_the_sing
         owner,
     )
     .unwrap();
-    let reports = replay.full_text_populations.as_ref().unwrap();
+    let reports = replay.sections.full_text_populations().unwrap();
     assert_eq!(reports.len(), MAX_RECORDED_OPERATIONAL_READS + 1);
     assert!(
         reports
@@ -139,7 +139,7 @@ async fn sharing_and_wrong_connection_keep_explicit_original_withdrawal_without_
         owner,
     )
     .unwrap();
-    let [report] = replay.full_text_populations.as_deref().unwrap() else { panic!() };
+    let [report] = replay.sections.full_text_populations().unwrap() else { panic!() };
     assert!(report.original.is_none());
     assert!(report.native_rows.is_none());
     assert!(report.entries.is_empty());

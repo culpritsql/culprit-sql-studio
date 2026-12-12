@@ -359,7 +359,7 @@ async fn a_ready_original_capture_is_authenticated_before_one_normal_scan_and_su
         let selected =
             workspace.latest_population_report("shop", None, Some(&NativeIdentity::new(population))).unwrap().unwrap();
         assert!(culprit_core::facts::mssql::cached_runtime(&selected.snapshot).is_none());
-        assert!(selected.completed_spills.is_none());
+        assert!(selected.sections.completed_spills().is_none());
     }
 }
 
@@ -383,7 +383,7 @@ async fn the_population_api_attaches_a_partial_native_population_once_without_co
     let read = culprit_core::facts::mssql::cached_runtime(&reports.requested.snapshot).unwrap();
     assert!(read.read_complete);
     assert_eq!(read.description.observation.snapshot().unwrap().sources[0].state, SourceState::Partial);
-    let view = reports.requested.completed_spills.as_deref().unwrap();
+    let view = reports.requested.sections.completed_spills().unwrap();
     assert!(view.read_complete);
     assert_eq!(view.sources[0].state, SourceState::Partial);
     assert_eq!(reports.populations.len(), 2);

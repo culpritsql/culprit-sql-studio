@@ -97,7 +97,7 @@ async fn saved_history_is_independent_idempotent_conflict_checked_and_wholly_wit
     crate::scan::CapturedScanEvidence::managed_instance_resources(read.clone()).unwrap().attach(&mut snapshot).unwrap();
     crate::scan::CapturedScanEvidence::managed_instance_resources(read.clone()).unwrap().attach(&mut snapshot).unwrap();
     let analyzed = culprit_core::analysis::analyze_admitted(snapshot.clone(), &[], &roster, owner).unwrap();
-    assert_eq!(analyzed.managed_instance_resources.as_ref().unwrap().observed_rows, 1);
+    assert_eq!(analyzed.sections.managed_instance_resources().unwrap().observed_rows, 1);
     assert_eq!(
         culprit_core::facts::mssql::managed_instance_resources(&snapshot),
         Some(&RecordedManagedInstanceResourceRead::Captured { read: read.clone() })
@@ -112,7 +112,7 @@ async fn saved_history_is_independent_idempotent_conflict_checked_and_wholly_wit
         Some(RecordedManagedInstanceResourceRead::Unavailable { .. })
     ));
     let shared_report = culprit_core::analysis::analyze_admitted(shared.clone(), &[], &roster, owner).unwrap();
-    let history = shared_report.managed_instance_resources.as_ref().unwrap();
+    let history = shared_report.sections.managed_instance_resources().unwrap();
     assert!(history.intervals.is_empty());
     assert!(history.observed_at.is_none());
     assert_eq!(history.source_state, culprit_core::SourceState::Unavailable);

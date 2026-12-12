@@ -37,7 +37,7 @@ macro_rules! fixture {
                 if let Some(value) = ($convert)(value) {
                     let detail = $detail::$kind(value);
                     let origin = self.snapshot.section_origin().unwrap();
-                    self.sections.replace(detail.bind(origin).unwrap());
+                    self.sections.insert(detail.bind(origin).unwrap()).unwrap();
                 }
             }
         }
@@ -238,3 +238,5 @@ mutable_fixture!(
     performance_counters_mut,
     [crate::PerformanceCounterReport]
 );
+
+mutable_fixture!(Shared, SharedDetail, StatementWork, statement_work_mut, crate::StatementWorkReport);

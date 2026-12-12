@@ -231,7 +231,7 @@ fn empty_unavailable_and_missing_counter_reads_never_become_a_healthy_zero() {
 #[test]
 fn raw_carrier_admission_rejects_foreign_scope_duplicates_and_stale_derived_reports() {
     let mut foreign = data(1);
-    foreign.completed_spills = crate::explain_completed_spills(&foreign.snapshot).unwrap().map(Box::new);
+    foreign.set_completed_spills(crate::explain_completed_spills(&foreign.snapshot).unwrap().map(Box::new));
     let CollectionTarget::Database(database) =
         &mut culprit_core::facts::mssql::cached_runtime_mut(&mut foreign.snapshot).unwrap().description.target
     else {
@@ -242,7 +242,7 @@ fn raw_carrier_admission_rejects_foreign_scope_duplicates_and_stale_derived_repo
     let read = culprit_core::facts::mssql::cached_runtime_mut(&mut duplicate.snapshot).unwrap();
     read.observations[1] = read.observations[0].clone();
     let mut derived_only = data(1);
-    derived_only.completed_spills = crate::explain_completed_spills(&derived_only.snapshot).unwrap().map(Box::new);
+    derived_only.set_completed_spills(crate::explain_completed_spills(&derived_only.snapshot).unwrap().map(Box::new));
     culprit_core::facts::mssql::set_cached_runtime(&mut derived_only.snapshot, None);
     for input in [&foreign, &duplicate, &derived_only] {
         let value = compact(input);

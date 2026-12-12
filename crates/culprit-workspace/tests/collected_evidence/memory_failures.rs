@@ -62,8 +62,9 @@ async fn authenticated_memory_failures_reuse_scan_explanations_without_inventing
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     }
-    .operational
-    .memory_failures
+    .sections
+    .memory_failures()
+    .cloned()
     .unwrap();
     assert_eq!(
         expected.incident_input,
@@ -202,8 +203,9 @@ async fn custom_source_identity_keeps_authenticated_native_coverage_without_an_e
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     }
-    .operational
-    .memory_failures
+    .sections
+    .memory_failures()
+    .cloned()
     .unwrap();
     expected.qualify_incident_input(&source);
     let fixture = Fixture::new(source.clone(), records).await;

@@ -7,7 +7,7 @@
         "reason": null
       }
     ],
-    "format": 71,
+    "format": 72,
     "id": "20261011T120002.000Z",
     "connection": "mysql-section-fixture",
     "environment": "local",
@@ -78,59 +78,62 @@
     "index_counting": "",
     "foreign_key_indexes": []
   },
-  "job_section": {
-    "header": {
-      "id": "jobs",
-      "title": {
-        "text": "Scheduled events"
-      },
-      "provenance": {
-        "engine": "mysql",
-        "scan_id": "20261011T120002.000Z",
-        "database": {
-          "engine": "mysql",
-          "database": "shop",
-          "location": {
-            "kind": "server",
-            "host": "scheduler.example",
-            "port": 33306,
-            "instance": null
-          },
-          "incarnation": null
+  "sections": [
+    {
+      "kind": "jobs",
+      "header": {
+        "id": "jobs",
+        "title": {
+          "text": "Scheduled events"
         },
-        "taken_at": "2026-10-11T12:00:02Z"
+        "provenance": {
+          "engine": "mysql",
+          "scan_id": "20261011T120002.000Z",
+          "database": {
+            "engine": "mysql",
+            "database": "shop",
+            "location": {
+              "kind": "server",
+              "host": "scheduler.example",
+              "port": 33306,
+              "instance": null
+            },
+            "incarnation": null
+          },
+          "taken_at": "2026-10-11T12:00:02Z"
+        },
+        "status": "collected",
+        "sources": [
+          {
+            "source": "mysql-scheduled-events",
+            "state": "collected"
+          }
+        ],
+        "observed_rows": 1,
+        "unavailable_reasons": [],
+        "limitations": []
       },
-      "status": "collected",
-      "sources": [
+      "rows": [
         {
           "source": "mysql-scheduled-events",
-          "state": "collected"
+          "job_id": null,
+          "observation_key": "original-event",
+          "state": null,
+          "occurred_at": null,
+          "entry": {
+            "title": {
+              "text": "Recorded event"
+            },
+            "explanation": {
+              "text": "The event is recorded as enabled. This does not establish that it ran or succeeded."
+            },
+            "values": [],
+            "investigation": [],
+            "verification": []
+          },
+          "metrics": []
         }
-      ],
-      "observed_rows": 1,
-      "unavailable_reasons": [],
-      "limitations": []
-    },
-    "rows": [
-      {
-        "source": "mysql-scheduled-events",
-        "job_id": null,
-        "observation_key": "original-event",
-        "state": null,
-        "occurred_at": null,
-        "entry": {
-          "title": {
-            "text": "Recorded event"
-          },
-          "explanation": {
-            "text": "The event is recorded as enabled. This does not establish that it ran or succeeded."
-          },
-          "values": [],
-          "investigation": [],
-          "verification": []
-        },
-        "metrics": []
-      }
-    ]
-  }
+      ]
+    }
+  ]
 }

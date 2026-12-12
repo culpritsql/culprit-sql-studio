@@ -391,10 +391,10 @@ impl Pipeline {
             return Err(culprit_model::error_detail::DeliveryProblem::UnsupportedSchema.error());
         }
         if let Some(history) = jobs_report {
-            sections.replace(crate::SharedDetail::JobHistory(Box::new(history)).bind(snapshot.section_origin()?)?);
+            sections.insert(crate::SharedDetail::JobHistory(Box::new(history)).bind(snapshot.section_origin()?)?)?;
         }
         if let Some(jobs) = scan.jobs() {
-            sections.replace(crate::ReportSection::Jobs(Box::new(jobs.clone())));
+            sections.insert(crate::ReportSection::Jobs(Box::new(jobs.clone())))?;
         }
         for section in scan.sections() {
             sections.contribute(section.clone())?;

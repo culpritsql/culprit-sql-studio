@@ -215,6 +215,41 @@ mod tests {
     }
 
     #[test]
+    fn saved_sections_bind_identity_coverage_and_cardinality_before_admission() {
+        let roster = &culprit_portable_roster::builtin_roster();
+        let owner = roster.require(&crate::engine_ids::MSSQL).unwrap();
+        let snapshot = snapshot_with_placeholders(owner.id());
+        let report = super::super::Pipeline::builtin().run_admitted(snapshot, roster, owner).unwrap();
+        let wire = serde_json::to_value(report).unwrap();
+        let decode = |value| serde_json::from_value::<crate::Report>(value).unwrap();
+        crate::ResolvedReport::resolve(&decode(wire.clone()), roster).unwrap();
+        let sections = wire["sections"].as_array().unwrap();
+        let index = sections.iter().position(|s| s["header"]["id"] == "instance_resources").unwrap();
+        assert_eq!(sections[index]["header"]["status"], "unavailable");
+        assert!(sections[index]["header"]["observed_rows"].is_null());
+        for (field, invalid) in [
+            ("/header/id", serde_json::json!("storage")),
+            ("/header/status", serde_json::json!("collected")),
+            ("/header/observed_rows", serde_json::json!(0)),
+            ("/header/provenance/scan_id", serde_json::json!("another scan")),
+            ("/header/sources", serde_json::json!([])),
+        ] {
+            let mut altered = wire.clone();
+            *altered["sections"][index].pointer_mut(field).unwrap() = invalid;
+            assert!(crate::ResolvedReport::resolve(&decode(altered), roster).is_err(), "{field}");
+        }
+        let mut duplicate = wire.clone();
+        duplicate["sections"].as_array_mut().unwrap().push(sections[index].clone());
+        assert!(crate::ResolvedReport::resolve(&decode(duplicate), roster).is_err());
+        let mut missing = wire.clone();
+        missing.as_object_mut().unwrap().remove("sections");
+        assert!(serde_json::from_value::<crate::Report>(missing).is_err());
+        let mut unknown = wire;
+        unknown["sections"][index]["detail"]["kind"] = serde_json::json!("unknown-native-detail");
+        assert!(serde_json::from_value::<crate::Report>(unknown).is_err());
+    }
+
+    #[test]
     fn owned_source_placeholders_keep_their_unavailable_reports_byte_for_byte() {
         let full = culprit_portable_roster::builtin_roster();
         let owner = full.require(&crate::engine_ids::MSSQL).unwrap();

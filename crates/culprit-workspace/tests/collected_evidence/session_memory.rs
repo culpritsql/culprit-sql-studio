@@ -62,8 +62,9 @@ async fn authenticated_session_allocations_reuse_scan_views_without_an_allocatin
             let owner = roster.require(&snapshot.server.engine).unwrap();
             culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
         }
-        .operational
-        .session_memory
+        .sections
+        .session_memory()
+        .cloned()
         .unwrap();
         let fixture = Fixture::new(source.clone(), rows.clone()).await;
         let capture = fixture.read_families(&[EvidenceFamily::OperationalSamples]).await;

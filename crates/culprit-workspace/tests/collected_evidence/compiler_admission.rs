@@ -59,8 +59,9 @@ async fn authenticated_compiler_context_reuses_scan_explanation_and_keeps_exact_
     scan.bind_identity(database);
     let expected = culprit_core::analysis::analyze_admitted(scan, &[], &roster, owner)
         .unwrap()
-        .operational
-        .compiler_admission
+        .sections
+        .compiler_admission()
+        .cloned()
         .unwrap();
     let fixture = Fixture::new(source.clone(), records.clone()).await;
     let before = fixture.recovery_object_reads();
