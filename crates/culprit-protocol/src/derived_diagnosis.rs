@@ -10,6 +10,11 @@ use ts_rs::TS;
 
 use crate::{DiagnosticCaptureRef, DiagnosticEvidenceRef};
 
+mod description;
+mod evaluation;
+pub use description::DerivedDiagnosisDescription;
+pub use evaluation::{DerivedFindingAssessment, DerivedFindingEvaluations, DerivedFindingScope};
+
 pub const MAX_DERIVED_REFERENCES: usize = 256;
 pub const MAX_DERIVED_ROWS: usize = 4096;
 /// Bounds one redacted analytical row before the canonical destination envelope is added.

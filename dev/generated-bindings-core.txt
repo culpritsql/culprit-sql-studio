@@ -20,7 +20,7 @@ CapturedStreamRows.ts CatalogObjectRef.ts Category.ts CategoryCount.ts
 ChangeEvent.ts Changes.ts
 CleanupHolder.ts CleanupKind.ts
 CleanupSnapshot.ts
-CollectedAnalysisLimit.ts CollectedAnalysisLimitation.ts CollectedBackupHistoryAnalysis.ts
+CollectedBackupHistoryAnalysis.ts
 CollectedBlockingAnalysis.ts CollectedCacheEntryMemoryAnalysis.ts CollectedCachedPlanAnalysis.ts
 CollectedCdcAnalysis.ts CollectedChangeFeedAnalysis.ts CollectedCleanupAnalysis.ts
 CollectedColumnstoreRowgroupAnalysis.ts CollectedComparisonGap.ts CollectedCompilationAnalysis.ts
@@ -35,7 +35,7 @@ CollectedManagedInstanceResourceAnalysis.ts CollectedMemoryClerkAnalysis.ts
 CollectedMemoryParticipantsAnalysis.ts CollectedPageServerReadsAnalysis.ts CollectedPageTaskHolderAnalysis.ts
 CollectedPageWaitAnalysis.ts CollectedPageWaitWriterAnalysis.ts CollectedPerformanceCounterAnalysis.ts
 CollectedPoolSettingsAnalysis.ts CollectedQueryAnalysis.ts CollectedQueryAnalysisResult.ts
-CollectedQueryInput.ts CollectedQueryPopulation.ts CollectedQueryRuntimeTotals.ts
+CollectedQueryInput.ts CollectedQueryRuntimeTotals.ts
 CollectedQueryWindowAnalysis.ts CollectedReplicationAnalysis.ts CollectedRetainedFailureAnalysis.ts
 CollectedRuntimeDistributionAnalysis.ts CollectedRuntimeTimeTotal.ts CollectedSessionCensusAnalysis.ts
 CollectedSourceOverheadAnalysis.ts CollectedStatementGrantAnalysis.ts CollectedStatementWorkAnalysis.ts
@@ -68,8 +68,7 @@ DefinitionCoverage.ts
 DeliveryProblem.ts DerivedCaller.ts
 DerivedChange.ts
 DerivedDiagnosis.ts
-DerivedDiagnosisDescription.ts DerivedFinding.ts
-DerivedFindingAssessment.ts DerivedFindingEvaluations.ts DerivedFindingScope.ts
+DerivedFinding.ts
 DerivedIncident.ts DerivedIncidentMessages.ts DerivedIncidentQuery.ts
 DerivedQueryIdentity.ts
 DiagnosticAnalysisIssue.ts DiagnosticAnalysisStatus.ts DiagnosticAncestryRole.ts DiagnosticAttemptReceipt.ts

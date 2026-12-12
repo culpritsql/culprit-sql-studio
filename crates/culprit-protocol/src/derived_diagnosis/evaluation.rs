@@ -1,15 +1,21 @@
 //! Compact evaluation survives zero findings for native query populations and ordinary configuration inputs.
 use super::{
-    BTreeSet, DerivedCheckEvaluation, DerivedInputReference, DerivedInputRole, Deserialize, MAX_DERIVED_CHECK_STATES,
-    MAX_DERIVED_EVALUATION_BYTES, MAX_DERIVED_RECORD_BYTES, MAX_DERIVED_ROWS, Serialize, TS, label,
+    DerivedInputReference, MAX_DERIVED_CHECK_STATES, MAX_DERIVED_EVALUATION_BYTES, MAX_DERIVED_RECORD_BYTES,
+    MAX_DERIVED_ROWS,
 };
-use crate::collected_analysis::{CollectedAnalysisLimit, CollectedQueryPopulation};
+use culprit_model::derived_diagnosis::{
+    CollectedAnalysisLimit, CollectedQueryPopulation, DerivedCheckEvaluation, DerivedInputRole,
+    valid_derived_label as label,
+};
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
+use ts_rs::TS;
 
 /// The captured input assessed by the installed checks; settings never impersonate query history.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model)]
 pub enum DerivedFindingScope {
     QueryHistory {
         population: CollectedQueryPopulation,
@@ -25,8 +31,8 @@ pub enum DerivedFindingScope {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model)]
 pub struct DerivedFindingAssessment {
     /// Position in the description's authenticated capture inputs.
     pub input: u16,
@@ -40,8 +46,8 @@ pub struct DerivedFindingAssessment {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model)]
 pub struct DerivedFindingEvaluations {
     pub checks: Vec<DerivedCheckEvaluation>,
     pub assessments: Vec<DerivedFindingAssessment>,
@@ -96,6 +102,6 @@ impl DerivedFindingEvaluations {
                     .len()
                     == assessment.checks.len()
                 && serde_json::to_vec(&(assessment.input, &assessment.scope)).is_ok_and(|key| scopes.insert(key))
-        }) && crate::serialization::json_size(self, MAX_DERIVED_EVALUATION_BYTES).is_ok()
+        }) && culprit_model::plan::json_size(self, MAX_DERIVED_EVALUATION_BYTES).is_ok()
     }
 }
