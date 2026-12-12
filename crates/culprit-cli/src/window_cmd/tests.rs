@@ -1,5 +1,5 @@
 use super::*;
-use crate::{Cli, Command};
+use crate::{Cli, Command, arguments::parse_cursor};
 use clap::Parser;
 #[test]
 fn ordinary_archive_window_accepts_only_resource_time_and_config_and_makes_full_workload_explicit() {
