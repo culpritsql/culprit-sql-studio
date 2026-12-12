@@ -238,6 +238,7 @@ static CONNECTION: ConnectionProfile = ConnectionProfile {
     read_safety: &READ_SAFETY,
 };
 
+#[cfg(feature = "native-profile")]
 fn keeps_deadlock_collection_sentence(line: &str) -> bool {
     line == t!("provider.mssql.deadlocks.configured_file_unavailable")
         || line == t!("provider.mssql.deadlocks.configured_file_recent")
@@ -277,7 +278,11 @@ pub(crate) static PLAN: PlanProfile = PlanProfile {
         args: &[("error", "1205")],
     }),
     deadlock_limitation: None,
+    #[cfg(feature = "native-profile")]
     keeps_deadlock_collection_sentence,
+    // Standalone plan parsing has no collector to vouch for a source note.
+    #[cfg(not(feature = "native-profile"))]
+    keeps_deadlock_collection_sentence: |_| false,
     dialect: &Mssql,
     parent_advice_kinds: &[],
     table_dialects: &[],

@@ -1,7 +1,7 @@
 //! Parse saved SQL Server graphs and native event envelopes without I/O.
 use culprit_model::{
     Error, Result,
-    deadlock::{Deadlock, DeadlockPolicy, DeadlockProcess, DeadlockResource, LockHolder, classify_for, redact_in},
+    deadlock::{Deadlock, DeadlockPolicy, DeadlockProcess, DeadlockResource, LockHolder, classify_for, redact_for},
     message, t,
 };
 
@@ -220,7 +220,7 @@ fn classify(deadlock: &mut Deadlock) {
 }
 
 pub(super) fn redact(deadlock: &mut Deadlock) {
-    redact_in(deadlock, &crate::PROFILE);
+    redact_for(&crate::PROFILE, deadlock);
 }
 
 #[cfg(test)]
