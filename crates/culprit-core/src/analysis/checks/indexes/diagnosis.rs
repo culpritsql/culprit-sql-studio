@@ -71,7 +71,7 @@ pub(super) fn catalog_contribution(
             layouts: snapshot.indexes.iter().map(layout).collect(),
             catalog_available: crate::analysis::evidence::index_catalog_in(snapshot, access).is_none(),
             usage: usage(snapshot, access.profile()),
-            period: super::wording::CounterPeriod::from_snapshot(snapshot, access).portable(),
+            period: crate::analysis::support::counter_period_in(snapshot, access),
             rate_days,
             describe_rate: rate_days
                 .is_some_and(|days| super::counters_measure_a_day_in(snapshot, days, access.profile())),

@@ -1,63 +1,7 @@
 //! Narrow wording inputs for index advice shared with the index advisor.
 
-use crate::analysis::support::{counter_days, counters_may_be_reset_in, days_between};
-use crate::{EngineAccess, SnapshotDraft as Snapshot};
-use culprit_model::i18n::CatalogKey;
-use culprit_model::key;
+use crate::SnapshotDraft as Snapshot;
 
-#[derive(Clone, Copy)]
-pub(crate) struct CounterPeriod {
-    start: CatalogKey<'static>,
-    days: Option<f64>,
-}
-
-impl CounterPeriod {
-    pub fn from_snapshot(snapshot: &Snapshot, access: EngineAccess) -> Self {
-        use crate::engines::CounterResetBasis;
-        let profile = access.profile();
-        let days = counter_days(snapshot);
-        let start =
-            profile.server_policy(&snapshot.server).ok().and_then(|policy| profile.unknown_counter_start_key(policy));
-        if let Some(start) = start.filter(|key| days.is_none() || *key == key!("support.since.userstat")) {
-            return Self { start, days: None };
-        }
-        if counters_may_be_reset_in(snapshot, profile) {
-            return Self { start: key!("support.since.performance_schema"), days: None };
-        }
-        let hours = snapshot.pressure.as_ref().and_then(|pressure| pressure.uptime_hours);
-        let reset = match profile.counter_reset_basis() {
-            CounterResetBasis::AlwaysResetTimestamp => hours.is_some(),
-            CounterResetBasis::CompareWithServerStart => snapshot
-                .server
-                .started_at
-                .as_deref()
-                .and_then(|started| days_between(started, &snapshot.taken_at))
-                .zip(hours)
-                .is_some_and(|(elapsed, hours)| (elapsed * 24.0 - hours).abs() > 0.1),
-            CounterResetBasis::ServerRestart => false,
-        };
-        let start = match (days, reset) {
-            (None, _) => key!("support.since.unknown"),
-            (Some(_), true) => key!("support.since.reset"),
-            (Some(_), false) => key!("support.since.restart"),
-        };
-        Self { start, days }
-    }
-
-    pub fn portable(self) -> culprit_checks::indexes::CounterPeriod {
-        culprit_checks::indexes::CounterPeriod { start: self.start, days: self.days }
-    }
-
-    pub fn say(self) -> String {
-        self.portable().say()
-    }
-
-    pub fn how_many(self, total: f64, days: f64, noun: &str, per_day: bool) -> String {
-        self.portable().how_many(total, days, noun, per_day)
-    }
-}
-
-#[cfg(test)]
 pub(crate) fn between_scans(snapshot: &Snapshot) -> culprit_checks::indexes::wording::BetweenScans {
     use culprit_checks::indexes::wording::BetweenScans;
     BetweenScans::new(snapshot.workload.as_ref().filter(|w| !w.is_windowed()).map(|w| w.source_message()))
@@ -65,7 +9,8 @@ pub(crate) fn between_scans(snapshot: &Snapshot) -> culprit_checks::indexes::wor
 
 #[cfg(test)]
 mod tests {
-    use super::{CounterPeriod, Snapshot, key};
+    use super::Snapshot;
+    use culprit_model::key;
 
     #[test]
     fn counter_recipes_preserve_period_wording_on_the_three_catalog_sources() {
@@ -76,7 +21,7 @@ mod tests {
         ] {
             let snapshot: Snapshot = serde_json::from_str(fixture).unwrap();
             let access = crate::analysis::test_engine_access(&snapshot);
-            let period = CounterPeriod::from_snapshot(&snapshot, access);
+            let period = crate::analysis::support::counter_period_in(&snapshot, access);
             assert_eq!(period.say(), crate::analysis::support::since_phrase_in(&snapshot, access));
             for days in [0.25, 2.0] {
                 for count in [0.0, 2048.0] {

@@ -1,7 +1,6 @@
 //! Bind the qualified counter window to the SQL Server owner's heap diagnosis.
 
 use crate::Finding;
-use crate::analysis::checks::indexes::wording::CounterPeriod;
 use crate::analysis::evidence::{Requirement as Evidence, TableMeasure};
 use crate::analysis::support::{counter_days_for_rate, counters_measure_a_day_in};
 use culprit_check_kit::{Contributed, Scan};
@@ -33,7 +32,7 @@ pub(crate) fn bind(source: crate::ResolvedSnapshot<'_>, base: &SnapshotBase) -> 
     let access = crate::EngineAccess::admitted(source.engine());
     let rate_days = counter_days_for_rate(snapshot);
     let window = HeapCounterWindow {
-        counted: CounterPeriod::from_snapshot(snapshot, access).portable(),
+        counted: crate::analysis::support::counter_period_in(snapshot, access),
         rate_days,
         describe_rate: rate_days.is_some_and(|days| counters_measure_a_day_in(snapshot, days, access.profile())),
     };

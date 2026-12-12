@@ -334,7 +334,7 @@ pub(crate) fn index_write_cost(
     let profile = access.profile();
     Some(IndexWriteCost::observed(
         format!("{schema}.{table}"),
-        wording::CounterPeriod::from_snapshot(snapshot, access).portable(),
+        crate::analysis::support::counter_period_in(snapshot, access),
         writes,
         days,
         watched_long_enough_in(snapshot, profile),

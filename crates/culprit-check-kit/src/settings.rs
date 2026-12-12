@@ -42,7 +42,9 @@ pub fn settings_change(server: &ServerInfo, changes: &[(&str, SettingValue<'_>)]
     // On a managed service a setting kept per database is set with SQL, the others in the platform's control: one
     // sentence can't say both, so each says its own.
     let per_database = server.platform().is_some_and(|p| p.settings_control().is_some())
-        && changes.iter().any(|(n, v)| profile.server_policy(server).ok().and_then(|policy| profile.database_setting_value(policy, n, v)).is_some());
+        && changes.iter().any(|(n, v)| {
+            profile.server_policy(server).ok().and_then(|policy| profile.database_setting_value(policy, n, v)).is_some()
+        });
     if per_database {
         let how: Vec<String> = each.into_iter().map(|c| c.how).collect();
         return SettingChange { how: how.join(" "), sql };
@@ -122,22 +124,22 @@ impl CounterClock {
         Self::Known { days, reset }
     }
 
-    pub fn words(self) -> String {
-        match self {
-            Self::Owner(key) => culprit_model::i18n::t(key, &[]),
-            Self::PerformanceSchema => t!("support.since.performance_schema"),
-            Self::Unknown => t!("support.since.unknown"),
+    pub fn period(self) -> crate::counter_period::CounterPeriod {
+        use culprit_model::key;
+        let (start, days) = match self {
+            Self::Owner(key) => (key, None),
+            Self::PerformanceSchema => (key!("support.since.performance_schema"), None),
+            Self::Unknown => (key!("support.since.unknown"), None),
             Self::Known { days, reset } => {
-                let since = if reset { t!("support.since.reset") } else { t!("support.since.restart") };
-                if days >= 2.0 {
-                    t!("support.since.days", days = format::days_counted(days), since = since)
-                } else if days * 24.0 < 1.0 {
-                    t!("support.since.minutes", n = (days * 24.0 * 60.0).round().max(1.0), since = since)
-                } else {
-                    t!("support.since.hours", n = (days * 24.0).round(), since = since)
-                }
+                let key = if reset { key!("support.since.reset") } else { key!("support.since.restart") };
+                (key, Some(days))
             }
-        }
+        };
+        crate::counter_period::CounterPeriod { start, days }
+    }
+
+    pub fn words(self) -> String {
+        self.period().say()
     }
 }
 
@@ -195,25 +197,6 @@ pub fn since_phrase<P, C, V, W, T>(
     profile: &Profile,
 ) -> String {
     CounterClock::observed(server, workload, uptime_hours, taken_at, profile).words()
-}
-
-pub fn how_many<P, C, V, W, T>(
-    server: &ServerInfo,
-    workload: Option<&Workload<P, C, V, W, T>>,
-    uptime_hours: Option<f64>,
-    taken_at: &str,
-    total: f64,
-    days: f64,
-    noun: &str,
-    profile: &Profile,
-) -> String {
-    if counters_measure_a_day(server, workload, days, profile) {
-        let per_day = total / days;
-        t!("common.how_many.per_day", count = format::count(per_day), noun = counted(noun, per_day.round()))
-    } else {
-        let since = since_phrase(server, workload, uptime_hours, taken_at, profile);
-        t!("common.how_many.since", count = format::count(total), noun = counted(noun, total), since = since)
-    }
 }
 
 pub fn days_between(from: &str, to: &str) -> Option<f64> {
@@ -313,6 +296,23 @@ pub fn watched_long_enough<'a, P, C, V, W, T>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn counter_period_only_includes_a_duration_for_a_measured_start() {
+        use culprit_model::key;
+        let owner = key!("support.since.userstat");
+        for (clock, expected_start, expected_days) in [
+            (CounterClock::Unknown, key!("support.since.unknown"), None),
+            (CounterClock::PerformanceSchema, key!("support.since.performance_schema"), None),
+            (CounterClock::Owner(owner), owner, None),
+            (CounterClock::Known { days: 0.25, reset: true }, key!("support.since.reset"), Some(0.25)),
+            (CounterClock::Known { days: 2.0, reset: false }, key!("support.since.restart"), Some(2.0)),
+        ] {
+            let period = clock.period();
+            assert_eq!(period.start, expected_start);
+            assert_eq!(period.days, expected_days);
+        }
+    }
 
     #[test]
     fn epoch_parsing_handles_offsets() {

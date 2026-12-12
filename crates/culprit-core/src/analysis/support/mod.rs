@@ -258,16 +258,22 @@ pub fn counter_days(snapshot: &Snapshot) -> Option<f64> {
 }
 
 pub fn how_many_in(snapshot: &Snapshot, total: f64, days: f64, noun: &str, engine: crate::EngineAccess) -> String {
-    culprit_check_kit::settings::how_many(
+    let per_day = counters_measure_a_day_in(snapshot, days, engine.profile());
+    counter_period_in(snapshot, engine).how_many(total, days, noun, per_day)
+}
+
+pub(crate) fn counter_period_in(
+    snapshot: &Snapshot,
+    engine: crate::EngineAccess,
+) -> culprit_check_kit::counter_period::CounterPeriod {
+    culprit_check_kit::settings::CounterClock::observed(
         &snapshot.server,
         snapshot.workload.as_ref(),
         snapshot.pressure.as_ref().and_then(|p| p.uptime_hours),
         &snapshot.taken_at,
-        total,
-        days,
-        noun,
         engine.profile(),
     )
+    .period()
 }
 
 pub fn counters_measure_a_day_in(snapshot: &Snapshot, days: f64, profile: &crate::Profile) -> bool {

@@ -4,7 +4,7 @@ use super::{
     mentions_word, query_impact, scan_groups_in, severity_for_statement_share,
 };
 use crate::SnapshotDraft as Snapshot;
-use crate::analysis::checks::indexes::{IndexWriteCost, index_write_cost, wording::CounterPeriod};
+use crate::analysis::checks::indexes::{IndexWriteCost, index_write_cost};
 use crate::analysis::evidence::Requirement as Evidence;
 use crate::analysis::support::{check_monitoring_query, check_queries_touching, query_handle_of};
 use culprit_checks::indexes::scan_heavy as portable;
@@ -59,7 +59,7 @@ pub(crate) fn bind<'a>(
     let reading = culprit_check_kit::Contributed::new(
         origin,
         portable::CounterReading {
-            period: CounterPeriod::from_snapshot(snapshot, access).portable(),
+            period: crate::analysis::support::counter_period_in(snapshot, access),
             days,
             say_per_day: days.is_some_and(|days| counters_measure_a_day_in(snapshot, days, access.profile())),
         },

@@ -1,7 +1,6 @@
 //! Supply admitted relation, plan, and counter evidence to the portable foreign-key rule.
 #[cfg(test)]
 use super::EngineId;
-use super::wording::CounterPeriod;
 use super::{
     Capability, Category, CheckInfo, Finding, IndexStat, IndexWriteCost, NewIndexAdvice, QueryStat, Snapshot,
     check_query_plan, counter_days, counter_days_for_rate, counters_measure_a_day_in, index_write_cost, query_impact,
@@ -56,7 +55,7 @@ pub(crate) fn bind_foreign_keys<'a>(
     let plans = crate::CheckEngines::Admitted(source.roster()).plans();
     let days = counter_days(snapshot);
     let counters = portable::CounterEvidence {
-        period: CounterPeriod::from_snapshot(snapshot, access).portable(),
+        period: crate::analysis::support::counter_period_in(snapshot, access),
         days,
         rate_days: counter_days_for_rate(snapshot),
         say_per_day: days.is_some_and(|days| counters_measure_a_day_in(snapshot, days, access.profile())),

@@ -241,6 +241,14 @@ impl EvidenceTemporaryWork for StatementTemporaryWork {
     }
 }
 
+pub type EvidenceWorkload<S> = Workload<
+    <S as ScanEvidenceSource>::Plan,
+    <S as ScanEvidenceSource>::Costs,
+    <S as ScanEvidenceSource>::Variant,
+    <S as ScanEvidenceSource>::Wait,
+    <S as ScanEvidenceSource>::TemporaryWork,
+>;
+
 /// Narrow read contract for declarative evidence assessment (`assess_with` / `assess_in`),
 /// implemented for `culprit_model::SnapshotBase` and Core's native snapshot composition.
 pub trait ScanEvidenceSource {
@@ -253,7 +261,7 @@ pub trait ScanEvidenceSource {
     fn sources(&self) -> &[SourceOutcome];
     fn server(&self) -> &ServerInfo;
     fn taken_at(&self) -> &str;
-    fn workload(&self) -> Option<&Workload<Self::Plan, Self::Costs, Self::Variant, Self::Wait, Self::TemporaryWork>>;
+    fn workload(&self) -> Option<&EvidenceWorkload<Self>>;
     fn pressure(&self) -> Option<&Pressure>;
     fn deadlocks(&self) -> Option<&DeadlockReport>;
     fn has_foreign_keys(&self) -> bool;
@@ -843,7 +851,7 @@ impl ScanEvidenceSource for SnapshotBase {
         self.fields().taken_at.as_str()
     }
 
-    fn workload(&self) -> Option<&Workload<Self::Plan, Self::Costs, Self::Variant, Self::Wait, Self::TemporaryWork>> {
+    fn workload(&self) -> Option<&EvidenceWorkload<Self>> {
         self.fields().workload.as_ref()
     }
 

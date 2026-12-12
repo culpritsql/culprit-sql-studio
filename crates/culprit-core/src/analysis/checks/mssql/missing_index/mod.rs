@@ -1,7 +1,6 @@
 //! The `missing-index` check: Index suggestions recorded by SQL Server's optimizer, merged with each other and checked against existing indexes.
 
 use crate::EngineAccess;
-use crate::analysis::checks::indexes::wording::CounterPeriod;
 use crate::analysis::checks::indexes::*;
 use crate::analysis::evidence::Requirement as Evidence;
 use culprit_check_kit::{CheckDecl, Scan};
@@ -199,12 +198,12 @@ impl<'a> optimizer::Measurements<'a> for Measurements<'a> {
     }
 
     fn since(&self) -> String {
-        CounterPeriod::from_snapshot(self.snapshot, self.access).say()
+        crate::analysis::support::counter_period_in(self.snapshot, self.access).say()
     }
 
     fn describe_writes(&self, total: f64, days: f64) -> String {
         let per_day = counters_measure_a_day_in(self.snapshot, days, self.access.profile());
-        CounterPeriod::from_snapshot(self.snapshot, self.access).how_many(
+        crate::analysis::support::counter_period_in(self.snapshot, self.access).how_many(
             total,
             days,
             crate::key!("common.noun.write"),
