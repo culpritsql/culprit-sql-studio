@@ -186,7 +186,7 @@ mod tests {
         let r1 =
             sink.deliver(&triggered, &cfg, &creds(), &transport, &CollectionCancellation::default()).await.unwrap();
         assert_eq!(r1.status_code, 202);
-        assert_eq!(r1.external_id.as_deref(), Some("culprit:incident:ep99"));
+        assert_eq!(r1.external_id.as_deref(), Some("culprit:incident:d19dee9451fab41ef803dc1a7a1af9f6"));
 
         let resolved = event(AlertTransition::Resolved, AlertSeverity::Info);
         let _ = sink.deliver(&resolved, &cfg, &creds(), &transport, &CollectionCancellation::default()).await.unwrap();
@@ -197,8 +197,9 @@ mod tests {
         let resolve_json: Value = serde_json::from_slice(calls[1].body.as_ref().unwrap().expose_secret()).unwrap();
         assert_eq!(
             trigger_json["payload"]["custom_details"]["summary"],
-            r#"shop\'s \"orders\" in \\staging [link](https://example.org) *bold* <!channel>"#
+            "Open the saved observation in Culprit to review the evidence and next steps."
         );
+        assert!(!trigger_json["payload"]["custom_details"]["summary"].as_str().unwrap().contains("channel"));
         assert_eq!(trigger_json["event_action"], "trigger");
         assert_eq!(resolve_json["event_action"], "resolve");
         assert_eq!(trigger_json["dedup_key"], resolve_json["dedup_key"]);

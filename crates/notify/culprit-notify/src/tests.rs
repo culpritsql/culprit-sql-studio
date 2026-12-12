@@ -47,6 +47,10 @@ mod lifecycle_validation;
 mod limits;
 mod resource_history;
 
+fn fixture_evaluator() -> AlertEvaluator {
+    AlertEvaluator::new(AlertEvaluationPolicy::default()).unwrap()
+}
+
 #[tokio::test]
 async fn transports_requiring_a_complete_body_keep_their_original_error() {
     let transport = RecordedTransport::with_observed_replies([
@@ -259,7 +263,7 @@ fn incident_deduplication_ignores_revision_updates_suppresses_backfill_and_emits
     assert_eq!(first[0].dedup_key, source.dedup_key());
     assert!(!first[0].culprit_query.as_deref().unwrap().contains("99812"));
     assert!(!first[0].culprit_query.as_deref().unwrap().contains("PAID"));
-    assert_eq!(first[0].deep_link.as_deref(), Some("https://archives.example.com/?resource=orders-prod"));
+    assert_eq!(first[0].deep_link.as_deref(), Some("https://archives.example.com"));
 
     // 3. Revision 2 enrichment of the same episode does NOT re-alert.
     let second = evaluator
@@ -433,10 +437,10 @@ fn finding_hysteresis_and_separate_availability_routing_stay_independent() {
 
     // Complete evaluation of res-1 without the finding resolves it.
     let dir = tempfile::tempdir().unwrap();
-    let store = DurableFileDeduplicationStore::open(dir.path()).unwrap();
+    let store = DurableFileDeduplicationStore::open(dir.path(), &fixture_evaluator()).unwrap();
     store.save(&state).unwrap();
     drop(store);
-    let store = DurableFileDeduplicationStore::open(dir.path()).unwrap();
+    let store = DurableFileDeduplicationStore::open(dir.path(), &fixture_evaluator()).unwrap();
     let mut loaded = store.load().unwrap();
     assert!(!loaded.requires_replacement);
     assert_eq!(loaded.state.findings["res-1"]["missing-index:dbo.Orders(CustomerId)"].headline, title);
@@ -447,7 +451,8 @@ fn finding_hysteresis_and_separate_availability_routing_stay_independent() {
     };
     let w3 = evaluator.evaluate(&cleared, &mut state).unwrap();
     let after_restart = evaluator.evaluate(&cleared, &mut loaded.state).unwrap();
-    let expected_title = r"Missing index on shop\'s orders\nCustomerId";
+    let expected_title = "High-severity finding";
+    assert!(!serde_json::to_string(&w2).unwrap().contains("Missing index on shop"));
     assert_eq!(w2[0].headline, expected_title);
     assert_eq!(w3[0].headline, expected_title);
     assert_eq!(after_restart, w3);
@@ -460,8 +465,11 @@ fn finding_hysteresis_and_separate_availability_routing_stay_independent() {
 #[tokio::test]
 async fn pluggable_notifier_validates_offline_routes_by_category_and_persists_durable_dedup_journal() {
     let dir = tempfile::tempdir().unwrap();
-    let store = DurableFileDeduplicationStore::open(dir.path()).unwrap();
-    assert!(DurableFileDeduplicationStore::open(dir.path()).is_err(), "exclusive lock prevents dual writers");
+    let store = DurableFileDeduplicationStore::open(dir.path(), &fixture_evaluator()).unwrap();
+    assert!(
+        DurableFileDeduplicationStore::open(dir.path(), &fixture_evaluator()).is_err(),
+        "exclusive lock prevents dual writers"
+    );
 
     let creds = fake_credentials("custom_token", "super-secret-value");
     let notifier = Notifier::new().with_sink(Arc::new(CustomSink));
@@ -547,7 +555,7 @@ fn an_unversioned_or_invalid_journal_is_replaced_as_a_whole() {
     use serde_json::{Value, json};
 
     let dir = tempfile::tempdir().unwrap();
-    let store = DurableFileDeduplicationStore::open(dir.path()).unwrap();
+    let store = DurableFileDeduplicationStore::open(dir.path(), &fixture_evaluator()).unwrap();
     let path = dir.path().join("notify-dedup.json");
     let empty = DeduplicationState::default();
     store.save(&empty).unwrap();
@@ -713,7 +721,7 @@ fn an_unversioned_or_invalid_journal_is_replaced_as_a_whole() {
 #[tokio::test]
 async fn enqueue_refuses_an_invalid_queue_time_before_changing_a_pending_delivery() {
     let dir = tempfile::tempdir().unwrap();
-    let store = DurableFileDeduplicationStore::open(dir.path()).unwrap();
+    let store = DurableFileDeduplicationStore::open(dir.path(), &fixture_evaluator()).unwrap();
     let mut state = store.load().unwrap().state;
     let max_stamp = format!("2026-11-25T12:00:00.{}Z", "0".repeat(43));
     let long_stamp = format!("2026-11-25T12:00:00.{}Z", "0".repeat(44));
@@ -745,7 +753,7 @@ async fn enqueue_refuses_an_invalid_queue_time_before_changing_a_pending_deliver
     }
     store.save(&state).unwrap();
     drop(store);
-    let store = DurableFileDeduplicationStore::open(dir.path()).unwrap();
+    let store = DurableFileDeduplicationStore::open(dir.path(), &fixture_evaluator()).unwrap();
     let mut loaded = store.load().unwrap();
     assert!(!loaded.requires_replacement);
     assert_eq!(loaded.state, before);
@@ -766,7 +774,7 @@ async fn enqueue_refuses_an_invalid_queue_time_before_changing_a_pending_deliver
 #[test]
 fn failed_replacement_preserves_the_journal_without_a_discard_notice() {
     let dir = tempfile::tempdir().unwrap();
-    let store = DurableFileDeduplicationStore::open(dir.path()).unwrap();
+    let store = DurableFileDeduplicationStore::open(dir.path(), &fixture_evaluator()).unwrap();
     let path = dir.path().join("notify-dedup.json");
     let old = b"{}";
     std::fs::write(&path, old).unwrap();
@@ -782,7 +790,7 @@ fn failed_replacement_preserves_the_journal_without_a_discard_notice() {
 #[test]
 fn the_operator_can_observe_the_old_bytes_at_the_discard_decision() {
     let dir = tempfile::tempdir().unwrap();
-    let store = DurableFileDeduplicationStore::open(dir.path()).unwrap();
+    let store = DurableFileDeduplicationStore::open(dir.path(), &fixture_evaluator()).unwrap();
     let path = dir.path().join("notify-dedup.json");
     std::fs::write(&path, b"{}").unwrap();
     let candidate = store.load().unwrap();
@@ -808,7 +816,7 @@ fn directory_sync_failure_after_replacement_reports_the_discard_once() {
     use std::{fs, os::unix::fs::PermissionsExt};
 
     let dir = tempfile::tempdir().unwrap();
-    let store = DurableFileDeduplicationStore::open(dir.path()).unwrap();
+    let store = DurableFileDeduplicationStore::open(dir.path(), &fixture_evaluator()).unwrap();
     let path = dir.path().join("notify-dedup.json");
     fs::write(&path, b"{}").unwrap();
     let permissions = fs::metadata(dir.path()).unwrap().permissions();
@@ -835,7 +843,7 @@ fn directory_sync_failure_after_replacement_reports_the_discard_once() {
 #[tokio::test]
 async fn retry_after_restart_delivers_the_exact_evaluated_text() {
     let dir = tempfile::tempdir().unwrap();
-    let store = DurableFileDeduplicationStore::open(dir.path()).unwrap();
+    let store = DurableFileDeduplicationStore::open(dir.path(), &fixture_evaluator()).unwrap();
     let stamp = "2026-11-25T12:00:00Z";
     let mut incident = sample_incident("1", "active", stamp, "");
     incident.title = r#"shop's "orders" in \archive"#.into();
@@ -844,7 +852,8 @@ async fn retry_after_restart_delivers_the_exact_evaluated_text() {
     let mut state = store.load().unwrap().state;
     let events = AlertEvaluator::new(AlertEvaluationPolicy::default()).unwrap().evaluate(&batch, &mut state).unwrap();
     let [event] = events.as_slice() else { panic!("expected one incident") };
-    assert_eq!(event.headline, r#"shop\'s \"?\" in \\archive\norders"#);
+    assert_eq!(event.headline, "Database incident");
+    assert!(!serde_json::to_string(event).unwrap().contains("archive"));
     let expected = serde_json::to_value(event).unwrap();
     let routes = [NotificationRoute {
         name: "ops".into(),
@@ -865,7 +874,7 @@ async fn retry_after_restart_delivers_the_exact_evaluated_text() {
     store.save(&state).unwrap();
     drop(store);
 
-    let store = DurableFileDeduplicationStore::open(dir.path()).unwrap();
+    let store = DurableFileDeduplicationStore::open(dir.path(), &fixture_evaluator()).unwrap();
     let mut recovered = store.load().unwrap().state;
     let tracked = recovered.episodes.values().next().unwrap();
     assert_eq!(tracked.updated_at, "");
@@ -1112,8 +1121,8 @@ fn alert_prose_fields_redact_sql_and_literals_using_engine_grammar() {
     ] {
         assert!(!pg_json.contains(canary), "postgres alert prose leaked {canary}: {pg_json}");
     }
-    assert!(pg_event.headline.contains("Lock wait on"));
-    assert!(pg_event.summary.contains("Compiled for"));
+    assert_eq!(pg_event.headline, "Database incident");
+    assert_eq!(pg_event.summary, "Open the saved observation in Culprit to review the evidence and next steps.");
 
     let mysql_event = RedactedAlertEvent {
         dedup_key: "culprit:high-finding:mysql-prose".into(),
@@ -1177,7 +1186,7 @@ fn alert_prose_fields_are_withheld_when_engine_is_missing_or_unadmitted() {
 
     // Tampered journal with engine=null and non-empty prose must be rejected on load.
     let dir = tempfile::tempdir().unwrap();
-    let store = DurableFileDeduplicationStore::open(dir.path()).unwrap();
+    let store = DurableFileDeduplicationStore::open(dir.path(), &fixture_evaluator()).unwrap();
     let forged = serde_json::json!({
         "format": "culprit.notify.v4",
         "state": {
@@ -1255,11 +1264,12 @@ fn alert_publication_withholds_bare_private_text_and_rejects_it_on_journal_repla
         assert_eq!(event.deep_link.as_deref(), Some("https://archive.example.org"));
     }
     assert!(events[0].culprit_query.as_deref().unwrap().contains("orders"));
+    assert!(events[2].headline.contains("Evidence availability degraded"));
 
     let state = stage_routed_batch(batch);
     assert_eq!(state.pending_deliveries.len(), 2);
     let dir = tempfile::tempdir().unwrap();
-    let store = DurableFileDeduplicationStore::open(dir.path()).unwrap();
+    let store = DurableFileDeduplicationStore::open(dir.path(), &fixture_evaluator()).unwrap();
     store.save(&state).unwrap();
     assert_eq!(store.load().unwrap().state, state);
     let path = dir.path().join("notify-dedup.json");

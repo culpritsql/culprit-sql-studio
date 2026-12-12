@@ -74,11 +74,7 @@ impl SlackSink {
             json!({ "type": "section", "fields": fields }),
         ];
         if let Some(query) = &event.culprit_query {
-            let query: String = query.chars().take(1500).collect();
-            blocks.push(json!({
-                "type": "section",
-                "text": labelled_text(&t!("notify.event.field_redacted_culprit_sql"), &query, "```", TEXT_LIMIT)
-            }));
+            blocks.push(json!({ "type": "section", "text": query_block(query) }));
         }
         if let Some(action) = &event.developer_action {
             blocks.push(json!({
@@ -119,6 +115,21 @@ impl SlackSink {
 const HEADER_LIMIT: usize = 150;
 const FIELD_LIMIT: usize = 2000;
 const TEXT_LIMIT: usize = 3000;
+
+// A SQL preview must fit as a whole after escaping. Even a clipped template can expose a partial identifier.
+fn query_block(query: &str) -> Value {
+    const QUERY_LIMIT: usize = 1_500;
+    const DELIMITER: &str = "```";
+    let label = t!("notify.event.field_redacted_culprit_sql");
+    let display = |sql: &str| labelled_text(&label, sql, DELIMITER, usize::MAX);
+    if query.chars().count() <= QUERY_LIMIT {
+        let block = display(query);
+        if block["text"].as_str().is_some_and(|text| text.chars().count() <= TEXT_LIMIT) {
+            return block;
+        }
+    }
+    display(culprit_model::REDACTED_PLACEHOLDER)
+}
 
 // Keep the existing label and code styling when Slack can represent the value literally.
 fn labelled_text(label: &str, value: &str, code_delimiter: &str, limit: usize) -> Value {
@@ -204,6 +215,18 @@ mod tests {
     use culprit_read::cancellation::CollectionCancellation;
     use serde_json::{Value, json};
 
+    #[test]
+    fn query_limits_never_split_an_identifier_or_an_escaped_entity() {
+        for query in [format!("SELECT {} FROM customer_orders", "z".repeat(1_480)), "&".repeat(700)] {
+            let block = super::query_block(&query);
+            let text = block["text"].as_str().unwrap();
+            assert!(text.contains(culprit_model::REDACTED_PLACEHOLDER));
+            assert!(!text.contains("customer") && !text.contains("&amp;"));
+        }
+        let block = super::query_block("SELECT id FROM customer_orders");
+        assert!(block["text"].as_str().unwrap().contains("SELECT id FROM customer_orders"));
+    }
+
     fn creds() -> StaticSecretCredentials {
         StaticSecretCredentials::single("slack_ops", "/services/T1/B2/SEC")
     }
@@ -254,14 +277,25 @@ mod tests {
         assert_eq!(sent["blocks"][1]["text"]["type"], "plain_text");
         assert_eq!(
             sent["blocks"][1]["text"]["text"],
+            "Open the saved observation in Culprit to review the evidence and next steps."
+        );
+        assert_eq!(sent["blocks"][2]["fields"][0]["text"], "*Resource:*\n`[redacted]`");
+        let key = &sent["blocks"][2]["fields"][3];
+        assert_eq!(key["type"], "mrkdwn");
+        assert_eq!(key["text"], "*Correlation:*\n`culprit:incident:5a3968845f791bbf9c57f0fdbbec4fa4`");
+        let hostile = super::labelled_text("Correlation", "shop`<!channel>", "`", super::FIELD_LIMIT);
+        assert_eq!(hostile["type"], "plain_text");
+        assert_eq!(hostile["text"], "Correlation:\nshop`&lt;!channel&gt;");
+        assert_eq!(
+            super::plain_text(
+                r#"shop\'s \"orders\" in \\staging [link](https://example.org) *bold* <!channel>"#,
+                super::TEXT_LIMIT
+            )["text"],
             r#"shop\'s \"orders\" in \\staging [link](https://example.org) *bold* &lt;!channel&gt;"#
         );
-        assert_eq!(sent["blocks"][2]["fields"][0]["text"], "*Resource:*\n`orders-prod`");
-        let key = &sent["blocks"][2]["fields"][3];
-        assert_eq!(key["type"], "plain_text");
-        assert_eq!(key["text"], "Correlation:\nshop`&lt;!channel&gt;");
         assert_eq!(sent["channel"], "#db-alerts");
-        assert!(sent["blocks"].as_array().unwrap().len() >= 5);
+        assert_eq!(sent["blocks"].as_array().unwrap().len(), 4);
+        assert!(!sent.to_string().contains("orders-prod"));
     }
     async fn deliver_reply(response: ObservedHttpResponse) -> Result<SinkDeliveryReceipt> {
         let config = json!({"credential": "slack_ops"});

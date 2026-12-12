@@ -176,8 +176,9 @@ mod tests {
         assert_eq!(envelope["schema"], "culprit.alert.v1");
         assert_eq!(
             envelope["event"]["summary"],
-            r#"shop\'s \"orders\" in \\staging [link](https://example.org) *bold* <!channel>"#
+            "Open the saved observation in Culprit to review the evidence and next steps."
         );
+        assert!(!envelope["event"]["summary"].as_str().unwrap().contains("channel"));
         let expected_sig = WebhookSink::sign_sha256_hex(b"signing-key-xyz", body);
         assert!(
             call.non_secret_headers
