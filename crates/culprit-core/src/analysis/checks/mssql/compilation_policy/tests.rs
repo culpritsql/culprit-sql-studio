@@ -55,10 +55,7 @@ fn recorded_policy_needs_no_runtime_denominator_and_cannot_borrow_live_waits_or_
     assert_eq!(finding.facts.workload_dependency, Some(WorkloadDependency::Independent));
     assert_eq!(
         finding.title,
-        t!(
-            "view.compilation.entry.recompile_title",
-            statement = "SELECT id FROM dbo.orders WHERE customer_id = ? …"
-        )
+        t!("view.compilation.entry.recompile_title", statement = "SELECT id FROM dbo.orders WHERE customer_id = ? …")
     );
     assert!(!finding.title.contains("OPTION"));
     assert!(!finding.title.contains("91234"));
@@ -97,6 +94,9 @@ fn comparable_material_compilation_keeps_its_supported_severity_and_impact_inste
     query.id = "42".into();
     query.native_identity = Some(identity);
     query.text = "SELECT id FROM dbo.orders OPTION (RECOMPILE)".into();
+    let grammar = culprit_portable_roster::builtin_roster().require(&snapshot.server.engine).unwrap().grammar();
+    query.recompile_on_execution = DefinitionPayload::detect_recompile_on_execution(&query.text, grammar);
+    assert_eq!(query.recompile_on_execution, Some(true));
     query.executions = 100.0;
     query.total_time_ms = 1_000.0;
     query.costs = Some(QueryCosts { plans: Some(12.0), plan_ms: Some(120_000.0), ..Default::default() });
