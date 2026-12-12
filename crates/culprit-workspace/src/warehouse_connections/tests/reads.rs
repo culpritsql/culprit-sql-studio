@@ -377,7 +377,8 @@ async fn warehouse_incident_refuses_report_for_engine_excluded_from_workspace_ro
     };
 
     let dir_subset = tempfile::tempdir().unwrap();
-    let subset_roster = Arc::new(culprit_portable_roster::builtin_subset(std::slice::from_ref(&other_engine)).unwrap());
+    let subset_roster =
+        Arc::new(culprit_portable_roster::builtin_subset(std::slice::from_ref(&other_engine)).unwrap());
     let (ws_subset, saved_subset, _, _) =
         configured_with_secrets_and_roster(dir_subset.path(), Arc::new(Memory::default()), subset_roster).await;
     let err = ws_subset

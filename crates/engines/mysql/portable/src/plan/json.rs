@@ -601,8 +601,11 @@ pub(super) fn relation_prefix(raw: &str) -> Option<(Option<String>, String, &str
 /// A MySQL plan or statement token, with its backtick delimiters decoded.
 pub(super) fn identifier_prefix(raw: &str) -> Option<(String, &str)> {
     let (token, rest) = raw.split_at(identifier_end(raw)?);
-    let decoded =
-        if token.starts_with('`') { culprit_model::dialect::clean_identifier(token) } else { token.to_owned() };
+    let decoded = if token.starts_with('`') {
+        culprit_model::dialect::clean_identifier(token)
+    } else {
+        token.to_owned()
+    };
     if !culprit_model::plan::is_valid_decoded_plan_ident(&decoded) {
         return None;
     }

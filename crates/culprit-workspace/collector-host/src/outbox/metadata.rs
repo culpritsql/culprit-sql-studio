@@ -1,5 +1,4 @@
 //! Connection-bound metadata inspection reuses the bounded manifest parser and existing worker owner.
-use super::completed_capture::CaptureBinding;
 use super::{
     Files, Outbox, OutboxDelivery,
     artifacts::VerificationObserver,
@@ -10,6 +9,7 @@ use super::{
     },
     problem, read_identity, repository,
 };
+use super::completed_capture::CaptureBinding;
 use culprit_core::telemetry::*;
 use culprit_model::locate_error;
 use culprit_model::{Result, limits::OperationHandle};

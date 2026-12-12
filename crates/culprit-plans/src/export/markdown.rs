@@ -1,7 +1,5 @@
 //! Markdown plan/diff rendering and escaped text primitives with an explicit caller-owned footer time.
-use super::{
-    ExportNote, ExportOptions, estimated_cost, kind_inline, node_label_for_grammar, rows_text, where_for_grammar,
-};
+use super::{ExportNote, ExportOptions, estimated_cost, kind_inline, node_label_for_grammar, rows_text, where_for_grammar};
 use crate::ChangeKind;
 use culprit_model::plan::{PlanNode, PortablePlan as Plan};
 use culprit_model::{format, t};
@@ -238,7 +236,12 @@ fn plan_body_for(out: &mut String, plan: &Plan, notes: &[ExportNote], policy: cu
     }
 }
 
-pub fn notes_section_for(out: &mut String, notes: &[ExportNote], plan: &Plan, grammar: &culprit_model::GrammarProfile) {
+pub fn notes_section_for(
+    out: &mut String,
+    notes: &[ExportNote],
+    plan: &Plan,
+    grammar: &culprit_model::GrammarProfile,
+) {
     if notes.is_empty() {
         return;
     }

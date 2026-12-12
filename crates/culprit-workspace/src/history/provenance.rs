@@ -187,10 +187,7 @@ fn set_aside_replica_usage_with(snapshot: &mut Snapshot, standby: bool) {
     snapshot.server.missing.push(
         MissingCapability::new(
             Capability::IndexUsage,
-            culprit_core::message!(
-                "engine.history.replica.reason",
-                role = culprit_model::i18n::MessageValue::keyword(role)
-            ),
+            culprit_core::message!("engine.history.replica.reason", role = culprit_model::i18n::MessageValue::keyword(role)),
         )
         .with_fix(culprit_core::message!("engine.history.replica.fix")),
     );

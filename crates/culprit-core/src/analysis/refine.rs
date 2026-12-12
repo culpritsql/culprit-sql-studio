@@ -205,11 +205,10 @@ pub(super) fn with_context<R>(
             .into_iter()
             .find(|g| &g.id == finding_id)
     };
-    let title_with_cost =
-        |query_id: &str, share: f64, cost: &culprit_model::i18n::Message| -> Option<culprit_model::i18n::Message> {
-            let q = snapshot.workload.as_ref()?.query(query_id)?;
-            crate::analysis::queries::title_with_cost(snapshot, q, share, cost, engine, plans)
-        };
+    let title_with_cost = |query_id: &str, share: f64, cost: &culprit_model::i18n::Message| -> Option<culprit_model::i18n::Message> {
+        let q = snapshot.workload.as_ref()?.query(query_id)?;
+        crate::analysis::queries::title_with_cost(snapshot, q, share, cost, engine, plans)
+    };
     let cx = RefineContext {
         snapshot: core_snapshot(snapshot, sizes_before.as_ref()),
         profile,

@@ -320,7 +320,7 @@ pub mod cache_script;
 #[cfg(all(feature = "native-test-support", debug_assertions))]
 pub mod catalog_script;
 #[cfg(all(feature = "native-test-support", debug_assertions))]
-pub use fixture_stream::script::{Reply as StreamReply, StreamScript};
+pub use fixture_stream::script::{StreamScript, Reply as StreamReply};
 #[cfg(any(test, feature = "native-test-support"))]
 mod compilation_fixture;
 #[cfg(all(feature = "native-test-support", debug_assertions))]

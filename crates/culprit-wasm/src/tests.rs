@@ -1035,7 +1035,9 @@ fn dotted_relation_names_use_structured_plan_node_names_without_dot_splitting() 
     let qualified =
         culprit_plans::read_plan_in(schema_qualified, PlanSource::Hint(&postgres), true, scope, |_, _| {}).unwrap();
 
-    let grammar_for = |id: &str| PLAN_REGISTRATIONS.iter().find(|reg| reg.id.as_str() == id).unwrap().policy.grammar();
+    let grammar_for = |id: &str| {
+        PLAN_REGISTRATIONS.iter().find(|reg| reg.id.as_str() == id).unwrap().policy.grammar()
+    };
     let pg_grammar = grammar_for("postgres");
     let mysql_grammar = grammar_for("mysql");
     let mssql_grammar = grammar_for("mssql");

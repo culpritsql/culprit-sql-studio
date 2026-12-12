@@ -5,7 +5,8 @@ use std::ops::Range;
 
 use culprit_model::GrammarProfile;
 use culprit_model::plan::{
-    MAX_PLAN_BYTES, is_iso_timestamp, is_scanner_identifier, sanitize_scanner_identifier, sanitize_sql_type_name,
+    MAX_PLAN_BYTES, is_iso_timestamp, is_scanner_identifier, sanitize_scanner_identifier,
+    sanitize_sql_type_name,
 };
 use culprit_model::sql::{redact_sql_for_grammar, strip_database};
 

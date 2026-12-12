@@ -738,11 +738,7 @@ pub fn sanitize_product_label(product: &str, engine: culprit_core::ResolvedEngin
     matched_variant.unwrap_or_else(|| engine.spec().label()).to_owned()
 }
 
-fn drift_summary_from_items(
-    drift: &culprit_core::Drift,
-    engine_a: culprit_core::ResolvedEngine,
-    engine_b: culprit_core::ResolvedEngine,
-) -> String {
+fn drift_summary_from_items(drift: &culprit_core::Drift, engine_a: culprit_core::ResolvedEngine, engine_b: culprit_core::ResolvedEngine) -> String {
     use culprit_core::{DriftKind, DriftPresence, format, i18n, key, t};
     if drift.a.engine != drift.b.engine {
         return t!(
@@ -854,12 +850,8 @@ pub fn drift(
         item.b = item.b.as_deref().map(|text| side_val(text, b, &ver_b, engine_b.spec().label()));
 
         item.title = match (item.kind, item.presence) {
-            (_, DriftPresence::OnlyA) => {
-                t!("view.drift.only_in", subject = &item.subject, has = &conn_a, lacks = &conn_b)
-            }
-            (_, DriftPresence::OnlyB) => {
-                t!("view.drift.only_in", subject = &item.subject, has = &conn_b, lacks = &conn_a)
-            }
+            (_, DriftPresence::OnlyA) => t!("view.drift.only_in", subject = &item.subject, has = &conn_a, lacks = &conn_b),
+            (_, DriftPresence::OnlyB) => t!("view.drift.only_in", subject = &item.subject, has = &conn_b, lacks = &conn_a),
             (DriftKind::Version, _) if item.subject == "engine" => t!(
                 "view.drift.engines_differ",
                 a = &conn_a,
@@ -938,8 +930,10 @@ pub fn index_advice(
     known_findings: Option<&BTreeMap<String, String>>,
     roster: &culprit_core::Roster,
 ) -> Result<()> {
-    let engine =
-        advice.engine.as_ref().ok_or_else(|| culprit_core::telemetry::DeliveryProblem::InvalidContract.error())?;
+    let engine = advice
+        .engine
+        .as_ref()
+        .ok_or_else(|| culprit_core::telemetry::DeliveryProblem::InvalidContract.error())?;
     let owner = roster.require(engine)?;
     let policy = policy.for_owner(&owner.id(), owner.grammar());
     if policy.allows_original() {
@@ -1144,8 +1138,9 @@ pub fn redact_verification(
             opaque_opt(note);
             continue;
         }
-        *id =
-            masked_finding_ids.and_then(|known| known.get(id.as_str()).cloned()).unwrap_or_else(|| "[unknown]".into());
+        *id = masked_finding_ids
+            .and_then(|known| known.get(id.as_str()).cloned())
+            .unwrap_or_else(|| "[unknown]".into());
         opaque(title);
         opaque_opt(before);
         opaque_opt(after);
@@ -1153,8 +1148,9 @@ pub fn redact_verification(
     }
     for finding in new_findings.iter_mut() {
         let culprit_core::VerifiedFinding { id, title, status: _, before, after, note } = finding;
-        *id =
-            masked_finding_ids.and_then(|known| known.get(id.as_str()).cloned()).unwrap_or_else(|| "[unknown]".into());
+        *id = masked_finding_ids
+            .and_then(|known| known.get(id.as_str()).cloned())
+            .unwrap_or_else(|| "[unknown]".into());
         opaque(title);
         opaque_opt(before);
         opaque_opt(after);
@@ -1413,7 +1409,10 @@ mod tests {
             source: culprit_core::TimelineSource::IntervalHistory,
             population: None,
             baseline: culprit_core::Period { start: "not-a-time".into(), end: kept_at.into() },
-            recent: culprit_core::Period { start: kept_at.into(), end: "2026-10-11T14:00:00Z".into() },
+            recent: culprit_core::Period {
+                start: kept_at.into(),
+                end: "2026-10-11T14:00:00Z".into(),
+            },
             baseline_total: culprit_core::PeriodStats::measured(1.0, 1.0),
             recent_total: culprit_core::PeriodStats::measured(1.0, 1.0),
             baseline_coverage: 1.0,
@@ -1430,7 +1429,10 @@ mod tests {
                 ratio: None,
                 impact_ms: 0.0,
                 recent_share: 0.0,
-                plan_switch: Some(culprit_core::PlanSwitch { at: Some("not-a-time".into()), ..Default::default() }),
+                plan_switch: Some(culprit_core::PlanSwitch {
+                    at: Some("not-a-time".into()),
+                    ..Default::default()
+                }),
                 same_plan: false,
                 headline: String::new(),
                 reason: None,
@@ -1530,7 +1532,10 @@ mod tests {
             source: culprit_core::TimelineSource::IntervalHistory,
             population: None,
             baseline: culprit_core::Period { start: "not-a-time".into(), end: "2026-10-11T12:00:00Z".into() },
-            recent: culprit_core::Period { start: "2026-10-11T12:00:00Z".into(), end: "2026-10-11T14:00:00Z".into() },
+            recent: culprit_core::Period {
+                start: "2026-10-11T12:00:00Z".into(),
+                end: "2026-10-11T14:00:00Z".into(),
+            },
             baseline_total: culprit_core::PeriodStats::measured(1.0, 1.0),
             recent_total: culprit_core::PeriodStats::measured(1.0, 1.0),
             baseline_coverage: 1.0,
@@ -1699,8 +1704,8 @@ mod tests {
         let mysql = roster.require(&culprit_core::engine_ids::MYSQL).unwrap();
         let masker = IdentityMasker::unstamped();
 
-        let make_side =
-            |conn: &str, engine: culprit_core::EngineId, product: &str, version: &str| culprit_core::DriftSide {
+        let make_side = |conn: &str, engine: culprit_core::EngineId, product: &str, version: &str| {
+            culprit_core::DriftSide {
                 connection: conn.into(),
                 environment: culprit_core::Environment::Staging,
                 engine,
@@ -1708,17 +1713,13 @@ mod tests {
                 version: version.into(),
                 database: "secret_db".into(),
                 taken_at: "2026-10-11T12:00:00Z".into(),
-            };
+            }
+        };
 
         // Declared engine product variant TimescaleDB on Postgres must survive via engine.spec().products(),
         // while arbitrary server banner text collapses to the engine's declared primary label.
         let mut pg_drift = culprit_core::Drift {
-            a: make_side(
-                "primary",
-                culprit_core::engine_ids::POSTGRES,
-                "TimescaleDB 2.15",
-                "16.4 (Ubuntu secret-host)",
-            ),
+            a: make_side("primary", culprit_core::engine_ids::POSTGRES, "TimescaleDB 2.15", "16.4 (Ubuntu secret-host)"),
             b: make_side(
                 "staging",
                 culprit_core::engine_ids::POSTGRES,

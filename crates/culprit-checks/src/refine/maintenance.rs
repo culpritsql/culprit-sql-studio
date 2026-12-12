@@ -5,10 +5,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use culprit_check_kit::index_findings::qualified_in;
 use culprit_model::dialect::{Dialect, GrammarProfile, MaintenanceKind};
 use culprit_model::finding::{CatalogObjectRef, FindingCause, FindingRole, FixActionKind, SubjectKind};
-use culprit_model::key;
 use culprit_model::refinement::{RefinementDecision, RefinementOutcome};
 use culprit_model::resources::CleanupHorizon;
 use culprit_model::sql::maintenance_statement_for_grammar;
+use culprit_model::key;
 
 use crate::sql_lint::split_statements;
 use crate::stale_statistics::CHANGES_SINCE_UPDATE;
@@ -225,9 +225,9 @@ pub fn apply<F: RefinableFinding, P: RefinePlan, C, V, W, T, Tb: RefineTable>(
             f.impact.score = f.impact.score.max(source.impact.score);
         }
         match d.evidence {
-            Evidence::Compiles => {
-                super::extend_metrics_from(&mut findings[d.into], source_entry, |m, _| COMPILES.iter().any(|k| m.is(k)))
-            }
+            Evidence::Compiles => super::extend_metrics_from(&mut findings[d.into], source_entry, |m, _| {
+                COMPILES.iter().any(|k| m.is(k))
+            }),
             Evidence::Slot { .. } => super::extend_metrics_from(&mut findings[d.into], source_entry, |m, _| {
                 m.is(key!("check.held_cleanup.metric.behind"))
             }),

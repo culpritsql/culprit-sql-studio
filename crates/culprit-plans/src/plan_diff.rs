@@ -1115,9 +1115,6 @@ fn access_verbs_without_an_index_name_are_literal() {
     culprit_model::i18n::scope("en", || {
         assert_eq!(verb_for(&fixture(NodeKind::Seek, "Index Seek"), &[], grammar), "seeks into orders");
         assert_eq!(verb_for(&fixture(NodeKind::Lookup, "Key Lookup"), &[], grammar), "looks up rows in orders");
-        assert_eq!(
-            verb_for(&fixture(NodeKind::Other, "Bitmap Heap Scan"), &[], grammar),
-            "uses Bitmap Heap Scan on orders"
-        );
+        assert_eq!(verb_for(&fixture(NodeKind::Other, "Bitmap Heap Scan"), &[], grammar), "uses Bitmap Heap Scan on orders");
     });
 }

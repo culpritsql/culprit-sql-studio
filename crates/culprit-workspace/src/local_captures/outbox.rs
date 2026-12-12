@@ -144,43 +144,35 @@ impl OutboxCaptureReader {
             .await?
         } else {
             match &self.source {
-                LocalOutbox::Delivery(delivery) => {
-                    self.project(delivery, lookup, label, analysis, operation, permit.clone(), admitted_route).await
-                }
-                LocalOutbox::Directory(directory) => {
-                    let directory = directory.clone();
-                    let worker_operation = operation.clone();
-                    let roster = self.roster.clone();
-                    let language = culprit_core::i18n::current();
-                    // The permit stays with started blocking work, including if its RPC caller is dropped.
-                    let (outbox, permit) = tokio::task::spawn_blocking(move || {
-                        culprit_core::i18n::scope(&language.code, || {
-                            check(&worker_operation)?;
-                            let outbox = Outbox::open(roster, &directory)?;
-                            check(&worker_operation)?;
-                            Ok::<_, culprit_core::Error>((outbox, permit))
-                        })
+            LocalOutbox::Delivery(delivery) => {
+                self.project(delivery, lookup, label, analysis, operation, permit.clone(), admitted_route).await
+            }
+            LocalOutbox::Directory(directory) => {
+                let directory = directory.clone();
+                let worker_operation = operation.clone();
+                let roster = self.roster.clone();
+                let language = culprit_core::i18n::current();
+                // The permit stays with started blocking work, including if its RPC caller is dropped.
+                let (outbox, permit) = tokio::task::spawn_blocking(move || {
+                    culprit_core::i18n::scope(&language.code, || {
+                        check(&worker_operation)?;
+                        let outbox = Outbox::open(roster, &directory)?;
+                        check(&worker_operation)?;
+                        Ok::<_, culprit_core::Error>((outbox, permit))
                     })
-                    .await
-                    .map_err(|_| DeliveryProblem::Storage.error())??;
-                    let ownership = DirectoryOwnership { outbox, permit };
-                    let delivery = ownership.outbox.delivery();
-                    let result = self
-                        .project(
-                            &delivery,
-                            lookup,
-                            label,
-                            analysis,
-                            operation,
-                            ownership.permit.clone(),
-                            admitted_route,
-                        )
-                        .await;
-                    drop(delivery);
-                    drop(ownership);
-                    result
-                }
-            }?
+                })
+                .await
+                .map_err(|_| DeliveryProblem::Storage.error())??;
+                let ownership = DirectoryOwnership { outbox, permit };
+                let delivery = ownership.outbox.delivery();
+                let result = self
+                    .project(&delivery, lookup, label, analysis, operation, ownership.permit.clone(), admitted_route)
+                    .await;
+                drop(delivery);
+                drop(ownership);
+                result
+            }
+        }?
         };
         captured.admit_in(&self.roster, route_engine.as_ref())?;
         Ok(captured)
@@ -376,7 +368,9 @@ impl LocalCaptureReader for OutboxCaptureReader {
                     .await
                 }
                 LocalOutbox::Delivery(delivery) => {
-                    delivery.list_scoped_observation_ids(route, scope.authority.check.clone(), scope.operation).await
+                    delivery
+                        .list_scoped_observation_ids(route, scope.authority.check.clone(), scope.operation)
+                        .await
                 }
             };
             result.map_err(|error| {

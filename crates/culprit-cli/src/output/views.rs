@@ -146,8 +146,7 @@ impl Out {
                     DIM,
                     &t!(
                         "ui.actual_summary.slowest",
-                        operator =
-                            culprit_plans::export::node_label_for_grammar(node, input.portable().policy().grammar()),
+                        operator = culprit_plans::export::node_label_for_grammar(node, input.portable().policy().grammar()),
                         time = format::duration(own_ms),
                         share = format::percent(share)
                     )

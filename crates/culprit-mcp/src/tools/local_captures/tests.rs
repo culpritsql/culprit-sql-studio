@@ -573,7 +573,8 @@ async fn analyze_capture_on_stats_redacts_blocking_sql_and_identities_and_refuse
         "observation_id": census_fixture.manifest.capture.observation_id,
         "analysis": "session_census",
     });
-    let query_census = host.server.handle("fixture", LOCAL_CAPTURE_TOOL, query_args.as_object().unwrap().clone()).await;
+    let query_census =
+        host.server.handle("fixture", LOCAL_CAPTURE_TOOL, query_args.as_object().unwrap().clone()).await;
     assert_ne!(query_census.is_error, Some(true), "{}", body(&query_census));
 }
 

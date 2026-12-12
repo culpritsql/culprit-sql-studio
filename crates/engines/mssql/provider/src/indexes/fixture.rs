@@ -1,6 +1,7 @@
 //! Native catalog rows shared with the host capture fixture.
 use crate::value::{Rec, Val};
 
+
 pub(crate) fn row() -> Rec {
     let filter = "([owner]=N'private-owner')";
     Rec::of(&[

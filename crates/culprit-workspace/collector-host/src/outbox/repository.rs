@@ -402,7 +402,12 @@ impl Journal {
         self.scoped_observation_ids_limited(id, revision, Self::MAX_SCOPED_OBSERVATION_IDS)
     }
 
-    pub(super) fn scoped_observation_ids_limited(&self, id: &str, revision: &str, limit: usize) -> Result<Vec<String>> {
+    pub(super) fn scoped_observation_ids_limited(
+        &self,
+        id: &str,
+        revision: &str,
+        limit: usize,
+    ) -> Result<Vec<String>> {
         let cap = i64::try_from(limit).unwrap_or(i64::MAX);
         let mut stmt = self
             .conn
@@ -414,8 +419,9 @@ impl Journal {
             .query(params![id, revision, cap])
             .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
         let mut ids = Vec::new();
-        while let Some(row) =
-            rows.next().map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?
+        while let Some(row) = rows
+            .next()
+            .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?
         {
             ids.push(
                 row.get::<_, String>(0)

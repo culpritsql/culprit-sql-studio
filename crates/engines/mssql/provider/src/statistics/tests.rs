@@ -1,9 +1,9 @@
-pub(crate) use super::fixture::row;
 use super::*;
 use crate::{
     resources::test_support::{FakeRead, replace},
     value::{Rec, Val},
 };
+pub(crate) use super::fixture::row;
 fn unavailable() -> Rec {
     replace(
         &row(),

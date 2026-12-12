@@ -425,7 +425,11 @@ fn has_native_cost_measurement(
     source: &CollectionDescription,
     record: &ExportedRecord,
 ) -> bool {
-    if receipt.read_metrics.native_session_work.as_deref().is_some_and(|work| work.has_settled_measurement_for(source))
+    if receipt
+        .read_metrics
+        .native_session_work
+        .as_deref()
+        .is_some_and(|work| work.has_settled_measurement_for(source))
     {
         return true;
     }

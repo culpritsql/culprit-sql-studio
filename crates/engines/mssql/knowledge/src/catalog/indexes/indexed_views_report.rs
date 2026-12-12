@@ -223,10 +223,7 @@ mod tests {
         assert_eq!(partial_message(), message!("view.indexed_views.partial"));
         assert_eq!(
             source_error_message(ErrorCode::PermissionDenied),
-            message!(
-                "view.indexed_views.source_error",
-                reason = culprit_model::i18n::MessageValue::keyword("permission")
-            )
+            message!("view.indexed_views.source_error", reason = culprit_model::i18n::MessageValue::keyword("permission"))
         );
         assert_eq!(
             source_error_message(ErrorCode::Unsupported),

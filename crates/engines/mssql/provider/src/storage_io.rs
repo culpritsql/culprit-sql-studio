@@ -92,8 +92,9 @@ fn decode(row: &Rec, context: &context::NativeContext) -> Result<FileIoCounters>
         _ => FileKind::Other,
     };
     let counter = |name| Counter::from_i64(integer(row, name)?).ok_or_else(invalid_data);
-    let optional_counter =
-        |name| optional_integer(row, name)?.map(|value| Counter::from_i64(value).ok_or_else(invalid_data)).transpose();
+    let optional_counter = |name| {
+        optional_integer(row, name)?.map(|value| Counter::from_i64(value).ok_or_else(invalid_data)).transpose()
+    };
     let counters = FileIoCounters {
         context: context.accounting(row, kind)?,
         native_database_id: integer(row, "database_id")?.to_string(),

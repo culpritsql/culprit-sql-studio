@@ -25,8 +25,8 @@ pub use pool_settings::LocalPoolSettings;
 mod incident_history;
 pub use incident_history::LocalIncidentHistory;
 mod source_overhead;
-pub(crate) use source_overhead::AdmitMode;
 pub use source_overhead::LocalSourceOverhead;
+pub(crate) use source_overhead::AdmitMode;
 mod session_census;
 pub use session_census::LocalSessionCensus;
 
@@ -113,7 +113,11 @@ impl LocalCapturedAnalysis {
 
     /// Admit a fresh local analysis: its owner must be admitted by `roster` and, when a route is known, equal the
     /// route's engine. Source acquisition metadata follows the one shared engine invariant.
-    pub fn admit_in(&self, roster: &culprit_core::Roster, route_engine: Option<&culprit_core::EngineId>) -> Result<()> {
+    pub fn admit_in(
+        &self,
+        roster: &culprit_core::Roster,
+        route_engine: Option<&culprit_core::EngineId>,
+    ) -> Result<()> {
         match self {
             Self::SourceOverhead(source) => source.admit_in(roster, route_engine),
             other => require_owner(&other.captured_engine()?, roster, route_engine),

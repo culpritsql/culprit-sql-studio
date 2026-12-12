@@ -194,13 +194,7 @@ pub(crate) fn open(
     let io = ReadSession::collection(pool, budget.clone())?;
     Ok(from_reader(io, read, budget, host, port))
 }
-pub(super) fn from_reader(
-    io: impl NativeStreamRead + 'static,
-    read: CatalogRead,
-    budget: CollectionBudget,
-    host: String,
-    port: u16,
-) -> CatalogCapture {
+pub(super) fn from_reader(io: impl NativeStreamRead + 'static, read: CatalogRead, budget: CollectionBudget, host: String, port:u16) -> CatalogCapture {
     use crate::telemetry::*;
     macro_rules! reader {
         ($recipe:expr) => {

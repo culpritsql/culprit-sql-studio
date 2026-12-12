@@ -557,8 +557,13 @@ async fn outbox_capture_reader_enforces_roster_and_route_engine_equality_across_
     let full_roster = Arc::new(culprit_portable_roster::builtin_roster());
     for kind in kinds {
         let fixture = settlement::fixture(kind).await;
-        let actual_engine =
-            fixture.manifest.description.as_ref().expect("complete fixture carries source description").target.engine();
+        let actual_engine = fixture
+            .manifest
+            .description
+            .as_ref()
+            .expect("complete fixture carries source description")
+            .target
+            .engine();
         let other_engine = if actual_engine == culprit_core::engine_ids::POSTGRES {
             culprit_core::engine_ids::MSSQL
         } else {
@@ -629,7 +634,8 @@ async fn outbox_capture_reader_enforces_roster_and_route_engine_equality_across_
             "OutboxCaptureReader::analyze must refuse {kind:?} ({actual_engine}) when excluded from roster"
         );
 
-        let restricted_local = OutboxLocalCaptureReader::delivery(delivery, Default::default(), subset_roster).unwrap();
+        let restricted_local =
+            OutboxLocalCaptureReader::delivery(delivery, Default::default(), subset_roster).unwrap();
         let guard = OperationGuard::new(restricted_local.timeout()).unwrap();
         let denied_by_id = restricted_local
             .analyze(LocalCaptureByIdRequest {
@@ -688,8 +694,13 @@ async fn default_analyze_authorized_and_workspace_analyze_local_capture_enforce_
 
     for kind in kinds {
         let fixture = settlement::fixture(kind).await;
-        let actual_engine =
-            fixture.manifest.description.as_ref().expect("complete fixture carries description").target.engine();
+        let actual_engine = fixture
+            .manifest
+            .description
+            .as_ref()
+            .expect("complete fixture carries description")
+            .target
+            .engine();
         let other_engine = if actual_engine == culprit_core::engine_ids::POSTGRES {
             culprit_core::engine_ids::MSSQL
         } else {
@@ -826,13 +837,6 @@ async fn default_analyze_authorized_and_workspace_analyze_local_capture_enforce_
             },
         )
         .await;
-    assert!(
-        err.is_err(),
-        "Workspace::analyze_local_capture must refuse connection whose engine is excluded from roster"
-    );
-    assert_eq!(
-        custom.calls.load(Ordering::SeqCst),
-        0,
-        "reader must not be invoked when saved connection engine is unadmitted"
-    );
+    assert!(err.is_err(), "Workspace::analyze_local_capture must refuse connection whose engine is excluded from roster");
+    assert_eq!(custom.calls.load(Ordering::SeqCst), 0, "reader must not be invoked when saved connection engine is unadmitted");
 }

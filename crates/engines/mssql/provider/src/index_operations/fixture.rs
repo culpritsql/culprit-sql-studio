@@ -1,6 +1,6 @@
 //! Native catalog rows shared with the host capture fixture.
-use super::layout;
 use crate::value::{Rec, Val};
+use super::layout;
 
 pub(crate) fn row() -> Rec {
     let mut columns = layout::COUNTERS.iter().map(|(_, column)| (*column, Val::Int(0))).collect::<Vec<_>>();

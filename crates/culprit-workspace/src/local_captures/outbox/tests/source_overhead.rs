@@ -190,7 +190,10 @@ async fn source_overhead_checked_invariant_refuses_complete_without_engine_misma
         assert!(journal_path.exists(), "outbox journal must exist at {}", journal_path.display());
         let conn = rusqlite::Connection::open(&journal_path).unwrap();
         let updated = conn
-            .execute("UPDATE captures SET manifest_sha = ?1 WHERE observation_id = ?2", rusqlite::params![new_sha, &id])
+            .execute(
+                "UPDATE captures SET manifest_sha = ?1 WHERE observation_id = ?2",
+                rusqlite::params![new_sha, &id],
+            )
             .unwrap();
         assert_eq!(updated, 1);
         drop(conn);
@@ -538,11 +541,16 @@ async fn source_overhead_checked_invariant_refuses_complete_without_engine_misma
             entered: tokio::sync::Notify,
         }
         #[async_trait::async_trait]
-        impl culprit_collector_host::capture::SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for PendingOpen {
+        impl culprit_collector_host::capture::SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles>
+            for PendingOpen
+        {
             fn capture_admission(
                 &self,
-            ) -> Arc<dyn culprit_collector_host::capture::CaptureAdmission<culprit_core::telemetry::BuiltinCaptureFiles>>
-            {
+            ) -> Arc<
+                dyn culprit_collector_host::capture::CaptureAdmission<
+                    culprit_core::telemetry::BuiltinCaptureFiles,
+                >,
+            > {
                 crate::capture_fixture_roster()
             }
             async fn open(&self, _: &CollectionRequest) -> Result<Box<dyn TelemetrySource>> {
@@ -583,12 +591,7 @@ async fn source_overhead_checked_invariant_refuses_complete_without_engine_misma
                 .unwrap();
             let scan_prov = ws.capture_local_scan("provisional-conn", crate::ScanAttachment::SOURCE_OVERHEAD).unwrap();
             let err = scan_prov
-                .attach(
-                    &SnapshotOptions::default(),
-                    None,
-                    provisional_by_id,
-                    ProviderOperationObservation::unobserved(),
-                )
+                .attach(&SnapshotOptions::default(), None, provisional_by_id, ProviderOperationObservation::unobserved())
                 .await
                 .and_then(|call| call.into_result())
                 .unwrap_err();

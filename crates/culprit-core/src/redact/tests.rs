@@ -2017,8 +2017,8 @@ fn redacted_failing_query_finding_withholds_raw_top_error_text() {
 
 #[test]
 fn tampered_snapshot_with_canary_in_every_registered_message_key_text_arg_redacts_cleanly() {
-    use culprit_model::i18n::{LocalizedText, Message, MessageValue};
     use std::collections::BTreeMap;
+    use culprit_model::i18n::{LocalizedText, Message, MessageValue};
 
     const CANARY: &str = "CANARY_SNAPSHOT_MSG_ARG_9876543";
     let roster = culprit_portable_roster::builtin_roster();
@@ -2030,17 +2030,17 @@ fn tampered_snapshot_with_canary_in_every_registered_message_key_text_arg_redact
     for key in english.keys() {
         let template = english.message(key).expect("english key has template");
         let arg_kinds = culprit_model::i18n::argument_kinds(template).expect("english template parses");
-        let arguments: BTreeMap<String, MessageValue> =
-            arg_kinds.keys().map(|name| (name.clone(), MessageValue::Text(CANARY.to_owned()))).collect();
+        let arguments: BTreeMap<String, MessageValue> = arg_kinds
+            .keys()
+            .map(|name| (name.clone(), MessageValue::Text(CANARY.to_owned())))
+            .collect();
         tampered_notes.push(LocalizedText::new(Message::Catalog { key: key.to_owned(), arguments }));
     }
     assert!(!tampered_notes.is_empty());
 
     let activity = crate::facts::yugabyte::activity_history_mut(&mut snapshot).unwrap();
     activity.period.notes = tampered_notes;
-    if let Some(history) =
-        snapshot.workload.as_mut().and_then(|w| w.queries.first_mut()).and_then(|q| q.plan_history.as_mut())
-    {
+    if let Some(history) = snapshot.workload.as_mut().and_then(|w| w.queries.first_mut()).and_then(|q| q.plan_history.as_mut()) {
         history.source.set(crate::message!(
             "model.observation.source.ysql",
             relation = CANARY,
@@ -2063,8 +2063,8 @@ fn tampered_snapshot_with_canary_in_every_registered_message_key_text_arg_redact
 
 #[test]
 fn tampered_snapshot_with_nested_and_raw_message_text_leaves_redacts_cleanly() {
-    use culprit_model::i18n::{LocalizedText, Message, MessageValue};
     use std::collections::BTreeMap;
+    use culprit_model::i18n::{LocalizedText, Message, MessageValue};
 
     const CANARY: &str = "CANARY_SNAPSHOT_NESTED_TEXT_9876543";
     let roster = culprit_portable_roster::builtin_roster();
@@ -2135,5 +2135,8 @@ fn tampered_snapshot_with_nested_and_raw_message_text_leaves_redacts_cleanly() {
     let mut shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &snapshot)).unwrap();
     shared.render_observation_messages();
     let wire = serde_json::to_string(&shared).unwrap();
-    assert!(!wire.contains(CANARY), "tampered snapshot leaked nested/raw message text canary after redact_snapshot_in");
+    assert!(
+        !wire.contains(CANARY),
+        "tampered snapshot leaked nested/raw message text canary after redact_snapshot_in"
+    );
 }

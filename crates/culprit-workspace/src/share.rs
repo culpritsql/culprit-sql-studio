@@ -492,7 +492,9 @@ impl Workspace {
                                 )
                             })
                             .map(|finding| finding.id.to_string())
-                            .unwrap_or_else(|| if allows_original { requested.clone() } else { "[unknown]".to_owned() })
+                            .unwrap_or_else(|| {
+                                if allows_original { requested.clone() } else { "[unknown]".to_owned() }
+                            })
                     })
                     .collect();
                 crate::run_blocking(move || {
