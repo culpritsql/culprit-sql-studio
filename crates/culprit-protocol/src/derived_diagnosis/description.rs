@@ -1,14 +1,26 @@
+//! Portable replay description and its canonical input membership.
 use super::{
-    AnalysisOrigin, BTreeSet, ComponentVersion, DerivedChangeEvaluation, DerivedContextIssue, DerivedDiagnosisCounts,
-    DerivedDisplayContext, DerivedFindingEvaluations, DerivedInputReference, DerivedOutputCoverage,
-    DerivedOutputCoverageSet, Deserialize, DiagnosticEvidenceRef, MAX_DERIVED_ROWS, ObservationBounds, Result,
-    Serialize, TS, digest, invalid, label, utc,
+    DerivedChangeEvaluation, DerivedFindingEvaluations, DerivedInputReference, MAX_DERIVED_ROWS,
+    valid_derived_utc as utc,
 };
-use crate::MAX_DERIVED_CAPTURES;
+use crate::{DiagnosticEvidenceRef, MAX_SYNTHESIS_CAPTURES};
+use culprit_model::{
+    AnalysisOrigin, CheckStatus, ComponentVersion, ObservationBounds, Result,
+    derived_diagnosis::{
+        DerivedContextIssue, DerivedDiagnosisCounts, DerivedDisplayContext, DerivedOutputCoverage,
+        DerivedOutputCoverageSet, valid_derived_label as label,
+    },
+    error_detail::DeliveryProblem,
+    plan::digest,
+};
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
+use ts_rs::TS;
+
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model)]
 pub struct DerivedDiagnosisDescription {
     pub analysis_id: String,
     pub analyzer: ComponentVersion,
@@ -41,7 +53,7 @@ impl DerivedDiagnosisDescription {
             &self.change_evaluations,
             self.origin,
         ))
-        .map_err(|_| invalid())?;
+        .map_err(|_| DeliveryProblem::InvalidContract.error())?;
         Ok(digest(&encoded))
     }
     pub fn is_valid(&self) -> bool {
@@ -57,18 +69,18 @@ impl DerivedDiagnosisDescription {
             && utc(&self.observed_until)
             && ObservationBounds::new(&self.observed_from, &self.observed_until).is_some()
             && !self.inputs.is_empty()
-            && self.inputs.len() <= MAX_DERIVED_CAPTURES
+            && self.inputs.len() <= MAX_SYNTHESIS_CAPTURES
             && self.inputs.iter().all(|input| {
                 input.is_valid() && serde_json::to_vec(&input.capture.capture).is_ok_and(|key| refs.insert(key))
             })
             && self.output_coverage.matches_counts(self.counts)
             && self.finding_evaluations.is_valid_for(&self.inputs)
-            && self.change_evaluations.len() <= MAX_DERIVED_CAPTURES
+            && self.change_evaluations.len() <= MAX_SYNTHESIS_CAPTURES
             && self.change_evaluations.iter().all(|evaluation| evaluation.is_valid_for(&self.inputs))
             && (self.change_evaluations.is_empty() || self.output_coverage.changes == DerivedOutputCoverage::Evaluated)
             && self.change_evaluations.iter().map(DerivedChangeEvaluation::scope_key).collect::<BTreeSet<_>>().len()
                 == self.change_evaluations.len()
-            && self.context_issues.len() <= MAX_DERIVED_CAPTURES
+            && self.context_issues.len() <= MAX_SYNTHESIS_CAPTURES
             && self.context_issues.iter().map(|issue| *issue as u8).collect::<BTreeSet<_>>().len()
                 == self.context_issues.len()
             && self.counts.total().is_some_and(|count| count as usize <= MAX_DERIVED_ROWS)
@@ -84,15 +96,18 @@ impl DerivedDiagnosisDescription {
             }
         }
         if self.finding_evaluations.omitted_assessments > 0 {
-            reasons.push(crate::t!(
+            reasons.push(culprit_model::t!(
                 "view.synthesis.context.omitted_evaluations",
                 count = self.finding_evaluations.omitted_assessments
             ));
         }
-        if self.finding_evaluations.checks.iter().any(|check| {
-            matches!(check.status, crate::CheckStatus::Unavailable | crate::CheckStatus::InsufficientEvidence)
-        }) {
-            reasons.push(crate::t!("view.synthesis.context.limited_checks"));
+        if self
+            .finding_evaluations
+            .checks
+            .iter()
+            .any(|check| matches!(check.status, CheckStatus::Unavailable | CheckStatus::InsufficientEvidence))
+        {
+            reasons.push(culprit_model::t!("view.synthesis.context.limited_checks"));
         }
         reasons
     }

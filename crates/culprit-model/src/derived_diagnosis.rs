@@ -9,6 +9,53 @@ pub fn valid_derived_label(value: &str) -> bool {
     !value.is_empty() && value.len() <= 1024 && !value.chars().any(char::is_control)
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "kebab-case")]
+#[derive(crate::EngineOwners)]
+#[engine_owners(api = crate)]
+pub enum CollectedAnalysisLimit {
+    MissingCurrentServerMetadata,
+    MissingSchema,
+    MissingSettings,
+    MissingResourceMeasurements,
+    MissingQueryDefinition,
+    MissingPlanDefinition,
+    QueryTextUnavailable,
+    PlanUnavailable,
+    UnknownStatementOrigin,
+    CounterPrecision,
+    RuntimeBounds,
+    RuntimeDenominatorUnavailable,
+    DurationUnavailable,
+    MetricNotProjected,
+    WaitSemanticsUnavailable,
+    WaitCaptureDisabled,
+    WaitCaptureUnavailable,
+    WaitIntervalCoverageUnverified,
+    WaitFamilyIncomplete,
+    UnknownWaitCategory,
+    WaitWithoutRuntime,
+    ExecutableFixPrerequisitesUnknown,
+    ExecutionPopulationUnknown,
+}
+
+#[derive(Clone, Debug, Serialize, TS, crate::EngineOwners)]
+#[engine_owners(api = crate)]
+pub struct CollectedAnalysisLimitation {
+    pub record_id: Option<String>,
+    pub reason: CollectedAnalysisLimit,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(tag = "kind", rename_all = "kebab-case")]
+#[derive(crate::EngineOwners)]
+#[engine_owners(api = crate)]
+pub enum CollectedQueryPopulation {
+    Unknown,
+    Unpartitioned,
+    Population { identity: crate::NativeIdentity },
+}
+
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[derive(crate::EngineOwners)]

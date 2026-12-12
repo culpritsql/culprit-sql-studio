@@ -7,17 +7,14 @@ use super::{
 };
 use crate::telemetry::replication_trends::ReplicationMemberReceipt;
 mod history;
-mod innodb;
-mod innodb_metric;
-mod innodb_purge;
 mod mysql;
 use culprit_mysql_knowledge::admission_history::MysqlConnectionRefusalInterval;
+pub use culprit_mysql_knowledge::digest_history::MysqlDigestFrame;
 use culprit_mysql_knowledge::digest_history::MysqlDigestRegression;
-use culprit_mysql_knowledge::innodb_purge::{InnodbPurgeBacklog, InnodbPurgeReading};
-use culprit_mysql_knowledge::innodb_waits::{InnodbWaitInterval, InnodbWaitReading};
-use culprit_mysql_knowledge::operations::{INNODB_HISTORY_LENGTH, INNODB_METRICS, INNODB_PURGE_LIMIT};
+use culprit_mysql_knowledge::innodb_purge::InnodbPurgeBacklog;
+use culprit_mysql_knowledge::innodb_waits::InnodbWaitInterval;
 pub use history::{counter_history_predecessor, counter_history_predecessors};
-pub use mysql::{MysqlDigestFrame, MysqlOperationalFrame};
+pub use mysql::MysqlOperationalFrame;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum CounterHistorySource {
@@ -72,9 +69,7 @@ impl CounterHistorySource {
         rows: &[DiagnosticOriginalRow<'_>],
     ) -> Result<Option<CounterIncidentFrame>> {
         match self {
-            Self::MysqlDigests => {
-                Ok(Some(CounterIncidentFrame::MysqlDigests(MysqlDigestFrame::from_rows(source, rows)?)))
-            }
+            Self::MysqlDigests => Ok(mysql::digest_frame(source, rows)?.map(CounterIncidentFrame::MysqlDigests)),
             Self::PostgresStatistics => {
                 Ok(PostgresErrorFrame::from_verified(source, rows)?.map(CounterIncidentFrame::Postgres))
             }
@@ -218,20 +213,14 @@ impl<'a> CounterIncidentInterval<'a> {
         match self {
             Self::ReplicationMember(i) => i.matches_after(source, row),
             Self::Postgres(i) => PostgresErrorFrame::matches_after(i, source, row),
-            Self::Innodb(i) => innodb::matches_after(i, source, row),
-            Self::ConnectionRefusals(i) => source.observation.snapshot().is_some_and(|header| {
-                i.confirms_after(
-                    &header.sources,
-                    &header.observed_until,
-                    row.recorded_admission_status(
-                        culprit_mysql_knowledge::admission_history::AdmissionStatus::Refusals,
-                    ),
-                )
-            }),
-            Self::PurgeBacklog(i) => innodb_purge::matches_after(i, source, row),
-            Self::MysqlDigest(i) => i.confirms_after(
-                DiagnosticOriginalRow { reference: &i.end.reference, record: row }.recorded_digest(source),
-            ),
+            Self::Innodb(_) | Self::ConnectionRefusals(_) | Self::PurgeBacklog(_) => {
+                MysqlOperationalFrame::matches_after(self, source, row)
+            }
+            Self::MysqlDigest(i) => source
+                .observation
+                .snapshot_acquisition_context()
+                .zip(DiagnosticOriginalRow { reference: &i.end.reference, record: row }.recorded_digest(source))
+                .is_some_and(|(context, original)| i.confirms_after(context, &original)),
         }
     }
 }
@@ -255,9 +244,11 @@ impl CounterIncidentFrame {
 
     pub(super) fn changes_with_predecessors(&self, earlier: &[Self]) -> Result<Vec<ProviderIncident>> {
         match (self, earlier) {
-            (Self::MysqlDigests(current), [Self::MysqlDigests(a), Self::MysqlDigests(b)]) => {
-                Ok(current.regressions(a, b))
-            }
+            (Self::MysqlDigests(current), [Self::MysqlDigests(a), Self::MysqlDigests(b)]) => Ok(current
+                .regressions(a, b)
+                .into_iter()
+                .map(|regression| ProviderIncident::MysqlDigestRegression { regression: Box::new(regression) })
+                .collect()),
             (_, [before]) => self.changes_since(before),
             _ => Ok(Vec::new()),
         }

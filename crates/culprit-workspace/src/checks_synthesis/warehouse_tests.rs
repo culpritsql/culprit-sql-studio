@@ -3,6 +3,7 @@ use culprit_core::evidence::EvidenceCapture;
 use culprit_evidence::delivery::recovery::RangeProof;
 mod agent_steps;
 mod digest_regression;
+mod ownership;
 mod page_latches;
 mod parameter_sensitivity;
 mod relational_inputs;

@@ -2,7 +2,7 @@
 
 use crate::workload::DigestRow;
 use culprit_model::{
-    GrammarProfile, NativeQueryIdentity, Result,
+    Counter, GrammarProfile, NativeQueryIdentity, Result,
     plan::{DefinitionPayload, PayloadUnavailable},
     runtime_measurement::{MeasurementValue, RuntimeMetricKey, RuntimeMetricUnit, StatementCounter},
 };
@@ -53,17 +53,52 @@ impl DigestDefinition {
     }
 }
 
+/// Projection and replay must agree on every identity and unit used in a regression.
+pub(super) enum DigestCounter {
+    Executions,
+    ElapsedPicoseconds,
+    DiskTables,
+    RowsExamined,
+    SortMergePasses,
+}
+
+impl DigestCounter {
+    fn metric(self) -> (RuntimeMetricKey, RuntimeMetricUnit) {
+        use RuntimeMetricKey as Key;
+        use RuntimeMetricUnit::{Count, Picoseconds};
+        match self {
+            Self::Executions => (Key::Executions, Count),
+            Self::ElapsedPicoseconds => (Key::Duration, Picoseconds),
+            Self::DiskTables => (Key::TemporaryDiskTables, Count),
+            Self::RowsExamined => (Key::Native(super::ROWS_EXAMINED_KEY.into()), Count),
+            Self::SortMergePasses => (Key::SortMergePasses, Count),
+        }
+    }
+
+    fn measured(self, value: Option<Counter>) -> (RuntimeMetricKey, RuntimeMetricUnit, Option<Counter>) {
+        let (key, unit) = self.metric();
+        (key, unit, value)
+    }
+
+    pub(super) fn exact(self, totals: &[StatementCounter]) -> Option<String> {
+        let (key, unit) = self.metric();
+        let counter = totals.iter().find(|total| total.key == key && total.unit == unit)?;
+        let MeasurementValue::Integer(value) = &counter.total else { return None };
+        Counter::parse(value).ok().map(|_| value.clone())
+    }
+}
+
 fn project_totals(measured: &DigestRow) -> Vec<StatementCounter> {
     use RuntimeMetricKey as Key;
     use RuntimeMetricUnit::{Count, Picoseconds};
 
     [
-        (Key::Executions, Count, Some(measured.calls)),
-        (Key::Duration, Picoseconds, Some(measured.total_ps)),
+        DigestCounter::Executions.measured(Some(measured.calls)),
+        DigestCounter::ElapsedPicoseconds.measured(Some(measured.total_ps)),
         (Key::CpuTime, Picoseconds, measured.cpu_time_ps),
         (Key::Rows, Count, measured.rows_sent),
         (Key::Native(LOCK_TIME_METRIC.into()), Picoseconds, measured.lock_time_ps),
-        (Key::Native("mysql.rows-examined".into()), Count, measured.rows_examined),
+        DigestCounter::RowsExamined.measured(measured.rows_examined),
         (Key::Native("mysql.rows-affected".into()), Count, measured.rows_affected),
         (Key::Native("mysql.full-joins".into()), Count, measured.full_joins),
         (Key::Native("mysql.table-scans".into()), Count, measured.table_scans),
@@ -73,12 +108,36 @@ fn project_totals(measured: &DigestRow) -> Vec<StatementCounter> {
         (Key::Errors, Count, measured.errors),
         (Key::Warnings, Count, measured.warnings),
         (Key::TemporaryTables, Count, measured.temp_tables),
-        (Key::TemporaryDiskTables, Count, measured.disk_temp_tables),
-        (Key::SortMergePasses, Count, measured.sort_merge_passes),
+        DigestCounter::DiskTables.measured(measured.disk_temp_tables),
+        DigestCounter::SortMergePasses.measured(measured.sort_merge_passes),
     ]
     .into_iter()
     .filter_map(|(key, unit, value)| {
         Some(StatementCounter { key, unit, total: MeasurementValue::Integer(value?.get().to_string()) })
     })
     .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{DigestCounter, MeasurementValue, RuntimeMetricKey, RuntimeMetricUnit, StatementCounter};
+
+    #[test]
+    fn digest_replay_requires_canonical_totals_in_the_recorded_native_unit() {
+        let mut elapsed = StatementCounter {
+            key: RuntimeMetricKey::Duration,
+            unit: RuntimeMetricUnit::Picoseconds,
+            total: MeasurementValue::Integer(u64::MAX.to_string()),
+        };
+        let exact = |point: &StatementCounter| DigestCounter::ElapsedPicoseconds.exact(std::slice::from_ref(point));
+        assert_eq!(exact(&elapsed), Some(u64::MAX.to_string()));
+        assert!(DigestCounter::Executions.exact(std::slice::from_ref(&elapsed)).is_none());
+        elapsed.unit = RuntimeMetricUnit::Microseconds;
+        assert!(exact(&elapsed).is_none());
+        elapsed.unit = RuntimeMetricUnit::Picoseconds;
+        elapsed.total = MeasurementValue::Real(32.0);
+        assert!(exact(&elapsed).is_none());
+        elapsed.total = MeasurementValue::Integer("032".into());
+        assert!(exact(&elapsed).is_none());
+    }
 }

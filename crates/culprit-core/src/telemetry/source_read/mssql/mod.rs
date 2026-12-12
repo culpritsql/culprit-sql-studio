@@ -17,6 +17,25 @@ pub use relational_input::{RelationalInputAnswer, RelationalInputGap, Relational
 pub use temporary::{TemporaryResourceAnswer, TemporaryResourceContribution, TemporaryResourceMechanism};
 pub use workers::WorkerStarvationAnswer;
 
+/// Validate both the canonical native record and the envelope actually supplied for this receipt.
+fn original_point<'a>(
+    source: &crate::telemetry::CollectionDescription,
+    receipt: &culprit_protocol::DiagnosticEvidenceRef,
+    row: &'a crate::telemetry::ExportedRecord,
+) -> crate::Result<&'a crate::Observation> {
+    receipt.validate_canonical_record(source, &row.record)?;
+    if receipt.capture != row.capture
+        || receipt.batch_id != row.batch_id
+        || receipt.payload_sha256 != row.payload_sha256()?
+    {
+        return Err(crate::locate_error!(super::invalid()));
+    }
+    let TelemetryRecord::Operational(point) = &row.record else {
+        return Err(crate::locate_error!(super::invalid()));
+    };
+    Ok(point)
+}
+
 pub(in crate::telemetry::source_read) fn retains_query_compilation_record(
     record: &TelemetryRecord,
     query: &NativeQueryIdentity,

@@ -1,7 +1,5 @@
 //! Continuity and regression thresholds for one native statement digest lifetime.
-use culprit_model::{
-    Counter, MeasurementScope, NativeQueryIdentity, ObservationBounds, StateSourceCoverage, parse_utc_instant,
-};
+use culprit_model::{Counter, NativeQueryIdentity, ObservationBounds, StateSourceCoverage, parse_utc_instant};
 use culprit_protocol::{DiagnosticEvidenceRef, NativeRecordIdentity};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -19,14 +17,8 @@ pub fn is_capture_origin(target: &culprit_protocol::CollectionTarget, source: &s
 
 pub const ROWS_EXAMINED_KEY: &str = "mysql.rows-examined";
 
-/// Required and optional native totals of one original statement digest.
-pub enum DigestCounter {
-    Executions,
-    ElapsedPicoseconds,
-    DiskTables,
-    RowsExamined,
-    SortMergePasses,
-}
+mod frame;
+pub use frame::{DigestOriginal, MysqlDigestFrame};
 
 pub fn complete_digest_capture(sources: &[StateSourceCoverage]) -> bool {
     matches!(sources, [coverage] if coverage.source == MYSQL_DIGEST_SOURCE
@@ -51,39 +43,6 @@ pub struct MysqlDigestReading {
     #[ts(optional)]
     pub sort_merge_passes: Option<String>,
     pub reference: DiagnosticEvidenceRef,
-}
-
-impl MysqlDigestReading {
-    pub fn from_original<'a>(
-        source: &str,
-        scope: MeasurementScope,
-        identity: &NativeQueryIdentity,
-        schema: &str,
-        observed_at: &str,
-        reference: &DiagnosticEvidenceRef,
-        total: impl Fn(DigestCounter) -> Option<&'a str>,
-    ) -> Option<Self> {
-        if source != MYSQL_DIGEST_SOURCE
-            || scope != MeasurementScope::Database
-            || identity.qualifiers.get("schema").map(String::as_str) != Some(schema)
-        {
-            return None;
-        }
-        digest_birth(identity)?;
-        let exact = |kind| {
-            let value = total(kind)?;
-            Counter::parse(value).ok().map(|_| value.to_owned())
-        };
-        Some(Self {
-            observed_at: observed_at.into(),
-            reference: reference.clone(),
-            executions: exact(DigestCounter::Executions)?,
-            elapsed_picoseconds: exact(DigestCounter::ElapsedPicoseconds)?,
-            disk_tables: exact(DigestCounter::DiskTables),
-            rows_examined: exact(DigestCounter::RowsExamined),
-            sort_merge_passes: exact(DigestCounter::SortMergePasses),
-        })
-    }
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
@@ -152,10 +111,6 @@ impl DigestWork {
 }
 
 impl MysqlDigestRegression {
-    pub fn confirms_after(&self, reading: Option<(&NativeQueryIdentity, MysqlDigestReading)>) -> bool {
-        reading.is_some_and(|(digest, point)| digest == &self.digest && point == self.end)
-    }
-
     pub fn guidance(&self) -> String {
         culprit_model::t!("incident.mysql.digest.action")
     }
@@ -249,8 +204,7 @@ impl MysqlDigestReading {
 
 pub fn digest_birth(digest: &NativeQueryIdentity) -> Option<u64> {
     let birth = digest.qualifiers.get("first_seen_us")?;
-    (matches!(digest.query_id.len(), 32 | 64)
-        && digest.query_id.bytes().all(|b| b.is_ascii_hexdigit())
+    (crate::workload::native_digest(&digest.query_id)
         && digest.qualifiers.len() == 2
         && digest.qualifiers.contains_key("schema")
         && Counter::parse(birth).is_ok_and(|value| value.get() > 0))

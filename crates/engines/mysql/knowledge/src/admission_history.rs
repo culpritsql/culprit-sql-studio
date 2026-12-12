@@ -1,60 +1,35 @@
 //! Continuity and meaning of the server status counters that describe admission refusals.
-use std::collections::BTreeMap;
-
+use crate::operations::{complete_counter_source, status_spec};
 use culprit_model::{
-    Counter, MeasurementScope, NativeIdentity, ObservationBounds, SourceState, StateSourceCoverage,
-    measurement::CounterUnit, parse_utc_instant, valid_digest,
+    Counter, MeasurementScope, NativeIdentity, ObservationBounds, ResetMarker, Result,
+    native_counters::{MeasurementValue, NativeCounterSet},
+    parse_utc_instant, valid_digest,
 };
-use culprit_protocol::{CounterEndpoint, DiagnosticEvidenceRef, NativeRecordIdentity};
+use culprit_protocol::{CounterEndpoint, DiagnosticEvidenceRef, NativeRecordIdentity, StateSnapshotDescription};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-pub use crate::operations::GLOBAL_STATUS as SOURCE;
-pub const REFUSALS: &str = "Connection_errors_max_connections";
-pub const FLUSH_AGE: &str = "Uptime_since_flush_status";
+pub use crate::operations::{FLUSH_AGE, GLOBAL_STATUS as SOURCE, REFUSALS};
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum AdmissionStatus {
-    Refusals,
-    FlushAge,
-}
-
-impl AdmissionStatus {
-    /// The callback selects the sole uninstanced native integer with these measurement semantics.
-    pub fn from_status<'a>(
-        self,
-        source: &str,
-        identity: &NativeIdentity,
-        scope: MeasurementScope,
-        properties: &'a BTreeMap<String, String>,
-        counter: impl FnOnce(&str, &str, CounterUnit, crate::operations::CounterNature) -> Option<&'a str>,
-    ) -> Option<(&'a str, &'a str)> {
-        use crate::operations::CounterNature;
-        let (name, unit, nature) = match self {
-            Self::Refusals => (REFUSALS, CounterUnit::Count, CounterNature::Cumulative),
-            Self::FlushAge => (FLUSH_AGE, CounterUnit::Seconds, CounterNature::Gauge),
-        };
-        if source != SOURCE
-            || identity.id != name
-            || !identity.qualifiers.is_empty()
-            || scope != MeasurementScope::Server
-        {
-            return None;
-        }
-        let member = properties.get("counter_member")?;
-        let value = counter(name, SOURCE, unit, nature)?;
-        (valid_digest(member) && Counter::parse(value).is_ok()).then_some((member.as_str(), value))
+/// Only an uninstanced native scalar with the original status definition can establish a reading.
+fn recorded_status<'a>(name: &str, set: &'a NativeCounterSet) -> Option<(&'a str, &'a str)> {
+    if set.identity.id != name
+        || !set.identity.qualifiers.is_empty()
+        || set.scope != MeasurementScope::Server
+        || set.counters.len() != 1
+    {
+        return None;
     }
-}
-
-pub fn complete_status(sources: &[StateSourceCoverage]) -> bool {
-    sources.iter().any(|coverage| {
-        coverage.source == SOURCE
-            && coverage.complete_scope
-            && coverage.state == SourceState::Collected
-            && coverage.error_code.is_none()
-            && coverage.stopped.is_none()
-    })
+    let member = set.properties.get("counter_member")?;
+    let (unit, nature) = status_spec(name)?.measurement();
+    let sample = set.sample(name, SOURCE, name, unit, nature)?;
+    let MeasurementValue::Integer(value) = &sample.value else { return None };
+    (sample.native_instance.is_none()
+        && sample.native_type.is_none()
+        && sample.reset == ResetMarker::Unknown
+        && valid_digest(member)
+        && Counter::parse(value).is_ok())
+    .then_some((member, value))
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
@@ -122,16 +97,12 @@ impl MysqlConnectionRefusalInterval {
         self.after.endpoint(&self.observed_until).increase_from(&self.before.endpoint(&self.observed_from), SOURCE)
     }
 
-    pub fn confirms_after(
-        &self,
-        sources: &[StateSourceCoverage],
-        observed_until: &str,
-        reading: Option<(&str, &str)>,
-    ) -> bool {
+    pub fn confirms_after<D>(&self, snapshot: &StateSnapshotDescription<D>, set: &NativeCounterSet) -> bool {
         self.increase().is_some()
-            && complete_status(sources)
-            && observed_until == self.observed_until
-            && reading.is_some_and(|(member, value)| member == self.member && value == self.after.value)
+            && complete_counter_source(&snapshot.sources, SOURCE)
+            && snapshot.observed_until == self.observed_until
+            && recorded_status(REFUSALS, set)
+                .is_some_and(|(member, value)| member == self.member && value == self.after.value)
     }
 
     pub fn title(&self) -> String {
@@ -156,14 +127,38 @@ pub struct MysqlAdmissionFrame {
 }
 
 impl MysqlAdmissionFrame {
-    pub fn from_point(
-        member: &str,
-        from: &str,
-        until: &str,
-        refusals: MysqlStatusReading,
-        seconds_since_flush: MysqlStatusReading,
-    ) -> Self {
-        Self { member: member.into(), from: from.into(), until: until.into(), refusals, seconds_since_flush }
+    pub fn from_capture<'a, D>(
+        snapshot: &StateSnapshotDescription<D>,
+        rows: impl IntoIterator<Item = (&'a NativeCounterSet, &'a DiagnosticEvidenceRef)>,
+    ) -> Result<Option<Self>> {
+        if !complete_counter_source(&snapshot.sources, SOURCE) {
+            return Ok(None);
+        }
+        let mut refusals = None;
+        let mut clock = None;
+        for (set, reference) in rows {
+            let name = set.identity.id.as_str();
+            let slot = match name {
+                REFUSALS => &mut refusals,
+                FLUSH_AGE => &mut clock,
+                _ => continue,
+            };
+            let Some((member, value)) = recorded_status(name, set) else { continue };
+            let reading = MysqlStatusReading { value: value.into(), reference: reference.clone() };
+            if slot.replace((member, reading)).is_some() {
+                return Err(culprit_model::locate_error!(crate::invalid()));
+            }
+        }
+        let (Some((member, refusals)), Some((clock_owner, seconds_since_flush))) = (refusals, clock) else {
+            return Ok(None);
+        };
+        Ok((member == clock_owner).then(|| Self {
+            member: member.into(),
+            from: snapshot.observed_from.clone(),
+            until: snapshot.observed_until.clone(),
+            refusals,
+            seconds_since_flush,
+        }))
     }
 
     pub fn change(&self, before: &Self) -> Option<MysqlConnectionRefusalInterval> {
@@ -192,35 +187,40 @@ impl MysqlAdmissionFrame {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use crate::operations::CounterNature;
+    use super::{FLUSH_AGE, REFUSALS, SOURCE, recorded_status};
+    use culprit_model::{
+        MeasurementScope, NativeIdentity,
+        native_counters::{CounterNature, CounterUnit, MeasurementValue, NativeCounterSample, NativeCounterSet},
+    };
 
     #[test]
     fn status_reading_requires_the_native_owner_scope_and_exact_scalar() {
-        let properties = BTreeMap::from([("counter_member".into(), "a".repeat(64))]);
-        let id = NativeIdentity::new(REFUSALS);
-        let metric = |name: &str, source: &str, unit, nature| {
-            assert_eq!(name, REFUSALS);
-            assert_eq!(source, SOURCE);
-            assert_eq!(unit, CounterUnit::Count);
-            assert_eq!(nature, CounterNature::Cumulative);
-            Some("18446744073709551615")
+        let scope = MeasurementScope::Server;
+        let sample = NativeCounterSample {
+            nature: CounterNature::Cumulative,
+            ..NativeCounterSample::gauge(REFUSALS, u64::MAX, CounterUnit::Count, scope, SOURCE, REFUSALS)
         };
-        let (_, value) =
-            AdmissionStatus::Refusals.from_status(SOURCE, &id, MeasurementScope::Server, &properties, metric).unwrap();
+        let mut set = NativeCounterSet {
+            identity: NativeIdentity::new(REFUSALS),
+            scope,
+            counters: vec![sample],
+            ratios: vec![],
+            ratio_gaps: vec![],
+            properties: [("counter_member".into(), "a".repeat(64))].into(),
+        };
+        let (_, value) = recorded_status(REFUSALS, &set).unwrap();
         assert_eq!(value, "18446744073709551615");
-        assert!(
-            AdmissionStatus::Refusals
-                .from_status(SOURCE, &id, MeasurementScope::Database, &properties, metric)
-                .is_none()
-        );
-        assert!(
-            AdmissionStatus::FlushAge.from_status(SOURCE, &id, MeasurementScope::Server, &properties, metric).is_none()
-        );
-        assert!(
-            AdmissionStatus::Refusals
-                .from_status(SOURCE, &id, MeasurementScope::Server, &properties, |_, _, _, _| Some("01"),)
-                .is_none()
-        );
+        assert!(recorded_status(FLUSH_AGE, &set).is_none());
+        set.scope = MeasurementScope::Database;
+        assert!(recorded_status(REFUSALS, &set).is_none());
+        set.scope = scope;
+        set.counters[0].unit = CounterUnit::Seconds;
+        assert!(recorded_status(REFUSALS, &set).is_none());
+        set.counters[0].unit = CounterUnit::Count;
+        set.counters[0].native_instance = Some("other".into());
+        assert!(recorded_status(REFUSALS, &set).is_none());
+        set.counters[0].native_instance = None;
+        set.counters[0].value = MeasurementValue::Integer("01".into());
+        assert!(recorded_status(REFUSALS, &set).is_none());
     }
 }

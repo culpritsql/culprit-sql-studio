@@ -5,7 +5,10 @@ use crate::{
     AnalysisProvenance, CheckAssessment, Finding, LockedCheck, Workload,
     telemetry::{CollectionDescription, ExportedRecord, StatementReferences},
 };
-use serde::{Deserialize, Serialize};
+pub use culprit_model::derived_diagnosis::{
+    CollectedAnalysisLimit, CollectedAnalysisLimitation, CollectedQueryPopulation,
+};
+use serde::Serialize;
 use ts_rs::TS;
 
 pub type CollectedAnalysisRecord = culprit_protocol::CollectedAnalysisRecord<ExportedRecord>;
@@ -18,54 +21,6 @@ pub struct CollectedQueryInput {
     pub query_id: String,
     pub references: StatementReferences,
     pub measurements: Vec<crate::telemetry::NativeMeasurementKey>,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "kebab-case")]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub enum CollectedAnalysisLimit {
-    MissingCurrentServerMetadata,
-    MissingSchema,
-    MissingSettings,
-    MissingResourceMeasurements,
-    MissingQueryDefinition,
-    MissingPlanDefinition,
-    QueryTextUnavailable,
-    PlanUnavailable,
-    UnknownStatementOrigin,
-    CounterPrecision,
-    RuntimeBounds,
-    RuntimeDenominatorUnavailable,
-    DurationUnavailable,
-    MetricNotProjected,
-    WaitSemanticsUnavailable,
-    WaitCaptureDisabled,
-    WaitCaptureUnavailable,
-    WaitIntervalCoverageUnverified,
-    WaitFamilyIncomplete,
-    UnknownWaitCategory,
-    WaitWithoutRuntime,
-    ExecutableFixPrerequisitesUnknown,
-    ExecutionPopulationUnknown,
-}
-
-#[derive(Clone, Debug, Serialize, TS)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub struct CollectedAnalysisLimitation {
-    pub record_id: Option<String>,
-    pub reason: CollectedAnalysisLimit,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(tag = "kind", rename_all = "kebab-case")]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub enum CollectedQueryPopulation {
-    Unknown,
-    Unpartitioned,
-    Population { identity: crate::telemetry::NativeIdentity },
 }
 
 /// A partial analysis of the captured application's query observations. It deliberately has no current-server
