@@ -93,7 +93,12 @@ LOCAL_DATABASE_FILES = {"tempfile", "rusqlite"}
 WASM_TARGET = "wasm32-unknown-unknown"
 WASM_STACK_BYTES = 32 * 1024 * 1024
 # The browser catalog package has about 25,000 bytes of headroom.
-WASM_MAX_BYTES = 3_718_000
+# Raw executable bytes, including all six engines. Allow compiler variation
+# without losing the saving from the streaming plan reader.
+WASM_MAX_BYTES = 3_200_000
+# These connection-only strings were linked when a plan parser used PROFILE.
+WASM_CONNECTION_MARKERS = (b"trustServerCertificateCA", b"hostNameInCertificate",
+                           b"Enterprise Edition: Core-based Licensing (64-bit)")
 PORTABLE_OWNERS = {
     "culprit-plans": {MODEL_PACKAGE},
     "culprit-wasm": {MODEL_PACKAGE, "culprit-plans", ROSTER_PACKAGE} | PORTABLE_ENGINE_PACKAGES,
@@ -874,7 +879,10 @@ def verify_wasm_artifacts(root=ROOT):
         raise RuntimeError("Wasm distribution must retain the exact shared third-party notices")
     verify_wasm_report(root, files)
     verify_browser_catalog_sources(root)
-    verify_wasm_catalog(root, files["native/culprit_wasm_bg.wasm"].read_bytes())
+    binary = files["native/culprit_wasm_bg.wasm"].read_bytes()
+    if any(marker in binary for marker in WASM_CONNECTION_MARKERS):
+        raise RuntimeError("packaged Wasm contains native connection profile data")
+    verify_wasm_catalog(root, binary)
     print("culprit-wasm: closed standalone package, generated models and executable digests verified")
 
 
@@ -2925,8 +2933,9 @@ def verify_owner_profile(root, rust, owner, model_modules, model_names):
     for name, expected in {"id": "&ID", "plan": "&PLAN", "grammar": "&GRAMMAR", "products": "PRODUCTS"}.items():
         if not matches_static_reference(fields.get(name, ""), expected):
             raise RuntimeError(f"{owner.path}: PLAN_POLICY.{name} must reference {expected}")
-    if re.search(r"\bPROFILE\b", mask_tokens(narrow, literals=True)):
-        raise RuntimeError(f"{owner.path}: PLAN_POLICY must be independent of PROFILE")
+    wide = re.search(r"\b(?:PROFILE|CONNECTION|REPORTING|CAPABILITIES|CATALOG)\b", mask_tokens(narrow, literals=True))
+    if wide:
+        raise RuntimeError(f"{owner.path}: PLAN_POLICY must be independent of {wide[0]}")
     verify_profile_literals(root, rust, modules, names, resolve_external=model_record)
 
 
@@ -3049,13 +3058,28 @@ def verify_lower_transport_manifests(root=ROOT):
 
 
 def verify_narrow_browser_plan_surface(root=ROOT):
-    paths = (ROSTER_PATH / "src/plan_entries.rs", ROSTER_PATH / "src/plan_edit.rs", ROSTER_PATH / "src/plan_lift.rs",
-             Path("crates/culprit-wasm/src/lib.rs"))
-    for path in paths:
+    entries = (ROSTER_PATH / "src/plan_entries.rs", ROSTER_PATH / "src/plan_edit.rs", ROSTER_PATH / "src/plan_lift.rs",
+               Path("crates/culprit-wasm/src/lib.rs"))
+    wide = (r"culprit_core|builtin_roster|builtin_subset|ResolvedEngine|Roster|Profile|PROFILE"
+            r"|ConnectionProfile|ReportingProfile|CapabilityProfile|CONNECTION|REPORTING|CAPABILITIES")
+    entry_reference = re.compile(rf"\b(?:{wide}|Engine)\b")
+    for path in entries:
         source = mask_tokens((root / path).read_text(), literals=True)
-        forbidden = re.search(r"\b(?:culprit_core|builtin_roster|builtin_subset|ResolvedEngine|Roster|Engine|Profile|PROFILE)\b", source)
-        if forbidden:
+        if forbidden := entry_reference.search(source):
             raise RuntimeError(f"{path}: narrow browser plan surface references {forbidden[0]}")
+
+    # Engine is also a quoting style in a dialect.
+    profile_reference = re.compile(rf"\b(?:{wide})\b")
+    crates = root / "crates"
+    sources = set((crates / "culprit-plans/src").rglob("*.rs"))
+    for portable in (crates / "engines").glob("*/portable/src"):
+        for stem in ("plan", "dialect"):
+            sources.update(portable.glob(f"{stem}.rs"))
+            sources.update((portable / stem).rglob("*.rs"))
+    for path in sorted(sources):
+        source = without_native_browser_items(production_source(path.read_text()))
+        if forbidden := profile_reference.search(mask_tokens(source, literals=True)):
+            raise RuntimeError(f"{path.relative_to(root)}: narrow browser plan surface references {forbidden[0]}")
 
 
 PLAN_DIRECT = {
