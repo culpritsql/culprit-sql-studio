@@ -27,6 +27,14 @@ pub fn classify_in(profile: &crate::Profile, deadlock: &mut Deadlock) {
     classify_for(policy_for(profile), deadlock);
 }
 
+/// Retained event rows remove process database names before receipt. A database-scoped
+/// capture still supports a template, never a reconstructed or executable target name.
+pub fn classify_retained_in(profile: &crate::Profile, deadlock: &mut Deadlock, scope: crate::MeasurementScope) {
+    let database = (scope == crate::MeasurementScope::Database)
+        .then(|| crate::AdvicePart::redacted_identifier(crate::SensitiveKind::DatabaseName));
+    crate::plan::deadlock::classify_with_database(policy_for(profile), deadlock, database);
+}
+
 #[cfg(test)]
 mod tests {
     use super::{Deadlock, DeadlockProcess, DeadlockReport};

@@ -45,6 +45,7 @@ enum AttrClass {
     Server,
     Boundary,
     ParameterType,
+    MemoryFeedback,
     SqlIdent,
     SqlIdentStripDb,
     SqlType,
@@ -283,7 +284,7 @@ fn classify_showplan_attr(element: &str, attr: &str) -> AttrClass {
             | "OutputMemoryGrant"
             | "UsedMemoryGrant",
         ) => AttrClass::Number,
-        ("MemoryGrantInfo", "IsMemoryGrantFeedbackAdjusted") => AttrClass::Enum(redaction::MEMORY_FEEDBACK_STATES),
+        ("MemoryGrantInfo", "IsMemoryGrantFeedbackAdjusted") => AttrClass::MemoryFeedback,
         ("MemoryGrantWarning", "GrantWarningKind") => AttrClass::Enum(redaction::MEMORY_GRANT_WARNINGS),
         ("MemoryGrantWarning", "RequestedMemory" | "GrantedMemory" | "MaxUsedMemory") => AttrClass::Number,
         ("MemoryFractions", "Input" | "Output") => AttrClass::Number,
@@ -973,6 +974,11 @@ fn redact_attr_value(element: &str, attr: &str, decoded: &str, grammar: &Grammar
         AttrClass::HexHash => (!is_showplan_hex(decoded)).then(|| "…".to_string()),
         AttrClass::Version => (!is_dotted_version(decoded)).then(|| "…".to_string()),
         AttrClass::Timestamp => (!is_iso_timestamp(decoded)).then(|| "…".to_string()),
+        AttrClass::MemoryFeedback => match redaction::memory_feedback_state(decoded) {
+            None => Some(String::new()),
+            Some(culprit_model::plan_facts::PlanMemoryGrantFeedbackState::Unrecognized) => Some("…".to_string()),
+            Some(_) => None,
+        },
         AttrClass::Enum(allowed) => {
             (!allowed.iter().any(|candidate| candidate.eq_ignore_ascii_case(decoded.trim()))).then(|| "…".to_string())
         }

@@ -314,15 +314,42 @@ pub const EARLY_ABORT_REASONS: &[&str] = &["GoodEnoughPlanFound", "MemoryLimitEx
 pub const MEMORY_GRANT_WARNINGS: &[&str] =
     &["Both Excessive Grant and Used More Than Granted", "Excessive Grant", "Used More Than Granted"];
 
+pub(super) const MAX_FEEDBACK_STATE_BYTES: usize = 128;
+
+const ACCURATE_GRANT: &str = "No: Accurate Grant";
+const FEEDBACK_DISABLED: &str = "No: Feedback disabled";
+const FIRST_EXECUTION: &str = "No: First Execution";
+const ADJUSTING: &str = "Yes: Adjusting";
+const PERCENTILE_ADJUSTING: &str = "Yes: Percentile Adjusting";
+const STABLE: &str = "Yes: Stable";
+
+/// The retained XML and the native parser must distinguish missing, malformed and future states.
+pub(super) fn memory_feedback_state(raw: &str) -> Option<culprit_model::plan_facts::PlanMemoryGrantFeedbackState> {
+    use culprit_model::plan_facts::PlanMemoryGrantFeedbackState as State;
+    if raw.trim().is_empty() || raw.len() > MAX_FEEDBACK_STATE_BYTES || raw.chars().any(char::is_control) {
+        return None;
+    }
+    Some(match raw {
+        ACCURATE_GRANT => State::AccurateGrant,
+        FEEDBACK_DISABLED => State::DisabledUnstable,
+        FIRST_EXECUTION => State::FirstExecution,
+        ADJUSTING => State::Adjusting,
+        PERCENTILE_ADJUSTING => State::PercentileAdjusting,
+        STABLE => State::Stable,
+        _ => State::Unrecognized,
+    })
+}
+
 pub const MEMORY_FEEDBACK_STATES: &[&str] = &[
-    "No: Accurate Grant",
-    "No: Feedback Disabled",
-    "No: First Execution",
+    ACCURATE_GRANT,
+    FEEDBACK_DISABLED,
+    FIRST_EXECUTION,
     "NoAccurateGrant",
     "NoFeedbackDisabled",
     "NoFirstExecution",
-    "Yes: Adjusting",
-    "Yes: Stable",
+    ADJUSTING,
+    PERCENTILE_ADJUSTING,
+    STABLE,
     "YesAdjusting",
     "YesStable",
 ];

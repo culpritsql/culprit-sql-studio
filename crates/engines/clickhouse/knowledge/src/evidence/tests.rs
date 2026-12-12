@@ -14,6 +14,29 @@ fn failed_insert() -> ClickHouseFailure {
 }
 
 #[test]
+fn private_failure_details_are_withheld_while_typed_measurements_survive() {
+    let mut row = failed_insert();
+    row.exception_name = "PRIVATE_CLICKHOUSE_DETAIL".into();
+    let mut message = row.summary_message();
+    let original = message.render();
+    for detail in [&row.exception_name, &row.node, &row.query_id, &row.database] {
+        assert!(original.contains(detail));
+    }
+    culprit_model::redact::redact_recorded_message(&mut message, &str::to_owned);
+    let withheld = culprit_model::REDACTED_PLACEHOLDER;
+    let expected = original
+        .replace(&row.exception_name, withheld)
+        .replace(&row.node, withheld)
+        .replace(&row.query_id, withheld)
+        .replace(&row.database, withheld);
+    assert_eq!(message.render(), expected);
+    assert_eq!(expected.matches(withheld).count(), 4);
+    let shared = message.clone();
+    culprit_model::redact::redact_recorded_message(&mut message, &str::to_owned);
+    assert_eq!(message, shared);
+}
+
+#[test]
 fn typed_native_error_families_and_user_cancellation_have_distinct_outcomes() {
     use ClickHouseIncident::*;
     let original = failed_insert();

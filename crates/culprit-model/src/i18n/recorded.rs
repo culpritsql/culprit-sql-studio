@@ -61,7 +61,7 @@ pub enum MessageValue {
     Text(String),
     /// Closed select-branch keyword constructed from `&'static str` in product code.
     Keyword(#[ts(as = "String")] MessageKeyword),
-    /// Raw engine or driver error text: rendered at the granted level and replaced with a withheld placeholder on redaction.
+    /// Private engine text, including error details and source identifiers. Keep the existing wire tag.
     EngineError(String),
     Number(f64),
     Count(f64),
@@ -320,6 +320,11 @@ impl Message {
 }
 
 impl MessageValue {
+    /// Engine-supplied text that can be rendered verbatim only with a grant.
+    pub fn private_engine_text(text: impl Into<String>) -> Self {
+        Self::EngineError(text.into())
+    }
+
     /// Construct a closed select-branch keyword from a static string literal.
     pub fn keyword(value: &'static str) -> Self {
         Self::Keyword(MessageKeyword::new(value))

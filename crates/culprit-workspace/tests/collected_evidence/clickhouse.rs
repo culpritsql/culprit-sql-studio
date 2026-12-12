@@ -58,20 +58,31 @@ async fn retained_failed_insert_yields_an_actionable_finding_from_its_native_row
     assert_eq!(retained.inputs.len(), 2);
     assert!(retained.finding.summary.contains("2 observations"));
     assert!(retained.finding.summary.contains("TOO_MANY_PARTS"));
-    assert!(retained.finding.summary.contains("failed-insert"));
     assert!(retained.finding.fix.is_some());
     let live = scan_report.findings.iter().find(|row| row.id == retained.finding.id).unwrap();
-    assert_eq!(live.summary, retained.finding.summary);
+    assert!(live.summary.contains("2 observations"));
+    assert!(live.summary.contains("TOO_MANY_PARTS"));
+    assert!(live.summary.contains("failed-insert-again"));
+    assert!(live.summary.contains("node-a") && live.summary.contains("sales"));
+    let withheld = culprit_model::REDACTED_PLACEHOLDER;
+    let expected_summary =
+        live.summary.replace("node-a", withheld).replace("failed-insert-again", withheld).replace("sales", withheld);
+    assert_eq!(retained.finding.summary, expected_summary);
+    assert_eq!(live.verify.len(), 1);
+    assert!(live.verify[0].contains("node-a"));
+    assert_eq!(retained.finding.verify, [live.verify[0].replace("node-a", withheld)]);
+    let wire = serde_json::to_string(&retained.finding).unwrap();
+    for private in ["node-a", "failed-insert", "sales"] {
+        assert!(!wire.contains(private), "retained finding exposed {private}");
+    }
     let portable = portable.iter().find(|row| row.id == retained.finding.id).unwrap();
     assert_eq!(portable.summary, live.summary);
     assert_eq!(portable.title, live.title);
     assert_eq!(portable.impact.score, live.impact.score);
-    assert_eq!(portable.verify, retained.finding.verify);
+    assert_eq!(portable.verify, live.verify);
     let query = retained.query.as_ref().expect("associated family from the same capture");
     assert_eq!(query.identity.query_id, "941122");
-    assert!(
-        matches!(&query.sql, DefinitionPayload::Available{text,..} if text.contains("sales.orders") && !text.contains("9264"))
-    );
+    assert!(matches!(&query.sql, DefinitionPayload::Available{text,..} if text == "INSERT INTO ….orders VALUES (?)"));
 
     let original = capture.verified_original().unwrap();
     let position = original
@@ -103,7 +114,8 @@ async fn each_execution_pressure_finding_links_to_its_exact_archived_counter() {
     let original = capture.verified_original().unwrap();
     let mut verified = 0;
     for (position, stored) in original.records().iter().enumerate() {
-        let Some(ClickHouseObservation::ExecutionPressure(pressure)) = stored.row().record.clickhouse_observation()
+        let Some(point @ ClickHouseObservation::ExecutionPressure(pressure)) =
+            stored.row().record.clickhouse_observation()
         else {
             continue;
         };
@@ -113,8 +125,17 @@ async fn each_execution_pressure_finding_links_to_its_exact_archived_counter() {
             .iter()
             .find(|finding| finding.inputs.as_slice() == std::slice::from_ref(&reference))
             .expect("archived pressure finding must cite its own native record");
+        let original_summary = point.summary();
+        assert!(original_summary.contains(&pressure.request.query_id));
+        assert!(original_summary.contains(&pressure.request.node));
+        let withheld = culprit_model::REDACTED_PLACEHOLDER;
+        let expected =
+            original_summary.replace(&pressure.request.query_id, withheld).replace(&pressure.request.node, withheld);
         assert!(finding.finding.summary.contains(pressure.event.native_name()));
-        assert!(finding.finding.summary.contains(&pressure.request.query_id));
+        assert_eq!(finding.finding.summary, expected);
+        let wire = serde_json::to_string(&finding.finding).unwrap();
+        assert!(!wire.contains(&pressure.request.query_id));
+        assert!(!wire.contains(&pressure.request.node));
         assert!(finding.finding.fix.is_some());
         verified += 1;
     }

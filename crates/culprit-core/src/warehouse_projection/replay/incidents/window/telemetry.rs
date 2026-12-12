@@ -180,7 +180,7 @@ pub(in crate::warehouse_projection::replay) fn project(
         if source.observation.collection() == TelemetryCollection::DeadlockHistory {
             for record in capture.records() {
                 if let TelemetryRecord::Deadlock(event) = &record.row().record {
-                    let deadlock = crate::deadlock::from_event(&source.source, event, owner)?;
+                    let deadlock = crate::deadlock::from_capture(source, event, owner)?;
                     if seen_deadlocks.insert(deadlock.id.clone()) {
                         telemetry.deadlocks.push(deadlock);
                     }

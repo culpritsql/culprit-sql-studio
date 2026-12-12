@@ -1,5 +1,6 @@
 //! Each observation binds one native counter to one completed coordinator execution.
 use super::*;
+use culprit_model::i18n::{Message, MessageValue};
 
 pub use crate::reads::source_id::CLICKHOUSE_EXECUTION_PRESSURE as CLICKHOUSE_PRESSURE_SOURCE;
 pub const CLICKHOUSE_PRESSURE_WINDOW_MINUTES: i64 = 15;
@@ -77,17 +78,17 @@ impl ClickHouseExecutionPressure {
             && self.query_duration_ms >= MIN_PRESSURE_EXECUTION_MS
             && self.value >= self.event.minimum()
     }
-    pub(super) fn summary(&self) -> String {
+    pub(super) fn summary_message(&self) -> Message {
         let value = match self.event.unit() {
-            PressureUnit::Bytes => culprit_model::format::bytes(self.value as f64),
-            PressureUnit::Milliseconds => culprit_model::format::duration(self.value as f64),
-            PressureUnit::Microseconds => culprit_model::format::duration(self.value as f64 / 1000.0),
+            PressureUnit::Bytes => MessageValue::Bytes(self.value as f64),
+            PressureUnit::Milliseconds => MessageValue::Duration(self.value as f64),
+            PressureUnit::Microseconds => MessageValue::Duration(self.value as f64 / 1000.0),
         };
-        culprit_model::t!(
+        culprit_model::message!(
             "provider.clickhouse.execution_pressure.summary",
-            request = &self.request.query_id,
-            node = &self.request.node,
-            duration = culprit_model::format::duration(self.query_duration_ms as f64),
+            request = MessageValue::private_engine_text(&self.request.query_id),
+            node = MessageValue::private_engine_text(&self.request.node),
+            duration = MessageValue::Duration(self.query_duration_ms as f64),
             event = self.event.native_name(),
             value = value
         )

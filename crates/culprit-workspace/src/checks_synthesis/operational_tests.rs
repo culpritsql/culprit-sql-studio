@@ -927,8 +927,9 @@ fn retained_deadlock_synthesis_classifies_once_and_strips_database_qualifiers() 
         ],
         pattern: culprit_core::DeadlockPattern::KeyLookup,
     };
-    let db_buf =
-        DeadlockCaptureBuffer::new(db_source, "db-deadlock-canary-1", vec![TelemetryRecord::Deadlock(event)]);
+    let db_buf = DeadlockCaptureBuffer::new(db_source, "db-deadlock-canary-1", vec![TelemetryRecord::Deadlock(event)]);
+    let TelemetryRecord::Deadlock(retained) = &db_buf.exported[0].record else { panic!("expected retained graph") };
+    assert!(retained.processes.iter().all(|process| process.database.is_none()));
     let db_basis = db_buf.projection();
     let finding_gold = policy()
         .analyze_originals(&[&db_basis as &dyn OriginalProjection<NativeProjection>], RECORDED_AT, &display(), vec![])
@@ -947,12 +948,13 @@ fn retained_deadlock_synthesis_classifies_once_and_strips_database_qualifiers() 
         culprit_model::SensitiveKind::DatabaseName.sql_placeholder(),
         culprit_mssql_portable::advice_fragments::SET_RCSI_WITH_ROLLBACK.as_str(),
     );
-    let incident_explanation = culprit_core::retained_synthesis::checks_synthesis::explanations::original_observation_in(
-        &db_basis,
-        0,
-        &culprit_portable_roster::builtin_roster(),
-    )
-    .unwrap();
+    let incident_explanation =
+        culprit_core::retained_synthesis::checks_synthesis::explanations::original_observation_in(
+            &db_basis,
+            0,
+            &culprit_portable_roster::builtin_roster(),
+        )
+        .unwrap();
     let victim_summary = incident_explanation.victim_summary.as_deref().unwrap_or("");
     assert!(victim_summary.contains("….dbo.Orders"), "incident explanation lost placeholder table: {victim_summary}");
     assert!(!victim_summary.contains(canary_db), "incident explanation victim_summary leaked db: {victim_summary}");
