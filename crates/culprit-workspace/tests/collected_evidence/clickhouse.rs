@@ -201,10 +201,42 @@ async fn retained_clickhouse_object_findings_keep_their_evidence_without_private
     let mut verified = 0;
     for (position, stored) in original.records().iter().enumerate() {
         let Some(point) = stored.row().record.clickhouse_observation() else { continue };
-        let (table, private) = match point {
-            ClickHouseObservation::ViewEvent(_) => ("rollup", "view-insert"),
-            ClickHouseObservation::Replica(_) => ("orders", "private-replica"),
-            ClickHouseObservation::Mutation(_) => ("events", "private-mutation"),
+        let (table, private, expected) = match point {
+            ClickHouseObservation::ViewEvent(_) => (
+                "rollup",
+                "view-insert",
+                culprit_core::t!(
+                    "provider.clickhouse.view_summary",
+                    view = "….rollup",
+                    destination = "….daily",
+                    duration = culprit_core::format::duration(2.0),
+                    request = withheld,
+                    code = culprit_core::format::count(6.0)
+                ),
+            ),
+            ClickHouseObservation::Replica(_) => (
+                "orders",
+                "private-replica",
+                culprit_core::t!(
+                    "provider.clickhouse.replica_summary",
+                    node = withheld,
+                    table = "….orders",
+                    replica = withheld,
+                    tasks = culprit_core::format::count(11.0),
+                    lag = culprit_core::format::duration(540_000.0)
+                ),
+            ),
+            ClickHouseObservation::Mutation(_) => (
+                "events",
+                "private-mutation",
+                culprit_core::t!(
+                    "provider.clickhouse.table_summary",
+                    node = withheld,
+                    table = "events",
+                    database = withheld,
+                    record = withheld
+                ),
+            ),
             _ => continue,
         };
         let reference = original.reference(position).unwrap();
@@ -215,11 +247,6 @@ async fn retained_clickhouse_object_findings_keep_their_evidence_without_private
             .expect("one supporting native observation");
         let raw = point.summary();
         assert!(raw.contains(private) && raw.contains("sales"));
-        let expected = raw
-            .replace("sales.", "….")
-            .replace("sales", withheld)
-            .replace("node-a", withheld)
-            .replace(private, withheld);
         assert_eq!(row.finding.summary, expected);
         assert_eq!(row.finding.subject.name, format!("….{table}"));
         let wire = serde_json::to_string(&row.finding).unwrap();

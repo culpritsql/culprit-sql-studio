@@ -1,4 +1,4 @@
-bad name: [InvalidInput] 'bad name' is not a valid connection name
+bad name: [InvalidInput] '[redacted]' is not a valid connection name
   hint: Use letters, digits, '-', '_' or '.' (not first), up to 64 characters, e.g. shop-staging
 unknown: [NotFound] No connection named 'nope'
   hint: List saved connections with `culprit conn list`, add one with `culprit conn add`

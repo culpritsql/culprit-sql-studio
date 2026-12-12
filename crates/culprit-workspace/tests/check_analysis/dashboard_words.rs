@@ -154,7 +154,11 @@ fn database_time_and_its_spans_say_what_they_said() {
         vec![10_000.0, 10_000.0, 10_000.0, 10_000.0, 10_000.0, 10_000.0, 20_000.0, 20_000.0],
     ] {
         let mut s = base.clone();
-        timeline(s.workload.as_mut().unwrap(), &end, 1, pattern);
+        // The eight hours of trend buckets disagree with the saved window length.
+        // Keep the trend, but its coverage has no verified duration.
+        let workload = s.workload.as_mut().unwrap();
+        assert_ne!(workload.measurement_hours(), Some(pattern.len() as f64));
+        timeline(workload, &end, 1, pattern);
         out.push(said(s, TileKey::DbTime));
     }
     // More than one query switched plans: each of those that did is run again under another id.
@@ -200,17 +204,17 @@ DbTime Info Database time: Database time is up 3.0× in the last 2 hours, but sm
   metric Database time: 6 min
   metric Runs: 71K
   metric On CPU: 27%
-  metric Covers: 1 minute
+  metric Covers: unavailable
 DbTime Good Database time: Database time is down 67% in the last 2 hours compared with the 6 hours before.
   metric Database time: 6 min
   metric Runs: 71K
   metric On CPU: 27%
-  metric Covers: 1 minute
+  metric Covers: unavailable
 DbTime Watch Database time: Database time is up 2.0× in the last 2 hours compared with the 6 hours before.
   metric Database time: 6 min
   metric Runs: 71K
   metric On CPU: 27%
-  metric Covers: 1 minute
+  metric Covers: unavailable
 DbTime Good Database time: Database time is steady: 40.7 s over the last 5 hours.
   detail: 2 queries switched plans in this window; the busiest is a read from orders (12% of database time).
   metric Database time: 40.7 s
