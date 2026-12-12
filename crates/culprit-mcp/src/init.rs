@@ -42,7 +42,7 @@ pub fn init(options: &InitOptions) -> Result<InitReport> {
         }
     }
     if !options.dir.is_dir() {
-        return Err(Error::not_found(format!("{} is not a directory", options.dir.display())));
+        return Err(Error::not_found(culprit_core::t!("mcp.error.project_directory")));
     }
     // Read every file first. A symlink, FIFO, or oversized file is a refusal, and nothing is written.
     let agents = options.dir.join("AGENTS.md");
@@ -330,6 +330,7 @@ mod tests {
         let _ = fs::remove_file(&dir);
         assert!(!dir.exists());
         let error = init(&InitOptions { dir, connections: vec![], mcp: false }).unwrap_err();
+        assert_eq!(error.message, "That path is not a directory.");
         assert!(!error.message.contains(canary), "{error}");
     }
 
