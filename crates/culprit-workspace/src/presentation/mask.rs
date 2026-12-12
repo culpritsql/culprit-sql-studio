@@ -1040,6 +1040,26 @@ mod tests {
         );
         assert_eq!(mask_finding_id_for_redaction(&query, &masker), "heavy-query:q_1");
         assert_eq!(mask_finding_id_for_redaction(&setting, &masker), "config:work_mem");
+
+        // A stored subject can itself look like a public placeholder or public ordinal.
+        let placeholder = make("config:[redacted]", SubjectKind::Database, "private_1");
+        let ordinal = make("config:[redacted]-1", SubjectKind::Database, "private_2");
+        let public_setting = make("config:[redacted]", SubjectKind::Setting, "public");
+        let hidden = make("config:private_3", SubjectKind::Database, "private_3");
+        let published = |rows: &[&Finding], expected: &[&str]| {
+            let masker = IdentityMasker::unstamped().with_findings(rows.iter().copied());
+            for (index, (finding, id)) in rows.iter().zip(expected).enumerate() {
+                assert_eq!(mask_finding_id_for_redaction(finding, &masker), *id);
+                let found = unique_finding_match(rows.iter().copied(), id, false, &masker);
+                assert_eq!(found.map(|(position, _)| position), Some(index));
+                if finding_id_embeds_identity(finding) {
+                    assert!(unique_finding_match(rows.iter().copied(), finding.id.as_str(), false, &masker).is_none());
+                }
+            }
+        };
+        published(&[&placeholder], &["config:[redacted]-1"]);
+        published(&[&ordinal, &hidden], &["config:[redacted]-2", "config:[redacted]-3"]);
+        published(&[&hidden, &public_setting], &["config:[redacted]-1", "config:[redacted]"]);
     }
 
     #[test]
