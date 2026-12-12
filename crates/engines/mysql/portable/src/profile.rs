@@ -285,7 +285,7 @@ static PLAN: PlanProfile = PlanProfile {
     plan_sensitive_operators: &[],
     plan_synthetic_targets: crate::plan::redaction::SYNTHETIC_TARGETS,
     plan_table_operators: &[],
-    plan_safe_descriptions: &[],
+    plan_safe_descriptions: crate::plan::redaction::SAFE_DESCRIPTIONS,
     plan_object_labels: &[],
 };
 

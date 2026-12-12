@@ -4,6 +4,9 @@ use culprit_model::{catalog_key, i18n::CatalogKey, plan::plan_redaction_codes as
 
 pub const TRAILING_METRIC_KEYS: &[&str] = &["cost", "rows", "time", "loops"];
 
+/// Static descriptions that may follow an index-access expression in TREE output.
+pub const SAFE_DESCRIPTIONS: &[&str] = &["reverse"];
+
 pub const SYNTHETIC_TARGETS: &[&str] =
     &["<temporary>", "<union temporary>", "<subquery#>", "<derived#>", "<materialized_subquery>"];
 

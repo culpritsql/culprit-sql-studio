@@ -2467,29 +2467,28 @@ fn redact_arrow_tree_operator_line(line: &str, grammar: &GrammarProfile, vocab: 
         rest = tail.trim_start();
     }
 
-    if let Some(after) = strip_ascii_prefix(rest, "over ") {
-        let (expr, tail) = take_balanced_parens(after.trim_start(), grammar)?;
-        if !tail.trim().is_empty() {
-            return None;
-        }
-        let redacted = redact_text_plan_expression(expr, grammar, vocab)?;
-        out.push_str(" over ");
-        out.push_str(&redacted);
+    if rest.is_empty() {
         return Some(out);
     }
-
-    if rest.starts_with('(') {
-        let (expr, tail) = take_balanced_parens(rest, grammar)?;
-        if !tail.trim().is_empty() {
+    let expression = if let Some(after) = strip_ascii_prefix(rest, "over ") {
+        out.push_str(" over");
+        after.trim_start()
+    } else {
+        rest
+    };
+    let (expr, tail) = take_balanced_parens(expression, grammar)?;
+    out.push(' ');
+    out.push_str(&redact_text_plan_expression(expr, grammar, vocab)?);
+    let tail = tail.trim();
+    if !tail.is_empty() {
+        let description = tail.strip_prefix('(')?.strip_suffix(')')?;
+        if !vocab.safe_descriptions.contains(&description) {
             return None;
         }
-        let redacted = redact_text_plan_expression(expr, grammar, vocab)?;
         out.push(' ');
-        out.push_str(&redacted);
-        return Some(out);
+        out.push_str(tail);
     }
-
-    rest.is_empty().then_some(out)
+    Some(out)
 }
 
 fn redact_bar_tree_operator_line(line: &str, grammar: &GrammarProfile, vocab: &PlanVocab<'_>) -> Option<String> {

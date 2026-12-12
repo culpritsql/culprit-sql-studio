@@ -170,7 +170,7 @@ pub struct PlanProfile {
     pub plan_synthetic_targets: &'static [&'static str],
     /// Parenthesized-syntax operators whose `(...)` argument names a table identifier (stripped to `plan_ident_keep_parts`).
     pub plan_table_operators: &'static [&'static str],
-    /// Closed set of static phase descriptions allowed verbatim inside parenthesized-syntax operators / JSON descriptions.
+    /// Closed set of static parenthesized operator descriptions and JSON descriptions.
     pub plan_safe_descriptions: &'static [&'static str],
     /// Text-plan `Key: value` labels whose value is a comma-separated list of object names (capped at `plan_ident_keep_parts`)
     /// rather than a SQL expression (e.g. `Relation`, `Trigger`, `Conflict Arbiter Indexes`).
