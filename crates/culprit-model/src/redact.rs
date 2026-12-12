@@ -17,6 +17,13 @@ use crate::replication::NativeReplicationSample;
 use crate::resources::ResourceMetricSample;
 use crate::time::{MeasurementContext, MeasurementSource, ResetMarker};
 
+/// Suppress unknown native vocabulary without changing the observation it accompanied.
+pub fn keep_declared(value: &mut Option<String>, names: &[&str]) {
+    if value.as_deref().is_some_and(|text| !names.contains(&text)) {
+        *value = None;
+    }
+}
+
 /// Canonical endpoint string shared by ingress stamping and sharing redaction.
 pub fn canonical_server_endpoint(host: &str, port: u16) -> String {
     let canonical = host.trim().trim_end_matches('.').to_ascii_lowercase();

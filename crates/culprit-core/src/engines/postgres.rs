@@ -94,6 +94,10 @@ impl NativeEngineSpec for Postgres {
         Some(sql_lint::vacuum_refreshes_statistics)
     }
 
+    fn declares_native_source(&self, source: &str) -> bool {
+        culprit_postgres_knowledge::retention::declares_source(source)
+    }
+
     fn transaction_states(&self) -> &'static [&'static str] {
         &[
             "active",

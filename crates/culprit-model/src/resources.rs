@@ -345,6 +345,17 @@ pub enum CleanupHolder {
     PreparedTransaction,
 }
 
+impl CleanupHolder {
+    /// The same holder in a summary and its native evidence must receive the same label.
+    pub fn sensitive_kind(self) -> crate::SensitiveKind {
+        match self {
+            Self::Session => crate::SensitiveKind::SessionId,
+            Self::ReplicationSlot => crate::SensitiveKind::Replica,
+            Self::PreparedTransaction => crate::SensitiveKind::NativeIdentity,
+        }
+    }
+}
+
 /// What an open transaction (or a slot, or a prepared transaction) is doing, as its provider establishes it: what
 /// held-cleanup decides on, said from the catalog ([`OpenTransaction::state_words`]). `Reported` leaves the engine's own
 /// word in [`OpenTransaction::state`].

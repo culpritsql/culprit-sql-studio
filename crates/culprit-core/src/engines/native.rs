@@ -26,6 +26,11 @@ pub trait NativeEngineSpec: Send + Sync {
         ReplicaStatuses::default()
     }
 
+    /// Native read identifiers outside the portable coverage catalog.
+    fn declares_native_source(&self, _source: &str) -> bool {
+        false
+    }
+
     fn transaction_states(&self) -> &'static [&'static str] {
         &[]
     }

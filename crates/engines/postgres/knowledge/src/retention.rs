@@ -276,7 +276,19 @@ pub fn oldest_retention_holders<'a>(
     result
 }
 
+mod projection;
 pub mod read;
+
+/// Exact source identifiers produced by the native cleanup and transaction readers.
+pub fn declares_source(name: &str) -> bool {
+    read::Kind::ALL.into_iter().any(|reader| reader.source() == name)
+        || matches!(
+            name,
+            RetentionCoverage::SOURCE
+                | crate::transaction_metadata::POSTGRES_TRANSACTION_METADATA_SOURCE
+                | crate::paged_capture::POSTGRES_CLEANUP_SOURCE
+        )
+}
 
 /// The holders eligible to be diagnosed, tied to the native horizon and original row key.
 pub fn diagnosis_holders(read: &RetentionSnapshot) -> Vec<culprit_check_kit::maintenance::RetainedCleanup> {

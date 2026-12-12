@@ -1,6 +1,6 @@
 //! Open provider source labels are data. Only registered terminology is public.
 //! A single projection keeps each coverage outcome joined to its notes and retained rows.
-use super::{labels::DetachedLabels, postgres::retention, public_evidence_issue};
+use super::{labels::DetachedLabels, public_evidence_issue};
 use crate::{CollectorNote, EngineId, Observation, SourceOutcome};
 use culprit_model::{SensitiveKind, SourceId, StampLookup};
 
@@ -30,7 +30,7 @@ impl<'a, 's> SourceLabels<'a, 's> {
         if source == self.owner.as_str()
             || matches!(source, crate::observation::SOURCE_ACQUISITION | crate::observation::PROVIDER_ACQUISITION)
             || crate::source_id::ALL.iter().any(|id| crate::same_source(id, source))
-            || retention::known_source(source)
+            || crate::engines::native_spec_for_id(self.owner).declares_native_source(source)
         {
             return source.to_owned();
         }

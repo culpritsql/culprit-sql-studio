@@ -41,7 +41,7 @@ pub fn visit_snapshot_sensitive(snapshot: &Snapshot, visit: &mut dyn FnMut(Sensi
     if let Some(pressure) = &snapshot.pressure {
         super::pressure::visit(&pressure.base, visit);
         if let Some(retention) = &pressure.native.retention {
-            super::postgres::retention::visit(retention, visit);
+            retention.visit_sensitive(visit);
         }
         if let Some(waits) = &pressure.native.wait_counters {
             visit_wait_counters(waits, visit);

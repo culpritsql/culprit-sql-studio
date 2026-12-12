@@ -1,7 +1,8 @@
 //! PostgreSQL and TimescaleDB snapshot observation withdrawal and sharing redaction.
 
 pub(crate) mod jobs;
-pub(in crate::redact) mod retention;
+#[cfg(test)]
+mod retention;
 
 use super::FactShareDisposition;
 use crate::SourceId;
@@ -15,7 +16,7 @@ pub(crate) fn withdraw_for_sharing(fact: &mut PostgresFact) -> FactShareDisposit
             FactShareDisposition::Keep
         }
         // Snapshot sharing cannot replace a captured row's original receipt or actor identity.
-        // The independently validated scan population is projected in retention::redact.
+        // The independently validated scan population is projected by RetentionSnapshot::redact_for_sharing.
         PostgresFact::Retention(_) | PostgresFact::RetentionCoverage(_) => {
             FactShareDisposition::DropAndRecordUnavailable {
                 order: 6,

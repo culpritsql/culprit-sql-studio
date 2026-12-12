@@ -548,13 +548,13 @@ fn redact_snapshot_with<E>(
     if let Some(p) = &mut s.pressure {
         let mut labels = pressure::redact(&mut p.base, &snapshot.server.database, profile, &lookup);
         if let Some(retention) = p.native.retention.take() {
-            let result = postgres::retention::redact(
-                retention,
-                &snapshot.server.database,
-                profile,
-                &mut source_labels,
-                &mut labels,
-            );
+            let states = crate::engines::native_spec_for_id(profile.id).transaction_states();
+            let result = source_labels.try_read(|sources| {
+                retention.redact_for_sharing(&snapshot.server.database, states, &mut |kind, value| match kind {
+                    SensitiveKind::SourceName => sources.name(value),
+                    _ => labels.distinct(kind, value),
+                })
+            });
             let redacted = admit_shared_evidence(
                 &mut s,
                 crate::telemetry::RetentionCoverage::SOURCE,

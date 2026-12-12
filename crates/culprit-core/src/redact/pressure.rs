@@ -1,20 +1,13 @@
 //! A portable pressure reading may mix measurements, native status words and arbitrary
 //! labels. Only the admitted source's vocabulary can make a status word public.
 use super::labels::DetachedLabels;
-use culprit_model::resources::{CleanupHolder, FileIo, Pressure, Replica, Signal, signal_id};
+use culprit_model::redact::keep_declared;
+use culprit_model::resources::{FileIo, Pressure, Replica, Signal, signal_id};
 use culprit_model::{Profile, REDACTED_PLACEHOLDER, SensitiveKind, StampLookup};
-
-pub(super) fn holder_kind(holder: CleanupHolder) -> SensitiveKind {
-    match holder {
-        CleanupHolder::Session => SensitiveKind::SessionId,
-        CleanupHolder::ReplicationSlot => SensitiveKind::Replica,
-        CleanupHolder::PreparedTransaction => SensitiveKind::NativeIdentity,
-    }
-}
 
 pub(super) fn visit(p: &Pressure, visit: &mut dyn FnMut(SensitiveKind, &str)) {
     if let Some(transaction) = &p.oldest_transaction {
-        visit(holder_kind(transaction.holder), &transaction.session);
+        visit(transaction.holder.sensitive_kind(), &transaction.session);
         if let Some(database) = &transaction.database {
             visit(SensitiveKind::DatabaseName, database);
         }
@@ -68,15 +61,9 @@ pub fn redact_pressure_signal(signal: &mut Signal, lookup: &StampLookup<'_>) {
     }
 }
 
-pub(super) fn transaction_state(state: &mut Option<String>, profile: &Profile) {
+fn transaction_state(state: &mut Option<String>, profile: &Profile) {
     let states = crate::engines::native_spec_for_id(profile.id).transaction_states();
     keep_declared(state, states);
-}
-
-fn keep_declared(value: &mut Option<String>, names: &[&str]) {
-    if value.as_deref().is_some_and(|text| !names.contains(&text)) {
-        *value = None;
-    }
 }
 
 fn replica_status(replica: &mut Replica, profile: &Profile) {
@@ -102,16 +89,15 @@ pub(super) struct PressureLabels<'a, 's> {
 
 impl PressureLabels<'_, '_> {
     pub(super) fn distinct(&mut self, kind: SensitiveKind, label: &str) -> String {
+        if kind == SensitiveKind::DatabaseName && label.eq_ignore_ascii_case(self.selected) {
+            return self.lookup.mask(kind, self.selected);
+        }
         self.detached.distinct(kind, label, self.lookup)
     }
 
-    pub(super) fn database(&mut self, label: &mut Option<String>) {
+    fn database(&mut self, label: &mut Option<String>) {
         if let Some(name) = label {
-            *name = if name.eq_ignore_ascii_case(self.selected) {
-                self.lookup.mask(SensitiveKind::DatabaseName, self.selected)
-            } else {
-                self.distinct(SensitiveKind::DatabaseName, name)
-            };
+            *name = self.distinct(SensitiveKind::DatabaseName, name);
         }
     }
 
@@ -143,7 +129,7 @@ pub(super) fn redact<'a, 's>(
     let mut labels = PressureLabels { selected, lookup, detached: DetachedLabels::default() };
     if let Some(transaction) = &mut p.oldest_transaction {
         transaction.program = None;
-        transaction.session = labels.distinct(holder_kind(transaction.holder), &transaction.session);
+        transaction.session = labels.distinct(transaction.holder.sensitive_kind(), &transaction.session);
         labels.database(&mut transaction.database);
         transaction_state(&mut transaction.state, profile);
     }
