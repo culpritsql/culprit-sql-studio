@@ -656,7 +656,12 @@ fn database_setting(
     let text = value.display_text();
     let sql = (!text.contains('\0')).then(|| {
         let mut sql = frag::family::database_setting(server.database, name);
-        sql.setting_value_literal(value, &frag::ADVICE_SYNTAX).fragment(frag::family::SEMICOLON);
+        if let culprit_model::SettingValue::UserDerived(text) = value {
+            sql.value(text.as_ref(), culprit_model::AdviceLiteralStyle::DatabaseSetting);
+        } else {
+            sql.setting_value_literal(value, &frag::ADVICE_SYNTAX);
+        }
+        sql.fragment(frag::family::SEMICOLON);
         sql.build()
     });
     Some(SettingChange { how: t!("core.engines.postgres.database_setting", name = name, value = text), sql })

@@ -2,6 +2,7 @@
 //! advice, settings, fixes, notes and refusals the checks and surfaces ask it for.
 
 use crate::engines::mysql_wait_category;
+use crate::test_support::granted_advice;
 use culprit_yugabyte_knowledge::statements::node_member as ysql_node_member;
 use std::borrow::Cow;
 
@@ -16,28 +17,18 @@ mod identifiers;
 fn setting_literals_preserve_existing_advice_values() {
     let roster = culprit_portable_roster::builtin_roster();
     let pg = server(crate::engine_ids::POSTGRES, "PostgreSQL", "17", vec![]);
+    let profile = crate::test_support::engine(&roster, &pg.engine).spec();
+    let policy = profile.server_policy(&pg).unwrap();
     for value in ["1", "0.1", "1.1", "50", "64", "200", "4096", "20000", "50000", "4194304", ".5", "1."] {
-        let sql = crate::test_support::engine(&roster, &pg.engine)
-            .spec()
-            .change_setting(
-                crate::test_support::engine(&roster, &pg.engine).spec().server_policy(&pg).unwrap(),
-                "example.cost",
-                value,
-            )
-            .sql;
+        let change = profile.change_setting(policy, "example.cost", value);
+        let sql = granted_advice(profile, change.sql.as_ref());
         assert_eq!(sql, Some(format!("ALTER SYSTEM SET example.cost = {value};\nSELECT pg_reload_conf();")));
     }
     for value in
         ["on", "ON", "top", "4MB", "64MB", "8GB", "2.5s", "800ms", "TABLE", "FILE,TABLE", "", ".", "1.2.3", "-1", "1e2"]
     {
-        let sql = crate::test_support::engine(&roster, &pg.engine)
-            .spec()
-            .change_setting(
-                crate::test_support::engine(&roster, &pg.engine).spec().server_policy(&pg).unwrap(),
-                "application_name",
-                value,
-            )
-            .sql;
+        let change = profile.change_setting(policy, "application_name", value);
+        let sql = granted_advice(profile, change.sql.as_ref());
         assert_eq!(sql, Some(format!("ALTER SYSTEM SET application_name = '{value}';\nSELECT pg_reload_conf();")));
     }
 }
@@ -69,36 +60,39 @@ fn setting_advice_uses_each_engines_public_statement_formatter() {
             ref owner if *owner == crate::engine_ids::CLICKHOUSE => ("setting", r"reader's\", None),
             _ => unreachable!("fixture owner outside the built-in roster"),
         };
-        assert_eq!(
-            fixture_owner
-                .spec()
-                .change_setting(fixture_owner.spec().server_policy(&info).unwrap(), name, value)
-                .sql
-                .as_deref(),
-            expected,
-            "{engine:?}"
-        );
+        let profile = fixture_owner.spec();
+        let change = profile.change_setting(profile.server_policy(&info).unwrap(), name, value);
+        assert_eq!(granted_advice(profile, change.sql.as_ref()).as_deref(), expected, "{engine:?}");
+        if let Some(sql) = change.sql.as_ref() {
+            let redacted =
+                sql.render(culprit_model::AdviceDisclosure::Redacted, profile.dialect(), profile.grammar()).unwrap();
+            assert!(redacted.contains('?'), "private setting value was not masked for {engine:?}");
+            assert!(!redacted.contains(value), "private setting was copied for {engine:?}");
+        }
     }
     let maria = server(crate::engine_ids::MYSQL, "MariaDB", "11.4-MariaDB", vec![]);
-    let sql = crate::test_support::engine(&roster, &maria.engine)
-        .spec()
-        .change_setting(
-            crate::test_support::engine(&roster, &maria.engine).spec().server_policy(&maria).unwrap(),
-            "log_output",
-            "a\0b\u{1a}",
-        )
-        .sql;
-    assert_eq!(sql.as_deref(), Some("SET GLOBAL log_output = _utf8mb4 X'6100621a';"));
+    let profile = crate::test_support::engine(&roster, &maria.engine).spec();
+    let sql = profile.change_setting(profile.server_policy(&maria).unwrap(), "log_output", "a\0b\u{1a}").sql;
+    assert_eq!(granted_advice(profile, sql.as_ref()).as_deref(), Some("SET GLOBAL log_output = _utf8mb4 X'6100621a';"));
     let ms = server(crate::engine_ids::MSSQL, "SQL Server", "16", vec![]);
-    let sql = crate::test_support::engine(&roster, &ms.engine)
-        .spec()
-        .change_setting(
-            crate::test_support::engine(&roster, &ms.engine).spec().server_policy(&ms).unwrap(),
-            "option",
-            r"reader's\",
-        )
-        .sql;
-    assert_eq!(sql.as_deref(), Some("EXEC sp_configure 'option', 'reader''s\\';\nRECONFIGURE;"));
+    let profile = crate::test_support::engine(&roster, &ms.engine).spec();
+    let sql = profile.change_setting(profile.server_policy(&ms).unwrap(), "option", r"reader's\").sql;
+    assert_eq!(
+        granted_advice(profile, sql.as_ref()).as_deref(),
+        Some("EXEC sp_configure 'option', 'reader''s\\';\nRECONFIGURE;")
+    );
+}
+
+#[test]
+fn pragma_advice_keeps_a_private_value_as_one_literal() {
+    let roster = culprit_portable_roster::builtin_roster();
+    let info = server(crate::engine_ids::SQLITE, "SQLite", "3", vec![]);
+    let profile = crate::test_support::engine(&roster, &info.engine).spec();
+    let policy = profile.server_policy(&info).unwrap();
+    let sql = profile.change_setting(policy, "foreign_keys", "ON; SELECT 'canary';").sql.unwrap();
+    let render = |level| sql.render(level, profile.dialect(), profile.grammar()).unwrap();
+    assert_eq!(render(culprit_model::AdviceDisclosure::Granted), "PRAGMA foreign_keys = 'ON; SELECT ''canary'';';");
+    assert_eq!(render(culprit_model::AdviceDisclosure::Redacted), "PRAGMA foreign_keys = ?;");
 }
 
 #[test]
@@ -112,7 +106,11 @@ fn yugabyte_setting_advice_quotes_the_selected_database() {
     ] {
         info.database = database.into();
         let change = profile.change_setting(profile.server_policy(&info).unwrap(), "work_mem", "4MB");
-        assert_eq!(change.sql.as_deref(), Some(expected), "YugabyteDB database {database:?}");
+        assert_eq!(
+            granted_advice(profile, change.sql.as_ref()).as_deref(),
+            Some(expected),
+            "YugabyteDB database {database:?}"
+        );
     }
 }
 
@@ -148,7 +146,10 @@ fn postgres_setting_advice_withholds_sql_only_where_the_value_cannot_be_written(
         assert!(!change.how.is_empty());
         assert_eq!(change.sql, None);
     }
-    let database_sql = |value| spec.database_setting(spec.server_policy(&pg).unwrap(), "work_mem", value).unwrap().sql;
+    let database_sql = |value| {
+        let change = spec.database_setting(spec.server_policy(&pg).unwrap(), "work_mem", value).unwrap();
+        granted_advice(spec, change.sql.as_ref())
+    };
     assert_eq!(database_sql("4MB\n").as_deref(), Some("ALTER DATABASE shop SET work_mem = '4MB\n';"));
     assert_eq!(database_sql(r"a\'b").as_deref(), Some(r"ALTER DATABASE shop SET work_mem = E'a\\''b';"));
 }
@@ -442,9 +443,15 @@ fn words(owner: crate::ResolvedEngine) -> Vec<String> {
         }
         for (name, value) in [("work_mem", "64MB"), ("max_connections", "200")] {
             let c = spec.change_setting(policy, name, value);
-            line(&format!("change_setting.{i}.{name}"), format!("{} | {:?}", c.how, c.sql));
+            line(
+                &format!("change_setting.{i}.{name}"),
+                format!("{} | {:?}", c.how, granted_advice(spec, c.sql.as_ref())),
+            );
             let d = spec.database_setting(policy, name, value);
-            line(&format!("database_setting.{i}.{name}"), format!("{:?}", d.map(|d| (d.how, d.sql))));
+            line(
+                &format!("database_setting.{i}.{name}"),
+                format!("{:?}", d.map(|d| (d.how, granted_advice(spec, d.sql.as_ref())))),
+            );
         }
         for category in [
             crate::waits::WaitClass::Io,

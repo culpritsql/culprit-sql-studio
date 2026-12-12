@@ -16,3 +16,18 @@ pub(crate) fn snapshot<'a>(roster: &'a Roster, wire: &'a crate::SnapshotDraft) -
 pub(crate) fn plan<'a>(roster: &Roster, wire: &'a crate::Plan) -> crate::engines::PlanView<'a> {
     crate::engines::PlanView::resolve(wire, roster).expect("fixture plan owner must be admitted by its roster")
 }
+
+pub(crate) fn granted_advice(
+    profile: &culprit_model::Profile,
+    sql: Option<&culprit_model::AdviceSql>,
+) -> Option<String> {
+    sql.map(|advice| {
+        culprit_model::present_advice(
+            advice,
+            culprit_model::AdviceDisclosure::Granted,
+            profile.dialect(),
+            profile.grammar(),
+        )
+        .expect("fixture advice must render under its admitted profile")
+    })
+}

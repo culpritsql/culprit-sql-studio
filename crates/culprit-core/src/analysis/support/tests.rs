@@ -179,6 +179,9 @@ fn text_helpers_never_panic_on_non_ascii() {
 #[test]
 fn a_per_database_setting_is_set_for_this_database_first_on_a_managed_server() {
     let mut server = crate::analysis::waits::snapshot_with(crate::engine_ids::POSTGRES).server;
+    let roster = culprit_portable_roster::builtin_roster();
+    let profile = crate::test_support::engine(&roster, &server.engine).spec();
+    let rendered = |change: &crate::SettingChange| crate::test_support::granted_advice(profile, change.sql.as_ref());
     {
         let server = &mut server;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&server.engine)).unwrap();
@@ -186,7 +189,7 @@ fn a_per_database_setting_is_set_for_this_database_first_on_a_managed_server() {
         server.set_platform_in(Some(crate::Platform::AmazonRds), owner).unwrap()
     };
     let change = setting_change(&server, "random_page_cost", "1.1");
-    assert_eq!(change.sql.as_deref(), Some("ALTER DATABASE demo SET random_page_cost = 1.1;"));
+    assert_eq!(rendered(&change).as_deref(), Some("ALTER DATABASE demo SET random_page_cost = 1.1;"));
     assert!(change.how.starts_with("Set random_page_cost to 1.1 for this database only"), "{}", change.how);
     assert!(change.how.contains("sessions that connect after the change use it"), "{}", change.how);
     assert!(change.how.ends_with("set it in the instance's DB parameter group."), "{}", change.how);
@@ -197,7 +200,7 @@ fn a_per_database_setting_is_set_for_this_database_first_on_a_managed_server() {
     // A name that needs quoting is quoted.
     server.database = "Shop-EU".into();
     let change = setting_change(&server, "work_mem", "64MB");
-    assert_eq!(change.sql.as_deref(), Some("ALTER DATABASE \"Shop-EU\" SET work_mem = '64MB';"));
+    assert_eq!(rendered(&change).as_deref(), Some("ALTER DATABASE \"Shop-EU\" SET work_mem = '64MB';"));
     // A server you run takes ALTER SYSTEM, as before; MySQL keeps no settings per database.
     {
         let server = &mut server;
@@ -206,7 +209,7 @@ fn a_per_database_setting_is_set_for_this_database_first_on_a_managed_server() {
         server.set_platform_in(None, owner).unwrap()
     };
     let change = setting_change(&server, "random_page_cost", "1.1");
-    assert!(change.sql.unwrap().starts_with("ALTER SYSTEM SET random_page_cost = 1.1;"));
+    assert!(rendered(&change).unwrap().starts_with("ALTER SYSTEM SET random_page_cost = 1.1;"));
     let mut mysql = crate::analysis::waits::snapshot_with(crate::engine_ids::MYSQL).server;
     {
         let server = &mut mysql;
@@ -669,7 +672,10 @@ fn support_phrases_read_as_english_writes_them() {
             .lead,
         );
         let slow = log_next_waits(&s, Some(2_500.0));
-        pin(&format!("{engine:?} slow"), format!("{} | {:?}", slow.lead, slow.sql));
+        let roster = culprit_portable_roster::builtin_roster();
+        let profile = crate::test_support::engine(&roster, &engine).spec();
+        let sql = crate::test_support::granted_advice(profile, slow.sql.as_ref());
+        pin(&format!("{engine:?} slow"), format!("{} | {:?}", slow.lead, sql));
         q.executions = 1.0;
         pin(
             &format!("{engine:?} once"),
