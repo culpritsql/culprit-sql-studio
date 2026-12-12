@@ -411,6 +411,42 @@ mod tests {
     }
 
     #[test]
+    fn a_deadlock_collection_sentence_stays_only_for_the_engine_that_owns_it() {
+        let roster = culprit_portable_roster::builtin_roster();
+        let mssql = roster.require(&culprit_core::engine_ids::MSSQL).unwrap();
+        let postgres = roster.require(&culprit_core::engine_ids::POSTGRES).unwrap();
+        for sentence in [
+            culprit_core::t!("provider.mssql.deadlocks.configured_file_unavailable"),
+            culprit_core::t!("provider.mssql.deadlocks.configured_file_recent"),
+            culprit_core::t!("provider.mssql.deadlocks.database_session_recent"),
+        ] {
+            let report = DeadlockReport {
+                note: Some(format!("{sentence}\n<marker-plan>")),
+                source: "system_health event files".into(),
+                ..Default::default()
+            };
+            let kept = deadlocks(
+                &report,
+                mssql.clone(),
+                SqlDisclosure::redacted(mssql.grammar()),
+                &IdentityMasker::unstamped(),
+                None,
+            );
+            let withheld = deadlocks(
+                &report,
+                postgres.clone(),
+                SqlDisclosure::redacted(postgres.grammar()),
+                &IdentityMasker::unstamped(),
+                None,
+            );
+            assert_eq!(kept["note"], sentence);
+            assert_eq!(withheld["note"], "…");
+            assert!(!kept.to_string().contains("marker-plan"));
+            assert!(!withheld.to_string().contains("marker-plan"));
+        }
+    }
+
+    #[test]
     fn database_deadlock_counter_keeps_its_native_total_without_inventing_graphs() {
         let report = DeadlockReport {
             scope: Some(culprit_core::MeasurementScope::Database),
