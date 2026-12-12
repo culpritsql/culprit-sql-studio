@@ -1621,7 +1621,6 @@ version = "0.6.5"
 dependencies = [
  "culprit-check-kit",
  "culprit-model",
- "culprit-postgres-family-portable",
  "culprit-protocol",
  "culprit-yugabyte-portable",
  "serde",

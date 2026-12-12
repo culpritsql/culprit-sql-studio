@@ -1,7 +1,7 @@
 //! Desktop connections capability; native work remains with the existing Workspace owner.
 use super::localization::AppLang;
 use super::operation_error::{DesktopAttempt, DesktopError, DesktopResult};
-use super::workspace::{Ws, blocking_workspace};
+use super::workspace::{LocalizedWorkspace, Ws, blocking_workspace};
 use crate::requests;
 use culprit_core::Result;
 use culprit_core::Secret;
@@ -82,8 +82,7 @@ pub(crate) fn cancel_connection_test(
 }
 #[tauri::command]
 pub(crate) async fn test_ssh(
-    ws: Ws<'_>,
-    lang: AppLang<'_>,
+    context: LocalizedWorkspace<'_>,
     window: tauri::WebviewWindow,
     tests: State<'_, ConnectionTests>,
     name: String,
@@ -91,7 +90,8 @@ pub(crate) async fn test_ssh(
     request_id: String,
     asked_for: Option<bool>,
 ) -> DesktopResult<DesktopAttempt> {
-    lang.current()
+    let LocalizedWorkspace { ws, language } = context;
+    language
         .run_async(async {
             let reject = DesktopError::for_call(asked_for);
             let observation = ws.begin_provider_read(culprit_core::ProviderReadKind::Probe).map_err(reject)?;
@@ -141,8 +141,7 @@ pub(crate) async fn set_connection_settings(
 }
 #[tauri::command]
 pub(crate) async fn test_connection_settings(
-    ws: Ws<'_>,
-    lang: AppLang<'_>,
+    context: LocalizedWorkspace<'_>,
     window: tauri::WebviewWindow,
     tests: State<'_, ConnectionTests>,
     name: String,
@@ -150,7 +149,8 @@ pub(crate) async fn test_connection_settings(
     request_id: String,
     asked_for: Option<bool>,
 ) -> DesktopResult<DesktopAttempt> {
-    lang.current()
+    let LocalizedWorkspace { ws, language } = context;
+    language
         .run_async(async {
             let reject = DesktopError::for_call(asked_for);
             let observation = ws.begin_provider_read(culprit_core::ProviderReadKind::Probe).map_err(reject)?;

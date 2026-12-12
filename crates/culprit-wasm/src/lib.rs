@@ -1,5 +1,5 @@
 //! Pure operations over the existing models. JSON is the transport, never a second parser or DTO.
-use culprit_model::plan::{NativeLogLimits, PlanReadError, PlanReadStep, PlanRegistration, WireDepth, WireShape};
+use culprit_model::plan::{NativeLogLimits, PlanReadError, PlanReadStep, PlanRegistration, WireShape};
 use culprit_model::{EngineId, Error, PlanPolicy, Result, t};
 use culprit_plans::{CompareCatalogs, CompareContext, PlanScope, PlanSource};
 use culprit_portable_roster::{AnyNativePlan, BuiltinPlan, ExtendedEventsBatch, PLAN_REGISTRATIONS};
@@ -54,17 +54,12 @@ fn diff_with_registrations(
     context_json: &str,
     registrations: &Registrations,
 ) -> Result<culprit_plans::PlanDiff> {
-    let a = saved_shape(a_json)?;
-    let b = saved_shape(b_json)?;
+    let a = WireShape::returned(a_json)?;
+    let b = WireShape::returned(b_json)?;
     // Validate the legacy transport field without lending its unassociated statistics to either plan.
     let _: CompareContext = decode(context_json)?;
-    a.check_companion()?;
-    b.check_companion()?;
     let scope = plan_scope(registrations);
-    let a = a.decode_input_in(&scope, None)?;
-    let b = b.decode_input_in(&scope, None)?;
-    let a = culprit_plans::finish_in(a, scope)?;
-    let b = culprit_plans::finish_in(b, scope)?;
+    let [a, b] = scope.rebuild_returned_pair(a, b)?;
     culprit_plans::compare_in((&a, name_a), (&b, name_b), CompareCatalogs::default(), scope)
 }
 
@@ -139,16 +134,12 @@ fn export_with_registrations(
     exported_at: &str,
     registrations: &Registrations,
 ) -> Result<culprit_model::plan::ExportFile> {
-    let plan = saved_shape(plan_json)?;
+    let plan = WireShape::returned(plan_json)?;
     let format = decode(format_json)?;
     let options = decode(options_json)?;
     let scope = plan_scope(registrations);
-    let plan = culprit_plans::finish_in(plan.decode_input_in(&scope, None)?, scope)?;
+    let plan = scope.rebuild_returned(plan)?;
     culprit_plans::export_plan_in(&plan, title, format, &options, exported_at, scope)
-}
-
-fn saved_shape(input: &str) -> Result<WireShape<'_>> {
-    WireShape::structure(input.as_bytes(), WireDepth::Saved, false)
 }
 
 fn decode<T: DeserializeOwned>(input: &str) -> Result<T> {

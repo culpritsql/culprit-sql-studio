@@ -2,10 +2,12 @@
 use super::localization::{AppLang, AppLanguage};
 use super::operation_error::{DesktopError, DesktopResult};
 use super::presentation::granted;
-use super::workspace::{Ws, blocking_workspace};
+use super::workspace::{LocalizedWorkspace, Ws, blocking_workspace};
 use culprit_core::{ExplainMode, Plan, PlanPolicy, Result};
 use culprit_model::PresentedJson;
-use culprit_model::plan::{WireDepth, WireShape};
+#[cfg(test)]
+use culprit_model::plan::WireDepth;
+use culprit_model::plan::WireShape;
 use culprit_plans::PlanDiff;
 use culprit_plans::{PlanReadError, PlanReadStep, PlanScope, PlanSource};
 use culprit_workspace::export::{ExportFile, ExportFormat, ExportOptions};
@@ -16,20 +18,8 @@ use std::sync::Arc;
 /// Plans round-trip through the desktop with rendered SQL. Treat returned insights and views as display only.
 type ReturnedPlan = Box<RawValue>;
 
-fn returned_shape(plan: &RawValue) -> Result<WireShape<'_>> {
-    WireShape::structure(plan.get().as_bytes(), WireDepth::Saved, false)
-}
-
 fn rebuild_pair(roster: &culprit_core::Roster, a: ReturnedPlan, b: ReturnedPlan) -> Result<[Plan; 2]> {
-    let a = returned_shape(&a)?;
-    let b = returned_shape(&b)?;
-    a.check_companion()?;
-    b.check_companion()?;
-    let scope = plan_io::scope(roster);
-    let a = a.decode_input_in(&scope, None)?;
-    let b = b.decode_input_in(&scope, None)?;
-    scope.open_pair(&a, &b)?;
-    Ok([culprit_plans::finish_in(a, scope)?, culprit_plans::finish_in(b, scope)?])
+    plan_io::scope(roster).rebuild_returned_pair(WireShape::returned(a.get())?, WireShape::returned(b.get())?)
 }
 
 #[tauri::command]
@@ -183,7 +173,7 @@ pub(crate) async fn export_plan(
     culprit_workspace::run_blocking(move || {
         lang.current().run(|| {
             let scope = plan_io::scope(ws.roster());
-            let plan = culprit_plans::finish_in(returned_shape(&plan)?.decode_input_in(&scope, None)?, scope)?;
+            let plan = scope.rebuild_returned(WireShape::returned(plan.get())?)?;
             let plan = ws.plan_view(&plan)?;
             ws.export_plan_in(plan, &title, format, &options)
         })
@@ -213,8 +203,7 @@ pub(crate) async fn export_diff(ws: Ws<'_>, lang: AppLang<'_>, request: ExportDi
 }
 #[tauri::command]
 pub(crate) async fn export_query_plan(
-    ws: Ws<'_>,
-    lang: AppLang<'_>,
+    context: LocalizedWorkspace<'_>,
     name: String,
     report_id: String,
     query_id: String,
@@ -222,7 +211,8 @@ pub(crate) async fn export_query_plan(
     format: ExportFormat,
     options: ExportOptions,
 ) -> Result<ExportFile> {
-    lang.current()
+    let LocalizedWorkspace { ws, language } = context;
+    language
         .run_async(ws.export_query_plan_at(&name, &report_id, &query_id, plan_id.as_deref(), format, &options))
         .await
 }
@@ -250,6 +240,12 @@ mod admission_tests {
 
     const VALID: &str = r#"{"Plan":{"Node Type":"Seq Scan","Relation Name":"orders"}}"#;
     const UNREADABLE: &str = r#"{"Plan":null}"#;
+    const FILTERED_SCAN: &str = r#"[{"Plan":{
+        "Node Type":"Seq Scan","Schema":"public","Relation Name":"orders",
+        "Startup Cost":0.0,"Total Cost":420.5,"Plan Rows":500,"Plan Width":8,
+        "Filter":"(status = 'open')","Rows Removed by Filter":20000,
+        "Actual Rows":500,"Actual Loops":1,"Actual Total Time":12.5
+    }}]"#;
 
     fn workspace(roster: Roster) -> Arc<Workspace> {
         let dir = std::env::temp_dir().join(format!("culprit-plan-admission-{}", std::process::id()));
@@ -383,9 +379,19 @@ mod admission_tests {
         assert!(app.manage(workspace(culprit_portable_roster::builtin_roster())));
         let ws = || app.state::<Arc<Workspace>>();
         let lang = || app.state::<AppLanguage>();
-        let text = r#"[{"Plan":{"Node Type":"Seq Scan","Schema":"public","Relation Name":"orders","Startup Cost":0.0,"Total Cost":420.5,"Plan Rows":500,"Plan Width":8,"Filter":"(status = 'open')","Rows Removed by Filter":20000,"Actual Rows":500,"Actual Loops":1,"Actual Total Time":12.5}}]"#;
-        let mut reply = parse_plan(ws(), lang(), text.into()).await.unwrap().0;
-        let original = reply.clone();
+        let original = parse_plan(ws(), lang(), FILTERED_SCAN.into()).await.unwrap().0;
+        assert!(serde_json::from_value::<Plan>(original.clone()).is_err());
+        // The desktop JSON file omits rendered, unrestricted advice. The saved reader regenerates it.
+        let mut file = original.clone();
+        let fields = file.as_object_mut().unwrap();
+        fields.remove("view");
+        fields.remove("insights");
+        let reopened = parse_plan(ws(), lang(), serde_json::to_string_pretty(&file).unwrap()).await.unwrap().0;
+        assert_eq!(reopened["insights"], original["insights"]);
+        assert_eq!(reopened["view"], original["view"]);
+        assert_eq!(reopened["raw"], original["raw"]);
+
+        let mut reply = original.clone();
         let scan = reply["insights"]["items"]
             .as_array_mut()
             .unwrap()
@@ -393,7 +399,6 @@ mod admission_tests {
             .find(|insight| insight["rule"] == "scan-filter")
             .unwrap();
         assert!(scan["fix_sql"].as_str().unwrap().contains("public.orders"));
-        assert!(serde_json::from_value::<Plan>(original.clone()).is_err());
         scan["fix_sql"] = serde_json::json!("FORGED_SQL");
         reply["view"] = serde_json::json!({"note": "FORGED_VIEW"});
         let tampered: ReturnedPlan = serde_json::from_value(reply).unwrap();
@@ -416,6 +421,44 @@ mod admission_tests {
         .await
         .unwrap();
         assert!(!exported.contents.contains("FORGED_"));
+    }
+
+    #[test]
+    fn saved_plan_reopening_respects_scan_context_and_withheld_sql() {
+        use serde_json::{Value, json};
+
+        fn scan_filter(plan: &Value) -> &Value {
+            plan["insights"]["items"].as_array().unwrap().iter().find(|item| item["rule"] == "scan-filter").unwrap()
+        }
+
+        let roster = culprit_portable_roster::builtin_roster();
+        let mut file = granted(&roster, &fixture_parse_plan(FILTERED_SCAN).unwrap()).unwrap().0;
+        file.as_object_mut().unwrap().remove("view");
+        let mut withheld = scan_filter(&file).clone();
+        assert!(withheld["fix_sql"].is_string());
+        withheld["fix_sql"] = Value::Null;
+        withheld["severity"] = json!("low");
+        let mut contextual = withheld.clone();
+        contextual["scan_context"] = json!(true);
+        let mut unknown = withheld.clone();
+        unknown.as_object_mut().unwrap().remove("scan_context");
+        for (restrictions, expected_context) in [
+            (json!({"items": [], "note": null, "scan_context": true}), true),
+            (json!({"items": [], "note": null}), true),
+            (json!({"items": [contextual], "note": null, "scan_context": false}), true),
+            (json!({"items": [unknown], "note": null, "scan_context": false}), true),
+            (json!({"items": [withheld], "note": null, "scan_context": false}), false),
+        ] {
+            file["insights"] = restrictions;
+            let reopened = fixture_parse_plan(&serde_json::to_string_pretty(&file).unwrap()).unwrap();
+            let displayed = granted(&roster, &reopened).unwrap().0;
+            let scan = scan_filter(&displayed);
+            assert_eq!(scan["scan_context"], expected_context);
+            assert_eq!(scan.get("fix_sql"), Some(&Value::Null));
+            if !file["insights"]["items"].as_array().unwrap().is_empty() {
+                assert_eq!(scan["severity"], "low");
+            }
+        }
     }
 
     /// Keep format recognition available in tests with all native decoders disabled.

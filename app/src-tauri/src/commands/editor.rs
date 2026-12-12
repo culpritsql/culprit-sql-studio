@@ -1,7 +1,7 @@
 //! Desktop editor capability; native work remains with the existing Workspace owner.
 use super::localization::AppLang;
 use super::operation_error::{DesktopError, DesktopResult};
-use super::workspace::{Ws, blocking_workspace};
+use super::workspace::{LocalizedWorkspace, Ws, blocking_workspace};
 use crate::requests;
 use culprit_core::{Result, ResultSet};
 use tauri::State;
@@ -84,8 +84,7 @@ pub(crate) fn cancel_preview(window: tauri::WebviewWindow, requests: State<'_, P
 }
 #[tauri::command]
 pub(crate) async fn preview_table(
-    ws: Ws<'_>,
-    lang: AppLang<'_>,
+    context: LocalizedWorkspace<'_>,
     window: tauri::WebviewWindow,
     requests: State<'_, PreviewRequests>,
     request_id: String,
@@ -93,7 +92,8 @@ pub(crate) async fn preview_table(
     options: culprit_core::TablePreviewOptions,
     asked_for: Option<bool>,
 ) -> DesktopResult<culprit_core::TablePreview> {
-    lang.current()
+    let LocalizedWorkspace { ws, language } = context;
+    language
         .run_async(requests.0.run(window.label(), &request_id, ws.preview_table(&name, &options)))
         .await
         .map_err(DesktopError::for_call(asked_for))

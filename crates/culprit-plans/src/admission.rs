@@ -1,6 +1,6 @@
 //! A caller's installed codecs and the admission policy for this operation.
 
-use culprit_model::plan::{NativePlanFacts, PlanAdmission, PlanRegistration, PlanWire};
+use culprit_model::plan::{NativePlanFacts, PlanAdmission, PlanRegistration, PlanWire, WireShape};
 use culprit_model::{EngineId, EngineOwners, EngineRefusal, ResolveResult};
 
 use crate::insights::PlanInput;
@@ -57,6 +57,21 @@ impl<'r, F: NativePlanFacts, E: EngineOwners<EngineId> + 'static> PlanScope<'r, 
     pub fn admit_value(&self, value: &impl EngineOwners<EngineId>) -> ResolveResult<()> {
         let claims = culprit_model::roster::collect_claims(value)?;
         claims.admit(|id| self.admit(id), || EngineRefusal::InvalidSource)
+    }
+
+    /// A viewer returns display text. Derive insights again using only admitted plan facts.
+    pub fn rebuild_returned(&self, shape: WireShape<'_>) -> culprit_model::Result<PlanWire<F>> {
+        crate::finish_in(shape.decode_input_in(self, None)?, *self)
+    }
+
+    /// Check both companions and admit both inputs before deriving advice for either side.
+    pub fn rebuild_returned_pair(&self, a: WireShape<'_>, b: WireShape<'_>) -> culprit_model::Result<[PlanWire<F>; 2]> {
+        a.check_companion()?;
+        b.check_companion()?;
+        let a = a.decode_input_in(self, None)?;
+        let b = b.decode_input_in(self, None)?;
+        self.open_pair(&a, &b)?;
+        Ok([crate::finish_in(a, *self)?, crate::finish_in(b, *self)?])
     }
 
     pub fn open<'p>(&self, plan: &'p PlanWire<F>) -> ResolveResult<PlanInput<'p>> {

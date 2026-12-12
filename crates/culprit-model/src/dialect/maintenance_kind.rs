@@ -21,21 +21,6 @@ pub enum MaintenanceKind {
 }
 
 impl MaintenanceKind {
-    pub const fn label_key(self) -> &'static str {
-        match self {
-            Self::IndexCreate => "view.maintenance.kind.index_create",
-            Self::IndexReplace => "view.maintenance.kind.index_replace",
-            Self::IndexRebuild => "view.maintenance.kind.index_rebuild",
-            Self::IndexReorganize => "view.maintenance.kind.index_reorganize",
-            Self::IndexReindex => "view.maintenance.kind.index_reindex",
-            Self::Cluster => "view.maintenance.kind.cluster",
-            Self::Vacuum => "view.maintenance.kind.vacuum",
-            Self::Statistics => "view.maintenance.kind.statistics",
-            Self::TableOptimize => "view.maintenance.kind.table_optimize",
-            Self::TableRepair => "view.maintenance.kind.table_repair",
-        }
-    }
-
     #[cfg(not(culprit_browser_catalog))]
     pub fn label(self) -> String {
         match self {

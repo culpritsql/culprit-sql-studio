@@ -107,6 +107,19 @@ impl UserDirectory {
     }
 
     #[cfg(unix)]
+    fn open_lock(&self, name: &Path) -> io::Result<File> {
+        // Simultaneous non-exclusive creates can return ENOENT on macOS. Elect
+        // one creator, then open the same entry without ever replacing the lock.
+        let create = OFlags::RDWR | OFlags::CREATE | OFlags::EXCL;
+        match self.open_entry(name, create, Mode::from_raw_mode(0o600)) {
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
+                self.open_entry(name, OFlags::RDWR, Mode::empty())
+            }
+            result => result,
+        }
+    }
+
+    #[cfg(unix)]
     fn open_regular(&self, name: &Path) -> io::Result<File> {
         let file = self.open_entry(name, OFlags::RDONLY, Mode::empty())?;
         super::verify_regular_descriptor(&file)?;
@@ -167,15 +180,14 @@ impl PrivateEntry {
     #[cfg(unix)]
     fn open_in(self, parent: &UserDirectory, name: &Path) -> io::Result<File> {
         let check_parent = || super::verify_private_metadata(&parent.handle.metadata()?);
-        let (flags, mode) = match self {
-            Self::Read => (OFlags::RDONLY, Mode::empty()),
+        let file = match self {
+            Self::Read => parent.open_entry(name, OFlags::RDONLY, Mode::empty())?,
             Self::Lock => {
                 // A lock may create an entry, so authenticate the directory first.
                 check_parent()?;
-                (OFlags::RDWR | OFlags::CREATE, Mode::from_raw_mode(0o600))
+                parent.open_lock(name)?
             }
         };
-        let file = parent.open_entry(name, flags, mode)?;
         // A missing file stays NotFound during initial workspace setup.
         if matches!(self, Self::Read) {
             check_parent()?;
@@ -234,6 +246,34 @@ mod tests {
         assert_eq!(fs::read(held.join("file")).unwrap(), b"new");
         assert_eq!(fs::read(outside.path().join("file")).unwrap(), b"private");
         assert_eq!(fs::read_dir(held).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn concurrent_first_opens_share_one_private_lock_inode() {
+        use std::{os::unix::fs::MetadataExt, sync::Barrier, thread};
+
+        const WRITERS: usize = 8;
+        let home = tempfile::tempdir().unwrap();
+        fs::set_permissions(home.path(), std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
+        let lock = home.path().join("accounts.lock");
+        let start = Barrier::new(WRITERS);
+        let files = thread::scope(|scope| {
+            let writers = (0..WRITERS)
+                .map(|_| {
+                    scope.spawn(|| {
+                        start.wait();
+                        PrivateEntry::Lock.open(&lock)
+                    })
+                })
+                .collect::<Vec<_>>();
+            writers.into_iter().map(|worker| worker.join().unwrap().unwrap()).collect::<Vec<_>>()
+        });
+        let saved = fs::symlink_metadata(&lock).unwrap();
+        assert_eq!(saved.mode() & 0o777, 0o600);
+        for file in files {
+            let opened = file.metadata().unwrap();
+            assert_eq!((opened.dev(), opened.ino()), (saved.dev(), saved.ino()));
+        }
     }
 
     #[test]

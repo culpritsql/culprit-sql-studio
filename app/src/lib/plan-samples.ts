@@ -1,5 +1,6 @@
 import type { Plan } from "../gen/Plan";
 import type { PlanSample } from "../gen/PlanSample";
+import type { ImportedPlan } from "./plan-file";
 import { lazyResource } from "./requests";
 import { fromRust } from "./rust-json";
 
@@ -8,6 +9,6 @@ export const planSamples = lazyResource(async (): Promise<PlanSample[]> =>
   fromRust<PlanSample[]>((await import("../../../fixtures/plan-samples.json")).default));
 
 /** Costs are not identities: SQLite has no cost, and distinct plans can have the same estimate. */
-export function sameSamplePlan(a: Plan, b: Plan): boolean {
+export function sameSamplePlan(a: Plan, b: ImportedPlan): boolean {
   return a === b || (a.engine === b.engine && JSON.stringify(a) === JSON.stringify(b));
 }

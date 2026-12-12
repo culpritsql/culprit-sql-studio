@@ -5,6 +5,7 @@ import type { DatabaseProduct } from "../gen/DatabaseProduct";
 import { api, errorMessage, type ApiError } from "./api";
 import { engineFacts, ENGINES, PRODUCTS } from "./engines";
 import { t } from "./i18n";
+import { planForFile } from "./plan-file";
 import { planSamples } from "./plan-samples";
 import { LatestRequest } from "./requests";
 import { setState, toast } from "./store";
@@ -191,21 +192,19 @@ export function installPlanPaste(currentView: () => string, looksLikePlan: (text
 }
 
 /** The plan's own text when it was imported (so .sqlplan opens in SSMS again), else Culprit's JSON. */
-export function exportable(item: LoadedPlan): { name: string; contents: string; native: boolean } {
+export function exportable(item: LoadedPlan, format: "original" | "json" = "original"): { name: string; contents: string; native: boolean } {
   const raw = item.plan.raw;
   const base = item.name.replace(/[^\w .-]+/g, "-").slice(0, 70) || "plan";
-  if (raw) {
+  if (raw && format === "original") {
     const trimmed = raw.trimStart();
     const ext = engineFacts(item.plan.engine).native_plan_extension ?? (trimmed.startsWith("{") || trimmed.startsWith("[") ? "json" : "txt");
     return { name: `${base}.${ext}`, contents: raw, native: true };
   }
-  return { name: `${base}.plan.json`, contents: JSON.stringify(item.plan, null, 2), native: false };
+  return { name: `${base}.plan.json`, contents: JSON.stringify(planForFile(item.plan), null, 2), native: false };
 }
 
 export async function savePlan(item: LoadedPlan, asJson: boolean): Promise<void> {
-  const file = asJson
-    ? { name: `${item.name.replace(/[^\w .-]+/g, "-").slice(0, 70) || "plan"}.plan.json`, contents: JSON.stringify(item.plan, null, 2) }
-    : exportable(item);
+  const file = exportable(item, asJson ? "json" : "original");
   try {
     const where = await (await api()).saveFile(file.name, file.contents);
     toast(where.includes("/") || where.includes("\\") ? t("ui.plans.saved_to", { path: where.split(/[\\/]/).slice(-2).join("/") }) : t("ui.common.saved_file", { file: where }));

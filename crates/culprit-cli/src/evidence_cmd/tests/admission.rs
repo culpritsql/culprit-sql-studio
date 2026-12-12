@@ -98,7 +98,9 @@ async fn admitted_derived_advice_is_text_only_at_the_bounded_output_boundary() {
     let mut builder = culprit_model::AdviceSql::builder();
     builder.schema_object("order details", culprit_model::AdviceIdentifierQuote::Strict);
     let advice = builder.build();
-    diagnosis.findings[0].finding.fix = Some(culprit_model::Fix {
+    let finding = &mut diagnosis.findings[0];
+    finding.advice_engine = Some(engine.clone());
+    finding.finding.fix = Some(culprit_model::Fix {
         summary: "Review the original".into(),
         sql: Some(advice.clone().into()),
         cost: None,
@@ -122,6 +124,7 @@ async fn admitted_derived_advice_is_text_only_at_the_bounded_output_boundary() {
     let read = || read_captures(&full, &request, &plan.companions, &cancellation);
     let inputs = read().await.unwrap();
     let original = serde_json::to_value(&inputs.capture).unwrap();
+    assert_eq!(original.pointer("/records/0/row/record/data/advice_engine"), Some(&serde_json::json!(engine)));
     let sql = "/records/0/row/record/data/finding/fix/sql";
     assert!(original.pointer(sql).unwrap()["parts"].is_array());
     let mut displayed = Vec::new();

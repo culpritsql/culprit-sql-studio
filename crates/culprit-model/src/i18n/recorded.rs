@@ -79,6 +79,7 @@ pub enum MessageValue {
     Message(Box<Message>),
 }
 
+#[cfg(any(test, not(culprit_browser_catalog)))]
 pub(crate) enum MessageLeaf<'a> {
     Text(&'a str),
     Argument(&'a str, &'a MessageValue),
@@ -226,6 +227,7 @@ impl Message {
     }
 
     /// Walk every leaf `Message::Text` and every non-message catalog argument recursively.
+    #[cfg(any(test, not(culprit_browser_catalog)))]
     pub(crate) fn visit_leaves(&self, visit: &mut dyn FnMut(MessageLeaf<'_>)) {
         match self {
             Self::Text { text } => visit(MessageLeaf::Text(text)),

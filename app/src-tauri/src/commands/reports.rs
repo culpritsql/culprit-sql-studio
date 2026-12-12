@@ -19,11 +19,14 @@ fn for_ui(mut report: Report) -> Result<Report> {
         if let Some(catalog) = &mut workload.population_catalog {
             population_labels_for_ui(catalog);
         }
-        for plan in workload.queries.iter_mut().filter_map(|q| q.plan.as_mut()) {
-            plan.edit_portable(|plan| {
-                plan.raw = None;
-                Ok(())
-            })?;
+        for query in &mut workload.queries {
+            let retained = query.plan_history.as_mut().and_then(|history| history.captured_plan.as_mut());
+            for plan in query.plan.iter_mut().chain(retained) {
+                plan.edit_portable(|plan| {
+                    plan.raw = None;
+                    Ok(())
+                })?;
+            }
         }
     }
     Ok(report)
@@ -307,6 +310,33 @@ mod report_projection_tests {
         for rejected in [Some(0), Some(culprit_core::MAX_WINDOW_MINUTES + 1), Some(u32::MAX)] {
             assert!(requested_window(rejected).is_err(), "input={rejected:?}");
         }
+    }
+
+    #[test]
+    fn desktop_reports_keep_cached_plan_selection_and_views_without_either_native_text() {
+        let roster = culprit_portable_roster::builtin_roster();
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/yugabyte-demo.json");
+        let report = culprit_workspace::reading::open_in(&path, &roster).unwrap();
+        let query = &report.snapshot.queries()[0];
+        let history = query.plan_history.as_ref().unwrap();
+        let direct = query.plan.as_ref().unwrap();
+        let retained = history.captured_plan.as_ref().unwrap();
+        assert!(direct.raw.is_some() && retained.raw.is_some());
+        assert!(direct.view.is_some() && retained.view.is_some());
+        let retained_id = history.captured_plan_id.clone().unwrap();
+        let retained_view = serde_json::to_value(&retained.view).unwrap();
+        let direct_view = serde_json::to_value(&direct.view).unwrap();
+        let provenance = serde_json::to_value(&report.provenance).unwrap();
+
+        let displayed = present_report(&roster, report).unwrap().0;
+        assert_eq!(displayed["provenance"], provenance);
+        let query = &displayed["snapshot"]["workload"]["queries"][0];
+        assert_eq!(query["plan"]["view"], direct_view);
+        assert!(query["plan"]["raw"].is_null());
+        let history = &query["plan_history"];
+        assert_eq!(history["captured_plan_id"], retained_id);
+        assert_eq!(history["captured_plan"]["view"], retained_view);
+        assert!(history["captured_plan"]["raw"].is_null());
     }
 
     #[test]

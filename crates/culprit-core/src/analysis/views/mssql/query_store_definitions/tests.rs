@@ -542,13 +542,16 @@ fn both_consumers_reject_duplicate_receipts_changed_payloads_and_valid_sha_unred
 fn origin_and_shortened_verified_sql_remain_separate_from_runtime_causation() {
     let mut fixture = Fixture::new();
     fixture.definitions[0].origin = StatementOrigin::EngineInternal;
-    let columns = (0..96).map(|index| format!("retained_context_{index}")).collect::<Vec<_>>().join(", ");
+    let columns = (0..96).map(|index| format!("retained_context_{index}")).collect::<Vec<_>>();
+    // Character 512 falls inside retained_context_24. The preceding comma ends the last complete token.
+    let expected = format!("SELECT id,{},", columns[..24].join(", "));
+    assert_eq!(expected.chars().count(), 503);
     fixture.definitions[0].sql = {
         let engine_id = crate::engine_ids::MSSQL;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
         let owner = roster.require(&engine_id).unwrap();
         crate::telemetry::DefinitionPayload::sql_with_grammar(
-            &format!("SELECT id,{columns} FROM dbo.orders"),
+            &format!("SELECT id,{} FROM dbo.orders", columns.join(", ")),
             owner.grammar(),
         )
     };
@@ -557,7 +560,7 @@ fn origin_and_shortened_verified_sql_remain_separate_from_runtime_causation() {
     let statement = report.entries[0].statement.as_ref().unwrap();
     assert_eq!(statement.origin, StatementOrigin::EngineInternal);
     assert!(statement.preview_truncated);
-    assert_eq!(statement.preview.as_ref().unwrap().chars().count(), 512);
+    assert_eq!(statement.preview.as_deref(), Some(expected.as_str()));
     assert!(statement.definition.is_some());
     assert!(report.limitations.iter().any(|text| text == &crate::t!("view.page_server_reads.limit.origin")));
 }

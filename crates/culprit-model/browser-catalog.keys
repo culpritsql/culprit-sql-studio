@@ -49,6 +49,11 @@ common.error.database.timeout
 common.error.database.unavailable
 common.error.database.with_code
 common.error.database.without_code
+common.error.file.full
+common.error.file.invalid
+common.error.file.not_found
+common.error.file.other
+common.error.file.permission
 common.error.native_detail
 common.error.system_detail
 common.error.system_detail_at_path
@@ -410,6 +415,7 @@ core.redact.plan.index_context
 core.redact.plan.scan_context
 core.redact.plan.verify_context
 core.sql.lex.executable_comment
+core.sql.lex.input_too_large
 core.sql.lex.unclosed_comment
 core.sql.lex.unclosed_dollar_quote
 core.sql.lex.unclosed_quote

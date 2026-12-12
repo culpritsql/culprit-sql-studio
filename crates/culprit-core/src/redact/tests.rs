@@ -806,9 +806,21 @@ fn endpoint_tokens_are_repeatable_and_never_merge_different_databases() {
 #[test]
 fn sharing_keeps_public_deadlock_limits_without_private_collector_details() {
     for (engine, fixture, public_detail) in [
-        (crate::engine_ids::POSTGRES, include_str!("../../../../fixtures/postgres-demo.json"), "server log"),
-        (crate::engine_ids::MYSQL, include_str!("../../../../fixtures/mysql-demo.json"), "most recent deadlock"),
-        (crate::engine_ids::MSSQL, include_str!("../../../../fixtures/mssql-demo.json"), "details omitted"),
+        (
+            crate::engine_ids::POSTGRES,
+            include_str!("../../../../fixtures/postgres-demo.json"),
+            crate::t!("core.engines.postgres.deadlocks"),
+        ),
+        (
+            crate::engine_ids::MYSQL,
+            include_str!("../../../../fixtures/mysql-demo.json"),
+            crate::t!("core.engines.mysql.deadlocks"),
+        ),
+        (
+            crate::engine_ids::MSSQL,
+            include_str!("../../../../fixtures/mssql-demo.json"),
+            crate::t!("core.redact.deadlock_omitted"),
+        ),
     ] {
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine)).unwrap();
         let mut snapshot: SnapshotDraft = serde_json::from_str(fixture).unwrap();
@@ -818,7 +830,7 @@ fn sharing_keeps_public_deadlock_limits_without_private_collector_details() {
         });
         let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &snapshot)).unwrap();
         let note = shared.deadlocks.as_ref().unwrap().note.as_deref().unwrap();
-        assert!(note.contains(public_detail));
+        assert_eq!(note, public_detail);
         assert!(!note.contains("private-collector-endpoint"));
         assert_eq!(
             crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &shared))

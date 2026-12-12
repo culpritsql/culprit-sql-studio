@@ -320,12 +320,3 @@ fn replay_is_paused(sample: &NativeSample) -> bool {
             .is_some_and(|version| (100_000..140_000).contains(&version))
             && property(sample, "replay_paused") == Some("true"))
 }
-
-pub fn slot_inspection_sql(name: &str) -> culprit_model::AdviceSql {
-    use culprit_model::{AdviceLiteralStyle, AdviceSql};
-    use culprit_postgres_family_portable::advice_fragments::{INSPECT_SLOT, SEMICOLON};
-
-    let mut statement = AdviceSql::builder();
-    statement.fragment(INSPECT_SLOT).value(name, AdviceLiteralStyle::String).fragment(SEMICOLON);
-    statement.build()
-}

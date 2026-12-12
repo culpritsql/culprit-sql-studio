@@ -63,6 +63,7 @@ pub(super) fn project(
     Ok(())
 }
 
+#[cfg(feature = "postgres")]
 pub(super) fn into_fact(
     observations: Vec<culprit_core::telemetry::PostgresLogFailureObservation>,
     source: String,

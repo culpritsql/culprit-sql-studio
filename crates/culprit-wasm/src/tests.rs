@@ -478,7 +478,7 @@ fn saved_transport_refuses_plans_without_the_current_version() {
     stale["plan_version"] = json!(0);
     for input in [unversioned.to_string(), stale.to_string()] {
         assert_eq!(response(parse_plan(&input, "null"))["Err"]["code"], "invalid_input");
-        let error = saved_shape(&input).err().unwrap();
+        let error = WireShape::returned(&input).err().unwrap();
         for reply in [
             response(diff_plans(&input, "A", &good.to_string(), "B", "{}")),
             response(export_plan(&input, "Plan", r#""markdown""#, "{}", "2026-10-11T12:00:00Z")),
@@ -499,7 +499,7 @@ fn browser_validates_the_whole_request_before_opening_a_plan_owner() {
     let clock = "2026-11-22T12:30:00Z";
     let reply = |error: Error| serde_json::to_value(error).unwrap();
     for registrations in [full, excluded] {
-        let syntax = reply(saved_shape("{").err().unwrap());
+        let syntax = reply(WireShape::returned("{").err().unwrap());
         let bad_format = reply(decode::<ExportFormat>("17").unwrap_err());
         let bad_options = reply(decode::<ExportOptions>("false").unwrap_err());
         let malformed = diff_with_registrations(&foreign, "A", "{", "B", "{}", registrations).unwrap_err();
@@ -514,7 +514,7 @@ fn browser_validates_the_whole_request_before_opening_a_plan_owner() {
             let mut malformed = serde_json::to_value(plan()).unwrap();
             malformed["root"][field] = invalid;
             let malformed = malformed.to_string();
-            let shape = reply(saved_shape(&malformed).err().unwrap());
+            let shape = reply(WireShape::returned(&malformed).err().unwrap());
             for (before, after) in [(&foreign, &malformed), (&malformed, &foreign)] {
                 let result = diff_with_registrations(before, "A", after, "B", "{}", registrations).unwrap_err();
                 assert_eq!(reply(result), shape);
@@ -541,7 +541,7 @@ fn browser_rejects_an_overdeep_portable_operand_before_either_owner() {
     let shallow = shallow.to_string();
     let deep = shallow.replacen(&leaf, &excessive, 1);
     assert_ne!(deep, shallow);
-    let shape = saved_shape(&deep).err().unwrap();
+    let shape = WireShape::returned(&deep).err().unwrap();
     assert_eq!(shape.code, ErrorCode::InvalidInput);
     assert!(shape.hint.is_none());
     let expected = serde_json::to_value(shape).unwrap();

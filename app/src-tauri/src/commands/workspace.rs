@@ -1,9 +1,26 @@
 //! Desktop workspace capability; native work remains with the existing Workspace owner.
+use super::localization::AppLang;
 use culprit_core::{Result, i18n::LanguageContext};
 use culprit_workspace::Workspace;
 use std::sync::Arc;
+use tauri::ipc::{CommandArg, CommandItem, InvokeError};
 
-pub(crate) type Ws<'a> = tauri::State<'a, std::sync::Arc<culprit_workspace::Workspace>>;
+pub(crate) type Ws<'a> = tauri::State<'a, Arc<Workspace>>;
+
+/// Resolve the workspace and capture the active language once, when a command starts.
+pub(crate) struct LocalizedWorkspace<'a> {
+    pub(super) ws: Ws<'a>,
+    pub(super) language: LanguageContext,
+}
+
+impl<'a, R: tauri::Runtime> CommandArg<'a, R> for LocalizedWorkspace<'a> {
+    fn from_command(command: CommandItem<'a, R>) -> std::result::Result<Self, InvokeError> {
+        let ws = Ws::from_command(CommandItem { key: "ws", ..command })?;
+        let language = AppLang::from_command(CommandItem { key: "lang", ..command })?.current();
+        Ok(Self { ws, language })
+    }
+}
+
 /// Store updates can wait for file locks; report reads decode and replay large artifacts. Keep both off UI/runtime threads.
 pub(crate) async fn blocking_workspace<T: Send + 'static>(
     ws: Arc<Workspace>,
@@ -12,6 +29,52 @@ pub(crate) async fn blocking_workspace<T: Send + 'static>(
 ) -> Result<T> {
     culprit_workspace::run_blocking(move || language.run(|| update(&ws))).await
 }
+
+#[cfg(test)]
+mod command_tests {
+    use super::*;
+    use crate::commands::localization::AppLanguage;
+    use tauri::test::{INVOKE_KEY, get_ipc_response, mock_builder, mock_context, noop_assets};
+
+    #[tauri::command]
+    fn current_context(context: LocalizedWorkspace<'_>) -> (String, bool) {
+        let admitted = context.ws.roster().require(&culprit_core::engine_ids::POSTGRES).is_ok();
+        (context.language.code().to_owned(), admitted)
+    }
+
+    #[test]
+    fn each_invocation_uses_the_apps_roster_and_current_language() {
+        let language = AppLanguage::default();
+        let roster = culprit_portable_roster::builtin_subset(&[]).unwrap();
+        let home = std::env::temp_dir().join(format!("culprit-command-context-{}", std::process::id()));
+        let app = mock_builder()
+            .manage(language.clone())
+            .manage(Arc::new(Workspace::open_in(home, Arc::new(roster))))
+            .invoke_handler(tauri::generate_handler![current_context])
+            .build(mock_context(noop_assets()))
+            .unwrap();
+        let window = tauri::WebviewWindowBuilder::new(&app, "main", Default::default()).build().unwrap();
+        let origin = if cfg!(windows) { "http://tauri.localhost" } else { "tauri://localhost" };
+        for code in ["fr", "en"] {
+            assert!(language.set(code));
+            let result = get_ipc_response(
+                &window,
+                tauri::webview::InvokeRequest {
+                    cmd: "current_context".into(),
+                    callback: tauri::ipc::CallbackFn(0),
+                    error: tauri::ipc::CallbackFn(1),
+                    url: origin.parse().unwrap(),
+                    body: tauri::ipc::InvokeBody::Json(serde_json::json!({"context":{"language":"de"}})),
+                    headers: Default::default(),
+                    invoke_key: INVOKE_KEY.to_owned(),
+                },
+            )
+            .unwrap();
+            assert_eq!(result.deserialize::<(String, bool)>().unwrap(), (code.to_owned(), false));
+        }
+    }
+}
+
 #[cfg(test)]
 mod workspace_write_tests {
     use super::*;
