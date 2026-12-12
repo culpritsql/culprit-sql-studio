@@ -1,6 +1,6 @@
 //! Bind PostgreSQL configuration evidence to the owner's configuration diagnosis.
 
-use culprit_check_kit::{Check, CheckDecl, Scan};
+use culprit_check_kit::{Check as PortableCheck, CheckDecl, Scan};
 use culprit_model::finding::Finding;
 
 use crate::analysis::checks::config::kit::Bound;
@@ -17,7 +17,7 @@ impl PostgresConfigDiagnosis {
     }
 }
 
-impl Check for PostgresConfigDiagnosis {
+impl PortableCheck for PostgresConfigDiagnosis {
     fn declaration(&self) -> &CheckDecl {
         self.0.declaration()
     }

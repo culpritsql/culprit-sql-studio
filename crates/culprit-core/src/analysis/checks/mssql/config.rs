@@ -1,6 +1,6 @@
 //! Bind SQL Server read-statement candidates to the owner's configuration diagnosis.
 
-use culprit_check_kit::{Check, CheckDecl, Scan};
+use culprit_check_kit::{Check as PortableCheck, CheckDecl, Scan};
 use culprit_model::finding::Finding;
 use culprit_mssql::config_check::{CandidateRead, MssqlConfigInput};
 
@@ -43,7 +43,7 @@ impl MssqlConfigDiagnosis {
     }
 }
 
-impl Check for MssqlConfigDiagnosis {
+impl PortableCheck for MssqlConfigDiagnosis {
     fn declaration(&self) -> &CheckDecl {
         self.0.declaration()
     }

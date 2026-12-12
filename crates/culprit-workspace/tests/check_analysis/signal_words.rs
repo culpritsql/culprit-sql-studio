@@ -1100,22 +1100,8 @@ fn churn_snapshot(name: &str, signals: &[(&str, f64)], settings: &[(&str, &str)]
 /// The built-in collectors do not declare these signals. Exercise the wording with a
 /// custom collector that admits the same product and explicitly supports them.
 fn churn_with_operational_signals(name: &str) -> Vec<OwnedFinding> {
-    use culprit_model::{CapabilityProfile, CheckSupport, EvidenceValues, Profile, RefusalKeys, Roster};
     let snapshot = churn_snapshot(name, &[("new-connections", 12.0)], &[]);
-    let owner = culprit_portable_roster::builtin_roster().require(&snapshot.server.engine).unwrap();
-    let profile = owner.spec();
-    assert!(!profile.check_support().operational_signals);
-    assert!(run("connection-churn", &snapshot).is_empty());
-    let base = profile.capabilities;
-    let capabilities = Box::leak(Box::new(CapabilityProfile {
-        check_support: CheckSupport { operational_signals: true, ..base.check_support },
-        evidence_presentation: EvidenceValues { ..base.evidence_presentation },
-        refusal_fallback: RefusalKeys { ..base.refusal_fallback },
-        ..*base
-    }));
-    let collector: &'static Profile = Box::leak(Box::new(Profile { capabilities, ..*profile }));
-    let roster = Roster::new([collector], &[profile.id]).unwrap();
-    super::run_with_roster("connection-churn", &snapshot, &roster)
+    super::run_with_additional_support("connection-churn", &snapshot, |support| &mut support.operational_signals)
         .into_iter()
         .map(|finding| (snapshot.server.engine.clone(), finding))
         .collect()

@@ -13,13 +13,6 @@ fn report(name: &str) -> Report {
     serde_json::from_str(&text).expect("report")
 }
 
-fn deadlocks(engine: &str) -> DeadlockReport {
-    let text = std::fs::read_to_string(format!("{}/../../fixtures/deadlocks.sample.json", env!("CARGO_MANIFEST_DIR")))
-        .expect("fixture");
-    let all: serde_json::Value = serde_json::from_str(&text).expect("json");
-    serde_json::from_value(all[engine].clone()).expect("deadlock report")
-}
-
 fn tile(d: &Dashboard, key: TileKey) -> &culprit_core::Tile {
     d.tile(key).expect("tile")
 }
@@ -368,7 +361,7 @@ fn a_trend_compares_the_last_stretch_with_what_came_before() {
 fn deadlocks_are_grouped_and_postgres_only_counts_them() {
     let mut r = report("mssql-demo");
     // Reuse the graph corpus under a synthetic database-scoped report to test grouping.
-    let sample = deadlocks("mssql");
+    let sample = super::mssql_deadlock_sample();
     r.snapshot.deadlocks = Some(DeadlockReport { scope: Some(culprit_core::MeasurementScope::Database), ..sample });
     r.snapshot.taken_at = "2026-10-11T14:00:00Z".into();
     r = {

@@ -234,18 +234,12 @@ Deadlocks Good Deadlocks: No deadlocks in the last 30 minutes.
 Deadlocks Good Deadlocks: No deadlocks in the last 1 minute.
   metric Deadlocks: 0"#;
 
-fn deadlock_sample() -> DeadlockReport {
-    let text = std::fs::read_to_string(format!("{}/../../fixtures/deadlocks.sample.json", env!("CARGO_MANIFEST_DIR")))
-        .expect("fixture");
-    let all: serde_json::Value = serde_json::from_str(&text).expect("json");
-    serde_json::from_value(all["mssql"].clone()).expect("deadlock report")
-}
-
 #[test]
 fn deadlocks_say_what_they_said() {
     let mut out = Vec::new();
     // These word pins exercise a synthetic database-scoped report, not system_health attribution.
-    let sample = DeadlockReport { scope: Some(culprit_core::MeasurementScope::Database), ..deadlock_sample() };
+    let sample =
+        DeadlockReport { scope: Some(culprit_core::MeasurementScope::Database), ..super::mssql_deadlock_sample() };
     let (opposite, lookup) = (sample.deadlocks[0].clone(), sample.deadlocks[1].clone());
     let at = |d: &culprit_core::Deadlock, n: usize| {
         let mut d = d.clone();

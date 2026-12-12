@@ -2,7 +2,7 @@
 
 use crate::analysis::evidence::{QueryMeasure, Requirement as Evidence};
 use crate::{Finding, ResolvedSnapshot};
-use culprit_check_kit::{Check, CheckDecl, Scan};
+use culprit_check_kit::{Check as PortableCheck, CheckDecl, Scan};
 use culprit_checks::query_family::{self, QueryFamilyDiagnosis, StatementPolicy};
 use culprit_model::finding::{Category, CheckInfo};
 use culprit_model::{CheckId, QueryFamilyGrouping, SnapshotBase, t};
@@ -94,7 +94,7 @@ pub(crate) struct FamilyChecks<'a> {
     cache: Option<PlanCacheCheck<'a>>,
 }
 
-impl Check for FamilyChecks<'_> {
+impl PortableCheck for FamilyChecks<'_> {
     fn declaration(&self) -> &CheckDecl {
         self.portable.declaration()
     }
