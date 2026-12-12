@@ -104,6 +104,49 @@ fn an_offline_file_digest_cannot_take_a_saved_connections_identity() {
 }
 
 #[test]
+fn lint_publication_keeps_original_locations_and_only_writes_the_full_edit_to_the_file() {
+    let h = home("lint-publication");
+    let report = h.0.join("scan.json");
+    fs::write(&report, include_bytes!("../../../fixtures/postgres-demo.json")).unwrap();
+    let file = report.to_str().unwrap();
+    let header = "-- 💡 migration\nSELECT 1;\n";
+    let statement = format!("CREATE INDEX /* {VALUE} */ ix_new ON orders (created_at);");
+    let migration =
+        format!("{header}{statement}\nALTER TABLE orders ADD COLUMN token varchar(80) NOT NULL DEFAULT '{VALUE}';");
+    let args = ["lint-sql", "x", "--report", file, "--sql", &migration];
+    let published_json = json(&h, &args);
+    let issue = &published_json["findings"][0];
+    assert_eq!(issue["id"], "lint:sql-lint:1");
+    assert!(issue["facts"]["statement"].is_null());
+    assert_eq!(issue["location"]["line"], 3);
+    assert_eq!(issue["location"]["start"], header.encode_utf16().count());
+    assert_eq!(issue["location"]["end"], header.encode_utf16().count() + statement.encode_utf16().count());
+    assert!(issue["fix"]["sql"].as_str().unwrap().contains("CONCURRENTLY"));
+    for format in ["text", "md", "sarif"] {
+        let shown = published(&h, &[&["--format", format][..], &args].concat());
+        assert!(shown.contains("CONCURRENTLY"), "{format}");
+        if format == "sarif" {
+            let sarif: Value = serde_json::from_str(&shown).unwrap();
+            let result = &sarif["runs"][0]["results"][0];
+            assert_eq!(result["ruleId"], "sql-lint:blocking-index");
+            assert_eq!(result["fingerprints"]["culpritFindingId"], issue["id"]);
+            assert_eq!(result["locations"][0]["physicalLocation"]["region"]["startLine"], 3);
+        }
+    }
+
+    let path = h.0.join(format!("{VALUE}.sql"));
+    let script = format!("{header}{statement}\n");
+    fs::write(&path, &script).unwrap();
+    let lint = ["lint-sql", "x", "--report", file, "--file", path.to_str().unwrap()];
+    let sarif = published(&h, &[&["--format", "sarif"][..], &lint].concat());
+    assert!(sarif.contains("migration.sql"));
+    assert_eq!(fs::read_to_string(&path).unwrap(), script);
+    let result = json(&h, &[&lint[..], &["--write"]].concat());
+    assert_eq!(result["findings"], serde_json::json!([]));
+    assert_eq!(fs::read_to_string(&path).unwrap(), script.replacen("CREATE INDEX", "CREATE INDEX CONCURRENTLY", 1));
+}
+
+#[test]
 fn saved_report_commands_publish_redacted_json_for_every_engine() {
     let h = home("disclosure-reports");
     let path = h.0.join("snapshot.json");
