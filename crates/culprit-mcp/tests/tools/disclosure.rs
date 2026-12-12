@@ -3462,8 +3462,16 @@ async fn verify_covers_all_subject_kinds_statuses_and_masks_before_after_impact_
         format!("missing-index:{}", masker.mask(culprit_model::SensitiveKind::NativeIdentity, "dbo.secret_tbl_still"));
     let expected_index_fixed =
         format!("unused-index:{}", masker.mask(culprit_model::SensitiveKind::NativeIdentity, "dbo.secret_idx_fixed"));
-    let expected_db =
-        format!("replication-slot:{}", masker.mask(culprit_model::SensitiveKind::NativeIdentity, "billing_slot"));
+    // The test plug-in uses an unregistered prefix. The opaque ID must bind the prefix as
+    // well as the private suffix, and it must select the same finding on the saved report.
+    let expected_db = format!(
+        "finding:{}",
+        masker.mask(culprit_model::SensitiveKind::NativeIdentity, "replication-slot:billing_slot")
+    );
+    assert!(!stats_json.contains("replication-slot:"), "{stats_json}");
+    let selected = success(&s_stats, "finding", json!({ "connection": CONNECTION, "id": expected_db })).await;
+    assert_eq!(selected["id"], expected_db);
+    assert!(!selected.to_string().contains("billing_slot"));
     let expected_new_index =
         format!("duplicate-index:{}", masker.mask(culprit_model::SensitiveKind::NativeIdentity, "dbo.secret_idx_new"));
 

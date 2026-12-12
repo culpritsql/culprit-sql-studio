@@ -1035,10 +1035,22 @@ mod tests {
             mask_finding_id_for_redaction(&index, &masker),
             format!("unused-index:{}", masker.mask(SensitiveKind::NativeIdentity, "public.ix_secret"))
         );
-        assert_eq!(
-            mask_finding_id_for_redaction(&db, &masker),
-            format!("replication-slot:{}", masker.mask(SensitiveKind::NativeIdentity, "billing_slot"))
-        );
+        // This synthetic prefix is absent from the built-in registry. Bind the complete
+        // identifier so two plug-ins with the same private suffix stay distinguishable.
+        assert_eq!(mask_finding_id_for_redaction(&db, &masker), "finding:[redacted]");
+        let ingress = RedactionIngress::from_test_secret(&culprit_core::Secret::from("42".repeat(32))).unwrap();
+        let keyed = IdentityMasker::keyed(ingress);
+        let mut hostile = make("private.db.internal:billing_slot", SubjectKind::Database, "billing_slot");
+        hostile.check = culprit_core::CheckId::parse("test.plugin").unwrap();
+        let rows = [&db, &hostile];
+        for (index, row) in rows.iter().enumerate() {
+            let public = mask_finding_id_for_redaction(row, &keyed);
+            let expected = keyed.mask(SensitiveKind::NativeIdentity, row.id.as_str());
+            assert_eq!(public, format!("finding:{expected}"));
+            assert!(!public.contains("private.db.internal"));
+            assert_eq!(unique_finding_match(rows, &public, false, &keyed).map(|(i, _)| i), Some(index));
+            assert!(unique_finding_match(rows, row.id.as_str(), false, &keyed).is_none());
+        }
         assert_eq!(mask_finding_id_for_redaction(&query, &masker), "heavy-query:q_1");
         assert_eq!(mask_finding_id_for_redaction(&setting, &masker), "config:work_mem");
 
