@@ -225,7 +225,7 @@ fn scoped_snapshot_redaction_matches_saved_for_mixed_engine_plans() {
 
 #[test]
 fn scoped_finding_redaction_matches_saved_for_each_engine() {
-    let mut expected = std::iter::repeat_n("4a0c73c27767e01ee5070e49c2019516ea48e445ac50f97acdd912c085306c40", 6);
+    let mut expected = std::iter::repeat_n("13866864f21b7e964c3d1c16127a4b29fb60e8cb0e914be35a6d414ac617db73", 6);
     let report: serde_json::Value =
         serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.report.json")).unwrap();
     let mut finding: Finding = serde_json::from_value(report["findings"][0].clone()).unwrap();
@@ -245,9 +245,12 @@ fn scoped_finding_redaction_matches_saved_for_each_engine() {
         query.plan_history.as_mut().unwrap().captured_plan = Some(plan);
         let checked = crate::ResolvedSnapshot::open(&snapshot, &roster, engine).unwrap();
         let scoped = redact_finding_in(&finding, &checked).unwrap();
-        if std::env::var_os("CULPRIT_DEBUG_PLAN_VIEW").is_some() {
-            std::eprintln!("SCOPED_FINDING_WIRE {}", serde_json::to_string(&scoped).unwrap());
-        }
+        // The referenced query exists, but the original finding's subject belongs to another scan.
+        assert_eq!(scoped.queries, finding.queries);
+        assert_eq!(scoped.subject.name, "…");
+        assert_eq!(scoped.summary, "Observed …");
+        assert!(scoped.title.contains("takes ? min of database time over the last ? hours (?%)"));
+        assert!(scoped.fix.as_ref().unwrap().summary.starts_with("It ran ? times in ? hours"));
         assert_eq!(
             crate::telemetry::digest(serde_json::to_string(&scoped).unwrap().as_bytes()),
             expected.next().unwrap()
