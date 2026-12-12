@@ -27,9 +27,11 @@ pub use metadata::InspectedCaptureManifest;
 mod domain;
 mod eviction;
 mod file_feeds;
+#[cfg(test)]
+pub(crate) use culprit_collector_host::outbox::CAPTURE_ACCOUNTING;
 pub(crate) use culprit_collector_host::outbox::{
-    CAPTURE_ACCOUNTING, CAPTURE_ALLOWANCE, MAX_REQUEST_BYTES, OriginalHistoryWitness, OutboxQuarantines,
-    RevisionAuthority, StoreLifecycle, problem, records, storage, valid_id, validate_limits,
+    CAPTURE_ALLOWANCE, MAX_REQUEST_BYTES, OriginalHistoryWitness, OutboxQuarantines, RevisionAuthority, StoreLifecycle,
+    problem, records, storage, valid_id, validate_limits,
 };
 pub(crate) mod repository;
 #[cfg(test)]
