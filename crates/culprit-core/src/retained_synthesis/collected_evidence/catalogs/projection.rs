@@ -120,7 +120,7 @@ pub(crate) fn project_sqlite_catalog(
     input: u16,
     original: &dyn OriginalProjection<NativeProjection>,
 ) -> Result<bool> {
-    use culprit_sqlite_knowledge::retained_catalog::{self, CatalogRow, RecordedRow};
+    use culprit_sqlite_knowledge::retained_catalog::{self, RecordedRow};
 
     let rows = original.records().iter().map(|row| {
         let catalog = match &row.row().record {
@@ -137,23 +137,36 @@ pub(crate) fn project_sqlite_catalog(
         Some(RecordedRow { identity: &catalog.identity, kind: &catalog.object_type, properties: &catalog.properties })
     });
     let Some(projected) = retained_catalog::project(&native.dataset.qualified_name()?, rows)? else { return Ok(false) };
-    for (positions, row) in projected.rows {
-        let key = row.object_reference();
-        match row {
-            CatalogRow::Table(table) => context.tables.push((*table).into()),
-            CatalogRow::Index(index) => context.indexes.push((*index).into()),
-            CatalogRow::Column(column) => context.columns.push(column),
-            CatalogRow::ForeignKey(foreign_key) => context.foreign_keys.push(foreign_key),
-        }
-        for position in positions {
-            super::super::record_provenance(&mut context.provenance, key.clone(), input, position);
-        }
-    }
-    context.record_coverage(native, input, projected.complete)?;
+    let complete = context.append_catalog(input, projected);
+    context.record_coverage(native, input, complete)?;
     Ok(true)
 }
 
 impl CatalogContext {
+    /// Join the portable catalog projection to the concrete snapshot and the original row receipts.
+    pub(super) fn append_catalog(&mut self, input: u16, projected: culprit_protocol::ProjectedCatalog) -> bool {
+        use culprit_protocol::ProjectedCatalogRow;
+        for (positions, row) in projected.rows {
+            let key = row.object_reference();
+            match row {
+                ProjectedCatalogRow::Table(table) => self.tables.push((*table).into()),
+                ProjectedCatalogRow::Index(index) => self.indexes.push((*index).into()),
+                ProjectedCatalogRow::Column(column) => self.columns.push(column),
+                ProjectedCatalogRow::ForeignKey(key) => self.foreign_keys.push(key),
+                ProjectedCatalogRow::Constraint(issue) => {
+                    crate::catalog_projection::push_unique_constraint_issue(&mut self.constraints, issue)
+                }
+                ProjectedCatalogRow::ConstraintName { .. } => {}
+                ProjectedCatalogRow::Statistics(stat) => self.statistics.push(stat),
+                ProjectedCatalogRow::Sequence(sequence) => self.sequences.push(sequence),
+            }
+            for position in positions {
+                super::super::record_provenance(&mut self.provenance, key.clone(), input, position);
+            }
+        }
+        projected.complete
+    }
+
     pub(super) fn project(
         &mut self,
         input: u16,

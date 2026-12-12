@@ -9,6 +9,7 @@ use crate::{
     reads::{Flavor, ScanRow},
 };
 
+pub mod archive;
 mod changes;
 mod index_pages;
 mod innodb_dictionary;

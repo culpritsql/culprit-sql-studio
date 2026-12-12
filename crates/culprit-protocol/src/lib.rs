@@ -152,7 +152,7 @@ pub use subject::{
 };
 pub use subject::{MAX_BLOCKING_LOOKUPS, MAX_BLOCKING_PARTICIPANTS, MAX_FOCUSED_REQUEST_OBSERVATIONS};
 pub use subject::{READABLE_SECONDARY_RECOVERY_SOURCE, RetainedPointFamily};
-pub use synthesis_catalog::{CatalogCandidate, CatalogHeads};
+pub use synthesis_catalog::{CatalogCandidate, CatalogHeads, ProjectedCatalog, ProjectedCatalogRow};
 pub use synthesis_contract::{
     AssessedChecks, CollectedAnalysisRecord, CollectedEvidenceContext, EvaluationSink, MAX_SYNTHESIS_CAPTURES,
     MeaningKey, OperationalDomain, OperationalMeaning, OperationalRows, OperationalWindow, ProjectedEvidence,
