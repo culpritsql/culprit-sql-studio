@@ -28,6 +28,19 @@ fn mysql_snapshots() -> PopulationSnapshots {
     snapshots_from(include_str!("../../../../fixtures/mysql-demo.json"))
 }
 
+/// Use a valid second saved row so an unknown connection cannot stand in for a provenance refusal.
+async fn assert_mssql_capture_cannot_move(workspace: &Workspace, captured: culprit_workspace::CapturedEvidenceInput) {
+    let other = "another-connection";
+    workspace.add_connection_in(crate::observed::fixture_reader(other, &engine_ids::MSSQL)).unwrap();
+    let error = crate::observed::run(workspace, culprit_core::ProviderReadKind::Scan, async |operation| {
+        workspace.scan_with_captured_evidence(other, &options(), None, captured, operation).await
+    })
+    .await
+    .unwrap_err();
+    assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::InvalidContract)));
+    assert!(workspace.report_history(other).unwrap().is_empty());
+}
+
 fn local_capture_fixture_route(id: &str) -> culprit_workspace::LocalCaptureRoute<'_> {
     culprit_workspace::LocalCaptureRoute {
         id,

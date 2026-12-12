@@ -138,19 +138,11 @@ async fn opaque_component_result_allows_a_known_native_alias_but_not_a_foreign_c
     .unwrap();
     assert_original(&report, captured.source());
     let original = analyze(&captured).await;
-    assert!(
-        crate::observed::run(&workspace, culprit_core::ProviderReadKind::Scan, async |operation| workspace
-            .scan_with_captured_evidence(
-                "another-connection",
-                &options(),
-                None,
-                culprit_workspace::CapturedEvidenceInput::HyperscaleLogComponents(original),
-                operation
-            )
-            .await)
-        .await
-        .is_err()
-    );
+    assert_mssql_capture_cannot_move(
+        &workspace,
+        culprit_workspace::CapturedEvidenceInput::HyperscaleLogComponents(original),
+    )
+    .await;
     assert_eq!(state.factories.load(Ordering::SeqCst), 1);
 }
 #[tokio::test]

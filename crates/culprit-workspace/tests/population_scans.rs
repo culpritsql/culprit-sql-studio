@@ -134,6 +134,8 @@ impl Check for OwnerCheck {
         finding.check = culprit_core::CheckId::parse("fixture.owner").expect("declared check ID");
         finding.id = culprit_core::FindingId::new(&finding.check, "shared-id").expect("fixture finding ID");
         finding.subject.kind = culprit_core::SubjectKind::Query;
+        // A plugin supplies its own title, without a recorded message from the template finding.
+        finding.facts.base.messages.title = None;
         finding.title = match snapshot.workload.as_ref().and_then(|workload| workload.population.as_ref()) {
             Some(population) => format!("Group {} evidence", population.id),
             None => "Overview evidence".into(),
@@ -371,8 +373,20 @@ async fn exact_report_actions_cannot_export_or_verify_the_default_view_with_the_
     let exported = workspace
         .export_finding_at("shop", &selected.snapshot.id, &id, ExportFormat::Markdown, &ExportOptions::default())
         .unwrap();
-    assert!(exported.contents.contains("Group 7 evidence"));
+    assert!(exported.contents.contains("Group ? evidence"));
+    assert!(!exported.contents.contains("Group 7 evidence"));
     assert!(!exported.contents.contains("Overview evidence"));
+    let granted = workspace
+        .export_finding_at(
+            "shop",
+            &selected.snapshot.id,
+            &id,
+            ExportFormat::Markdown,
+            &ExportOptions { redact: false, ..Default::default() },
+        )
+        .unwrap();
+    assert!(granted.contents.contains("Group 7 evidence"));
+    assert!(!granted.contents.contains("Overview evidence"));
     assert!(
         workspace.export_finding_at("shop", "missing", &id, ExportFormat::Markdown, &ExportOptions::default()).is_err()
     );
@@ -417,27 +431,14 @@ async fn a_selected_or_automatic_group_cannot_borrow_another_connections_last_ac
             batch.requested.options.as_mut().unwrap().workload_population = None;
             batch.populations = vec![selected];
         }
-        let (_home, workspace, _) = workspace(batch, SourceShutdown::Quiescent);
+        let (_home, workspace, state) = workspace(batch, SourceShutdown::Quiescent);
         let reports = crate::observed::run(&workspace, culprit_core::ProviderReadKind::Scan, async |operation| {
             workspace.scan_populations("shop", &options(), operation).await
         })
         .await
         .unwrap();
         let report = if automatic { reports.requested } else { reports.populations.into_iter().last().unwrap() };
-        let workspace = workspace
-            .with_provider(
-                culprit_core::engine_ids::MSSQL,
-                ProviderRegistration::new(
-                    culprit_core::engine_ids::MSSQL,
-                    Arc::new(|_, _context| {
-                        panic!("unproven execution scope must be rejected before authentication/provider creation")
-                    }),
-                    culprit_workspace::ProviderConstructionPolicy::DeferredNativeWork,
-                    vec![],
-                )
-                .unwrap(),
-            )
-            .unwrap();
+        assert_eq!(state.factories.load(Ordering::SeqCst), 1, "one scan provider");
         let query = &report.snapshot.workload.as_ref().unwrap().queries[0];
         let error = workspace
             .last_actual_plan_at("shop", &query.id, query.plan_id.as_deref(), Some(&report.snapshot.id))
@@ -445,5 +446,6 @@ async fn a_selected_or_automatic_group_cannot_borrow_another_connections_last_ac
             .unwrap_err();
         assert_eq!(error.code, culprit_core::ErrorCode::Unsupported);
         assert!(matches!(error.detail, Some(culprit_core::ErrorDetail::ActualPlanExecutionPopulationUnverified)));
+        assert_eq!(state.factories.load(Ordering::SeqCst), 1, "a refused lookup opens no provider");
     }
 }

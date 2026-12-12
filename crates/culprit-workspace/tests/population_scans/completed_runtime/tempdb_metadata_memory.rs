@@ -93,21 +93,11 @@ async fn wrong_connection_or_selected_report_kind_refuses_before_any_native_scan
         ),
     )
     .await;
-    assert_eq!(
-        crate::observed::run(&workspace, culprit_core::ProviderReadKind::Scan, async |operation| workspace
-            .scan_with_captured_evidence(
-                "another-connection",
-                &options(),
-                None,
-                culprit_workspace::CapturedEvidenceInput::TempdbMetadataMemory(original),
-                operation
-            )
-            .await)
-        .await
-        .unwrap_err()
-        .detail,
-        Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::InvalidContract))
-    );
+    assert_mssql_capture_cannot_move(
+        &workspace,
+        culprit_workspace::CapturedEvidenceInput::TempdbMetadataMemory(original),
+    )
+    .await;
     let (source, rows) = culprit_core::evidence::test_support::performance_counter_evidence(
         culprit_core::evidence::test_support::PerformanceCounterCase::Exact,
     );
