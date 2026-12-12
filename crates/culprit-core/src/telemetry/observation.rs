@@ -17,48 +17,7 @@ use super::{
 
 mod request_match;
 
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
-#[serde(rename_all = "kebab-case")]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub enum TelemetryCollection {
-    QueryHistory,
-    ResourceHistory,
-    DeadlockHistory,
-    Activity,
-    Diagnostics,
-    DerivedDiagnosis,
-    CollectorConnections,
-    Snapshot(SnapshotDataset),
-}
-impl TelemetryCollection {
-    /// Local synthesis is sealed through the canonical path, never enrolled or acquired by a native provider.
-    pub fn is_local_output(self) -> bool {
-        matches!(self, Self::Diagnostics | Self::DerivedDiagnosis | Self::CollectorConnections)
-    }
-    pub fn streams(self) -> &'static [TelemetryStream] {
-        match self {
-            Self::QueryHistory => &[
-                TelemetryStream::QueryRuntime,
-                TelemetryStream::QueryWaits,
-                TelemetryStream::QueryDefinitions,
-                TelemetryStream::PlanDefinitions,
-            ],
-            Self::ResourceHistory => &[TelemetryStream::ResourceSamples],
-            Self::DeadlockHistory => &[TelemetryStream::DeadlockEvents],
-            Self::Activity => &[TelemetryStream::ActivityObservations],
-            Self::CollectorConnections => &[TelemetryStream::CollectorConnections],
-            Self::Diagnostics => &[TelemetryStream::OperationalSamples, TelemetryStream::DiagnosticCheckpoints],
-            Self::DerivedDiagnosis => {
-                &[TelemetryStream::DerivedIncidents, TelemetryStream::DerivedFindings, TelemetryStream::DerivedChanges]
-            }
-            Self::Snapshot(dataset) => dataset.streams(),
-        }
-    }
-    pub fn source_streams(self) -> &'static [TelemetryStream] {
-        self.streams()
-    }
-}
+pub type TelemetryCollection = culprit_protocol::TelemetryCollection<SnapshotDataset>;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "kind", content = "data", rename_all = "kebab-case")]
@@ -1038,7 +997,7 @@ impl SourceObservation {
                     && range.bytes_read().is_some_and(|bytes| u64::from(snapshot.records) <= bytes)
             }
             Self::Snapshot { snapshot, header: Some(SnapshotCaptureHeader::LocalResource { .. }), scope: None } => {
-                snapshot.local_resource_read().is_some()
+                super::state::local_resource_read(snapshot).is_some()
             }
             Self::Snapshot {
                 snapshot,
@@ -1193,6 +1152,32 @@ impl CollectionDescription {
         Some(self.target.engine())
     }
 
+    /// Bind an unadorned completed snapshot to its declared read. The capture name and
+    /// registered read key can differ, so the owner supplies the key together with its scope.
+    pub(crate) fn declared_snapshot<Scope>(
+        &self,
+        dataset: SnapshotDataset,
+        bind: impl FnOnce(Option<&crate::facts::EngineFact>) -> Result<(culprit_model::SourceId, Scope)>,
+    ) -> Result<culprit_protocol::CollectionDescriptionFields<Scope>> {
+        let SourceObservation::Snapshot { snapshot, header: None, scope } = &self.observation else {
+            return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
+        };
+        if snapshot.dataset != dataset || matches!(self.target, CollectionTarget::ConfiguredConnection(_)) {
+            return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
+        }
+        let (source, scope) = bind(scope.as_ref())?;
+        let description = culprit_protocol::CollectionDescriptionFields {
+            target: self.target.clone(),
+            partition: self.partition.clone(),
+            source,
+            observation: snapshot.observation_frame()?,
+            continuity: self.continuity.clone(),
+            scope,
+        };
+        description.validate()?;
+        Ok(description)
+    }
+
     /// Expected `TelemetryStream::ResourceSamples` row count for a completed resource-sample capture.
     pub fn resource_sample_records(&self) -> Option<u32> {
         let SourceObservation::SampleHistory { header, scope: Some(scope) } = &self.observation else {
@@ -1291,8 +1276,10 @@ impl CollectionDescription {
                 let Some(database_writable) = execution.database_writable else {
                     return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
                 };
-                if !matches!(snapshot.local_resource_read(), Some(super::state::LocalResourceRead::Catalog))
-                    || !culprit_mssql::read_sources::owns_local_catalog_partition(&self.target, &execution.partition)
+                if !matches!(
+                    super::state::local_resource_read(&snapshot),
+                    Some(super::state::LocalResourceRead::Catalog)
+                ) || !culprit_mssql::read_sources::owns_local_catalog_partition(&self.target, &execution.partition)
                     || self.target.database().is_none()
                     || !declared.accepts_completion(&snapshot)
                     || !execution.has_qualified_local_owner()

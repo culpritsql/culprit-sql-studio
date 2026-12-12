@@ -307,6 +307,9 @@ fn export_protocol_declarations() {
     CollectionDescriptionFields::<()>::export(&config).unwrap();
     Sample::<()>::export(&config).unwrap();
     ObservationFrame::export(&config).unwrap();
+    PagedSnapshotDescription::<()>::export(&config).unwrap();
+    StateSnapshotDescription::<()>::export(&config).unwrap();
+    TelemetryCollection::<()>::export(&config).unwrap();
     QueryHistoryDescription::export(&config).unwrap();
     QueryHistoryPopulationBinding::export(&config).unwrap();
     QueryHistoryPopulationBindingEntry::export(&config).unwrap();

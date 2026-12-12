@@ -406,7 +406,7 @@ fn ordered_bounds(from: &str, until: &str) -> bool {
     matches!((parse_utc_instant(from), parse_utc_instant(until)), (Ok(from), Ok(until)) if from <= until)
 }
 
-fn same_time(first: &str, second: &str) -> bool {
+pub(crate) fn same_time(first: &str, second: &str) -> bool {
     matches!((parse_utc_instant(first), parse_utc_instant(second)), (Ok(first), Ok(second)) if first == second)
 }
 

@@ -1,10 +1,10 @@
 use super::{
     ClickHouseObservation, ClickhouseFact, CollectionDescription, CollectionStop, EngineFact, SnapshotDataset,
-    SourceObservation, TelemetryRecord,
+    TelemetryRecord,
 };
 use crate::Result;
 use culprit_clickhouse_knowledge::reads::{self, NativeRow, Operational, QualifiedOperationalPoint, ReadScope};
-use culprit_model::{SourceId, UtcInstant};
+use culprit_model::SourceId;
 use culprit_protocol::{CapturedRead, CollectionDescriptionFields, ObservationFrame, Sample};
 
 fn invalid() -> crate::Error {
@@ -12,34 +12,17 @@ fn invalid() -> crate::Error {
 }
 
 fn description(source: &CollectionDescription) -> Result<CollectionDescriptionFields<ReadScope>> {
-    let SourceObservation::Snapshot { snapshot, header: None, scope } = &source.observation else {
-        return Err(invalid());
-    };
-    if snapshot.dataset != SnapshotDataset::Operational {
-        return Err(invalid());
-    }
-    let focus = match scope {
-        None => None,
-        Some(EngineFact::Clickhouse(ClickhouseFact::ClickHouseInvestigationScope { focus })) => Some(focus.as_ref()),
-        Some(_) => return Err(invalid()),
-    };
-    let target = source.target.clone();
-    let scope = ReadScope::bind_operational(&target, &source.source, focus)?;
-    let description = CollectionDescriptionFields {
-        target,
-        partition: source.partition.clone(),
-        source: SourceId::parse(&source.source)?,
-        observation: ObservationFrame::Snapshot {
-            observed_from: UtcInstant::parse(&snapshot.observed_from)?,
-            observed_until: UtcInstant::parse(&snapshot.observed_until)?,
-            records: snapshot.records,
-            sources: snapshot.sources.clone(),
-        },
-        continuity: culprit_model::SourceContinuity::Unverified,
-        scope,
-    };
-    description.validate()?;
-    Ok(description)
+    source.declared_snapshot(SnapshotDataset::Operational, |scope| {
+        let focus = match scope {
+            None => None,
+            Some(EngineFact::Clickhouse(ClickhouseFact::ClickHouseInvestigationScope { focus })) => {
+                Some(focus.as_ref())
+            }
+            Some(_) => return Err(invalid()),
+        };
+        let scope = ReadScope::bind_operational(&source.target, &source.source, focus)?;
+        Ok((SourceId::parse(&source.source)?, scope))
+    })
 }
 
 pub(crate) fn check_header(source: &CollectionDescription) -> Result<()> {

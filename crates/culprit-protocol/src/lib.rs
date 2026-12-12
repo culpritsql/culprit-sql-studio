@@ -71,6 +71,8 @@ pub use query_history::{
 mod request;
 pub mod request_work;
 mod session;
+mod snapshot;
+pub use snapshot::{PagedSnapshotDescription, SnapshotStreams, StateSnapshotDescription, TelemetryCollection};
 mod stream;
 mod subject;
 pub mod synthesis_archived_advice;
