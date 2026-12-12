@@ -8,7 +8,7 @@ pub use selection::{CompanionReadPlan, DefinitionRead, ReadPlan, RetainedBaselin
 pub mod recovery;
 pub mod stores;
 
-pub use catalog::Analysis;
+pub use catalog::{Admission, Analysis};
 pub use config::{EvidenceConfig, EvidenceStoreConfig};
 pub use recovery::EvidenceRecoveryProvider;
 pub use stores::EvidenceStoreProvider;

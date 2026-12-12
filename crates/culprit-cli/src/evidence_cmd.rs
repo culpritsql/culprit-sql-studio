@@ -22,6 +22,7 @@ use culprit_workspace::evidence::EvidenceConfig;
 use culprit_workspace::evidence::EvidenceRequest;
 #[cfg(test)]
 use culprit_workspace::evidence::EvidenceRuntime;
+#[cfg(test)]
 use culprit_workspace::evidence::RetainedDefinition;
 use culprit_workspace::evidence::{
     EvidenceService,
@@ -73,62 +74,18 @@ pub(crate) struct AnalyzeArgs {
 }
 
 impl AnalyzeArgs {
-    fn validate_selection(&self) -> Result<()> {
-        if let Some(population) = &self.workload_population {
-            if !population.is_valid() {
-                return Err(culprit_core::Error::invalid(t!("cli.scan.workload_population_invalid")));
-            }
-            if self.analysis != Analysis::Queries {
-                return Err(culprit_core::Error::invalid(t!("evidence.cli.population_queries_only")));
-            }
-        }
-        if let Some(range) = &self.activity_range {
-            if self.analysis != Analysis::PageWaits {
-                return Err(culprit_core::Error::invalid(t!("evidence.cli.activity_page_waits_only")));
-            }
-            if !valid_digest(range) || range == &self.common.range {
-                return Err(DeliveryProblem::InvalidContract.error());
-            }
-        }
-        if let Some(range) = &self.compilation_baseline {
-            if self.analysis != Analysis::Compilation {
-                return Err(culprit_core::Error::invalid(t!("evidence.cli.compilation_baseline_only")));
-            }
-            if !valid_digest(range) || range == &self.common.range {
-                return Err(DeliveryProblem::InvalidContract.error());
-            }
-        }
-        if let Some(range) = &self.cache_baseline {
-            if self.analysis != Analysis::CacheEntryMemory {
-                return Err(culprit_core::Error::invalid(t!("evidence.cli.cache_baseline_only")));
-            }
-            if !valid_digest(range) || range == &self.common.range {
-                return Err(DeliveryProblem::InvalidContract.error());
-            }
-        }
-        if let Some(range) = &self.blocking_range {
-            if self.analysis != Analysis::MaintenanceBlocking {
-                return Err(culprit_core::Error::invalid(t!("evidence.cli.blocking_range_only")));
-            }
-            if !valid_digest(range) || range == &self.common.range {
-                return Err(DeliveryProblem::InvalidContract.error());
-            }
-        } else if self.analysis == Analysis::MaintenanceBlocking {
-            return Err(culprit_core::Error::invalid(t!("evidence.cli.maintenance_blocking_required")));
-        }
-        if let Some(range) = &self.definitions_range {
-            if RetainedDefinition::for_analysis(self.analysis).is_none() {
-                return Err(culprit_core::Error::invalid(t!("evidence.cli.definitions_only")));
-            }
-            if !valid_digest(range)
-                || range == &self.common.range && self.analysis != Analysis::PageServerReads
-                || self.compilation_baseline.as_ref() == Some(range)
-                || self.cache_baseline.as_ref() == Some(range)
-            {
-                return Err(DeliveryProblem::InvalidContract.error());
-            }
-        }
-        Ok(())
+    fn validate_selection(&self) -> Result<ReadPlan> {
+        self.analysis.plan(
+            &self.common.range,
+            self.workload_population.clone(),
+            culprit_warehouse::evidence::CompanionReadPlan {
+                activity: self.activity_range.clone(),
+                compilation_baseline: self.compilation_baseline.clone(),
+                cache_baseline: self.cache_baseline.clone(),
+                blocking: self.blocking_range.clone(),
+                definitions: self.definitions_range.clone(),
+            },
+        )
     }
 }
 
@@ -266,8 +223,7 @@ pub(crate) async fn run(
     roster: std::sync::Arc<culprit_core::Roster>,
 ) -> Result<u8> {
     let selection::EvidenceSelection { common, plan } = selection::EvidenceSelection::from_command(command)?;
-    let analysis = plan.analysis;
-    if analysis == Some(Analysis::SourceOverhead) {
+    if plan.analysis.is_some_and(|analysis| analysis.admission() == culprit_warehouse::evidence::Admission::Metadata) {
         return source_overhead(&common, out, roster).await;
     }
     let request = common.request(plan.families.clone(), out.format())?;
