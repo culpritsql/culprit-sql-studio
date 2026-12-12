@@ -84,7 +84,7 @@ impl Dialect for Mssql {
                 index.target,
                 &frag::ADVICE_SYNTAX,
                 &GRAMMAR,
-                crate::profile::PROFILE.plan.plan_ident_keep_parts,
+                crate::PLAN_POLICY.plan.plan_ident_keep_parts,
                 Engine,
             )
             .fragment(frag::SPACE_OPEN_PAREN)
@@ -113,7 +113,7 @@ impl Dialect for Mssql {
                 &[schema, table],
                 &frag::ADVICE_SYNTAX,
                 &GRAMMAR,
-                crate::profile::PROFILE.plan.plan_ident_keep_parts,
+                crate::PLAN_POLICY.plan.plan_ident_keep_parts,
                 Engine,
             )
             .fragment(frag::SEMICOLON);
@@ -125,13 +125,7 @@ impl Dialect for Mssql {
         use culprit_model::{AdviceIdentifierQuote::Engine, AdviceSql};
         let mut b = AdviceSql::builder();
         b.fragment(frag::UPDATE_STATISTICS)
-            .relation(
-                target,
-                &frag::ADVICE_SYNTAX,
-                &GRAMMAR,
-                crate::profile::PROFILE.plan.plan_ident_keep_parts,
-                Engine,
-            )
+            .relation(target, &frag::ADVICE_SYNTAX, &GRAMMAR, crate::PLAN_POLICY.plan.plan_ident_keep_parts, Engine)
             .fragment(frag::SEMICOLON);
         Some(b.build())
     }

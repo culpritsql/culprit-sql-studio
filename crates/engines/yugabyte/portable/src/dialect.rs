@@ -165,7 +165,7 @@ impl Dialect for Yugabyte {
                 index.target,
                 &frag::ADVICE_SYNTAX,
                 &crate::profile::GRAMMAR,
-                crate::profile::PROFILE.plan.plan_ident_keep_parts,
+                crate::PLAN_POLICY.plan.plan_ident_keep_parts,
                 Engine,
             )
             .fragment(fam::SPACE_OPEN_PAREN)
@@ -188,7 +188,7 @@ impl Dialect for Yugabyte {
                 &[schema, name],
                 &frag::ADVICE_SYNTAX,
                 &crate::profile::GRAMMAR,
-                crate::profile::PROFILE.plan.plan_ident_keep_parts,
+                crate::PLAN_POLICY.plan.plan_ident_keep_parts,
                 Engine,
             )
             .fragment(fam::SEMICOLON);
@@ -204,7 +204,7 @@ impl Dialect for Yugabyte {
                 target,
                 &frag::ADVICE_SYNTAX,
                 &crate::profile::GRAMMAR,
-                crate::profile::PROFILE.plan.plan_ident_keep_parts,
+                crate::PLAN_POLICY.plan.plan_ident_keep_parts,
                 Engine,
             )
             .fragment(fam::SEMICOLON);

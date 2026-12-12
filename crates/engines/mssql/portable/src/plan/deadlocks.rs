@@ -1,8 +1,10 @@
 //! Parse saved SQL Server graphs and native event envelopes without I/O.
 use culprit_model::{
     Error, Result,
-    deadlock::{Deadlock, DeadlockPolicy, DeadlockProcess, DeadlockResource, LockHolder, classify_for, redact_for},
-    message, t,
+    deadlock::{Deadlock, DeadlockPolicy, DeadlockProcess, DeadlockResource, LockHolder, classify_for},
+    message,
+    plan::deadlock::redact_for_policy,
+    t,
 };
 
 use super::{invalid_data, native_clock::canonical_time};
@@ -116,7 +118,7 @@ fn text_of(node: Node) -> Option<String> {
 
 /// SQL Server reports up to four components here. A dot inside brackets belongs to the name.
 fn object_of(name: &str) -> Option<String> {
-    let owner = &crate::PROFILE;
+    let owner = &crate::PLAN_POLICY;
     culprit_model::plan::sanitize_scanner_identifier_keep(
         name,
         owner.grammar(),
@@ -220,7 +222,7 @@ fn classify(deadlock: &mut Deadlock) {
 }
 
 pub(super) fn redact(deadlock: &mut Deadlock) {
-    redact_for(&crate::PROFILE, deadlock);
+    redact_for_policy(&crate::PLAN_POLICY, deadlock);
 }
 
 #[cfg(test)]

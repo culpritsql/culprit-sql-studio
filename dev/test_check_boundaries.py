@@ -1196,18 +1196,37 @@ class PlanManifestBoundaryTests(unittest.TestCase):
             self.assertIn('"crates/engines/**/portable/**"', push_paths, workflow)
             self.assertNotIn('"crates/culprit-core/**"', push_paths)
 
-    def test_narrow_plan_surface_never_opens_wide_engine_profiles(self):
+    def copy_browser_entry_points(self):
         paths = (BOUNDARIES.ROSTER_PATH / "src/plan_entries.rs", BOUNDARIES.ROSTER_PATH / "src/plan_edit.rs",
                  BOUNDARIES.ROSTER_PATH / "src/plan_lift.rs", Path("crates/culprit-wasm/src/lib.rs"))
         for path in paths:
-            dest = self.root / path
-            dest.parent.mkdir(parents=True, exist_ok=True)
-            dest.write_text((BOUNDARIES.ROOT / path).read_text())
+            target = self.root / path
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text((BOUNDARIES.ROOT / path).read_text())
+
+    def test_narrow_plan_surface_never_opens_wide_engine_profiles(self):
+        self.copy_browser_entry_points()
         BOUNDARIES.verify_narrow_browser_plan_surface(self.root)
-        generated = self.root / paths[0]
+        generated = self.root / BOUNDARIES.ROSTER_PATH / "src/plan_entries.rs"
         generated.write_text(generated.read_text().replace("&owner_mssql::PLAN_POLICY", "&owner_mssql::PROFILE"))
         with self.assertRaisesRegex(RuntimeError, r"plan_entries.rs: narrow browser plan surface references PROFILE"):
             BOUNDARIES.verify_narrow_browser_plan_surface(self.root)
+
+    def test_plan_and_dialect_helpers_cannot_reintroduce_connection_profiles(self):
+        self.copy_browser_entry_points()
+        for path in ("crates/engines/mssql/portable/src/plan/parser/inputs.rs",
+                     "crates/engines/mysql/portable/src/dialect.rs",
+                     "crates/culprit-plans/src/redact.rs"):
+            with self.subTest(path=path):
+                helper = self.root / path
+                helper.parent.mkdir(parents=True, exist_ok=True)
+                helper.write_text('use crate::PROFILE as all_policy;')
+                with self.assertRaisesRegex(RuntimeError, r"narrow browser plan surface references PROFILE"):
+                    BOUNDARIES.verify_narrow_browser_plan_surface(self.root)
+                helper.write_text('#[cfg(feature = "native-profile")]\nfn host() { let _ = &crate::PROFILE; }\n'
+                                  'fn quote() { use AdviceIdentifierQuote::Engine; }\n'
+                                  '#[cfg(test)]\nmod tests { use crate::PROFILE; }\n')
+                BOUNDARIES.verify_narrow_browser_plan_surface(self.root)
 
     def test_resolved_graph_forbids_core_via_transitive_edges(self):
         for package, allowed in BOUNDARIES.PORTABLE_OWNERS.items():
@@ -1317,6 +1336,15 @@ class WasmDistributionBoundaryTests(unittest.TestCase):
         with patch.object(BOUNDARIES, "verify_wasm_catalog") as catalog, redirect_stdout(StringIO()):
             BOUNDARIES.verify_wasm_artifacts(self.root)
         catalog.assert_called_once_with(self.root, b"\x00asm\x01\x00\x00\x00")
+
+    def test_verified_wasm_cannot_link_native_connection_profile_data(self):
+        name = "native/culprit_wasm_bg.wasm"
+        binary = self.output / name
+        binary.write_bytes(binary.read_bytes() + b"trustServerCertificateCA")
+        self.report["artifacts"][name] = {"bytes": binary.stat().st_size, "sha256": self.digest(binary)}
+        self.save_report()
+        with self.assertRaisesRegex(RuntimeError, "native connection profile data"):
+            BOUNDARIES.verify_wasm_artifacts(self.root)
 
     def test_verified_wasm_bytes_cannot_exceed_budget(self):
         binary = self.output / "native/culprit_wasm_bg.wasm"

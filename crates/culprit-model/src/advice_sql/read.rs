@@ -9,26 +9,6 @@ use super::{
 use serde::de::{self, SeqAccess, Visitor};
 use serde::{Deserialize, Deserializer};
 
-/// Struct derives also accept positional arrays. Public advice requires named fields,
-/// including a tag when embedded in a suggestion.
-fn object<'de, D: Deserializer<'de>, T: Deserialize<'de>>(deserializer: D) -> Result<T, D::Error> {
-    struct Object<T>(std::marker::PhantomData<T>);
-
-    impl<'de, T: Deserialize<'de>> Visitor<'de> for Object<T> {
-        type Value = T;
-
-        fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-            formatter.write_str("an advice SQL object")
-        }
-
-        fn visit_map<A: de::MapAccess<'de>>(self, map: A) -> Result<T, A::Error> {
-            T::deserialize(de::value::MapAccessDeserializer::new(map))
-        }
-    }
-
-    deserializer.deserialize_map(Object::<T>(std::marker::PhantomData))
-}
-
 /// Deadlock graphs can declare the engine after the fixes. Keep product fragments
 /// private until their exact owner's registry can intern them.
 pub(crate) struct DeferredAdviceSql {
@@ -42,7 +22,7 @@ impl<'de> Deserialize<'de> for DeferredAdviceSql {
         struct Fields {
             parts: BoundedParts,
         }
-        let Fields { parts } = object(deserializer)?;
+        let Fields { parts } = crate::named_fields::object(deserializer, "an advice SQL object")?;
         Ok(Self { parts })
     }
 }
@@ -236,7 +216,7 @@ pub(super) struct SuggestedWire(SuggestedFields);
 
 impl<'de> Deserialize<'de> for SuggestedWire {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        object(deserializer).map(Self)
+        crate::named_fields::object(deserializer, "an advice SQL object").map(Self)
     }
 }
 

@@ -75,6 +75,52 @@ fn caller_input_with(field: &str, body: &str) -> String {
 }
 
 #[test]
+fn the_same_plan_keeps_saved_insights_and_discards_viewer_presentation() {
+    let saved = caller_input_with("insights", r#"{"items":[],"note":"saved reason","scan_context":true}"#);
+    let read = serde_json::from_str::<TestPlan>(&saved).unwrap();
+    let insights = read.insights.as_ref().unwrap();
+    assert_eq!(insights.note.as_deref(), Some("saved reason"));
+    assert_eq!(insights.scan_context, Some(true));
+
+    let returned = serde_json::from_str::<PlanInputWire<NoNativePlanFacts>>(&saved).unwrap().into_plan();
+    assert!(returned.insights.is_none() && returned.view.is_none());
+    assert_eq!(returned.root.id, read.root.id);
+
+    let invalid = caller_input_with("insights", r#"{"items":"not a list"}"#);
+    assert!(serde_json::from_str::<TestPlan>(&invalid).is_err());
+    let from_viewer = serde_json::from_str::<PlanInputWire<NoNativePlanFacts>>(&invalid).unwrap().into_plan();
+    assert!(from_viewer.insights.is_none());
+}
+
+#[test]
+fn a_saved_document_accepts_extensions_but_requires_unique_named_fields() {
+    let saved = caller_input_with("future_extension", r#"{"level":3}"#);
+    let plan = serde_json::from_str::<TestPlan>(&saved).unwrap();
+    assert_eq!(plan.engine_id(), &OWNER);
+    assert!(serde_json::from_str::<PlanInputWire<NoNativePlanFacts>>(&saved).is_err());
+
+    for (field, body) in [("plan_version", "1"), ("engine", r#""test-engine""#), ("native", "null")] {
+        assert!(serde_json::from_str::<TestPlan>(&caller_input_with(field, body)).is_err(), "{field}");
+    }
+    let positional = serde_json::json!([
+        PLAN_WIRE_VERSION,
+        OWNER,
+        plan.kind,
+        null,
+        plan.total_cost,
+        plan.root,
+        [],
+        [],
+        {},
+        plan.facts,
+        null,
+        null,
+        null
+    ]);
+    assert!(serde_json::from_value::<TestPlan>(positional).is_err());
+}
+
+#[test]
 fn returned_plan_skips_display_fields_and_refuses_undeclared_and_duplicate_fields() {
     type Input = PlanInputWire<NoNativePlanFacts>;
     for field in ["insights", "view"] {

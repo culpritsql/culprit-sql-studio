@@ -85,7 +85,7 @@ impl Dialect for Sqlite {
                         &[schema, index.name],
                         &frag::ADVICE_SYNTAX,
                         &GRAMMAR,
-                        crate::profile::PROFILE.plan.plan_ident_keep_parts,
+                        crate::PLAN_POLICY.plan.plan_ident_keep_parts,
                         Engine,
                     );
                 }
@@ -101,7 +101,7 @@ impl Dialect for Sqlite {
                             &index_parts,
                             &frag::ADVICE_SYNTAX,
                             &GRAMMAR,
-                            crate::profile::PROFILE.plan.plan_ident_keep_parts,
+                            crate::PLAN_POLICY.plan.plan_ident_keep_parts,
                             Engine,
                         );
                         table
@@ -138,7 +138,7 @@ impl Dialect for Sqlite {
                 &[schema, index],
                 &frag::ADVICE_SYNTAX,
                 &GRAMMAR,
-                crate::profile::PROFILE.plan.plan_ident_keep_parts,
+                crate::PLAN_POLICY.plan.plan_ident_keep_parts,
                 Engine,
             )
             .fragment(frag::SEMICOLON);
@@ -150,13 +150,7 @@ impl Dialect for Sqlite {
         use culprit_model::{AdviceIdentifierQuote::Engine, AdviceSql};
         let mut b = AdviceSql::builder();
         b.fragment(frag::ANALYZE)
-            .relation(
-                target,
-                &frag::ADVICE_SYNTAX,
-                &GRAMMAR,
-                crate::profile::PROFILE.plan.plan_ident_keep_parts,
-                Engine,
-            )
+            .relation(target, &frag::ADVICE_SYNTAX, &GRAMMAR, crate::PLAN_POLICY.plan.plan_ident_keep_parts, Engine)
             .fragment(frag::SEMICOLON);
         Some(b.build())
     }
