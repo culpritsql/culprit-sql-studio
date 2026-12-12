@@ -25,7 +25,7 @@ sqlite = ["dep:culprit-sqlite-provider"]
 clickhouse = ["dep:culprit-clickhouse-provider"]
 collector = ["dep:culprit-collector", "dep:culprit-collector-host", "evidence", "dep:winapi-util", "tokio/fs"]
 # Only expose fixtures when collector is already active. A no-default test build stays source-free.
-collector-test-support = [
+test-support = [
     "culprit-collector?/test-support", "culprit-collector-host?/test-support",
     "culprit-core/test-support", "culprit-evidence/test-support", "dep:tempfile",
 ]
@@ -162,7 +162,7 @@ culprit-core = { workspace = true, features = ["test-support"] }
 culprit-evidence = { workspace = true, features = ["test-support"] }
 culprit-synthesis = { workspace = true, features = ["test-support"] }
 # Integration tests use the same local fixtures as the collector's unit tests.
-culprit-workspace = { path = ".", default-features = false, features = ["collector-test-support"] }
+culprit-workspace = { path = ".", default-features = false, features = ["test-support"] }
 culprit-checks.workspace = true
 proptest.workspace = true
 rusqlite.workspace = true

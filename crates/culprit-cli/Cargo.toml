@@ -47,7 +47,7 @@ serde_json.workspace = true
 culprit-core = { workspace = true, features = ["test-support"] }
 culprit-evidence = { workspace = true, features = ["test-support"] }
 async-trait.workspace = true
-culprit-workspace = { workspace = true, features = ["collector", "collector-test-support"] }
+culprit-workspace = { workspace = true, features = ["collector", "test-support"] }
 tempfile.workspace = true
 
 [target.'cfg(unix)'.dependencies]

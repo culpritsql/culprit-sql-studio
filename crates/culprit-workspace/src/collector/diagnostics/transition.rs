@@ -2,7 +2,7 @@
 use super::*;
 use culprit_model::locate_error;
 
-#[cfg(any(test, feature = "collector-test-support"))]
+#[cfg(any(test, feature = "test-support"))]
 pub(crate) async fn set_analysis(
     outbox: &mut Outbox,
     parent: &DiagnosticEvidenceRef,

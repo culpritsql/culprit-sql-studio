@@ -1,4 +1,4 @@
-#[cfg(any(test, feature = "collector-test-support"))]
+#[cfg(any(test, feature = "test-support"))]
 pub use culprit_collector::delivery::file_sink;
 pub use culprit_collector::delivery::{
     committed_cache, driver, evidence, journal, operation, recovery, restore, sink, verification, worker,

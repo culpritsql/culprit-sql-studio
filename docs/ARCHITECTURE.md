@@ -34,12 +34,13 @@ with the plan. A section or wording recipe carries the evidence or arguments nee
 
 ### Native service graph
 
-These five services have no production path to Core in any feature or target selection. Native hosts
+These services have no production path to Core in any feature or target selection. Native hosts
 supply owner registrations, credentials and adapters at composition.
 
 | Service | Boundary |
 |---|---|
-| Collector | Schedules and settles admitted captures, owns the outbox and publishes through injected writer interfaces. |
+| Collector | Settles admitted captures, writes private artifacts and publishes through injected writer interfaces. |
+| Collector Host | Owns the local outbox and fleet journals, recovery storage and the transactions that keep their records consistent. |
 | Evidence | Owns durable capture shapes, receipts, read registrations and exact-original verification. |
 | Checks | Opens an admitted Check Kit scan and runs and ranks the supplied diagnoses. |
 | Synthesis | Interprets authenticated retained inputs and returns checked report parts through the same analysis contracts as live scans. |
@@ -104,9 +105,10 @@ the evidence required for an attachment.
 | [`culprit-core`](../crates/culprit-core) | Native union, owner registry, native scan and replay composition, and concrete report assembly. |
 | [Database providers](../crates/engines), [`culprit-querylog`](../crates/culprit-querylog) | Source sessions and read-only acquisition. Query Log reads existing application logs and groups statements over the logs' own period. |
 | [`culprit-check-kit`](../crates/culprit-check-kit), [`culprit-checks`](../crates/culprit-checks), [`culprit-synthesis`](../crates/culprit-synthesis) | Check and section contracts, portable scan analysis, and reconstruction of checked report parts from retained evidence. |
-| [`culprit-evidence`](../crates/culprit-evidence), [`culprit-warehouse`](../crates/culprit-warehouse), [`culprit-collector`](../crates/culprit-collector) | Schemas and verification, read-side replay, and collection, outbox, scheduling and publication. See [Collector](collector.md). |
+| [`culprit-evidence`](../crates/culprit-evidence), [`culprit-warehouse`](../crates/culprit-warehouse) | Durable schemas, verification and read-side replay. |
+| [`culprit-collector`](../crates/culprit-collector), [`culprit-collector-host`](../crates/culprit-workspace/collector-host) | Source-independent capture and publication, plus engine-independent journals and file recovery. See [Collector](collector.md). |
 | [Telemetry stores](../crates/telemetry), [recovery backends](../crates/recovery), [notification adapters](../crates/notify) | Analytical delivery and access, original-evidence storage, and notification delivery. |
-| [`culprit-store-registry`](../crates/culprit-workspace/store-registry), [`culprit-collector-host`](../crates/culprit-workspace/collector-host) | Feature-gated read and write store registration shared by hosts, and native collection, recovery and analysis host bindings. |
+| [`culprit-store-registry`](../crates/culprit-workspace/store-registry), [Workspace collector bindings](../crates/culprit-workspace/src/collector) | Feature-gated read and write store registration, native collection, recovery and analysis. |
 | [`culprit-workspace`](../crates/culprit-workspace), [`culprit-cloud`](../crates/culprit-cloud), [authentication](../crates/authentication) | Native composition, workspace state and secret references, cloud discovery and metrics, and injected credential providers. |
 | [CLI](../crates/culprit-cli), [MCP](../crates/culprit-mcp), [archive web](../crates/culprit-archive-web), [desktop](../app) | Terminal, tool server, read-only archive viewer and desktop presentation. |
 
@@ -440,15 +442,21 @@ Only fully drained, confirmed quiescent statistics clients return to the provide
 Optional detail failures preserve metadata with explicit unavailability; incomplete metadata, exhausted budgets
 and unconfirmed cancellation cannot publish a fresh observation.
 
-`culprit-collector` owns source-independent capture, private artifacts, reference closure, the local outbox and
-delivery. It depends on the core model and infrastructure libraries, with no Workspace, credential or native-provider
-dependency. Its injected `SourceFactory` supplies authenticated sources; `Workspace` composes that interface with its
-existing connection service. The shared collection controller owns budgets,
-cancellation, selected-stream validation, reference closure and artifact completion; the outbox owns local revision
-allocation, reservations, crash recovery and transactional receipts. Stream sets come from the requested collection,
-not a universal list of files. Native intervals, timestamp windows and current activity have distinct typed range identities. Resource
-metrics carry stable keys, scope, units, aggregation, native period and limit basis instead of engine-specific display
-fields. A sample is not a cumulative counter or an event; a future adapter needs the corresponding evidence contract.
+`culprit-collector` owns capture budgets, cancellation, selected-stream validation, reference closure and
+artifact completion. The requested collection determines its streams. Native intervals, timestamp windows and
+current activity have distinct typed range identities. Resource metrics carry stable keys, scope, units, aggregation,
+native period and limit basis. A sample, a cumulative counter and an event each need their own evidence contract.
+
+With the `collector` feature, [Workspace](../crates/culprit-workspace/src/collector) supplies authenticated
+sources through `SourceFactory` and binds the native request, manifest, investigation and recovery types to
+Collector Host. Workspace validates native evidence and chooses diagnostic and synthesis work. The
+[capture repository](../crates/culprit-workspace/collector-host/src/outbox/repository.rs) owns the SQLite
+connection, capture tables, revision ordering and retention pins. The [participating stores](../crates/culprit-workspace/collector-host/src/outbox/records)
+own their respective diagnostic, qualification and synthesis records. A read view supports preflight. A
+transaction-scoped write view lets each store enroll its records and pins with the allocated revision.
+The journal checks the combined charge before committing. A failure rolls back the enrollment and revision
+together. Cold replay checks the current retirement generation, controller version and retained byte charge
+before it promotes cached evidence to pending work.
 
 Resolved credential interfaces live in `culprit-protocol` and are re-exported by `culprit-auth`.
 The latter owns secret-store, command-execution and interactive sign-in contracts. Azure workload/managed identity
