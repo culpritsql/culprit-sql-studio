@@ -138,7 +138,10 @@ pub async fn deadlocks(ws: &Workspace, args: DeadlocksArgs, out: &Out) -> Result
         (None, None) => return Err(Error::invalid(t!("cli.deadlocks.name_one"))),
     };
     if out.format() == Format::Json {
-        let presented = culprit_model::present_json_value(&report, policy.advice_presentation())?;
+        let mut presented = culprit_model::present_json_value(&report, policy.advice_presentation())?;
+        if args.file.is_some() {
+            presented["source"] = json!(t!("cli.deadlocks.from_file"));
+        }
         out.value(&presented);
         return Ok(0);
     }

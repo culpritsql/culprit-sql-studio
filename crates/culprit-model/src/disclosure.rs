@@ -130,6 +130,7 @@ impl SqlDisclosure {
     pub fn advice_presentation(self) -> AdvicePresentation {
         AdvicePresentation {
             engine: Some(self.owner),
+            plan: Some(self.plan),
             disclosure: self.disclosure_level(),
             dialect: self.dialect,
             grammar: self.grammar,

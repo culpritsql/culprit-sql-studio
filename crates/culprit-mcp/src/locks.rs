@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 
 use culprit_core::{BlockNode, DeadlockReport, LiveState, ResolvedEngine};
-use culprit_model::{SensitiveKind, disclosure::SqlDisclosure};
+use culprit_model::{SensitiveKind, disclosure::SqlDisclosure, plan::deadlock::disclosure as graph};
 use culprit_workspace::presentation::{
     disclosure::sanitize_relation_identifier,
     mask::{IdentityMasker, mask_finding_id_str},
@@ -78,183 +78,8 @@ pub fn blocking(live: &LiveState, policy: SqlDisclosure, masker: &IdentityMasker
     response
 }
 
-fn sanitize_deadlock_source(raw: &str, policy: SqlDisclosure) -> &str {
-    if policy.allows_original() || raw.is_empty() {
-        return raw;
-    }
-    const ALLOWED: &[&str] = &[
-        "system_health",
-        "system_health event files",
-        "Database-scoped deadlock event session",
-        "InnoDB status",
-        "pg_stat_database",
-        "ring_buffer",
-        "event_file",
-        "deadlock_history",
-        "telemetry",
-        "supplied-extended-events-xel",
-        "pasted",
-    ];
-    ALLOWED.iter().copied().find(|&known| raw == known).unwrap_or(culprit_model::REDACTED_PLACEHOLDER)
-}
-
-fn sanitize_isolation(raw: &str, policy: SqlDisclosure) -> &str {
-    if policy.allows_original() || raw.is_empty() {
-        return raw;
-    }
-    let trimmed = raw.trim();
-    const ALLOWED: &[&str] = &[
-        "read uncommitted",
-        "read committed",
-        "repeatable read",
-        "serializable",
-        "snapshot",
-        "chaos",
-        "unspecified",
-        "read_uncommitted",
-        "read_committed",
-        "repeatable_read",
-    ];
-    ALLOWED
-        .iter()
-        .copied()
-        .find(|&known| trimmed.eq_ignore_ascii_case(known))
-        .unwrap_or(culprit_model::REDACTED_PLACEHOLDER)
-}
-
-fn sanitize_resource_kind(raw: &str, policy: SqlDisclosure) -> &str {
-    if policy.allows_original() || raw.is_empty() {
-        return raw;
-    }
-    let trimmed = raw.trim();
-    const ALLOWED: &[&str] = &[
-        "keylock",
-        "pagelock",
-        "ridlock",
-        "objectlock",
-        "hoblock",
-        "hobtlock",
-        "allocationunitlock",
-        "extentlock",
-        "databaselock",
-        "filelock",
-        "metadatalock",
-        "applicationlock",
-        "exchangeevent",
-        "threadpool",
-        "memorynode",
-        "buildclr",
-        "subresource",
-        "RECORD",
-        "TABLE",
-        "auto-inc",
-        "relation",
-        "extend",
-        "frozenid",
-        "page",
-        "tuple",
-        "transaction",
-        "transactionid",
-        "virtualxid",
-        "spectokentuple",
-        "object",
-        "userlock",
-        "advisory",
-        "applytransaction",
-    ];
-    ALLOWED
-        .iter()
-        .copied()
-        .find(|&known| trimmed.eq_ignore_ascii_case(known))
-        .unwrap_or(culprit_model::REDACTED_PLACEHOLDER)
-}
-
-fn sanitize_lock_mode(raw: &str, policy: SqlDisclosure) -> &str {
-    if policy.allows_original() || raw.is_empty() {
-        return raw;
-    }
-    let trimmed = raw.trim();
-    const EXACT: &[&str] = &[
-        "S",
-        "U",
-        "X",
-        "IS",
-        "IU",
-        "IX",
-        "SIU",
-        "SIX",
-        "UIX",
-        "Sch-S",
-        "Sch-M",
-        "BU",
-        "RangeS-S",
-        "RangeS-U",
-        "RangeI-N",
-        "RangeI-S",
-        "RangeI-U",
-        "RangeI-X",
-        "RangeX-S",
-        "RangeX-U",
-        "RangeX-X",
-        "NL",
-        "Wait",
-        "AUTO-INC",
-        "AI",
-        "AccessShareLock",
-        "RowShareLock",
-        "RowExclusiveLock",
-        "ShareUpdateExclusiveLock",
-        "ShareLock",
-        "ShareRowExclusiveLock",
-        "ExclusiveLock",
-        "AccessExclusiveLock",
-        "SIReadLock",
-        "S (row)",
-        "X (row)",
-        "IS (row)",
-        "IX (row)",
-        "AUTO-INC (row)",
-        "AI (row)",
-        "S (gap)",
-        "X (gap)",
-        "IS (gap)",
-        "IX (gap)",
-        "AUTO-INC (gap)",
-        "AI (gap)",
-        "S (row and gap)",
-        "X (row and gap)",
-        "IS (row and gap)",
-        "IX (row and gap)",
-        "AUTO-INC (row and gap)",
-        "AI (row and gap)",
-        "S (insert intention)",
-        "X (insert intention)",
-        "IS (insert intention)",
-        "IX (insert intention)",
-        "AUTO-INC (insert intention)",
-        "AI (insert intention)",
-    ];
-    EXACT
-        .iter()
-        .copied()
-        .find(|&known| trimmed.eq_ignore_ascii_case(known))
-        .unwrap_or(culprit_model::REDACTED_PLACEHOLDER)
-}
-
-/// A static collection sentence stays readable. A parser appendix and any other prose do not.
-fn publish_deadlock_note<'a>(
-    note: &'a str,
-    policy: SqlDisclosure,
-    keeps_collection_sentence: fn(&str) -> bool,
-) -> &'a str {
-    if policy.allows_original() {
-        return note;
-    }
-    let recovery = note.lines().next().unwrap_or("");
-    if keeps_collection_sentence(recovery) {
-        return recovery;
-    }
-    policy.opaque(note)
+fn graph_field<'a>(raw: &'a str, policy: SqlDisclosure, public: fn(&str) -> &'static str) -> &'a str {
+    if policy.allows_original() { raw } else { public(raw) }
 }
 
 pub fn deadlocks(
@@ -268,6 +93,8 @@ pub fn deadlocks(
         return Err(culprit_core::Error::invalid(culprit_core::t!("collection.invalid_source")));
     }
     let database_scope = report.has_database_scope();
+    let counted_since =
+        report.counted_since.as_deref().filter(|at| policy.allows_original() || graph::is_timestamp(at));
     let grammar = engine.grammar();
     let keep_parts = usize::from(engine.spec().plan.plan_ident_keep_parts.max(1));
     let sanitize_object = |raw: &str| {
@@ -288,7 +115,7 @@ pub fn deadlocks(
             let fixes = d.present_fixes(policy.advice_presentation())?;
             Ok(json!({
                 "id": masker.mask_if(policy, SensitiveKind::NativeIdentity, &d.id),
-                "at": d.at,
+                "at": d.at.as_deref().filter(|at| policy.allows_original() || graph::is_timestamp(at)),
                 "pattern": d.pattern,
                 "objects": d.objects.iter().map(|obj| sanitize_object(obj)).collect::<Vec<_>>(),
                 "headline": policy.opaque(&d.headline),
@@ -298,20 +125,20 @@ pub fn deadlocks(
                     "rolled_back": p.victim,
                     "application": masker.mask_opt(policy, SensitiveKind::NativeIdentity, p.application.as_deref()),
                     "login": masker.mask_opt(policy, SensitiveKind::LoginName, p.login.as_deref()),
-                    "isolation": p.isolation.as_deref().map(|iso| sanitize_isolation(iso, policy)),
+                    "isolation": p.isolation.as_deref().map(|iso| graph_field(iso, policy, graph::isolation)),
                     "statement": p.statement.as_deref().map(|sql| clip(sql, policy)),
                 })).collect::<Vec<_>>(),
                 "locks": d.resources.iter().map(|r| json!({
-                    "kind": sanitize_resource_kind(&r.kind, policy),
+                    "kind": graph_field(&r.kind, policy, graph::resource_kind),
                     "object": r.object.as_deref().map(sanitize_object),
                     "index": r.index.as_deref().map(sanitize_index),
                     "held_by": r.holders.iter().map(|h| json!({
                         "process": masker.mask_if(policy, SensitiveKind::SessionId, &h.process),
-                        "mode": h.mode.as_deref().map(|mode| sanitize_lock_mode(mode, policy)),
+                        "mode": h.mode.as_deref().map(|mode| graph_field(mode, policy, graph::lock_mode)),
                     })).collect::<Vec<_>>(),
                     "wanted_by": r.waiters.iter().map(|h| json!({
                         "process": masker.mask_if(policy, SensitiveKind::SessionId, &h.process),
-                        "mode": h.mode.as_deref().map(|mode| sanitize_lock_mode(mode, policy)),
+                        "mode": h.mode.as_deref().map(|mode| graph_field(mode, policy, graph::lock_mode)),
                     })).collect::<Vec<_>>(),
                 })).collect::<Vec<_>>(),
                 "fixes": fixes.into_iter().map(|(fix, sql)| json!({
@@ -325,20 +152,21 @@ pub fn deadlocks(
         })
         .collect::<culprit_core::Result<Vec<_>>>()?;
     Ok(json!({
-        "source": sanitize_deadlock_source(&report.source, policy),
+        "source": graph_field(&report.source, policy, graph::source),
         "scope": report.scope,
         "since_hours": report.since_hours,
         "count": database_scope.then_some(report.deadlocks.len()),
         "counted": report.counted.filter(|_| database_scope),
-        "counted_since": report.counted_since.as_ref().filter(|_| database_scope),
+        "counted_since": counted_since.filter(|_| database_scope),
         "history": {
             "graph_count": report.deadlocks.len(),
             "counted": report.counted,
-            "counted_since": report.counted_since,
+            "counted_since": counted_since,
         },
         "database_scope_note": (!database_scope).then(|| culprit_core::t!("evidence.deadlocks.database_scope")),
         "note": report.note.as_deref().map(|note| {
-            publish_deadlock_note(note, policy, engine.spec().plan.keeps_deadlock_collection_sentence)
+            if policy.allows_original() { note.as_str() }
+            else { graph::collection_note(note, engine.spec().plan).unwrap_or_else(|| policy.opaque(note)) }
         }),
         "deadlocks": graphs,
     }))

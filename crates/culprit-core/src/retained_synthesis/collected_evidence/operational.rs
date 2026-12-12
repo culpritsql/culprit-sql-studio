@@ -7,7 +7,7 @@ use super::{
     RetainedAccess, Roster, SourceOutcome, SourceState, catalogs, finish_retained_report, invalid, limit, source_id,
 };
 use crate::{
-    CleanupHolder, Deadlock, DeadlockReport, MeasurementScope, OpenTransaction, PlanCacheUse, Pressure, Report,
+    CleanupHolder, DeadlockReport, MeasurementScope, OpenTransaction, PlanCacheUse, Pressure, Report,
     TransactionActivity, WaitStat, locate_error, operations::SpaceUsage, telemetry::*,
 };
 use std::collections::BTreeMap;
@@ -279,18 +279,7 @@ fn populate_deadlocks(
     let mut deadlocks = Vec::new();
     for row in original.records() {
         let TelemetryRecord::Deadlock(event) = &row.row().record else { return Err(locate_error!(invalid())) };
-        if !event.is_valid() {
-            return Err(locate_error!(invalid()));
-        }
-        let mut graph = Deadlock::new(
-            &original.source().source,
-            Some(event.at.clone()),
-            event.processes.clone(),
-            event.resources.clone(),
-        );
-        let spec = engine.owner().spec();
-        crate::deadlock::classify_in(spec, &mut graph);
-        crate::deadlock::redact_in(&mut graph, spec);
+        let graph = crate::deadlock::from_event(&original.source().source, event, engine.owner())?;
         deadlocks.push(graph);
     }
     deadlocks.sort_by(|a, b| b.at.cmp(&a.at));

@@ -398,6 +398,8 @@ impl From<SqlDisclosure> for AdviceDisclosure {
 #[derive(Clone, Copy)]
 pub struct AdvicePresentation {
     pub engine: Option<&'static EngineId>,
+    /// Static vocabulary supplied by an admitted owner, absent for unscoped SQL formatting.
+    pub plan: Option<&'static crate::PlanProfile>,
     pub disclosure: AdviceDisclosure,
     pub dialect: &'static dyn Dialect,
     pub grammar: &'static GrammarProfile,
@@ -419,12 +421,13 @@ impl AdvicePresentation {
         grammar: &'static GrammarProfile,
         ident_keep_parts: u8,
     ) -> Self {
-        Self { engine: None, disclosure, dialect, grammar, ident_keep_parts }
+        Self { engine: None, plan: None, disclosure, dialect, grammar, ident_keep_parts }
     }
 
     pub fn for_owner(disclosure: AdviceDisclosure, owner: impl crate::disclosure::SqlOwner) -> Self {
         Self {
             engine: Some(owner.owner_id()),
+            plan: Some(owner.sql_plan_profile()),
             disclosure,
             dialect: owner.sql_dialect(),
             grammar: owner.sql_grammar(),

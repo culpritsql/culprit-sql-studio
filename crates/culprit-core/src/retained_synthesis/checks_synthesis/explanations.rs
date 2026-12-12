@@ -568,21 +568,11 @@ fn deadlock_observation(
     else {
         return Err(locate_error!(invalid()));
     };
-    let mut graph = crate::Deadlock::new(
-        &original.source().source,
-        Some(event.at.clone()),
-        event.processes.clone(),
-        event.resources.clone(),
-    );
-    let spec = engine.owner().spec();
-    crate::deadlock::classify_in(spec, &mut graph);
-    crate::deadlock::redact_in(&mut graph, spec);
+    let graph = crate::deadlock::from_event(&original.source().source, event, engine.owner())?;
     let mut actions = Vec::new();
-    for fix in &graph.fixes {
-        let entry = match fix.sql.as_ref().and_then(|sql| {
-            culprit_model::present_advice(sql, culprit_model::AdviceDisclosure::Redacted, spec.dialect(), spec.grammar())
-                .ok()
-        }) {
+    let target = culprit_model::AdvicePresentation::redacted_for(engine.owner());
+    for (fix, sql) in graph.present_fixes(target)? {
+        let entry = match sql {
             Some(sql) if !sql.trim().is_empty() => format!("{}: {}\n{}", fix.title, fix.detail, sql),
             _ => format!("{}: {}", fix.title, fix.detail),
         };

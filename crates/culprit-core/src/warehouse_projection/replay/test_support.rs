@@ -43,7 +43,7 @@ impl EvidenceService {
         event: &crate::telemetry::DeadlockEvent,
         owner: culprit_model::Engine,
     ) -> crate::Deadlock {
-        incidents::window::telemetry::project_deadlock_event(source_name, event, owner)
+        crate::deadlock::from_event(source_name, event, owner).expect("a valid retained event fixture")
     }
 
     pub async fn first_preflight_clock_for_test(

@@ -60,7 +60,7 @@ pub mod presentation;
 pub mod products;
 pub mod profile;
 mod provenance;
-#[cfg(not(culprit_browser_catalog))]
+#[cfg_attr(culprit_browser_catalog, path = "redact/recorded.rs")]
 pub mod redact;
 pub mod redaction_token;
 #[cfg(not(culprit_browser_catalog))]
