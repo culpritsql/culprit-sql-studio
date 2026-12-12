@@ -7,8 +7,8 @@ use culprit_core::telemetry::MssqlDataset;
 async fn two_explicit_cpu_originals_share_one_scan_owner_and_survive_offline_report_recovery() {
     let [(a, ar), (b, br)] = process_cpu_interval_evidence(ProcessCpuIntervalCase::Exact);
     let first = Captured::from_source("shop", a.clone(), ar).await;
-    let second = Captured::from_source("shop", b.clone(), br).await;
-    let (_home, workspace, state) = workspace(snapshots(), SourceShutdown::Quiescent);
+    let second = first.next(b.clone(), br).await;
+    let (_home, workspace, state) = second.workspace(snapshots(), SourceShutdown::Quiescent);
     let cancellation = CollectionCancellation::default();
     let left = first.outbox.delivery();
     let right = second.outbox.delivery();
@@ -61,9 +61,9 @@ async fn two_explicit_cpu_originals_share_one_scan_owner_and_survive_offline_rep
 async fn plural_row_or_byte_exhaustion_and_any_pre_cancelled_original_refuse_before_native_acquisition() {
     let [(a, ar), (b, br)] = process_cpu_interval_evidence(ProcessCpuIntervalCase::Exact);
     let first = Captured::from_source("shop", a, ar).await;
-    let second = Captured::from_source("shop", b, br).await;
+    let second = first.next(b, br).await;
     for (rows, bytes, cancelled) in [(13, 8 * 1024 * 1024, false), (14, 1, false), (14, 8 * 1024 * 1024, true)] {
-        let (_home, workspace, state) = workspace(snapshots(), SourceShutdown::Quiescent);
+        let (_home, workspace, state) = second.workspace(snapshots(), SourceShutdown::Quiescent);
         let c = CollectionCancellation::default();
         let second_c = CollectionCancellation::default();
         if cancelled {
@@ -127,7 +127,7 @@ async fn conflicting_completed_cpu_attempts_are_rejected_before_any_factory_or_o
         attempt: &conflict,
         ..original.input(&delivery, &cancellation)
     };
-    let (_home, workspace, state) = workspace(snapshots(), SourceShutdown::Quiescent);
+    let (_home, workspace, state) = original.workspace(snapshots(), SourceShutdown::Quiescent);
     let error = crate::observed::run(&workspace, culprit_core::ProviderReadKind::Scan, async |operation| {
         workspace
             .scan_with_completed_captures(
@@ -165,7 +165,7 @@ async fn exact_repeated_originals_remain_idempotent_without_an_invented_two_poin
         ),
         culprit_core::telemetry::SnapshotDataset::Mssql(culprit_core::telemetry::MssqlDataset::ProcessCpu),
     );
-    let (_home, workspace, state) = workspace(snapshots(), SourceShutdown::Quiescent);
+    let (_home, workspace, state) = original.workspace(snapshots(), SourceShutdown::Quiescent);
     let result = crate::observed::run(&workspace, culprit_core::ProviderReadKind::Scan, async |operation| {
         workspace
             .scan_with_completed_captures(
@@ -226,7 +226,7 @@ async fn expired_original_worker_queue_does_not_open_the_native_scan_factory() {
         ),
         culprit_core::telemetry::SnapshotDataset::Mssql(culprit_core::telemetry::MssqlDataset::ProcessCpu),
     );
-    let (_home, workspace, state) = workspace(snapshots(), SourceShutdown::Quiescent);
+    let (_home, workspace, state) = original.workspace(snapshots(), SourceShutdown::Quiescent);
     let outcome = crate::observed::run(&workspace, culprit_core::ProviderReadKind::Scan, async |operation| {
         workspace
             .scan_with_completed_captures(

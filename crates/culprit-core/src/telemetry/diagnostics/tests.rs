@@ -81,6 +81,25 @@ fn revision() -> DiagnosticRevision {
     revision
 }
 #[test]
+fn latest_and_peak_must_still_belong_to_the_original_scope_after_round_trip() {
+    let mut current = episode();
+    current.latest = reference("later");
+    current.peak = Some(reference("peak"));
+    let wire = serde_json::to_value(&current).unwrap();
+    let decoded: DiagnosticEpisode = serde_json::from_value(wire).unwrap();
+    assert_eq!(decoded, current);
+    assert!(decoded.is_valid());
+    let mut changed = decoded.clone();
+    changed.latest.source_scope_id = digest(b"foreign-scope");
+    assert!(changed.latest.is_valid());
+    assert!(!changed.is_valid());
+    let mut changed = decoded;
+    changed.peak.as_mut().unwrap().source_scope_id = digest(b"foreign-scope");
+    assert!(changed.peak.as_ref().unwrap().is_valid());
+    assert!(!changed.is_valid());
+}
+
+#[test]
 fn row_receipt_identity_preserves_ordinal_generation_and_original_manifest() {
     let row = reference("baseline");
     assert!(row.is_valid());

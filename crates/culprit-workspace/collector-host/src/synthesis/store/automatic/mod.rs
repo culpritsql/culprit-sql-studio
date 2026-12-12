@@ -1,6 +1,5 @@
 //! Automatic work remains local and serialized by the existing Files owner. Native authority is unchanged.
 use super::capture::SynthesisCapture;
-use crate::failure::journal_failure;
 use crate::outbox::{
     CAPTURE_ALLOWANCE, CompletedCaptureBudget, Files, MAX_REQUEST_BYTES, Outbox, OutboxDelivery,
     artifacts::VerificationObserver,
@@ -17,7 +16,7 @@ mod heads;
 mod journal;
 mod points;
 use context::{ContextPlan, decode_plan, encode_plan};
-pub(crate) use journal::{SCHEMA, archived, before_remove, charged_bytes, committed, reserve_allowance};
+pub(crate) use journal::{SCHEMA, before_remove, charged_bytes, committed, pending, reserve_allowance};
 pub(crate) use points::pin_diagnostic_history;
 
 impl Outbox {
@@ -53,10 +52,7 @@ impl OutboxDelivery {
         let control = control(operation, CompletedCaptureBudget::default())?;
         self.with_read_operation(control, worker_guard, |files, control| {
             let max_captures = files.journal.limits.max_captures;
-            files
-                .journal
-                .with_conn(|conn| journal::backlog(conn, max_captures, &|| control.check()))
-                .map(CaptureWork::Read)
+            files.journal.with_tx(|tx| journal::backlog(tx, max_captures, &|| control.check())).map(CaptureWork::Read)
         })
         .await
     }
@@ -86,8 +82,13 @@ impl OutboxDelivery {
             {
                 return Ok(CaptureWork::Read(SynthesisTurn::Deferred { reason: SynthesisDeferral::PolicyMismatch }));
             }
-            files.journal.with_conn_mut(|conn| journal::backfill(conn, &registration, &|| control.check()))?;
-            let Some(job) = files.journal.with_conn(|conn| journal::next(conn, &registration))? else {
+            let selected = files.journal.with_accounted_tx(|tx| {
+                journal::backfill(tx, &registration, &|| control.check())?;
+                let job = journal::next(tx, &registration)?;
+                control.check()?;
+                Ok(job)
+            })?;
+            let Some(job) = selected else {
                 return Ok(CaptureWork::Read(SynthesisTurn::Idle));
             };
             let attempted = (|| {
@@ -101,17 +102,20 @@ impl OutboxDelivery {
                     }
                 };
                 read.check()?;
-                files.journal.with_conn_mut(|conn| journal::retain_verified(conn, input.primary()))?;
-                if let Some(plan) = plan {
-                    files.journal.with_conn_mut(|conn| journal::store_plan(conn, &job, &plan))?;
-                }
+                files.journal.with_accounted_tx(|tx| {
+                    journal::retain_verified(tx, input.primary())?;
+                    if let Some(plan) = plan {
+                        journal::store_plan(tx, &job, &plan)?;
+                    }
+                    read.check()
+                })?;
                 files.synthesize_input(&mut read, input, analyzer.as_ref(), Some(&registration), roster.as_deref())
             })();
             match attempted {
                 Ok(output) => {
                     // Once output commit is known, cancellation or an acknowledgement failure cannot erase it.
                     let queue_retired =
-                        files.journal.with_conn_mut(|conn| journal::complete(conn, &job, &output)).is_ok();
+                        files.journal.with_accounted_tx(|tx| journal::complete(tx, &job, &output)).is_ok();
                     Ok(CaptureWork::Committed(SynthesisTurn::Committed { primary: job.primary, output, queue_retired }))
                 }
                 Err(error) => {
@@ -144,7 +148,7 @@ impl OutboxDelivery {
                         return Err(locate_error!(CollectionStop::Cancelled.error()));
                     }
                     let failure = stopped.unwrap_or(error);
-                    files.journal.with_conn_mut(|conn| journal::failed(conn, &job, failure.code))?;
+                    files.journal.with_accounted_tx(|tx| journal::failed(tx, &job, failure.code))?;
                     // This is a known FAILED metadata commit, never a successful diagnosis. Its receipt
                     // must survive the read deadline just as a known output commit survives cancellation.
                     Ok(CaptureWork::Committed(SynthesisTurn::Failed { primary: job.primary, code: failure.code }))
@@ -189,19 +193,9 @@ impl Files {
         if self.journal.limits.max_captures < 2 || self.journal.limits.max_bytes <= headroom + CAPTURE_ALLOWANCE {
             return Err(locate_error!(problem(OutboxProblem::Capacity)));
         }
-        self.journal.with_conn_mut(|conn| journal::install(conn, registration))?;
+        self.journal.with_accounted_tx(|tx| journal::install(tx, registration))?;
         self.extensions.set_synthesis_registered(true);
         Ok(())
-    }
-    fn synthesis_output_started(&self, primary: &str) -> Result<bool> {
-        self.journal.with_conn(|conn| {
-            conn.query_row(
-                "SELECT EXISTS(SELECT 1 FROM synthesized_outputs WHERE primary_observation_id=?1)",
-                [primary],
-                |row| row.get(0),
-            )
-            .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))
-        })
     }
 }
 

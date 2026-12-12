@@ -1,7 +1,5 @@
 //! Export identity excludes delivery attempts, redaction, endpoint aliases and observation timestamps.
-use super::{
-    CaptureIdentity, CollectionDescription, SourceObservation, SourcePartition, TelemetryRecord, canonical_time,
-};
+use super::{CaptureIdentity, CollectionDescription, SourceObservation, TelemetryRecord, canonical_time};
 use crate::Result;
 use serde::Serialize;
 
@@ -11,15 +9,7 @@ pub use culprit_protocol::{EXPORT_FORMAT_VERSION, REPRESENTATION_VERSION, batch_
 impl CollectionDescription {
     /// Stable grouping for the latest complete observation set. Captured scopes retain native generations.
     pub fn logical_source_id(&self) -> Result<String> {
-        if !self.partition.is_valid_for(&self.target) {
-            return Err(crate::locate_error!(super::CollectionStop::InvalidPage.error()));
-        }
-        match &self.partition {
-            SourcePartition::Target => self.target.scoped_id("logical-source-v1", &self.source, &()),
-            SourcePartition::InstanceLocal { member, .. } => {
-                self.target.scoped_id("logical-source-v1", &self.source, &("instance-local", member))
-            }
-        }
+        self.partition.logical_source_id(&self.target, &self.source)
     }
     pub fn scoped_id(&self, domain: &str, identity: &impl Serialize) -> Result<String> {
         if !self.partition.is_valid_for(&self.target) {

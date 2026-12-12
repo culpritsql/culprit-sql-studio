@@ -8,6 +8,8 @@ pub use definition_links::EvidenceDefinitionLink;
 mod fleet;
 mod hydration;
 mod incidents;
+#[cfg(test)]
+mod projection_tests;
 mod reader;
 mod resource_hint;
 mod resources;

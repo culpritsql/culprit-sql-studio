@@ -982,3 +982,65 @@ mod failures;
 mod informational;
 
 mod points;
+
+#[tokio::test]
+async fn backfill_cursor_jobs_and_pins_commit_together_in_capture_order_across_epochs() {
+    let temp = tempfile::tempdir().unwrap();
+    let (root, mut outbox) = box_at(&temp);
+    let first = original(&root, &complete(&mut outbox).await);
+    let second = original(&root, &complete(&mut outbox).await);
+    drop(outbox);
+
+    let observer = automatic(Arc::default(), None);
+    let mut outbox = Outbox::open(crate::capture::test_capture_admission(), &root).unwrap();
+    install(&mut outbox, &observer).await;
+    // This later epoch enrolls first. Both earlier captures still have to precede it on replay.
+    let latest = original(&root, &complete(&mut outbox).await);
+    assert_eq!(backlog(&outbox).await.oldest_pending.unwrap().primary, latest);
+    let before = outbox.status(1, None).await.unwrap().charged_bytes;
+    journal_fault(
+        &outbox,
+        "CREATE TRIGGER stop_backfill BEFORE UPDATE OF backfill_sequence ON synthesis_configuration
+         BEGIN SELECT RAISE(ABORT,'controlled-stop'); END",
+    )
+    .await;
+    let operation = OperationGuard::new(CompletedCaptureBudget::default().timeout).unwrap();
+    assert!(outbox.delivery().synthesize_pending(&observer, operation.handle(), ()).await.is_err());
+    assert_eq!(counts(&outbox).await, (1, 0, 0, 1));
+    assert_eq!(outbox.status(1, None).await.unwrap().charged_bytes, before);
+    journal_fault(&outbox, "DROP TRIGGER stop_backfill").await;
+    drop(outbox);
+
+    let mut outbox = Outbox::open(crate::capture::test_capture_admission(), &root).unwrap();
+    install(&mut outbox, &observer).await;
+    for (expected, remaining) in [(first, 2), (second, 1), (latest, 0)] {
+        let SynthesisTurn::Committed { primary, queue_retired, .. } = turn(&outbox, &observer).await else {
+            panic!("each valid original must settle before a later revision");
+        };
+        assert_eq!(primary, expected);
+        assert!(queue_retired);
+        assert_eq!(backlog(&outbox).await.pending, remaining);
+    }
+    assert_eq!(counts(&outbox).await, (0, 3, 3, 0));
+}
+
+#[tokio::test]
+async fn a_displaced_queue_receipt_cannot_borrow_the_identity_of_another_pending_original() {
+    let temp = tempfile::tempdir().unwrap();
+    let (_, mut outbox) = box_at(&temp);
+    let observer = automatic(Arc::default(), None);
+    install(&mut outbox, &observer).await;
+    complete(&mut outbox).await;
+    complete(&mut outbox).await;
+    journal_fault(
+        &outbox,
+        "UPDATE synthesis_jobs SET primary_json=(SELECT primary_json FROM synthesis_jobs ORDER BY rowid DESC LIMIT 1)
+         WHERE rowid=(SELECT min(rowid) FROM synthesis_jobs)",
+    )
+    .await;
+    let operation = OperationGuard::new(CompletedCaptureBudget::default().timeout).unwrap();
+    let error = outbox.delivery().synthesis_backlog(operation.handle(), ()).await.unwrap_err();
+    assert_eq!(error.detail, Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
+    assert!(outbox.delivery().synthesize_pending(&observer, operation.handle(), ()).await.is_err());
+    assert_eq!(counts(&outbox).await, (2, 0, 0, 2));
+}

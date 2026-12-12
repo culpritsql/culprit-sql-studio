@@ -166,6 +166,15 @@ impl<Request: RequestObservation> TaskSpaceObservation<Request> {
         TaskRequestContext::from_checks(self.request.is_some(), &self.before_check, &self.after_check)
     }
 
+    /// The counter and its optional request checks share the same acquisition interval.
+    pub fn within_bounds(&self, bounds: &ObservationBounds) -> bool {
+        bounds.contains(&self.observed_at)
+            && [&self.before_check, &self.after_check]
+                .into_iter()
+                .flatten()
+                .all(|check| bounds.contains(&check.observed_at))
+    }
+
     pub fn fits_database_capture(&self, database: &str) -> bool {
         self.request.as_ref().is_none_or(|request| request.fits_database(database))
     }
@@ -241,11 +250,7 @@ impl<Request: RequestObservation> TaskSpaceSnapshot<Request> {
             && self.observations.iter().all(|row| {
                 row.is_valid()
                     && row.source == self.source
-                    && bounds.contains(&row.observed_at)
-                    && [&row.before_check, &row.after_check]
-                        .into_iter()
-                        .flatten()
-                        .all(|check| bounds.contains(&check.observed_at))
+                    && row.within_bounds(&bounds)
                     && row.key().is_ok_and(|key| keys.insert(key))
             })
     }

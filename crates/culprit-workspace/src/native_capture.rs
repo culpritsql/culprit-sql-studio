@@ -10,8 +10,6 @@ use culprit_core::{
     telemetry::{CollectionDescription, TelemetryRecord},
 };
 
-mod mssql;
-
 use crate::Workspace;
 
 pub(super) struct DeclaredCaptures {
@@ -40,9 +38,6 @@ impl CaptureFileAdmission<CollectionDescription, TelemetryRecord> for DeclaredCa
         if let Some(read) = DeclaredCapture::admit(source, owner)? {
             return read.check_description();
         }
-        if source.observation.snapshot().is_some_and(|header| mssql::applies(owner, &header.dataset)) {
-            return mssql::check_description(source);
-        }
         Ok(())
     }
 
@@ -50,9 +45,6 @@ impl CaptureFileAdmission<CollectionDescription, TelemetryRecord> for DeclaredCa
         let owner = self.require(&source.target.engine())?;
         if let Some(read) = DeclaredCapture::admit(source, owner)? {
             return read.check_record(record);
-        }
-        if source.observation.snapshot().is_some_and(|header| mssql::applies(owner, &header.dataset)) {
-            return mssql::check_record(source, record);
         }
         Ok(())
     }
@@ -150,6 +142,17 @@ mod tests {
         let (suspect_pages, rows) = suspect_page_history_evidence(SuspectPageHistoryCase::Active);
         host.check_description(&suspect_pages).unwrap();
         host.check_record(&suspect_pages, &rows[0]).unwrap();
+        let mut wrong_source = suspect_pages.clone();
+        wrong_source.source = "other-source".into();
+        assert!(host.check_description(&wrong_source).is_err());
+        assert!(host.check_record(&wrong_source, &rows[0]).is_err());
+        let mut foreign = suspect_pages.clone();
+        let culprit_core::telemetry::CollectionTarget::Database(target) = &mut foreign.target else {
+            panic!("expected database target")
+        };
+        target.engine = engine_ids::CLICKHOUSE;
+        assert!(host.check_description(&foreign).is_err());
+        assert!(host.check_record(&foreign, &rows[0]).is_err());
         assert!(host.check_record(&clickhouse, &rows[0]).is_err());
         assert!(host.check_record(&suspect_pages, &row).is_err());
         let excluded =

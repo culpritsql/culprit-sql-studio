@@ -1,6 +1,6 @@
 //! Queued investigation parents share the existing capture pin owner; they never authorize native work.
 use super::*;
-use crate::failure::journal_failure;
+use crate::outbox::repository::pins;
 use culprit_model::locate_error;
 
 const OWNER_PREFIX: &str = "investigation:";
@@ -22,12 +22,7 @@ pub(super) fn pin_source_read_result(
     if !intent.is_valid() || !matches!(intent.focus, DiagnosticFocus::SourceRead { .. }) {
         return Err(locate_error!(integrity()));
     }
-    tx.execute(
-        "INSERT OR IGNORE INTO diagnostic_pins VALUES(?1,?2)",
-        params![owner(&intent.key()?)?, result.observation_id],
-    )
-    .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
-    Ok(())
+    capture_journal::pin(tx, &owner(&intent.key()?)?, &result.observation_id)
 }
 
 impl CaptureStore {
@@ -49,57 +44,29 @@ impl CaptureStore {
         let query_limit = expected
             .len()
             .checked_add(1)
-            .and_then(|limit| i64::try_from(limit).ok())
+            .and_then(|limit| u32::try_from(limit).ok())
             .ok_or_else(|| locate_error!(integrity()))?;
         self.journal.with_tx(|transaction| {
-            let parents = {
-                let mut query = transaction
-                    .prepare("SELECT observation_id FROM diagnostic_pins WHERE owner=?1 LIMIT ?2")
-                    .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
-                query
-                    .query_map(params![owner, query_limit], |row| row.get::<_, String>(0))
-                    .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?
-                    .collect::<rusqlite::Result<BTreeSet<_>>>()
-                    .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?
-            };
+            let parents = pins::targets(transaction, &owner, None, query_limit)?.into_iter().collect::<BTreeSet<_>>();
             if !parents.is_empty() {
                 if parents == expected {
                     return Ok(());
                 }
                 return Err(locate_error!(integrity()));
             }
-            let pins: u32 = transaction
-                .query_row(
-                    "SELECT count(DISTINCT owner) FROM diagnostic_pins WHERE owner LIKE 'investigation:%'",
-                    [],
-                    |row| row.get(0),
-                )
-                .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
-            if pins >= MAX_DIAGNOSTIC_EPISODES as u32 {
+            if pins::count_owners(transaction, OWNER_PREFIX)? >= MAX_DIAGNOSTIC_EPISODES as u32 {
                 return Err(locate_error!(problem(OutboxProblem::Capacity)));
             }
             for parent in expected {
-                transaction
-                    .execute("INSERT INTO diagnostic_pins VALUES(?1,?2)", params![owner, parent])
-                    .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
+                pins::pin_new(transaction, &owner, &parent)?;
             }
             Ok(())
         })
     }
 
     pub(super) fn investigation_parent_keys(&self) -> Result<Vec<String>> {
-        let owners = self.journal.with_conn(|conn| {
-            let mut query = conn
-                .prepare(
-                    "SELECT DISTINCT owner FROM diagnostic_pins WHERE owner LIKE 'investigation:%' ORDER BY owner LIMIT ?1",
-                )
-                .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
-            query
-                .query_map([(MAX_DIAGNOSTIC_EPISODES + 1) as u32], |row| row.get::<_, String>(0))
-                .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?
-                .collect::<rusqlite::Result<Vec<_>>>()
-                .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))
-        })?;
+        let owners =
+            self.journal.with_conn(|conn| pins::owners(conn, OWNER_PREFIX, (MAX_DIAGNOSTIC_EPISODES + 1) as u32))?;
         if owners.len() > MAX_DIAGNOSTIC_EPISODES {
             return Err(locate_error!(problem(OutboxProblem::Capacity)));
         }
@@ -118,10 +85,6 @@ impl CaptureStore {
 
     pub(super) fn release_investigation_parent(&mut self, key: &str) -> Result<()> {
         let owner = owner(key)?;
-        self.journal.with_conn(|conn| {
-            conn.execute("DELETE FROM diagnostic_pins WHERE owner=?1", [&owner])
-                .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
-            Ok(())
-        })
+        self.journal.with_tx(|tx| capture_journal::unpin_owner(tx, &owner))
     }
 }

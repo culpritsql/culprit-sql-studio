@@ -1,6 +1,6 @@
 //! Bind the portable retained-analysis entry to the workspace’s concrete evidence and report adapter.
 #[cfg(feature = "collector")]
-use culprit_collector_host::synthesis::{SynthesisInput, Synthesizer};
+use culprit_collector_host::synthesis::{SynthesisCapture, SynthesisInput, Synthesizer};
 use culprit_core::evidence::EvidenceCapture;
 use culprit_core::evidence::NativeProjection;
 #[cfg(not(test))]
@@ -47,12 +47,8 @@ impl ChecksSynthesizer {
         recorded_at: &str,
         display: &DerivedDisplayContext,
     ) -> Result<DerivedDiagnosis> {
-        synthesis::synthesize_captures_in(primary, context, EvidenceCapture::verified_original, |originals| {
-            let borrowed = originals
-                .iter()
-                .map(|original| original as &dyn OriginalProjection<NativeProjection>)
-                .collect::<Vec<_>>();
-            self.analyze_originals(&borrowed, recorded_at, display, Vec::new())
+        synthesis::replay_captures_in(primary, context, EvidenceCapture::verified_original, |originals| {
+            self.analyze_originals(originals, recorded_at, display, Vec::new())
         })
     }
 
@@ -92,10 +88,10 @@ impl Synthesizer for ChecksSynthesizer {
         self.rules_version()
     }
     fn synthesize(&self, input: &SynthesisInput) -> Result<DerivedDiagnosis> {
-        let originals = input.captures().map(|capture| capture.verified_original()).collect::<Result<Vec<_>>>()?;
-        let borrowed =
-            originals.iter().map(|original| original as &dyn OriginalProjection<NativeProjection>).collect::<Vec<_>>();
-        self.analyze_originals(&borrowed, input.recorded_at(), input.display(), input.derived_context_issues())
+        let context = input.context().iter().collect::<Vec<_>>();
+        synthesis::replay_captures_in(input.primary(), &context, SynthesisCapture::verified_original, |originals| {
+            self.analyze_originals(originals, input.recorded_at(), input.display(), input.derived_context_issues())
+        })
     }
 }
 

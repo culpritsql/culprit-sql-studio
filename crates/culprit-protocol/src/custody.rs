@@ -467,7 +467,7 @@ impl DiagnosticEvidenceRef {
     }
 }
 
-fn digest_value(value: &impl Serialize) -> Result<String> {
+pub(super) fn digest_value(value: &impl Serialize) -> Result<String> {
     serde_json::to_vec(value).map(|bytes| digest(&bytes)).map_err(|_| culprit_model::locate_error!(invalid()))
 }
 fn invalid() -> Error {

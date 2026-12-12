@@ -112,10 +112,9 @@ impl OutboxExtensions for CollectorExtensions {
         tx: &Transaction<'_>,
         capture: &Capture,
         validated: &ValidatedCapture,
-        total_metadata_bytes: MetadataBytesFn,
     ) -> Result<()> {
         synthesis::store::pin_diagnostic_history_for_commit(tx, capture, validated)?;
-        diagnostics::store::journal::prepare_commit(tx, capture, validated, total_metadata_bytes)?;
+        diagnostics::store::journal::prepare_commit(tx, capture, validated)?;
         synthesis::store::output::complete_output(tx, validated)?;
         synthesis::store::automatic::committed(tx, capture, validated)?;
         Ok(())
@@ -123,7 +122,7 @@ impl OutboxExtensions for CollectorExtensions {
 
     fn on_capture_archived(&self, tx: &Transaction<'_>, capture: &Capture) -> Result<()> {
         diagnostics::store::retirement::archived_capture(tx, capture)?;
-        synthesis::store::automatic::archived(tx, &capture.identity.observation_id)?;
+        synthesis::store::archived(tx, &capture.identity.observation_id)?;
         Ok(())
     }
 
@@ -132,7 +131,7 @@ impl OutboxExtensions for CollectorExtensions {
     }
 
     fn on_before_remove(&self, tx: &Transaction<'_>, observation_id: &str) -> Result<()> {
-        synthesis::store::automatic::before_remove(tx, observation_id)
+        synthesis::store::before_remove(tx, observation_id)
     }
 
     fn on_after_remove(&self, tx: &Transaction<'_>) -> Result<()> {

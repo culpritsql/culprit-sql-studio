@@ -26,10 +26,10 @@ async fn both_cli_histories_retain_original_scope_sources_and_clocks_through_off
         ("--cdc-capture", cdc_evidence(CdcCase::PartialErrors)),
         ("--change-feed-capture", change_feed_evidence(ChangeFeedCase::NativeNulls)),
     ] {
-        let mut fixture = LocalCaptureFixture::snapshot(source.clone(), rows).await;
-        drop(fixture.outbox.take());
         let calls = Arc::new(AtomicUsize::new(0));
-        let workspace = workspace(&fixture, calls.clone(), None);
+        let (_home, workspace) = workspace(calls.clone(), None);
+        let mut fixture = snapshot_on(&workspace, source.clone(), rows).await;
+        drop(fixture.outbox.take());
         let parsed = args(&[
             "--evidence-outbox",
             fixture.directory.to_str().unwrap(),
@@ -106,9 +106,9 @@ async fn cancelled_history_intake_never_enters_the_normal_scan_factory() {
         (ScanAttachment::CHANGE_DATA_CAPTURE, cdc_evidence(CdcCase::ErrorAndProgress)),
         (ScanAttachment::CHANGE_FEED, change_feed_evidence(ChangeFeedCase::ProgressAndError)),
     ] {
-        let fixture = LocalCaptureFixture::snapshot(source, rows).await;
         let calls = Arc::new(AtomicUsize::new(0));
-        let workspace = workspace(&fixture, calls.clone(), None);
+        let (_home, workspace) = workspace(calls.clone(), None);
+        let fixture = snapshot_on(&workspace, source, rows).await;
         let reader = OutboxLocalCaptureReader::delivery(
             fixture.outbox.as_ref().unwrap().delivery(),
             CompletedCaptureBudget::default(),

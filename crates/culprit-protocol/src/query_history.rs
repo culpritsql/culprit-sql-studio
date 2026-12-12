@@ -1,0 +1,71 @@
+//! Immutable source metadata for a query history interval.
+use std::collections::{BTreeMap, BTreeSet};
+
+use culprit_model::{
+    identity::{MAX_NATIVE_QUALIFIERS, native_properties_valid},
+    time::TelemetryInterval,
+};
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
+
+use crate::{
+    NativeReadContext,
+    runtime_population::{MAX_QUERY_HISTORY_DIMENSION_VALUES, NativeRuntimePopulationCatalog},
+    valid_key,
+    wait_semantics::QueryWaitSemantics,
+};
+
+mod completion;
+mod populations;
+#[cfg(test)]
+mod tests;
+pub use populations::{QueryExecutionPopulation, QueryHistoryPopulationBinding, QueryHistoryPopulationBindingEntry};
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model)]
+pub struct QueryHistoryDescription {
+    pub interval: TelemetryInterval,
+    /// Actual native acquisition owner, independent of the data namespace and historical execution populations.
+    /// None means the source did not acquire this capability; it never authorizes member-local work.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub acquisition_owner: Option<Box<NativeReadContext>>,
+    /// Native execution groups available at capture time, independent of the connected physical compute member.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub population_catalog: Option<NativeRuntimePopulationCatalog>,
+    /// Explicit source-owned membership, independent of opaque native qualifier names and comparison cohorts.
+    pub population_binding: QueryHistoryPopulationBinding,
+    /// Source-owned native wait meaning frozen with this capture. None establishes neither a vocabulary nor zero waits.
+    pub waits: Option<QueryWaitSemantics>,
+    /// Dimensions required on every native measurement, with the admissible values observed by the source.
+    pub dimensions: BTreeMap<String, Vec<String>>,
+    /// Audit facts interpreted by the native adapter, never by common collection or delivery policy.
+    pub native_properties: BTreeMap<String, String>,
+}
+
+impl QueryHistoryDescription {
+    pub fn is_valid(&self) -> bool {
+        valid_key(&self.interval.native_id)
+            && self.acquisition_owner.as_ref().is_none_or(|owner| {
+                owner.has_qualified_local_owner()
+                    && owner.target.database().is_some()
+                    && owner.database_writable.is_some()
+            })
+            && self.population_binding.is_valid(self.population_catalog.as_ref(), &self.dimensions)
+            && self.population_catalog.as_ref().is_none_or(|catalog| {
+                catalog.membership.matches_window(Some(&self.interval.from), Some(&self.interval.until))
+            })
+            && self.waits.as_ref().is_none_or(QueryWaitSemantics::is_valid)
+            && self.dimensions.len() <= MAX_NATIVE_QUALIFIERS
+            && native_properties_valid(&self.native_properties)
+            && self.dimensions.iter().all(|(name, values)| {
+                let unique = values.iter().collect::<BTreeSet<_>>();
+                valid_key(name)
+                    && !values.is_empty()
+                    && values.len() <= MAX_QUERY_HISTORY_DIMENSION_VALUES
+                    && unique.len() == values.len()
+                    && values.iter().all(|value| valid_key(value))
+            })
+    }
+}

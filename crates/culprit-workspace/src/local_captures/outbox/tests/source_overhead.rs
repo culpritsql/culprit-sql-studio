@@ -119,6 +119,7 @@ async fn allocation_without_manifest_is_typed_unavailable_not_a_borrowed_clock_o
         .analyze(LocalCaptureByIdRequest {
             connection: "local-evidence",
             connection_id: "local-evidence",
+            generation: None,
             observation_id: &id,
             analysis: LocalCaptureAnalysisKind::SourceOverhead,
             operation: guard.handle(),
@@ -162,6 +163,54 @@ async fn cancellation_at_projection_withdraws_publication_and_keeps_the_same_gat
     assert_eq!(reader.readers.available_permits(), 1);
     let status = fixture.outbox.as_ref().unwrap().status(10, None).await.unwrap();
     assert_eq!(status.ready, 0);
+}
+
+#[tokio::test]
+async fn a_matching_manifest_digest_without_the_saved_binding_cannot_authorize_a_scan() {
+    let roster = Arc::new(culprit_portable_roster::builtin_roster());
+    let home = tempfile::tempdir().unwrap();
+    let ws = crate::Workspace::open_in(home.path(), roster.clone());
+    ws.add_connection_in(crate::NewConnection {
+        name: "shop".into(),
+        input: "mssql://reader@fixture.example.test/orders".into(),
+        auth: Some(culprit_core::AuthKind::PASSWORD),
+        ..Default::default()
+    })
+    .unwrap();
+    let grant = ws.agent_read("shop").unwrap();
+    let saved = grant.local_capture_route();
+    let mut fixture = LocalCaptureFixture::source_acquisition_on(
+        "shop",
+        SourceAcquisitionCase::Complete,
+        Some(CaptureRoute { id: saved.id, generation: saved.generation }),
+    )
+    .await;
+    drop(fixture.outbox.take());
+    let scan = ws.capture_local_scan("shop", crate::ScanAttachment::SOURCE_OVERHEAD).unwrap();
+    let reader = OutboxLocalCaptureReader::directory(fixture.directory.clone(), Default::default(), roster).unwrap();
+    let id = &fixture.manifest.capture.observation_id;
+    let guard = OperationGuard::new(reader.timeout()).unwrap();
+    let valid = reader.analyze(scan.request(id, guard.handle())).await.unwrap();
+    assert_eq!(valid.saved_id(), saved.id);
+
+    // Keep the journal digest consistent with the bytes. The missing saved association is the refusal.
+    let path = fixture.capture_directory.join("manifest.json");
+    let mut manifest: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    assert!(manifest.as_object_mut().unwrap().remove("local_saved_binding").is_some());
+    let bytes = serde_json::to_vec(&manifest).unwrap();
+    std::fs::write(&path, &bytes).unwrap();
+    let database = rusqlite::Connection::open(fixture.directory.join("journal.sqlite3")).unwrap();
+    let rows = database
+        .execute(
+            "UPDATE captures SET manifest_sha = ?1 WHERE observation_id = ?2",
+            rusqlite::params![culprit_core::telemetry::digest(&bytes), id],
+        )
+        .unwrap();
+    assert_eq!(rows, 1);
+    drop(database);
+    let guard = OperationGuard::new(reader.timeout()).unwrap();
+    assert!(reader.analyze(scan.request(id, guard.handle())).await.is_err());
+    assert!(ws.report_history("shop").unwrap().is_empty());
 }
 
 #[tokio::test]
@@ -234,6 +283,7 @@ async fn source_overhead_checked_invariant_refuses_complete_without_engine_misma
                 .analyze(LocalCaptureByIdRequest {
                     connection: "local-evidence",
                     connection_id: "local-evidence",
+                    generation: None,
                     observation_id: &id,
                     analysis: LocalCaptureAnalysisKind::SourceOverhead,
                     operation: guard.handle(),
@@ -246,7 +296,7 @@ async fn source_overhead_checked_invariant_refuses_complete_without_engine_misma
 
     // -------------------------------------------------------------------------
     // Case 2: Complete capture with Some(MSSQL) engine refused on a POSTGRES route
-    // (scan_with_captured_evidence and LocalCaptureScan::attach).
+    // Confirm both scan attachment and direct analysis on the same restricted route.
     // -------------------------------------------------------------------------
     {
         let home = tempfile::tempdir().unwrap();
@@ -276,16 +326,7 @@ async fn source_overhead_checked_invariant_refuses_complete_without_engine_misma
         )
         .unwrap();
         let guard = OperationGuard::new(local_reader.timeout()).unwrap();
-        let by_id = local_reader
-            .analyze(LocalCaptureByIdRequest {
-                connection: "pg-route",
-                connection_id: &stored_id,
-                observation_id: id,
-                analysis: LocalCaptureAnalysisKind::SourceOverhead,
-                operation: guard.handle(),
-            })
-            .await
-            .unwrap();
+        let by_id = local_reader.analyze(scan_route.request(id, guard.handle())).await.unwrap();
         let err = scan_route
             .attach(&SnapshotOptions::default(), None, by_id, ProviderOperationObservation::unobserved())
             .await
@@ -300,29 +341,18 @@ async fn source_overhead_checked_invariant_refuses_complete_without_engine_misma
         )
         .unwrap();
         let guard = OperationGuard::new(reader.timeout()).unwrap();
-        let LocalCapturedAnalysis::SourceOverhead(captured) = reader
-            .analyze(LocalCaptureRequest {
-                route: Some(LocalCaptureRoute { id: &stored_id, generation: cap_route.generation }),
-                connection: "pg-route",
-                observation_id: id,
-                analysis: LocalCaptureAnalysisKind::SourceOverhead,
-                operation: guard.handle(),
-            })
-            .await
-            .unwrap()
-        else {
-            panic!("expected SourceOverhead")
-        };
         let err = ws
-            .scan_with_captured_evidence(
-                "pg-route",
-                &SnapshotOptions::default(),
-                None,
-                crate::CapturedEvidenceInput::SourceOverhead(*captured),
-                ProviderOperationObservation::unobserved(),
+            .analyze_local_capture(
+                &reader,
+                LocalCaptureRequest {
+                    route: Some(LocalCaptureRoute { id: &stored_id, generation: cap_route.generation }),
+                    connection: "pg-route",
+                    observation_id: id,
+                    analysis: LocalCaptureAnalysisKind::SourceOverhead,
+                    operation: guard.handle(),
+                },
             )
             .await
-            .and_then(|call| call.into_result())
             .unwrap_err();
         assert_eq!(err.detail, Some(ErrorDetail::Delivery(DeliveryProblem::InvalidContract)));
     }
@@ -389,6 +419,7 @@ async fn source_overhead_checked_invariant_refuses_complete_without_engine_misma
             .analyze(LocalCaptureByIdRequest {
                 connection: "conn-a",
                 connection_id: &id_a,
+                generation: Some(&gen_a_v1),
                 observation_id: &obs_a,
                 analysis: LocalCaptureAnalysisKind::SourceOverhead,
                 operation: guard.handle(),
@@ -425,6 +456,7 @@ async fn source_overhead_checked_invariant_refuses_complete_without_engine_misma
             .analyze(LocalCaptureByIdRequest {
                 connection: "conn-a",
                 connection_id: &id_a,
+                generation: Some(&gen_a_v1),
                 observation_id: &obs_a,
                 analysis: LocalCaptureAnalysisKind::SourceOverhead,
                 operation: guard.handle(),
@@ -446,7 +478,7 @@ async fn source_overhead_checked_invariant_refuses_complete_without_engine_misma
 
     // -------------------------------------------------------------------------
     // Case 4: Unsealed (Provisional) and missing-manifest (Unavailable) SourceOverhead
-    // captures are refused on attachment (LocalCaptureScan::attach & scan_with_captured_evidence).
+    // captures are refused by a scoped read. A by-id historical read cannot bypass the refusal.
     // -------------------------------------------------------------------------
     {
         let root = tempfile::tempdir().unwrap();
@@ -479,7 +511,7 @@ async fn source_overhead_checked_invariant_refuses_complete_without_engine_misma
             .unwrap();
         let obs_id = lease.identity().observation_id.clone();
 
-        // Missing-manifest allocation -> LocalSourceOverhead Unavailable -> refused on scan_with_captured_evidence & attach.
+        // Missing-manifest allocation is inspectable by id, but cannot supply a scan.
         let local_reader =
             OutboxLocalCaptureReader::delivery(delivery, Default::default(), full_roster.clone()).unwrap();
         let guard = OperationGuard::new(local_reader.timeout()).unwrap();
@@ -487,6 +519,7 @@ async fn source_overhead_checked_invariant_refuses_complete_without_engine_misma
             .analyze(LocalCaptureByIdRequest {
                 connection: "provisional-conn",
                 connection_id: cap_route.id,
+                generation: None,
                 observation_id: &obs_id,
                 analysis: LocalCaptureAnalysisKind::SourceOverhead,
                 operation: guard.handle(),
@@ -502,35 +535,10 @@ async fn source_overhead_checked_invariant_refuses_complete_without_engine_misma
         assert_eq!(err.detail, Some(ErrorDetail::Delivery(DeliveryProblem::InvalidContract)));
 
         let guard = OperationGuard::new(local_reader.timeout()).unwrap();
-        let LocalCapturedAnalysis::SourceOverhead(unavailable_so) = local_reader
-            .analyze(LocalCaptureByIdRequest {
-                connection: "provisional-conn",
-                connection_id: cap_route.id,
-                observation_id: &obs_id,
-                analysis: LocalCaptureAnalysisKind::SourceOverhead,
-                operation: guard.handle(),
-            })
-            .await
-            .unwrap()
-            .into_analysis()
-        else {
-            panic!("expected SourceOverhead")
-        };
-        let err = ws
-            .scan_with_captured_evidence(
-                "provisional-conn",
-                &SnapshotOptions::default(),
-                None,
-                crate::CapturedEvidenceInput::SourceOverhead(*unavailable_so),
-                ProviderOperationObservation::unobserved(),
-            )
-            .await
-            .and_then(|call| call.into_result())
-            .unwrap_err();
-        assert_eq!(
-            err.detail,
-            Some(ErrorDetail::Delivery(DeliveryProblem::InvalidContract)),
-            "scan_with_captured_evidence must refuse missing-manifest (Unavailable) SourceOverhead"
+        let scoped = ws.capture_local_scan("provisional-conn", crate::ScanAttachment::SOURCE_OVERHEAD).unwrap();
+        assert!(
+            local_reader.analyze(scoped.request(&obs_id, guard.handle())).await.is_err(),
+            "a missing manifest must refuse a generation-bound read"
         );
 
         // Now write a real unsealed (Provisional) manifest via PendingOpen while the lease is still open.
@@ -575,6 +583,7 @@ async fn source_overhead_checked_invariant_refuses_complete_without_engine_misma
                 .analyze(LocalCaptureByIdRequest {
                     connection: "provisional-conn",
                     connection_id: cap_route.id,
+                    generation: None,
                     observation_id: &obs_id,
                     analysis: LocalCaptureAnalysisKind::SourceOverhead,
                     operation: guard.handle(),
@@ -603,6 +612,7 @@ async fn source_overhead_checked_invariant_refuses_complete_without_engine_misma
                 .analyze(LocalCaptureByIdRequest {
                     connection: "provisional-conn",
                     connection_id: cap_route.id,
+                    generation: None,
                     observation_id: &obs_id,
                     analysis: LocalCaptureAnalysisKind::SourceOverhead,
                     operation: guard.handle(),
@@ -614,21 +624,10 @@ async fn source_overhead_checked_invariant_refuses_complete_without_engine_misma
                 panic!("expected SourceOverhead")
             };
             assert_eq!(provisional_so.original().unwrap().seal, SourceAcquisitionSeal::Provisional);
-            let err = ws
-                .scan_with_captured_evidence(
-                    "provisional-conn",
-                    &SnapshotOptions::default(),
-                    None,
-                    crate::CapturedEvidenceInput::SourceOverhead(*provisional_so),
-                    ProviderOperationObservation::unobserved(),
-                )
-                .await
-                .and_then(|call| call.into_result())
-                .unwrap_err();
-            assert_eq!(
-                err.detail,
-                Some(ErrorDetail::Delivery(DeliveryProblem::InvalidContract)),
-                "scan_with_captured_evidence must refuse unsealed (Provisional) SourceOverhead"
+            let guard = OperationGuard::new(local_reader.timeout()).unwrap();
+            assert!(
+                local_reader.analyze(scoped.request(&obs_id, guard.handle())).await.is_err(),
+                "a provisional manifest must refuse a generation-bound read"
             );
 
             cancellation.cancel();

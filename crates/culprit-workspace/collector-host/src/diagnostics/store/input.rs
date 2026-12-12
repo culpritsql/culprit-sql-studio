@@ -25,6 +25,26 @@ struct StoredDiagnosticInput {
     evidence_only: bool,
     investigation: Option<String>,
     charged_bytes: i64,
+    history_bytes: i64,
+}
+
+impl StoredDiagnosticInput {
+    /// A cached body augments the retained history witness, even if the body arrived from a different store.
+    fn metadata_charge(&self) -> Result<u64> {
+        let metadata = super::journal::input_metadata_charge(
+            &self.parent,
+            &self.source,
+            &self.connection,
+            self.investigation.as_deref(),
+        )?;
+        let charge = metadata
+            .checked_add(capture_journal::bytes_from_sql(self.history_bytes)?)
+            .ok_or_else(|| locate_error!(problem(OutboxProblem::Capacity)))?;
+        if charge != capture_journal::bytes_from_sql(self.charged_bytes)? {
+            return Err(locate_error!(integrity()));
+        }
+        Ok(charge)
+    }
 }
 
 struct StoredDiagnosticAcknowledgement {
@@ -165,25 +185,11 @@ impl CaptureStore {
         parent: &DiagnosticCaptureRef,
         max_count: u32,
     ) -> Result<Vec<DiagnosticReferenceRows>> {
-        let ids = self.journal.with_conn(|conn| {
-            let mut query = conn
-                .prepare(
-                    "SELECT observation_id FROM diagnostic_pins WHERE owner=?1 AND observation_id<>?2 ORDER BY observation_id LIMIT ?3",
-                )
-                .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
-            query
-                .query_map(
-                    params![
-                        format!("input:{}", parent.capture.observation_id),
-                        parent.capture.observation_id,
-                        max_count + 1
-                    ],
-                    |row| row.get::<_, String>(0),
-                )
-                .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?
-                .collect::<rusqlite::Result<Vec<_>>>()
-                .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))
-        })?;
+        let id = &parent.capture.observation_id;
+        let limit = max_count.checked_add(1).ok_or_else(|| locate_error!(integrity()))?;
+        let ids = self
+            .journal
+            .with_conn(|conn| capture_journal::pins::targets(conn, &format!("input:{id}"), Some(id), limit))?;
         if ids.len() > max_count as usize {
             return Err(locate_error!(integrity()));
         }
@@ -637,7 +643,9 @@ impl CaptureStore {
         }
         let existing: Option<StoredDiagnosticInput> = self.journal.with_conn(|conn| {
             conn.query_row(
-                "SELECT parent_json,source_json,restored_json,restored_sha,evidence_only,lineage_json,charged_bytes,connection FROM diagnostic_inputs WHERE observation_id=?1",
+                "SELECT parent_json,source_json,restored_json,restored_sha,evidence_only,lineage_json,charged_bytes,connection,
+                        coalesce(length(CAST(original_history_json AS BLOB)),0)
+                 FROM diagnostic_inputs WHERE observation_id=?1",
                 [&input.parent.capture.observation_id],
                 |row| Ok(StoredDiagnosticInput {
                     parent: row.get(0)?,
@@ -648,6 +656,7 @@ impl CaptureStore {
                     investigation: row.get(5)?,
                     charged_bytes: row.get(6)?,
                     connection: row.get(7)?,
+                    history_bytes: row.get(8)?,
                 }),
             )
             .optional()
@@ -665,21 +674,13 @@ impl CaptureStore {
                     return Err(locate_error!(integrity()));
                 }
                 if installation == InputInstallation::Pending && stored.evidence_only {
-                    self.journal.with_tx(|tx| {
+                    self.journal.with_accounted_tx(|tx| {
                         tx.execute(
                             "UPDATE diagnostic_inputs SET acknowledged=0,evidence_only=0 WHERE observation_id=?1",
                             [&input.parent.capture.observation_id],
                         )
                         .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
-                        tx.execute(
-                            "INSERT OR IGNORE INTO diagnostic_pins VALUES(?1,?2)",
-                            params![
-                                format!("input:{}", input.parent.capture.observation_id),
-                                input.parent.capture.observation_id
-                            ],
-                        )
-                        .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
-                        pin_restored_focus(tx, &input)
+                        pin_restored_input(tx, &input, installation)
                     })?;
                 }
                 return Ok(());
@@ -690,12 +691,7 @@ impl CaptureStore {
         let parent_json = encode(&input.parent)?;
         let source_json = encode(&input.source)?;
         let metadata_charge = match &existing {
-            Some(stored) => super::journal::input_metadata_charge(
-                &stored.parent,
-                &stored.source,
-                &stored.connection,
-                stored.investigation.as_deref(),
-            )?,
+            Some(stored) => stored.metadata_charge()?,
             None => super::journal::input_metadata_charge(
                 &parent_json,
                 &source_json,
@@ -706,18 +702,7 @@ impl CaptureStore {
         let charge = metadata_charge
             .checked_add(encoded.len() as u64)
             .ok_or_else(|| locate_error!(problem(OutboxProblem::Capacity)))?;
-        let previous_charge = existing
-            .as_ref()
-            .map(|stored| capture_journal::bytes_from_sql(stored.charged_bytes))
-            .transpose()?
-            .unwrap_or(0);
-        let additional_charge = charge.checked_sub(previous_charge).ok_or_else(|| locate_error!(integrity()))?;
-        let status = self.journal.status(1, None)?;
-        if status.charged_bytes.checked_add(additional_charge).is_none_or(|total| total > self.journal.limits.max_bytes)
-        {
-            return Err(locate_error!(problem(OutboxProblem::Capacity)));
-        }
-        self.journal.with_tx(|tx| {
+        self.journal.with_accounted_tx(|tx| {
             if existing.is_some() {
                 tx.execute(
                     "UPDATE diagnostic_inputs SET restored_json=?1,charged_bytes=?2,restored_sha=?4 WHERE observation_id=?3",
@@ -749,42 +734,39 @@ impl CaptureStore {
                 )
                 .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
             }
-            tx.execute(
-                "INSERT OR IGNORE INTO diagnostic_pins SELECT ?1,?2 WHERE EXISTS(SELECT 1 FROM diagnostic_inputs WHERE observation_id=?2 AND acknowledged=0)",
-                params![format!("input:{}", input.parent.capture.observation_id), input.parent.capture.observation_id],
-            )
-            .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
-            if installation == InputInstallation::Pending {
-                pin_restored_focus(tx, &input)?;
-            }
-            Ok(())
+            pin_restored_input(tx, &input, installation)
         })
     }
 }
 
-fn pin_restored_focus(tx: &Transaction<'_>, input: &RestoredInput) -> Result<()> {
-    if let Some(activity) = input.source.observation.page_wait_targets().and_then(|capture| capture.original_activity) {
-        tx.execute(
-            "INSERT OR IGNORE INTO diagnostic_pins SELECT ?1,?2 WHERE EXISTS(SELECT 1 FROM diagnostic_inputs WHERE observation_id=?3 AND acknowledged=0)",
-            params![format!("focus:{}",input.parent.capture.observation_id),activity.capture.observation_id,input.parent.capture.observation_id],
-        ).map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
+fn pin_restored_input(tx: &Transaction<'_>, input: &RestoredInput, installation: InputInstallation) -> Result<()> {
+    let id = &input.parent.capture.observation_id;
+    let acknowledged: bool = tx
+        .query_row("SELECT acknowledged FROM diagnostic_inputs WHERE observation_id=?1", [id], |row| row.get(0))
+        .map_err(|error| journal_failure(locate_error!(storage()), &error))?;
+    if acknowledged {
+        return Ok(());
     }
-    let saved_focus = investigation_intent(&input.source, input.investigation.as_ref())?.map(|intent| intent.focus);
-    if let Some(focus) = saved_focus.or_else(|| input.source.observation.diagnostic_focus()) {
-        let captures = focus.references().map(|reference| &reference.capture.observation_id).collect::<BTreeSet<_>>();
-        for capture in captures {
-            tx.execute(
-                "INSERT OR IGNORE INTO diagnostic_pins SELECT ?1,?2 WHERE EXISTS(SELECT 1 FROM diagnostic_inputs WHERE observation_id=?3 AND acknowledged=0)",
-                params![format!("focus:{}",input.parent.capture.observation_id),capture,input.parent.capture.observation_id],
-            ).map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
+    capture_journal::pin(tx, &format!("input:{id}"), id)?;
+    if installation != InputInstallation::Pending {
+        return Ok(());
+    }
+
+    let owner = format!("focus:{id}");
+    if let Some(activity) = input.source.observation.page_wait_targets().and_then(|capture| capture.original_activity) {
+        capture_journal::pin(tx, &owner, &activity.capture.observation_id)?;
+    }
+    let focus = if let Some(intent) = investigation_intent(&input.source, input.investigation.as_ref())? {
+        if let DiagnosticExecutionBinding::Shared { owner: shared } = &intent.execution {
+            capture_journal::pin(tx, &owner, &shared.capture.observation_id)?;
         }
-        if let Some(intent) = investigation_intent(&input.source, input.investigation.as_ref())?
-            && let DiagnosticExecutionBinding::Shared { owner } = &intent.execution
-        {
-            tx.execute(
-                "INSERT OR IGNORE INTO diagnostic_pins SELECT ?1,?2 WHERE EXISTS(SELECT 1 FROM diagnostic_inputs WHERE observation_id=?3 AND acknowledged=0)",
-                params![format!("focus:{}",input.parent.capture.observation_id),owner.capture.observation_id,input.parent.capture.observation_id],
-            ).map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
+        Some(intent.focus)
+    } else {
+        input.source.observation.diagnostic_focus()
+    };
+    if let Some(focus) = focus {
+        for reference in focus.references() {
+            capture_journal::pin(tx, &owner, &reference.capture.observation_id)?;
         }
     }
     Ok(())
@@ -847,23 +829,7 @@ impl CaptureStore {
                 std::cmp::Ordering::Greater => {}
             }
         }
-        self.journal.with_tx(|tx| {
-            tx.execute(
-                "INSERT INTO diagnostic_heads VALUES(?1,?2,?3,?4,?5) ON CONFLICT(controller_key) DO UPDATE SET controller_version=excluded.controller_version,observation_id=excluded.observation_id,checkpoint_json=excluded.checkpoint_json,capture_json=excluded.capture_json",
-                params![key, checkpoint.controller_version, reference.capture.observation_id, encode(&checkpoint)?, encode(&reference)?],
-            )
-            .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
-            tx.execute("DELETE FROM diagnostic_episodes WHERE controller_key=?1", [&key])
-                .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
-            for episode in &checkpoint.episodes {
-                tx.execute(
-                    "INSERT INTO diagnostic_episodes VALUES(?1,?2,?3,?4)",
-                    params![key, episode.id, episode.revision, encode(episode)?],
-                )
-                .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
-            }
-            Ok(())
-        })
+        self.journal.with_accounted_tx(|tx| super::journal::replace_checkpoint(tx, &key, &checkpoint, &reference))
     }
 }
 

@@ -101,6 +101,20 @@ pub const READ: DeclaredRead<SuspectPages, SuspectPagesSection> = DeclaredRead {
     share: share_section,
 };
 
+/// The selected capture source and dataset identify the same declared read.
+/// A foreign owner or a partial match must not fall through to a registered extension.
+pub fn owns_retained_read(key: &culprit_protocol::MeaningKey) -> Result<bool> {
+    let source = key.source.as_str() == CAPTURE_SOURCE;
+    let dataset = key.dataset == READ.recipe.id;
+    if !source && !dataset {
+        return Ok(false);
+    }
+    if !source || !dataset || key.owner != ID || key.stream != READ.recipe.stream {
+        return Err(culprit_model::locate_error!(culprit_model::error_detail::DeliveryProblem::Integrity.error()));
+    }
+    Ok(true)
+}
+
 fn available(version: SqlServerVersion, route: ReadRoute) -> bool {
     match route {
         ReadRoute::Scan | ReadRoute::OptInScan => !version.is_azure_database(),

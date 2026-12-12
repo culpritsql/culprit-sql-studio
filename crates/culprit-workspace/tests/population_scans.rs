@@ -202,8 +202,27 @@ fn workspace(
 ) -> (tempfile::TempDir, Workspace, Arc<NativeState>) {
     let id = snapshots.requested.server.engine.clone();
     let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&id)).unwrap();
-    let owner = roster.require(&id).unwrap();
     let home = tempfile::tempdir().unwrap();
+    let roster = Arc::new(roster);
+    let workspace = Workspace::create_in(
+        home.path().join("workspace"),
+        roster.clone(),
+        Arc::new(culprit_workspace::secrets::Memory::default()),
+    )
+    .unwrap();
+    let (workspace, state) = install_native_provider(workspace, roster, snapshots, shutdown);
+    workspace.add_connection_in(crate::observed::fixture_reader("shop", &id)).unwrap();
+    (home, workspace, state)
+}
+
+fn install_native_provider(
+    workspace: Workspace,
+    roster: Arc<culprit_core::Roster>,
+    snapshots: PopulationSnapshots,
+    shutdown: SourceShutdown,
+) -> (Workspace, Arc<NativeState>) {
+    let id = snapshots.requested.server.engine.clone();
+    let owner = roster.require(&id).unwrap();
     let state = Arc::new(NativeState {
         owner,
         snapshots,
@@ -218,31 +237,24 @@ fn workspace(
         analyzed: Mutex::new(vec![]),
     });
     let source = state.clone();
-    let roster = Arc::new(roster);
-    let workspace = Workspace::create_in(
-        home.path().join("workspace"),
-        roster.clone(),
-        Arc::new(culprit_workspace::secrets::Memory::default()),
-    )
-    .unwrap()
-    .with_provider(
-        id.clone(),
-        ProviderRegistration::new(
+    let workspace = workspace
+        .with_provider(
             id.clone(),
-            Arc::new(move |_, _context| {
-                source.factories.fetch_add(1, Ordering::SeqCst);
-                source.active.fetch_add(1, Ordering::SeqCst);
-                Ok(Box::new(NativeProvider(source.clone())) as Box<dyn Provider>)
-            }),
-            culprit_workspace::ProviderConstructionPolicy::DeferredNativeWork,
-            vec![],
+            ProviderRegistration::new(
+                id.clone(),
+                Arc::new(move |_, _context| {
+                    source.factories.fetch_add(1, Ordering::SeqCst);
+                    source.active.fetch_add(1, Ordering::SeqCst);
+                    Ok(Box::new(NativeProvider(source.clone())) as Box<dyn Provider>)
+                }),
+                culprit_workspace::ProviderConstructionPolicy::DeferredNativeWork,
+                vec![],
+            )
+            .unwrap(),
         )
-        .unwrap(),
-    )
-    .unwrap()
-    .with_check(Arc::new(OwnerCheck { state: state.clone(), roster }));
-    workspace.add_connection_in(crate::observed::fixture_reader("shop", &id)).unwrap();
-    (home, workspace, state)
+        .unwrap()
+        .with_check(Arc::new(OwnerCheck { state: state.clone(), roster }));
+    (workspace, state)
 }
 
 #[tokio::test]

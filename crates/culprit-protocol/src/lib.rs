@@ -3,7 +3,7 @@
 mod statement_counters;
 pub use statement_counters::{StatementCounter, StatementCounterSample, StatementDistribution, StatementQueryMetrics};
 mod sample_history;
-pub use sample_history::SampleHistoryDescription;
+pub use sample_history::{SampleHistoryDescription, SampleHistoryHeader};
 
 pub mod activity;
 mod local_resource_scope;
@@ -22,6 +22,11 @@ mod archive_selector;
 mod budget;
 mod capture;
 mod capture_files;
+mod capture_headers;
+pub use capture_headers::{
+    ActivityCaptureHeader, FocusedSnapshotHeader, PagedCaptureHeader, SnapshotCaptureHeader, SnapshotCompletionHeader,
+    SourceReadHeader,
+};
 pub mod connection;
 mod event_history;
 pub use event_history::{DeadlockEvent, EventHistoryDescription};
@@ -34,6 +39,11 @@ mod counter_history;
 mod credentials;
 mod custody;
 mod delivery;
+mod diagnostic_capture;
+pub use diagnostic_capture::{
+    CheckpointEpisode, DiagnosticAnalysisStatus, DiagnosticCaptureDescription, DiagnosticCheckpoint,
+    DiagnosticCheckpointPart, DiagnosticLifecycle, DiagnosticScopeKey,
+};
 mod diagnostic_restore;
 mod file_feed;
 mod fleet_lifecycle;
@@ -43,6 +53,8 @@ pub use interactive_session::{
     Session, SessionActionOutcome, SessionActionTarget, SessionResourceUsage, SessionStatementContext,
 };
 mod native_read_sql;
+mod observation;
+pub use observation::{ObservedSample, ObservedSourceId};
 mod outbox;
 mod page_prerequisite;
 mod published_resources;
@@ -63,9 +75,16 @@ pub mod redact;
 pub use recorded_statement::RecordedStatement;
 mod retained_plan;
 pub use retained_plan::RetainedActualPlanRequest;
+mod query_history;
+pub use query_history::{
+    QueryExecutionPopulation, QueryHistoryDescription, QueryHistoryPopulationBinding,
+    QueryHistoryPopulationBindingEntry,
+};
 mod request;
 pub mod request_work;
 mod session;
+mod snapshot;
+pub use snapshot::{PagedSnapshotDescription, SnapshotStreams, StateSnapshotDescription, TelemetryCollection};
 mod stream;
 mod subject;
 pub mod synthesis_archived_advice;
@@ -120,8 +139,8 @@ pub use published_resources::*;
 pub use range_domain::{RangeDomain, StreamAdvance};
 pub use read_fingerprint::declared_read_fingerprint;
 pub use request::{
-    CollectionRequest, CollectionRequestFields, Dataset, DatasetFields, MAX_HISTORY_WINDOW_SECONDS, Selection,
-    SelectionFields,
+    CollectionRequest, CollectionRequestFields, Dataset, DatasetFields, MAX_HISTORY_WINDOW_SECONDS, RequestBinding,
+    Selection, SelectionFields, history_bounds,
 };
 pub use session::{SettledSession, SourceShutdown, confirm_shutdown};
 pub use stream::{TelemetrySemantics, TelemetryStream};
@@ -136,7 +155,7 @@ pub use subject::{READABLE_SECONDARY_RECOVERY_SOURCE, RetainedPointFamily};
 pub use synthesis_catalog::{CatalogCandidate, CatalogHeads};
 pub use synthesis_contract::{
     CollectedAnalysisRecord, CollectedEvidenceContext, MAX_SYNTHESIS_CAPTURES, MeaningKey, OperationalDomain,
-    OperationalMeaning, OperationalRows, OperationalWindow, ReportInput, ReportParts, SelectedOriginals,
+    OperationalMeaning, OperationalRows, OperationalWindow, ReportInput, ReportParts, RetainedRead, SelectedOriginals,
     SynthesisBackend, SynthesisRequest, assemble_report, verify_originals,
 };
 pub use warehouse_artifact::*;

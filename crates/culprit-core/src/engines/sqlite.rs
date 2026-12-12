@@ -8,7 +8,7 @@ use super::{
 
 use crate::analysis::DeclaredScanCheck;
 use crate::facts::sqlite::selected;
-use crate::retained_synthesis::collected_evidence::native_operations::CaptureRegistration;
+use crate::retained_synthesis::collected_evidence::native_operations::{CaptureRegistration, ReadProjection};
 use culprit_sqlite_knowledge::{checks, guidance};
 use culprit_sqlite_portable as portable;
 
@@ -43,10 +43,11 @@ pub(crate) static LOGGED_ERRORS_CHECK: DeclaredScanCheck = DeclaredScanCheck {
 
 pub(crate) const SQLITE_FILE_READ: CaptureRegistration = CaptureRegistration {
     claims: selected::claims,
-    projection: None,
-    catalog: Some(crate::retained_synthesis::collected_evidence::catalogs::project_sqlite_catalog),
-    catalog_section: Some(selected::catalog_section),
-    setting: Some(selected::project_setting),
+    meaning: ReadProjection::Catalog {
+        project: crate::retained_synthesis::collected_evidence::catalogs::project_sqlite_catalog,
+        section: selected::catalog_section,
+        setting: selected::project_setting,
+    },
     check_description: selected::check_description,
     check_record: selected::check_record,
     plain_records: true,
@@ -54,10 +55,7 @@ pub(crate) const SQLITE_FILE_READ: CaptureRegistration = CaptureRegistration {
 
 pub(crate) const SQLITE_WAL_READ: CaptureRegistration = CaptureRegistration {
     claims: selected::claims_operational,
-    projection: Some(&selected::WalProjection),
-    catalog: None,
-    catalog_section: None,
-    setting: None,
+    meaning: ReadProjection::Operational(&selected::WalProjection),
     ..SQLITE_FILE_READ
 };
 

@@ -18,7 +18,43 @@ struct StoredOutput {
     receipt: Option<String>,
 }
 
+fn enroll_output(
+    tx: &Transaction<'_>,
+    retry: Option<String>,
+    identity: &CaptureIdentity,
+    analysis_id: &str,
+    primary_id: &str,
+    output_digest: &str,
+) -> Result<()> {
+    if let Some(id) = retry {
+        let removed = tx
+            .execute("DELETE FROM synthesized_outputs WHERE observation_id=?1 AND result_json IS NULL", [id])
+            .map_err(|error| journal_failure(locate_error!(storage()), &error))?;
+        if removed != 1 {
+            return Err(locate_error!(integrity()));
+        }
+    }
+    tx.execute(
+        "INSERT INTO synthesized_outputs(analysis_id,primary_observation_id,observation_id,output_digest,result_json)
+         VALUES(?1,?2,?3,?4,NULL)",
+        params![analysis_id, primary_id, identity.observation_id, output_digest],
+    )
+    .map_err(|error| journal_failure(locate_error!(storage()), &error))?;
+    Ok(())
+}
+
 impl Files {
+    pub(super) fn synthesis_output_started(&self, primary: &str) -> Result<bool> {
+        self.journal.with_conn(|conn| {
+            conn.query_row(
+                "SELECT EXISTS(SELECT 1 FROM synthesized_outputs WHERE primary_observation_id=?1)",
+                [primary],
+                |row| row.get(0),
+            )
+            .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))
+        })
+    }
+
     pub(crate) fn commit_synthesized_output(
         &mut self,
         input: &SynthesisInput,
@@ -50,7 +86,7 @@ impl Files {
             .optional()
             .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))
         })?;
-        if let Some(stored) = stored {
+        let retry = if let Some(stored) = stored {
             if stored.output_digest != output_digest {
                 return Err(locate_error!(DeliveryProblem::Conflict.error()));
             }
@@ -65,12 +101,10 @@ impl Files {
             if matches!(capture.state, OutboxCaptureState::Ready | OutboxCaptureState::Capturing) {
                 return Err(locate_error!(problem(OutboxProblem::RecoveryRequired)));
             }
-            self.journal.with_conn(|conn| {
-                conn.execute("DELETE FROM synthesized_outputs WHERE analysis_id=?1", [&analysis_id])
-                    .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
-                Ok(())
-            })?;
-        }
+            Some(stored.observation_id)
+        } else {
+            None
+        };
         let request = CollectionRequest {
             subject: match &input.primary().source().target {
                 CollectionTarget::Database(_) => CollectionSubject::Database,
@@ -93,16 +127,12 @@ impl Files {
         let binding = self.inherited_binding(
             diagnosis.description.inputs.iter().map(|original| original.capture.capture.observation_id.clone()),
         )?;
-        let reservation = self.reserve_local_bound(input.primary().connection(), &request, binding.as_ref())?;
+        let primary_id = &input.primary().original().capture.observation_id;
+        let reservation =
+            self.reserve_local_bound(input.primary().connection(), &request, binding.as_ref(), |tx, identity| {
+                enroll_output(tx, retry, identity, &analysis_id, primary_id, &output_digest)
+            })?;
         let identity = reservation.entry.identity.clone();
-        self.journal.with_conn(|conn| {
-            conn.execute(
-                "INSERT INTO synthesized_outputs(analysis_id,primary_observation_id,observation_id,output_digest,result_json) VALUES(?1,?2,?3,?4,NULL)",
-                params![analysis_id, input.primary().original().capture.observation_id, identity.observation_id, output_digest],
-            )
-            .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
-            Ok(())
-        })?;
         let mut files = crate::record_verification::create_bound(
             self.capture_admission.clone(),
             &reservation.directory,
@@ -213,12 +243,38 @@ pub(crate) fn complete_output(tx: &Transaction<'_>, validated: &ValidatedCapture
     }
     // Existing archive-owned derived pins keep referenced originals until this diagnosis is archived.
     for input in &description.inputs {
-        tx.execute(
-            "INSERT OR IGNORE INTO diagnostic_pins(owner,observation_id) VALUES(?1,?2)",
-            params![format!("derived:{}", receipt.capture.observation_id), input.capture.capture.observation_id],
-        )
-        .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
+        capture_journal::pin(
+            tx,
+            &format!("derived:{}", receipt.capture.observation_id),
+            &input.capture.capture.observation_id,
+        )?;
     }
+    Ok(())
+}
+
+/// Once the primary is removed it cannot be re-enrolled. The one in-flight output still owns
+/// its replay receipt until the archive acknowledges that output.
+pub(super) fn retire_primary(tx: &Transaction<'_>, primary_id: &str) -> Result<()> {
+    let unfinished = capture_journal::selection::unfinished_id(tx)?;
+    tx.execute(
+        "DELETE FROM synthesized_outputs WHERE primary_observation_id=?1 AND observation_id IS NOT ?2",
+        params![primary_id, unfinished],
+    )
+    .map_err(|error| journal_failure(locate_error!(storage()), &error))?;
+    Ok(())
+}
+
+pub(super) fn primary_for_output(tx: &Transaction<'_>, output_id: &str) -> Result<Option<String>> {
+    tx.query_row("SELECT primary_observation_id FROM synthesized_outputs WHERE observation_id=?1", [output_id], |row| {
+        row.get(0)
+    })
+    .optional()
+    .map_err(|error| journal_failure(locate_error!(storage()), &error))
+}
+
+pub(super) fn retire_output(tx: &Transaction<'_>, output_id: &str) -> Result<()> {
+    tx.execute("DELETE FROM synthesized_outputs WHERE observation_id=?1", [output_id])
+        .map_err(|error| journal_failure(locate_error!(storage()), &error))?;
     Ok(())
 }
 

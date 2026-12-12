@@ -1,10 +1,8 @@
 //! Editable native page history is a retained snapshot, never a current integrity assessment or event feed.
 use super::{CollectionDescription, NativeReadContext, Result, SnapshotDataset};
 use crate::telemetry::MssqlDataset;
-use crate::telemetry::{CapturedOperationalRead, SourceObservation, StateSnapshotDescription};
+use crate::telemetry::{CapturedOperationalRead, StateSnapshotDescription};
 use crate::{Observation, ObservationBody, SourceState, observation::DeclaredSample};
-use culprit_model::UtcInstant;
-use culprit_mssql::read_contract;
 use culprit_mssql::suspect_pages::{READ, SuspectPageSample, SuspectPagesRead, SuspectPagesScope, validate_read};
 use culprit_protocol::CollectionStop;
 use culprit_protocol::{CapturedReadFields, CollectionDescriptionFields, ObservationFrame};
@@ -67,37 +65,24 @@ pub fn suspect_pages_header_is_valid(snapshot: &StateSnapshotDescription) -> boo
 }
 
 fn selected_description(source: &CollectionDescription) -> Result<CollectionDescriptionFields<SuspectPagesScope>> {
-    let SourceObservation::Snapshot {
-        snapshot,
-        header: None,
-        scope:
-            Some(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::SuspectPagesScope {
-                native_database,
-                database_writable,
-            })),
-    } = &source.observation
-    else {
-        return Err(invalid());
-    };
-    if source.source != SUSPECT_PAGES_CAPTURE || snapshot.dataset != SnapshotDataset::Mssql(MssqlDataset::SuspectPages)
-    {
+    if source.source != SUSPECT_PAGES_CAPTURE {
         return Err(invalid());
     }
-    Ok(CollectionDescriptionFields {
-        target: read_contract::target(&source.target)?,
-        partition: source.partition.clone(),
-        source: READ.source_id(),
-        continuity: source.continuity.clone(),
-        observation: ObservationFrame::Snapshot {
-            observed_from: UtcInstant::parse(&snapshot.observed_from)?,
-            observed_until: UtcInstant::parse(&snapshot.observed_until)?,
-            records: snapshot.records,
-            sources: snapshot.sources.clone(),
-        },
-        scope: SuspectPagesScope::Selected {
-            native_database: native_database.as_ref().clone(),
-            database_writable: *database_writable,
-        },
+    source.declared_snapshot(SnapshotDataset::Mssql(MssqlDataset::SuspectPages), |scope| {
+        let Some(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::SuspectPagesScope {
+            native_database,
+            database_writable,
+        })) = scope
+        else {
+            return Err(invalid());
+        };
+        Ok((
+            READ.source_id(),
+            SuspectPagesScope::Selected {
+                native_database: native_database.as_ref().clone(),
+                database_writable: *database_writable,
+            },
+        ))
     })
 }
 

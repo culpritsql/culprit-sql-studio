@@ -9,7 +9,6 @@ pub(crate) fn prepare_commit(
     tx: &Transaction<'_>,
     capture: &capture_journal::Capture,
     validated: &ValidatedCapture,
-    extension_metadata_bytes: crate::outbox::extensions::MetadataBytesFn,
 ) -> Result<()> {
     let source = validated.manifest.description.as_ref().ok_or_else(|| locate_error!(integrity()))?;
     let parent = DiagnosticCaptureRef {
@@ -39,32 +38,16 @@ pub(crate) fn prepare_commit(
     } else if capture.request.focus().is_some() {
         // A manual shared result has no controller step to consume it. Keep its original parent until this
         // immutable native result is archived, using the existing archive-owned pin release.
-        tx.execute(
-            "INSERT OR IGNORE INTO diagnostic_pins SELECT ?1,observation_id FROM diagnostic_pins WHERE owner=?2",
-            params![
-                format!("derived:{}", capture.identity.observation_id),
-                format!("focus:{}", capture.identity.observation_id)
-            ],
-        )
-        .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
-        tx.execute(
-            "DELETE FROM diagnostic_pins WHERE owner=?1",
-            [format!("focus:{}", capture.identity.observation_id)],
-        )
-        .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
+        let id = &capture.identity.observation_id;
+        capture_journal::pins::transfer(tx, &format!("focus:{id}"), &format!("derived:{id}"))?;
     }
     if capture.request.collection() == TelemetryCollection::Diagnostics {
-        complete_step(tx, capture, validated, extension_metadata_bytes)?;
+        complete_step(tx, capture, validated)?;
     }
     Ok(())
 }
 
-fn complete_step(
-    tx: &Transaction<'_>,
-    capture: &capture_journal::Capture,
-    validated: &ValidatedCapture,
-    extension_metadata_bytes: crate::outbox::extensions::MetadataBytesFn,
-) -> Result<()> {
+fn complete_step(tx: &Transaction<'_>, capture: &capture_journal::Capture, validated: &ValidatedCapture) -> Result<()> {
     let (input_id, scope, expected, update, update_digest): (String, String, Option<String>, String, String) = tx
         .query_row(
             "SELECT input_id,controller_key,expected_head,update_json,update_digest FROM diagnostic_steps WHERE observation_id=?1",
@@ -89,8 +72,7 @@ fn complete_step(
     }
     validate_transition(tx, &scope, &update)?;
     let head_owner = format!("head:{scope}");
-    tx.execute("DELETE FROM diagnostic_pins WHERE owner=?1", [&head_owner])
-        .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
+    capture_journal::unpin_owner(tx, &head_owner)?;
     for reference in checkpoint_references(checkpoint) {
         pin(tx, &head_owner, &reference.capture.observation_id)?;
     }
@@ -108,26 +90,10 @@ fn complete_step(
         manifest_sha256: validated.manifest_sha.clone(),
         source_scope_id: validated.range()?.scope_id,
     };
-    tx.execute("INSERT INTO diagnostic_heads VALUES(?1,?2,?3,?4,?5) ON CONFLICT(controller_key) DO UPDATE SET controller_version=excluded.controller_version,observation_id=excluded.observation_id,checkpoint_json=excluded.checkpoint_json,capture_json=excluded.capture_json",
-        params![scope,checkpoint.controller_version, capture.identity.observation_id, encode(checkpoint)?,encode(&result)?]).map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
-    tx.execute("DELETE FROM diagnostic_episodes WHERE controller_key=?1", [&scope])
-        .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
-    for episode in &checkpoint.episodes {
-        tx.execute(
-            "INSERT INTO diagnostic_episodes VALUES(?1,?2,?3,?4)",
-            params![scope, episode.id, episode.revision, encode(episode)?],
-        )
-        .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
-    }
+    replace_checkpoint(tx, &scope, checkpoint, &result)?;
     super::original_history::record_original_groups(tx, &capture.identity, &update.revisions)?;
     let derived_owner = format!("derived:{}", capture.identity.observation_id);
-    tx.execute(
-        "INSERT OR IGNORE INTO diagnostic_pins SELECT ?1,observation_id FROM diagnostic_pins WHERE owner=?2",
-        params![derived_owner, format!("original-history:{input_id}")],
-    )
-    .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
-    tx.execute("DELETE FROM diagnostic_pins WHERE owner=?1", [format!("original-history:{input_id}")])
-        .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
+    capture_journal::pins::transfer(tx, &format!("original-history:{input_id}"), &derived_owner)?;
     for revision in &update.revisions {
         for reference in [&revision.episode.first, &revision.episode.latest]
             .into_iter()
@@ -143,13 +109,7 @@ fn complete_step(
     for result in update.revisions.iter().flat_map(|revision| revision.episode.source_read_captures()) {
         pin(tx, &derived_owner, &result.capture.observation_id)?;
     }
-    tx.execute(
-        "INSERT OR IGNORE INTO diagnostic_pins SELECT ?1,observation_id FROM diagnostic_pins WHERE owner=?2",
-        params![derived_owner, format!("focus:{input_id}")],
-    )
-    .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
-    tx.execute("DELETE FROM diagnostic_pins WHERE owner=?1", [format!("focus:{input_id}")])
-        .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
+    capture_journal::pins::transfer(tx, &format!("focus:{input_id}"), &derived_owner)?;
     let acknowledged = tx
         .execute(
             "UPDATE diagnostic_inputs SET acknowledged=1,evidence_only=0 WHERE observation_id=?1 AND controller_version=?2",
@@ -159,24 +119,42 @@ fn complete_step(
     if acknowledged != 1 {
         return Err(locate_error!(integrity()));
     }
-    tx.execute("DELETE FROM diagnostic_pins WHERE owner=?1", [format!("input:{input_id}")])
-        .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
+    capture_journal::unpin_owner(tx, &format!("input:{input_id}"))?;
     tx.execute(
         "UPDATE diagnostic_steps SET result_json=?1 WHERE observation_id=?2",
         params![encode(&result)?, capture.identity.observation_id],
     )
     .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
-    let limits: OutboxLimits = tx
-        .query_row("SELECT limits_json FROM metadata", [], |row| row.get::<_, String>(0))
-        .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))
-        .and_then(|json| decode(&json))?;
-    let bytes = capture_journal::capture_bytes(tx)?
-        .checked_add(capture_journal::metadata_bytes_with(tx, extension_metadata_bytes)?)
-        .ok_or_else(|| locate_error!(problem(OutboxProblem::Capacity)))?;
-    if bytes > limits.max_bytes {
-        return Err(locate_error!(problem(OutboxProblem::Capacity)));
-    }
     super::retirement::compact(tx)
+}
+
+/// Live commits and cold recovery must atomically replace both copies of the active episode set.
+pub(super) fn replace_checkpoint(
+    tx: &Transaction<'_>,
+    scope: &str,
+    checkpoint: &DiagnosticCheckpoint,
+    receipt: &DiagnosticCaptureRef,
+) -> Result<()> {
+    if checkpoint.key()? != scope {
+        return Err(locate_error!(integrity()));
+    }
+    tx.execute(
+        "INSERT INTO diagnostic_heads VALUES(?1,?2,?3,?4,?5)
+         ON CONFLICT(controller_key) DO UPDATE SET controller_version=excluded.controller_version,
+           observation_id=excluded.observation_id,checkpoint_json=excluded.checkpoint_json,capture_json=excluded.capture_json",
+        params![scope, checkpoint.controller_version, receipt.capture.observation_id, encode(checkpoint)?, encode(receipt)?],
+    )
+    .map_err(|error| journal_failure(locate_error!(storage()), &error))?;
+    tx.execute("DELETE FROM diagnostic_episodes WHERE controller_key=?1", [scope])
+        .map_err(|error| journal_failure(locate_error!(storage()), &error))?;
+    for episode in &checkpoint.episodes {
+        tx.execute(
+            "INSERT INTO diagnostic_episodes VALUES(?1,?2,?3,?4)",
+            params![scope, episode.id, episode.revision, encode(episode)?],
+        )
+        .map_err(|error| journal_failure(locate_error!(storage()), &error))?;
+    }
+    Ok(())
 }
 
 pub(super) fn validate_transition(tx: &rusqlite::Connection, scope: &str, update: &DiagnosticUpdate) -> Result<()> {
@@ -298,7 +276,26 @@ pub(super) fn episode_references(episode: &DiagnosticEpisode) -> impl Iterator<I
             stage.focus.references().chain(answer.into_iter().flat_map(SourceReadAnswer::references))
         }))
 }
+/// Request and file bytes belong to the capture. These independent controller payloads can
+/// survive eviction of those files. SQLite measures their UTF-8 bytes without loading each body.
 pub(crate) fn charged_bytes(conn: &rusqlite::Connection) -> Result<u64> {
+    let payloads: i64 = conn
+        .query_row(
+            "SELECT
+           (SELECT coalesce(sum(octet_length(checkpoint_json)+octet_length(capture_json)),0) FROM diagnostic_heads)
+          +(SELECT coalesce(sum(octet_length(episode_json)),0) FROM diagnostic_episodes)
+          +(SELECT coalesce(sum(coalesce(octet_length(update_json),0)+coalesce(octet_length(result_json),0)),0)
+            FROM diagnostic_steps)",
+            [],
+            |row| row.get(0),
+        )
+        .map_err(|error| journal_failure(locate_error!(storage()), &error))?;
+    input_bytes(conn)?
+        .checked_add(capture_journal::bytes_from_sql(payloads)?)
+        .ok_or_else(|| locate_error!(problem(OutboxProblem::Capacity)))
+}
+
+pub(super) fn input_bytes(conn: &rusqlite::Connection) -> Result<u64> {
     let value: i64 = conn
         .query_row("SELECT (SELECT coalesce(sum(charged_bytes),0) FROM diagnostic_inputs)+(SELECT coalesce(sum(charged_bytes),0) FROM diagnostic_original_groups)", [], |row| row.get(0))
         .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;

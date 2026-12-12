@@ -3252,6 +3252,16 @@ COLLECTOR_HOST_CYCLE_MODULES = (
     "verified_original",
 )
 COLLECTOR_HOST_MODULE_CYCLE_CEILING = 0
+COLLECTOR_CAPTURE_TABLES = frozenset({
+    "metadata", "captures", "batches", "range_heads", "diagnostic_pins", "capture_discard", "file_feed_heads",
+})
+COLLECTOR_TABLE_REFERENCE = re.compile(
+    r"\b(?:FROM|JOIN|INTO|REFERENCES|UPDATE(?:\s+OR\s+\w+)?|TABLE(?:\s+IF\s+(?:NOT\s+)?EXISTS)?"
+    r"|CREATE\s+(?:UNIQUE\s+)?INDEX\s+(?:IF\s+NOT\s+EXISTS\s+)?\w+\s+ON"
+    r"|CREATE\s+(?:TEMP(?:ORARY)?\s+)?TRIGGER\b[^;]*?\bON)"
+    r"[\s(]+(?:(?:main|temp)\s*\.\s*)?(" + "|".join(sorted(COLLECTOR_CAPTURE_TABLES)) + r")\b",
+    re.I,
+)
 # Justified synchronous production exceptions outside crates/culprit-process/src:
 # 1. crates/culprit-cli/src/conn_cmd/password.rs: synchronous TTY `stty` inside Drop
 # 2. app/src-tauri/src/sign_in_page.rs: synchronous desktop browser opener (`open`/`explorer`/`xdg-open`)
@@ -4018,14 +4028,15 @@ def _load_collector_host_modules(crate):
     return loaded
 
 
-def collector_host_module_edges(root, rust):
+def collector_host_module_edges(root, rust, loaded=None):
     crate = root / "crates/culprit-workspace/collector-host"
     src = crate / "src"
     if not src.is_dir():
         if rust.strict:
             raise RuntimeError("missing ceiling input crates/culprit-workspace/collector-host/src")
         return {}
-    loaded = _load_collector_host_modules(crate)
+    if loaded is None:
+        loaded = _load_collector_host_modules(crate)
     if not loaded:
         if rust.strict:
             raise RuntimeError("missing ceiling input crates/culprit-workspace/collector-host/src/lib.rs")
@@ -4204,8 +4215,48 @@ def strongly_connected_cycles(edges):
     return sorted(cycles)
 
 
-def collector_host_cycle_ceilings(root, rust):
-    edges = collector_host_module_edges(root, rust)
+def _collector_sql_literals(code):
+    """Keep SQL strings and Rust literal concatenations with their source locations."""
+    if "concat" in code:
+        syntax = mask_tokens(code, literals=True)
+        ranges = []
+        for call in re.finditer(r"\bconcat\s*!\s*\(", syntax):
+            if ranges and call.start() < ranges[-1][1]:
+                continue
+            end = after_balanced(syntax, call.end(), PARENTHESES, "(")
+            pieces = RUST_TOKENS.finditer(code, call.end(), end)
+            yield call.start(), "".join(rust_ascii_string(piece[0]) for piece in pieces)
+            ranges.append((call.start(), end))
+        code = blank_ranges(code, ranges)
+    for token in RUST_TOKENS.finditer(code):
+        spelling = token[0].removeprefix("b")
+        if spelling.startswith(('"', 'r')):
+            yield token.start(), rust_ascii_string(spelling)
+
+
+def collector_host_capture_table_sites(root, loaded):
+    """Only outbox::repository and its children issue SQL against the shared capture tables."""
+    for path, code, module in loaded:
+        # The file body already contains inline modules. Unit-test-only fault injection was stripped by the loader.
+        if module.offset or module.name[:2] == ("outbox", "repository"):
+            continue
+        for offset, sql in _collector_sql_literals(without_doc_attributes(code)):
+            sql = sql.replace(r'\n', '\n').replace(r'\r', '\r').replace(r'\t', '\t').replace(r'\"', '"')
+            sql = re.sub(r"/\*.*?\*/|--[^\n]*|'(?:''|[^'])*'", lambda match: (
+                match[0] if match[0][1:-1].lower() in COLLECTOR_CAPTURE_TABLES else " "
+            ), sql, flags=re.S)
+            if not re.search(r"\b(?:SELECT|INSERT|REPLACE|DELETE|UPDATE|CREATE|DROP|ALTER|REFERENCES)\b"
+                             r"|^\s*(?:FROM|JOIN|LEFT JOIN)\b", sql, re.I):
+                continue
+            sql = re.sub(r"""["'`\[\]]""", "", sql)
+            for match in COLLECTOR_TABLE_REFERENCE.finditer(sql):
+                yield location(path.resolve().relative_to(root.resolve()), code, offset,
+                               f"{match[1].lower()} belongs to outbox::repository")
+
+
+def collector_host_ceilings(root, rust):
+    loaded = _load_collector_host_modules(root / "crates/culprit-workspace/collector-host")
+    edges = collector_host_module_edges(root, rust, loaded)
     sites = []
     for component in strongly_connected_cycles(edges):
         members = set(component)
@@ -4217,6 +4268,7 @@ def collector_host_cycle_ceilings(root, rust):
         ]
         sites.append(f"{' <-> '.join(component)} ({'; '.join(witnesses)})")
     yield "module cycle", "culprit-collector-host", COLLECTOR_HOST_MODULE_CYCLE_CEILING, sites
+    yield "capture table outside repository", "culprit-collector-host", 0, list(collector_host_capture_table_sites(root, loaded))
 
 
 def adapter_glob_ceilings(root):
@@ -4300,7 +4352,7 @@ def architecture_ceilings(root, rust=None):
             yield "foreign engine name", scope, 0, list(foundation_engine_sites(root, knowledge, rust, owner=owner))
     yield from core_namespace_ceilings(root)
     yield from adapter_glob_ceilings(root)
-    yield from collector_host_cycle_ceilings(root, rust)
+    yield from collector_host_ceilings(root, rust)
     yield "raw process spawn", "workspace", RAW_PROCESS_SPAWN_CEILING, raw_process_spawn_sites(root, rust)
     yield "core-cut bridge", "workspace", CORE_CUT_BRIDGE_CEILING, core_cut_bridge_sites(root)
     yield from core_model_ceilings(root, rust)

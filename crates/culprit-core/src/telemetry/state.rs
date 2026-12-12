@@ -5,12 +5,12 @@ use super::{
     SharedResourceKind, SourceCompletion, SourceContinuity, digest,
 };
 use super::{
-    CollectionDescription, CollectionRequest, CollectionStop, CollectionSubject, DateTime, Deserialize, Result,
-    Serialize, SourceObservation, SourcePartition, TS, TelemetryStream, WaitMechanism, canonical_time, valid_counter,
-    valid_reset,
+    CollectionDescription, CollectionRequest, CollectionStop, CollectionSubject, Deserialize, Result, Serialize,
+    SourceObservation, SourcePartition, TS, TelemetryStream, WaitMechanism, valid_counter, valid_reset,
 };
 use crate::telemetry::valid_key;
 mod mssql;
+#[cfg(test)]
 use crate::SourceState;
 pub use culprit_mysql_knowledge::capture_dataset::MysqlCaptureDataset as MysqlDataset;
 pub use culprit_postgres_knowledge::source_question::PostgresDataset;
@@ -56,19 +56,23 @@ pub(super) enum LocalResourceRead {
     Measurement,
 }
 
-impl StateSnapshotDescription {
-    pub(super) fn local_resource_read(&self) -> Option<LocalResourceRead> {
-        if !self.is_valid() {
-            return None;
+pub(super) fn local_resource_read(snapshot: &StateSnapshotDescription) -> Option<LocalResourceRead> {
+    if !snapshot.is_valid() {
+        return None;
+    }
+    match snapshot.dataset {
+        SnapshotDataset::Cleanup => Some(LocalResourceRead::Measurement),
+        SnapshotDataset::Mssql(dataset) if dataset.is_local_resource_measurement() => {
+            Some(LocalResourceRead::Measurement)
         }
-        match self.dataset {
-            SnapshotDataset::Cleanup => Some(LocalResourceRead::Measurement),
-            SnapshotDataset::Mssql(dataset) if dataset.is_local_resource_measurement() => {
-                Some(LocalResourceRead::Measurement)
-            }
-            dataset if dataset.is_mssql_database_catalog() => Some(LocalResourceRead::Catalog),
-            _ => None,
-        }
+        dataset if dataset.is_mssql_database_catalog() => Some(LocalResourceRead::Catalog),
+        _ => None,
+    }
+}
+
+impl culprit_protocol::SnapshotStreams for SnapshotDataset {
+    fn snapshot_streams(&self) -> &'static [TelemetryStream] {
+        self.streams()
     }
 }
 
@@ -167,36 +171,8 @@ impl SnapshotDataset {
     }
 }
 
-/// Declares admissible native sources before a paged read knows its final counts or observation end.
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub struct PagedSnapshotDescription {
-    pub dataset: SnapshotDataset,
-    pub observed_from: String,
-    pub sources: Vec<String>,
-}
-impl PagedSnapshotDescription {
-    pub fn is_valid(&self) -> bool {
-        let mut names = std::collections::BTreeSet::new();
-        !self.sources.is_empty()
-            && self.sources.len() <= 128
-            && self.sources.iter().all(|name| valid_key(name) && names.insert(name))
-            && self.observed_from.len() <= 64
-            && DateTime::parse_from_rfc3339(&self.observed_from).is_ok()
-    }
-    pub fn accepts(&self, stream: TelemetryStream, source: &str) -> bool {
-        self.dataset.stream() == stream && self.sources.iter().any(|name| name == source)
-    }
-    pub fn accepts_completion(&self, completion: &StateSnapshotDescription) -> bool {
-        self.is_valid()
-            && completion.is_valid()
-            && self.dataset == completion.dataset
-            && canonical_time(&self.observed_from).ok() == canonical_time(&completion.observed_from).ok()
-            && self.sources.iter().collect::<std::collections::BTreeSet<_>>()
-                == completion.sources.iter().map(|source| &source.source).collect::<std::collections::BTreeSet<_>>()
-    }
-}
+pub type PagedSnapshotDescription = culprit_protocol::PagedSnapshotDescription<SnapshotDataset>;
+pub type StateSnapshotDescription = culprit_protocol::StateSnapshotDescription<SnapshotDataset>;
 
 #[cfg(test)]
 mod paging_tests {
@@ -333,6 +309,21 @@ mod paging_tests {
         }
     }
     #[test]
+    fn only_a_completed_matching_snapshot_can_bind_a_declared_read() {
+        let before = source();
+        let bind = |_: Option<&crate::facts::EngineFact>| Ok((culprit_model::SourceId::from_static("read-source"), ()));
+        assert!(before.declared_snapshot(SnapshotDataset::Operational, bind).is_err());
+        let completed = before.completed(SourceCompletion::plain_snapshot(completion())).unwrap().unwrap();
+        assert!(completed.declared_snapshot(SnapshotDataset::Tables, bind).is_err());
+        let read = completed.declared_snapshot(SnapshotDataset::Operational, bind).unwrap();
+        assert_eq!(read.target, before.target);
+        assert_eq!(read.partition, before.partition);
+        assert_eq!(read.source.as_str(), "read-source");
+        assert_eq!(read.observation, completion().observation_frame().unwrap());
+        assert_eq!(read.continuity, before.continuity);
+    }
+
+    #[test]
     fn completion_adds_final_counts_and_times_without_changing_source_identity_or_scope() {
         let before = source();
         let completed = before.completed(SourceCompletion::plain_snapshot(completion())).unwrap().unwrap();
@@ -354,55 +345,6 @@ mod paging_tests {
     }
 }
 pub use culprit_model::coverage::StateSourceCoverage;
-
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub struct StateSnapshotDescription {
-    pub dataset: SnapshotDataset,
-    pub observed_from: String,
-    pub observed_until: String,
-    pub records: u32,
-    pub sources: Vec<StateSourceCoverage>,
-}
-impl StateSnapshotDescription {
-    /// Native population coverage is independent of successful capture, ingestion and warehouse readback.
-    pub fn coverage_state(&self) -> Result<SourceState> {
-        if !self.is_valid() {
-            return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
-        }
-        let any = |state| self.sources.iter().any(|source| source.state == state);
-        let observed = any(SourceState::Collected) || any(SourceState::Empty);
-        Ok(if any(SourceState::Partial) || any(SourceState::Unavailable) && observed {
-            SourceState::Partial
-        } else if any(SourceState::Unavailable) {
-            SourceState::Unavailable
-        } else if any(SourceState::Collected) {
-            SourceState::Collected
-        } else if any(SourceState::Empty) {
-            SourceState::Empty
-        } else {
-            SourceState::NotApplicable
-        })
-    }
-
-    pub fn is_valid(&self) -> bool {
-        let mut sources = std::collections::BTreeSet::new();
-        !self.sources.is_empty()
-            && self.sources.len() <= 128
-            && self.observed_from.len() <= 64
-            && self.observed_until.len() <= 64
-            && self.sources.iter().all(|source| source.is_valid() && sources.insert(&source.source))
-            && self.sources.iter().map(|source| u64::from(source.records)).sum::<u64>() == u64::from(self.records)
-            && matches!((DateTime::parse_from_rfc3339(&self.observed_from),DateTime::parse_from_rfc3339(&self.observed_until)),(Ok(from),Ok(until)) if from<=until)
-    }
-    pub fn accepts(&self, stream: TelemetryStream, source_key: &str) -> bool {
-        self.dataset.stream() == stream
-            && self.sources.iter().any(|source| {
-                source.source == source_key && matches!(source.state, SourceState::Collected | SourceState::Partial)
-            })
-    }
-}
 
 #[cfg(test)]
 mod coverage_tests {

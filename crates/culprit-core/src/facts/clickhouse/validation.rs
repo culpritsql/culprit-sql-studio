@@ -1,45 +1,28 @@
 use super::{
     ClickHouseObservation, ClickhouseFact, CollectionDescription, CollectionStop, EngineFact, SnapshotDataset,
-    SourceObservation, TelemetryRecord,
+    TelemetryRecord,
 };
 use crate::Result;
 use culprit_clickhouse_knowledge::reads::{self, NativeRow, Operational, QualifiedOperationalPoint, ReadScope};
-use culprit_model::{SourceId, UtcInstant};
-use culprit_protocol::{CapturedRead, CollectionDescriptionFields, ObservationFrame, Sample};
+use culprit_model::SourceId;
+use culprit_protocol::{CapturedRead, CollectionDescriptionFields, ObservationFrame};
 
 fn invalid() -> crate::Error {
     CollectionStop::InvalidPage.error()
 }
 
 fn description(source: &CollectionDescription) -> Result<CollectionDescriptionFields<ReadScope>> {
-    let SourceObservation::Snapshot { snapshot, header: None, scope } = &source.observation else {
-        return Err(invalid());
-    };
-    if snapshot.dataset != SnapshotDataset::Operational {
-        return Err(invalid());
-    }
-    let focus = match scope {
-        None => None,
-        Some(EngineFact::Clickhouse(ClickhouseFact::ClickHouseInvestigationScope { focus })) => Some(focus.as_ref()),
-        Some(_) => return Err(invalid()),
-    };
-    let target = source.target.clone();
-    let scope = ReadScope::bind_operational(&target, &source.source, focus)?;
-    let description = CollectionDescriptionFields {
-        target,
-        partition: source.partition.clone(),
-        source: SourceId::parse(&source.source)?,
-        observation: ObservationFrame::Snapshot {
-            observed_from: UtcInstant::parse(&snapshot.observed_from)?,
-            observed_until: UtcInstant::parse(&snapshot.observed_until)?,
-            records: snapshot.records,
-            sources: snapshot.sources.clone(),
-        },
-        continuity: culprit_model::SourceContinuity::Unverified,
-        scope,
-    };
-    description.validate()?;
-    Ok(description)
+    source.declared_snapshot(SnapshotDataset::Operational, |scope| {
+        let focus = match scope {
+            None => None,
+            Some(EngineFact::Clickhouse(ClickhouseFact::ClickHouseInvestigationScope { focus })) => {
+                Some(focus.as_ref())
+            }
+            Some(_) => return Err(invalid()),
+        };
+        let scope = ReadScope::bind_operational(&source.target, &source.source, focus)?;
+        Ok((SourceId::parse(&source.source)?, scope))
+    })
 }
 
 pub(crate) fn check_header(source: &CollectionDescription) -> Result<()> {
@@ -118,14 +101,10 @@ fn capture_read<'a>(
     };
     let mut rows = Vec::new();
     for row in observations {
-        rows.push(Sample {
-            source: SourceId::parse(row.source.as_str()).map_err(|_| invalid())?,
-            key: row.key.clone(),
-            // The original union binds health samples to the completed acquisition frame.
-            // Their native clocks remain in the row.
-            observed_at: observed_until.clone(),
-            row: observation(row)?.clone(),
-        });
+        // Health samples use the completed acquisition clock. The native clocks remain in the row.
+        rows.push(
+            row.observed_sample().bind(observed_until.clone(), observation(row)?.clone()).map_err(|_| invalid())?,
+        );
     }
     Ok(CapturedRead::<Operational> { description, rows, read_complete })
 }

@@ -87,13 +87,6 @@ impl SettingObservation {
     }
 }
 
-// Nullable is explicit on the wire: an omitted field cannot establish a new acquisition.
-pub(super) fn required_context<'de, D: serde::Deserializer<'de>>(
-    deserializer: D,
-) -> std::result::Result<Option<NativeSettingsContext>, D::Error> {
-    Option::<NativeSettingsContext>::deserialize(deserializer)
-}
-
 #[cfg(test)]
 mod tests {
     use super::{MAX_NATIVE_SETTING_VALUE_BYTES, SettingDefaultSource, SettingNature, SettingObservation};

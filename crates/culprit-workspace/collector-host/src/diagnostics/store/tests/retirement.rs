@@ -99,6 +99,44 @@ impl Fixture {
 }
 
 #[tokio::test]
+async fn replay_checkpoint_and_episode_copies_are_counted_until_their_own_retirement() {
+    let mut fixture = Fixture::new().await;
+    let (input, _) = fixture.native(vec![activity("42")], 0).await;
+    let update = start(&input);
+    assert_eq!(update.checkpoint.episodes.len(), 1);
+    let committed = fixture.derive(input, update.clone(), false).await;
+    let receipt = capture_reference(committed.manifest()).unwrap();
+    let receipt_bytes = serde_json::to_vec(&receipt).unwrap().len() as u64;
+    let checkpoint = serde_json::to_vec(&update.checkpoint).unwrap().len() as u64
+        + serde_json::to_vec(&update.checkpoint.episodes[0]).unwrap().len() as u64
+        + receipt_bytes;
+    let replay = serde_json::to_vec(&update).unwrap().len() as u64;
+    let retained = |files: &Files| {
+        let status = files.status(10, None).unwrap();
+        status.charged_bytes
+            - status.entries.iter().map(|entry| entry.charged_bytes).sum::<u64>()
+            - super::super::journal::input_bytes(files.journal.test_conn()).unwrap()
+    };
+    assert_eq!(retained(&fixture.files), checkpoint + replay + receipt_bytes);
+    fixture.files.mark_archived(&committed).unwrap();
+    assert_eq!(retained(&fixture.files), checkpoint + receipt_bytes);
+
+    let head = fixture.store.diagnostic_heads(None, 1).await.unwrap().heads.remove(0);
+    let mut cold = Files::create_remote(
+        crate::capture::test_capture_admission(),
+        &fixture.root.path().join("checkpoint-only"),
+        OutboxLimits::default(),
+        fixture.store.id(),
+    )
+    .unwrap();
+    cold.recover().unwrap();
+    for _ in 0..2 {
+        cold.restore_diagnostic_checkpoint(load_diagnostic_checkpoint(&fixture.store, &head).await.unwrap()).unwrap();
+        assert_eq!(cold.status(1, None).unwrap().charged_bytes, checkpoint);
+    }
+}
+
+#[tokio::test]
 async fn archived_metadata_stays_bounded_across_restarts_without_closing_an_unknown_older_input() {
     let mut fixture = Fixture::new().await;
     let (older, older_commit) = fixture.native(vec![], 0).await;
@@ -344,7 +382,7 @@ async fn resolved_but_deferred_work_keeps_original_metadata_until_its_terminal_r
     fixture.files.mark_archived(&terminal).unwrap();
     assert_eq!(fixture.metadata_charge(&input.parent.capture.observation_id), None);
     assert_eq!(fixture.metadata_charge(&empty.parent.capture.observation_id), Some(current_charge));
-    assert_eq!(super::super::journal::charged_bytes(fixture.files.journal.test_conn()).unwrap(), current_charge);
+    assert_eq!(super::super::journal::input_bytes(fixture.files.journal.test_conn()).unwrap(), current_charge);
     assert!(
         fixture.files.diagnostic_checkpoints(DIAGNOSTIC_CONTROLLER_VERSION, None, 1).unwrap().checkpoints[0]
             .episodes
@@ -379,7 +417,7 @@ async fn interruption_of_archive_retirement_rolls_back_acknowledgement_and_retri
     let before = fixture.files.status(1, None).unwrap().charged_bytes;
     let retired_charge = fixture.metadata_charge(&first.parent.capture.observation_id).unwrap();
     let retained_charge = fixture.metadata_charge(&next.parent.capture.observation_id).unwrap();
-    let metadata_before = super::super::journal::charged_bytes(fixture.files.journal.test_conn()).unwrap();
+    let metadata_before = super::super::journal::input_bytes(fixture.files.journal.test_conn()).unwrap();
     assert_eq!(metadata_before, retired_charge + retained_charge);
     let generation = super::super::retirement::generation(fixture.files.journal.test_conn()).unwrap();
     fixture.files.journal.test_conn().execute_batch("CREATE TRIGGER stop_retirement BEFORE DELETE ON diagnostic_inputs BEGIN SELECT RAISE(ABORT,'test-stop'); END").unwrap();
@@ -395,7 +433,95 @@ async fn interruption_of_archive_retirement_rolls_back_acknowledgement_and_retri
     assert_eq!(fixture.metadata_charge(&first.parent.capture.observation_id), None);
     assert_eq!(fixture.metadata_charge(&next.parent.capture.observation_id), Some(retained_charge));
     assert_eq!(
-        super::super::journal::charged_bytes(fixture.files.journal.test_conn()).unwrap(),
+        super::super::journal::input_bytes(fixture.files.journal.test_conn()).unwrap(),
         metadata_before - retired_charge
     );
+}
+
+#[tokio::test]
+async fn restored_input_and_pin_roll_back_together_when_the_transaction_exceeds_quota() {
+    let mut fixture = Fixture::new().await;
+    let (first, native) = fixture.native(vec![activity("42")], 0).await;
+    let path = fixture.root.path().join("restore");
+    let mut cold = Files::create_remote(
+        crate::capture::test_capture_admission(),
+        &path,
+        OutboxLimits::default(),
+        fixture.store.id(),
+    )
+    .unwrap();
+    cold.recover().unwrap();
+    let recovered = load_diagnostic_input(&fixture.store, &native.manifest().range_id).await.unwrap();
+    let (range, rows) = recovered.into_parts();
+    let input = RestoredInput {
+        store_id: fixture.store.id().into(),
+        parent: capture_reference(range.manifest()).unwrap(),
+        source: range.manifest().source.clone(),
+        investigation: range.manifest().investigation.clone(),
+        connection: "fixture".into(),
+        rows,
+    };
+    let id = &first.parent.capture.observation_id;
+    // Simulate a charge that becomes visible only after the pin is written, beyond any preflight estimate.
+    cold.journal
+        .test_conn()
+        .execute_batch(
+            "CREATE TRIGGER excess_charge AFTER INSERT ON diagnostic_pins BEGIN
+           UPDATE diagnostic_inputs SET charged_bytes=9223372036854775807 WHERE observation_id=NEW.observation_id;
+         END",
+        )
+        .unwrap();
+    let error = cold.restore_diagnostic_input(input.clone()).unwrap_err();
+    assert_eq!(error.detail, Some(culprit_model::ErrorDetail::Outbox(OutboxProblem::Capacity)));
+    assert_eq!(cold.status(1, None).unwrap().charged_bytes, 0);
+    assert!(!capture_journal::is_pinned(cold.journal.test_conn(), id).unwrap());
+    assert!(cold.next_diagnostic_input(DIAGNOSTIC_CONTROLLER_VERSION).unwrap().is_none());
+    cold.journal.test_conn().execute_batch("DROP TRIGGER excess_charge").unwrap();
+    drop(cold);
+
+    let mut cold = Files::open(crate::capture::test_capture_admission(), &path).unwrap();
+    cold.recover().unwrap();
+    cold.restore_diagnostic_input(input.clone()).unwrap();
+    let charged = cold.status(1, None).unwrap().charged_bytes;
+    assert!(charged > 0);
+    cold.restore_diagnostic_input(input).unwrap();
+    assert_eq!(cold.status(1, None).unwrap().charged_bytes, charged);
+    assert!(capture_journal::pins::owns_pin(cold.journal.test_conn(), &format!("input:{id}"), id).unwrap());
+    assert_eq!(cold.next_diagnostic_input(DIAGNOSTIC_CONTROLLER_VERSION).unwrap().unwrap().parent, first.parent);
+}
+
+#[tokio::test]
+async fn caching_an_archived_body_preserves_the_charge_for_reconciled_original_history() {
+    let mut fixture = Fixture::new().await;
+    let shared = culprit_core::evidence::test_support::shared_investigation_fixture();
+    let capture = super::shared::seal(
+        &mut fixture.files,
+        CollectionRequest {
+            subject: shared.investigation.intent.subject(),
+            selection: CollectionSelection::plain_snapshot(SnapshotDataset::Operational),
+            budget: Default::default(),
+        },
+        shared.owner_source,
+        vec![shared.owner_record.record],
+        None,
+    );
+    let id = &capture.observation_id;
+    let archived = fixture.archive(&capture, true).await;
+    let input = fixture.files.diagnostic_input(id, DIAGNOSTIC_CONTROLLER_VERSION).unwrap();
+    let keys = super::super::original_history::original_keys(&input.source, &input.parent, &input.rows).unwrap();
+    let witness = fixture.files.original_history_witness().unwrap();
+    let references = fixture.files.original_group_references(&keys).unwrap();
+    let before = fixture.metadata_charge(id).unwrap();
+    let reconciled = fixture.files.complete_original_history(id, references, witness).unwrap();
+    let history_bytes = encode(reconciled.original_history.as_ref().unwrap()).unwrap().len() as u64;
+    assert_eq!(fixture.metadata_charge(id), Some(before + history_bytes));
+    let recovered = load_diagnostic_input(&fixture.store, &archived.manifest().range_id).await.unwrap();
+    let (_, rows) = recovered.into_parts();
+    let body_bytes = encode(&rows).unwrap().len() as u64;
+    fixture.cache(&archived).await;
+    fixture.cache(&archived).await;
+    assert_eq!(fixture.metadata_charge(id), Some(before + history_bytes + body_bytes));
+    let restored = fixture.files.diagnostic_input(id, DIAGNOSTIC_CONTROLLER_VERSION).unwrap();
+    assert_eq!(restored.original_history, reconciled.original_history);
+    assert_eq!(restored.parent, input.parent);
 }

@@ -1,0 +1,233 @@
+//! Declared and completed snapshot framing. A dataset selects its own delivery streams.
+use std::collections::BTreeSet;
+
+use culprit_model::{
+    ObservationBounds, Result, UtcInstant,
+    coverage::{SourceState, StateSourceCoverage},
+    parse_utc_instant,
+};
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
+
+use crate::{
+    CollectionBudget, CollectionStop, ObservationFrame, TelemetryStream, capture::MAX_SNAPSHOT_SOURCES,
+    subject::same_time, valid_key,
+};
+
+/// The first stream carries the snapshot's counted rows. Additional streams carry supporting evidence.
+pub trait SnapshotStreams {
+    fn snapshot_streams(&self) -> &'static [TelemetryStream];
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
+pub enum TelemetryCollection<D> {
+    QueryHistory,
+    ResourceHistory,
+    DeadlockHistory,
+    Activity,
+    Diagnostics,
+    DerivedDiagnosis,
+    CollectorConnections,
+    Snapshot(D),
+}
+impl<D: SnapshotStreams> TelemetryCollection<D> {
+    /// Local synthesis is sealed through the canonical path, never enrolled or acquired by a native provider.
+    pub fn is_local_output(self) -> bool {
+        matches!(self, Self::Diagnostics | Self::DerivedDiagnosis | Self::CollectorConnections)
+    }
+    pub fn streams(self) -> &'static [TelemetryStream] {
+        match self {
+            Self::QueryHistory => &[
+                TelemetryStream::QueryRuntime,
+                TelemetryStream::QueryWaits,
+                TelemetryStream::QueryDefinitions,
+                TelemetryStream::PlanDefinitions,
+            ],
+            Self::ResourceHistory => &[TelemetryStream::ResourceSamples],
+            Self::DeadlockHistory => &[TelemetryStream::DeadlockEvents],
+            Self::Activity => &[TelemetryStream::ActivityObservations],
+            Self::CollectorConnections => &[TelemetryStream::CollectorConnections],
+            Self::Diagnostics => &[TelemetryStream::OperationalSamples, TelemetryStream::DiagnosticCheckpoints],
+            Self::DerivedDiagnosis => {
+                &[TelemetryStream::DerivedIncidents, TelemetryStream::DerivedFindings, TelemetryStream::DerivedChanges]
+            }
+            Self::Snapshot(dataset) => dataset.snapshot_streams(),
+        }
+    }
+    pub fn source_streams(self) -> &'static [TelemetryStream] {
+        self.streams()
+    }
+}
+
+/// Declares admissible native sources before a paged read knows its final counts or observation end.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
+pub struct PagedSnapshotDescription<D> {
+    pub dataset: D,
+    pub observed_from: String,
+    pub sources: Vec<String>,
+}
+impl<D> PagedSnapshotDescription<D> {
+    pub fn is_valid(&self) -> bool {
+        let mut names = BTreeSet::new();
+        !self.sources.is_empty()
+            && self.sources.len() <= MAX_SNAPSHOT_SOURCES
+            && self.sources.iter().all(|name| valid_key(name) && names.insert(name))
+            && parse_utc_instant(&self.observed_from).is_ok()
+    }
+}
+
+impl<D: SnapshotStreams> PagedSnapshotDescription<D> {
+    pub fn accepts(&self, stream: TelemetryStream, source: &str) -> bool {
+        self.dataset.snapshot_streams().first() == Some(&stream) && self.sources.iter().any(|name| name == source)
+    }
+}
+
+impl<D: PartialEq> PagedSnapshotDescription<D> {
+    pub fn accepts_completion(&self, completion: &StateSnapshotDescription<D>) -> bool {
+        self.is_valid()
+            && completion.is_valid()
+            && self.dataset == completion.dataset
+            && same_time(&self.observed_from, &completion.observed_from)
+            && self.sources.iter().collect::<BTreeSet<_>>()
+                == completion.sources.iter().map(|source| &source.source).collect::<BTreeSet<_>>()
+    }
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
+pub struct StateSnapshotDescription<D> {
+    pub dataset: D,
+    pub observed_from: String,
+    pub observed_until: String,
+    pub records: u32,
+    pub sources: Vec<StateSourceCoverage>,
+}
+impl<D> StateSnapshotDescription<D> {
+    /// Native population coverage is independent of successful capture, ingestion and warehouse readback.
+    pub fn coverage_state(&self) -> Result<SourceState> {
+        if !self.is_valid() {
+            return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
+        }
+        let any = |state| self.sources.iter().any(|source| source.state == state);
+        let observed = any(SourceState::Collected) || any(SourceState::Empty);
+        Ok(if any(SourceState::Partial) || any(SourceState::Unavailable) && observed {
+            SourceState::Partial
+        } else if any(SourceState::Unavailable) {
+            SourceState::Unavailable
+        } else if any(SourceState::Collected) {
+            SourceState::Collected
+        } else if any(SourceState::Empty) {
+            SourceState::Empty
+        } else {
+            SourceState::NotApplicable
+        })
+    }
+
+    pub fn is_valid(&self) -> bool {
+        ObservationBounds::new(&self.observed_from, &self.observed_until).is_some()
+            && valid_coverage(self.records, &self.sources)
+    }
+
+    /// The enclosing collection limits the aggregate read. Check the bound before copying the source inventory.
+    pub fn observation_frame(&self) -> Result<ObservationFrame> {
+        if self.records > CollectionBudget::upper_limits().max_snapshot_rows || !self.is_valid() {
+            return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
+        }
+        Ok(ObservationFrame::Snapshot {
+            observed_from: UtcInstant::parse(&self.observed_from)?,
+            observed_until: UtcInstant::parse(&self.observed_until)?,
+            records: self.records,
+            sources: self.sources.clone(),
+        })
+    }
+}
+
+impl<D: SnapshotStreams> StateSnapshotDescription<D> {
+    pub fn accepts(&self, stream: TelemetryStream, source_key: &str) -> bool {
+        self.dataset.snapshot_streams().first() == Some(&stream)
+            && self.sources.iter().any(|source| {
+                source.source == source_key && matches!(source.state, SourceState::Collected | SourceState::Partial)
+            })
+    }
+}
+
+pub(super) fn valid_coverage(records: u32, sources: &[StateSourceCoverage]) -> bool {
+    let mut names = BTreeSet::new();
+    !sources.is_empty()
+        && sources.len() <= MAX_SNAPSHOT_SOURCES
+        && sources.iter().all(|source| source.is_valid() && names.insert(source.source.as_str()))
+        && sources.iter().map(|source| u64::from(source.records)).sum::<u64>() == u64::from(records)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn completed() -> StateSnapshotDescription<String> {
+        StateSnapshotDescription {
+            dataset: "inventory".into(),
+            observed_from: "2020-01-01T01:00:00.123456789+01:00".into(),
+            observed_until: "2020-01-01T00:00:01Z".into(),
+            records: 2,
+            sources: vec![
+                StateSourceCoverage::collected("catalog".into(), 2),
+                StateSourceCoverage::observed("usage".into(), 0, false),
+            ],
+        }
+    }
+
+    #[test]
+    fn a_completed_snapshot_round_trips_without_upgrading_partial_coverage() {
+        let snapshot = completed();
+        let wire = serde_json::to_value(&snapshot).unwrap();
+        assert_eq!(wire["dataset"], "inventory");
+        assert_eq!(wire["observed_from"], snapshot.observed_from);
+        let decoded: StateSnapshotDescription<String> = serde_json::from_value(wire).unwrap();
+        assert_eq!(decoded, snapshot);
+        assert_eq!(decoded.coverage_state().unwrap(), SourceState::Partial);
+        let frame = decoded.observation_frame().unwrap();
+        frame.validate().unwrap();
+        let ObservationFrame::Snapshot { observed_from, records, sources, .. } = frame else { panic!() };
+        assert!(same_time(observed_from.as_str(), &snapshot.observed_from));
+        assert_eq!(records, snapshot.records);
+        assert_eq!(sources, snapshot.sources);
+    }
+
+    #[test]
+    fn page_completion_requires_the_same_instant_and_exact_source_set() {
+        let mut snapshot = completed();
+        let mut declaration = PagedSnapshotDescription {
+            dataset: snapshot.dataset.clone(),
+            observed_from: "2020-01-01T00:00:00.123456789Z".into(),
+            sources: vec!["usage".into(), "catalog".into()],
+        };
+        assert!(declaration.accepts_completion(&snapshot));
+        snapshot.sources[1].source = "other".into();
+        assert!(!declaration.accepts_completion(&snapshot));
+        snapshot.sources[1].source = "catalog".into();
+        assert!(snapshot.observation_frame().is_err());
+        let mut snapshot = completed();
+        declaration.observed_from = "2020-01-01T00:00:00.1234567891Z".into();
+        snapshot.observed_from = declaration.observed_from.clone();
+        assert!(!declaration.accepts_completion(&snapshot));
+        assert!(snapshot.observation_frame().is_err());
+    }
+
+    #[test]
+    fn snapshot_framing_enforces_the_aggregate_limit_across_individually_valid_sources() {
+        let mut snapshot = completed();
+        let maximum = CollectionBudget::upper_limits().max_snapshot_rows;
+        snapshot.sources[0].records = maximum;
+        snapshot.records = maximum;
+        snapshot.observation_frame().unwrap().validate().unwrap();
+        snapshot.sources[1].records = 1;
+        assert!(snapshot.observation_frame().is_err());
+        snapshot.records += 1;
+        assert!(snapshot.sources.iter().all(StateSourceCoverage::is_valid));
+        assert!(snapshot.observation_frame().is_err());
+    }
+}

@@ -19,7 +19,7 @@ pub(super) enum ReadRequest {
     Snapshot { attempt: DiagnosticAttemptReceipt, dataset: SnapshotDataset },
     SnapshotLookup { observation_id: String, datasets: Vec<SnapshotDataset> },
     QueryHistory { observation_id: String, selection: super::QueryHistoryReadKind },
-    ResourceSamples { connection: Option<String>, observation_id: String, attempt: Option<DiagnosticAttemptReceipt> },
+    ResourceSamples { observation_id: String, attempt: Option<DiagnosticAttemptReceipt> },
     DiagnosticsLookup { observation_id: String },
     ActivityLookup { observation_id: String },
     ActivityReference { reference: DiagnosticCaptureRef },
@@ -66,7 +66,7 @@ pub(crate) struct CompletedCaptureRead {
     pub bytes_read: u64,
     selected_rows: u32,
     required_connection: Option<String>,
-    owner: Option<(String, Option<String>)>,
+    owner: Option<CaptureBinding>,
     authority: Option<CaptureReadAuthority>,
 }
 impl CompletedCaptureRead {
@@ -107,23 +107,17 @@ impl CompletedCaptureRead {
         operation: OperationHandle,
     ) -> Result<Self> {
         Self::lookup(
-            ReadRequest::ResourceSamples {
-                connection: None,
-                observation_id: lookup.observation_id().into(),
-                attempt: None,
-            },
+            ReadRequest::ResourceSamples { observation_id: lookup.observation_id().into(), attempt: None },
             lookup,
             budget,
             operation,
         )
     }
     pub fn resource_samples_attempt(
-        connection: &str,
         attempt: DiagnosticAttemptReceipt,
         budget: CompletedCaptureBudget,
         cancellation: CollectionCancellation,
     ) -> Result<Self> {
-        validate_connection(connection)?;
         let budget = budget.validate()?;
         if !attempt.is_valid() || attempt.manifest_sha256.is_none() {
             return Err(locate_error!(DeliveryProblem::InvalidContract.error()));
@@ -132,7 +126,6 @@ impl CompletedCaptureRead {
             .checked_add(budget.timeout)
             .ok_or_else(|| locate_error!(CollectionStop::TimedOut.error()))?;
         let request = ReadRequest::ResourceSamples {
-            connection: Some(connection.into()),
             observation_id: attempt.capture.observation_id.clone(),
             attempt: Some(attempt),
         };
@@ -279,6 +272,13 @@ impl CompletedCaptureRead {
         Ok(self)
     }
 
+    /// Bind an original receipt to the saved owner and its admission generation before queuing the read.
+    pub(super) fn for_route_until(mut self, route: CaptureRoute<'_>, deadline: Instant) -> Result<Self> {
+        route.validate()?;
+        self.owner = Some(route.into());
+        self.until(deadline)
+    }
+
     fn lookup(
         request: ReadRequest,
         lookup: CaptureLookup<'_>,
@@ -294,15 +294,15 @@ impl CompletedCaptureRead {
             .checked_add(budget.timeout.min(operation.remaining()))
             .ok_or_else(|| locate_error!(CollectionStop::TimedOut.error()))?;
         let mut read = Self::new(request, ReadControl::Operation { operation, deadline }, budget);
-        let (owner, authority) = lookup.into_owner_and_authority();
-        read.owner = Some(owner);
+        let ((id, generation), authority) = lookup.into_owner_and_authority();
+        read.owner = Some(CaptureBinding { id, generation });
         read.authority = authority;
         Ok(read)
     }
 
     pub(super) fn require_owner(&self, journal: &super::repository::Journal) -> Result<()> {
-        if let Some((id, revision)) = &self.owner {
-            journal.capture_owner(self.request.observation_id(), id, revision.as_deref())?;
+        if let Some(owner) = &self.owner {
+            journal.capture_owner(self.request.observation_id(), &owner.id, owner.generation.as_deref())?;
         }
         Ok(())
     }
@@ -312,7 +312,7 @@ impl CompletedCaptureRead {
     }
 
     pub(super) fn is_scoped(&self) -> bool {
-        self.owner.as_ref().is_some_and(|(_, generation)| generation.is_some())
+        self.owner.as_ref().is_some_and(|owner| owner.generation.is_some())
     }
 
     pub(super) fn check_worker_authority(&self) -> Result<()> {
@@ -342,9 +342,7 @@ impl artifacts::VerificationObserver for CompletedCaptureRead {
         self.control.check()
     }
     fn caller_refused(&self, error: &Error) -> bool {
-        if self.owner.as_ref().is_some_and(|(_, generation)| generation.is_some())
-            && super::is_capture_binding_mismatch(error)
-        {
+        if self.is_scoped() && super::is_capture_binding_mismatch(error) {
             return true;
         }
         matches!(
@@ -561,10 +559,7 @@ fn selected_completed_capture(
         {
             return Err(locate_error!(DeliveryProblem::Conflict.error()));
         }
-        ReadRequest::Qualification { connection, .. }
-        | ReadRequest::ResourceSamples { connection: Some(connection), .. }
-            if capture.connection != *connection =>
-        {
+        ReadRequest::Qualification { connection, .. } if capture.connection != *connection => {
             return Err(locate_error!(problem(OutboxProblem::MissingCapture)));
         }
         _ => (),

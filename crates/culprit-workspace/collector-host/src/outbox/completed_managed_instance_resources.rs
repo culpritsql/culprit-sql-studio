@@ -1,7 +1,7 @@
 //! The existing canonical worker authenticates one selected `TelemetryStream::ResourceSamples` capture and its saved connection.
 use super::{
     OutboxDelivery,
-    completed_capture::{CaptureLookup, CompletedCapture, CompletedCaptureBudget, CompletedCaptureRead},
+    completed_capture::{CaptureLookup, CaptureRoute, CompletedCapture, CompletedCaptureBudget, CompletedCaptureRead},
 };
 use culprit_core::telemetry::*;
 use culprit_model::locate_error;
@@ -80,22 +80,21 @@ impl OutboxDelivery {
         budget: CompletedCaptureBudget,
         cancellation: &CollectionCancellation,
     ) -> Result<CompletedResourceSamples> {
-        let read =
-            CompletedCaptureRead::resource_samples_attempt(connection, attempt.clone(), budget, cancellation.clone())?;
+        let read = CompletedCaptureRead::resource_samples_attempt(attempt.clone(), budget, cancellation.clone())?
+            .for_connection(connection)?;
         self.with_completed_capture(read, (), |completed| Ok(CompletedResourceSamples { completed })).await
     }
-    /// Intersect an existing whole-action local-read deadline without replacing its worker or counters.
-    pub async fn completed_resource_samples_for_connection_until(
+    /// Require the exact saved generation and receipt under the original whole-action deadline and counters.
+    pub async fn completed_resource_samples_for_route_until(
         &self,
-        connection: &str,
+        route: CaptureRoute<'_>,
         attempt: &DiagnosticAttemptReceipt,
         budget: CompletedCaptureBudget,
         cancellation: &CollectionCancellation,
         deadline: tokio::time::Instant,
     ) -> Result<CompletedResourceSamples> {
-        let read =
-            CompletedCaptureRead::resource_samples_attempt(connection, attempt.clone(), budget, cancellation.clone())?
-                .until(deadline)?;
+        let read = CompletedCaptureRead::resource_samples_attempt(attempt.clone(), budget, cancellation.clone())?
+            .for_route_until(route, deadline)?;
         self.with_completed_capture(read, (), |completed| Ok(CompletedResourceSamples { completed })).await
     }
 }

@@ -8,7 +8,7 @@ async fn original_catalog_configuration_survives_scan_shutdown_and_saved_reanaly
         let (source, rows) = index_configuration_evidence(case);
         let dataset = source.observation.snapshot().unwrap().dataset;
         let captured = Captured::from_source("shop", source.clone(), rows).await;
-        let (_home, workspace, state) = workspace(snapshots(), SourceShutdown::Quiescent);
+        let (_home, workspace, state) = captured.workspace(snapshots(), SourceShutdown::Quiescent);
         let result = crate::observed::run(&workspace, culprit_core::ProviderReadKind::Scan, async |operation| {
             workspace
                 .scan_populations_with_completed_capture(
@@ -62,7 +62,7 @@ async fn original_catalog_configuration_survives_scan_shutdown_and_saved_reanaly
 async fn sharing_withdraws_each_original_catalog_proof_while_scan_configuration_remains_independent() {
     let (source, rows) = index_configuration_evidence(IndexConfigurationCase::Mixed);
     let captured = Captured::from_source("shop", source, rows).await;
-    let (_home, workspace, _) = workspace(snapshots(), SourceShutdown::Quiescent);
+    let (_home, workspace, _) = captured.workspace(snapshots(), SourceShutdown::Quiescent);
     let report = crate::observed::run(&workspace, culprit_core::ProviderReadKind::Scan, async |operation| {
         workspace
             .scan_with_completed_capture(
@@ -114,7 +114,7 @@ async fn unconfirmed_scan_and_cancelled_original_never_attach_catalog_configurat
     for cause in ["cancelled", "unconfirmed"] {
         let (source, rows) = index_configuration_evidence(IndexConfigurationCase::Heap);
         let captured = Captured::from_source("shop", source, rows).await;
-        let (_home, workspace, state) = workspace(
+        let (_home, workspace, state) = captured.workspace(
             snapshots(),
             if cause == "unconfirmed" { SourceShutdown::Unconfirmed } else { SourceShutdown::Quiescent },
         );

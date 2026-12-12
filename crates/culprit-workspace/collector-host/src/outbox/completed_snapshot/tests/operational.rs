@@ -3,7 +3,7 @@ use crate::outbox::CompletedCaptureLookup;
 use culprit_core::telemetry::MssqlDataset;
 use culprit_read::cancellation::CollectionCancellation;
 mod hyperscale_log_components;
-use crate::analytical::test_support::LocalCaptureFixture;
+use crate::analytical::test_support::{LocalCaptureFixture, fixture_capture_route};
 use culprit_core::evidence::test_support::MemoryClerkCase;
 use culprit_core::evidence::test_support::memory_clerk_evidence;
 use culprit_model::SourceState;
@@ -305,8 +305,8 @@ async fn delayed_saved_reader_admission_keeps_the_original_absolute_worker_cutof
     );
     let error = outbox
         .delivery()
-        .completed_snapshot_for_connection_until(
-            "local-evidence",
+        .completed_snapshot_for_route_until(
+            fixture_capture_route("local-evidence"),
             &attempt,
             SnapshotDataset::Operational,
             CompletedCaptureBudget::default(),
@@ -346,4 +346,64 @@ async fn an_absolute_cutoff_never_extends_tighter_input_limits_or_heals_cancella
         read.until(tokio::time::Instant::now() + Duration::from_secs(10)).err().unwrap().detail,
         Some(ErrorDetail::CollectionStopped(CollectionStop::Cancelled))
     ));
+}
+
+async fn read_at_route(
+    fixture: &LocalCaptureFixture,
+    route: crate::outbox::CaptureRoute<'_>,
+    attempt: &DiagnosticAttemptReceipt,
+    budget: CompletedCaptureBudget,
+    cancellation: &CollectionCancellation,
+) -> Result<(DiagnosticCaptureRef, u64)> {
+    let delivery = fixture.outbox.as_ref().unwrap().delivery();
+    let deadline = tokio::time::Instant::now() + budget.timeout;
+    let source = fixture.manifest.description.as_ref().unwrap();
+    if let Some(snapshot) = source.observation.snapshot() {
+        let read = delivery
+            .completed_snapshot_for_route_until(route, attempt, snapshot.dataset, budget, cancellation, deadline)
+            .await?;
+        Ok((read.capture().clone(), read.bytes_read()))
+    } else {
+        let read =
+            delivery.completed_resource_samples_for_route_until(route, attempt, budget, cancellation, deadline).await?;
+        let bytes = read.bytes_read();
+        let samples = read.into_managed_instance_read()?;
+        assert!(samples.is_valid());
+        Ok((samples.origin.capture, bytes))
+    }
+}
+
+#[tokio::test]
+async fn scoped_attempts_require_both_saved_generation_and_original_seal_for_snapshots_and_samples() {
+    use culprit_core::evidence::test_support::{ManagedInstanceResourceCase, managed_instance_resource_case};
+    let (source, rows) = managed_instance_resource_case(ManagedInstanceResourceCase::Complete);
+    let samples = LocalCaptureFixture::with_shutdown(source, rows, SourceShutdown::Quiescent).await;
+    for fixture in [original().await, samples] {
+        let outbox = fixture.outbox.as_ref().unwrap();
+        let attempt = outbox.attempt_receipt(&fixture.manifest.capture, None).await.unwrap();
+        let budget = CompletedCaptureBudget { max_bytes: fixture.original_bytes(), ..Default::default() };
+        let cancellation = CollectionCancellation::default();
+        let route = fixture_capture_route("local-evidence");
+        let later =
+            crate::outbox::CaptureRoute { generation: "185da8315d3f53df590a4175edb59a52-0000000000000002", ..route };
+        for foreign in [later, fixture_capture_route("other-owner")] {
+            let error = read_at_route(&fixture, foreign, &attempt, budget, &cancellation).await.unwrap_err();
+            assert_eq!(error.detail, Some(ErrorDetail::Outbox(OutboxProblem::MissingCapture)));
+        }
+        let mut substituted = attempt.clone();
+        substituted.manifest_sha256 = Some(digest(b"another manifest"));
+        let error = read_at_route(&fixture, route, &substituted, budget, &cancellation).await.unwrap_err();
+        assert_eq!(error.detail, Some(ErrorDetail::Delivery(DeliveryProblem::Conflict)));
+        let insufficient = CompletedCaptureBudget { max_bytes: budget.max_bytes - 1, ..budget };
+        let error = read_at_route(&fixture, route, &attempt, insufficient, &cancellation).await.unwrap_err();
+        assert_eq!(error.detail, Some(ErrorDetail::Delivery(DeliveryProblem::Capacity)));
+        let cancelled = CollectionCancellation::default();
+        cancelled.cancel();
+        let error = read_at_route(&fixture, route, &attempt, budget, &cancelled).await.unwrap_err();
+        assert_eq!(error.detail, Some(ErrorDetail::CollectionStopped(CollectionStop::Cancelled)));
+        let (receipt, bytes) = read_at_route(&fixture, route, &attempt, budget, &cancellation).await.unwrap();
+        assert_eq!(bytes, fixture.original_bytes());
+        assert_eq!(receipt.capture, attempt.capture);
+        assert_eq!(Some(receipt.manifest_sha256), attempt.manifest_sha256);
+    }
 }

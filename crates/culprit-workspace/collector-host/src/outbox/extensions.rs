@@ -26,13 +26,8 @@ pub(crate) trait OutboxExtensions: Send {
     fn verify_reservation_prerequisites(&mut self, store: &mut CaptureStore, request: &CollectionRequest)
     -> Result<()>;
     fn verify_before_commit(&mut self, store: &mut CaptureStore, validated: &ValidatedCapture) -> Result<()>;
-    fn on_capture_committed(
-        &self,
-        tx: &Transaction<'_>,
-        capture: &Capture,
-        validated: &ValidatedCapture,
-        total_metadata_bytes: MetadataBytesFn,
-    ) -> Result<()>;
+    fn on_capture_committed(&self, tx: &Transaction<'_>, capture: &Capture, validated: &ValidatedCapture)
+    -> Result<()>;
     fn on_capture_archived(&self, tx: &Transaction<'_>, capture: &Capture) -> Result<()>;
     fn on_capture_evicting(&self, tx: &Transaction<'_>, observation_id: &str) -> Result<()>;
     fn on_before_remove(&self, tx: &Transaction<'_>, observation_id: &str) -> Result<()>;
@@ -82,7 +77,6 @@ impl OutboxExtensions for NoopExtensions {
         _tx: &Transaction<'_>,
         _capture: &Capture,
         _validated: &ValidatedCapture,
-        _total_metadata_bytes: MetadataBytesFn,
     ) -> Result<()> {
         Ok(())
     }

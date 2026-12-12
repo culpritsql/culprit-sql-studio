@@ -1,16 +1,17 @@
 //! Native adapters declare population membership; common readers never interpret dimension names or role labels.
-use super::{
-    CollectionStop, Deserialize, MAX_NATIVE_QUALIFIERS, NativeIdentity, QueryHistoryDescription, Result, Serialize, TS,
-};
-use crate::NativeRuntimePopulationCatalog;
+use super::{MAX_NATIVE_QUALIFIERS, NativeRuntimePopulationCatalog, QueryHistoryDescription};
+use crate::CollectionStop;
+use culprit_model::{NativeIdentity, Result, workload::MAX_RUNTIME_POPULATIONS};
+use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
+use ts_rs::TS;
 
 const MAX_POPULATION_BINDING_BYTES: usize = 256 * 1024;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model)]
 pub enum QueryHistoryPopulationBinding {
     /// The source cannot establish execution-population membership, including whether rows are unpartitioned.
     Unknown,
@@ -22,8 +23,8 @@ pub enum QueryHistoryPopulationBinding {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model)]
 pub struct QueryHistoryPopulationBindingEntry {
     pub population: NativeIdentity,
     pub qualifiers: BTreeMap<String, String>,
@@ -66,9 +67,10 @@ impl QueryHistoryPopulationBinding {
                     !binding.qualifiers.is_empty()
                         && binding.qualifiers.iter().all(|(key, value)| qualifiers.get(key) == Some(value))
                 });
-                let first = matching.next().ok_or_else(|| crate::locate_error!(CollectionStop::InvalidPage.error()))?;
+                let first =
+                    matching.next().ok_or_else(|| culprit_model::locate_error!(CollectionStop::InvalidPage.error()))?;
                 if matching.next().is_some() {
-                    return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
+                    return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
                 }
                 Ok(QueryExecutionPopulation::Population(&first.population))
             }
@@ -80,7 +82,7 @@ impl QueryHistoryDescription {
     /// A standalone caller receives no selection authority from an invalid or incomplete declaration.
     pub fn execution_population(&self, qualifiers: &BTreeMap<String, String>) -> Result<QueryExecutionPopulation<'_>> {
         if !self.is_valid() {
-            return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
+            return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
         }
         self.population_binding.resolve(qualifiers)
     }
@@ -91,9 +93,7 @@ fn valid_bindings(
     catalog: &NativeRuntimePopulationCatalog,
     dimensions: &BTreeMap<String, Vec<String>>,
 ) -> bool {
-    if bindings.len() != catalog.populations.len()
-        || bindings.len() > crate::runtime_population::MAX_RUNTIME_POPULATIONS
-    {
+    if bindings.len() != catalog.populations.len() || bindings.len() > MAX_RUNTIME_POPULATIONS {
         return false;
     }
     let Some(first) = bindings.first() else { return true };
@@ -131,6 +131,3 @@ fn valid_bindings(
     }
     identities == expected
 }
-
-#[cfg(test)]
-mod tests;
