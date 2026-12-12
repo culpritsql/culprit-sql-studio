@@ -31,22 +31,12 @@ import { samePopulation } from "./report-selection";
 import { sessionActionIsCurrent } from "./session-actions";
 import { demoCloud } from "./demo-cloud";
 import { demoEditor } from "./demo/editor";
-import { admitEngine, can, connectFacts, engineFacts, refusal, sessionActions, unsupportedEngineMessage, waitingState } from "./engines";
+import { parseDemoPlan } from "./demo/plan";
+import { admitEngine, can, connectFacts, refusal, sessionActions, unsupportedEngineMessage, waitingState } from "./engines";
 import { sameSamplePlan } from "./plan-samples";
 import { discoveryPage } from "./discovery-results";
 import { t } from "./i18n";
 import { fromRust } from "./rust-json";
-
-function parsePlanJson(text: string): Plan | null {
-  try {
-    const value = JSON.parse(text);
-    return value && typeof value === "object" && value.plan_version === 1 && "root" in value && typeof value.engine === "string"
-      ? value as Plan
-      : null;
-  } catch {
-    return null;
-  }
-}
 
 /** Desktop projections of the saved demo reports. The staging connection's resource samples are synthetic, to show the tier-limit chart. */
 const reports: Record<string, () => Promise<Report>> = import.meta.env.DEV
@@ -540,11 +530,8 @@ export async function demoApi(): Promise<Api> {
       return unsupported();
     },
     parsePlan: async (text) => {
-      const value = parsePlanJson(text);
-      if (value) {
-        engineFacts(value.engine);
-        return value;
-      }
+      const plan = await parseDemoPlan(text);
+      if (plan) return plan;
       return Promise.reject({
         code: "unsupported",
         message: t("ui.demo_api.json_plans_only"),

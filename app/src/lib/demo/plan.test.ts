@@ -1,0 +1,35 @@
+import { expect, test } from "bun:test";
+import { progressPlan } from "../../test/query-progress";
+import { UnsupportedEngineError } from "../engines";
+import { planSamples } from "../plan-samples";
+import { parseDemoPlan } from "./plan";
+
+test("the browser demo admits the plan tree without treating imported SQL or view data as its own advice", async () => {
+  const saved = progressPlan("Imported operator");
+  for (const sql of ["untrusted text", { parts: [{ value: "private" }] }]) {
+    const imported = await parseDemoPlan(JSON.stringify({
+      ...saved, insights: { items: [{ fix_sql: sql }] }, view: { kind: "untrusted" },
+    }));
+    expect(imported?.root).toEqual(saved.root);
+    expect(imported).not.toHaveProperty("insights");
+    expect(imported).not.toHaveProperty("view");
+  }
+});
+
+test("a saved comparison sample recovers the bundled view only if all its evidence still matches", async () => {
+  const [sample] = await planSamples();
+  const original = sample!.plans[0];
+  const saved = { ...original, view: {}, insights: { items: [{ fix_sql: "untrusted text" }] } };
+  const imported = await parseDemoPlan(JSON.stringify(saved));
+  expect(imported).toEqual(original);
+  expect(imported).not.toBe(original);
+  const changed = { ...saved, root: { ...saved.root, op: "Different operator" } };
+  expect(await parseDemoPlan(JSON.stringify(changed))).not.toHaveProperty("view");
+});
+
+test("malformed plans return no result and unregistered engines retain the normal refusal", async () => {
+  for (const text of ["{", "null", "{}", JSON.stringify({ ...progressPlan(), root: null })]) {
+    expect(await parseDemoPlan(text)).toBeNull();
+  }
+  await expect(parseDemoPlan(JSON.stringify({ ...progressPlan(), engine: "foreign" }))).rejects.toBeInstanceOf(UnsupportedEngineError);
+});
