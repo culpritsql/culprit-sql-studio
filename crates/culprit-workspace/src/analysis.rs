@@ -16,6 +16,8 @@ pub(crate) struct Input {
     pub origin: AnalysisOrigin,
     last_analyzer: Option<ComponentVersion>,
     previous_analyzer: Option<ComponentVersion>,
+    // Workspace-only. Never passed to Core, persisted or carried across a detach.
+    finding_ingress: Option<crate::redaction_ingress::RedactionIngress>,
 }
 
 #[derive(Default)]
@@ -188,6 +190,7 @@ impl From<Box<Snapshot>> for Input {
             origin: AnalysisOrigin::Snapshot,
             last_analyzer: None,
             previous_analyzer: None,
+            finding_ingress: None,
         }
     }
 }
@@ -210,6 +213,12 @@ impl From<Report> for Input {
 }
 
 impl Input {
+    /// A saved owner authorizes both the snapshot and the findings that a fresh replay produces.
+    pub(crate) fn bind_saved_owner(&mut self, ingress: Option<crate::redaction_ingress::RedactionIngress>) {
+        self.bind_redaction_tokens(ingress.as_ref());
+        self.finding_ingress = ingress;
+    }
+
     /// Only stamps derived at this boundary may authorize a replay. Wire metadata, including a
     /// claimed shared copy, cannot establish where any identity token was minted.
     pub(crate) fn bind_redaction_tokens(&mut self, ingress: Option<&crate::redaction_ingress::RedactionIngress>) {
@@ -223,6 +232,7 @@ impl Input {
 
     /// Detached files cannot establish that their tokens were minted in this workspace.
     pub(crate) fn detach_redaction_tokens(&mut self) {
+        self.finding_ingress = None;
         crate::redaction_ingress::detach_snapshot(&mut self.snapshot);
         if let Some(collected) = &mut self.retained.collected {
             crate::redaction_ingress::detach_snapshot(collected);
@@ -334,6 +344,7 @@ pub(crate) fn admitted_shared(
 }
 
 fn share_input(mut input: Input, redacted: Snapshot) -> Input {
+    input.finding_ingress = None;
     let snapshot_stamps = input.snapshot.redaction_stamps.take();
     let fallback = snapshot_stamps.as_ref().map(culprit_model::RedactionStamps::lookup).unwrap_or_default();
     // Retaining the unredacted collection would bypass the redaction boundary.
@@ -384,6 +395,9 @@ fn run_with<T>(
     before_attach: impl FnOnce(&Report, &RetainedReplay) -> culprit_core::Result<T>,
 ) -> culprit_core::Result<(Report, T)> {
     let mut report = analyze(*input.snapshot)?;
+    if let Some(ingress) = input.finding_ingress {
+        crate::redaction_ingress::stamp_finding_ids(&mut report, &ingress);
+    }
     if let Some(p) = &mut report.provenance {
         p.origin = input.origin;
         // Replaying twice with the same build does not erase the last different analyzer or grow a version chain.

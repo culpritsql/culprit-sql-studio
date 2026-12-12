@@ -245,7 +245,7 @@ pub fn mask_finding_id(finding: &Finding, policy: SqlDisclosure, masker: &Identi
 /// The prefix is public only when it names a registered check. Typed query and
 /// setting subjects may also use their plug-in's own check ID. An unrecognized
 /// identity-bearing ID is private in its entirety, including the prefix.
-fn finding_mask_input(finding: &Finding) -> Option<(&str, &str)> {
+pub(crate) fn finding_mask_input(finding: &Finding) -> Option<(&str, &str)> {
     let raw = finding.id.as_str();
     if let Some((check, subject)) = raw.split_once(':') {
         let registered = culprit_core::analysis::is_builtin_check_id(check);

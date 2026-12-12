@@ -184,7 +184,7 @@ impl Reports<'_> {
         let ingress = owner
             .zip(secrets)
             .and_then(|(row, store)| RedactionIngress::for_connection(&self.paths.config, store, row).ok());
-        input.bind_redaction_tokens(ingress.as_ref());
+        input.bind_saved_owner(ingress);
     }
 
     fn analyze_saved_file(
