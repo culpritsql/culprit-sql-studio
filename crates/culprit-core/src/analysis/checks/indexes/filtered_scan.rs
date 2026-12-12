@@ -340,7 +340,13 @@ impl<'a> portable::Measurements<'a> for PreparedFilter<'a> {
             .map(|note| note.message(schema, table))
     }
 
-    fn create_sql(&self, schema: &str, table: &str, keys: &[String], include: &[String]) -> Option<String> {
+    fn create_sql(
+        &self,
+        schema: &str,
+        table: &str,
+        keys: &[String],
+        include: &[String],
+    ) -> Option<culprit_model::AdviceSql> {
         let profile = self.access.profile();
         let target = IndexCatalogRows::from_snapshot(self.snapshot).target(schema, table);
         let online =

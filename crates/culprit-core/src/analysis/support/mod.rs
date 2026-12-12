@@ -250,7 +250,7 @@ pub fn create_filtered_index_sql_in(
     include: &[String],
     filter: &str,
     profile: &crate::Profile,
-) -> Option<String> {
+) -> Option<culprit_model::AdviceSql> {
     let kind = snapshot.table(schema, table).and_then(|t| t.kind.as_deref());
     culprit_check_kit::index_findings::create_filtered_index_sql_in(
         &snapshot.server,
@@ -290,7 +290,7 @@ pub fn drop_index_for_snapshot_in(
     table: &str,
     index: &str,
     profile: &crate::Profile,
-) -> String {
+) -> Option<culprit_model::AdviceSql> {
     let kind = snapshot.table(schema, table).and_then(|t| t.kind.as_deref());
     culprit_check_kit::index_findings::drop_index_for_table_in(kind, schema, table, index, profile)
 }

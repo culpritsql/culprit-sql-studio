@@ -90,7 +90,7 @@ pub(super) fn decide<'s>(o: OverlappingIndex<'s>) -> Decision<IndexCase<Overlapp
             name: fk.name.clone(),
         });
     }
-    decision.facts.fix_kind = Some(o.cleanup.role);
+    decision.facts.fix_kind = o.cleanup.sql.as_ref().map(|_| o.cleanup.role);
     decision.finish(o)
 }
 
@@ -127,7 +127,7 @@ pub(super) fn word_overlapping(o: &OverlappingIndex<'_>) -> Words {
     set_label(&mut words, t!("check.overlapping_index.impact", size = format::bytes(o.size)));
     words.fix = Some(Fix {
         summary: t!("check.overlapping_index.fix", index = &a.name, wider = &b.name),
-        sql: Some(o.cleanup.sql.clone()),
+        sql: o.cleanup.sql.clone().map(Into::into),
         cost: Some(t!("check.overlapping_index.fix_cost", size = format::bytes(o.size))),
     });
     words.verify = vec![t!(

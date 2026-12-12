@@ -81,7 +81,7 @@ pub(super) fn decide<'s>(o: OverIndexed<'s>) -> Decision<IndexCase<OverIndexed<'
     decision.finish(o)
 }
 
-pub(super) fn word_over_indexed(o: &OverIndexed<'_>) -> Words {
+pub(super) fn word_over_indexed(o: &OverIndexed<'_>, profile: &culprit_model::Profile) -> Words {
     let t = o.table;
     let w = &o.writes;
     let (total, days) = (w.total, w.days);
@@ -149,8 +149,7 @@ pub(super) fn word_over_indexed(o: &OverIndexed<'_>) -> Words {
         } else {
             t!("check.over_indexed.fix.hide")
         },
-        sql: (!o.cleanup.is_empty())
-            .then(|| o.cleanup.iter().map(|action| action.sql.as_str()).collect::<Vec<_>>().join("\n")),
+        sql: cleanup_script(&o.cleanup, profile),
         cost: None,
     });
     words.verify = vec![t!("check.over_indexed.verify", table = &t.name)];

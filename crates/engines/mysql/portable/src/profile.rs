@@ -597,19 +597,36 @@ fn unused_index_advice(server: ServerPolicyInput<'_>, _: Option<&str>) -> String
     }
 }
 
-fn hide_index(server: ServerPolicyInput<'_>, schema: &str, table: &str, index: &str) -> Option<String> {
+fn hide_index(
+    server: ServerPolicyInput<'_>,
+    schema: &str,
+    table: &str,
+    index: &str,
+) -> Option<culprit_model::AdviceSql> {
     let version = version_pair(server.version)?;
     let visibility = index_visibility(server);
     if !supports_index_hiding(visibility, version) {
         return None;
     }
-    let state = match visibility {
-        IndexVisibility::Ignored => "IGNORED",
-        IndexVisibility::Invisible => "INVISIBLE",
-    };
-    let table = Mysql.qualified(&[schema, table]).ok()?;
-    let index = Mysql.quote(index).ok()?;
-    Some(format!("ALTER TABLE {table} ALTER INDEX {index} {state};"))
+    use crate::advice_fragments as frag;
+    use culprit_model::AdviceIdentifierQuote::Engine;
+    let mut statement = culprit_model::AdviceSql::builder();
+    statement
+        .fragment(frag::ALTER_TABLE)
+        .qualified_relation(
+            &[schema, table],
+            &frag::ADVICE_SYNTAX,
+            &GRAMMAR,
+            PROFILE.plan.plan_ident_keep_parts,
+            Engine,
+        )
+        .fragment(frag::RESTORE_INDEX)
+        .schema_object(index, Engine)
+        .fragment(match visibility {
+            IndexVisibility::Ignored => frag::INDEX_IGNORED,
+            IndexVisibility::Invisible => frag::INDEX_INVISIBLE,
+        });
+    Some(statement.build())
 }
 
 fn change_setting(server: ServerPolicyInput<'_>, name: &str, value: &culprit_model::SettingValue<'_>) -> SettingChange {

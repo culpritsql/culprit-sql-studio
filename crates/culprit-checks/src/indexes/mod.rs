@@ -121,13 +121,13 @@ impl<'a> Diagnosis for CatalogCheck<'a> {
         let index = |position: usize| &fields.indexes[position];
         let drop = |i: &IndexStat| {
             let kind = self.base.table(&i.schema, &i.table).and_then(|table| table.kind.as_deref());
-            profile.table_dialect(kind).drop_index(&i.schema, &i.table, &i.name)
+            profile.table_dialect(kind).drop_index_advice(&i.schema, &i.table, &i.name)
         };
         let cleanup = |i: &IndexStat| {
             if !i.is_disabled
                 && let Some(sql) = profile.hide_index(server, &i.schema, &i.table, &i.name)
             {
-                IndexCleanup { sql, role: FixActionKind::AlterIndex }
+                IndexCleanup { sql: Some(sql), role: FixActionKind::AlterIndex }
             } else {
                 IndexCleanup { sql: drop(i), role: FixActionKind::DropIndex }
             }
@@ -171,12 +171,12 @@ impl<'a> Diagnosis for CatalogCheck<'a> {
         }
     }
 
-    fn word(&self, _: &Wording<'_>, case: &Self::Case<'_>) -> Words {
+    fn word(&self, wording: &Wording<'_>, case: &Self::Case<'_>) -> Words {
         match case {
             CatalogCase::Duplicate(case) => case.words(duplicate::word_duplicate),
             CatalogCase::Overlapping(case) => case.words(overlap::word_overlapping),
-            CatalogCase::OverIndexed(case) => case.words(overindexed::word_over_indexed),
-            CatalogCase::Unused(case) => case.words(unused::word_unread),
+            CatalogCase::OverIndexed(case) => case.words(|row| overindexed::word_over_indexed(row, wording.profile())),
+            CatalogCase::Unused(case) => case.words(|row| unused::word_unread(row, wording.profile())),
         }
     }
 }
@@ -184,7 +184,7 @@ impl<'a> Diagnosis for CatalogCheck<'a> {
 culprit_check_kit::diagnose!(CatalogCheck<'_>);
 
 struct IndexCleanup {
-    sql: String,
+    sql: Option<culprit_model::AdviceSql>,
     role: FixActionKind,
 }
 
@@ -254,8 +254,15 @@ fn counter_rate_basis(measured: bool, days: f64) -> culprit_check_kit::evidence:
 }
 
 fn shared_cleanup_role<'a>(mut actions: impl Iterator<Item = &'a IndexCleanup>) -> Option<FixActionKind> {
-    let role = actions.next()?.role;
-    actions.all(|action| action.role == role).then_some(role)
+    let first = actions.next()?;
+    first.sql.as_ref()?;
+    actions.all(|action| action.sql.is_some() && action.role == first.role).then_some(first.role)
+}
+
+fn cleanup_script(actions: &[IndexCleanup], profile: &culprit_model::Profile) -> Option<culprit_model::SuggestedSql> {
+    let syntax = profile.dialect().advice_syntax()?;
+    let statements = actions.iter().map(|action| action.sql.clone()).collect::<Option<Vec<_>>>()?;
+    culprit_model::AdviceSql::join(statements, syntax.newline).map(Into::into)
 }
 
 fn definitions(list: &[&IndexStat]) -> Option<String> {

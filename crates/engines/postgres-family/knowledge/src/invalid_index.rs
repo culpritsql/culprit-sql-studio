@@ -85,7 +85,7 @@ impl<'a> Diagnosis for InvalidIndexCheck<'a> {
                 };
                 let kind = table.and_then(|table| table.kind.as_deref());
                 let value = InvalidIndex {
-                    drop_sql: profile.table_dialect(kind).drop_index(&i.schema, &i.table, &i.name),
+                    drop_sql: profile.table_dialect(kind).drop_index_advice(&i.schema, &i.table, &i.name),
                     index: i,
                     size,
                     writes,
@@ -121,7 +121,7 @@ fn set_label(words: &mut Words, label: String) {
 
 /// A PostgreSQL index left invalid by an unfinished concurrent build, that nothing else accounts for.
 pub struct InvalidIndex<'s> {
-    drop_sql: String,
+    drop_sql: Option<culprit_model::AdviceSql>,
     index: &'s IndexStat,
     size: f64,
     /// The table's writes since the counters started.
@@ -152,7 +152,7 @@ fn invalid_decision(v: &InvalidIndex<'_>) -> IndexDecision {
     if let Some(w) = v.writes {
         decision.metrics.push(IndexMetric::said(key!("check.unused_index.metric.table_writes"), w, Unit::Count));
     }
-    decision.facts.fix_kind = Some(FixActionKind::DropIndex);
+    decision.facts.fix_kind = v.drop_sql.as_ref().map(|_| FixActionKind::DropIndex);
     decision
 }
 
@@ -183,7 +183,7 @@ fn word_invalid(v: &InvalidIndex<'_>) -> Words {
     );
     words.fix = Some(Fix {
         summary: t!("check.unused_index.fix.invalid", table = &table_name),
-        sql: Some(v.drop_sql.clone()),
+        sql: v.drop_sql.clone().map(Into::into),
         cost: (v.size > 0.0).then(|| t!("check.unused_index.fix_cost", size = &size, table = &table_name)),
     });
     words.verify = vec![t!("check.unused_index.verify.invalid", index = &i.name, table = &table_name)];

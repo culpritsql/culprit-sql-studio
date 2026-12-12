@@ -530,10 +530,23 @@ fn inactive_index_state(_: ServerPolicyInput<'_>) -> IndexState {
     IndexState::Disabled
 }
 
-fn hide_index(_: ServerPolicyInput<'_>, schema: &str, table: &str, index: &str) -> Option<String> {
-    let index = Mssql.quote(index).ok()?;
-    let table = Mssql.qualified(&[schema, table]).ok()?;
-    Some(format!("ALTER INDEX {index} ON {table} DISABLE;"))
+fn hide_index(_: ServerPolicyInput<'_>, schema: &str, table: &str, index: &str) -> Option<culprit_model::AdviceSql> {
+    use crate::advice_fragments as frag;
+    use culprit_model::AdviceIdentifierQuote::Engine;
+    let mut statement = culprit_model::AdviceSql::builder();
+    statement
+        .fragment(frag::ALTER_INDEX)
+        .schema_object(index, Engine)
+        .fragment(frag::ON_INLINE)
+        .qualified_relation(
+            &[schema, table],
+            &frag::ADVICE_SYNTAX,
+            &GRAMMAR,
+            PROFILE.plan.plan_ident_keep_parts,
+            Engine,
+        )
+        .fragment(frag::DISABLE_INDEX);
+    Some(statement.build())
 }
 
 fn unused_index_advice(_: ServerPolicyInput<'_>, _: Option<&str>) -> String {

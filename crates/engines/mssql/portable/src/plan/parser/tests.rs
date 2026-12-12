@@ -444,7 +444,14 @@ fn the_owner_hook_uses_the_admitted_plan_and_refuses_a_foreign_plan() {
     insights.clear();
     hook(input(plan.portable()), plan.native(), &mut insights).unwrap();
     let hint = insights.iter().find(|row| row.rule == MssqlPlanRule::MissingIndexHint.id()).unwrap();
-    assert!(hint.fix_sql.as_deref().is_some_and(|sql| sql.contains("[CustomerId]")));
+    assert!(
+        hint.fix_sql
+            .as_ref()
+            .unwrap()
+            .render(culprit_model::AdviceDisclosure::Granted, crate::PROFILE.dialect(), &crate::GRAMMAR)
+            .unwrap()
+            .contains("[CustomerId]")
+    );
 
     let mut foreign = plan.portable().clone();
     foreign.engine = culprit_model::EngineId::from_static("test-other");

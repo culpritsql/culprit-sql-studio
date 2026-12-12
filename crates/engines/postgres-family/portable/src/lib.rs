@@ -380,7 +380,7 @@ pub fn sequence_allocation_advice(_: ServerPolicyInput<'_>) -> SequenceAllocatio
     SequenceAllocationAdvice::CounterSequence(t!("check.chatty_query.sequence.postgres"))
 }
 
-pub fn hide_index(_: ServerPolicyInput<'_>, _: &str, _: &str, _: &str) -> Option<String> {
+pub fn hide_index(_: ServerPolicyInput<'_>, _: &str, _: &str, _: &str) -> Option<culprit_model::AdviceSql> {
     None
 }
 

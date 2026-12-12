@@ -27,13 +27,17 @@ pub(crate) const CHECKS: &[super::BuiltinCheck] = &[&OverlappingIndexCheck, &Ove
 
 /// Reversible first step: disable, hide or ignore where available, otherwise drop (keep the definition).
 /// An index that is already disabled, hidden or invalid is ready to drop.
-pub(crate) fn hide_index_sql_in(snapshot: &Snapshot, i: &IndexStat, access: crate::EngineAccess) -> String {
+pub(crate) fn hide_index_sql_in(
+    snapshot: &Snapshot,
+    i: &IndexStat,
+    access: crate::EngineAccess,
+) -> Option<culprit_model::AdviceSql> {
     let profile = access.profile();
     if !i.is_disabled
         && let Some(policy) = profile.server_policy(&snapshot.server).ok()
         && let Some(sql) = profile.hide_index(policy, &i.schema, &i.table, &i.name)
     {
-        return sql;
+        return Some(sql);
     }
     drop_index_for_snapshot_in(snapshot, &i.schema, &i.table, &i.name, profile)
 }

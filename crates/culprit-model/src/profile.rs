@@ -360,7 +360,7 @@ pub struct CatalogProfile {
     /// A complete admitted Tables dataset also establishes statistics coverage.
     pub tables_dataset_proves_statistics_coverage: bool,
     pub inactive_index_state: fn(ServerPolicyInput<'_>) -> crate::IndexState,
-    pub hide_index: fn(ServerPolicyInput<'_>, &str, &str, &str) -> Option<String>,
+    pub hide_index: fn(ServerPolicyInput<'_>, &str, &str, &str) -> Option<crate::AdviceSql>,
     pub unused_index_advice: fn(ServerPolicyInput<'_>, Option<&str>) -> String,
     pub change_setting: fn(ServerPolicyInput<'_>, &str, &crate::SettingValue<'_>) -> SettingChange,
     pub default_setting_values: &'static [(&'static str, &'static str)],
@@ -1041,7 +1041,13 @@ impl Profile {
         (self.catalog.inactive_index_state)(server)
     }
 
-    pub fn hide_index(&self, server: ServerPolicyInput<'_>, schema: &str, table: &str, index: &str) -> Option<String> {
+    pub fn hide_index(
+        &self,
+        server: ServerPolicyInput<'_>,
+        schema: &str,
+        table: &str,
+        index: &str,
+    ) -> Option<crate::AdviceSql> {
         (self.catalog.hide_index)(server, schema, table, index)
     }
 

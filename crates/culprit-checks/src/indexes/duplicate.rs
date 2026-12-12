@@ -10,7 +10,7 @@ pub(super) fn declaration(id: culprit_model::CheckId) -> CheckDecl {
 }
 
 pub struct DuplicateIndex<'s> {
-    drop_sql: String,
+    drop_sql: Option<culprit_model::AdviceSql>,
     /// The index to drop.
     index: &'s IndexStat,
     /// The index that serves its queries, and stays.
@@ -30,7 +30,7 @@ impl<'s> DuplicateIndex<'s> {
         index: &'s IndexStat,
         keeper: &'s IndexStat,
         exact: bool,
-        drop_sql: String,
+        drop_sql: Option<culprit_model::AdviceSql>,
         usage: Usage,
     ) -> Self {
         let size = index.size_bytes.unwrap_or(0.0);
@@ -75,7 +75,7 @@ pub(super) fn decide<'s>(d: DuplicateIndex<'s>) -> Decision<IndexCase<DuplicateI
         CatalogObjectRef::Table { schema: a.schema.clone(), table: a.table.clone() },
     ];
     decision.facts.advice.disappears_after_rescan = true;
-    decision.facts.fix_kind = Some(FixActionKind::DropIndex);
+    decision.facts.fix_kind = d.drop_sql.as_ref().map(|_| FixActionKind::DropIndex);
     decision.finish(d)
 }
 
@@ -109,7 +109,7 @@ pub(super) fn word_duplicate(d: &DuplicateIndex<'_>) -> Words {
     set_label(&mut words, t!("check.duplicate_index.impact", size = format::bytes(d.size)));
     words.fix = Some(Fix {
         summary: t!("check.duplicate_index.fix", index = &a.name, keeper = &b.name),
-        sql: Some(d.drop_sql.clone()),
+        sql: d.drop_sql.clone().map(Into::into),
         cost: Some(t!("check.duplicate_index.fix_cost", size = format::bytes(d.size))),
     });
     words.verify = vec![

@@ -1395,8 +1395,8 @@ mod relocated_predicate_tests {
 
         struct ScopedTestDialect;
         impl Dialect for ScopedTestDialect {
-            fn quote(&self, ident: &str) -> String {
-                format!("[{}]", ident.replace(']', "]]"))
+            fn quote(&self, ident: &str) -> Result<String, culprit_model::dialect::EmptyIdentifier> {
+                Ok(format!("[{}]", ident.replace(']', "]]")))
             }
             fn drop_index(&self, _: &str, _: &str, _: &str) -> String {
                 unreachable!()

@@ -212,7 +212,7 @@ impl<'a> IndexTable<'a> {
     }
 
     pub fn kit_target(self) -> culprit_check_kit::IndexTarget<'a> {
-        culprit_check_kit::IndexTarget::Catalog { schema: self.schema, table: self.table, kind: self.kind }
+        culprit_check_kit::IndexTarget { schema: self.schema, table: self.table, kind: self.kind }
     }
 
     pub fn create_index(
@@ -222,24 +222,11 @@ impl<'a> IndexTable<'a> {
         keys: &[String],
         include: &[String],
         wording: Option<&culprit_check_kit::Wording<'_>>,
-    ) -> Option<String> {
+    ) -> Option<culprit_model::AdviceSql> {
         if let Some(wording) = wording {
             return wording.create_index(self.kit_target(), keys, include, None);
         }
-        let name = index_name(self.table, keys);
-        let name = if profile.preserves_generated_index_name_case() { name } else { name.to_ascii_lowercase() };
-        self.dialect(profile).create_index_with_keys(
-            &crate::NewIndex {
-                target: &self.qualified(profile),
-                unique: false,
-                name: &name,
-                keys,
-                include,
-                filter: None,
-                online,
-            },
-            crate::dialect::IndexKeys::Catalog,
-        )
+        self.kit_target().create(profile, online, keys, include, None)
     }
 }
 
@@ -276,7 +263,7 @@ impl<'a> NewIndexAdvice<'a> {
         wording: Option<&culprit_check_kit::Wording<'_>>,
         keys: &[String],
         include: &[String],
-    ) -> Option<String> {
+    ) -> Option<culprit_model::AdviceSql> {
         self.target().create_index(self.profile, self.online, keys, include, wording)
     }
 
@@ -306,7 +293,7 @@ impl<'a> NewIndexAdvice<'a> {
                 None => native,
             });
         }
-        Fix { summary, sql: self.sql(wording, keys, include), cost }
+        Fix { summary, sql: self.sql(wording, keys, include).map(Into::into), cost }
     }
 }
 

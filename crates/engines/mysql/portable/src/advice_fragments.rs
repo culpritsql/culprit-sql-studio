@@ -4,6 +4,8 @@ use culprit_model::{AdviceFragmentSet, AdviceSyntax, TableDdlSyntax};
 
 culprit_model::declare_advice_fragments! {
     pub const ENGINE_FRAGMENTS: &[AdviceFragment] = {
+        INDEX_IGNORED => " IGNORED;",
+        INDEX_INVISIBLE => " INVISIBLE;",
         UPDATE_HISTOGRAM => " UPDATE HISTOGRAM ON ",
         RESTORE_INDEX => " ALTER INDEX ",
         INDEX_VISIBLE => " VISIBLE;",

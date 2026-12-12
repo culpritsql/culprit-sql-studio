@@ -149,7 +149,7 @@ impl<'a> portable::Measurements<'a> for ForeignKeys<'a> {
             severity: severity_for_impact(self.snapshot, &queries, &impact),
         })
     }
-    fn create_sql(&self, key: &ForeignKey) -> Option<String> {
+    fn create_sql(&self, key: &ForeignKey) -> Option<culprit_model::AdviceSql> {
         NewIndexAdvice::for_catalog(self.snapshot, self.access, &key.schema, &key.table, false).sql(
             None,
             &key.columns,

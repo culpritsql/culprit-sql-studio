@@ -214,7 +214,7 @@ pub fn expected_capabilities(p: &Probe) -> (Vec<Capability>, Vec<MissingCapabili
         QueryStoreProbe::Present(qs) => missing.push(MissingCapability::sql(
             Capability::IntervalHistory,
             qs.unavailable_message(),
-            AdviceSql::from_fragment(advice::ENABLE_QUERY_STORE),
+            AdviceSql::from_fragment(advice::ENABLE_CURRENT_QUERY_STORE),
         )),
         QueryStoreProbe::UnsupportedVersion => missing.push(MissingCapability::new(
             Capability::IntervalHistory,

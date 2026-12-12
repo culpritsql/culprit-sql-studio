@@ -24,7 +24,7 @@ pub trait Measurements<'a>: Send + Sync {
     fn history(&self, query: &QueryStat) -> bool;
     fn plan_reads_child(&self, query: &QueryStat, key: &ForeignKey) -> bool;
     fn impact(&self, queries: &[&QueryStat]) -> Option<QueryImpact>;
-    fn create_sql(&self, key: &ForeignKey) -> Option<String>;
+    fn create_sql(&self, key: &ForeignKey) -> Option<culprit_model::AdviceSql>;
     fn write_cost(&self, key: &ForeignKey) -> Option<IndexWriteCost>;
     fn index_name(&self, key: &ForeignKey) -> String;
 }
@@ -537,7 +537,7 @@ fn is_uuid_text_column(col: &ColumnInfo) -> bool {
 pub struct UnindexedKey<'s> {
     period: CounterPeriod,
     between_scans: BetweenScans,
-    create_sql: Option<String>,
+    create_sql: Option<culprit_model::AdviceSql>,
     write_cost: Option<IndexWriteCost>,
     index_name: String,
     deletes_per_day: bool,
@@ -757,7 +757,7 @@ fn word_key(k: &UnindexedKey<'_>, wording: ForeignKeyWords) -> Words {
     }
     words.fix = Some(Fix {
         summary: t!("check.unindexed_fk.fix", n = fk.columns.len(), child = &child),
-        sql: k.create_sql.clone(),
+        sql: k.create_sql.clone().map(Into::into),
         cost: k.write_cost.as_ref().map(IndexWriteCost::for_new_index),
     });
     words.verify = fk_verify(
@@ -854,7 +854,7 @@ fn filtered_caveat(i: &IndexStat, parent: &str) -> String {
 /// Many foreign keys unindexed, mostly on tables too small for a finding of their own.
 pub struct UnindexedPattern<'s> {
     database: &'s str,
-    scripts: Vec<String>,
+    scripts: Option<culprit_model::AdviceSql>,
     opt_in: bool,
     concurrently: bool,
     /// The keys the database checks, and those no index serves.
@@ -886,7 +886,9 @@ fn unindexed_fk_pattern<'s>(
     }
     Some(UnindexedPattern {
         database: &base.fields().server.database,
-        scripts: small.iter().filter_map(|(fk, _)| host.create_sql(fk)).collect(),
+        scripts: profile.dialect().advice_syntax().and_then(|syntax| {
+            culprit_model::AdviceSql::join_batches(small.iter().filter_map(|(fk, _)| host.create_sql(fk)), syntax)
+        }),
         opt_in: profile.foreign_keys_opt_in_per_connection(),
         concurrently: profile.online_index_ddl() == culprit_model::OnlineIndexDdlKind::Concurrently,
         total,
@@ -932,7 +934,7 @@ fn pattern_decision(p: &UnindexedPattern<'_>) -> IndexDecision {
             Unit::Count,
         ));
     }
-    decision.facts.fix_kind = (!p.scripts.is_empty()).then_some(FixActionKind::CreateIndex);
+    decision.facts.fix_kind = p.scripts.is_some().then_some(FixActionKind::CreateIndex);
     decision
 }
 
@@ -1006,7 +1008,7 @@ fn word_pattern(p: &UnindexedPattern<'_>, wording: ForeignKeyWords) -> Words {
     }
     words.fix = Some(Fix {
         summary: fix.join(" "),
-        sql: (!p.scripts.is_empty()).then(|| p.scripts.join("\n\n")),
+        sql: p.scripts.clone().map(Into::into),
         cost: Some(t!("check.unindexed_fk.fix_cost.pattern")),
     });
     words.verify = vec![t!("check.unindexed_fk.verify.pattern")];

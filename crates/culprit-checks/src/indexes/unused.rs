@@ -84,7 +84,7 @@ fn unread_decision(u: &UnreadIndexes<'_>) -> IndexDecision {
     decision
 }
 
-pub(super) fn word_unread(u: &UnreadIndexes<'_>) -> Words {
+pub(super) fn word_unread(u: &UnreadIndexes<'_>, profile: &culprit_model::Profile) -> Words {
     let (schema, table) = (u.schema, u.table);
     let table_name = format!("{schema}.{table}");
     let mut words = Words::default();
@@ -144,7 +144,7 @@ pub(super) fn word_unread(u: &UnreadIndexes<'_>) -> Words {
     set_label(&mut words, t!("check.unused_index.impact", size = &size));
     words.fix = Some(Fix {
         summary: u.profile.unused_index_advice(u.server, u.table_kind),
-        sql: Some(u.cleanup.iter().map(|action| action.sql.as_str()).collect::<Vec<_>>().join("\n")),
+        sql: cleanup_script(&u.cleanup, profile),
         cost: Some(t!("check.unused_index.fix_cost", size = &size, table = &table_name)),
     });
     words.verify = vec![t!("check.unused_index.verify.unread")];

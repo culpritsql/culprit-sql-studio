@@ -1,6 +1,6 @@
 //! Decision and metric inputs shared by index diagnoses.
 
-use std::borrow::Cow;
+use crate::IndexTarget;
 
 use crate::{
     Decision, Evidence, ImpactEvidence, MetricEvidence, MetricValue, ScoreBasis, Tense, Verdict, Words,
@@ -133,12 +133,13 @@ pub fn qualified_in(dialect: &dyn Dialect, schema: &str, name: &str) -> String {
 }
 
 pub fn index_name(table: &str, columns: &[String]) -> String {
+    const MAX_GENERATED_NAME_CHARS: usize = 60;
     let mut name = format!("IX_{table}");
     for c in columns {
         name.push('_');
         name.push_str(&c.replace(' ', ""));
     }
-    name.chars().filter(|c| c.is_alphanumeric() || *c == '_').take(60).collect()
+    name.chars().filter(|c| c.is_alphanumeric() || *c == '_').take(MAX_GENERATED_NAME_CHARS).collect()
 }
 
 pub fn supports_online_index_in(server: &ServerInfo, profile: &Profile) -> bool {
@@ -156,8 +157,14 @@ pub fn create_filtered_index_sql_in(
     include: &[String],
     filter: &str,
     profile: &Profile,
-) -> Option<String> {
-    index_sql(server, profile, IndexSqlTarget::Catalog { schema, table, table_kind }, keys, include, Some(filter))
+) -> Option<culprit_model::AdviceSql> {
+    IndexTarget { schema, table, kind: table_kind }.create(
+        profile,
+        online_mode(server, profile),
+        keys,
+        include,
+        Some(filter),
+    )
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -171,54 +178,50 @@ pub fn create_statement_index_sql_in(
     keys: &[&str],
     profile: &Profile,
 ) -> Option<String> {
-    index_sql(
-        server,
-        profile,
-        IndexSqlTarget::Statement { table_schema, table_name, table_kind, token, keys },
-        columns,
-        &[],
-        None,
-    )
-}
-
-enum IndexSqlTarget<'a> {
-    Catalog {
-        schema: &'a str,
-        table: &'a str,
-        table_kind: Option<&'a str>,
-    },
-    Statement {
-        table_schema: &'a str,
-        table_name: &'a str,
-        table_kind: Option<&'a str>,
-        token: &'a str,
-        keys: &'a [&'a str],
-    },
-}
-
-fn index_sql(
-    server: &ServerInfo,
-    profile: &Profile,
-    target: IndexSqlTarget<'_>,
-    keys: &[String],
-    include: &[String],
-    filter: Option<&str>,
-) -> Option<String> {
-    let (table, dialect, target, key_source) = match target {
-        IndexSqlTarget::Catalog { schema, table, table_kind } => {
-            let dialect = profile.table_dialect(table_kind);
-            (table, dialect, Cow::Owned(dialect.qualified(&[schema, table]).ok()?), IndexKeys::Catalog)
-        }
-        IndexSqlTarget::Statement { table_schema, table_name, table_kind, token, keys } => {
-            let dialect = profile.table_dialect(table_kind);
-            (table_name, dialect, Cow::Borrowed(token), IndexKeys::Statement { keys, table_schema })
-        }
+    // A validated statement rewrite preserves the user's original table token and key spelling.
+    let dialect = profile.table_dialect(table_kind);
+    let name = generated_name(profile, table_name, columns);
+    let index = NewIndex {
+        target: token,
+        unique: false,
+        name: &name,
+        keys: columns,
+        include: &[],
+        filter: None,
+        online: online_mode(server, profile),
     };
+    dialect.create_index_with_keys(&index, IndexKeys::Statement { keys, table_schema })
+}
+
+fn generated_name(profile: &Profile, table: &str, keys: &[String]) -> String {
     let name = index_name(table, keys);
-    let name = if profile.preserves_generated_index_name_case() { name } else { name.to_ascii_lowercase() };
-    let online = if supports_online_index_in(server, profile) { Online::Yes } else { Online::No };
-    let index = NewIndex { target: &target, unique: false, name: &name, keys, include, filter, online };
-    dialect.create_index_with_keys(&index, key_source)
+    if profile.preserves_generated_index_name_case() { name } else { name.to_ascii_lowercase() }
+}
+
+pub(crate) fn online_mode(server: &ServerInfo, profile: &Profile) -> Online {
+    if supports_online_index_in(server, profile) { Online::Yes } else { Online::No }
+}
+
+impl IndexTarget<'_> {
+    pub fn create(
+        &self,
+        profile: &Profile,
+        online: Online,
+        keys: &[String],
+        include: &[String],
+        filter: Option<&str>,
+    ) -> Option<culprit_model::AdviceSql> {
+        let name = generated_name(profile, self.table, keys);
+        profile.table_dialect(self.kind).create_index_advice(&culprit_model::NewIndexSpec {
+            target: culprit_model::AdviceRelation::Qualified { schema: self.schema, table: self.table },
+            unique: false,
+            name: &name,
+            keys: culprit_model::AdviceIndexKeys::Catalog(keys),
+            include,
+            filter,
+            online,
+        })
+    }
 }
 
 pub fn drop_index_for_table_in(
@@ -227,8 +230,8 @@ pub fn drop_index_for_table_in(
     table: &str,
     index: &str,
     profile: &Profile,
-) -> String {
-    profile.table_dialect(table_kind).drop_index(schema, table, index)
+) -> Option<culprit_model::AdviceSql> {
+    profile.table_dialect(table_kind).drop_index_advice(schema, table, index)
 }
 
 /// Inserts, updates and deletes on a table since its counters started, and the days they cover (at least an hour).

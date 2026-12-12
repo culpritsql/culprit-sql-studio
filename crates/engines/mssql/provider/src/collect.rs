@@ -141,7 +141,9 @@ pub(crate) fn query_store_account(outcome: &mut Outcome, probe: &Probe) {
             outcome.missing_capability(MissingCapability::sql(
                 Capability::IntervalHistory,
                 qs.limited_history_message(),
-                culprit_model::AdviceSql::from_fragment(culprit_mssql_portable::advice_fragments::ENABLE_QUERY_STORE),
+                culprit_model::AdviceSql::from_fragment(
+                    culprit_mssql_portable::advice_fragments::ENABLE_CURRENT_QUERY_STORE,
+                ),
             ));
         }
         QueryStoreProbe::Present(_) => {}

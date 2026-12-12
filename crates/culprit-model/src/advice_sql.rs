@@ -1135,14 +1135,23 @@ impl AdviceSql {
 
     /// Join non-empty advice blocks with an engine-registered static separator fragment.
     pub fn join(items: impl IntoIterator<Item = Self>, separator: AdviceFragment) -> Option<Self> {
+        Self::join_with(items, &[separator])
+    }
+
+    /// Keep a blank line between independent batches while retaining typed fragments.
+    pub fn join_batches(items: impl IntoIterator<Item = Self>, syntax: &AdviceSyntax) -> Option<Self> {
+        Self::join_with(items, &[syntax.newline, syntax.newline])
+    }
+
+    fn join_with(items: impl IntoIterator<Item = Self>, separators: &[AdviceFragment]) -> Option<Self> {
         let mut parts = Vec::new();
         let mut first = true;
         for item in items {
             if item.parts.is_empty() {
                 continue;
             }
-            if !first && !separator.is_empty() {
-                parts.push(AdvicePart::fragment(separator));
+            if !first {
+                parts.extend(separators.iter().copied().filter(|s| !s.is_empty()).map(AdvicePart::fragment));
             }
             parts.extend(item.parts);
             first = false;

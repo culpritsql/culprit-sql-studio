@@ -4,6 +4,8 @@ use culprit_model::{AdviceFragmentSet, AdviceSyntax, TableDdlSyntax};
 
 culprit_model::declare_advice_fragments! {
     pub const ENGINE_FRAGMENTS: &[AdviceFragment] = {
+        ALTER_INDEX => "ALTER INDEX ",
+        DISABLE_INDEX => " DISABLE;",
         FULLSCAN => " WITH FULLSCAN;",
         CREATE_STATISTICS => "\nCREATE STATISTICS ",
         INSPECT_AUTO_STATS => "SELECT name, is_auto_create_stats_on, is_read_only\n  FROM sys.databases\n WHERE database_id = DB_ID();",
@@ -14,7 +16,7 @@ culprit_model::declare_advice_fragments! {
         GRANT_VIEW_SERVER => "GRANT VIEW SERVER STATE TO ",
         GRANT_VIEW_PERFORMANCE => "GRANT VIEW SERVER PERFORMANCE STATE TO ",
         GRANT_SHOWPLAN => "GRANT SHOWPLAN TO ",
-        ENABLE_QUERY_STORE => "ALTER DATABASE CURRENT SET QUERY_STORE = ON (OPERATION_MODE = READ_WRITE);",
+        ENABLE_CURRENT_QUERY_STORE => "ALTER DATABASE CURRENT SET QUERY_STORE = ON (OPERATION_MODE = READ_WRITE);",
         DOT => ".",
         SPACE => " ",
         COMMA_SPACE => ", ",

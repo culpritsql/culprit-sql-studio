@@ -1,7 +1,5 @@
-use std::borrow::Cow;
-
 use culprit_model::{
-    Engine, Environment, IndexKeys, NewIndex, Online, ServerInfo, SettingChange, UtcInstant,
+    Engine, Environment, ServerInfo, SettingChange, UtcInstant,
     sql::scanner::{RawSpan, ScanOptions, scan_spans},
 };
 
@@ -34,20 +32,10 @@ pub struct Wording<'s> {
     tense: Tense,
 }
 
-pub enum IndexTarget<'a> {
-    Catalog {
-        schema: &'a str,
-        table: &'a str,
-        kind: Option<&'a str>,
-    },
-    /// A target token and keys already checked by the statement reader.
-    Statement {
-        schema: &'a str,
-        table: &'a str,
-        kind: Option<&'a str>,
-        token: &'a str,
-        keys: &'a [&'a str],
-    },
+pub struct IndexTarget<'a> {
+    pub schema: &'a str,
+    pub table: &'a str,
+    pub kind: Option<&'a str>,
 }
 
 impl<'s> Wording<'s> {
@@ -110,42 +98,13 @@ impl<'s> Wording<'s> {
         keys: &[String],
         include: &[String],
         filter: Option<&str>,
-    ) -> Option<String> {
-        let profile = self.engine.spec();
-        let (table, dialect, target, key_source) = match target {
-            IndexTarget::Catalog { schema, table, kind } => {
-                let dialect = profile.table_dialect(kind);
-                (table, dialect, Cow::Owned(dialect.qualified(&[schema, table]).ok()?), IndexKeys::Catalog)
-            }
-            IndexTarget::Statement { schema, table, kind, token, keys } => (
-                table,
-                profile.table_dialect(kind),
-                Cow::Borrowed(token),
-                IndexKeys::Statement { keys, table_schema: schema },
-            ),
-        };
-        let name = index_name(table, keys);
-        let name = if profile.preserves_generated_index_name_case() { name } else { name.to_ascii_lowercase() };
-        let online = if profile.server_policy(self.server).is_ok_and(|policy| profile.supports_online_rebuild(policy)) {
-            Online::Yes
-        } else {
-            Online::No
-        };
-        let index = NewIndex { target: &target, unique: false, name: &name, keys, include, filter, online };
-        dialect.create_index_with_keys(&index, key_source)
+    ) -> Option<culprit_model::AdviceSql> {
+        let profile = self.profile();
+        let online = crate::index_findings::online_mode(self.server, profile);
+        target.create(profile, online, keys, include, filter)
     }
 
     pub fn setting_change(&self, name: &str, value: &culprit_model::SettingValue<'_>) -> SettingChange {
         crate::settings::setting_change(self.server, name, value, self.profile())
     }
-}
-
-fn index_name(table: &str, keys: &[String]) -> String {
-    const MAX_GENERATED_NAME_CHARS: usize = 60;
-    let mut name = format!("IX_{table}");
-    for key in keys {
-        name.push('_');
-        name.push_str(&key.replace(' ', ""));
-    }
-    name.chars().filter(|c| c.is_alphanumeric() || *c == '_').take(MAX_GENERATED_NAME_CHARS).collect()
 }

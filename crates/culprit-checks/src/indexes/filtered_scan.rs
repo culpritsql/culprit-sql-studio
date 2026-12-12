@@ -23,7 +23,13 @@ pub trait Measurements<'a>: Send + Sync {
     fn disabled(&self, group: &ScanGroup<'_, QueryStat>) -> Option<&'a IndexStat>;
     fn relation_target(&self, relation: &PlanRelationName) -> Option<(String, String)>;
     fn omit_large(&self, schema: &str, table: &str, include: &mut Vec<String>) -> Option<Message>;
-    fn create_sql(&self, schema: &str, table: &str, keys: &[String], include: &[String]) -> Option<String>;
+    fn create_sql(
+        &self,
+        schema: &str,
+        table: &str,
+        keys: &[String],
+        include: &[String],
+    ) -> Option<culprit_model::AdviceSql>;
     fn restore(&self, index: &IndexStat, include: &[String]) -> Fix;
     fn write_cost(&self, schema: &str, table: &str) -> Option<IndexWriteCost>;
     fn engine_cost(&self) -> Option<Message>;
@@ -208,7 +214,7 @@ fn dropped_index(snapshot: &SnapshotBase, schema: &str, table: &str, first_key: 
 pub struct FilteredScan<'s> {
     catalog_rows: Option<f64>,
     between_scans: BetweenScans,
-    create_sql: Option<String>,
+    create_sql: Option<culprit_model::AdviceSql>,
     index_cost: Option<IndexWriteCost>,
     engine_cost: Option<Message>,
     group: ScanGroup<'s, QueryStat>,
@@ -350,7 +356,7 @@ fn word_filtered_scan<'a>(s: &FilteredScan<'a>, host: &dyn Measurements<'a>) -> 
         }
         None => Fix {
             summary: t!("check.filtered_scan.fix", keys = &key_text, n = &n),
-            sql: s.create_sql.clone(),
+            sql: s.create_sql.clone().map(Into::into),
             cost: match (s.index_cost.as_ref().map(IndexWriteCost::for_new_index), &s.engine_cost) {
                 (Some(cost), Some(engine)) => Some([cost, engine.render()].join(" ")),
                 (None, Some(engine)) => Some(engine.render()),
