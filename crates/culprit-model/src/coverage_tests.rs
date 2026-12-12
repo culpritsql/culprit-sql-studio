@@ -33,11 +33,16 @@ mod tests {
 
     #[test]
     fn merging_collection_parts_preserves_the_first_structured_repair() {
+        crate::declare_advice_fragments! {
+            const TEST_SQL: &[AdviceFragment] = {
+                ENABLE_HISTORY => "ALTER DATABASE CURRENT SET QUERY_STORE = ON;",
+            };
+        }
         let mut first = Coverage::default();
         first.missing_capability(MissingCapability::sql(
             Capability::IntervalHistory,
             "Une explication.",
-            "ALTER DATABASE CURRENT SET QUERY_STORE = ON;",
+            crate::AdviceSql::from_fragment(ENABLE_HISTORY),
         ));
         let mut later = Coverage::default();
         later.lacking(Capability::IntervalHistory, "Another diagnosis", None);
@@ -46,7 +51,8 @@ mod tests {
         combined.merge(later);
         let (_, missing, _) = combined.finish();
         assert_eq!(missing[0].reason.text(), "Une explication.");
-        assert_eq!(missing[0].action.as_ref().unwrap().sql, "ALTER DATABASE CURRENT SET QUERY_STORE = ON;");
+        assert!(missing[0].fix.is_none());
+        assert_eq!(missing[0].action.as_ref().unwrap().sql, crate::AdviceSql::from_fragment(TEST_SQL[0]));
     }
 
     #[test]
