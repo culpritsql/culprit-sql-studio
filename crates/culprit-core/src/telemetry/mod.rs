@@ -642,20 +642,15 @@ impl CollectionRequest {
             | CollectionSelection::DeadlockHistory { from, until } => (from, until),
             _ => return Err(Error::invalid(t!("collection.invalid_interval"))),
         };
-        history_bounds(from, until)
+        culprit_protocol::history_bounds(from, until)
     }
 
     pub fn validate(&self) -> Result<()> {
-        self.subject.validate()?;
-        self.budget.validate()?;
-        if matches!(self.subject, CollectionSubject::ConfiguredConnection { .. })
-            != matches!(self.selection, CollectionSelection::CollectorConnection { .. })
-        {
-            return Err(crate::locate_error!(
-                CollectionStop::InvalidPage.error(),
-                "telemetry.request.subject_selection"
-            ));
-        }
+        let binding = match self.selection {
+            CollectionSelection::CollectorConnection { .. } => culprit_protocol::RequestBinding::ConnectionAttempt,
+            _ => culprit_protocol::RequestBinding::Evidence,
+        };
+        binding.validate(&self.subject, &self.budget)?;
         match &self.selection {
             CollectionSelection::CollectorConnection { attempt } => {
                 if !attempt.is_valid() {
@@ -780,11 +775,6 @@ impl CollectionRequest {
     }
 }
 
-fn history_bounds(from: &str, until: &str) -> Result<(DateTime<Utc>, DateTime<Utc>)> {
-    culprit_protocol::collector_fleet::bounded_history_bounds(from, until, MAX_HISTORY_WINDOW_SECONDS, || {
-        Error::invalid(t!("collection.invalid_interval"))
-    })
-}
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(tag = "stream", content = "data", rename_all = "kebab-case")]
 #[ts(export)]

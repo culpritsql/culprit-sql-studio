@@ -146,24 +146,7 @@ impl IntervalDiscoveryPage {
     }
 }
 
-pub fn bounded_history_bounds(
-    from: &str,
-    until: &str,
-    maximum_seconds: u32,
-    invalid: fn() -> Error,
-) -> Result<(DateTime<Utc>, DateTime<Utc>)> {
-    let parse = |value: &str| {
-        if value.len() > 64 {
-            return Err(invalid());
-        }
-        DateTime::parse_from_rfc3339(value).map(|time| time.with_timezone(&Utc)).map_err(|_| invalid())
-    };
-    let (from, until) = (parse(from)?, parse(until)?);
-    if from >= until || until - from > chrono::Duration::seconds(i64::from(maximum_seconds)) {
-        return Err(invalid());
-    }
-    Ok((from, until))
-}
+pub use crate::request::bounded_history_bounds;
 
 pub const MAX_FLEET_TARGETS: usize = 1_024;
 pub const MAX_TARGET_SCHEDULES: usize = 32;

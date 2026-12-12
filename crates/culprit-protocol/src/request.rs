@@ -7,6 +7,44 @@ use crate::{CollectionBudget, CollectionSubject, EngineTypes, invalid_page};
 
 pub const MAX_HISTORY_WINDOW_SECONDS: u32 = 86_400;
 
+pub fn bounded_history_bounds(
+    from: &str,
+    until: &str,
+    maximum_seconds: u32,
+    invalid: fn() -> Error,
+) -> Result<(DateTime<Utc>, DateTime<Utc>)> {
+    let parse = |value: &str| parse_utc_instant(value).map_err(|_| invalid());
+    let (from, until) = (parse(from)?, parse(until)?);
+    if from >= until || until - from > chrono::Duration::seconds(i64::from(maximum_seconds)) {
+        return Err(invalid());
+    }
+    Ok((from, until))
+}
+
+pub fn history_bounds(from: &str, until: &str) -> Result<(DateTime<Utc>, DateTime<Utc>)> {
+    bounded_history_bounds(from, until, MAX_HISTORY_WINDOW_SECONDS, || {
+        Error::invalid(t!("collection.invalid_interval"))
+    })
+}
+
+/// A connection attempt belongs to its configured route, even when it fails before a data target exists.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum RequestBinding {
+    Evidence,
+    ConnectionAttempt,
+}
+
+impl RequestBinding {
+    pub fn validate(self, subject: &CollectionSubject, budget: &CollectionBudget) -> Result<()> {
+        subject.validate()?;
+        budget.validate()?;
+        if matches!(subject, CollectionSubject::ConfiguredConnection { .. }) != (self == Self::ConnectionAttempt) {
+            return Err(culprit_model::locate_error!(invalid_page(), "telemetry.request.subject_selection"));
+        }
+        Ok(())
+    }
+}
+
 pub type Dataset<E> = DatasetFields<<E as EngineTypes>::Dataset>;
 pub type Selection<E> = SelectionFields<<E as EngineTypes>::Target, <E as EngineTypes>::Dataset>;
 pub type CollectionRequest<E> = CollectionRequestFields<Selection<E>>;
@@ -75,19 +113,13 @@ impl<T, D> SelectionFields<T, D> {
     }
 
     pub fn bounds(&self) -> Result<(DateTime<Utc>, DateTime<Utc>)> {
-        let invalid = || Error::invalid(t!("collection.invalid_interval"));
         let (from, until) = match self {
             Self::QueryHistory { from, until }
             | Self::ResourceHistory { from, until }
             | Self::DeadlockHistory { from, until } => (from, until),
-            Self::Snapshot { .. } => return Err(invalid()),
+            Self::Snapshot { .. } => return Err(Error::invalid(t!("collection.invalid_interval"))),
         };
-        let from = parse_utc_instant(from.as_str()).map_err(|_| invalid())?;
-        let until = parse_utc_instant(until.as_str()).map_err(|_| invalid())?;
-        if from >= until || until - from > chrono::Duration::seconds(i64::from(MAX_HISTORY_WINDOW_SECONDS)) {
-            return Err(invalid());
-        }
-        Ok((from, until))
+        history_bounds(from.as_str(), until.as_str())
     }
 
     fn check_structure(&self, visitor: &mut OwnerVisitor<'_, EngineId>) -> OwnerWalkResult {
@@ -107,12 +139,7 @@ pub struct CollectionRequestFields<S> {
 
 impl<S> CollectionRequestFields<S> {
     fn validate_frame(&self) -> Result<()> {
-        self.subject.validate()?;
-        self.budget.validate()?;
-        if matches!(self.subject, CollectionSubject::ConfiguredConnection { .. }) {
-            return Err(culprit_model::locate_error!(invalid_page()));
-        }
-        Ok(())
+        RequestBinding::Evidence.validate(&self.subject, &self.budget)
     }
 
     fn check_structure(&self, visitor: &mut OwnerVisitor<'_, EngineId>) -> OwnerWalkResult {

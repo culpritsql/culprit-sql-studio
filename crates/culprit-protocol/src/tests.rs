@@ -222,6 +222,50 @@ fn selections_use_native_tags_and_omit_the_absent_target() {
 }
 
 #[test]
+fn configured_connections_only_bind_attempts_and_never_waive_the_budget() {
+    let subject = CollectionSubject::ConfiguredConnection {
+        connection: culprit_model::identity::ConfiguredConnectionIdentity {
+            id: culprit_model::Digest::sha256(b"route"),
+            route_revision: culprit_model::Digest::sha256(b"revision"),
+            name: "primary".into(),
+            engine: FIRST,
+        },
+    };
+    let budget = CollectionBudget::default();
+    assert!(RequestBinding::ConnectionAttempt.validate(&subject, &budget).is_ok());
+    assert!(RequestBinding::ConnectionAttempt.validate(&CollectionSubject::Database, &budget).is_err());
+    let mut request: CollectionRequest<First> = CollectionRequestFields {
+        subject,
+        selection: SelectionFields::ResourceHistory {
+            from: instant("2026-01-01T10:00:00Z"),
+            until: instant("2026-01-02T10:00:00Z"),
+        },
+        budget,
+    };
+    assert!(request.validate().is_err());
+    request.budget.page_rows = 0;
+    assert!(RequestBinding::ConnectionAttempt.validate(&request.subject, &request.budget).is_err());
+    request.subject = CollectionSubject::Database;
+    assert!(request.validate().is_err());
+    request.budget = CollectionBudget::default();
+    assert!(request.validate().is_ok());
+}
+
+#[test]
+fn raw_and_typed_windows_share_an_exact_duration_limit() {
+    let from = "2026-01-01T11:00:00+01:00";
+    for (until, valid) in
+        [("2026-01-01T10:00:00Z", false), ("2026-01-02T10:00:00Z", true), ("2026-01-02T10:00:00.000000001Z", false)]
+    {
+        let selection: Selection<First> =
+            SelectionFields::DeadlockHistory { from: instant(from), until: instant(until) };
+        assert_eq!(history_bounds(from, until).is_ok(), valid);
+        assert_eq!(selection.bounds().is_ok(), valid);
+    }
+    assert!(history_bounds(from, "2026-01-02T10:00:00.0000000001Z").is_err());
+}
+
+#[test]
 fn page_shape_enforces_the_requested_count_and_cursor_limit() {
     let limits = CollectionBudget { page_rows: 1, ..CollectionBudget::default() };
     let mut page = CollectionReadFields::Page { records: vec![1], next_cursor: Some("cursor".into()) };
