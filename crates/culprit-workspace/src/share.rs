@@ -1111,8 +1111,8 @@ mod context_tests {
                 .with_comparison_catalogs([&before, &after], [Some(&left), Some(&right)], true, |[a, b], catalogs| {
                     assert!(a.wire().raw.is_none() && b.wire().raw.is_none());
                     for (format, parent_digest) in [
-                        (ExportFormat::Markdown, "2fedbf661a1d98e62aef2b97be5409bf138a1d7d953d1ac4bb9717adee209092"),
-                        (ExportFormat::Html, "73c92305681cf77c314b48f929d165a77732eafd8c0ccdd6a49e0ed796553ecb"),
+                        (ExportFormat::Markdown, "bd740e9eeb795348e7f62fefdb70f06a7988e03a4eca8765d0d4fd2086be3eba"),
+                        (ExportFormat::Html, "ab6bae505bc6b83930d31678374c4ab19bbc58e5f12121d50bd3abbaa4975086"),
                     ] {
                         let file = culprit_plans::export::export_diff_in(
                             (a.wire(), "Before"),
@@ -1123,6 +1123,11 @@ mod context_tests {
                             "2026-10-01T00:00:00Z",
                             plan_io::scope(workspace.roster()),
                         )?;
+                        assert!(!file.contents.contains("OPTION ("));
+                        if matches!(format, ExportFormat::Html) {
+                            assert!(file.contents.contains("….[shop].[orders].[customer_id]"));
+                            assert!(!file.contents.contains("culprit_demo"));
+                        }
                         assert_eq!(
                             culprit_core::telemetry::digest(file.contents.as_bytes()),
                             parent_digest,
