@@ -37,7 +37,7 @@ macro_rules! fixture {
                 if let Some(value) = ($convert)(value) {
                     let detail = $detail::$kind(value);
                     let origin = self.snapshot.section_origin().unwrap();
-                    self.sections.replace(detail.bind(origin).unwrap());
+                    self.sections.insert(detail.bind(origin).unwrap()).unwrap();
                 }
             }
         }

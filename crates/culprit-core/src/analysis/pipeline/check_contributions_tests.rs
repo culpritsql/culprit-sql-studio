@@ -194,6 +194,15 @@ fn live_pipeline_coalesces_identical_sections_and_refuses_conflicts() {
         report.sections.generic().filter(|section| section.header.id == "fixture-reading").collect();
     assert_eq!(projected, [&section]);
 
+    for reserved in ["jobs", "counter_ratios", "page_waits"] {
+        let mut forged = section.clone();
+        forged.header.id = reserved.into();
+        let injection = Contributions { sections: vec![forged], ..Default::default() };
+        assert_invalid_source(
+            pipeline.run_with_contributions(snapshot.clone(), &roster, owner, &injection).unwrap_err(),
+        );
+    }
+
     supplied.sections[1].header.observed_rows = None;
     assert_invalid_source(pipeline.run_with_contributions(snapshot, &roster, owner, &supplied).unwrap_err());
 }

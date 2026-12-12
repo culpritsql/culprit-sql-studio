@@ -32,6 +32,25 @@ impl ReportSection {
         }
     }
 
+    fn matches_declaration(&self) -> bool {
+        let header = self.header();
+        let id = header.id.as_str();
+        if id.trim().is_empty() || id != self.declared_id() {
+            return false;
+        }
+        let coverage = match self {
+            Self::Generic(_) => {
+                return id != culprit_check_kit::sections::JOBS_SECTION_ID
+                    && !SharedDetail::declares(id)
+                    && !NativeDetail::declares(id);
+            }
+            Self::Jobs(_) => return true,
+            Self::Shared { detail, .. } => detail.coverage(),
+            Self::Native { detail, .. } => detail.coverage(),
+        };
+        coverage.is_ok_and(|facts| facts.header(id, header.provenance.clone()) == *header)
+    }
+
     fn declared_id(&self) -> &str {
         match self {
             Self::Generic(section) => &section.header.id,
@@ -55,7 +74,11 @@ impl SnapshotDraft {
 
 impl SectionSet {
     pub(crate) fn collect(sections: impl IntoIterator<Item = Result<ReportSection>>) -> Result<Self> {
-        sections.into_iter().collect::<Result<Vec<_>>>().map(Self)
+        let mut prepared = Self::default();
+        for section in sections {
+            prepared.insert(section?)?;
+        }
+        Ok(prepared)
     }
 
     pub fn iter(&self) -> impl Iterator<Item = &ReportSection> {
@@ -93,16 +116,16 @@ impl SectionSet {
             }
             return Err(culprit_model::EngineRefusal::InvalidSource.into());
         }
-        self.0.push(ReportSection::Generic(Box::new(value)));
-        Ok(())
+        self.insert(ReportSection::Generic(Box::new(value)))
     }
 
-    pub fn replace(&mut self, section: ReportSection) {
-        if let Some(old) = self.0.iter_mut().find(|old| old.declared_id() == section.declared_id()) {
-            *old = section;
-        } else {
-            self.0.push(section);
+    pub(crate) fn insert(&mut self, section: ReportSection) -> Result<()> {
+        if !section.matches_declaration() || self.iter().any(|existing| existing.declared_id() == section.declared_id())
+        {
+            return Err(culprit_model::EngineRefusal::InvalidSource.into());
         }
+        self.0.push(section);
+        Ok(())
     }
 
     pub(crate) fn is_bound_to(&self, snapshot: &SnapshotDraft) -> bool {
@@ -110,8 +133,7 @@ impl SectionSet {
         self.0.iter().all(|section| {
             let header = section.header();
             let origin = &header.provenance;
-            !header.id.is_empty()
-                && header.id == section.declared_id()
+            section.matches_declaration()
                 && ids.insert(&header.id)
                 && origin.engine == snapshot.server.engine
                 && origin.scan_id.as_deref() == Some(snapshot.id.as_str())
@@ -168,6 +190,10 @@ macro_rules! details {
             pub fn bind(self, origin: SectionProvenance) -> Result<ReportSection> {
                 let header = self.coverage()?.header(self.id(), origin);
                 Ok(ReportSection::$family { header: Box::new(header), detail: self })
+            }
+
+            fn declares(id: &str) -> bool {
+                matches!(id, $( stringify!($name) )|+)
             }
 
             pub fn id(&self) -> &'static str {
