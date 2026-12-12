@@ -23,8 +23,12 @@ mod completed_capture;
 #[cfg(feature = "collector")]
 pub use completed_capture::{CompletedCaptureAnalysis, CompletedCaptureScanInput};
 
-pub(crate) mod captured;
+#[cfg(feature = "collector")]
+mod captured;
+#[cfg(feature = "collector")]
 pub(crate) use captured::CapturedScanEvidence;
+#[cfg(not(feature = "collector"))]
+pub(crate) type CapturedScanEvidence = std::convert::Infallible;
 
 pub(crate) struct QueryLog<'a> {
     pub path: &'a Path,
@@ -245,6 +249,7 @@ impl CollectedPopulationScan {
         Ok(())
     }
     /// The caller must settle the scan's native owner before attaching independently captured evidence.
+    #[cfg(feature = "collector")]
     pub(crate) fn attach_captured(&mut self, evidence: CapturedScanEvidence) -> Result<()> {
         evidence.attach(&mut self.requested.snapshot)
     }

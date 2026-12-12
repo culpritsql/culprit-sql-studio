@@ -6,7 +6,6 @@ use culprit_core::evidence::test_support::PerformanceCounterCase;
 use culprit_core::evidence::test_support::database_performance_counter_evidence;
 use culprit_core::evidence::test_support::performance_counter_evidence;
 use culprit_core::{PerformanceCounterPopulation as Population, PerformanceCounterReport, Report};
-use culprit_workspace::LocalSnapshotAnalysis;
 
 fn with_shared_counters() -> PopulationSnapshots {
     let mut batch = snapshots();
@@ -64,22 +63,13 @@ fn assert_original(report: &Report, source: &CollectionDescription) {
         culprit_core::facts::mssql::database_performance_counters(&report.snapshot),
     );
 }
-async fn analyze(captured: &Captured) -> LocalSnapshotAnalysis {
-    let result = captured
-        .analyze(LocalCaptureAnalysisKind::Mssql(
-            culprit_core::local_capture_analysis::MssqlCaptureAnalysis::PerformanceCounters,
-        ))
-        .await;
-    let LocalCapturedAnalysis::Snapshot(analysis) = result else { panic!("canonical original snapshot analysis") };
-    analysis
-}
 
 #[tokio::test]
 async fn scoped_counter_populations_attach_once_after_shutdown_and_replay_after_original_files_disappear() {
     for case in Case::ALL {
         let (source, rows) = database_performance_counter_evidence(case);
         let captured = Captured::from_source("shop", source.clone(), rows).await;
-        let (_home, workspace, state) = workspace(with_shared_counters(), SourceShutdown::Quiescent);
+        let (_home, workspace, state) = captured.workspace(with_shared_counters(), SourceShutdown::Quiescent);
         let reports = crate::observed::run(&workspace, culprit_core::ProviderReadKind::Scan, async |operation| {
             workspace
                 .scan_populations_with_completed_capture(
@@ -175,21 +165,11 @@ async fn saved_connection_association_never_borrows_current_database_route_membe
             batch.catalog = None;
         }
         batch.validate(&options()).expect("the current native population fixture must remain coherent");
-        let (_home, workspace, state) = workspace(batch, SourceShutdown::Quiescent);
-        let analysis = analyze(&captured).await;
-        let report = crate::observed::run(&workspace, culprit_core::ProviderReadKind::Scan, async |operation| {
-            workspace
-                .scan_with_captured_evidence(
-                    "shop",
-                    &options(),
-                    None,
-                    culprit_workspace::CapturedEvidenceInput::DatabasePerformanceCounters(analysis),
-                    operation,
-                )
-                .await
-        })
-        .await
-        .unwrap_or_else(|error| panic!("{changed}: {error:?}"));
+        let (_home, workspace, state) = captured.workspace(batch, SourceShutdown::Quiescent);
+        let analysis = captured.read(ScanAttachment::DATABASE_PERFORMANCE_COUNTERS).await;
+        let report = attach(&workspace, "shop", ScanAttachment::DATABASE_PERFORMANCE_COUNTERS, analysis)
+            .await
+            .unwrap_or_else(|error| panic!("{changed}: {error:?}"));
         assert_original(&report, &source);
         assert_eq!(selected(&report).context.as_ref().unwrap().native().unwrap().partition, source.partition);
         assert_eq!(state.factories.load(Ordering::SeqCst), 1);
@@ -205,19 +185,20 @@ async fn wrong_saved_connection_or_shared_counter_dataset_refuses_before_the_nat
             performance_counter_evidence(PerformanceCounterCase::Exact)
         };
         let captured = Captured::from_source("shop", source, rows).await;
-        let (_home, workspace, state) = workspace(with_shared_counters(), SourceShutdown::Quiescent);
-        let analysis = analyze(&captured).await;
-        let result = crate::observed::run(&workspace, culprit_core::ProviderReadKind::Scan, async |operation| {
-            workspace
-                .scan_with_captured_evidence(
-                    if wrong == "connection" { "foreign-connection" } else { "shop" },
-                    &options(),
-                    None,
-                    culprit_workspace::CapturedEvidenceInput::DatabasePerformanceCounters(analysis),
-                    operation,
-                )
-                .await
-        })
+        let (_home, workspace, state) = captured.workspace(with_shared_counters(), SourceShutdown::Quiescent);
+        workspace
+            .add_connection_in(crate::observed::fixture_reader(
+                "foreign-connection",
+                &captured.source().target.engine(),
+            ))
+            .unwrap();
+        let analysis = captured.read(ScanAttachment::DATABASE_PERFORMANCE_COUNTERS).await;
+        let result = attach(
+            &workspace,
+            if wrong == "connection" { "foreign-connection" } else { "shop" },
+            ScanAttachment::DATABASE_PERFORMANCE_COUNTERS,
+            analysis,
+        )
         .await;
         assert!(result.is_err(), "{wrong}");
         assert_eq!(state.factories.load(Ordering::SeqCst), 0);
@@ -240,21 +221,10 @@ async fn conflict_or_unconfirmed_scan_shutdown_cannot_publish_a_counter_attachme
             );
         }
         let (_home, workspace, state) =
-            workspace(batch, if conflict { SourceShutdown::Quiescent } else { SourceShutdown::Unconfirmed });
-        let analysis = analyze(&captured).await;
-        let error = crate::observed::run(&workspace, culprit_core::ProviderReadKind::Scan, async |operation| {
-            workspace
-                .scan_with_captured_evidence(
-                    "shop",
-                    &options(),
-                    None,
-                    culprit_workspace::CapturedEvidenceInput::DatabasePerformanceCounters(analysis),
-                    operation,
-                )
-                .await
-        })
-        .await
-        .unwrap_err();
+            captured.workspace(batch, if conflict { SourceShutdown::Quiescent } else { SourceShutdown::Unconfirmed });
+        let analysis = captured.read(ScanAttachment::DATABASE_PERFORMANCE_COUNTERS).await;
+        let error =
+            attach(&workspace, "shop", ScanAttachment::DATABASE_PERFORMANCE_COUNTERS, analysis).await.unwrap_err();
         if conflict {
             assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Conflict)));
         } else {
@@ -270,21 +240,9 @@ async fn conflict_or_unconfirmed_scan_shutdown_cannot_publish_a_counter_attachme
 async fn sharing_keeps_an_independent_typed_database_gap_and_the_shared_population() {
     let (source, rows) = database_performance_counter_evidence(Case::Exact);
     let captured = Captured::from_source("shop", source, rows).await;
-    let (_home, workspace, _) = workspace(with_shared_counters(), SourceShutdown::Quiescent);
-    let analysis = analyze(&captured).await;
-    let report = crate::observed::run(&workspace, culprit_core::ProviderReadKind::Scan, async |operation| {
-        workspace
-            .scan_with_captured_evidence(
-                "shop",
-                &options(),
-                None,
-                culprit_workspace::CapturedEvidenceInput::DatabasePerformanceCounters(analysis),
-                operation,
-            )
-            .await
-    })
-    .await
-    .unwrap();
+    let (_home, workspace, _) = captured.workspace(with_shared_counters(), SourceShutdown::Quiescent);
+    let analysis = captured.read(ScanAttachment::DATABASE_PERFORMANCE_COUNTERS).await;
+    let report = attach(&workspace, "shop", ScanAttachment::DATABASE_PERFORMANCE_COUNTERS, analysis).await.unwrap();
     let roster = workspace.roster();
     let owner = roster.require(&engine_ids::MSSQL).unwrap();
     let shared = culprit_core::redact::redact_snapshot_in(
@@ -330,7 +288,7 @@ async fn cancelled_local_verification_or_foreign_capture_receipt_cannot_open_the
     for cause in ["cancelled", "receipt"] {
         let (source, rows) = database_performance_counter_evidence(Case::Exact);
         let captured = Captured::from_source("shop", source, rows).await;
-        let (_home, workspace, state) = workspace(with_shared_counters(), SourceShutdown::Quiescent);
+        let (_home, workspace, state) = captured.workspace(with_shared_counters(), SourceShutdown::Quiescent);
         let cancellation = CollectionCancellation::default();
         let mut attempt = captured.attempt.clone();
         if cause == "cancelled" {
@@ -395,21 +353,9 @@ async fn saved_common_inputs_replay_independently_of_selected_database_counters_
         .find(|source| source.source == culprit_core::source_id::PERFORMANCE_COUNTERS)
         .unwrap()
         .state = SourceState::Partial;
-    let (_home, workspace, state) = workspace(batch, SourceShutdown::Quiescent);
-    let analysis = analyze(&captured).await;
-    let report = crate::observed::run(&workspace, culprit_core::ProviderReadKind::Scan, async |operation| {
-        workspace
-            .scan_with_captured_evidence(
-                "shop",
-                &options(),
-                None,
-                culprit_workspace::CapturedEvidenceInput::DatabasePerformanceCounters(analysis),
-                operation,
-            )
-            .await
-    })
-    .await
-    .unwrap();
+    let (_home, workspace, state) = captured.workspace(batch, SourceShutdown::Quiescent);
+    let analysis = captured.read(ScanAttachment::DATABASE_PERFORMANCE_COUNTERS).await;
+    let report = attach(&workspace, "shop", ScanAttachment::DATABASE_PERFORMANCE_COUNTERS, analysis).await.unwrap();
     let shared = &report.performance_counters[0];
     assert_eq!(shared.source_state, Some(SourceState::Partial));
     assert!(shared.context.is_none(), "scan points cannot borrow the selected capture's original clock or owner");

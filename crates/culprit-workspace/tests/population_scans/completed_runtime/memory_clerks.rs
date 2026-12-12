@@ -79,7 +79,7 @@ fn assert_original(report: &Report, source: &CollectionDescription) {
 async fn shared_clerk_originals_attach_after_shutdown_save_and_reanalyze_without_local_files() {
     let captured = capture(false).await;
     let source = captured.source().clone();
-    let (_home, workspace, state) = workspace(snapshots(), SourceShutdown::Quiescent);
+    let (_home, workspace, state) = captured.workspace(snapshots(), SourceShutdown::Quiescent);
     let reports = crate::observed::run(&workspace, culprit_core::ProviderReadKind::Scan, async |operation| {
         workspace
             .scan_populations_with_completed_capture(
@@ -114,21 +114,9 @@ async fn opaque_local_result_preserves_historical_shared_scope_when_current_data
     batch.requested.runtime_populations = None;
     batch.populations.clear();
     batch.catalog = None;
-    let (_home, workspace, state) = workspace(batch, SourceShutdown::Quiescent);
-    let original = analyze(&captured).await;
-    let report = crate::observed::run(&workspace, culprit_core::ProviderReadKind::Scan, async |operation| {
-        workspace
-            .scan_with_captured_evidence(
-                "shop",
-                &options(),
-                None,
-                culprit_workspace::CapturedEvidenceInput::MemoryClerks(original),
-                operation,
-            )
-            .await
-    })
-    .await
-    .unwrap();
+    let (_home, workspace, state) = captured.workspace(batch, SourceShutdown::Quiescent);
+    let original = captured.read(ScanAttachment::MEMORY_CLERKS).await;
+    let report = attach(&workspace, "shop", ScanAttachment::MEMORY_CLERKS, original).await.unwrap();
     assert_original(&report, captured.source());
     assert_eq!(report.memory_clerks.as_ref().unwrap().source_state, Some(SourceState::Partial));
     assert!(report.snapshot.identity.is_none());
@@ -156,13 +144,78 @@ async fn original_journal_connection_is_checked_before_a_scan_provider_is_constr
     assert!(workspace.report_history("shop").unwrap().is_empty());
 }
 
+async fn assert_retired_original_refused(
+    workspace: &Workspace,
+    state: &NativeState,
+    captured: &Captured,
+    held: LocalCaptureById,
+) {
+    // Admission must reject all three entry points before constructing the native provider.
+    let attachment = ScanAttachment::MEMORY_CLERKS;
+    let error = attach(workspace, "shop", attachment, held).await.unwrap_err();
+    assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::InvalidContract)));
+
+    let reader = OutboxLocalCaptureReader::delivery(
+        captured.outbox.delivery(),
+        CompletedCaptureBudget::default(),
+        captured.roster.clone(),
+    )
+    .unwrap();
+    let route = workspace.capture_local_scan("shop", attachment).unwrap();
+    let guard = culprit_core::limits::OperationGuard::new(reader.timeout()).unwrap();
+    let request = route.request(&captured.manifest.capture.observation_id, guard.handle());
+    assert!(reader.analyze(request).await.is_err());
+
+    let delivery = captured.outbox.delivery();
+    let cancel = CollectionCancellation::default();
+    let scan = crate::observed::run(workspace, culprit_core::ProviderReadKind::Scan, async |operation| {
+        workspace.scan_with_completed_capture("shop", &options(), input(captured, &delivery, &cancel), operation).await
+    })
+    .await;
+    assert!(scan.is_err());
+    assert_eq!(state.factories.load(Ordering::SeqCst), 0);
+    assert_eq!(state.acquisitions.load(Ordering::SeqCst), 0);
+    assert!(workspace.report_history("shop").unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_same_name_same_engine_replacement_cannot_attach_the_previous_rows_original() {
+    let captured = capture(false).await;
+    let (_home, workspace, state) = captured.workspace(snapshots(), SourceShutdown::Quiescent);
+    let held = captured.read(ScanAttachment::MEMORY_CLERKS).await;
+    workspace.remove_connection("shop").unwrap();
+    workspace.add_connection_in(crate::observed::fixture_reader("shop", &engine_ids::MSSQL)).unwrap();
+    let route = workspace.capture_local_scan("shop", ScanAttachment::MEMORY_CLERKS).unwrap();
+    assert_ne!(route.saved_id(), held.saved_id());
+    assert_retired_original_refused(&workspace, &state, &captured, held).await;
+}
+
+#[tokio::test]
+async fn editing_the_saved_generation_rejects_both_held_and_new_lookups_before_a_scan() {
+    let captured = capture(false).await;
+    let (_home, workspace, state) = captured.workspace(snapshots(), SourceShutdown::Quiescent);
+    let held = captured.read(ScanAttachment::MEMORY_CLERKS).await;
+    workspace.set_environment("shop", culprit_core::Environment::Production).unwrap();
+    let current = culprit_workspace::store::Store::new(workspace.paths()).get("shop").unwrap();
+    assert_eq!(current.id, held.saved_id());
+    assert_ne!(current.generation, captured.route.generation);
+    assert_retired_original_refused(&workspace, &state, &captured, held).await;
+
+    // A fresh capture on the edited row is valid and retains the native original.
+    let (source, rows) = memory_clerk_evidence(MemoryClerkCase::SharedInstance);
+    let fresh = captured.next(source, rows).await;
+    let original = fresh.read(ScanAttachment::MEMORY_CLERKS).await;
+    let report = attach(&workspace, "shop", ScanAttachment::MEMORY_CLERKS, original).await.unwrap();
+    assert_original(&report, fresh.source());
+    assert_eq!(state.factories.load(Ordering::SeqCst), 1);
+}
+
 #[tokio::test]
 async fn an_opaque_result_cannot_be_reassigned_to_a_different_saved_connection() {
     let captured = capture(false).await;
-    let (_home, workspace, state) = workspace(snapshots(), SourceShutdown::Quiescent);
-    let original = analyze(&captured).await;
-    assert_mssql_capture_cannot_move(&workspace, culprit_workspace::CapturedEvidenceInput::MemoryClerks(original))
-        .await;
+    let (_home, workspace, state) = captured.workspace(snapshots(), SourceShutdown::Quiescent);
+    let original = captured.read(ScanAttachment::MEMORY_CLERKS).await;
+    assert_mssql_capture_cannot_move(&workspace, ScanAttachment::MEMORY_CLERKS, original).await;
     assert_eq!(state.factories.load(Ordering::SeqCst), 0);
 }
 
@@ -198,7 +251,7 @@ async fn existing_captured_or_live_clerk_evidence_is_not_overwritten_or_merged()
                 .get_or_insert_with(Vec::new)
                 .push(set.as_ref().clone());
         }
-        let (_home, workspace, state) = workspace(batch, SourceShutdown::Quiescent);
+        let (_home, workspace, state) = captured.workspace(batch, SourceShutdown::Quiescent);
         let error = crate::observed::run(&workspace, culprit_core::ProviderReadKind::Scan, async |operation| {
             workspace
                 .scan_with_completed_capture(
@@ -222,7 +275,7 @@ async fn existing_captured_or_live_clerk_evidence_is_not_overwritten_or_merged()
 async fn corrupt_cancelled_or_oversized_clerk_reads_refuse_before_native_work() {
     for refusal in ["body", "manifest", "cancelled", "bytes"] {
         let captured = capture(false).await;
-        let (_home, workspace, state) = workspace(snapshots(), SourceShutdown::Quiescent);
+        let (_home, workspace, state) = captured.workspace(snapshots(), SourceShutdown::Quiescent);
         let cancellation = CollectionCancellation::default();
         let delivery = captured.outbox.delivery();
         let mut request = input(&captured, &delivery, &cancellation);
@@ -253,7 +306,7 @@ async fn corrupt_cancelled_or_oversized_clerk_reads_refuse_before_native_work() 
 #[tokio::test]
 async fn unconfirmed_native_shutdown_cannot_publish_independent_clerk_input() {
     let captured = capture(false).await;
-    let (_home, workspace, state) = workspace(snapshots(), SourceShutdown::Unconfirmed);
+    let (_home, workspace, state) = captured.workspace(snapshots(), SourceShutdown::Unconfirmed);
     let error = crate::observed::run(&workspace, culprit_core::ProviderReadKind::Scan, async |operation| {
         workspace
             .scan_with_completed_capture(
@@ -286,7 +339,7 @@ impl culprit_workspace::LocalCaptureReader for WrongAnalysis {
 #[tokio::test]
 async fn the_workspace_facade_rejects_a_different_family_returned_by_an_injected_reader() {
     let captured = capture(false).await;
-    let (_home, workspace, state) = workspace(snapshots(), SourceShutdown::Quiescent);
+    let (_home, workspace, state) = captured.workspace(snapshots(), SourceShutdown::Quiescent);
     let original = analyze(&captured).await;
     let reader = WrongAnalysis(Mutex::new(Some(LocalCapturedAnalysis::Mssql(
         culprit_workspace::MssqlCapturedAnalysis::MemoryClerks(original),

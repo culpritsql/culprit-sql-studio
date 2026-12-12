@@ -64,20 +64,20 @@ type CatalogProjection = fn(
 type CatalogSection = fn(&CollectionDescription, &[&TelemetryRecord], bool) -> Result<Option<crate::GenericSection>>;
 type SettingProjection = fn(&SettingObservation, bool) -> Result<Option<crate::Setting>>;
 
-pub(crate) struct CaptureRegistration {
-    pub(crate) claims: fn(&MeaningKey) -> Result<bool>,
-    pub(crate) projection: Option<&'static dyn OperationalProjection>,
-    pub(crate) catalog: Option<CatalogProjection>,
-    pub(crate) catalog_section: Option<CatalogSection>,
-    pub(crate) setting: Option<SettingProjection>,
-    pub(crate) check_description: fn(&CollectionDescription) -> Result<()>,
-    pub(crate) check_record: fn(&CollectionDescription, &TelemetryRecord) -> Result<()>,
-    /// Portable record bodies need source-level admission. Tagged rows supply their own native validation.
-    pub(crate) plain_records: bool,
+pub(crate) type CaptureRegistration =
+    culprit_protocol::RetainedRead<CollectionDescription, TelemetryRecord, ReadProjection>;
+
+/// A selected original can yield its own report without contributing to the current scan.
+#[derive(Clone, Copy)]
+pub(crate) enum ReadProjection {
+    Operational(&'static dyn OperationalProjection),
+    Selected { kind: LocalCaptureAnalysisKind, project: fn(&CapturedOperationalRead) -> Result<LocalSnapshotReport> },
+    Catalog { project: CatalogProjection, section: CatalogSection, setting: SettingProjection },
 }
 
 static BUILTIN_READS: &[CaptureRegistration] = &[
     crate::engines::CLICKHOUSE_OPERATIONAL_READ,
+    crate::engines::mssql::suspect_pages::REGISTRATION,
     crate::engines::sqlite::SQLITE_WAL_READ,
     crate::engines::sqlite::SQLITE_FILE_READ,
 ];
@@ -103,16 +103,14 @@ pub(crate) fn declared_meaning(source: &CollectionDescription) -> Result<Option<
 }
 
 fn builtin_projection(key: &MeaningKey) -> Result<Option<&'static dyn OperationalProjection>> {
-    Ok(builtin_registration(key)?.and_then(|registration| registration.projection))
+    Ok(match builtin_registration(key)?.map(|registration| registration.meaning) {
+        Some(ReadProjection::Operational(projection)) => Some(projection),
+        _ => None,
+    })
 }
 
 fn builtin_registration(key: &MeaningKey) -> Result<Option<&'static CaptureRegistration>> {
-    for registration in BUILTIN_READS {
-        if (registration.claims)(key)? {
-            return Ok(Some(registration));
-        }
-    }
-    Ok(None)
+    CaptureRegistration::select(BUILTIN_READS, key)
 }
 
 /// One declared read, selected from the same registration as retained meaning.
@@ -150,6 +148,27 @@ pub(crate) fn check_declared_row(source: &CollectionDescription, record: &Teleme
     Ok(())
 }
 
+/// Only selected-report declarations can use this path. They do not populate a scan or imply scan coverage.
+pub(crate) fn project_selected_report(
+    read: &CapturedOperationalRead,
+    requested: LocalCaptureAnalysisKind,
+) -> Result<Option<LocalSnapshotReport>> {
+    let Some(declared) = DeclaredCapture::from_description(&read.description)? else { return Ok(None) };
+    let ReadProjection::Selected { kind, project } = declared.registration.meaning else { return Ok(None) };
+    if requested != kind {
+        return Err(DeliveryProblem::UnsupportedSchema.error());
+    }
+    let owner = read.description.target.engine();
+    culprit_model::OwnerVisitor::walk(read, &mut |id| *id == owner)
+        .map_err(|_| culprit_model::locate_error!(DeliveryProblem::Integrity.error()))?;
+    declared.check_description()?;
+    let report = project(read)?;
+    if report.kind() != requested {
+        return Err(culprit_model::locate_error!(DeliveryProblem::Integrity.error()));
+    }
+    Ok(Some(report))
+}
+
 pub(super) fn project_declared_catalog(
     context: &mut super::catalogs::CatalogContext,
     native: &StateSnapshotDescription,
@@ -157,7 +176,7 @@ pub(super) fn project_declared_catalog(
     original: &dyn OriginalProjection<NativeProjection>,
 ) -> Result<bool> {
     let Some(read) = DeclaredCapture::from_description(original.source())? else { return Ok(false) };
-    let Some(project) = read.registration.catalog else { return Ok(false) };
+    let ReadProjection::Catalog { project, .. } = read.registration.meaning else { return Ok(false) };
     read.check_description()?;
     project(context, native, input, original)
 }
@@ -172,7 +191,7 @@ pub fn catalog_section_in<'a>(
 ) -> Result<Option<crate::GenericSection>> {
     roster.admit_value(source)?;
     let Some(read) = DeclaredCapture::admit(source, owner)? else { return Ok(None) };
-    let Some(project) = read.registration.catalog_section else { return Ok(None) };
+    let ReadProjection::Catalog { section: project, .. } = read.registration.meaning else { return Ok(None) };
     read.check_description()?;
     let records = records.into_iter().collect::<Vec<_>>();
     culprit_evidence::original_projection::validate_native_records(source, records.iter().copied())?;
@@ -187,7 +206,7 @@ pub(crate) fn project_declared_setting(
     for_checks: bool,
 ) -> Result<Option<Option<crate::Setting>>> {
     let Some(read) = DeclaredCapture::from_description(source)? else { return Ok(None) };
-    let Some(project) = read.registration.setting else { return Ok(None) };
+    let ReadProjection::Catalog { setting: project, .. } = read.registration.meaning else { return Ok(None) };
     read.check_description()?;
     project(setting, for_checks).map(Some)
 }

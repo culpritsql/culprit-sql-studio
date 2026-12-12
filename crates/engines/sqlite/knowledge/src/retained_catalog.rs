@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use culprit_model::{
     NativeIdentity, Result,
     catalog::{ColumnInfo, ForeignKey, IndexStat, TableStat},
+    finding::CatalogObjectRef,
 };
 
 use serde::{Deserialize, de::value::StrDeserializer};
@@ -29,6 +30,30 @@ pub enum CatalogRow {
     Index(Box<IndexStat>),
     Column(ColumnInfo),
     ForeignKey(ForeignKey),
+}
+
+impl CatalogRow {
+    /// The projected name is authoritative for provenance, including reconstructed multi-row keys.
+    pub fn object_reference(&self) -> CatalogObjectRef {
+        match self {
+            Self::Table(table) => CatalogObjectRef::Table { schema: table.schema.clone(), table: table.name.clone() },
+            Self::Index(index) => CatalogObjectRef::Index {
+                schema: index.schema.clone(),
+                table: index.table.clone(),
+                index: index.name.clone(),
+            },
+            Self::Column(column) => CatalogObjectRef::Column {
+                schema: column.schema.clone(),
+                table: column.table.clone(),
+                column: column.name.clone(),
+            },
+            Self::ForeignKey(key) => CatalogObjectRef::ForeignKey {
+                schema: key.schema.clone(),
+                table: key.table.clone(),
+                name: key.name.clone(),
+            },
+        }
+    }
 }
 
 pub struct Projection {
@@ -232,6 +257,11 @@ mod tests {
         let present = project_table(&properties).unwrap().unwrap();
         let CatalogRow::Table(table) = &present.rows[0].1 else { panic!("table point") };
         assert!(present.complete);
+        assert_eq!(present.rows[0].0, [0]);
+        assert_eq!(
+            present.rows[0].1.object_reference(),
+            CatalogObjectRef::Table { schema: "main".into(), table: "contact".into() }
+        );
         assert!(!table.has_primary_key && table.definition.is_none());
 
         properties.insert("table_name".into(), "other".into());

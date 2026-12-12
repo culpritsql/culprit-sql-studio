@@ -1,55 +1,23 @@
 use super::*;
 use culprit_collector_host::analytical::test_support::{LocalCaptureFixture, SourceAcquisitionCase};
 use culprit_core::{HistoricalSourceOverhead, RecordedSourceAcquisition, limits::OperationGuard};
-use culprit_workspace::{
-    LocalCaptureAnalysisKind, LocalCaptureReader, LocalCaptureRequest, LocalCapturedAnalysis, OutboxCaptureReader,
-};
-async fn read(
-    connection: &str,
-    route: LocalCaptureRoute<'_>,
-    fixture: &LocalCaptureFixture,
-) -> Box<culprit_workspace::LocalSourceOverhead> {
-    let reader = OutboxCaptureReader::delivery(
-        fixture.outbox.as_ref().unwrap().delivery(),
-        Default::default(),
-        std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
-    )
-    .unwrap();
-    let guard = OperationGuard::new(reader.timeout()).unwrap();
-    let result = reader
-        .analyze(LocalCaptureRequest {
-            route: Some(route),
-            connection,
-            observation_id: &fixture.manifest.capture.observation_id,
-            analysis: LocalCaptureAnalysisKind::SourceOverhead,
-            operation: guard.handle(),
-        })
-        .await
-        .unwrap();
-    let LocalCapturedAnalysis::SourceOverhead(result) = result else { panic!() };
-    result
-}
 #[tokio::test]
 async fn foreign_journal_connection_cannot_attach_to_a_scan_even_when_the_current_database_has_matching_labels() {
-    let fixture = LocalCaptureFixture::source_acquisition(SourceAcquisitionCase::Failed).await;
-    let (home, workspace, state) = workspace(snapshots(), SourceShutdown::Quiescent);
-    let captured = read("local-evidence", local_capture_fixture_route("local-evidence"), &fixture).await;
-    // Existing workspace fixture's saved label is shop, while the local journal's label must remain exact.
-    assert!(
-        crate::observed::run(&workspace, culprit_core::ProviderReadKind::Scan, async |operation| workspace
-            .scan_with_captured_evidence(
-                "shop",
-                &options(),
-                None,
-                culprit_workspace::CapturedEvidenceInput::SourceOverhead(*captured),
-                operation
-            )
-            .await)
-        .await
-        .is_err()
-    );
+    let (_home, workspace, state) = workspace(snapshots(), SourceShutdown::Quiescent);
+    let (_other_home, foreign, _) = super::workspace(snapshots(), SourceShutdown::Quiescent);
+    let grant = foreign.agent_read("shop").unwrap();
+    let binding = grant.local_capture_route();
+    let fixture = LocalCaptureFixture::source_acquisition_on(
+        "shop",
+        SourceAcquisitionCase::Failed,
+        Some(culprit_collector_host::outbox::CaptureRoute { id: binding.id, generation: binding.generation }),
+    )
+    .await;
+    let route = foreign.capture_local_scan("shop", ScanAttachment::SOURCE_OVERHEAD).unwrap();
+    let captured = read_by_id(&route, &fixture).await;
+    let error = attach(&workspace, "shop", ScanAttachment::SOURCE_OVERHEAD, captured).await.unwrap_err();
+    assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::InvalidContract)));
     assert_eq!(state.factories.load(Ordering::SeqCst), 0);
-    drop(home);
 }
 
 #[tokio::test]
@@ -70,18 +38,12 @@ async fn sealed_success_and_failure_history_attach_after_shutdown_and_reread_off
             Some(culprit_collector_host::outbox::CaptureRoute { id: route.id, generation: route.generation }),
         )
         .await;
-        let captured = read("shop", route, &fixture).await;
-        let expected = captured.original().unwrap().clone();
+        let scan = workspace.capture_local_scan("shop", ScanAttachment::SOURCE_OVERHEAD).unwrap();
+        let captured = read_by_id(&scan, &fixture).await;
+        let LocalCapturedAnalysis::SourceOverhead(source) = captured.analysis() else { panic!("source overhead") };
+        let expected = source.original().unwrap().clone();
         let report = crate::observed::run(&workspace, culprit_core::ProviderReadKind::Scan, async |operation| {
-            workspace
-                .scan_with_captured_evidence(
-                    "shop",
-                    &options(),
-                    None,
-                    culprit_workspace::CapturedEvidenceInput::SourceOverhead(*captured),
-                    operation,
-                )
-                .await
+            scan.attach(&options(), None, captured, operation).await
         })
         .await
         .unwrap();
@@ -134,11 +96,10 @@ async fn sealed_success_and_failure_history_attach_after_shutdown_and_reread_off
     }
 }
 
-async fn read_by_id(
+pub(super) async fn read_by_id(
     route: &culprit_workspace::LocalCaptureScan<'_>,
     fixture: &LocalCaptureFixture,
 ) -> culprit_workspace::LocalCaptureById {
-    use culprit_workspace::LocalCaptureIdReader;
     let reader = culprit_workspace::OutboxLocalCaptureReader::delivery(
         fixture.outbox.as_ref().unwrap().delivery(),
         Default::default(),
@@ -175,12 +136,22 @@ async fn by_id_attach_admits_a_sealed_failed_capture_only_on_the_saved_route_and
     };
     assert!(view.evidence.engine.is_none());
 
+    // Hold a second verified result across the generation change.
+    let old_route = workspace.capture_local_scan("shop", ScanAttachment::SOURCE_OVERHEAD).unwrap();
+    let captured = read_by_id(&old_route, &fixture).await;
     // A newer generation of the same saved row cannot attach the engine-less capture taken under the older one.
     workspace.set_agent_access("shop", culprit_workspace::AgentAccess::Query).unwrap();
     assert_ne!(workspace.agent_read("shop").unwrap().local_capture_route().generation, current);
     let route = workspace.capture_local_scan("shop", culprit_workspace::ScanAttachment::SOURCE_OVERHEAD).unwrap();
     assert_eq!(route.saved_id(), saved_id);
-    let captured = read_by_id(&route, &fixture).await;
+    let reader = OutboxLocalCaptureReader::delivery(
+        fixture.outbox.as_ref().unwrap().delivery(),
+        Default::default(),
+        Arc::new(culprit_portable_roster::builtin_roster()),
+    )
+    .unwrap();
+    let guard = OperationGuard::new(reader.timeout()).unwrap();
+    assert!(reader.analyze(route.request(&fixture.manifest.capture.observation_id, guard.handle())).await.is_err());
     let error = crate::observed::run(&workspace, culprit_core::ProviderReadKind::Scan, async |operation| {
         route.attach(&options(), None, captured, operation).await
     })

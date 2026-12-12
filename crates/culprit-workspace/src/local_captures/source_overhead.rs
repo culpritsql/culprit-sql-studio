@@ -1,21 +1,10 @@
 //! Only the authorized manifest inspection owner constructs local sanitized acquisition metadata.
+#[cfg(feature = "collector")]
+use culprit_core::telemetry::{CollectionStatus, DeliveryProblem};
 use culprit_core::{
     CapturedSourceAcquisition, EngineId, HistoricalSourceOverhead, RecordedSourceAcquisition, Result, Roster,
     SourceOverheadReport,
-    telemetry::{CollectionStatus, DeliveryProblem},
 };
-
-/// How a caller is using one source-overhead view.
-#[derive(Debug)]
-pub(crate) enum AdmitMode<'a> {
-    Read,
-    /// The journal binding of the saved route being scanned.
-    #[cfg(feature = "collector")]
-    Attach(&'a culprit_collector_host::outbox::CaptureBinding),
-    /// No journal is compiled in, so an engine-less attach has nothing to match.
-    #[cfg(not(feature = "collector"))]
-    Attach(std::marker::PhantomData<&'a ()>),
-}
 
 #[derive(Debug)]
 pub struct LocalSourceOverhead {
@@ -23,7 +12,7 @@ pub struct LocalSourceOverhead {
     pub(super) original: RecordedSourceAcquisition,
     pub(super) report: HistoricalSourceOverhead,
     pub(super) bytes_read: u64,
-    /// Journal saved id and generation. The by-id lookup checks the id only, so attach reads the generation from here.
+    /// Saved association authenticated alongside the inspected manifest.
     #[cfg(feature = "collector")]
     pub(super) route: Option<culprit_collector_host::outbox::CaptureBinding>,
 }
@@ -47,15 +36,14 @@ impl LocalSourceOverhead {
     pub(crate) fn captured_engine(&self) -> Option<&EngineId> {
         self.original().and_then(|original| original.summary.engine.as_ref())
     }
-    /// Provisional metadata is directly inspectable, but cannot enter immutable saved history.
-    pub(crate) fn into_saved(self) -> Result<RecordedSourceAcquisition> {
-        if let RecordedSourceAcquisition::Captured { original } = &self.original
-            && !original.is_saveable()
-        {
-            return Err(DeliveryProblem::InvalidContract.error());
+    #[cfg(feature = "collector")]
+    pub(crate) fn into_original(self) -> Result<Box<CapturedSourceAcquisition>> {
+        match self.original {
+            RecordedSourceAcquisition::Captured { original } => Ok(original),
+            _ => Err(DeliveryProblem::InvalidContract.error()),
         }
-        Ok(self.original)
     }
+
     pub fn measurements(&self) -> Option<&SourceOverheadReport> {
         match &self.report {
             HistoricalSourceOverhead::Available { report, .. } => Some(report),
@@ -64,59 +52,29 @@ impl LocalSourceOverhead {
     }
 
     pub(super) fn admit_in(&self, roster: &Roster, route_engine: Option<&EngineId>) -> Result<()> {
-        self.admit(roster, route_engine, AdmitMode::Read)
-    }
-
-    #[cfg(feature = "collector")]
-    pub(super) fn admit_for_scan(
-        &self,
-        roster: &Roster,
-        route_engine: &EngineId,
-        binding: &culprit_collector_host::outbox::CaptureBinding,
-    ) -> Result<()> {
-        self.admit(roster, Some(route_engine), AdmitMode::Attach(binding))
-    }
-
-    /// One engine rule for a view and for attaching it. Read keeps an engine-less incomplete or unavailable
-    /// capture as a typed view. Attach also requires a sealed capture, and an engine-less one must be incomplete
-    /// and still carry the journal binding of the route that took it.
-    pub(crate) fn admit(&self, roster: &Roster, route_engine: Option<&EngineId>, mode: AdmitMode<'_>) -> Result<()> {
-        let invalid = || DeliveryProblem::InvalidContract.error();
-        let RecordedSourceAcquisition::Captured { original } = &self.original else {
-            return if matches!(mode, AdmitMode::Read) { Ok(()) } else { Err(invalid()) };
-        };
+        let Some(original) = self.original() else { return Ok(()) };
         original.summary.require_established_owner()?;
         if let Some(engine) = &original.summary.engine {
-            roster.require(engine)?;
-            if route_engine.is_some_and(|route| route != engine) {
-                return Err(invalid());
-            }
-        }
-        if !matches!(&mode, AdmitMode::Read) {
-            if !original.is_saveable() {
-                return Err(invalid());
-            }
-            if original.summary.engine.is_none()
-                && (!matches!(&original.summary.status, CollectionStatus::Incomplete(_))
-                    || !self.journal_binding_matches(&mode))
-            {
-                return Err(invalid());
-            }
+            super::require_owner(engine, roster, route_engine)?;
         }
         Ok(())
     }
 
-    fn journal_binding_matches(&self, mode: &AdmitMode<'_>) -> bool {
-        #[cfg(feature = "collector")]
+    /// A manifest inspection can yield incomplete or provisional metadata. Only a sealed original
+    /// on the verified scan route can enter history, even when acquisition never established an engine.
+    #[cfg(feature = "collector")]
+    pub(super) fn require_attachment(&self, binding: &culprit_collector_host::outbox::CaptureBinding) -> Result<()> {
+        let invalid = || DeliveryProblem::InvalidContract.error();
+        let original = self.original().ok_or_else(invalid)?;
+        if binding.generation.is_none()
+            || self.route.as_ref() != Some(binding)
+            || !original.is_saveable()
+            || (original.summary.engine.is_none()
+                && !matches!(&original.summary.status, CollectionStatus::Incomplete(_)))
         {
-            let AdmitMode::Attach(current) = mode else { return false };
-            self.route.as_ref() == Some(*current)
+            return Err(invalid());
         }
-        #[cfg(not(feature = "collector"))]
-        {
-            let _ = (self, mode);
-            false
-        }
+        Ok(())
     }
 }
 
@@ -176,11 +134,11 @@ mod tests {
         let roster = culprit_portable_roster::builtin_roster();
         // Same label, later generation of that saved row.
         let reused = CaptureBinding { id: taken.id.clone(), generation: Some("gen-2".into()) };
-        assert!(view.admit(&roster, None, AdmitMode::Attach(&reused)).is_err());
+        assert!(view.require_attachment(&reused).is_err());
         // Same generation, a different saved row that reused the label.
         let other = CaptureBinding { id: "other-row".into(), generation: taken.generation.clone() };
-        assert!(view.admit(&roster, None, AdmitMode::Attach(&other)).is_err());
-        assert!(view.admit(&roster, None, AdmitMode::Attach(&taken)).is_ok());
-        assert!(view.admit(&roster, None, AdmitMode::Read).is_ok());
+        assert!(view.require_attachment(&other).is_err());
+        assert!(view.require_attachment(&taken).is_ok());
+        assert!(view.admit_in(&roster, None).is_ok());
     }
 }

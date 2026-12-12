@@ -1,16 +1,24 @@
-use super::super::{CapturedState, EvidenceCapture, Result, SnapshotDataset};
-use crate::collected_resource_analysis::CollectedSuspectPageHistoryAnalysis;
-use crate::retained_synthesis::remap_integrity;
-use crate::telemetry::MssqlDataset;
+//! Preserve the typed archive API while the registered read owns interpretation and availability.
+use super::super::{EvidenceCapture, Result, SnapshotDataset, invalid, references};
+use crate::{
+    LocalCaptureAnalysisKind, LocalSnapshotReport,
+    collected_resource_analysis::CollectedSuspectPageHistoryAnalysis,
+    local_capture_analysis::{MssqlCaptureAnalysis, MssqlSnapshotReport},
+    retained_synthesis::{collected_evidence::native_operations::project_selected_report, remap_integrity},
+    telemetry::MssqlDataset,
+};
 use culprit_model::locate_error;
+
 pub fn suspect_pages(capture: &EvidenceCapture) -> Result<CollectedSuspectPageHistoryAnalysis> {
-    let input = CapturedState::new(capture, SnapshotDataset::Mssql(MssqlDataset::SuspectPages))?;
-    let read = crate::telemetry::retained_suspect_pages(capture.source(), &input.rows()?, capture.is_read_complete())
-        .map_err(|cause| remap_integrity(&cause, |error| locate_error!(error)))?;
-    let report = culprit_mssql::suspect_pages::from_retained(&read)
-        .map_err(|cause| remap_integrity(&cause, |error| locate_error!(error)))?;
+    let read = references::operational_read(capture, SnapshotDataset::Mssql(MssqlDataset::SuspectPages))?;
+    let kind = LocalCaptureAnalysisKind::Mssql(MssqlCaptureAnalysis::SuspectPages);
+    let Some(LocalSnapshotReport::Mssql(MssqlSnapshotReport::SuspectPages(report))) =
+        project_selected_report(&read, kind).map_err(|cause| remap_integrity(&cause, |error| locate_error!(error)))?
+    else {
+        return Err(locate_error!(invalid()));
+    };
     Ok(CollectedSuspectPageHistoryAnalysis {
         context: crate::retained_synthesis::collected_context::from_capture(capture),
-        report: Box::new(report),
+        report,
     })
 }

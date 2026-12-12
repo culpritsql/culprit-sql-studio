@@ -1,50 +1,15 @@
 use crate::scan::CapturedScanEvidence as Evidence;
-use crate::{LocalCaptureAnalysisKind as Kind, LocalSnapshotAnalysis};
-#[cfg(feature = "collector")]
-use crate::{LocalCapturedAnalysis, MssqlCapturedAnalysis as Mssql, ScanAttachment};
-use culprit_core::{Result, local_capture_analysis::MssqlCaptureAnalysis as Analysis, telemetry::DeliveryProblem};
+use crate::{LocalCaptureAnalysisKind as Kind, LocalCapturedAnalysis, MssqlCapturedAnalysis as Mssql, ScanAttachment};
+use culprit_core::{
+    ResolvedEngine, Result, local_capture_analysis::MssqlCaptureAnalysis as Analysis, telemetry::DeliveryProblem,
+};
 
-pub(crate) fn database_performance_counters(
-    captured: LocalSnapshotAnalysis,
-    name: &str,
-    roster: &culprit_core::Roster,
-) -> Result<Evidence> {
-    if captured.original().connection() != name
-        || captured.report().kind() != Kind::Mssql(Analysis::PerformanceCounters)
-    {
-        return Err(DeliveryProblem::InvalidContract.error());
-    }
-    let owner = roster.require(&captured.original().read().description.target.engine())?;
-    Evidence::database_performance_counters(captured.into_read(), owner)
-}
-
-pub(crate) fn table_memory(captured: LocalSnapshotAnalysis, name: &str) -> Result<Evidence> {
-    if captured.original().connection() != name || captured.report().kind() != Kind::Mssql(Analysis::TableMemory) {
-        return Err(DeliveryProblem::InvalidContract.error());
-    }
-    Evidence::table_memory(captured.into_read())
-}
-
-pub(crate) fn full_text_populations(captured: LocalSnapshotAnalysis, name: &str) -> Result<Evidence> {
-    if captured.original().connection() != name
-        || captured.report().kind() != Kind::Mssql(Analysis::FullTextPopulations)
-    {
-        return Err(DeliveryProblem::InvalidContract.error());
-    }
-    Evidence::full_text_populations(captured.into_read())
-}
-
-pub(crate) fn tempdb_metadata_memory(captured: LocalSnapshotAnalysis, name: &str) -> Result<Evidence> {
-    if captured.original().connection() != name
-        || captured.report().kind() != Kind::Mssql(Analysis::TempdbMetadataMemory)
-    {
-        return Err(DeliveryProblem::InvalidContract.error());
-    }
-    Evidence::tempdb_metadata_memory(captured.into_read())
-}
-
-#[cfg(feature = "collector")]
 impl ScanAttachment {
+    pub const DATABASE_PERFORMANCE_COUNTERS: Self =
+        Self::new(Kind::Mssql(Analysis::PerformanceCounters), capture_scan_evidence);
+    pub const TABLE_MEMORY: Self = Self::new(Kind::Mssql(Analysis::TableMemory), capture_scan_evidence);
+    pub const FULL_TEXT_POPULATIONS: Self =
+        Self::new(Kind::Mssql(Analysis::FullTextPopulations), capture_scan_evidence);
     pub const NUMA_NODES: Self = Self::new(Kind::Mssql(Analysis::InstanceResources), capture_scan_evidence);
     pub const CHANGE_DATA_CAPTURE: Self = Self::new(Kind::Mssql(Analysis::Cdc), capture_scan_evidence);
     pub const CHANGE_FEED: Self = Self::new(Kind::Mssql(Analysis::ChangeFeed), capture_scan_evidence);
@@ -58,8 +23,7 @@ impl ScanAttachment {
         Self::new(Kind::Mssql(Analysis::ManagedInstanceResources), capture_scan_evidence);
 }
 
-#[cfg(feature = "collector")]
-fn capture_scan_evidence(captured: LocalCapturedAnalysis) -> Result<Evidence> {
+fn capture_scan_evidence(captured: LocalCapturedAnalysis, owner: ResolvedEngine) -> Result<Evidence> {
     use culprit_core::telemetry::MssqlChangeCaptureFamily;
 
     match captured {
@@ -72,6 +36,11 @@ fn capture_scan_evidence(captured: LocalCapturedAnalysis) -> Result<Evidence> {
         }
         LocalCapturedAnalysis::Mssql(Mssql::PoolSettings(pool)) => Evidence::pool_settings(pool.into_read()),
         LocalCapturedAnalysis::Snapshot(snapshot) => match snapshot.report().kind() {
+            Kind::Mssql(Analysis::PerformanceCounters) => {
+                Evidence::database_performance_counters(snapshot.into_read(), owner)
+            }
+            Kind::Mssql(Analysis::TableMemory) => Evidence::table_memory(snapshot.into_read()),
+            Kind::Mssql(Analysis::FullTextPopulations) => Evidence::full_text_populations(snapshot.into_read()),
             Kind::Mssql(Analysis::InstanceResources) => Evidence::numa_nodes(snapshot.into_read()),
             Kind::Mssql(Analysis::Cdc) => Evidence::change_capture(MssqlChangeCaptureFamily::Cdc, snapshot.into_read()),
             Kind::Mssql(Analysis::ChangeFeed) => {

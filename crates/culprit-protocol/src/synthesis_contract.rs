@@ -83,6 +83,29 @@ pub struct MeaningKey {
     pub source: culprit_model::SourceId,
 }
 
+/// One retention declaration for capture files, publication, and replay. The native
+/// binding adapts the retained envelope and supplies the meaning for that exact read.
+pub struct RetainedRead<Description, Record, Meaning> {
+    pub claims: fn(&MeaningKey) -> Result<bool>,
+    pub check_description: fn(&Description) -> Result<()>,
+    pub check_record: fn(&Description, &Record) -> Result<()>,
+    /// Untagged payloads need source-level validation even when replayed independently.
+    pub plain_records: bool,
+    pub meaning: Meaning,
+}
+
+impl<Description, Record, Meaning> RetainedRead<Description, Record, Meaning> {
+    /// Specific declarations precede family-wide ones. A refusal is terminal.
+    pub fn select<'a>(declarations: &'a [Self], key: &MeaningKey) -> Result<Option<&'a Self>> {
+        for declaration in declarations {
+            if (declaration.claims)(key)? {
+                return Ok(Some(declaration));
+            }
+        }
+        Ok(None)
+    }
+}
+
 pub trait OperationalDomain {
     type Read;
     type Snapshot;

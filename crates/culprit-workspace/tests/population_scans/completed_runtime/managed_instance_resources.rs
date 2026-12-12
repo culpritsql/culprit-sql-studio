@@ -6,7 +6,7 @@ async fn selected_original_mi_history_settles_once_and_survives_source_free_save
     for case in ManagedInstanceResourceCase::ALL {
         let (source, rows) = managed_instance_resource_case(case);
         let captured = Captured::from_source("shop", source.clone(), rows).await;
-        let (_home, workspace, state) = workspace(snapshots(), SourceShutdown::Quiescent);
+        let (_home, workspace, state) = captured.workspace(snapshots(), SourceShutdown::Quiescent);
         let result = crate::observed::run(&workspace, culprit_core::ProviderReadKind::Scan, async |operation| {
             workspace
                 .scan_populations_with_completed_capture(

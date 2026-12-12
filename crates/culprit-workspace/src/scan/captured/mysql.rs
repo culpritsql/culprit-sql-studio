@@ -1,17 +1,21 @@
 use crate::scan::CapturedScanEvidence as Evidence;
-use crate::{LocalCaptureAnalysisKind as Kind, LocalSnapshotAnalysis};
-use culprit_core::{Result, local_capture_analysis::MysqlCaptureAnalysis as Analysis, telemetry::DeliveryProblem};
+use crate::{LocalCaptureAnalysisKind as Kind, LocalCapturedAnalysis, ScanAttachment};
+use culprit_core::{
+    ResolvedEngine, Result, local_capture_analysis::MysqlCaptureAnalysis as Analysis, telemetry::DeliveryProblem,
+};
 
-pub(crate) fn group_replication(captured: LocalSnapshotAnalysis, name: &str) -> Result<Evidence> {
-    if captured.original().connection() != name || captured.report().kind() != Kind::Mysql(Analysis::GroupReplication) {
-        return Err(DeliveryProblem::InvalidContract.error());
-    }
-    Evidence::group_replication(captured.into_read())
+impl ScanAttachment {
+    pub const GROUP_REPLICATION: Self = Self::new(Kind::Mysql(Analysis::GroupReplication), capture_scan_evidence);
+    pub const GALERA: Self = Self::new(Kind::Mysql(Analysis::Galera), capture_scan_evidence);
 }
 
-pub(crate) fn galera(captured: LocalSnapshotAnalysis, name: &str) -> Result<Evidence> {
-    if captured.original().connection() != name || captured.report().kind() != Kind::Mysql(Analysis::Galera) {
+fn capture_scan_evidence(captured: LocalCapturedAnalysis, _: ResolvedEngine) -> Result<Evidence> {
+    let LocalCapturedAnalysis::Snapshot(snapshot) = captured else {
         return Err(DeliveryProblem::InvalidContract.error());
+    };
+    match snapshot.report().kind() {
+        Kind::Mysql(Analysis::GroupReplication) => Evidence::group_replication(snapshot.into_read()),
+        Kind::Mysql(Analysis::Galera) => Evidence::galera(snapshot.into_read()),
+        _ => Err(DeliveryProblem::InvalidContract.error()),
     }
-    Evidence::galera(captured.into_read())
 }

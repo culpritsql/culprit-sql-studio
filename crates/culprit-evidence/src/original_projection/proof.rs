@@ -143,7 +143,12 @@ impl<Row: culprit_protocol::CaptureExport> OriginalProjectionTypes for ExportPro
         original: &DiagnosticCaptureRef,
         row: &OriginalProjectionRecord<'_, Self::Row>,
     ) -> Result<DiagnosticEvidenceRef> {
-        DiagnosticEvidenceRef::from_export(source, &original.manifest_sha256, row.row(), row.row_ordinal())
+        let reference =
+            DiagnosticEvidenceRef::from_export(source, &original.manifest_sha256, row.row(), row.row_ordinal())?;
+        if reference.capture_ref() != *original || reference.payload_sha256 != row.native_payload_sha256() {
+            return Err(locate_error!(invalid()));
+        }
+        Ok(reference)
     }
 }
 

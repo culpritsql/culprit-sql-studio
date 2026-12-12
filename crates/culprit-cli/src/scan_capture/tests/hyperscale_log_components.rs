@@ -37,10 +37,10 @@ fn component_attachment_requires_exactly_one_explicit_original_and_a_local_outbo
 #[tokio::test]
 async fn real_cli_component_attachment_saves_exact_originals_and_reloads_without_outbox_or_provider() {
     let (source, rows) = hyperscale_log_component_evidence_cases().remove(0);
-    let mut fixture = LocalCaptureFixture::snapshot(source.clone(), rows).await;
-    drop(fixture.outbox.take());
     let calls = Arc::new(AtomicUsize::new(0));
-    let workspace = workspace_with_incarnation(&fixture, calls.clone(), None, Some("native-hs-logical-database"));
+    let (_home, workspace) = workspace_with_incarnation(calls.clone(), None, Some("native-hs-logical-database"));
+    let mut fixture = snapshot_on(&workspace, source.clone(), rows).await;
+    drop(fixture.outbox.take());
     let parsed = args(&[
         "--evidence-outbox",
         fixture.directory.to_str().unwrap(),
@@ -87,9 +87,9 @@ async fn real_cli_component_attachment_saves_exact_originals_and_reloads_without
 #[tokio::test]
 async fn cancelled_component_read_never_dispatches_the_native_scan() {
     let (source, rows) = hyperscale_log_component_evidence_cases().remove(0);
-    let fixture = LocalCaptureFixture::snapshot(source, rows).await;
     let pending = Arc::new(PendingScan::default());
-    let workspace = workspace(&fixture, Arc::new(AtomicUsize::new(0)), Some(pending.clone()));
+    let (_home, workspace) = workspace(Arc::new(AtomicUsize::new(0)), Some(pending.clone()));
+    let fixture = snapshot_on(&workspace, source, rows).await;
     let reader = OutboxLocalCaptureReader::delivery(
         fixture.outbox.as_ref().unwrap().delivery(),
         CompletedCaptureBudget::default(),
