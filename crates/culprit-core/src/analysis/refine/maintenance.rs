@@ -26,6 +26,13 @@ mod tests {
     use crate::OpenTransaction;
     use crate::SnapshotDraft as Snapshot;
     use culprit_model::finding::Category;
+    fn repair(finding: &Finding, snapshot: &Snapshot) -> Option<String> {
+        let roster = culprit_portable_roster::builtin_roster();
+        let profile = roster.require(&snapshot.server.engine).unwrap().spec();
+        let repair = finding.fix.as_ref()?.sql.as_ref()?;
+        Some(repair.render(culprit_model::AdviceDisclosure::Granted, profile.dialect(), profile.grammar()).unwrap())
+    }
+
     fn slot() -> (Snapshot, Vec<Finding>) {
         let mut s: Snapshot = serde_json::from_str(include_str!("../../../../../fixtures/postgres-demo.json")).unwrap();
         crate::analysis::retention_fixture::install(
@@ -187,9 +194,14 @@ mod tests {
                 let owner = roster.require(&engine_id).unwrap();
                 owner.spec().dialect()
             });
+            let roster = culprit_portable_roster::builtin_roster();
+            let profile = roster.require(&s.server.engine).unwrap().spec();
+            let Evidence::Statistics { changes: Some(1234.0), refresh: Some(refresh) } = &decided[0].evidence else {
+                panic!("expected a targeted statistics refresh");
+            };
             assert_eq!(
-                decided[0].evidence,
-                Evidence::Statistics { changes: Some(1234.0), target: "public.orders".into() }
+                refresh.render(culprit_model::AdviceDisclosure::Granted, profile.dialect(), profile.grammar()).unwrap(),
+                "ANALYZE public.orders;"
             );
         });
     }
@@ -215,13 +227,16 @@ mod tests {
             // A plugged-in cleanup check can recommend a vacuum without refreshing statistics.
             let mut cleanup = support::finding("cleanup", name, Category::Maintenance, stats.subject.clone());
             cleanup.facts.cause = Some(FindingCause::DeadRows);
-            cleanup.fix =
-                Some(crate::Fix { summary: String::new(), sql: Some(format!("VACUUM {target};")), cost: None });
+            cleanup.fix = Some(crate::Fix {
+                summary: String::new(),
+                sql: Some(culprit_model::SuggestedSql::user_statement(format!("VACUUM {target};"))),
+                cost: None,
+            });
             findings.push(cleanup);
 
             Rule(Policy::Statistics).refine_fixture(&s, &mut findings);
             let [cleanup] = findings.as_slice() else { panic!("expected statistics to be absorbed") };
-            assert_eq!(cleanup.fix.as_ref().unwrap().sql, Some(format!("VACUUM {target};\nANALYZE {target};")));
+            assert_eq!(repair(cleanup, &s), Some(format!("VACUUM {target};\nANALYZE {target};")));
         }
     }
 
@@ -241,19 +256,23 @@ mod tests {
         stats.facts.catalog_refs.push(CatalogObjectRef::Table { schema: "shop.eu".into(), table: "orders".into() });
         let mut cleanup = support::finding("cleanup", "orders", Category::Maintenance, subject);
         cleanup.facts.cause = Some(FindingCause::DeadRows);
-        cleanup.fix = Some(crate::Fix { summary: String::new(), sql: Some("VACUUM;".into()), cost: None });
+        cleanup.fix = Some(crate::Fix {
+            summary: String::new(),
+            sql: Some(culprit_model::SuggestedSql::user_statement("VACUUM;")),
+            cost: None,
+        });
         for references in [vec![], vec![CatalogObjectRef::Table { schema: "shop".into(), table: "eu.orders".into() }]] {
             cleanup.facts.catalog_refs = references;
             let mut findings = vec![stats.clone(), cleanup.clone()];
             assert!(Rule(Policy::Statistics).refine_fixture_traced(&s, &mut findings).is_empty());
             assert_eq!(findings.len(), 2);
-            assert_eq!(findings[1].fix.as_ref().unwrap().sql.as_deref(), Some("VACUUM;"));
+            assert_eq!(repair(&findings[1], &s).as_deref(), Some("VACUUM;"));
         }
         cleanup.facts.catalog_refs.clone_from(&stats.facts.catalog_refs);
         let mut findings = vec![stats, cleanup];
         Rule(Policy::Statistics).refine_fixture(&s, &mut findings);
         assert_eq!(findings.len(), 1);
-        assert_eq!(findings[0].fix.as_ref().unwrap().sql.as_deref(), Some("VACUUM;\nANALYZE \"shop.eu\".orders;"));
+        assert_eq!(repair(&findings[0], &s).as_deref(), Some("VACUUM;\nANALYZE \"shop.eu\".orders;"));
     }
 
     #[test]
@@ -264,7 +283,11 @@ mod tests {
         stats.facts.cause = Some(FindingCause::TableStatistics);
         let mut cleanup = support::finding("cleanup", "orders", Category::Maintenance, table);
         cleanup.facts.cause = Some(FindingCause::DeadRows);
-        cleanup.fix = Some(crate::Fix { summary: String::new(), sql: Some("SELECT 1;".into()), cost: None });
+        cleanup.fix = Some(crate::Fix {
+            summary: String::new(),
+            sql: Some(culprit_model::SuggestedSql::user_statement("SELECT 1;")),
+            cost: None,
+        });
         for engine in culprit_portable_roster::builtin_roster().engines().map(|owner| owner.id()) {
             s.server.engine = engine.clone();
             let mut findings = vec![stats.clone(), cleanup.clone()];
@@ -278,7 +301,7 @@ mod tests {
                 "clickhouse" => "SELECT 1;",
                 _ => unreachable!("fixture requires a built-in engine"),
             };
-            assert_eq!(cleanup.fix.as_ref().unwrap().sql.as_deref(), Some(expected), "{engine:?}");
+            assert_eq!(repair(cleanup, &s).as_deref(), Some(expected), "{engine:?}");
         }
     }
 
@@ -376,25 +399,25 @@ mod tests {
         // Quoted table literally named "ANALYZE" still receives the statistics refresh statement.
         let mut plain_vacuum = support::finding("cleanup", "shop.ANALYZE", Category::Maintenance, subject.clone());
         plain_vacuum.facts.cause = Some(FindingCause::DeadRows);
-        plain_vacuum.fix =
-            Some(crate::Fix { summary: String::new(), sql: Some(r#"VACUUM shop."ANALYZE";"#.into()), cost: None });
+        plain_vacuum.fix = Some(crate::Fix {
+            summary: String::new(),
+            sql: Some(culprit_model::SuggestedSql::user_statement(r#"VACUUM shop."ANALYZE";"#)),
+            cost: None,
+        });
         let mut findings = vec![stats.clone(), plain_vacuum];
         Rule(Policy::Statistics).refine_fixture(&s, &mut findings);
-        assert_eq!(
-            findings[0].fix.as_ref().unwrap().sql.as_deref(),
-            Some("VACUUM shop.\"ANALYZE\";\nANALYZE shop.\"ANALYZE\";")
-        );
+        assert_eq!(repair(&findings[0], &s).as_deref(), Some("VACUUM shop.\"ANALYZE\";\nANALYZE shop.\"ANALYZE\";"));
 
         // `VACUUM (ANALYZE)` already refreshes statistics via Postgres's engine capability and is not duplicated.
         let mut vacuum_analyze = support::finding("cleanup", "shop.ANALYZE", Category::Maintenance, subject);
         vacuum_analyze.facts.cause = Some(FindingCause::DeadRows);
         vacuum_analyze.fix = Some(crate::Fix {
             summary: String::new(),
-            sql: Some(r#"VACUUM (ANALYZE) shop."ANALYZE";"#.into()),
+            sql: Some(culprit_model::SuggestedSql::user_statement(r#"VACUUM (ANALYZE) shop."ANALYZE";"#)),
             cost: None,
         });
         let mut findings = vec![stats, vacuum_analyze];
         Rule(Policy::Statistics).refine_fixture(&s, &mut findings);
-        assert_eq!(findings[0].fix.as_ref().unwrap().sql.as_deref(), Some(r#"VACUUM (ANALYZE) shop."ANALYZE";"#));
+        assert_eq!(repair(&findings[0], &s).as_deref(), Some(r#"VACUUM (ANALYZE) shop."ANALYZE";"#));
     }
 }

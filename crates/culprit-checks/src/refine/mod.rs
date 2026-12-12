@@ -1172,9 +1172,17 @@ pub fn try_creates_something_for<F: RefinableFinding>(
     if let Some(kind) = f.facts().fix_kind {
         return Ok(matches!(kind, FixActionKind::CreateIndex | FixActionKind::AlterIndex));
     }
-    match f.finding().fix.as_ref().and_then(|fix| fix.sql.as_deref()) {
-        Some(sql) => try_creates_something(sql, grammar),
+    match f.finding().fix.as_ref().and_then(|fix| fix.sql.as_ref()) {
+        Some(culprit_model::SuggestedSql::Statement { text, .. }) => try_creates_something(text, grammar),
+        Some(culprit_model::SuggestedSql::Advice(_)) => Ok(creates_index_advice(f.facts())),
         None => Ok(false),
+    }
+}
+
+fn creates_index_advice(facts: &FindingFacts) -> bool {
+    match facts.fix_kind {
+        Some(kind) => kind == FixActionKind::CreateIndex,
+        None => facts.index_advice == Some(culprit_model::finding::IndexAdviceRole::Add),
     }
 }
 
@@ -1486,6 +1494,7 @@ mod tests {
             id: "q1".into(),
             query_hash: None,
             text: "UPDATE archive.orders SET x = 1".into(),
+            recompile_on_execution: None,
             parameters: None,
             object_name: None,
             executions: 1.0,
@@ -1570,7 +1579,10 @@ mod tests {
             queries: vec![QueryRef { id: "q1".into(), plan_node: None, note: None }],
             fix: Some(Fix {
                 summary: String::new(),
-                sql: Some(format!("CREATE INDEX ix ON t (a); {}", " ".repeat(MAX_REFINE_SQL_BYTES))),
+                sql: Some(culprit_model::SuggestedSql::user_statement(format!(
+                    "CREATE INDEX ix ON t (a); {}",
+                    " ".repeat(MAX_REFINE_SQL_BYTES)
+                ))),
                 cost: None,
             }),
             verify: Vec::new(),

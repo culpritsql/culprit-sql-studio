@@ -517,7 +517,11 @@ pub fn apply_sql_fixes_with(
 /// Only an edit derived from this user statement may be spliced into the document.
 fn user_edit(fix: &culprit_model::Fix) -> Option<&str> {
     match fix.sql.as_ref()? {
-        culprit_model::SuggestedSql::Statement { source: culprit_model::StatementSqlSource::User, text } => Some(text),
+        culprit_model::SuggestedSql::Statement {
+            source: culprit_model::StatementSqlSource::User,
+            text,
+            follow_up: None,
+        } => Some(text),
         _ => None,
     }
 }

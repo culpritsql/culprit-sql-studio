@@ -220,7 +220,11 @@ fn evidence(case: TableBloat<'_>) -> Decision<TableBloat<'_>> {
         subject_key: key,
         subject: Subject { kind, name },
         evidence: Evidence { metrics, ..Default::default() },
-        facts: FindingFacts { bloat, ..Default::default() },
+        facts: FindingFacts {
+            bloat,
+            fix_kind: matches!(case, TableBloat::Brin(_)).then_some(culprit_model::finding::FixActionKind::CreateIndex),
+            ..Default::default()
+        },
         rate_basis: Default::default(),
         tense: Default::default(),
         case,

@@ -2,13 +2,12 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use culprit_check_kit::index_findings::qualified_in;
 use culprit_model::dialect::{Dialect, GrammarProfile, MaintenanceKind};
 use culprit_model::finding::{CatalogObjectRef, FindingCause, FindingRole, FixActionKind, SubjectKind};
+use culprit_model::key;
 use culprit_model::refinement::{RefinementDecision, RefinementOutcome};
 use culprit_model::resources::CleanupHorizon;
 use culprit_model::sql::maintenance_statement_for_grammar;
-use culprit_model::key;
 
 use crate::sql_lint::split_statements;
 use crate::stale_statistics::CHANGES_SINCE_UPDATE;
@@ -49,7 +48,7 @@ pub const COMPILES: [&str; 2] =
 #[derive(Clone, Debug, PartialEq)]
 pub enum Evidence {
     Compiles,
-    Statistics { changes: Option<f64>, target: String },
+    Statistics { changes: Option<f64>, refresh: Option<culprit_model::AdviceSql> },
     Slot { transactions: f64, catalog_only: bool },
 }
 
@@ -125,8 +124,11 @@ pub fn decide<F: RefinableFinding, Tb: RefineTable>(
                 if let Some(&into) = cleanup_by_table.get(&table) {
                     let changes =
                         f_entry.finding().metrics.iter().find(|m| m.is(CHANGES_SINCE_UPDATE)).map(|m| m.value);
-                    let target = qualified_in(dialect, table.0, table.1);
-                    out.push(Decision { from, into, evidence: Evidence::Statistics { changes, target } });
+                    let refresh = dialect.refresh_statistics_advice(culprit_model::AdviceRelation::Qualified {
+                        schema: table.0,
+                        table: table.1,
+                    });
+                    out.push(Decision { from, into, evidence: Evidence::Statistics { changes, refresh } });
                 }
             }
         }
@@ -225,24 +227,25 @@ pub fn apply<F: RefinableFinding, P: RefinePlan, C, V, W, T, Tb: RefineTable>(
             f.impact.score = f.impact.score.max(source.impact.score);
         }
         match d.evidence {
-            Evidence::Compiles => super::extend_metrics_from(&mut findings[d.into], source_entry, |m, _| {
-                COMPILES.iter().any(|k| m.is(k))
-            }),
+            Evidence::Compiles => {
+                super::extend_metrics_from(&mut findings[d.into], source_entry, |m, _| COMPILES.iter().any(|k| m.is(k)))
+            }
             Evidence::Slot { .. } => super::extend_metrics_from(&mut findings[d.into], source_entry, |m, _| {
                 m.is(key!("check.held_cleanup.metric.behind"))
             }),
-            Evidence::Statistics { ref target, .. } => {
+            Evidence::Statistics { ref refresh, .. } => {
                 let f = findings[d.into].finding_mut();
-                let already_refreshes = f.facts.portable().fix_kind == Some(FixActionKind::RefreshStatistics)
-                    || f.fix.as_ref().and_then(|fix| fix.sql.as_deref()).is_some_and(|sql| {
-                        fix_sql_refreshes_statistics(sql, cx.profile.grammar(), cx.host.fix_refreshes_statistics)
-                    });
-                if !already_refreshes
-                    && let Some(sql) = f.fix.as_mut().and_then(|fix| fix.sql.as_mut())
-                    && let Some(refresh) = dialect.refresh_statistics(target)
+                if f.facts.portable().fix_kind == Some(FixActionKind::RefreshStatistics) {
+                    continue;
+                }
+                let Some(sql) = f.fix.as_mut().and_then(|fix| fix.sql.as_mut()) else { continue };
+                if let culprit_model::SuggestedSql::Statement { text, .. } = sql
+                    && fix_sql_refreshes_statistics(text, cx.profile.grammar(), cx.host.fix_refreshes_statistics)
                 {
-                    sql.push('\n');
-                    sql.push_str(&refresh);
+                    continue;
+                }
+                if let (Some(step), Some(syntax)) = (refresh, dialect.advice_syntax()) {
+                    sql.append_advice(step.clone(), syntax.newline);
                 }
             }
         }

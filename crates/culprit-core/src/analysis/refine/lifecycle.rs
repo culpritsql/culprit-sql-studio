@@ -105,7 +105,7 @@ mod tests {
         f.summary = "Original observation".into();
         f.fix = Some(Fix {
             summary: "Consider this candidate".into(),
-            sql: Some("CREATE INDEX ix_items_state ON shop.items (state)".into()),
+            sql: Some(culprit_model::SuggestedSql::user_statement("CREATE INDEX ix_items_state ON shop.items (state)")),
             cost: Some("Writes".into()),
         });
         (s, f)
@@ -272,7 +272,8 @@ mod tests {
             RefinementOutcome::FixWithheld { basis: FixWithholdingBasis::StatementsStopped }
         ));
         assert!(findings[0].fix.as_ref().unwrap().sql.is_none());
-        findings[0].fix.as_mut().unwrap().sql = Some("SET lock_timeout = '2s'".into());
+        findings[0].fix.as_mut().unwrap().sql =
+            Some(culprit_model::SuggestedSql::user_statement("SET lock_timeout = '2s'"));
         assert!(
             decide(
                 Policy::Creation,
@@ -308,7 +309,9 @@ mod tests {
         assert!(gone_findings[0].fix.as_ref().unwrap().sql.is_some());
 
         f.inactive = true;
-        f.fix.as_mut().unwrap().sql = Some(format!("CREATE INDEX ix_items_state ON shop.items (state);{pad}"));
+        f.fix.as_mut().unwrap().sql = Some(culprit_model::SuggestedSql::user_statement(format!(
+            "CREATE INDEX ix_items_state ON shop.items (state);{pad}"
+        )));
         let mut creation_findings = vec![f.clone()];
         let trace = Rule(Policy::Creation).refine_fixture_traced(&s, &mut creation_findings);
         assert!(trace.is_empty(), "oversized fix SQL must not be cleared blindly");

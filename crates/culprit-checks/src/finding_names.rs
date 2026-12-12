@@ -353,9 +353,18 @@ pub fn redact_finding_fields<F>(
                 let owner = profile?;
                 sql.redact(culprit_model::AdviceDisclosure::Redacted, owner.dialect(), owner.grammar()).ok()
             }
-            culprit_model::SuggestedSql::Statement { text, source } => {
+            culprit_model::SuggestedSql::Statement { text, source, follow_up } => {
                 let text = mask_finding_text(text, grammars, redact_sql_for_grammar)?;
-                Some(culprit_model::SuggestedSql::Statement { text, source: *source })
+                let follow_up = if let Some(step) = follow_up {
+                    let owner = profile?;
+                    Some(
+                        step.redact(culprit_model::AdviceDisclosure::Redacted, owner.dialect(), owner.grammar())
+                            .ok()?,
+                    )
+                } else {
+                    None
+                };
+                Some(culprit_model::SuggestedSql::Statement { text, source: *source, follow_up })
             }
         });
     } else {
