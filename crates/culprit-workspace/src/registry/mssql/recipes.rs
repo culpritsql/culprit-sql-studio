@@ -8,7 +8,7 @@ use culprit_mssql_provider::{
     CacheRead, CatalogRead, CounterRead, DeadlockSelection, HistorySelection, LocalPoint, LogicalRead,
     ManagedInstanceSelection, ProcessorRead, QueryPlanPoint, ResourceHistorySelection,
 };
-#[cfg(any(feature = "collector", test))]
+#[cfg(feature = "collector")]
 pub(crate) use profiles::profile_selectors;
 pub(super) use profiles::profile_source;
 #[derive(Clone, Copy)]

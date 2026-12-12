@@ -33,7 +33,7 @@ const PROFILE_READS: &[(TelemetryCollection, ProfileRead)] = &[
     ),
 ];
 
-#[cfg(any(feature = "collector", test))]
+#[cfg(feature = "collector")]
 pub(crate) fn profile_selectors() -> Vec<RecipeSelector> {
     PROFILE_READS.iter().map(|(collection, _)| RecipeSelector::Collection(*collection)).collect()
 }
