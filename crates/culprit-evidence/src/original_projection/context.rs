@@ -1,26 +1,19 @@
-//! Both archived-analysis views retain the same authenticated capture and native-row identity.
-use crate::evidence::EvidenceCapture;
-use crate::evidence::NativeProjection;
-use crate::evidence::VerifiedOriginal;
-use culprit_evidence::analytical::evidence::EvidenceReadMetrics;
-use culprit_evidence::original_projection::OriginalProjection;
-use culprit_evidence::original_projection::OriginalProjectionTypes;
-use culprit_evidence::original_projection::admit_records_in;
-use culprit_evidence::original_projection::validate_native_records;
+//! Carry original receipts, recovery accounting, and explicit gaps into retained analysis.
+use super::{OriginalProjection, VerifiedOriginal, admit_records_in, validate_native_records};
+use crate::analytical::evidence::{EvidenceCapture, EvidenceDomain, EvidenceReadMetrics};
 use culprit_model::{Result, Roster};
-use culprit_protocol::{CollectedAnalysisRecord, CollectedEvidenceContext, CollectedEvidenceMetrics};
+use culprit_protocol::{
+    CollectedAnalysisRecord, CollectedEvidenceContext, CollectedEvidenceMetrics, ExportedRecord, RangeDomain,
+};
 
-type Context = CollectedEvidenceContext<
-    <NativeProjection as OriginalProjectionTypes>::Source,
-    <NativeProjection as OriginalProjectionTypes>::Row,
->;
+pub type Context<D> = CollectedEvidenceContext<<D as RangeDomain>::Source, ExportedRecord<<D as EvidenceDomain>::Row>>;
 
 /// Use the same verified original for context and native interpretation. A read gap stays in the context
 /// even if the native projection has no rows to report.
-pub(crate) fn verified_in<'a>(
-    capture: &'a EvidenceCapture,
+pub fn verified_in<'a, D: EvidenceDomain>(
+    capture: &'a EvidenceCapture<D>,
     roster: &Roster,
-) -> Result<(Context, VerifiedOriginal<'a>)> {
+) -> Result<(Context<D>, VerifiedOriginal<'a, D>)> {
     let original = capture.verified_original()?;
     let records = || original.records().iter().map(|record| record.row());
     validate_native_records(original.source(), records())?;
@@ -28,7 +21,7 @@ pub(crate) fn verified_in<'a>(
     Ok((from_capture(capture), original))
 }
 
-pub fn from_capture(capture: &EvidenceCapture) -> Context {
+pub fn from_capture<D: EvidenceDomain>(capture: &EvidenceCapture<D>) -> Context<D> {
     CollectedEvidenceContext {
         range_id: capture.range_id().into(),
         recovery_manifest_sha256: capture.recovery_manifest_sha256().into(),

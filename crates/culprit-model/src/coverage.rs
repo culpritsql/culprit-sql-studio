@@ -570,9 +570,46 @@ impl StateSourceCoverage {
     }
 }
 
+/// One read qualification policy for authenticated archive selections and original local snapshots.
+pub fn read_outcome(coverage: &StateSourceCoverage, rows: usize, read_complete: bool) -> crate::Result<SourceOutcome> {
+    if rows > coverage.records as usize {
+        return Err(crate::locate_error!(crate::error_detail::DeliveryProblem::Integrity.error()));
+    }
+    // A warehouse gap cannot turn an explicitly unavailable native source into a partially read population.
+    let readable = match coverage.state {
+        SourceState::Collected | SourceState::Empty | SourceState::Partial => true,
+        SourceState::Unavailable | SourceState::NotApplicable => false,
+    };
+    let incomplete_read = readable && (!read_complete || rows != coverage.records as usize);
+    Ok(SourceOutcome {
+        source: coverage.source_id()?,
+        state: if incomplete_read { SourceState::Partial } else { coverage.state },
+        reason: incomplete_read
+            .then(|| crate::LocalizedText::new(crate::message!("engine.collected_resources.incomplete_read"))),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_unread_point_is_partial_while_observed_empty_and_denied_stay_distinct() {
+        let empty = StateSourceCoverage::observed("fixture".into(), 0, true);
+        let point = StateSourceCoverage::observed("fixture".into(), 1, true);
+        let denied = StateSourceCoverage::unavailable("fixture".into(), crate::ErrorCode::PermissionDenied, None);
+        let irrelevant = StateSourceCoverage::not_applicable("fixture".into());
+        let partial = StateSourceCoverage::observed("fixture".into(), 1, false);
+        assert_eq!(read_outcome(&point, 1, true).unwrap().state, SourceState::Collected);
+        assert_eq!(read_outcome(&empty, 0, true).unwrap().state, SourceState::Empty);
+        assert_eq!(read_outcome(&irrelevant, 0, false).unwrap().state, SourceState::NotApplicable);
+        assert_eq!(read_outcome(&partial, 1, true).unwrap().state, SourceState::Partial);
+        assert!(read_outcome(&partial, 1, true).unwrap().reason.is_none());
+        assert!(read_outcome(&point, 1, false).unwrap().reason.is_some());
+        assert_eq!(read_outcome(&point, 0, false).unwrap().state, SourceState::Partial);
+        assert_eq!(read_outcome(&denied, 0, false).unwrap().state, SourceState::Unavailable);
+        assert!(read_outcome(&empty, 1, true).is_err());
+    }
 
     const PRIMARY: Source =
         Source { name: "Custom stats", reads: "custom statistics", delivers: &[Capability::TableStats] };

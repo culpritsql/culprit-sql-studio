@@ -10,8 +10,10 @@ use culprit_protocol::EvidenceGap;
 use culprit_protocol::TelemetryStream;
 use culprit_protocol::{DiagnosticCaptureRef, ReferenceCoverage};
 
+pub mod context;
 mod domain;
 mod proof;
+pub mod references;
 pub use proof::{
     ExportProjection, OriginalOwners, OriginalProjection, OriginalProjectionRecord, OriginalProjectionTypes,
     validate_native_records_in,

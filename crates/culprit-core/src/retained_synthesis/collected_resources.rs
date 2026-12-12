@@ -3,7 +3,7 @@ use crate::evidence::EvidenceCapture;
 use crate::evidence::NativeProjection;
 use crate::retained_synthesis::remap_integrity;
 use crate::{
-    SourceOutcome, SourceState, collected_resource_analysis::CollectedRetainedFailureAnalysis, locate_error,
+    SourceOutcome, collected_resource_analysis::CollectedRetainedFailureAnalysis, locate_error,
     operations::MemoryFailureSnapshot, telemetry::*,
 };
 use culprit_evidence::analytical::evidence::EvidenceFamily;
