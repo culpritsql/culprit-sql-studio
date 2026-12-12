@@ -119,18 +119,11 @@ fn a_forged_public_issue_with_private_arguments_is_still_masked() {
     );
     let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &snapshot)).unwrap();
     assert!(!serde_json::to_string(&shared).unwrap().contains("private-argument-canary"));
-    assert!(
-        shared
-            .sources
-            .iter()
-            .find(|source| source.source == crate::source_id::SESSIONS)
-            .unwrap()
-            .reason
-            .as_ref()
-            .and_then(crate::LocalizedText::source)
-            .cloned()
-            .is_none()
-    );
+    let source = shared.sources.iter().find(|source| source.source == crate::source_id::SESSIONS).unwrap();
+    assert_eq!(source.state, crate::SourceState::Unavailable);
+    let reason = source.reason.as_ref().unwrap();
+    assert_eq!(reason.source(), Some(&crate::message!("core.redact.collection_omitted")));
+    assert_eq!(reason.text(), crate::t!("core.redact.collection_omitted"));
 }
 
 fn unmapped_row(source: &str, identity: &str) -> ConnectionOutcomeObservation {
