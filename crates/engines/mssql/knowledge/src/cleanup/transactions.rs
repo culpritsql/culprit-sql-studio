@@ -5,55 +5,39 @@ use culprit_model::{
     message,
 };
 
-pub struct TransactionReading<'a> {
-    pub snapshot_isolation: Option<bool>,
-    pub row_version_participant: bool,
-    pub session_id: Option<&'a str>,
-    pub session_generation: Option<&'a str>,
-    pub transaction_id: Option<&'a str>,
-    pub transaction_generation: Option<&'a str>,
-    pub observed_time_without_offset: Option<&'a str>,
-    pub age_seconds: Option<&'a str>,
-    pub log_record_count: Option<&'a str>,
-    pub log_bytes_used: Option<&'a str>,
-    pub begin_lsn: Option<&'a str>,
-    pub transaction_sequence_number: Option<&'a str>,
-    pub versioning_age_seconds: Option<&'a str>,
-}
+use crate::operations::transactions::{MssqlCleanupHorizon, MssqlCleanupTransaction};
 
-pub fn transactions(
-    reference: CleanupReference,
-    confirmed: Option<&TransactionReading<'_>>,
-    versioning: Option<&TransactionReading<'_>>,
-) -> CleanupExplanation {
-    let mut mechanisms = Vec::new();
-    let mut explanation = Vec::new();
-    let mut metrics = Vec::new();
-    let mut investigation = vec![message!("view.cleanup.transaction.investigate")];
-    if let Some(transaction) = confirmed {
-        let transaction_context = DatabaseTransactionContext::classify(transaction);
-        mechanisms.push(CleanupMechanism::ConfirmedDatabaseTransaction);
-        explanation.push(message!("view.cleanup.transaction.confirmed"));
-        explanation.push(transaction_context.explanation());
-        investigation.push(transaction_context.investigation());
-        context(transaction, TransactionRole::Confirmed, &mut metrics);
-    }
-    if let Some(transaction) = versioning {
-        mechanisms.push(CleanupMechanism::UnattributedVersioning);
-        explanation.push(message!("view.cleanup.transaction.unattributed"));
-        context(transaction, TransactionRole::Unattributed, &mut metrics);
-    }
-    if mechanisms.is_empty() {
-        explanation.push(message!("view.cleanup.transaction.empty"));
-    }
-    CleanupExplanation {
-        reference,
-        mechanisms,
-        title: ReportText::from(message!("view.cleanup.transaction.title")),
-        explanation: Message::paragraph(explanation).into(),
-        metrics,
-        investigation: Message::paragraph(investigation).into(),
-        verify: ReportText::from(message!("view.cleanup.transaction.verify")),
+impl MssqlCleanupHorizon {
+    pub fn cleanup_explanation(&self, reference: CleanupReference) -> CleanupExplanation {
+        let mut mechanisms = Vec::new();
+        let mut explanation = Vec::new();
+        let mut metrics = Vec::new();
+        let mut investigation = vec![message!("view.cleanup.transaction.investigate")];
+        if let Some(transaction) = self.oldest_confirmed.as_deref() {
+            let transaction_context = DatabaseTransactionContext::classify(transaction);
+            mechanisms.push(CleanupMechanism::ConfirmedDatabaseTransaction);
+            explanation.push(message!("view.cleanup.transaction.confirmed"));
+            explanation.push(transaction_context.explanation());
+            investigation.push(transaction_context.investigation());
+            context(transaction, TransactionRole::Confirmed, &mut metrics);
+        }
+        if let Some(transaction) = self.oldest_unattributed_versioning.as_deref() {
+            mechanisms.push(CleanupMechanism::UnattributedVersioning);
+            explanation.push(message!("view.cleanup.transaction.unattributed"));
+            context(transaction, TransactionRole::Unattributed, &mut metrics);
+        }
+        if mechanisms.is_empty() {
+            explanation.push(message!("view.cleanup.transaction.empty"));
+        }
+        CleanupExplanation {
+            reference,
+            mechanisms,
+            title: ReportText::from(message!("view.cleanup.transaction.title")),
+            explanation: Message::paragraph(explanation).into(),
+            metrics,
+            investigation: Message::paragraph(investigation).into(),
+            verify: ReportText::from(message!("view.cleanup.transaction.verify")),
+        }
     }
 }
 
@@ -68,9 +52,9 @@ enum DatabaseTransactionContext {
 
 impl DatabaseTransactionContext {
     /// The caller has validated this original row's database qualification and native membership.
-    fn classify(transaction: &TransactionReading<'_>) -> Self {
+    fn classify(transaction: &MssqlCleanupTransaction) -> Self {
         if transaction.snapshot_isolation == Some(true) {
-            match transaction.log_record_count.and_then(|value| value.parse::<u64>().ok()) {
+            match transaction.log_record_count.as_deref().and_then(|value| value.parse::<u64>().ok()) {
                 Some(0) => Self::SnapshotWithoutLoggedWork,
                 Some(_) => Self::SnapshotWithLoggedWork,
                 None => Self::SnapshotWithUnknownLoggedWork,
@@ -126,20 +110,20 @@ impl TransactionRole {
     }
 }
 
-fn context(transaction: &TransactionReading<'_>, role: TransactionRole, metrics: &mut Vec<Metric>) {
+fn context(transaction: &MssqlCleanupTransaction, role: TransactionRole, metrics: &mut Vec<Metric>) {
     let role_label = role.label();
     for (field, value) in [
-        ("session_id", transaction.session_id),
-        ("session_generation", transaction.session_generation),
-        ("transaction_id", transaction.transaction_id),
-        ("transaction_generation", transaction.transaction_generation),
-        ("observed_time_without_offset", transaction.observed_time_without_offset),
-        ("transaction_age_seconds", transaction.age_seconds),
-        ("log_record_count", transaction.log_record_count),
-        ("log_bytes_used", transaction.log_bytes_used),
-        ("begin_lsn", transaction.begin_lsn),
-        ("transaction_sequence_number", transaction.transaction_sequence_number),
-        ("versioning_age_seconds", transaction.versioning_age_seconds),
+        ("session_id", Some(transaction.session.id.as_str())),
+        ("session_generation", Some(transaction.session.generation.as_str())),
+        ("transaction_id", Some(transaction.transaction.id.as_str())),
+        ("transaction_generation", Some(transaction.transaction.generation.as_str())),
+        ("observed_time_without_offset", Some(transaction.observed_time_without_offset.as_str())),
+        ("transaction_age_seconds", transaction.age_seconds.as_deref()),
+        ("log_record_count", transaction.log_record_count.as_deref()),
+        ("log_bytes_used", transaction.log_bytes_used.as_deref()),
+        ("begin_lsn", transaction.begin_lsn.as_deref()),
+        ("transaction_sequence_number", transaction.transaction_sequence_number.as_deref()),
+        ("versioning_age_seconds", transaction.versioning_age_seconds.as_deref()),
     ] {
         if let Some(value) = value {
             metrics.push(
