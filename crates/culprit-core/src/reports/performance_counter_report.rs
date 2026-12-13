@@ -20,7 +20,7 @@ pub struct PerformanceCounterReport {
     pub context: Option<ObservationReadContext>,
     pub native_source: Option<StateSourceCoverage>,
     pub source_state: Option<SourceState>,
-    pub source_reason: Option<String>,
+    pub source_reason: Option<culprit_model::i18n::ReportText>,
     pub read_complete: Option<bool>,
     /// Source observations are aggregate sets, independently from the native DMV counter rows inside them.
     pub native_observations: Option<u32>,

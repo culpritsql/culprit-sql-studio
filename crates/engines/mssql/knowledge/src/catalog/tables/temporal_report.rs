@@ -96,7 +96,7 @@ pub fn report(
         title: t!("view.table_temporal.title"),
         summary: t!("view.table_temporal.summary", count = entries.len()),
         source_state: source.map(|source| source.state),
-        source_reason: source.and_then(|source| source.reason_text().map(str::to_owned)),
+        source_reason: source.and_then(SourceOutcome::report_reason),
         observed_from: original.as_ref().map(|original| original.context.observed_from.clone()),
         observed_until: original.as_ref().map(|original| original.context.observed_until.clone()),
         native_rows: original.map(|original| original.native_rows),

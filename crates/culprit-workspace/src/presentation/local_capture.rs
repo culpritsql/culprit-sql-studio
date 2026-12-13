@@ -285,7 +285,7 @@ pub fn summary(
     title: &str,
     text: &str,
     state: Option<culprit_model::coverage::SourceState>,
-    reason: &Option<String>,
+    reason: Option<&str>,
     limitations: &[impl serde::Serialize],
     available: usize,
     entries: Vec<Value>,

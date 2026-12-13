@@ -20,7 +20,7 @@ fn saved_report() -> Report {
         context: None,
         native_source: None,
         source_state: Some(SourceState::Partial),
-        source_reason: Some("private-native-failure-transcript".into()),
+        source_reason: Some(culprit_model::i18n::ReportText::display_only("private-native-failure-transcript")),
         read_complete: Some(false),
         native_observations: Some(1),
         observed_observations: 1,
@@ -95,7 +95,7 @@ fn saved_counter_collection_keeps_independent_qualifications_and_withdrawn_selec
     selected.population = culprit_mssql_portable::reports::performance::PerformanceCounterPopulation::SelectedDatabase;
     selected.source_state = Some(SourceState::Unavailable);
     selected.summary = culprit_model::t!("view.performance_counters.sharing_withheld");
-    selected.source_reason = Some(selected.summary.clone());
+    selected.source_reason = Some(culprit_model::i18n::ReportText::display_only(selected.summary.clone()));
     selected.native_observations = None;
     selected.native_counter_rows = None;
     selected.observed_observations = 0;

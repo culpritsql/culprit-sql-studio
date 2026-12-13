@@ -25,7 +25,7 @@ pub struct WaitFragmentEntryData<Ref> {
 
 pub struct WaitFragmentsPresentation<Ref> {
     pub source_state: SourceState,
-    pub source_reason: Option<String>,
+    pub source_reason: Option<culprit_model::i18n::ReportText>,
     pub title: String,
     pub summary: String,
     pub limitations: Vec<String>,
@@ -91,7 +91,7 @@ pub fn unavailable_presentation<Ref>(reason: &Message) -> WaitFragmentsPresentat
     let rendered = reason.render();
     WaitFragmentsPresentation {
         source_state: SourceState::Unavailable,
-        source_reason: Some(rendered.clone()),
+        source_reason: Some(reason.clone().into()),
         title: t!("view.query_wait_fragments.title"),
         summary: t!("view.query_wait_fragments.unavailable"),
         limitations: vec![rendered],

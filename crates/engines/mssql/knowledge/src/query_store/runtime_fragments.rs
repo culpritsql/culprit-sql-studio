@@ -44,7 +44,7 @@ pub struct RuntimeFragmentEntryData<Ref> {
 
 pub struct RuntimeFragmentsPresentation<Ref> {
     pub source_state: SourceState,
-    pub source_reason: Option<String>,
+    pub source_reason: Option<culprit_model::i18n::ReportText>,
     pub title: String,
     pub summary: String,
     pub limitations: Vec<String>,
@@ -108,7 +108,7 @@ pub fn unavailable_presentation<Ref>(reason: &Message) -> RuntimeFragmentsPresen
     let rendered = reason.render();
     RuntimeFragmentsPresentation {
         source_state: SourceState::Unavailable,
-        source_reason: Some(rendered.clone()),
+        source_reason: Some(reason.clone().into()),
         title: t!("view.runtime_fragments.title"),
         summary: t!("view.runtime_fragments.unavailable"),
         limitations: vec![rendered],

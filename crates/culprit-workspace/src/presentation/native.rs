@@ -1200,7 +1200,7 @@ mod tests {
             incident_input,
             incident_input_explanation: incident_input.explanation(),
             source_state: None,
-            source_reason: Some("native source reason".into()),
+            source_reason: Some(culprit_model::i18n::ReportText::display_only("native source reason")),
             title: "retained diagnostics".into(),
             summary: "observations are not incident counts".into(),
             limitations: vec![ReportText::display_only("native retained-buffer limitation")],
@@ -1225,7 +1225,7 @@ mod tests {
     fn participant_summaries_keep_partial_source_qualification_and_bound_native_entry_titles() {
         let report = MemoryParticipantsReport {
             source_state: Some(SourceState::Partial),
-            source_reason: Some("native ownership remains unresolved".into()),
+            source_reason: Some(culprit_model::i18n::ReportText::display_only("native ownership remains unresolved")),
             title: "observed request-memory participants".into(),
             summary: "one waiter and one reservation".into(),
             limitations: vec![ReportText::display_only("only the recorded observation is covered")],
@@ -1263,7 +1263,7 @@ mod tests {
     fn task_space_summaries_preserve_source_limits_and_bound_details_without_native_payload_copies() {
         let report = TaskSpaceReport {
             source_state: Some(SourceState::Partial),
-            source_reason: Some("request context was incomplete".into()),
+            source_reason: Some(culprit_model::i18n::ReportText::display_only("request context was incomplete")),
             title: ReportText::display_only("native task space"),
             summary: ReportText::display_only("allocation counters are not current footprint"),
             limitations: vec![ReportText::display_only(
@@ -1312,7 +1312,7 @@ mod tests {
     fn page_wait_summary_names_observed_session_and_resource_without_repeating_native_payloads() {
         let report = PageWaitReport {
             source_state: Some(SourceState::Partial),
-            source_reason: Some("page metadata visibility was partial".into()),
+            source_reason: Some(culprit_model::i18n::ReportText::display_only("page metadata visibility was partial")),
             title: "observed page waits".into(),
             summary: "one original waiter".into(),
             recorded_incident: None,
@@ -1356,7 +1356,7 @@ mod tests {
             source: "native-counters".into(),
             context: None,
             source_state: Some(SourceState::Partial),
-            source_reason: Some("native source is incomplete".into()),
+            source_reason: Some(culprit_model::i18n::ReportText::display_only("native source is incomplete")),
             title: "native statement work".into(),
             summary: "counter points, not a measured interval".into(),
             limitations: vec!["native reset remains unknown".into()],

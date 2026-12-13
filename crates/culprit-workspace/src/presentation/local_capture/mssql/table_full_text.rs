@@ -17,7 +17,7 @@ pub(super) fn value(report: &TableFullTextReport) -> Value {
         &report.title,
         &report.summary,
         report.source_state,
-        &report.source_reason,
+        report.source_reason.as_deref(),
         &report.limitations,
         report.entries.len(),
         entries,

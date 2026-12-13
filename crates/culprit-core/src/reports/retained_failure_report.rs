@@ -14,7 +14,7 @@ pub struct RetainedFailureReport {
     pub incident_input: DiagnosticInputQualification,
     pub incident_input_explanation: String,
     pub source_state: Option<SourceState>,
-    pub source_reason: Option<String>,
+    pub source_reason: Option<ReportText>,
     pub title: String,
     pub summary: String,
     pub limitations: Vec<ReportText>,

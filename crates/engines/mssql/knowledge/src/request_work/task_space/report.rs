@@ -109,7 +109,7 @@ pub fn explain<R: TaskSpaceRequest>(
     }
     Ok(TaskSpaceReport {
         source_state: source.map(|source| source.state),
-        source_reason: source.and_then(|source| source.reason_text().map(str::to_owned)),
+        source_reason: source.and_then(SourceOutcome::report_reason),
         title: ReportText::from(message!("view.task_space.title")),
         summary: if observations.is_empty() {
             ReportText::from(message!("view.task_space.summary.empty"))
