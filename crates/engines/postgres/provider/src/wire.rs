@@ -146,10 +146,10 @@ pub(crate) fn decode_plan(
 }
 
 pub(crate) static VIRTUAL_INDEXES: VirtualIndexes = VirtualIndexes {
-    namespace_sql: hypopg::NAMESPACE_SQL,
+    namespace: |reader| Box::pin(hypopg::namespace(reader)),
     statements: hypopg::statements,
     candidate: hypopg::candidate,
-    created: hypopg::require_created,
+    created_names: hypopg::created_names,
 };
 
 #[cfg(test)]
@@ -166,7 +166,7 @@ fn the_registered_virtual_index_experiment_binds_candidates_in_the_selected_name
     )
     .unwrap();
     assert_eq!(candidate, "CREATE INDEX idx_orders ON orders (id)");
-    assert!((VIRTUAL_INDEXES.created)(&candidate, 0).is_err());
+    assert!((VIRTUAL_INDEXES.created_names)(&candidate, &[]).is_err());
 }
 
 #[cfg(test)]
