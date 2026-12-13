@@ -7,10 +7,11 @@ use culprit_model::{
     error_detail::DeliveryProblem,
     locate_error,
 };
+use culprit_protocol::captured_snapshot::population::SourcePopulation;
 use culprit_protocol::{
     CollectionTarget, NativeRecordIdentity, RetainedRecord, SnapshotStreams, StateSnapshotDescription,
 };
-use std::collections::{BTreeMap, HashSet};
+use std::collections::HashSet;
 
 /// The native envelope selects the dataset and capture target.
 pub trait SnapshotEnvelope {
@@ -184,7 +185,7 @@ where
     {
         return false;
     }
-    let mut population = SourcePopulation::new(&native.sources);
+    let Ok(mut population) = SourcePopulation::new(&native.sources) else { return false };
     let mut seen = HashSet::with_capacity(original.records().len());
     original.records().iter().all(|row| {
         let identity = row.row().record.native_identity();
@@ -194,7 +195,7 @@ where
             | NativeRecordIdentity::Setting { source, .. } => source,
             _ => return false,
         };
-        identity.stream() == stream && population.claim(source).is_some() && seen.insert(identity)
+        identity.stream() == stream && population.claim(source).is_ok() && seen.insert(identity)
     })
 }
 
@@ -206,13 +207,11 @@ pub fn record_sources<'a>(
     observations: impl IntoIterator<Item = &'a str>,
     read_complete: bool,
 ) -> Result<()> {
-    let mut population = SourcePopulation::new(coverage);
-    let mut counts = vec![0; coverage.len()];
+    let mut population = SourcePopulation::new(coverage)?;
     for source in observations {
-        let index = population.claim(source).ok_or_else(|| locate_error!(invalid()))?;
-        counts[index] += 1;
+        population.claim(source)?;
     }
-    for (entry, count) in coverage.iter().zip(counts) {
+    for (entry, count) in population.into_source_counts() {
         let outcome = read_outcome(entry, count, read_complete)?;
         if let Some(existing) =
             sources.iter_mut().find(|row| culprit_model::coverage::same_source(&row.source, &entry.source))
@@ -228,37 +227,15 @@ pub fn record_sources<'a>(
     Ok(())
 }
 
-/// Native header validation already proves unique source names and the aggregate row count.
-struct SourcePopulation<'a> {
-    remaining: BTreeMap<&'a str, (usize, u32)>,
-}
-
-impl<'a> SourcePopulation<'a> {
-    fn new(sources: &'a [StateSourceCoverage]) -> Self {
-        let remaining = sources
-            .iter()
-            .enumerate()
-            .map(|(index, source)| (source.source.as_str(), (index, source.records)))
-            .collect();
-        Self { remaining }
-    }
-
-    fn claim(&mut self, source: &str) -> Option<usize> {
-        let (position, remaining) = self.remaining.get_mut(source)?;
-        *remaining = remaining.checked_sub(1)?;
-        Some(*position)
-    }
-}
-
 fn by_source<'a, T>(
     sources: &[StateSourceCoverage],
     rows: impl Iterator<Item = Option<(&'a str, &'a T)>>,
 ) -> Result<Vec<Vec<&'a T>>> {
-    let mut population = SourcePopulation::new(sources);
+    let mut population = SourcePopulation::new(sources)?;
     let mut groups = vec![Vec::new(); sources.len()];
     for row in rows {
         let (source, sample) = row.ok_or_else(|| locate_error!(invalid()))?;
-        let position = population.claim(source).ok_or_else(|| locate_error!(invalid()))?;
+        let position = population.claim(source)?;
         groups[position].push(sample);
     }
     Ok(groups)

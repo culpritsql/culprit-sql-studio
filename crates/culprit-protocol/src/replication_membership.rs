@@ -1,6 +1,6 @@
 //! Match replication observations to their immutable source counts. Native validity and read authority belong to the caller.
-use crate::{MAX_REPLICATION_OBSERVATIONS, capture::MAX_SNAPSHOT_SOURCES};
-use culprit_model::{SourceState, StateSourceCoverage};
+use crate::{MAX_REPLICATION_OBSERVATIONS, captured_snapshot::population::SourcePopulation};
+use culprit_model::StateSourceCoverage;
 use std::collections::BTreeMap;
 
 /// A complete admission pass preserves the declared order of sources and the
@@ -32,42 +32,22 @@ pub fn admit<'a, Row>(
     accepts_source: impl Fn(&StateSourceCoverage) -> bool,
     row_key: impl Fn(&'a Row) -> Option<(&'a str, String)>,
 ) -> Option<Membership<'a, Row>> {
-    if sources.is_empty() || sources.len() > MAX_SNAPSHOT_SOURCES || observations.len() > MAX_REPLICATION_OBSERVATIONS {
-        return None;
-    }
-    let mut by_name = BTreeMap::new();
-    let mut membership = Vec::with_capacity(sources.len());
-    let mut declared = 0u64;
-    for source in sources {
-        if !source.is_valid()
-            || !accepts_source(source)
-            || by_name.insert(source.source.as_str(), membership.len()).is_some()
-        {
-            return None;
-        }
-        membership.push((source, 0usize));
-        declared += u64::from(source.records);
-    }
-    if declared > MAX_REPLICATION_OBSERVATIONS as u64 {
+    let mut population = SourcePopulation::new(sources).ok()?;
+    if observations.len() > MAX_REPLICATION_OBSERVATIONS || !sources.iter().all(accepts_source) {
         return None;
     }
     let mut rows = BTreeMap::new();
     for row in observations {
         let (name, key) = row_key(row)?;
-        let (source, count) = &mut membership[*by_name.get(name)?];
-        if !matches!(source.state, SourceState::Collected | SourceState::Partial)
-            || rows.insert((name, key), row).is_some()
-        {
+        population.claim(name).ok()?;
+        if rows.insert((name, key), row).is_some() {
             return None;
         }
-        *count += 1;
     }
-    membership
-        .iter()
-        .all(|(source, count)| {
-            *count <= source.records as usize && (!read_complete || *count == source.records as usize)
-        })
-        .then_some(Membership { sources: membership, rows, read_complete })
+    if read_complete && !population.accounts_for_all_rows() {
+        return None;
+    }
+    Some(Membership { sources: population.into_source_counts(), rows, read_complete })
 }
 
 #[cfg(test)]
