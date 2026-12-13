@@ -365,11 +365,12 @@ fn context_pair(hour: u32, restricted: bool) -> (CollectionDescription, Vec<Tele
     (source, rows)
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 enum PlanEvidence {
     Measured,
     QueryOnly,
     PlanOnly,
+    IndependentCache,
 }
 
 async fn plan_interval(hour: u32, evidence: PlanEvidence) -> EvidenceCapture {
@@ -380,6 +381,9 @@ async fn plan_interval(hour: u32, evidence: PlanEvidence) -> EvidenceCapture {
         if let TelemetryRecord::PlanDefinition(plan) = row
             && plan.identity.query.qualifiers["context_settings_id"] == "5"
         {
+            if matches!(evidence, PlanEvidence::IndependentCache) {
+                plan.query_definition_id = None;
+            }
             plan.plan = match evidence {
                 PlanEvidence::QueryOnly => DefinitionPayload::Unavailable { reason: PayloadUnavailable::Restricted },
                 _ => {
@@ -397,9 +401,11 @@ async fn plan_interval(hour: u32, evidence: PlanEvidence) -> EvidenceCapture {
 async fn retained_plan_body_requires_a_matching_admitted_measurement_in_its_original_interval() {
     for (missing_hour, donor_hour) in [(6, 7), (7, 6)] {
         let missing = plan_interval(missing_hour, PlanEvidence::QueryOnly).await;
-        for (evidence, executions, available) in
-            [(PlanEvidence::Measured, 20.0, true), (PlanEvidence::PlanOnly, 10.0, false)]
-        {
+        for (evidence, executions, measured_variant, available) in [
+            (PlanEvidence::Measured, 20.0, 20.0, true),
+            (PlanEvidence::IndependentCache, 20.0, 10.0, false),
+            (PlanEvidence::PlanOnly, 10.0, 10.0, false),
+        ] {
             let donor = plan_interval(donor_hour, evidence).await;
             let result = analyze_window(&[&donor, &missing], &window(6, 8)).unwrap();
             let [section] = result.sections.as_slice() else { panic!() };
@@ -413,8 +419,12 @@ async fn retained_plan_body_requires_a_matching_admitted_measurement_in_its_orig
             assert_eq!(query.executions, executions);
             let [variant] = query.plans.as_slice() else { panic!() };
             assert_eq!(query.plan_id.as_ref(), Some(&variant.id));
-            assert_eq!(variant.executions, executions);
-            assert_eq!(query.plan.is_some(), available, "only an admitted measurement may supply the plan body");
+            assert_eq!(variant.executions, measured_variant, "{evidence:?}");
+            assert_eq!(
+                query.plan.is_some(),
+                available,
+                "only an admitted measurement may supply the plan body: {evidence:?}"
+            );
         }
     }
 }
