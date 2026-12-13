@@ -1,6 +1,5 @@
 use super::explain;
 use crate::{
-    QueryStoreScope,
     facts::{EngineFact, MssqlFact},
     telemetry::{NativeForcedPlan, TuningFact, TuningObservation},
 };
@@ -8,6 +7,7 @@ use culprit_model::{
     coverage::{SourceOutcome, SourceState},
     i18n::Message,
 };
+use culprit_mssql_portable::reports::tuning::QueryStoreScope;
 
 fn forced(scope: QueryStoreScope) -> TuningObservation {
     TuningObservation {

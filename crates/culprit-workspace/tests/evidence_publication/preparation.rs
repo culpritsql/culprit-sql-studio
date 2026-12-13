@@ -267,7 +267,7 @@ fn catalog_expressions_and_tuning_bodies_are_references_with_their_native_metada
     let hint = NativeQueryHint {
         hint_id: "1".into(),
         query_id: "7".into(),
-        scope: culprit_core::QueryStoreScope::Local,
+        scope: culprit_mssql_portable::reports::tuning::QueryStoreScope::Local,
         hint: DefinitionPayload::sql_with_grammar(
             &hint_sql,
             roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap().grammar(),

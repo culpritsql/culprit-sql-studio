@@ -1,15 +1,16 @@
 //! Retained database-native backup metadata is not collector recovery, an event feed or a restore guarantee.
+
 use super::{CollectionDescription, NativeReadContext, Result, SnapshotDataset};
 use crate::telemetry::{SourceObservation, StateSnapshotDescription};
 use culprit_model::{SourceContinuity, StateSourceCoverage};
+use culprit_mssql::backup_history::BackupHistoryCoverage;
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::CollectionStop;
 
 pub use culprit_mssql::backup_history::{
-    MAX_ROWS as MAX_MSSQL_BACKUP_HISTORY_ROWS, MssqlAzureSqlBackup, MssqlBackupFlags, MssqlBackupHistoryObservation,
-    MssqlBackupHistoryProfile, MssqlBackupHistoryScope, MssqlBackupLsns, MssqlBackupRecord, MssqlBackupSoftware,
-    MssqlBackupType, MssqlMsdbBackup, SOURCE as MSSQL_BACKUP_HISTORY_SOURCE,
+    MAX_ROWS as MAX_MSSQL_BACKUP_HISTORY_ROWS, MssqlBackupHistoryObservation, SOURCE as MSSQL_BACKUP_HISTORY_SOURCE,
 };
+use culprit_mssql_portable::reports::backup::MssqlBackupHistoryScope;
 
 pub(crate) fn backup_history_point_fits_source(
     point: &MssqlBackupHistoryObservation,

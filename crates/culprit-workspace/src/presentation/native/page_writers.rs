@@ -1,7 +1,8 @@
 //! Render the shared writer report without acquiring SQL or revising its original native relationships.
 
 use super::{blocking::line, request_labels, request_labels::optional as label, statement, *};
-use culprit_core::{PageWaitWriterExplanation, PageWaitWriterReport, telemetry::MappedPageTarget};
+use crate::reports::mssql::MappedPageTarget;
+use culprit_core::{PageWaitWriterExplanation, PageWaitWriterReport};
 use culprit_model::{format, t};
 
 const MAX_WRITER_LIMITATIONS: usize = 8;

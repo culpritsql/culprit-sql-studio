@@ -245,14 +245,8 @@ impl<Request: RequestObservation> MssqlPageTaskHolderPoint<Request> {
     }
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-#[derive(culprit_model::EngineOwners)]
-#[engine_owners(api = culprit_model, fixed = crate::ID)]
-pub struct PageTaskHolderTargetCheck {
-    pub observed_at: String,
-    pub target: Box<MappedPageTarget>,
-}
+pub type PageTaskHolderTargetCheck =
+    culprit_mssql_portable::reports::page_waits::PageTaskHolderTargetCheck<culprit_protocol::NativeReadContext>;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]

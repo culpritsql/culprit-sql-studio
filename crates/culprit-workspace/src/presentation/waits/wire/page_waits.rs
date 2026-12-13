@@ -1,5 +1,5 @@
 //! The shared report owns original-frame admission; this transport presents only its recorded context.
-use culprit_core::{PageWaitExplanation, PageWaitRecordedIncident, PageWaitRecordedRequest};
+use crate::reports::mssql::{PageWaitExplanation, PageWaitRecordedIncident, PageWaitRecordedRequest};
 use culprit_model::{
     ActivityKey,
     plan::{ActivityClient, DefinitionPayload},

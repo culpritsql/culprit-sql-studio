@@ -1,11 +1,12 @@
 use super::{WorkloadKind, plan_workload};
 use crate::SnapshotDraft as Snapshot;
-use crate::{ForcedPlan, QueryHint, QueryStoreScope, TuningAdvice, TuningRecommendation};
+use crate::{ForcedPlan, QueryHint, TuningAdvice, TuningRecommendation};
 use culprit_model::{
     i18n::Message,
     identity::NativeIdentity,
     workload::{RuntimePopulation, RuntimePopulationCatalog},
 };
+use culprit_mssql_portable::reports::tuning::QueryStoreScope;
 
 fn snapshot() -> Snapshot {
     let mut snapshot: Snapshot =

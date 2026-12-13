@@ -1,10 +1,11 @@
 use super::{
-    MssqlCurrentExecutionProfilePoint, MssqlReadableSecondaryRecoveryPoint, MssqlWorkerStarvationPoint,
-    PageTargetScope, Result, SourceReadExecutionScope, SourceReadQuestion, Value, invalid, json,
+    MssqlCurrentExecutionProfilePoint, MssqlReadableSecondaryRecoveryPoint, MssqlWorkerStarvationPoint, Result,
+    SourceReadExecutionScope, SourceReadQuestion, Value, invalid, json,
 };
 use crate::facts::MssqlFact;
 use crate::telemetry::publication::mssql::page_target_contexts;
 use culprit_model::locate_error;
+use culprit_mssql::request_work::page_waits::PageTargetScope;
 use culprit_mssql_portable::capture::MssqlQuestion;
 pub(crate) trait MssqlPreparedFact {
     fn prepare_publication(&self, input: &mut Value) -> Result<()>;

@@ -1,7 +1,7 @@
 use super::*;
 use crate::capture_fixtures::activity::activity_evidence_cases;
+use culprit_core::PageWaitActivityEvidence;
 use culprit_core::evidence::EvidenceCapture;
-use culprit_core::{PageWaitActivityEvidence, PageWaitBlockingIssue};
 use culprit_model::{
     NativeActivityIdentity,
     coverage::{SourceOutcome, SourceState, StateSourceCoverage},
@@ -9,6 +9,7 @@ use culprit_model::{
     identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
     plan::{DefinitionPayload, PayloadUnavailable, digest},
 };
+use culprit_mssql_portable::reports::page_waits::PageWaitBlockingIssue;
 use culprit_portable_roster::engine_ids;
 use culprit_protocol::{
     ActivityBlockingStatus, ActivityWaitOwner, DiagnosticEvidenceRef, NativeRecordIdentity, SourcePartition,

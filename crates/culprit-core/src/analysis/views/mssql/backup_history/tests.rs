@@ -1,12 +1,14 @@
 use super::{
-    BackupHistoryEvidence, BackupHistoryReport, CollectionDescription, MssqlAzureSqlBackup,
-    MssqlBackupHistoryObservation, MssqlBackupHistoryProfile, MssqlBackupHistoryScope, MssqlBackupRecord,
-    MssqlBackupType, Result, SnapshotDataset, SourceObservation, StateSnapshotDescription, explain,
+    BackupHistoryEvidence, BackupHistoryReport, CollectionDescription, MssqlBackupHistoryObservation, Result,
+    SnapshotDataset, SourceObservation, StateSnapshotDescription, explain,
 };
 use culprit_model::{DatabaseIdentity, ErrorCode, SourceState, t};
 use culprit_model::{coverage::StateSourceCoverage, identity::NativeIdentity, time::SourceContinuity};
 use culprit_mssql::backup_history::SOURCE as MSSQL_BACKUP_HISTORY_SOURCE;
 use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_mssql_portable::reports::backup::{
+    MssqlAzureSqlBackup, MssqlBackupHistoryProfile, MssqlBackupHistoryScope, MssqlBackupRecord, MssqlBackupType,
+};
 use culprit_protocol::{NativeReadContext, SourcePartition};
 fn original() -> (CollectionDescription, Vec<crate::Observation>) {
     let native = NativeIdentity::new("10000000-0000-0000-0000-000000000001")

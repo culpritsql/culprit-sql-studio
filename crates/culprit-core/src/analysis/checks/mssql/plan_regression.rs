@@ -231,9 +231,10 @@ mod tests {
         use crate::analysis::portable::ScanInputs;
         use crate::retained_synthesis::report_parts::{ReportInput, ReportPartsBuilder};
         use crate::synthesis_report::RetainedReportParts;
-        use crate::{QueryStoreScope, TuningAdvice, TuningRecommendation};
+        use crate::{TuningAdvice, TuningRecommendation};
         use culprit_check_kit::Contributions;
         use culprit_model::finding::{FindingRole, FixActionKind};
+        use culprit_mssql_portable::reports::tuning::QueryStoreScope;
 
         let mut snapshot = replaced();
         let recommendation = TuningRecommendation {

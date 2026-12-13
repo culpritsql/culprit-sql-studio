@@ -1,6 +1,8 @@
 //! A tuning fact may join runtime statistics only within the same positively identified native population.
+
 use crate::{SnapshotDraft as Snapshot, Workload};
 use culprit_model::WorkloadKind;
+use culprit_mssql::workload_advice::QueryStorePolicy;
 
 pub(crate) fn plan_workload(snapshot: &Snapshot) -> Option<&Workload> {
     let scope = &snapshot.tuning.as_ref()?.plan_scope;

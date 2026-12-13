@@ -1,5 +1,6 @@
 //! Query Store tuning observations from the four independently available SQL Server sources.
 use super::{AutomaticTuningOption, QueryStoreScope, originals::*};
+use crate::workload_advice::QueryStorePolicy;
 use culprit_model::{Result, Source};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

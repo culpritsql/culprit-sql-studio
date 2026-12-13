@@ -1,5 +1,6 @@
 //! An explicit task question uses its original page receipt and independently qualified ORIGINAL Activity.
 //! It does not create a coordinator wait, update an incident or acquire any current database information.
+
 use super::{
     ActivityScopeBasis, CollectionDescription, DiagnosticAnalysisIssue, DiagnosticEvidenceRef, DiagnosticFocus,
     DiagnosticFocusPlan, PageWaitObservation, Result, invalid, verify_page_reference,
@@ -10,6 +11,7 @@ use crate::telemetry::{
 };
 use culprit_model::ObservationBounds;
 use culprit_model::wait_resources::WaitResourceKind;
+use culprit_mssql::request_work::page_waits::MappedPageIdentity;
 use culprit_protocol::SourcePartition;
 
 pub fn plan_page_task_holder_focus(

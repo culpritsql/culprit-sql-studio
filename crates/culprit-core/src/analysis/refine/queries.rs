@@ -71,9 +71,10 @@ mod scope_tests {
         FindingPlanChange, FindingRole, Policy, RefineFixture, Rule, Severity, SubjectKind, support, timeline,
     };
     use crate::SnapshotDraft as Snapshot;
-    use crate::{QueryStoreScope, TuningAdvice};
+    use crate::TuningAdvice;
     use culprit_model::finding::{PlanTimelineWording, QueryRef};
     use culprit_model::workload::RuntimePopulationCatalog;
+    use culprit_mssql_portable::reports::tuning::QueryStoreScope;
 
     #[test]
     fn plan_story_consumes_only_narration_for_the_same_query_and_plan_change() {

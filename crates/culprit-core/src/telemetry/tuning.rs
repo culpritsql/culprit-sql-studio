@@ -79,7 +79,7 @@ mod tests {
         TuningFact::Engine(EngineFact::Mssql(MssqlFact::MssqlTuningQueryHint(Box::new(NativeQueryHint {
             hint_id: "1".into(),
             query_id: "3".into(),
-            scope: crate::QueryStoreScope::ReplicaGroup { id: "1".into() },
+            scope: culprit_mssql_portable::reports::tuning::QueryStoreScope::ReplicaGroup { id: "1".into() },
             hint: DefinitionPayload::Available {
                 sha256: culprit_model::Digest::sha256(text.as_bytes()),
                 text,
@@ -146,7 +146,7 @@ mod tests {
         else {
             panic!("hint")
         };
-        value.scope = crate::QueryStoreScope::ReplicaGroup { id: "2".into() };
+        value.scope = culprit_mssql_portable::reports::tuning::QueryStoreScope::ReplicaGroup { id: "2".into() };
         assert_ne!(
             exported.record_id,
             ExportedRecord::new_in(
@@ -174,10 +174,10 @@ mod tests {
     fn forced_plan_scopes_preserve_unknowns_and_cannot_share_a_native_key() {
         let mut keys = std::collections::BTreeSet::new();
         for scope in [
-            crate::QueryStoreScope::Local,
-            crate::QueryStoreScope::ReplicaGroup { id: "7".into() },
-            crate::QueryStoreScope::ReplicaGroup { id: "8".into() },
-            crate::QueryStoreScope::Unknown,
+            culprit_mssql_portable::reports::tuning::QueryStoreScope::Local,
+            culprit_mssql_portable::reports::tuning::QueryStoreScope::ReplicaGroup { id: "7".into() },
+            culprit_mssql_portable::reports::tuning::QueryStoreScope::ReplicaGroup { id: "8".into() },
+            culprit_mssql_portable::reports::tuning::QueryStoreScope::Unknown,
         ] {
             let fact =
                 TuningFact::Engine(EngineFact::Mssql(MssqlFact::MssqlTuningForcedPlan(Box::new(NativeForcedPlan {
@@ -191,7 +191,10 @@ mod tests {
                     reset: culprit_model::time::ResetMarker::Unknown,
                 }))));
             assert!(fact.is_valid());
-            assert_eq!(fact.attribution_is_complete(), scope != crate::QueryStoreScope::Unknown);
+            assert_eq!(
+                fact.attribution_is_complete(),
+                scope != culprit_mssql_portable::reports::tuning::QueryStoreScope::Unknown
+            );
             assert!(keys.insert(fact.key()));
             let encoded = serde_json::to_value(&fact).unwrap();
             assert_eq!(encoded["data"]["fact"]["data"]["plan_scope"], serde_json::to_value(scope).unwrap());
@@ -200,7 +203,8 @@ mod tests {
             let TuningFact::Engine(EngineFact::Mssql(MssqlFact::MssqlTuningForcedPlan(value))) = &mut invalid else {
                 unreachable!()
             };
-            value.plan_scope = crate::QueryStoreScope::ReplicaGroup { id: "7; EXEC other".into() };
+            value.plan_scope =
+                culprit_mssql_portable::reports::tuning::QueryStoreScope::ReplicaGroup { id: "7; EXEC other".into() };
             assert!(!invalid.is_valid());
             assert!(!invalid.attribution_is_complete());
         }

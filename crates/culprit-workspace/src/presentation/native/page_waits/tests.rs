@@ -1,9 +1,9 @@
 use super::*;
 use crate::capture_fixtures::page_writers::PageWriterCase;
 use crate::capture_fixtures::page_writers::page_writer_evidence;
-use culprit_core::{
-    PageWaitExplanation, PageWaitRecordedIncident, PageWaitRecordedRequest, PageWaitTaskReference, telemetry::*,
-};
+use crate::reports::mssql::PageWaitReport;
+use crate::reports::mssql::{PageWaitExplanation, PageWaitRecordedIncident, PageWaitRecordedRequest};
+use culprit_core::telemetry::*;
 use culprit_model::coverage::SourceState;
 use culprit_model::i18n::ReportText;
 use culprit_model::{
@@ -11,6 +11,7 @@ use culprit_model::{
     plan::{ActivityClient, DefinitionPayload, PayloadUnavailable},
     t,
 };
+use culprit_mssql_portable::reports::page_waits::PageWaitTaskReference;
 
 fn report(sql: DefinitionPayload) -> PageWaitReport {
     let (source, _) = page_writer_evidence(PageWriterCase::TargetWriter);
@@ -68,7 +69,7 @@ fn task_report(sql: DefinitionPayload) -> PageWaitReport {
             sql: original.sql,
             client: original.client,
         }),
-        blocking: culprit_core::PageWaitBlockingParticipation::unavailable(),
+        blocking: crate::reports::mssql::PageWaitBlockingParticipation::unavailable(),
         title: "Observed task wait".into(),
         explanation: ReportText::display_only("The task waited on its later resource."),
         investigation: ReportText::display_only("Keep earlier context distinct."),

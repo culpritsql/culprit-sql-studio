@@ -38,9 +38,7 @@ use culprit_mssql::resources::tempdb_metadata_memory;
 pub(in crate::telemetry) mod worker_starvation;
 
 pub use backup_history::{
-    MAX_MSSQL_BACKUP_HISTORY_ROWS, MSSQL_BACKUP_HISTORY_SOURCE, MssqlAzureSqlBackup, MssqlBackupFlags,
-    MssqlBackupHistoryObservation, MssqlBackupHistoryProfile, MssqlBackupHistoryScope, MssqlBackupLsns,
-    MssqlBackupRecord, MssqlBackupSoftware, MssqlBackupType, MssqlMsdbBackup, backup_history_context,
+    MAX_MSSQL_BACKUP_HISTORY_ROWS, MSSQL_BACKUP_HISTORY_SOURCE, MssqlBackupHistoryObservation, backup_history_context,
     backup_history_header_is_valid,
 };
 pub(crate) use backup_history::{backup_history_point_fits_source, qualified_backup_original};
@@ -160,11 +158,10 @@ pub use memory_failures::{
 pub use page_waits::{
     MAX_PAGE_TASK_HOLDER_ROWS, MAX_PAGE_WAIT_OBSERVATIONS, MAX_PAGE_WAIT_WRITE_ACCESSES,
     MAX_PAGE_WAIT_WRITER_CANDIDATES, MSSQL_SHARED_TEMPDB_DATABASE_KIND, MSSQL_TEMPDB_PRIMARY_FILE_KIND,
-    MappedPageTarget, MssqlPageTaskHolder, MssqlPageTaskHolderPoint, MssqlPageTaskIdentity, MssqlPageTaskWait,
-    MssqlPageWriteAccess, MssqlPageWritePlanProof, PageHeaderFacts, PageIndexOperationRelation, PageIndexOperations,
-    PageTargetIdentityBasis, PageTargetScope, PageTaskHolderFocus, PageTaskHolderObservation, PageTaskHolderRelation,
-    PageTaskHolderTargetCheck, PageWaitAddress, PageWaitObject, PageWaitObservation, PageWaitObservedWait,
-    PageWaitRecheck, PageWaitRelation, PageWaitRequestState, PageWaitResolution, PageWaitSnapshot, PageWaitTargetKind,
+    MssqlPageTaskHolder, MssqlPageTaskHolderPoint, MssqlPageTaskIdentity, MssqlPageTaskWait, MssqlPageWriteAccess,
+    MssqlPageWritePlanProof, PageIndexOperationRelation, PageIndexOperations, PageTaskHolderFocus,
+    PageTaskHolderObservation, PageTaskHolderRelation, PageWaitAddress, PageWaitObservation, PageWaitObservedWait,
+    PageWaitRecheck, PageWaitRelation, PageWaitRequestState, PageWaitResolution, PageWaitSnapshot,
     PageWaitWriterCandidate, PageWaitWriterFocus, PageWaitWriterObservation, PageWaitWriterRequest, PageWriteOperation,
     PageWriterRelation, PageWriterTargetState, classify_sql_server_page_header, page_wait_fits_source,
     same_sql_server_page,

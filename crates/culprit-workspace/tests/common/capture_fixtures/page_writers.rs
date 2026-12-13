@@ -1,7 +1,7 @@
 //! Source-owned selected writer facts built from canonical original Activity and mapped-page receipts.
 use super::{
     ActivityObservation, ActivityRequestFocus, ActivityWaitFocus, CollectionDescription, ExportedRecord,
-    MappedPageTarget, MssqlPageWriteAccess, MssqlPageWritePlanProof, PageIndexOperationRelation, PageIndexOperations,
+    MssqlPageWriteAccess, MssqlPageWritePlanProof, PageIndexOperationRelation, PageIndexOperations,
     PageWaitObservation, PageWaitRequestState, PageWaitWriterCandidate, PageWaitWriterFocus, PageWaitWriterObservation,
     PageWaitWriterRequest, PageWriteOperation, PageWriterRelation, PageWriterTargetState, SnapshotDataset,
     SourceObservation, StateSnapshotDescription, TelemetryRecord,
@@ -19,6 +19,8 @@ use culprit_model::{
     plan::{DefinitionPayload, PayloadUnavailable, digest},
     time::SourceContinuity,
 };
+use culprit_mssql::request_work::page_waits::MappedPageIdentity;
+use culprit_mssql::request_work::page_waits::MappedPageTarget;
 use culprit_protocol::{ActivityWaitOwner, DiagnosticEvidenceRef, SourcePartition};
 
 use culprit_mssql_portable::capture::MssqlDataset;

@@ -8,6 +8,8 @@ use crate::telemetry::{
 use crate::telemetry::{ExportedRecord, SourceObservation, StateSnapshotDescription, TelemetryRecord};
 use culprit_model::SharedResourceKind;
 use culprit_model::{CaptureIdentity, NativeIdentity, SharedResourceIdentity, SourceContinuity, StateSourceCoverage};
+use culprit_mssql::request_work::page_waits::MappedPageIdentity;
+use culprit_mssql::request_work::page_waits::PageScopeAdmission;
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::ActivityWaitOwner;
 use culprit_protocol::NativeReadContext;

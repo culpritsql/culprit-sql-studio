@@ -54,7 +54,7 @@ pub(super) fn explained_memory_failures(snapshot: &mut Snapshot) -> Option<crate
 pub(super) fn explained_page_waits(
     snapshot: &mut Snapshot,
     access: culprit_model::engine_access::EngineAccess,
-) -> Option<crate::PageWaitReport> {
+) -> Option<culprit_mssql::request_work::page_waits::report::PageWaitReport> {
     let captured = crate::facts::mssql::page_waits(snapshot)?;
     let source = snapshot.sources.iter().find(|source| *source.source == *captured.source);
     let result = if captured.is_valid_for_database(&snapshot.server.database) {

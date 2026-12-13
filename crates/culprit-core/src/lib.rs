@@ -108,8 +108,8 @@ mod warehouse_window;
 
 pub use crate::advice::{
     AdviceQuery, AutomaticTuningOption, CandidateSource, CleanupKind, ForcedPlan, IndexAdvice, IndexCandidate,
-    IndexCleanup, MergedRequest, PlanCacheUse, QueryHint, QueryStoreScope, RecommendedIndex, TableAdvice,
-    TableAdviceKind, TuningAdvice, TuningRecommendation,
+    IndexCleanup, MergedRequest, PlanCacheUse, QueryHint, RecommendedIndex, TableAdvice, TableAdviceKind, TuningAdvice,
+    TuningRecommendation,
 };
 pub use crate::blocking::{BlockNode, Blocking, BlockingChain, LockWait};
 pub use crate::check::{Check, CheckEngines, Diagnosis};
@@ -179,10 +179,7 @@ pub use crate::reports::maintenance_blocking_report::MaintenanceBlockingReport;
 pub use crate::reports::maintenance_progress_report::{MaintenanceProgressEntry, MaintenanceProgressReport};
 pub use crate::reports::page_wait_report::{
     PageTaskHolderBound, PageTaskHolderExplanation, PageTaskHolderReport, PageWaitActivityEvidence,
-    PageWaitActivityReference, PageWaitBlockingBasis, PageWaitBlockingContext, PageWaitBlockingIssue,
-    PageWaitBlockingParticipation, PageWaitExplanation, PageWaitRecordedIncident, PageWaitRecordedRequest,
-    PageWaitReport, PageWaitTaskReference, PageWaitWriterExplanation, PageWaitWriterReport,
-    page_wait_blocking_participation,
+    PageWaitWriterExplanation, PageWaitWriterReport, page_wait_blocking_participation,
 };
 pub use crate::reports::performance_counter_report::{
     PerformanceCounterAvailability, PerformanceCounterEntry, PerformanceCounterReport,
@@ -196,7 +193,6 @@ pub use crate::reports::source_overhead_report::{
     CollectedSourceOverheadAnalysis, SourceOverheadCaptureSummary, SourceOverheadEvidence, SourceOverheadReport,
 };
 pub use crate::reports::statement_work_report::{StatementOutcomeCounts, StatementWorkEntry, StatementWorkReport};
-pub use crate::reports::tuning_report::{TuningExplanation, TuningReport};
 pub use crate::reports::{
     blocking_report, cached_plan_report, completed_spill_report, jobs_report, maintenance_blocking_report,
     maintenance_progress_report, page_server_read_report, page_wait_report, query_runtime_report, query_wait_report,
@@ -223,7 +219,6 @@ pub use crate::warehouse_window::{
     WindowStoragePoint, WindowTelemetry, WindowWaitDelta, WindowWaitInterval, WindowWorkload,
     prepare_window_report_for_reader, window_native_clock,
 };
-pub use culprit_mssql::backup_history::{BackupHistoryEntry, BackupHistoryReport};
 pub use culprit_mysql_knowledge::replication_reports::galera::GaleraOrigin;
 pub use culprit_mysql_knowledge::replication_reports::group_replication::GroupReplicationOrigin;
 
