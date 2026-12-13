@@ -54,7 +54,7 @@ pub(super) fn project(row: &ActivityObservation, facts: Value, output: &mut Proj
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{Activity, ProjectedRow, Value, cell, project};
     use crate::telemetry::{ActivityWait, TelemetryRecord, activity::tests::request};
     use culprit_evidence::analytical::schema::activity;
     use serde_json::json;
