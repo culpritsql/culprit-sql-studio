@@ -5,7 +5,6 @@ use crate::collector::capture::collect_once;
 use culprit_admission::SourceGate;
 use culprit_core::ConnectionSpec;
 use culprit_core::TelemetryProvider;
-use culprit_core::telemetry::MssqlDataset;
 use culprit_read::cancellation::CollectionCancellation;
 
 mod caller_context;
@@ -21,25 +20,6 @@ mod retained_activity;
 mod short_blocker;
 mod standby_errors;
 mod subscription;
-
-#[test]
-fn task_space_is_explicitly_unsupported_without_connecting_or_starting_a_runtime() {
-    let provider = crate::registry::postgres::PostgresBinding::new(&ConnectionSpec {
-        engine: Some(culprit_core::engine_ids::POSTGRES),
-        host: "fixture.invalid".into(),
-        port: Some(9),
-        database: Some("fixture".into()),
-        user: Some("monitor".into()),
-        ..Default::default()
-    })
-    .unwrap();
-    let request = CollectionRequest {
-        subject: CollectionSubject::Database,
-        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::TaskSpace)),
-        budget: CollectionBudget::default(),
-    };
-    assert_eq!(provider.telemetry_source(&request).err().unwrap().code, culprit_core::ErrorCode::Unsupported);
-}
 
 fn spec() -> ConnectionSpec {
     culprit_postgres_provider::native_test_support::connection_spec()

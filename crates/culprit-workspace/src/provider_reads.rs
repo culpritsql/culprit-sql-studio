@@ -115,6 +115,7 @@ pub fn present_probe_attempt(
     }
 }
 
+#[cfg(feature = "collector")]
 pub(crate) fn requested_call(
     call: culprit_core::ProviderCall<crate::PopulationReports>,
 ) -> culprit_core::ProviderCall<Box<culprit_core::Report>> {
