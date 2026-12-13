@@ -10,7 +10,7 @@ import type { LocalizedText } from "./LocalizedText";
  */
 export type ChangeEvent = { 
 /**
- * Stable id: `<kind>:<subject>:<time>`.
+ * Opaque identity for matching an event across reads.
  */
 id: string, kind: EventKind, source: EventSource, action: EventAction | null, 
 /**
@@ -49,6 +49,10 @@ minor: boolean,
  * Marks: who put it there ("cli", "app" or the coding agent's name).
  */
 by: string | null, 
+/**
+ * Original identifier for removing a mark in its connection. Absent for historical or shared events.
+ */
+mark_id?: string, 
 /**
  * Original native slot and acquisition namespace; historical worker/definition ownership is not inferred.
  */
