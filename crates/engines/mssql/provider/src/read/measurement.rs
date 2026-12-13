@@ -1,10 +1,12 @@
 //! Owned-fixture instrumentation around the real reader. Observer and preparation work are separate from source work.
-use super::observed_session::{self, Counters, Sample, SessionIdentity, observer_scope};
 use super::*;
 use crate::{activity::IdentityDetail, local_source};
 use culprit_model::NativeActivityIdentity;
 use culprit_model::{ObservationBounds, plan::digest, valid_digest};
 use culprit_mssql_knowledge::resources::session_read::MssqlSessionReadPoint;
+use culprit_mssql_knowledge::resources::session_read::observation::{
+    self as observed_session, Counters, Sample, SessionIdentity, observer_scope,
+};
 use culprit_mssql_knowledge::resources::session_read::{NativeReadSettlement, NativeReadWorkIssue};
 use culprit_mssql_knowledge::session::SqlServerSession;
 use culprit_protocol::{NativeReadContext, SourceShutdown};
@@ -590,18 +592,15 @@ impl Observer {
         }
     }
 }
-impl Counters {
-    fn delta(&self, after: &Self) -> culprit_model::Result<Value> {
-        let delta =
-            |before, after: u64| after.checked_sub(before).map(|value| value.to_string()).ok_or_else(invalid_data);
-        Ok(json!({
-            "cpu_ms":delta(self.cpu_ms,after.cpu_ms)?,
-            "logical_reads":delta(self.logical_reads,after.logical_reads)?,
-            "reads":delta(self.reads,after.reads)?,
-            "dirty_marks":delta(self.dirty_marks,after.dirty_marks)?,
-            "cpu_resolution":"native integer milliseconds; zero is not a zero-cost claim",
-        }))
-    }
+fn counter_delta(before: &Counters, after: &Counters) -> culprit_model::Result<Value> {
+    let delta = |before, after: u64| after.checked_sub(before).map(|value| value.to_string()).ok_or_else(invalid_data);
+    Ok(json!({
+        "cpu_ms":delta(before.cpu_ms,after.cpu_ms)?,
+        "logical_reads":delta(before.logical_reads,after.logical_reads)?,
+        "reads":delta(before.reads,after.reads)?,
+        "dirty_marks":delta(before.dirty_marks,after.dirty_marks)?,
+        "cpu_resolution":"native integer milliseconds; zero is not a zero-cost claim",
+    }))
 }
 
 fn qualified_delta(
@@ -613,7 +612,7 @@ fn qualified_delta(
     if expected_generation != actual_generation {
         return Err(CollectionStop::SourceChanged.error());
     }
-    before.delta(after)
+    counter_delta(before, after)
 }
 impl Phase {
     fn observe(&mut self, sample: &Sample) {

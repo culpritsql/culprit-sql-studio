@@ -1,4 +1,5 @@
 //! Exact native accounting for a SQL Server read on one qualified source session.
+pub mod observation;
 use culprit_model::{NativeActivityIdentity, SharedResourceIdentity, time::ObservationBounds, valid_digest};
 pub mod qualification;
 
