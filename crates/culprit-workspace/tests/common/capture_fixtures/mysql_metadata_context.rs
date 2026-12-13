@@ -18,8 +18,6 @@ use crate::capture_fixtures::{
 use culprit_core::telemetry::MysqlQuestion;
 use culprit_core::{LockWait, blocking::*};
 use culprit_model::MeasurementScope;
-#[cfg(test)]
-use culprit_model::identity::NativeIdentity;
 use culprit_model::{
     ActivityKey, ActivityScopeBasis, NativeActivityIdentity,
     coverage::StateSourceCoverage,

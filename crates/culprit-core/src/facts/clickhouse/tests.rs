@@ -118,6 +118,10 @@ fn a_focused_receipt_accepts_only_its_request_and_its_named_table_and_time() {
         earlier_request: None,
     };
     let focus_key = scope.key().unwrap();
+    let selected = super::investigation_selection(scope.clone());
+    assert_eq!(super::investigation_focus(&selected), Some(&scope));
+    let unrestricted = super::CollectionSelection::plain_snapshot(SnapshotDataset::Operational);
+    assert_eq!(super::investigation_focus(&unrestricted), None);
     let ended = chrono::DateTime::from_timestamp_micros(failure.ended_us).unwrap();
     let window = StateSnapshotDescription {
         dataset: SnapshotDataset::Operational,
@@ -134,12 +138,7 @@ fn a_focused_receipt_accepts_only_its_request_and_its_named_table_and_time() {
         partition: SourcePartition::Target,
         source: CLICKHOUSE_OPERATIONAL_SOURCE.into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::engine_snapshot(
-            window.clone(),
-            crate::facts::EngineFact::Clickhouse(crate::facts::ClickhouseFact::ClickHouseInvestigationScope {
-                focus: Box::new(scope),
-            }),
-        ),
+        observation: super::operational_observation(window.clone(), Some(&scope)),
     };
     assert_eq!(
         crate::telemetry::publication::observation(&source.observation).unwrap(),

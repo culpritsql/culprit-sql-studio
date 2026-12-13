@@ -1,5 +1,4 @@
 use culprit_core::telemetry::{publication::observation, *};
-use culprit_model::{error_detail::DeliveryProblem, plan::digest};
 
 mod tests;
 

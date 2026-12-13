@@ -113,7 +113,6 @@ use culprit_model::sql::lexer::clean_identifier;
 use culprit_model::{
     EngineId, PortablePlanRule, Severity, format,
     plan::{NodeKind, PlanKind, PlanNode, PlanWarning},
-    t,
 };
 use culprit_model::{PlanRuleId, Properties};
 use culprit_mssql_portable::plan::{MssqlPlanRule, convert_operands};

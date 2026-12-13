@@ -1,7 +1,7 @@
 use super::super::{render_granted_fixture_report, render_redacted_fixture_report};
 use super::HistoricalSourceOverhead;
 use crate::reports::fixtures::ReportFixture;
-use culprit_core::{RecordedSourceAcquisition, SourceOverheadEvidence, telemetry::*};
+use culprit_core::{RecordedSourceAcquisition, SourceOverheadEvidence};
 use culprit_model::{CaptureIdentity, plan::digest};
 use culprit_protocol::CollectionStatus;
 fn report() -> culprit_core::Report {

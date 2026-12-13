@@ -5,7 +5,7 @@ use culprit_core::evidence::EvidenceCapture;
 use culprit_core::retained_synthesis::collected_evidence::{
     analyze_in, analyze_window_with_in, window::analyze_originals,
 };
-use culprit_core::{collected_analysis::*, telemetry::*, *};
+use culprit_core::{telemetry::*, *};
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_model::{
     MeasurementScope,

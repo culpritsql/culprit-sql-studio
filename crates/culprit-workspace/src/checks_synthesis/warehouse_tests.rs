@@ -9,7 +9,6 @@ use culprit_model::{
     error::{ErrorDetail, Result},
     error_detail::DeliveryProblem,
     events::EventSource,
-    key,
     time::canonical_time,
 };
 use culprit_protocol::{

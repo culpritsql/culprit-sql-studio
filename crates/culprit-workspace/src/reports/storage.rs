@@ -3,8 +3,6 @@
 
 use culprit_core::{ChangeEvent, Report};
 use culprit_model::{i18n::Message, message};
-#[cfg(test)]
-use culprit_portable_roster::engine_ids;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
 
@@ -701,7 +699,6 @@ fn share_snapshots<'a>(snapshots: impl IntoIterator<Item = &'a mut culprit_core:
 
 #[cfg(test)]
 mod tests {
-    use culprit_model::message;
     use culprit_portable_roster::engine_ids;
 
     use super::*;

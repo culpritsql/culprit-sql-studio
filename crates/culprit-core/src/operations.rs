@@ -21,11 +21,6 @@ pub enum IndexUsageScope {
 
 pub use culprit_mssql::memory_failures::MemoryFailureSnapshot;
 
-pub use culprit_yugabyte_knowledge::{
-    docdb::TerminationReason,
-    evidence::{MemoryLimit, NodeResource, NodeResources, ProcessMemory, QueryTermination, TerminationHistory},
-};
-
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
 #[derive(culprit_model::EngineOwners)]

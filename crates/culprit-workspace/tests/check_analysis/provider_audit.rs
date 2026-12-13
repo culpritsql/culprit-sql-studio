@@ -475,14 +475,14 @@ fn shared_node_cpu_and_memory_do_not_become_database_pressure() {
     s.pressure = Some(culprit_core::Pressure::default());
     culprit_core::facts::yugabyte::set_node_resources(
         &mut s,
-        Some(culprit_core::NodeResources {
+        Some(culprit_yugabyte_portable::reports::NodeResources {
             source: culprit_model::LocalizedText::raw("shared native nodes"),
             observed_from: "2026-10-01T00:00:00Z".into(),
             observed_until: "2026-10-01T00:00:01Z".into(),
             nodes_expected: Some(1),
             partial: false,
             notes: vec![culprit_model::LocalizedText::raw("Shared with other databases")],
-            nodes: vec![culprit_core::NodeResource {
+            nodes: vec![culprit_yugabyte_portable::reports::NodeResource {
                 node: "resource-node".into(),
                 available: true,
                 cpu_user_fraction: Some(0.99),
@@ -490,11 +490,11 @@ fn shared_node_cpu_and_memory_do_not_become_database_pressure() {
                 host_memory_total_bytes: Some(1e9),
                 host_memory_available_bytes: Some(1.0),
                 host_memory_free_bytes: Some(0.0),
-                process_memory: Some(culprit_core::ProcessMemory {
+                process_memory: Some(culprit_yugabyte_portable::reports::ProcessMemory {
                     name: "TServer tracker".into(),
                     tracked_bytes: Some(1e9),
-                    hard_limit: Some(culprit_core::MemoryLimit::Bytes(1e9)),
-                    soft_limit: Some(culprit_core::MemoryLimit::Bytes(5e8)),
+                    hard_limit: Some(culprit_yugabyte_portable::reports::MemoryLimit::Bytes(1e9)),
+                    soft_limit: Some(culprit_yugabyte_portable::reports::MemoryLimit::Bytes(5e8)),
                 }),
             }],
         }),
@@ -552,7 +552,7 @@ fn native_terminations_keep_their_own_dates_and_never_become_workload_failure_ra
     let query_id = s.queries()[0].id.clone();
     culprit_core::facts::yugabyte::set_termination_history(
         &mut s,
-        Some(culprit_core::TerminationHistory {
+        Some(culprit_yugabyte_portable::reports::TerminationHistory {
             source: culprit_model::LocalizedText::raw("native retained buffer"),
             requested_start: "2026-10-01T00:00:00Z".into(),
             requested_end: "2026-10-08T00:00:00Z".into(),
@@ -561,12 +561,12 @@ fn native_terminations_keep_their_own_dates_and_never_become_workload_failure_ra
             visibility: culprit_model::LocalizedText::raw("native login visibility"),
             partial: false,
             notes: vec![culprit_model::LocalizedText::raw("This buffer is not a general error log")],
-            events: vec![culprit_core::QueryTermination {
+            events: vec![culprit_yugabyte_portable::reports::QueryTermination {
                 query_id: Some(query_id),
                 node: Some("recorded-node".into()),
                 started_at: Some("2026-10-02T00:00:00Z".into()),
                 ended_at: "2026-10-02T00:00:01Z".into(),
-                reason: culprit_core::TerminationReason::Sigkill,
+                reason: culprit_yugabyte_portable::reports::TerminationReason::Sigkill,
             }],
         }),
     );

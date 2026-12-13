@@ -1,7 +1,7 @@
 use crate::reports::fixtures::ReportFixture;
 use culprit_core::{
     PageWaitExplanation, PageWaitRecordedIncident, PageWaitRecordedRequest, PageWaitReport, PageWaitTaskReference,
-    Report, telemetry::*,
+    Report,
 };
 use culprit_model::coverage::SourceState;
 use culprit_model::i18n::ReportText;

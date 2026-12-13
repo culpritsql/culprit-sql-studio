@@ -82,6 +82,7 @@ name = "mysql_snapshot"
 required-features = ["mysql"]
 
 [dependencies]
+culprit-yugabyte-portable = { path = "../engines/yugabyte/portable", default-features = false }
 culprit-clickhouse-portable = { path = "../engines/clickhouse/portable", default-features = false }
 culprit-mysql-portable = { path = "../engines/mysql/portable", default-features = false }
 culprit-postgres-portable = { path = "../engines/postgres/portable", default-features = false }

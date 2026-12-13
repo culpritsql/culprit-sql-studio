@@ -10,7 +10,7 @@ use culprit_evidence::analytical::read_store::AnalyticalReadStore;
 use culprit_evidence::analytical::write_store::BatchUpload;
 use culprit_evidence::delivery::recovery::RangeProof;
 use culprit_model::error_detail::DeliveryProblem;
-use culprit_protocol::{TelemetryStream, batch_id};
+use culprit_protocol::TelemetryStream;
 use serde_json::{Map, Value};
 use std::{collections::BTreeMap, sync::Mutex};
 

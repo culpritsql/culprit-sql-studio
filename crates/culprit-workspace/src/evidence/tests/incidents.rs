@@ -1,8 +1,8 @@
 //! Genuine canonical stage/commit/projection proofs feed the actual database/time service. No native source runs.
 
 use super::{super::IncidentRequest, lifecycle::fixture::Fixture};
-use crate::collected_resources::references;
 use culprit_core::evidence::CommittedRange;
+use culprit_model::plan::digest;
 use culprit_model::{
     ComponentVersion,
     analysis_provenance::AnalysisOrigin,
@@ -11,9 +11,8 @@ use culprit_model::{
         DerivedAttributionStatus, DerivedDiagnosisCounts, DerivedDisplayContext, DerivedInputRole,
         DerivedOutputCoverage, DerivedOutputCoverageSet, DerivedOutputGap,
     },
-    error::{self, ErrorDetail},
+    error::ErrorDetail,
     error_detail::{CollectionStop, DeliveryProblem},
-    key,
     time::SourceContinuity,
 };
 use culprit_protocol::{
@@ -24,7 +23,7 @@ use culprit_protocol::{
     derived_diagnosis::{DERIVED_DIAGNOSIS_SOURCE, DerivedDiagnosisDescription, DerivedInputReference},
 };
 
-use culprit_core::{telemetry::*, *};
+use culprit_core::telemetry::*;
 use culprit_evidence::analytical::evidence::*;
 use culprit_read::cancellation::CollectionCancellation;
 use std::sync::atomic::Ordering;

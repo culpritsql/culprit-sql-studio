@@ -13,7 +13,7 @@ use culprit_model::{
     error_detail::DeliveryProblem,
     plan::{DefinitionPayload, digest},
 };
-use culprit_protocol::{ActivityWaitOwner, CollectionBudget, CollectionSubject, TelemetryStream};
+use culprit_protocol::{ActivityWaitOwner, TelemetryStream};
 #[cfg(feature = "collector")]
 use std::time::Duration;
 #[cfg(feature = "collector")]

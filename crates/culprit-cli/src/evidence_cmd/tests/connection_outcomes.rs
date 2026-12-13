@@ -1,5 +1,4 @@
 use super::*;
-use culprit_model::format;
 
 #[test]
 fn outcome_analysis_selects_only_operational_samples_and_does_not_enable_payload_reads() {

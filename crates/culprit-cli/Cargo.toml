@@ -46,6 +46,7 @@ zeroize.workspace = true
 serde_json.workspace = true
 
 [dev-dependencies]
+culprit-yugabyte-portable = { path = "../engines/yugabyte/portable", default-features = false }
 culprit-evidence = { workspace = true, features = ["test-support"] }
 async-trait.workspace = true
 culprit-workspace = { workspace = true, features = ["collector", "test-support"] }

@@ -6,8 +6,6 @@ use culprit_model::{
     error::{Error, Result},
     t,
 };
-#[cfg(test)]
-use culprit_portable_roster::engine_ids;
 use culprit_protocol::Session;
 use std::collections::BTreeMap;
 

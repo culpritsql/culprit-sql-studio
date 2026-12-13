@@ -1,8 +1,6 @@
 //! Reports on disk, one JSON file per scan: `<data>/reports/<connection>/<snapshot id>.json`, plus
 //! `<snapshot id>.counters.json` with the running totals that trends for cumulative sources are built from.
 
-#[cfg(test)]
-use culprit_portable_roster::engine_ids;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -17,8 +15,6 @@ use crate::private_fs;
 use culprit_checks::{history::trends::Counters, views::history_diff::HISTORY_DAYS};
 use culprit_core::analysis::history::{Preparation, recorded_counters};
 use culprit_model::period::epoch;
-#[cfg(test)]
-use culprit_model::window::MINUTES_PER_DAY;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 

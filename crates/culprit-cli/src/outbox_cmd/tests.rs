@@ -1,11 +1,5 @@
 use super::*;
 use clap::Parser;
-use culprit_model::{
-    CaptureIdentity,
-    error_detail::CollectionStop,
-    plan::{DefinitionPayload, REDACTION_VERSION, digest},
-};
-use culprit_protocol::{CollectionStatus, ReadQueryMetrics};
 
 #[test]
 fn local_overhead_accepts_only_an_explicit_outbox_and_observation_without_source_or_archive_configuration() {

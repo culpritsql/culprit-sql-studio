@@ -23,14 +23,6 @@ mod worker_starvation;
 
 use super::MssqlBinding;
 use culprit_core::{Observation, ObservationBody, TelemetryProvider, telemetry::*};
-use culprit_model::{
-    MeasurementScope,
-    coverage::SourceState,
-    engine_access::EngineAccess,
-    error::{Error, ErrorCode},
-    resources::FileScope,
-    time::ResetMarker,
-};
 use culprit_mssql::row::{NativeRow, Val};
 use culprit_mssql_provider::native_test_support::scripted::{
     self, ReadTrace, ScriptError, StreamScript, database_context, instance_epoch, instance_metadata, instance_pressure,

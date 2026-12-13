@@ -2503,7 +2503,7 @@ def verify_native_spec_selector(root, rust, native_module):
     # Require the admitted entry to be an exact forwarder and the ID entry to be its adjacent,
     # crate-private implementation. The rest of the module is still checked for a second selector.
     helper = re.match(
-        r"\s*pub\(crate\)\s+fn\s+native_spec_for_id\(\s*id\s*:\s*&\s*crate::EngineId\s*\)\s*->"
+        r"\s*pub\(crate\)\s+fn\s+native_spec_for_id\(\s*id\s*:\s*&\s*culprit_model::EngineId\s*\)\s*->"
         r"\s*&\s*'static\s+dyn\s+NativeEngineSpec\s*\{",
         native_module.surface[end:],
     )

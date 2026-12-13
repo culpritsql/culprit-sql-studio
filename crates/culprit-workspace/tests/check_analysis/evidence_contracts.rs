@@ -1763,7 +1763,6 @@ fn a_read_is_established_by_its_recorded_outcome_never_by_a_payload_or_a_note() 
 
 #[test]
 fn failed_statement_detail_sources_prevent_clean_assessments() {
-    use culprit_core::source_id;
     for (measure, source) in [
         (QueryMeasure::Failures, culprit_model::coverage::sources::QUERY_COSTS),
         (QueryMeasure::Failures, culprit_model::coverage::sources::QUERY_ERRORS),
@@ -1801,7 +1800,7 @@ fn failed_statement_detail_sources_prevent_clean_assessments() {
 
 #[test]
 fn negative_wait_assessments_require_the_requested_class_even_when_positive_waits_exist() {
-    use culprit_core::{WaitStat, source_id};
+    use culprit_core::WaitStat;
     use culprit_model::{
         waits::{QueryWaitCoverage, WaitClass},
         workload::Spread,
@@ -1910,7 +1909,6 @@ fn negative_wait_assessments_require_the_requested_class_even_when_positive_wait
 
 #[test]
 fn missing_unavailable_and_independent_quantile_populations_never_become_clean_variation_assessments() {
-    use culprit_core::source_id;
     use culprit_model::workload::{
         DistributionPopulation, RuntimeDistribution, RuntimeDistributionIssue, RuntimeDistributionOrigin,
         RuntimeQuantile, Spread,

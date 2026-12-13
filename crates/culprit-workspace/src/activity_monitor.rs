@@ -9,6 +9,7 @@ use culprit_model::error::Result;
 use culprit_model::error_detail::CollectionStop;
 use culprit_protocol::{
     CollectionStatus, CollectionSubject, DiagnosticLifecycle,
+    collector_fleet::MAX_FLEET_TARGETS,
     monitor::{ActivityMonitorEvent, ActivityMonitorOptions, ActivityMonitorSummary},
 };
 use culprit_read::cancellation::CollectionCancellation;

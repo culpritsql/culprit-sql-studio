@@ -4,7 +4,7 @@ use super::*;
 use crate::evidence::EvidenceReadPermit;
 use culprit_evidence::analytical::evidence::EvidenceReadBudget;
 use culprit_model::{
-    error::{self, ErrorDetail},
+    error::ErrorDetail,
     error_detail::{CollectionStop, DeliveryProblem},
 };
 use culprit_protocol::PublishedResourceRequest;

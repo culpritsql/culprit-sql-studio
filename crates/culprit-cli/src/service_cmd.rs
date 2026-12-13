@@ -1,7 +1,6 @@
 use crate::outbox_cmd::{capture_quarantine_line, omitted_quarantine_line, quarantine_counts_lines, rule_text};
 use crate::output::{Format, Out, error_fields};
 use clap::Subcommand;
-use culprit_core::telemetry::*;
 use culprit_model::error::{Error, Result};
 use culprit_protocol::{
     DeliveryBacklog, DeliveryEntry, DeliveryPhase, FleetCollectionEvent, FleetSummary, MonitoringEnrollmentSummary,
@@ -385,6 +384,7 @@ fn output_failed() -> culprit_model::error::Error {
 #[cfg(test)]
 mod tests {
     use clap::Parser;
+    use culprit_model::error_detail::DeliveryProblem;
 
     #[test]
     #[allow(clippy::disallowed_types, reason = "test fixture spawns a child process")]

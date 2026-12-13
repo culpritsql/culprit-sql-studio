@@ -23,8 +23,6 @@ use culprit_model::{
     runtime_measurement::MeasurementValue,
     time::SourceContinuity,
 };
-#[cfg(test)]
-use culprit_protocol::CollectionTarget;
 use culprit_protocol::{
     ActivityWaitClass, ActivityWaitOwner, DiagnosticEvidenceRef, NativeReadContext, SourcePartition,
 };

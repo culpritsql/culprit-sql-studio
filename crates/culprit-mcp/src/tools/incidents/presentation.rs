@@ -3,7 +3,7 @@
 use super::*;
 use culprit_core::{
     DerivedCaller, DerivedIncident, DerivedIncidentQuery, DerivedQueryIdentity, IncidentAnalysisContext,
-    IncidentEvidenceRelationship, IncidentReadReport, telemetry::*,
+    IncidentEvidenceRelationship, IncidentReadReport,
 };
 use culprit_model::derived_diagnosis::DerivedCausalRoleKind;
 use culprit_model::{

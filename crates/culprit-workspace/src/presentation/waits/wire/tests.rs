@@ -919,7 +919,7 @@ fn shared_node_resources_remain_bounded_and_separate_from_database_signals() {
     .unwrap();
     culprit_core::facts::yugabyte::set_node_resources(
         &mut data.snapshot,
-        Some(culprit_core::NodeResources {
+        Some(culprit_yugabyte_portable::reports::NodeResources {
             source: culprit_model::LocalizedText::raw("shared native nodes"),
             observed_from: "2026-10-01T00:00:00Z".into(),
             observed_until: "2026-10-01T00:00:01Z".into(),
@@ -927,7 +927,7 @@ fn shared_node_resources_remain_bounded_and_separate_from_database_signals() {
             partial: true,
             notes: vec![culprit_model::LocalizedText::raw("Not database pressure")],
             nodes: (0..10_000)
-                .map(|i| culprit_core::NodeResource {
+                .map(|i| culprit_yugabyte_portable::reports::NodeResource {
                     node: format!("{i:032x}"),
                     available: true,
                     cpu_user_fraction: Some(0.99),
@@ -967,7 +967,7 @@ fn termination_output_bounds_records_and_keeps_native_limits_without_repeating_h
     .unwrap();
     culprit_core::facts::yugabyte::set_termination_history(
         &mut data.snapshot,
-        Some(culprit_core::TerminationHistory {
+        Some(culprit_yugabyte_portable::reports::TerminationHistory {
             source: culprit_model::LocalizedText::raw("native termination buffer"),
             requested_start: "2026-10-01T00:00:00Z".into(),
             requested_end: "2026-10-08T00:00:00Z".into(),
@@ -977,12 +977,12 @@ fn termination_output_bounds_records_and_keeps_native_limits_without_repeating_h
             partial: true,
             notes: vec![culprit_model::LocalizedText::raw("No failure-rate denominator")],
             events: vec![
-                culprit_core::QueryTermination {
+                culprit_yugabyte_portable::reports::QueryTermination {
                     query_id: None,
                     node: Some("sample-node".into()),
                     started_at: None,
                     ended_at: "2026-10-02T00:00:00Z".into(),
-                    reason: culprit_core::TerminationReason::Sigkill,
+                    reason: culprit_yugabyte_portable::reports::TerminationReason::Sigkill,
                 };
                 10_000
             ],
@@ -990,7 +990,7 @@ fn termination_output_bounds_records_and_keeps_native_limits_without_repeating_h
     );
     let history = culprit_core::facts::yugabyte::termination_history_mut(&mut data.snapshot).unwrap();
     let mut older = history.events[0].clone();
-    older.reason = culprit_core::TerminationReason::Sigsegv;
+    older.reason = culprit_yugabyte_portable::reports::TerminationReason::Sigsegv;
     history.events.push(older);
     let value = render_granted_fixture_report(&data).unwrap();
     let history = &value["terminations"];

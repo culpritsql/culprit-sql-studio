@@ -7,6 +7,7 @@ use crate::collector::{
     synthesis::{AutomaticSynthesis, SynthesisTurn},
 };
 use culprit_model::limits::OperationGuard;
+use culprit_model::plan::digest;
 use culprit_model::{
     CaptureIdentity,
     derived_diagnosis::{DerivedCausalRoleKind, DerivedContextIssue},

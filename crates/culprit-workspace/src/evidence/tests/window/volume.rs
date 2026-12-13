@@ -1,7 +1,6 @@
 //! The normal published-answer view does not silently reconstruct a busy raw history. Same canonical archive/EOF.
 
 use super::*;
-use crate::collected_resources::references;
 use culprit_model::{
     error::ErrorDetail,
     error_detail::{CollectionStop, DeliveryProblem},

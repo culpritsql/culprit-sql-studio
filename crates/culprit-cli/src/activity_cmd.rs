@@ -3,7 +3,6 @@ use crate::{
     output::{Format, Out},
 };
 use clap::Args;
-use culprit_core::telemetry::*;
 use culprit_model::error::Result;
 use culprit_protocol::{
     CollectionStatus,

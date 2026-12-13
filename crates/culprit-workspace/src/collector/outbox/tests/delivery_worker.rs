@@ -16,7 +16,7 @@ use culprit_model::{
     error_detail::{DeliveryProblem, OutboxProblem},
     plan::digest,
 };
-use culprit_protocol::{DeliveryBacklog, DeliveryEntry, FleetCollectionEvent, OutboxLimits, batch_id};
+use culprit_protocol::{DeliveryBacklog, DeliveryEntry, FleetCollectionEvent, OutboxLimits};
 use std::sync::{
     Arc,
     atomic::{AtomicBool, AtomicUsize, Ordering},

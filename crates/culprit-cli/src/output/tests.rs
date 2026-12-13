@@ -1,9 +1,9 @@
 use super::*;
 use culprit_model::presentation::section::Section;
 use culprit_model::{
-    Environment, Severity,
+    Environment,
     error::{Error, FailureClass, HttpFailure, StorageCode},
-    format, t,
+    t,
 };
 use culprit_workspace::reports::fixtures::ReportFixture;
 

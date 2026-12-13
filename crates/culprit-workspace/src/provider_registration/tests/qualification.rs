@@ -8,7 +8,6 @@ use culprit_model::{
     runtime_measurement::MeasurementValue,
 };
 use culprit_protocol::DiagnosticEvidenceRef;
-use culprit_read::{ReadProgress, ReadTaskOutcome};
 
 fn attach_native_issuer(registration: ProviderRegistration) -> ProviderRegistration {
     #[cfg(feature = "collector")]

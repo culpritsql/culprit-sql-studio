@@ -1,6 +1,5 @@
 //! Account issuance and retirement are authenticated independently of the editable declaration.
 use super::{Store, io_error, validate_name};
-use culprit_core::telemetry;
 use culprit_model::error::{Error, Result};
 use culprit_protocol::connection::ConnectionSpec;
 use ring::{

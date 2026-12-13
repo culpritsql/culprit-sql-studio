@@ -1777,7 +1777,6 @@ async fn conflicting_native_session_generations_cannot_seal_a_baseline_or_derive
 }
 #[tokio::test(start_paused = true)]
 async fn activity_monitor_keeps_a_minute_between_attempts_and_reports_failed_polls_as_unknown() {
-    use culprit_core::telemetry::*;
     use culprit_protocol::{OutboxLimits, monitor::ActivityMonitorOptions};
     use culprit_workspace::collector::outbox::Outbox;
     let dir = TestDirectory::new();
@@ -1804,7 +1803,6 @@ async fn activity_monitor_keeps_a_minute_between_attempts_and_reports_failed_pol
 
 #[tokio::test(start_paused = true)]
 async fn activity_monitor_stops_immediately_when_native_shutdown_is_unconfirmed() {
-    use culprit_core::telemetry::*;
     use culprit_protocol::{OutboxLimits, monitor::ActivityMonitorOptions};
     use culprit_workspace::collector::outbox::Outbox;
     let dir = TestDirectory::new();
@@ -1834,7 +1832,6 @@ async fn activity_monitor_stops_immediately_when_native_shutdown_is_unconfirmed(
 }
 #[tokio::test(start_paused = true)]
 async fn activity_monitor_cancels_while_idle_without_another_source_read() {
-    use culprit_core::telemetry::*;
     use culprit_protocol::{OutboxLimits, monitor::ActivityMonitorOptions};
     use culprit_workspace::collector::outbox::Outbox;
     let dir = TestDirectory::new();
@@ -1860,7 +1857,6 @@ async fn activity_monitor_cancels_while_idle_without_another_source_read() {
 }
 #[tokio::test]
 async fn restricted_activity_visibility_preserves_a_sealed_positive_baseline_and_qualified_coverage() {
-    use culprit_core::telemetry::*;
     use culprit_protocol::{DiagnosticLifecycle, OutboxLimits};
     use culprit_workspace::collector::outbox::Outbox;
     let dir = TestDirectory::new();
@@ -1883,7 +1879,6 @@ async fn restricted_activity_visibility_preserves_a_sealed_positive_baseline_and
 
 #[tokio::test(start_paused = true)]
 async fn activity_monitor_reports_partial_absence_as_uncertain_without_fabricating_recovery() {
-    use culprit_core::telemetry::*;
     use culprit_protocol::{DiagnosticLifecycle, OutboxLimits, monitor::ActivityMonitorOptions};
     use culprit_workspace::collector::outbox::Outbox;
     let dir = TestDirectory::new();

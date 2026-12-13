@@ -1,8 +1,6 @@
 //! Database operations and their execution policy. Connections resolve providers and credentials; Reports supplies
 //! the selected scan for context. This service keeps confirmation, production and read-only guards in one place.
 
-#[cfg(test)]
-use culprit_portable_roster::engine_ids;
 use std::borrow::Cow;
 
 use crate::{
@@ -1323,7 +1321,6 @@ fn guard_execution(info: &ConnectionInfo, sql: &str, executes: bool, _confirmed:
 
 #[cfg(test)]
 mod tests {
-    use culprit_model::t;
     use culprit_portable_roster::engine_ids;
 
     use super::*;

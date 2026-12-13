@@ -15,7 +15,7 @@ use culprit_model::{error::Result, error_detail::CollectionStop};
 use culprit_portable_roster::BuiltinPlan as Plan;
 use culprit_portable_roster::engine_ids;
 use culprit_protocol::SourceAdmissionRoute;
-use culprit_protocol::{ConnectionTestKind, SourceShutdown};
+use culprit_protocol::SourceShutdown;
 use culprit_read::cancellation::CollectionCancellation;
 use std::sync::{
     Arc,

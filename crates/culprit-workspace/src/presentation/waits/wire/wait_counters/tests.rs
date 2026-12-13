@@ -1,6 +1,5 @@
 use super::*;
 use crate::reports::fixtures::{ReportFixture, set_section};
-use culprit_core::telemetry::*;
 use culprit_model::{
     MeasurementScope, Metric,
     coverage::{SourceOutcome, SourceState},

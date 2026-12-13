@@ -1,6 +1,11 @@
 use super::*;
 use crate::reports::fixtures::{ReportFixture, set_section};
-use culprit_core::telemetry::MssqlDataset;
+use culprit_core::telemetry::{
+    CACHED_RUNTIME_READ_SOURCE, CachedCounterDistribution, CachedRuntimeMetric, CachedRuntimeRead,
+    CachedRuntimeReadOrigin, CachedStatementContext, CachedStatementIdentity, CachedStatementRuntime,
+    CollectionDescription, ExportedRecord, MssqlDataset, SnapshotDataset, SourceObservation, StateSnapshotDescription,
+    TelemetryRecord, cached_statement_read_id,
+};
 use culprit_model::{
     CaptureIdentity, CaptureRevision,
     coverage::{SourceOutcome, StateSourceCoverage},

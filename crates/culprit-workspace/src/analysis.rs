@@ -1,7 +1,5 @@
 //! One boundary for replaying a report without turning its prepared view into collected evidence.
 
-#[cfg(test)]
-use culprit_portable_roster::engine_ids;
 use std::sync::Arc;
 
 use culprit_core::{ChangeEvent, Check, Report, SnapshotDraft as Snapshot};

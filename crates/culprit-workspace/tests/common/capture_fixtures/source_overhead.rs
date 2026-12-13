@@ -116,7 +116,6 @@ pub fn assert_native_source_overhead_summary(public: &serde_json::Value, private
 }
 
 pub fn connection_source_overhead_read_metrics() -> ReadWorkMetrics {
-    use culprit_core::telemetry::*;
     use culprit_protocol::{
         ReadConnectionAttempt, ReadConnectionOutcome, ReadConnectionPhase, ReadConnectionStage, ReadConnectionUse,
         ReadConnectionWork,

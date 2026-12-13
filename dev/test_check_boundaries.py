@@ -3709,7 +3709,7 @@ class NativeSpecBoundaryTests(unittest.TestCase):
             self.native,
             "match engine {",
             "let id = engine.id(); native_spec_for_id(&id) } "
-            "pub(crate) fn native_spec_for_id(id: &crate::EngineId) -> &'static dyn NativeEngineSpec { "
+            "pub(crate) fn native_spec_for_id(id: &culprit_model::EngineId) -> &'static dyn NativeEngineSpec { "
             "match id {",
         )
         BOUNDARIES.verify_native_spec_boundary(self.root)

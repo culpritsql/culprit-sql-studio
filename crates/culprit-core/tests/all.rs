@@ -1,4 +1,4 @@
-use culprit_core::{source_id, telemetry};
+use culprit_core::source_id;
 use std::collections::BTreeSet;
 
 #[test]

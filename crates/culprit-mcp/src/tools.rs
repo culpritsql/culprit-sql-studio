@@ -3,7 +3,7 @@
 use std::time::Duration;
 
 use culprit_checks::query_ranking::QueryOrder;
-use culprit_core::{Report, sql};
+use culprit_core::Report;
 use culprit_model::{
     Severity,
     error::{Error, ErrorCode, Result},

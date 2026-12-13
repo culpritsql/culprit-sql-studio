@@ -21,6 +21,7 @@ use culprit_core::telemetry::MssqlQuestion;
 use culprit_core::{TaskAllocationActivity, source_id};
 use culprit_evidence::original_projection::OriginalProjection;
 use culprit_model::coverage::{SourceOutcome, SourceState};
+use culprit_model::plan::digest;
 use culprit_model::{
     coverage::StateSourceCoverage,
     derived_diagnosis::DerivedAttributionStatus,

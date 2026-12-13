@@ -6,11 +6,11 @@ use culprit_pgwire::ObservedSession;
 #[cfg(any(test, feature = "native-test-support"))]
 use culprit_pgwire_host::BorrowedRead;
 use culprit_pgwire_host::{ArrayParameter, NoticeRead};
-use culprit_yugabyte_knowledge::evidence::{QueryTermination, TerminationHistory};
 use culprit_yugabyte_knowledge::{
     DocdbRead, YugabyteRow,
     docdb::{NodeId, Population, Visibility, Window, termination_bounds_sql, terminations_sql},
 };
+use culprit_yugabyte_portable::reports::{QueryTermination, TerminationHistory};
 use std::collections::BTreeSet;
 
 const MAX_RECORDS: usize = 1000;

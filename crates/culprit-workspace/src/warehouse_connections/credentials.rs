@@ -10,10 +10,7 @@ use culprit_auth::{
     DatabaseTokenProvider, PasswordCredential,
 };
 use culprit_model::Secret;
-use culprit_model::{
-    error::{Error, ErrorCode, Result},
-    error_detail::DeliveryProblem,
-};
+use culprit_model::error::{Error, ErrorCode, Result};
 use serde_json::json;
 
 type AudienceValidator = Arc<dyn Fn(&str) -> Result<()> + Send + Sync>;

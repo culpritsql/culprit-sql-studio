@@ -1,6 +1,5 @@
 use crate::output::{Format, Out};
 use clap::Subcommand;
-use culprit_core::telemetry::*;
 use culprit_model::error::Result;
 use culprit_protocol::{OutboxCaptureState, OutboxLimits, OutboxRecovery, QuarantineCounts};
 use culprit_workspace::collector::outbox::Outbox;

@@ -4,6 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use culprit_model::{Counter, Error, ErrorCode, Result, SourceState, UtcInstant, format, parse_utc_instant, t};
 use culprit_protocol::CollectionStop;
+use culprit_yugabyte_portable::reports::TerminationReason;
 
 mod decode;
 
@@ -122,18 +123,6 @@ pub struct NodeResourceRow {
     pub tracked: Option<Counter>,
     pub hard_limit: Option<String>,
     pub soft_limit: Option<String>,
-}
-
-#[derive(
-    Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize, ts_rs::TS, culprit_model::EngineOwners,
-)]
-#[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = culprit_yugabyte_portable::ID)]
-#[serde(rename_all = "kebab-case")]
-pub enum TerminationReason {
-    TempFileLimit,
-    Sigkill,
-    Sigsegv,
-    Other,
 }
 
 pub enum Population<'a> {
@@ -437,17 +426,6 @@ pub fn database_counters_sql(database_oid: u32) -> String {
         "SELECT datid::text AS id,numbackends::text AS sessions,xact_commit::text AS commits,xact_rollback::text AS rollbacks,deadlocks::text AS deadlocks,conflicts::text AS conflicts,{} AS reset FROM pg_catalog.pg_stat_database WHERE datid={database_oid}",
         timestamp("stats_reset")
     )
-}
-
-impl TerminationReason {
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::TempFileLimit => "Temporary-file limit exceeded",
-            Self::Sigkill => "Backend terminated by SIGKILL",
-            Self::Sigsegv => "Backend terminated by SIGSEGV",
-            Self::Other => "Other native termination",
-        }
-    }
 }
 
 #[cfg(test)]
