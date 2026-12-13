@@ -47,6 +47,19 @@ fn instance() -> (NativeReadContext, AgentScope) {
     (owner, AgentScope { authority, metadata: metadata(8) })
 }
 
+#[test]
+fn version_admission_retained_agent_partitions_match_the_declared_instance_profile() {
+    let (owner, _) = instance();
+    for (edition, allowed) in
+        [(0, false), (2, true), (3, true), (4, true), (5, false), (6, false), (8, true), (11, false), (73, false)]
+    {
+        let metadata = metadata(edition);
+        assert_eq!(metadata.matches_partition(&owner.target, &owner.partition), allowed, "{edition}");
+    }
+    let invalid = MssqlAgentJobsMetadata { major_version: 0, ..metadata(8) };
+    assert!(!invalid.matches_partition(&owner.target, &owner.partition));
+}
+
 fn job() -> AgentRow {
     AgentRow::Job(MssqlAgentJob {
         observed_at: point(2),
