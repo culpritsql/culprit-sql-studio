@@ -201,6 +201,44 @@ async fn overlapping_native_intervals_and_changed_native_definition_bodies_remai
     assert!(result.gaps.iter().any(|gap| matches!(gap, CollectedWindowGap::ConflictingDefinition { .. })));
 }
 #[tokio::test]
+async fn a_long_native_interval_keeps_every_overlapping_receipt_out_of_the_contiguous_tail() {
+    let (mut source, mut rows) = case(6, Some("controlled-native-database-epoch"));
+    move_interval(&mut source, &mut rows, 6, 10);
+    let long = capture(source, rows, 1).await;
+    let first = standard(7, 2).await;
+    let middle = standard(8, 3).await;
+    let last = standard(9, 4).await;
+    let next = standard(10, 5).await;
+    let end = standard(11, 6).await;
+    let result = analyze_window(&[&last, &end, &first, &long, &next, &middle], &window(6, 12)).unwrap();
+
+    let overlapping = result
+        .gaps
+        .iter()
+        .filter_map(|gap| match gap {
+            CollectedWindowGap::OverlappingIntervals { originals } => Some(originals),
+            _ => None,
+        })
+        .flatten()
+        .map(|original| &original.capture)
+        .collect::<Vec<_>>();
+    assert_eq!(overlapping, [long.capture(), first.capture(), middle.capture(), last.capture()]);
+    let (tail, isolated) = result.sections.split_last().unwrap();
+    assert_eq!(isolated.len(), 4);
+    for (section, receipt) in isolated.iter().zip([&long, &first, &middle, &last]) {
+        assert_eq!(section.inputs.len(), 1);
+        assert_eq!(section.inputs[0].original.capture, *receipt.capture());
+        assert_eq!(section.analysis.runtime_totals.as_ref().unwrap().executions, "50");
+        assert!(section.comparison.changes.is_none());
+    }
+    assert_eq!(tail.inputs.len(), 2);
+    assert_eq!(tail.inputs[0].original.capture, *next.capture());
+    assert_eq!(tail.inputs[1].original.capture, *end.capture());
+    assert_eq!(tail.analysis.runtime_totals.as_ref().unwrap().executions, "100");
+    assert_eq!(tail.analysis.workload.as_ref().unwrap().window_hours, Some(2.0));
+}
+
+#[tokio::test]
 async fn missing_native_mean_withholds_the_joint_denominator_but_preserves_exact_executions_and_original_fragments() {
     let first = standard(6, 1).await;
     let (source, mut rows) = case(7, Some("controlled-native-database-epoch"));
