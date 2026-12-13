@@ -164,7 +164,7 @@ SettingDefaultSource.ts SettingNature.ts
 SettingObservation.ts SeverityCount.ts Signal.ts SignalStatus.ts SignalUnit.ts
 Snapshot.ts NativeDataset.ts
 SnapshotSelectionFocus.ts SourceAcquisitionSeal.ts
-SourceObservation.ts SourceOverheadCaptureSummary.ts SourceOverheadReport.ts
+SourceOverheadCaptureSummary.ts SourceOverheadReport.ts
 SourceReadAnswer.ts SourceReadExecutionScope.ts SourceReadFocus.ts
 SourceReadPrerequisite.ts SourceReadQuestion.ts
 SpacePart.ts SpaceUsage.ts

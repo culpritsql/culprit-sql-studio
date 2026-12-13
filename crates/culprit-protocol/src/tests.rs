@@ -398,6 +398,7 @@ fn export_protocol_declarations() {
     diagnostic_revision::DiagnosticRevision::<(), ()>::export(&config).unwrap();
     DiagnosticCheckpoint::<()>::export(&config).unwrap();
     DiagnosticCheckpointPart::<()>::export(&config).unwrap();
+    source_observation::SourceObservation::<(), (), (), (), (), (), ()>::export(&config).unwrap();
     SampleHistoryHeader::export(&config).unwrap();
     ActivityCaptureHeader::<()>::export(&config).unwrap();
     FocusedSnapshotHeader::<(), ()>::export(&config).unwrap();

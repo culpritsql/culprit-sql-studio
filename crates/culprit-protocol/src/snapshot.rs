@@ -247,6 +247,26 @@ mod tests {
     }
 
     #[test]
+    fn captured_observation_round_trips_the_exact_header_scope_and_coverage_without_a_roster() {
+        use crate::source_observation::{SourceObservation, SourceObservationEnvelope};
+        type Capture = SourceObservation<String, (), String, String, (), (), String>;
+
+        let plain = Capture::plain_snapshot(completed());
+        let wire = serde_json::to_value(&plain).unwrap();
+        assert_eq!(wire, serde_json::json!({"kind":"snapshot","data":{"snapshot":completed()}}));
+        let scoped = Capture::engine_snapshot(completed(), "local");
+        let focused = Capture::maintenance_progress(completed(), String::from("captured"));
+        for capture in [plain, scoped, focused] {
+            let wire = serde_json::to_vec(&capture).unwrap();
+            let decoded: Capture = serde_json::from_slice(&wire).unwrap();
+            assert_eq!(decoded, capture);
+            assert_eq!(serde_json::to_vec(&decoded).unwrap(), wire);
+            let SourceObservationEnvelope::StateSnapshot(snapshot) = decoded.envelope() else { panic!() };
+            assert_eq!(snapshot.coverage_state().unwrap(), SourceState::Partial);
+        }
+    }
+
+    #[test]
     fn page_completion_requires_the_same_instant_and_exact_source_set() {
         let mut snapshot = completed();
         let mut declaration = PagedSnapshotDescription {

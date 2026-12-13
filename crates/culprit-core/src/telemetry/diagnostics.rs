@@ -47,7 +47,7 @@ pub use originals::{
 
 pub const MAX_DIAGNOSTIC_INPUTS: usize = 256;
 pub const DIAGNOSTIC_CONTROLLER_VERSION: u32 = 21;
-pub const DIAGNOSTICS_SOURCE: &str = "culprit-diagnostics";
+pub use culprit_protocol::source_observation::DIAGNOSTICS_SOURCE;
 
 use culprit_protocol::{DiagnosticCaptureRef, DiagnosticEvidenceRef};
 

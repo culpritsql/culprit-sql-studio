@@ -1,3 +1,4 @@
+use culprit_protocol::source_observation::ReadScope;
 use std::collections::BTreeSet;
 
 use super::{
@@ -229,7 +230,8 @@ fn postgres_question_tags_round_trip_and_claim_their_native_owner() {
     let excluded = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::YUGABYTE]).unwrap();
     for (wire, question) in wires {
         let decoded: EngineFact = serde_json::from_value(wire.clone()).unwrap();
-        assert_eq!(decoded.captured_question(), Some(question));
+        assert_eq!(decoded.question_for(culprit_portable_roster::engine_ids::POSTGRES), Some(question));
+        assert_eq!(decoded.question_for(culprit_portable_roster::engine_ids::YUGABYTE), None);
         assert_eq!(serde_json::to_value(&decoded).unwrap(), wire);
         assert!(allowed.admit_value(&decoded).is_ok());
         assert!(excluded.admit_value(&decoded).is_err());
@@ -270,8 +272,9 @@ fn the_knowledge_catalogue_preserves_sql_server_question_tags_and_owner_refusals
     let decoded: EngineFact = serde_json::from_value(wire.clone()).unwrap();
     let allowed = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
     let excluded = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::POSTGRES]).unwrap();
+    assert!(decoded.question_for(culprit_portable_roster::engine_ids::POSTGRES).is_none());
     assert_eq!(
-        decoded.captured_question(),
+        decoded.question_for(culprit_portable_roster::engine_ids::MSSQL),
         Some(crate::telemetry::SourceReadQuestion::Mssql(
             culprit_mssql_portable::capture::MssqlQuestion::WorkerStarvation
         ))

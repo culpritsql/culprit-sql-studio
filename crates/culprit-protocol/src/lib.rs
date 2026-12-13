@@ -95,6 +95,7 @@ pub mod request_work;
 pub mod secondary_recovery;
 mod session;
 mod snapshot;
+pub mod source_observation;
 pub mod source_read;
 pub use snapshot::{
     PagedSnapshotDescription, SnapshotRecheck, SnapshotRecord, SnapshotScope, SnapshotStreams,
