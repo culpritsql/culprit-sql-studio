@@ -60,7 +60,7 @@ fn with_io<R: NativeRead + 'static>(
     port: u16,
 ) -> Reader<R> {
     let options = ReadOptions { budget: bounded_budget(&budget), identity: IdentityDetail::Endpoint };
-    Reader { reader: ActivityReader::new(io, options, host, port), selection, proof: None, profile: None }
+    Reader::new(ActivityReader::new(io, options, host, port), RecoveryRequest { selection, profile: None })
 }
 
 #[tokio::test]
