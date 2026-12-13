@@ -459,6 +459,8 @@ fn write_targets_keep_the_alias_catalog_and_the_original_quoted_parts() {
     ] {
         assert!(write_relation_for_grammar(statement, sql_server).is_none(), "{statement}");
     }
+    let quoted = write_relation_for_grammar("INSERT INTO [shop].[VALUES] VALUES (1)", sql_server).unwrap();
+    assert_eq!(quoted.qualified_parts().unwrap(), ["shop", "VALUES"]);
     let postgres = roster.require(&culprit_portable_roster::engine_ids::POSTGRES).unwrap().grammar();
     let target = write_relation_for_grammar(r#"UPDATE Public . "Odd.Orders" SET price = $1"#, postgres).unwrap();
     assert_eq!(target.qualified_parts().unwrap(), ["public", "Odd.Orders"]);

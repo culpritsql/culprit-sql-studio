@@ -45,6 +45,10 @@ const NOT_NAMES: &[&str] = &[
     "with",
 ];
 
+pub(super) fn bare_relation_name(word: &str) -> bool {
+    !word.starts_with('@') && !NOT_NAMES.iter().any(|keyword| word.eq_ignore_ascii_case(keyword))
+}
+
 /// A name whose token body is already its spelling. Inspection has no escape decoder.
 pub fn identifier_without_escapes<'a>(token: &Token<'a>, grammar: &GrammarProfile) -> Option<&'a str> {
     match token {
@@ -195,7 +199,7 @@ pub(super) fn visit_table_refs<'a>(
         let start = i;
         loop {
             let (w, quoted) = word(i)?;
-            if !quoted && (w.starts_with('@') || NOT_NAMES.iter().any(|k| w.eq_ignore_ascii_case(k))) {
+            if !quoted && !bare_relation_name(w) {
                 return None;
             }
             i += 1;
