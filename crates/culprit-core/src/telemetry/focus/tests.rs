@@ -264,7 +264,8 @@ fn a_valid_foreign_request_cannot_claim_sql_server_focus_results_by_copying_wait
     let mut point = focus();
     let original = &mut point.participant;
     original.target =
-        culprit_model::identity::DatabaseIdentity::server(owner, "sample", "fixture.invalid", 5432, None).into();
+        culprit_model::identity::DatabaseIdentity::server(owner.clone(), "sample", "fixture.invalid", 5432, None)
+            .into();
     original.original.key.session.generation = "2020-01-01T00:00:00.000000Z".into();
     original.parent.native_key = NativeRecordIdentity::Activity(original.original.key.clone());
     original.partition = SourcePartition::InstanceLocal {
