@@ -5,7 +5,7 @@ use culprit_model::{
     identity::native_guid,
     time::{ObservationBounds, canonical_time},
 };
-use culprit_protocol::NativeReadContext;
+use culprit_protocol::{NativeReadContext, NativeRecordIdentity};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -401,8 +401,21 @@ fn valid_counter(value: &str) -> bool {
 }
 
 impl AvailabilityReplicaSample {
+    pub fn valid_replica(group: &str, database: &str, replica: &str) -> bool {
+        [group, database, replica].into_iter().all(native_guid)
+    }
+
+    fn replica_key(group: &str, database: &str, replica: &str) -> String {
+        format!("ag:{group}:{database}:{replica}")
+    }
+
+    pub fn matches_replica(group: &str, database: &str, replica: &str, identity: &NativeRecordIdentity) -> bool {
+        matches!(identity, NativeRecordIdentity::Replication { source, key }
+            if source == AVAILABILITY_STATE_SOURCE && *key == Self::replica_key(group, database, replica))
+    }
+
     pub(crate) fn is_valid(&self) -> bool {
-        [&self.group_id, &self.group_database_id, &self.replica_id].into_iter().all(|id| native_guid(id))
+        Self::valid_replica(&self.group_id, &self.group_database_id, &self.replica_id)
             && self.database_id != Some(0)
             && self.group.as_deref().is_none_or(AvailabilityGroupContext::is_valid)
             && self.replica.as_deref().is_none_or(AvailabilityReplicaContext::is_valid)
@@ -468,7 +481,9 @@ impl Sample<'_> {
     pub fn key(self) -> String {
         match self {
             Self::AzureLocal(row) => format!("azure-local:{}:{}", row.database_id, row.replica_id.to_ascii_lowercase()),
-            Self::Availability(row) => format!("ag:{}:{}:{}", row.group_id, row.group_database_id, row.replica_id),
+            Self::Availability(row) => {
+                AvailabilityReplicaSample::replica_key(&row.group_id, &row.group_database_id, &row.replica_id)
+            }
             Self::Geo(row) => format!("geo:{}", row.link_id),
             Self::Hyperscale(row) => format!(
                 "hs:{}:{}:{}",

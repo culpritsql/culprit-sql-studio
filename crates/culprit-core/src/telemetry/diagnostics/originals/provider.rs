@@ -1,6 +1,6 @@
 //! Positive provider verdicts from a sealed source. Classification never opens a connection.
 use crate::telemetry::valid_key;
-use culprit_mssql::agent_jobs::HISTORY as MSSQL_AGENT_HISTORY_SOURCE;
+use culprit_mssql::agent_jobs::MssqlAgentHistory;
 use culprit_mysql_knowledge::{galera::MARIADB_GALERA_SOURCE, group_replication::MYSQL_GROUP_MEMBERS_SOURCE};
 mod mssql;
 pub(super) mod postgres;
@@ -269,9 +269,7 @@ impl ProviderIncident {
                         .as_deref()
                         .is_none_or(|s| s.len() == 5 && s.bytes().all(|b| b.is_ascii_uppercase() || b.is_ascii_digit()))
             }
-            Self::AgentJobFailed { job, run } => {
-                crate::telemetry::replication::native_guid(job) && positive(run).is_some()
-            }
+            Self::AgentJobFailed { job, run } => MssqlAgentHistory::valid_run(job, run),
             Self::GroupMemberError { member } | Self::GroupMemberUnreachable { member } => valid_key(member),
         }
     }
@@ -280,7 +278,7 @@ impl ProviderIncident {
             return trigger.gauge.accepts_identity(identity);
         }
         if let Self::Replication { problem } = self {
-            return matches!(identity, NativeRecordIdentity::Replication { source,.. } if source==problem.native_source());
+            return problem.accepts_identity(identity);
         }
         let NativeRecordIdentity::Operational { source, .. } = identity else { return false };
         source
@@ -303,7 +301,7 @@ impl ProviderIncident {
                 Self::GaleraNonPrimary | Self::GaleraDisconnected => MARIADB_GALERA_SOURCE,
                 Self::TimescaleMaterializationLate { .. } => TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE,
                 Self::TimescaleJobFailed { .. } => TIMESCALE_JOB_RUNS_SOURCE,
-                Self::AgentJobFailed { .. } => MSSQL_AGENT_HISTORY_SOURCE,
+                Self::AgentJobFailed { run, .. } => return MssqlAgentHistory::matches_run(run, identity),
                 Self::GroupMemberError { .. } | Self::GroupMemberUnreachable { .. } => MYSQL_GROUP_MEMBERS_SOURCE,
             }
     }

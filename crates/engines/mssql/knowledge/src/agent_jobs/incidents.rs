@@ -4,8 +4,6 @@ use chrono::{NaiveDate, NaiveDateTime, TimeDelta};
 use culprit_model::JobExecutionStatus;
 use std::collections::BTreeMap;
 
-use culprit_model::plan::digest;
-
 pub struct FailedAgentRun<'a> {
     pub job: &'a str,
     pub run: &'a str,
@@ -19,7 +17,11 @@ pub fn failed_summary<'a>(
     step: &str,
     status: i32,
 ) -> Option<FailedAgentRun<'a>> {
-    (step == "0" && status == 0 && key == digest(instance.as_bytes())).then_some(FailedAgentRun { job, run: instance })
+    (step == "0"
+        && status == 0
+        && MssqlAgentHistory::valid_run(job, instance)
+        && key == MssqlAgentHistory::instance_key(instance))
+    .then_some(FailedAgentRun { job, run: instance })
 }
 
 /// Positions refer to the same complete history read. A gap in native row IDs can hide an intervening attempt.
