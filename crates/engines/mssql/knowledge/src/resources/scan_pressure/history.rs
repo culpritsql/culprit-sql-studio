@@ -28,13 +28,7 @@ pub fn project_history(probe: &Probe, history: HistoryRead) -> CollectedPressure
     // Probe uses another pooled owner. Neither it nor these native rows establishes the counter lifetime.
     let mut pressure = PressureReading::default();
     let mut coverage = Coverage::default();
-    let permission = |error: culprit_model::Error| {
-        if error.code == culprit_model::ErrorCode::PermissionDenied {
-            error.with_hint(probe.grant_hint())
-        } else {
-            error
-        }
-    };
+    let permission = |error: culprit_model::Error| crate::sources::permission_hint(error, || probe.grant_hint());
     let native_waits = history.waits.map_err(permission);
     let native_counters = history.counters.map_err(permission);
     pressure.wait_counters = Some(wait_snapshot(native_waits.as_ref(), history.wait_context));

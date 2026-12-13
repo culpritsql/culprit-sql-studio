@@ -83,8 +83,8 @@ pub(super) fn expression(parts: QueryParts) -> String {
     // target is nvarchar(max). Otherwise SQL Server truncates the intermediate statement before execution.
     format!(
         "CAST({} AS nvarchar(max))+{fields}+N','+{companion}+{}",
-        crate::catalog::visibility::sql_literal(&before),
-        crate::catalog::visibility::sql_literal(&parts.after_temporal)
+        crate::sql_parameter::nested_sql(&before),
+        crate::sql_parameter::nested_sql(&parts.after_temporal)
     )
 }
 pub(super) fn parameters() -> String {
@@ -103,22 +103,18 @@ pub fn decode(row: &NativeRow) -> Result<MssqlTableTemporalConfiguration> {
     let availability = |name: &str| crate::catalog::visibility::availability(row, &format!("{name}_availability"));
     let value = MssqlTableTemporalConfiguration {
         temporal_type_availability: availability("temporal_type")?,
-        temporal_type: optional_integer(row, "temporal_type")?
-            .map(|value| u8::try_from(value).map_err(|_| invalid_data()))
-            .transpose()?,
+        temporal_type: optional_integer(row, "temporal_type")?.map(crate::row::narrow::<u8>).transpose()?,
         temporal_type_desc_availability: availability("temporal_type_desc")?,
         temporal_type_desc: optional_text(row, "temporal_type_desc")?,
         history_table_id_availability: availability("history_table_id")?,
-        history_table_id: optional_integer(row, "history_table_id")?
-            .map(|value| u32::try_from(value).map_err(|_| invalid_data()))
-            .transpose()?,
+        history_table_id: optional_integer(row, "history_table_id")?.map(crate::row::narrow::<u32>).transpose()?,
         history_retention_period_availability: availability("history_retention_period")?,
         history_retention_period: optional_signed_integer(row, "history_retention_period")?
-            .map(|value| i32::try_from(value).map_err(|_| invalid_data()))
+            .map(crate::row::narrow::<i32>)
             .transpose()?,
         history_retention_period_unit_availability: availability("history_retention_period_unit")?,
         history_retention_period_unit: optional_signed_integer(row, "history_retention_period_unit")?
-            .map(|value| i32::try_from(value).map_err(|_| invalid_data()))
+            .map(crate::row::narrow::<i32>)
             .transpose()?,
         history_retention_period_unit_desc_availability: availability("history_retention_period_unit_desc")?,
         history_retention_period_unit_desc: optional_text(row, "history_retention_period_unit_desc")?,

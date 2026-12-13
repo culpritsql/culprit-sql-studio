@@ -113,8 +113,7 @@ pub async fn read(reader: &mut impl SqlServerSession, owner: &Context, limit: us
     if database_id <= 0 || database_id != integer(&row, "selected_database_id")? {
         return Err(CollectionStop::SourceChanged.error());
     }
-    let point =
-        MssqlPoolSettingsPoint { database_id: database_id.try_into().map_err(|_| invalid_data())?, observed_at: at };
+    let point = MssqlPoolSettingsPoint { database_id: crate::row::narrow(database_id)?, observed_at: at };
     let values = MSSQL_POOL_SETTING_NAMES.into_iter().map(|name| decode(&row, name)).collect::<Result<Vec<_>>>()?;
     Ok(Read { values, point })
 }

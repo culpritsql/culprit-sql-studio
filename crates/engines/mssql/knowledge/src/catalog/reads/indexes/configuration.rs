@@ -125,10 +125,10 @@ pub fn columns_expression(index: bool, parent_alias: &str) -> String {
         .join("+N','+");
     let count = MAX_MSSQL_CONFIGURATION_PARTITIONS + 1;
     let index_id = if index { "i.index_id" } else { "0" };
-    let prefix = crate::catalog::visibility::sql_literal(&format!(
+    let prefix = crate::sql_parameter::nested_sql(&format!(
         "ISNULL((SELECT TOP({count}) cp.object_id,cp.index_id,CONVERT(varchar(20),cp.partition_id) AS partition_id,cp.partition_number,CONVERT(varchar(20),cp.hobt_id) AS hobt_id,"
     ));
-    let suffix = crate::catalog::visibility::sql_literal(&format!(
+    let suffix = crate::sql_parameter::nested_sql(&format!(
         " FROM sys.partitions cp WHERE cp.object_id={parent_alias}.object_id AND cp.index_id={index_id} ORDER BY cp.partition_number FOR JSON PATH,INCLUDE_NULL_VALUES),N'[]')"
     ));
     columns.push(format!("(CASE WHEN @culprit_cfg_partitions=0 THEN CAST({prefix} AS nvarchar(max))+{values}+{suffix} ELSE N'CAST(NULL AS nvarchar(max))' END)+N' AS configuration_partitions'"));
@@ -237,9 +237,7 @@ fn options(row: &NativeRow) -> Result<MssqlStoredIndexOptions> {
     let boolean = |name| optional_boolean(row, &format!("configuration_{name}"));
     Ok(MssqlStoredIndexOptions {
         fill_factor_availability: availability("fill_factor")?,
-        fill_factor: optional_integer(row, "configuration_fill_factor")?
-            .map(|value| u8::try_from(value).map_err(|_| invalid_data()))
-            .transpose()?,
+        fill_factor: optional_integer(row, "configuration_fill_factor")?.map(crate::row::narrow::<u8>).transpose()?,
         padded_availability: availability("is_padded")?,
         padded: boolean("is_padded")?,
         ignore_duplicate_key_availability: availability("ignore_dup_key")?,

@@ -24,11 +24,6 @@ pub fn availability(row: &NativeRow, column: &str) -> Result<MssqlCatalogAvailab
     }
 }
 
-/// A Unicode SQL literal for a provider-owned dynamic catalog projection, not identifier or query parsing.
-pub fn sql_literal(sql: &str) -> String {
-    format!("N'{}'", sql.replace('\'', "''"))
-}
-
 /// Fixed optional index/partition column layout, evaluated once per native batch.
 pub fn index_column_capability(
     variable: &str,

@@ -6,7 +6,7 @@ use crate::resources::reads::{memory_clerks, schedulers};
 use crate::session::{SqlServerSession, stops_remaining_reads};
 use crate::sources;
 use culprit_model::native_counters::NativeCounterSet;
-use culprit_model::{Coverage, ErrorCode, StateSourceCoverage};
+use culprit_model::{Coverage, StateSourceCoverage};
 use culprit_protocol::{CollectionBudget, CollectionStop, ObservationReadContext, SourceShutdown};
 
 use std::time::SystemTime;
@@ -142,11 +142,5 @@ pub async fn collect_from<R: SqlServerSession>(
 }
 
 fn with_permission_hint(error: culprit_model::Error, grant: Option<&str>) -> culprit_model::Error {
-    if error.code == ErrorCode::PermissionDenied
-        && let Some(grant) = grant
-    {
-        error.with_hint(grant.to_owned())
-    } else {
-        error
-    }
+    if let Some(grant) = grant { crate::sources::permission_hint(error, || grant) } else { error }
 }

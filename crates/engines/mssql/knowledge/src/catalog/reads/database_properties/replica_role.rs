@@ -43,9 +43,9 @@ fn native_role_sql(interface: &str) -> String {
 }
 
 pub(super) fn batch() -> String {
-    let membership = MEMBERSHIP.replace('\'', "''");
-    let hadr = native_role_sql("sys.dm_hadr_database_replica_states").replace('\'', "''");
-    let azure = native_role_sql("sys.dm_database_replica_states").replace('\'', "''");
+    let membership = crate::sql_parameter::nested_sql(MEMBERSHIP);
+    let hadr = crate::sql_parameter::nested_sql(&native_role_sql("sys.dm_hadr_database_replica_states"));
+    let azure = crate::sql_parameter::nested_sql(&native_role_sql("sys.dm_database_replica_states"));
     let observer = crate::replica::ID_EXPRESSION;
     format!(
         r#"DECLARE /* culprit */ @culprit_properties_database_id int=DB_ID(),@culprit_properties_database_name sysname=DB_NAME(),
@@ -66,7 +66,7 @@ pub(super) fn batch() -> String {
    SET /* culprit */ @culprit_role_state={UNSUPPORTED_LAYOUT};
   ELSE
   BEGIN
-   EXEC /* culprit */ sys.sp_executesql N'{membership}',{MEMBERSHIP_PARAMETERS};
+   EXEC /* culprit */ sys.sp_executesql {membership},{MEMBERSHIP_PARAMETERS};
    IF @culprit_role_catalog_id IS NULL OR @culprit_role_visibility IS NULL OR @culprit_role_visibility<>1
     SET /* culprit */ @culprit_role_state={METADATA_UNAVAILABLE};
    ELSE IF @culprit_role_edition IN(2,3,4,8) AND @culprit_role_catalog_state=0
@@ -86,7 +86,7 @@ pub(super) fn batch() -> String {
       AND COL_LENGTH(N'sys.dm_database_replica_states',N'is_primary_replica')=1
       AND COL_LENGTH(N'sys.dm_database_replica_states',N'replica_id')=16
       AND COL_LENGTH(N'sys.dm_database_replica_states',N'group_database_id')=16
-      SET /* culprit */ @culprit_role_sql=N'{azure}';
+      SET /* culprit */ @culprit_role_sql={azure};
     END
     ELSE
     BEGIN
@@ -99,7 +99,7 @@ pub(super) fn batch() -> String {
       AND COL_LENGTH(N'sys.dm_hadr_database_replica_states',N'is_primary_replica')=1
       AND COL_LENGTH(N'sys.dm_hadr_database_replica_states',N'replica_id')=16
       AND COL_LENGTH(N'sys.dm_hadr_database_replica_states',N'group_database_id')=16
-      SET /* culprit */ @culprit_role_sql=N'{hadr}';
+      SET /* culprit */ @culprit_role_sql={hadr};
     END;
     IF @culprit_role_permission=0 SET /* culprit */ @culprit_role_state={PERMISSION_DENIED};
     ELSE IF @culprit_role_permission IS NULL SET /* culprit */ @culprit_role_state={VISIBILITY_UNAVAILABLE};
@@ -140,9 +140,8 @@ pub(super) fn decode(row: &NativeRow) -> Result<MssqlDatabaseReplicaRole> {
     let observed_at = text(row, "local_role_observed_at")?;
     canonical_time(&observed_at)?;
     let state = integer(row, "local_role_state")?;
-    let native_error_number = optional_integer(row, "local_role_error_number")?
-        .map(|number| u32::try_from(number).map_err(|_| invalid_data()))
-        .transpose()?;
+    let native_error_number =
+        optional_integer(row, "local_role_error_number")?.map(crate::row::narrow::<u32>).transpose()?;
     match state {
         NO_AVAILABILITY_GROUP => no_availability_group(row, observed_at, native_error_number),
         LOCAL_AVAILABILITY_GROUP => local(row, observed_at, native_error_number),

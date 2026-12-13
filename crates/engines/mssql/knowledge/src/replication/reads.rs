@@ -117,7 +117,7 @@ fn layout_flag(row: &NativeRow, name: &str) -> Result<bool> {
 }
 
 fn native_code(row: &NativeRow, name: &str) -> Result<Option<u8>> {
-    optional_integer(row, name)?.map(|value| value.try_into().map_err(|_| invalid_data())).transpose()
+    optional_integer(row, name)?.map(crate::row::narrow).transpose()
 }
 
 fn counter(row: &NativeRow, name: &str) -> Result<Option<String>> {

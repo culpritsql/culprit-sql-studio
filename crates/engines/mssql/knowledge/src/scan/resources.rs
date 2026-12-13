@@ -23,9 +23,7 @@ pub struct ResourcePart {
 }
 pub fn resource_part(result: Result<Vec<Sample>>, include_pressure: bool, grant: &str) -> ResourcePart {
     let mut part = ResourcePart::default();
-    let result = result.map_err(|error| {
-        if error.code == culprit_model::ErrorCode::PermissionDenied { error.with_hint(grant.to_owned()) } else { error }
-    });
+    let result = result.map_err(|error| crate::sources::permission_hint(error, || grant));
     if include_pressure {
         part.outcome.read(&sources::RESOURCE_USE, result.as_ref().map(|_| ()).map_err(Clone::clone));
     }

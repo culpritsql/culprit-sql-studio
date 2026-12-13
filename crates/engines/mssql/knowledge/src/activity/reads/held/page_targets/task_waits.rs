@@ -79,10 +79,8 @@ pub fn decode(row: &NativeRow, at: &str) -> Result<Option<MssqlPageTaskWait>> {
     let wait_type = crate::row::text(row, "task_wait_type")?;
     let native_resource = crate::row::text(row, "task_resource_description")?;
     let resource = resource(&wait_type, &native_resource).ok_or_else(invalid_data)?;
-    let number = |name| -> Result<u32> { crate::row::integer(row, name)?.try_into().map_err(|_| invalid_data()) };
-    let signed = |name| {
-        optional_signed_integer(row, name)?.map(|value| i32::try_from(value).map_err(|_| invalid_data())).transpose()
-    };
+    let number = |name| -> Result<u32> { crate::row::narrow(crate::row::integer(row, name)?) };
+    let signed = |name| optional_signed_integer(row, name)?.map(crate::row::narrow::<i32>).transpose();
     let task = MssqlPageTaskWait {
         observed_at: at.into(),
         task_address,

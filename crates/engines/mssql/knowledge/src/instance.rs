@@ -58,8 +58,8 @@ impl Observation {
 
     pub fn context_from_epoch(&self, epoch: &crate::row::NativeRow) -> Result<Option<Context>> {
         let Some((identity, process_id)) = &self.native else { return Ok(None) };
-        let started_at_ticks = u64::try_from(integer(epoch, "started_at_ticks")?).map_err(|_| invalid_data())?;
-        let now_ticks = u64::try_from(integer(epoch, "ms_ticks")?).map_err(|_| invalid_data())?;
+        let started_at_ticks = crate::row::narrow::<u64>(integer(epoch, "started_at_ticks")?)?;
+        let now_ticks = crate::row::narrow::<u64>(integer(epoch, "ms_ticks")?)?;
         if started_at_ticks > now_ticks {
             return Err(invalid_data());
         }
@@ -112,7 +112,7 @@ pub fn observation(row: &crate::row::NativeRow) -> Result<Observation> {
         namespace: NativeIdentity::new(text(row, "machine_name")?).qualified("kind", "sql-server-network-machine"),
         native: NativeIdentity::new(text(row, "server_name")?).qualified("kind", "sql-server-instance"),
     };
-    let process_id = u64::try_from(integer(row, "process_id")?).map_err(|_| invalid_data())?;
+    let process_id = crate::row::narrow::<u64>(integer(row, "process_id")?)?;
     if !identity.is_valid() || process_id == 0 {
         return Err(invalid_data());
     }

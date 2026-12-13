@@ -249,9 +249,13 @@ pub struct PlatformCapabilities {
 
 impl PlatformCapabilities {
     pub fn from_probe(row: &NativeRow, product_version: &str) -> Result<Self> {
-        let major = row
-            .str("major")
-            .as_deref()
+        let observed_major = match row.get("major") {
+            Some(crate::row::Val::Text(major)) => Some(major.as_str()),
+            Some(crate::row::Val::Null) | None => None,
+            _ => return Err(invalid_data()),
+        };
+        let major = observed_major
+            .filter(|value| !value.is_empty())
             .or_else(|| product_version.split_once('.').map(|(major, _)| major))
             .map(|major| {
                 major.parse::<std::num::NonZeroU32>().map(std::num::NonZeroU32::get).map_err(|_| invalid_data())

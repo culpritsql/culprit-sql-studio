@@ -76,7 +76,7 @@ impl Capture {
             Ok(batch) => batch,
             Err(error) => return source_failure(source, error),
         };
-        let count = u32::try_from(batch.len()).map_err(|_| invalid_data())?;
+        let count = crate::row::narrow::<u32>(batch.len())?;
         rows.extend(batch);
         Ok(StateSourceCoverage::collected(source, count))
     }

@@ -710,7 +710,7 @@ fn header_facts(record: &HeaderRecord) -> Result<PageHeaderFacts> {
     })
 }
 fn nonnegative(value: Option<i32>) -> Result<Option<u32>> {
-    value.map(|value| u32::try_from(value).map_err(|_| invalid_data())).transpose()
+    value.map(crate::row::narrow::<u32>).transpose()
 }
 fn object(record: &HeaderRecord) -> Option<PageWaitObject> {
     let catalog = &record.catalog;

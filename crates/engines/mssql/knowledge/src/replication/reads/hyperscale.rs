@@ -72,7 +72,7 @@ pub async fn read_with_authority(
             replica_role: native_code(row, "replica_role")?,
             native_role: optional_text(row, "native_role")?,
             local_database_id: optional_integer(row, "local_database_id")?
-                .map(|value| u32::try_from(value).map_err(|_| invalid_data()))
+                .map(crate::row::narrow::<u32>)
                 .transpose()?,
             parent_replica_id: crate::replica::id(row, "parent_replica_id")?,
         };

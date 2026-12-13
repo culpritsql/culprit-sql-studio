@@ -67,7 +67,7 @@ pub async fn read<R: SqlServerSession>(
             vec![
                 SqlParameter::Integer(query_id),
                 SqlParameter::Integer(plan_id.unwrap_or(-1)),
-                SqlParameter::Integer(maximum_bytes.try_into().map_err(|_| invalid_data())?),
+                SqlParameter::Integer(crate::row::narrow(maximum_bytes)?),
             ],
             2,
         )
@@ -137,8 +137,7 @@ pub fn decode(
     maximum_bytes: usize,
     maximum_statement_bytes: usize,
 ) -> Result<RetainedPlan> {
-    let bytes =
-        optional_integer(row, "plan_bytes")?.map(|value| value.try_into().map_err(|_| invalid_data())).transpose()?;
+    let bytes = optional_integer(row, "plan_bytes")?.map(crate::row::narrow).transpose()?;
     let context = cached_statements::context(row)?;
     let mut statement = match Payload::cached_protection_problem(row)? {
         Some(reason) => Payload::Unavailable(reason),

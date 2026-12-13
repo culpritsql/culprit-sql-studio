@@ -118,5 +118,9 @@ FROM sys.dm_io_virtual_file_stats(0, NULL) vfs WHERE vfs.database_id = 0"
 /// Only provider-owned literals enter the statement; no native names or caller values become SQL syntax.
 fn dynamic_expression(sql: &str) -> String {
     let (before, after) = sql.split_once(QUEUED_PROJECTION).expect("one fixed queued-stall projection");
-    format!("N'{}' + @queued_counters + N'{}'", before.replace('\'', "''"), after.replace('\'', "''"))
+    format!(
+        "{} + @queued_counters + {}",
+        crate::sql_parameter::nested_sql(before),
+        crate::sql_parameter::nested_sql(after)
+    )
 }

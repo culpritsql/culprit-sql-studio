@@ -44,7 +44,7 @@ impl PlanColumn {
             return Err(invalid_data());
         }
         let [SqlParameter::Text(_), SqlParameter::Integer(limit)] = parameters else { return Err(invalid_data()) };
-        let limit = usize::try_from(*limit).map_err(|_| invalid_data())?;
+        let limit = crate::row::narrow::<usize>(*limit)?;
         Ok(Some(Self { column, limit: limit.min(CollectionBudget::upper_limits().max_plan_bytes as usize) }))
     }
 

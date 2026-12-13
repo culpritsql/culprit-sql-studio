@@ -43,7 +43,7 @@ pub async fn read(
     let mut facts = Vec::new();
     if boolean(row, "state_present")? {
         let point = MssqlAzureReplicaState {
-            database_id: integer(row, "database_id")?.try_into().map_err(|_| invalid_data())?,
+            database_id: crate::row::narrow(integer(row, "database_id")?)?,
             replica_id: crate::replica::id(row, "replica_id")?.ok_or_else(invalid_data)?,
             is_local: boolean(row, "is_local")?,
             database_writable: layout.database_writable,

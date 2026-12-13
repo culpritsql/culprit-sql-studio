@@ -84,11 +84,7 @@ pub async fn collect_from<R: SqlServerSession>(
                         source.error_code.unwrap_or(culprit_model::ErrorCode::QueryFailed),
                         culprit_model::t!("provider.mssql.replication.native_unavailable"),
                     );
-                    Err(if error.code == culprit_model::ErrorCode::PermissionDenied {
-                        error.with_hint(grant_hint)
-                    } else {
-                        error
-                    })
+                    Err(crate::sources::permission_hint(error, || grant_hint))
                 } else {
                     Ok(raw
                         .observations

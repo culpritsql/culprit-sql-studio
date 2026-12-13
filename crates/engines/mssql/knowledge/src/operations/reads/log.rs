@@ -26,7 +26,7 @@ pub const TEMPDB_LAYOUT: &str = r#"SELECT /* culprit */
 
 pub async fn require_tempdb_layout<R: SqlServerSession>(io: &mut R) -> Result<()> {
     let row = one(io, TEMPDB_LAYOUT).await?;
-    let major = u32::try_from(integer(&row, "major")?).map_err(|_| invalid_data())?;
+    let major = crate::row::narrow::<u32>(integer(&row, "major")?)?;
     if !crate::instance::supports_profile(integer(&row, "edition")?, major) {
         return Err(culprit_model::Error::new(
             culprit_model::ErrorCode::Unsupported,

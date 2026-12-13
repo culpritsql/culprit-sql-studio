@@ -44,9 +44,9 @@ pub fn status() -> String {
             predicate = crate::database_identity::catalog::predicate("d")
         )
     };
-    let available = select("d.is_cdc_enabled").replace('\'', "''");
+    let available = crate::sql_parameter::nested_sql(&select("d.is_cdc_enabled"));
     crate::database_identity::catalog::bind(&format!(
-        "IF COL_LENGTH(N'sys.databases',N'is_cdc_enabled') IS NULL BEGIN {} END ELSE BEGIN EXEC sys.sp_executesql N'{available}',N'@P1 nvarchar(128),@culprit_catalog_current_id int,@culprit_catalog_current_name sysname',@P1=@P1,@culprit_catalog_current_id=@culprit_catalog_current_id,@culprit_catalog_current_name=@culprit_catalog_current_name; END",
+        "IF COL_LENGTH(N'sys.databases',N'is_cdc_enabled') IS NULL BEGIN {} END ELSE BEGIN EXEC sys.sp_executesql {available},N'@P1 nvarchar(128),@culprit_catalog_current_id int,@culprit_catalog_current_name sysname',@P1=@P1,@culprit_catalog_current_id=@culprit_catalog_current_id,@culprit_catalog_current_name=@culprit_catalog_current_name; END",
         select("NULL")
     ))
 }

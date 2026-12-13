@@ -35,7 +35,7 @@ pub struct NativeIndex {
     display_last_read: Option<String>,
 }
 pub fn decode_in(row: &NativeRow, layout: &Layout, grammar: &GrammarProfile) -> Result<NativeIndex> {
-    let narrow = |field| integer(row, field)?.try_into().map_err(|_| invalid_data());
+    let narrow = |field| crate::row::narrow(integer(row, field)?);
     let type_code = narrow("type")?;
     let parent_kind = match text(row, "parent_native_type")?.as_str() {
         "U" => MssqlIndexParentKind::Table,

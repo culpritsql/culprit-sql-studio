@@ -56,7 +56,7 @@ impl Compilation {
             identity,
             statement: DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected },
             origin: StatementOrigin::Unknown,
-            count: integer(row, "count_compiles")?.try_into().map_err(|_| invalid_data())?,
+            count: crate::row::narrow(integer(row, "count_compiles")?)?,
             avg_duration_us: crate::row::required_nonnegative_number(row, "avg_compile_duration")?,
             timings: super::decode(row)?,
             memory: memory.is_measured().then_some(memory),

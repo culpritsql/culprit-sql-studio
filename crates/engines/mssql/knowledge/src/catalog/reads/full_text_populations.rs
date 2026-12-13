@@ -186,16 +186,8 @@ impl Read {
             .iter()
             .enumerate()
             .map(|(index, row)| {
-                let number = |name| {
-                    optional_integer(row, name)?
-                        .map(|value| u32::try_from(value).map_err(|_| invalid_data()))
-                        .transpose()
-                };
-                let code = |name| {
-                    optional_signed_integer(row, name)?
-                        .map(|value| i32::try_from(value).map_err(|_| invalid_data()))
-                        .transpose()
-                };
+                let number = |name| optional_integer(row, name)?.map(crate::row::narrow::<u32>).transpose();
+                let code = |name| optional_signed_integer(row, name)?.map(crate::row::narrow::<i32>).transpose();
                 let point = MssqlFullTextPopulation {
                     context: context.clone(),
                     target: target.clone(),

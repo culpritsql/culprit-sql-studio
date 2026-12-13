@@ -14,8 +14,7 @@ pub fn columns(expression: &str, bytes_alias: &str, value_alias: &str, limit: &s
 }
 
 pub fn read(row: &NativeRow, bytes_name: &str, value_name: &str, maximum: usize) -> Result<(Payload, Option<usize>)> {
-    let bytes =
-        optional_integer(row, bytes_name)?.map(|value| value.try_into().map_err(|_| invalid_data())).transpose()?;
+    let bytes = optional_integer(row, bytes_name)?.map(crate::row::narrow).transpose()?;
     let body = Payload::read_cached(row, value_name, bytes, maximum)?;
     Ok((body, bytes))
 }

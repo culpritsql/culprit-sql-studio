@@ -39,7 +39,9 @@ const SETTINGS_COLUMNS: &str = ",DB_ID() AS selected_database_id,g.database_id,g
 // remain in the same original dispatch; no denied/hidden membership can become a known unpooled result.
 // https://learn.microsoft.com/sql/relational-databases/system-catalog-views/sys-database-service-objectives-azure-sql-database
 fn settings_query(extra_columns: &str) -> String {
-    let assignment = format!("SELECT /* culprit */ @rows=COUNT(*),@pool=MAX(native.elastic_pool_name) FROM (SELECT TOP(2) s.elastic_pool_name {MEMBERSHIP_FROM}) native").replace('\'', "''");
+    let assignment = crate::sql_parameter::nested_sql(&format!(
+        "SELECT /* culprit */ @rows=COUNT(*),@pool=MAX(native.elastic_pool_name) FROM (SELECT TOP(2) s.elastic_pool_name {MEMBERSHIP_FROM}) native"
+    ));
     let projection = identity_projection(
         &format!(",g.database_name,@culprit_membership_visibility AS elastic_pool_visibility{extra_columns}"),
         "@culprit_pool_name",
@@ -51,7 +53,7 @@ fn settings_query(extra_columns: &str) -> String {
 BEGIN TRY
  IF OBJECT_ID(N'sys.database_service_objectives') IS NOT NULL
  BEGIN
-  EXEC sys.sp_executesql N'{assignment}',N'@rows int OUTPUT,@pool nvarchar(128) OUTPUT',
+  EXEC sys.sp_executesql {assignment},N'@rows int OUTPUT,@pool nvarchar(128) OUTPUT',
    @rows=@culprit_membership_rows OUTPUT,@pool=@culprit_pool_name OUTPUT;
   IF @culprit_membership_rows=1 SET @culprit_membership_visibility=0;
  END;
