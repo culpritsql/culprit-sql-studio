@@ -174,7 +174,7 @@ impl Remedy<'_> {
             Remedy::ScanStep(step) => step.fix(cx),
             Remedy::Session => advice(session_fix(profile, &q.text)),
             Remedy::KeyLookups(i) => Fix {
-                summary: i.fix.clone(),
+                summary: i.fix.to_string(),
                 sql: i.fix_sql.clone().map(culprit_model::SuggestedSql::advice),
                 cost: None,
             },

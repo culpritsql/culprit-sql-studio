@@ -4,6 +4,7 @@ use culprit_model::dialect::GrammarProfile;
 use culprit_model::plan::view::PlanView as PresentedPlanView;
 use culprit_model::plan::{NativePlanFacts, NodeKind, PlanNode, PlanRuleId, PlanWire, SCAN_ROWS};
 use culprit_model::{Result, Severity, t};
+use culprit_model::{i18n::Message, message};
 use culprit_plans::insights::{PlanInsight, PlanInsights};
 
 pub fn store_presentation<F: NativePlanFacts>(
@@ -47,18 +48,18 @@ pub fn compose_plan_insights<F: NativePlanFacts>(
     downgrade_rules: &[PlanRuleId],
 ) -> PlanInsights {
     let context = if history {
-        Some(t!("view.plan_advice.context.history"))
+        Some(message!("view.plan_advice.context.history"))
     } else if !material && !items.is_empty() {
-        Some(t!("view.plan_advice.context.not_material"))
+        Some(message!("view.plan_advice.context.not_material"))
     } else {
         None
     };
     for i in &mut items {
-        if history || !material {
+        if let Some(context) = &context {
             i.scan_context = Some(true);
             i.severity = Severity::Low;
             i.fix_sql = None;
-            i.fix = format!("{} {}", context.as_deref().unwrap_or_default(), i.fix);
+            i.fix = Message::prepend_paragraph(context.clone(), i.fix.message()).into();
         }
         if downgrade_rules.contains(&i.rule) {
             i.severity = Severity::Low;
@@ -67,7 +68,10 @@ pub fn compose_plan_insights<F: NativePlanFacts>(
     }
     let growth = growth_note(plan);
     let notes: Vec<_> =
-        [culprit_plans::insights::coverage_note_in(portable), context, growth].into_iter().flatten().collect();
+        [culprit_plans::insights::coverage_note_in(portable), context.map(|message| message.render()), growth]
+            .into_iter()
+            .flatten()
+            .collect();
     let note = (!notes.is_empty()).then(|| notes.join(" "));
     PlanInsights { scan_context: Some(true), items, note }
 }

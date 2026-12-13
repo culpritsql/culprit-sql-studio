@@ -117,7 +117,7 @@ pub(super) fn key_lookups(cx: &Cx) -> Vec<Draft> {
             index = &index_name
         );
         if let Some(parameterized) = parameters::LookupWork::from_plan(cx, n) {
-            parameterized.enrich(&mut d);
+            d = parameterized.enrich(d);
         }
         out.push(d);
     }

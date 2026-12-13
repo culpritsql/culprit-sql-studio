@@ -438,10 +438,10 @@ impl<'a> LookupWork<'a> {
         Some(Self { parameter: access.parameter, join, lookup, estimated, actual, executions, logical_reads })
     }
 
-    pub(super) fn enrich(self, draft: &mut Draft) {
+    pub(super) fn enrich(self, mut draft: Draft) -> Draft {
         // Equal values can qualify a measured work comparison, but cannot acquire parameter-change advice.
         if self.parameter.integer_values_equal != Some(false) {
-            return;
+            return draft;
         }
         draft.nodes.push(self.join.id);
         draft.detail = Message::paragraph(vec![
@@ -457,8 +457,9 @@ impl<'a> LookupWork<'a> {
             ),
             message!("insight.parameter_lookup.limit"),
         ]);
-        draft.fix = message!("insight.parameter_lookup.fix", covering = &draft.fix);
+        draft.fix = message!("insight.parameter_lookup.fix", covering = draft.fix);
         draft.verify = message!("insight.parameter_lookup.verify");
+        draft
     }
 }
 
