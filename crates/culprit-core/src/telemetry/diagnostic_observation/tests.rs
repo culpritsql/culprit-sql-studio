@@ -680,6 +680,29 @@ fn focus_frame(
 }
 
 #[test]
+fn an_empty_focused_checkpoint_requires_a_valid_clock_and_the_current_controller() {
+    let first = observe(&frame(1, vec![actor()], true), None);
+    let (source, input, _) = focus_frame(
+        first.focuses[0].1.page_wait().unwrap().clone(),
+        PageWaitRequestState::Missing,
+        PageWaitRelation::Unqualified,
+        vec![],
+    );
+    let mut previous = first.checkpoint;
+    previous.episodes.clear();
+    let analyze = |checkpoint: &DiagnosticCheckpoint, at: &str| {
+        analyze_diagnostic_page_wait(&source, &input, &[], checkpoint, at, None)
+    };
+    let valid_at = "2020-01-01T01:00:00Z";
+    let update = analyze(&previous, valid_at).unwrap();
+    assert!(update.revisions.is_empty());
+    assert_eq!(update.checkpoint.input, input);
+    assert!(analyze(&previous, "not-a-clock").is_err());
+    previous.controller_version += 1;
+    assert!(analyze(&previous, valid_at).is_err());
+}
+
+#[test]
 fn a_focused_missing_actor_preserves_the_original_incident_and_records_an_unresolved_history() {
     let first = observe(&frame(1, vec![actor()], true), None);
     let focused = focus_frame(
