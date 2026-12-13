@@ -5718,6 +5718,8 @@ class SemanticBoundaryTests(unittest.TestCase):
              "const READ: CatalogRead = CatalogRead::CheckConstraints",
              "const READ: CatalogRead = CatalogRead::Other"),
             (workspace + "mssql/catalog.rs", "self.0.open_catalog(read", "self.0.unused(read"),
+            (workspace + "mssql/catalog.rs", "bind_catalog_capture(native, request, read)",
+             "bind_catalog_capture(native, request, read, map_work)"),
             (workspace + "mssql.rs", "self.catalog_source(read", "self.unused(read"),
             ("crates/culprit-workspace/src/registry.rs", "mssql::recipes::declarations()",
              "empty_catalog()"),
@@ -5746,6 +5748,15 @@ class SemanticBoundaryTests(unittest.TestCase):
              "Constructor::Frozen(MssqlFrozenKind::Other)"),
             (host, "self.current_work_source(&request", "self.other_source(&request"),
             (host, "self.0.open_current_work(", "self.0.unused("),
+            (host, "bind_current_work_capture(reader, request)", "bind_current_work_capture(reader, request, map_work)"),
+            (projection, "Work = SourceReadMetrics", "Work = OtherMetrics"),
+            (projection, "request: &CollectionRequest,", "request: &CollectionRequest, map_work: fn(OtherMetrics),"),
+            (projection, "BoundFrozenReader::new(reader, bind_current_work_read)",
+             "BoundFrozenReader::new(other, bind_current_work_read)"),
+            (projection, "BoundFrozenReader::new(reader, bind_current_work_read)",
+             "{BoundFrozenReader::new(reader, bind_current_work_read); BoundFrozenReader::new(other, bind_other)}"),
+            (projection, "BoundFrozenReader::new(reader, bind_current_work_read)",
+             "BoundFrozenReader::new(reader, bind_current_work_read, |work| map_work(work))"),
             (native + "telemetry/mod.rs", "current_request_work::open as open_current_work",
              "other::open as open_current_work"),
             (native + "telemetry/current_request_work.rs", "Reader::new(reader, origin)", "Reader::new(other, origin)"),
@@ -5781,6 +5792,7 @@ class SemanticBoundaryTests(unittest.TestCase):
              "type Frame = ExtendedEventsFrame", "type Frame = OtherFrame"),
             (projection, "let capture = bind_extended_events(frame)", "let capture = bind_other(frame)"),
             (projection, "Ok(capture)", "Ok(other)"),
+            (projection, "Ok(capture)\n        })", "Ok(capture)\n        }, map_work)"),
             (projection, "dataset: SnapshotDataset::NativeFailures", "dataset: SnapshotDataset::Other"),
         ))
 
@@ -5799,6 +5811,7 @@ class SemanticBoundaryTests(unittest.TestCase):
             ("crates/engines/mssql/knowledge/src/operations/reads/cleanup.rs",
              "type Frame = CleanupRead", "type Frame = OtherFrame"),
             (projection, "|read, _| bind_cleanup(read)", "|read, _| bind_cleanup(other)"),
+            (projection, "|read, _| bind_cleanup(read)", "|read, _| bind_cleanup(read), map_work"),
             (projection, "dataset: SnapshotDataset::Cleanup", "dataset: SnapshotDataset::Other"),
         ))
 
@@ -5883,14 +5896,20 @@ class SemanticBoundaryTests(unittest.TestCase):
         def datasets():
             return BOUNDARIES.installed_streamed_datasets(root, "mssql", rust, "cache")
         self.assertIn("RetainedPlans", datasets())
-        for path, old in ((native, "retained_definitions::RetainedPlans"), (native, "reader!(RetainedPlans)"),
-                          (host, "CacheBinding::admit"), (host, "binding.bind(reader, request)")):
+        for path, old, new in (
+            (native, "retained_definitions::RetainedPlans", "unused"),
+            (native, "reader!(RetainedPlans)", "unused"),
+            (host, "CacheBinding::admit", "OtherBinding::admit"),
+            (host, "CacheBinding::admit(request, read)", "CacheBinding::admit(request, read, map_work)"),
+            (host, "binding.bind(reader, request)", "other.bind(reader, request)"),
+            (host, "binding.bind(reader, request)", "binding.bind(reader, request, map_work)"),
+        ):
             with self.subTest(path=path, old=old):
                 unmodified = rust.read
                 original = unmodified(path)
                 self.assertIn(old, original.code)
                 def modified(candidate):
-                    return original._replace(code=original.code.replace(old, "unused")) if candidate == path else unmodified(candidate)
+                    return original._replace(code=original.code.replace(old, new)) if candidate == path else unmodified(candidate)
                 with patch.object(rust, "read", side_effect=modified):
                     self.assertNotIn("RetainedPlans", datasets())
 

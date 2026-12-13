@@ -1,5 +1,6 @@
 //! Failure-only private receipts. Diagnostics use existing accounting and never issue a replacement read.
 use super::*;
+use culprit_protocol::read_metrics::ClientReadMetrics;
 
 pub(super) fn save_open_failure(
     fixture: &OwnedSourceFixture,

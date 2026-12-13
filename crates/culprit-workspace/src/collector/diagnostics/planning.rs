@@ -49,7 +49,8 @@ pub(super) fn qualify_questions(
                     continue;
                 }
                 if let Some(selector) = episode.signal.recorded_execution_selector()
-                    && episode.scope.recorded_execution_selector().as_ref() == Some(&selector)
+                    && culprit_core::telemetry::RecordedExecutionFocus::selector_for_scope(&episode.scope).as_ref()
+                        == Some(&selector)
                     && let Some(recipe) = recipes.iter().find(|recipe| {
                         recipe.purpose == RecipePurpose::Investigation
                             && recipe.selector == selector
