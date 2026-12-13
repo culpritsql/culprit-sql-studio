@@ -158,3 +158,6 @@ impl<'a> WaitIntervals<'a> {
         Ok(intervals)
     }
 }
+
+#[cfg(test)]
+mod tests;

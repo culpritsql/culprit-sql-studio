@@ -229,6 +229,23 @@ mod tests {
     use super::*;
     use culprit_model::{EngineId, EngineOwners, EngineRefusal, OwnerVisitor, OwnerWalkResult};
 
+    use culprit_model::{CaptureIdentity, CaptureRevision};
+
+    pub(super) fn receipt(observation: &str, owner: &str, epoch: &str, sequence: &str) -> DiagnosticCaptureRef {
+        DiagnosticCaptureRef {
+            capture: CaptureIdentity {
+                observation_id: observation.into(),
+                revision: Some(CaptureRevision {
+                    outbox_id: owner.into(),
+                    owner_epoch: epoch.into(),
+                    sequence: sequence.into(),
+                }),
+            },
+            source_scope_id: "a".repeat(64),
+            manifest_sha256: "b".repeat(64),
+        }
+    }
+
     struct NestedRow(u16);
 
     impl EngineOwners<EngineId> for NestedRow {
