@@ -42,21 +42,21 @@ impl ClientReadMetrics {
     }
 }
 
-pub fn valid_client_work(connection: Option<&ReadConnectionWork>, templates: &[ReadQueryMetrics]) -> bool {
+fn valid_client_work(connection: Option<&ReadConnectionWork>, templates: &[ReadQueryMetrics]) -> bool {
     connection.is_none_or(ReadConnectionWork::is_valid) && valid_read_templates(templates)
 }
 
-pub fn client_task_count(active_tasks: u32, untracked_tasks: u32, templates: &[ReadQueryMetrics]) -> u64 {
+fn client_task_count(active_tasks: u32, untracked_tasks: u32, templates: &[ReadQueryMetrics]) -> u64 {
     u64::from(active_tasks)
         + u64::from(untracked_tasks)
         + templates.iter().map(|template| u64::from(template.completed_tasks)).sum::<u64>()
 }
 
-pub fn client_charged_bytes(templates: &[ReadQueryMetrics]) -> Option<u64> {
+fn client_charged_bytes(templates: &[ReadQueryMetrics]) -> Option<u64> {
     templates.iter().try_fold(0u64, |sum, template| sum.checked_add(template.charged_value_bytes.parse().ok()?))
 }
 
-pub fn client_is_settled(
+fn client_is_settled(
     connection: Option<&ReadConnectionWork>,
     active_tasks: u32,
     untracked_tasks: u32,
@@ -69,7 +69,7 @@ pub fn client_is_settled(
 }
 
 /// A cost receipt must describe real, finished work. Native settlement is checked by its owner.
-pub fn client_cost_fits(
+fn client_cost_fits(
     connection: Option<&ReadConnectionWork>,
     active_tasks: u32,
     untracked_tasks: u32,
@@ -98,7 +98,7 @@ pub fn restrict_read_templates(templates: &[ReadQueryMetrics]) -> Vec<ReadQueryM
         .collect()
 }
 
-pub fn has_unconfirmed_client_work(
+pub(crate) fn has_unconfirmed_client_work(
     connection: Option<&ReadConnectionWork>,
     active_tasks: u32,
     templates: &[ReadQueryMetrics],
@@ -164,6 +164,18 @@ impl<Native> From<ClientReadMetrics> for ReadWorkMetrics<Native> {
             templates: metrics.templates,
             native_session_work: None,
         }
+    }
+}
+
+impl<Native> ReadWorkMetrics<Native> {
+    pub fn task_count(&self) -> u64 {
+        client_task_count(self.active_tasks, self.untracked_tasks, &self.templates)
+    }
+    pub fn charged_bytes(&self) -> Option<u64> {
+        client_charged_bytes(&self.templates)
+    }
+    pub fn client_is_settled(&self) -> bool {
+        client_is_settled(self.connection_work.as_deref(), self.active_tasks, self.untracked_tasks, &self.templates)
     }
 }
 

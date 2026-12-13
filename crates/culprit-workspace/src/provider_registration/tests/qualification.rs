@@ -269,7 +269,7 @@ fn unobserved_or_foreign_native_session_work_cannot_replace_native_cost_measurem
 
     // 1. Valid Quiescent unobserved/unqualified native_session_work (interval: None, issue: NativeScopeUnqualified)
     //    carries zero measured native cost and must NOT satisfy verify_cost.
-    let unobserved = NativeSessionReadWork::mssql(MssqlSessionReadWork {
+    let unobserved = NativeSessionReadWork::from(MssqlSessionReadWork {
         qualification_work: None,
         settlement: NativeReadSettlement::Quiescent,
         issue: Some(NativeReadWorkIssue::NativeScopeUnqualified),

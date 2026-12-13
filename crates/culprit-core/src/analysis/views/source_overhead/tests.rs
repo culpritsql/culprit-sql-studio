@@ -280,7 +280,7 @@ fn native_evidence() -> SourceOverheadEvidence {
         database_writable: Some(true),
     };
     input.read_metrics.as_mut().unwrap().native_session_work =
-        Some(Box::new(crate::telemetry::NativeSessionReadWork::mssql(MssqlSessionReadWork {
+        Some(Box::new(crate::telemetry::NativeSessionReadWork::from(MssqlSessionReadWork {
             qualification_work: None,
             settlement: NativeReadSettlement::Quiescent,
             issue: None,

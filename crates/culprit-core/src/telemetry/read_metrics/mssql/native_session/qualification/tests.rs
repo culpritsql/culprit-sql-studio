@@ -1,4 +1,4 @@
-use super::{MssqlQualificationReadWork, NativeReadSettlement, ReadPhaseAccounting, tasks};
+use super::super::{MssqlQualificationReadWork, NativeReadSettlement, ReadPhaseAccounting};
 use crate::telemetry::NativeSessionReadWork;
 use crate::telemetry::ReadWorkMetrics;
 use culprit_model::plan::{DefinitionPayload, digest};
@@ -80,7 +80,7 @@ fn paid_phases_preserve_real_setup_and_original_native_identity_without_measurin
     let recovered: MssqlQualificationReadWork = serde_json::from_slice(&serde_json::to_vec(&paid).unwrap()).unwrap();
     assert_eq!(recovered, paid);
     assert_eq!(paid.preparation.queries, 2);
-    assert_eq!(tasks(&paid.preparation.session_setup), 1);
+    assert_eq!(paid.preparation.session_setup.task_count(), 1);
     assert!(paid.preparation.session_setup.native_session_work.is_none());
     assert_eq!(
         paid.preparation.metrics.native_session_work.as_deref().unwrap().settlement(),
@@ -159,7 +159,7 @@ fn missing_foreign_reused_or_unsettled_phase_proof_never_covers_the_original_win
 }
 #[test]
 fn nested_qualification_is_rejected_before_recursive_validation() {
-    let (_, mut paid) = proof();
+    let (source, mut paid) = proof();
     let nested = paid.clone();
     let crate::telemetry::NativeSessionReadWork::Engine(crate::facts::EngineFact::Mssql(
         crate::facts::MssqlFact::MssqlSessionReadWork(work),
@@ -169,6 +169,7 @@ fn nested_qualification_is_rejected_before_recursive_validation() {
     };
     work.qualification_work = Some(Box::new(nested));
     assert!(!paid.is_valid());
+    assert!(!paid.covers_source(&source, 9));
 }
 #[test]
 fn public_summary_keeps_only_opaque_receipt_and_existing_numerical_allowlist() {
@@ -218,4 +219,26 @@ fn malformed_and_oversized_auxiliary_metrics_do_not_expand_native_evidence_limit
     };
     work.qualification_work = Some(Box::new(paid));
     assert!(!source.is_valid());
+}
+
+#[test]
+fn setup_metrics_never_claim_native_cost_or_hide_unconfirmed_cancellation() {
+    let (source, paid) = proof();
+    for preparation in [true, false] {
+        let mut altered = paid.clone();
+        let phase = if preparation { &mut altered.preparation } else { &mut altered.observer };
+        phase.session_setup.native_session_work = phase.metrics.native_session_work.clone();
+        assert!(!altered.is_valid());
+        assert!(!altered.covers_source(&source, 9));
+
+        let mut cancelled = paid.clone();
+        let phase = if preparation { &mut cancelled.preparation } else { &mut cancelled.observer };
+        let row = &mut phase.session_setup.templates[0];
+        row.failures = 1;
+        row.cancellations = 1;
+        row.unconfirmed_cancellations = 1;
+        assert!(phase.session_setup.has_unconfirmed_work());
+        assert!(cancelled.is_valid());
+        assert!(!cancelled.covers_source(&source, 9));
+    }
 }

@@ -178,7 +178,7 @@ pub type MssqlFact = culprit_mssql::facts::MssqlFact<
     CapturedOperationalRead,
     crate::Observation,
     CapturedQueryHistoryRead,
-    MssqlQualificationReadWork,
+    NativeSessionReadWork,
 >;
 
 impl culprit_mssql::facts::snapshot::SnapshotSample for crate::Observation {
