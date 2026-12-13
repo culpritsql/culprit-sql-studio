@@ -1,6 +1,6 @@
 use crate::analysis::views::replication::render;
 use crate::telemetry::*;
-use culprit_check_kit::replication::{ReplicationCondition, ReplicationEntry};
+use culprit_model::replication::{ReplicationCondition, ReplicationEntry};
 use culprit_model::{MeasurementScope, t};
 use culprit_mssql::replication::samples::Sample;
 use culprit_mssql::replication::samples::{

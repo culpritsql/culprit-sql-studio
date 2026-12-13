@@ -10,7 +10,6 @@ pub use mssql::page_wait_report;
 pub mod provider_acquisition_report;
 pub mod query_runtime_report;
 pub mod query_wait_report;
-pub mod replication_report;
 pub mod retained_failure_report;
 pub mod sections;
 pub mod source_overhead_report;

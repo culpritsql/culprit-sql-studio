@@ -233,8 +233,8 @@ pub fn database_conditions(
     suspended: Option<bool>,
     state: Option<u8>,
     connected: Option<u8>,
-) -> Vec<culprit_check_kit::replication::ReplicationCondition> {
-    use culprit_check_kit::replication::ReplicationCondition;
+) -> Vec<culprit_model::replication::ReplicationCondition> {
+    use culprit_model::replication::ReplicationCondition;
     let mut conditions = Vec::new();
     if suspended == Some(true) {
         conditions.push(ReplicationCondition::MovementSuspended);
@@ -248,8 +248,8 @@ pub fn database_conditions(
     conditions
 }
 
-pub fn geo_conditions(state: Option<u8>) -> Vec<culprit_check_kit::replication::ReplicationCondition> {
-    use culprit_check_kit::replication::ReplicationCondition;
+pub fn geo_conditions(state: Option<u8>) -> Vec<culprit_model::replication::ReplicationCondition> {
+    use culprit_model::replication::ReplicationCondition;
     if state == Some(4) { vec![ReplicationCondition::MovementSuspended] } else { Vec::new() }
 }
 

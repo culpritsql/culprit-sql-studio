@@ -21,6 +21,10 @@ impl Kind {
         }
     }
 
+    pub(super) fn declared(source: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|reader| reader.source() == source)
+    }
+
     pub fn source(self) -> &'static str {
         native_source(self.holder())
     }
@@ -302,7 +306,7 @@ fn activity(
 }
 pub fn decode(row: &impl NativeRow) -> Result<RetentionObservation> {
     let source = text(row, "native_source")?;
-    let holder = Kind::ALL.into_iter().find(|kind| kind.source() == source).ok_or_else(invalid)?.holder();
+    let holder = Kind::declared(source).ok_or_else(invalid)?.holder();
     let values: BTreeMap<String, Value> = serde_json::from_str(text(row, "native_values")?).map_err(|_| invalid())?;
     let native_id = required(&values, "native_id")?;
     let session = session(&values, holder, &native_id)?;

@@ -45,7 +45,7 @@ pub fn explain_read(
     source: &CollectionDescription,
     rows: Vec<ReplicationObservation>,
     read_complete: bool,
-) -> Result<crate::ReplicationReport> {
+) -> Result<culprit_protocol::reports::replication_report::ReplicationReport> {
     explain_read_impl(source, rows, read_complete, None)
 }
 
@@ -54,7 +54,7 @@ fn explain_read_impl(
     rows: Vec<ReplicationObservation>,
     read_complete: bool,
     roster: Option<&culprit_model::Roster>,
-) -> Result<crate::ReplicationReport> {
+) -> Result<culprit_protocol::reports::replication_report::ReplicationReport> {
     let snapshot = ReplicationSnapshot::from_source(source, rows)
         .map_err(|cause| remap_integrity(&cause, |error| locate_error!(error)))?;
     if let Some(roster) = roster {

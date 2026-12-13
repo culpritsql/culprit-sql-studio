@@ -1,7 +1,7 @@
 //! Interpret a selected replication read against its original scope and population.
 
-use culprit_check_kit::replication::ReplicationReference;
 use culprit_model::StateSourceCoverage;
+use culprit_model::replication::ReplicationReference;
 use culprit_protocol::NativeReadContext;
 
 pub mod galera;

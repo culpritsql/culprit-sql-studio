@@ -103,7 +103,7 @@ fn native_component_text_is_escaped_without_mutating_the_original_derived_report
 
 #[test]
 fn shared_output_projects_only_declared_fields_and_keeps_native_group_order() {
-    use culprit_check_kit::replication::ReplicationField;
+    use culprit_model::replication::ReplicationField;
 
     let mut report = report(GaleraCase::Queued);
     let entry = &mut report.entries[0];

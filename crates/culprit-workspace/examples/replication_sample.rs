@@ -6,8 +6,9 @@ pub mod capture_fixtures;
 
 use crate::capture_fixtures::replication::ReplicationCase;
 use crate::capture_fixtures::replication::replication_evidence;
-use culprit_core::{ReplicationReport, telemetry::*};
+use culprit_core::telemetry::*;
 use culprit_model::{coverage::StateSourceCoverage, error_detail::DeliveryProblem};
+use culprit_protocol::reports::replication_report::ReplicationReport;
 use std::{collections::BTreeMap, path::PathBuf};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {

@@ -13,6 +13,7 @@ pub mod drift;
 pub mod history_diff;
 pub mod jobs;
 pub mod maintenance;
+pub mod replication;
 pub mod session_census;
 pub mod source_overhead;
 pub mod wait_counters;
