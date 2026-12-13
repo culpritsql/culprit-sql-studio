@@ -2,10 +2,7 @@
 use super::*;
 use crate::{
     read::ReadResult,
-    resources::{
-        pool::test_support::settings_member,
-        test_support::{FakeRead, replace},
-    },
+    resources::{pool::test_support::settings_member, test_support::replace},
     value::{Rec, Val},
 };
 pub(super) const BEFORE: &str = "2020-01-01T06:00:00Z";
@@ -182,7 +179,8 @@ pub fn pool_operational_fixture(
     let subject = pool_subject();
     let budget = bounded_budget(&CollectionBudget { max_queries: total, ..Default::default() });
     let queries = ReadSession::budget_after_setup(budget.clone()).unwrap().max_queries;
-    let mut reader = FakeRead::new(replies()).with_generation(1).with_query_limit(queries);
+    let mut reader =
+        crate::resources::test_support::FakeRead::new(replies()).with_generation(1).with_query_limit(queries);
     reader.shutdown = shutdown;
     Ok((subject, budget, crate::read::scripted::with_reader("fixture.invalid", 1433, reader)?))
 }

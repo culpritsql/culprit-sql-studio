@@ -37,7 +37,7 @@ pub(crate) fn reader(replies: Vec<ReadResult<Vec<Rec>>>) -> ActivityReader<FakeR
     ActivityReader::new(
         FakeRead::new(replies),
         ReadOptions {
-            budget: crate::task_space::bounded_budget(&CollectionBudget::default()),
+            budget: culprit_mssql_knowledge::scan::areas::task_space::bounded_budget(&CollectionBudget::default()),
             identity: IdentityDetail::AzureDatabase,
         },
         "fixture.invalid".into(),

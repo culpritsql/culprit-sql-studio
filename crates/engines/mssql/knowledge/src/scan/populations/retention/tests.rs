@@ -1,11 +1,12 @@
 //! Native workload-retention budget tests. Composed population-snapshot retention runs in
 //! `culprit-workspace::registry::mssql::scan::populations`.
 use super::*;
+use culprit_protocol::CollectionStop;
 
 #[test]
 fn retained_workloads_share_one_budget_and_bounded_serialization_stops_without_building_an_output_buffer() {
-    let workload = crate::workload::demo_workload();
-    let statements: std::collections::HashMap<String, crate::query_store::costs::CompilationStatement> =
+    let workload = crate::scan::tests::workload_with(Some(culprit_model::WorkloadKind::IntervalHistory));
+    let statements: std::collections::HashMap<String, crate::query_store::reads::statement::CompilationStatement> =
         Default::default();
     let bytes = serialized_size(&(&workload, &statements), MAX_RETAINED_WORKLOAD_BYTES).unwrap();
     let mut budget = WorkloadBudget { remaining: bytes, exhausted: false };

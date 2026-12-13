@@ -1,364 +1,50 @@
-//! Signals beyond time and reads: failed and cancelled runs, compile time and log volume per query (Query Store);
-//! storage latency per file, logins, availability replicas; lock and latch waits per index; constraints SQL Server
-//! doesn't trust. Reads use owned native sessions; a source failure becomes a note.
-
-use std::collections::HashMap;
-
-use crate::pressure::PressureReading;
-use culprit_model::NativeQueryIdentity;
-#[cfg(test)]
-use culprit_model::SignalScope;
-use culprit_model::{Coverage, WorkloadKind, catalog::Setting, resources::Signal};
-#[cfg(test)]
-pub(crate) use culprit_mssql_knowledge::resources::scan_pressure::signals::{
-    compile_signals, connection_reuse_signals,
-};
-use culprit_mssql_knowledge::workload_advice::QueryStoreScope;
-
-use crate::probe::Probe;
+//! Scripted scan observations use the same settlement and publication path as production.
 use crate::query_store::Reader;
 use crate::query_store::costs::Compilation;
 use crate::read::NativeRead;
 use crate::sources;
-use culprit_mssql_knowledge::catalog::projection::{ProjectedIndex, ProjectedTable};
+use culprit_model::resources::Signal;
+use culprit_model::{Coverage, NativeQueryIdentity, WorkloadKind};
+use culprit_mssql_knowledge::catalog::projection::ProjectedTable;
 use culprit_mssql_knowledge::query_store::compilation::capture::CompilationRead as CompilationInventory;
+use culprit_mssql_knowledge::scan::signals::{
+    CompilationRead, QueryParticipant, attach_table_metadata, participant_hashes, read_compilations,
+};
 use culprit_mssql_knowledge::scan_workload::QueryStat;
+use culprit_mssql_knowledge::workload_advice::QueryStoreScope;
+use std::collections::HashMap;
 
-#[cfg(test)]
-#[path = "signals/compilation_tests.rs"]
-mod compilation_tests;
-
-/// Each original workload keeps its native query incarnation and runtime population. Borrowing participants
-/// avoids a pooled workload and permits one independent native acquisition for every selected population.
-pub(crate) struct QueryParticipant<'a> {
-    pub query: &'a mut QueryStat,
-    pub identity: Option<&'a NativeQueryIdentity>,
-    pub compilation_statement: Option<&'a crate::query_store::costs::CompilationStatement>,
-    pub kind: Option<WorkloadKind>,
-    pub runtime_scope: QueryStoreScope,
-}
-
-pub(crate) struct SignalInputs<'a> {
-    pub tables: &'a mut [ProjectedTable],
-    pub indexes: &'a mut [ProjectedIndex],
-    pub settings: &'a mut Vec<Setting>,
-    pub pressure: &'a mut Option<PressureReading>,
-}
-
-pub(crate) struct SignalReads {
-    pub compilation: Option<CompilationInventory>,
-    pub coverage: [Coverage; 3],
-}
-
-pub(crate) async fn collect(
-    client: &mut impl NativeRead,
-    provider: &crate::MssqlProvider,
-    probe: &Probe,
-    participants: &mut [QueryParticipant<'_>],
-    compilation: CompilationRead,
-    inputs: SignalInputs<'_>,
-) -> SignalReads {
-    let SignalInputs { tables, indexes, settings, pressure } = inputs;
-    let pool = provider.pool.clone();
-    let mut coverage = Coverage::default();
-    let compilation = if participants.iter().any(|participant| participant.kind == Some(WorkloadKind::IntervalHistory))
-    {
-        let captured =
-            compilation.attach(&mut pressure.get_or_insert_with(PressureReading::default).base, &mut coverage);
-        for participant in
-            participants.iter_mut().filter(|participant| participant.kind == Some(WorkloadKind::IntervalHistory))
-        {
-            let query = &mut participant.query;
-            if let Some(width) = query.plan.as_ref().and_then(|plan| plan.output_row_bytes()) {
-                query.costs.get_or_insert_with(Default::default).measurements.row_bytes = Some(width);
-            }
-        }
-        captured
-    } else {
-        None
-    };
-    let index_coverage = if probe.can_read_dmvs() {
-        crate::index_operations::collect(pool.clone(), probe, tables, indexes).await
-    } else {
-        Coverage::default()
-    };
-    attach_table_metadata(client, tables, &mut coverage).await;
-    let counters = pressure.get_or_insert_with(PressureReading::default);
-    if probe.can_read_dmvs() {
-        // These native hash selectors collect shared cache candidates once. They do not assign grants or requests
-        // to a Query Store population, even when that population contains the same statement hash.
-        let hashes = participant_hashes(participants);
-        if let Some(grants) = crate::grants::collect_application(provider, probe, &mut coverage, &hashes).await {
-            counters.grants.push(grants);
-        }
-        let azure = probe.is_azure_sql_database();
-        let files = files(pool.clone(), azure).await.map_err(|error| {
-            if error.code == culprit_model::ErrorCode::PermissionDenied {
-                error.with_hint(probe.grant_hint())
-            } else {
-                error
-            }
-        });
-        if let Some(files) = coverage.read_rows(&sources::FILE_LATENCY, files) {
-            counters.base.files = files;
-        }
-    }
-    let replication = crate::replication::collect(pool, probe, settings, pressure).await;
-    SignalReads { compilation, coverage: [index_coverage, replication, coverage] }
-}
-
-fn participant_hashes(participants: &[QueryParticipant<'_>]) -> Vec<String> {
-    participants
-        .iter()
-        .filter_map(|participant| participant.query.query_hash.clone())
-        .collect::<std::collections::BTreeSet<_>>()
-        .into_iter()
-        .collect()
-}
-
-// ── per query ──────────────────────────────────────────────────────────────────────────────────────
-
-#[derive(Default)]
-pub(crate) struct CompilationRead {
+struct ObservedCompilations {
     signals: Vec<Signal>,
     snapshot: Option<CompilationInventory>,
-    coverage: Coverage,
 }
 
-impl CompilationRead {
-    pub(crate) fn attach(
-        self,
-        pressure: &mut culprit_model::resources::Pressure,
-        coverage: &mut Coverage,
-    ) -> Option<CompilationInventory> {
-        pressure.signals.extend(self.signals);
-        coverage.merge(self.coverage);
-        self.snapshot
-    }
-
-    pub(crate) fn failed(error: &culprit_model::Error) -> Self {
-        let mut coverage = Coverage::default();
-        coverage.source_failed(&sources::QUERY_COMPILATION, error);
-        Self { coverage, ..Default::default() }
-    }
+fn observed(read: CompilationRead, coverage: &mut Coverage) -> ObservedCompilations {
+    let mut pressure = culprit_model::resources::Pressure::default();
+    let snapshot = read.attach(&mut pressure, coverage);
+    ObservedCompilations { signals: pressure.signals, snapshot }
 }
 
-pub(crate) struct PendingCompilationRead {
-    observed_from: String,
-    observed_until: String,
-    compilations: culprit_model::Result<Vec<Compilation>>,
-    database: culprit_model::Result<Vec<Signal>>,
-}
-
-/// The workload owner must complete its final authority check and close before it publishes this pending read.
-pub(crate) async fn read_compilations<R: NativeRead>(
-    reader: &mut Reader<R>,
-    participants: &[QueryParticipant<'_>],
-) -> PendingCompilationRead {
-    let observed_from = chrono::Utc::now().to_rfc3339();
-    let ids: Vec<String> = participants
-        .iter()
-        .filter(|participant| participant.kind == Some(WorkloadKind::IntervalHistory))
-        .map(|participant| participant.query.id.clone())
-        .collect::<std::collections::BTreeSet<_>>()
-        .into_iter()
-        .collect();
-    let compilations = reader.compilations(&ids).await;
-    let database = match &compilations {
-        Err(error) if crate::read::stops_remaining_reads(error) => Err(error.clone()),
-        _ => reader.database_compiles().await,
-    };
-    let observed_until = chrono::Utc::now().to_rfc3339();
-    PendingCompilationRead { observed_from, observed_until, compilations, database }
-}
-
-impl PendingCompilationRead {
-    pub(crate) fn finish(
-        self,
-        window_minutes: u32,
-        participants: &mut [QueryParticipant<'_>],
-        shutdown: culprit_protocol::SourceShutdown,
-        context: Option<culprit_protocol::NativeReadContext>,
-    ) -> CompilationRead {
-        let mut coverage = Coverage::default();
-        clear_compilations(participants);
-        if shutdown == culprit_protocol::SourceShutdown::Unconfirmed {
-            coverage.source_failed(
-                &sources::QUERY_COMPILATION,
-                &culprit_protocol::CollectionStop::CancellationUnconfirmed.error(),
-            );
-            return CompilationRead { coverage, ..Default::default() };
-        }
-        let mut compilations = coverage.read(&sources::QUERY_COMPILATION, self.compilations);
-        let definitions_consistent =
-            compilations.as_mut().is_none_or(|rows| bind_compilation_statements(rows, participants));
-        let captured = compilations
-            .as_ref()
-            .map(|rows| CompilationInventory::from_readings(rows, self.observed_from, self.observed_until, context));
-        let snapshot = captured.and_then(|result| coverage.read(&sources::QUERY_COMPILATION, result));
-        let complete =
-            compilations.is_none_or(|compilations| attach_compilations(participants, compilations, window_minutes));
-        let signals = coverage.read(&sources::QUERY_COMPILATION, self.database).unwrap_or_default();
-        if !complete || !definitions_consistent {
-            coverage.partial(
-                &sources::QUERY_COMPILATION,
-                culprit_model::message!("provider.mssql.compilation.identity_unverified"),
-            );
-        }
-        CompilationRead { signals, snapshot, coverage }
-    }
-}
-
-#[cfg(test)]
 async fn collect_query_compilations<R: NativeRead>(
     mut reader: Reader<R>,
     window_minutes: u32,
     participants: &mut [QueryParticipant<'_>],
     coverage: &mut Coverage,
-) -> CompilationRead {
+) -> ObservedCompilations {
     let pending = read_compilations(&mut reader, participants).await;
     let shutdown = reader.close().await;
-    let mut read = pending.finish(window_minutes, participants, shutdown, None);
-    coverage.merge(std::mem::take(&mut read.coverage));
-    read
+    observed(pending.finish(window_minutes, participants, shutdown, None), coverage)
 }
 
-fn bind_compilation_statements(compilations: &mut [Compilation], participants: &[QueryParticipant<'_>]) -> bool {
-    let mut complete = true;
-    for compilation in compilations {
-        let identity = compilation.identity.clone();
-        let definitions = participants
-            .iter()
-            .filter(|participant| {
-                participant.kind == Some(WorkloadKind::IntervalHistory) && participant.identity == Some(&identity)
-            })
-            .map(|participant| participant.compilation_statement);
-        complete &= crate::query_store::costs::bind_statement(compilation, definitions);
-    }
-    complete
-}
+use culprit_model::SignalScope;
 
-/// Compilation history keeps its own lifetime even when runtime costs are unavailable.
-fn clear_compilations(participants: &mut [QueryParticipant<'_>]) {
-    for participant in
-        participants.iter_mut().filter(|participant| participant.kind == Some(WorkloadKind::IntervalHistory))
-    {
-        let q = &mut participant.query;
-        let mut costs = q.costs.take().unwrap_or_default();
-        costs.measurements.plan_ms = None;
-        costs.measurements.plans = None;
-        costs.compile_history = None;
-        q.costs = (!costs.is_empty()).then_some(costs);
-    }
-}
+pub(crate) use culprit_mssql_knowledge::resources::scan_pressure::signals::{
+    compile_signals, connection_reuse_signals,
+};
 
-/// Compilation history keeps its own lifetime; only the original native definition can authorize its SQL link.
-fn attach_compilations(
-    participants: &mut [QueryParticipant<'_>],
-    compilations: Vec<Compilation>,
-    window_minutes: u32,
-) -> bool {
-    let compiles = compilations.into_iter().map(|row| (row.identity.query_id.clone(), row)).collect::<HashMap<_, _>>();
-    let mut complete = true;
-    for participant in
-        participants.iter_mut().filter(|participant| participant.kind == Some(WorkloadKind::IntervalHistory))
-    {
-        let q = &mut participant.query;
-        if let Some(c) = compiles.get(&q.id)
-            && participant.identity == Some(&c.identity)
-        {
-            let mut costs = q.costs.take().unwrap_or_default();
-            let within_window = c.within_window(window_minutes);
-            costs.compile_history = Some(c.history(window_minutes));
-            if within_window && participant.runtime_scope == QueryStoreScope::Local {
-                costs.measurements.plan_ms = Some(c.total_ms());
-                costs.measurements.plans = Some(c.count as f64);
-            }
-            q.costs = Some(costs);
-        } else {
-            complete = false;
-        }
-    }
-    complete
-}
+#[path = "signals/compilation_tests.rs"]
+mod compilation_tests;
 
-/// Foreign keys and check constraints loaded or re-enabled WITH NOCHECK, or switched off. NOT FOR REPLICATION foreign
-/// keys are always untrusted and checking them can't change that, so they're left out.
-/// Active user triggers and partition range bounds per table (best-effort catalog reads).
-async fn attach_table_metadata(client: &mut impl NativeRead, tables: &mut [ProjectedTable], coverage: &mut Coverage) {
-    if tables.is_empty() {
-        return;
-    }
-    let positions: HashMap<_, _> = tables
-        .iter()
-        .enumerate()
-        .map(|(index, table)| ((table.row.schema.clone(), table.row.name.clone()), index))
-        .collect();
-    let result = crate::triggers::application(client).await;
-    if let Err(error) = &result {
-        coverage.partial(&sources::TABLES, error.message_source());
-    }
-    let Some(triggers) = coverage.read_rows(&sources::TRIGGERS, result) else { return };
-    let mut incomplete = false;
-    for trigger in triggers {
-        incomplete |= !trigger.event_metadata_complete();
-        let Some(option) = trigger.table_storage_option() else {
-            incomplete = true;
-            continue;
-        };
-        if let Some(index) = positions.get(&(trigger.parent_schema, trigger.parent_name)) {
-            tables[*index].row.storage.get_or_insert_with(Default::default).options.push(option);
-        } else {
-            incomplete = true;
-        }
-    }
-    if incomplete {
-        let error = culprit_mssql_knowledge::catalog::visibility::unavailable();
-        coverage.partial(&sources::TRIGGERS, error.message_source());
-        coverage.partial(&sources::TABLES, error.message_source());
-    }
-    let result = crate::partitions::application(client).await;
-    if let Err(error) = &result {
-        coverage.partial(&sources::TABLES, error.message_source());
-    }
-    let Some(boundaries) = coverage.read_rows(&sources::PARTITIONS, result) else { return };
-    let mut incomplete = false;
-    for boundary in boundaries {
-        let Some(option) = boundary.application_bound() else { continue };
-        let table = &boundary.definition;
-        if let Some(index) = positions.get(&(table.schema.clone(), table.table_name.clone())) {
-            tables[*index].row.storage.get_or_insert_with(Default::default).options.push(option);
-        } else {
-            incomplete = true;
-        }
-    }
-    if incomplete {
-        let error = culprit_mssql_knowledge::catalog::visibility::unavailable();
-        coverage.partial(&sources::PARTITIONS, error.message_source());
-        coverage.partial(&sources::TABLES, error.message_source());
-    }
-}
-
-// ── per server ─────────────────────────────────────────────────────────────────────────────────────
-
-async fn files(
-    pool: std::sync::Arc<crate::conn::Pool>,
-    azure: bool,
-) -> culprit_model::Result<Vec<culprit_model::resources::FileIo>> {
-    let mut reader = crate::read::ReadSession::new(pool, culprit_protocol::CollectionBudget::default());
-    let selection = if azure {
-        crate::storage_io::Selection::Database
-    } else {
-        crate::storage_io::Selection::DatabaseAndSharedTempdb
-    };
-    let rows = crate::storage_io::read(&mut reader, selection, 10_000).await;
-    if reader.close().await == culprit_protocol::SourceShutdown::Unconfirmed {
-        return Err(culprit_protocol::CollectionStop::CancellationUnconfirmed.error());
-    }
-    rows.map(|rows| crate::storage_io::display(&rows))
-}
-
-#[cfg(test)]
 pub(crate) mod tests {
     use super::*;
     use crate::{

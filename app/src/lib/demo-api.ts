@@ -1,3 +1,4 @@
+import { previewArchiveKinds } from "./archive-connection";
 import type { ApprovalRequest } from "../gen/ApprovalRequest";
 import type { ChangeEvent } from "../gen/ChangeEvent";
 import type { Changes } from "../gen/Changes";
@@ -329,6 +330,7 @@ export async function demoApi(): Promise<Api> {
   };
   return {
     kind: "demo",
+    warehouseConnectionKinds: async () => previewArchiveKinds(),
     warehouseConnections: async () => [],
     addWarehouseConnection: () => desktopOnly(t("ui.archives.desktop_only")),
     removeWarehouseConnection: () => desktopOnly(t("ui.archives.desktop_only")),

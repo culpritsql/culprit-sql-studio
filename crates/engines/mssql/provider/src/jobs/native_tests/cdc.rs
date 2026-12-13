@@ -8,7 +8,9 @@ use crate::{
 use culprit_model::Result;
 use culprit_protocol::CollectionStop;
 use culprit_read::cancellation::CollectionCancellation;
-use serde_json::{Value, json};
+use serde_json::Value;
+#[cfg(feature = "native-test-support")]
+use serde_json::json;
 use std::time::Duration;
 
 mod capture_job;

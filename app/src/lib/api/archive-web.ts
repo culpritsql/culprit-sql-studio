@@ -89,6 +89,7 @@ export async function archiveWebApi(): Promise<Api> {
     onUpdateProgress: async () => () => {},
     restartApp: readOnly,
     saveFile: downloadInBrowser,
+    warehouseConnectionKinds: readOnly,
     addWarehouseConnection: readOnly,
     removeWarehouseConnection: readOnly,
     ...createArchiveClient(requestJson),

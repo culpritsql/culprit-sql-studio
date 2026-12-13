@@ -70,3 +70,13 @@ test("artifact reads register the same owned action, carry explicit full-body op
   expect(calls[0]?.command).toBe("begin_warehouse_read"); expect(calls.some((call) => call.command === "cancel_warehouse_read")).toBe(true);
   expect(calls.some((call) => ["run_query", "test_connection", "read_file", "scan"].includes(call.command))).toBe(false);
 });
+
+test("archive setup asks the host for installed readers without opening an archive", async () => {
+  const calls: string[] = [];
+  const api = desktopWarehouses(async <T>(command: string) => {
+    calls.push(command);
+    return [["clickhouse"], ["s3"]] as T;
+  });
+  expect(await api.warehouseConnectionKinds()).toEqual({ stores: ["clickhouse"], recoveries: ["s3"] });
+  expect(calls).toEqual(["warehouse_connection_kinds"]);
+});

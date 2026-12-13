@@ -18,7 +18,10 @@ pub type CounterCapture = Box<dyn NativeFrozenCapture<Frame = CounterFrame, Work
 
 pub fn memory_failure_budget(caller: &CollectionBudget) -> CollectionBudget {
     const OBSERVATION_CLOCKS: u32 = 2;
-    ReadSession::budget_including_setup(caller, crate::memory_failures::bounded_budget(caller, OBSERVATION_CLOCKS))
+    ReadSession::budget_including_setup(
+        caller,
+        culprit_mssql_knowledge::scan::areas::memory_failures::bounded_budget(caller, OBSERVATION_CLOCKS),
+    )
 }
 pub(super) fn budget(point: CounterRead, caller: &CollectionBudget) -> CollectionBudget {
     match point {

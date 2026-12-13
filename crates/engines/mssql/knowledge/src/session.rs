@@ -121,6 +121,29 @@ pub trait SqlServerSession: Send {
     async fn close(&mut self) -> culprit_protocol::SourceShutdown;
 }
 
+/// Adapt the engine session's close fence to the lower read contract.
+struct ReadSettlement<'a, R>(&'a mut R);
+
+#[async_trait::async_trait]
+impl<R: SqlServerSession> culprit_protocol::SettledSession for ReadSettlement<'_, R> {
+    fn generation(&self) -> Option<u64> {
+        self.0.connection_generation()
+    }
+
+    async fn settle_session(&mut self) -> culprit_protocol::SourceShutdown {
+        self.0.close().await
+    }
+}
+
+pub(crate) async fn settle(reader: &mut impl SqlServerSession) -> culprit_protocol::SourceShutdown {
+    culprit_protocol::SettledSession::settle_session(&mut ReadSettlement(reader)).await
+}
+
+/// An unsettled session cannot publish evidence, even if its query already returned rows.
+pub async fn finish<T>(reader: &mut impl SqlServerSession, result: Result<T>) -> Result<T> {
+    culprit_protocol::confirm_shutdown(settle(reader).await, result)
+}
+
 const APPLICATION_ROWS: usize = 10_000;
 
 pub async fn rows<R: SqlServerSession>(reader: &mut R, sql: &str) -> Result<Vec<NativeRow>> {

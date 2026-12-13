@@ -68,6 +68,7 @@ pub fn run_app() -> std::result::Result<(), Box<dyn std::error::Error>> {
             commands::localization::set_language,
             commands::warehouses::begin_warehouse_read,
             commands::warehouses::cancel_warehouse_read,
+            commands::warehouses::warehouse_connection_kinds,
             commands::warehouses::warehouse_connections,
             commands::warehouses::add_warehouse_connection,
             commands::warehouses::remove_warehouse_connection,

@@ -3,14 +3,26 @@ import { renderToStaticMarkup } from "react-dom/server";
 import Archives from "../views/Archives";
 import { ArchiveConnectionForm } from "../views/archives/ArchiveConnectionForm";
 import { ArchiveIncident } from "../views/archives/ArchiveIncident";
+import { archiveForms, previewArchiveKinds } from "./archive-connection";
 import { archiveTimeInput, archiveUtcInput } from "./archive-time";
 import { warehouseIncidentCase } from "../test/warehouse-incidents";
 import { t } from "./i18n";
 test("archive navigation/form are independent of a native database connection and never ask for configuration JSON", () => {
   const html = renderToStaticMarkup(<Archives />); expect(html).toContain(t("ui.archives.title")); expect(html).toContain(t("ui.archives.intro"));
-  const form = renderToStaticMarkup(<ArchiveConnectionForm client={async () => { throw new Error("not invoked during render"); }} onSaved={() => {}} onCancel={() => {}} />);
+  const form = renderToStaticMarkup(<ArchiveConnectionForm forms={archiveForms(previewArchiveKinds())!} client={async () => { throw new Error("not invoked during render"); }} onSaved={() => {}} onCancel={() => {}} />);
   expect(form).toContain(t("ui.archives.warehouse_profile")); expect(form).toContain(t("ui.archives.recovery_profile"));
   expect(form).toContain(t("ui.archives.pipeline")); expect(form).not.toContain("<textarea"); expect(form).not.toContain("NewConnection");
+});
+test("archive setup exposes only fields supported by this host", () => {
+  const forms = archiveForms({ stores: ["clickhouse"], recoveries: ["s3"] })!;
+  const html = renderToStaticMarkup(<ArchiveConnectionForm forms={forms}
+    client={async () => { throw new Error("not invoked during render"); }} onSaved={() => {}} onCancel={() => {}} />);
+  expect(html).toContain(t("ui.new_connection_form.password"));
+  expect(html).toContain(t("ui.archives.expected_owner"));
+  expect(html).not.toContain('value="adx"');
+  expect(html).not.toContain('value="azure-blob"');
+  expect(html).not.toContain('name="warehouseTenant"');
+  expect(html).not.toContain('name="recoveryTenant"');
 });
 test("UTC around input rejects offset-free native labels, invalid dates and accidental local-time interpretation", () => {
   expect(archiveUtcInput("2026-11-22T10:23")).toBe("2026-11-22T10:23:00.000Z");

@@ -11,7 +11,7 @@ use crate::{
     resources::test_support::{FakeRead, replace},
     value::{Rec, Val},
 };
-use culprit_model::{DatabaseIdentity, Error, ErrorCode, SourceState, workload::RuntimePopulationMembership};
+use culprit_model::{Coverage, DatabaseIdentity, Error, ErrorCode, SourceState, workload::RuntimePopulationMembership};
 use culprit_mssql_knowledge::ID as MSSQL;
 use culprit_protocol::SourcePartition;
 

@@ -341,6 +341,7 @@ impl Fixture {
         Ok(())
     }
 
+    #[cfg(feature = "native-test-support")]
     pub fn record_observed_request_demand(&mut self, session: NativeActivityIdentity, demand: u64) -> Result<()> {
         let current = self
             .demands
