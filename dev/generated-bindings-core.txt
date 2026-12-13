@@ -8,7 +8,6 @@ ActivityReferenceCoverage.ts ActivityRequestMemoryFocusResult.ts
 ActivityWaitFocusResult.ts
 AdviceDisposition.ts AdviceFacts.ts
 ApplicationAdvice.ts AutomaticTuningOption.ts
-BlockNode.ts Blocking.ts BlockingChain.ts
 BlockingReport.ts
 CachedPlanEntry.ts CachedPlanIdentity.ts CachedPlanLimit.ts CachedPlanLimitation.ts
 CachedPlanPayload.ts CachedPlanReport.ts CachedRuntimeRead.ts CachedRuntimeReadOrigin.ts
