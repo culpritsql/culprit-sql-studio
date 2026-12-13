@@ -1,6 +1,5 @@
 //! Evaluate the optimizer's recorded index requests against the admitted scan.
 use crate::included_columns::LargeIncludes;
-use crate::optimizer_requests::lower_set;
 use crate::optimizer_requests::{Candidate, merge_candidates};
 use crate::workload_advice::TuningAdvice;
 use assessment::{Assessment, Omissions, trim_includes};
@@ -481,14 +480,7 @@ fn wanted_before_window(base: &SnapshotBase, requests: &[&MissingIndex], c: &Can
     };
     let mut latest: Option<(f64, &str)> = None;
     // Even a request below the candidate's count threshold proves that this same key was wanted more recently.
-    let same_key = requests.iter().copied().filter(|m| {
-        m.schema.eq_ignore_ascii_case(&c.schema)
-            && m.table.eq_ignore_ascii_case(&c.table)
-            && lower_set(&m.equality) == lower_set(&c.equality)
-            && m.inequality.len() == c.inequality.len()
-            && m.inequality.iter().zip(&c.inequality).all(|(a, b)| a.eq_ignore_ascii_case(b))
-    });
-    for m in c.requests.iter().chain(same_key) {
+    for m in c.activity(requests) {
         let text = m.last_used.as_deref()?;
         let at = format::epoch_seconds(text)?;
         if latest.is_none_or(|(l, _)| at > l) {

@@ -12,28 +12,38 @@ fn native_count(value: f64) -> bool {
     (0.0..=u64::MAX as f64).contains(&value) && value.fract() == 0.0
 }
 
+/// Activity can be real even below the recommendation thresholds. Replayed
+/// observations still need the same counter, cost and percentage domains as the read.
+fn observed(request: &MissingIndex) -> bool {
+    native_count(request.seeks)
+        && native_count(request.scans)
+        && request.avg_query_cost.is_finite()
+        && request.avg_query_cost >= 0.0
+        && (0.0..=100.0).contains(&request.avg_impact_pct)
+}
+
 pub struct Candidate {
     pub schema: String,
     pub table: String,
     pub equality: Vec<String>,
     pub inequality: Vec<String>,
     pub include: Vec<String>,
-    pub seeks: f64,
-    pub scans: f64,
-    pub weight: f64,
-    pub impact_pct: f64,
-    pub query_hashes: Vec<String>,
+    seeks: f64,
+    scans: f64,
+    pub(super) weight: f64,
+    pub(super) impact_pct: f64,
+    query_hashes: Vec<String>,
     /// The optimizer requests merged into this candidate, its own first.
-    pub requests: Vec<MissingIndex>,
+    pub(super) requests: Vec<MissingIndex>,
 }
 
 impl Candidate {
     fn qualify(m: &MissingIndex) -> Option<Self> {
-        if !native_count(m.seeks) || !native_count(m.scans) {
+        if !observed(m) {
             return None;
         }
         let lookups = m.seeks + m.scans;
-        if lookups < MIN_LOOKUPS || !(MIN_IMPACT_PERCENT..=100.0).contains(&m.avg_impact_pct) {
+        if lookups < MIN_LOOKUPS || m.avg_impact_pct < MIN_IMPACT_PERCENT {
             return None;
         }
         Some(Self {
@@ -71,6 +81,18 @@ impl Candidate {
             inequality: &self.inequality,
             include: &self.include,
         }
+    }
+
+    pub(super) fn activity<'a>(&'a self, requests: &'a [&'a MissingIndex]) -> impl Iterator<Item = &'a MissingIndex> {
+        let equality = lower_set(&self.equality);
+        let same_key = requests.iter().copied().filter(move |m| {
+            self.shape().targets(&m.schema, &m.table)
+                && observed(m)
+                && lower_set(&m.equality) == equality
+                && m.inequality.len() == self.inequality.len()
+                && m.inequality.iter().zip(&self.inequality).all(|(a, b)| a.eq_ignore_ascii_case(b))
+        });
+        self.requests.iter().chain(same_key)
     }
 
     pub fn keys(&self) -> Vec<String> {
@@ -116,7 +138,7 @@ pub fn merge_candidates<'a>(requests: impl IntoIterator<Item = &'a MissingIndex>
     merged
 }
 
-pub(super) fn lower_set(columns: &[String]) -> BTreeSet<String> {
+fn lower_set(columns: &[String]) -> BTreeSet<String> {
     columns.iter().map(|column| column.to_ascii_lowercase()).collect()
 }
 
@@ -245,7 +267,8 @@ mod tests {
         let quiet = MissingIndex { scans: 3.0, ..minimum.clone() };
         let small = MissingIndex { avg_impact_pct: 9.99, ..request() };
         let impossible = MissingIndex { avg_impact_pct: 101.0, ..request() };
-        let merged = merge_candidates([&minimum, &maximum, &quiet, &small, &impossible]);
+        let negative_cost = MissingIndex { avg_query_cost: -1.0, ..request() };
+        let merged = merge_candidates([&minimum, &maximum, &quiet, &small, &impossible, &negative_cost]);
         assert_eq!(merged.len(), 1);
         assert_eq!(merged[0].requests.len(), 2);
         assert_eq!(merged[0].impact_pct, 100.0);
