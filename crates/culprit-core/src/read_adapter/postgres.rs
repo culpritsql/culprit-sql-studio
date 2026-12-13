@@ -3,7 +3,7 @@
 use super::{PageBinding, SnapshotRecord};
 use crate::{Observation, ObservationBody, telemetry::*};
 use culprit_model::error::Result;
-use culprit_model::{error_detail::CollectionStop, time::SourceContinuity};
+use culprit_model::time::SourceContinuity;
 use culprit_postgres_knowledge::{
     paged_capture::{PageHeader, PageRead, PageRow},
     settings::cohort::PostgresSettingsContext,
@@ -26,14 +26,7 @@ pub fn postgres_page_dataset(read: PageRead) -> SnapshotDataset {
     }
 }
 
-pub struct PostgresPageBinding {
-    request: CollectionRequest,
-}
-impl PostgresPageBinding {
-    pub fn new(request: &CollectionRequest) -> Self {
-        Self { request: request.clone() }
-    }
-}
+pub struct PostgresPageBinding;
 
 impl<
     R: NativePagedCapture<
@@ -58,18 +51,15 @@ impl<
             ),
             None => SourceObservation::paged(snapshot),
         };
-        let description = CollectionDescription {
+        Ok(CollectionDescription {
             target: header.target.clone(),
             partition: header.partition.clone(),
             source: header.read.name().into(),
             continuity: SourceContinuity::Unverified,
             observation,
-        };
-        if let Err(mismatch) = description.matches_request(&self.request) {
-            return Err(CollectionStop::SourceChanged.error().with_diagnostic_from(&mismatch));
-        }
-        Ok(description)
+        })
     }
+
     fn record(&self, row: PageRow, header: &PageHeader, description: &CollectionDescription) -> Result<SnapshotRecord> {
         header.qualify(row)?.bind(|source, row| bind_row(row, source, header, description))
     }
