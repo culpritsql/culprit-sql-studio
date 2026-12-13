@@ -217,6 +217,11 @@ pub fn visit_scope(text: &str, visit: &mut dyn FnMut(SensitiveKind, &str)) {
     }
 }
 
+mod labels;
+mod pressure;
+pub use labels::DetachedLabels;
+pub use pressure::PressureLabels;
+
 mod recorded;
 pub use recorded::*;
 
