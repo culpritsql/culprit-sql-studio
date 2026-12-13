@@ -14,7 +14,10 @@ use crate::{
 use culprit_model::{Error, ErrorCode, Result};
 use culprit_protocol::CollectionBudget;
 
-#[derive(Clone, Copy)]
+#[cfg(test)]
+mod tests;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Recipe {
     Settings,
     Statements,
@@ -23,31 +26,58 @@ pub enum Recipe {
     Catalog(native::catalog::Kind),
     Operational(native::operational::Kind),
 }
-impl Recipe {
-    fn for_kind(kind: MysqlSnapshotKind) -> Self {
-        match kind {
-            MysqlSnapshotKind::Settings => Self::Settings,
-            MysqlSnapshotKind::StatementCounters => Self::Statements,
-            MysqlSnapshotKind::StatementDefinitions => Self::Definitions,
-            MysqlSnapshotKind::Replication => Self::Replication,
-            MysqlSnapshotKind::Catalog(kind) => Self::Catalog(kind),
-            MysqlSnapshotKind::Cleanup => Self::Operational(native::operational::Kind::Transactions),
-            MysqlSnapshotKind::Operational => Self::Operational(native::operational::Kind::Status),
-        }
-    }
-
-    pub fn snapshot_kind(self) -> MysqlSnapshotKind {
+impl MysqlSnapshotKind {
+    /// An installed dataset can use several ordered queries, each with its own completion evidence.
+    fn recipes(self) -> std::sync::Arc<[Recipe]> {
+        use native::{catalog::Kind as Catalog, operational::Kind};
         match self {
-            Self::Settings => MysqlSnapshotKind::Settings,
-            Self::Statements => MysqlSnapshotKind::StatementCounters,
-            Self::Definitions => MysqlSnapshotKind::StatementDefinitions,
-            Self::Replication => MysqlSnapshotKind::Replication,
-            Self::Catalog(kind) => MysqlSnapshotKind::Catalog(kind),
-            Self::Operational(native::operational::Kind::Transactions) => MysqlSnapshotKind::Cleanup,
-            Self::Operational(_) => MysqlSnapshotKind::Operational,
+            Self::Settings => [Recipe::Settings].into(),
+            Self::StatementCounters => [Recipe::Statements].into(),
+            Self::StatementDefinitions => [Recipe::Definitions].into(),
+            Self::Replication => [Recipe::Replication].into(),
+            Self::Catalog(Catalog::Statistics) => {
+                [Recipe::Catalog(Catalog::Statistics), Recipe::Catalog(Catalog::Histograms)].into()
+            }
+            Self::Catalog(kind) => [Recipe::Catalog(kind)].into(),
+            Self::Cleanup => [Recipe::Operational(Kind::Transactions)].into(),
+            Self::Operational => native::operational::ALL.iter().copied().map(Recipe::Operational).collect(),
         }
     }
+}
 
+impl MysqlPagedHeader {
+    pub fn sources(&self) -> impl Iterator<Item = &'static str> + '_ {
+        self.recipes.iter().map(|recipe| recipe.source())
+    }
+
+    /// The page header and driver share the original selection. Some different datasets use the same native view.
+    pub fn accepts(&self, source: &str, row: &MysqlSnapshotRow) -> bool {
+        self.database.engine == crate::ID
+            && self
+                .recipes
+                .iter()
+                .any(|recipe| recipe.source() == source && recipe.accepts(row, &self.database.database))
+    }
+}
+
+impl Recipe {
+    fn accepts(self, row: &MysqlSnapshotRow, database: &str) -> bool {
+        match (self, row) {
+            (Self::Settings, MysqlSnapshotRow::Setting(_))
+            | (Self::Replication, MysqlSnapshotRow::Replication(_))
+            | (Self::Operational(_), MysqlSnapshotRow::Operational(_)) => true,
+            (Self::Statements, MysqlSnapshotRow::StatementCounters(sample)) => {
+                crate::digest_history::matches_schema(&sample.identity, database)
+            }
+            (Self::Definitions, MysqlSnapshotRow::StatementDefinition(definition)) => {
+                crate::digest_history::matches_schema(&definition.identity, database)
+            }
+            (Self::Catalog(kind), MysqlSnapshotRow::Catalog(observed, row)) => {
+                kind == *observed && kind.owns(row.catalog(), database)
+            }
+            _ => false,
+        }
+    }
     pub fn source(self) -> &'static str {
         match self {
             Self::Settings => VariableSet::Configuration.source(),
@@ -151,7 +181,8 @@ pub struct Recheck {
 
 /// Observations, layout and budget stay together for the entire paged read. The driver owns the stream.
 pub struct PagedRead {
-    declared: Vec<Recipe>,
+    kind: MysqlSnapshotKind,
+    declared: std::sync::Arc<[Recipe]>,
     metadata: Option<Metadata>,
     layout: Option<native::statements::Layout>,
     budget: CollectionBudget,
@@ -159,15 +190,7 @@ pub struct PagedRead {
 
 impl PagedRead {
     pub fn new(kind: MysqlSnapshotKind, budget: &CollectionBudget) -> Self {
-        let recipe = Recipe::for_kind(kind);
-        let declared = if matches!(recipe, Recipe::Operational(native::operational::Kind::Status)) {
-            native::operational::ALL.iter().copied().map(Recipe::Operational).collect()
-        } else if matches!(recipe, Recipe::Catalog(native::catalog::Kind::Statistics)) {
-            vec![recipe, Recipe::Catalog(native::catalog::Kind::Histograms)]
-        } else {
-            vec![recipe]
-        };
-        Self { declared, metadata: None, layout: None, budget: budget.clone() }
+        Self { kind, declared: kind.recipes(), metadata: None, layout: None, budget: budget.clone() }
     }
 
     pub fn recipes(&self) -> &[Recipe] {
@@ -183,7 +206,7 @@ impl PagedRead {
         // their Performance Schema layout. Smaller budgets can still return raw observations.
         const CHANNEL_QUERIES: u32 = 17;
         const DIGEST_QUERIES: u32 = 24;
-        let required = match self.declared.as_slice() {
+        let required = match self.declared.as_ref() {
             [Recipe::Replication] => CHANNEL_QUERIES,
             [Recipe::Statements | Recipe::Definitions] => DIGEST_QUERIES,
             _ => return false,
@@ -228,10 +251,10 @@ impl PagedRead {
             self.layout = Some(layout);
         }
         let header = MysqlPagedHeader {
-            kind: self.declared[0].snapshot_kind(),
+            kind: self.kind,
             database: meta.connection.database.clone(),
             observed_from: meta.connection.at.clone(),
-            sources: self.declared.iter().map(|recipe| recipe.source()).collect(),
+            recipes: self.declared.clone(),
             execution: execution.map(Box::new),
             settings: acquired.then(|| MysqlSettingsFrame {
                 flavor: meta.connection.flavor,
@@ -242,7 +265,12 @@ impl PagedRead {
         Ok(header)
     }
 
+    fn require_selected(&self, recipe: Recipe) -> Result<()> {
+        self.declared.contains(&recipe).then_some(()).ok_or_else(native::invalid)
+    }
+
     pub fn statement(&self, recipe: Recipe) -> Result<Statement> {
+        self.require_selected(recipe)?;
         let meta = self.metadata()?;
         let scoped = matches!(recipe, Recipe::Statements | Recipe::Definitions | Recipe::Catalog(_))
             || matches!(recipe, Recipe::Operational(kind) if kind.database_scoped());
@@ -259,6 +287,7 @@ impl PagedRead {
         row: &Rec,
         grammar: &culprit_model::GrammarProfile,
     ) -> Result<MysqlSnapshotRow> {
+        self.require_selected(recipe)?;
         recipe.decode(row, self.metadata()?, self.layout.as_ref(), &self.budget, grammar)
     }
 

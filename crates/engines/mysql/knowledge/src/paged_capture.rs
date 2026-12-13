@@ -21,7 +21,7 @@ pub struct MysqlPagedHeader {
     pub kind: MysqlSnapshotKind,
     pub database: DatabaseIdentity,
     pub observed_from: String,
-    pub sources: Vec<&'static str>,
+    pub(crate) recipes: std::sync::Arc<[crate::reads::capture::paged::Recipe]>,
     pub execution: Option<Box<NativeReadContext>>,
     pub settings: Option<MysqlSettingsFrame>,
 }

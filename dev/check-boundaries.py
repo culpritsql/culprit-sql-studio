@@ -1883,35 +1883,45 @@ def installed_instance_datasets(engine, host, provider, catalog):
 
 
 def installed_page_datasets(root, engine, rust, host, provider, catalog):
-    """Join the installed recipe to the native page kind and the returned header through that same kind."""
+    """Credit only the snapshot kind selected, executed and validated on the same installed path."""
     prepare = rust_function_body(host, f"{engine}_capture_selection")
     if not all((
-        uses_native_collection(engine, host, catalog, "Snapshot", r"\.snapshot_kind\(\)\.dataset\(\)"),
-        re.search(r"\brequest\.selection\s*!=\s*CollectionSelection::plain_snapshot\(recipe\.snapshot_kind\(\)\.dataset\(\)\)", prepare),
-        re.search(r"\bCaptureSelection::Paged\(recipe\.snapshot_kind\(\)\)", prepare),
+        uses_native_collection(engine, host, catalog, "Snapshot", r"\.dataset\(\)"),
+        re.search(r"\bReadKind::Snapshot\(kind\)\s*=>\s*\{", prepare),
+        re.search(r"\brequest\.selection\s*!=\s*CollectionSelection::plain_snapshot\(kind\.dataset\(\)\)", prepare),
+        re.search(r"\bCaptureSelection::Paged\(kind\)", prepare),
         re.search(r"\bCaptureSelection::Paged\(kind\)\s*=>\s*\{\s*return Ok\(\w+::Paged\(paged_native_source\(connector,\s*kind,\s*budget\)\)\)", provider),
         re.search(r"\bread:\s*PagedRead::new\(kind,\s*budget\)", rust_function_body(provider, "paged_native_source")),
         re.search(r"\bPagedSnapshotDescription\s*\{\s*dataset:\s*header\.kind\.dataset\(\),", host),
+        re.search(r"if\s+!header\.accepts\(&row\.source,\s*&row\.record\)\s*\{\s*return Err\(", host),
     )):
         return {}
     page = root / "crates/engines" / engine / "knowledge/src/reads/capture/paged.rs"
     if not page.is_file():
         return {}
-    recipe = rust_function_body(mask_tokens(rust.read(page).code, literals=True), "snapshot_kind")
-    snapshot = re.search(r"\bfn snapshot_kind\(self\)\s*->\s*(\w+)", rust.read(page).code)
-    if not snapshot:
+    syntax = mask_tokens(rust.read(page).code, literals=True)
+    construction = catalog_method(syntax, "PagedRead", "new")
+    description = catalog_method(syntax, "PagedRead", "describe")
+    kind_type = re.search(r"\bfn new\(kind:\s*(\w+),", syntax)
+    if not kind_type or not all((
+        re.search(r"Self\s*\{\s*kind,\s*declared:\s*kind\.recipes\(\),", construction),
+        re.search(r"\w+PagedHeader\s*\{\s*kind:\s*self\.kind,", description),
+        re.search(r"\brecipes:\s*self\.declared\.clone\(\),", description),
+    )):
         return {}
-    kind = snapshot[1]
+    kind = kind_type[1]
     mapping = catalog_method(catalog, kind, "dataset")
-    datasets = dict(re.findall(r"\bSelf::(\w+)\s*=>\s*DatasetFields::(\w+)\s*,", mapping))
-    routes = {read: {datasets[returned]} for read, returned in re.findall(
-        rf"\bSelf::(\w+)\s*=>\s*{kind}::(\w+)\s*,", recipe
-    ) if returned in datasets}
-    if (re.search(rf"\bSelf::Catalog\((\w+)\)\s*=>\s*{kind}::Catalog\(\1\)", recipe)
+    recipes = catalog_method(syntax, kind, "recipes")
+    routes = {
+        f"{kind}::{name}": dataset
+        for name, dataset in re.findall(r"\bSelf::(\w+)\s*=>\s*DatasetFields::(\w+)\s*,", mapping)
+        if re.search(rf"\bSelf::{name}\s*=>", recipes)
+    }
+    if (re.search(r"\bSelf::Catalog\((\w+)\)\s*=>\s*\[Recipe::Catalog\(\1\)\]", recipes)
             and re.search(r"\bSelf::Catalog\((\w+)\)\s*=>\s*match \1\s*\{", mapping)):
         for kinds, dataset in re.findall(r"((?:Kind::\w+)(?:\s*\|\s*Kind::\w+)*)\s*=>\s*DatasetFields::(\w+)", mapping):
             for name in re.findall(r"Kind::(\w+)", kinds):
-                routes[name] = {dataset}
+                routes[f"{kind}::Catalog(native::catalog::Kind::{name})"] = dataset
     return routes
 
 
@@ -1939,8 +1949,7 @@ def registered_capture_datasets(root, engine, provider_files, rust):
     variants = native_dataset_bindings(host, "\n".join(binding_calls), model_syntax)
     catalog = installed_selection_catalog(root, engine, rust, host) if typed_route else ""
     instances = installed_instance_datasets(engine, host, provider, catalog) if catalog else {}
-    if catalog:
-        variants.update(installed_page_datasets(root, engine, rust, host, provider, catalog))
+    pages = installed_page_datasets(root, engine, rust, host, provider, catalog) if catalog else {}
     native_datasets = dict(re.findall(
         r"(\w+)\s*=>\s*(?:snapshot\(SnapshotDataset|RecipeSelector::Focused\(FocusedRecipeKind)::(\w+)\)", host
     ))
@@ -1965,13 +1974,17 @@ def registered_capture_datasets(root, engine, provider_files, rust):
                         declared.add(native_datasets[direct[1]])
                     continue
                 args = wrapped[1].strip()
-            if not args.startswith("Recipe::"):
-                continue
             slug = call[2].rsplit(".", 1)[-1]
-            for selector in re.findall(r"::([A-Z]\w*)", args):
-                for dataset in variants.get(selector, ()):
-                    if re.sub(r"(?<!^)([A-Z])", r"-\1", dataset).lower() == slug:
-                        declared.add(dataset)
+            if call[1] != "snapshot" and args in pages:
+                candidates = (pages[args],)
+            elif args.startswith("Recipe::"):
+                candidates = (dataset for selector in re.findall(r"::([A-Z]\w*)", args)
+                              for dataset in variants.get(selector, ()))
+            else:
+                continue
+            for dataset in candidates:
+                if re.sub(r"(?<!^)([A-Z])", r"-\1", dataset).lower() == slug:
+                    declared.add(dataset)
     return declared
 
 

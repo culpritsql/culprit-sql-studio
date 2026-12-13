@@ -101,13 +101,13 @@ fn mysql_capture_selection(
             }
             if matches!(kind, ReadKind::Jobs) { CaptureSelection::Jobs } else { CaptureSelection::RuntimeDistributions }
         }
-        ReadKind::Snapshot(recipe) => {
+        ReadKind::Snapshot(kind) => {
             request.subject.require_database()?;
-            if request.selection != CollectionSelection::plain_snapshot(recipe.snapshot_kind().dataset()) {
+            if request.selection != CollectionSelection::plain_snapshot(kind.dataset()) {
                 return Err(culprit_read::invalid_source());
             }
             database()?;
-            CaptureSelection::Paged(recipe.snapshot_kind())
+            CaptureSelection::Paged(kind)
         }
         ReadKind::Instance(read) => {
             let dataset = read.dataset();
@@ -276,11 +276,14 @@ where
         >,
 {
     fn description(&self, header: &MysqlPagedHeader) -> Result<CollectionDescription> {
-        let native_source = header.sources.first().ok_or_else(culprit_read::invalid_source)?;
+        if header.database.engine != culprit_mysql_knowledge::ID {
+            return Err(culprit_read::invalid_source());
+        }
+        let native_source = header.sources().next().ok_or_else(culprit_read::invalid_source)?;
         let snapshot = crate::telemetry::PagedSnapshotDescription {
             dataset: header.kind.dataset(),
             observed_from: header.observed_from.clone(),
-            sources: header.sources.iter().map(|source| (*source).into()).collect(),
+            sources: header.sources().map(String::from).collect(),
         };
         let partition = header
             .execution
@@ -307,9 +310,12 @@ where
     fn record(
         &self,
         row: SnapshotRecord<MysqlSnapshotRow>,
-        _: &MysqlPagedHeader,
+        header: &MysqlPagedHeader,
         description: &CollectionDescription,
     ) -> Result<super::SnapshotRecord> {
+        if !header.accepts(&row.source, &row.record) {
+            return Err(culprit_read::invalid_source());
+        }
         let record = bind_mysql_snapshot_row(row.record, &row.source, description)?;
         Ok(super::SnapshotRecord { source: row.source, record, complete_scope: row.complete_scope })
     }
