@@ -331,7 +331,7 @@ impl NativeEngineSpec for Postgres {
 
     fn operational_dashboard(&self) -> OperationalDashboard {
         OperationalDashboard::ReplicaLag {
-            empty_status: crate::TileStatus::Good,
+            empty_status: culprit_model::reports::dashboard::TileStatus::Good,
             empty_message: key!("view.dashboard.replication.none_postgres"),
         }
     }

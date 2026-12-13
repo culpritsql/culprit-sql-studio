@@ -1,6 +1,7 @@
 use super::{ExistingIndexAdvice, ExistingIndexChange, MissingWaitEvidence, OperationalDashboard};
 use culprit_model::Engine;
 use culprit_model::SettingChange;
+use culprit_model::reports::dashboard::{Tile, TileStatus};
 use culprit_protocol::editor::EditorCatalogQueries;
 
 /// Only native statuses explicitly declared for a replica role can be shared.
@@ -215,7 +216,7 @@ pub trait NativeEngineSpec: Send + Sync {
 
     fn operational_dashboard(&self) -> OperationalDashboard {
         OperationalDashboard::ReplicaLag {
-            empty_status: crate::TileStatus::Unavailable,
+            empty_status: TileStatus::Unavailable,
             empty_message: culprit_model::key!("view.dashboard.replication.unreadable"),
         }
     }
@@ -224,7 +225,7 @@ pub trait NativeEngineSpec: Send + Sync {
         &self,
         _report: &crate::Report,
         _profile: &culprit_model::Profile,
-    ) -> Option<(crate::Tile, crate::Tile)> {
+    ) -> Option<(Tile, Tile)> {
         None
     }
 

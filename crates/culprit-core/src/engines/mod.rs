@@ -96,5 +96,5 @@ pub enum MissingWaitEvidence {
 
 /// Source of the dashboard's health and replication evidence. Lag counters also describe what an empty set proves.
 pub enum OperationalDashboard {
-    ReplicaLag { empty_status: crate::TileStatus, empty_message: &'static str },
+    ReplicaLag { empty_status: culprit_model::reports::dashboard::TileStatus, empty_message: &'static str },
 }

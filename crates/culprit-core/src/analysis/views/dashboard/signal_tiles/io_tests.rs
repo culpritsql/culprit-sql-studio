@@ -1,6 +1,5 @@
-use super::{
-    FileIo, FileKind, IoAccounting, Report, Severity, TileStatus, coherent_latency, severity_status, storage, t,
-};
+use super::{FileIo, FileKind, IoAccounting, Report, Severity, coherent_latency, severity_status, storage, t};
+use culprit_model::reports::dashboard::TileStatus;
 use culprit_model::resources::{FileIoContext, FileScope, FileWriteOperation};
 
 fn file(name: &str, kind: FileKind) -> FileIo {

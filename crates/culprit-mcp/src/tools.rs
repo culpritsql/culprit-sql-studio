@@ -1,5 +1,6 @@
 //! The tool table and what each tool does. Results are compact JSON; database-sourced text is returned as data.
 
+use culprit_model::reports::dashboard::Tile;
 use std::time::Duration;
 
 use culprit_checks::query_ranking::QueryOrder;
@@ -62,8 +63,8 @@ const DATA_NOTE: &str =
 const RUN_ROWS: usize = 200;
 const RUN_TIMEOUT: Duration = Duration::from_secs(30);
 
-fn next_tool(tile: &culprit_core::Tile, profile: &culprit_model::Profile) -> Option<ToolId> {
-    use culprit_core::dashboard::TileAction;
+fn next_tool(tile: &Tile, profile: &culprit_model::Profile) -> Option<ToolId> {
+    use culprit_model::reports::dashboard::TileAction;
     Some(match tile.next_action(profile)? {
         TileAction::Compare => ToolId::WhatChanged,
         TileAction::Findings => ToolId::Findings,
@@ -1673,7 +1674,7 @@ fn unknown_tool(name: &str) -> Error {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use culprit_core::TileKey;
+    use culprit_model::reports::dashboard::{TileKey, TileStatus};
 
     #[test]
     fn promised_argument_spellings_select_the_same_finding_and_window() {
@@ -1719,7 +1720,7 @@ mod tests {
             (culprit_portable_roster::engine_ids::SQLITE, None),
         ] {
             let engine = roster.require(&engine).unwrap();
-            let tile = culprit_core::Tile::new(TileKey::Deadlocks, culprit_core::TileStatus::Unavailable, "");
+            let tile = Tile::new(TileKey::Deadlocks, TileStatus::Unavailable, "");
             assert_eq!(next_tool(&tile, engine.spec()).map(ToolId::name), expected);
         }
     }

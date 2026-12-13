@@ -139,6 +139,7 @@ pub(crate) use tests::snapshot_with;
 mod tests {
     use super::{Snapshot, WaitClass, WaitScope, mean_recorded_ms, t};
     use culprit_model::EngineId;
+    use culprit_model::reports::dashboard::{TileKey, TileStatus};
 
     /// Fixture snapshots for tests, one per engine.
     pub(crate) fn snapshot_with(engine: EngineId) -> Snapshot {
@@ -303,8 +304,8 @@ mod tests {
             )
             .unwrap()
         };
-        let tile = dashboard.tiles.iter().find(|t| t.key == crate::TileKey::Waits).unwrap();
-        assert_eq!(tile.status, crate::TileStatus::Info);
+        let tile = dashboard.tiles.iter().find(|t| t.key == TileKey::Waits).unwrap();
+        assert_eq!(tile.status, TileStatus::Info);
         assert!(tile.takeaway.contains("sample weight"));
     }
 

@@ -7,10 +7,11 @@ fn trend_spans_add_up_to_the_window() {
 }
 
 use super::{
-    Capability, DashboardSignalSlot, Report, Severity, Tile, TileKey, TileStatus, Trend, dashboard_in, in_sentence,
-    signal_tiles, t, trend, trend_spans, worst_finding,
+    Capability, DashboardSignalSlot, Report, Severity, Trend, dashboard_in, in_sentence, signal_tiles, t, trend,
+    trend_spans, worst_finding,
 };
 use culprit_checks::views::dashboard::family_in;
+use culprit_model::reports::dashboard::{Tile, TileKey, TileStatus};
 
 #[test]
 fn deadlock_groups_keep_their_identity_and_order_when_labels_change_language() {

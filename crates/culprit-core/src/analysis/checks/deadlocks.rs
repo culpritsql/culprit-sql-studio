@@ -56,8 +56,8 @@ fn deadlocks(snapshot: &Snapshot) -> Vec<Finding> {
 mod tests {
     use super::{Snapshot, deadlocks};
 
-    use crate::{TileKey, TileStatus};
     use culprit_model::deadlock::{Deadlock, DeadlockProcess, DeadlockReport, DeadlockResource, LockHolder};
+    use culprit_model::reports::dashboard::{TileKey, TileStatus};
     use culprit_model::{MeasurementScope, Severity};
 
     fn deadlock_for(engine_id: &culprit_model::EngineId, at: &str) -> Deadlock {

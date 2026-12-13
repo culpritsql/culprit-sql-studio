@@ -390,6 +390,13 @@ fn write_typescript(directory: &Path) -> Result<(), ExportError> {
     crate::reports::digest::DigestQuery::export(&config)?;
     crate::reports::digest::DigestTopQuery::export(&config)?;
     crate::reports::digest::PlanBaseline::export(&config)?;
+    crate::reports::dashboard::Dashboard::export(&config)?;
+    crate::reports::dashboard::ItemKind::export(&config)?;
+    crate::reports::dashboard::Tile::export(&config)?;
+    crate::reports::dashboard::TileItem::export(&config)?;
+    crate::reports::dashboard::TileKey::export(&config)?;
+    crate::reports::dashboard::TileMetric::export(&config)?;
+    crate::reports::dashboard::TileStatus::export(&config)?;
     crate::reports::jobs::JobAcquisitionReference::export(&config)?;
     crate::reports::jobs::JobExecutionKind::export(&config)?;
     crate::reports::jobs::JobExecutionPlacement::export(&config)?;

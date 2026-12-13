@@ -6,10 +6,8 @@ use culprit_model::{
     workload::{QueryStat, ScanSpan, Workload},
 };
 
-use super::{
-    ItemKindOutput, MetricFormat, TileItemOutput, TileKeyOutput, TileMetricOutput, TileOutput, TileStatusOutput,
-    no_workload,
-};
+use super::no_workload;
+use culprit_model::reports::dashboard::{ItemKind, MetricFormat, Tile, TileItem, TileKey, TileMetric, TileStatus};
 
 pub struct TopQueryCandidate<'a, P, C, V, W, T> {
     pub query: &'a QueryStat<P, C, V, W, T>,
@@ -21,18 +19,18 @@ pub struct TopQueryCandidate<'a, P, C, V, W, T> {
 pub fn top_queries<P, C, V, W, T>(
     workload: Option<&Workload<P, C, V, W, T>>,
     mut candidates: Vec<TopQueryCandidate<'_, P, C, V, W, T>>,
-) -> TileOutput {
+) -> Tile {
     let Some(w) = workload else {
-        return no_workload(TileKeyOutput::TopQueries, t!("view.dashboard.no_workload.top_queries"));
+        return no_workload(TileKey::TopQueries, t!("view.dashboard.no_workload.top_queries"));
     };
     let total = w.total_time_ms;
     let share = |q: &QueryStat<P, C, V, W, T>| w.statement_share(q).min(1.0);
     candidates.retain(|c| c.query.total_time_ms > 0.0);
     candidates.sort_by(|a, b| a.is_history.cmp(&b.is_history).then(share(b.query).total_cmp(&share(a.query))));
     if candidates.is_empty() || total <= 0.0 {
-        let mut tile = TileOutput::new(
-            TileKeyOutput::TopQueries,
-            TileStatusOutput::Info,
+        let mut tile = Tile::new(
+            TileKey::TopQueries,
+            TileStatus::Info,
             t!("view.dashboard.top_queries.none", window = w.window_phrase()),
         );
         tile.detail = Some(t!(
@@ -60,7 +58,7 @@ pub fn top_queries<P, C, V, W, T>(
             share = format::percent(five)
         )
     };
-    let mut tile = TileOutput::new(TileKeyOutput::TopQueries, TileStatusOutput::Info, takeaway);
+    let mut tile = Tile::new(TileKey::TopQueries, TileStatus::Info, takeaway);
     let stopped = top.iter().filter(|c| c.stopped).count();
     let scans: Option<Vec<ScanSpan>> = top.iter().map(|c| w.scans_of(c.query)).collect();
     let over = scans.and_then(|spans| spans.into_iter().max_by(|a, b| a.hours.total_cmp(&b.hours)));
@@ -82,19 +80,19 @@ pub fn top_queries<P, C, V, W, T>(
     }
     tile.detail = Some(detail.join(" "));
     tile.metrics = vec![
-        TileMetricOutput::measured(
+        TileMetric::measured(
             "top-share",
             catalog_key!("view.dashboard.top_queries.metric.top"),
             Some(first),
             MetricFormat::Percent,
         ),
-        TileMetricOutput::measured(
+        TileMetric::measured(
             "top5-share",
             catalog_key!("view.dashboard.top_queries.metric.top_five"),
             Some(five.min(1.0)),
             MetricFormat::Percent,
         ),
-        TileMetricOutput::measured(
+        TileMetric::measured(
             "queries",
             catalog_key!("view.dashboard.metric.queries"),
             Some(w.query_count),
@@ -112,7 +110,7 @@ pub fn top_queries<P, C, V, W, T>(
             } else {
                 query_handle(q)
             };
-            let mut item = TileItemOutput::new(ItemKindOutput::Query, q.id.clone(), label);
+            let mut item = TileItem::new(ItemKind::Query, q.id.clone(), label);
             item.value = Some(format::percent(share(q)));
             item.share = Some(share(q));
             item.query_id = Some(q.id.clone());

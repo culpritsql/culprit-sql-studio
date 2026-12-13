@@ -59,7 +59,7 @@ ConnectionSecurity.ts ConnectionSecurityInfo.ts ContentionBaseline.ts CountBasel
 CurrentExecutionPrerequisite.ts
 CurrentExecutionProfileAnswer.ts CurrentExecutionProfileReport.ts
 CurrentRequestWorkProfile.ts
-CurrentRequestWorkSnapshot.ts Dashboard.ts DashboardLive.ts DataIoAccounting.ts
+CurrentRequestWorkSnapshot.ts DashboardLive.ts DataIoAccounting.ts
 DeclaredSample.ts
 DefinitionCoverage.ts
 DerivedCaller.ts
@@ -92,7 +92,7 @@ IncidentReadGap.ts IncidentReadReport.ts
 IndexConfigurationReport.ts
 IndexFilterFacts.ts IndexNote.ts IndexStat.ts
 IndexUsageScope.ts
-ItemKind.ts JobEntry.ts JobEntryKind.ts
+JobEntry.ts JobEntryKind.ts
 JobExecution.ts JobExecutionDiagnostics.ts JobExecutionEvent.ts
 JobExecutionIdentity.ts
 JobExecutionProjection.ts JobExecutionReference.ts
@@ -202,7 +202,7 @@ TableDdl.ts TableDdlItem.ts
 TableStat.ts TableStorage.ts
 TelemetryRange.ts TelemetryRecord.ts
 TemporaryWorkExplanation.ts
-Tile.ts TileItem.ts TileKey.ts TileMetric.ts TileStatus.ts TimescaleContinuousAggregate.ts
+TimescaleContinuousAggregate.ts
 TimescaleInvalidation.ts TimescaleJobLastRun.ts TimescaleJobProcedure.ts TimescaleJobProcedureOrigin.ts
 TimescaleJobRun.ts TimescaleJobRunVisibility.ts TimescaleJobRunWindow.ts TimescaleJobState.ts
 TimescaleJobStatistics.ts TimescaleJobTimestamp.ts TimescaleJobViewCapability.ts TimescaleJobViewKind.ts

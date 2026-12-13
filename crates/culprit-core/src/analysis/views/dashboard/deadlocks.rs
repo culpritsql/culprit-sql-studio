@@ -4,7 +4,8 @@ use culprit_checks::views::dashboard::deadlocks::{DeadlocksTileInput, deadlocks 
 use culprit_model::Profile;
 use culprit_model::finding::DashboardSignalSlot;
 
-use super::{Report, Tile, map_tile, signal_tiles::collector_note};
+use super::{Report, signal_tiles::collector_note};
+use culprit_model::reports::dashboard::Tile;
 
 pub(super) fn deadlocks(
     report: &Report,
@@ -23,7 +24,7 @@ pub(super) fn deadlocks(
         .filter(|f| f.facts.signal_slot == Some(DashboardSignalSlot::Deadlocks) && f.is_actionable())
         .map(|f| f.severity)
         .max();
-    map_tile(portable_deadlocks(DeadlocksTileInput {
+    portable_deadlocks(DeadlocksTileInput {
         deadlocks: s.deadlocks.as_ref(),
         server: &s.server,
         taken_at: &s.taken_at,
@@ -32,5 +33,5 @@ pub(super) fn deadlocks(
         finding_id,
         max_actionable_severity,
         refused,
-    }))
+    })
 }

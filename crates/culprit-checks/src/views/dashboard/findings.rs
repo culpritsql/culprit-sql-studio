@@ -2,11 +2,9 @@
 
 use culprit_model::{Severity, catalog_key, finding::Finding, format, t};
 
-use super::{
-    ItemKindOutput, MetricFormat, TileItemOutput, TileKeyOutput, TileMetricOutput, TileOutput, TileStatusOutput,
-    severity_status,
-};
+use super::severity_status;
 use crate::summary::Stopped;
+use culprit_model::reports::dashboard::{ItemKind, MetricFormat, Tile, TileItem, TileKey, TileMetric, TileStatus};
 
 pub struct FindingsTileInput<'a, F> {
     pub findings: &'a [&'a Finding<F>],
@@ -16,20 +14,20 @@ pub struct FindingsTileInput<'a, F> {
     pub stopped_by_first_scan: bool,
 }
 
-pub fn findings<F>(input: FindingsTileInput<'_, F>) -> TileOutput {
+pub fn findings<F>(input: FindingsTileInput<'_, F>) -> Tile {
     let active: Vec<&Finding<F>> = input.findings.iter().copied().filter(|f| f.is_actionable()).collect();
     let count = |sev: Severity| active.iter().filter(|f| f.severity == sev).count();
     let (high, medium, low) = (count(Severity::High), count(Severity::Medium), count(Severity::Low));
     let stopped = input.findings.iter().filter(|f| f.inactive).count();
     let context = input.findings.iter().filter(|f| !f.inactive && !f.is_actionable()).count();
     let status = if high > 0 {
-        TileStatusOutput::Bad
+        TileStatus::Bad
     } else if medium > 0 {
-        TileStatusOutput::Watch
+        TileStatus::Watch
     } else if low > 0 {
-        TileStatusOutput::Info
+        TileStatus::Info
     } else {
-        TileStatusOutput::Good
+        TileStatus::Good
     };
     let top: Vec<&Finding<F>> = active.iter().take(3).copied().collect();
     let touched = input.touched_share;
@@ -56,21 +54,21 @@ pub fn findings<F>(input: FindingsTileInput<'_, F>) -> TileOutput {
     } else {
         t!("view.dashboard.findings.none_high", n = n, count = &count_str)
     };
-    let mut tile = TileOutput::new(TileKeyOutput::Findings, status, takeaway);
+    let mut tile = Tile::new(TileKey::Findings, status, takeaway);
     tile.metrics = vec![
-        TileMetricOutput::measured(
+        TileMetric::measured(
             "high",
             catalog_key!("view.dashboard.findings.metric.high"),
             Some(high as f64),
             MetricFormat::Integer,
         ),
-        TileMetricOutput::measured(
+        TileMetric::measured(
             "medium",
             catalog_key!("view.dashboard.findings.metric.medium"),
             Some(medium as f64),
             MetricFormat::Integer,
         ),
-        TileMetricOutput::measured(
+        TileMetric::measured(
             "low",
             catalog_key!("view.dashboard.findings.metric.low"),
             Some(low as f64),
@@ -78,7 +76,7 @@ pub fn findings<F>(input: FindingsTileInput<'_, F>) -> TileOutput {
         ),
     ];
     if context > 0 {
-        tile.metrics.push(TileMetricOutput::measured(
+        tile.metrics.push(TileMetric::measured(
             "context",
             catalog_key!("view.dashboard.findings.metric.context"),
             Some(context as f64),
@@ -86,7 +84,7 @@ pub fn findings<F>(input: FindingsTileInput<'_, F>) -> TileOutput {
         ));
     }
     if stopped > 0 {
-        tile.metrics.push(TileMetricOutput::measured(
+        tile.metrics.push(TileMetric::measured(
             "stopped",
             catalog_key!("view.dashboard.findings.metric.stopped"),
             Some(stopped as f64),
@@ -105,7 +103,7 @@ pub fn findings<F>(input: FindingsTileInput<'_, F>) -> TileOutput {
     tile.items = top
         .iter()
         .map(|f| {
-            let mut item = TileItemOutput::new(ItemKindOutput::Finding, f.id.as_str(), f.title.clone());
+            let mut item = TileItem::new(ItemKind::Finding, f.id.as_str(), f.title.clone());
             item.value = Some(f.impact.label.clone());
             item.share = f.impact.db_time_share;
             item.status = Some(severity_status(f.severity));

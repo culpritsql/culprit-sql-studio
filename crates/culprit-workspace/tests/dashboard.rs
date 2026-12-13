@@ -1,6 +1,7 @@
 //! Desktop polling uses the same live projection as the CLI, without reading another window's report.
 use async_trait::async_trait;
-use culprit_core::{Dashboard, LiveState, Provider, Report, SnapshotDraft as Snapshot, TileKey, TileStatus};
+use culprit_core::{LiveState, Provider, Report, SnapshotDraft as Snapshot};
+use culprit_model::reports::dashboard::{Dashboard, TileKey, TileStatus};
 use culprit_model::{
     AuthKind, EngineId, ServerInfo,
     error::{Error, ErrorCode, Result},

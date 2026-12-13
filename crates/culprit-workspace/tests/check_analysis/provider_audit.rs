@@ -1,5 +1,6 @@
 use culprit_core::SnapshotDraft as Snapshot;
 use culprit_core::operations::*;
+use culprit_model::reports::dashboard::{TileKey, TileStatus};
 use culprit_model::{
     CollectorNote, EngineId, FileKind, check_evidence::CheckStatus, finding::Actionability, resources::FileScope,
 };
@@ -137,8 +138,8 @@ fn native_deadlock_history_is_unavailable_without_promising_a_rescan_or_reportin
         )
         .unwrap()
     };
-    let tile = dashboard.tile(culprit_core::TileKey::Deadlocks).unwrap();
-    assert_eq!(tile.status, culprit_core::TileStatus::Unavailable);
+    let tile = dashboard.tile(TileKey::Deadlocks).unwrap();
+    assert_eq!(tile.status, TileStatus::Unavailable);
     assert!(tile.takeaway.contains("unavailable"));
     assert!(tile.detail.as_deref().unwrap().contains("distributed deadlocks"));
     assert!(tile.detail.as_deref().unwrap().contains("YB-TServer logs"));
@@ -165,7 +166,7 @@ fn native_deadlock_history_is_unavailable_without_promising_a_rescan_or_reportin
         )
         .unwrap()
     };
-    assert!(dashboard.tile(culprit_core::TileKey::Deadlocks).unwrap().takeaway.contains("didn't read"));
+    assert!(dashboard.tile(TileKey::Deadlocks).unwrap().takeaway.contains("didn't read"));
 }
 
 #[test]
@@ -463,8 +464,8 @@ fn dashboard_health_cannot_call_a_nearly_exhausted_identity_healthy() {
         )
         .unwrap()
     };
-    let tile = d.tile(culprit_core::TileKey::Health).unwrap();
-    assert_eq!(tile.status, culprit_core::TileStatus::Watch);
+    let tile = d.tile(TileKey::Health).unwrap();
+    assert_eq!(tile.status, TileStatus::Watch);
     assert!(tile.takeaway.contains("numeric limit"));
 }
 
@@ -516,8 +517,8 @@ fn shared_node_cpu_and_memory_do_not_become_database_pressure() {
         )
         .unwrap()
     };
-    let tile = dashboard.tiles.iter().find(|t| t.key == culprit_core::TileKey::Health).unwrap();
-    assert_eq!(tile.status, culprit_core::TileStatus::Info);
+    let tile = dashboard.tiles.iter().find(|t| t.key == TileKey::Health).unwrap();
+    assert_eq!(tile.status, TileStatus::Info);
     assert!(tile.takeaway.contains("do not grade"));
     assert!(report.snapshot.pressure.as_ref().unwrap().signals.is_empty());
     culprit_core::facts::yugabyte::node_resources_mut(&mut s).unwrap().nodes[0].available = false;
@@ -539,10 +540,7 @@ fn shared_node_cpu_and_memory_do_not_become_database_pressure() {
         )
         .unwrap()
     };
-    assert_eq!(
-        dashboard.tiles.iter().find(|t| t.key == culprit_core::TileKey::Health).unwrap().status,
-        culprit_core::TileStatus::Unavailable
-    );
+    assert_eq!(dashboard.tiles.iter().find(|t| t.key == TileKey::Health).unwrap().status, TileStatus::Unavailable);
 }
 
 #[test]
@@ -587,8 +585,8 @@ fn native_terminations_keep_their_own_dates_and_never_become_workload_failure_ra
         )
         .unwrap()
     };
-    let tile = dashboard.tiles.iter().find(|t| t.key == culprit_core::TileKey::Failures).unwrap();
-    assert_eq!(tile.status, culprit_core::TileStatus::Info);
+    let tile = dashboard.tiles.iter().find(|t| t.key == TileKey::Failures).unwrap();
+    assert_eq!(tile.status, TileStatus::Info);
     assert!(tile.takeaway.contains("not a failure rate"));
     assert!(tile.detail.as_ref().unwrap().contains("2026-10-01T00:00:00Z"));
     assert!(!report.findings.iter().any(|f| f.check == "failing-query" || f.check == "logged-errors"));
@@ -611,8 +609,8 @@ fn native_terminations_keep_their_own_dates_and_never_become_workload_failure_ra
         )
         .unwrap()
     };
-    let tile = dashboard.tiles.iter().find(|t| t.key == culprit_core::TileKey::Failures).unwrap();
-    assert_eq!(tile.status, culprit_core::TileStatus::Info);
+    let tile = dashboard.tiles.iter().find(|t| t.key == TileKey::Failures).unwrap();
+    assert_eq!(tile.status, TileStatus::Info);
     assert!(tile.takeaway.contains("ordinary SQL errors are not counted"));
     culprit_core::facts::yugabyte::set_termination_history(&mut s, None);
     s.sources.retain(|s| s.source != culprit_core::source_id::DOCDB_TERMINATIONS);
@@ -640,8 +638,8 @@ fn native_terminations_keep_their_own_dates_and_never_become_workload_failure_ra
         )
         .unwrap()
     };
-    let tile = dashboard.tiles.iter().find(|t| t.key == culprit_core::TileKey::Failures).unwrap();
-    assert_eq!(tile.status, culprit_core::TileStatus::Unavailable);
+    let tile = dashboard.tiles.iter().find(|t| t.key == TileKey::Failures).unwrap();
+    assert_eq!(tile.status, TileStatus::Unavailable);
     assert!(tile.detail.as_ref().unwrap().contains("native view was denied"));
 }
 
@@ -717,10 +715,10 @@ fn a_new_untimed_storage_error_cannot_inherit_an_old_successful_runs_history() {
             )
             .unwrap()
         }
-        .tile(culprit_core::TileKey::Failures)
+        .tile(TileKey::Failures)
         .unwrap()
         .status,
-        culprit_core::TileStatus::Watch
+        TileStatus::Watch
     );
 }
 
