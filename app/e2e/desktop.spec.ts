@@ -1,0 +1,192 @@
+import { expect, test, type Page } from "@playwright/test";
+import { readFileSync } from "node:fs";
+import type { Changes } from "../src/gen/Changes";
+import type { ConnectionInfo } from "../src/gen/ConnectionInfo";
+import type { Dashboard } from "../src/gen/Dashboard";
+import type { DashboardLive } from "../src/gen/DashboardLive";
+import type { Report } from "../src/gen/Report";
+import type { SignInEvent } from "../src/gen/SignInEvent";
+
+type Call = { command: string; args: Record<string, unknown> };
+type Harness = { calls: Call[]; unexpected: string[]; signIn: (event: SignInEvent) => number };
+declare global {
+  interface Window { desktopTransport: Harness }
+}
+
+function fixture<T>(path: string): T {
+  return JSON.parse(readFileSync(`../fixtures/${path}.json`, "utf8"));
+}
+
+const name = "mssql-demo";
+const report = fixture<Report>(`demo/${name}.report`);
+const { snapshot, summary } = report;
+const dashboard = fixture<Record<typeof name, Dashboard>>("dashboard.sample")[name];
+const live = fixture<Record<typeof name, { "[]": DashboardLive }>>("dashboard-live.sample")[name]["[]"];
+const changes = fixture<Record<typeof name, Changes>>("changes.sample")[name];
+const connection: ConnectionInfo = {
+  name, engine: snapshot.server.engine, environment: snapshot.environment,
+  host: "localhost", port: 1433, database: snapshot.server.database, user: null, auth: "password",
+  has_secret: true, display: snapshot.server.database, agent_access: "off", query_log: null,
+  last_report: {
+    format: snapshot.format, id: snapshot.id, taken_at: snapshot.taken_at,
+    opportunities: summary.opportunities, headline: summary.headline, takeaway: summary.takeaway ?? null,
+    product: snapshot.server.product, no_workload: null, window_minutes: null,
+  },
+};
+
+/** Keep application startup, the real desktop adapters and Tauri's invoke/listen bindings on the request path. */
+async function openDesktop(page: Page, environment = connection.environment) {
+  const pageErrors: string[] = [];
+  page.on("pageerror", (e) => pageErrors.push(e.message));
+  await page.addInitScript(({ report, dashboard, live, changes, connection }) => {
+    const calls: Call[] = [];
+    const unexpected: string[] = [];
+    const callbacks = new Map<number, (event: unknown) => void>();
+    const subscriptions = new Map<number, string>();
+    const mark = { id: "Deploy:Blue", at: changes.recent.start, created_at: changes.recent.start, by: "app", text: "Blue release" };
+    const event = {
+      id: "opaque", mark_id: mark.id, source: "mark", kind: "mark", action: null, at: mark.at,
+      after: null, until: null, title: { text: mark.text }, detail: null, table: null, object: null,
+      minor: false, by: mark.by, job_execution: null,
+    };
+    let nextId = 1;
+    let removed = false;
+    const invoke = async (command: string, args: Record<string, unknown> = {}) => {
+      calls.push({ command, args });
+      switch (command) {
+        case "plugin:event|listen":
+          subscriptions.set(Number(args.handler), String(args.event));
+          return args.handler;
+        case "plugin:event|unlisten":
+          callbacks.delete(Number(args.eventId));
+          return;
+        case "set_language": return true;
+        case "connections": return [connection];
+        case "pending_approvals": return [];
+        case "check_update": return null;
+        case "latest_report": return report;
+        case "scan": return { kind: "complete", report };
+        case "dashboard": return [dashboard, "saved binding"];
+        case "dashboard_live": return live;
+        case "events": return { connection: connection.name, ...args.request as object, events: [], notes: [] };
+        case "cloud": throw { code: "unsupported", message: "There are no cloud measurements.", hint: null };
+        case "changes": return { ...changes, events: removed ? [] : [event] };
+        case "unmark":
+          removed = true;
+          return mark;
+        case "cancel_sign_in": return;
+        case "catalog": return { databases: [], tables: [], truncated: false };
+        case "checks":
+        case "saved_queries":
+        case "lint_sql": return [];
+        case "prepare_editor_sql": return { statements: [args.sql], can_open: true };
+        case "prepare_run_approval": return "sample approval";
+        case "check_statement": return { reads_only: false, verb: "UPDATE", warning: "Check scope", problem: null };
+        default:
+          unexpected.push(command);
+          throw new Error(`Unexpected desktop command: ${command}`);
+      }
+    };
+    const signIn = (payload: SignInEvent) => {
+      let delivered = 0;
+      for (const [id, event] of subscriptions) {
+        if (event !== "entra-sign-in") continue;
+        callbacks.get(id)?.({ id, event, payload });
+        delivered++;
+      }
+      return delivered;
+    };
+    Object.assign(window, {
+      desktopTransport: { calls, unexpected, signIn },
+      __TAURI_INTERNALS__: {
+        invoke,
+        transformCallback(callback: (event: unknown) => void) {
+          const id = nextId++;
+          callbacks.set(id, callback);
+          return id;
+        },
+      },
+      __TAURI_EVENT_PLUGIN_INTERNALS__: {
+        unregisterListener: (_event: string, id: number) => subscriptions.delete(id),
+      },
+    });
+  }, { report, dashboard, live, changes, connection: { ...connection, environment } });
+  await page.goto("/");
+  const sidebar = page.getByRole("complementary");
+  await sidebar.getByRole("button", { name: / mssql-demo \d+$/ }).click();
+  await expect(page.locator('[data-tile="now"]')).toBeVisible();
+  return async () => {
+    expect(await page.evaluate(() => window.desktopTransport.unexpected)).toEqual([]);
+    expect(pageErrors).toEqual([]);
+  };
+}
+
+test("Desktop startup loads the selected report and removes a mark through its original identity", async ({ page }) => {
+  const verifyDesktop = await openDesktop(page);
+  await expect.poll(() => page.evaluate(() => window.desktopTransport.calls.some(({ command }) => command === "dashboard_live"))).toBe(true);
+  await page.keyboard.press("v");
+  const remove = page.getByRole("button", { name: "Remove the mark Blue release" });
+  await remove.click();
+  await expect(remove).toBeHidden();
+  const calls = await page.evaluate(() => window.desktopTransport.calls);
+  const first = (command: string) => calls.find((call) => call.command === command)?.args;
+  expect(calls[0]).toEqual({ command: "set_language", args: { code: "en" } });
+  expect(first("latest_report")).toMatchObject({ name, windowMinutes: 10080 });
+  expect(first("scan")).toMatchObject({ name, windowMinutes: 10080 });
+  expect(first("dashboard")).toEqual({ name, reportId: snapshot.id, windowMinutes: 10080 });
+  expect(first("dashboard_live")).toEqual({ name, reportId: snapshot.id, binding: "saved binding" });
+  expect(first("unmark")).toEqual({ name, id: "Deploy:Blue" });
+  await verifyDesktop();
+});
+
+test("The desktop sign-in event has one listener and the dialog restores prior focus on cancellation", async ({ page }) => {
+  const verifyDesktop = await openDesktop(page);
+  const trigger = page.locator('[data-tile="now"]');
+  await trigger.focus();
+  const delivered = await page.evaluate(() => window.desktopTransport.signIn({
+    state: "code",
+    prompt: { user_code: "TEST-CODE", verification_uri: "https://example.invalid", message: "", expires_in_secs: 300 },
+  }));
+  expect(delivered).toBe(1);
+  const dialog = page.getByRole("dialog", { name: "Sign in to Microsoft Entra ID" });
+  await expect(dialog.getByRole("button", { name: "Open example.invalid" })).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(dialog.getByRole("button", { name: "Cancel" })).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(dialog.getByRole("button", { name: "Copy" })).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(trigger).toBeFocused();
+  expect(await page.evaluate(() => window.desktopTransport.calls.filter(({ command }) => command === "cancel_sign_in"))).toHaveLength(1);
+  await verifyDesktop();
+});
+
+test("A desktop approval keeps focus on its enabled controls and Escape never runs a statement", async ({ page }) => {
+  const verifyDesktop = await openDesktop(page, "production");
+  await page.keyboard.press("6");
+  const editor = page.locator(".cm-content");
+  await expect(editor).toBeFocused();
+  await page.keyboard.press("ControlOrMeta+a");
+  const sql = "UPDATE sample SET label = label WHERE 1 = 0";
+  await page.keyboard.type(sql);
+  await page.keyboard.press("ControlOrMeta+Enter");
+  const dialog = page.getByRole("alertdialog", { name: "Change data on production?" });
+  const challenge = dialog.getByRole("textbox");
+  const run = dialog.getByRole("button", { name: /mssql-demo/ });
+  await expect(challenge).toBeFocused();
+  await expect(run).toBeDisabled();
+  await page.keyboard.press("Shift+Tab");
+  await expect(dialog.getByRole("button", { name: "Cancel" })).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(challenge).toBeFocused();
+  await challenge.fill(name);
+  await expect(run).toBeEnabled();
+  await page.keyboard.press("Shift+Tab");
+  await expect(run).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+  await expect(editor).toBeFocused();
+  const calls = await page.evaluate(() => window.desktopTransport.calls);
+  expect(calls.find(({ command }) => command === "prepare_run_approval")?.args).toEqual({ name, statements: [sql] });
+  expect(calls.some(({ command }) => command === "run_sql")).toBe(false);
+  await verifyDesktop();
+});
