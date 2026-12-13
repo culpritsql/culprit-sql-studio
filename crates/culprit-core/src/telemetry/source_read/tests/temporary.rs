@@ -705,3 +705,41 @@ fn qualified_recovery_stops_only_unadmitted_live_questions_and_keeps_admitted_wo
         DiagnosticFocusPlan::NotRequired
     ));
 }
+
+#[test]
+fn a_resolved_episode_cannot_start_a_live_read_while_its_recovery_update_is_pending() {
+    let original = fixture(true);
+    let focus = &original.focus;
+    let pending = original.episode.enroll_source_read(focus.clone()).unwrap();
+    let recovery = DiagnosticRecoveryProof::CompleteScope {
+        capture: crate::test_support::captures::empty_inventory_after(&focus.basis),
+    };
+    for state in [
+        SourceReadStageState::Pending,
+        SourceReadStageState::Deferred { issue: DiagnosticAnalysisIssue::CostUnqualified },
+    ] {
+        let active = pending.transition_source_read(focus, state).unwrap();
+        let mut admitted = active.transition_source_read(focus, SourceReadStageState::Collecting).unwrap();
+        let mut resolved = active.clone();
+        for episode in [&mut resolved, &mut admitted] {
+            episode.lifecycle = DiagnosticLifecycle::Resolved;
+            episode.recovery = Some(recovery.clone());
+            assert!(episode.is_valid());
+        }
+        // Already admitted reads still own a result, even if recovery arrives first.
+        assert!(admitted.has_owed_question());
+        assert_eq!(admitted.transition_source_read(focus, SourceReadStageState::Collecting).unwrap(), admitted);
+        assert!(
+            admitted
+                .transition_source_read(
+                    focus,
+                    SourceReadStageState::Stopped { issue: DiagnosticAnalysisIssue::Unsupported }
+                )
+                .is_ok()
+        );
+        assert!(!resolved.has_owed_question());
+        assert!(resolved.accepts_source_read_transition(&resolved.recover_source_read_stages().unwrap()));
+        assert!(resolved.transition_source_read(focus, SourceReadStageState::Collecting).is_err());
+        assert!(!resolved.accepts_source_read_transition(&admitted));
+    }
+}
