@@ -67,7 +67,7 @@ fn policy(recipe: &RecipeDescriptor, templates_sha256: String) -> BuiltinRecipeS
     }
 }
 pub(in crate::registry) fn verify_builtin_safety(policy: &BuiltinRecipeSafety) -> Result<bool> {
-    Ok(telemetry_recipes().iter().any(|recipe| policy.matches_registered_recipe(recipe)))
+    Ok(policy.is_registered_in(&telemetry_recipes()))
 }
 #[cfg(feature = "collector")]
 pub(in crate::registry) fn telemetry_profile_selectors() -> Vec<RecipeSelector> {

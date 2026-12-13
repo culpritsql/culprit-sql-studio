@@ -36,7 +36,7 @@ pub(super) fn recipe_catalog() -> Vec<culprit_core::telemetry::RecipeDescriptor>
 }
 
 pub(super) fn verify_builtin_safety(policy: &culprit_core::telemetry::BuiltinRecipeSafety) -> Result<bool> {
-    Ok(culprit_core::read_adapter::mysql_catalog_verifies(policy, &recipe_catalog()))
+    Ok(policy.is_registered_in(&recipe_catalog()))
 }
 
 #[cfg(feature = "collector")]
