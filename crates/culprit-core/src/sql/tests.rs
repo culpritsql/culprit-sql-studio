@@ -820,6 +820,28 @@ fn a_returned_update_requires_the_same_assigned_column_and_the_registered_return
 }
 
 #[test]
+fn quoted_counter_operands_must_name_the_assigned_column_under_the_declared_grammar() {
+    use culprit_model::sql::returned_update_for_grammar;
+    use culprit_portable_roster::engine_ids::{MSSQL, SQLITE};
+
+    let roster = culprit_portable_roster::builtin_roster();
+    let sqlite = fixture_engine(&roster, &SQLITE).grammar();
+    let sql = r#"UPDATE "counters" SET "n" = "n" + 1 WHERE "name" = ? RETURNING "n""#;
+    let value = returned_update_for_grammar(sql, sqlite).unwrap();
+    assert!(value.increments && value.isolated);
+    for sql in [
+        r#"UPDATE counters SET n = "missing" + 1 RETURNING n"#,
+        r#"UPDATE counters SET n = n + 1 RETURNING "missing""#,
+        "UPDATE counters SET n = n + 1 RETURNING 'n'",
+    ] {
+        assert!(!returned_update_for_grammar(sql, sqlite).is_some_and(|update| update.increments), "{sql}");
+    }
+    let sql = r#"UPDATE counters SET n = "n" + 1 OUTPUT inserted.n"#;
+    let mssql = fixture_engine(&roster, &MSSQL).grammar();
+    assert!(!returned_update_for_grammar(sql, mssql).is_some_and(|update| update.increments));
+}
+
+#[test]
 fn counter_shape_declines_undecoded_quoted_names() {
     let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::POSTGRES]).unwrap();
     let cases = [
