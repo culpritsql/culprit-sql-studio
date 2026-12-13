@@ -11,7 +11,6 @@ use culprit_model::{
         DerivedOutputCoverageSet, valid_derived_label as label,
     },
     error_detail::DeliveryProblem,
-    plan::digest,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeSet, HashSet};
@@ -43,7 +42,7 @@ pub struct DerivedDiagnosisDescription {
 }
 impl DerivedDiagnosisDescription {
     pub fn expected_analysis_id(&self) -> Result<String> {
-        let encoded = serde_json::to_vec(&(
+        culprit_model::Digest::json(&(
             "culprit-derived-analysis-v2",
             &self.analyzer,
             &self.rules_version,
@@ -53,8 +52,8 @@ impl DerivedDiagnosisDescription {
             &self.change_evaluations,
             self.origin,
         ))
-        .map_err(|_| DeliveryProblem::InvalidContract.error())?;
-        Ok(digest(&encoded))
+        .map(culprit_model::Digest::into_string)
+        .map_err(|_| DeliveryProblem::InvalidContract.error())
     }
     pub fn is_valid(&self) -> bool {
         let mut refs = HashSet::new();

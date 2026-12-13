@@ -121,7 +121,7 @@ impl<Session: Serialize, Cached: CachedStatementEvidence> DerivedIncident<Sessio
         self.entry.revision_id.clone()
     }
     pub fn is_valid(&self) -> bool {
-        valid_context(&self.analysis_id, self.database.as_ref(), &self.display)
+        valid_context(&self.analysis_id, &self.display)
             && self.entry.matches_revision(&self.revision_reference, DIAGNOSTICS_SOURCE)
             && valid_prose(&self.victim_summary)
             && valid_prose(&self.developer_action)

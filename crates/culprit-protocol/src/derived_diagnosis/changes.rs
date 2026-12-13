@@ -46,7 +46,7 @@ impl<Identity> DerivedChange<Identity> {
 
 impl<Identity: NativeJobIdentity> DerivedChange<Identity> {
     pub fn is_valid(&self) -> bool {
-        valid_context(&self.analysis_id, self.database.as_ref(), &self.display)
+        valid_context(&self.analysis_id, &self.display)
             && label(&self.change.id)
             && self.change.job_execution_is_valid()
             && self.change.job_execution.as_ref().is_none_or(|job| {

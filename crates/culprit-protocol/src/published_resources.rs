@@ -139,7 +139,7 @@ pub struct PublishedResourceSelector {
 }
 impl PublishedResourceSelector {
     pub fn validate(&self) -> Result<()> {
-        if !valid_digest(&self.namespace_id) || !self.database.is_valid() {
+        if !valid_digest(&self.namespace_id) {
             return Err(DeliveryProblem::InvalidContract.error());
         }
         Ok(())
