@@ -11,70 +11,47 @@ use culprit_mssql_portable::capture::MssqlDataset;
 
 pub fn instance_resources(capture: &EvidenceCapture) -> Result<CollectedInstanceResourceAnalysis> {
     let dataset = capture.source().observation.snapshot().ok_or_else(|| locate_error!(invalid()))?.dataset;
-    if dataset == SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::ProcessCpu)) {
-        let original = crate::retained_synthesis::collected_resources::references::operational_read(capture, dataset)?;
-        let report = culprit_core::analysis::instance_resources::explain_captured(&original)?;
-        return Ok(CollectedInstanceResourceAnalysis {
-            context: culprit_evidence::original_projection::context::from_capture(capture),
-            report: Box::new(report),
-        });
-    }
-    if !matches!(
-        dataset,
-        SnapshotDataset::Operational | SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::NumaNodes))
-    ) {
-        return Err(DeliveryProblem::UnsupportedSchema.error());
-    }
-    let inputs = CapturedState::sources(capture, dataset)?;
-    if mssql_pool_current_authority(capture.source())?.is_some_and(|authority| authority.native.is_some()) {
-        let rows = inputs.into_iter().flat_map(CapturedState::into_rows).cloned().collect::<Vec<_>>();
-        let report = culprit_core::analysis::instance_resources::explain_source(
-            capture.source(),
-            &rows,
-            capture.is_read_complete(),
-        )?;
-        return Ok(CollectedInstanceResourceAnalysis {
-            context: culprit_evidence::original_projection::context::from_capture(capture),
-            report: Box::new(report),
-        });
-    }
-    if dataset == SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::NumaNodes)) {
-        for input in &inputs {
-            input.shared(&[SharedResourceKind::Instance])?;
+    let report = match dataset {
+        SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::ProcessCpu)) => {
+            let original =
+                crate::retained_synthesis::collected_resources::references::operational_read(capture, dataset)?;
+            crate::analysis::instance_resources::explain_captured(&original)?
         }
-        let rows = inputs.into_iter().flat_map(CapturedState::into_rows).cloned().collect::<Vec<_>>();
-        let report = culprit_core::analysis::instance_resources::explain_source(
-            capture.source(),
-            &rows,
-            capture.is_read_complete(),
-        )
-        .map_err(|cause| remap_integrity(&cause, |error| locate_error!(error)))?;
-        return Ok(CollectedInstanceResourceAnalysis {
-            context: culprit_evidence::original_projection::context::from_capture(capture),
-            report: Box::new(report),
-        });
-    }
-    let input = inputs
-        .iter()
-        .find(|input| input.coverage.source == INSTANCE_RESOURCES_SOURCE)
-        .ok_or_else(|| DeliveryProblem::UnsupportedSchema.error())?;
-    input.shared(&[SharedResourceKind::Instance])?;
-    let mut rows = Vec::new();
-    for input in inputs.into_iter().filter(|input| {
-        matches!(
-            input.coverage.source.as_str(),
-            INSTANCE_RESOURCES_SOURCE | crate::source_id::PROCESSOR_TOPOLOGY | crate::source_id::SCHEDULERS
-        )
-    }) {
-        rows.extend(input.into_rows().into_iter().cloned());
-    }
-    let report =
-        culprit_core::analysis::instance_resources::explain_source(capture.source(), &rows, capture.is_read_complete())
-            .map_err(|cause| remap_integrity(&cause, |error| locate_error!(error)))?;
+        SnapshotDataset::Operational | SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::NumaNodes)) => {
+            explain_rows(capture, dataset)?
+        }
+        _ => return Err(DeliveryProblem::UnsupportedSchema.error()),
+    };
     Ok(CollectedInstanceResourceAnalysis {
         context: culprit_evidence::original_projection::context::from_capture(capture),
         report: Box::new(report),
     })
+}
+
+fn explain_rows(
+    capture: &EvidenceCapture,
+    dataset: SnapshotDataset,
+) -> Result<culprit_mssql::resources::instance::report::InstanceResourceReport> {
+    let inputs = CapturedState::sources(capture, dataset)?;
+    let pool = mssql_pool_current_authority(capture.source())?.is_some_and(|authority| authority.native.is_some());
+    if !pool {
+        if dataset == SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::NumaNodes)) {
+            for input in &inputs {
+                input.shared(&[SharedResourceKind::Instance])?;
+            }
+        } else {
+            inputs
+                .iter()
+                .find(|input| input.coverage.source == INSTANCE_RESOURCES_SOURCE)
+                .ok_or_else(|| DeliveryProblem::UnsupportedSchema.error())?
+                .shared(&[SharedResourceKind::Instance])?;
+        }
+    }
+
+    let rows = inputs.iter().flat_map(|input| input.rows().iter().copied());
+    let report =
+        crate::analysis::instance_resources::explain_source(capture.source(), rows, capture.is_read_complete());
+    if pool { report } else { report.map_err(|cause| remap_integrity(&cause, |error| locate_error!(error))) }
 }
 
 /// Both arguments are authenticated originals; no imported scalar or DTO asserts a measured pair.

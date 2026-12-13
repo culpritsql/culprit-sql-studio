@@ -169,7 +169,7 @@ fn a_shared_snapshot_preserves_the_native_replica_marker() {
     ] {
         let mut input: SnapshotDraft = serde_json::from_str(fixture).unwrap();
         input.settings = vec![culprit_model::catalog::Setting {
-            name: crate::REPLICA_SETTING.into(),
+            name: culprit_model::catalog::REPLICA_SETTING.into(),
             value: role.into(),
             default_value: None,
             scope: scope.into(),

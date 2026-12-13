@@ -1,136 +1,33 @@
-//! A focused lock closure retains its current frame without upgrading the original participant's source proof.
-use super::{
-    ActivityEvidence, ActivityFrameEvidence, ActivityObservation, ActivityRequestFocus, CollectionDescription,
-    Deserialize, Serialize, TS, focused_request_original_scope_matches, focused_request_scope_changed,
-};
-use culprit_model::{
-    ActivityScopeBasis,
-    identity::{FocusedRequestBinding, FocusedRequestMembership},
-    time::ObservationBounds,
-};
-use culprit_protocol::{ActivitySnapshotDescription, NativeReadContext, SourcePartition};
-use std::collections::BTreeSet;
+//! Bind the protocol's blocking request to the exact authenticated native frame.
+use super::{ActivityFrameEvidence, ActivityObservation};
 
-use culprit_protocol::activity::{BlockingClosureDescription, BlockingClosureStatus};
+pub type ActivityBlockingFocusResult = culprit_protocol::activity::ActivityBlockingFocusResult<ActivityObservation>;
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-#[ts(export)]
-#[derive(culprit_model::EngineOwners)]
-pub struct ActivityBlockingFocusResult {
-    pub focus: ActivityRequestFocus,
-    pub binding: FocusedRequestBinding,
-    pub membership: FocusedRequestMembership,
-    /// Final request guard, separate from the earlier native point and from incident recovery.
-    pub request_end: BlockingRequestState,
-    pub closure: BlockingClosureDescription,
-}
-
-use culprit_model::identity::BlockingRequestState;
-
-impl ActivityBlockingFocusResult {
-    pub fn is_valid_header(&self, snapshot: &ActivitySnapshotDescription) -> bool {
-        self.focus.is_blocking_focus()
-            && snapshot.is_valid()
-            && !snapshot.coverage.complete_scope
-            && self.closure.is_valid()
-            && snapshot.observations <= self.closure.max_participants
-            && self.binding != FocusedRequestBinding::Independent
-            && ObservationBounds::new(&self.focus.original_observed_at, &snapshot.observed_from).is_some()
-            && match self.membership {
-                FocusedRequestMembership::Observed => {
-                    snapshot.observations > 0
-                        && self.request_end != BlockingRequestState::NotRead
-                        && matches!(
-                            self.binding,
-                            FocusedRequestBinding::Matched | FocusedRequestBinding::UnverifiedOriginalScope
-                        )
-                }
-                FocusedRequestMembership::NotObserved | FocusedRequestMembership::Unavailable => {
-                    snapshot.observations == 0
-                        && self.closure.status == BlockingClosureStatus::NotRead
-                        && self.request_end == BlockingRequestState::NotRead
-                }
-            }
-            && (!matches!(
-                self.binding,
-                FocusedRequestBinding::ParticipantMissing | FocusedRequestBinding::ParticipantChanged
-            ) || self.membership == FocusedRequestMembership::NotObserved)
+impl ActivityFrameEvidence<'_> {
+    pub fn accepts_focused_blocking(&self, result: &ActivityBlockingFocusResult) -> bool {
+        self.source().observation.focused_blocking_result().is_some_and(|(_, stored)| stored == result)
+            && result.is_valid_source(self.source(), self.native())
+            && result.accepts_observations(self.index(), self.read_complete())
     }
 
-    pub fn context(&self, source: &CollectionDescription, snapshot: &ActivitySnapshotDescription) -> NativeReadContext {
-        NativeReadContext {
-            target: source.target.clone(),
-            partition: source.partition.clone(),
-            observed_from: snapshot.observed_from.clone(),
-            observed_until: snapshot.observed_until.clone(),
-            database_writable: snapshot.database_writable,
-        }
-    }
-
-    /// Called from partition validation: do not recurse through the source's public validation methods.
-    pub fn is_valid_source(&self, source: &CollectionDescription, snapshot: &ActivitySnapshotDescription) -> bool {
-        let context = self.context(source, snapshot);
-        self.is_valid_header(snapshot)
-            && context.is_valid()
-            && !focused_request_scope_changed(&self.focus, &context)
-            && match self.binding {
-                FocusedRequestBinding::Independent => false,
-                FocusedRequestBinding::UnverifiedOriginalScope => {
-                    self.focus.partition == SourcePartition::Target || !context.has_qualified_local_owner()
-                }
-                _ => focused_request_original_scope_matches(&self.focus, &context),
-            }
-    }
-
-    pub fn accepts_row(&self, row: &ActivityObservation) -> bool {
-        row.is_valid()
-            && self.membership == FocusedRequestMembership::Observed
-            && if row.key == self.focus.original.key {
-                row.statement_identity.as_ref() == Some(&self.focus.statement_identity)
-                    && self.focus.target.database().is_some_and(|database| {
-                        matches!(row.scope, ActivityScopeBasis::RequestDatabase | ActivityScopeBasis::SessionDatabase)
-                            && row.database.as_deref() == Some(database.database.as_str())
-                    })
-            } else {
-                true
-            }
-    }
-
-    /// Receipt verification stays with the archive owner. A complete frame cannot add unrelated actors or a new waiter.
-    pub fn accepts_frame(&self, frame: &ActivityFrameEvidence<'_>) -> bool {
-        if !self.is_valid_source(frame.source(), frame.native()) {
-            return false;
-        }
-        let rows = frame.rows().map(|row| row.observation.clone()).collect::<Vec<_>>();
-        if rows.iter().any(|row| !self.accepts_row(row)) {
-            return false;
-        }
-        if !frame.read_complete() {
-            return true;
-        }
-        match self.membership {
-            FocusedRequestMembership::Observed => {
-                frame.row(&self.focus.original.key).is_some()
-                    && ActivityEvidence::context_for_frame(frame, &BTreeSet::from([self.focus.original.key.clone()]))
-                        .len()
-                        == rows.len()
-            }
-            _ => rows.is_empty(),
-        }
+    pub(crate) fn qualified_blocking_point(&self) -> bool {
+        self.is_qualified()
+            && self
+                .source()
+                .activity_blocking_result()
+                .is_some_and(|result| result.settled() && result.has_visible_point(&self.context(), self.native()))
     }
 
     /// Completes the selected owner-context question, never a full lock population or SQL-acquisition history.
-    pub fn has_complete_owner_context(&self, frame: &ActivityFrameEvidence<'_>) -> bool {
-        if !frame.read_complete()
-            || !self.accepts_frame(frame)
-            || self.binding != FocusedRequestBinding::Matched
-            || self.closure.status != BlockingClosureStatus::Observed
-            || self.request_end != BlockingRequestState::SameStatement
+    pub fn has_complete_owner_context(&self, result: &ActivityBlockingFocusResult) -> bool {
+        if !self.read_complete()
+            || !self.accepts_focused_blocking(result)
+            || !result.settled()
+            || result.binding != culprit_model::identity::FocusedRequestBinding::Matched
         {
             return false;
         }
-        let edges = ActivityEvidence::blocking_for_frame(frame);
+        let edges = self.index().blocking_observations();
         !edges.is_empty() && edges.iter().all(|edge| edge.owner_observed && !edge.reports_waiter_session_id())
     }
 }

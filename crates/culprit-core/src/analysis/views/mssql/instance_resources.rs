@@ -17,51 +17,53 @@ mod process_cpu;
 mod schedulers;
 pub use process_cpu::explain_source as explain_process_cpu_source;
 
-pub fn explain_source(
+pub fn explain_source<'a>(
     source: &CollectionDescription,
-    observations: &[crate::Observation],
+    observations: impl IntoIterator<Item = &'a crate::Observation>,
     read_complete: bool,
 ) -> Result<InstanceResourceReport> {
-    if source
-        .observation
-        .snapshot()
-        .is_some_and(|header| header.dataset == SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::ProcessCpu)))
-    {
-        let mut report = owner::unavailable();
-        report.process_cpu = Some(Box::new(process_cpu::explain_profile(source, observations, read_complete)?));
-        return Ok(report);
+    let header = source.observation.snapshot().ok_or_else(|| locate_error!(CollectionStop::InvalidPage.error()))?;
+    match header.dataset {
+        SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::ProcessCpu)) => {
+            let mut report = owner::unavailable();
+            report.process_cpu = Some(Box::new(process_cpu::explain_profile(source, observations, read_complete)?));
+            return Ok(report);
+        }
+        SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::NumaNodes)) => {
+            return numa_nodes::explain_source(source, observations, read_complete);
+        }
+        SnapshotDataset::Operational => {}
+        _ => return Err(locate_error!(CollectionStop::InvalidPage.error())),
     }
-    if source
-        .observation
-        .snapshot()
-        .is_some_and(|header| header.dataset == SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::NumaNodes)))
-    {
-        return numa_nodes::explain_source(source, observations, read_complete);
+    let mut rows = Vec::new();
+    for row in observations {
+        if rows.len() >= header.records as usize {
+            return Err(locate_error!(CollectionStop::InvalidPage.error()));
+        }
+        rows.push(row);
     }
     let pool = mssql_pool_current_authority(source)?.filter(|authority| authority.native.is_some());
     let mut report = if let Some(authority) = pool {
-        let snapshot =
-            source.observation.snapshot().ok_or_else(|| locate_error!(CollectionStop::InvalidPage.error()))?;
-        if observations.iter().any(|row| !pool_accepts_operational(authority, snapshot, row)) {
+        if !MssqlPoolOperationalRead::accepts(authority, header, rows.iter().copied(), read_complete) {
             return Err(locate_error!(CollectionStop::InvalidPage.error()));
         }
-        owner::pool_operational(source.snapshot_read_context()?, snapshot.coverage_state()?, read_complete)
+        owner::pool_operational(source.snapshot_read_context()?, header.coverage_state()?, read_complete)
     } else {
-        explain(&instance_resource_read(source, observations, read_complete)?)?
+        explain(&instance_resource_read(source, rows.iter().copied(), read_complete)?)?
     };
-    if let Some(coverage) = source.observation.snapshot().and_then(|snapshot| {
-        snapshot.sources.iter().find(|source| source.source == crate::source_id::PROCESSOR_TOPOLOGY)
-    }) {
-        let rows = observations.iter().filter(|row| row.source == coverage.source).collect::<Vec<_>>();
-        report.process_cpu = Some(Box::new(process_cpu::explain_source(source, coverage, &rows, read_complete)?));
-    }
-    if let Some(coverage) = source
-        .observation
-        .snapshot()
-        .and_then(|header| header.sources.iter().find(|source| source.source == crate::source_id::SCHEDULERS))
-    {
-        let rows = observations.iter().filter(|row| row.source == coverage.source).collect::<Vec<_>>();
-        report.schedulers = Some(Box::new(schedulers::explain_source(source, coverage, &rows, read_complete)?));
+    for coverage in &header.sources {
+        let selected = || rows.iter().copied().filter(|row| row.source == coverage.source).collect::<Vec<_>>();
+        match coverage.source.as_str() {
+            crate::source_id::PROCESSOR_TOPOLOGY => {
+                report.process_cpu =
+                    Some(Box::new(process_cpu::explain_source(source, coverage, &selected(), read_complete)?));
+            }
+            crate::source_id::SCHEDULERS => {
+                report.schedulers =
+                    Some(Box::new(schedulers::explain_source(source, coverage, &selected(), read_complete)?));
+            }
+            _ => {}
+        }
     }
     Ok(report)
 }
@@ -103,7 +105,7 @@ pub fn explain_captured(read: &CapturedOperationalRead) -> Result<InstanceResour
 pub fn explain_numa_recorded(recorded: &RecordedOperationalRead) -> Result<InstanceResourceReport> {
     match recorded {
         RecordedOperationalRead::Captured { read } => {
-            if !read.is_valid() || !numa_node_header_is_valid(&read.description) {
+            if !numa_node_header_is_valid(&read.description) {
                 return Err(locate_error!(CollectionStop::InvalidPage.error()));
             }
             explain_captured(read)

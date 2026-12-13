@@ -45,25 +45,6 @@ fn point(case: ProcessCpuIntervalCase, later: bool) -> (CollectionDescription, V
         ("2020-01-01T11:59:59Z", "2020-01-01T12:00:00.000000000Z", "2020-01-01T12:00:01Z", "1000")
     };
     let capacity = if later && case == ProcessCpuIntervalCase::Capacity { "8" } else { "4" };
-    let mut rows = Vec::new();
-    for (key, name, object, value) in [
-        ("host-logical-processors", "cpu_count", "sys.dm_os_sys_info", capacity.parse::<u64>().unwrap()),
-        ("visible-online-user-schedulers", "online_schedulers", "sys.dm_os_schedulers", 1),
-        ("visible-online-numa-nodes", "numa_nodes", "sys.dm_os_schedulers", 1),
-    ] {
-        rows.push(TelemetryRecord::Operational(culprit_core::Observation::sample(
-            culprit_core::source_id::PROCESSOR_TOPOLOGY,
-            key,
-            culprit_core::ObservationBody::CounterSample(NativeCounterSample::gauge(
-                key,
-                value,
-                CounterUnit::Count,
-                culprit_model::MeasurementScope::Server,
-                object,
-                name,
-            )),
-        )));
-    }
     let mut totals: NativeCounterSet = serde_json::from_str(include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/../../fixtures/process-cpu.sample.json"
@@ -76,9 +57,13 @@ fn point(case: ProcessCpuIntervalCase, later: bool) -> (CollectionDescription, V
     for counter in &mut totals.counters {
         counter.reset = culprit_model::ResetMarker::Generation(epoch.clone());
     }
-    rows.push(TelemetryRecord::Operational(
-        culprit_core::Observation::from_counters(culprit_core::source_id::PROCESSOR_TOPOLOGY, totals).unwrap(),
-    ));
+    let topology =
+        culprit_mssql::resources::processor::Topology::new(capacity.parse().unwrap(), 1, 1, Some(totals)).unwrap();
+    let mut rows = culprit_core::facts::mssql::bind_processor_topology(&topology)
+        .unwrap()
+        .into_iter()
+        .map(TelemetryRecord::Operational)
+        .collect::<Vec<_>>();
     let pool_count = if case == ProcessCpuIntervalCase::ManyPools { 12 } else { 2 };
     for pool in 1..=pool_count {
         let native_id = if later && case == ProcessCpuIntervalCase::Roster && pool == 2 { 3 } else { pool };
@@ -147,7 +132,10 @@ fn point(case: ProcessCpuIntervalCase, later: bool) -> (CollectionDescription, V
     header.observed_until = until.into();
     header.records = rows.len() as u32;
     header.sources = vec![
-        StateSourceCoverage::collected(culprit_core::source_id::PROCESSOR_TOPOLOGY.into(), 4),
+        StateSourceCoverage::collected(
+            culprit_core::source_id::PROCESSOR_TOPOLOGY.into(),
+            u32::try_from(topology.record_count()).unwrap(),
+        ),
         StateSourceCoverage::observed(
             MSSQL_CPU_POOLS_SOURCE.into(),
             pool_count as u32,

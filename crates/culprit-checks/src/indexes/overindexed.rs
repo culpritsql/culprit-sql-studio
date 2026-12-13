@@ -187,13 +187,13 @@ impl CatalogReview<'_> {
         let mut primary = None;
         let mut secondary = Vec::new();
         for (position, row) in self.rows.iter().enumerate() {
-            if !row.schema.eq_ignore_ascii_case(schema) || !row.table.eq_ignore_ascii_case(table) {
+            if !row.index.schema.eq_ignore_ascii_case(schema) || !row.index.table.eq_ignore_ascii_case(table) {
                 continue;
             }
             count += 1;
-            if row.primary || row.clustered {
-                primary.get_or_insert(row.writes);
-            } else if row.maintained.unwrap_or(!row.disabled) {
+            if row.index.is_primary_key || row.index.is_clustered {
+                primary.get_or_insert(row.index.writes);
+            } else if row.index.maintained.unwrap_or(!row.index.is_disabled) {
                 secondary.push(position);
             }
         }
@@ -252,11 +252,11 @@ pub(super) fn cases<'a>(
                 });
                 let may_remove = catalog.usage.proves_unused(row, since)
                     || redundant
-                    || (row.disabled
-                        && row.maintained == Some(true)
-                        && !row.unique
+                    || (row.index.is_disabled
+                        && row.index.maintained == Some(true)
+                        && !row.index.is_unique
                         && !row.too_new(since)
-                        && (invalid || row.reads == Some(0.0)));
+                        && (invalid || row.index.reads == Some(0.0)));
                 may_remove.then_some(*pos)
             })
             .collect();

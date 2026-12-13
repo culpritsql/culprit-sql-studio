@@ -1,48 +1,48 @@
 use super::{
-    BTreeMap, CachedRuntimeRead, CachedRuntimeReadOrigin, CompletedSpillEvidence, CompletedSpillRecord,
-    CompletedSpillReport, Result, explain, invalid, owner,
+    CachedRuntimeRead, CachedRuntimeReadOrigin, CompletedSpillRecord, CompletedSpillReference,
+    CompletedSpillRenderInput, CompletedSpillReport, CompletedSpillRuntimeRow, Result, invalid, owner,
 };
 use culprit_model::locate_error;
+use std::collections::BTreeMap;
 
-/// Native and captured reads use the same classification. The native owner supplies its read identity;
-/// captured adapters authenticate each immutable receipt before entering `explain`.
+/// The original read validates the whole population and reconstructs captured receipts. Native rows
+/// get positions scoped to their read key. Neither path invents archived definitions or receipts.
 pub fn explain_read(read: &CachedRuntimeRead) -> Result<CompletedSpillReport> {
-    if !read.is_valid() {
-        return Err(locate_error!(invalid()));
-    }
-    let read_complete = read.read_complete;
-    let read_id = read.read_id()?;
-    let read_key = read.read_key()?;
-    let references = read.captured_references()?;
-    let rows = read
-        .observations
-        .iter()
-        .enumerate()
-        .map(|(index, row)| match references.as_ref() {
-            Some(references) => references
-                .get(index)
-                .cloned()
-                .map(|reference| CompletedSpillRecord::captured_runtime(reference, row))
-                .ok_or_else(|| locate_error!(invalid())),
-            None => CompletedSpillRecord::native_runtime(read_key.clone(), row),
-        })
-        .collect::<Result<Vec<_>>>()?;
+    let captured = read.captured_references().map_err(|_| locate_error!(invalid()))?;
     let snapshot = read.description.observation.snapshot().ok_or_else(|| locate_error!(invalid()))?;
+    let context = read.description.snapshot_read_context().map_err(|_| locate_error!(invalid()))?;
+    let references = match captured {
+        Some(references) if references.len() == read.observations.len() => references
+            .into_iter()
+            .map(|reference| CompletedSpillReference::Captured { reference: Box::new(reference) })
+            .collect::<Vec<_>>(),
+        Some(_) => return Err(locate_error!(invalid())),
+        None => {
+            let read_key = read.read_key()?;
+            read.observations
+                .iter()
+                .map(|row| Ok(CompletedSpillRecord::native_runtime(read_key.clone(), row)?.reference))
+                .collect::<Result<Vec<_>>>()?
+        }
+    };
     let mut counts = BTreeMap::<&str, usize>::new();
-    for row in &read.observations {
+    let mut rows = Vec::with_capacity(read.observations.len());
+    for (row, reference) in read.observations.iter().zip(&references) {
         *counts.entry(&row.source).or_default() += 1;
+        rows.push(CompletedSpillRuntimeRow { reference, sample: CachedRuntimeRead::sample(row)? });
     }
-    let sources = owner::native_source_outcomes(&snapshot.sources, &counts, read_complete)?;
-    explain(
-        CompletedSpillEvidence {
-            read_id: &read_id,
-            source: &read.description,
-            rows: &rows,
-            sources: &sources,
-            read_complete,
-        },
-        None,
-    )
+    let sources = owner::native_source_outcomes(&snapshot.sources, &counts, read.read_complete)?;
+    owner::render(CompletedSpillRenderInput {
+        context,
+        rows: &rows,
+        sources: &sources,
+        read_complete: read.read_complete,
+        native_rows: snapshot.records,
+        definitions: &[],
+        definition_sources: &[],
+        definition_context: None,
+        definition_read_complete: None,
+    })
 }
 
 /// An independent captured entry may be displayed under unknown scan identity, with an explicit limit.

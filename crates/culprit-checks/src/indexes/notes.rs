@@ -28,19 +28,19 @@ pub fn index_notes(
     for (position, row) in catalog.rows.iter().enumerate() {
         let mut note = |tone: Severity, text: String, finding: Option<FindingId>| {
             out.push(IndexNote {
-                schema: row.schema.to_owned(),
-                table: row.table.to_owned(),
-                index: row.name.to_owned(),
+                schema: row.index.schema.clone(),
+                table: row.index.table.clone(),
+                index: row.index.name.clone(),
                 tone,
                 text,
                 finding,
             });
         };
-        if row.disabled {
-            note(Severity::Medium, disabled(row.state, row.maintained), None);
-        } else if row.reads == Some(0.0)
-            && !row.primary
-            && !row.partition
+        if row.index.is_disabled {
+            note(Severity::Medium, disabled(row.index.state, row.index.maintained), None);
+        } else if row.index.reads == Some(0.0)
+            && !row.index.is_primary_key
+            && row.index.partition_of.is_none()
             && let Some((tone, text)) = unread(
                 catalog,
                 position,
@@ -55,9 +55,9 @@ pub fn index_notes(
         }
         if let Some(other) = covered[position] {
             let text = if row.same_keys(other) {
-                t!("view.index_notes.same_keys", other = other.name)
+                t!("view.index_notes.same_keys", other = other.index.name.as_str())
             } else {
-                t!("view.index_notes.covered", other = other.name)
+                t!("view.index_notes.covered", other = other.index.name.as_str())
             };
             note(Severity::Medium, text, link(position, IndexFinding::Duplicate));
         }
@@ -101,11 +101,11 @@ fn unread(
             Some(fk) => t!(
                 "view.index_notes.unused_foreign_key",
                 since = since,
-                table = row.table,
+                table = row.index.table.as_str(),
                 key = &fk.name,
                 parent = &fk.ref_table
             ),
-            None => t!("view.index_notes.unused", since = since, table = row.table),
+            None => t!("view.index_notes.unused", since = since, table = row.index.table.as_str()),
         };
         return Some((Severity::High, text));
     }
@@ -119,19 +119,19 @@ fn unread(
                 since = since,
                 key = &fk.name,
                 parent = &fk.ref_table,
-                table = row.table
+                table = row.index.table.as_str()
             ),
         };
         return Some((Severity::Low, text));
     }
-    if row.unique {
+    if row.index.is_unique {
         return Some((Severity::Low, t!("view.index_notes.unique", since = since)));
     }
     if covered {
         return None;
     }
     let text = if row.too_new(catalog.taken_at) {
-        match row.created.map(|c| format::friendly_date(c, catalog.taken_at)) {
+        match row.index.created_at_latest.as_deref().map(|c| format::friendly_date(c, catalog.taken_at)) {
             Some(date) => t!("view.index_notes.new_since", date = date),
             None => t!("view.index_notes.new"),
         }
@@ -141,9 +141,9 @@ fn unread(
         } else {
             t!("view.index_notes.unknown_period")
         }
-    } else if row.clustered {
+    } else if row.index.is_clustered {
         t!("view.index_notes.clustered", since = since)
-    } else if let Some(size) = row.size {
+    } else if let Some(size) = row.index.size_bytes {
         t!("view.index_notes.small", since = since, size = format::bytes(size))
     } else {
         t!("view.index_notes.unsized", since = since)

@@ -157,7 +157,7 @@ fn a_scan_dates_the_index_it_saw_appear() {
     let mut before = after.clone();
     before.id = "20261010T080000.000Z".into();
     before.taken_at = "2026-10-10T08:00:00Z".into();
-    let added = before.indexes.remove(before.indexes.iter().position(|i| !i.is_primary_key).unwrap()).name;
+    let added = before.indexes.remove(before.indexes.iter().position(|i| !i.is_primary_key).unwrap()).base.name;
     reports::save(&dir, &culprit_core::analysis::analyze_admitted(before.clone(), &[], &roster, owner).unwrap())
         .unwrap();
 
@@ -458,7 +458,7 @@ fn a_replicas_usage_counters_are_set_aside() {
     assert!(s.indexes.iter().any(|i| i.reads.is_some()));
 
     s.settings.push(culprit_model::catalog::Setting {
-        name: culprit_core::REPLICA_SETTING.into(),
+        name: culprit_model::catalog::REPLICA_SETTING.into(),
         value: "readable-secondary".into(),
         default_value: None,
         scope: "database".into(),

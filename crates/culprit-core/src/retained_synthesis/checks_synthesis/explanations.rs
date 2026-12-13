@@ -2,10 +2,7 @@
 use crate::evidence::NativeProjection;
 use crate::facts::EngineFact;
 use crate::telemetry::NativeDataset;
-use culprit_model::{
-    i18n::{Message, MessageValue},
-    message,
-};
+use culprit_model::{i18n::Message, message};
 use culprit_protocol::synthesis_output_budget::incident_queries::deduplicate;
 
 pub mod mssql;
@@ -15,21 +12,16 @@ use mssql::agent_steps;
 mod job_history;
 use super::IncidentReferences;
 use super::{
-    ActivityFrameRow, Blocking, CapturedOperationalRead, DerivedCaller, DerivedIncidentQuery, DiagnosticEpisode,
+    ActivityFrameRow, BlockingReport, CapturedOperationalRead, DerivedCaller, DerivedIncidentQuery, DiagnosticEpisode,
     DiagnosticOriginalCondition, DiagnosticReport, DiagnosticSignal, IncidentHistoryEvidence, ResolvedEngine, Result,
     RetainedAccess, Roster, SnapshotDataset, SourceOutcome, TelemetryRecord, invalid,
 };
-use crate::blocking::{BlockNode, BlockingChain};
 use crate::retained_synthesis::collected_evidence::native_operations::declared_meaning;
 use crate::{LocalCaptureAnalysisKind as Kind, LocalSnapshotReport};
 use culprit_evidence::original_projection::{OriginalProjection, admit_originals_in};
+use culprit_model::plan::DefinitionPayload;
 use culprit_model::{ActivityKey, locate_error};
-use culprit_model::{
-    identity::{FocusedRequestBinding, FocusedRequestMembership},
-    plan::DefinitionPayload,
-};
-use culprit_protocol::blocking::HeadKind;
-use culprit_protocol::{DiagnosticLifecycle, NativeReadContext, derived_diagnosis::MAX_DERIVED_SQL_BYTES};
+use culprit_protocol::{DiagnosticLifecycle, derived_diagnosis::MAX_DERIVED_SQL_BYTES};
 use postgres::timescale;
 
 /// The host supplies the query identity union used by the registered engine interpreters.
@@ -245,38 +237,24 @@ fn blocking_impl(
     let source = original.source();
     let complete = original.is_read_complete();
     let report = culprit_core::analysis::focused_blocking::explain_in_roster(source, &rows, complete, engine.roster())?;
-    let actors = super::causal_actors::blocking(original, &report)?;
-    let mut explanation = Explanation::words(&report.summary, &report.investigation, &report.verify);
-    let mut specialized = false;
-    if let Some((_, result)) = original.source().observation.focused_blocking_result()
-        && let Some(case) = report
-            .metadata_queue
-            .evidence
-            .cascades
-            .iter()
-            .find(|case| case.affected.iter().any(|affected| affected.actor == result.focus.original.key))
-        && let Some(words) = report.metadata_queue.explanations.iter().find(|words| words.key == case.key)
-    {
-        explanation.victim_summary = Some(words.victim_summary.message());
-        explanation.mechanism = Some(words.mechanism.message());
-        explanation.action = Some(words.investigation.message());
-        explanation.verify = Some(words.verify.message());
-        specialized = true;
-    }
-    if let Some((_, result)) = original.source().observation.focused_blocking_result()
-        && let Some(case) =
-            report.output_retention.evidence.cases.iter().find(|case| case.waiter == result.focus.original.key)
-        && let Some(words) = report.output_retention.explanations.iter().find(|words| words.key == case.key)
-    {
-        explanation.victim_summary = Some(words.victim_summary.message());
-        explanation.mechanism = Some(words.mechanism.message());
-        explanation.action = Some(words.investigation.message());
-        explanation.verify = Some(words.verify.message());
-        specialized = true;
-    }
-    if !specialized && let Some(blocking) = &report.blocking {
-        enrich_blocking_root_cause(original, &report.context, &rows, blocking, engine.owner(), &mut explanation);
-    }
+    let (snapshot, result) = source.observation.focused_blocking_result().ok_or_else(|| locate_error!(invalid()))?;
+    let actors = super::causal_actors::blocking(original, &report, result)?;
+    let mut explanation = specialized_blocking(&report, &result.focus.original.key).unwrap_or_else(|| {
+        let mut explanation = Explanation::words(&report.summary, &report.investigation, &report.verify);
+        if let Some(root) =
+            report.blocking.as_ref().and_then(|graph| graph.focused_root(&report.context, snapshot, result, complete))
+        {
+            root.explain_idle(rows.iter().map(|row| row.observation), engine.owner().spec(), &mut explanation);
+            if let Some((head, wait, lock)) = root.direct_lock()
+                && let Some((mechanism, action)) =
+                    crate::engines::native_spec(engine.owner()).focused_lock_guidance(head, wait, lock)
+            {
+                explanation.append_mechanism_message(mechanism);
+                explanation.append_action_message(action);
+            }
+        }
+        explanation
+    });
     if let Some(progress) = &report.maintenance_progress {
         explanation.merge_followup(Explanation::words(
             &progress.explanation,
@@ -292,97 +270,24 @@ fn blocking_impl(
     Ok(explanation)
 }
 
-fn enrich_blocking_root_cause(
-    original: &dyn OriginalProjection<NativeProjection>,
-    context: &NativeReadContext,
-    rows: &[ActivityFrameRow<'_>],
-    blocking: &Blocking,
-    engine: ResolvedEngine,
-    explanation: &mut Explanation,
-) {
-    if !original.is_read_complete() || !context.has_qualified_local_owner() {
-        return;
-    }
-    let observation = &original.source().observation;
-    let Some((snapshot, result)) = observation.focused_blocking_result().or_else(|| {
-        original.source().metadata_lock_context().map(|(snapshot, _, context)| (snapshot, &context.request))
-    }) else {
-        return;
-    };
-    if snapshot.coverage.error_code == Some(culprit_model::error::ErrorCode::PermissionDenied)
-        || result.binding != FocusedRequestBinding::Matched
-        || result.membership != FocusedRequestMembership::Observed
+// Prefer the exact output-retention case when the same waiter also belongs to a metadata queue.
+fn specialized_blocking(report: &BlockingReport, victim: &ActivityKey) -> Option<Explanation> {
+    let output = &report.output_retention;
+    if let Some(case) = output.evidence.cases.iter().find(|case| &case.waiter == victim)
+        && let Some(words) = output.explanations.iter().find(|words| words.key == case.key)
     {
-        return;
+        return Some(Explanation::with_victim(
+            &words.victim_summary,
+            &words.mechanism,
+            &words.investigation,
+            &words.verify,
+        ));
     }
-    let victim = &result.focus.original.key;
-    // A display session id can name multiple generations or a transaction. The graph only
-    // provides context for a single qualified observation, and multiple roots are ambiguous.
-    let mut chains = blocking.chains.iter().filter(|chain| contains_request(&chain.tree, victim));
-    let Some(chain) = chains.next() else { return };
-    let Some(head) = activity_key(&chain.tree) else { return };
-    if chains.next().is_some() {
-        return;
-    }
-    if idle_transaction(chain, rows) {
-        explain_idle_transaction(chain, engine, explanation);
-    }
-    // A chain's most common lock and wait can belong to different sessions. Only use
-    // the focused request's own lock on a direct edge to this head.
-    if let Some(waiter) = chain.tree.children.iter().find(|child| activity_key(child) == Some(victim))
-        && let Some(lock) = &waiter.lock
-        && let Some(wait) = waiter.context.as_ref().and_then(|context| context.wait.as_deref())
-        && let Some((mechanism, action)) = crate::engines::native_spec(engine).focused_lock_guidance(head, wait, lock)
-    {
-        explanation.append_mechanism_message(mechanism);
-        explanation.append_action_message(action);
-    }
-}
-
-fn activity_key(node: &BlockNode) -> Option<&ActivityKey> {
-    node.context.as_ref()?.activity_key.as_ref()
-}
-
-fn contains_request(node: &BlockNode, request: &ActivityKey) -> bool {
-    activity_key(node) == Some(request) || node.children.iter().any(|child| contains_request(child, request))
-}
-
-fn idle_transaction(chain: &BlockingChain, rows: &[ActivityFrameRow<'_>]) -> bool {
-    match chain.head_kind {
-        HeadKind::IdleInTransaction => true,
-        HeadKind::Running | HeadKind::Unknown => false,
-        // A provider can report an open transaction count without measuring its age.
-        HeadKind::Idle => activity_key(&chain.tree).is_some_and(|head| {
-            rows.iter().any(|row| {
-                &row.observation.key == head
-                    && row.observation.idle
-                    && row.observation.open_transactions.is_some_and(|n| n > 0)
-            })
-        }),
-    }
-}
-
-fn explain_idle_transaction(chain: &BlockingChain, engine: ResolvedEngine, explanation: &mut Explanation) {
-    let (has_age, duration) = match chain.transaction_ms.filter(|ms| ms.is_finite() && *ms >= 0.0) {
-        Some(ms) => ("yes", MessageValue::Duration(ms)),
-        None => ("no", MessageValue::Text(String::new())),
-    };
-    explanation.victim_summary = Some(message!(
-        "view.blocking.synthesis.idle_transaction.victim",
-        head = chain.head.as_str(),
-        has_age = MessageValue::keyword(has_age),
-        duration = duration
-    ));
-    explanation.append_mechanism_message(message!(
-        "view.blocking.synthesis.idle_transaction.mechanism",
-        head = chain.head.as_str(),
-        n = chain.waiters,
-        count = MessageValue::Digits(chain.waiters.to_string())
-    ));
-    explanation.append_action_message(Message::paragraph(vec![
-        message!("view.blocking.synthesis.idle_transaction.action", head = chain.head.as_str()),
-        engine.spec().reporting.idle_in_transaction_prevention_advice.to_message(),
-    ]));
+    let queue = &report.metadata_queue;
+    let case =
+        queue.evidence.cascades.iter().find(|case| case.affected.iter().any(|affected| &affected.actor == victim))?;
+    let words = queue.explanations.iter().find(|words| words.key == case.key)?;
+    Some(Explanation::with_victim(&words.victim_summary, &words.mechanism, &words.investigation, &words.verify))
 }
 
 pub fn original_observation_in(

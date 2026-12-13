@@ -38,7 +38,7 @@ pub fn bind_postgres_blocking(read: BlockingRead, request: &CollectionRequest) -
     let Some((_, result)) = description.observation.focused_blocking_result() else {
         return Err(CollectionStop::InvalidPage.error());
     };
-    if !result.accepts_frame(&evidence) {
+    if !evidence.accepts_focused_blocking(result) {
         return Err(CollectionStop::InvalidPage.error());
     }
     Ok(FrozenObservation { description, records: observations.into_iter().map(TelemetryRecord::from).collect() })

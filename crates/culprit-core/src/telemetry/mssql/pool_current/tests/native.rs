@@ -184,6 +184,20 @@ fn tempdb_source() -> CollectionDescription {
 }
 
 #[test]
+fn pool_instance_report_requires_the_declared_operational_population() {
+    use crate::analysis::instance_resources::explain_source;
+    let source = tempdb_source();
+    let row = tempdb_row();
+    let present = explain_source(&source, std::slice::from_ref(&row), true).unwrap();
+    assert_eq!(present.read_complete, Some(true));
+
+    let partial = explain_source(&source, &[], false).unwrap();
+    assert_eq!(partial.read_complete, Some(false));
+    assert!(explain_source(&source, &[], true).is_err());
+    assert!(explain_source(&source, &[row.clone(), row], false).is_err());
+}
+
+#[test]
 fn pool_file_original_requires_observed_member_id_name_and_unknown_reset() {
     let mut source = native_source();
     let SourceObservation::Snapshot { snapshot, .. } = &mut source.observation else { panic!() };

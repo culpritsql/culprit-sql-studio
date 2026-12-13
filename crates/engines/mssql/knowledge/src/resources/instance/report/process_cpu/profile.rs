@@ -1,47 +1,75 @@
 //! Three native populations preserve independent availability, counts and sample clocks.
-use culprit_model::{
-    Result, SourceState, StateSourceCoverage, format, locate_error, native_counters::NativeCounterSet, t,
-};
+use culprit_model::{Result, SourceState, StateSourceCoverage, format, locate_error, t};
 use culprit_protocol::{NativeReadContext, ObservationReadContext};
 
 use super::super::{InstanceResourceGroup, ProcessCpuPopulationReport, ProcessCpuReport};
-use super::{empty, field, fill, invalid};
+use super::{empty, field, fill_point, invalid};
 use crate::resources::processor::{
-    MSSQL_CPU_HISTORY_SOURCE, MSSQL_CPU_POOLS_SOURCE, MssqlCpuHistoryPoint, MssqlCpuPoolPoint,
-    PROCESSOR_TOPOLOGY_SOURCE,
+    CpuPoint, CpuProfileRow, MSSQL_CPU_HISTORY_SOURCE, MSSQL_CPU_POOLS_SOURCE, MssqlCpuHistoryPoint, MssqlCpuPoolPoint,
+    MssqlProcessCpuPoint, PROCESSOR_TOPOLOGY_SOURCE,
 };
+use crate::resources::processor_capture::ProcessorRead;
 
-pub struct CpuProfileRow<'a> {
-    pub source: &'a str,
-    pub key: &'a str,
-    pub sample: Option<&'a NativeCounterSet>,
+/// Counts include the host topology gauges. Only process totals, pools and history
+/// contain CPU measurements. Validate every original before producing any report.
+#[derive(Default)]
+pub(super) struct CpuPopulations<'a> {
+    pub(super) totals: Option<MssqlProcessCpuPoint<'a>>,
+    pools: Vec<(&'a str, MssqlCpuPoolPoint<'a>)>,
+    history: Vec<(&'a str, MssqlCpuHistoryPoint<'a>)>,
+    observed: usize,
 }
 
-pub fn explain_rows(
+impl<'a> CpuPopulations<'a> {
+    pub(super) fn read(
+        context: &NativeReadContext,
+        coverages: &[StateSourceCoverage],
+        rows: impl IntoIterator<Item = Result<CpuProfileRow<'a>>>,
+        complete: bool,
+    ) -> Result<Self> {
+        let mut populations = Self::default();
+        let keys = rows.into_iter().map(|row| {
+            let row = row?;
+            match row.point(context)? {
+                CpuPoint::Gauge => {}
+                CpuPoint::Totals(point) => {
+                    if populations.totals.replace(point).is_some() {
+                        return Err(locate_error!(invalid()));
+                    }
+                }
+                CpuPoint::Pool(point) => populations.pools.push((row.key, point)),
+                CpuPoint::History(point) => populations.history.push((row.key, point)),
+            }
+            populations.observed += 1;
+            Ok((row.source, row.key))
+        });
+        crate::read_contract::population::validate(coverages, complete, keys, None)
+            .map_err(|_| locate_error!(invalid()))?;
+        Ok(populations)
+    }
+}
+
+pub fn explain_rows<'a>(
     context: NativeReadContext,
     coverages: &[StateSourceCoverage],
-    rows: &[CpuProfileRow<'_>],
+    rows: impl IntoIterator<Item = Result<CpuProfileRow<'a>>>,
     read_complete: bool,
 ) -> Result<ProcessCpuReport> {
+    if !context.is_valid()
+        || !ProcessorRead::ProcessCpu.accepts_population(&context.target, &context.partition, coverages)
+    {
+        return Err(locate_error!(invalid()));
+    }
+    let points = CpuPopulations::read(&context, coverages, rows, read_complete)?;
     let mut report = empty(SourceState::Collected);
     report.context = Some(ObservationReadContext::Native { context: Box::new(context) });
     report.read_complete = Some(read_complete);
-    let mut totals = Vec::new();
-    for row in rows.iter().filter(|row| row.source == PROCESSOR_TOPOLOGY_SOURCE) {
-        if let Some(sample) = row.sample {
-            totals.push(sample);
-        }
+    if let Some(point) = &points.totals {
+        fill_point(&mut report, point);
     }
-    fill(&mut report, &totals)?;
     for name in [PROCESSOR_TOPOLOGY_SOURCE, MSSQL_CPU_POOLS_SOURCE, MSSQL_CPU_HISTORY_SOURCE] {
         let coverage =
             coverages.iter().find(|coverage| coverage.source == name).ok_or_else(|| locate_error!(invalid()))?;
-        let population_rows = rows.iter().filter(|row| row.source == name).collect::<Vec<_>>();
-        if population_rows.len() > coverage.records as usize
-            || read_complete && population_rows.len() != coverage.records as usize
-        {
-            return Err(locate_error!(invalid()));
-        }
         let state = if !read_complete && matches!(coverage.state, SourceState::Collected | SourceState::Partial) {
             SourceState::Partial
         } else {
@@ -50,29 +78,23 @@ pub fn explain_rows(
         if !matches!(state, SourceState::Collected | SourceState::Empty) {
             report.source_state = SourceState::Partial;
         }
-        let (title, entries, at) = if name == MSSQL_CPU_POOLS_SOURCE {
-            let entries = population_rows.iter().map(|row| pool_entry(row)).collect::<Result<Vec<_>>>()?;
-            let at = population_rows.first().and_then(|row| {
-                row.sample.and_then(|sample| {
-                    MssqlCpuPoolPoint::from_sample(sample).ok().map(|point| point.observed_at().to_owned())
-                })
-            });
-            (t!("view.process_cpu.population.pools"), entries, at)
-        } else if name == MSSQL_CPU_HISTORY_SOURCE {
-            let entries = population_rows.iter().map(|row| history_entry(row)).collect::<Result<Vec<_>>>()?;
-            let at = population_rows.first().and_then(|row| {
-                row.sample.and_then(|sample| {
-                    MssqlCpuHistoryPoint::from_sample(sample).ok().map(|point| point.observed_at().to_owned())
-                })
-            });
-            (t!("view.process_cpu.population.history"), entries, at)
-        } else {
-            continue;
+        let (title, entries, at) = match name {
+            MSSQL_CPU_POOLS_SOURCE => (
+                t!("view.process_cpu.population.pools"),
+                points.pools.iter().map(|(key, point)| pool_entry(key, point)).collect::<Vec<_>>(),
+                points.pools.first().map(|(_, point)| point.observed_at().to_owned()),
+            ),
+            MSSQL_CPU_HISTORY_SOURCE => (
+                t!("view.process_cpu.population.history"),
+                points.history.iter().map(|(key, point)| history_entry(key, point)).collect::<Vec<_>>(),
+                points.history.first().map(|(_, point)| point.observed_at().to_owned()),
+            ),
+            _ => continue,
         };
         let summary = if matches!(state, SourceState::Unavailable | SourceState::NotApplicable) {
             t!("view.process_cpu.population.unavailable")
         } else {
-            t!("view.process_cpu.population.recorded", count = format::digits(population_rows.len().to_string()))
+            t!("view.process_cpu.population.recorded", count = format::digits(entries.len().to_string()))
         };
         report.populations.push(ProcessCpuPopulationReport {
             native_source: coverage.clone(),
@@ -80,7 +102,7 @@ pub fn explain_rows(
             read_complete,
             observed_at: at,
             native_rows: coverage.records,
-            observed_rows: population_rows.len() as u32,
+            observed_rows: entries.len() as u32,
             title,
             summary,
             limitations: vec![
@@ -104,18 +126,16 @@ pub fn explain_rows(
     if !read_complete {
         report.limitations.push(t!("view.instance_resources.limit.read"));
     }
-    if rows.is_empty() {
+    if points.observed == 0 {
         report.source_state = SourceState::Unavailable;
         report.summary = t!("view.process_cpu.summary.unavailable");
     }
     Ok(report)
 }
 
-fn pool_entry(row: &CpuProfileRow<'_>) -> Result<InstanceResourceGroup> {
-    let Some(sample) = row.sample else { return Err(locate_error!(invalid())) };
-    let point = MssqlCpuPoolPoint::from_sample(sample)?;
-    Ok(InstanceResourceGroup {
-        key: row.key.to_owned(),
+fn pool_entry(key: &str, point: &MssqlCpuPoolPoint<'_>) -> InstanceResourceGroup {
+    InstanceResourceGroup {
+        key: key.to_owned(),
         title: t!("view.process_cpu.pool.title", id = point.pool_id()),
         fields: vec![
             field("pool_id", t!("view.process_cpu.field.pool_id"), Some(point.pool_id())),
@@ -132,15 +152,13 @@ fn pool_entry(row: &CpuProfileRow<'_>) -> Result<InstanceResourceGroup> {
                 Some(point.host_processors()),
             ),
         ],
-    })
+    }
 }
 
-fn history_entry(row: &CpuProfileRow<'_>) -> Result<InstanceResourceGroup> {
-    let Some(sample) = row.sample else { return Err(locate_error!(invalid())) };
-    let point = MssqlCpuHistoryPoint::from_sample(sample)?;
+fn history_entry(key: &str, point: &MssqlCpuHistoryPoint<'_>) -> InstanceResourceGroup {
     let other_process = point.other_process_percent().map(|value| value.to_string());
-    Ok(InstanceResourceGroup {
-        key: row.key.to_owned(),
+    InstanceResourceGroup {
+        key: key.to_owned(),
         title: t!("view.process_cpu.population.history"),
         fields: vec![
             field("record_ms_ticks", t!("view.process_cpu.field.record_ticks"), Some(point.record_ticks())),
@@ -156,5 +174,5 @@ fn history_entry(row: &CpuProfileRow<'_>) -> Result<InstanceResourceGroup> {
             field("raw_process_utilization", t!("view.process_cpu.field.raw_process"), point.raw_process()),
             field("raw_system_idle", t!("view.process_cpu.field.raw_idle"), point.raw_idle()),
         ],
-    })
+    }
 }

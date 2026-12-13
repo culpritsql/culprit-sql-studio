@@ -1,14 +1,12 @@
 # Published Core bindings, including types reached by its report and capture compositions.
 # Add or remove an export here with its Rust definition. The UI tree is never the inventory.
-Actionability.ts ActivityBlockingFocusResult.ts
-ActivityCensusRead.ts ActivityCompilationAdmissionFocusResult.ts
+Actionability.ts
+ActivityCensusRead.ts
 ActivityEvent.ts ActivityHistory.ts
 ActivityPeriod.ts
-ActivityReferenceCoverage.ts ActivityRequestMemoryFocusResult.ts
-ActivityWaitFocusResult.ts
+ActivityReferenceCoverage.ts
 AdviceDisposition.ts AdviceFacts.ts
 ApplicationAdvice.ts AutomaticTuningOption.ts
-BlockNode.ts Blocking.ts BlockingChain.ts
 BlockingReport.ts
 CachedPlanEntry.ts CachedPlanIdentity.ts CachedPlanLimit.ts CachedPlanLimitation.ts
 CachedPlanPayload.ts CachedPlanReport.ts CachedRuntimeRead.ts CachedRuntimeReadOrigin.ts
@@ -43,7 +41,6 @@ CollectedWindowSection.ts
 CollectionDescription.ts CollectionRequest.ts
 CollectionResource.ts CollectionSelection.ts CollectionStatus.ts
 CommitPipelineFact.ts
-CompilationAdmissionMembership.ts
 CompilationSnapshot.ts
 CompilerAdmissionSnapshot.ts
 Confidence.ts
@@ -72,7 +69,7 @@ EscalationBaseline.ts
 FileFeedPosition.ts FileFeedRange.ts
 Finding.ts FindingBloat.ts FindingCause.ts FindingFacts.ts FindingLargeRows.ts
 FindingLockWait.ts FindingLogWrite.ts FindingPlanChange.ts FindingPlanRecommendation.ts FindingRole.ts
-FindingRuntimeVariation.ts FixActionKind.ts FocusSourceState.ts FocusedRecipeKind.ts
+FindingRuntimeVariation.ts FixActionKind.ts FocusedRecipeKind.ts
 FocusedRequestResult.ts
 ForcedPlan.ts ForeignKeyIndex.ts
 HistoricalSourceOverhead.ts
@@ -110,8 +107,7 @@ NativeDetail.ts ReportSection.ts SectionSet.ts SharedDetail.ts OriginalObservati
 OutboxEntry.ts OutboxStatus.ts OutputBlockingCase.ts
 OutputBlockingDependency.ts OutputBlockingEvidence.ts
 OutputBlockingReport.ts
-PageTaskHolderFocus.ts
-PageWaitWriterExplanation.ts PageWaitWriterFocus.ts PageWaitWriterReport.ts
+PageWaitWriterExplanation.ts PageWaitWriterReport.ts
 ParallelWorkerCounts.ts
 PlanHistory.ts PlanIndexUse.ts
 PopulationSnapshots.ts PostgresAnswer.ts
@@ -142,7 +138,7 @@ ReplicationCondition.ts ReplicationEntry.ts ReplicationFact.ts ReplicationField.
 ReplicationGauge.ts ReplicationIncident.ts
 ReplicationObservation.ts
 ReplicationPressurePoint.ts ReplicationPressureTrigger.ts ReplicationReference.ts ReplicationReport.ts
-ReplicationReadContext.ts ReplicationSnapshot.ts Report.ts RequestMemoryMembership.ts
+ReplicationReadContext.ts ReplicationSnapshot.ts Report.ts
 ResourceDiscoveryRequest.ts
 ResourceSampleRecord.ts
 RetainedActualPlan.ts

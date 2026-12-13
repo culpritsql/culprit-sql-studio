@@ -2,7 +2,7 @@
 use crate::telemetry::NativeDataset;
 use crate::telemetry::{CollectionDescription, SnapshotDataset};
 use culprit_mssql::resources::{
-    processor::{Topology, cpu_profile_point_fits},
+    processor::{CpuProfileRow, CpuSample},
     processor_capture::ProcessorRead,
 };
 
@@ -14,16 +14,25 @@ pub fn cpu_profile_header_is_valid(source: &CollectionDescription) -> bool {
         && snapshot.is_valid()
         && read.accepts_population(&source.target, &source.partition, &snapshot.sources)
 }
+
+impl crate::Observation {
+    pub(crate) fn cpu_profile_row(&self) -> culprit_model::Result<CpuProfileRow<'_>> {
+        use culprit_model::{error_detail::CollectionStop, locate_error};
+        if !self.is_valid() {
+            return Err(locate_error!(CollectionStop::InvalidPage.error()));
+        }
+        let sample = match &self.body {
+            crate::ObservationBody::CounterSet(counters) => CpuSample::Counters(counters),
+            crate::ObservationBody::CounterSample(gauge) => CpuSample::Gauge(gauge),
+            _ => return Err(locate_error!(CollectionStop::InvalidPage.error())),
+        };
+        Ok(CpuProfileRow { source: &self.source, key: &self.key, sample })
+    }
+}
+
 pub fn cpu_profile_observation_fits(row: &crate::Observation, source: &CollectionDescription) -> bool {
-    if !cpu_profile_header_is_valid(source) || !row.is_valid() {
-        return false;
-    }
-    let Ok(context) = source.snapshot_read_context() else { return false };
-    match &row.body {
-        crate::ObservationBody::CounterSet(sample) => cpu_profile_point_fits(&row.source, sample, &context),
-        crate::ObservationBody::CounterSample(counter) => Topology::accepts_gauge(&row.source, &row.key, counter),
-        _ => false,
-    }
+    cpu_profile_header_is_valid(source)
+        && source.snapshot_read_context().is_ok_and(|context| row.cpu_profile_row().is_ok_and(|row| row.fits(&context)))
 }
 
 #[cfg(test)]

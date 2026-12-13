@@ -37,6 +37,7 @@ NATIVE_PLAN = {
         PageServerReadAvailability PageServerReadExplanation
         PageServerReadStatistics PageServerReadSummary
         PageServerReadReport PageServerReadEntry PageServerReadEntryIdentity
+        FocusSourceState RequestMemoryMembership CompilationAdmissionMembership
         QueryRuntimeFragmentEntry QueryRuntimeFragmentReport QueryWaitFragmentEntry
         QueryWaitFragmentReport QueryRuntimeFragmentMetric
         ActivityRequestSelector MssqlPageTaskIdentity PageTaskHolderBound PageTaskHolderExplanation
@@ -242,6 +243,8 @@ PROTOCOL = frozenset(name + ".ts" for name in """
     SourceObservation
     ActivityRequestFocus ActivityWaitFocus
     SettingObservation SettingNature SettingDefaultSource
+    BlockNode BlockingChain Blocking
+    ActivityBlockingFocusResult
     HeadKind
 """.split())
 
@@ -393,6 +396,8 @@ def binding_owners():
             DatabasePropertiesObservation DatabasePropertiesRead DatabasePropertyCode DatabasePropertyCodeKind DatabasePropertyState MssqlDatabaseReplicaRole MssqlDatabaseReplicaRoleSource MssqlDatabaseReplicaRoleUnavailable
             MssqlInstanceResourceObservation MssqlInstanceSchedulerPoint MssqlInstanceMemoryPoint MssqlPendingIoPoint MssqlIoWaitPoint InstanceResourceRead
             MssqlFact
+            PageTaskHolderFocus PageWaitWriterFocus
+            ActivityCompilationAdmissionFocusResult ActivityRequestMemoryFocusResult ActivityWaitFocusResult
             ChangeCaptureReports
 
             MssqlCdcData MssqlCdcError MssqlCdcObservation MssqlCdcPermission MssqlCdcScanSession
