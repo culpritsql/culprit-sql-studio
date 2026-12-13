@@ -2,6 +2,9 @@
 use culprit_pgwire_host::{PlanPolicy, WirePolicy};
 
 #[cfg(test)]
+mod dispatch;
+
+#[cfg(test)]
 mod tests {
     use culprit_model::interactive::ExplainMode;
     use culprit_pgwire::rows::tagged;

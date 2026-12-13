@@ -48,7 +48,7 @@ async fn owned_normal_native_parameters_sqlstate_and_trust_cleanup_keep_one_orig
             case::admitted(&cancel,reader.batch_execute(local_sql)).await?;
             let transaction = case::admitted(&cancel,reader.query("SELECT current_setting('transaction_read_only') AS read_only,current_setting('work_mem') AS work_mem,pg_backend_pid()::text AS pid",1)).await?;
             case::require_active(&cancel)?;
-            culprit_pgwire_host::trust::end(&mut reader).await;
+            culprit_pgwire_host::trust::end(&mut reader).await?;
             let released = case::admitted(&cancel,reader.query("SELECT pg_backend_pid()::text AS pid,current_setting('work_mem') AS work_mem",1)).await?;
             Ok::<_,culprit_model::error::Error>((settings,parameters,prerequisite,synchronized,transaction,released,local_memory))
         }.await;
