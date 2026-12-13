@@ -72,9 +72,7 @@ pub use native_log_analysis::{NativeLogArtifact, NativeLogFormat};
 pub use plan::PlanSample;
 pub use plan_format::PlanFormat;
 pub use provenance::ReportEvidence;
-pub use signals::{
-    ContentionBaseline, CountBaseline, EscalationBaseline, QueryCosts, SizeBaseline, TableStorage, escalations_by_table,
-};
+pub use signals::{ContentionBaseline, EscalationBaseline, QueryCosts, TableStorage, escalations_by_table};
 
 pub mod analysis;
 pub mod blocking;

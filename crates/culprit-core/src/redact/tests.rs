@@ -876,8 +876,8 @@ fn sharing_rejects_relabelled_postgres_deadlock_snapshots_before_excluded_childr
 #[test]
 fn shared_snapshots_scrub_catalog_literals_and_all_retained_endpoint_references() {
     let roster = culprit_portable_roster::builtin_roster();
-    use crate::CountBaseline;
     use culprit_model::identity::{BaselinePurpose, BaselineReference, ScanReference};
+    use culprit_model::resources::{CountBaseline, SizeBaseline};
     let mut snapshot: SnapshotDraft =
         serde_json::from_str(include_str!("../../../../fixtures/postgres-demo.json")).unwrap();
     snapshot.server.database = "private-database-canary".into();
@@ -903,7 +903,7 @@ fn shared_snapshots_scrub_catalog_literals_and_all_retained_endpoint_references(
         Some(crate::EscalationBaseline { reference: reference.clone(), ..Default::default() });
     snapshot.contention_before = Some(crate::ContentionBaseline { reference: reference.clone(), ..Default::default() });
     snapshot.evictions_before = Some(CountBaseline { reference: reference.clone(), measurement, ..Default::default() });
-    snapshot.sizes_before = Some(crate::SizeBaseline { reference: reference.clone(), ..Default::default() });
+    snapshot.sizes_before = Some(SizeBaseline { reference: reference.clone(), ..Default::default() });
     let taken_at = snapshot.taken_at.clone();
     crate::facts::sqlite::set_file_health(
         &mut snapshot,

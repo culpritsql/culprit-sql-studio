@@ -1,5 +1,5 @@
+import type { QueryStat } from "./report-workload";
 import type { PlanNode } from "../gen/PlanNode";
-import type { QueryStat } from "../gen/QueryStat";
 import type { Report } from "../gen/Report";
 
 export type IndexUse = { query: QueryStat; ops: string[] };

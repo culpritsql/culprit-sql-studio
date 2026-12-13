@@ -1,5 +1,5 @@
+import type { QueryStat } from "../../lib/report-workload";
 import type { DatabaseIdentity } from "../../gen/DatabaseIdentity";
-import type { QueryStat } from "../../gen/QueryStat";
 import type { Report } from "../../gen/Report";
 import { t } from "../../lib/i18n";
 import type { EnginePanels } from "../engine-panels";

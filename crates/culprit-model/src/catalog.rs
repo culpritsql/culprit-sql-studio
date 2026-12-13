@@ -72,10 +72,22 @@ impl TableStat {
 
     /// Bytes of this table's rows, including large values kept apart when the source reports that split.
     pub fn rows_bytes(&self) -> Option<f64> {
-        match (self.in_row_bytes, self.lob_bytes) {
-            (Some(in_row), Some(lob)) => Some(in_row + lob + self.overflow_bytes.unwrap_or(0.0)),
-            _ => self.data_bytes,
-        }
+        table_row_bytes(self.data_bytes, self.in_row_bytes, self.lob_bytes, self.overflow_bytes)
+    }
+}
+
+/// Growth compares the whole row footprint. Use split measurements only when
+/// both inline and large values were measured, so a change of source cannot
+/// turn a table's existing large values into apparent growth.
+pub fn table_row_bytes(
+    data_bytes: Option<f64>,
+    in_row_bytes: Option<f64>,
+    lob_bytes: Option<f64>,
+    overflow_bytes: Option<f64>,
+) -> Option<f64> {
+    match (in_row_bytes, lob_bytes) {
+        (Some(in_row), Some(lob)) => Some(in_row + lob + overflow_bytes.unwrap_or(0.0)),
+        _ => data_bytes,
     }
 }
 

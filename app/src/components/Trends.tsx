@@ -1,8 +1,7 @@
 import { runsSourceNote, timeSourceNote } from "../lib/timeline-source";
 import { useMemo, type ReactNode } from "react";
-import type { QueryStat } from "../gen/QueryStat";
+import type { QueryStat, Workload } from "../lib/report-workload";
 import type { Timeline } from "../gen/Timeline";
-import type { Workload } from "../gen/Workload";
 import { count, duration } from "../lib/format";
 import { svgPoint } from "../lib/svg";
 import { t } from "../lib/i18n";

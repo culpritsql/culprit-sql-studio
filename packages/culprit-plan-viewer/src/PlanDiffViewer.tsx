@@ -1,10 +1,10 @@
 import { useMemo, useState, type ReactNode } from "react";
-import { allNodes, t } from "./host.js";
+import { allNodes, t, type PlanQueryIdentity } from "./host.js";
 import { PlanDiffDetails, type DiffShortcuts, type DiffTab } from "./PlanDiffDetails.js";
 import { comparisonSides, PlanDiffSides, type PlanDiffLook } from "./PlanDiffSides.js";
 import { PlanDiffVerdict } from "./PlanDiffVerdict.js";
 import type { PlanViewerTheme } from "./PlanViewer.js";
-import type { Plan, PlanDiff, QueryStat } from "./types.js";
+import type { Plan, PlanDiff } from "./types.js";
 
 export { PropsCompare } from "./PlanDiffProperties.js";
 export type { PlanDiffLook } from "./PlanDiffSides.js";
@@ -23,8 +23,8 @@ export type PlanDiffViewerProps = {
   comparisonStatus?: ReactNode;
   nameA?: string;
   nameB?: string;
-  queryA?: QueryStat | null;
-  queryB?: QueryStat | null;
+  queryA?: PlanQueryIdentity | null;
+  queryB?: PlanQueryIdentity | null;
   defaultLook?: PlanDiffLook;
   defaultSync?: boolean;
   onLookChange?: (look: PlanDiffLook) => void;

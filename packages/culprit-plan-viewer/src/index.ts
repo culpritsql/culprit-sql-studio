@@ -24,6 +24,7 @@ export {
   PlanViewerHostProvider,
   usePlanViewerHost,
   type MessageArgs,
+  type PlanQueryIdentity,
   type PlanViewerClipboardHandler,
   type PlanViewerHostConfig,
   type PlanViewerI18nAdapter,

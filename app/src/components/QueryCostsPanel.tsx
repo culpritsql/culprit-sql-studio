@@ -1,5 +1,5 @@
+import type { QueryStat } from "../lib/report-workload";
 import type { CompilationMemory } from "../gen/CompilationMemory";
-import type { QueryStat } from "../gen/QueryStat";
 import type { Report } from "../gen/Report";
 import type { SignalStatus } from "../gen/SignalStatus";
 import type { StatementMetric } from "../gen/StatementMetric";

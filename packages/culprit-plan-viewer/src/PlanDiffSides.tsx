@@ -1,9 +1,9 @@
 import { Link2, Unlink2 } from "lucide-react";
 import { useEffect, useRef, useState, type RefObject } from "react";
-import { planEngineName, t } from "./host.js";
+import { planEngineName, t, type PlanQueryIdentity } from "./host.js";
 import { PlanDiagram, type Mark } from "./PlanDiagram.js";
 import { PlanView } from "./PlanView.js";
-import type { Plan, PlanDiff, QueryStat } from "./types.js";
+import type { Plan, PlanDiff } from "./types.js";
 
 export type PlanDiffLook = "diagram" | "tree";
 
@@ -89,7 +89,7 @@ function CanvasControls({ look, setLook, sync, setSync }: ViewControls) {
 type Side = {
   name: string;
   plan: Plan;
-  query?: QueryStat | null;
+  query?: PlanQueryIdentity | null;
   annotations: ReturnType<typeof annotations>;
   selected: number | null;
   onSelect: (id: number) => void;

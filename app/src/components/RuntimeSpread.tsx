@@ -1,5 +1,5 @@
+import type { QueryStat } from "../lib/report-workload";
 import type { Engine } from "../gen/Engine";
-import type { QueryStat } from "../gen/QueryStat";
 import type { WorkloadKind } from "../gen/WorkloadKind";
 import type { RuntimeDistribution } from "../gen/RuntimeDistribution";
 import type { RuntimeQuantile } from "../gen/RuntimeQuantile";

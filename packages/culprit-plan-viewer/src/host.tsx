@@ -525,23 +525,26 @@ export function statedInsightShare(plan: Plan, insight: PlanInsight): number | n
   );
 }
 
-const matchesQuery = (plan: Plan, query?: QueryStat | null): boolean =>
+/** A saved plan can reuse its computed shares only for the matching query and plan. */
+export type PlanQueryIdentity = Pick<QueryStat, "id" | "plan_id">;
+
+const matchesQuery = (plan: Plan, query?: PlanQueryIdentity | null): boolean =>
   !query ||
   !plan.view?.query ||
   (plan.view.query.query_id === query.id &&
     (plan.view.query.plan_id == null || query.plan_id == null || plan.view.query.plan_id === query.plan_id));
 
-export function noShareReason(plan: Plan, node: PlanNode, query?: QueryStat | null): string | null {
+export function noShareReason(plan: Plan, node: PlanNode, query?: PlanQueryIdentity | null): string | null {
   if (!plan.view) return t("ui.plan_format.missing_view");
   return matchesQuery(plan, query) ? operatorView(plan, node)?.no_share_reason ?? null : t("ui.plan_format.other_measurements");
 }
 
-export function findingNoShareReason(plan: Plan, node: PlanNode, query?: QueryStat | null): string | null {
+export function findingNoShareReason(plan: Plan, node: PlanNode, query?: PlanQueryIdentity | null): string | null {
   if (!plan.view) return t("ui.plan_format.missing_view");
   return matchesQuery(plan, query) ? operatorView(plan, node)?.finding_no_share_reason ?? null : t("ui.plan_format.other_measurements");
 }
 
-export function sharesNote(plan: Plan, query?: QueryStat | null): string | null {
+export function sharesNote(plan: Plan, query?: PlanQueryIdentity | null): string | null {
   if (!plan.view) return t("ui.plan_format.missing_view");
   return matchesQuery(plan, query) ? plan.view.cost_note : t("ui.plan_format.other_measurements");
 }
@@ -680,7 +683,7 @@ export type Shares = {
   total: number;
 };
 
-export function planShares(plan: Plan, query?: QueryStat | null): Shares {
+export function planShares(plan: Plan, query?: PlanQueryIdentity | null): Shares {
   const view = plan.view;
   const timed = plan.kind === "actual" && view?.kind === "actual" && view.timed_total_ms != null;
   const entries = view?.nodes ?? [];
