@@ -20,11 +20,20 @@ export type ArchiveBrowserState = {
   artifacts: Array<{ connection: WarehouseConnectionRef; request: WarehouseArtifactQuery; requestId: string }>;
   finished: Record<HeldArchivePhase, number>;
 };
-export async function installArchiveApi(page: Page, { saved = true, nativeView = false, artifactPlan = null }: { saved?: boolean; nativeView?: boolean; artifactPlan?: Plan | null } = {}) {
+type ArchiveOptions = {
+  saved?: boolean;
+  nativeView?: boolean;
+  artifactPlan?: Plan | null;
+  readers?: [string[], string[]];
+};
+
+export async function installArchiveApi(page: Page, {
+  saved = true, nativeView = false, artifactPlan = null, readers = [["adx", "clickhouse"], ["azure-blob", "s3"]],
+}: ArchiveOptions = {}) {
   await page.goto("/");
   await expect(page.getByRole("complementary").getByRole("button", { name: / mssql-demo \d+$/ })).toBeVisible();
   await page.locator(".language-select").selectOption("en");
-  await page.evaluate(async ({ saved, nativeView, artifactPlan }) => {
+  await page.evaluate(async ({ saved, nativeView, artifactPlan, readers }) => {
     const apiPath = "/src/lib/api.ts", storePath = "/src/lib/store.ts";
     const adapterPath = "/src/lib/api/warehouses.ts", fixturePath = "/src/test/warehouse-incidents.ts";
     const { api } = await import(apiPath) as typeof import("../src/lib/api");
@@ -84,7 +93,7 @@ export async function installArchiveApi(page: Page, { saved = true, nativeView =
       const requestId = typeof args?.requestId === "string" ? args.requestId : undefined;
       state.commands.push({ command, requestId });
       switch (command) {
-        case "warehouse_connection_kinds": return [["adx", "clickhouse"], ["azure-blob", "s3"]] as T;
+        case "warehouse_connection_kinds": return readers as T;
         case "warehouse_connections": return structuredClone(connections) as T;
         case "add_warehouse_connection": {
           const input = args!.input as SaveWarehouseConnection;
@@ -165,7 +174,7 @@ export async function installArchiveApi(page: Page, { saved = true, nativeView =
         release(marker);
       },
     } });
-  }, { saved, nativeView, artifactPlan });
+  }, { saved, nativeView, artifactPlan, readers });
 }
 export async function openArchives(page: Page) {
   await page.getByRole("complementary").getByRole("button", { name: english["ui.archives.title"], exact: true }).click();

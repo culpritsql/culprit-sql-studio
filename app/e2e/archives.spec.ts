@@ -11,7 +11,7 @@ test("an archive-only user saves typed roles and investigates published original
   await expect(page.locator(".side-connections")).toHaveCount(0);
   const welcome = page.locator(".archives .workspace-welcome");
   await expect(welcome.getByRole("heading", { name: english["ui.archives.welcome.heading"] })).toBeVisible();
-  await expect(welcome.getByText(english["ui.archives.welcome.storage"])).toBeVisible();
+  await expect(welcome.getByText("Azure Blob Storage or Amazon S3", { exact: true })).toBeVisible();
   await page.screenshot({ path: info.outputPath("archives-landing.png") });
   const addArchive = welcome.getByRole("button", { name: english["ui.archives.add"], exact: true });
   await addArchive.focus();
@@ -183,6 +183,21 @@ test("cancel during pending registration dispatches no archive read and does not
   expect(after.resources[0]!.connection.name).toBe("Archive Beta");
   expect(after.resources[0]!.requestId).not.toBe(pending.requestId);
   await assertNoNativeArchiveWork(page);
+});
+
+test("the archive welcome page and editors agree on installed adapters", async ({ page }) => {
+  await installArchiveApi(page, { saved: false, readers: [["clickhouse", "unknown-reader"], ["s3"]] });
+  await openArchives(page);
+  const welcome = page.locator(".archives .workspace-welcome");
+  await expect(welcome.getByText(english["ui.archives.clickhouse"], { exact: true })).toBeVisible();
+  await expect(welcome.getByText(english["ui.archives.s3"], { exact: true })).toBeVisible();
+  await expect(welcome).not.toContainText(english["ui.archives.adx"]);
+  await expect(welcome).not.toContainText(english["ui.archives.azure_blob"]);
+  await welcome.getByRole("button", { name: english["ui.archives.add"] }).click();
+  const selectors = page.getByRole("form", { name: english["ui.archives.add"] }).getByRole("combobox");
+  await expect(selectors).toHaveCount(2);
+  await expect(selectors.nth(0).locator("option")).toHaveText([english["ui.archives.clickhouse"]]);
+  await expect(selectors.nth(1).locator("option")).toHaveText([english["ui.archives.s3"]]);
 });
 
 test("archive setup groups the provider-specific fields and returns keyboard focus on cancel", async ({ page }, info) => {

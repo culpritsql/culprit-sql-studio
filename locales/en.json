@@ -7610,8 +7610,6 @@
   "ui.archives.warehouse_profile": "Warehouse credential profile name",
   "ui.archives.welcome.heading": "Investigate a past incident",
   "ui.archives.welcome.saved": "Saved archives",
-  "ui.archives.welcome.storage": "Azure Blob Storage or Amazon S3",
-  "ui.archives.welcome.warehouses": "Azure Data Explorer or ClickHouse",
   "ui.archives.window_compare.clear_baseline": "Clear baseline",
   "ui.archives.window_compare.new_findings": "New findings in current window",
   "ui.archives.window_compare.pin_baseline": "Pin as baseline window",

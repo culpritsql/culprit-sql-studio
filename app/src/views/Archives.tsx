@@ -15,6 +15,10 @@ import "./archives/archives.css";
 
 const text = (value: string) => nativeTextPreview(value, 256);
 
+function adapterNames(entries: readonly { label: string }[], language: string) {
+  return new Intl.ListFormat(language, { type: "disjunction" }).format(entries.map(({ label }) => t(label)));
+}
+
 function sameConnection(left: WarehouseConnectionRef | null, right: WarehouseConnectionRef) {
   return left?.name === right.name && left.revision === right.revision;
 }
@@ -80,9 +84,9 @@ export default function Archives({ load = api }: { load?: ArchiveLoader }) {
         {failure}
         {directory.status === "loading" && <p className="muted" role="status">{t("ui.archives.loading")}</p>}
         {choices && <section aria-label={t("ui.archives.welcome.saved")}><h3>{t("ui.archives.welcome.saved")}</h3>{choices}</section>}
-        {connections?.length === 0 && <dl className="formats archive-formats">
-          <div className="format-row"><dt><Database size={15} aria-hidden />{t("ui.archives.form_warehouse")}</dt><dd>{t("ui.archives.welcome.warehouses")}</dd></div>
-          <div className="format-row"><dt><FolderOpen size={15} aria-hidden />{t("ui.archives.form_originals")}</dt><dd>{t("ui.archives.welcome.storage")}</dd></div>
+        {connections?.length === 0 && forms && <dl className="formats archive-formats">
+          <div className="format-row"><dt><Database size={15} aria-hidden />{t("ui.archives.form_warehouse")}</dt><dd>{adapterNames(forms.store.choices, language)}</dd></div>
+          <div className="format-row"><dt><FolderOpen size={15} aria-hidden />{t("ui.archives.form_originals")}</dt><dd>{adapterNames(forms.recovery.choices, language)}</dd></div>
         </dl>}
       </WorkspaceWelcome>
     </div>;
