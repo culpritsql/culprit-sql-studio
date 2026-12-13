@@ -78,12 +78,12 @@ where
     R: NativeHistoryCapture<Completion = bool, Work = SourceReadMetrics> + ?Sized,
 {
     async fn describe(&mut self) -> Result<CollectionDescription> {
-        self.progress.describing()?;
+        let pending = self.progress.describing()?;
         let description = (self.header)(self.native.observe().await?);
         description
             .matches_request(&self.request)
             .map_err(|error| culprit_mssql::row::invalid_data().with_diagnostic_from(&error))?;
-        self.progress.described();
+        pending.accept();
         Ok(description)
     }
     fn query_count(&self) -> u32 {
@@ -93,20 +93,19 @@ where
         self.native.read_metrics().map(Into::into)
     }
     async fn read_page(&mut self, stream: TelemetryStream, cursor: Option<&str>) -> Result<CollectionRead> {
+        let pending = self.progress.reading(stream, cursor)?;
         self.native.check_lifetime()?;
-        self.progress.reading(stream, cursor)?;
         let result = self.native.read_page(stream, cursor).await.map(|page| match page {
             CollectionReadFields::Page { records, next_cursor } => {
                 CollectionRead::Page { records: records.into_iter().map(self.row).collect(), next_cursor }
             }
             CollectionReadFields::Stopped(stop) => CollectionRead::Stopped(stop),
         });
-        self.progress.read(stream, result)
+        pending.deliver(result)
     }
     async fn finish(&mut self) -> Result<SourceCompletion> {
         self.progress.verifying()?;
         let confirmed = self.native.recheck().await?;
-        self.progress.verified();
         Ok(SourceCompletion::verified_if(confirmed))
     }
     async fn close(&mut self) -> SourceShutdown {

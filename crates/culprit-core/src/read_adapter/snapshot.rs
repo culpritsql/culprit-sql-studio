@@ -3,19 +3,14 @@
 use super::invalid_source;
 use crate::telemetry::*;
 use culprit_model::error::Result;
-use culprit_model::{coverage::StateSourceCoverage, error_detail::CollectionStop};
-use culprit_protocol::{NativeRecordIdentity, SourceShutdown, TelemetryStream};
-use culprit_read::ReadBatch;
-use culprit_read::SourceProgress as Progress;
-use std::collections::{BTreeMap, BTreeSet};
+use culprit_protocol::{SourceShutdown, TelemetryStream};
+use culprit_read::{PagedProgress, ReadBatch, SnapshotPages};
 
 #[cfg(test)]
 mod tests;
 
 pub type SnapshotRecord = culprit_protocol::SnapshotRecord<TelemetryRecord>;
-pub type SnapshotBuffer = culprit_read::SnapshotBuffer<TelemetryRecord>;
 pub type SnapshotRecheck = culprit_protocol::SnapshotRecheck<NativeSettingsContext>;
-use culprit_protocol::SnapshotScope;
 #[async_trait::async_trait]
 pub trait SnapshotReader: Send {
     type Row: Send;
@@ -36,23 +31,17 @@ pub trait SnapshotReader: Send {
     fn read_metrics(&self) -> Option<ReadWorkMetrics>;
     async fn close(&mut self) -> SourceShutdown;
 }
-#[derive(Default)]
-struct Count {
-    rows: u32,
-    incomplete_scope: bool,
+
+struct ActiveSnapshot {
+    description: CollectionDescription,
+    pages: SnapshotPages<TelemetryRecord>,
 }
-struct PendingRecords {
-    buffer: SnapshotBuffer,
-    native_complete: bool,
-}
+
 pub struct SnapshotSource<R: SnapshotReader> {
     reader: R,
     request: CollectionRequest,
-    description: Option<CollectionDescription>,
-    progress: Progress,
-    rows: u32,
-    counts: BTreeMap<String, Count>,
-    pending: Option<PendingRecords>,
+    active: Option<ActiveSnapshot>,
+    progress: PagedProgress,
 }
 impl<R: SnapshotReader> SnapshotSource<R> {
     pub fn new(reader: R, request: &CollectionRequest) -> Result<Self> {
@@ -65,149 +54,27 @@ impl<R: SnapshotReader> SnapshotSource<R> {
         Ok(Self {
             reader,
             request: request.clone(),
-            description: None,
-            progress: Progress::New,
-            rows: 0,
-            counts: BTreeMap::new(),
-            pending: None,
+            active: None,
+            progress: PagedProgress::new(request.collection().source_streams()),
         })
     }
     /// Read-only access to provider diagnostics; lifecycle transitions stay owned here.
     pub fn reader(&self) -> &R {
         &self.reader
     }
-    async fn page(&mut self, stream: TelemetryStream, cursor: Option<&str>) -> Result<CollectionRead> {
-        if !matches!(self.progress, Progress::Ready | Progress::Reading) {
-            return Err(invalid_source());
-        }
-        let description = self.description.as_ref().ok_or_else(invalid_source)?;
-        let declared = declaration(description)?;
-        if stream != declared.dataset.stream() {
-            return Err(invalid_source());
-        }
-        let expected = (self.progress == Progress::Reading).then(|| self.rows.to_string());
-        if cursor != expected.as_deref() {
-            return Err(invalid_source());
-        }
-        let starting = self.progress == Progress::Ready;
-        self.progress = Progress::Failed;
-        if starting {
-            self.reader.begin(&self.request).await?;
-        }
-        self.reader.check_lifetime()?;
-        if self.pending.is_none() {
-            let batch = self.reader.next_batch().await?;
-            if batch.rows.is_empty() && !batch.complete {
-                return Err(invalid_source());
-            }
-            let decoded =
-                batch.rows.into_iter().map(|row| self.reader.decode(row, description)).collect::<Result<Vec<_>>>()?;
-            if decoded.iter().any(|row| {
-                let source = match row.record.native_identity() {
-                    NativeRecordIdentity::Operational { source, .. }
-                    | NativeRecordIdentity::WaitCounter { source, .. }
-                    | NativeRecordIdentity::Replication { source, .. }
-                    | NativeRecordIdentity::Setting { source, .. }
-                    | NativeRecordIdentity::Tuning { source, .. }
-                    | NativeRecordIdentity::ObjectDefinition { source, .. } => Some(source),
-                    _ => None,
-                };
-                !declared.sources.contains(&row.source)
-                    || row.record.stream() != stream
-                    || source.as_deref() != Some(&row.source)
-                    || !row.record.is_valid()
-            }) {
-                return Err(invalid_source());
-            }
-            if self
-                .rows
-                .checked_add(decoded.len().try_into().map_err(|_| invalid_source())?)
-                .is_none_or(|rows| rows > self.request.budget.max_snapshot_rows)
-            {
-                return Err(CollectionStop::RowLimit.error());
-            }
-            self.pending = Some(PendingRecords {
-                buffer: SnapshotBuffer::new(decoded, &self.request.budget)?,
-                native_complete: batch.complete,
-            });
-        }
-        self.reader.check_lifetime()?;
-        let pending = self.pending.as_mut().ok_or_else(invalid_source)?;
-        let batch = pending.buffer.next_batch()?;
-        let complete = batch.complete && pending.native_complete;
-        if batch.complete {
-            self.pending.take();
-        }
-        self.rows = self
-            .rows
-            .checked_add(batch.rows.len().try_into().map_err(|_| invalid_source())?)
-            .ok_or_else(invalid_source)?;
-        let records = batch
-            .rows
-            .into_iter()
-            .map(|row| {
-                let count = self.counts.entry(row.source).or_default();
-                count.rows += 1;
-                count.incomplete_scope |= !row.complete_scope;
-                row.record
-            })
-            .collect();
-        self.progress = if complete { Progress::Complete } else { Progress::Reading };
-        Ok(CollectionRead::Page { records, next_cursor: (!complete).then(|| self.rows.to_string()) })
-    }
-    fn coverage(
-        &self,
-        declared: &PagedSnapshotDescription,
-        scopes: Vec<SnapshotScope>,
-    ) -> Result<Vec<StateSourceCoverage>> {
-        let names = scopes.iter().map(SnapshotScope::source).collect::<BTreeSet<_>>();
-        if scopes.len() != names.len() || names != declared.sources.iter().map(String::as_str).collect() {
-            return Err(invalid_source());
-        }
-        scopes
-            .into_iter()
-            .map(|scope| {
-                let count = self.counts.get(scope.source());
-                let rows = count.map_or(0, |count| count.rows);
-                match scope {
-                    SnapshotScope::NotApplicable { source } if rows == 0 => {
-                        Ok(StateSourceCoverage::not_applicable(source))
-                    }
-                    SnapshotScope::NotApplicable { .. } => Err(invalid_source()),
-                    SnapshotScope::Unavailable { source, error_code } if rows == 0 => {
-                        Ok(StateSourceCoverage::unavailable(source, error_code, None))
-                    }
-                    SnapshotScope::Unavailable { .. } => Err(invalid_source()),
-                    SnapshotScope::Available { source, complete, error_code } => {
-                        let mut coverage = StateSourceCoverage::observed(
-                            source,
-                            rows,
-                            complete && count.is_none_or(|count| !count.incomplete_scope),
-                        );
-                        coverage.error_code = error_code;
-                        Ok(coverage)
-                    }
-                }
-            })
-            .collect()
-    }
 }
 #[async_trait::async_trait]
 impl<R: SnapshotReader> TelemetrySource for SnapshotSource<R> {
     async fn describe(&mut self) -> Result<CollectionDescription> {
-        if self.progress != Progress::New {
-            return Err(invalid_source());
-        }
-        self.progress = Progress::Failed;
+        let pending = self.progress.describing()?;
         let description = self.reader.describe(&self.request).await?;
-        if declaration(&description).is_err() {
-            return Err(invalid_source());
-        }
+        declaration(&description)?;
         description
             .matches_request(&self.request)
             .map_err(|mismatch| invalid_source().with_diagnostic_from(&mismatch))?;
-        self.description = Some(description.clone());
-        self.progress = Progress::Ready;
+        self.active =
+            Some(ActiveSnapshot { description: description.clone(), pages: SnapshotPages::new(&self.request.budget)? });
+        pending.accept();
         Ok(description)
     }
     fn query_count(&self) -> u32 {
@@ -217,24 +84,41 @@ impl<R: SnapshotReader> TelemetrySource for SnapshotSource<R> {
         self.reader.read_metrics()
     }
     async fn read_page(&mut self, stream: TelemetryStream, cursor: Option<&str>) -> Result<CollectionRead> {
-        let result = self.page(stream, cursor).await;
-        if result.is_err() {
-            self.progress = Progress::Failed;
-        }
-        result
-    }
-    async fn finish(&mut self) -> Result<SourceCompletion> {
-        if self.progress != Progress::Complete {
+        let pending = self.progress.reading(stream, cursor)?;
+        let ActiveSnapshot { description, pages } = self.active.as_mut().ok_or_else(invalid_source)?;
+        let declared = declaration(description)?;
+        if stream != declared.dataset.stream() {
             return Err(invalid_source());
         }
-        self.progress = Progress::Failed;
-        let description = self.description.as_ref().ok_or_else(invalid_source)?;
-        let recheck = self.reader.recheck(description).await?;
-        self.progress = Progress::Finished;
+        if cursor.is_none() {
+            self.reader.begin(&self.request).await?;
+        }
+        self.reader.check_lifetime()?;
+        if pages.needs_batch() {
+            let batch = self.reader.next_batch().await?;
+            pages.admit(batch, |raw| {
+                let row = self.reader.decode(raw, description)?;
+                if !declared.accepts(stream, &row.source)
+                    || row.record.stream() != stream
+                    || row.record.snapshot_source() != Some(row.source.as_str())
+                    || !row.record.is_valid()
+                {
+                    return Err(invalid_source());
+                }
+                Ok(row)
+            })?;
+        }
+        self.reader.check_lifetime()?;
+        pending.deliver(pages.next_page())
+    }
+    async fn finish(&mut self) -> Result<SourceCompletion> {
+        self.progress.verifying()?;
+        let ActiveSnapshot { description, pages } = self.active.take().ok_or_else(invalid_source)?;
+        let recheck = self.reader.recheck(&description).await?;
         if !recheck.unchanged {
             return Ok(SourceCompletion::Changed);
         }
-        let declared = declaration(description)?;
+        let declared = declaration(&description)?;
         if recheck.settings_context.is_some()
             && !matches!(
                 &description.observation,
@@ -247,13 +131,7 @@ impl<R: SnapshotReader> TelemetrySource for SnapshotSource<R> {
         {
             return Err(invalid_source());
         }
-        let snapshot = StateSnapshotDescription {
-            dataset: declared.dataset,
-            observed_from: declared.observed_from.clone(),
-            observed_until: recheck.observed_until,
-            records: self.rows,
-            sources: self.coverage(declared, recheck.scopes)?,
-        };
+        let snapshot = pages.completion(declared, recheck.observed_until, recheck.scopes)?;
         let completion = match (&description.observation, recheck.execution) {
             (SourceObservation::PagedSnapshot { header: None, scope: None, .. }, None) => {
                 SourceCompletion::plain_snapshot(snapshot)
@@ -298,8 +176,8 @@ impl<R: SnapshotReader> TelemetrySource for SnapshotSource<R> {
         Ok(completion)
     }
     async fn close(&mut self) -> SourceShutdown {
-        self.progress = Progress::Closed;
-        self.pending.take();
+        self.progress.close();
+        self.active = None;
         self.reader.close().await
     }
 }

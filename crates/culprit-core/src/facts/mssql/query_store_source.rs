@@ -38,10 +38,10 @@ where
         >,
 {
     async fn describe(&mut self) -> Result<CollectionDescription> {
-        self.progress.describing()?;
+        let pending = self.progress.describing()?;
         let description = bind_query_store_source(&self.native.observe().await?);
         self.description = Some(description.clone());
-        self.progress.described();
+        pending.accept();
         Ok(description)
     }
     fn query_count(&self) -> u32 {
@@ -51,7 +51,7 @@ where
         self.native.read_metrics().map(Into::into)
     }
     async fn read_page(&mut self, stream: TelemetryStream, cursor: Option<&str>) -> Result<CollectionRead> {
-        self.progress.reading(stream, cursor)?;
+        let pending = self.progress.reading(stream, cursor)?;
         let source = self.description.as_ref().ok_or_else(invalid_source)?;
         let result = self.native.read_page(stream, cursor).await.and_then(|page| bind_query_store_page(page, source));
         let result = match result {
@@ -61,15 +61,12 @@ where
             },
             page => page,
         };
-        self.progress.read(stream, result)
+        pending.deliver(result)
     }
     async fn finish(&mut self) -> Result<SourceCompletion> {
         self.progress.verifying()?;
         let source = self.description.as_ref().ok_or_else(invalid_source)?;
         let completion = bind_query_store_completion(source, self.native.recheck().await?)?;
-        if !matches!(completion, SourceCompletion::Changed) {
-            self.progress.verified();
-        }
         Ok(completion)
     }
     async fn close(&mut self) -> SourceShutdown {
