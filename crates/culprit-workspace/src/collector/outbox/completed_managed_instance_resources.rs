@@ -8,6 +8,7 @@ use culprit_core::telemetry::*;
 use culprit_model::error_detail::DeliveryProblem;
 use culprit_model::locate_error;
 use culprit_model::{Result, limits::OperationHandle};
+use culprit_protocol::captured_snapshot::CapturedSnapshotPosition;
 use culprit_protocol::collector_fleet::DiagnosticAttemptReceipt;
 use culprit_read::cancellation::CollectionCancellation;
 #[derive(Debug)]

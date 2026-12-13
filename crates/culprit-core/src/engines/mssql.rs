@@ -35,6 +35,10 @@ pub(crate) static ANALYSIS_POLICY: culprit_check_kit::engine_policy::EngineAnaly
     };
 
 impl NativeEngineSpec for Mssql {
+    fn explain_request_pages(&self, pages: &str) -> culprit_model::Result<crate::actual::RequestPageReport> {
+        culprit_mssql::query_store::page_server_reads::report::explain_request(pages)
+    }
+
     fn apply_native_baselines(
         &self,
         current: &mut crate::SnapshotDraft,

@@ -100,7 +100,7 @@ pub(super) fn present_in(
         progress.request_key = None;
     }
     explain_current_work(&mut progress, engine.spec())?;
-    culprit_core::actual::explain_page_server_reads(&mut progress)?;
+    explain_request_pages(&mut progress, engine)?;
     progress.summarize_nodes();
     if progress.running != Some(true) {
         progress.request_key = None;
@@ -160,6 +160,17 @@ fn validate_session_point(progress: &QueryProgress) -> Result<()> {
         || progress.estimate.is_some()
     {
         return Err(invalid());
+    }
+    Ok(())
+}
+
+/// A page count has request scope only on the owning engine's running native request.
+fn explain_request_pages(progress: &mut QueryProgress, engine: ResolvedEngine) -> Result<()> {
+    if progress.running != Some(true) || progress.session_context.is_some() {
+        progress.page_server_reads = None;
+    } else if let Some(pages) = progress.page_server_reads.as_deref() {
+        progress.page_server_reads_report =
+            Some(Box::new(culprit_core::native_spec(engine).explain_request_pages(pages)?));
     }
     Ok(())
 }

@@ -211,6 +211,7 @@ impl Observation {
                         && self.window.is_none()
                         && self.coverage.is_none()
                 }
+                ObservationBody::StatementCounters(sample) if self.scope != sample.scope => false,
                 body => body.matches_sample_key(&self.key) && body.matches_sample_source(&self.source),
             }
     }
@@ -318,6 +319,7 @@ impl ObservationBody {
                 FileScope::Server => MeasurementScope::Server,
             },
             Self::CounterSample(sample) => sample.scope,
+            Self::StatementCounters(sample) => sample.scope,
             Self::CounterSet(set) => set.scope,
             Self::Engine(fact) => fact.default_sample_scope(),
             _ => MeasurementScope::Database,

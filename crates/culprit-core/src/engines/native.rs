@@ -14,6 +14,11 @@ pub struct ReplicaStatuses {
 
 /// Source-owned evidence, catalogs, and native admission for one engine.
 pub trait NativeEngineSpec: Send + Sync {
+    /// Only owners with a request-scoped page counter may interpret a live value.
+    fn explain_request_pages(&self, _pages: &str) -> culprit_model::Result<crate::actual::RequestPageReport> {
+        Err(culprit_model::error::Error::invalid(culprit_model::t!("collection.invalid_source")))
+    }
+
     /// Engine-declared DDL lint syntax facts, type aliases, and single-engine rules.
     fn sql_lint_contribution(&self) -> &'static culprit_check_kit::sql_lint::SqlLintContribution {
         &culprit_check_kit::sql_lint::SqlLintContribution::EMPTY

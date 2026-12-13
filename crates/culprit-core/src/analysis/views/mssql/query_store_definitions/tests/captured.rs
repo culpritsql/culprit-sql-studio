@@ -1,5 +1,5 @@
 use super::{
-    CapturedReadRef, CollectionTarget, DefinitionPayload, DiagnosticEvidenceRef, Fixture, PayloadUnavailable,
+    CollectionTarget, DefinitionPayload, DiagnosticEvidenceRef, Fixture, PayloadUnavailable,
     QueryStoreDefinitionRecord, QueryStoreStatementBinding, SourceObservation, StatementOrigin, TelemetryRecord,
     TelemetryStream, digest,
 };
@@ -8,6 +8,7 @@ use culprit_mssql::query_store::definitions::binding::MAX_DEFINITION_RECORDS;
 use culprit_mssql::query_store::identity::query_store_database_namespace;
 use culprit_mssql::query_store::statement_report::QueryStoreStatementExplanation;
 use culprit_mssql_portable::reports::compilation::QueryStoreDefinitionNamespace;
+use culprit_protocol::captured_snapshot::CapturedReadRef;
 
 fn captured_fixture() -> Fixture {
     let mut fixture = Fixture::new();

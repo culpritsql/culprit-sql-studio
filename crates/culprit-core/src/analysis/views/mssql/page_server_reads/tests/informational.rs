@@ -1,10 +1,11 @@
 use super::{
-    CapturedRecordReference, Evidence, PageServerReadEntryIdentity, PageServerReadEvidence, RuntimeEvidence,
-    SourceState, TelemetryRecord, explain_archive, t,
+    Evidence, PageServerReadEntryIdentity, PageServerReadEvidence, RuntimeEvidence, SourceState, TelemetryRecord,
+    explain_archive, t,
 };
 use crate::reports::page_server_read_report::PageServerReadReport;
 use culprit_model::error::Result;
 use culprit_model::runtime_measurement::StatementReferences;
+use culprit_protocol::captured_snapshot::CapturedRecordReference;
 use culprit_protocol::{DefinitionCoverage, ReferenceCoverage, TelemetryStream};
 
 fn unresolved(evidence: &mut Evidence, index: usize) {

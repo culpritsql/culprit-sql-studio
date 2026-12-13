@@ -269,6 +269,8 @@ PROTOCOL = frozenset(name + ".ts" for name in """
     DiagnosticScope DiagnosticPopulation
     OutputBlockingDependency OutputBlockingCase OutputBlockingEvidence OutputBlockingReport
     MetadataQueueCascade MetadataQueueEvidence MetadataQueueReport
+    CapturedReadRef CapturedStreamRows CapturedPosition CapturedRecordReference CapturedSnapshotOrigin
+    CapturedSnapshotPosition BlockingReport MaintenanceBlockingReport
     HeadKind
 """.split())
 

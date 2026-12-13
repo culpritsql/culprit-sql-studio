@@ -1,9 +1,9 @@
 //! Original archive receipts share one validation path across native point and Activity explanations.
-use super::{
-    CapturedOperationalRead, CapturedReadBinding, CapturedReadRef, CapturedRecordReference, CapturedState,
-    CapturedStreamRows, EvidenceCapture, Result, SnapshotDataset, invalid,
-};
+use super::{CapturedOperationalRead, CapturedState, EvidenceCapture, Result, SnapshotDataset, invalid};
 use culprit_model::locate_error;
+use culprit_protocol::captured_snapshot::{
+    CapturedReadBinding, CapturedReadRef, CapturedRecordReference, CapturedStreamRows,
+};
 
 use culprit_evidence::original_projection::references::validate_capture;
 
@@ -22,7 +22,7 @@ pub(super) fn captured_read(capture: &EvidenceCapture) -> Result<CapturedReadRef
 }
 
 pub fn analysis_reference(
-    original: &CapturedReadBinding<'_>,
+    original: &CapturedReadBinding<'_, crate::telemetry::CollectionDescription>,
     record: &crate::collected_analysis::CollectedAnalysisRecord,
 ) -> Result<CapturedRecordReference> {
     let ordinal = record.row_ordinal.checked_sub(1).ok_or_else(|| locate_error!(invalid()))?;

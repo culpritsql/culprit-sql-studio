@@ -1,24 +1,15 @@
 //! Separate native maintenance and blocking reads retain their own evidence and never reconstruct an old owner.
 
-use crate::{BlockingReport, MaintenanceProgressReport, telemetry::*};
+use crate::telemetry::*;
 use culprit_model::error::Result;
 use culprit_model::{error_detail::CollectionStop, time::ObservationBounds};
-use culprit_protocol::DiagnosticEvidenceRef;
-use serde::{Deserialize, Serialize};
-use ts_rs::TS;
-
-#[derive(Serialize, Deserialize, TS, Clone, Debug)]
-#[ts(export)]
-pub struct MaintenanceBlockingReport {
-    pub original: DiagnosticEvidenceRef,
-    /// Absent when the original point was not observed or its warehouse row is missing.
-    pub maintenance_observation: Option<DiagnosticEvidenceRef>,
-    pub maintenance: Box<MaintenanceProgressReport>,
-    pub blocking: Box<BlockingReport>,
-    pub title: String,
-    pub summary: String,
-    pub limitations: Vec<String>,
-}
+pub type MaintenanceBlockingReport = culprit_protocol::reports::blocking::MaintenanceBlockingReport<
+    crate::blocking::NativeLockEvidence,
+    culprit_postgres_knowledge::family::maintenance_command::MaintenanceCommand,
+    culprit_postgres_knowledge::maintenance_progress::PostgresIndexBuildWait,
+    crate::MetadataQueueReport,
+    crate::OutputBlockingReport,
+>;
 
 /// Structural linkage only: callers authenticate both source descriptors and their original receipts separately.
 /// Native read bounds establish order; collector or delivery timestamps cannot replace them.

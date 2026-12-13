@@ -14,6 +14,7 @@ use culprit_model::{format, t};
 use culprit_mssql::query_store::fragments::MAX_FRAGMENT_ENTRIES;
 use culprit_mssql::query_store::wait_fragments::unavailable;
 use culprit_mssql_portable::reports::fragments::QueryWaitFragmentEntry;
+use culprit_protocol::captured_snapshot::{CapturedReadRef, CapturedRecordReference, CapturedStreamRows};
 use culprit_protocol::{
     QueryHistoryDescription, QueryHistoryPopulationBinding, ReferenceCoverage, SourcePartition, TelemetryStream,
 };

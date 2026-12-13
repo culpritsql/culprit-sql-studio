@@ -1,8 +1,9 @@
 //! Bind an authenticated single-stream history to SQL Server's typed fragment report inputs.
-use crate::telemetry::{CapturedQueryHistoryRead, CapturedReadRef, CollectionDescription};
+use crate::telemetry::{CapturedQueryHistoryRead, CollectionDescription};
 use culprit_model::{Result, error_detail::CollectionStop, locate_error};
 use culprit_mssql::query_store::fragments::FragmentRead;
 use culprit_protocol::TelemetryStream;
+use culprit_protocol::captured_snapshot::CapturedReadRef;
 
 pub(super) fn bind(
     read: &CapturedQueryHistoryRead,

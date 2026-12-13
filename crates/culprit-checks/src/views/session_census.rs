@@ -1,6 +1,6 @@
 //! Report a retained census using its session index, preserving request and session lifetimes.
 use super::activity::ActivityRead;
-use culprit_model::{ActivityScopeBasis, Result, SourceOutcome, SourceState, format, identity::SessionLifecycle, t};
+use culprit_model::{ActivityScopeBasis, Result, format, identity::SessionLifecycle, t};
 use culprit_protocol::{
     ActivityPopulation, ActivityWaitOwner, DiagnosticEvidenceRef,
     activity::{ActivityCounters, ActivityFrameEntry, ActivityIdentity, ActivitySessionContext},
@@ -41,12 +41,13 @@ pub fn explain<'a, Row: ActivityFrameEntry + 'a>(
         .collect();
     let limited = rows.len() > MAX_CENSUS_PRESENTED_ROWS;
     let gap = !frame.read_complete || rows.len() as u32 != native.observations;
-    let source_state =
-        if gap && matches!(native.coverage.state, SourceState::Collected | SourceState::Empty | SourceState::Partial) {
-            SourceState::Partial
-        } else {
-            native.coverage.state
-        };
+    let mut outcome = frame.outcome()?;
+    outcome.reason = (if gap {
+        Some(culprit_model::message!("view.session_census.limit.read"))
+    } else {
+        native.coverage.stopped.map(|stop| stop.message())
+    })
+    .map(culprit_model::LocalizedText::new);
     let mut limitations = vec![
         t!("view.session_census.limit.point"),
         t!("view.session_census.limit.relationships"),
@@ -71,16 +72,7 @@ pub fn explain<'a, Row: ActivityFrameEntry + 'a>(
         scope: native.scope,
         population: native.population,
         native_source: native.coverage.clone(),
-        sources: vec![SourceOutcome {
-            source: native.coverage.source_id()?,
-            state: source_state,
-            reason: (if gap {
-                Some(culprit_model::message!("view.session_census.limit.read"))
-            } else {
-                native.coverage.stopped.map(|stop| stop.message())
-            })
-            .map(culprit_model::LocalizedText::new),
-        }],
+        sources: vec![outcome],
         native_rows: native.native_rows,
         observed_rows: rows.len() as u32,
         observed_sessions,

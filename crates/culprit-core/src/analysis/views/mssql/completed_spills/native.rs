@@ -49,7 +49,7 @@ pub fn explain_read(read: &CachedRuntimeRead) -> Result<CompletedSpillReport> {
 /// A known database/engine/endpoint/incarnation conflict cannot borrow the scan's namespace.
 pub fn explain_snapshot(snapshot: &crate::SnapshotDraft) -> Result<Option<CompletedSpillReport>> {
     let Some(read) = crate::facts::mssql::cached_runtime(snapshot) else { return Ok(None) };
-    if matches!(read.origin, CachedRuntimeReadOrigin::Captured { .. }) {
+    if matches!(read.origin, CachedRuntimeReadOrigin::Captured(_)) {
         return if read.matches_native_database(snapshot) {
             explain_read(read).map(Some)
         } else {

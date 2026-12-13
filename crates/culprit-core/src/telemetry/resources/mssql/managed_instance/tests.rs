@@ -2,7 +2,7 @@ use super::{
     CapturedManagedInstanceResourceRead, CollectionDescription, MSSQL_MANAGED_INSTANCE_RESOURCES_SOURCE,
     SourceObservation, managed_instance_observation,
 };
-use crate::telemetry::{CapturedSnapshotPosition, ExportedRecord, ResourceSampleRecord, TelemetryRecord};
+use crate::telemetry::{ExportedRecord, ResourceSampleRecord, TelemetryRecord};
 use culprit_model::{
     CaptureIdentity, CaptureRevision, NativeIdentity, SharedResourceIdentity, SharedResourceKind, SourceContinuity,
     StateSourceCoverage,
@@ -16,6 +16,7 @@ use culprit_mssql::resources::managed_instance::MssqlManagedInstanceResourceHist
 use culprit_mssql::resources::managed_instance::MssqlManagedInstanceResourceSample;
 use culprit_mssql_portable::reports::catalog::MssqlCatalogAvailability;
 use culprit_mssql_portable::reports::managed_instance::MssqlManagedInstanceResourceLayout;
+use culprit_protocol::captured_snapshot::CapturedSnapshotPosition;
 use culprit_protocol::{
     CollectionStop, CollectionTarget, DiagnosticCaptureRef, DiagnosticEvidenceRef, NativeReadContext,
     SampleHistoryDescription,

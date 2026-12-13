@@ -112,26 +112,7 @@ impl NativeEngineSpec for Yugabyte {
         source: &str,
         sample: &culprit_protocol::StatementCounterSample,
     ) -> Option<culprit_yugabyte_portable::reports::StatementRetryCounts> {
-        use culprit_model::runtime_measurement::{RuntimeMetricKey, RuntimeMetricUnit};
-        if !sample.is_valid()
-            || source != culprit_yugabyte_knowledge::statements::SOURCE
-            || sample.scope != culprit_model::MeasurementScope::Node
-            || sample.member.as_ref()? != &self.statement_counter_member(&sample.identity)?
-        {
-            return None;
-        }
-        let count = |name: &str| {
-            let point = sample.totals.iter().find(|counter| {
-                matches!(&counter.key, RuntimeMetricKey::Native(native) if native == name)
-                    && counter.unit == RuntimeMetricUnit::Count
-            })?;
-            point.total.integer().map(|value| value.to_string())
-        };
-        culprit_yugabyte_portable::reports::StatementRetryCounts::recorded(
-            count("ysql.total_retries"),
-            count("ysql.conflict_retries"),
-            count("ysql.read_restart_retries"),
-        )
+        culprit_yugabyte_knowledge::statement_metrics::statement_retries(source, sample)
     }
 
     fn query_retries(
@@ -142,13 +123,7 @@ impl NativeEngineSpec for Yugabyte {
         culprit_yugabyte_portable::reports::StatementRetryCounts,
     )> {
         let (_, member, counts) = qualified_query_retries(query)?;
-        let text = |value: Option<culprit_model::Counter>| value.map(|count| count.get().to_string());
-        let counts = culprit_yugabyte_portable::reports::StatementRetryCounts::recorded(
-            text(counts.total),
-            text(counts.conflicts),
-            text(counts.read_restarts),
-        )?;
-        Some((member, counts))
+        Some((member, counts.recorded()?))
     }
 
     fn prepared_owner_checks<'a>(
@@ -262,16 +237,8 @@ fn qualified_query_retries(
     culprit_yugabyte_knowledge::retries::RetryCounts,
 )> {
     let identity = query.native_identity.as_ref()?;
-    if query.id != identity.query_id {
-        return None;
-    }
-    let member = culprit_yugabyte_knowledge::statements::counter_member(identity)?;
     let costs = query.costs.as_ref()?.docdb.as_ref()?;
-    let counts = culprit_yugabyte_knowledge::retries::RetryCounts {
-        total: costs.retries,
-        conflicts: costs.conflict_retries,
-        read_restarts: costs.read_restarts,
-    };
+    let (member, counts) = costs.query_retries(&query.id, identity)?;
     Some((identity, member, counts))
 }
 

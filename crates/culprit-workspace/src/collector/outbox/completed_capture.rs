@@ -8,6 +8,7 @@ use culprit_model::{
     error_detail::{CollectionStop, DeliveryProblem, OutboxProblem},
     valid_digest,
 };
+use culprit_protocol::captured_snapshot::CapturedStreamRows;
 use culprit_protocol::{
     DiagnosticCaptureRef, OutboxCaptureState, ReferenceCoverage, SourceWorkState, TelemetryStream,
     collector_fleet::DiagnosticAttemptReceipt,

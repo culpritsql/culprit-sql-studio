@@ -3,8 +3,8 @@ use super::{
     CollectionDescription, Deserialize, DiagnosticEvidenceRef, Result, Serialize, TS, cached_statement_read_id,
     invalid, runtime_snapshot, valid_digest,
 };
-use crate::telemetry::{CapturedSnapshotPosition, TelemetryRecord};
-use culprit_protocol::DiagnosticCaptureRef;
+use crate::telemetry::TelemetryRecord;
+use culprit_protocol::captured_snapshot::CapturedSnapshotOrigin;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
@@ -15,27 +15,14 @@ pub enum CachedRuntimeReadOrigin {
     NativeRead { read_id: String },
     /// The source digest pins the original descriptor, including its independent read clocks and coverage.
     /// Compact row positions pin canonical exported bytes without repeating capture/source/native-key tuples.
-    Captured { capture: DiagnosticCaptureRef, source_sha256: String, positions: Vec<CapturedSnapshotPosition> },
+    Captured(CapturedSnapshotOrigin),
 }
 
 impl CachedRuntimeReadOrigin {
-    /// The caller must authenticate the original manifest and exported positions before supplying them.
-    pub fn captured(
-        source: &CollectionDescription,
-        capture: DiagnosticCaptureRef,
-        positions: Vec<CapturedSnapshotPosition>,
-    ) -> Result<Self> {
-        Ok(Self::Captured {
-            capture,
-            source_sha256: crate::telemetry::captured_snapshot::source_digest(source)?,
-            positions,
-        })
-    }
-
     pub(super) fn read_id(&self) -> Result<String> {
         match self {
             Self::NativeRead { read_id } if valid_digest(read_id) => Ok(read_id.clone()),
-            Self::Captured { capture, .. } if capture.is_valid() => cached_statement_read_id(&capture.capture),
+            Self::Captured(origin) if origin.capture.is_valid() => cached_statement_read_id(&origin.capture.capture),
             _ => Err(culprit_model::locate_error!(invalid())),
         }
     }
@@ -48,18 +35,11 @@ impl CachedRuntimeReadOrigin {
     ) -> bool {
         match self {
             Self::NativeRead { read_id } => valid_digest(read_id),
-            Self::Captured { capture, source_sha256, positions } => {
+            Self::Captured(origin) => {
                 runtime_snapshot(source).is_some()
-                    && crate::telemetry::captured_snapshot::visit_rows(
-                        source,
-                        capture,
-                        source_sha256,
-                        positions,
-                        rows.iter().cloned().map(TelemetryRecord::Operational),
-                        read_complete,
-                        |_| {},
-                    )
-                    .is_ok()
+                    && origin
+                        .validate(source, rows.iter().cloned().map(TelemetryRecord::Operational), read_complete)
+                        .is_ok()
             }
         }
     }
@@ -72,17 +52,11 @@ impl CachedRuntimeReadOrigin {
     ) -> Result<Option<Vec<DiagnosticEvidenceRef>>> {
         match self {
             Self::NativeRead { read_id } if valid_digest(read_id) => Ok(None),
-            Self::Captured { capture, source_sha256, positions } => {
+            Self::Captured(origin) => {
                 runtime_snapshot(source).ok_or_else(|| culprit_model::locate_error!(invalid()))?;
-                crate::telemetry::captured_snapshot::references(
-                    source,
-                    capture,
-                    source_sha256,
-                    positions,
-                    rows.iter().cloned().map(TelemetryRecord::Operational),
-                    read_complete,
-                )
-                .map(Some)
+                origin
+                    .references(source, rows.iter().cloned().map(TelemetryRecord::Operational), read_complete)
+                    .map(Some)
             }
             _ => Err(culprit_model::locate_error!(invalid())),
         }

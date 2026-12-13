@@ -7,13 +7,12 @@ ActivityPeriod.ts
 ActivityReferenceCoverage.ts
 AdviceDisposition.ts AdviceFacts.ts
 ApplicationAdvice.ts AutomaticTuningOption.ts
-BlockingReport.ts
 CachedPlanIdentity.ts
 CachedRuntimeRead.ts CachedRuntimeReadOrigin.ts
 CapturedManagedInstanceResourceRead.ts CapturedOperationalRead.ts CapturedPoolSettingsRead.ts
-CapturedPosition.ts CapturedQueryHistoryRead.ts CapturedQueryHistoryRow.ts CapturedReadRef.ts
-CapturedRecordReference.ts CapturedSnapshotOrigin.ts CapturedSnapshotPosition.ts CapturedSourceAcquisition.ts
-CapturedStreamRows.ts CatalogObjectRef.ts Category.ts CategoryCount.ts
+CapturedQueryHistoryRead.ts CapturedQueryHistoryRow.ts
+CapturedSourceAcquisition.ts
+CatalogObjectRef.ts Category.ts CategoryCount.ts
 CleanupHolder.ts
 CollectedBackupHistoryAnalysis.ts
 CollectedBlockingAnalysis.ts CollectedCacheEntryMemoryAnalysis.ts CollectedCachedPlanAnalysis.ts
@@ -77,7 +76,7 @@ IndexUsageScope.ts
 JobEntry.ts JobEntryKind.ts
 JobExecutionDiagnostics.ts JobExecutionIdentity.ts
 JobExecutionTime.ts JobsReport.ts LiveState.ts LocalCaptureAnalysisKind.ts
-LogRateGovernanceReason.ts MaintenanceBlockingReport.ts
+LogRateGovernanceReason.ts
 MetadataQueueResource.ts
 MssqlAnswer.ts
 MssqlCaptureAnalysis.ts

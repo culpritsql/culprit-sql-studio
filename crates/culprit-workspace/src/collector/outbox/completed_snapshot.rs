@@ -9,6 +9,7 @@ use super::{
 use super::{artifacts, completed_capture::ReadControl};
 use culprit_model::error_detail::{DeliveryProblem, OutboxProblem};
 use culprit_model::locate_error;
+use culprit_protocol::captured_snapshot::{CapturedSnapshotOrigin, CapturedSnapshotPosition};
 use culprit_protocol::{
     DiagnosticCaptureRef, DiagnosticEvidenceRef, TelemetryStream, collector_fleet::DiagnosticAttemptReceipt,
 };

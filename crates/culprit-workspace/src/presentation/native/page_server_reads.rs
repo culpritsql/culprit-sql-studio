@@ -20,7 +20,8 @@ pub fn page_server_reads(report: &PageServerReadReport) -> String {
             details.extend(native_metrics(&entry.explanation.metrics));
             details.push(historical_reference(&entry.identity));
             if let PageServerReadEntryIdentity::RuntimeFragment { reference, .. } = &entry.identity
-                && let culprit_core::telemetry::CapturedRecordReference::Informational { position } = reference.as_ref()
+                && let culprit_protocol::captured_snapshot::CapturedRecordReference::Informational { position } =
+                    reference.as_ref()
             {
                 details.push(t!(
                     "evidence.cli.page_server_reads.position",

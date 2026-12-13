@@ -3,6 +3,7 @@ use crate::telemetry::*;
 use culprit_model::error_detail::CollectionStop;
 use culprit_model::{Error, Result, locate_error};
 use culprit_mssql::query_store::definitions::binding::{DefinitionIndex, DefinitionRow, StatementScope};
+use culprit_protocol::captured_snapshot::{CapturedReadRef, CapturedRecordReference};
 use culprit_protocol::query_definitions::QueryDefinition;
 use culprit_protocol::{DiagnosticEvidenceRef, NativeReadContext, TelemetryStream};
 

@@ -2,7 +2,6 @@
 #[cfg(test)]
 export_bindings!(DiagnosticSignal, DiagnosticEpisode, DiagnosticReport,);
 
-use super::captured_snapshot::exported_bytes_end_with_record;
 use super::{
     ActivityCaptureHeader, ActivityRequestFocus, ActivityWaitFocus, CollectionDescription, Deserialize,
     DiagnosticExecutionBinding, DiagnosticFocus, DiagnosticInvestigationEvent, DiagnosticInvestigationIntent, Error,
@@ -68,87 +67,6 @@ pub type PageFocusPrerequisite<'a> = culprit_protocol::PagePrerequisite<
     PageWaitWriterFocus,
     PageTaskHolderFocus,
 >;
-
-pub(super) fn evidence_ref_from_export(
-    source: &CollectionDescription,
-    manifest_sha256: &str,
-    row: &ExportedRecord,
-    row_ordinal: u32,
-) -> Result<DiagnosticEvidenceRef> {
-    let expected = TelemetryRecord::reconstruct_export(source, &row.capture, row.record.clone())?;
-    if &expected != row {
-        return Err(culprit_model::locate_error!(invalid()));
-    }
-    let payload_sha256 = row.payload_sha256()?;
-    from_verified_export(source, &source.captured_range()?.scope_id, manifest_sha256, row, payload_sha256, row_ordinal)
-}
-pub(super) fn from_verified_export(
-    source: &CollectionDescription,
-    source_scope_id: &str,
-    manifest_sha256: &str,
-    row: &ExportedRecord,
-    payload_sha256: String,
-    row_ordinal: u32,
-) -> Result<DiagnosticEvidenceRef> {
-    let declared_rows = source
-        .observation
-        .activity()
-        .map(|activity| activity.observations)
-        .or_else(|| source.observation.snapshot().map(|snapshot| snapshot.records));
-    if declared_rows.is_some_and(|count| row_ordinal >= count) || !row.record.is_valid() {
-        return Err(culprit_model::locate_error!(invalid()));
-    }
-    let value = DiagnosticEvidenceRef {
-        capture: row.capture.clone(),
-        manifest_sha256: manifest_sha256.into(),
-        source_scope_id: source_scope_id.into(),
-        stream: row.record.stream(),
-        native_key: row.record.native_identity(),
-        batch_id: row.batch_id.clone(),
-        record_id: row.record_id.clone().ok_or_else(|| culprit_model::locate_error!(invalid()))?,
-        payload_sha256,
-        representation_version: row.representation_version,
-        row_ordinal,
-    };
-    if !value.is_valid() {
-        return Err(culprit_model::locate_error!(invalid()));
-    }
-    Ok(value)
-}
-/// Match the supplied canonical record and receipt without repairing the record that a caller will use.
-/// This checks structural binding only; the caller must independently authenticate the capture and manifest.
-pub(super) fn validate_canonical_record(
-    reference: &DiagnosticEvidenceRef,
-    source: &CollectionDescription,
-    record: &TelemetryRecord,
-) -> Result<()> {
-    if !reference.is_valid() {
-        return Err(culprit_model::locate_error!(invalid()));
-    }
-    let exported = TelemetryRecord::reconstruct_export(source, &reference.capture, record.clone())?;
-    if record != &exported.record || !record.is_valid() {
-        return Err(culprit_model::locate_error!(invalid()));
-    }
-    let exported_bytes = serde_json::to_vec(&exported).map_err(|_| culprit_model::locate_error!(invalid()))?;
-    let record_bytes = serde_json::to_vec(record).map_err(|_| culprit_model::locate_error!(invalid()))?;
-    if !exported_bytes_end_with_record(&exported_bytes, &record_bytes) {
-        return Err(culprit_model::locate_error!(invalid()));
-    }
-    let payload_sha256 = digest(&exported_bytes);
-    if payload_sha256 != reference.payload_sha256
-        || from_verified_export(
-            source,
-            &source.captured_range()?.scope_id,
-            &reference.manifest_sha256,
-            &exported,
-            payload_sha256,
-            reference.row_ordinal,
-        )? != *reference
-    {
-        return Err(culprit_model::locate_error!(invalid()));
-    }
-    Ok(())
-}
 
 pub type DiagnosticScope = culprit_protocol::diagnostic_scope::DiagnosticScope<DiagnosticSourceKind>;
 impl CollectionDescription {

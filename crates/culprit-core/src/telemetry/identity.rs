@@ -90,26 +90,43 @@ impl culprit_protocol::CaptureExport for TelemetryRecord {
     ) -> Result<ExportedRecord> {
         Self::export_record_in(source, capture, record, owner)
     }
-
-    fn evidence_reference(
-        source: &CollectionDescription,
-        manifest_sha256: &str,
-        row: &ExportedRecord,
-        row_ordinal: u32,
-    ) -> Result<culprit_protocol::DiagnosticEvidenceRef> {
-        super::diagnostics::evidence_ref_from_export(source, manifest_sha256, row, row_ordinal)
-    }
-
-    fn validate_canonical(
-        reference: &culprit_protocol::DiagnosticEvidenceRef,
-        source: &CollectionDescription,
-        record: &Self,
-    ) -> Result<()> {
-        super::diagnostics::validate_canonical_record(reference, source, record)
-    }
 }
 
 impl culprit_protocol::RetainedRecord for TelemetryRecord {
+    fn reconstruct_export(
+        source: &CollectionDescription,
+        capture: &CaptureIdentity,
+        record: TelemetryRecord,
+    ) -> Result<ExportedRecord> {
+        Self::check_source_shape(source, &record)?;
+        let profile = Self::original_profile(source)?;
+        Self::check_record_owner(source, &record, profile.id)?;
+        Self::new_for_profile(source, capture, record, profile)
+    }
+
+    fn receipt_scope_id(source: &CollectionDescription) -> Result<String> {
+        Ok(source.captured_range()?.scope_id)
+    }
+
+    fn declared_population(
+        source: &CollectionDescription,
+    ) -> Option<culprit_protocol::captured_snapshot::CapturedStreamRows> {
+        use culprit_protocol::{TelemetryStream, captured_snapshot::CapturedStreamRows};
+        source
+            .observation
+            .activity()
+            .map(|activity| CapturedStreamRows {
+                stream: TelemetryStream::ActivityObservations,
+                rows: activity.observations,
+            })
+            .or_else(|| {
+                source
+                    .observation
+                    .snapshot()
+                    .map(|snapshot| CapturedStreamRows { stream: snapshot.dataset.stream(), rows: snapshot.records })
+            })
+    }
+
     fn source_owner(source: &CollectionDescription) -> culprit_model::EngineId {
         source.target.engine()
     }
@@ -165,17 +182,6 @@ impl TelemetryRecord {
         crate::engines::native_spec_for_id(&id)
             .record_profile()
             .ok_or_else(|| culprit_model::EngineRefusal::unknown(id.as_str()).into())
-    }
-
-    pub(super) fn reconstruct_export(
-        source: &CollectionDescription,
-        capture: &CaptureIdentity,
-        record: TelemetryRecord,
-    ) -> Result<ExportedRecord> {
-        Self::check_source_shape(source, &record)?;
-        let profile = Self::original_profile(source)?;
-        Self::check_record_owner(source, &record, profile.id)?;
-        Self::new_for_profile(source, capture, record, profile)
     }
 
     /// Export under the admitted owner of the source.

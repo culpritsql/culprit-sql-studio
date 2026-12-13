@@ -335,21 +335,6 @@ pub fn bind_progress(
     Ok(progress)
 }
 
-/// A page count has request scope only on the owning engine's running native request.
-pub fn explain_page_server_reads(progress: &mut crate::QueryProgress) -> culprit_model::Result<()> {
-    progress.page_server_reads_report = None;
-    if progress.running != Some(true) || progress.session_context.is_some() {
-        progress.page_server_reads = None;
-        return Ok(());
-    }
-    if let Some(pages) = progress.page_server_reads.as_deref() {
-        let report =
-            culprit_mssql::query_store::page_server_reads::report::explain_live_request(&progress.engine, pages)?;
-        progress.page_server_reads_report = Some(Box::new(report));
-    }
-    Ok(())
-}
-
 pub fn bind_query_compilation(
     point: culprit_mssql::query_store::compilation::MssqlQueryCompilation,
 ) -> culprit_model::error::Result<crate::Observation> {

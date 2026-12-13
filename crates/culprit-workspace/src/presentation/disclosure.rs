@@ -1103,8 +1103,12 @@ pub fn query_progress(
     admit_closed_progress_text(state);
     admit_closed_progress_text(wait);
     admit_closed_progress_text(phase);
-    if let Some(culprit_protocol::query_progress::StatementEstimate::Command { basis, .. }) = estimate {
-        *basis = culprit_model::REDACTED_PLACEHOLDER.to_owned();
+    use culprit_protocol::query_progress::StatementEstimate;
+    match estimate {
+        Some(StatementEstimate::Command { fraction: _, basis }) => {
+            *basis = culprit_model::REDACTED_PLACEHOLDER.to_owned();
+        }
+        Some(StatementEstimate::OperatorRows { fraction: _ }) | None => {}
     }
     admit_closed_progress_text(phase_percent_basis);
     if let Some(reads) = page_server_reads {
