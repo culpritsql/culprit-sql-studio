@@ -64,7 +64,7 @@ impl Diagnosis for LogReuseDiagnosis {
                     constrained: occupancy.constrained,
                     high: occupancy.constrained && occupancy.attention,
                 };
-                Some(decision(case, reading.subject_key.clone()))
+                Some(decision(case, reading))
             })
             .collect())
     }
@@ -134,12 +134,12 @@ fn metrics(case: &BlockedLog) -> Vec<culprit_check_kit::MetricEvidence> {
     ]
 }
 
-fn decision(case: BlockedLog, subject_key: String) -> Decision<BlockedLog> {
+fn decision(case: BlockedLog, reading: &AllocationReading) -> Decision<BlockedLog> {
     Decision {
-        subject_key,
+        subject_key: reading.subject_key.clone(),
         subject: Subject { kind: SubjectKind::Database, name: case.name.clone() },
         evidence: Evidence { metrics: metrics(&case), ..Default::default() },
-        facts: Default::default(),
+        facts: reading.facts(),
         tense: Tense::Current,
         rate_basis: Default::default(),
         case,

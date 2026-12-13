@@ -1,15 +1,24 @@
 //! Public SQL Server context contains coverage and the observed role, never the identity proof.
+use crate::request_work::page_waits::{PageWaitRelation, PageWaitRequestState, focus::ActivityWaitFocusResult};
 use crate::{
     agent_jobs::MssqlAgentJobsMetadata,
     resources::readable_history::{MssqlReadableResourceLimitation, MssqlResourceReplicaRole},
 };
 use culprit_model::coverage::StateSourceCoverage;
+use culprit_model::{NativeIdentity, wait_resources::ObservedWaitResource};
+use culprit_mssql_portable::reports::focus::{
+    CompilationAdmissionMembership, FocusSourceState, RequestMemoryMembership,
+};
 use culprit_mssql_portable::reports::{
     backup::MssqlBackupHistoryScope, full_text::MssqlFullTextPopulationMetadata,
     managed_instance::MssqlManagedInstanceResourceLayout, table_memory::MssqlTableMemoryMetadata,
 };
 use culprit_protocol::SampleHistoryDescription;
 use culprit_protocol::StateSnapshotDescription;
+use culprit_protocol::{
+    DiagnosticEvidenceRef,
+    activity::{ActivityLock, RequestPoint, RequestSession},
+};
 use serde::Serialize;
 
 #[derive(Clone, Copy, Serialize)]
@@ -107,6 +116,80 @@ pub(crate) enum PublishedSnapshot<'a, D> {
         snapshot: &'a StateSnapshotDescription<D>,
         focus_key: String,
     },
+    FocusedRequestMemoryContext {
+        snapshot: &'a StateSnapshotDescription<D>,
+        focus_key: String,
+        source: FocusSourceState,
+        membership: RequestMemoryMembership,
+    },
+    PageWaitWritersContext {
+        snapshot: &'a StateSnapshotDescription<D>,
+        focus_key: String,
+        database_writable: Option<bool>,
+    },
+    PageTaskHoldersContext {
+        snapshot: &'a StateSnapshotDescription<D>,
+        focus_key: String,
+        database_writable: Option<bool>,
+    },
+    FocusedCompilationAdmissionContext {
+        snapshot: &'a StateSnapshotDescription<D>,
+        focus_key: String,
+        source: FocusSourceState,
+        membership: CompilationAdmissionMembership,
+    },
+    FocusedPageWaitContext {
+        snapshot: &'a StateSnapshotDescription<D>,
+        result: Box<PublishedPageWait<'a>>,
+    },
     #[serde(untagged)]
     LocalPoint(LocalPoint<'a, D>),
+}
+
+#[derive(Serialize)]
+pub(crate) struct PublishedPageWait<'a> {
+    focus: PageParticipant<'a>,
+    observed_from: &'a str,
+    observed_until: &'a str,
+    source: FocusSourceState,
+    request: PageWaitRequestState,
+    wait: PageWaitRelation,
+}
+
+#[derive(Serialize)]
+struct PageParticipant<'a> {
+    key: String,
+    parent: &'a DiagnosticEvidenceRef,
+    source: &'a str,
+    epoch: &'a str,
+    original_observed_at: &'a str,
+    statement_identity: &'a NativeIdentity,
+    resource: &'a ObservedWaitResource,
+}
+
+impl<'a> PublishedPageWait<'a> {
+    pub(crate) fn from_result<N: RequestSession, L: ActivityLock>(
+        result: &'a ActivityWaitFocusResult<RequestPoint<N, L>>,
+    ) -> culprit_model::Result<Self>
+    where
+        RequestPoint<N, L>: Serialize,
+    {
+        let participant = result.focus.participant();
+        Ok(Self {
+            focus: PageParticipant {
+                key: result.focus.key()?,
+                parent: &participant.parent,
+                source: &participant.source,
+                epoch: &participant.epoch,
+                original_observed_at: &participant.original_observed_at,
+                statement_identity: &participant.statement_identity,
+                resource: &result.focus.resource,
+            },
+            observed_from: &result.observed_from,
+            observed_until: &result.observed_until,
+            source: result.source,
+            request: result.request,
+            wait: result.wait,
+        })
+    }
 }

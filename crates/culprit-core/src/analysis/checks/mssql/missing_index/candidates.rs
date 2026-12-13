@@ -40,7 +40,7 @@ pub(super) fn asking_queries<'a, P, C, V, W>(
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::asking_queries;
     use culprit_model::plan::PlanIndexHint;
     use culprit_portable_roster::engine_ids;
 

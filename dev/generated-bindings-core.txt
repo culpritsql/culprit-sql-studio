@@ -164,7 +164,7 @@ StatementGrantReference.ts StatementGrantSnapshot.ts
 StatementQuote.ts
 StatementRuntimeDistribution.ts
 StatementWorkBaseline.ts StatementWorkEntry.ts StatementWorkReport.ts
-StoragePointRef.ts StorageRead.ts
+StorageRead.ts
 Subject.ts SubjectKind.ts SuspectPageRow.ts SuspectPagesScope.ts
 TableDdl.ts TableDdlItem.ts
 TableStat.ts TableStorage.ts

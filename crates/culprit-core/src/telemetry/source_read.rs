@@ -5,7 +5,6 @@ use super::{
 };
 use culprit_model::{error_detail::CollectionStop, identity::SharedResourceKind, plan::digest, time::canonical_time};
 use culprit_mssql::operations::compiler_receipts::CompilationAdmissionReport;
-use culprit_mssql::request_work::participant::MssqlRequestFocus;
 use culprit_protocol::{
     CollectionTarget, DiagnosticEvidenceRef, NativeReadContext, NativeRecordIdentity, SourcePartition, TelemetryStream,
 };

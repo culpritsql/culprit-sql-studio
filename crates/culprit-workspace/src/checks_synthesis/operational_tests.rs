@@ -107,16 +107,10 @@ fn mssql_database_base(
     base
 }
 
-#[tokio::test]
-async fn operational_log_space_capture_synthesizes_log_reuse_blocked_and_storage_capacity_in_gold() {
-    let source = mssql_database_base(
-        SnapshotDataset::Operational,
-        vec![StateSourceCoverage::collected(source_id::LOG_CAPACITY.into(), 1)],
-        1,
-    );
+fn database_log(source: &CollectionDescription) -> OperationalSpace {
     let db_name = source.target.database().unwrap().database.clone();
     let observed_at = source.observation.snapshot().unwrap().observed_until.clone();
-    let space = OperationalSpace {
+    OperationalSpace {
         kind: FileKind::Log,
         population: StoragePopulation::DatabaseTransactionLog,
         observed_at,
@@ -129,7 +123,73 @@ async fn operational_log_space_capture_synthesizes_log_reuse_blocked_and_storage
         growth_enabled: Some(false),
         reuse_wait: Some("ACTIVE_TRANSACTION".into()),
         parts: vec![],
+    }
+}
+
+#[tokio::test]
+async fn retained_capacity_and_reuse_link_only_the_establishing_allocation_in_either_order() {
+    let source = mssql_database_base(
+        SnapshotDataset::Operational,
+        vec![
+            StateSourceCoverage::collected(source_id::LOG_CAPACITY.into(), 1),
+            StateSourceCoverage::collected(source_id::FILE_CAPACITY.into(), 2),
+        ],
+        3,
+    );
+    let log = database_log(&source);
+    let data = |name: &str, used: &str| OperationalSpace {
+        kind: FileKind::Data,
+        population: StoragePopulation::WritableOnlineDataFilegroups,
+        native_name: Some(name.into()),
+        used_bytes: Some(used.into()),
+        reuse_wait: None,
+        ..log.clone()
     };
+    let record = |source: &str, key: &str, space| {
+        TelemetryRecord::Operational(culprit_core::Observation::sample(
+            source,
+            key,
+            culprit_core::ObservationBody::OperationalSpace(space),
+        ))
+    };
+    let mut records = vec![
+        record(source_id::FILE_CAPACITY, "private-point-1", data("spare", "5000000")),
+        record(source_id::FILE_CAPACITY, "private-point-2", data("busy", "950000000")),
+        record(source_id::LOG_CAPACITY, "private-point-1", log),
+    ];
+    for log_position in [2, 0] {
+        let capture = seal_operational(source.clone(), records.clone()).await;
+        let output = policy().synthesize_captures(&capture, &[], RECORDED_AT, &display()).unwrap();
+        output.validate().unwrap();
+        let original = capture.verified_original().unwrap();
+        // The 92% log is informative for capacity but exceeds the separate reuse threshold.
+        // The 95% constrained filegroup needs attention. Their display names are redacted.
+        for (check, severity, position) in [
+            ("log-reuse-blocked", Severity::High, log_position),
+            ("storage-capacity", Severity::Low, log_position),
+            ("storage-capacity", Severity::Medium, 1),
+        ] {
+            let row = output
+                .findings
+                .iter()
+                .find(|row| row.finding.check == check && row.finding.severity == severity)
+                .unwrap_or_else(|| panic!("missing {check} at {severity:?}"));
+            assert_eq!(row.inputs, [original.reference(position).unwrap()], "{check} at {severity:?}");
+            assert!(row.finding.facts.storage_point.is_none());
+            assert!(!serde_json::to_string(&row.finding).unwrap().contains("private-point-"));
+        }
+        records.reverse();
+    }
+}
+
+#[tokio::test]
+async fn operational_log_space_capture_synthesizes_log_reuse_blocked_and_storage_capacity_in_gold() {
+    let source = mssql_database_base(
+        SnapshotDataset::Operational,
+        vec![StateSourceCoverage::collected(source_id::LOG_CAPACITY.into(), 1)],
+        1,
+    );
+    let space = database_log(&source);
     let records = vec![TelemetryRecord::Operational(culprit_core::Observation::sample(
         source_id::LOG_CAPACITY,
         "database-transaction-log",
@@ -319,6 +379,25 @@ async fn retained_cleanup_rejects_a_different_gauge_of_the_same_unit() {
     sample.native_name = "unrelated_space_kb".into();
     let capture = seal_operational(source, records).await;
     assert!(retained_operational_report(&capture).is_err());
+}
+
+#[tokio::test]
+async fn retained_cleanup_cites_the_exact_horizon_and_only_a_version_gauge_used_by_the_diagnosis() {
+    for (case, expected) in [
+        (CleanupCase::LocalLoggedGenerator, vec![0]),
+        (CleanupCase::LocalSnapshotProtector, vec![0, 1]),
+        (CleanupCase::LocalSnapshotZeroVersions, vec![0]),
+        (CleanupCase::LocalSnapshotUnknownVersions, vec![0]),
+    ] {
+        let (source, records) = crate::capture_fixtures::cleanup::cleanup_evidence(case);
+        let capture = seal_operational(source, records).await;
+        let output = policy().synthesize_captures(&capture, &[], RECORDED_AT, &display()).unwrap();
+        output.validate().unwrap();
+        let held = output.findings.iter().find(|row| row.finding.check == "held-cleanup").unwrap();
+        let original = capture.verified_original().unwrap();
+        let evidence = expected.into_iter().map(|position| original.reference(position).unwrap()).collect::<Vec<_>>();
+        assert_eq!(held.inputs, evidence, "{case:?}");
+    }
 }
 
 #[tokio::test]
@@ -900,6 +979,51 @@ fn shared_and_database_deadlock_captures_project_both_gold_incidents_and_databas
 }
 
 #[tokio::test]
+async fn retained_database_waits_preserve_measured_zero_and_sort_exactly_before_display() {
+    let source = mssql_database_base(
+        SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::WaitCounters)),
+        vec![StateSourceCoverage::collected(source_id::WAITS.into(), 4)],
+        4,
+    );
+    let records = [
+        ("ALPHA_WAIT", "9007199254740992", "7"),
+        ("ZETA_WAIT", "9007199254740993", "0"),
+        ("BETA_WAIT", "9007199254740992", "2"),
+        ("LAZYWRITER_SLEEP", "9907199254740993", "9"),
+    ]
+    .into_iter()
+    .map(|(name, total, tasks)| {
+        TelemetryRecord::WaitCounter(WaitCounterObservation {
+            mechanism: None,
+            source: source_id::WAITS.into(),
+            wait_type: name.into(),
+            scope: MeasurementScope::Database,
+            reset: ResetMarker::Unknown,
+            waiting_tasks_count: tasks.into(),
+            wait_time_ms: total.into(),
+            signal_wait_time_ms: "0".into(),
+            max_wait_time_ms: "0".into(),
+        })
+    })
+    .collect();
+    let fixture = Fixture::new(source, records).await;
+    let capture = fixture.read_families(&[EvidenceFamily::WaitCounterSamples]).await;
+    let report = retained_operational_report(&capture).unwrap();
+    let waits = &report.snapshot.waits;
+    assert_eq!(
+        waits.iter().map(|wait| wait.wait_type.as_deref().unwrap()).collect::<Vec<_>>(),
+        ["ZETA_WAIT", "ALPHA_WAIT", "BETA_WAIT"]
+    );
+    assert_eq!(waits[0].tasks, Some(0.0));
+    let native = report.snapshot.pressure.as_ref().unwrap().native.wait_counters.as_ref().unwrap();
+    assert_eq!(native.observations.len(), 4);
+    assert_eq!(
+        native.observations.iter().find(|row| row.wait_type == "ZETA_WAIT").unwrap().wait_time_ms,
+        "9007199254740993"
+    );
+}
+
+#[tokio::test]
 async fn database_wait_counters_capture_synthesizes_sync_stats_refresh_in_gold() {
     let source = mssql_database_base(
         SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::WaitCounters)),
@@ -940,6 +1064,7 @@ async fn database_wait_counters_capture_synthesizes_sync_stats_refresh_in_gold()
         .iter()
         .find(|row| row.finding.check == "sync-stats-refresh")
         .expect("sync-stats-refresh synthesized from database WaitCounters capture");
+    assert_eq!(finding.finding.facts.cause, Some(culprit_model::finding::FindingCause::SynchronousStatisticsRefresh));
     assert_eq!(finding.inputs, vec![capture.verified_original().unwrap().reference(0).unwrap()]);
     assert_eq!(finding.guidance, DerivedGuidance::HistoricalRequiresFreshVerification);
 }

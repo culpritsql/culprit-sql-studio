@@ -1,7 +1,10 @@
 use super::{Finding, StorageCapacityCheck, t};
 use crate::{SnapshotDraft as Snapshot, operations::SpaceUsage};
 use culprit_model::coverage::StateSourceCoverage;
-use culprit_model::{FileKind, resources::FileScope};
+use culprit_model::{
+    FileKind,
+    resources::{FileScope, StoragePointRef},
+};
 use culprit_mssql::pressure_checks::storage_capacity::{CAPACITY_ATTENTION_PERCENT, CAPACITY_WARNING_PERCENT};
 use culprit_mssql::resources::space::{OperationalSpace, StoragePopulation};
 use culprit_protocol::ObservationReadContext;
@@ -76,6 +79,18 @@ fn exact_native_thresholds_do_not_round_large_allocations_into_a_warning_or_atte
     assert_eq!(findings(&snapshot(TOTAL, warning)).len(), 1);
     assert!(!findings(&snapshot(TOTAL, attention - 1))[0].is_actionable());
     assert!(findings(&snapshot(TOTAL, attention))[0].is_actionable());
+}
+
+#[test]
+fn the_chart_alone_cannot_issue_an_original_allocation_receipt() {
+    let mut snapshot = snapshot(1000, 999);
+    let measured = findings(&snapshot);
+    let origin = snapshot.spaces_mut().next().unwrap().origin.take().unwrap();
+    assert_eq!(measured[0].facts.storage_point.as_ref(), Some(&origin));
+    assert!(serde_json::to_value(&measured[0]).unwrap()["facts"].get("storage_point").is_none());
+    let chart = findings(&snapshot);
+    assert_eq!(chart[0].subject.name, measured[0].subject.name);
+    assert!(chart[0].facts.storage_point.is_none());
 }
 
 #[test]

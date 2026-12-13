@@ -8,7 +8,7 @@ use super::{
     AnalysisOrigin, AnalysisPolicy, OriginalProjection, Result, RetainedAccess, Roster, SourceOutcome, SourceState,
     catalogs, finish_retained_report, invalid, limit, source_id,
 };
-use crate::{Pressure, Report, WaitStat, telemetry::*};
+use crate::{Pressure, Report, telemetry::*};
 use culprit_model::derived_diagnosis::{CollectedAnalysisLimit, CollectedAnalysisLimitation};
 use culprit_model::locate_error;
 
@@ -119,10 +119,9 @@ pub(crate) fn analyze_operational_original_registered(
         match header.dataset {
             SnapshotDataset::Operational => populate_operational(original, &mut snapshot)?,
             SnapshotDataset::Cleanup => populate_cleanup(original, &mut snapshot)?,
-            SnapshotDataset::Native(NativeDataset::Mssql(dataset)) => mssql::retained_projector(dataset)
-                .ok_or_else(|| locate_error!(invalid()))?(
-                original, &mut snapshot, engine
-            )?,
+            SnapshotDataset::Native(NativeDataset::Mssql(dataset)) => {
+                mssql::retained_projector(dataset).ok_or_else(|| locate_error!(invalid()))?(original, &mut snapshot)?
+            }
             _ => return Err(locate_error!(invalid())),
         }
     } else if source.observation.events().is_some() {

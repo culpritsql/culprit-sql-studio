@@ -24,21 +24,33 @@ mod waits;
 
 #[cfg(test)]
 use culprit_checks::views::dashboard::database_time::{Trend, trend, trend_spans};
+use culprit_checks::views::dashboard::evidence::DashboardFindings;
 #[cfg(test)]
 use culprit_checks::views::dashboard::waits::in_sentence;
 #[cfg(test)]
 use culprit_model::finding::DashboardSignalSlot;
-pub(crate) use signal_tiles::worst_finding;
+
+fn finding_evidence(report: &Report) -> DashboardFindings<'_> {
+    DashboardFindings::from_findings(report.findings.iter().map(|finding| &finding.base))
+}
 
 /// Choose the native evidence projection once, including the meaning of an empty replica list.
-fn operational_tiles(report: &Report, owner: culprit_model::ResolvedEngine, profile: &Profile) -> (Tile, Tile) {
+fn operational_tiles(
+    snapshot: &Snapshot,
+    findings: &DashboardFindings<'_>,
+    owner: culprit_model::ResolvedEngine,
+    profile: &Profile,
+) -> (Tile, Tile) {
     use crate::engines::OperationalDashboard;
     let spec = crate::native_spec(owner);
-    if let Some(tiles) = spec.native_operational_tiles(report, profile) {
+    if let Some(tiles) = spec.native_operational_tiles(snapshot, findings, profile) {
         return tiles;
     }
     let OperationalDashboard::ReplicaLag { empty_status, empty_message } = spec.operational_dashboard();
-    (health::health(report, profile), signal_tiles::replication(report, empty_status, empty_message, profile))
+    (
+        health::health(snapshot, findings, profile),
+        signal_tiles::replication(snapshot, findings, empty_status, empty_message, profile),
+    )
 }
 
 pub fn dashboard_in(
@@ -77,7 +89,8 @@ fn dashboard_with(
     refusal: impl Fn(culprit_model::Ability) -> culprit_model::error::Error,
 ) -> Dashboard {
     let s = &report.snapshot;
-    let (health_tile, replication_tile) = operational_tiles(report, owner, profile);
+    let findings = finding_evidence(report);
+    let (health_tile, replication_tile) = operational_tiles(s, &findings, owner, profile);
     let tiles = vec![
         db_time_tile(s, profile),
         findings_tile(report),
@@ -85,14 +98,14 @@ fn dashboard_with(
         waits::waits(s, owner, profile),
         portable_now::not_read(profile),
         health_tile,
-        deadlocks::deadlocks(report, profile, &refusal),
+        deadlocks::deadlocks(s, &findings, profile, &refusal),
         portable_indexes::indexes(advice, s.workload.is_some()),
         plans_tile(s, owner, profile, admitted, policies),
-        signal_tiles::storage(report, profile),
-        signal_tiles::connections(report, owner, profile, policies),
+        signal_tiles::storage(s, &findings, profile),
+        signal_tiles::connections(s, &findings, owner, profile, policies),
         replication_tile,
-        signal_tiles::failures(report, profile),
-        signal_tiles::statistics(report, owner, admitted.map(|(_, plans)| plans)),
+        signal_tiles::failures(s, &findings, profile),
+        signal_tiles::statistics(report, &findings, owner, admitted.map(|(_, plans)| plans)),
     ];
     let mut d = Dashboard {
         connection: s.connection.clone(),

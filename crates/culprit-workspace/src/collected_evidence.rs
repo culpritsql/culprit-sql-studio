@@ -1,4 +1,4 @@
-//! Re-exports pure historical capture analysis from `culprit-synthesis` alongside workspace integration tests.
+//! Workspace integration tests and entry points for the native retained-evidence projections.
 pub use culprit_core::retained_synthesis::collected_evidence::*;
 
 #[cfg(test)]

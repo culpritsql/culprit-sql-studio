@@ -1,7 +1,7 @@
 //! Bind retained native shared-instance resource facts to the owner's pure interpretation.
 
 use crate::telemetry::NativeDataset;
-use culprit_mssql::resources::instance::INSTANCE_RESOURCES_SOURCE;
+use culprit_mssql::resources::instance::report::snapshot::InstanceSnapshot;
 
 use crate::{SnapshotDraft as Snapshot, telemetry::*};
 use culprit_model::error_detail::CollectionStop;
@@ -68,26 +68,18 @@ pub fn explain_source<'a>(
     Ok(report)
 }
 
+fn snapshot_resources(snapshot: &Snapshot) -> InstanceSnapshot<'_> {
+    let native = snapshot.pressure.as_ref().map(|pressure| &pressure.native);
+    InstanceSnapshot {
+        engine: &snapshot.server.engine,
+        sources: &snapshot.sources,
+        aggregate: native.and_then(|read| read.instance_resources.as_deref()),
+        counters: native.and_then(|read| read.resource_counters.as_deref()).unwrap_or_default(),
+    }
+}
+
 pub fn explain_snapshot(snapshot: &Snapshot) -> Result<Option<InstanceResourceReport>> {
-    let cpu = match process_cpu::explain_snapshot(snapshot) {
-        Ok(cpu) => cpu,
-        Err(_) => Some(owner::process_cpu::invalid_report()),
-    };
-    let schedulers = match schedulers::explain_snapshot(snapshot) {
-        Ok(report) => report,
-        Err(_) => Some(owner::schedulers::invalid_report()),
-    };
-    if let Some(read) = snapshot.pressure.as_ref().and_then(|pressure| pressure.native.instance_resources.as_deref()) {
-        let mut report = explain(read)?;
-        report.process_cpu = cpu.map(Box::new);
-        report.schedulers = schedulers.map(Box::new);
-        return Ok(Some(report));
-    }
-    let source = snapshot.sources.iter().find(|source| source.source == INSTANCE_RESOURCES_SOURCE);
-    if source.is_none() && cpu.is_none() && schedulers.is_none() {
-        return Ok(None);
-    }
-    Ok(Some(owner::unavailable_snapshot(source.map(|source| source.state), cpu, schedulers)))
+    snapshot_resources(snapshot).explain()
 }
 
 pub fn explain_captured(read: &CapturedOperationalRead) -> Result<InstanceResourceReport> {

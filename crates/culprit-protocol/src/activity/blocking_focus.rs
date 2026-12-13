@@ -144,3 +144,36 @@ where
         self.is_valid_header(snapshot)
     }
 }
+
+#[derive(Serialize)]
+#[serde(tag = "kind", content = "data", rename_all = "kebab-case")]
+enum PublicBlocking<'a> {
+    FocusedBlockingContext {
+        snapshot: &'a ActivitySnapshotDescription,
+        focus_key: String,
+        binding: FocusedRequestBinding,
+        membership: FocusedRequestMembership,
+        request_end: BlockingRequestState,
+        closure: &'a BlockingClosureDescription,
+    },
+}
+
+impl<N: RequestSession, L: ActivityLock> ActivityBlockingFocusResult<RequestPoint<N, L>>
+where
+    RequestPoint<N, L>: Serialize,
+{
+    /// A focused observation exposes its own closure and binding. The parent stays behind its opaque key.
+    pub fn published_context<'a>(
+        &'a self,
+        snapshot: &'a ActivitySnapshotDescription,
+    ) -> culprit_model::Result<impl Serialize + 'a> {
+        Ok(PublicBlocking::FocusedBlockingContext {
+            snapshot,
+            focus_key: self.focus.key()?,
+            binding: self.binding,
+            membership: self.membership,
+            request_end: self.request_end,
+            closure: &self.closure,
+        })
+    }
+}

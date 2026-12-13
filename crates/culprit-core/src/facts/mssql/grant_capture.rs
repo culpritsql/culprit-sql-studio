@@ -1,6 +1,7 @@
 //! Qualify the retained parent before a grant lookup, and bind its exact native participant closure on return.
 
 use crate::telemetry::NativeDataset;
+use crate::telemetry::RequestFocusPolicy;
 use culprit_mssql::request_work::participant::MssqlRequestFocus;
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::reports::focus::{FocusSourceState, RequestMemoryMembership};

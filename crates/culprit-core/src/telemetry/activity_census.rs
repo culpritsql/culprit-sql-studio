@@ -120,6 +120,12 @@ mod reply_admission_tests {
         let empty = culprit_portable_roster::builtin_subset(&[]).unwrap();
 
         assert_eq!(empty.admit_value(pg), Err(ValueAdmissionError::InvalidValue));
+        let family = culprit_portable_roster::builtin_subset(&[
+            culprit_portable_roster::engine_ids::POSTGRES,
+            culprit_portable_roster::engine_ids::YUGABYTE,
+        ])
+        .unwrap();
+        assert_eq!(family.admit_value(pg), Err(ValueAdmissionError::InvalidValue));
         for (engine, result) in [
             (culprit_portable_roster::engine_ids::MSSQL, empty.admit_value(mssql)),
             (culprit_portable_roster::engine_ids::MYSQL, empty.admit_value(mysql)),

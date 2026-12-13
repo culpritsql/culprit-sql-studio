@@ -7,8 +7,8 @@ use culprit_model::{
     locate_error,
     sql::{ProseSource, redact_prose_for_grammar},
 };
-pub use culprit_protocol::{AssessedChecks, EvaluationSink};
 use culprit_protocol::{
+    AssessedChecks, EvaluationSink,
     derived_diagnosis::{DerivedFindingAssessment, DerivedFindingEvaluations, MAX_DERIVED_CHECK_STATES},
     synthesis_output_budget::evaluations_fit,
 };

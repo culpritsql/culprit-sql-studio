@@ -1,6 +1,7 @@
 //! Warehouse synthesis for database-scoped Operational, PlanCacheSummary, and Cleanup captures.
 use crate::evidence::NativeProjection;
 use crate::source_id;
+use culprit_model::{finding::FindingCause, resources::OpenTransaction};
 mod mssql;
 use super::{DerivedFinding, Finding, FindingContext, Result, TelemetryRecord, finding_rows};
 use crate::retained_synthesis::collected_evidence::catalogs::CatalogContext;
@@ -35,9 +36,11 @@ pub(super) fn findings(
         catalogs.inputs(),
     )?;
     let database = primary.source().target.database().map(IncidentDatabaseSelector::from_route).transpose()?;
+    let cleanup = analysis.report.snapshot.pressure.as_ref().and_then(|pressure| pressure.oldest_transaction.as_ref());
     let mut findings = finding_rows::FindingRows::new();
     for finding in &analysis.report.findings {
-        let inputs = references(primary, finding, meaning)?;
+        let holder = cleanup.filter(|owner| finding.facts.cleanup_holder.as_ref() == Some(&owner.session));
+        let inputs = references(primary, finding, meaning, holder)?;
         let query = meaning.map(|projection| projection.representative(primary, finding)).transpose()?.flatten();
         let derived = context.finding(database.clone(), finding.clone(), inputs, query);
         findings.admit_from_snapshot(finding, derived, &analysis.report.snapshot, context.engine, context.budget)?;
@@ -49,16 +52,26 @@ fn references(
     original: &dyn OriginalProjection<NativeProjection>,
     finding: &Finding,
     native: Option<&dyn crate::retained_synthesis::collected_evidence::native_operations::OperationalProjection>,
+    holder: Option<&OpenTransaction>,
 ) -> Result<Vec<DiagnosticEvidenceRef>> {
     let mut refs = Vec::new();
     for (position, row) in original.records().iter().enumerate() {
         let matches = match (&row.row().record, finding.check.as_str()) {
-            (TelemetryRecord::Operational(obs), "storage-capacity" | "log-reuse-blocked") => {
-                matches!(obs.body, crate::ObservationBody::OperationalSpace(_))
+            (TelemetryRecord::Operational(obs), _)
+                if holder.is_some_and(|owner| obs.supports_retained_cleanup(owner)) =>
+            {
+                true
             }
             (TelemetryRecord::Operational(obs), _)
-                if finding.facts.cause == Some(culprit_model::finding::FindingCause::PlanCache) =>
+                if finding
+                    .facts
+                    .storage_point
+                    .as_ref()
+                    .is_some_and(|origin| origin.identifies(&obs.source, &obs.key)) =>
             {
+                matches!(obs.body, crate::ObservationBody::OperationalSpace(_))
+            }
+            (TelemetryRecord::Operational(obs), _) if finding.facts.cause == Some(FindingCause::PlanCache) => {
                 obs.source == source_id::PLAN_CACHE_USE
                     && matches!(&obs.body, crate::ObservationBody::CounterSample(sample) if culprit_mssql::plan_cache::summary::supports_advice(sample))
             }
@@ -71,8 +84,10 @@ fn references(
             (TelemetryRecord::Operational(obs), "operational-errors") => {
                 matches!(obs.body, crate::ObservationBody::CounterSample(_))
             }
-            (TelemetryRecord::WaitCounter(obs), "sync-stats-refresh") => {
-                obs.wait_type == "WAIT_ON_SYNC_STATISTICS_REFRESH"
+            (TelemetryRecord::WaitCounter(obs), _)
+                if finding.facts.cause == Some(FindingCause::SynchronousStatisticsRefresh) =>
+            {
+                culprit_mssql::activity::waits::supports_synchronous_refresh(obs)
             }
             (TelemetryRecord::Deadlock(_), "deadlocks") => true,
             _ => native.is_some_and(|projection| projection.includes(&row.row().record, finding)),
