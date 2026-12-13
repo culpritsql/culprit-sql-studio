@@ -13,3 +13,73 @@ pub fn bounded_budget(requested: &CollectionBudget) -> CollectionBudget {
     budget.total_timeout_ms = budget.total_timeout_ms.min(5_000);
     budget
 }
+
+use super::profile::CaptureHost;
+use crate::reads::{
+    native::{self, metadata},
+    session::{QueryRead, SameConnection},
+};
+use culprit_model::{ErrorCode, MeasurementScope, Result};
+use culprit_protocol::{
+    CollectionStop,
+    activity::{ActivityFrame, ActivityPopulation, ActivitySnapshotDescription},
+};
+
+pub async fn capture<R: QueryRead>(
+    reader: &mut R,
+    host: &impl CaptureHost,
+    budget: &CollectionBudget,
+) -> Result<ActivityFrame<native::activity::MysqlActivityPoint>> {
+    host.check_profile()?;
+    let opening = reader.connection_generation();
+    let before = metadata::activity(reader, host.target()).await?;
+    let generation =
+        reader.connection_generation().filter(|id| *id > 0).ok_or_else(|| CollectionStop::SourceUnavailable.error())?;
+    if opening.is_some_and(|old| old != generation) {
+        return Err(CollectionStop::SourceChanged.error());
+    }
+    let mut held = SameConnection::new(reader, generation)?;
+    let reader = &mut held;
+    if let Some(profile) = host.profile() {
+        profile.verify_metadata(&before)?;
+        if !before.process_wide || !before.connection.performance_schema {
+            return Err(CollectionStop::SourceUnavailable.error());
+        }
+        profile.bind_native(&before.activity_context(&before)?, reader.connection_generation())?;
+    }
+    let frame = native::activity::observe(reader, &before, budget).await?;
+    let after = metadata::activity(reader, host.target()).await?;
+    let context = before.activity_context(&after)?;
+    if let Some(profile) = host.profile() {
+        profile.verify_final(&context, reader.connection_generation())?;
+    }
+    let mut coverage = frame.coverage;
+    if !after.process_wide {
+        coverage.state = culprit_model::SourceState::Partial;
+        coverage.complete_scope = false;
+        coverage.error_code = Some(ErrorCode::PermissionDenied);
+        coverage.stopped.get_or_insert(CollectionStop::SourceUnavailable);
+    }
+    let epoch = context.partition.native_epoch().ok_or_else(native::invalid)?.to_owned();
+    if !context.partition.is_qualified() {
+        coverage.state = culprit_model::SourceState::Partial;
+        coverage.complete_scope = false;
+        coverage.stopped.get_or_insert(CollectionStop::SourceUnavailable);
+    }
+    let snapshot = ActivitySnapshotDescription {
+        database_writable: context.database_writable,
+        epoch: Some(epoch),
+        observed_from: context.observed_from.clone(),
+        observed_until: context.observed_until.clone(),
+        at: frame.at,
+        scope: MeasurementScope::Database,
+        population: ActivityPopulation::DefaultDatabaseConnections,
+        native_rows: frame.native_rows,
+        observations: frame.observations.len() as u32,
+        coverage,
+    };
+    if !snapshot.is_valid() {
+        return Err(CollectionStop::SourceChanged.error());
+    }
+    Ok(ActivityFrame { context, snapshot, rows: frame.observations })
+}

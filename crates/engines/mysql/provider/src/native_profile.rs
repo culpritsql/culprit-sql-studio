@@ -51,17 +51,29 @@ impl NativeProfile {
     }
 }
 
-pub(crate) fn supported(flavor: Flavor, version: &str) -> bool {
-    let version = if flavor == Flavor::Mariadb { version.strip_prefix("5.5.5-").unwrap_or(version) } else { version };
-    let numeric = match flavor {
-        Flavor::Mysql => version,
-        Flavor::Mariadb => match version.split_once("-MariaDB") {
-            Some((numeric, _)) => numeric,
-            None => return false,
-        },
-    };
-    let numbers = numeric.split('.').map(str::parse::<u32>).collect::<std::result::Result<Vec<_>, _>>();
-    matches!((flavor, numbers.as_deref()), (Flavor::Mysql, Ok([8, 4, _])) | (Flavor::Mariadb, Ok([11, 8, _])))
+use crate::connect::Connector;
+pub(crate) use culprit_mysql_knowledge::reads::capture::profile::supported;
+use culprit_mysql_knowledge::reads::capture::profile::{CaptureHost, CaptureProfile};
+use culprit_protocol::NativeReadContext;
+
+impl CaptureProfile for NativeProfile {
+    fn verify_metadata(&self, metadata: &Metadata) -> Result<()> {
+        NativeProfile::verify_metadata(self, metadata)
+    }
+    fn bind_native(&self, context: &NativeReadContext, generation: Option<u64>) -> Result<()> {
+        self.guard.bind_native(context, generation)
+    }
+    fn verify_final(&self, context: &NativeReadContext, generation: Option<u64>) -> Result<()> {
+        self.guard.verify_final(context, generation)
+    }
+}
+impl CaptureHost for Connector {
+    fn profile(&self) -> Option<&dyn CaptureProfile> {
+        self.profile().map(|profile| profile as &dyn CaptureProfile)
+    }
+    fn check_profile(&self) -> Result<()> {
+        Connector::check_profile(self)
+    }
 }
 
 #[cfg(test)]

@@ -65,6 +65,8 @@ impl<R: OwnedRead> NativeFrozenCapture for Reader<R> {
     type Work = ClientReadMetrics;
 
     async fn observe(&mut self) -> Result<FrozenCapture> {
+        self.verified = None;
+        self.generation = None;
         if let Some(profile) = self.connector.profile() {
             profile.guard.ensure_active()?;
         }
