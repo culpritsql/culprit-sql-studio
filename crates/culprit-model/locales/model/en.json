@@ -17,6 +17,7 @@
   "common.bytes.kb": "{n} KB",
   "common.bytes.mb": "{n} MB",
   "common.bytes.tb": "{n} TB",
+  "common.date.hour_minute": "{hour}:{minute}",
   "common.date.month_day": "{month} {day}",
   "common.date.month_day_year": "{month} {day}, {year}",
   "common.days": "{count, plural, one {{n} day} other {{n} days}}",
