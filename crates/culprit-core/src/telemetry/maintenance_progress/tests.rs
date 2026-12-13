@@ -447,9 +447,7 @@ fn unverified_original_scope_never_bypasses_a_known_target_member_or_role_confli
     assert!(!point.is_valid(), "native index progress is database scoped");
 }
 
-#[test]
-fn snapshot_sharing_redacts_native_owner_and_original_sql_without_breaking_binding_or_clocks() {
-    let roster = culprit_portable_roster::builtin_roster();
+fn private_progress() -> MaintenanceProgressSnapshot {
     let mut point = snapshot();
     point.result.focus = Some(Box::new(focus(&point)));
     point.result.binding = FocusedRequestBinding::Matched;
@@ -460,9 +458,21 @@ fn snapshot_sharing_redacts_native_owner_and_original_sql_without_breaking_bindi
         redaction_version: REDACTION_VERSION,
         recompile_on_execution: None,
     };
+    point
+}
+
+fn with_progress(point: MaintenanceProgressSnapshot) -> crate::SnapshotDraft {
     let mut snapshot: crate::SnapshotDraft =
         serde_json::from_str(include_str!("../../../../../fixtures/postgres-demo.json")).unwrap();
-    crate::facts::postgres::set_maintenance_progress_read(&mut snapshot, Some(point.clone()));
+    crate::facts::postgres::set_maintenance_progress_read(&mut snapshot, Some(point));
+    snapshot
+}
+
+#[test]
+fn snapshot_sharing_redacts_native_owner_and_original_sql_without_breaking_binding_or_clocks() {
+    let roster = culprit_portable_roster::builtin_roster();
+    let point = private_progress();
+    let snapshot = with_progress(point.clone());
     let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &snapshot)).unwrap();
     let retained = shared.maintenance_progress().unwrap();
     assert!(retained.is_valid());
@@ -479,4 +489,52 @@ fn snapshot_sharing_redacts_native_owner_and_original_sql_without_breaking_bindi
         .unwrap(),
         serde_json::to_string(&shared).unwrap()
     );
+}
+
+#[test]
+fn sharing_visits_every_progress_read_even_when_the_singleton_is_repeated() {
+    let roster = culprit_portable_roster::builtin_roster();
+    let mut original = with_progress(private_progress());
+    let duplicate = original
+        .observations
+        .iter()
+        .find(|row| row.body.engine_fact().is_some_and(|fact| fact.maintenance_progress().is_some()))
+        .unwrap()
+        .clone();
+    original.observations.push(duplicate);
+    let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &original)).unwrap();
+    let wire = serde_json::to_string(&shared).unwrap();
+    assert!(!wire.contains("private-canary"));
+    assert!(!wire.contains("owned.invalid"));
+    assert!(serde_json::to_string(&original).unwrap().contains("private-canary"));
+}
+
+#[test]
+fn sharing_validates_a_progress_read_before_discarding_private_sample_fields() {
+    let roster = culprit_portable_roster::builtin_roster();
+    let mut point = private_progress();
+    point.observations[0].key = "unverified-nested-private-key".into();
+    assert!(!point.is_valid());
+    let original = with_progress(point);
+    let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &original)).unwrap();
+    assert!(!serde_json::to_string(&shared).unwrap().contains("unverified-nested-private-key"));
+    assert!(shared.maintenance_progress().is_none());
+    assert!(shared.sources.iter().any(|outcome| outcome.state == culprit_model::SourceState::Unavailable));
+}
+
+#[test]
+fn sharing_a_valid_progress_row_with_private_labels_preserves_membership() {
+    let roster = culprit_portable_roster::builtin_roster();
+    let mut point = private_progress();
+    point.source = "private-progress-origin".into();
+    point.coverage.source = point.source.clone();
+    point.observations[0].source = point.source.clone().into();
+    point.observations[0].identity = Some(NativeIdentity::new("table").qualified("server", "private-progress-node"));
+    assert!(point.is_valid());
+    let original = with_progress(point);
+    let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &original)).unwrap();
+    let retained = shared.maintenance_progress().unwrap();
+    assert!(retained.is_valid());
+    assert!(retained.observations[0].identity.is_none());
+    assert!(!serde_json::to_string(&shared).unwrap().contains("private-progress-"));
 }
