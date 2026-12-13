@@ -136,7 +136,7 @@ impl Archive {
                 != (CollectorCaptureOutcome::Failed { code: culprit_model::error::ErrorCode::ConnectionFailed })
             || control.connection_outcome() != CollectorConnectionOutcome::Failure
             || control.native.is_some()
-            || !control.fits_source(&manifest.source)
+            || !manifest.source.accepts_connection_attempt(control)
             || serde_json::to_string(control).map_err(|_| invalid_data())?.contains(UNUSED_CREDENTIAL)
         {
             return Err(invalid_data());
