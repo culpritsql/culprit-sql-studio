@@ -24,9 +24,18 @@ pub fn explain_source_samples(
     coverage: &StateSourceCoverage,
     samples: &[&NativeCounterSet],
     read_complete: bool,
-    is_pool: bool,
+    pool: Option<&crate::resources::pool::MssqlPoolCurrentAuthority>,
 ) -> Result<SchedulerReport> {
-    if !valid_owner(&context) && !is_pool
+    let valid_source = match pool {
+        Some(authority) => {
+            authority.native.as_ref().is_some_and(|native| samples.is_empty() || native.before.observed().is_some())
+                && authority.matches_context(&context)
+                && samples.iter().all(|sample| authority.accepts_counter_set(&coverage.source, sample))
+        }
+        None => valid_owner(&context),
+    };
+    if !valid_source
+        || !coverage.is_valid()
         || coverage.source != crate::read_sources::resources::SCHEDULERS.id
         || coverage.records as usize > MAX_MSSQL_SCHEDULERS
         || samples.len() > coverage.records as usize
@@ -48,14 +57,14 @@ pub fn explain_source_samples(
     if !context.has_qualified_local_owner() {
         report.limitations.push(t!("view.schedulers.limit.owner"));
     }
-    if is_pool {
+    if pool.is_some() {
         report.limitations.push(t!("view.pool_operational.limit.scope"));
     }
     qualify(&mut report);
     Ok(report)
 }
 
-pub fn explain_snapshot_samples(
+pub(super) fn explain_snapshot_samples(
     samples: &[&NativeCounterSet],
     source: Option<&SourceOutcome>,
 ) -> Result<SchedulerReport> {
@@ -74,7 +83,7 @@ pub fn explain_snapshot_samples(
     Ok(report)
 }
 
-pub fn valid_owner(context: &NativeReadContext) -> bool {
+fn valid_owner(context: &NativeReadContext) -> bool {
     context.is_valid()
         && matches!(&context.target, CollectionTarget::Shared(resource)
         if resource.engine == crate::ID && resource.kind == SharedResourceKind::Instance)
@@ -336,7 +345,7 @@ mod tests {
     fn explain(rows: u32, samples: &[NativeCounterSet], complete: bool) -> Result<SchedulerReport> {
         let coverage = StateSourceCoverage::collected(crate::read_sources::resources::SCHEDULERS.id.into(), rows);
         let refs = samples.iter().collect::<Vec<_>>();
-        explain_source_samples(context(), &coverage, &refs, complete, false)
+        explain_source_samples(context(), &coverage, &refs, complete, None)
     }
 
     fn field<'a>(report: &'a SchedulerReport, name: &str) -> &'a SchedulerField {
@@ -399,7 +408,7 @@ mod tests {
             ErrorCode::PermissionDenied,
             None,
         );
-        let report = explain_source_samples(context(), &coverage, &[], true, false).unwrap();
+        let report = explain_source_samples(context(), &coverage, &[], true, None).unwrap();
         assert_eq!(report.source_state, SourceState::Unavailable);
         assert_eq!(report.native_rows, Some(0));
         assert!(report.entries.is_empty());

@@ -1,8 +1,8 @@
 use super::{
-    CollectionDescription, Result, SchedulerReport, Snapshot, SnapshotDataset, SourceObservation,
-    StateSnapshotDescription, explain_snapshot, explain_source,
+    CollectionDescription, Result, SchedulerReport, SnapshotDataset, SourceObservation, StateSnapshotDescription,
+    explain_source,
 };
-use crate::Pressure;
+use crate::{Pressure, SnapshotDraft as Snapshot};
 use culprit_model::{MeasurementScope, t};
 use culprit_model::{
     coverage::StateSourceCoverage,
@@ -149,7 +149,7 @@ fn ordinary_snapshot_rows_have_no_invented_native_read_interval_and_sharing_with
         state: SourceState::Collected,
         reason: None,
     });
-    let report = explain_snapshot(&snapshot).unwrap().unwrap();
+    let report = super::super::snapshot_resources(&snapshot).schedulers().unwrap().unwrap();
     assert!(report.context.is_none() && report.read_complete.is_none() && report.native_rows.is_none());
     let original = serde_json::to_value(&snapshot).unwrap();
     let shared = {
@@ -157,7 +157,7 @@ fn ordinary_snapshot_rows_have_no_invented_native_read_interval_and_sharing_with
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         crate::redact::redact_snapshot_in(&crate::ResolvedSnapshot::resolve(snapshot, &roster).unwrap()).unwrap()
     };
-    assert!(explain_snapshot(&shared).is_err());
+    assert!(super::super::snapshot_resources(&shared).schedulers().is_err());
     let parent = super::super::explain_snapshot(&shared).unwrap().unwrap();
     let withheld = parent.schedulers.as_deref().unwrap();
     assert_eq!(withheld.source_state, SourceState::Unavailable);
