@@ -2,6 +2,8 @@
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
+pub mod history;
+
 /// Lock and latch waits on one index since its metadata was last loaded (SQL Server sys.dm_db_index_operational_stats).
 #[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq, culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model)]
@@ -42,22 +44,12 @@ impl IndexContention {
         self.row_lock_waits + self.page_lock_waits
     }
 
-    pub fn has_counter_owner(&self, engine: culprit_model::EngineId, observed_at: &str) -> bool {
+    fn has_counter_owner(&self, observed_at: &str) -> bool {
         known_index_counter_owner(self.source_owner.as_ref(), &self.reset)
             && index_reset_at_or_before(&self.reset, observed_at)
-            && self.source_owner.as_ref().is_some_and(|owner| owner.engine == engine)
     }
 
-    pub fn same_counter_generation(&self, other: &Self) -> bool {
-        same_index_counter_generation(
-            self.source_owner.as_ref(),
-            &self.reset,
-            other.source_owner.as_ref(),
-            &other.reset,
-        )
-    }
-
-    pub fn valid_lock_counts(&self) -> bool {
+    fn valid_lock_counts(&self) -> bool {
         [self.row_lock_waits, self.row_lock_wait_ms, self.page_lock_waits, self.page_lock_wait_ms]
             .into_iter()
             .all(|count| valid_counter_delta(0.0, count))
@@ -72,7 +64,8 @@ fn known_index_counter_owner(
     reset: &culprit_model::ResetMarker,
 ) -> bool {
     let Some(owner) = owner else { return false };
-    owner.is_valid()
+    owner.engine == crate::ID
+        && owner.is_valid()
         && matches!(owner.kind, culprit_model::SharedResourceKind::Instance | culprit_model::SharedResourceKind::Node)
         && match reset {
             culprit_model::ResetMarker::At(at) => at.len() <= 64 && chrono::DateTime::parse_from_rfc3339(at).is_ok(),
@@ -83,7 +76,7 @@ fn known_index_counter_owner(
         }
 }
 
-pub fn same_index_counter_generation(
+fn same_index_counter_generation(
     before_owner: Option<&culprit_model::SharedResourceIdentity>,
     before_reset: &culprit_model::ResetMarker,
     after_owner: Option<&culprit_model::SharedResourceIdentity>,
@@ -95,7 +88,7 @@ pub fn same_index_counter_generation(
         && before_reset == after_reset
 }
 
-pub fn index_reset_at_or_before(reset: &culprit_model::ResetMarker, observed_at: &str) -> bool {
+fn index_reset_at_or_before(reset: &culprit_model::ResetMarker, observed_at: &str) -> bool {
     let Some(observed_at) = culprit_model::format::epoch_seconds(observed_at) else { return false };
     match reset {
         culprit_model::ResetMarker::At(at) => {
@@ -125,6 +118,6 @@ pub struct IndexEscalationCounts {
     pub count: f64,
 }
 
-pub fn valid_counter_delta(before: f64, after: f64) -> bool {
+fn valid_counter_delta(before: f64, after: f64) -> bool {
     before.is_finite() && before >= 0.0 && after.is_finite() && after >= before
 }

@@ -1711,7 +1711,33 @@ def frozen_projection_mapper(projection, binding, frame):
     return ""
 
 
-def projects_recovery_point(projection, mapper, frame, dataset, source_owner, union_binding, knowledge):
+def binds_recovery_snapshot(root, syntax, dataset):
+    """Trace the installed question through its policy to the snapshot in the returned observation."""
+    reads = root / "crates/culprit-core/src/telemetry/source_read"
+    protocol = root / "crates/culprit-protocol/src"
+    question = rust_function_body(syntax(reads / "question.rs"), "definition")
+    policy = rust_function_body(syntax(protocol / "secondary_recovery.rs"), "secondary_recovery")
+    if not (re.search(rf"\bSelf::{dataset}\s*=>\s*QuestionDefinition::secondary_recovery\(\)", question)
+            and re.search(rf"\bdataset:\s*crate::DatasetFields::{dataset},", policy)):
+        return False
+
+    binding = rust_function_body(syntax(reads / "scope.rs"), "snapshot_description")
+    if not (re.search(r"\bself\.question\s*!=\s*native\b", binding)
+            and re.search(r"let QuestionDefinition::Snapshot\(contract\)\s*=\s*native\.definition\(\)", binding)
+            and re.search(r"let snapshot\s*=\s*contract\.single_source\(&context,\s*coverage\)\?;", binding)
+            and re.search(r"let observation\s*=\s*SourceObservation::source_read\(snapshot,\s*native,\s*"
+                          r"self\.key\(\)\?,\s*context\);", binding)
+            and re.search(r"Ok\(CollectionDescription\s*\{[^{}]*,\s*observation,?\s*\}\)\s*$", binding)):
+        return False
+
+    selected = rust_function_body(syntax(protocol / "source_read/policy.rs"), "single_source")
+    snapshot = rust_function_body(syntax(protocol / "snapshot.rs"), "single_source")
+    return (re.search(r"StateSnapshotDescription::single_source\(self\.dataset,\s*context,\s*coverage\)\s*$", selected)
+            and re.search(r"let snapshot\s*=\s*Self\s*\{\s*dataset,", snapshot)
+            and re.search(r"Ok\(snapshot\)\s*$", snapshot))
+
+
+def projects_recovery_point(root, syntax, engine, projection, mapper, frame, dataset):
     """Follow the acquired point into the returned source description and its original native record."""
     parameter = re.search(rf"\bfn {mapper}\(\s*(\w+):\s*{frame}\b", projection)
     if not parameter:
@@ -1735,6 +1761,11 @@ def projects_recovery_point(projection, mapper, frame, dataset, source_owner, un
         return False
     # Trace the actual From impl into the verified native window. A sibling point or a
     # separately constructed record cannot authenticate the frame the provider returned.
+    core = root / "crates/culprit-core/src"
+    module = re.sub(r"(?<!^)([A-Z])", r"_\1", dataset).lower()
+    source_owner = syntax(core / "telemetry" / f"{module}.rs")
+    union_binding = syntax(core / "facts" / f"{engine}.rs")
+    knowledge = syntax(root / "crates/engines" / engine / "knowledge/src/facts.rs")
     point_type = rf"crate::telemetry::{typed[1]}"
     conversion = re.search(
         rf"\bimpl From<{point_type}> for EngineFact\s*\{{\s*fn from\((\w+):\s*{point_type}\)\s*->\s*Self\s*\{{"
@@ -1755,8 +1786,12 @@ def projects_recovery_point(projection, mapper, frame, dataset, source_owner, un
         rf"let fact\s*=\s*{member[1]}\.into\(\);\s*let window\s*=\s*fact\.recovery_window\(\)", source
     ):
         return False
-    return (re.search(rf"observation:\s*SourceObservation::source_read\(\s*StateSnapshotDescription\s*\{{\s*dataset:\s*SnapshotDataset::{dataset},", source)
-            and re.search(r"let record\s*=\s*TelemetryRecord::Operational\([^;]*,\s*fact\)\);\s*Ok\(\(description,\s*record\)\)\s*$", source))
+    return (re.search(r"let context\s*=\s*window\.context\(\);", source)
+            and re.search(rf"let description\s*=\s*focus\.snapshot_description\(SourceReadQuestion::{dataset},"
+                          r"\s*context\.clone\(\),\s*coverage\)\?;", source)
+            and re.search(r"let record\s*=\s*TelemetryRecord::Operational\([^;]*,\s*fact\)\);"
+                          r"\s*Ok\(\(description,\s*record\)\)\s*$", source)
+            and binds_recovery_snapshot(root, syntax, dataset))
 
 
 def installed_frozen_datasets(root, engine, rust):
@@ -1807,18 +1842,13 @@ def installed_frozen_datasets(root, engine, rust):
         if not binding or not (frame := native_frozen_frame(syntax, provider, opening[2])):
             continue
         dataset = selected[1]
-        module = re.sub(r"(?<!^)([A-Z])", r"_\1", dataset).lower()
-        telemetry = owners.parents[1] / "telemetry" / module
         for projection in projections:
             mapper = frozen_projection_mapper(projection, binding[1], frame)
             if not mapper:
                 continue
             emission = rf"\bStateSnapshotDescription\s*\{{\s*dataset:\s*SnapshotDataset::{dataset}\b"
             if (re.search(emission, rust_function_body(projection, mapper))
-                    or projects_recovery_point(
-                        projection, mapper, frame, dataset, syntax(telemetry.with_suffix(".rs")),
-                        syntax(owners.with_suffix(".rs")), syntax(provider.parents[1] / "knowledge/src/facts.rs"),
-                    )):
+                    or projects_recovery_point(root, syntax, engine, projection, mapper, frame, dataset)):
                 found.add(dataset)
                 break
     return found
@@ -3032,7 +3062,7 @@ PROFILE_SURFACE_TYPES |= PROFILE_PORTABLE_INPUTS | {identity[-1] for identity in
     "Capability", "Platform", "PlanningStep", "ReadUnit", "StatisticsFreshness", "WriteLog", "WriteRows",
     "IdentifierQuote", "PredicateCase", "DashCommentRule", "HashLineComment", "LineCommentEnd", "SettingTextLiteral", "PreviewLimit", "Backslash",
     "DollarQuote", "UnicodeQuotes", "DoubleQuote", "SqlToken", "MaintenanceKind", "HistogramStrategy", "IndexVisibility", "LineCommentKind",
-    "ImplicitBoundaryException", "RedactCutClause",
+    "ImplicitBoundaryException", "RedactCutClause", "CounterReturn",
     "RegularIdentifier", "IdentifierChars", "EmptyIdentifier", "EngineRefusal", "RdsTag", "FlexibleEntraSource",
 }
 

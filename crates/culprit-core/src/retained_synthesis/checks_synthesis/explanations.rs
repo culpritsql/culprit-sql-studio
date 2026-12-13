@@ -35,6 +35,12 @@ pub struct IncidentExplanations<'a> {
     jobs: std::sync::OnceLock<job_history::JobHistory<'a>>,
 }
 
+struct SelectedReport<'a, 'r> {
+    report: &'r DiagnosticReport,
+    original: &'a dyn OriginalProjection<NativeProjection>,
+    position: usize,
+}
+
 impl<'a> IncidentExplanations<'a> {
     pub fn new(originals: &'a [&'a dyn OriginalProjection<NativeProjection>]) -> Self {
         Self { originals: IncidentReferences::new(originals), jobs: std::sync::OnceLock::new() }
@@ -44,10 +50,12 @@ impl<'a> IncidentExplanations<'a> {
         for (focus, answer) in source_answers::answered_stages(episode) {
             source_answers::verify_answer(&self.originals, focus, answer)?;
         }
-        self.validate_selection(episode)?;
+        let links = culprit_protocol::diagnostic_revision::RevisionEvidence::episode_links(episode)?;
+        self.validate_ancestry(episode, links)?;
+        let report = self.select_report(episode)?;
         // Job history and commit context may read beyond the report and the first basis.
         admit_originals_in(self.originals.all(), roster)?;
-        self.for_episode_impl(episode, roster)
+        self.explain(episode, report, roster)
     }
 
     /// The batch has already checked engine ownership for this selection before running any checks.
@@ -56,52 +64,45 @@ impl<'a> IncidentExplanations<'a> {
         replay: &super::NativeReplay<'_>,
         episode: &DiagnosticEpisode,
     ) -> Result<Explanation> {
-        self.validate_selection(episode)?;
-        self.for_episode_impl(episode, replay.engine.roster())
+        self.explain(episode, self.select_report(episode)?, replay.engine.roster())
     }
 
-    fn validate_selection(&self, episode: &DiagnosticEpisode) -> Result<()> {
-        if let Some(report) = &episode.report {
-            for reference in report.references() {
-                self.originals.resolve(reference)?;
-            }
-            if let Some((original, position)) = self.originals.resolve(report.evidence())? {
-                if !report.matches_observation(episode, original.source(), original.records()[position].row()) {
-                    return Err(locate_error!(invalid()));
-                }
-                match report {
-                    DiagnosticReport::Blocking { .. } => culprit_core::analysis::focused_blocking::validate(
-                        original.source(),
-                        &super::queries::activity_rows(original)?,
-                        original.is_read_complete(),
-                    )?,
-                    DiagnosticReport::OriginalObservation { .. }
-                        if !matches!(
-                            episode.signal,
-                            DiagnosticSignal::OriginalObservation {
-                                condition: DiagnosticOriginalCondition::Provider { .. },
-                                ..
-                            }
-                        ) =>
-                    {
-                        qualify_original_observation(original, position)?
+    fn select_report<'r>(&self, episode: &'r DiagnosticEpisode) -> Result<Option<SelectedReport<'a, 'r>>> {
+        let Some(report) = &episode.report else { return Ok(None) };
+        let Some((original, position)) = self.originals.resolve(report.evidence())? else { return Ok(None) };
+        match report {
+            DiagnosticReport::Blocking { .. } => culprit_core::analysis::focused_blocking::validate(
+                original.source(),
+                &super::queries::activity_rows(original)?,
+                original.is_read_complete(),
+            )?,
+            DiagnosticReport::OriginalObservation { .. }
+                if !matches!(
+                    episode.signal,
+                    DiagnosticSignal::OriginalObservation {
+                        condition: DiagnosticOriginalCondition::Provider { .. },
+                        ..
                     }
-                    _ => {}
-                }
+                ) =>
+            {
+                qualify_original_observation(original, position)?
             }
+            _ => {}
         }
-        self.originals.resolve(&episode.first)?;
-        for (_, answer) in source_answers::selected(episode) {
-            for reference in answer.references() {
-                self.originals.resolve(reference)?;
-            }
-        }
-        Ok(())
+        Ok(Some(SelectedReport { report, original, position }))
     }
 
-    fn for_episode_impl(&self, episode: &DiagnosticEpisode, roster: &Roster) -> Result<Explanation> {
+    fn explain(
+        &self,
+        episode: &DiagnosticEpisode,
+        report: Option<SelectedReport<'_, '_>>,
+        roster: &Roster,
+    ) -> Result<Explanation> {
         let jobs = self.jobs.get_or_init(|| job_history::JobHistory::new(self.originals.all()));
-        let mut explanation = from_report(&self.originals, episode, jobs, roster)?;
+        let mut explanation = match report {
+            Some(selected) => from_report(selected, episode, jobs, roster)?,
+            None => Explanation::default(),
+        };
         source_answers::append(&self.originals, episode, roster, &mut explanation)?;
         if let Some((basis, _)) = self.originals.resolve(&episode.first)? {
             let owner = roster.require(&basis.source().target.engine())?;
@@ -113,18 +114,12 @@ impl<'a> IncidentExplanations<'a> {
 }
 
 fn from_report(
-    originals: &IncidentReferences<'_>,
+    SelectedReport { report, original, position }: SelectedReport<'_, '_>,
     episode: &DiagnosticEpisode,
     jobs: &job_history::JobHistory<'_>,
     roster: &Roster,
 ) -> Result<Explanation> {
-    let Some(report) = &episode.report else { return Ok(Explanation::default()) };
-    let reference = report.evidence();
-    let Some((original, position)) = originals.resolve(reference)? else { return Ok(Explanation::default()) };
     let engine = RetainedAccess::resolve(roster, original.source().target.engine())?;
-    if !report.matches_observation(episode, original.source(), original.records()[position].row()) {
-        return Err(locate_error!(invalid()));
-    }
     match report {
         DiagnosticReport::Blocking { .. } => blocking_impl(original, engine),
         DiagnosticReport::CurrentRequestWork { .. } => {

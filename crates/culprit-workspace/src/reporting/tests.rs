@@ -526,7 +526,7 @@ fn digest_with_a_prior_report_or_digest_preserves_details_and_plan_wording() {
         .snapshot
         .report_comparison(&input.snapshot)
         .allows_comparison()
-        .then(|| culprit_core::EscalationBaseline::from_scan(&prior.snapshot, &input.snapshot))
+        .then(|| input.snapshot.index_baselines_from(&prior.snapshot).escalations)
         .flatten();
     if input.snapshot.evictions_before.is_none() {
         input.snapshot.evictions_before =

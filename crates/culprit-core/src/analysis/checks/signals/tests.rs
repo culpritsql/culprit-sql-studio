@@ -603,6 +603,44 @@ fn aggregating_indexes_with_different_reset_epochs_establishes_no_rate() {
 }
 
 #[test]
+fn an_escalation_names_only_a_write_to_that_local_table() {
+    let mut snapshot = escalations_on("orders", escalating(3.0, 6.0, 30_000.0), IndexContention::default());
+    let database = &snapshot.server.database;
+    let local = format!("DELETE FROM [{database}].[dbo].[orders] WHERE id < 10");
+    let template = first_query(&mut snapshot).clone();
+    let mut query = template.clone();
+    query.executions = 1.0;
+    query.rows = Some(10_000.0);
+    query.plan = None;
+    for (text, attributed) in [
+        ("DELETE FROM [foreign].[dbo].[orders]", false),
+        ("DELETE FROM orders", false),
+        ("DELETE FROM [shop].[orders]", false),
+        ("DELETE FROM [dbo].[orders]", true),
+        (local.as_str(), true),
+    ] {
+        query.text = text.into();
+        snapshot.workload.as_mut().unwrap().queries = vec![query.clone()];
+        let findings = crate::analysis::checks::test_kit_run(&LockEscalationsCheck, &snapshot);
+        assert_eq!(findings.len(), 1);
+        assert_eq!(findings[0].queries.iter().any(|statement| statement.id == query.id), attributed, "{text}");
+    }
+
+    let mut plan = template.plan.unwrap();
+    crate::analysis::plan_fixture::edit(&mut plan, |plan| {
+        plan.root.kind = culprit_model::plan::NodeKind::Modify;
+        plan.root.object = Some("dbo.orders".into());
+        plan.root.names.relation = None;
+        plan.root.children.clear();
+    });
+    query.plan = Some(plan);
+    snapshot.workload.as_mut().unwrap().queries = vec![query];
+    let findings = crate::analysis::checks::test_kit_run(&LockEscalationsCheck, &snapshot);
+    assert_eq!(findings.len(), 1);
+    assert!(findings[0].queries.is_empty(), "a display label cannot replace missing modification evidence");
+}
+
+#[test]
 fn lock_escalations_add_up_per_table_and_name_the_write_that_changes_the_most_rows() {
     let mut s = escalations_on("orders", escalating(3.0, 6.0, 30_000.0), escalating(2.0, 3.0, 0.0));
     let q = first_query(&mut s);
@@ -691,7 +729,7 @@ fn with_earlier_scan(mut s: Snapshot, counts: &[(&str, f64)], started_at: Option
             .expect("native index point");
         i.contention.as_mut().unwrap().lock_escalations = *n;
     }
-    s.escalations_before = crate::EscalationBaseline::from_scan(&earlier, &s);
+    s.escalations_before = s.index_baselines_from(&earlier).escalations;
     s
 }
 
@@ -761,7 +799,7 @@ fn escalations_since_the_previous_scan_are_high_and_counted() {
     assert!(ambiguous.escalations_before.is_none());
     // The actual controlled native points 2,2→3,2 establish exactly one new escalation.
     let s = with_earlier_scan(s, &[("pk_orders", 2.0), ("ix_orders_created_at", 2.0)], None);
-    assert_eq!(s.escalations_before.as_ref().unwrap().since(&s, "dbo", "orders"), Some(1.0));
+    assert_eq!(s.escalations_before.as_ref().unwrap().since(&s.index_counters(), "dbo", "orders"), Some(1.0));
     let f = &crate::analysis::checks::test_kit_run(&LockEscalationsCheck, &s)[0];
     assert_eq!(f.severity, Severity::High);
     assert_eq!(f.title, "Row locks on orders escalated to a table lock once since Oct 11, 06:00 UTC");

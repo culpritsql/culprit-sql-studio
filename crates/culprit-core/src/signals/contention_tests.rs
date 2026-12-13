@@ -1,4 +1,3 @@
-use super::{ContentionBaseline, EscalationBaseline};
 use crate::SnapshotDraft as Snapshot;
 use crate::SnapshotDraft;
 use culprit_model::{
@@ -48,8 +47,28 @@ fn counters(snapshot: &mut SnapshotDraft) -> &mut IndexContention {
 }
 
 fn assert_uncomparable(previous: &SnapshotDraft, current: &SnapshotDraft) {
-    assert!(ContentionBaseline::from_scan(previous, current).is_none());
-    assert!(EscalationBaseline::from_scan(previous, current).is_none());
+    assert!(current.index_baselines_from(previous).contention.is_none());
+    assert!(current.index_baselines_from(previous).escalations.is_none());
+}
+
+#[test]
+fn unchanged_index_history_requires_every_measured_table_and_member() {
+    let previous = before();
+    let mut current = scan("2026-11-14T11:00:00Z", 0.0);
+    let unchanged = current.index_baselines_from(&previous);
+    assert!(unchanged.unchanged_escalations && unchanged.unchanged_locks);
+    let mut extra = current.indexes[0].clone();
+    extra.table = "returns".into();
+    current.indexes.push(extra);
+    let partial = current.index_baselines_from(&previous);
+    assert!(!partial.unchanged_escalations && !partial.unchanged_locks);
+    let counters = current.index_counters();
+    let escalations = partial.escalations.unwrap();
+    assert_eq!(escalations.since(&counters, "shop", "orders"), Some(0.0));
+    assert_eq!(escalations.since(&counters, "shop", "returns"), None);
+    let contention = partial.contention.unwrap();
+    assert_eq!(contention.since(&counters, &current.indexes[0].base).unwrap().waits, 0.0);
+    assert!(contention.since(&counters, &current.indexes[1].base).is_none());
 }
 
 #[test]
@@ -69,8 +88,8 @@ fn matching_members_on_another_engine_cannot_authorize_sql_server_index_counters
 fn retained_index_counters_require_the_original_database_and_observation_time() {
     let (previous, current) = (before(), after());
     for change in ["database", "clock", "absent"] {
-        let mut locks = ContentionBaseline::from_scan(&previous, &current).unwrap();
-        let mut escalations = EscalationBaseline::from_scan(&previous, &current).unwrap();
+        let mut locks = current.index_baselines_from(&previous).contention.unwrap();
+        let mut escalations = current.index_baselines_from(&previous).escalations.unwrap();
         for reference in [&mut locks.reference, &mut escalations.reference] {
             match change {
                 "database" => reference.as_mut().unwrap().database.as_mut().unwrap().database = "other".into(),
@@ -79,8 +98,8 @@ fn retained_index_counters_require_the_original_database_and_observation_time() 
                 _ => unreachable!(),
             }
         }
-        let wait_delta = locks.since(&current.indexes[0]);
-        let escalation_delta = escalations.since(&current, "shop", "orders");
+        let wait_delta = locks.since(&current.index_counters(), &current.indexes[0].base);
+        let escalation_delta = escalations.since(&current.index_counters(), "shop", "orders");
         assert!(wait_delta.is_none() && escalation_delta.is_none(), "{change}");
     }
 }
@@ -125,11 +144,11 @@ fn matching_native_member_and_counter_generation_establish_deltas_independently_
             counters(snapshot).reset = reset.clone();
             snapshot.server.started_at = None;
         }
-        let contention = ContentionBaseline::from_scan(&previous, &current).unwrap();
-        let delta = contention.since(&current.indexes[0]).unwrap();
+        let contention = current.index_baselines_from(&previous).contention.unwrap();
+        let delta = contention.since(&current.index_counters(), &current.indexes[0].base).unwrap();
         assert_eq!((delta.waits, delta.wait_ms), (100.0, 200.0));
-        let escalations = EscalationBaseline::from_scan(&previous, &current).unwrap();
-        assert_eq!(escalations.since(&current, "shop", "orders"), Some(100.0));
+        let escalations = current.index_baselines_from(&previous).escalations.unwrap();
+        assert_eq!(escalations.since(&current.index_counters(), "shop", "orders"), Some(100.0));
     }
 }
 
@@ -143,8 +162,8 @@ fn an_equal_native_reset_cannot_be_after_the_earlier_counter_point() {
     }
     counters(&mut previous).reset = ResetMarker::At("2026-11-14T09:00:00Z".into());
     counters(&mut current).reset = counters(&mut previous).reset.clone();
-    let mut locks = ContentionBaseline::from_scan(&previous, &current).unwrap();
-    let mut escalations = EscalationBaseline::from_scan(&previous, &current).unwrap();
+    let mut locks = current.index_baselines_from(&previous).contention.unwrap();
+    let mut escalations = current.index_baselines_from(&previous).escalations.unwrap();
     let future_reset = ResetMarker::At("2026-11-14T10:30:00Z".into());
     counters(&mut current).reset = future_reset.clone();
     locks.indexes.values_mut().for_each(|point| point.reset = future_reset.clone());
@@ -153,8 +172,8 @@ fn an_equal_native_reset_cannot_be_after_the_earlier_counter_point() {
         .values_mut()
         .flat_map(|points| points.values_mut())
         .for_each(|point| point.reset = future_reset.clone());
-    assert!(locks.since(&current.indexes[0]).is_none());
-    assert_eq!(escalations.since(&current, "shop", "orders"), None);
+    assert!(locks.since(&current.index_counters(), &current.indexes[0].base).is_none());
+    assert_eq!(escalations.since(&current.index_counters(), "shop", "orders"), None);
     assert_eq!(counters(&mut current).lock_escalations, 100.0);
 }
 
@@ -189,8 +208,8 @@ fn table_sums_cannot_hide_changed_index_membership_mixed_owners_or_an_individual
     previous.indexes.push(second);
     let mut current = previous.clone();
     current.taken_at = "2026-11-14T11:00:00Z".into();
-    let baseline = EscalationBaseline::from_scan(&previous, &current).unwrap();
-    assert_eq!(baseline.since(&current, "shop", "orders"), Some(0.0));
+    let baseline = current.index_baselines_from(&previous).escalations.unwrap();
+    assert_eq!(baseline.since(&current.index_counters(), "shop", "orders"), Some(0.0));
     for changed in ["removed", "added", "renamed", "missing", "mixed", "reset", "offsetting-shrink", "duplicate"] {
         let mut changed_snapshot = current.clone();
         match changed {
@@ -216,8 +235,8 @@ fn table_sums_cannot_hide_changed_index_membership_mixed_owners_or_an_individual
             "duplicate" => changed_snapshot.indexes[1].name = changed_snapshot.indexes[0].name.clone(),
             _ => unreachable!(),
         }
-        assert_eq!(baseline.since(&changed_snapshot, "shop", "orders"), None, "{changed}");
-        assert!(EscalationBaseline::from_scan(&previous, &changed_snapshot).is_none(), "{changed}");
+        assert_eq!(baseline.since(&changed_snapshot.index_counters(), "shop", "orders"), None, "{changed}");
+        assert!(changed_snapshot.index_baselines_from(&previous).escalations.is_none(), "{changed}");
     }
 }
 
@@ -225,8 +244,8 @@ fn table_sums_cannot_hide_changed_index_membership_mixed_owners_or_an_individual
 fn retained_baselines_revalidate_current_proof_and_never_accept_invalid_or_shrinking_counts() {
     let previous = scan("2026-11-14T10:00:00Z", 50.0);
     let current = after();
-    let locks = ContentionBaseline::from_scan(&previous, &current).unwrap();
-    let escalations = EscalationBaseline::from_scan(&previous, &current).unwrap();
+    let locks = current.index_baselines_from(&previous).contention.unwrap();
+    let escalations = current.index_baselines_from(&previous).escalations.unwrap();
     for changed in ["owner", "unknown-reset", "shrink", "nan", "negative-component"] {
         let mut changed_snapshot = current.clone();
         let point = counters(&mut changed_snapshot);
@@ -247,8 +266,11 @@ fn retained_baselines_revalidate_current_proof_and_never_accept_invalid_or_shrin
             }
             _ => unreachable!(),
         }
-        assert!(locks.since(&changed_snapshot.indexes[0]).is_none(), "{changed}");
-        assert_eq!(escalations.since(&changed_snapshot, "shop", "orders"), None, "{changed}");
+        assert!(
+            locks.since(&changed_snapshot.index_counters(), &changed_snapshot.indexes[0].base).is_none(),
+            "{changed}"
+        );
+        assert_eq!(escalations.since(&changed_snapshot.index_counters(), "shop", "orders"), None, "{changed}");
     }
 }
 
@@ -257,14 +279,26 @@ fn shared_snapshots_preserve_native_counter_relationships_without_publishing_nat
     let roster = culprit_portable_roster::builtin_roster();
     let previous = before();
     let mut current = after();
-    current.contention_before = ContentionBaseline::from_scan(&previous, &current);
-    current.escalations_before = EscalationBaseline::from_scan(&previous, &current);
+    current.contention_before = current.index_baselines_from(&previous).contention;
+    current.escalations_before = current.index_baselines_from(&previous).escalations;
     crate::redact::stamp_snapshot_for_test(&mut current);
     let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &current)).unwrap();
     let serialized = serde_json::to_string(&shared).unwrap();
     assert!(!serialized.contains("native-member-a-private"));
     assert!(!serialized.contains("native-cluster-private"));
-    assert_eq!(shared.contention_before.as_ref().unwrap().since(&shared.indexes[0]).unwrap().waits, 100.0);
-    assert_eq!(shared.escalations_before.as_ref().unwrap().since(&shared, "shop", "orders"), Some(100.0));
+    assert_eq!(
+        shared
+            .contention_before
+            .as_ref()
+            .unwrap()
+            .since(&shared.index_counters(), &shared.indexes[0].base)
+            .unwrap()
+            .waits,
+        100.0
+    );
+    assert_eq!(
+        shared.escalations_before.as_ref().unwrap().since(&shared.index_counters(), "shop", "orders"),
+        Some(100.0)
+    );
     assert_eq!(counters(&mut current).source_owner, Some(owner("native-member-a-private")));
 }

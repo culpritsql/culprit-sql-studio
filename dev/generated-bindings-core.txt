@@ -26,7 +26,7 @@ CollectionResource.ts CollectionStatus.ts
 CommitPipelineFact.ts
 Confidence.ts
 ConnectionOutcomeSnapshot.ts
-ConnectionSecurity.ts ConnectionSecurityInfo.ts ContentionBaseline.ts
+ConnectionSecurity.ts ConnectionSecurityInfo.ts
 CurrentRequestWorkProfile.ts
 CurrentRequestWorkSnapshot.ts DashboardLive.ts DataIoAccounting.ts
 DeclaredSample.ts
@@ -40,7 +40,6 @@ DiagnosticOriginalCondition.ts
 DiagnosticReport.ts DiagnosticSignal.ts DiagnosticSourceKind.ts
 DistributionPopulation.ts
 ElapsedTimeExplanation.ts EngineFact.ts
-EscalationBaseline.ts
 FileFeedPosition.ts FileFeedRange.ts
 Finding.ts FindingBloat.ts FindingCause.ts FindingFacts.ts FindingLargeRows.ts
 FindingLockWait.ts FindingLogWrite.ts FindingPlanChange.ts FindingPlanRecommendation.ts FindingRole.ts

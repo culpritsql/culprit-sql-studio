@@ -4,15 +4,30 @@
 //!
 //! Every engine keeps a different subset. A value the engine doesn't keep is `None` (or absent), never zero.
 
-use std::collections::BTreeMap;
-
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use crate::SnapshotDraft as Snapshot;
+use culprit_mssql::catalog::index_operations::contention::history::{IndexBaselines, IndexPopulation};
+
+impl Snapshot {
+    /// Only bind a native counter population to the database the provider read.
+    pub fn index_counters(&self) -> IndexPopulation {
+        let reference = if self.identity_names_this_database() {
+            self.into()
+        } else {
+            culprit_model::identity::ScanReference::dated(&self.taken_at)
+        };
+        IndexPopulation::from_scan(reference, self.indexes.iter().map(|index| (&index.base, index.contention.as_ref())))
+    }
+
+    pub fn index_baselines_from(&self, previous: &Self) -> IndexBaselines {
+        self.index_counters().baselines_from(previous.index_counters())
+    }
+}
 
 mod telemetry_signals {
-    use super::{BTreeMap, Deserialize, Serialize, Snapshot, TS};
+    use super::{Deserialize, Serialize, Snapshot, TS};
     use culprit_model::resources::SizeBaseline;
     use culprit_yugabyte_knowledge::catalog_scan::DocdbTable;
 
@@ -63,116 +78,6 @@ mod telemetry_signals {
         }
     }
 
-    use culprit_mssql::catalog::index_operations::contention::{IndexEscalationCounts, IndexLockCounts};
-    use culprit_mssql::catalog::index_operations::contention::{
-        index_reset_at_or_before, same_index_counter_generation, valid_counter_delta,
-    };
-
-    fn contention_indexes(snapshot: &Snapshot) -> Option<BTreeMap<String, &crate::IndexStat>> {
-        let mut indexes = BTreeMap::new();
-        for index in &snapshot.indexes {
-            if indexes.insert(ContentionBaseline::key(index), index).is_some() {
-                return None;
-            }
-        }
-        Some(indexes)
-    }
-
-    /// Per-index lock counters from an earlier scan. Missing indexes, a restart or counters that shrink do not establish
-    /// zero activity. A provider without per-index lock counters supplies no baseline.
-    #[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq)]
-    #[ts(export)]
-    #[derive(culprit_model::EngineOwners)]
-    pub struct ContentionBaseline {
-        pub taken_at: String,
-        pub indexes: BTreeMap<String, IndexLockCounts>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        #[ts(optional)]
-        pub reference: Option<culprit_model::identity::ScanReference>,
-    }
-
-    impl ContentionBaseline {
-        fn key(index: &crate::IndexStat) -> String {
-            serde_json::to_string(&(&index.schema, &index.table, &index.name)).expect("three index name strings")
-        }
-
-        pub fn from_scan(previous: &Snapshot, current: &Snapshot) -> Option<Self> {
-            if culprit_model::format::epoch_seconds(&previous.taken_at)?
-                > culprit_model::format::epoch_seconds(&current.taken_at)?
-                || !previous.same_database(current)
-            {
-                return None;
-            }
-            let before = contention_indexes(previous)?;
-            let after = contention_indexes(current)?;
-            let indexes: BTreeMap<_, _> = before
-                .into_iter()
-                .filter_map(|(key, i)| {
-                    let c = i.contention.as_ref()?;
-                    let now = after.get(&key)?.contention.as_ref()?;
-                    if !c.has_counter_owner(previous.server.engine.clone(), &previous.taken_at)
-                        || !now.has_counter_owner(current.server.engine.clone(), &current.taken_at)
-                        || !c.same_counter_generation(now)
-                        || !c.valid_lock_counts()
-                        || !now.valid_lock_counts()
-                    {
-                        return None;
-                    }
-                    Some((
-                        key,
-                        IndexLockCounts {
-                            source_owner: c.source_owner.clone(),
-                            reset: c.reset.clone(),
-                            waits: c.lock_waits(),
-                            wait_ms: c.lock_wait_ms(),
-                        },
-                    ))
-                })
-                .collect();
-            (!indexes.is_empty()).then(|| Self {
-                taken_at: previous.taken_at.clone(),
-                indexes,
-                reference: Some(culprit_model::identity::ScanReference::from(previous)),
-            })
-        }
-
-        pub fn since(&self, index: &crate::IndexStat) -> Option<IndexLockCounts> {
-            let then = self.indexes.get(&Self::key(index))?;
-            let now = index.contention.as_ref()?;
-            (index_reset_at_or_before(&then.reset, &self.taken_at)
-                && now.valid_lock_counts()
-                && same_index_counter_generation(
-                    then.source_owner.as_ref(),
-                    &then.reset,
-                    now.source_owner.as_ref(),
-                    &now.reset,
-                )
-                && valid_counter_delta(then.waits, now.lock_waits())
-                && valid_counter_delta(then.wait_ms, now.lock_wait_ms()))
-            .then(|| IndexLockCounts {
-                source_owner: now.source_owner.clone(),
-                reset: now.reset.clone(),
-                waits: now.lock_waits() - then.waits,
-                wait_ms: now.lock_wait_ms() - then.wait_ms,
-            })
-        }
-    }
-
-    /// The lock escalations an earlier scan counted, separately from timed lock waits.
-    #[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq)]
-    #[ts(export)]
-    #[derive(culprit_model::EngineOwners)]
-    pub struct EscalationBaseline {
-        /// When the earlier scan was taken (UTC, ISO 8601).
-        pub taken_at: String,
-        /// Per-index points grouped by the exact serialized (schema, table) pair. Every index in the table must keep
-        /// the same native owner, counter generation and membership before its table delta can be established.
-        pub tables: BTreeMap<String, BTreeMap<String, IndexEscalationCounts>>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        #[ts(optional)]
-        pub reference: Option<culprit_model::identity::ScanReference>,
-    }
-
     /// The table sizes read by an earlier scan of the same database.
     pub fn size_baseline(previous: &Snapshot) -> Option<SizeBaseline> {
         SizeBaseline::from_sizes(
@@ -180,138 +85,6 @@ mod telemetry_signals {
             previous.tables.iter().filter_map(|t| Some((t.qualified(), t.rows_bytes()?))),
             previous.into(),
         )
-    }
-
-    impl EscalationBaseline {
-        /// Retain only table populations whose per-index native owners, generations and membership agree with `current`.
-        /// A separately observed server start or a digest's table sum cannot establish these native counter lifetimes.
-        pub fn from_scan(previous: &Snapshot, current: &Snapshot) -> Option<EscalationBaseline> {
-            if !previous.same_database(current)
-                || culprit_model::format::epoch_seconds(&previous.taken_at)?
-                    > culprit_model::format::epoch_seconds(&current.taken_at)?
-            {
-                return None;
-            }
-            let after = escalation_tables(current);
-            let tables = escalation_tables(previous)
-                .into_iter()
-                .filter(|(table, before)| {
-                    after.get(table).is_some_and(|after| escalation_delta(before, after).is_some())
-                })
-                .collect::<BTreeMap<_, _>>();
-            (!tables.is_empty()).then(|| EscalationBaseline {
-                reference: Some(culprit_model::identity::ScanReference::from(previous)),
-                taken_at: previous.taken_at.clone(),
-                tables,
-            })
-        }
-
-        /// Revalidate every current index point before summing its observed increase. Missing counters, an index added
-        /// or removed, a changed member/reset, or shrinking counters leave the table delta unknown.
-        pub fn since(&self, current: &Snapshot, schema: &str, table: &str) -> Option<f64> {
-            if culprit_model::format::epoch_seconds(&self.taken_at)?
-                > culprit_model::format::epoch_seconds(&current.taken_at)?
-            {
-                return None;
-            }
-            let key = escalation_table_key(schema, table);
-            let before = self.tables.get(&key)?;
-            if before.values().any(|point| !index_reset_at_or_before(&point.reset, &self.taken_at)) {
-                return None;
-            }
-            escalation_delta(before, &escalation_table(current, &key)?)
-        }
-    }
-
-    fn escalation_table_key(schema: &str, table: &str) -> String {
-        serde_json::to_string(&(schema, table)).expect("two table name strings")
-    }
-
-    fn escalation_tables(snapshot: &Snapshot) -> BTreeMap<String, BTreeMap<String, IndexEscalationCounts>> {
-        let mut tables: BTreeMap<String, Vec<&crate::IndexStat>> = BTreeMap::new();
-        for index in &snapshot.indexes {
-            tables.entry(escalation_table_key(&index.schema, &index.table)).or_default().push(index);
-        }
-        tables
-            .into_iter()
-            .filter_map(|(key, indexes)| {
-                Some((key, escalation_points(snapshot.server.engine.clone(), &snapshot.taken_at, indexes.into_iter())?))
-            })
-            .collect()
-    }
-
-    fn escalation_table(snapshot: &Snapshot, key: &str) -> Option<BTreeMap<String, IndexEscalationCounts>> {
-        escalation_points(
-            snapshot.server.engine.clone(),
-            &snapshot.taken_at,
-            snapshot.indexes.iter().filter(|index| escalation_table_key(&index.schema, &index.table) == key),
-        )
-    }
-
-    fn escalation_points<'a>(
-        engine: culprit_model::EngineId,
-        observed_at: &str,
-        indexes: impl Iterator<Item = &'a crate::IndexStat>,
-    ) -> Option<BTreeMap<String, IndexEscalationCounts>> {
-        let mut points = BTreeMap::new();
-        let mut owner = None;
-        for index in indexes {
-            let counters = index.contention.as_ref()?;
-            if !counters.has_counter_owner(engine.clone(), observed_at)
-                || !valid_counter_delta(0.0, counters.lock_escalations)
-            {
-                return None;
-            }
-            let source_owner = counters.source_owner.as_ref()?;
-            if owner.is_some_and(|owner| owner != source_owner) {
-                return None;
-            }
-            owner = Some(source_owner);
-            let point = IndexEscalationCounts {
-                source_owner: source_owner.clone(),
-                reset: counters.reset.clone(),
-                count: counters.lock_escalations,
-            };
-            if points.insert(index.name.clone(), point).is_some() {
-                return None;
-            }
-        }
-        (!points.is_empty()).then_some(points)
-    }
-
-    fn escalation_delta(
-        before: &BTreeMap<String, IndexEscalationCounts>,
-        after: &BTreeMap<String, IndexEscalationCounts>,
-    ) -> Option<f64> {
-        if before.is_empty() || before.len() != after.len() {
-            return None;
-        }
-        let mut total = 0.0;
-        for (index, then) in before {
-            let now = after.get(index)?;
-            if !same_index_counter_generation(
-                Some(&then.source_owner),
-                &then.reset,
-                Some(&now.source_owner),
-                &now.reset,
-            ) || !valid_counter_delta(then.count, now.count)
-            {
-                return None;
-            }
-            total += now.count - then.count;
-        }
-        total.is_finite().then_some(total)
-    }
-
-    /// Lock escalations per table (`schema.table`) a scan counted, including measured zeros.
-    pub fn escalations_by_table(snapshot: &Snapshot) -> BTreeMap<String, f64> {
-        let mut out = BTreeMap::new();
-        for i in &snapshot.indexes {
-            if let Some(c) = i.contention.as_ref() {
-                *out.entry(format!("{}.{}", i.schema, i.table)).or_insert(0.0) += c.lock_escalations;
-            }
-        }
-        out
     }
 
     use culprit_postgres_knowledge::timescale::HypertableStorage;
@@ -397,9 +170,7 @@ mod telemetry_signals {
     }
 }
 
-pub use telemetry_signals::{
-    ContentionBaseline, EscalationBaseline, QueryCosts, TableStorage, escalations_by_table, size_baseline,
-};
+pub use telemetry_signals::{QueryCosts, TableStorage, size_baseline};
 
 #[cfg(test)]
 mod contention_tests;

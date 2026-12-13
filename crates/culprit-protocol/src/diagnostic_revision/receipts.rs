@@ -34,6 +34,14 @@ pub struct RevisionEvidence<'a> {
 }
 
 impl<'a> RevisionEvidence<'a> {
+    /// Reopen a standalone episode using exactly its recorded roles. It does not
+    /// claim a sealed revision's supplemental inputs or investigation event.
+    pub fn episode_links(episode: &'a impl crate::CheckpointEpisode) -> Result<Vec<DiagnosticAncestryReference<'a>>> {
+        let mut walk = Self::default();
+        episode.visit_checkpoint_originals(&mut walk)?;
+        Ok(walk.links)
+    }
+
     /// The checkpoint input constrains the original capture without adding an ancestry link
     /// or requiring unchanged episodes to name the latest collection.
     pub(crate) fn for_checkpoint(input: &'a DiagnosticCaptureRef) -> Option<Self> {
