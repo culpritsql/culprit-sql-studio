@@ -53,9 +53,7 @@ pub use capture_files::BuiltinCaptureFiles;
 mod captured_operational_read;
 mod captured_reference;
 mod captured_snapshot;
-pub use captured_operational_read::{
-    CapturedOperationalRead, MAX_RECORDED_OPERATIONAL_READS, RecordedOperationalRead, append_recorded_operational_read,
-};
+pub use captured_operational_read::{CapturedOperationalRead, RecordedOperationalRead};
 pub use captured_reference::{
     CapturedPosition, CapturedReadBinding, CapturedReadRef, CapturedRecordReference, CapturedStreamRows,
 };
@@ -110,7 +108,7 @@ pub use mssql::{
     retained_plan_proofs_match, retained_relational_inputs_match, retained_suspect_pages,
     source_supports_parameter_context, source_supports_relational_inputs, suspect_page_context,
     suspect_page_observation, suspect_page_sample, table_memory_context, table_memory_from_capture,
-    table_memory_from_original, valid_change_capture_header, worker_point_fits_source,
+    table_memory_from_original, worker_point_fits_source,
 };
 pub(crate) use mssql::{
     backup_history_point_fits_source, component_fits_source, component_read, database_file_fits_source,
@@ -137,8 +135,7 @@ mod parallel_workers;
 mod payloads;
 mod performance_counters;
 pub use performance_counters::{
-    RecordedPerformanceCounters, database_performance_context, database_performance_sample_fits_source,
-    resource_governor_fits_source,
+    database_performance_context, database_performance_sample_fits_source, resource_governor_fits_source,
 };
 mod postgres;
 #[cfg(test)]

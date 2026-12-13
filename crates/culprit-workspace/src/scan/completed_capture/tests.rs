@@ -9,6 +9,7 @@ use culprit_model::{
     snapshot_options::SnapshotOptions,
 };
 use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_protocol::capture_history::MAX_RECORDED_OPERATIONAL_READS;
 use culprit_protocol::collector_fleet::DiagnosticAttemptReceipt;
 use std::time::Duration;
 

@@ -8,7 +8,7 @@ use culprit_core::{
     local_capture_analysis::MssqlCaptureAnalysis as Analysis,
     telemetry::{
         self, CachedRuntimeRead, CachedRuntimeReadOrigin, CapturedManagedInstanceResourceRead,
-        CapturedPoolSettingsRead, RecordedManagedInstanceResourceRead, RecordedPerformanceCounters,
+        CapturedPoolSettingsRead, RecordedManagedInstanceResourceRead, RecordedOperationalRead,
         RecordedPoolSettingsRead,
     },
 };
@@ -115,7 +115,7 @@ pub(in crate::scan) const DATABASE_PERFORMANCE_COUNTERS: Operational = Operation
     append: |snapshot, read| {
         require_empty(facts::database_performance_counters(snapshot))?;
         // Never join the independent original into the current scan's shared counters or grading.
-        facts::set_database_performance_counters(snapshot, Some(RecordedPerformanceCounters::Captured { read }));
+        facts::set_database_performance_counters(snapshot, Some(RecordedOperationalRead::Captured { read }));
         Ok(())
     },
 };

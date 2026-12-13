@@ -13,6 +13,7 @@ use culprit_mssql::resources::{
     schedulers::MSSQL_SCHEDULER_FIELDS,
 };
 use culprit_portable_roster::engine_ids;
+use culprit_protocol::capture_history::MAX_RECORDED_OPERATIONAL_READS;
 use culprit_protocol::{CollectionTarget, SourcePartition, TelemetryStream};
 
 use crate::capture_fixtures::instance_resources::InstanceResourceCase;

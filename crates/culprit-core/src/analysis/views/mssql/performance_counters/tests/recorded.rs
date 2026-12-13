@@ -3,9 +3,7 @@ use super::{
     SourcePartition, SourceState, database_evidence, digest, outcome, sample, t,
 };
 use crate::analysis::views::mssql::performance_counters::{explain_database_captured, explain_recorded};
-use crate::telemetry::{
-    CapturedOperationalRead, CapturedSnapshotPosition, RecordedPerformanceCounters, TelemetryRecord,
-};
+use crate::telemetry::{CapturedOperationalRead, CapturedSnapshotPosition, RecordedOperationalRead, TelemetryRecord};
 use culprit_model::identity::{CaptureIdentity, CaptureRevision};
 use culprit_mssql_portable::reports::performance::PerformanceCounterPopulation;
 use culprit_protocol::DiagnosticCaptureRef;
@@ -31,7 +29,7 @@ fn original() -> CapturedOperationalRead {
     let positions = vec![CapturedSnapshotPosition::from_export(&exported, 0).unwrap()];
     CapturedOperationalRead::captured(description, capture, positions, vec![row], true).unwrap()
 }
-fn snapshot(recorded: RecordedPerformanceCounters) -> Snapshot {
+fn snapshot(recorded: RecordedOperationalRead) -> Snapshot {
     let mut snapshot: Snapshot =
         serde_json::from_str(include_str!("../../../../../../../../fixtures/mssql-demo.json")).unwrap();
     snapshot.sources = vec![outcome(SourceState::Collected)];
@@ -39,8 +37,8 @@ fn snapshot(recorded: RecordedPerformanceCounters) -> Snapshot {
     crate::facts::mssql::set_database_performance_counters(&mut snapshot, Some(recorded));
     snapshot
 }
-fn captured(read: CapturedOperationalRead) -> RecordedPerformanceCounters {
-    RecordedPerformanceCounters::Captured { read: Box::new(read) }
+fn captured(read: CapturedOperationalRead) -> RecordedOperationalRead {
+    RecordedOperationalRead::Captured { read: Box::new(read) }
 }
 
 #[test]
@@ -154,7 +152,7 @@ fn edited_original_scope_member_epoch_clock_body_and_receipt_withdraw_only_the_s
         assert!(unavailable.database.is_none() && unavailable.context.is_none() && unavailable.entries.is_empty());
         assert!(matches!(
             crate::facts::mssql::database_performance_counters(&report.snapshot),
-            Some(RecordedPerformanceCounters::Unavailable { .. })
+            Some(RecordedOperationalRead::Unavailable { .. })
         ));
     }
 }
@@ -190,7 +188,7 @@ fn sharing_withdraws_the_indivisible_original_with_a_typed_selected_gap_and_no_s
     let marker = crate::facts::mssql::database_performance_counters(&shared).unwrap();
     assert_eq!(
         marker,
-        &RecordedPerformanceCounters::Unavailable {
+        &RecordedOperationalRead::Unavailable {
             reason: culprit_model::message!("view.performance_counters.sharing_withheld"),
         }
     );
@@ -230,7 +228,7 @@ fn sharing_withdraws_the_indivisible_original_with_a_typed_selected_gap_and_no_s
 
 #[test]
 fn unavailable_marker_roundtrips_without_acquiring_original_identity_or_shared_scope() {
-    let recorded = RecordedPerformanceCounters::Unavailable {
+    let recorded = RecordedOperationalRead::Unavailable {
         reason: culprit_model::message!("view.performance_counters.sharing_withheld"),
     };
     let decoded = serde_json::from_slice(&serde_json::to_vec(&recorded).unwrap()).unwrap();
@@ -270,6 +268,6 @@ fn malformed_shared_counter_rows_cannot_withdraw_or_relabel_an_authenticated_sel
     assert_eq!(report.sections.performance_counters().unwrap_or_default()[1].entries.len(), 1);
     assert!(matches!(
         crate::facts::mssql::database_performance_counters(&report.snapshot),
-        Some(RecordedPerformanceCounters::Captured { .. })
+        Some(RecordedOperationalRead::Captured { .. })
     ));
 }

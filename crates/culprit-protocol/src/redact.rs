@@ -29,11 +29,6 @@ pub enum FactShareDisposition {
     },
 }
 
-/// Replace an entire recorded read when masking it would invalidate its receipt.
-pub trait WithholdRecordedRead {
-    fn withhold_for_sharing(&mut self, reason: culprit_model::i18n::Message);
-}
-
 pub fn redact_target(target: &mut CollectionTarget, lookup: &StampLookup<'_>) {
     match target {
         CollectionTarget::Database(identity) => redact_identity_with(identity, lookup),
