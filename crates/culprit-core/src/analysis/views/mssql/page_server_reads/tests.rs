@@ -1,5 +1,5 @@
 use super::{
-    BTreeSet, MAX_DETAIL_ENTRIES, PageServerReadEntryIdentity, PageServerReadEvidence, RuntimeEvidence, Workload,
+    MAX_DETAIL_ENTRIES, PageServerReadEntryIdentity, PageServerReadEvidence, RuntimeEvidence, Workload,
     explain_archive, explain_workload,
 };
 use crate::{SnapshotDraft as Snapshot, telemetry::*};
@@ -22,6 +22,7 @@ use culprit_protocol::{
     CollectionTarget, DefinitionCoverage, DiagnosticEvidenceRef, QueryHistoryDescription,
     QueryHistoryPopulationBinding, ReferenceCoverage, SourcePartition, TelemetryStream,
 };
+use std::collections::BTreeSet;
 
 fn statistics() -> PageServerReadStatistics {
     PageServerReadStatistics {
@@ -313,6 +314,25 @@ fn canonical_receipts_reject_changed_counts_scope_dimensions_ordinal_and_noncano
             selected_rows: 2,
             read_complete: true,
             definitions: None
+        })
+        .is_err()
+    );
+}
+
+#[test]
+fn the_same_valid_original_position_cannot_supply_two_runtime_fragments() {
+    let evidence = Evidence::new(2);
+    let mut rows = evidence.rows();
+    rows[1] = RuntimeEvidence { reference: rows[0].reference.clone(), runtime: rows[0].runtime };
+    assert!(
+        explain_archive(PageServerReadEvidence {
+            source: &evidence.source,
+            read: &evidence.read,
+            reference_coverage: &evidence.reference_coverage,
+            rows: &rows,
+            selected_rows: 2,
+            read_complete: true,
+            definitions: None,
         })
         .is_err()
     );
