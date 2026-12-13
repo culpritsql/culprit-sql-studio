@@ -8,7 +8,7 @@ use culprit_evidence::{
         indexes::ProjectionIndexes,
         projection, publication,
         read_store::{AnalyticalReadPage, AnalyticalReadStore},
-        schema::{LogicalSchema, OutputColumn},
+        schema::{LogicalSchema, OutputColumn, ProjectedRow},
     },
     delivery::recovery::RangeProof,
 };
@@ -40,7 +40,7 @@ impl RowProjection for LogicalProjection {
     fn columns(&self) -> &[OutputColumn] {
         &self.columns
     }
-    fn project(&self, source: &Value) -> Result<Vec<Value>> {
+    fn project(&self, source: &ProjectedRow) -> Result<Vec<Value>> {
         self.schema.project(source)
     }
     fn encode(&self, values: &[Value]) -> Result<Vec<u8>> {

@@ -1,4 +1,5 @@
 //! Publication hooks receive typed, authenticated inputs. The existing physical schema owns the output values.
+use crate::analytical::schema::ProjectedRow;
 use culprit_model::{EngineId, Result, error_detail::DeliveryProblem};
 use culprit_protocol::TelemetryStream;
 use std::{cmp::Ordering, collections::BTreeMap};
@@ -31,11 +32,11 @@ impl<'a, S, R> PublicationRow<'a, S, R> {
 /// A read declaration supplies meaning. Evidence retains the original receipt and the table layout.
 pub trait PublicationDomain<S, R>: Send + Sync {
     fn observation(&self, source: PublicationSource<'_, S>) -> Result<serde_json::Value>;
-    fn prepare_row(&self, input: &mut serde_json::Value, row: PublicationRow<'_, S, R>) -> Result<()>;
+    fn prepare_row(&self, input: &mut ProjectedRow, row: PublicationRow<'_, S, R>) -> Result<()>;
 }
 
 type ObservationProjection<S> = fn(PublicationSource<'_, S>) -> Result<serde_json::Value>;
-pub type RowPreparation<S, R> = fn(&mut serde_json::Value, PublicationRow<'_, S, R>) -> Result<()>;
+pub type RowPreparation<S, R> = fn(&mut ProjectedRow, PublicationRow<'_, S, R>) -> Result<()>;
 
 /// Existing capture discriminators. This key is never written to the manifest or table.
 #[derive(Clone, PartialEq, Eq)]
@@ -87,7 +88,7 @@ impl<S, R, K: Ord + Send + Sync> PublicationDomain<S, R> for PublicationDeclarat
         (self.observation)(source)
     }
 
-    fn prepare_row(&self, input: &mut serde_json::Value, row: PublicationRow<'_, S, R>) -> Result<()> {
+    fn prepare_row(&self, input: &mut ProjectedRow, row: PublicationRow<'_, S, R>) -> Result<()> {
         let key = (self.key)(row.source(), row.row())?;
         let prepare = self.rows.get(&key).ok_or_else(|| DeliveryProblem::UnsupportedSchema.error())?;
         prepare(input, row)
@@ -113,8 +114,8 @@ mod tests {
         Ok(PublicationKey { owner: owner.clone(), stream: row.0, dataset: row.1, fact_kind: row.2 })
     }
 
-    fn prepare(input: &mut Value, row: PublicationRow<'_, EngineId, Row>) -> Result<()> {
-        input["caption"] = json!(row.row().2);
+    fn prepare(input: &mut ProjectedRow, row: PublicationRow<'_, EngineId, Row>) -> Result<()> {
+        *input = ProjectedRow::from_cells([("Caption", json!(row.row().2))])?;
         Ok(())
     }
 
@@ -133,12 +134,12 @@ mod tests {
             .is_err()
         );
         let registry = Declarations::new(observation, key, [(registration, prepare as RowPreparation<_, _>)]).unwrap();
-        let mut value = json!({});
+        let mut value = ProjectedRow::default();
         let foreign = EngineId::from_static("different-owner");
         let error = registry.prepare_row(&mut value, PublicationRow { source: &foreign, row: &row }).unwrap_err();
         assert_eq!(error.detail, Some(ErrorDetail::Delivery(DeliveryProblem::UnsupportedSchema)));
-        assert_eq!(value, json!({}));
+        assert_eq!(value, ProjectedRow::default());
         registry.prepare_row(&mut value, PublicationRow { source: &owner, row: &row }).unwrap();
-        assert_eq!(value, json!({ "caption": "fact" }));
+        assert_eq!(value, ProjectedRow::from_cells([("Caption", json!("fact"))]).unwrap());
     }
 }

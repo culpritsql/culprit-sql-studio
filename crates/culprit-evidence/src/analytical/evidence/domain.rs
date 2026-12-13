@@ -1,5 +1,8 @@
 //! Source-owned reconstruction services. Evidence owns the receipt and budget checks.
-use crate::analytical::publication::{PublicationContent, PublicationRow};
+use crate::analytical::{
+    publication::{CaptureContext, PublicationContent, PublicationRow},
+    schema::ProjectedRow,
+};
 use crate::delivery::range::{RangeDomain, RangeManifest};
 use culprit_model::{EngineId, EngineOwners, Result};
 use culprit_protocol::{DecodedProjection, DefinitionContentKind, ExportedRecord, RetainedRecord, TelemetryStream};
@@ -32,9 +35,12 @@ pub trait EvidenceDomain: RangeDomain<Source: EngineOwners<EngineId>> {
         row: &Self::Row,
     ) -> Result<bool>;
 
-    fn capture_context(manifest: &RangeManifest<Self>, manifest_digest: &str) -> Result<Value>;
+    fn capture_context(manifest: &RangeManifest<Self>, manifest_digest: &str) -> Result<CaptureContext>;
 
-    fn prepare_row(input: &mut Value, row: PublicationRow<'_, Self::Source, ExportedRecord<Self::Row>>) -> Result<()>;
+    fn prepare_row(
+        input: &mut ProjectedRow,
+        row: PublicationRow<'_, Self::Source, ExportedRecord<Self::Row>>,
+    ) -> Result<()>;
 
     fn publication_content<'a>(
         manifest: &'a RangeManifest<Self>,

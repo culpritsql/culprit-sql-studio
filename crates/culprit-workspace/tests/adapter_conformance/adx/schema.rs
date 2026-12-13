@@ -1,3 +1,5 @@
+use culprit_core::telemetry::{TelemetryRecord, publication::project_record};
+use culprit_evidence::analytical::schema::ProjectedRow;
 use culprit_model::{
     identity::NativeIdentity,
     runtime_measurement::{
@@ -8,20 +10,25 @@ use culprit_model::{
 use culprit_store_adx::projection::{self, ScalarType};
 use culprit_store_adx::schema::*;
 use serde_json::{Value, json};
-use std::collections::BTreeSet;
 
 #[test]
 fn one_schema_drives_column_types_mapping_and_exact_value_verification() {
     let schema = Schema::new(
         "FixtureV1",
         [
-            Field::required("Count", "/count", ScalarType::ExactCounter),
-            Field::optional("Label", "/label", ScalarType::String),
-            Field::required("Facts", "/facts", ScalarType::JsonContainer),
+            Field::required("Count", ScalarType::ExactCounter),
+            Field::optional("Label", ScalarType::String),
+            Field::required("Facts", ScalarType::JsonContainer),
         ],
     )
     .unwrap();
-    let values = schema.project(&json!({"count":"9007199254740993","label":null,"facts":{"a":2.0}})).unwrap();
+    let input = ProjectedRow::from_cells([
+        ("Count", json!("9007199254740993")),
+        ("Label", Value::Null),
+        ("Facts", json!({"a": 2.0})),
+    ])
+    .unwrap();
+    let values = schema.project(&input).unwrap();
     assert_eq!(values, vec![json!("9007199254740993"), json!(false), json!(""), json!({"a":2.0})]);
     let expected = projection::digest(&values).unwrap();
     let returned = vec![json!("9007199254740993.0"), json!(false), json!(""), json!("{\"a\":2}")];
@@ -42,36 +49,48 @@ fn one_schema_drives_column_types_mapping_and_exact_value_verification() {
 }
 #[test]
 fn schema_changes_cannot_reuse_projection_indexes_and_invalid_column_sets_are_refused() {
-    let first = Schema::new("FixtureV1", [Field::required("Value", "/value", ScalarType::Long)]).unwrap();
-    let second = Schema::new("FixtureV1", [Field::required("Value", "/other", ScalarType::Long)]).unwrap();
+    let first = Schema::new("FixtureV1", [Field::required("Value", ScalarType::Long)]).unwrap();
+    let second = Schema::new("FixtureV1", [Field::required("Value", ScalarType::ExactCounter)]).unwrap();
     assert_ne!(first.digest(), second.digest());
-    assert!(Schema::new("unsafe; command", [Field::required("Value", "/value", ScalarType::Long)]).is_err());
+    assert!(Schema::new("unsafe; command", [Field::required("Value", ScalarType::Long)]).is_err());
     assert!(
         Schema::new(
             "FixtureV1",
-            [
-                Field::optional("Value", "/value", ScalarType::String),
-                Field::required("HasValue", "/present", ScalarType::Bool)
-            ]
+            [Field::optional("Value", ScalarType::String), Field::required("HasValue", ScalarType::Bool)]
         )
         .is_err()
     );
-    assert!(first.project(&json!({})).is_err());
+    assert!(first.project(&ProjectedRow::default()).is_err());
     assert!(first.returned_digest(&[]).is_err());
+}
+
+#[test]
+fn a_missing_nullable_producer_cannot_be_read_as_an_absent_or_empty_string() {
+    use culprit_model::{error::ErrorDetail, error_detail::DeliveryProblem};
+    let optional = Schema::new("LabelFixture", [Field::optional("Label", ScalarType::String)]).unwrap();
+    let required = Schema::new("LabelFixture", [Field::required("Label", ScalarType::String)]).unwrap();
+    assert_ne!(optional.digest(), required.digest());
+    assert_eq!(
+        optional.project(&ProjectedRow::default()).unwrap_err().detail,
+        Some(ErrorDetail::Delivery(DeliveryProblem::Integrity))
+    );
+    let unknown = ProjectedRow::from_cells([("Label", Value::Null)]).unwrap();
+    let empty = ProjectedRow::from_cells([("Label", json!(""))]).unwrap();
+    assert_eq!(optional.project(&unknown).unwrap(), [json!(false), json!("")]);
+    assert_eq!(optional.project(&empty).unwrap(), [json!(true), json!("")]);
+    assert!(required.project(&unknown).is_err());
 }
 
 #[test]
 fn structured_json_is_stored_as_text_without_promoting_native_strings_or_losing_counter_digits() {
     let schema = Schema::new(
         "FixtureV1",
-        [
-            Field::required("Facts", "/facts", ScalarType::JsonContainer),
-            Field::optional("Missing", "/missing", ScalarType::JsonContainer),
-        ],
+        [Field::required("Facts", ScalarType::JsonContainer), Field::optional("Missing", ScalarType::JsonContainer)],
     )
     .unwrap();
     let facts = json!({"at":"2020-01-01T06:00:00Z","id":"ABCDEF01-2345-6789-ABCD-EF0123456789","count":"18446744073709551615","values":["21",null,2.0]});
-    let expected = schema.project(&json!({"facts":facts})).unwrap();
+    let input = ProjectedRow::from_cells([("Facts", facts.clone()), ("Missing", Value::Null)]).unwrap();
+    let expected = schema.project(&input).unwrap();
     let wire: Value = serde_json::from_slice(&schema.encode(&expected).unwrap()).unwrap();
     assert_eq!(wire["Facts"].as_str().unwrap(), serde_json::to_string(&facts).unwrap());
     assert!(wire["Missing"].is_null());
@@ -152,28 +171,40 @@ fn runtime_projection_covers_the_native_contract_and_preserves_counts_units_and_
         last_execution_at: Some("2026-11-11T06:01:00Z".into()),
     };
     let logical = culprit_evidence::analytical::schema::queries::runtime(&[]).unwrap();
-    let mapped = logical.fields().iter().map(|field| field.pointer).collect::<BTreeSet<_>>();
     let schema = Schema::from_logical(logical).unwrap();
-    let input = json!({"record":{"data":native}});
-    let projected = schema.project(&input).unwrap();
-    let wire: Value = serde_json::from_slice(&schema.encode(&projected).unwrap()).unwrap();
-    assert_eq!(wire["Executions"], "9007199254740993");
-    let metrics: Value = serde_json::from_str(wire["Metrics"].as_str().unwrap()).unwrap();
+    let wire = wire(&schema, &TelemetryRecord::QueryRuntime(native.clone()));
+    let RuntimeMeasurement {
+        key: NativeMeasurementKey { native: NativeIdentity { id, qualifiers }, cohort, references },
+        executions,
+        metrics: native_metrics,
+        page_server_reads,
+        first_execution_at,
+        last_execution_at,
+    } = native;
+    assert_eq!(wire["NativeRowId"], id);
+    assert_eq!(json_cell(&wire, "NativeDimensions"), json!(qualifiers));
+    assert_eq!(json_cell(&wire, "NativeReferences"), json!(references));
+    assert_eq!(wire["QueryDefinitionId"], references.query.unwrap().definition_id.unwrap());
+    assert_eq!(wire["PlanDefinitionId"], references.plan.unwrap().definition_id.unwrap());
+    assert_eq!(wire.get("NativeCohort"), Some(&json!(cohort)));
+    assert_eq!(wire["Executions"], executions);
+    assert_eq!(wire.get("PageServerReads"), Some(&json!(page_server_reads)));
+    for (column, instant) in [("FirstExecutionAt", first_execution_at), ("LastExecutionAt", last_execution_at)] {
+        let expected = chrono::DateTime::parse_from_rfc3339(&instant.unwrap()).unwrap();
+        assert_eq!(wire[column], expected.to_rfc3339_opts(chrono::SecondsFormat::Nanos, true));
+    }
+    let metrics = json_cell(&wire, "Metrics");
+    assert_eq!(metrics, json!(native_metrics));
     let metric = |kind: &str| metrics.as_array().unwrap().iter().find(|metric| metric["key"]["kind"] == kind);
     assert_eq!(metric("duration").unwrap()["average"], 13.5);
     assert_eq!(metric("cpu-time").unwrap()["unit"]["kind"], "microseconds");
     assert_eq!(metric("logical-reads").unwrap()["unit"]["bytes_per_page"], 8192);
     assert_eq!(metric("log-bytes").unwrap()["average"], 23.5);
     assert!(metric("logical-writes").is_none());
-    for name in input["record"]["data"].as_object().unwrap().keys() {
-        if name == "key" {
-            assert!(mapped.contains("/record/data/key/native/id"));
-            assert!(mapped.contains("/record/data/key/native/qualifiers"));
-            assert!(mapped.contains("/record/data/key/references"));
-        } else {
-            assert!(mapped.contains(format!("/record/data/{name}").as_str()), "unmapped native field {name}");
-        }
-    }
+}
+
+fn json_cell(wire: &Value, column: &str) -> Value {
+    serde_json::from_str(wire[column].as_str().unwrap()).unwrap()
 }
 
 #[test]
@@ -209,8 +240,7 @@ fn wait_totals_keep_exact_milliseconds_and_are_not_confused_with_average_waits()
         outcome_description: None,
     };
     let schema = Schema::from_logical(culprit_evidence::analytical::schema::queries::waits(&[]).unwrap()).unwrap();
-    let projected = schema.project(&json!({"record":{"data":native}})).unwrap();
-    let wire: Value = serde_json::from_slice(&schema.encode(&projected).unwrap()).unwrap();
+    let wire = wire(&schema, &TelemetryRecord::QueryWaits(native));
     assert_eq!(wire["WaitCategory"], "7");
     assert_eq!(
         serde_json::from_str::<Value>(wire["TotalWait"].as_str().unwrap()).unwrap()["value"],
@@ -222,8 +252,10 @@ fn wait_totals_keep_exact_milliseconds_and_are_not_confused_with_average_waits()
     assert_eq!(serde_json::from_str::<Value>(wire["MaximumWait"].as_str().unwrap()).unwrap()["value"], "23");
 }
 
-fn wire(schema: &Schema, data: impl serde::Serialize) -> Value {
-    let values = schema.project(&json!({"record":{"data":data}})).unwrap();
+fn wire(schema: &Schema, record: &TelemetryRecord) -> Value {
+    let (manifest, _) = crate::capture_fixtures::fixture();
+    let input = project_record(record, &manifest.source).unwrap();
+    let values = schema.project(&input).unwrap();
     serde_json::from_slice(&schema.encode(&values).unwrap()).unwrap()
 }
 
@@ -264,9 +296,10 @@ fn definitions_keep_native_provenance_and_payload_references_without_copying_lar
         },
     };
     assert!(query.is_valid());
+    let query_id = query.id.clone();
     let projected = wire(
         &Schema::from_logical(culprit_evidence::analytical::schema::definitions::queries(&[]).unwrap()).unwrap(),
-        &query,
+        &TelemetryRecord::QueryDefinition(query),
     );
     assert_eq!(projected["StatementOrigin"], "culprit-monitoring");
     assert_eq!(projected["SqlPayloadSha256"], sql_sha);
@@ -284,7 +317,7 @@ fn definitions_keep_native_provenance_and_payload_references_without_copying_lar
             ]
             .into(),
         },
-        query_definition_id: Some(query.id),
+        query_definition_id: Some(query_id),
         source_text_bytes: None,
         plan: DefinitionPayload::Unavailable { reason: PayloadUnavailable::Restricted },
         engine_version: Some("native-version".into()),
@@ -292,7 +325,7 @@ fn definitions_keep_native_provenance_and_payload_references_without_copying_lar
     };
     let projected = wire(
         &Schema::from_logical(culprit_evidence::analytical::schema::definitions::plans(&[]).unwrap()).unwrap(),
-        plan,
+        &TelemetryRecord::PlanDefinition(plan),
     );
     assert_eq!(projected["PlanPayloadState"], "unavailable");
     assert_eq!(projected["PlanPayloadUnavailableReason"], "restricted");
@@ -320,12 +353,8 @@ fn resource_metrics_preserve_scope_units_aggregation_and_unknown_values() {
         replica_id: Some("primary".into()),
         metrics: vec![metric],
     };
-    let record = TelemetryRecord::from(native);
-    let mut input = json!({"record":record});
-    let (manifest, _) = crate::capture_fixtures::fixture();
-    culprit_core::telemetry::publication::prepare(&mut input, &record, &manifest.source.target).unwrap();
     let schema = Schema::from_logical(culprit_evidence::analytical::schema::samples::resources(&[]).unwrap()).unwrap();
-    let projected: Value = serde_json::from_slice(&schema.encode(&schema.project(&input).unwrap()).unwrap()).unwrap();
+    let projected = wire(&schema, &TelemetryRecord::from(native));
     let metrics: Value = serde_json::from_str(projected["Metrics"].as_str().unwrap()).unwrap();
     assert_eq!(metrics[0]["scope"], "database");
     assert_eq!(metrics[0]["unit"], "percent");
@@ -338,8 +367,7 @@ fn resource_metrics_preserve_scope_units_aggregation_and_unknown_values() {
 #[test]
 fn pool_history_keeps_absent_replica_storage_units_and_broader_host_context_in_exact_readback() {
     let (source, record) = crate::common::collector::pool_history();
-    let mut input = json!({"record": record});
-    culprit_core::telemetry::publication::prepare(&mut input, &record, &source.target).unwrap();
+    let input = project_record(&record, &source).unwrap();
     let schema = Schema::from_logical(culprit_evidence::analytical::schema::samples::resources(&[]).unwrap()).unwrap();
     let values = schema.project(&input).unwrap();
     let encoded: Value = serde_json::from_slice(&schema.encode(&values).unwrap()).unwrap();
@@ -386,7 +414,7 @@ fn wait_counter_projection_preserves_unknown_reset_and_exact_cumulative_totals()
     assert!(native.is_valid());
     let projected = wire(
         &Schema::from_logical(culprit_evidence::analytical::schema::samples::wait_counters(&[]).unwrap()).unwrap(),
-        native,
+        &TelemetryRecord::WaitCounter(native),
     );
     assert_eq!(projected["ResetKind"], "unknown");
     assert_eq!(projected["HasResetValue"], false);
@@ -419,7 +447,7 @@ fn settings_keep_configured_active_and_absent_default_values_separate() {
     assert!(native.is_valid());
     let projected = wire(
         &Schema::from_logical(culprit_evidence::analytical::schema::samples::settings(&[]).unwrap()).unwrap(),
-        native,
+        &TelemetryRecord::Setting(native),
     );
     assert_eq!(projected["ConfiguredValue"], "0");
     assert_eq!(projected["ActiveValue"], "2");

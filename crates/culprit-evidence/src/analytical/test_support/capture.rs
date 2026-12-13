@@ -3,7 +3,8 @@ use crate::{
     analytical::{
         ProjectionCatalog,
         evidence::{DefinitionRequest, EvidenceDomain},
-        publication::{PublicationContent, PublicationRow},
+        publication::{CaptureContext, PublicationContent, PublicationRow},
+        schema::{ProjectedRow, capture::DefinitionInventory, samples::Resource},
     },
     delivery::{
         contract::Contract,
@@ -182,27 +183,43 @@ impl EvidenceDomain for FixtureDomain {
         Ok(false)
     }
 
-    fn capture_context(manifest: &RangeManifest<Self>, manifest_digest: &str) -> Result<Value> {
-        Ok(json!({
-            "contract_id": manifest.contract.id()?, "manifest_sha256": manifest_digest,
-            "schema_digest": manifest.contract.schema_digest(), "range_id": manifest.range_id,
-            "range_kind": "current", "resource_id": manifest.source.scope_id, "resource_kind": "database",
-            "source_id": manifest.source.scope_id, "logical_source_id": manifest.source.scope_id,
-            "source_name": "fixture", "engine": manifest.source.owner, "continuity": "unverified",
-            "references_complete": true, "collected_from": manifest.collected_from, "collected_until": manifest.collected_until,
-        }))
+    fn capture_context(manifest: &RangeManifest<Self>, manifest_digest: &str) -> Result<CaptureContext> {
+        Ok(CaptureContext {
+            contract_id: json!(manifest.contract.id()?),
+            manifest_sha256: json!(manifest_digest),
+            schema_digest: json!(manifest.contract.schema_digest()),
+            range_id: json!(manifest.range_id),
+            range_kind: json!("current"),
+            resource_id: json!(manifest.source.scope_id),
+            resource_kind: json!("database"),
+            database_selector: Value::Null,
+            source_id: json!(manifest.source.scope_id),
+            logical_source_id: json!(manifest.source.scope_id),
+            source_name: json!("fixture"),
+            engine: json!(manifest.source.owner),
+            continuity: json!("unverified"),
+            references_complete: json!(true),
+            collected_from: json!(manifest.collected_from),
+            collected_until: json!(manifest.collected_until),
+            optional: Default::default(),
+        })
     }
 
     fn prepare_row(
-        input: &mut Value,
+        input: &mut ProjectedRow,
         row: PublicationRow<'_, FixtureSource, ExportedRecord<FixtureRow>>,
     ) -> Result<()> {
-        input["_projection"] = json!({"payloads": [], "resource_sample": {
-            "at": row.row().record.data.at,
-            "data_io_accounting": row.row().record.data.data_io_accounting,
-            "metrics": [],
-        }});
-        Ok(())
+        DefinitionInventory { definition_payloads: json!([]) }.append_to(input)?;
+        let sample = &row.row().record.data;
+        Resource {
+            sample_at: json!(sample.at),
+            data_io_accounting: json!(sample.data_io_accounting),
+            metrics: json!([]),
+            replica_id: Value::Null,
+            replica_role: Value::Null,
+            native_sample: Value::Null,
+        }
+        .append_to(input)
     }
 
     fn publication_content(manifest: &RangeManifest<Self>) -> Result<PublicationContent<'_, ()>> {
