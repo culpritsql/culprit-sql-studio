@@ -48,12 +48,19 @@ async fn postgres_row(socket: &mut TcpStream, fields: &[(&'static str, &str)]) {
         row.extend(value.as_bytes());
     }
     postgres_reply(socket, b'D', &row).await;
+    postgres_reply(socket, b'C', b"SELECT 1\0").await;
 }
 
-async fn postgres_plan_read(listener: &TcpListener, expect_plan: bool) {
+#[derive(Debug, PartialEq, Eq)]
+enum PostgresRead {
+    Observation,
+    PrivilegeCheck,
+    Explain,
+}
+
+async fn postgres_plan_read(listener: &TcpListener, expected: PostgresRead) {
     let mut socket = postgres_login(listener).await;
-    let mut sent = false;
-    let mut elevated = false;
+    let mut observed = PostgresRead::Observation;
     let mut text_array_param = false;
     let observed_at = "2026-11-15T10:00:00.000003Z";
     while let Ok(tag) = socket.read_u8().await {
@@ -64,8 +71,17 @@ async fn postgres_plan_read(listener: &TcpListener, expect_plan: bool) {
             b'Q' => {
                 let sql = std::str::from_utf8(&payload).unwrap();
                 if sql.contains("EXPLAIN (FORMAT JSON, VERBOSE) SELECT 1") {
+                    assert_eq!(observed, PostgresRead::PrivilegeCheck, "EXPLAIN requires the planner privilege check");
                     postgres_row(&mut socket, &[("QUERY PLAN", MALFORMED_PLAN_JSON)]).await;
-                    sent = true;
+                    observed = PostgresRead::Explain;
+                } else if sql.contains("AS elevated") {
+                    assert_eq!(observed, PostgresRead::Observation);
+                    // The catalog read uses the simple protocol. A boolean is text here, and a
+                    // missing row cannot prove that the fixture login has ordinary privileges.
+                    postgres_reply(&mut socket, b'T', &postgres_fields([("elevated", 16, 1)])).await;
+                    postgres_reply(&mut socket, b'D', &[0, 1, 0, 0, 0, 1, b'f']).await;
+                    postgres_reply(&mut socket, b'C', b"SELECT 1\0").await;
+                    observed = PostgresRead::PrivilegeCheck;
                 } else if sql.contains("pg_catalog.version() AS build") {
                     postgres_row(
                         &mut socket,
@@ -128,12 +144,12 @@ async fn postgres_plan_read(listener: &TcpListener, expect_plan: bool) {
                         ],
                     )
                     .await;
+                } else {
+                    postgres_reply(&mut socket, b'C', b"SELECT 0\0").await;
                 }
-                postgres_reply(&mut socket, b'C', b"SELECT 0\0").await;
                 postgres_reply(&mut socket, b'Z', b"I").await;
             }
             b'P' => {
-                elevated = payload.windows(b"AS elevated".len()).any(|window| window == b"AS elevated");
                 text_array_param = payload.windows(2).any(|window| window == b"$1");
                 postgres_reply(&mut socket, b'1', &[]).await;
             }
@@ -145,29 +161,18 @@ async fn postgres_plan_read(listener: &TcpListener, expect_plan: bool) {
                     postgres_reply(&mut socket, b'T', &postgres_fields([("pid", 25, -1)])).await;
                 } else {
                     postgres_reply(&mut socket, b't', &[0, 0]).await;
-                    if elevated {
-                        postgres_reply(&mut socket, b'T', &postgres_fields([("elevated", 16, 1)])).await;
-                    } else {
-                        postgres_reply(&mut socket, b'n', &[]).await;
-                    }
+                    postgres_reply(&mut socket, b'n', &[]).await;
                 }
             }
             b'B' => postgres_reply(&mut socket, b'2', &[]).await,
-            b'E' => {
-                if elevated {
-                    postgres_reply(&mut socket, b'D', &[0, 1, 0, 0, 0, 1, 0]).await;
-                    postgres_reply(&mut socket, b'C', b"SELECT 1\0").await;
-                } else {
-                    postgres_reply(&mut socket, b'C', b"SELECT 0\0").await;
-                }
-            }
+            b'E' => postgres_reply(&mut socket, b'C', b"SELECT 0\0").await,
             b'C' => postgres_reply(&mut socket, b'3', &[]).await,
             b'S' => postgres_reply(&mut socket, b'Z', b"I").await,
             b'X' => break,
             _ => panic!("unexpected PostgreSQL message {tag:?}"),
         }
     }
-    assert_eq!(sent, expect_plan, "malformed JSON only belongs to the EXPLAIN response");
+    assert_eq!(observed, expected, "malformed JSON only belongs to the authorized EXPLAIN response");
 }
 
 async fn assert_stats_plan_read(f: &Fixture, message: &str) {
@@ -208,7 +213,7 @@ async fn postgres_and_yugabyte_plan_parse_errors_are_safe_with_stats_access() {
         });
         let peer = tokio::spawn(async move {
             for _ in 0..2 {
-                postgres_plan_read(&listener, true).await;
+                postgres_plan_read(&listener, PostgresRead::Explain).await;
             }
         });
         assert_stats_plan_failure(&f, code, message).await;
@@ -225,8 +230,9 @@ async fn postgres_query_progress_withholds_the_unstructured_parser_note_from_sta
     });
     let peer = tokio::spawn(async move {
         // Live session resolution on Stats, then native observation, login privilege check, and read-only plan.
-        for expect_plan in [false, false, false, true] {
-            postgres_plan_read(&listener, expect_plan).await;
+        use PostgresRead::{Explain, Observation, PrivilegeCheck};
+        for expected in [Observation, Observation, PrivilegeCheck, Explain] {
+            postgres_plan_read(&listener, expected).await;
         }
     });
     f.ws.set_agent_access("native-demo", AgentAccess::Stats).unwrap();
