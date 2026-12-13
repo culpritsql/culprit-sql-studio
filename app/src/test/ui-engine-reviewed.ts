@@ -3,8 +3,7 @@ import type { Counts } from "./ui-engine-boundary";
 // Reviewed counts at the start of the open-engine migration. Lower counts as sites move.
 export const reviewed: Record<string, Counts> = {
   "app/src/components/Jobs.tsx": { b: 1 },
-  "app/src/components/RuntimeSpread.tsx": { e: 1 },
-  "app/src/lib/editor-sql.ts": { e: 2 },
+  "app/src/lib/compiled-parameters.ts": { e: 1 },
   "app/src/lib/engines.ts": { e: 1 },
   "app/src/lib/timeline-source.ts": { g: 4 },
   "app/src/views/Archives.tsx": { b: 1 },
