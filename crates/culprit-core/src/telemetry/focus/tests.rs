@@ -122,6 +122,15 @@ fn original_request_and_wait_require_the_same_snapshot_clock_role_and_scope_rece
     wait.participant.original_observed_at = snapshot.at.clone();
     assert!(wait.participant.matches_parent(&original, &row, &receipt));
     assert!(wait.matches_parent(&original, &row, &receipt));
+    let reconstructed = ActivityRequestFocus::from_original(&original, &row, &receipt).unwrap().unwrap();
+    assert_eq!(reconstructed.parent, receipt);
+    assert_eq!(reconstructed.original_observed_at, snapshot.at);
+    assert_eq!(reconstructed.database_writable, snapshot.database_writable);
+    assert!(reconstructed.matches_parent(&original, &row, &receipt));
+    let mut without_statement = row.clone();
+    without_statement.statement_identity = None;
+    let missing = references(&original, std::slice::from_ref(&without_statement)).remove(0);
+    assert!(ActivityRequestFocus::from_original(&original, &without_statement, &missing).unwrap().is_none());
 
     for field in ["clock", "role", "epoch", "receipt"] {
         let mut changed = wait.clone();
@@ -133,6 +142,7 @@ fn original_request_and_wait_require_the_same_snapshot_clock_role_and_scope_rece
             _ => {
                 reference.source_scope_id = digest(b"different scope");
                 changed.participant.parent = reference.clone();
+                assert!(ActivityRequestFocus::from_original(&original, &row, &reference).is_err());
             }
         }
         assert!(changed.is_valid(), "{field}");

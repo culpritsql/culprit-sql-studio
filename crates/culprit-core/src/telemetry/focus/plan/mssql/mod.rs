@@ -1,7 +1,7 @@
 //! SQL Server page-wait writer and task-holder focus planning.
 use super::{
     ActivityObservation, ActivityScopeBasis, CollectionDescription, DiagnosticAnalysisIssue, DiagnosticEpisode,
-    DiagnosticEvidenceRef, DiagnosticFocus, DiagnosticFocusPlan, DiagnosticSignal, PageWaitFocusPlan, Result, invalid,
+    DiagnosticEvidenceRef, DiagnosticFocus, DiagnosticFocusPlan, DiagnosticSignal, Result, invalid,
 };
 use crate::telemetry::MssqlDiagnosticFocus;
 use crate::telemetry::MssqlDiagnosticSignal;
@@ -42,15 +42,9 @@ impl DiagnosticEpisode {
         reference: &DiagnosticEvidenceRef,
     ) -> Result<DiagnosticFocusPlan> {
         if matches!(self.signal, DiagnosticSignal::Mssql(MssqlDiagnosticSignal::PageWait { .. })) {
-            return Ok(match self.plan_page_wait_focus(source, original, reference)? {
-                PageWaitFocusPlan::Ready(focus) => {
-                    DiagnosticFocusPlan::Ready(Box::new(DiagnosticFocus::Mssql(MssqlDiagnosticFocus::PageWait {
-                        focus,
-                    })))
-                }
-                PageWaitFocusPlan::Unavailable(issue) => DiagnosticFocusPlan::Unavailable(issue),
-                PageWaitFocusPlan::NotRequired => DiagnosticFocusPlan::NotRequired,
-            });
+            return Ok(self
+                .plan_page_wait_focus(source, original, reference)?
+                .bind(|focus| DiagnosticFocus::Mssql(MssqlDiagnosticFocus::PageWait { focus })));
         }
         let (statement_identity, compilation) = match &self.signal {
             DiagnosticSignal::Mssql(MssqlDiagnosticSignal::RequestMemory { statement_identity, .. }) => {
