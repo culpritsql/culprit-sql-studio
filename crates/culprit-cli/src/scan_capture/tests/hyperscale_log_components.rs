@@ -60,7 +60,7 @@ async fn real_cli_component_attachment_saves_exact_originals_and_reloads_without
     let view = report.sections.hyperscale_log_components().unwrap();
     assert_eq!(view.entries[0].current_max_log_rate_bps, "9007199254740993");
     assert_eq!(view.entries[0].last_reported_time_without_offset.as_deref(), Some("2026-11-18T12:00:00.003"));
-    let path = workspace.connection_reports_dir("local-evidence").join(format!("{}.json", report.snapshot.id));
+    let path = workspace.reports().directory("local-evidence").unwrap().join(format!("{}.json", report.snapshot.id));
     let offline = Workspace::open_in(
         fixture.directory.parent().unwrap().join("offline-workspace"),
         std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
@@ -76,7 +76,7 @@ async fn real_cli_component_attachment_saves_exact_originals_and_reloads_without
         .unwrap(),
     )
     .unwrap();
-    let reopened = offline.analyze_file(&path).unwrap();
+    let reopened = offline.reports().analyze_file(&path).unwrap();
     assert_eq!(culprit_core::facts::mssql::hyperscale_log_components(&reopened.snapshot), Some(read));
     assert_eq!(
         serde_json::to_value(reopened.sections.hyperscale_log_components()).unwrap(),

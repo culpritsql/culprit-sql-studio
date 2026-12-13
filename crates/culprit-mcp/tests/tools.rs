@@ -170,7 +170,7 @@ fn fixture_configured(
     }
     // The saved scan is the demo as today's checks see it, so a replayed scan reports the same findings.
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/mssql-demo.report.json");
-    reports::save_for_connection(&ws, "replay-demo", &ws.analyze_file(&path).unwrap()).unwrap();
+    reports::save_for_connection(&ws, "replay-demo", &ws.reports().analyze_file(&path).unwrap()).unwrap();
     ws.set_agent_access("replay-hidden", AgentAccess::Off).unwrap();
     Fixture { ws: Arc::new(configure(ws)), dir }
 }
@@ -192,8 +192,8 @@ async fn missing_saved_finding_and_query_win_over_an_unused_excluded_collection(
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     let full = fixture("excluded-collected-selection");
-    let mut report = full.ws.latest_report("replay-demo", None).unwrap().unwrap();
-    let path = full.ws.connection_reports_dir("replay-demo").join(format!("{}.json", report.snapshot.id));
+    let mut report = full.ws.reports().latest("replay-demo", Default::default()).unwrap().unwrap();
+    let path = full.ws.reports().directory("replay-demo").unwrap().join(format!("{}.json", report.snapshot.id));
     let evidence = report.evidence.as_mut().unwrap();
     let selected_query = evidence.input.queries()[0].id.clone();
     let mut collected = evidence.input.clone();

@@ -56,7 +56,14 @@ pub(crate) async fn latest_report(
     population: Option<culprit_core::telemetry::NativeIdentity>,
 ) -> Result<Option<PresentedJson>> {
     blocking_workspace(ws.inner().clone(), lang.current(), move |ws| {
-        ws.latest_population_report(&name, requested_window(window_minutes)?, population.as_ref())?
+        ws.reports()
+            .latest(
+                &name,
+                culprit_workspace::ReportOptions {
+                    window_minutes: requested_window(window_minutes)?,
+                    population: population.as_ref(),
+                },
+            )?
             .map(|report| present_report(ws.roster(), report))
             .transpose()
     })
@@ -65,7 +72,7 @@ pub(crate) async fn latest_report(
 #[tauri::command]
 pub(crate) async fn report_at(ws: Ws<'_>, lang: AppLang<'_>, name: String, report_id: String) -> Result<PresentedJson> {
     blocking_workspace(ws.inner().clone(), lang.current(), move |ws| {
-        present_report(ws.roster(), ws.report_at(&name, &report_id)?)
+        present_report(ws.roster(), ws.reports().at(&name, &report_id)?)
     })
     .await
 }
@@ -139,7 +146,7 @@ pub(crate) async fn acknowledge_scan_quiescence(
 #[tauri::command]
 pub(crate) async fn brief(ws: Ws<'_>, name: String, report_id: String, finding_id: String) -> Result<String> {
     blocking_workspace(ws.inner().clone(), culprit_core::i18n::LanguageContext::english(), move |ws| {
-        let (report, index) = ws.select_from_report_at(&name, &report_id, |report| {
+        let (report, index) = ws.reports().select_at(&name, &report_id, |report| {
             report
                 .finding_index(&finding_id)
                 .ok_or_else(|| Error::not_found(culprit_core::message!("engine.brief.no_finding", id = finding_id)))
@@ -160,7 +167,13 @@ pub(crate) async fn export_finding(
     options: ExportOptions,
 ) -> Result<ExportFile> {
     blocking_workspace(ws.inner().clone(), lang.current(), move |ws| {
-        ws.export_finding_at(&name, &report_id, &finding_id, format, &options)
+        ws.reports().export_finding(
+            &name,
+            culprit_workspace::ReportTarget::Exact(&report_id),
+            &finding_id,
+            format,
+            &options,
+        )
     })
     .await
 }
@@ -173,12 +186,17 @@ pub(crate) async fn verify_findings(
     ids: Vec<String>,
     asked_for: Option<bool>,
 ) -> DesktopResult<Verification> {
-    lang.current().run_async(ws.verify_at(&name, &report_id, &ids)).await.map_err(DesktopError::for_call(asked_for))
+    lang.current()
+        .run_async(
+            ws.verify(&name, culprit_workspace::VerifyOptions { report_id: Some(&report_id), finding_ids: &ids }),
+        )
+        .await
+        .map_err(DesktopError::for_call(asked_for))
 }
 #[tauri::command]
 pub(crate) async fn drift(ws: Ws<'_>, lang: AppLang<'_>, a: String, b: String) -> Result<PresentedJson> {
     blocking_workspace(ws.inner().clone(), lang.current(), move |ws| {
-        presentation::granted(ws.roster(), &ws.drift(&a, &b)?)
+        presentation::granted(ws.roster(), &ws.reports().drift(&a, &b)?)
     })
     .await
 }
@@ -191,7 +209,10 @@ pub(crate) async fn index_advice(
     report_id: String,
 ) -> Result<PresentedJson> {
     blocking_workspace(ws.inner().clone(), lang.current(), move |ws| {
-        presentation::granted(ws.roster(), &ws.index_advice_at(&name, &report_id)?)
+        presentation::granted(
+            ws.roster(),
+            &ws.reports().index_advice(&name, culprit_workspace::ReportTarget::Exact(&report_id))?,
+        )
     })
     .await
 }
@@ -225,7 +246,7 @@ mod report_projection_tests {
         let fixture =
             std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/mssql-demo.report.json"));
         let report = culprit_workspace::reports::load(fixture).unwrap();
-        culprit_workspace::reports::save(&ws.connection_reports_dir("shop"), &report).unwrap();
+        culprit_workspace::reports::save(&ws.reports().directory("shop").unwrap(), &report).unwrap();
         let app = tauri::test::mock_app();
         assert!(app.manage(crate::commands::localization::AppLanguage::default()));
         assert!(app.manage(ws));

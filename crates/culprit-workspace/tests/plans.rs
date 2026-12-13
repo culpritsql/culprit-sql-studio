@@ -319,7 +319,7 @@ fn the_demo_scan_carries_its_plans_as_todays_parsers_read_them() {
     let ws =
         culprit_workspace::Workspace::open_in(&home, std::sync::Arc::new(culprit_portable_roster::builtin_roster()));
     let path = std::path::PathBuf::from(format!("{}/../../fixtures/postgres-demo.json", env!("CARGO_MANIFEST_DIR")));
-    let report = ws.analyze_file(&path).expect("analyze");
+    let report = ws.reports().analyze_file(&path).expect("analyze");
     let plan = saved_plan(&report.snapshot, "9065391607317686058");
     assert!((find(plan, "Sort").est_rows - 666_665.0).abs() < 1.0);
     // The big-sort insight rested on the guess: once the scan says so, no plan finding states a share of it.

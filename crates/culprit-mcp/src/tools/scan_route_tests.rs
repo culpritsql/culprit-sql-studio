@@ -284,7 +284,7 @@ async fn scan_and_verify_publish_setup_errors_after_linking_their_log() {
     for tool in ["scan", "verify"] {
         let fixture = Fixture::new(false);
         fixture.seed_baseline();
-        let before = fixture.server.ws.report_history(ALIAS).unwrap().len();
+        let before = fixture.server.ws.reports().history(ALIAS).unwrap().len();
         let stored = culprit_workspace::store::Store::new(fixture.server.ws.paths()).get(ALIAS).unwrap();
         let journal = SourceAdmission::acquire(
             fixture.server.ws.paths().data.join("source-admission"),
@@ -316,7 +316,7 @@ async fn scan_and_verify_publish_setup_errors_after_linking_their_log() {
         let body: Value = serde_json::from_str(&reply.content[0].as_text().unwrap().text).unwrap();
         assert_eq!(body["error"]["message"], CollectionStop::CancellationUnconfirmed.error().message, "{tool}: {body}");
         assert!(fixture.server.ws.connections().get(ALIAS).unwrap().query_log.is_some());
-        assert_eq!(fixture.server.ws.report_history(ALIAS).unwrap().len(), before);
+        assert_eq!(fixture.server.ws.reports().history(ALIAS).unwrap().len(), before);
         assert_eq!(fixture.probe.opened.load(Ordering::SeqCst), 0);
         assert_eq!(fixture.probe.reads.load(Ordering::SeqCst), 0);
     }

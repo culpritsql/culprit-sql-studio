@@ -684,9 +684,11 @@ pub(crate) enum ReportSource<'a> {
 impl ReportSource<'_> {
     pub(crate) fn read(self, ws: &Workspace, connection: &str) -> culprit_core::Result<Report> {
         match self {
-            Self::File(path) => ws.analyze_file(path),
+            Self::File(path) => ws.reports().analyze_file(path),
             Self::Saved(source) => source.report()?.ok_or_else(|| no_saved_report(connection)),
-            Self::Alias => ws.latest_report(connection, None)?.ok_or_else(|| no_saved_report(connection)),
+            Self::Alias => {
+                ws.reports().latest(connection, Default::default())?.ok_or_else(|| no_saved_report(connection))
+            }
         }
     }
 }
@@ -946,7 +948,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let ws = Workspace::open_in(&dir, std::sync::Arc::new(culprit_portable_roster::builtin_roster()));
         let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/pg-demo.report.json");
-        let mut report = ws.analyze_file(&fixture).unwrap();
+        let mut report = ws.reports().analyze_file(&fixture).unwrap();
         let signal =
             report.snapshot.pressure.as_mut().unwrap().signals.iter_mut().find(|s| s.key == "cache-hit").unwrap();
         signal.status = culprit_core::SignalStatus::Bad;

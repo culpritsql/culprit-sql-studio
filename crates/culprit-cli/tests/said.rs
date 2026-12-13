@@ -739,7 +739,7 @@ async fn cli_and_mcp_publish_the_same_bounded_cluster_wait_evidence() {
             assert!(cli.get("terminations").is_none());
         }
         // The private owner keeps the originals after both projections.
-        let saved = ws.report_at(name, &report.snapshot.id).unwrap();
+        let saved = ws.reports().at(name, &report.snapshot.id).unwrap();
         let original = yugabyte::node_resources(&saved.snapshot).unwrap();
         let private_node = format!("{:032x}", 12);
         assert_eq!(original.nodes[12].node, private_node);

@@ -121,7 +121,7 @@ fn fixture_in(
     let mut report: Report = serde_json::from_str(include_str!("../../../fixtures/pg-demo.report.json")).unwrap();
     report.snapshot.id = CHOSEN_REPORT.into();
     report.snapshot.connection = "replayed".into();
-    culprit_workspace::reports::save(&ws.connection_reports_dir("replayed"), &report).unwrap();
+    culprit_workspace::reports::save(&ws.reports().directory("replayed").unwrap(), &report).unwrap();
     Fixture { ws, home, reads, factories }
 }
 
@@ -297,7 +297,7 @@ async fn other_dashboard_selections_do_not_evict_a_current_display() {
     }
     let mut report: Report = serde_json::from_str(include_str!("../../../fixtures/pg-demo.report.json")).unwrap();
     report.evidence = None;
-    let directory = f.ws.connection_reports_dir("replayed");
+    let directory = f.ws.reports().directory("replayed").unwrap();
     for index in 1..=32 {
         report.snapshot.id = format!("20261110T0800{index:02}Z");
         culprit_workspace::reports::save(&directory, &report).unwrap();
@@ -322,7 +322,7 @@ async fn reassigned_alias_cannot_refresh_an_older_dashboard() {
         .unwrap();
     let mut report: Report = serde_json::from_str(include_str!("../../../fixtures/pg-demo.report.json")).unwrap();
     report.snapshot.id = dashboard.report_id.clone();
-    culprit_workspace::reports::save(&f.ws.connection_reports_dir("replayed"), &report).unwrap();
+    culprit_workspace::reports::save(&f.ws.reports().directory("replayed").unwrap(), &report).unwrap();
     let result = f.ws.dashboard_live("replayed", &dashboard.report_id, binding.as_deref().unwrap()).await;
     assert_eq!(result.unwrap_err().message, culprit_core::t!("engine.execution.live_elsewhere"));
     assert_eq!(f.factories.load(Ordering::Acquire), 0);
@@ -388,7 +388,7 @@ async fn a_dashboard_is_pinned_to_the_displayed_report_when_another_window_finis
     w.window_hours = Some(1.0);
     let end = culprit_core::format::epoch_seconds(w.window_end.as_deref().unwrap()).unwrap();
     w.window_start = Some(culprit_core::format::iso_from_epoch(end - 3600.0));
-    let directory = f.ws.connection_reports_dir("windowed");
+    let directory = f.ws.reports().directory("windowed").unwrap();
     culprit_workspace::reports::save(&directory, &selected).unwrap();
     culprit_workspace::reports::save(&directory, &newer).unwrap();
     let latest = f.ws.dashboard("windowed", None, false).await.unwrap();
@@ -404,7 +404,7 @@ async fn renaming_a_connection_keeps_its_saved_dashboard_refreshable() {
     let f = fixture("renamed", Ok(recorded()));
     let mut report: Report = serde_json::from_str(include_str!("../../../fixtures/pg-demo.report.json")).unwrap();
     report.snapshot.connection = "replayed".into();
-    culprit_workspace::reports::save(&f.ws.connection_reports_dir("replayed"), &report).unwrap();
+    culprit_workspace::reports::save(&f.ws.reports().directory("replayed").unwrap(), &report).unwrap();
     f.ws.connections().rename("replayed", "renamed").unwrap();
     let (pinned, binding) = f.ws.select_dashboard("renamed", None, Some(&report.snapshot.id)).unwrap();
     assert_eq!(pinned.connection, "renamed");
@@ -454,7 +454,7 @@ async fn dashboard_refresh_keeps_the_exact_board_after_a_same_id_report_rewrite(
     snapshot.connection = "replayed".into();
     snapshot.workload = None;
     let report = crate::fixture_admission::analyze_fixture(snapshot);
-    culprit_workspace::reports::save(&f.ws.connection_reports_dir("replayed"), &report).unwrap();
+    culprit_workspace::reports::save(&f.ws.reports().directory("replayed").unwrap(), &report).unwrap();
     let (replacement, _) = f.ws.select_dashboard("replayed", None, Some(CHOSEN_REPORT)).unwrap();
     assert_ne!(replacement.coverage, original.coverage);
     let refresh = f.ws.dashboard_live("replayed", CHOSEN_REPORT, binding.as_deref().unwrap()).await.unwrap();

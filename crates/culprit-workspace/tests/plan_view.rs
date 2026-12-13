@@ -263,7 +263,7 @@ async fn workspace_plan_endpoints_project_the_selected_variant_and_execution_sta
     let roster = ws.roster();
     let owner = roster.require(&engine_ids::MSSQL).unwrap();
     let report = culprit_core::analysis::analyze_admitted(snapshot, &[], roster, owner).unwrap();
-    culprit_workspace::reports::save(&ws.connection_reports_dir("replayed"), &report).unwrap();
+    culprit_workspace::reports::save(&ws.reports().directory("replayed").unwrap(), &report).unwrap();
     for id in ["slow", "fast", "unmeasured"] {
         {
             let plan = ws.query_plan_at("replayed", &query_id, Some(id), Some(&report.snapshot.id)).await.unwrap();
@@ -343,7 +343,7 @@ fn retained_workspace(
     let roster = workspace.roster();
     let owner = roster.require(&engine_ids::MSSQL).unwrap();
     let report = culprit_core::analysis::analyze_admitted(snapshot, &[], roster, owner).unwrap();
-    culprit_workspace::reports::save(&workspace.connection_reports_dir("replayed"), &report).unwrap();
+    culprit_workspace::reports::save(&workspace.reports().directory("replayed").unwrap(), &report).unwrap();
     (directory, workspace, report)
 }
 
@@ -497,7 +497,7 @@ async fn an_engine_without_retained_plans_keeps_its_capability_refusal_without_r
     let roster = workspace.roster();
     let owner = roster.require(&engine_ids::POSTGRES).unwrap();
     let report = culprit_core::analysis::analyze_admitted(snapshot, &[], roster, owner).unwrap();
-    culprit_workspace::reports::save(&workspace.connection_reports_dir("replayed"), &report).unwrap();
+    culprit_workspace::reports::save(&workspace.reports().directory("replayed").unwrap(), &report).unwrap();
     let error =
         workspace.last_actual_plan_at("replayed", &query_id, None, Some(&report.snapshot.id)).await.unwrap_err();
     assert_eq!(error.code, culprit_core::ErrorCode::Unsupported);

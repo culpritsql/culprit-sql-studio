@@ -223,8 +223,8 @@ async fn postgres_workload_plans_survive_live_analysis_and_saved_snapshot_and_re
         let bytes = std::fs::read(path).unwrap();
         let loaded = culprit_workspace::reports::load_snapshot(path).unwrap();
         plan_at_depth(&loaded, depth);
-        let replayed = full.analyze_file(path).unwrap();
-        let narrow = postgres.analyze_file(path).unwrap();
+        let replayed = full.reports().analyze_file(path).unwrap();
+        let narrow = postgres.reports().analyze_file(path).unwrap();
         assert_eq!(
             serde_json::to_vec(plan_at_depth(&replayed.snapshot, depth)).unwrap(),
             serde_json::to_vec(plan_at_depth(&narrow.snapshot, depth)).unwrap(),
@@ -259,7 +259,7 @@ fn saved_plan_json_nesting_error_does_not_depend_on_the_roster() {
     ]
     .map(|roster| {
         let workspace = Workspace::open_in(dir.path(), Arc::new(roster));
-        let (error, roster, native, profile) = observe_policy(|| workspace.analyze_file(&path).unwrap_err());
+        let (error, roster, native, profile) = observe_policy(|| workspace.reports().analyze_file(&path).unwrap_err());
         assert_eq!((roster, native, profile), (0, 0, 0));
         assert_eq!(error.code, culprit_core::ErrorCode::InvalidInput);
         serde_json::to_value(error).unwrap()

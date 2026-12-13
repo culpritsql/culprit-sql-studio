@@ -65,7 +65,7 @@ async fn selected_table_memory_attaches_after_native_shutdown_and_replays_withou
         let expected = serde_json::to_value(result.requested.sections.table_memory()).unwrap();
         let id = result.requested.snapshot.id.clone();
         drop(captured);
-        let replay = workspace.report_at("shop", &id).unwrap();
+        let replay = workspace.reports().at("shop", &id).unwrap();
         assert_original(&replay, &source);
         assert_eq!(serde_json::to_value(replay.sections.table_memory()).unwrap(), expected);
         assert_eq!(
@@ -187,7 +187,7 @@ async fn wrong_saved_connection_cancelled_original_or_unconfirmed_scan_never_pub
         assert!(result.is_err(), "{cause}");
         assert_eq!(state.factories.load(Ordering::SeqCst), usize::from(cause == "unconfirmed"));
         assert_eq!(state.active.load(Ordering::SeqCst), 0);
-        assert!(workspace.report_history("shop").unwrap().is_empty());
+        assert!(workspace.reports().history("shop").unwrap().is_empty());
     }
 }
 #[tokio::test]

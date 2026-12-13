@@ -60,7 +60,8 @@ async fn both_cli_histories_retain_original_scope_sources_and_clocks_through_off
         assert_eq!(read.origin.capture.capture, fixture.manifest.capture);
         assert_eq!(view[0]["context"]["observed_from"], source.observation.snapshot().unwrap().observed_from);
         assert_eq!(view[0]["sources"].as_array().unwrap().len(), 3);
-        let path = workspace.connection_reports_dir("local-evidence").join(format!("{}.json", report.snapshot.id));
+        let path =
+            workspace.reports().directory("local-evidence").unwrap().join(format!("{}.json", report.snapshot.id));
         let offline = Workspace::open_in(
             fixture.directory.parent().unwrap().join("offline"),
             std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
@@ -76,7 +77,7 @@ async fn both_cli_histories_retain_original_scope_sources_and_clocks_through_off
             .unwrap(),
         )
         .unwrap();
-        let saved = offline.analyze_file(&path).unwrap();
+        let saved = offline.reports().analyze_file(&path).unwrap();
         let reopened = if flag == "--cdc-capture" {
             serde_json::to_value(saved.sections.cdc()).unwrap()
         } else {
@@ -128,7 +129,7 @@ async fn cancelled_history_intake_never_enters_the_normal_scan_factory() {
         .unwrap_err();
         assert_eq!(CollectionStop::from_error(&error), CollectionStop::Cancelled);
         assert_eq!(calls.load(Ordering::SeqCst), 0);
-        assert!(workspace.report_history("local-evidence").unwrap().is_empty());
+        assert!(workspace.reports().history("local-evidence").unwrap().is_empty());
     }
 }
 

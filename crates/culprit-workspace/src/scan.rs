@@ -798,8 +798,9 @@ mod tests {
             workspace.scan_with_log("unused", &options, None, culprit_core::ProviderOperationObservation::unobserved());
         let populations =
             workspace.scan_populations("unused", &options, culprit_core::ProviderOperationObservation::unobserved());
-        let verify = workspace.verify("unused", &[]);
-        let verify_at = workspace.verify_at("unused", "report", &[]);
+        let verify = workspace.verify("unused", Default::default());
+        let verify_at =
+            workspace.verify("unused", crate::VerifyOptions { report_id: Some("report"), ..Default::default() });
         for bytes in [
             std::mem::size_of_val(&scan),
             std::mem::size_of_val(&with_log),

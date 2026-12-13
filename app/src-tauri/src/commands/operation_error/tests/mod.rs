@@ -89,7 +89,7 @@ async fn desktop_read_and_failed_scan_release_native_detail_only_on_the_wire() {
     }
     let live = read_live(&workspace, "shop", Some(true)).await.err().unwrap();
     assert_eq!(check_wire_detail(tauri::ipc::InvokeError::from(live).0), public);
-    assert!(workspace.latest_report("shop", None).unwrap().is_none());
+    assert!(workspace.reports().latest("shop", Default::default()).unwrap().is_none());
     assert_disk_excludes_detail(&directory);
     drop(workspace);
     std::fs::remove_dir_all(directory).unwrap();

@@ -64,7 +64,7 @@ async fn sealed_success_and_failure_history_attach_after_shutdown_and_reread_off
         let id = report.snapshot.id.clone();
         let expected_view = serde_json::to_value(report.sections.source_acquisitions().unwrap_or_default()).unwrap();
         drop(fixture);
-        let reopened = workspace.report_at("shop", &id).unwrap();
+        let reopened = workspace.reports().at("shop", &id).unwrap();
         assert_eq!(serde_json::to_value(reopened.sections.source_acquisitions().unwrap()).unwrap(), expected_view);
         assert_eq!(
             *culprit_workspace::reports::displayed_detail(

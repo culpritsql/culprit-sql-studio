@@ -115,17 +115,45 @@ async fn refusals_say_what_they_said() {
     out.push(said(dir, "save over another", ws.save_query(save("a", "SELECT 3", Some("b")))));
     // Reports a connection doesn't have yet.
     let options = ExportOptions::default();
-    out.push(said(dir, "export finding", ws.export_finding("dev", "x", ExportFormat::Markdown, &options)));
-    out.push(said(dir, "export report", ws.export_report("dev", ExportFormat::Html, &options)));
-    out.push(said(dir, "verify", ws.verify("dev", &[]).await));
+    out.push(said(
+        dir,
+        "export finding",
+        ws.reports().export_finding("dev", Default::default(), "x", ExportFormat::Markdown, &options),
+    ));
+    out.push(said(dir, "export report", ws.reports().export_report("dev", ExportFormat::Html, &options)));
+    out.push(said(dir, "verify", ws.verify("dev", Default::default()).await));
     out.push(said(dir, "dashboard", ws.dashboard("dev", None, false).await));
     out.push(said(dir, "query plan", ws.query_plan("dev", "1", None).await));
-    out.push(said(dir, "digest nothing", ws.digest(None, None, None, 5, 5)));
-    out.push(said(dir, "digest unscanned", ws.digest(Some("dev"), None, None, 5, 5)));
-    out.push(said(dir, "index advice", ws.index_advice("dev")));
-    out.push(said(dir, "waits", ws.waits("dev", None)));
-    out.push(said(dir, "drift", ws.drift("dev", "prod")));
-    out.push(said(dir, "report at", ws.index_advice_at("dev", "20260101T000000.000Z")));
+    out.push(said(
+        dir,
+        "digest nothing",
+        ws.reports().digest(culprit_workspace::DigestOptions {
+            name: None,
+            report: None,
+            since: None,
+            top: 5,
+            top_queries: 5,
+        }),
+    ));
+    out.push(said(
+        dir,
+        "digest unscanned",
+        ws.reports().digest(culprit_workspace::DigestOptions {
+            name: Some("dev"),
+            report: None,
+            since: None,
+            top: 5,
+            top_queries: 5,
+        }),
+    ));
+    out.push(said(dir, "index advice", ws.reports().index_advice("dev", Default::default())));
+    out.push(said(dir, "waits", ws.reports().waits("dev", Default::default())));
+    out.push(said(dir, "drift", ws.reports().drift("dev", "prod")));
+    out.push(said(
+        dir,
+        "report at",
+        ws.reports().index_advice("dev", culprit_workspace::ReportTarget::Exact("20260101T000000.000Z")),
+    ));
     // Statements refused before connecting.
     out.push(said(dir, "unclosed", ws.run("dev", "SELECT 'open", 10, false).await));
     out.push(said(dir, "two statements", ws.run("dev", "SELECT 1; SELECT 2", 10, false).await));
@@ -204,9 +232,9 @@ fn files_that_dont_read_say_what_they_said() {
     let mut out = vec![
         said(dir, "summary", culprit_workspace::reports::load(&summary)),
         said(dir, "not a report", culprit_workspace::reports::load(&other)),
-        said(dir, "summary as a snapshot", ws.analyze_file(&summary)),
-        said(dir, "not a report", ws.analyze_file(&other)),
-        said(dir, "not json", ws.analyze_file(&not_json)),
+        said(dir, "summary as a snapshot", ws.reports().analyze_file(&summary)),
+        said(dir, "not a report", ws.reports().analyze_file(&other)),
+        said(dir, "not json", ws.reports().analyze_file(&not_json)),
         said(dir, "import unknown tool", ws.connections().scan_import_file(&not_json, None)),
         said(dir, "import bad json", import::read_file(ImportSource::Ads, &not_json, ws.roster())),
         said(dir, "import bad xml", import::read_file(ImportSource::Datagrip, &not_json, ws.roster())),

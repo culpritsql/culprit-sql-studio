@@ -50,7 +50,7 @@ async fn saved_query_export_keeps_the_plan_bytes_and_requires_its_own_engine() {
     let roster = ws.roster();
     let owner = roster.require(&engine_ids::MSSQL).unwrap();
     let report = culprit_core::analysis::analyze_admitted(snapshot, &[], roster, owner).unwrap();
-    reports::save(&ws.connection_reports_dir("shop"), &report).unwrap();
+    reports::save(&ws.reports().directory("shop").unwrap(), &report).unwrap();
     let report_id = &report.snapshot.id;
     let options = ExportOptions::default();
     let retained = ws.query_plan_at("shop", &query_id, Some("retained"), Some(report_id)).await.unwrap();
@@ -74,7 +74,7 @@ async fn saved_query_export_keeps_the_plan_bytes_and_requires_its_own_engine() {
         Some(plan("pg-index.json"));
     let foreign = culprit_core::analysis::analyze_admitted(foreign_snapshot, &[], roster, owner).unwrap();
     let report_id = &foreign.snapshot.id;
-    reports::save(&ws.connection_reports_dir("shop"), &foreign).unwrap();
+    reports::save(&ws.reports().directory("shop").unwrap(), &foreign).unwrap();
     let Err(mismatch) = ws.query_plan_at("shop", &query_id, Some("retained"), Some(report_id)).await else {
         panic!("an admitted plan must still belong to the saved route");
     };

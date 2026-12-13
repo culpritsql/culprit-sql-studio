@@ -257,7 +257,7 @@ async fn assert_disclosure(fixture: &Fixture, code: Value, class: &str, releases
     let (failed, body) = call(&s, "scan", json!({"connection":"native-demo"})).await;
     assert!(!failed, "{body}");
     assert_no_reflected_identifier(&body);
-    let saved = fixture.ws.latest_report("native-demo", None).unwrap().unwrap();
+    let saved = fixture.ws.reports().latest("native-demo", Default::default()).unwrap().unwrap();
     let text = saved.snapshot.source_outcome("query log").unwrap().reason_text().unwrap();
     assert!(text.contains(&code.as_str().map_or_else(|| code.to_string(), str::to_owned)), "{text}");
     assert_no_reflected_identifier(&saved);

@@ -123,7 +123,7 @@ async fn a_connection_saved_without_a_password_never_sends_one_left_under_its_na
 }
 
 fn leave_report(ws: &Workspace, name: &str, id: &str) {
-    let dir = ws.connection_reports_dir(name);
+    let dir = ws.reports().directory(name).unwrap();
     std::fs::create_dir_all(&dir).unwrap();
     let format = culprit_core::SNAPSHOT_FORMAT;
     let summary = format!(
@@ -207,11 +207,11 @@ fn a_name_given_to_another_connection_never_shows_the_removed_ones_reports() {
     assert_eq!(retired().len(), 3);
     add("staging", "staging.example");
     let staging_id = ws.connections().id("staging").unwrap();
-    let staging_dir = ws.connection_reports_dir("staging");
+    let staging_dir = ws.reports().directory("staging").unwrap();
     leave_report(&ws, "staging", "staging-scan");
     ws.connections().rename("staging", "gone").unwrap();
     assert_eq!(ws.connections().id("gone").unwrap(), staging_id);
-    assert_eq!(ws.connection_reports_dir("gone"), staging_dir, "report directory does not move on rename");
+    assert_eq!(ws.reports().directory("gone").unwrap(), staging_dir, "report directory does not move on rename");
     assert_eq!(last_report_id(&ws, "gone").as_deref(), Some("staging-scan"));
 
     // Distinct-case aliases get distinct immutable IDs and never collide even on case-insensitive filesystems.

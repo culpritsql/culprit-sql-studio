@@ -315,13 +315,13 @@ async fn sqlite_scan_and_replay_preserve_the_saved_report() {
     assert_eq!(query.text, "SELECT * FROM orders");
     assert!(query.plan.as_ref().and_then(|plan| plan.view.as_ref()).is_some());
     assert!(report.provenance.as_ref().unwrap().collection.is_some());
-    let file = workspace.connection_reports_dir("opt-ins").join(format!("{}.json", report.snapshot.id));
+    let file = workspace.reports().directory("opt-ins").unwrap().join(format!("{}.json", report.snapshot.id));
     let bytes = std::fs::read(&file).unwrap();
     let stored = culprit_workspace::reports::load(&file).unwrap();
     assert_eq!(stored.snapshot.id, report.snapshot.id);
     let replay = Workspace::open_in(&ws_dir, roster);
-    let analyzed = replay.analyze_file(&file).unwrap();
-    let selected = replay.report_at("opt-ins", &report.snapshot.id).unwrap();
+    let analyzed = replay.reports().analyze_file(&file).unwrap();
+    let selected = replay.reports().at("opt-ins", &report.snapshot.id).unwrap();
     assert_eq!(analyzed.snapshot.id, report.snapshot.id);
     assert_eq!(analyzed.snapshot.server.engine, engine_ids::SQLITE);
     assert_eq!(serde_json::to_value(&analyzed).unwrap(), serde_json::to_value(&selected).unwrap());
@@ -372,8 +372,8 @@ async fn sqlite_scan_and_replay_preserve_the_saved_report() {
         .with_provider(engine_ids::SQLITE, never_open.clone())
         .unwrap()
         .with_check(witness.clone());
-    assert_eq!(scoped_replay.analyze_file(&file).unwrap().snapshot.id, report.snapshot.id);
-    assert_eq!(scoped_replay.report_at("opt-ins", &report.snapshot.id).unwrap().snapshot.id, report.snapshot.id);
+    assert_eq!(scoped_replay.reports().analyze_file(&file).unwrap().snapshot.id, report.snapshot.id);
+    assert_eq!(scoped_replay.reports().at("opt-ins", &report.snapshot.id).unwrap().snapshot.id, report.snapshot.id);
     assert_eq!(witness.calls.load(std::sync::atomic::Ordering::Relaxed), 3);
 
     let excluded = std::sync::Arc::new(culprit_portable_roster::builtin_subset(&[engine_ids::POSTGRES]).unwrap());
@@ -388,7 +388,9 @@ async fn sqlite_scan_and_replay_preserve_the_saved_report() {
         (excluded_register.code, excluded_register.message, excluded_register.hint),
         (unknown.code, unknown.message.clone(), unknown.hint.clone())
     );
-    for result in [excluded_replay.analyze_file(&file), excluded_replay.report_at("opt-ins", &report.snapshot.id)] {
+    for result in
+        [excluded_replay.reports().analyze_file(&file), excluded_replay.reports().at("opt-ins", &report.snapshot.id)]
+    {
         let error = result.unwrap_err();
         assert_eq!(
             (error.code, error.message, error.hint.clone()),

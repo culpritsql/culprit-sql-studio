@@ -55,7 +55,7 @@ pub(super) async fn scan(ws: &Workspace, args: ScanArgs, out: &Out) -> Result<u8
         }
     };
     let admitted = culprit_workspace::resolve_report(&report, ws.roster())?;
-    out.scan(&admitted, args.full, &ws.connection_reports_dir(&args.connection))?;
+    out.scan(&admitted, args.full, &ws.reports().directory(&args.connection)?)?;
     Ok(fail_code(&report, args.fail_on))
 }
 
@@ -80,11 +80,12 @@ pub(super) fn show(
         })
     };
     let (report, index) = match crate::select_report_source(ws, &connection, report.as_deref())? {
-        ReportSource::File(path) => ws.select_from_file(path, select)?,
+        ReportSource::File(path) => ws.reports().select_from_file(path, select)?,
         ReportSource::Saved(source) => source.select(select)?.ok_or_else(|| crate::no_saved_report(&connection))?,
-        ReportSource::Alias => {
-            ws.select_from_latest(&connection, None, select)?.ok_or_else(|| crate::no_saved_report(&connection))?
-        }
+        ReportSource::Alias => ws
+            .reports()
+            .select_from_latest(&connection, Default::default(), select)?
+            .ok_or_else(|| crate::no_saved_report(&connection))?,
     };
     let admitted = culprit_workspace::resolve_report(&report, ws.roster())?;
     out.show_in(&admitted, &report.findings[index])?;
@@ -157,19 +158,19 @@ pub(super) async fn changes(ws: &Workspace, args: ChangesArgs, out: &Out) -> Res
 pub(super) fn indexes(ws: &Workspace, connection: String, out: &Out) -> Result<u8> {
     let advice = match select_report_source(ws, &connection, None)? {
         ReportSource::File(path) => {
-            let report = ws.analyze_file(path)?;
+            let report = ws.reports().analyze_file(path)?;
             let admitted = culprit_workspace::resolve_report(&report, ws.roster())?;
             culprit_workspace::index_advice_in(&admitted)?
         }
         ReportSource::Saved(source) => source.index_advice()?,
-        ReportSource::Alias => ws.index_advice(&connection)?,
+        ReportSource::Alias => ws.reports().index_advice(&connection, Default::default())?,
     };
     out.index_advice(&advice)?;
     Ok(0)
 }
 
 pub(super) fn analyze(ws: &Workspace, file: PathBuf, connection: Option<String>, out: &Out) -> Result<u8> {
-    let mut report = ws.analyze_file(&file)?;
+    let mut report = ws.reports().analyze_file(&file)?;
     if let Some(name) = connection {
         report.snapshot.connection = name;
     }

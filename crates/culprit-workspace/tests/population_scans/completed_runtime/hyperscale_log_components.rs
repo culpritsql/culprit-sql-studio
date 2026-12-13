@@ -89,7 +89,7 @@ async fn one_completed_component_capture_attaches_once_after_shutdown_and_replay
         let id = reports.requested.snapshot.id.clone();
         let original = read.clone();
         drop(captured);
-        let reopened = workspace.report_at("shop", &id).unwrap();
+        let reopened = workspace.reports().at("shop", &id).unwrap();
         assert_original(&reopened, &source);
         assert_eq!(culprit_core::facts::mssql::hyperscale_log_components(&reopened.snapshot), Some(&original));
         assert_eq!(state.factories.load(Ordering::SeqCst), 1, "replay constructs no source");
@@ -144,7 +144,7 @@ async fn unproven_or_contradictory_current_database_cannot_receive_historical_co
         );
         assert_eq!(state.active.load(Ordering::SeqCst), 0);
         assert!(state.analyzed.lock().unwrap().is_empty());
-        assert!(workspace.report_history("shop").unwrap().is_empty());
+        assert!(workspace.reports().history("shop").unwrap().is_empty());
     }
 }
 #[tokio::test]
@@ -212,7 +212,7 @@ async fn component_capture_tamper_connection_cancel_and_local_bounds_refuse_befo
             "{failure}"
         );
         assert_eq!(state.factories.load(Ordering::SeqCst), 0);
-        assert!(workspace.report_history("shop").unwrap().is_empty());
+        assert!(workspace.reports().history("shop").unwrap().is_empty());
     }
 }
 #[tokio::test]
@@ -234,5 +234,5 @@ async fn unconfirmed_native_scan_cannot_publish_the_independent_component_origin
     assert_eq!(CollectionStop::from_error(&error), CollectionStop::CancellationUnconfirmed);
     assert_eq!(state.active.load(Ordering::SeqCst), 0);
     assert!(state.analyzed.lock().unwrap().is_empty());
-    assert!(workspace.report_history("shop").unwrap().is_empty());
+    assert!(workspace.reports().history("shop").unwrap().is_empty());
 }

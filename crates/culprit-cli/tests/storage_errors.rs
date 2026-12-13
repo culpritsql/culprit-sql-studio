@@ -434,7 +434,7 @@ fn saved_json_alias(home: &Path) -> culprit_workspace::Workspace {
         })
         .unwrap();
     let report = serde_json::from_str(SAVED_REPORT).unwrap();
-    reports::save(&ws.connection_reports_dir(JSON_ALIAS), &report).unwrap();
+    reports::save(&ws.reports().directory(JSON_ALIAS).unwrap(), &report).unwrap();
     ws
 }
 
@@ -588,7 +588,7 @@ async fn local_json_alias_prefers_the_saved_report_even_when_agent_access_is_off
     ws.set_agent_access(name, culprit_workspace::AgentAccess::Off).unwrap();
     let saved: culprit_core::Report =
         serde_json::from_str(include_str!("../../../fixtures/pg-demo.report.json")).unwrap();
-    culprit_workspace::reports::save(&ws.connection_reports_dir(name), &saved).unwrap();
+    culprit_workspace::reports::save(&ws.reports().directory(name).unwrap(), &saved).unwrap();
     // An invalid file in the request directory would fail if either command fell back.
     fs::write(home.0.join(name), b"{").unwrap();
 

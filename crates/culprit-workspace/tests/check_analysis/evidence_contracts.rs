@@ -1226,9 +1226,9 @@ fn detached_report_entry_points_clear_tokens_from_both_replay_copies() {
     std::fs::write(&path, serde_json::to_vec(&report).unwrap()).unwrap();
 
     let (selected_report, linked) =
-        ws.select_from_file(&path, |view| Ok(view.finding_index(finding_id.as_str()))).unwrap();
+        ws.reports().select_from_file(&path, |view| Ok(view.finding_index(finding_id.as_str()))).unwrap();
     assert!(linked.is_none());
-    for detached in [ws.analyze_file(&path).unwrap(), selected_report] {
+    for detached in [ws.reports().analyze_file(&path).unwrap(), selected_report] {
         assert!(detached.findings.iter().all(|finding| finding.id != finding_id));
         assert!(detached.findings.iter().all(|finding| finding.check != "slow-storage"));
         let evidence = detached.evidence.unwrap();

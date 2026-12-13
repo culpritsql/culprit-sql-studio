@@ -55,7 +55,7 @@ async fn original_catalog_configuration_survives_scan_shutdown_and_saved_reanaly
         let expected = serde_json::to_value(result.requested.sections.index_configuration().unwrap()).unwrap();
         let id = result.requested.snapshot.id.clone();
         drop(captured);
-        let replay = workspace.report_at("shop", &id).unwrap();
+        let replay = workspace.reports().at("shop", &id).unwrap();
         assert_eq!(serde_json::to_value(replay.sections.index_configuration().unwrap()).unwrap(), expected);
         assert_eq!(
             *culprit_workspace::reports::displayed_detail(
@@ -155,6 +155,6 @@ async fn unconfirmed_scan_and_cancelled_original_never_attach_catalog_configurat
         .await;
         assert!(result.is_err(), "{cause}");
         assert_eq!(state.active.load(Ordering::SeqCst), 0);
-        assert!(workspace.report_history("shop").unwrap().is_empty());
+        assert!(workspace.reports().history("shop").unwrap().is_empty());
     }
 }

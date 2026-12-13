@@ -658,7 +658,7 @@ impl AgentRead<'_> {
     pub fn report(&self, window_minutes: Option<u32>, report_id: Option<&str>) -> Result<Option<Report>> {
         self.require_visible_grant()?;
         let route = self.admission.route();
-        let result = self.workspace.report_service().report_on(route, report_id, window_minutes, None);
+        let result = self.workspace.reports().report_on(route, report_id, window_minutes, None);
         self.finish_visible_read(result)
     }
 
@@ -702,7 +702,7 @@ impl AgentRead<'_> {
         self.require_visible_grant()?;
         let route = self.admission.route();
         let routes = self.workspace.connections().durable_routes();
-        let result = self.workspace.report_service().select_from_route(route, window_minutes, report_id, |view| {
+        let result = self.workspace.reports().select_from_route(route, window_minutes, report_id, |view| {
             #[cfg(test)]
             BEFORE_REPORT_SELECTION.with(|hook| {
                 if let Some(hook) = hook.take() {
@@ -765,7 +765,12 @@ impl AgentRead<'_> {
     pub async fn verify(&self, ids: &[String]) -> Result<(Result<AgentVerification>, AgentRead<'_>)> {
         self.require_visible_grant()?;
         let allows_original = self.access() == AgentAccess::Query;
-        let (verification, route) = self.workspace.verify_on(self.admission.route(), ids, allows_original).await?;
+        let (verification, route) = Box::pin(self.workspace.verify_on(
+            self.admission.route(),
+            crate::VerifyOptions { finding_ids: ids, ..Default::default() },
+            allows_original,
+        ))
+        .await?;
         let successor = self.workspace.bind_agent_route(route);
         successor.require_visible_grant()?;
         Ok((verification, successor))

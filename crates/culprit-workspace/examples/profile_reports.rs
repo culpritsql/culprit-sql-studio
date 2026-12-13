@@ -71,12 +71,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 std::hint::black_box(report);
             }
             "snapshot" => {
-                let snapshot = workspace.latest_snapshot("profile")?.ok_or("no snapshot")?;
+                let snapshot = workspace.reports().latest_snapshot("profile")?.ok_or("no snapshot")?;
                 queries = snapshot.queries().len();
                 std::hint::black_box(snapshot);
             }
             "replay" => {
-                let report = workspace.analyze_file(&path)?;
+                let report = workspace.reports().analyze_file(&path)?;
                 queries = report.snapshot.queries().len();
                 assert!(report.analysis_input().notes.iter().any(|n| n.message.text() == "Retained input"));
                 std::hint::black_box(report);

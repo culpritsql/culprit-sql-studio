@@ -23,7 +23,7 @@ impl LocalSavedReport<'_> {
     pub fn report(&self) -> Result<Option<Report>> {
         let connections = self.workspace.connections();
         connections.require_current_route(&self.route)?;
-        let result = self.workspace.report_service().report_on(&self.route, None, None, None);
+        let result = self.workspace.reports().report_on(&self.route, None, None, None);
         connections.require_current_route(&self.route)?;
         result
     }
@@ -62,7 +62,7 @@ impl LocalSavedReport<'_> {
     pub fn select<T>(&self, select: impl FnOnce(ReportSelection<'_>) -> Result<T>) -> Result<Option<(Report, T)>> {
         let connections = self.workspace.connections();
         connections.require_current_route(&self.route)?;
-        let result = self.workspace.report_service().select_from_route(&self.route, None, None, select);
+        let result = self.workspace.reports().select_from_route(&self.route, None, None, select);
         connections.require_current_route(&self.route)?;
         result
     }
@@ -130,6 +130,59 @@ impl<'a> ReportSelection<'a> {
     }
 }
 
+/// Select the saved scan for one workload population and window.
+/// A missing population selects the ordinary scan, independently of native population scans.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct ReportOptions<'a> {
+    pub window_minutes: Option<u32>,
+    pub population: Option<&'a culprit_core::telemetry::NativeIdentity>,
+}
+
+impl ReportOptions<'_> {
+    pub fn window(window_minutes: Option<u32>) -> Self {
+        Self { window_minutes, population: None }
+    }
+
+    fn latest_path(self, directory: &std::path::Path) -> Result<Option<std::path::PathBuf>> {
+        let window = crate::window::validate_optional_minutes(self.window_minutes)?;
+        reports::latest_selected_summary(directory, window, self.population)?
+            .map(|summary| reports::report_path(directory, &summary.id))
+            .transpose()
+    }
+}
+
+/// A displayed scan is an exact selection. A newer report must never replace it.
+#[derive(Clone, Copy, Debug)]
+pub enum ReportTarget<'a> {
+    Latest(ReportOptions<'a>),
+    Exact(&'a str),
+}
+
+impl<'a> ReportTarget<'a> {
+    pub fn displayed(report_id: Option<&'a str>, window_minutes: Option<u32>) -> Self {
+        match report_id {
+            Some(id) => Self::Exact(id),
+            None => Self::Latest(ReportOptions::window(window_minutes)),
+        }
+    }
+}
+
+impl Default for ReportTarget<'_> {
+    fn default() -> Self {
+        Self::Latest(ReportOptions::default())
+    }
+}
+
+/// A digest compares an explicit file or the latest saved connection report with an optional baseline.
+#[derive(Clone, Copy, Debug)]
+pub struct DigestOptions<'a> {
+    pub name: Option<&'a str>,
+    pub report: Option<&'a std::path::Path>,
+    pub since: Option<&'a std::path::Path>,
+    pub top: usize,
+    pub top_queries: usize,
+}
+
 pub struct Reports<'a> {
     pub(crate) paths: &'a Paths,
     pub(crate) store: &'a crate::store::Store,
@@ -145,12 +198,8 @@ struct RouteReportInput {
 }
 
 impl Reports<'_> {
-    /// Legacy timeline resolver. Named report readers use `try_reports_dir`.
-    pub(crate) fn reports_dir(&self, name: &str) -> std::path::PathBuf {
-        self.try_reports_dir(name).unwrap_or_else(|_| self.paths.removed_reports_dir().join(".unresolved"))
-    }
-
-    pub(crate) fn try_reports_dir(&self, name: &str) -> Result<std::path::PathBuf> {
+    /// Resolve a saved connection's immutable directory or the directory for an independent replay.
+    pub fn directory(&self, name: &str) -> Result<std::path::PathBuf> {
         self.try_reports_target(name).map(|(dir, _)| dir)
     }
 
@@ -180,14 +229,9 @@ impl Reports<'_> {
 
     /// Derive fresh stamps for this saved route, including reports written before stamps were
     /// connection-scoped. Detached evidence and a missing workspace key grant no token authority.
-    fn bind_saved_input(
-        &self,
-        input: &mut analysis::Input,
-        owner: Option<&crate::store::StoredConnection>,
-        secrets: Option<&dyn crate::secrets::SecretStore>,
-    ) {
+    fn bind_saved_input(&self, input: &mut analysis::Input, owner: Option<&crate::store::StoredConnection>) {
         let ingress = owner
-            .zip(secrets)
+            .zip(self.secrets.map(Arc::as_ref))
             .and_then(|(row, store)| RedactionIngress::for_connection(&self.paths.config, store, row).ok());
         input.bind_saved_owner(ingress);
     }
@@ -196,11 +240,10 @@ impl Reports<'_> {
         &self,
         path: &std::path::Path,
         row: Option<&crate::store::StoredConnection>,
-        secrets: Option<&dyn crate::secrets::SecretStore>,
     ) -> Result<Report> {
         let (mut input, owned) = reports::load_saved_input_in(path, row, Some(self.roster))?;
         input.validate_retained_binding()?;
-        self.bind_saved_input(&mut input, row.filter(|_| owned), secrets);
+        self.bind_saved_input(&mut input, row.filter(|_| owned));
         self.replay_route_input(path, input)
     }
 
@@ -220,7 +263,7 @@ impl Reports<'_> {
     }
 
     /// Re-run the checks on a snapshot or report file, so improved checks apply to old scans and shared snapshots.
-    pub(crate) fn analyze_file(&self, path: &std::path::Path) -> Result<Report> {
+    pub fn analyze_file(&self, path: &std::path::Path) -> Result<Report> {
         analyze_file_in(path, self.roster, self.checks)
     }
 
@@ -229,54 +272,11 @@ impl Reports<'_> {
         Ok((EngineAccess::admitted(engine), CheckEngines::Admitted(self.roster).plans()))
     }
 
-    /// A saved scan with its checks run again, so a fix to a check reaches the scans saved before it: what a person
-    /// reads is what a scan taken now would say about the same data.
-    /// The newest saved report, or the newest one scanned with a window of `window_minutes` when given, read the way a
-    /// scan taken now would read the same data ([`crate::Workspace::analyze_file`]).
-    pub fn latest_report(&self, name: &str, window_minutes: Option<u32>) -> Result<Option<Report>> {
-        self.latest_report_with_secrets(name, window_minutes, self.secrets.map(|store| store.as_ref()))
-    }
-
-    pub(crate) fn latest_report_with_secrets(
-        &self,
-        name: &str,
-        window_minutes: Option<u32>,
-        secrets: Option<&dyn crate::secrets::SecretStore>,
-    ) -> Result<Option<Report>> {
+    /// Re-run the current checks on the latest saved scan for this selection.
+    pub fn latest(&self, name: &str, options: ReportOptions<'_>) -> Result<Option<Report>> {
         let (directory, row) = self.try_reports_target(name)?;
-        self.latest_saved_in(&directory, row.as_ref(), secrets, window_minutes, None)
-    }
-
-    pub(crate) fn latest_population_report(
-        &self,
-        name: &str,
-        window_minutes: Option<u32>,
-        population: Option<&culprit_core::telemetry::NativeIdentity>,
-    ) -> Result<Option<Report>> {
-        let (directory, row) = self.try_reports_target(name)?;
-        self.latest_saved_in(
-            &directory,
-            row.as_ref(),
-            self.secrets.map(|store| store.as_ref()),
-            window_minutes,
-            population,
-        )
-    }
-
-    fn latest_saved_in(
-        &self,
-        directory: &std::path::Path,
-        row: Option<&crate::store::StoredConnection>,
-        secrets: Option<&dyn crate::secrets::SecretStore>,
-        window_minutes: Option<u32>,
-        population: Option<&culprit_core::telemetry::NativeIdentity>,
-    ) -> Result<Option<Report>> {
-        let window_minutes = crate::window::validate_optional_minutes(window_minutes)?;
-        let Some(summary) = reports::latest_selected_summary(directory, window_minutes, population)? else {
-            return Ok(None);
-        };
-        let path = reports::report_path(directory, &summary.id)?;
-        self.analyze_saved_file(&path, row, secrets).map(Some)
+        let Some(path) = options.latest_path(&directory)? else { return Ok(None) };
+        self.analyze_saved_file(&path, row.as_ref()).map(Some)
     }
 
     pub(crate) fn report_on(
@@ -317,7 +317,7 @@ impl Reports<'_> {
         };
         let path = report_path_at(&directory, &route.name, selected, Some(route))?;
         let (mut input, collected, owned) = reports::load_route_input(&path, selected, route, self.roster, purpose)?;
-        self.bind_saved_input(&mut input, owned.then_some(&route.stored), self.secrets.map(|store| store.as_ref()));
+        self.bind_saved_input(&mut input, owned.then_some(&route.stored));
         if report_id.is_none()
             && (window.is_some_and(|window| {
                 input.snapshot.options.as_ref().map(|options| options.window_in_minutes()) != Some(window)
@@ -344,21 +344,19 @@ impl Reports<'_> {
         analysis::admitted(input, self.checks, self.roster, engine)
     }
 
-    pub(crate) fn select_from_latest<T>(
+    /// Select an item before processing any retained evidence unrelated to it.
+    pub fn select_from_latest<T>(
         &self,
         name: &str,
-        window_minutes: Option<u32>,
+        options: ReportOptions<'_>,
         select: impl FnOnce(ReportSelection<'_>) -> Result<T>,
     ) -> Result<Option<(Report, T)>> {
         let (directory, row) = self.try_reports_target(name)?;
-        let window_minutes = crate::window::validate_optional_minutes(window_minutes)?;
-        let Some(summary) = reports::latest_selected_summary(&directory, window_minutes, None)? else {
-            return Ok(None);
-        };
-        self.select_from_saved_file(&reports::report_path(&directory, &summary.id)?, row.as_ref(), select).map(Some)
+        let Some(path) = options.latest_path(&directory)? else { return Ok(None) };
+        self.select_from_saved_file(&path, row.as_ref(), select).map(Some)
     }
 
-    pub(crate) fn select_from_file<T>(
+    pub fn select_from_file<T>(
         &self,
         path: &std::path::Path,
         select: impl FnOnce(ReportSelection<'_>) -> Result<T>,
@@ -375,7 +373,7 @@ impl Reports<'_> {
         select: impl FnOnce(ReportSelection<'_>) -> Result<T>,
     ) -> Result<(Report, T)> {
         let (mut input, owned) = reports::load_saved_selection_input(path, row, self.roster)?;
-        self.bind_saved_input(&mut input, row.filter(|_| owned), self.secrets.map(|store| store.as_ref()));
+        self.bind_saved_input(&mut input, row.filter(|_| owned));
         self.select_from_input(path, input, select)
     }
 
@@ -415,7 +413,7 @@ impl Reports<'_> {
         Ok((report, selected))
     }
 
-    pub(crate) fn select_from_report_at<T>(
+    pub fn select_at<T>(
         &self,
         name: &str,
         report_id: &str,
@@ -462,7 +460,7 @@ impl Reports<'_> {
     }
 
     /// The newest saved snapshot for `name`, without re-parsing execution plans or re-running the check pipeline.
-    pub(crate) fn latest_snapshot(&self, name: &str) -> Result<Option<culprit_core::SnapshotDraft>> {
+    pub fn latest_snapshot(&self, name: &str) -> Result<Option<culprit_core::SnapshotDraft>> {
         let (dir, row) = self.try_reports_target(name)?;
         let Some(summary) = reports::latest_summary(&dir, None) else { return Ok(None) };
         let path = reports::report_path(&dir, &summary.id)?;
@@ -472,46 +470,26 @@ impl Reports<'_> {
         Ok(Some(snapshot))
     }
 
-    pub(crate) fn report_history(&self, name: &str) -> Result<Vec<ReportSummary>> {
-        reports::list(&self.try_reports_dir(name)?)
+    pub fn history(&self, name: &str) -> Result<Vec<ReportSummary>> {
+        reports::list(&self.directory(name)?)
     }
 
-    /// The digest of a scan: `report` (a report or snapshot file) or the connection's latest saved scan, compared with
-    /// `since` (a file) or the saved scan before it. Both are re-checked with the current checks, so a finding means
-    /// the same thing on each side. `top` caps each list; `top_queries` is how many of the heaviest queries it lists.
-    pub(crate) fn digest(
-        &self,
-        name: Option<&str>,
-        report: Option<&std::path::Path>,
-        since: Option<&std::path::Path>,
-        top: usize,
-        top_queries: usize,
-    ) -> Result<culprit_core::Digest> {
-        self.digest_with_owner(name, report, since, top, top_queries).map(|(digest, _)| digest)
+    /// Re-run the checks for both inputs before comparing findings and queries.
+    pub fn digest(&self, options: DigestOptions<'_>) -> Result<culprit_core::Digest> {
+        self.digest_with_owner(options).map(|(digest, _)| digest)
     }
 
-    /// The public digest contains copyable SQL strings. Only the current scan owns its advice,
-    /// even when the previous scan or an embedded plan was produced by a different engine.
-    pub fn digest_json(
-        &self,
-        name: Option<&str>,
-        report: Option<&std::path::Path>,
-        since: Option<&std::path::Path>,
-        top: usize,
-        top_queries: usize,
-    ) -> Result<serde_json::Value> {
-        let (digest, owner) = self.digest_with_owner(name, report, since, top, top_queries)?;
+    /// The current scan owns all copyable advice in a public digest, including mixed-engine comparisons.
+    pub fn digest_json(&self, options: DigestOptions<'_>) -> Result<serde_json::Value> {
+        let (digest, owner) = self.digest_with_owner(options)?;
         culprit_model::present_json_for_engine(&digest, owner, self.roster, culprit_model::AdviceDisclosure::Redacted)
     }
 
     fn digest_with_owner(
         &self,
-        name: Option<&str>,
-        report: Option<&std::path::Path>,
-        since: Option<&std::path::Path>,
-        top: usize,
-        top_queries: usize,
+        options: DigestOptions<'_>,
     ) -> Result<(culprit_core::Digest, culprit_core::ResolvedEngine)> {
+        let DigestOptions { name, report, since, top, top_queries } = options;
         // A digest is posted where the database's data must not go: every report it reads is checked again from its
         // redacted snapshot, so titles, headlines and details can only quote SQL the lexer has already redacted.
         let recheck = |(input, engine)| analysis::shared_in(input, self.checks, self.roster, engine);
@@ -657,16 +635,19 @@ impl Reports<'_> {
         finish(&current, digest, None)
     }
 
-    /// The index advisor's plan for a connection, from its latest saved report re-checked with the current checks (so
-    /// advice from an older report still links to today's findings).
-    pub fn index_advice(&self, name: &str) -> Result<culprit_core::IndexAdvice> {
-        let report = self.latest_report(name, None)?.ok_or_else(|| no_saved_report(name))?;
+    /// Run the advisor against the selected saved scan. Exact display selections include query previews.
+    pub fn index_advice(&self, name: &str, target: ReportTarget<'_>) -> Result<culprit_core::IndexAdvice> {
+        let report = self.selected(name, target)?.ok_or_else(|| no_saved_report(name))?;
         let (engine, plans) = self.view_scope(&report)?;
-        culprit_core::analysis::index_advice_in(&report, engine, plans)
+        let mut advice = culprit_core::analysis::index_advice_in(&report, engine, plans)?;
+        if matches!(target, ReportTarget::Exact(_)) {
+            crate::presentation::disclosure::advice_query_previews(&mut advice, engine.grammar(), |text| text.into());
+        }
+        Ok(advice)
     }
 
     /// The index advisor's plan for a report already in hand (a saved file, a fixture).
-    pub(crate) fn index_advice_for_in(&self, report: Report) -> Result<culprit_core::IndexAdvice> {
+    pub fn index_advice_for_report(&self, report: Report) -> Result<culprit_core::IndexAdvice> {
         resolve_report(&report, self.roster)?;
         let input: analysis::Input = report.into();
         let engine = self.roster.require(&input.snapshot.server.engine)?;
@@ -675,35 +656,24 @@ impl Reports<'_> {
         culprit_core::analysis::index_advice_in(&report, engine, plans)
     }
 
-    /// Advice for the exact scan displayed by a client, including its workload window. Never falls back to a
-    /// different scan; ids must belong to this connection's report directory.
-    pub(crate) fn index_advice_at(&self, name: &str, report_id: &str) -> Result<culprit_core::IndexAdvice> {
-        let report = self.report_at(name, report_id)?;
-        let (engine, plans) = self.view_scope(&report)?;
-        let mut advice = culprit_core::analysis::index_advice_in(&report, engine, plans)?;
-        crate::presentation::disclosure::advice_query_previews(&mut advice, engine.grammar(), |text| text.into());
-        Ok(advice)
-    }
-
-    pub fn report_at(&self, name: &str, report_id: &str) -> Result<Report> {
-        self.report_at_with_secrets(name, report_id, self.secrets.map(|store| store.as_ref()))
-    }
-
-    pub(crate) fn report_at_with_secrets(
-        &self,
-        name: &str,
-        report_id: &str,
-        secrets: Option<&dyn crate::secrets::SecretStore>,
-    ) -> Result<Report> {
+    /// Open exactly this connection's saved scan or return the selection error.
+    pub fn at(&self, name: &str, report_id: &str) -> Result<Report> {
         let (directory, row) = self.try_reports_target(name)?;
         let path = report_path_at(&directory, name, report_id, None)?;
-        self.analyze_saved_file(&path, row.as_ref(), secrets)
+        self.analyze_saved_file(&path, row.as_ref())
+    }
+
+    fn selected(&self, name: &str, target: ReportTarget<'_>) -> Result<Option<Report>> {
+        match target {
+            ReportTarget::Latest(options) => self.latest(name, options),
+            ReportTarget::Exact(id) => self.at(name, id).map(Some),
+        }
     }
 
     /// What differs between the latest scans of two connections: tables, columns, indexes, settings, version.
-    pub(crate) fn drift(&self, a: &str, b: &str) -> Result<Drift> {
+    pub fn drift(&self, a: &str, b: &str) -> Result<Drift> {
         let load = |name: &str| -> Result<Report> {
-            let mut report = self.latest_report(name, None)?.ok_or_else(|| no_saved_report(name))?;
+            let mut report = self.latest(name, ReportOptions::default())?.ok_or_else(|| no_saved_report(name))?;
             report.snapshot.connection = name.to_string();
             Ok(report)
         };
@@ -727,26 +697,12 @@ impl Reports<'_> {
         Ok(report)
     }
 
-    /// Where the latest scan's database time went, by wait category, with the queries behind each. `None` when the scan
-    /// recorded no waits (PostgreSQL without track_io_timing, logins that can't read wait statistics).
-    pub(crate) fn waits(&self, name: &str, window_minutes: Option<u32>) -> Result<Option<culprit_core::WaitsReport>> {
-        self.waits_for(name, window_minutes, None)
-    }
-
-    /// Where the displayed scan's database time went (`report_id` when given, otherwise `latest_report` for `window_minutes`).
-    pub(crate) fn waits_for(
-        &self,
-        name: &str,
-        window_minutes: Option<u32>,
-        report_id: Option<&str>,
-    ) -> Result<Option<culprit_core::WaitsReport>> {
-        let report = match report_id {
-            Some(id) => self.report_at(name, id)?,
-            None => self.latest_report(name, window_minutes)?.ok_or_else(|| {
-                Error::not_found(t!("engine.reporting.no_report_yet", name = name))
-                    .with_hint(t!("engine.reporting.no_report_yet_hint"))
-            })?,
-        };
+    /// Wait categories and their queries. A selected report can have no recorded waits.
+    pub fn waits(&self, name: &str, target: ReportTarget<'_>) -> Result<Option<culprit_core::WaitsReport>> {
+        let report = self.selected(name, target)?.ok_or_else(|| {
+            Error::not_found(t!("engine.reporting.no_report_yet", name = name))
+                .with_hint(t!("engine.reporting.no_report_yet_hint"))
+        })?;
         let (engine, _) = self.view_scope(&report)?;
         Ok(culprit_core::analysis::waits::explain_in(&report.snapshot, engine))
     }

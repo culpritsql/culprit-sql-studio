@@ -52,7 +52,7 @@ pub fn run<'a>(ws: &'a Workspace, args: DashboardArgs, out: &'a Out) -> crate::C
 }
 
 fn from_file(ws: &Workspace, path: &std::path::Path) -> Result<Dashboard> {
-    let report = ws.analyze_file(path)?;
+    let report = ws.reports().analyze_file(path)?;
     culprit_workspace::dashboard_report_in(&culprit_workspace::resolve_report(&report, ws.roster())?)
 }
 
@@ -313,7 +313,7 @@ mod tests {
         assert_eq!(refused.message, "No connection named 'shop.json'");
         assert_eq!(factories.load(Ordering::SeqCst), 0);
         assert_eq!(ws.connections().get("shop.json").unwrap().host, "replacement.invalid");
-        assert!(!ws.connection_reports_dir("shop.json").join("latest.json").exists());
+        assert!(!ws.reports().directory("shop.json").unwrap().join("latest.json").exists());
     }
 
     #[test]

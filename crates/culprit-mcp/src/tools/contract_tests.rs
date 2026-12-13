@@ -354,7 +354,7 @@ async fn saved_waits_projects_both_query_lists_and_rechecks_the_route() {
         }),
     );
     culprit_workspace::reports::save_for_connection(&server.ws, name, &saved).unwrap();
-    let path = server.ws.connection_reports_dir(name).join(format!("{}.json", saved.snapshot.id));
+    let path = server.ws.reports().directory(name).unwrap().join(format!("{}.json", saved.snapshot.id));
     let original_bytes = std::fs::read(&path).unwrap();
     let args = json!({"connection": name, "report_id": saved.snapshot.id}).as_object().unwrap().clone();
 
@@ -624,9 +624,9 @@ async fn saved_tools_publish_the_same_evidence_after_query_access_is_removed() {
         column.default = Some(format!("'{CANARY}'"));
         format!("{}.{}", column.schema, column.table)
     };
-    culprit_workspace::reports::save(&server.ws.connection_reports_dir("shop"), &report).unwrap();
+    culprit_workspace::reports::save(&server.ws.reports().directory("shop").unwrap(), &report).unwrap();
 
-    let saved = server.ws.latest_report("shop", None).unwrap().unwrap();
+    let saved = server.ws.reports().latest("shop", Default::default()).unwrap().unwrap();
     let finding_id = saved.findings.iter().filter(|f| f.check == "missing-index").nth(1).unwrap().id.clone();
     let public_id = "missing-index:[redacted]-2";
     let tools = [
@@ -776,10 +776,10 @@ async fn dashboard_does_not_open_the_replacement_with_a_saved_report() {
     let host = Host::new();
     assert_replacement_is_never_opened(&host, "dashboard", json!({"connection":"shop", "live":true}), |ws| {
         let report: Report = serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.report.json")).unwrap();
-        let directory = ws.connection_reports_dir("shop");
+        let directory = ws.reports().directory("shop").unwrap();
         // Seed the replacement's report outside the running tool's effect scope.
         std::thread::spawn(move || culprit_workspace::reports::save(&directory, &report).unwrap()).join().unwrap();
-        assert!(ws.latest_report("shop", None).unwrap().is_some());
+        assert!(ws.reports().latest("shop", Default::default()).unwrap().is_some());
     })
     .await;
     let workspace = &host.server.ws;
@@ -1511,7 +1511,7 @@ async fn saved_tools_refuse_a_same_engine_replacement_after_the_grant() {
         let replacement_path = server.ws.paths().reports_dir(&replacement.id);
         let original_path = server.ws.paths().reports_dir(&original_id);
         let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/mssql-demo.report.json");
-        let report = server.ws.analyze_file(&fixture).unwrap();
+        let report = server.ws.reports().analyze_file(&fixture).unwrap();
         reports::save(&replacement_path, &report).unwrap();
 
         let workspace = server.ws.clone();
@@ -1815,7 +1815,7 @@ async fn corrupt_store_does_not_disclose_a_path_or_publish_a_mark() {
     server.ws.set_agent_access("shop", AgentAccess::Stats).unwrap();
     let healthy = std::fs::read_to_string(&file).unwrap();
     let duplicate = format!("{healthy}\n{}", healthy.replace("[connections.shop]", "[connections.other]"));
-    let report_dir = server.ws.connection_reports_dir("shop");
+    let report_dir = server.ws.reports().directory("shop").unwrap();
     server.mark_probe = Some(std::sync::Arc::new(move |after_write| {
         std::fs::write(&file, if after_write { &healthy } else { &duplicate }).unwrap();
     }));
@@ -1832,7 +1832,7 @@ async fn round_three_mark_owner_settles_after_cancel_or_drop() {
             let host = Host::new();
             let mut server = host.standard_server_with_warehouse();
             add_shop(&server);
-            let dir = server.ws.connection_reports_dir("shop");
+            let dir = server.ws.reports().directory("shop").unwrap();
             std::fs::create_dir_all(&dir).unwrap();
             let lock = culprit_admission::durable_fs::create_file(&dir.join("marks.json.lock")).unwrap();
             if !committed {
@@ -2099,7 +2099,7 @@ async fn list_connections_publishes_all_rows_from_one_final_grant_snapshot() {
             let mut report: Report = serde_json::from_str(fixture).unwrap();
             report.summary.headline = title.into();
             report.summary.headline_message = None;
-            reports::save(&original.ws.connection_reports_dir(alias), &report).unwrap();
+            reports::save(&original.ws.reports().directory(alias).unwrap(), &report).unwrap();
         }
         original.ws.set_agent_access("shop", AgentAccess::Off).unwrap();
         let ws = Arc::new(Workspace::open_in(original.ws.paths().config.clone(), Arc::new(roster)));
@@ -2193,7 +2193,7 @@ async fn lint_sql_rejects_replaced_retargeted_or_revoked_rows_before_publication
         add_shop(&server);
         server.ws.set_agent_access("shop", AgentAccess::Query).unwrap();
         let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/mssql-demo.report.json");
-        let report = server.ws.analyze_file(&fixture).unwrap();
+        let report = server.ws.reports().analyze_file(&fixture).unwrap();
         reports::save_for_connection(&server.ws, "shop", &report).unwrap();
         let ws = server.ws.clone();
         let mut row = Store::new(ws.paths()).get("shop").unwrap();

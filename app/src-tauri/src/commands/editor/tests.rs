@@ -169,7 +169,7 @@ async fn offline_lint_uses_the_saved_snapshot_owner_to_render_copyable_sql() {
 
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/postgres-demo.json");
     let report = culprit_workspace::reading::open_in(&path, workspace.roster()).unwrap();
-    culprit_workspace::reports::save(&workspace.connection_reports_dir("offline"), &report).unwrap();
+    culprit_workspace::reports::save(&workspace.reports().directory("offline").unwrap(), &report).unwrap();
     let findings = lint().await.unwrap().0;
     assert!(
         findings

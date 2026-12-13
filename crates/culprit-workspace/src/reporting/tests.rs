@@ -74,8 +74,10 @@ fn default_digest_keeps_its_anchor_and_baseline_across_interleaved_selected_scan
     let store = crate::store::Store::new(&paths);
     let roster = Arc::new(culprit_portable_roster::builtin_roster());
     let service = Reports { paths: &paths, store: &store, roster: &roster, checks: &[], secrets: Some(&secrets) };
-    let latest = service.latest_report("shop", None).unwrap().unwrap();
-    let digest = service.digest(Some("shop"), None, None, 5, 5).unwrap();
+    let latest = service.latest("shop", Default::default()).unwrap().unwrap();
+    let digest = service
+        .digest(crate::DigestOptions { name: Some("shop"), report: None, since: None, top: 5, top_queries: 5 })
+        .unwrap();
     assert_eq!(latest.snapshot.taken_at, "2026-11-01T12:00:00Z");
     assert_eq!(digest.taken_at, latest.snapshot.taken_at);
     assert_eq!(digest.since.unwrap().taken_at, "2026-11-01T10:00:00Z");
@@ -91,10 +93,14 @@ fn selected_reports_need_an_explicit_file_when_no_default_digest_exists() {
     let store = crate::store::Store::new(&paths);
     let roster = Arc::new(culprit_portable_roster::builtin_roster());
     let service = Reports { paths: &paths, store: &store, roster: &roster, checks: &[], secrets: Some(&secrets) };
-    assert!(service.latest_report("shop", None).unwrap().is_none());
-    let error = service.digest(Some("shop"), None, None, 5, 5).unwrap_err();
+    assert!(service.latest("shop", Default::default()).unwrap().is_none());
+    let error = service
+        .digest(crate::DigestOptions { name: Some("shop"), report: None, since: None, top: 5, top_queries: 5 })
+        .unwrap_err();
     assert_eq!(error.code, culprit_core::ErrorCode::NotFound);
-    let explicit = service.digest(Some("shop"), Some(&path), None, 5, 5).unwrap();
+    let explicit = service
+        .digest(crate::DigestOptions { name: Some("shop"), report: Some(&path), since: None, top: 5, top_queries: 5 })
+        .unwrap();
     assert_eq!(explicit.taken_at, report.snapshot.taken_at);
     // The test file carries a deliberately unrelated key. Derive the expected selector from this
     // workspace and directory, independently of any identity metadata supplied by the file.
@@ -122,7 +128,15 @@ fn malformed_current_digest_input_wins_over_a_missing_baseline() {
     std::fs::write(&malformed, "{").unwrap();
 
     let expected = reports::load_analysis_input(&malformed).err().unwrap();
-    let actual = service.digest(None, Some(&malformed), Some(&missing), 5, 5).unwrap_err();
+    let actual = service
+        .digest(crate::DigestOptions {
+            name: None,
+            report: Some(&malformed),
+            since: Some(&missing),
+            top: 5,
+            top_queries: 5,
+        })
+        .unwrap_err();
     assert_eq!((actual.code, actual.message, actual.hint), (expected.code, expected.message, expected.hint));
 }
 
@@ -140,7 +154,15 @@ fn explicit_baseline_decode_wins_over_the_excluded_digest_owner() {
 
     for since in [&missing, &malformed] {
         let expected = read_digest(since).unwrap_err();
-        let actual = service.digest(None, Some(&path), Some(since), 5, 5).unwrap_err();
+        let actual = service
+            .digest(crate::DigestOptions {
+                name: None,
+                report: Some(&path),
+                since: Some(since),
+                top: 5,
+                top_queries: 5,
+            })
+            .unwrap_err();
         assert_eq!((actual.code, actual.message, actual.hint), (expected.code, expected.message, expected.hint));
     }
 }
@@ -156,12 +178,25 @@ fn public_digest_replays_only_scoped_selectors_and_never_renders_imported_fields
     let scan = home.path().join("scan.json");
     std::fs::write(&scan, include_bytes!("../../../../fixtures/pg-demo.report.json")).unwrap();
     let prior = home.path().join("previous-digest.json");
-    let current = service.digest_json(None, Some(&scan), None, 100, 5).unwrap();
+    let current = service
+        .digest_json(crate::DigestOptions { name: None, report: Some(&scan), since: None, top: 100, top_queries: 5 })
+        .unwrap();
     let compare = |baseline: &serde_json::Value| {
         std::fs::write(&prior, serde_json::to_vec(baseline).unwrap()).unwrap();
-        service.digest_json(None, Some(&scan), Some(&prior), 100, 5)
+        service.digest_json(crate::DigestOptions {
+            name: None,
+            report: Some(&scan),
+            since: Some(&prior),
+            top: 100,
+            top_queries: 5,
+        })
     };
-    let wire = serde_json::to_value(service.digest(None, Some(&scan), None, 100, 5).unwrap()).unwrap();
+    let wire = serde_json::to_value(
+        service
+            .digest(crate::DigestOptions { name: None, report: Some(&scan), since: None, top: 100, top_queries: 5 })
+            .unwrap(),
+    )
+    .unwrap();
     assert!(wire["top"].as_array().unwrap().iter().any(|row| row["detail"]["fix"]["sql"].is_object()));
     assert!(current["top"].as_array().unwrap().iter().any(|row| row["detail"]["fix"]["sql"].is_string()));
     // A counter source cannot compare an observation to itself. Replay both forms of the
@@ -172,7 +207,9 @@ fn public_digest_replays_only_scoped_selectors_and_never_renders_imported_fields
     next.id = observed.format("%Y%m%dT%H%M%SZ").to_string();
     next.taken_at = observed.to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
     std::fs::write(&scan, serde_json::to_vec(&next).unwrap()).unwrap();
-    let expected = service.digest_json(None, Some(&scan), None, 100, 5).unwrap();
+    let expected = service
+        .digest_json(crate::DigestOptions { name: None, report: Some(&scan), since: None, top: 100, top_queries: 5 })
+        .unwrap();
     for prior in [&current, &wire] {
         let replay = compare(prior).unwrap();
         assert_eq!(replay["since"]["taken_at"], current["taken_at"]);
@@ -222,7 +259,9 @@ fn digest_masks_database_qualifiers_and_keeps_each_index_and_query_link() {
     std::fs::write(&path, include_bytes!("../../../../fixtures/mysql-demo.json")).unwrap();
     for key in [None, Some(&secrets)] {
         let service = Reports { paths: &paths, store: &store, roster: &roster, checks: &[], secrets: key };
-        let digest = service.digest(None, Some(&path), None, 100, 20).unwrap();
+        let digest = service
+            .digest(crate::DigestOptions { name: None, report: Some(&path), since: None, top: 100, top_queries: 20 })
+            .unwrap();
         let ids = digest.findings.iter().map(|row| row.id.as_str()).collect::<std::collections::BTreeSet<_>>();
         assert_eq!(ids.len(), digest.findings.len());
         assert!(digest.top.iter().all(|row| ids.contains(row.id.as_str())));
@@ -255,20 +294,43 @@ fn digest_comparison_rejects_malformed_evidence_and_unadmitted_owners_without_ec
     let roster = Arc::new(culprit_portable_roster::builtin_subset(&[engine_ids::MSSQL]).unwrap());
     let service = Reports { paths: &paths, store: &store, roster: &roster, checks: &[], secrets: None };
     let prior = home.path().join("previous-digest.json");
-    let digest = serde_json::to_value(service.digest(None, Some(&path), None, 100, 5).unwrap()).unwrap();
+    let digest = serde_json::to_value(
+        service
+            .digest(crate::DigestOptions { name: None, report: Some(&path), since: None, top: 100, top_queries: 5 })
+            .unwrap(),
+    )
+    .unwrap();
     assert!(digest["findings"].as_array().unwrap().len() >= 2);
     let marker = "PRIVATE_imported_digest_input";
     for field in ["/taken_at", "/findings/0/id", "/findings/0/severity", "/counts/high", "/identity/engine"] {
         let mut malformed = digest.clone();
         *malformed.pointer_mut(field).unwrap() = marker.into();
         std::fs::write(&prior, serde_json::to_vec(&malformed).unwrap()).unwrap();
-        let err = service.digest(None, Some(&path), Some(&prior), 5, 5).unwrap_err();
+        let err = service
+            .digest(crate::DigestOptions {
+                name: None,
+                report: Some(&path),
+                since: Some(&prior),
+                top: 5,
+                top_queries: 5,
+            })
+            .unwrap_err();
         assert!(!serde_json::to_string(&err).unwrap().contains(marker), "{field}");
     }
     let mut duplicate = digest;
     duplicate["findings"][1]["id"] = duplicate["findings"][0]["id"].clone();
     std::fs::write(&prior, serde_json::to_vec(&duplicate).unwrap()).unwrap();
-    assert!(service.digest(None, Some(&path), Some(&prior), 5, 5).is_err());
+    assert!(
+        service
+            .digest(crate::DigestOptions {
+                name: None,
+                report: Some(&path),
+                since: Some(&prior),
+                top: 5,
+                top_queries: 5
+            })
+            .is_err()
+    );
 }
 
 #[test]
@@ -318,9 +380,11 @@ fn report_views_and_digest_refuse_an_excluded_owner() {
     let service = Reports { paths: &paths, store: &store, roster: &roster, checks: &[], secrets: None };
     for error in [
         resolve_report(&report, &roster).err().unwrap(),
-        service.index_advice_for_in(report.clone()).unwrap_err(),
+        service.index_advice_for_report(report.clone()).unwrap_err(),
         crate::reading::open_in(&path, &roster).unwrap_err(),
-        service.digest(None, Some(&path), None, 5, 5).unwrap_err(),
+        service
+            .digest(crate::DigestOptions { name: None, report: Some(&path), since: None, top: 5, top_queries: 5 })
+            .unwrap_err(),
         crate::drift_reports_in(&report, &report, &roster).unwrap_err(),
     ] {
         assert_eq!(error.code, culprit_core::ErrorCode::InvalidInput);
@@ -368,7 +432,9 @@ fn digest_preserves_single_report_redacted_output() {
     let input = detached_digest_input(&path);
     let expected_report = fixture_shared(input);
     let expected = fixture_digest_details(&expected_report, fixture_digest(&expected_report, None, 5, 5));
-    let scoped = service.digest(None, Some(&path), None, 5, 5).unwrap();
+    let scoped = service
+        .digest(crate::DigestOptions { name: None, report: Some(&path), since: None, top: 5, top_queries: 5 })
+        .unwrap();
     assert_eq!(serde_json::to_string(&scoped).unwrap(), serde_json::to_string(&expected).unwrap());
 }
 
@@ -400,13 +466,13 @@ fn digest_preserves_plan_owner_priority_after_structural_preflight() {
     let sqlite = Arc::new(culprit_portable_roster::builtin_subset(&[engine_ids::SQLITE]).unwrap());
     let full = Arc::new(culprit_portable_roster::builtin_roster());
     let digest = |roster| {
-        Reports { paths: &paths, store: &store, roster, checks: &[], secrets: None }.digest(
-            None,
-            Some(&path),
-            None,
-            5,
-            5,
-        )
+        Reports { paths: &paths, store: &store, roster, checks: &[], secrets: None }.digest(crate::DigestOptions {
+            name: None,
+            report: Some(&path),
+            since: None,
+            top: 5,
+            top_queries: 5,
+        })
     };
     std::fs::write(&path, serde_json::to_vec(&snapshot).unwrap()).unwrap();
     let error = digest(&sqlite).unwrap_err();
@@ -455,7 +521,9 @@ fn digest_with_a_prior_report_or_digest_preserves_details_and_plan_wording() {
     let (owner, roster) = fixture_scope(&input.snapshot);
     let report = analysis::admitted_shared(input, redacted, &[], roster, owner).unwrap();
     let expected = fixture_digest_details(&report, fixture_digest(&report, Some(&prior), top, top_queries));
-    let actual = service.digest(None, Some(&path), Some(&prior_path), top, top_queries).unwrap();
+    let actual = service
+        .digest(crate::DigestOptions { name: None, report: Some(&path), since: Some(&prior_path), top, top_queries })
+        .unwrap();
     assert_eq!(serde_json::to_vec(&actual).unwrap(), serde_json::to_vec(&expected).unwrap());
     assert!(
         actual
@@ -477,7 +545,15 @@ fn digest_with_a_prior_report_or_digest_preserves_details_and_plan_wording() {
     let expected =
         culprit_core::analysis::digest_since_in(&report, &prior_digest, top, top_queries, engine, plans).unwrap();
     let expected = fixture_digest_details(&report, expected);
-    let actual = service.digest(None, Some(&path), Some(&prior_digest_path), top, top_queries).unwrap();
+    let actual = service
+        .digest(crate::DigestOptions {
+            name: None,
+            report: Some(&path),
+            since: Some(&prior_digest_path),
+            top,
+            top_queries,
+        })
+        .unwrap();
     assert_eq!(serde_json::to_vec(&actual).unwrap(), serde_json::to_vec(&expected).unwrap());
 }
 
@@ -1023,9 +1099,10 @@ fn duplicate_saved_id_blocks_named_report_readers_and_history() {
     std::fs::create_dir_all(&paths.config).unwrap();
     std::fs::write(&cfg, format!("{good}[connections.other]\n{row}")).unwrap();
     let results = [
-        service.latest_report("shop", None).map(drop),
-        service.report_at("shop", &report.snapshot.id).map(drop),
-        service.report_history("shop").map(drop),
+        service.latest("shop", Default::default()).map(drop),
+        service.at("shop", &report.snapshot.id).map(drop),
+        service.history("shop").map(drop),
+        service.directory("shop").map(drop),
     ];
     assert!(
         results
@@ -1033,7 +1110,8 @@ fn duplicate_saved_id_blocks_named_report_readers_and_history() {
             .all(|result| result.is_err_and(|error| error.code == culprit_core::ErrorCode::InvalidInput))
     );
     std::fs::write(&cfg, good).unwrap();
-    assert!(service.latest_report("shop", None).unwrap().is_some());
-    assert!(service.report_at("shop", &report.snapshot.id).is_ok());
-    assert_eq!(service.report_history("shop").unwrap().len(), 1);
+    assert!(service.latest("shop", Default::default()).unwrap().is_some());
+    assert!(service.at("shop", &report.snapshot.id).is_ok());
+    assert_eq!(service.history("shop").unwrap().len(), 1);
+    assert_eq!(service.directory("shop").unwrap(), paths.reports_dir("shop"));
 }

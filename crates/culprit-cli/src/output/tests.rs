@@ -43,7 +43,7 @@ async fn provisioned_scan_and_verify_publish_the_real_file_query_log_without_lit
     let queries = published["snapshot"]["workload"]["queries"].as_array().unwrap();
     assert_eq!(queries.len(), 1);
     assert_eq!(disclosure_probe::violation(&published.to_string()), None);
-    let verification = workspace.verify("local", &[]).await.unwrap();
+    let verification = workspace.verify("local", Default::default()).await.unwrap();
     let args = crate::share_cmd::VerifyArgs { connection: "local".into(), ids: vec![], no_redact: false };
     let body = crate::share_cmd::verification_json_body(&verification, &args);
     assert_eq!(disclosure_probe::violation(&serde_json::to_string(&body).unwrap()), None);

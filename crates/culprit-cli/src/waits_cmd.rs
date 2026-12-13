@@ -73,16 +73,17 @@ fn read_report(ws: &Workspace, args: &WaitsArgs, out: &Out) -> Result<u8> {
 }
 
 fn from_file(ws: &Workspace, path: &Path, out: &Out) -> Result<u8> {
-    let report = ws.analyze_file(path)?;
+    let report = ws.reports().analyze_file(path)?;
     print_snapshot(&report.snapshot.connection, &culprit_workspace::resolve_report(&report, ws.roster())?, out)?;
     Ok(0)
 }
 
 fn from_connection(ws: &Workspace, connection: &str, window: Option<u32>, out: &Out) -> Result<u8> {
-    let report = ws.latest_report(connection, window)?.ok_or_else(|| {
-        Error::not_found(t!("engine.reporting.no_report_yet", name = connection))
-            .with_hint(t!("engine.reporting.no_report_yet_hint"))
-    })?;
+    let report =
+        ws.reports().latest(connection, culprit_workspace::ReportOptions::window(window))?.ok_or_else(|| {
+            Error::not_found(t!("engine.reporting.no_report_yet", name = connection))
+                .with_hint(t!("engine.reporting.no_report_yet_hint"))
+        })?;
     print_snapshot(connection, &culprit_workspace::resolve_report(&report, ws.roster())?, out)?;
     Ok(0)
 }

@@ -26,7 +26,7 @@ async fn selected_native_node_original_survives_real_cli_save_offline_replay_and
     assert_eq!(nodes.populations[1].source_state, culprit_core::SourceState::Partial);
     assert_eq!(nodes.context.as_ref().unwrap().native().unwrap().partition, source.partition);
     assert!(view.groups.is_empty());
-    let path = workspace.connection_reports_dir("local-evidence").join(format!("{}.json", report.snapshot.id));
+    let path = workspace.reports().directory("local-evidence").unwrap().join(format!("{}.json", report.snapshot.id));
     let offline = Workspace::open_in(
         fixture.directory.parent().unwrap().join("offline"),
         std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
@@ -42,7 +42,7 @@ async fn selected_native_node_original_survives_real_cli_save_offline_replay_and
         .unwrap(),
     )
     .unwrap();
-    let saved = offline.analyze_file(&path).unwrap();
+    let saved = offline.reports().analyze_file(&path).unwrap();
     assert_eq!(&culprit_core::facts::mssql::numa_nodes(&saved.snapshot)[0], original);
     assert_eq!(
         serde_json::to_value(saved.sections.numa_nodes()).unwrap(),
