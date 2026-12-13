@@ -181,8 +181,24 @@ impl DiagnosticEpisode {
         if !self.accepts_source_read_result(intent, source) {
             return Err(culprit_model::locate_error!(invalid()));
         }
-        let originals = SourceReadOriginals { focus, original_source, original, source, capture, rows };
-        let answer = match focus.question {
+        let answer = focus.answer_from_originals(original_source, original, source, capture, rows)?;
+        self.transition_source_read(focus, SourceReadStageState::Answered { answer: Box::new(answer) })
+    }
+}
+
+impl SourceReadFocus {
+    /// Live completion and replay use the same interpretation of a complete result.
+    /// The caller authenticates the basis and preserves each selected row's native ordinal.
+    pub(crate) fn answer_from_originals(
+        &self,
+        original_source: &CollectionDescription,
+        original: &ExportedRecord,
+        source: &CollectionDescription,
+        capture: &DiagnosticCaptureRef,
+        rows: &[(&DiagnosticEvidenceRef, &ExportedRecord)],
+    ) -> Result<SourceReadAnswer> {
+        let originals = SourceReadOriginals { focus: self, original_source, original, source, capture, rows };
+        Ok(match self.question {
             SourceReadQuestion::Mssql(question) => {
                 SourceReadAnswer::Mssql(MssqlAnswer::from_originals(question, &originals)?)
             }
@@ -192,7 +208,7 @@ impl DiagnosticEpisode {
             }
             SourceReadQuestion::ReadableSecondaryRecovery => {
                 SourceReadAnswer::ReadableSecondaryRecovery(Box::new(ReadableSecondaryRecoveryAnswer::from_originals(
-                    focus,
+                    self,
                     original_source,
                     original,
                     source,
@@ -200,8 +216,7 @@ impl DiagnosticEpisode {
                     rows,
                 )?))
             }
-        };
-        self.transition_source_read(focus, SourceReadStageState::Answered { answer: Box::new(answer) })
+        })
     }
 }
 

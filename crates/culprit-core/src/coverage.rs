@@ -393,60 +393,21 @@ pub mod source_id {
         CLICKHOUSE_PART_MINUTES,
     ];
 
-    /// Coverage that the framework can add independently of the source engine.
-    pub const ARCHIVE_FRAMEWORK_SOURCES: [&str; 2] = [QUERY_LOG, SHARED_RESOURCE_DETAILS];
+    pub use culprit_protocol::scan_sources::ARCHIVE_FRAMEWORK_SOURCES;
 
-    macro_rules! archive_sources {
-        ($($source:expr),* $(,)?) => {{
-            const OWNED: &[&str] = &[$($source),*];
-            const COUNT: usize = OWNED.len() + $crate::source_id::ARCHIVE_FRAMEWORK_SOURCES.len();
-            const SOURCES: [&str; COUNT] = $crate::source_id::ordered_archive_sources(OWNED);
-            &SOURCES
+    // Bind one owner's catalog to the saved order without allocating or doing
+    // string lookups on every replay.
+    macro_rules! bind_scan_sources {
+        ($catalog:path) => {{
+            use culprit_protocol::scan_sources::{ArchiveSources, ScanSources};
+            const DECLARED: ScanSources<ArchiveSources> = $catalog;
+            const ORDERED: [&str; DECLARED.archive.count()] = DECLARED.archive.ordered($crate::source_id::ALL);
+            const BOUND: ScanSources<&[&str]> =
+                ScanSources { archive: &ORDERED, retained_plans: DECLARED.retained_plans, optional: DECLARED.optional };
+            &BOUND
         }};
     }
-    pub(crate) use archive_sources;
-
-    /// Preserve canonical source order when adding framework sources to an owner's declaration.
-    pub(crate) const fn ordered_archive_sources<const N: usize>(owned: &[&'static str]) -> [&'static str; N] {
-        let mut sources = [""; N];
-        let mut index = 0;
-        let mut next = 0;
-        while index < ALL.len() {
-            let source = ALL[index];
-            if contains_id(owned, source) || contains_id(&ARCHIVE_FRAMEWORK_SOURCES, source) {
-                sources[next] = source;
-                next += 1;
-            }
-            index += 1;
-        }
-        assert!(next == N, "archive sources must be distinct canonical IDs");
-        sources
-    }
-
-    const fn contains_id(sources: &[&str], source: &str) -> bool {
-        let mut index = 0;
-        while index < sources.len() {
-            if same_id(sources[index].as_bytes(), source.as_bytes()) {
-                return true;
-            }
-            index += 1;
-        }
-        false
-    }
-
-    const fn same_id(left: &[u8], right: &[u8]) -> bool {
-        if left.len() != right.len() {
-            return false;
-        }
-        let mut index = 0;
-        while index < left.len() {
-            if left[index] != right[index] {
-                return false;
-            }
-            index += 1;
-        }
-        true
-    }
+    pub(crate) use bind_scan_sources;
 }
 
 impl crate::SnapshotDraft {

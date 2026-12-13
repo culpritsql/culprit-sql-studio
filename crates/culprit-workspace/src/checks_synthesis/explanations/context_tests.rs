@@ -363,6 +363,25 @@ async fn completed_tempdb_answer_retains_only_its_exact_checked_native_requests_
 }
 
 #[tokio::test]
+async fn a_full_task_roster_cannot_back_an_answer_that_omits_a_checked_request_or_changes_coverage() {
+    let (basis, result, episode, answer) = temporary(SourceState::Collected).await;
+    assert_eq!(answer.checked_task_context_count, 2);
+    let mut omitted = answer.clone();
+    omitted.checked_task_context_count -= 1;
+    omitted.checked_task_contexts.pop();
+    let mut partial = answer;
+    partial.source_state = SourceState::Partial;
+    for (index, forged) in [omitted, partial].into_iter().enumerate() {
+        assert!(forged.is_valid(), "the mismatch requires the independently reopened result");
+        let revisions = history(answered(episode.clone(), forged), 860_011 + index as u64).await;
+        assert!(
+            project(&[&revisions, &basis, &result], vec![]).is_err(),
+            "a self-consistent saved claim must agree with the complete original roster"
+        );
+    }
+}
+
+#[tokio::test]
 async fn tempdb_answer_cannot_promote_an_unchecked_or_missing_request_by_asserting_a_checked_row_reference() {
     let (basis, result, episode, mut answer) = temporary(SourceState::Partial).await;
     let original = result.verified_original().unwrap();

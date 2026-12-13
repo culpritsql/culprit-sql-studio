@@ -1,5 +1,6 @@
 use crate::DocdbRead;
 use culprit_model::{Capability, Source};
+use culprit_protocol::scan_sources::{ArchiveSources, OptionalSources, ScanSources};
 pub const TABLES: Source = Source {
     name: "tables",
     reads: culprit_model::key!("provider.yugabyte.source.tables"),
@@ -50,6 +51,20 @@ pub const ALL: &[Source] = &[
     SETTINGS,
     INDEX_USAGE,
 ];
+
+pub const SCAN_SOURCES: ScanSources<ArchiveSources> = ScanSources {
+    archive: ArchiveSources { scan: ALL, independent: &[], additional: &[] },
+    retained_plans: None,
+    optional: OptionalSources {
+        request_memory: &[Source::CURRENT_REQUEST_MEMORY.name],
+        session_memory: &[],
+        page_wait_targets: &[],
+        task_space: &[],
+        memory_failures: &[],
+        native_failures: &[],
+        shared_resources: &[Source::SHARED_RESOURCE_DETAILS.name],
+    },
+};
 
 #[cfg(test)]
 mod archive_sources_tests {

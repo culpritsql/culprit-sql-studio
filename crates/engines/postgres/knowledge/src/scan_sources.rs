@@ -5,6 +5,7 @@
 
 use crate::{PostgresRead, family::FamilyRead};
 use culprit_model::{Capability, Source};
+use culprit_protocol::scan_sources::{ArchiveSources, OptionalSources, ScanSources};
 pub const MULTIXACTS: Source = PostgresRead::Freeze.source();
 pub const ARCHIVER: Source = PostgresRead::Archiver.source();
 pub const SUBSCRIPTION_ERRORS: Source = Source {
@@ -119,3 +120,21 @@ pub const ALL: &[Source] = &[
     SESSIONS,
     REPLICATION,
 ];
+
+pub const SCAN_SOURCES: ScanSources<ArchiveSources> = ScanSources {
+    archive: ArchiveSources {
+        scan: ALL,
+        independent: &[],
+        additional: &[culprit_protocol::READABLE_SECONDARY_RECOVERY_SOURCE],
+    },
+    retained_plans: None,
+    optional: OptionalSources {
+        request_memory: &[Source::CURRENT_REQUEST_MEMORY.name],
+        session_memory: &[],
+        page_wait_targets: &[],
+        task_space: &[],
+        memory_failures: &[],
+        native_failures: &[JOBS.name, JOB_RUNS.name, CONTINUOUS_AGGREGATES.name],
+        shared_resources: &[SHARED_MEMORY_ALLOCATIONS.name],
+    },
+};

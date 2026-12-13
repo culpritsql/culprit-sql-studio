@@ -33,7 +33,7 @@ fn archive_source_declarations_cover_the_historical_list_in_order() {
     );
     let mut union = BTreeSet::new();
     for owner in culprit_portable_roster::builtin_roster().engines() {
-        let sources = culprit_core::native_spec(owner).archive_placeholder_sources();
+        let sources = culprit_core::native_spec(owner).scan_sources().archive;
         assert!(source_id::ARCHIVE_FRAMEWORK_SOURCES.iter().all(|source| sources.contains(source)));
         let in_order: Vec<_> = historical.iter().copied().filter(|id| sources.contains(id)).collect();
         assert_eq!(sources, in_order, "{owner:?}");

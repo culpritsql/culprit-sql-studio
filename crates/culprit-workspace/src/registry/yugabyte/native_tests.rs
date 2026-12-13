@@ -342,7 +342,8 @@ fn archive_sources_match_provider_coverage() {
     let roster = culprit_portable_roster::builtin_roster();
     let owner = roster.require(&culprit_portable_roster::engine_ids::YUGABYTE).unwrap();
     let declared = culprit_core::native_spec(owner)
-        .archive_placeholder_sources()
+        .scan_sources()
+        .archive
         .iter()
         .copied()
         .collect::<std::collections::BTreeSet<_>>();

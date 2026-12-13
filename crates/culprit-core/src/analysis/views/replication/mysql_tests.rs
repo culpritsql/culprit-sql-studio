@@ -1,6 +1,5 @@
-use super::{
-    ReplicationCondition, ReplicationEntry, ReplicationFact, ReplicationObservation, native_entry, with_sample,
-};
+use super::{ReplicationCondition, ReplicationFact, ReplicationObservation, tests::native_entry, with_sample};
+use culprit_model::replication::ReplicationEntry;
 use culprit_model::{
     NativeActivityIdentity,
     identity::NativeIdentity,

@@ -129,7 +129,7 @@ impl SharedDetail {
             }
             Self::Replication(item) => {
                 let mut coverage =
-                    DetailCoverage::titled(&item.title, crate::analysis::replication::REPORT_TITLE, saved)?
+                    DetailCoverage::titled(&item.title, culprit_checks::views::replication::REPORT_TITLE, saved)?
                         .measured(item.observed_rows);
                 coverage.outcomes(&item.sources)?;
                 Ok(coverage)

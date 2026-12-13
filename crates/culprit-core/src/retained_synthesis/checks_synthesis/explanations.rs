@@ -41,6 +41,9 @@ impl<'a> IncidentExplanations<'a> {
     }
 
     pub fn for_episode_in(&self, episode: &DiagnosticEpisode, roster: &Roster) -> Result<Explanation> {
+        for (focus, answer) in source_answers::answered_stages(episode) {
+            source_answers::verify_answer(&self.originals, focus, answer)?;
+        }
         self.validate_selection(episode)?;
         // Job history and commit context may read beyond the report and the first basis.
         admit_originals_in(self.originals.all(), roster)?;
@@ -88,8 +91,7 @@ impl<'a> IncidentExplanations<'a> {
             }
         }
         self.originals.resolve(&episode.first)?;
-        for (focus, answer) in source_answers::selected(episode) {
-            source_answers::has_original(&self.originals, focus, answer)?;
+        for (_, answer) in source_answers::selected(episode) {
             for reference in answer.references() {
                 self.originals.resolve(reference)?;
             }

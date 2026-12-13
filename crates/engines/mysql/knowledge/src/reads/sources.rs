@@ -1,6 +1,7 @@
 //! Source names and capabilities at the interactive scan boundary.
 
 use culprit_model::{Capability, Source};
+use culprit_protocol::scan_sources::{ArchiveSources, OptionalSources, ScanSources};
 
 pub const CURRENT_REQUEST_WORK: Source = Source {
     name: "mysql-current-request-work",
@@ -186,4 +187,19 @@ pub const GALERA: Source = Source {
     name: super::GALERA_SOURCE,
     reads: culprit_model::catalog_key!("provider.mysql.source.galera"),
     delivers: &[],
+};
+
+/// The cluster report carries its own coverage.
+pub const SCAN_SOURCES: ScanSources<ArchiveSources> = ScanSources {
+    archive: ArchiveSources { scan: ALL, independent: &[GALERA.name], additional: &[] },
+    retained_plans: None,
+    optional: OptionalSources {
+        request_memory: &[Source::CURRENT_REQUEST_MEMORY.name],
+        session_memory: &[SESSION_MEMORY.name],
+        page_wait_targets: &[],
+        task_space: &[],
+        memory_failures: &[],
+        native_failures: &[NATIVE_FAILURES.name, SCHEDULED_EVENTS.name],
+        shared_resources: &[Source::SHARED_RESOURCE_DETAILS.name],
+    },
 };

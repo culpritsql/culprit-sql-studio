@@ -8,7 +8,11 @@ use culprit_model::{MeasurementScope, format, t};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use culprit_model::replication::{ReplicationCondition, ReplicationEntry, ReplicationField, ReplicationFieldGroup};
+use culprit_model::native_counters::{MeasurementValue, NativeCounterSet};
+use culprit_model::replication::{
+    NativeReplicationSample, ReplicationCondition, ReplicationEntry, ReplicationField, ReplicationFieldGroup,
+    ReplicationReference,
+};
 
 /// A member report's display contract. The owner selects its public fields for both surfaces.
 pub struct MemberReportView<'a> {
@@ -82,45 +86,48 @@ impl Details {
             verify: t!("view.replication.verify"),
         }
     }
-}
-
-pub struct NativeSample<'a> {
-    pub source: &'a str,
-    pub scope: MeasurementScope,
-    pub properties: &'a BTreeMap<String, String>,
-    pub counter: &'a dyn Fn(&str) -> Option<NativeScalar<'a>>,
-}
-
-pub enum NativeScalar<'a> {
-    Integer(&'a str),
-    Real(f64),
-}
-
-impl NativeScalar<'_> {
-    pub fn integer(&self) -> Option<u64> {
-        match self {
-            Self::Integer(value) => value.parse().ok(),
-            Self::Real(_) => None,
+    pub fn into_entry(
+        self,
+        reference: ReplicationReference,
+        session: Option<&NativeReplicationSample>,
+    ) -> ReplicationEntry {
+        ReplicationEntry {
+            reference,
+            scope: self.scope,
+            conditions: self.conditions,
+            title: self.title,
+            explanation: self.explanation,
+            fields: self.fields,
+            groups: self.groups,
+            investigation: self.investigation,
+            verify: self.verify,
+            session: session.and_then(|sample| sample.session.clone()),
+            unresolved_session_id: session.and_then(|sample| sample.unresolved_session_id.clone()),
         }
     }
 }
 
-pub fn property<'a>(sample: &NativeSample<'a>, key: &str) -> Option<&'a str> {
-    sample.properties.get(key).map(String::as_str)
+pub struct NativeSample<'a> {
+    pub source: &'a str,
+    pub measurements: &'a NativeCounterSet,
 }
 
-pub fn measurement<'a>(sample: &NativeSample<'a>, key: &str) -> Option<NativeScalar<'a>> {
-    (sample.counter)(key)
+pub fn property<'a>(sample: &NativeSample<'a>, key: &str) -> Option<&'a str> {
+    sample.measurements.properties.get(key).map(String::as_str)
+}
+
+pub fn measurement<'a>(sample: &NativeSample<'a>, key: &str) -> Option<&'a MeasurementValue> {
+    sample.measurements.counters.iter().find(|counter| counter.key == key).map(|counter| &counter.value)
 }
 
 pub fn native<T: Display>(key: &str, label: String, value: Option<T>) -> ReplicationField {
     ReplicationField { key: key.into(), label, value: value.map(|value| value.to_string()) }
 }
 
-pub fn counter(key: &str, label: String, value: Option<NativeScalar<'_>>) -> ReplicationField {
+pub fn counter(key: &str, label: String, value: Option<&MeasurementValue>) -> ReplicationField {
     let value = value.map(|value| match value {
-        NativeScalar::Integer(value) => format::digits(value.to_owned()),
-        NativeScalar::Real(value) => format::digits(value.to_string()),
+        MeasurementValue::Integer(value) => format::digits(value.to_owned()),
+        MeasurementValue::Real(value) => format::digits(value.to_string()),
     });
     ReplicationField { key: key.into(), label, value }
 }

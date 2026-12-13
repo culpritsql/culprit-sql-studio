@@ -9,25 +9,6 @@ use culprit_yugabyte_portable as portable;
 
 pub(super) struct Yugabyte;
 
-const ARCHIVE_PLACEHOLDERS: &[&str] = crate::source_id::archive_sources![
-    culprit_model::coverage::sources::TABLES,
-    culprit_model::coverage::sources::INDEXES,
-    culprit_model::coverage::sources::COLUMNS,
-    culprit_model::coverage::sources::FOREIGN_KEYS,
-    crate::source_id::SIZES,
-    culprit_model::coverage::sources::TABLE_STORAGE,
-    crate::source_id::CONSTRAINTS,
-    crate::source_id::DOCDB_EPOCHS,
-    crate::source_id::DOCDB_INDEX_USAGE,
-    crate::source_id::DOCDB_PLAN_HISTORY,
-    crate::source_id::DOCDB_ACTIVITY_HISTORY,
-    crate::source_id::DOCDB_TERMINATIONS,
-    crate::source_id::DOCDB_NODE_RESOURCES,
-    culprit_model::coverage::sources::WORKLOAD,
-    culprit_model::coverage::sources::QUERY_COSTS,
-    culprit_model::coverage::sources::SETTINGS,
-];
-
 pub(crate) static ANALYSIS_POLICY: culprit_check_kit::engine_policy::EngineAnalysisPolicy =
     culprit_check_kit::engine_policy::EngineAnalysisPolicy {
         id: &portable::ID,
@@ -95,21 +76,8 @@ impl NativeEngineSpec for Yugabyte {
         Some(&culprit_yugabyte_portable::PROFILE)
     }
 
-    fn archive_placeholder_sources(&self) -> &'static [&'static str] {
-        ARCHIVE_PLACEHOLDERS
-    }
-    fn snapshot_opt_in_sources(&self, opt_in: crate::SnapshotOptIn) -> &'static [&'static str] {
-        use crate::{SnapshotOptIn::*, source_id};
-
-        match opt_in {
-            SharedResources => &[source_id::SHARED_RESOURCE_DETAILS],
-            RequestMemory => &[source_id::CURRENT_REQUEST_MEMORY],
-            SessionMemory => &[],
-            PageWaitTargets => &[],
-            TaskSpace => &[],
-            MemoryFailures => &[],
-            NativeFailures => &[],
-        }
+    fn scan_sources(&self) -> &'static culprit_protocol::scan_sources::ScanSources<&'static [&'static str]> {
+        crate::source_id::bind_scan_sources!(culprit_yugabyte_knowledge::scan_sources::SCAN_SOURCES)
     }
 
     fn editor_catalog_queries(&self) -> Option<culprit_protocol::editor::EditorCatalogQueries> {
