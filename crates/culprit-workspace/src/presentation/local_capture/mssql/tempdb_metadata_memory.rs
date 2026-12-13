@@ -15,7 +15,7 @@ pub(super) fn value(analysis: &LocalSnapshotAnalysis, report: &TempdbMetadataMem
         &report.title,
         &report.summary,
         Some(report.source_state),
-        &None,
+        None,
         &report.limitations,
         report.entries.len(),
         entries,

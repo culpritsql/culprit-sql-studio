@@ -13,7 +13,7 @@ use ts_rs::TS;
 #[engine_owners(api = culprit_model)]
 pub struct TaskSpaceReport {
     pub source_state: Option<SourceState>,
-    pub source_reason: Option<String>,
+    pub source_reason: Option<ReportText>,
     pub title: ReportText,
     pub summary: ReportText,
     pub limitations: Vec<ReportText>,

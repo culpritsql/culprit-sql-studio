@@ -55,7 +55,8 @@ pub fn explain(read: &ConfiguredLogRateRead, read_complete: bool) -> Result<Conf
         } else {
             t!("view.configured_log_rates.summary.unavailable")
         },
-        source_reason: (state == SourceState::Unavailable).then(|| t!("view.configured_log_rates.unavailable")),
+        source_reason: (state == SourceState::Unavailable)
+            .then(|| culprit_model::message!("view.configured_log_rates.unavailable").into()),
         limitations,
         entries,
     })

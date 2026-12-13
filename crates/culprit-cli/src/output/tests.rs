@@ -1537,7 +1537,7 @@ fn redacted_report_masks_summary_identities_nested_operational_fields_and_snapsh
     // Nested task_space canaries.
     r.put_native_fixture(culprit_core::NativeDetail::TaskSpace(Box::new(TaskSpaceReport {
         source_state: Some(SourceState::Collected),
-        source_reason: Some("CANARY_TS_SOURCE_REASON".into()),
+        source_reason: Some(culprit_model::i18n::ReportText::display_only("CANARY_TS_SOURCE_REASON")),
         title: culprit_model::i18n::ReportText::display_only("CANARY_TS_TITLE"),
         summary: culprit_model::i18n::ReportText::display_only("CANARY_TS_SUMMARY"),
         limitations: vec![culprit_model::i18n::ReportText::display_only("CANARY_TS_LIMITATION")],
@@ -1577,7 +1577,7 @@ fn redacted_report_masks_summary_identities_nested_operational_fields_and_snapsh
     // Nested page_waits canaries (task_address, resource.native, blocking contexts & owners).
     r.put_native_fixture(culprit_core::NativeDetail::PageWaits(Box::new(PageWaitReport {
         source_state: Some(SourceState::Collected),
-        source_reason: Some("CANARY_PW_SOURCE_REASON".into()),
+        source_reason: Some(culprit_model::i18n::ReportText::display_only("CANARY_PW_SOURCE_REASON")),
         title: "CANARY_PW_TITLE".into(),
         summary: "CANARY_PW_SUMMARY".into(),
         recorded_incident: None,
