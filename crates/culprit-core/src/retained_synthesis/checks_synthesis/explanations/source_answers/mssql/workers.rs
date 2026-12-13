@@ -10,6 +10,7 @@ use culprit_model::plan::{DefinitionPayload, PayloadUnavailable};
 use culprit_mssql::request_work::workers::WorkerContributionKind;
 use culprit_mssql::request_work::workers::report::MAX_PRESENTED_WORKER_ACTORS;
 use culprit_mssql::source_read::workers::WorkerStarvationAnswer;
+use culprit_protocol::synthesis_output_budget::incident_queries::deduplicate;
 
 pub fn append(
     originals: &[&dyn OriginalProjection<NativeProjection>],
@@ -45,8 +46,8 @@ pub fn append(
     append_affected(point, answer, explanation)?;
     append_contributors(point, answer, explanation)?;
     append_blocking_owners(point, answer, explanation)?;
-    explanation.affected = super::super::super::super::incidents::distinct(std::mem::take(&mut explanation.affected))?;
-    explanation.culprits = super::super::super::super::incidents::distinct(std::mem::take(&mut explanation.culprits))?;
+    deduplicate(&mut explanation.affected)?;
+    deduplicate(&mut explanation.culprits)?;
     Ok(())
 }
 

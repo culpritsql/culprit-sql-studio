@@ -2,11 +2,12 @@
 use super::{
     ActivityWaitOwner, Actors, BlockingReport, DefinitionPayload, DerivedCaller, DerivedCausalRole,
     DerivedCausalRoleKind, DerivedQueryIdentity, OriginalProjection, PayloadUnavailable, Result, TelemetryRecord,
-    actor, incidents, invalid, queries,
+    actor, invalid, queries,
 };
 use crate::evidence::NativeProjection;
 use culprit_model::ActivityKey;
 use culprit_model::locate_error;
+use culprit_protocol::synthesis_output_budget::incident_queries::deduplicate;
 
 pub(super) fn blocking(original: &dyn OriginalProjection<NativeProjection>, report: &BlockingReport) -> Result<Actors> {
     let Some((_, result)) = original.source().observation.focused_blocking_result() else {
@@ -55,8 +56,8 @@ pub(super) fn blocking(original: &dyn OriginalProjection<NativeProjection>, repo
             }
         }
     }
-    actors.culprits = incidents::distinct(actors.culprits)?;
-    actors.candidates = incidents::distinct(actors.candidates)?;
+    deduplicate(&mut actors.culprits)?;
+    deduplicate(&mut actors.candidates)?;
     Ok(actors)
 }
 pub(super) fn already_qualified_gate(actors: &Actors, owner: &ActivityWaitOwner) -> bool {

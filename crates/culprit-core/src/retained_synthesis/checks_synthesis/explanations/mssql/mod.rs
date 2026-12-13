@@ -30,6 +30,7 @@ use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::reports::page_waits::PageWaitTargetKind;
 use culprit_mssql_portable::reports::task_space::{TaskSpaceExplanation, TaskSpaceReport};
 use culprit_protocol::DiagnosticEvidenceRef;
+use culprit_protocol::synthesis_output_budget::incident_queries::deduplicate;
 pub(super) mod agent_steps;
 
 pub fn request_memory(
@@ -94,8 +95,8 @@ pub fn request_memory(
         }
         explanation.candidates.push(queries::from_qualified_request(request, evidence));
     }
-    explanation.candidates = super::super::incidents::distinct(explanation.candidates)?;
-    explanation.culprits = super::super::incidents::distinct(explanation.culprits)?;
+    deduplicate(&mut explanation.candidates)?;
+    deduplicate(&mut explanation.culprits)?;
     Ok(explanation)
 }
 
@@ -225,7 +226,7 @@ pub fn writers(
             explanation.candidates.push(candidate);
         }
     }
-    explanation.candidates = super::super::incidents::distinct(explanation.candidates)?;
+    deduplicate(&mut explanation.candidates)?;
     Ok(explanation)
 }
 
@@ -301,8 +302,8 @@ pub fn holders(original: &dyn OriginalProjection<NativeProjection>, position: us
             explanation.candidates.push(candidate);
         }
     }
-    explanation.candidates = super::super::incidents::distinct(explanation.candidates)?;
-    explanation.culprits = super::super::incidents::distinct(explanation.culprits)?;
+    deduplicate(&mut explanation.candidates)?;
+    deduplicate(&mut explanation.culprits)?;
     Ok(explanation)
 }
 
