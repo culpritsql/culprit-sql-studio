@@ -11,8 +11,7 @@ use crate::{
     evidence::EvidenceCapture,
     retained_synthesis::{collected_evidence::analyze_window_with_in, incident_history},
     telemetry::{
-        CollectionDescription, DiagnosticRevision, ExportedRecord, NativeRange, SourceObservation, TelemetryCollection,
-        TelemetryRecord,
+        CollectionDescription, DiagnosticRevision, ExportedRecord, NativeRange, TelemetryCollection, TelemetryRecord,
     },
 };
 use culprit_evidence::reader_contract::archive::{
@@ -22,8 +21,7 @@ use culprit_model::{ResolvedEngine, Result, Roster, error_detail::DeliveryProble
 use culprit_plans::{PlanReadError, PlanScope, PlanSource};
 use culprit_portable_roster::BuiltinPlan as Plan;
 use culprit_protocol::{
-    DefinitionReference, DiagnosticAncestryReference, DiagnosticEvidenceRef, PublishedResourceCoverage,
-    PublishedResourceWindow, SourcePartition, WindowNativeClock,
+    DefinitionReference, DiagnosticAncestryReference, DiagnosticEvidenceRef, PublishedResourceWindow, SourcePartition,
     derived_diagnosis::DerivedDiagnosisDescription,
     reports::incident_history_report::{IncidentHistoryEntry, IncidentHistoryProvenance, IncidentHistoryReport},
 };
@@ -36,27 +34,6 @@ impl ArchiveSource for CollectionDescription {
     fn partition(&self) -> &SourcePartition {
         &self.partition
     }
-    fn snapshot_or_activity_bounds(&self) -> Option<(&str, &str)> {
-        if let Some(snapshot) = self.observation.snapshot() {
-            Some((&snapshot.observed_from, &snapshot.observed_until))
-        } else {
-            self.observation
-                .activity()
-                .map(|activity| (activity.observed_from.as_str(), activity.observed_until.as_str()))
-        }
-    }
-    fn coverage(&self) -> PublishedResourceCoverage {
-        if let Some(snapshot) = self.observation.snapshot() {
-            PublishedResourceCoverage::Snapshot { sources: snapshot.sources.clone() }
-        } else if let Some(activity) = self.observation.activity() {
-            PublishedResourceCoverage::Activity { coverage: activity.coverage.clone() }
-        } else {
-            PublishedResourceCoverage::Unknown
-        }
-    }
-    fn native_clock(&self) -> WindowNativeClock {
-        self.observation.envelope().native_clock()
-    }
     fn companion_primary(&self) -> Option<culprit_protocol::WarehousePrimary> {
         if self
             .observation
@@ -66,15 +43,6 @@ impl ArchiveSource for CollectionDescription {
             return Some(culprit_protocol::WarehousePrimary::MaintenanceProgress);
         }
         self.mssql_companion_primary()
-    }
-    fn is_query_history(&self) -> bool {
-        self.query_history().is_some()
-    }
-    fn diagnosis(&self) -> Option<&DerivedDiagnosisDescription> {
-        match &self.observation {
-            SourceObservation::DerivedDiagnosis(description) => Some(description),
-            _ => None,
-        }
     }
 }
 

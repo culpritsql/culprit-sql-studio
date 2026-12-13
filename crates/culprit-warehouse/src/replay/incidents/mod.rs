@@ -1,5 +1,6 @@
 //! Database/time is candidate discovery only. Every relationship comes from an authenticated immutable receipt.
 use super::{ArchiveDomain, EvidenceService, EvidenceSession, capacity, integrity as invalid};
+use culprit_evidence::analytical::publication::PublishedSource;
 use culprit_evidence::delivery::contract::Contract;
 use culprit_evidence::delivery::evidence::range_id_for;
 use culprit_evidence::{
@@ -12,10 +13,7 @@ use culprit_evidence::{
     reader_contract::{
         WarehouseArtifactsTask, WarehouseIncidentReader, WarehouseIncidentTask, WarehouseResourcesTask,
         WarehouseWindowTask,
-        archive::{
-            AnalysisContext, ArchiveSource, ArchivedIncident, ArchivedRow, EvidenceRelationship, IncidentReport,
-            WindowReport,
-        },
+        archive::{AnalysisContext, ArchivedIncident, ArchivedRow, EvidenceRelationship, IncidentReport, WindowReport},
     },
 };
 use culprit_model::{
@@ -384,7 +382,7 @@ impl<'a, D: ArchiveDomain> Assembly<'a, D> {
         let Some(ArchivedRow::Incident(incident)) = D::published(&record.row().record) else {
             return Err(invalid());
         };
-        let description = capture.source().diagnosis().ok_or_else(invalid)?;
+        let description = capture.source().observation_envelope().diagnosis().ok_or_else(invalid)?;
         if incident.database() != Some(&hint.database)
             || incident.revision_reference() != &hint.original
             || incident.entry().revision_id != hint.revision_id

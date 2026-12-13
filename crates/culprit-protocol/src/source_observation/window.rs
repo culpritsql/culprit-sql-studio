@@ -1,8 +1,23 @@
 //! Distinguish the period a history covers from the clock of a current observation.
 use super::SourceObservationEnvelope;
-use crate::WindowNativeClock;
+use crate::{PublishedResourceCoverage, WindowNativeClock, derived_diagnosis::DerivedDiagnosisDescription};
 
 impl<'a, Dataset, Scope> SourceObservationEnvelope<'a, Dataset, Scope> {
+    pub fn resource_coverage(&self) -> PublishedResourceCoverage {
+        match self {
+            Self::StateSnapshot(snapshot) => PublishedResourceCoverage::Snapshot { sources: snapshot.sources.clone() },
+            Self::Activity(activity) => PublishedResourceCoverage::Activity { coverage: activity.coverage.clone() },
+            _ => PublishedResourceCoverage::Unknown,
+        }
+    }
+
+    pub fn diagnosis(&self) -> Option<&'a DerivedDiagnosisDescription> {
+        match self {
+            Self::DerivedDiagnosis(description) => Some(description),
+            _ => None,
+        }
+    }
+
     fn history_bounds(&self) -> Option<(&'a str, &'a str)> {
         match self {
             Self::QueryHistory(history) => Some((&history.interval.from, &history.interval.until)),

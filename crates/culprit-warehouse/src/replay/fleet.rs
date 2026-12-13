@@ -10,6 +10,7 @@ use culprit_evidence::analytical::evidence::EvidenceReadBudget;
 use culprit_evidence::analytical::evidence::FleetResourceQuery;
 use culprit_evidence::analytical::evidence::PublishedResourceHint;
 use culprit_evidence::analytical::evidence::resource_namespace_id;
+use culprit_evidence::analytical::publication::PublishedSource;
 use culprit_evidence::delivery::recovery::RecoveryRead;
 use culprit_evidence::delivery::recovery::reopen;
 use culprit_evidence::reader_contract::{FleetReadFailure, FleetRequestTask};
@@ -179,7 +180,7 @@ async fn evaluate_fleet<D: ArchiveDomain>(
             .filter(|bytes| *bytes > 0)
             .ok_or_else(capacity)?;
         fence.check()?;
-        let original = if range.manifest().source.diagnosis().is_some() {
+        let original = if range.manifest().source.observation_envelope().diagnosis().is_some() {
             let families =
                 [EvidenceFamily::DerivedIncidents, EvidenceFamily::DerivedFindings, EvidenceFamily::DerivedChanges];
             let capture = service.reader.read_capture(&range, &families, step_budget, None).await?;
@@ -192,7 +193,7 @@ async fn evaluate_fleet<D: ArchiveDomain>(
             if !capture.is_read_complete() {
                 gaps.push(WarehouseFleetGap::IncompleteDerivedAnalysis);
             }
-            if capture.source().diagnosis().is_none() {
+            if capture.source().observation_envelope().diagnosis().is_none() {
                 return Err(FleetReadFailure::Reader(invalid()));
             }
             FleetOriginal::Derived(capture)
@@ -274,7 +275,7 @@ fn project_derived<D: ArchiveDomain>(
 ) -> Result<WarehouseFleetRow> {
     let source = capture.source();
     let database = target::<D>(source)?.database().ok_or_else(invalid)?;
-    let description = capture.source().diagnosis().ok_or_else(invalid)?;
+    let description = capture.source().observation_envelope().diagnosis().ok_or_else(invalid)?;
 
     let mut episode_heads: BTreeMap<(&str, u32), (&IncidentHistoryEntry, u64)> = BTreeMap::new();
     let mut high_findings = 0u32;
