@@ -1,16 +1,31 @@
-//! Bind the selected configuration originals to the installed native history evaluator.
-use super::{DerivedChange, EngineAccess, OutputBudget, Result, RetainedAccess};
-use crate::evidence::NativeProjection;
-use culprit_evidence::original_projection::settings::Comparison;
-use culprit_protocol::{IncidentDatabaseSelector, derived_diagnosis::DerivedDiagnosisDescription};
+//! Bind the selected configuration and job originals to the installed native interpreters.
+use super::{EngineAccess, Result, RetainedAccess, SourceObservation, TelemetryRecord};
+use crate::{JobExecutionIdentity, evidence::NativeProjection};
+use culprit_evidence::original_projection::{
+    OriginalProjection,
+    changes::{ChangeRows, JobChanges},
+    settings::Comparison,
+};
+use culprit_protocol::IncidentDatabaseSelector;
 
-pub(super) fn project_in(
+pub(super) fn jobs(
+    primary: &dyn OriginalProjection<NativeProjection>,
+) -> Result<Option<JobChanges<'_, TelemetryRecord, JobExecutionIdentity>>> {
+    if !matches!(&primary.source().observation, SourceObservation::Snapshot { header: None, scope: Some(scope), .. } if scope.is_jobs_scope())
+    {
+        return Ok(None);
+    }
+    let read = crate::retained_synthesis::collected_resources::jobs::from_original(primary)?;
+    let projection = culprit_core::analysis::jobs::execution_projection(&read)?;
+    Ok(Some(JobChanges::from_primary(primary, projection)))
+}
+
+pub(super) fn settings(
     comparison: Comparison<'_, NativeProjection>,
-    description: &DerivedDiagnosisDescription,
     pipeline: &dyn crate::retained_synthesis::report_parts::ReportPartsBuilder,
     engine: RetainedAccess<'_>,
-    budget: &mut OutputBudget,
-) -> Result<Vec<DerivedChange>> {
+    rows: &mut ChangeRows<'_, JobExecutionIdentity>,
+) -> Result<()> {
     let (previous, before, observed_after) = comparison.before();
     let (current, after, observed_until) = comparison.after();
     let roster = engine.roster();
@@ -29,24 +44,10 @@ pub(super) fn project_in(
         roster,
     )?;
     let database = current.identity.as_ref().map(IncidentDatabaseSelector::from_route).transpose()?;
-    let mut output = Vec::new();
     let owner = engine.owner();
     let access = EngineAccess::admitted(owner);
     access.require_owner(previous.server.engine.clone())?;
     access.require_owner(current.server.engine.clone())?;
     let changes = culprit_core::analysis::history_diff::diff_in(Some(&previous), &current, vec![], access);
-    for change in changes {
-        let inputs = comparison.references(change.object.as_deref())?;
-        let mut row = DerivedChange {
-            analysis_id: description.analysis_id.clone(),
-            database: database.clone(),
-            display: description.display.clone(),
-            change,
-            inputs,
-        };
-        row.redact_for_grammar(owner.grammar());
-        budget.admit(&row)?;
-        output.push(row);
-    }
-    Ok(output)
+    rows.settings(&comparison, database.as_ref(), changes)
 }

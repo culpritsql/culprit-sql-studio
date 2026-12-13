@@ -1,18 +1,15 @@
 //! Indexed, authenticated endpoints yield replayable replication changes. No source connection is involved.
 use super::{
-    ChangeEvent, DerivedChange, EventKind, EventSource, LocalizedText, OriginalProjection, OutputBudget,
-    ReplicationHistory, ReplicationReadings, Result, RetainedAccess, capacity, invalid, replication_scope_complete,
-    replication_trend_context,
+    ChangeEvent, EventKind, EventSource, LocalizedText, OriginalProjection, ReplicationHistory, ReplicationReadings,
+    Result, capacity, invalid, replication_scope_complete, replication_trend_context,
 };
 use crate::evidence::NativeProjection;
+use culprit_evidence::original_projection::changes::ChangeRows;
 use culprit_model::locate_error;
 use culprit_model::t;
 use culprit_model::{plan::digest, time::canonical_time};
 use culprit_protocol::replication_pressure::ReplicationMeasurement;
-use culprit_protocol::{
-    NativeReadContext,
-    derived_diagnosis::{DerivedChangeEvaluation, DerivedDiagnosisDescription},
-};
+use culprit_protocol::{NativeReadContext, derived_diagnosis::DerivedChangeEvaluation};
 
 pub(super) struct ReplicationComparison<'a> {
     before: &'a dyn OriginalProjection<NativeProjection>,
@@ -46,15 +43,9 @@ impl<'a> ReplicationComparison<'a> {
             observed_until: canonical_time(&self.later.observed_until)?,
         })
     }
-    pub fn project(
-        &self,
-        description: &DerivedDiagnosisDescription,
-        engine: RetainedAccess<'_>,
-        budget: &mut OutputBudget,
-    ) -> Result<Vec<DerivedChange>> {
+    pub fn project(&self, rows: &mut ChangeRows<'_, crate::JobExecutionIdentity>) -> Result<()> {
         let before = gauges(self.before)?;
         let after = gauges(self.after)?;
-        let mut output = Vec::new();
         for (key, sample) in after.iter() {
             let Some(earlier) = before.get(key) else { continue };
             if !key.gauge.observed_growth(earlier.value, sample.value) {
@@ -62,7 +53,7 @@ impl<'a> ReplicationComparison<'a> {
             }
             let subject =
                 if sample.subject.is_empty() { t!("incident.native.channel.default") } else { sample.subject.clone() };
-            let refs = vec![self.before.reference(earlier.row)?, self.after.reference(sample.row)?];
+            let refs = [self.before.reference(earlier.row)?, self.after.reference(sample.row)?];
             let event_key = digest(
                 &serde_json::to_vec(&(refs[0].key()?, refs[1].key()?, key.gauge))
                     .map_err(|_| locate_error!(invalid()))?,
@@ -76,19 +67,9 @@ impl<'a> ReplicationComparison<'a> {
             );
             event.after = Some(canonical_time(&self.earlier.observed_from)?);
             event.detail = Some(LocalizedText::new(key.gauge.verification()));
-            let mut change = DerivedChange {
-                analysis_id: description.analysis_id.clone(),
-                display: description.display.clone(),
-                // All supported gauges belong to an instance, member or channel, including captures routed via a database.
-                database: None,
-                change: event,
-                inputs: refs,
-            };
-            change.redact_for_grammar(engine.owner().grammar());
-            budget.admit(&change)?;
-            output.push(change);
+            rows.replication(event, refs)?;
         }
-        Ok(output)
+        Ok(())
     }
 }
 fn complete(original: &dyn OriginalProjection<NativeProjection>) -> bool {
