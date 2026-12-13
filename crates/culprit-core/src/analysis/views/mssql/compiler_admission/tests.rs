@@ -120,6 +120,38 @@ fn an_exact_affected_request_is_retained_with_partial_source_coverage_and_never_
 }
 
 #[test]
+fn a_compiler_report_cannot_borrow_a_foreign_clock_or_an_unrelated_empty_source() {
+    let mut raw = snapshot();
+    let context = NativeReadContext {
+        target: DatabaseIdentity::server(
+            culprit_portable_roster::engine_ids::POSTGRES,
+            "app",
+            "synthetic.invalid",
+            5432,
+            None,
+        )
+        .into(),
+        partition: SourcePartition::Target,
+        observed_from: "2020-01-01T00:00:00Z".into(),
+        observed_until: "2020-01-01T00:00:01Z".into(),
+        database_writable: None,
+    };
+    assert!(context.is_valid());
+    raw.context = Some(context);
+    assert!(explain(&raw, None).is_err());
+    raw.context = None;
+    raw.observations.clear();
+    let mut coverage = SourceOutcome {
+        source: culprit_model::SourceId::parse(&raw.source).unwrap(),
+        state: SourceState::Empty,
+        reason: None,
+    };
+    assert!(explain(&raw, Some(&coverage)).is_ok());
+    coverage.source = culprit_model::SourceId::parse(crate::source_id::TASK_SPACE).unwrap();
+    assert!(explain(&raw, Some(&coverage)).is_err());
+}
+
+#[test]
 fn invalid_schema_or_source_outcomes_withhold_the_explanation_but_not_the_original_facts() {
     let original = snapshot();
     for state in [SourceState::Empty, SourceState::Unavailable, SourceState::NotApplicable] {
