@@ -178,7 +178,7 @@ impl<N: RequestSession, L: ActivityLock> PageWaitWriterFocus<RequestPoint<N, L>>
         }
         let waiter = self.waiter.participant();
         let origin = waiter.request_origin();
-        let wait = MappedWait::new(origin, &self.page, &self.waiter.resource, self.address, &self.target, None)?;
+        let wait = MappedWait::new(waiter, &self.page, &self.waiter.resource, self.address, &self.target, None)?;
         PageWaitWriterRequest::valid_roster(&waiter.parent, origin, &self.candidates)
             .then_some(WriterSelection { wait, candidates: &self.candidates })
     }

@@ -129,10 +129,15 @@ impl MssqlDiagnosticSignal {
                 statement_identity.is_valid()
                     && parent.is_valid()
                     && page.is_valid()
-                    && parent.capture != page.capture
                     && matches!(&parent.native_key, NativeRecordIdentity::Activity(original) if original == key)
                     && page.stream == TelemetryStream::OperationalSamples
-                    && crate::request_work::page_waits::matches_page_receipt(page, key, &task.resource, Some(task))
+                    && crate::request_work::page_waits::matches_page_receipt(
+                        parent,
+                        page,
+                        key,
+                        &task.resource,
+                        Some(task),
+                    )
                     && task.is_valid()
                     && task.resource.kind == WaitResourceKind::MemoryPage
                     && task.matches_activity_key(key)

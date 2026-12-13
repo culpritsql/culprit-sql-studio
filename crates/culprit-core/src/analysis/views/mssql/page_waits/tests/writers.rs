@@ -3,7 +3,6 @@ use super::{
     PageWaitWriterObservation, SourceState, WaitResourceKind, observation, source, t,
 };
 use culprit_model::{
-    CaptureIdentity, CaptureRevision,
     identity::{NativeIdentity, SessionLifecycle, SharedResourceIdentity, SharedResourceKind},
     plan::{DefinitionPayload, PayloadUnavailable, digest},
 };
@@ -14,34 +13,10 @@ use culprit_mssql::request_work::page_waits::{
     writers::{MssqlPageWriteAccess, MssqlPageWritePlanProof, PageWriteOperation, PageWriterTargetState},
 };
 use culprit_mssql_portable::reports::page_writers::PageWriterRelation;
-use culprit_protocol::{
-    DiagnosticEvidenceRef, NativeReadContext, NativeRecordIdentity, REPRESENTATION_VERSION, SourcePartition,
-    TelemetryStream, batch_id,
-};
+use culprit_protocol::{NativeReadContext, NativeRecordIdentity, SourcePartition};
 mod insert_hotspot;
 
-fn reference(key: NativeRecordIdentity, stream: TelemetryStream, ordinal: u32) -> DiagnosticEvidenceRef {
-    let capture = CaptureIdentity {
-        observation_id: "original-writer-frame".into(),
-        revision: Some(CaptureRevision {
-            outbox_id: "writer-view-fixture".into(),
-            owner_epoch: "1".into(),
-            sequence: "1".into(),
-        }),
-    };
-    DiagnosticEvidenceRef {
-        batch_id: batch_id(&capture.observation_id, stream).unwrap(),
-        capture,
-        manifest_sha256: digest(b"manifest"),
-        source_scope_id: digest(b"source-scope"),
-        stream,
-        native_key: key,
-        record_id: digest(&ordinal.to_be_bytes()),
-        payload_sha256: digest(b"payload"),
-        representation_version: REPRESENTATION_VERSION,
-        row_ordinal: ordinal,
-    }
-}
+use crate::test_support::captures::page_investigation_reference;
 pub(super) fn fixture() -> (PageWaitWriterFocus, NativeReadContext, PageWaitWriterObservation) {
     let mut page = observation("61", WaitResourceKind::MemoryPage);
     page.request.statement_identity = page.statement_identity.clone();
@@ -63,11 +38,7 @@ pub(super) fn fixture() -> (PageWaitWriterFocus, NativeReadContext, PageWaitWrit
         epoch: Some("native-epoch".into()),
     };
     let participant = ActivityRequestFocus {
-        parent: reference(
-            NativeRecordIdentity::Activity(page.request.key.clone()),
-            TelemetryStream::ActivityObservations,
-            0,
-        ),
+        parent: page_investigation_reference(NativeRecordIdentity::Activity(page.request.key.clone()), 0),
         target: culprit_model::identity::DatabaseIdentity::server(
             culprit_portable_roster::engine_ids::MSSQL,
             "shop",
@@ -98,19 +69,14 @@ pub(super) fn fixture() -> (PageWaitWriterFocus, NativeReadContext, PageWaitWrit
         )
     };
     let selected = PageWaitWriterRequest {
-        parent: reference(
-            NativeRecordIdentity::Activity(request.key.clone()),
-            TelemetryStream::ActivityObservations,
-            1,
-        ),
+        parent: page_investigation_reference(NativeRecordIdentity::Activity(request.key.clone()), 1),
         key: request.key.clone(),
         statement_identity: request.statement_identity.clone().unwrap(),
     };
     let focus = PageWaitWriterFocus {
         waiter: ActivityWaitFocus { participant, resource: page.resource.clone() },
-        page: reference(
+        page: page_investigation_reference(
             NativeRecordIdentity::Operational { source: page.source.clone(), key: page.key().unwrap() },
-            TelemetryStream::OperationalSamples,
             0,
         ),
         address: page.observed_address.unwrap(),

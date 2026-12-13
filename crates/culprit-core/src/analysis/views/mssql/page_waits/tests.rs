@@ -47,7 +47,7 @@ pub(crate) fn observation(session: &str, kind: WaitResourceKind) -> PageWaitObse
     })).unwrap();
     let row = PageWaitObservation {
         task_wait: None,
-        source: "native page observations".into(),
+        source: crate::source_id::PAGE_WAIT_TARGETS.into(),
         observed_from: "2026-11-13T10:00:00.1Z".into(),
         observed_until: "2026-11-13T10:00:00.9Z".into(),
         request,
@@ -101,7 +101,7 @@ pub(crate) fn observation(session: &str, kind: WaitResourceKind) -> PageWaitObse
 }
 fn source(state: SourceState) -> SourceOutcome {
     SourceOutcome {
-        source: culprit_model::SourceId::parse("native page observations").expect("a valid source identifier"),
+        source: culprit_model::SourceId::parse(crate::source_id::PAGE_WAIT_TARGETS).expect("a valid source identifier"),
         state,
         reason: None,
     }
