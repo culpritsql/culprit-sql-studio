@@ -1,8 +1,9 @@
 //! One source-owned catalog selects existing native readers and declares their bounded construction envelopes.
 use super::{
-    activity, blocking, events, galera, group_replication, paged::Recipe, progress, runtime_distributions,
-    settings_profile, thread_pool,
+    activity, blocking, events, galera, group_replication, progress, runtime_distributions, settings_profile,
+    thread_pool,
 };
+use crate::paged_capture::MysqlSnapshotKind;
 use crate::read_request::{ReadDeclaration, ReadKind};
 use crate::reads::{
     acquire::{native_failures, session_memory},
@@ -22,7 +23,7 @@ impl ReadKind {
             Self::Instance(InstanceRead::NativeFailures) => native_failures::bounded_budget,
             Self::Jobs => crate::jobs::event_budget,
             Self::Instance(InstanceRead::SessionMemory) => session_memory::bounded_budget,
-            Self::Snapshot(Recipe::Settings) => settings_profile::bounded_budget,
+            Self::Snapshot(MysqlSnapshotKind::Settings) => settings_profile::bounded_budget,
             Self::Instance(InstanceRead::GroupReplication) => group_replication::bounded_budget,
             Self::Instance(InstanceRead::ThreadPool) => thread_pool::bounded_budget,
             Self::Instance(InstanceRead::Galera) => galera::bounded_budget,
@@ -85,17 +86,20 @@ const REGISTRATIONS: &[Registration] = &[
     Registration { version: 2, ..Registration::baseline("mysql.deadlock-history", ReadKind::DeadlockHistory) },
     Registration {
         version: 2,
-        ..Registration::baseline("mysql.statement-counters", ReadKind::Snapshot(Recipe::Statements))
+        ..Registration::baseline("mysql.statement-counters", ReadKind::Snapshot(MysqlSnapshotKind::StatementCounters))
     },
     Registration {
         version: 5,
-        ..Registration::baseline(
-            "mysql.operational",
-            ReadKind::Snapshot(Recipe::Operational(native::operational::Kind::Status)),
-        )
+        ..Registration::baseline("mysql.operational", ReadKind::Snapshot(MysqlSnapshotKind::Operational))
     },
-    Registration { version: 2, ..Registration::baseline("mysql.replication", ReadKind::Snapshot(Recipe::Replication)) },
-    Registration { version: 2, ..Registration::baseline("mysql.settings", ReadKind::Snapshot(Recipe::Settings)) },
+    Registration {
+        version: 2,
+        ..Registration::baseline("mysql.replication", ReadKind::Snapshot(MysqlSnapshotKind::Replication))
+    },
+    Registration {
+        version: 2,
+        ..Registration::baseline("mysql.settings", ReadKind::Snapshot(MysqlSnapshotKind::Settings))
+    },
     Registration::baseline("mysql.native-failures", ReadKind::Instance(InstanceRead::NativeFailures)),
     Registration::investigation("mysql.runtime-distributions", ReadKind::RuntimeDistributions),
     Registration::investigation("mysql.session-memory", ReadKind::Instance(InstanceRead::SessionMemory)),
@@ -109,36 +113,51 @@ const REGISTRATIONS: &[Registration] = &[
     },
     Registration {
         version: 2,
-        ..Registration::investigation("mysql.statement-definitions", ReadKind::Snapshot(Recipe::Definitions))
+        ..Registration::investigation(
+            "mysql.statement-definitions",
+            ReadKind::Snapshot(MysqlSnapshotKind::StatementDefinitions),
+        )
     },
+    Registration::investigation("mysql.cleanup", ReadKind::Snapshot(MysqlSnapshotKind::Cleanup)),
     Registration::investigation(
-        "mysql.cleanup",
-        ReadKind::Snapshot(Recipe::Operational(native::operational::Kind::Transactions)),
+        "mysql.tables",
+        ReadKind::Snapshot(MysqlSnapshotKind::Catalog(native::catalog::Kind::Tables)),
     ),
-    Registration::investigation("mysql.tables", ReadKind::Snapshot(Recipe::Catalog(native::catalog::Kind::Tables))),
-    Registration::investigation("mysql.indexes", ReadKind::Snapshot(Recipe::Catalog(native::catalog::Kind::Indexes))),
-    Registration::investigation("mysql.columns", ReadKind::Snapshot(Recipe::Catalog(native::catalog::Kind::Columns))),
+    Registration::investigation(
+        "mysql.indexes",
+        ReadKind::Snapshot(MysqlSnapshotKind::Catalog(native::catalog::Kind::Indexes)),
+    ),
+    Registration::investigation(
+        "mysql.columns",
+        ReadKind::Snapshot(MysqlSnapshotKind::Catalog(native::catalog::Kind::Columns)),
+    ),
     Registration::investigation(
         "mysql.foreign-keys",
-        ReadKind::Snapshot(Recipe::Catalog(native::catalog::Kind::ForeignKeys)),
+        ReadKind::Snapshot(MysqlSnapshotKind::Catalog(native::catalog::Kind::ForeignKeys)),
     ),
     Registration::investigation(
         "mysql.check-constraints",
-        ReadKind::Snapshot(Recipe::Catalog(native::catalog::Kind::Checks)),
+        ReadKind::Snapshot(MysqlSnapshotKind::Catalog(native::catalog::Kind::Checks)),
     ),
-    Registration::investigation("mysql.objects", ReadKind::Snapshot(Recipe::Catalog(native::catalog::Kind::Objects))),
-    Registration::investigation("mysql.triggers", ReadKind::Snapshot(Recipe::Catalog(native::catalog::Kind::Triggers))),
+    Registration::investigation(
+        "mysql.objects",
+        ReadKind::Snapshot(MysqlSnapshotKind::Catalog(native::catalog::Kind::Objects)),
+    ),
+    Registration::investigation(
+        "mysql.triggers",
+        ReadKind::Snapshot(MysqlSnapshotKind::Catalog(native::catalog::Kind::Triggers)),
+    ),
     Registration::investigation(
         "mysql.partitions",
-        ReadKind::Snapshot(Recipe::Catalog(native::catalog::Kind::Partitions)),
+        ReadKind::Snapshot(MysqlSnapshotKind::Catalog(native::catalog::Kind::Partitions)),
     ),
     Registration::investigation(
         "mysql.statistics",
-        ReadKind::Snapshot(Recipe::Catalog(native::catalog::Kind::Statistics)),
+        ReadKind::Snapshot(MysqlSnapshotKind::Catalog(native::catalog::Kind::Statistics)),
     ),
     Registration::investigation(
         "mysql.sequences",
-        ReadKind::Snapshot(Recipe::Catalog(native::catalog::Kind::Sequences)),
+        ReadKind::Snapshot(MysqlSnapshotKind::Catalog(native::catalog::Kind::Sequences)),
     ),
 ];
 
