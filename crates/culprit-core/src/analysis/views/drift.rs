@@ -110,6 +110,16 @@ mod tests {
     use culprit_model::reports::drift::{DriftKind, DriftPresence};
 
     #[test]
+    fn drift_requires_the_target_server_owner_before_generating_index_sql() {
+        let snapshot: Snapshot = serde_json::from_str(include_str!("../../../../../fixtures/mssql-demo.json")).unwrap();
+        let index = snapshot.indexes.iter().find(|index| index.name == "ix_orders_channel").unwrap();
+        let roster = culprit_portable_roster::builtin_roster();
+        let access = |id| culprit_model::engine_access::EngineAccess::admitted(roster.require(id).unwrap());
+        assert!(create_sql(&snapshot, index, access(&snapshot.server.engine)).is_some());
+        assert!(create_sql(&snapshot, index, access(&culprit_portable_roster::engine_ids::POSTGRES)).is_none());
+    }
+
+    #[test]
     fn a_foreign_table_kind_cannot_suppress_an_ordinary_unique_index() {
         let mut snapshot: Snapshot =
             serde_json::from_str(include_str!("../../../../../fixtures/mssql-demo.json")).unwrap();
