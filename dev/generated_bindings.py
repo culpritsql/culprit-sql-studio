@@ -272,6 +272,7 @@ PROTOCOL = frozenset(name + ".ts" for name in """
     CapturedReadRef CapturedStreamRows CapturedPosition CapturedRecordReference CapturedSnapshotOrigin
     CapturedSnapshotPosition BlockingReport MaintenanceBlockingReport
     StatementWorkReport StatementWorkEntry TemporaryWorkExplanation
+    CapturedSnapshotRead
     HeadKind
 """.split())
 
@@ -407,6 +408,7 @@ def binding_owners():
             TaskRequestCheck TaskRequestContext TaskRequestState TaskSpaceObservation TaskSpaceSnapshot
             MssqlWorkerRequest MssqlWorkerStarvationPoint MssqlWorkerBinding MssqlWorkerTask MssqlWorkerWait WorkerContribution WorkerContributionKind WorkerBlockingContribution WorkerStarvationEvidence WorkerStarvationReport
             CompilerWaiterObservation MssqlDiagnosticReport MssqlDiagnosticSignal MssqlOriginalCondition
+            CachedRuntimeRead CachedRuntimeReadOrigin
             ReadPhaseAccounting MssqlQualificationReadWork
             CurrentExecutionPrerequisite MssqlPrerequisite
             MssqlDiagnosticFocus
