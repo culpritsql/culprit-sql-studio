@@ -243,6 +243,8 @@ impl<Scope: DiagnosticScopeKey> DiagnosticCaptureDescription<Scope> {
 
 /// Only validated, retained episodes can supply their checkpoint identity.
 pub trait CheckpointEpisode {
+    const CONTROLLER_VERSION: u32;
+
     fn checkpoint_identity(&self) -> Option<(&str, &CollectionTarget)>;
     fn visit_checkpoint_originals<'a>(&'a self, receipts: &mut RevisionEvidence<'a>) -> Result<()>;
 }
@@ -278,6 +280,30 @@ pub struct DiagnosticCheckpoint<Episode> {
     pub episodes: Vec<Episode>,
 }
 impl<Episode: CheckpointEpisode> DiagnosticCheckpoint<Episode> {
+    /// Validate the complete observation even when no episode needs a revision.
+    pub fn check_observation(
+        previous: Option<&Self>,
+        target: &CollectionTarget,
+        input: &DiagnosticCaptureRef,
+        analyzed_at: &str,
+    ) -> Result<()> {
+        if !input.is_valid() || culprit_model::parse_utc_instant(analyzed_at).is_err() {
+            return Err(culprit_model::locate_error!(invalid_page()));
+        }
+        let admitted = match previous {
+            Some(checkpoint) => {
+                checkpoint.controller_version == Episode::CONTROLLER_VERSION
+                    && checkpoint.target.same_resource(target)
+                    && checkpoint.is_valid()
+            }
+            None => target.telemetry_id().is_ok(),
+        };
+        if !admitted {
+            return Err(culprit_model::locate_error!(invalid_page()));
+        }
+        Ok(())
+    }
+
     pub fn is_valid(&self) -> bool {
         valid_checkpoint(self.controller_version, &self.target, &self.input, &self.episodes)
     }

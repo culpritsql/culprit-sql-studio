@@ -46,12 +46,7 @@ impl<'a, Episode: CheckpointEpisode + Clone, Intent: FocusIntent<Episode>> Focus
         analyzed_at: &'a str,
         intent: Option<&'a Intent>,
     ) -> Result<Self> {
-        if !input.is_valid()
-            || !previous.is_valid()
-            || previous.target.telemetry_id()? != logical_owner.telemetry_id()?
-        {
-            return Err(culprit_model::locate_error!(invalid_page()));
-        }
+        DiagnosticCheckpoint::check_observation(Some(previous), logical_owner, input, analyzed_at)?;
         Ok(Self { previous, input, analyzed_at, intent })
     }
 
@@ -68,7 +63,7 @@ impl<'a, Episode: CheckpointEpisode + Clone, Intent: FocusIntent<Episode>> Focus
         Event: RevisionEvent<Episode>,
     {
         let mut inputs = originals.into_iter().take(Episode::MAX_INPUTS.saturating_add(1)).collect::<Vec<_>>();
-        if self.previous.controller_version != Episode::CONTROLLER_VERSION || inputs.len() > Episode::MAX_INPUTS {
+        if inputs.len() > Episode::MAX_INPUTS {
             return Err(culprit_model::locate_error!(invalid_page()));
         }
         if let Some(owner) = self.intent.and_then(FocusIntent::shared_owner) {
@@ -93,15 +88,6 @@ impl<'a, Episode: CheckpointEpisode + Clone, Intent: FocusIntent<Episode>> Focus
             }
             revisions.push(revision);
         }
-        let checkpoint = DiagnosticCheckpoint {
-            controller_version: self.previous.controller_version,
-            target: self.previous.target.clone(),
-            input: self.input.clone(),
-            episodes,
-        };
-        if !checkpoint.is_valid() {
-            return Err(culprit_model::locate_error!(invalid_page()));
-        }
-        Ok(DiagnosticCommit { revisions, checkpoint })
+        DiagnosticCommit::publish(&self.previous.target, self.input, episodes, revisions)
     }
 }

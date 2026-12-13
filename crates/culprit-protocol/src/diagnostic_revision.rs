@@ -21,8 +21,31 @@ pub struct DiagnosticCommit<Episode, Event> {
     pub checkpoint: crate::DiagnosticCheckpoint<Episode>,
 }
 
-pub trait RevisionEpisode<Event>: PartialEq + Serialize {
-    const CONTROLLER_VERSION: u32;
+impl<Episode: crate::CheckpointEpisode, Event> DiagnosticCommit<Episode, Event> {
+    /// Seal a checkpoint only after validating all retained episode owners and original receipts together.
+    pub fn publish(
+        target: &crate::CollectionTarget,
+        input: &crate::DiagnosticCaptureRef,
+        episodes: Vec<Episode>,
+        revisions: Vec<DiagnosticRevision<Episode, Event>>,
+    ) -> Result<Self> {
+        if episodes.len() > crate::MAX_DIAGNOSTIC_EPISODES {
+            return Err(DeliveryProblem::Capacity.error());
+        }
+        let checkpoint = crate::DiagnosticCheckpoint {
+            controller_version: Episode::CONTROLLER_VERSION,
+            target: target.clone(),
+            input: input.clone(),
+            episodes,
+        };
+        if !checkpoint.is_valid() {
+            return Err(culprit_model::locate_error!(invalid_page()));
+        }
+        Ok(Self { revisions, checkpoint })
+    }
+}
+
+pub trait RevisionEpisode<Event>: crate::CheckpointEpisode + PartialEq + Serialize {
     const MAX_INPUTS: usize;
 
     fn is_valid(&self) -> bool;

@@ -1,10 +1,10 @@
 //! Build one diagnostic checkpoint from immutable prior episodes and a batch of native observations.
 use super::{DiagnosticCommit, DiagnosticRevision, RevisionEpisode, RevisionEvent};
 use crate::{
-    CheckpointEpisode, CollectionTarget, DiagnosticCaptureRef, DiagnosticCheckpoint, DiagnosticLifecycle,
-    MAX_DIAGNOSTIC_EPISODES, diagnostic_scope::DiagnosticScope, invalid_page,
+    CollectionTarget, DiagnosticCaptureRef, DiagnosticCheckpoint, DiagnosticLifecycle,
+    diagnostic_scope::DiagnosticScope, invalid_page,
 };
-use culprit_model::{Result, error_detail::DeliveryProblem, parse_utc_instant};
+use culprit_model::Result;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// One observation can advance a given episode at most once. Unchanged episodes stay borrowed until publication.
@@ -20,7 +20,7 @@ pub struct ObservationBatch<'a, Episode, Event> {
 
 impl<'a, Episode, Event> ObservationBatch<'a, Episode, Event>
 where
-    Episode: CheckpointEpisode + RevisionEpisode<Event> + Clone,
+    Episode: RevisionEpisode<Event> + Clone,
     Event: RevisionEvent<Episode>,
 {
     pub fn admit(
@@ -33,16 +33,7 @@ where
     where
         Episode::Signal: 'a,
     {
-        if !input.is_valid()
-            || parse_utc_instant(analyzed_at).is_err()
-            || previous.is_some_and(|checkpoint| {
-                checkpoint.controller_version != Episode::CONTROLLER_VERSION
-                    || !checkpoint.target.same_resource(&scope.target)
-                    || !checkpoint.is_valid()
-            })
-        {
-            return Err(culprit_model::locate_error!(invalid_page()));
-        }
+        DiagnosticCheckpoint::check_observation(previous, &scope.target, input, analyzed_at)?;
         let key = scope.key()?;
         if historical
             .iter()
@@ -107,18 +98,6 @@ where
         }
         let episodes: Vec<_> =
             current.into_values().filter(|episode| episode.checkpoint_identity().is_some()).cloned().collect();
-        if episodes.len() > MAX_DIAGNOSTIC_EPISODES {
-            return Err(DeliveryProblem::Capacity.error());
-        }
-        let checkpoint = DiagnosticCheckpoint {
-            controller_version: Episode::CONTROLLER_VERSION,
-            target: self.target.clone(),
-            input: self.input.clone(),
-            episodes,
-        };
-        if !checkpoint.is_valid() {
-            return Err(culprit_model::locate_error!(invalid_page()));
-        }
-        Ok(DiagnosticCommit { revisions: self.revisions, checkpoint })
+        DiagnosticCommit::publish(self.target, self.input, episodes, self.revisions)
     }
 }
