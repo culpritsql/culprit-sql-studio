@@ -69,7 +69,8 @@ fn configured(
                 source.user.as_ref().unwrap(),
                 source.port.unwrap(),
                 source.database.as_ref().unwrap()
-            ),
+            )
+            .into(),
             engine: Some(culprit_portable_roster::engine_ids::MYSQL),
             environment: Environment::Local,
             auth: Some(AuthKind::PASSWORD),

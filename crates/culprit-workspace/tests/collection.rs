@@ -595,10 +595,7 @@ impl culprit_core::TelemetryProvider for TestProvider {
     }
 }
 #[async_trait]
-impl Provider for TestProvider {
-    fn as_telemetry(&self) -> Option<&dyn culprit_core::TelemetryProvider> {
-        Some(self)
-    }
+impl culprit_core::ProviderReads for TestProvider {
     fn source_shutdown(&self) -> culprit_protocol::SourceShutdown {
         if matches!(self.0.scenario, Scenario::ResourceDiscoveryUnconfirmed) {
             culprit_protocol::SourceShutdown::Unconfirmed
@@ -614,6 +611,13 @@ impl Provider for TestProvider {
     }
     async fn acquire(&self, _: &str, _: &SnapshotOptions) -> Result<culprit_core::SnapshotAcquisition> {
         unreachable!("telemetry must not trigger a scan")
+    }
+}
+
+#[async_trait]
+impl Provider for TestProvider {
+    fn as_telemetry(&self) -> Option<&dyn culprit_core::TelemetryProvider> {
+        Some(self)
     }
     async fn explain(&self, _: &str, _: ExplainMode) -> Result<Plan> {
         unreachable!()

@@ -368,10 +368,20 @@ pub(crate) fn unique_finding_match<'f>(
     allows_original: bool,
     masker: &IdentityMasker<'_>,
 ) -> Option<(usize, &'f Finding)> {
+    unique_scoped_finding_match(findings.into_iter().map(|finding| (finding, masker)), requested, allows_original)
+}
+
+/// Each finding must be resolved using the aliases of the scan that produced it.
+pub(crate) fn unique_scoped_finding_match<'f, 'm, 's: 'm>(
+    findings: impl IntoIterator<Item = (&'f Finding, &'m IdentityMasker<'s>)>,
+    requested: &str,
+    allows_original: bool,
+) -> Option<(usize, &'f Finding)> {
     let mut matching = findings
         .into_iter()
         .enumerate()
-        .filter(|(_, finding)| matches_finding_id(finding, requested, allows_original, masker));
+        .filter(|(_, (finding, masker))| matches_finding_id(finding, requested, allows_original, masker))
+        .map(|(index, (finding, _))| (index, finding));
     let selected = matching.next()?;
     matching.all(|(_, other)| other.id == selected.1.id).then_some(selected)
 }
@@ -392,7 +402,7 @@ fn identity_kind_for_key(key: &str) -> Option<SensitiveKind> {
         Some(SensitiveKind::ReplicationSlot)
     } else if matches!(lower.as_str(), "node" | "node_id") {
         Some(SensitiveKind::Node)
-    } else if matches!(lower.as_str(), "session" | "session_id") {
+    } else if matches!(lower.as_str(), "session" | "session_id" | "gate") {
         Some(SensitiveKind::SessionId)
     } else if matches!(
         lower.as_str(),
@@ -404,6 +414,8 @@ fn identity_kind_for_key(key: &str) -> Option<SensitiveKind> {
             | "parent_schema"
             | "index_name"
             | "object"
+            | "relation"
+            | "resource"
             | "job"
             | "job_id"
             | "pool"
@@ -424,9 +436,9 @@ fn mask_message(message: &mut Message, policy: SqlDisclosure, masker: &IdentityM
     culprit_model::redact::redact_message_with(message, &mut |arg_name, raw| {
         if let Some(kind) = identity_kind_for_key(arg_name) {
             masker.mask(kind, raw)
-        } else if is_exact_measurement(raw) || is_timestamp(raw) {
-            raw.to_owned()
         } else {
+            // This callback receives only free-form Text. Typed Digits, Timestamp and Number
+            // values are validated by Model. A numeric session ID is still an identity.
             policy.opaque(raw).to_owned()
         }
     });
@@ -756,9 +768,47 @@ mod tests {
         );
         for text in [ReportText::display_only(report.as_str()), malformed.into()] {
             let opaque = project_report_text(&text, policy, &masker);
-            assert_eq!(opaque.as_str(), REDACTED_PLACEHOLDER);
+            assert_eq!(opaque.as_str(), "…");
             assert!(opaque.source().is_none());
         }
+    }
+
+    #[test]
+    fn catalog_prose_keeps_typed_counts_but_never_treats_digit_shaped_text_as_a_measurement() {
+        use culprit_model::i18n::ReportText;
+
+        let ingress = RedactionIngress::from_test_secret(&culprit_model::Secret::from("51".repeat(32))).unwrap();
+        let masker = IdentityMasker::keyed(ingress);
+        let policy = redacted_pg();
+        let source = ReportText::from(culprit_model::message!(
+            "view.metadata_queue.mechanism",
+            gate = "91721",
+            mode = "805877",
+            resource = culprit_model::message!(
+                "view.metadata_queue.resource.native_relation",
+                database = "60587",
+                relation = "78616"
+            ),
+            holders = 2
+        ));
+        let public = project_report_text(&source, policy, &masker);
+        let object = culprit_model::t!(
+            "view.metadata_queue.resource.native_relation",
+            database = masker.mask(SensitiveKind::DatabaseName, "60587"),
+            relation = masker.mask(SensitiveKind::NativeIdentity, "78616")
+        );
+        assert_eq!(
+            public,
+            culprit_model::t!(
+                "view.metadata_queue.mechanism",
+                gate = masker.mask(SensitiveKind::SessionId, "91721"),
+                mode = "…",
+                resource = object,
+                holders = 2
+            )
+        );
+        assert!(source.contains("805877"));
+        assert!(public.source().unwrap().matches_rendering(&public));
     }
 
     #[test]

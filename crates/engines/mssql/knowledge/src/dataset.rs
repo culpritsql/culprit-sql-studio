@@ -9,9 +9,9 @@ pub trait DatasetRules: Sized {
     fn validate_plain_subject(self, subject: &CollectionSubject) -> Result<()>;
     fn permits_plain_capture(self) -> bool;
     fn permits_target(self, target: &CollectionTarget) -> bool;
-    fn is_commit_point(self) -> bool;
-    fn is_local_catalog(self) -> bool;
-    fn is_local_resource_measurement(self) -> bool;
+    fn is_commit_point(&self) -> bool;
+    fn is_local_catalog(&self) -> bool;
+    fn is_local_resource_measurement(&self) -> bool;
 }
 
 impl DatasetRules for MssqlDataset {
@@ -85,16 +85,16 @@ impl DatasetRules for MssqlDataset {
                 if pool.engine == crate::ID && pool.kind == SharedResourceKind::Pool)
     }
 
-    fn is_commit_point(self) -> bool {
+    fn is_commit_point(&self) -> bool {
         matches!(self, Self::DatabasePerformanceCounters | Self::HyperscaleLogComponents)
     }
 
-    fn is_local_catalog(self) -> bool {
+    fn is_local_catalog(&self) -> bool {
         matches!(self, Self::IndexOperations | Self::MissingIndexes)
     }
 
-    fn is_local_resource_measurement(self) -> bool {
-        self == Self::TaskSpace
+    fn is_local_resource_measurement(&self) -> bool {
+        *self == Self::TaskSpace
     }
 }
 

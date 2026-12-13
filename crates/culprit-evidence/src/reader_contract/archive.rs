@@ -82,6 +82,13 @@ pub struct ChangeClock<'a> {
     pub until: Option<&'a str>,
 }
 
+/// A readable plan or the reason this retained definition could not be interpreted.
+/// An engine refusal aborts the read before either outcome can be published.
+pub enum RetainedPlan<Plan> {
+    Parsed(Box<Plan>),
+    Unavailable(String),
+}
+
 pub enum ArchivedRow<'a, D: ArchiveDomain> {
     Incident(&'a D::Incident),
     Finding(&'a D::Finding),
@@ -164,11 +171,7 @@ pub trait ArchiveDomain: EvidenceDomain<Source: ArchiveSource<Collection = Self:
     ) -> Result<IncidentHistoryReport>;
 
     fn definitions(row: &Self::Row) -> impl Iterator<Item = DefinitionReference<'_>>;
-    fn retained_plan(
-        text: &str,
-        owner: ResolvedEngine,
-        roster: &Roster,
-    ) -> Result<(Option<Box<Self::Plan>>, Vec<String>)>;
+    fn retained_plan(text: &str, owner: ResolvedEngine, roster: &Roster) -> Result<RetainedPlan<Self::Plan>>;
 
     /// Qualification happens before admission. Only a later admitted action may interpret the observations.
     fn qualify(captures: &[&EvidenceCapture<Self>], check: &dyn Fn() -> Result<()>) -> Result<Self::Qualified>;

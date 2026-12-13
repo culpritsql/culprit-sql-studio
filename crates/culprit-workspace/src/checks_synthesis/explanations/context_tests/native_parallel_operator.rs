@@ -23,7 +23,7 @@ use culprit_core::evidence::NativeProjection;
 use culprit_model::limits::OperationGuard;
 use culprit_model::{
     ActivityScopeBasis, NativeActivityIdentity, derived_diagnosis::DerivedAttributionStatus, error::Result,
-    identity::FocusedRequestMembership, key, t,
+    identity::FocusedRequestMembership, t,
 };
 use culprit_mssql_portable::capture::MssqlQuestion;
 use culprit_mssql_provider::native_test_support::{
@@ -158,8 +158,10 @@ async fn prove(fixture: &mut ParallelOperatorFixture<'_>, cancellation: &Collect
     assert!(inc.mechanism.as_ref().unwrap().contains("culprit_parallel_items"));
     assert!(inc.developer_action.contains(&t!("view.execution_profile.operator_context.lock_action")));
     assert!(inc.verification.contains(&t!("view.execution_profile.operator_context.lock_verify")));
-    assert!(inc.entry.reasons.contains(&t!("view.execution_profile.operator_context.independent")));
-    assert!(inc.entry.reasons.contains(&t!("view.execution_profile.operator_context.not_skew")));
+    assert!(
+        inc.entry.reasons.iter().any(|reason| reason == &t!("view.execution_profile.operator_context.independent"))
+    );
+    assert!(inc.entry.reasons.iter().any(|reason| reason == &t!("view.execution_profile.operator_context.not_skew")));
     let selected = inc
         .candidate_queries
         .iter()

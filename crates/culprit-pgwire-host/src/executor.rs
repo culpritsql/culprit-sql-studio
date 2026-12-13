@@ -1,7 +1,7 @@
 //! Wire execution and same-session planning with the selected provider policy.
 use std::time::Instant;
 
-use crate::policy::DecodePlan;
+use crate::policy::{DecodePlan, PlannerRead};
 use culprit_model::{
     Environment, Error, Result,
     interactive::{ExplainMode, ResultSet},
@@ -9,13 +9,14 @@ use culprit_model::{
     t,
 };
 use culprit_pgwire::{WireClient, rows::tagged};
-use culprit_protocol::connection::ConnectionSpec;
+use culprit_protocol::{connection::ConnectionSpec, text_query::Row};
 use tokio_postgres::types::Type;
 
 use crate::{
+    QueryRead,
     connect::{AdmittedSession, Connector, EXECUTION, INTERACTIVE, SessionLimits, map_error, sql_state},
     generic, results,
-    rows::{query, query_one},
+    rows::query,
     trust,
 };
 
@@ -184,32 +185,27 @@ impl SqlExecutor {
         let policy = &self.connector.policy().plan;
         let grammar = self.connector.owner().grammar();
         let statement = culprit_model::sql::single_statement_for_grammar(sql, grammar)?;
-        let namespace = query_one(client, experiment.namespace_sql).await?.and_then(|row| row.text("schema"));
+        let mut reader = crate::BorrowedQuery(client);
+        let namespace = (experiment.namespace)(&mut reader).await?;
         let (reset_sql, create_sql) = (experiment.statements)(namespace.as_deref(), self.connector.owner().dialect())?;
-        let mut cleanup_needed = false;
+        let elevated = trust::on_catalog(&mut reader, policy.elevated).await?;
+        trust::begin(&mut reader, elevated, policy).await?;
         let result = async {
-            let elevated = trust::on_catalog(&mut crate::BorrowedQuery(client), policy.elevated).await?;
-            trust::begin(&mut crate::BorrowedQuery(client), elevated, policy).await?;
-            cleanup_needed = true;
             let registered: Result<Vec<String>> = async {
-                client.batch_execute(&tagged(&reset_sql)).await.map_err(map_error)?;
+                reader.batch_execute(&reset_sql).await?;
                 let mut virtual_names = Vec::new();
                 for raw_idx in indexes {
                     let idx_stmt = culprit_model::sql::single_statement_for_grammar(raw_idx, grammar)?;
                     let cleaned = (experiment.candidate)(idx_stmt, grammar)?;
                     let rows = client.query(&create_sql, &[&cleaned]).await.map_err(map_error)?;
-                    (experiment.created)(idx_stmt, rows.len())?;
-                    for row in rows {
-                        if let Ok(name) = row.try_get::<_, String>("indexname").or_else(|_| row.try_get::<_, String>(1))
-                        {
-                            virtual_names.push(name);
-                        }
-                    }
+                    let projected =
+                        rows.iter().map(crate::read::response::project_text_row).collect::<Result<Vec<_>>>()?;
+                    virtual_names.extend((experiment.created_names)(idx_stmt, &projected)?);
                 }
                 Ok(virtual_names)
             }
             .await;
-            let virtual_names = trust::finish(&mut crate::BorrowedQuery(client), registered).await?;
+            let virtual_names = trust::finish(&mut reader, registered).await?;
             let parameterized = has_parameters(client, statement).await?;
             let mut plan = self.estimated(client, statement, parameterized, elevated, decoder).await?;
             if !virtual_names.is_empty() {
@@ -222,11 +218,7 @@ impl SqlExecutor {
             Ok(plan)
         }
         .await;
-        if !cleanup_needed {
-            return result;
-        }
-        let reset = client.batch_execute(&tagged(&reset_sql)).await.map_err(map_error);
-        result.and_then(|plan| reset.map(|()| plan))
+        trust::reset_experiment(&mut reader, &reset_sql, result).await
     }
 }
 
@@ -251,10 +243,10 @@ pub fn single_statement_error(error: tokio_postgres::Error) -> Error {
 }
 
 pub struct VirtualIndexes {
-    pub namespace_sql: &'static str,
+    pub namespace: PlannerRead<Option<String>>,
     pub statements: fn(Option<&str>, &dyn culprit_model::Dialect) -> Result<(String, String)>,
     pub candidate: fn(&str, &culprit_model::dialect::GrammarProfile) -> Result<String>,
-    pub created: fn(&str, usize) -> Result<()>,
+    pub created_names: fn(&str, &[Row]) -> Result<Vec<String>>,
 }
 
 async fn explain_text<F: NativePlanFacts>(

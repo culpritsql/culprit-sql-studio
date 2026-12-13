@@ -382,6 +382,12 @@ fn redact_finding_text<F>(
         projected
     };
     let redact_label = |text: &mut String, source: ProseSource| {
+        if text.contains(['/', '\\'])
+            && let Some(projected) = evidence.and_then(|catalog| catalog.prose_labels.projected_display_name(text))
+        {
+            *text = projected.to_owned();
+            return;
+        }
         if display_grammars.iter().any(|grammar| redact_finding_label_for_grammar(text, grammar, source) != *text) {
             *text = "…".into();
         }
@@ -538,7 +544,9 @@ pub fn redact_display_names(
             *name = "…".into();
         }
     };
-    project(&mut subject.name, matches!(kind, SubjectKind::Table | SubjectKind::Index), mask_subject);
+    let labeled_subject = matches!(kind, SubjectKind::Table | SubjectKind::Index)
+        || (kind == SubjectKind::Database && subject_name.contains(['/', '\\']));
+    project(&mut subject.name, labeled_subject, mask_subject);
     if let Some(table) = &mut facts.table {
         project(table, true, mask_table);
     }

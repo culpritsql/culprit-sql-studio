@@ -194,15 +194,13 @@ mod tests {
     struct ComparisonProvider(Arc<ComparisonCalls>);
 
     #[async_trait::async_trait]
-    impl culprit_core::Provider for ComparisonProvider {
+    impl culprit_core::ProviderReads for ComparisonProvider {
         fn engine(&self) -> culprit_model::ResolvedEngine {
             culprit_portable_roster::builtin_roster().require(&(culprit_portable_roster::engine_ids::POSTGRES)).unwrap()
         }
-
         async fn probe(&self) -> Result<culprit_model::ServerInfo> {
             panic!("comparison must not probe")
         }
-
         async fn acquire(
             &self,
             _: &str,
@@ -210,20 +208,6 @@ mod tests {
         ) -> Result<culprit_core::SnapshotAcquisition> {
             panic!("comparison must not scan")
         }
-
-        async fn live(&self) -> Result<culprit_core::LiveState> {
-            panic!("comparison must not open live view")
-        }
-
-        async fn run(&self, _: &str, _: usize) -> Result<culprit_model::interactive::ResultSet> {
-            panic!("comparison must not run a statement")
-        }
-
-        async fn explain(&self, _: &str, _: culprit_model::interactive::ExplainMode) -> Result<Plan> {
-            self.0.explained.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            fixture_plan(r#"{"Plan":{"Node Type":"Index Scan","Relation Name":"orders","Total Cost":17}}"#)
-        }
-
         async fn stored_plan(&self, query: &str, plan: &str) -> Result<Option<Plan>> {
             if (query, plan) == ("provider-query", "retained-plan") {
                 let mut retained = fixture_plan(
@@ -238,6 +222,20 @@ mod tests {
             assert_eq!((query, plan), ("provider-query", "provider-plan"));
             self.0.stored.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             fixture_plan(r#"{"Plan":{"Node Type":"Sort","Total Cost":23}}"#).map(Some)
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl culprit_core::Provider for ComparisonProvider {
+        async fn live(&self) -> Result<culprit_core::LiveState> {
+            panic!("comparison must not open live view")
+        }
+        async fn run(&self, _: &str, _: usize) -> Result<culprit_model::interactive::ResultSet> {
+            panic!("comparison must not run a statement")
+        }
+        async fn explain(&self, _: &str, _: culprit_model::interactive::ExplainMode) -> Result<Plan> {
+            self.0.explained.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            fixture_plan(r#"{"Plan":{"Node Type":"Index Scan","Relation Name":"orders","Total Cost":17}}"#)
         }
     }
 

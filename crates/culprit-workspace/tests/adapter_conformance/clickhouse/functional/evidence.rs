@@ -61,7 +61,7 @@ async fn typed_evidence_reads_keep_nanoseconds_unknowns_scope_and_native_counter
     assert_eq!(sample.metrics[0].value, Some(0.0));
     assert!(sample.metrics[1].value.is_none());
     assert_eq!(sample.metrics[3].scope, culprit_model::MeasurementScope::Server);
-    assert!(!sample.metrics[3].describes_subject(&result.source().target));
+    assert!(!sample.metrics[3].describes_subject(result.source().target.measurement_scope()));
 
     let scenario = Scenario::new(
         &server,

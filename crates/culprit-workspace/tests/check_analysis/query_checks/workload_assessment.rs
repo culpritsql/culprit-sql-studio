@@ -1,10 +1,14 @@
 //! Summary evidence consumed by every client, including the query cost panel.
 
 use super::{Finding, Severity, Snapshot, WaitStat, measured_by_scans, set, snapshot};
-use culprit_core::{Actionability, EngineAccess, QueryCosts, QueryRef};
+use culprit_core::QueryCosts;
 use culprit_model::finding::{DashboardSignalSlot, FindingCause, FindingRole};
 use culprit_model::resources::SignalStatus;
 use culprit_model::workload::assessment::{DailyWorkload, StatementMetric, WorkloadAssessment};
+use culprit_model::{
+    engine_access::EngineAccess,
+    finding::{Actionability, QueryRef},
+};
 
 fn assessment(snapshot: &Snapshot, findings: &[Finding]) -> Option<WorkloadAssessment> {
     let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();

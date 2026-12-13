@@ -597,6 +597,57 @@ async fn analyze_capture_on_stats_redacts_blocking_sql_and_identities_and_refuse
     assert_ne!(query_census.is_error, Some(true), "{}", body(&query_census));
 }
 
+fn assert_stats_blocking_prose(blocking: &Value, masker: &culprit_workspace::presentation::mask::IdentityMasker<'_>) {
+    use culprit_model::{SensitiveKind, t};
+    const OPAQUE: &str = "…";
+
+    // Display-only strings remain opaque. Typed messages can retain catalog words and counts.
+    assert_eq!(blocking["title"], OPAQUE);
+    assert_eq!(blocking["summary"], t!("view.blocking.summary.observed", n = 2, count = "2"));
+    assert_eq!(blocking["investigation"], t!("view.blocking.investigation"));
+    assert_eq!(blocking["verify"], t!("view.blocking.verify"));
+    assert_eq!(
+        blocking["limitations"],
+        json!([
+            t!("view.blocking.limit.point"),
+            t!("view.blocking.limit.session"),
+            t!("view.blocking.limit.population")
+        ])
+    );
+
+    let queue = &blocking["metadata_queue"];
+    assert_eq!(queue["summary"], OPAQUE);
+    assert_eq!(
+        queue["limitations"],
+        json!([
+            t!("view.metadata_queue.limit.scope"),
+            t!("view.metadata_queue.limit.sql"),
+            t!("view.metadata_queue.limit.point")
+        ])
+    );
+
+    let gate = masker.mask(SensitiveKind::SessionId, "43");
+    let resource = masker.mask(SensitiveKind::NativeIdentity, "public.orders");
+    let cascade = &queue["evidence"]["cascades"][0];
+    assert_eq!(cascade["gatekeeper"]["session"]["id"], gate);
+    assert_eq!(cascade["object_label"], resource);
+    let explanations = queue["explanations"].as_array().expect("metadata_queue.explanations array");
+    assert_eq!(explanations.len(), 1);
+    let explanation = &explanations[0];
+    assert_eq!(explanation["key"], cascade["key"]);
+    assert_eq!(explanation["victim_summary"], t!("view.metadata_queue.victim", count = 1, gate = &gate));
+    assert_eq!(
+        explanation["mechanism"],
+        t!("view.metadata_queue.mechanism", gate = &gate, mode = OPAQUE, resource = &resource, holders = 1)
+    );
+    assert_eq!(explanation["investigation"], t!("view.metadata_queue.investigation"));
+    assert_eq!(explanation["verify"], t!("view.metadata_queue.verify"));
+    let published = queue.to_string();
+    for private in ["public.orders", "native-gate-client", "native-holder-client", "pending-lock-request"] {
+        assert!(!published.contains(private), "metadata_queue disclosed {private}");
+    }
+}
+
 #[tokio::test]
 async fn analyze_capture_checks_grant_before_lookup_requires_token_on_stats_and_masks_blocking_prose_and_refs() {
     use culprit_protocol::SourceShutdown;
@@ -750,29 +801,7 @@ async fn analyze_capture_checks_grant_before_lookup_requires_token_on_stats_and_
     );
     assert_eq!(counting_reader.analyze_calls.load(Ordering::SeqCst), 1);
     let payload = body(&token_reply);
-    for field in ["title", "summary", "investigation", "verify"] {
-        let text = payload["blocking"][field].as_str().unwrap_or_default();
-        assert!(text.is_empty() || text == "…", "blocking.{field} was not masked on Stats: {text:?}");
-    }
-    for line in payload["blocking"]["limitations"].as_array().into_iter().flatten() {
-        let text = line.as_str().unwrap_or_default();
-        assert!(text.is_empty() || text == "…", "blocking.limitations entry not masked on Stats: {text:?}");
-    }
-    let mq = &payload["blocking"]["metadata_queue"];
-    let mq_summary = mq["summary"].as_str().unwrap_or_default();
-    assert!(mq_summary.is_empty() || mq_summary == "…", "metadata_queue.summary not masked: {mq_summary:?}");
-    for line in mq["limitations"].as_array().into_iter().flatten() {
-        let text = line.as_str().unwrap_or_default();
-        assert!(text.is_empty() || text == "…", "metadata_queue.limitations not masked: {text:?}");
-    }
-    let explanations = mq["explanations"].as_array().expect("metadata_queue.explanations array");
-    assert!(!explanations.is_empty(), "MetadataQueueCase::Observed must populate metadata_queue.explanations: {mq}");
-    for exp in explanations {
-        for field in ["victim_summary", "mechanism", "investigation", "verify"] {
-            let text = exp[field].as_str().unwrap_or_default();
-            assert!(text.is_empty() || text == "…", "metadata_queue.explanations[].{field} not masked: {text:?}");
-        }
-    }
+    assert_stats_blocking_prose(&payload["blocking"], &masker);
     // References under Stats must be keyed tokens (`redacted-...`), never bare unkeyed SHA-256 hex digests.
     for ptr in ["/original/reference", "/followup/reference"] {
         let reference = payload.pointer(ptr).and_then(Value::as_str).unwrap_or_default();
@@ -912,7 +941,9 @@ async fn analyze_capture_enforces_roster_admission_and_captured_engine_equality(
         std::process::id(),
         std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
     ));
-    let ws_full = Workspace::open_in(&dir, Arc::new(culprit_portable_roster::builtin_roster()));
+    let secrets = Arc::new(culprit_workspace::secrets::Memory::default());
+    let ws_full =
+        Workspace::create_in(&dir, Arc::new(culprit_portable_roster::builtin_roster()), secrets.clone()).unwrap();
     ws_full
         .connections()
         .add(NewConnection {
@@ -928,7 +959,7 @@ async fn analyze_capture_enforces_roster_admission_and_captured_engine_equality(
 
     let pg_only =
         Arc::new(culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::POSTGRES]).unwrap());
-    let ws_pg = Arc::new(Workspace::open_in(&dir, pg_only));
+    let ws_pg = Arc::new(Workspace::open_in(&dir, pg_only).with_secrets(secrets).unwrap());
     let calls = Arc::new(AtomicUsize::new(0));
     struct CountingReader(Arc<AtomicUsize>);
     impl LocalCaptureReader for CountingReader {

@@ -9,6 +9,7 @@ use culprit_model::NativeQueryIdentity;
 #[cfg(test)]
 use culprit_model::SignalScope;
 use culprit_model::{Coverage, WorkloadKind, catalog::Setting, resources::Signal};
+#[cfg(test)]
 pub(crate) use culprit_mssql_knowledge::resources::scan_pressure::signals::{
     compile_signals, connection_reuse_signals,
 };
@@ -117,15 +118,6 @@ fn participant_hashes(participants: &[QueryParticipant<'_>]) -> Vec<String> {
 
 // ── per query ──────────────────────────────────────────────────────────────────────────────────────
 
-/// An exact database-scoped count, not a ratio against the instance's batches or an estimate for a runtime window.
-async fn database_compiles(reader: &mut Reader<impl NativeRead>) -> culprit_model::Result<Vec<Signal>> {
-    reader.require_compilation_profile()?;
-    let rows = reader.read_rows(&crate::query_store::costs::database_compilation_sql()).await?;
-    let Some(r) = rows.first() else { return Ok(Vec::new()) };
-    let (Some(compiles), Some(ms)) = (r.f64("compiles"), r.f64("compile_ms")) else { return Ok(Vec::new()) };
-    Ok(compile_signals(compiles, ms, &r.string("first_compile"), &r.string("last_compile")))
-}
-
 #[derive(Default)]
 pub(crate) struct CompilationRead {
     signals: Vec<Signal>,
@@ -174,7 +166,7 @@ pub(crate) async fn read_compilations<R: NativeRead>(
     let compilations = reader.compilations(&ids).await;
     let database = match &compilations {
         Err(error) if crate::read::stops_remaining_reads(error) => Err(error.clone()),
-        _ => database_compiles(reader).await,
+        _ => reader.database_compiles().await,
     };
     let observed_until = chrono::Utc::now().to_rfc3339();
     PendingCompilationRead { observed_from, observed_until, compilations, database }

@@ -28,10 +28,11 @@ pub(super) async fn run(ws: &Workspace, args: LiveArgs, out: &Out) -> Result<u8>
         return Ok(0);
     }
     if let Some(session) = args.progress.as_deref() {
+        let source = ws.require_local_saved_report(&args.connection)?;
         let mut first = true;
         loop {
-            let progress = ws.execution().query_progress(&args.connection, session, first || !args.watch).await?;
-            out.query_progress(&progress, !first);
+            let progress = source.query_progress(session, first || !args.watch).await?;
+            out.query_progress(&progress, !first, || source.identity_masker())?;
             if !args.watch || progress.running == Some(false) {
                 return Ok(0);
             }

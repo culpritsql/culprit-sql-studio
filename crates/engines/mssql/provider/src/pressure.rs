@@ -1,33 +1,32 @@
 //! Pressure signals and the "right now" wait sample: performance counters, wait totals, request queues and the oldest open
 //! transaction. Read-only and tagged; a read that fails leaves its signal out.
 
-pub(crate) use culprit_mssql_knowledge::resources::scan_pressure::signals::{
-    compilation_waiting_signal, counter_signals, oldest_transaction_signal, pending_grants_signal, resource_signals,
-    sampled_signals, threadpool_now_signal, version_store_signal, wait_total_signals,
+pub(crate) use culprit_mssql_knowledge::resources::scan_pressure::{
+    PressureReadings as PressureReading,
+    history::CollectedPressure,
+    signals::{
+        compilation_waiting_signal, oldest_transaction_signal, pending_grants_signal, resource_signals,
+        threadpool_now_signal, version_store_signal,
+    },
+};
+use culprit_mssql_knowledge::resources::scan_pressure::{
+    history::{HistoryRead, project_history},
+    sample::SampleReading,
+};
+#[cfg(test)]
+pub(crate) use culprit_mssql_knowledge::resources::scan_pressure::{
+    sample::{sample_method, sample_notes},
+    signals::{counter_signals, sampled_signals, wait_total_signals},
 };
 use std::time::{Duration, Instant, SystemTime};
 
-use culprit_model::{Coverage, format, t, waits::WaitStat};
-
 use crate::probe::Probe;
 use crate::read::{NativeRead, ReadError, ReadSession};
-use crate::sources;
 use crate::waits;
 use culprit_model::waits::WaitSample;
 
 async fn counters<R: NativeRead>(reader: &mut R) -> culprit_model::Result<crate::performance::PerformanceRead> {
     crate::performance::read(reader, crate::performance::MAX_COUNTERS).await
-}
-
-pub(crate) use culprit_mssql_knowledge::resources::scan_pressure::PressureReadings as PressureReading;
-/// Signals, waits and the oldest open transaction. Each read is independent, through `sources::read`: a failure is a
-/// note in the coverage returned.
-pub(crate) struct CollectedPressure {
-    pub pressure: PressureReading,
-    pub waits: Vec<WaitStat>,
-    pub coverage: Coverage,
-    pub cleanup: culprit_mssql_knowledge::cleanup::capture::ScanCleanup,
-    pub compiler_gateways: Option<Vec<culprit_mssql_knowledge::request_work::compiler::GatewaySample>>,
 }
 
 pub(crate) async fn collect(pool: std::sync::Arc<crate::conn::Pool>, probe: &Probe) -> CollectedPressure {
@@ -65,73 +64,6 @@ pub(crate) async fn collect(pool: std::sync::Arc<crate::conn::Pool>, probe: &Pro
     captured
 }
 
-struct HistoryRead {
-    waits: culprit_model::Result<Vec<culprit_mssql_knowledge::activity::WaitSample>>,
-    counters: culprit_model::Result<crate::performance::PerformanceRead>,
-    wait_context: Option<culprit_protocol::ObservationReadContext>,
-}
-
-fn project_history(probe: &Probe, history: HistoryRead) -> CollectedPressure {
-    let azure = probe.is_azure_sql_database();
-    // Probe uses another pooled owner. Neither it nor these native rows establishes the counter lifetime.
-    let mut pressure = PressureReading::default();
-    let p = &mut pressure;
-    let mut coverage = Coverage::default();
-    let permission = |error: culprit_model::Error| {
-        if error.code == culprit_model::ErrorCode::PermissionDenied {
-            error.with_hint(probe.grant_hint())
-        } else {
-            error
-        }
-    };
-    let native_waits = history.waits.map_err(permission);
-    let native_counters = history.counters.map_err(permission);
-    p.wait_counters = Some(wait_snapshot(native_waits.as_ref(), history.wait_context));
-    if let Some(counters) = coverage.read(&sources::LOGINS, native_counters.clone()) {
-        let values = crate::performance::application(&counters.sample.counters);
-        p.base.signals.extend(crate::signals::connection_reuse_signals(
-            values.get("Logins/sec").copied(),
-            values.get("Connection Reset/sec").copied(),
-            azure,
-        ));
-    }
-    if let Some(counters) = coverage.read(&sources::PERFORMANCE_COUNTERS, native_counters) {
-        coverage.completed(&sources::PERFORMANCE_COUNTERS, counters.native_rows);
-        p.base.signals.extend(counter_signals(&crate::performance::application(&counters.sample.counters), azure));
-        p.resource_counters = Some(vec![counters.sample]);
-    }
-    let categories = if let Some(rows) = coverage.read_rows(&sources::WAITS, native_waits.clone()) {
-        coverage.delivered(culprit_model::Capability::WaitStats);
-        waits::categories(&waits::totals(&rows))
-    } else {
-        Vec::new()
-    };
-    if let Some(rows) = coverage.read_rows(&sources::WAIT_TOTALS, native_waits) {
-        p.base.signals.extend(wait_total_signals(&waits::totals(&rows), azure));
-    }
-    CollectedPressure { pressure, waits: categories, coverage, cleanup: Default::default(), compiler_gateways: None }
-}
-
-fn wait_snapshot(
-    rows: std::result::Result<&Vec<culprit_mssql_knowledge::activity::WaitSample>, &culprit_model::Error>,
-    context: Option<culprit_protocol::ObservationReadContext>,
-) -> culprit_mssql_knowledge::resources::scan_pressure::WaitCounterRead {
-    use culprit_model::StateSourceCoverage;
-    use culprit_protocol::CollectionStop;
-    let (coverage, observations) = match rows {
-        Ok(rows) => (StateSourceCoverage::collected(sources::WAITS.name.into(), rows.len() as u32), rows.clone()),
-        Err(error) => (
-            StateSourceCoverage::unavailable(
-                sources::WAITS.name.into(),
-                error.code,
-                Some(CollectionStop::from_error(error)),
-            ),
-            Vec::new(),
-        ),
-    };
-    culprit_mssql_knowledge::resources::scan_pressure::WaitCounterRead { context, coverage, observations }
-}
-
 /// Every projection uses one native wait snapshot, published only after its owner confirms close.
 async fn history(pool: std::sync::Arc<crate::conn::Pool>, azure: bool) -> HistoryRead {
     let mut reader = ReadSession::new(pool, culprit_protocol::CollectionBudget::default());
@@ -139,7 +71,7 @@ async fn history(pool: std::sync::Arc<crate::conn::Pool>, azure: bool) -> Histor
 }
 
 async fn history_from<R: NativeRead>(reader: &mut R, azure: bool) -> HistoryRead {
-    let scope = if azure { waits::Scope::Database } else { waits::Scope::Server };
+    let scope = waits::Scope::for_scan(azure);
     let from = SystemTime::now();
     let waits = waits::read(reader, scope, crate::waits::MAX_WAIT_TYPES).await.map_err(ReadError::into_error);
     let until = SystemTime::now();
@@ -162,47 +94,12 @@ pub(crate) async fn sample<R: NativeRead>(
     azure: bool,
     seconds: u32,
 ) -> culprit_model::Result<WaitSample> {
-    let scope = if azure { waits::Scope::Database } else { waits::Scope::Server };
     let started = Instant::now();
     let taken_at = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
-    let first = waits::read(reader, scope, crate::waits::MAX_WAIT_TYPES).await.map_err(ReadError::into_error)?;
-    let counters_before = crate::performance::read(reader, crate::performance::MAX_COUNTERS).await?;
+    let first = SampleReading::read(reader, azure).await?;
     tokio::time::sleep(Duration::from_secs(u64::from(seconds))).await;
-    let second = waits::read(reader, scope, crate::waits::MAX_WAIT_TYPES).await.map_err(ReadError::into_error)?;
-    let counters_after = crate::performance::read(reader, crate::performance::MAX_COUNTERS).await?;
-    let elapsed = started.elapsed().as_secs_f64().max(1.0);
-
-    let deltas = waits::deltas(&first, &second)?;
-    let (wait_total, signal_total) =
-        deltas.values().fold((0.0, 0.0), |(wait, signal), (ms, signal_ms, _)| (wait + ms, signal + signal_ms));
-    let categories = waits::categories(&deltas);
-
-    let rates =
-        crate::performance::sampled_rates(&counters_before.sample.counters, &counters_after.sample.counters, elapsed);
-    let rate = |name: &str| rates.get(name).copied();
-    let signals = sampled_signals(rate, signal_total, wait_total, azure);
-    let view = if azure { "sys.dm_db_wait_stats" } else { "sys.dm_os_wait_stats" };
-    Ok(WaitSample {
-        engine: culprit_mssql_knowledge::ID,
-        taken_at,
-        seconds: elapsed,
-        method: sample_method(view, seconds),
-        total_ms: wait_total,
-        categories,
-        signals,
-        active_sessions: None,
-        notes: sample_notes(azure),
-    })
-}
-
-/// How a sample was taken: two readings of `view`, `seconds` apart.
-pub(crate) fn sample_method(view: &str, seconds: u32) -> String {
-    t!("provider.mssql.sample.method", view = view, seconds = format::digits(seconds.to_string()))
-}
-
-/// What a sample's reader should know: on SQL Server the wait counters are the whole instance's.
-pub(crate) fn sample_notes(azure: bool) -> Vec<String> {
-    if azure { Vec::new() } else { vec![t!("provider.mssql.sample.instance_wide")] }
+    let second = SampleReading::read(reader, azure).await?;
+    first.finish(second, taken_at, seconds, started.elapsed().as_secs_f64().max(1.0))
 }
 
 #[cfg(test)]

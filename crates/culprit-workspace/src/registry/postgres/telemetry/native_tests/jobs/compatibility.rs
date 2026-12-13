@@ -1,7 +1,7 @@
 use super::support::*;
 use culprit_core::telemetry::*;
 use culprit_model::coverage::SourceState;
-use culprit_pgwire_host::read::{NativeRead, QueryRead};
+use culprit_pgwire_host::read::QueryRead;
 use culprit_postgres_knowledge::timescale::jobs::evidence::{
     TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE, TIMESCALE_JOB_RUNS_SOURCE, TIMESCALE_JOBS_SOURCE, TimescaleJobLastRun,
     TimescaleJobProcedure, TimescaleJobProcedureOrigin, TimescaleJobRunVisibility, TimescaleJobViewKind,

@@ -61,7 +61,10 @@ pub struct WaitsInput<'a, P, C, V, W, T, SW> {
     pub profile: &'a Profile,
     pub server: &'a ServerInfo,
     pub waits: &'a [SW],
+    /// Original observations determine membership, attribution and ordering.
     pub workload: Option<&'a Workload<P, C, V, W, T>>,
+    /// Only this view may supply statement text and handles for publication.
+    pub display_workload: Option<&'a Workload<P, C, V, W, T>>,
     pub uptime_hours: Option<f64>,
     pub is_monitoring: &'a dyn Fn(&str) -> bool,
     pub native_wait_mechanism: &'a dyn Fn(&str) -> Option<WaitMechanism>,
@@ -187,9 +190,9 @@ pub fn explain<P, C, V, W: WaitReading, T, SW: WaitReading>(
                 queries: Vec::new(),
                 attribution: None,
             };
-            fill_queries(&mut category, contributors);
+            fill_queries(&mut category, contributors, input.display_workload);
             category.detail = if category.mechanisms.is_empty() {
-                detail(input.workload, input.pending_memory_grants, input.query_handle, &category, contributors)
+                detail(input.display_workload, input.pending_memory_grants, input.query_handle, &category, contributors)
             } else {
                 Some(t!(
                     "view.waits.mechanisms",
@@ -288,6 +291,7 @@ fn attribute<'a, P, C, V, W: WaitReading, T>(
 fn fill_queries<P, C, V, W, T>(
     category: &mut WaitCategory,
     contributors: &WaitContributors<'_, QueryStat<P, C, V, W, T>>,
+    display: Option<&Workload<P, C, V, W, T>>,
 ) {
     let attributed: f64 = contributors.iter().map(|(_, ms)| ms).sum();
     // This ratio only selects a bounded list. It establishes no relationship to an independently captured category.
@@ -299,7 +303,7 @@ fn fill_queries<P, C, V, W, T>(
         .take(MAX_QUERIES)
         .map(|(q, ms)| WaitQuery {
             id: q.id.clone(),
-            text: one_line(&q.text, 160),
+            text: display.and_then(|rows| rows.query(&q.id)).map(|row| one_line(&row.text, 160)).unwrap_or_default(),
             wait_ms: *ms,
             mean_recorded_ms: mean_recorded_ms(*ms, q.executions),
             executions: q.executions,

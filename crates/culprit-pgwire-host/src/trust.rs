@@ -51,6 +51,22 @@ pub(crate) fn after_release<T>(operation: Result<T>, released: Result<()>) -> Re
     operation
 }
 
+/// Never dispatch a further operation on an uncertain or lost session.
+/// The owner still closes the dedicated connection regardless of this outcome.
+pub(crate) async fn reset_experiment<T>(client: &mut impl QueryRead, reset: &str, result: Result<T>) -> Result<T> {
+    use culprit_protocol::CollectionStop;
+    if result.as_ref().is_err_and(|error| {
+        error.code == culprit_model::ErrorCode::ConnectionFailed
+            || matches!(
+                CollectionStop::from_error(error),
+                CollectionStop::CancellationUnconfirmed | CollectionStop::Cancelled
+            )
+    }) {
+        return result;
+    }
+    after_release(result, client.batch_execute(reset).await)
+}
+
 /// Always attempt both operations, even when a failed transaction could not be rolled back.
 pub async fn end(client: &mut impl QueryRead) -> Result<()> {
     let rollback = client.batch_execute("ROLLBACK").await;
@@ -68,19 +84,64 @@ pub(crate) async fn finish<T>(client: &mut impl QueryRead, result: Result<T>) ->
 mod tests {
     use super::*;
 
+    use culprit_protocol::CollectionStop;
+
+    #[derive(Default)]
+    struct Reader {
+        calls: Vec<String>,
+        fail_at: Option<usize>,
+    }
+
+    #[async_trait::async_trait]
+    impl crate::read::QueryRead for Reader {
+        async fn query(&mut self, sql: &str, _limit: usize) -> Result<Vec<culprit_pgwire::rows::Row>> {
+            self.calls.push(sql.to_owned());
+            if self.fail_at == Some(self.calls.len()) {
+                return Err(CollectionStop::SourceUnavailable.error());
+            }
+            Ok(vec![])
+        }
+    }
+
+    #[tokio::test]
+    async fn experiment_reset_requires_settlement_and_takes_precedence_over_a_primary_error() {
+        for failed_cleanup in [1, 2] {
+            let mut reader = Reader { fail_at: Some(failed_cleanup), ..Reader::default() };
+            let released = finish(&mut reader, Ok(42)).await;
+            let error = reset_experiment(&mut reader, "reset", released).await.unwrap_err();
+            assert_eq!(CollectionStop::from_error(&error), CollectionStop::CancellationUnconfirmed);
+            assert_eq!(reader.calls, ["ROLLBACK", "SELECT pg_catalog.pg_advisory_unlock_all()"]);
+        }
+        let mut reader = Reader { fail_at: Some(1), ..Reader::default() };
+        let primary: Result<()> = Err(CollectionStop::InvalidPage.error());
+        let error = reset_experiment(&mut reader, "reset", primary).await.unwrap_err();
+        assert_eq!(CollectionStop::from_error(&error), CollectionStop::CancellationUnconfirmed);
+        assert_eq!(reader.calls, ["reset"]);
+
+        let mut reader = Reader::default();
+        assert_eq!(reset_experiment(&mut reader, "reset", Ok(42)).await.unwrap(), 42);
+        assert_eq!(reader.calls, ["reset"]);
+    }
+
+    #[tokio::test]
+    async fn a_cancelled_or_disconnected_experiment_never_issues_another_statement() {
+        for failure in [
+            CollectionStop::Cancelled.error(),
+            culprit_model::Error::new(
+                culprit_model::ErrorCode::ConnectionFailed,
+                culprit_model::t!("provider.pgwire.connect.closed"),
+            ),
+        ] {
+            let code = failure.code;
+            let mut reader = Reader::default();
+            let error = reset_experiment::<()>(&mut reader, "reset", Err(failure)).await.unwrap_err();
+            assert_eq!(error.code, code);
+            assert!(reader.calls.is_empty());
+        }
+    }
+
     #[tokio::test]
     async fn planning_transaction_dispatch_preserves_original_batches_tags_and_cleanup_order() {
-        #[derive(Default)]
-        struct Reader {
-            calls: Vec<String>,
-        }
-        #[async_trait::async_trait]
-        impl crate::read::QueryRead for Reader {
-            async fn query(&mut self, sql: &str, _limit: usize) -> Result<Vec<culprit_pgwire::rows::Row>> {
-                self.calls.push(sql.to_owned());
-                Ok(vec![])
-            }
-        }
         let mut reader = Reader::default();
         begin(&mut reader, false, &crate::policy::fixture(crate::fixture::POSTGRES).plan).await.unwrap();
         end(&mut reader).await.unwrap();

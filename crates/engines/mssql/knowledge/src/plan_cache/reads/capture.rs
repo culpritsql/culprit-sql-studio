@@ -92,16 +92,6 @@ async fn admit(reader: &mut impl SqlServerSession, owner: &Context) -> Result<()
     }
     .map_err(ReadError::into_error)
 }
-fn changed() -> SnapshotRecheck<Infallible> {
-    SnapshotRecheck {
-        settings_context: None,
-        unchanged: false,
-        execution: None,
-        observed_until: String::new(),
-        scopes: vec![],
-    }
-}
-
 struct ObservedCache<L> {
     owner: Context,
     layout: Option<L>,
@@ -121,7 +111,12 @@ impl<D: CacheRecipe> CacheCapture<D> {
     fn original(&self) -> Result<&ObservedCache<D::Layout>> {
         self.observed.as_ref().ok_or_else(invalid_data)
     }
-    pub async fn describe(&mut self, io: &mut impl SqlServerSession) -> Result<CacheHeader> {
+}
+#[async_trait::async_trait]
+impl<D: CacheRecipe> crate::session::StreamDeclaration for CacheCapture<D> {
+    type Header = CacheHeader;
+    type Row = CacheRow;
+    async fn describe<S: SqlServerSession>(&mut self, io: &mut S) -> Result<CacheHeader> {
         self.observed = None;
         if self.focus.is_some() && D::READ != CacheRead::RetainedPlans {
             return Err(invalid_data());
@@ -139,10 +134,7 @@ impl<D: CacheRecipe> CacheCapture<D> {
         Ok(CacheHeader { read: D::READ, context })
     }
 
-    pub fn applicable(&self) -> Result<bool> {
-        Ok(self.original()?.layout.is_some())
-    }
-    pub async fn begin(&self, io: &mut impl SqlServerSession) -> Result<Option<StreamQuery>> {
+    async fn begin<S: SqlServerSession>(&self, io: &mut S) -> Result<Option<StreamQuery>> {
         let original = self.original()?;
         let Some(layout) = &original.layout else { return Ok(None) };
         admit(io, &original.owner).await?;
@@ -153,7 +145,7 @@ impl<D: CacheRecipe> CacheCapture<D> {
             row_limit,
         }))
     }
-    pub fn decode(&mut self, rows: &[NativeRow]) -> Result<Vec<CacheRow>> {
+    fn decode(&mut self, rows: &[NativeRow]) -> Result<Vec<CacheRow>> {
         let ObservedCache { owner, layout } = self.observed.as_mut().ok_or_else(invalid_data)?;
         let layout = layout.as_mut().ok_or_else(invalid_data)?;
         D::AUTHORITY.check_rows(rows, owner)?;
@@ -170,7 +162,7 @@ impl<D: CacheRecipe> CacheCapture<D> {
             })
             .collect()
     }
-    pub async fn recheck(&self, io: &mut impl SqlServerSession) -> Result<SnapshotRecheck<Infallible>> {
+    async fn recheck<S: SqlServerSession>(&self, io: &mut S) -> Result<SnapshotRecheck<Infallible>> {
         let original = self.original()?;
         if let Some(layout) = &original.layout {
             self.recipe.recheck(io, layout).await?;
@@ -178,7 +170,7 @@ impl<D: CacheRecipe> CacheCapture<D> {
         let before = &original.owner;
         let after = before.recheck(io, &self.host, self.port).await?;
         if !D::AUTHORITY.confirms(before, &after) {
-            return Ok(changed());
+            return Ok(SnapshotRecheck::changed());
         }
         let context = before.completed(&after)?;
         let initial = before.completed(before)?;

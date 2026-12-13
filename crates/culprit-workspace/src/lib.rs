@@ -152,7 +152,7 @@ pub use request_operation::{EffectReceipt, RequestOperation, RequestSettlement};
 mod qualification_bindings;
 pub use connection::{Connections, ProbeRequest};
 pub use event_context::Timeline;
-pub use execution::{Execution, PreparedLive, PreparedPlan, QueryPlanRequest};
+pub use execution::{Execution, PreparedDashboard, PreparedLive, PreparedPlan, QueryPlanRequest};
 pub use reply_admission::{admit_progress_reply, admit_window_reply};
 pub use reporting::{
     DigestOptions, LocalSavedReport, ReportOptions, ReportSelection, ReportTarget, Reports, resolve_report,
@@ -815,7 +815,7 @@ pub(crate) fn capture_fixture_roster() -> std::sync::Arc<culprit_model::Roster> 
 #[cfg(test)]
 mod tests;
 
-fn ensure_source_quiet(provider: &dyn culprit_core::Provider) -> culprit_model::error::Result<()> {
+fn ensure_source_quiet(provider: &dyn culprit_core::ProviderReads) -> culprit_model::error::Result<()> {
     if provider.source_shutdown() == culprit_protocol::SourceShutdown::Unconfirmed {
         return Err(culprit_model::error_detail::CollectionStop::CancellationUnconfirmed.error());
     }

@@ -2148,7 +2148,7 @@ mod tests {
             uncertain: Arc<AtomicBool>,
         }
         #[async_trait::async_trait]
-        impl Provider for CountingProvider {
+        impl culprit_core::ProviderReads for CountingProvider {
             fn engine(&self) -> culprit_model::ResolvedEngine {
                 culprit_portable_roster::builtin_roster().require(&(engine_ids::MSSQL)).unwrap()
             }
@@ -2162,6 +2162,17 @@ mod tests {
             ) -> Result<culprit_core::SnapshotAcquisition> {
                 unreachable!()
             }
+            fn source_shutdown(&self) -> culprit_protocol::SourceShutdown {
+                if self.uncertain.load(Ordering::SeqCst) {
+                    culprit_protocol::SourceShutdown::Unconfirmed
+                } else {
+                    culprit_protocol::SourceShutdown::Quiescent
+                }
+            }
+        }
+
+        #[async_trait::async_trait]
+        impl Provider for CountingProvider {
             async fn live(&self) -> Result<culprit_core::LiveState> {
                 unreachable!()
             }
@@ -2174,13 +2185,6 @@ mod tests {
             }
             async fn run(&self, _: &str, _: usize) -> Result<culprit_model::interactive::ResultSet> {
                 unreachable!()
-            }
-            fn source_shutdown(&self) -> culprit_protocol::SourceShutdown {
-                if self.uncertain.load(Ordering::SeqCst) {
-                    culprit_protocol::SourceShutdown::Unconfirmed
-                } else {
-                    culprit_protocol::SourceShutdown::Quiescent
-                }
             }
         }
 

@@ -45,7 +45,7 @@ impl Drop for Probe {
 }
 
 #[async_trait]
-impl Provider for Probe {
+impl culprit_core::ProviderReads for Probe {
     fn engine(&self) -> culprit_model::ResolvedEngine {
         culprit_portable_roster::builtin_roster().require(&(self.engine)).unwrap()
     }
@@ -60,6 +60,10 @@ impl Provider for Probe {
     async fn acquire(&self, _: &str, _: &SnapshotOptions) -> Result<culprit_core::SnapshotAcquisition> {
         Err(Error::new(ErrorCode::Unsupported, "probe only"))
     }
+}
+
+#[async_trait]
+impl Provider for Probe {
     async fn explain(&self, _: &str, _: ExplainMode) -> Result<Plan> {
         Err(Error::new(ErrorCode::Unsupported, "probe only"))
     }
@@ -1172,7 +1176,7 @@ async fn excluded_engine_refuses_metadata_and_connection_paths_before_secrets_or
                 .connections()
                 .probe(
                     culprit_workspace::ProbeRequest::Settings {
-                        name: name,
+                        name,
                         settings: &ConnectionSettings { environment: Environment::Production, security: None },
                     },
                     op,
@@ -1188,7 +1192,7 @@ async fn excluded_engine_refuses_metadata_and_connection_paths_before_secrets_or
                 .connections()
                 .probe(
                     culprit_workspace::ProbeRequest::Ssh {
-                        name: name,
+                        name,
                         ssh: Some(culprit_protocol::connection::SshConfig {
                             destination: "canary-bastion.invalid".into(),
                             port: None,

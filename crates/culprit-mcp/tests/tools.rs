@@ -44,10 +44,13 @@ async fn progress_tool_refuses_a_foreign_native_plan_child_under_both_rosters() 
         let roster = Arc::new(roster);
         let expected = serde_json::to_value(Error::from(EngineRefusal::InvalidSource)).unwrap();
         for foreign_child in [false, true] {
-            let ws = progress_reply::configure(
-                Workspace::open_in(fixture.dir.join(foreign_child.to_string()), roster.clone()),
-                foreign_child,
-            );
+            let child = Workspace::create_in(
+                fixture.dir.join(foreign_child.to_string()),
+                roster.clone(),
+                Arc::new(culprit_workspace::secrets::Memory::default()),
+            )
+            .unwrap();
+            let ws = progress_reply::configure(child, foreign_child);
             ws.set_agent_access(progress_reply::CONNECTION, AgentAccess::Query).unwrap();
             let server = CulpritMcp::new(Arc::new(ws), Options::default());
             let (failed, body) = call(&server, "query_progress", args.clone()).await;
@@ -65,24 +68,27 @@ async fn progress_tool_refuses_a_foreign_native_plan_child_under_both_rosters() 
 mod native_failures;
 
 #[async_trait]
-impl Provider for Replay {
+impl culprit_core::ProviderReads for Replay {
     fn engine(&self) -> culprit_model::ResolvedEngine {
         culprit_portable_roster::builtin_roster().require(&(culprit_portable_roster::engine_ids::MSSQL)).unwrap()
     }
-
     async fn probe(&self) -> Result<ServerInfo> {
         Ok(self.report.snapshot.server.clone())
     }
-
     async fn acquire(&self, _: &str, _: &SnapshotOptions) -> Result<culprit_core::SnapshotAcquisition> {
         culprit_core::SnapshotAcquisition::from_snapshot(self.report.snapshot.clone())
     }
+    async fn stored_plan(&self, _: &str, _: &str) -> Result<Option<Plan>> {
+        Ok(None)
+    }
+}
 
+#[async_trait]
+impl Provider for Replay {
     async fn explain(&self, _: &str, mode: ExplainMode) -> Result<Plan> {
         assert_eq!(mode, ExplainMode::Estimated, "agents only ever get estimated plans");
         Ok(self.report.snapshot.workload.as_ref().unwrap().queries.iter().find_map(|q| q.plan.clone()).unwrap())
     }
-
     async fn live(&self) -> Result<LiveState> {
         Ok(LiveState {
             activity_census: None,
@@ -97,7 +103,6 @@ impl Provider for Replay {
             blocking: None,
         })
     }
-
     async fn run(&self, sql: &str, _: usize) -> Result<ResultSet> {
         Ok(ResultSet {
             columns: vec!["batch".into()],
@@ -107,19 +112,21 @@ impl Provider for Replay {
             messages: vec![],
         })
     }
-
     async fn explain_hypothetical(&self, sql: &str, _: &[String]) -> Result<Plan> {
         self.explain(sql, ExplainMode::Estimated).await
-    }
-
-    async fn stored_plan(&self, _: &str, _: &str) -> Result<Option<Plan>> {
-        Ok(None)
     }
 }
 
 struct Fixture {
     ws: Arc<Workspace>,
     dir: PathBuf,
+    secrets: Arc<dyn culprit_workspace::secrets::SecretStore>,
+}
+
+impl Fixture {
+    fn reopen(&self, roster: Arc<culprit_model::Roster>) -> Workspace {
+        Workspace::open_in(&self.ws.paths().config, roster).with_secrets(self.secrets.clone()).unwrap()
+    }
 }
 
 impl Drop for Fixture {
@@ -144,23 +151,20 @@ fn fixture_configured(
     let dir = std::env::temp_dir().join(format!("culprit-mcp-{tag}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let replay = Arc::new(report());
-    let ws = Workspace::create_in(
-        &dir,
-        Arc::new(culprit_portable_roster::builtin_roster()),
-        Arc::new(culprit_workspace::secrets::Memory::default()),
-    )
-    .unwrap()
-    .with_provider(
-        culprit_portable_roster::engine_ids::MSSQL,
-        culprit_workspace::ProviderRegistration::new(
+    let secrets = Arc::new(culprit_workspace::secrets::Memory::default());
+    let ws = Workspace::create_in(&dir, Arc::new(culprit_portable_roster::builtin_roster()), secrets.clone())
+        .unwrap()
+        .with_provider(
             culprit_portable_roster::engine_ids::MSSQL,
-            factory.unwrap_or_else(|| Arc::new(move |_, _context| Ok(Box::new(Replay { report: replay.clone() })))),
-            culprit_workspace::ProviderConstructionPolicy::DeferredNativeWork,
-            Vec::new(),
+            culprit_workspace::ProviderRegistration::new(
+                culprit_portable_roster::engine_ids::MSSQL,
+                factory.unwrap_or_else(|| Arc::new(move |_, _context| Ok(Box::new(Replay { report: replay.clone() })))),
+                culprit_workspace::ProviderConstructionPolicy::DeferredNativeWork,
+                Vec::new(),
+            )
+            .unwrap(),
         )
-        .unwrap(),
-    )
-    .unwrap();
+        .unwrap();
     // The workspace redaction key lives in the in-memory store. Source connections need no credentials.
     for name in ["replay-demo", "replay-hidden"] {
         ws.connections()
@@ -177,7 +181,7 @@ fn fixture_configured(
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/mssql-demo.report.json");
     reports::save_for_connection(&ws, "replay-demo", &ws.reports().analyze_file(&path).unwrap()).unwrap();
     ws.set_agent_access("replay-hidden", AgentAccess::Off).unwrap();
-    Fixture { ws: Arc::new(configure(ws)), dir }
+    Fixture { ws: Arc::new(configure(ws)), dir, secrets }
 }
 
 fn server(f: &Fixture, options: Options) -> CulpritMcp {
@@ -224,7 +228,8 @@ async fn missing_saved_finding_and_query_win_over_an_unused_excluded_collection(
     // Registration requires an admitted owner. Instrument the actual saved connection so any
     // unintended fallback to a live scan is observed, while the nested plan owner remains excluded.
     assert!(roster.require(&culprit_portable_roster::engine_ids::POSTGRES).is_err());
-    let restricted = Workspace::open_in(&full.dir, roster)
+    let restricted = full
+        .reopen(roster)
         .with_provider(
             culprit_portable_roster::engine_ids::MSSQL,
             culprit_workspace::ProviderRegistration::new(

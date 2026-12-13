@@ -1,15 +1,9 @@
 //! Bind SQL publication to the grant checked for the operation's saved connection.
 
-use std::collections::BTreeMap;
-
-use culprit_core::{Drift, Finding, IndexAdvice, ResolvedReport, Verification};
+use culprit_core::{Drift, Finding, ResolvedReport};
 use culprit_model::disclosure::{QueryAccess, SqlDisclosure};
 use culprit_model::{EngineId, ResolvedEngine, Roster, error::Result, t};
-use culprit_workspace::{
-    AgentAccess,
-    agent::AgentConnectionMetadata,
-    presentation::mask::{IdentityMasker, mask_finding_id},
-};
+use culprit_workspace::{AgentAccess, agent::AgentConnectionMetadata, presentation::mask::IdentityMasker};
 
 struct CurrentGrant<'a>(&'a AgentConnectionMetadata);
 
@@ -31,15 +25,6 @@ pub(super) fn unproven_fix_sql(
     sql.filter(|_| policy.allows_original()).map(|value| policy.present_suggested(value)).transpose()
 }
 
-pub(super) fn verification(
-    verification: &mut Verification,
-    masked_finding_ids: &BTreeMap<String, String>,
-    policy: SqlDisclosure,
-    masker: &IdentityMasker<'_>,
-) {
-    culprit_workspace::presentation::disclosure::verification(verification, Some(masked_finding_ids), policy, masker);
-}
-
 pub(super) fn drift(
     drift: &mut Drift,
     a: SqlDisclosure,
@@ -49,24 +34,6 @@ pub(super) fn drift(
     roster: &Roster,
 ) -> Result<()> {
     culprit_workspace::presentation::disclosure::drift(drift, a, b, masker_a, masker_b, roster)
-}
-
-pub(super) fn index_advice(
-    advice: &mut IndexAdvice,
-    policy: SqlDisclosure,
-    masker: &IdentityMasker<'_>,
-    findings: Option<&[Finding]>,
-    roster: &Roster,
-) -> Result<()> {
-    // Workspace binds the advice owner and bounds previews for both granted and redacted reads.
-    let known: BTreeMap<String, String> = findings
-        .filter(|_| !policy.allows_original())
-        .into_iter()
-        .flatten()
-        .map(|f| (f.id.to_string(), mask_finding_id(f, policy, masker).to_string()))
-        .collect();
-    let known_ref = (!known.is_empty()).then_some(&known);
-    culprit_workspace::presentation::disclosure::index_advice(advice, policy, masker, known_ref, roster)
 }
 
 /// Render the selected finding and its original query links. A redacted export

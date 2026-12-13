@@ -1,13 +1,14 @@
 #[cfg(test)]
 mod admission_prerequisites;
 pub(crate) mod connection_work;
+mod frozen;
+pub(crate) use frozen::FrozenReader;
 #[cfg(test)]
 mod fixture_dispatch_tests;
 #[cfg(any(test, feature = "native-test-support"))]
 pub(crate) mod measurement;
 #[cfg(test)]
 mod native_tests;
-mod observed_session;
 mod output;
 pub(crate) mod qualification;
 pub(crate) mod session_work;
@@ -736,8 +737,11 @@ async fn read(
 }
 
 pub(crate) use culprit_mssql_knowledge::row::{
-    boolean, integer, invalid_data, optional_boolean, optional_counter, optional_integer, optional_signed_integer,
-    optional_text, require_primary, signed_integer, text,
+    boolean, integer, invalid_data, optional_integer, optional_text, require_primary, text,
+};
+#[cfg(any(test, feature = "native-test-support"))]
+pub(crate) use culprit_mssql_knowledge::row::{
+    optional_boolean, optional_counter, optional_signed_integer, signed_integer,
 };
 
 #[cfg(test)]

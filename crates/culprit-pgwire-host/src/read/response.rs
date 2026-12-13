@@ -101,7 +101,7 @@ pub(crate) async fn text_projection(stream: tokio_postgres::RowStream, limit: us
     retained
 }
 
-fn project_text_row(row: &tokio_postgres::Row) -> Result<Row> {
+pub(crate) fn project_text_row(row: &tokio_postgres::Row) -> Result<Row> {
     let columns = row
         .columns()
         .iter()
@@ -111,6 +111,8 @@ fn project_text_row(row: &tokio_postgres::Row) -> Result<Row> {
             let value = if *kind == Type::BOOL {
                 row.try_get::<_, Option<bool>>(index)
                     .map(|value| value.map(|value| if value { "t" } else { "f" }.to_owned()))
+            } else if *kind == Type::OID {
+                row.try_get::<_, Option<u32>>(index).map(|value| value.map(|value| value.to_string()))
             } else if *kind == Type::FLOAT8 {
                 row.try_get::<_, Option<f64>>(index).map(|value| value.map(|value| value.to_string()))
             } else {

@@ -9,11 +9,38 @@ use crate::{
 use culprit_model::{Error, ErrorCode, ErrorDetail, Result, time::canonical_time};
 use culprit_protocol::CollectionStop;
 
+/// A complete bounded observation whose owner must be confirmed on the original session.
+#[async_trait::async_trait]
+pub trait FrozenDeclaration: Send + Sync {
+    type Frame: Send;
+    /// Recheck authority before publishing a buffered page, even when no further query is required.
+    fn check_lifetime<S: SqlServerSession>(&self, _io: &S) -> Result<()> {
+        Ok(())
+    }
+    async fn observe<S: SqlServerSession>(&mut self, io: &mut S) -> Result<Self::Frame>;
+    async fn verify<S: SqlServerSession>(&self, io: &mut S) -> Result<bool>;
+}
+
 /// Bound arguments and transport cap of a single declared native stream.
 pub struct StreamQuery {
     pub sql: String,
     pub parameters: Vec<SqlParameter>,
     pub row_limit: usize,
+}
+
+/// A single bounded stream together with its layout, row decoder and final scope check.
+#[async_trait::async_trait]
+pub trait StreamDeclaration: Send + Sync {
+    type Header: Send + Sync;
+    type Row: Send;
+    async fn describe<S: SqlServerSession>(&mut self, io: &mut S) -> Result<Self::Header>;
+    /// An absent statement is a native not-applicable result, distinct from an empty stream.
+    async fn begin<S: SqlServerSession>(&self, io: &mut S) -> Result<Option<StreamQuery>>;
+    fn decode(&mut self, rows: &[NativeRow]) -> Result<Vec<Self::Row>>;
+    async fn recheck<S: SqlServerSession>(
+        &self,
+        io: &mut S,
+    ) -> Result<culprit_protocol::SnapshotRecheck<std::convert::Infallible>>;
 }
 
 #[derive(Debug)]

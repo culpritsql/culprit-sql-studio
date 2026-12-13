@@ -1,10 +1,11 @@
 use super::*;
 use culprit_model::presentation::section::Section;
 use culprit_model::{
-    Environment,
+    Environment, SensitiveKind,
     error::{Error, FailureClass, HttpFailure, StorageCode},
     t,
 };
+use culprit_workspace::presentation::mask::IdentityMasker;
 use culprit_workspace::reports::fixtures::ReportFixture;
 
 #[path = "../../../../tests/support/disclosure.rs"]
@@ -50,16 +51,86 @@ async fn provisioned_scan_and_verify_publish_the_real_file_query_log_without_lit
     let queries = published["snapshot"]["workload"]["queries"].as_array().unwrap();
     assert_eq!(queries.len(), 1);
     assert_eq!(disclosure_probe::violation(&published.to_string()), None);
-    let verification = workspace.verify("local", Default::default()).await.unwrap();
     let args = crate::share_cmd::VerifyArgs { connection: "local".into(), ids: vec![], no_redact: false };
-    let body = crate::share_cmd::verification_json_body(&verification, &args);
+    let body = crate::share_cmd::verification_for_output(&workspace, &args, Format::Json).await.unwrap();
+    for finding in &body.findings {
+        assert_ne!(finding.id, "[unknown]");
+        assert!(disclosed.findings.iter().any(|published| published.id == finding.id.as_str()));
+    }
     assert_eq!(disclosure_probe::violation(&serde_json::to_string(&body).unwrap()), None);
+
+    let unknown = "missing-index:private-db.orders(secret)";
+    let mut args = crate::share_cmd::VerifyArgs { ids: vec![unknown.to_owned()], ..args };
+    let hidden = crate::share_cmd::verification_for_output(&workspace, &args, Format::Sarif).await.unwrap();
+    assert_eq!(hidden.findings[0].id, "[unknown]");
+    assert!(!serde_json::to_string(&hidden).unwrap().contains(unknown));
+    args.no_redact = true;
+    let original = crate::share_cmd::verification_for_output(&workspace, &args, Format::Json).await.unwrap();
+    assert_eq!(original.findings[0].id, unknown);
 }
 
 fn report() -> Report {
     let text = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/mssql-demo.report.json"))
         .expect("fixture");
     serde_json::from_str(&text).expect("report")
+}
+
+fn saved_workspace(home: &Path) -> culprit_workspace::Workspace {
+    use culprit_workspace::{NewConnection, Workspace, secrets::Memory};
+    use std::sync::Arc;
+    let roster = Arc::new(culprit_portable_roster::builtin_roster());
+    let ws = Workspace::create_in(home.join("workspace"), roster, Arc::new(Memory::default())).unwrap();
+    for name in ["primary", "staging"] {
+        ws.connections()
+            .add(NewConnection {
+                name: name.into(),
+                input: format!("mssql://reader@{name}.invalid/culprit_demo").into(),
+                auth: Some(AuthKind::PASSWORD),
+                ..Default::default()
+            })
+            .unwrap();
+    }
+    ws
+}
+
+#[test]
+fn cli_drift_and_advice_keep_their_owning_reports_public_ids() {
+    let root = tempfile::tempdir().unwrap();
+    let ws = saved_workspace(root.path());
+    let fixture = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/mssql-demo.report.json"));
+    let mut original = ws.reports().analyze_file(fixture).unwrap();
+    let mut save = |name: &str| {
+        original.snapshot.connection = name.to_owned();
+        culprit_workspace::reports::save_for_connection(&ws, name, &original).unwrap();
+        let source = ws.require_local_saved_report(name).unwrap();
+        let saved = source.report().unwrap().unwrap();
+        let db = source.identity_masker().unwrap().mask(SensitiveKind::DatabaseName, &saved.snapshot.server.database);
+        (saved, db)
+    };
+    let (left, left_id) = save("primary");
+    let (right, right_id) = save("staging");
+    assert_eq!(left.snapshot.server.database, right.snapshot.server.database);
+    assert_ne!(left_id, right_id);
+    let drift = culprit_workspace::drift_reports_in(&left, &right, ws.roster()).unwrap();
+    let published =
+        disclosure::drift(&drift, &IdentityMasker::for_report(&left), &IdentityMasker::for_report(&right)).unwrap();
+    assert_eq!(published.a.database, left_id);
+    assert_eq!(published.b.database, right_id);
+
+    let selected = culprit_workspace::resolve_report(&left, ws.roster()).unwrap();
+    let disclosed = disclosure::report(&selected).unwrap();
+    let advice = culprit_workspace::index_advice_in(&selected).unwrap();
+    let projected = disclosure::index_advice(&advice, &left).unwrap();
+    let links = projected
+        .candidates
+        .iter()
+        .filter_map(|row| row.finding_id.as_deref())
+        .chain(projected.cleanups.iter().filter_map(|row| row.finding_id.as_deref()))
+        .chain(projected.tables.iter().filter_map(|row| row.finding_id.as_deref()));
+    assert!(links.clone().next().is_some());
+    for public in links {
+        assert!(disclosed.findings.iter().any(|finding| finding.id == public), "{public}");
+    }
 }
 
 #[test]
@@ -1978,7 +2049,7 @@ fn drift_disclosure_sanitizes_identifiers_renders_catalog_messages_and_withholds
         ],
     };
 
-    let projected = disclosure::drift(&drift).unwrap();
+    let projected = disclosure::drift(&drift, &IdentityMasker::unstamped(), &IdentityMasker::unstamped()).unwrap();
     let serialized = serde_json::to_string(&projected).unwrap();
     for canary in [
         "canary_secret_db_a",
@@ -2050,7 +2121,7 @@ fn cli_drift_disclosure_covers_column_and_setting_items() {
         ],
     };
 
-    let projected = disclosure::drift(&drift).unwrap();
+    let projected = disclosure::drift(&drift, &IdentityMasker::unstamped(), &IdentityMasker::unstamped()).unwrap();
     let serialized = serde_json::to_string(&projected).unwrap();
     for canary in [
         "canary_col_db_a",
@@ -2136,7 +2207,7 @@ fn cli_changes_json_redacts_sql_identities_and_untrusted_prose() {
         events: vec![event],
     };
 
-    let projected = diff::changes_json(&changes).unwrap();
+    let projected = diff::changes_json(&changes, &IdentityMasker::unstamped()).unwrap();
     let serialized = serde_json::to_string(&projected).unwrap();
     for canary in [
         "canary-pop-id",
@@ -2165,9 +2236,18 @@ fn cli_changes_json_redacts_sql_identities_and_untrusted_prose() {
     assert_eq!(projected["unchanged"], 3);
     assert_eq!(projected["queries"][0]["object_name"], "shop.usp_secret_orders");
 
+    let root = tempfile::tempdir().unwrap();
+    let ws = saved_workspace(root.path());
+    let source = ws.require_local_saved_report("primary").unwrap();
+    let masker = source.identity_masker().unwrap();
+    let keyed = diff::changes_json(&changes, &masker).unwrap();
+    let event = masker.mask(SensitiveKind::NativeIdentity, &changes.events[0].id);
+    assert_eq!(keyed["events"][0]["id"], event);
+    assert_eq!(keyed["queries"][0]["context"][0]["event"], event);
+
     let mut foreign = changes;
     foreign.engine = culprit_model::EngineId::from_static("unknown-engine");
-    assert!(diff::changes_json(&foreign).is_err(), "unadmitted engine must fail closed");
+    assert!(diff::changes_json(&foreign, &IdentityMasker::unstamped()).is_err(), "unadmitted engine must fail closed");
 }
 
 #[test]
@@ -2236,7 +2316,21 @@ fn cli_query_progress_json_redacts_statement_plan_session_and_withholds_context(
     portable.root.predicate = Some("secret_col = N'CANARY_PLAN_PRED_SECRET'".into());
     progress.plan = Some(culprit_portable_roster::BuiltinPlan::from_parts(portable, None).unwrap());
 
-    let projected = views::query_progress_json(&progress, false).unwrap();
+    let root = tempfile::tempdir().unwrap();
+    let ws = saved_workspace(root.path());
+    let source = ws.require_local_saved_report("primary").unwrap();
+    let masker = source.identity_masker().unwrap();
+    let keyed = views::query_progress_json(&progress, false, &masker).unwrap();
+    let next = views::query_progress_json(&progress, true, &source.identity_masker().unwrap()).unwrap();
+    assert_eq!(keyed["session"], masker.mask(SensitiveKind::SessionId, &progress.session));
+    assert_eq!(keyed["session"], next["session"]);
+    assert_eq!(
+        keyed["request_key"],
+        masker.mask(SensitiveKind::NativeIdentity, progress.request_key.as_deref().unwrap())
+    );
+    assert!(next["plan"].is_null());
+
+    let projected = views::query_progress_json(&progress, false, &IdentityMasker::unstamped()).unwrap();
     let serialized = serde_json::to_string(&projected).unwrap();
     for canary in [
         "canary-sess-99",
@@ -2268,7 +2362,10 @@ fn cli_query_progress_json_redacts_statement_plan_session_and_withholds_context(
 
     let mut foreign = progress;
     foreign.engine = culprit_model::EngineId::from_static("unknown-engine");
-    assert!(views::query_progress_json(&foreign, false).is_err(), "unadmitted engine must fail closed");
+    assert!(
+        views::query_progress_json(&foreign, false, &IdentityMasker::unstamped()).is_err(),
+        "unadmitted engine must fail closed"
+    );
 }
 
 #[test]
@@ -2360,7 +2457,7 @@ fn cli_index_advice_json_redacts_sql_identifiers_prose_and_finding_ids() {
         notes: vec!["CANARY_ADVICE_NOTE".into()],
     };
 
-    let projected = views::index_advice_json(&advice).unwrap();
+    let projected = views::index_advice_json(&advice, &report()).unwrap();
     let serialized = serde_json::to_string(&projected).unwrap();
     for canary in [
         "CANARY_COUNTERS_TEXT",
@@ -2395,5 +2492,5 @@ fn cli_index_advice_json_redacts_sql_identifiers_prose_and_finding_ids() {
 
     let mut missing_engine = advice;
     missing_engine.engine = None;
-    assert!(views::index_advice_json(&missing_engine).is_err(), "missing engine must fail closed");
+    assert!(views::index_advice_json(&missing_engine, &report()).is_err(), "missing engine must fail closed");
 }

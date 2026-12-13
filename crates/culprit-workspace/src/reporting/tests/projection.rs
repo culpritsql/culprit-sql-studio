@@ -113,3 +113,85 @@ fn digest_and_exports_preserve_literal_dependent_plugin_decisions_and_query_link
         assert!(!published.contains(PRIVATE_FIX), "{published}");
     }
 }
+
+#[test]
+fn both_digest_inputs_publish_finding_stamps_after_releasing_the_key() {
+    use culprit_model::SensitiveKind;
+
+    let home = tempfile::tempdir().unwrap();
+    let paths = paths(home.path());
+    let secrets = digest_secrets(&paths);
+    let (prior, _) = save(&paths, "2026-11-01T10:00:00Z", None);
+    let (current, _) = save(&paths, "2026-11-01T11:00:00Z", None);
+    let ingress = Arc::new(
+        RedactionIngress::for_detached_digest(&paths.config, secrets.as_ref(), prior.parent().unwrap()).unwrap(),
+    );
+    let guard = Arc::downgrade(&ingress);
+    let mut before = detached_digest_input(&prior);
+    let mut after = detached_digest_input(&current);
+    before.bind_redaction(Some(ingress.clone()));
+    after.bind_redaction(Some(ingress));
+    let before = fixture_source(before);
+    let after = fixture_source(after);
+    assert!(guard.upgrade().is_none(), "publication must retain no key");
+
+    for report in [&before, &after] {
+        let issued = report.snapshot.redaction_stamps.as_ref().unwrap().lookup();
+        let digest = fixture_digest(report, None, 100, 5);
+        let mut aliases = std::collections::BTreeSet::new();
+        for finding in report.findings.iter().filter(|finding| finding.check == "duplicate-index") {
+            let (check, raw) = crate::presentation::mask::finding_mask_input(finding).unwrap();
+            let stamp = issued.token(SensitiveKind::NativeIdentity, raw).expect("stamp issued by analysis");
+            let id = format!("{check}:{}", stamp.as_str());
+            assert!(digest.findings.iter().any(|row| row.id == id));
+            assert!(aliases.insert(id), "different indexes must remain distinguishable");
+        }
+        assert!(aliases.len() >= 2);
+    }
+}
+
+#[test]
+fn native_advice_appended_after_ranking_masks_identifiers_and_preserves_links() {
+    let snapshot: Snapshot = serde_json::from_str(include_str!("../../../../../fixtures/mssql-demo.json")).unwrap();
+    let (owner, roster) = fixture_scope(&snapshot);
+    let source = culprit_core::analysis::analyze_admitted(snapshot, &[], roster, owner).unwrap();
+    let admitted = resolve_report(&source, roster).unwrap();
+    let view = digest_view(&admitted).unwrap();
+    let (engine, plans) = scope(owner, roster);
+    let mut digest = view.digest(None, 100, 5, engine, plans).unwrap();
+    let selected = digest.findings.first().unwrap().id.clone();
+    let unsafe_name = || format!("column = N'{MARKER}'");
+    let sql = || Some(SuggestedSql::user_statement(format!("SELECT N'{PRIVATE_FIX}'")));
+    let advice = digest.index_advice.as_mut().unwrap();
+    advice.create.push(culprit_core::DigestIndexCreate {
+        table: "shop.orders".into(),
+        keys: vec!["tenant".into(), unsafe_name()],
+        include: vec![unsafe_name()],
+        source: "azure".into(),
+        reason: String::new(),
+        db_time_share: None,
+        sql: sql(),
+        finding: Some(selected.clone()),
+    });
+    advice.drop.push(culprit_core::DigestIndexDrop {
+        kind: "azure".into(),
+        table: "shop.orders".into(),
+        index: unsafe_name(),
+        keys: vec![unsafe_name()],
+        other: Some(unsafe_name()),
+        size_bytes: None,
+        reason: String::new(),
+        sql: sql(),
+        finding: Some(selected),
+    });
+    let published = with_details_in(&admitted, &view, digest, None).unwrap();
+    let advice = published.index_advice.as_ref().unwrap();
+    let create = advice.create.last().unwrap();
+    let drop = advice.drop.last().unwrap();
+    assert_eq!(create.keys[0], "tenant");
+    assert_eq!(create.finding.as_ref(), Some(&published.findings[0].id));
+    assert_eq!(drop.finding, create.finding);
+    let wire = serde_json::to_string(advice).unwrap();
+    assert!(!wire.contains(MARKER));
+    assert!(!wire.contains(PRIVATE_FIX));
+}

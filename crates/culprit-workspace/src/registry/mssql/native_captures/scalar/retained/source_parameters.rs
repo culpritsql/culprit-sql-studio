@@ -3,7 +3,6 @@
 
 use culprit_mssql::plan_cache::definitions::MssqlRetainedPlanDefinition;
 
-use culprit_core::telemetry::*;
 use culprit_model::plan::DefinitionPayload;
 use culprit_model::plan::facts::{PlanParameterComparison, PlanParameterValueState};
 use culprit_portable_roster::BuiltinPlan as Plan;

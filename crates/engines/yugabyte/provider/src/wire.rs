@@ -55,10 +55,10 @@ pub(crate) fn decode_plan(
 }
 
 pub(crate) static VIRTUAL_INDEXES: VirtualIndexes = VirtualIndexes {
-    namespace_sql: hypopg::NAMESPACE_SQL,
+    namespace: |reader| Box::pin(hypopg::namespace(reader)),
     statements: hypopg::statements,
     candidate: hypopg::candidate,
-    created: hypopg::require_created,
+    created_names: hypopg::created_names,
 };
 
 #[cfg(test)]

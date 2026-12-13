@@ -22,7 +22,7 @@ pub mod scanner;
 
 pub use inspect::{
     creates_index_for_grammar, creates_unfiltered_index_for_grammar, identifier_without_escapes,
-    table_aliases_for_grammar, tables_in_for_grammar,
+    references_table_for_grammar, table_aliases_for_grammar, tables_in_for_grammar,
 };
 
 pub use pagination::{has_limit_for_grammar, limit_count_for_grammar, offset_count_for_grammar};
