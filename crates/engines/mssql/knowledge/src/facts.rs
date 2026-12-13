@@ -86,8 +86,7 @@ use ts_rs::TS;
 #[derive(culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = crate::ID)]
 pub enum MssqlFact<
-    NativeSession,
-    Lock,
+    Request,
     RecordedOperationalRead,
     RecordedManagedInstanceResourceRead,
     RecordedPoolSettingsRead,
@@ -107,7 +106,7 @@ pub enum MssqlFact<
 > {
     SourceQuestion(MssqlQuestion),
     FocusedRequestMemoryScope {
-        result: Box<ActivityRequestMemoryFocusResult<RequestPoint<NativeSession, Lock>>>,
+        result: Box<ActivityRequestMemoryFocusResult<Request>>,
     },
     ReadableSecondaryRecoveryScope,
     // Snapshot & read containers
@@ -135,8 +134,8 @@ pub enum MssqlFact<
     Cleanup(Box<CleanupSnapshot>),
     Storage(Box<StorageRead>),
     DatabasePropertiesRead(Box<DatabasePropertiesRead>),
-    PageWaits(Box<PageWaitSnapshot<RequestPoint<NativeSession, Lock>>>),
-    TaskSpaceRead(Box<TaskSpaceSnapshot<RequestPoint<NativeSession, Lock>>>),
+    PageWaits(Box<PageWaitSnapshot<Request>>),
+    TaskSpaceRead(Box<TaskSpaceSnapshot<Request>>),
     CompilerAdmission(Box<CompilerAdmissionSnapshot>),
     DatabasePerformanceCounters(Box<RecordedPerformanceCounters>),
     RuntimeFragments(Box<RecordedQueryHistoryRead>),
@@ -146,10 +145,8 @@ pub enum MssqlFact<
     MssqlDatabaseFile(Box<MssqlDatabaseFile>),
     DatabaseProperties(Box<DatabasePropertiesObservation>),
     MssqlInstanceResources(Box<MssqlInstanceResourceObservation>),
-    MssqlWorkerStarvation(Box<MssqlWorkerStarvationPoint<RequestPoint<NativeSession, Lock>>>),
-    MssqlCurrentExecutionProfile(
-        Box<MssqlCurrentExecutionProfilePoint<ActivityRequestFocus<RequestPoint<NativeSession, Lock>>>>,
-    ),
+    MssqlWorkerStarvation(Box<MssqlWorkerStarvationPoint<Request>>),
+    MssqlCurrentExecutionProfile(Box<MssqlCurrentExecutionProfilePoint<ActivityRequestFocus<Request>>>),
     MssqlOutOfMemory(Box<MssqlOutOfMemoryObservation>),
     MssqlExtendedEvent(Box<MssqlExtendedEventObservation>),
     MssqlAgentJob(Box<MssqlAgentJob>),
@@ -175,18 +172,16 @@ pub enum MssqlFact<
     MssqlQueryCompilation(Box<MssqlQueryCompilation>),
     HyperscaleLogComponent(Box<HyperscaleLogComponent>),
     MssqlCachedRuntime(Box<CachedStatementRuntime>),
-    CompilerWaiter(Box<CompilerWaiterObservation<RequestPoint<NativeSession, Lock>>>),
-    PageWait(Box<PageWaitObservation<RequestPoint<NativeSession, Lock>>>),
-    PageWaitWriters(Box<PageWaitWriterObservation<RequestPoint<NativeSession, Lock>>>),
-    PageTaskHolders(Box<PageTaskHolderObservation<RequestPoint<NativeSession, Lock>>>),
-    TaskSpace(Box<TaskSpaceObservation<RequestPoint<NativeSession, Lock>>>),
+    CompilerWaiter(Box<CompilerWaiterObservation<Request>>),
+    PageWait(Box<PageWaitObservation<Request>>),
+    PageWaitWriters(Box<PageWaitWriterObservation<Request>>),
+    PageTaskHolders(Box<PageTaskHolderObservation<Request>>),
+    TaskSpace(Box<TaskSpaceObservation<Request>>),
     ConfiguredLogRateLimits(Box<ConfiguredLogRateLimits>),
-    ExecutionGrant(Box<ExecutionGrantObservation<RequestPoint<NativeSession, Lock>>>),
+    ExecutionGrant(Box<ExecutionGrantObservation<Request>>),
     Queue(QueueSample),
     FileIo(Box<FileIoCounters>),
-    ReadableSecondaryRecovery(
-        Box<MssqlReadableSecondaryRecoveryPoint<ActivityRequestFocus<RequestPoint<NativeSession, Lock>>>>,
-    ),
+    ReadableSecondaryRecovery(Box<MssqlReadableSecondaryRecoveryPoint<ActivityRequestFocus<Request>>>),
     CurrentRequestWork(Box<MssqlCurrentRequestWorkObservation>),
 
     // Object-definition, tuning, replication, and session-accounting facts
@@ -259,7 +254,7 @@ pub enum MssqlFact<
         original_activity: Option<DiagnosticCaptureRef>,
     },
     FocusedPageWaitScope {
-        result: Box<ActivityWaitFocusResult<RequestPoint<NativeSession, Lock>>>,
+        result: Box<ActivityWaitFocusResult<Request>>,
     },
     PageTaskHoldersScope {
         focus: Box<PageTaskHolderFocus>,
@@ -270,7 +265,7 @@ pub enum MssqlFact<
         database_writable: Option<bool>,
     },
     FocusedCompilationAdmissionScope {
-        result: Box<ActivityCompilationAdmissionFocusResult<RequestPoint<NativeSession, Lock>>>,
+        result: Box<ActivityCompilationAdmissionFocusResult<Request>>,
     },
 
     // Snapshot selection targets
@@ -317,8 +312,7 @@ impl<
     PageWaitWriterFocus,
 >
     MssqlFact<
-        NativeSession,
-        Lock,
+        RequestPoint<NativeSession, Lock>,
         RecordedOperationalRead,
         RecordedManagedInstanceResourceRead,
         RecordedPoolSettingsRead,
