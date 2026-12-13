@@ -1,11 +1,12 @@
 use super::{
     DIAGNOSTICS_SOURCE, DiagnosticEpisode, DiagnosticPopulation, DiagnosticRecoveryProof, DiagnosticRevision,
-    DiagnosticScope, DiagnosticSignal, HistoryRevision, IncidentHistoryProvenance, IncidentHistoryReport,
-    MAX_INCIDENT_HISTORY_REVISIONS, Result, SourceState, explain, issue_message, t,
+    DiagnosticScope, DiagnosticSignal, HistoryRevision, IncidentHistoryProvenance, IncidentHistoryReport, Result,
+    SourceState, explain, issue_message, t,
 };
 use culprit_model::{
     ActivityKey, CaptureIdentity, CaptureRevision, NativeActivityIdentity, error_detail::DeliveryProblem, plan::digest,
 };
+use culprit_protocol::reports::incident_history_report::MAX_INCIDENT_HISTORY_REVISIONS;
 use culprit_protocol::{
     ActivityCondition, ActivityPopulation, DiagnosticAnalysisStatus, DiagnosticEvidenceRef, DiagnosticLifecycle,
     NativeRecordIdentity, REPRESENTATION_VERSION, SourcePartition, TelemetryStream, batch_id,

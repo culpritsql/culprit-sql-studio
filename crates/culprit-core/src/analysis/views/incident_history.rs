@@ -2,8 +2,8 @@
 
 use culprit_model::error_detail::DeliveryProblem;
 use culprit_protocol::{
-    ActivityCondition, DiagnosticAnalysisStatus, DiagnosticEvidenceRef, DiagnosticLifecycle, MAX_DIAGNOSTIC_EPISODES,
-    NativeRecordIdentity, SourceWorkState, collector_fleet::DiagnosticAnalysisIssue,
+    ActivityCondition, DiagnosticAnalysisStatus, DiagnosticEvidenceRef, DiagnosticLifecycle, NativeRecordIdentity,
+    SourceWorkState, collector_fleet::DiagnosticAnalysisIssue,
 };
 
 use crate::telemetry::*;
@@ -15,12 +15,12 @@ use culprit_model::{
 };
 use culprit_protocol::reports::incident_history_report::{
     IncidentHistoryEntry, IncidentHistoryEvidence, IncidentHistoryProvenance, IncidentHistoryReport,
-    MAX_INCIDENT_HISTORY_REVISIONS,
+    selection::{Revision, ordered},
 };
-use std::collections::BTreeMap;
 mod mssql;
 
 /// Authenticated callers supply the receipt for this exact revision body. Imported rows deliberately have none.
+#[derive(PartialEq)]
 pub struct HistoryRevision<'a> {
     pub revision: &'a DiagnosticRevision,
     pub original: Option<&'a DiagnosticEvidenceRef>,
@@ -31,33 +31,20 @@ pub fn explain(
     provenance: IncidentHistoryProvenance,
     read_complete: bool,
 ) -> Result<IncidentHistoryReport> {
-    // Inspect the complete bounded selection before the display cap: no plausible survivor of a contradiction.
-    if selected.len() > MAX_DIAGNOSTIC_EPISODES {
-        return Err(DeliveryProblem::Capacity.error());
-    }
-    let mut revisions = BTreeMap::new();
-    for item in selected {
+    let revisions = selected.iter().map(|item| {
         let revision = item.revision;
-        let number = revision.episode.revision.parse::<u64>().map_err(|_| locate_error!(invalid()))?;
-        if !revision.is_valid() || number == 0 || !receipt_matches(item, provenance) {
+        if !revision.is_valid() || !receipt_matches(item, provenance) {
             return Err(locate_error!(invalid()));
         }
-        let key = (revision.controller_version, &revision.episode.id, number);
-        if let Some(previous) = revisions.insert(key, item)
-            && (previous.revision != revision || previous.original != item.original)
-        {
-            return Err(DeliveryProblem::Conflict.error());
-        }
-    }
-    if revisions.len() > MAX_INCIDENT_HISTORY_REVISIONS {
-        return Err(DeliveryProblem::Capacity.error());
-    }
-    let entries = revisions
-        .iter()
-        .map(|((controller, episode, number), item)| {
-            let predecessor_selected = *number == 1 || revisions.contains_key(&(*controller, *episode, *number - 1));
-            entry(item, provenance, predecessor_selected)
+        Ok(Revision {
+            controller: revision.controller_version,
+            episode: &revision.episode.id,
+            number: &revision.episode.revision,
+            value: item,
         })
+    });
+    let entries = ordered(revisions)?
+        .map(|(item, predecessor_selected)| entry(item, provenance, predecessor_selected))
         .collect::<Result<Vec<_>>>()?;
     let mut limitations = vec![
         t!("view.incident_history.limit.selection"),

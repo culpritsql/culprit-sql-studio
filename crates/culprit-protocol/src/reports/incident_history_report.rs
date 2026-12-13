@@ -10,6 +10,8 @@ use ts_rs::TS;
 /// Bounds the selected immutable revision population, independently of UI pagination and native collection limits.
 pub const MAX_INCIDENT_HISTORY_REVISIONS: usize = 256;
 
+pub mod selection;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "kebab-case")]
 #[derive(culprit_model::EngineOwners)]
