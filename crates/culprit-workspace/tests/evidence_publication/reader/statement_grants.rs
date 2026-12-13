@@ -28,7 +28,10 @@ async fn cached_grant_facts_use_the_shared_payload_inventory_decoder_and_origina
                 assert_eq!(fields.len(), 1);
                 assert_eq!(fields[0].pointer, "/record/data/body/data/fact/data/statement");
                 let input = Envelope::committed(&range, &batch.batch_id).unwrap().input(index + 1, &row).unwrap();
-                assert!(input.pointer("/record/data/body/data/fact/data/statement/text").is_none());
+                let statement = &input.get("Details").unwrap()["statement"];
+                assert_eq!(statement["pointer"], serde_json::json!(fields[0].pointer));
+                assert_eq!(statement, &input.get("DefinitionPayloads").unwrap()[0]);
+                assert!(statement.get("text").is_none());
                 let values = schema
                     .fields()
                     .iter()

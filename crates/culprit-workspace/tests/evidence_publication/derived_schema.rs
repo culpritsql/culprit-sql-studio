@@ -1,7 +1,7 @@
 use culprit_core::evidence::Envelope;
 
 use culprit_core::telemetry::{ExportedRecord, SourceObservation};
-use culprit_evidence::analytical::catalog::LogicalCatalog;
+use culprit_evidence::analytical::{catalog::LogicalCatalog, schema::ProjectedRow};
 use culprit_evidence::delivery::recovery::reopen;
 use culprit_protocol::TelemetryStream;
 use serde_json::{Value, json};
@@ -119,9 +119,8 @@ fn every_derived_table_requires_the_common_developer_contract_and_does_not_modif
     let native = catalog.get(TelemetryStream::OperationalSamples).unwrap();
     assert_eq!(native.table(), "CulpritOperationalV1");
     assert!(!native.fields().iter().any(|field| field.name == "VictimSummary"));
-    let mut incomplete = json!({"record":{"data":{}},"_culprit":{"derived":{}},"_projection":{}});
-    assert!(schema.project(&incomplete).is_err());
-    incomplete["record"]["data"]["victim_summary"] = json!("Unknown original victim");
+    assert!(schema.project(&ProjectedRow::default()).is_err());
+    let incomplete = ProjectedRow::from_cells([("VictimSummary", json!("Unknown original victim"))]).unwrap();
     assert!(
         schema.project(&incomplete).is_err(),
         "required authority and independent fields cannot be filled by a label"

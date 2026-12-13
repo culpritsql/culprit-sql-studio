@@ -1,4 +1,4 @@
-use culprit_core::telemetry::publication::prepare;
+use culprit_core::telemetry::publication::project_record;
 use culprit_core::telemetry::{publication::restore_database_counter as restore, *};
 use culprit_model::native_counters::NativeCounterSet;
 use culprit_protocol::SourcePartition;
@@ -15,9 +15,8 @@ fn evidence() -> (CollectionDescription, Value, NativeCounterSet) {
     else {
         panic!()
     };
-    let mut input = json!({"record":records[0]});
-    prepare(&mut input, &records[0], &source.target).unwrap();
-    (source, input["_projection"]["details"].clone(), *set.clone())
+    let input = project_record(&records[0], &source).unwrap();
+    (source, input.get("Details").unwrap().clone(), *set.clone())
 }
 #[test]
 fn projection_keeps_original_values_and_clocks_but_only_an_opaque_database_reference() {

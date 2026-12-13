@@ -11,7 +11,7 @@ async fn memory_focus_publication_retains_only_its_key_state_coverage_and_safe_i
     recovery.manifest.investigation = Some(DiagnosticInvestigationLineage::from_intent(&fixture.intent).unwrap());
     let range = reopen(&recovery, &recovery.manifest.range_id).await.unwrap();
     let published = culprit_evidence::analytical::publication::input(&catalog, &range).unwrap();
-    let public = &published["source"]["observation"];
+    let public = published_observation(&published);
     assert_eq!(public["kind"], "focused-request-memory-context");
     let Some((_, result)) = source.observation.focused_request_memory_result() else { panic!() };
     assert_eq!(public["data"]["focus_key"], result.focus.key().unwrap());
@@ -19,8 +19,8 @@ async fn memory_focus_publication_retains_only_its_key_state_coverage_and_safe_i
     assert_eq!(public["data"]["source"], "matched");
     assert!(public["data"].get("focus").is_none());
     assert!(serde_json::from_value::<SourceObservation>(public.clone()).is_err());
-    assert_eq!(published["_culprit"]["focus_key"], result.focus.key().unwrap());
-    assert_eq!(published["_culprit"]["investigation"]["intent_key"], fixture.intent.key().unwrap());
+    assert_eq!(authenticated_focus_key(&range), result.focus.key().unwrap());
+    assert_eq!(published.get("InvestigationContext").unwrap()["intent_key"], fixture.intent.key().unwrap());
     let encoded = serde_json::to_string(&published).unwrap();
     for private in [
         "private-original-memory-native-source",
