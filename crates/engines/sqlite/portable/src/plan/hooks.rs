@@ -33,7 +33,7 @@ fn insights(input: ContributionInput<'_>, _: Option<&OwnerFacts>, out: &mut Vec<
         let serves = if input.plan.statement.as_deref().is_some_and(|sql| sql.to_ascii_lowercase().contains("join")) {
             "join"
         } else {
-            "search"
+            "other"
         };
         let detail = if keys.is_empty() {
             message!("insight.automatic_index.detail", table = &leaf, serves = MessageValue::keyword(serves))

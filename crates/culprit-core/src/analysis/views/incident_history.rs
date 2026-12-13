@@ -125,7 +125,7 @@ fn entry(
                 crate::MeasurementScope::Server => "server",
                 crate::MeasurementScope::Session => "session",
                 crate::MeasurementScope::File => "file",
-                crate::MeasurementScope::Unknown => "unknown",
+                crate::MeasurementScope::Unknown => "other",
             })
         )
         .into(),

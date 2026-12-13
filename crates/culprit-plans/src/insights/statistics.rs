@@ -204,7 +204,7 @@ fn input_key(kind: culprit_model::plan::RelationalInputKind) -> &'static str {
         LocalTableVariable => "local",
         TemporaryTable => "temporary",
         TableValuedFunction => "tvf",
-        Unknown => "unknown",
+        Unknown => "other",
     }
 }
 

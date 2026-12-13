@@ -1119,12 +1119,7 @@ fn added_index(tokens: &[Token<'_>]) -> Result<Option<MaintenanceKind>> {
 
 fn non_sargable_advice(input: culprit_model::NonSargableAdviceInput<'_>) -> Message {
     if is_mariadb_plan(&MARIADB_PRODUCT, input.flavor, input.server_version) {
-        message!(
-            "insight.non_sargable.fix.mariadb",
-            column = input.column,
-            table = input.table,
-            function = input.function
-        )
+        message!("insight.non_sargable.fix.mariadb", column = input.column, function = input.function)
     } else {
         message!(
             "insight.non_sargable.fix.mysql",

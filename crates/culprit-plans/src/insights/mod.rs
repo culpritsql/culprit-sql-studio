@@ -859,7 +859,7 @@ fn plural_n(n: f64) -> f64 {
 
 /// Whether something a message names is known, for its `select` (`{named, select, true {{columns}} other {..}}`).
 fn known(yes: bool) -> &'static str {
-    if yes { "true" } else { "false" }
+    if yes { "true" } else { "other" }
 }
 
 /// Row counts read as whole rows once they're past a handful (14, not 14.0); averages below 10 keep a decimal.

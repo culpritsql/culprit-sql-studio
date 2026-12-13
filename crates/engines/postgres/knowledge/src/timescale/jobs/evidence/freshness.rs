@@ -41,7 +41,7 @@ impl TimescaleContinuousAggregate {
         let late = self.behind_objective()?;
         Some(message!(
             "view.jobs.continuous_aggregates.freshness",
-            late = MessageValue::keyword(if late { "true" } else { "false" }),
+            late = MessageValue::keyword(if late { "true" } else { "other" }),
             boundary = &self.materialization.as_ref()?.boundary,
             observed = &self.observed_at,
             minutes = MessageValue::Digits(self.objective()?.max_lag_minutes.to_string())

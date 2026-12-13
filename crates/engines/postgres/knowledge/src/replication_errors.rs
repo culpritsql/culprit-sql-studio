@@ -1,5 +1,6 @@
 //! PostgreSQL names recovery and subscription conflicts independently of apply and sync totals.
 use crate::secondary_recovery::PostgresRecoveryConflictKind;
+use culprit_model::{i18n::Message, message};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -85,15 +86,15 @@ impl PostgresSubscriptionConflict {
     pub fn from_native(name: &str) -> Option<Self> {
         Self::ALL.iter().copied().find(|kind| kind.native_name() == name)
     }
-    pub fn description(self) -> String {
+    pub fn description(self) -> Message {
         match self {
-            Self::InsertExists => culprit_model::t!("incident.pg_subscription.conflict.insert_exists"),
-            Self::UpdateOriginDiffers => culprit_model::t!("incident.pg_subscription.conflict.update_origin_differs"),
-            Self::UpdateExists => culprit_model::t!("incident.pg_subscription.conflict.update_exists"),
-            Self::UpdateMissing => culprit_model::t!("incident.pg_subscription.conflict.update_missing"),
-            Self::DeleteOriginDiffers => culprit_model::t!("incident.pg_subscription.conflict.delete_origin_differs"),
-            Self::DeleteMissing => culprit_model::t!("incident.pg_subscription.conflict.delete_missing"),
-            Self::MultipleUnique => culprit_model::t!("incident.pg_subscription.conflict.multiple_unique_conflicts"),
+            Self::InsertExists => message!("incident.pg_subscription.conflict.insert_exists"),
+            Self::UpdateOriginDiffers => message!("incident.pg_subscription.conflict.update_origin_differs"),
+            Self::UpdateExists => message!("incident.pg_subscription.conflict.update_exists"),
+            Self::UpdateMissing => message!("incident.pg_subscription.conflict.update_missing"),
+            Self::DeleteOriginDiffers => message!("incident.pg_subscription.conflict.delete_origin_differs"),
+            Self::DeleteMissing => message!("incident.pg_subscription.conflict.delete_missing"),
+            Self::MultipleUnique => message!("incident.pg_subscription.conflict.multiple_unique_conflicts"),
         }
     }
 }

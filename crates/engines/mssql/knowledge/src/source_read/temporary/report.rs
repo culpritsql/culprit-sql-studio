@@ -32,7 +32,7 @@ impl TemporaryResourceAnswer {
                     SourceState::Empty => "empty",
                     SourceState::Partial => "partial",
                     SourceState::Unavailable => "unavailable",
-                    SourceState::NotApplicable => "unsupported",
+                    SourceState::NotApplicable => "other",
                 })
             ),
             message!("view.tempdb_question.counters"),
@@ -90,7 +90,7 @@ impl TemporaryResourceAnswer {
 fn contribution(value: &TemporaryResourceContribution) -> Message {
     let state = match value {
         TemporaryResourceContribution::Observed { .. } => "observed",
-        TemporaryResourceContribution::Unresolved { .. } => "unresolved",
+        TemporaryResourceContribution::Unresolved { .. } => "other",
     };
     match value.mechanism() {
         TemporaryResourceMechanism::UserAllocations => {

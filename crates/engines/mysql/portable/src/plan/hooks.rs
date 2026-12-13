@@ -123,7 +123,7 @@ fn conditions(n: &PlanNode) -> String {
 }
 
 fn known(yes: bool) -> &'static str {
-    if yes { "true" } else { "false" }
+    if yes { "true" } else { "other" }
 }
 
 fn advice_parts(node: &PlanNode) -> Option<Vec<&str>> {
