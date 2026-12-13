@@ -348,9 +348,9 @@ async fn reservation_demand_mcp_replays_canonical_original_waiter_advice_without
         assert!(!error, "{value}");
         let report = &value["request_memory"];
         let entry = &report["entries"][0];
-        assert_eq!(entry["explanation"], expected_waiter.explanation);
-        assert_eq!(entry["investigation"], expected_waiter.investigation);
-        assert_eq!(entry["verify"], expected_waiter.verify);
+        assert_eq!(entry["explanation"], expected_waiter.explanation.as_str());
+        assert_eq!(entry["investigation"], expected_waiter.investigation.as_str());
+        assert_eq!(entry["verify"], expected_waiter.verify.as_str());
         assert_eq!(entry["qualified_request"], json!(expected_waiter.qualified_request));
         assert_eq!(entry["native_observation"]["state"], "waiting");
         assert_eq!(entry["native_observation"]["resource_observation"]["grantee_count"], "4");
