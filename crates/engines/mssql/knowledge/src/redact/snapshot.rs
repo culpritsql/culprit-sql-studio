@@ -1,7 +1,7 @@
 //! Project native snapshot rows through the host's shared, receipt-bound source labels.
 use culprit_model::redact::{redact_native_qualifiers, visit_native_qualifiers};
 use culprit_model::{
-    ResetMarker, Result, SensitiveKind, SourceId, StampLookup, StateSourceCoverage, ids::valid_evidence_key, message,
+    ResetMarker, Result, SensitiveKind, StampLookup, StateSourceCoverage, ids::valid_evidence_key, message,
 };
 use culprit_protocol::redact::{
     FactShareDisposition, redact_partition, redact_read_context, redact_target, visit_partition, visit_read_context,
@@ -39,10 +39,13 @@ pub fn agent_jobs_disposition(valid: bool) -> FactShareDisposition {
     FactShareDisposition::DropAndRecordUnavailable { order: 1, source: crate::agent_jobs::JOBS, message }
 }
 
-pub fn cached_runtime_disposition(source: &mut SourceId, result: Result<()>) -> FactShareDisposition {
-    match result.and_then(|()| SourceId::parse(CACHED_RUNTIME_READ_SOURCE)) {
-        Ok(registered) => {
-            *source = registered;
+pub fn cached_runtime_disposition(
+    source: &mut culprit_protocol::ObservedSourceId,
+    result: Result<()>,
+) -> FactShareDisposition {
+    match result {
+        Ok(()) => {
+            *source = CACHED_RUNTIME_READ_SOURCE.into();
             FactShareDisposition::Keep
         }
         Err(_) => FactShareDisposition::DropAndRecordUnavailable {

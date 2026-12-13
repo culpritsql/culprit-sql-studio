@@ -225,7 +225,9 @@ fn detached_request_sharing_cannot_borrow_a_database_from_a_collapsed_label() {
     assert!(read.is_valid());
     assert!(!read.is_valid_for_database(&snapshot.server.database));
     snapshot.pressure.get_or_insert_default().native.request_memory = Some(read);
-    let share = |input| crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, input)).unwrap();
+    let share = |input: &crate::SnapshotDraft| {
+        crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, input)).unwrap()
+    };
     let shared = share(&snapshot);
     assert!(shared.pressure.as_ref().unwrap().native.request_memory.is_none());
     assert!(!serde_json::to_string(&shared).unwrap().contains("-canary"));

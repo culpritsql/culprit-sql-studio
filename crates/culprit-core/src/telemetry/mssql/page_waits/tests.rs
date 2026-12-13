@@ -420,7 +420,7 @@ fn capture_validation_rejects_outside_bounds_source_changes_and_duplicate_native
 #[test]
 fn ordinary_redaction_preserves_native_client_context_and_the_payload_inventory_uses_the_same_statement() {
     let mut value = observation();
-    row.request.database = Some("private-page-database-canary".into());
+    value.request.database = Some("private-page-database-canary".into());
     let sql = "SELECT * FROM orders WHERE name=N'page-query-canary'";
     value.request.statement = DefinitionPayload::Available {
         text: sql.into(),

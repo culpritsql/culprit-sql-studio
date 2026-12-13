@@ -5,7 +5,7 @@ use crate::redact::visit::{visit_activity_context, visit_observation};
 use crate::redact::{SourceLabels, redact_activity_context_for_sharing};
 use crate::telemetry::{ActivityObservation, CachedRuntimeRead, CachedRuntimeReadOrigin, SourceObservation};
 use crate::{Observation, ObservationBody};
-use culprit_model::{GrammarProfile, Result, SensitiveKind, SourceId, StampLookup};
+use culprit_model::{GrammarProfile, Result, SensitiveKind, StampLookup};
 use culprit_mssql::redact::snapshot;
 use culprit_protocol::{CollectionStop, redact::FactShareDisposition};
 
@@ -15,7 +15,7 @@ pub(in crate::facts) trait SharedSnapshot {
         &mut self,
         grammar: &GrammarProfile,
         database: &str,
-        source: &mut SourceId,
+        source: &mut culprit_protocol::ObservedSourceId,
         labels: &mut SourceLabels<'_, '_>,
         lookup: &StampLookup<'_>,
     ) -> FactShareDisposition;
@@ -73,7 +73,7 @@ impl SharedSnapshot for MssqlFact {
         &mut self,
         grammar: &GrammarProfile,
         database: &str,
-        source: &mut SourceId,
+        source: &mut culprit_protocol::ObservedSourceId,
         labels: &mut SourceLabels<'_, '_>,
         lookup: &StampLookup<'_>,
     ) -> FactShareDisposition {

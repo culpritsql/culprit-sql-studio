@@ -262,7 +262,7 @@ mod tests {
             let key = read.observations[0].key.clone();
             read.observations[0].source = PRIVATE.into();
             read.observations[0].coverage = Some(crate::SourceOutcome {
-                source: PRIVATE.into(),
+                source: culprit_model::SourceId::parse(PRIVATE).unwrap(),
                 state: crate::SourceState::Partial,
                 reason: Some(crate::LocalizedText::raw(PRIVATE)),
             });
@@ -288,7 +288,7 @@ mod tests {
             let row = &read.observations[0];
             assert_eq!(row.key, key);
             assert_eq!(row.source.as_str(), read.source);
-            assert_eq!(row.coverage.as_ref().unwrap().source, row.source);
+            assert_eq!(row.coverage.as_ref().unwrap().source.as_str(), row.source.as_str());
             assert_eq!(compiler_admission(&public).unwrap().source, read.source);
             assert_eq!(culprit_model::RedactionToken::try_from(read.source.clone()).is_ok(), keyed);
             let projected = share(&public);

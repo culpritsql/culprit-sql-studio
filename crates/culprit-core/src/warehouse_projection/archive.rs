@@ -96,9 +96,9 @@ impl ArchiveDomain for NativeRange {
 
     fn published(row: &TelemetryRecord) -> Option<ArchivedRow<'_, Self>> {
         match row {
-            TelemetryRecord::DerivedIncident(incident) => Some(ArchivedRow::Incident(incident)),
-            TelemetryRecord::DerivedFinding(finding) => Some(ArchivedRow::Finding(finding)),
-            TelemetryRecord::DerivedChange(change) => Some(ArchivedRow::Change(change)),
+            TelemetryRecord::DerivedIncident(incident) => Some(ArchivedRow::Incident(incident.as_ref())),
+            TelemetryRecord::DerivedFinding(finding) => Some(ArchivedRow::Finding(finding.as_ref())),
+            TelemetryRecord::DerivedChange(change) => Some(ArchivedRow::Change(change.as_ref())),
             _ => None,
         }
     }

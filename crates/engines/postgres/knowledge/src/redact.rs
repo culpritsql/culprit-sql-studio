@@ -1,9 +1,7 @@
 //! PostgreSQL and TimescaleDB keyless redaction and sensitive-identity traversal for engine-owned telemetry facts.
 
 use culprit_model::redact::{redact_resource_identity, visit_if_path, visit_resource_identity};
-use culprit_model::{
-    NativeIdentity, Result, SensitiveKind, SourceId, StampLookup, error_detail::CollectionStop, message,
-};
+use culprit_model::{NativeIdentity, Result, SensitiveKind, StampLookup, error_detail::CollectionStop, message};
 use culprit_protocol::redact::{FactShareDisposition, redact_read_context, visit_read_context};
 
 use crate::facts::PostgresFact;
@@ -60,7 +58,11 @@ impl<Setting, Row, Focus, Actor, Original, Conflicts, Replay>
         }
     }
 
-    pub fn redact_for_sharing(&mut self, source: &mut SourceId, lookup: &StampLookup<'_>) -> FactShareDisposition
+    pub fn redact_for_sharing(
+        &mut self,
+        source: &mut culprit_protocol::ObservedSourceId,
+        lookup: &StampLookup<'_>,
+    ) -> FactShareDisposition
     where
         Row: SharedSchedulerRow,
     {

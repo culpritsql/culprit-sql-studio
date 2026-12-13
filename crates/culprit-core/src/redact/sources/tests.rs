@@ -185,7 +185,7 @@ fn public_native_gaps_replay_only_for_the_admitted_source_owner_and_argument_fre
     SourceLabels::new(&other, &lookup).outcome(&mut foreign);
     assert_eq!(foreign.reason_text(), Some(omitted.render().as_str()));
     let mut wrong_source = read.clone();
-    wrong_source.source = crate::source_id::TABLES.into();
+    wrong_source.source = culprit_model::SourceId::parse(crate::source_id::TABLES).unwrap();
     labels.outcome(&mut wrong_source);
     assert_eq!(wrong_source.reason_text(), Some(omitted.render().as_str()));
 
