@@ -550,7 +550,7 @@ impl AgentRead<'_> {
 
     /// The current owner metadata and grant come from the same store snapshot, even after a rename.
     pub fn current_connection(&self) -> Result<Option<crate::ConnectionInfo>> {
-        self.workspace.connection_service().connection_by_id(&self.admission.route().stored.id)
+        self.workspace.connections().connection_by_id(&self.admission.route().stored.id)
     }
 
     /// Recheck the grant and exact route of the original connection before publishing.
@@ -607,8 +607,7 @@ impl AgentRead<'_> {
         if !route.matches_row(&name, &row) {
             return Ok(None);
         }
-        let revision =
-            self.workspace.connection_service().revision_for(&name, &row).map_err(AgentRouteReadError::Revision)?;
+        let revision = self.workspace.connections().revision_for(&name, &row).map_err(AgentRouteReadError::Revision)?;
         Ok((revision == route.revision).then(|| AgentConnectionMetadata::new(name, row)))
     }
 
@@ -624,11 +623,8 @@ impl AgentRead<'_> {
         if !visible(&route.name, row.agent.unwrap_or_default()) {
             return Ok(None);
         }
-        let revision = self
-            .workspace
-            .connection_service()
-            .revision_for(&route.name, row)
-            .map_err(AgentRouteReadError::Revision)?;
+        let revision =
+            self.workspace.connections().revision_for(&route.name, row).map_err(AgentRouteReadError::Revision)?;
         Ok((revision == route.revision).then(|| AgentConnectionMetadata::new(route.name.clone(), row.clone())))
     }
 
@@ -705,7 +701,7 @@ impl AgentRead<'_> {
     ) -> Result<Option<(Report, T)>> {
         self.require_visible_grant()?;
         let route = self.admission.route();
-        let routes = self.workspace.connection_service().durable_routes();
+        let routes = self.workspace.connections().durable_routes();
         let result = self.workspace.report_service().select_from_route(route, window_minutes, report_id, |view| {
             #[cfg(test)]
             BEFORE_REPORT_SELECTION.with(|hook| {
@@ -977,7 +973,7 @@ impl Workspace {
     }
 
     fn bind_agent_read(&self, alias: &str, row: crate::store::StoredConnection) -> Result<AgentRead<'_>> {
-        let route = self.connection_service().agent_route_from(alias, row)?;
+        let route = self.connections().agent_route_from(alias, row)?;
         Ok(self.bind_agent_route(route))
     }
 
@@ -1025,7 +1021,7 @@ impl Workspace {
 
     pub fn set_agent_access(&self, name: &str, access: AgentAccess) -> Result<crate::ConnectionInfo> {
         self.store.update(name, |stored| stored.agent = (access != AgentAccess::default()).then_some(access))?;
-        self.connection(name)
+        self.connections().get(name)
     }
 
     /// Queue `sql` for a person to approve in the desktop app and wait for the answer. Never runs anything itself.
@@ -1037,7 +1033,7 @@ impl Workspace {
         client: &str,
         timeout: Duration,
     ) -> Result<ApprovalOutcome> {
-        let route = self.connection_service().saved_route(connection)?;
+        let route = self.connections().saved_route(connection)?;
         self.request_approval_on(&route, tool, sql, client, timeout).await
     }
 
@@ -1049,7 +1045,7 @@ impl Workspace {
         client: &str,
         timeout: Duration,
     ) -> Result<ApprovalOutcome> {
-        let connections = self.connection_service();
+        let connections = self.connections();
         connections.require_current_route(route)?;
         let connection = &route.name;
         let queue = self.queue();
@@ -1429,12 +1425,13 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("culprit-agent-{tag}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         let ws = Workspace::open_in(&dir, std::sync::Arc::new(culprit_portable_roster::builtin_roster()));
-        ws.add_connection(NewConnection {
-            name: "pg-demo".into(),
-            input: "postgres://app@localhost:55432/shop".into(),
-            ..Default::default()
-        })
-        .unwrap();
+        ws.connections()
+            .add(NewConnection {
+                name: "pg-demo".into(),
+                input: "postgres://app@localhost:55432/shop".into(),
+                ..Default::default()
+            })
+            .unwrap();
         (ws, dir)
     }
 
@@ -1455,21 +1452,22 @@ mod tests {
         let (ws, dir) = workspace("moved-route");
         ws.set_agent_access("pg-demo", AgentAccess::Query).unwrap();
         let read = ws.agent_read("pg-demo").unwrap();
-        let connections = ws.connection_service();
+        let connections = ws.connections();
         let native = connections.saved_route("pg-demo").unwrap();
-        ws.rename_connection("pg-demo", "original").unwrap();
+        ws.connections().rename("pg-demo", "original").unwrap();
 
         let vacant: Error = read.live().await.unwrap_err();
         assert_eq!(vacant.code, ErrorCode::NotFound);
         assert!(vacant.detail.is_none());
         assert_eq!(connections.require_current_route(&native).unwrap_err().code, ErrorCode::NotFound);
 
-        ws.add_connection(NewConnection {
-            name: "pg-demo".into(),
-            input: "postgres://app@localhost:55432/other".into(),
-            ..Default::default()
-        })
-        .unwrap();
+        ws.connections()
+            .add(NewConnection {
+                name: "pg-demo".into(),
+                input: "postgres://app@localhost:55432/other".into(),
+                ..Default::default()
+            })
+            .unwrap();
         ws.set_agent_access("pg-demo", AgentAccess::Off).unwrap();
         assert_eq!(read.current_connection().unwrap().unwrap().name, "original");
         let occupied: Error = read.live().await.unwrap_err();
@@ -1721,7 +1719,7 @@ mod tests {
         let (other, second) = workspace("foreign-audit");
         assert!(other.audit_with_statement(&entry, foreign).is_err());
         assert!(!other.audit_file().exists());
-        ws.rename_connection("pg-demo", "renamed").unwrap();
+        ws.connections().rename("pg-demo", "renamed").unwrap();
         ws.audit_with_statement(&entry, admitted).unwrap();
         let row = ws.audit_log(1).unwrap().pop().unwrap();
         assert_eq!(row.connection.as_deref(), Some("pg-demo"));
@@ -1748,12 +1746,13 @@ mod tests {
         let ws_b =
             Workspace::create_in(&root_b, roster, std::sync::Arc::new(crate::secrets::Memory::default())).unwrap();
         for ws in [&ws_a, &ws_b] {
-            ws.add_connection(NewConnection {
-                name: "pg-demo".into(),
-                input: "postgres://app@localhost:55432/shop".into(),
-                ..Default::default()
-            })
-            .unwrap();
+            ws.connections()
+                .add(NewConnection {
+                    name: "pg-demo".into(),
+                    input: "postgres://app@localhost:55432/shop".into(),
+                    ..Default::default()
+                })
+                .unwrap();
         }
         let raw_sql = "SELECT id FROM orders WHERE token = 'keyed-audit-canary'";
         let entry = AuditEntry {
@@ -1790,12 +1789,13 @@ mod tests {
         let ws =
             Workspace::create_in(dir.path().join("ws"), roster, std::sync::Arc::new(crate::secrets::Memory::default()))
                 .unwrap();
-        ws.add_connection(NewConnection {
-            name: "pg-demo".into(),
-            input: "postgres://app@localhost:55432/shop".into(),
-            ..Default::default()
-        })
-        .unwrap();
+        ws.connections()
+            .add(NewConnection {
+                name: "pg-demo".into(),
+                input: "postgres://app@localhost:55432/shop".into(),
+                ..Default::default()
+            })
+            .unwrap();
 
         // 1. Unknown connection must fail closed ("…"), NEVER fall back to Postgres grammar (which preserves "...").
         let unknown_sql = r#"SELECT * FROM orders WHERE token = "SECRET_DOUBLE_QUOTED_CANARY""#;

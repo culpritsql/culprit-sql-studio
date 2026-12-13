@@ -302,14 +302,15 @@ async fn a_measured_catalog_copy_without_the_original_issued_binding_cannot_enro
         Outbox::create(crate::capture_fixture_roster(), &root.path().join("outbox"), Default::default()).unwrap();
     qualify(&workspace, &mut outbox, &fixture, "fixture").await;
     let mut copied = fixture.clone();
-    copied.recipe = workspace.telemetry_recipes("fixture").unwrap().remove(0);
+    copied.recipe = workspace.connections().telemetry_recipes("fixture").unwrap().remove(0);
     let other_root = tempfile::tempdir().unwrap();
     config.workspace = other_root.path().join("workspace");
     let other = Workspace::open_in(&config.workspace, Arc::new(culprit_portable_roster::builtin_roster()))
         .with_provider(engine_ids::MSSQL, registration(&copied, native.clone(), true))
         .unwrap();
     other
-        .add_connection(NewConnection {
+        .connections()
+        .add(NewConnection {
             name: "fixture".into(),
             input: "mssql://reader@fixture.invalid/sample".into(),
             auth: Some(AuthKind::PASSWORD),
@@ -358,7 +359,8 @@ async fn the_same_proved_native_member_cannot_spend_independent_configured_admis
     let fixture = QualificationFixture::baseline(QualificationFixtureCase::Approve);
     let (mut config, _, workspace, native) = setup(root.path(), &fixture, true);
     workspace
-        .add_connection(NewConnection {
+        .connections()
+        .add(NewConnection {
             name: "peer".into(),
             input: "mssql://reader@fixture.invalid/sample".into(),
             auth: Some(AuthKind::PASSWORD),
@@ -511,7 +513,7 @@ async fn revocation_between_source_calls_withholds_new_work_but_keeps_the_origin
     let profile = plan.profiles.values().next().unwrap();
     let request = fixture.request();
     let registration = workspace
-        .connection_service()
+        .connections()
         .profile_registration_in("fixture", &request, profile, &culprit_portable_roster::builtin_roster())
         .unwrap();
     let provider = NativeProvider { fixture: fixture.clone() };
@@ -549,7 +551,7 @@ async fn caller_created_liveness_cannot_resurrect_an_approval_after_its_original
     .unwrap();
     workspace.revoke_recipe_qualification("fixture", &fixture.recipe.id, &outbox.delivery()).await.unwrap();
     assert!(counterfeit.approval_is_active());
-    assert!(workspace.connection_service().bound_profile("fixture", &fixture.request(), &counterfeit).is_err());
+    assert!(workspace.connections().bound_profile("fixture", &fixture.request(), &counterfeit).is_err());
     assert_eq!(native.factories.load(Ordering::SeqCst), 0);
     assert_eq!(native.source_queries.load(Ordering::SeqCst), 0);
 }
@@ -735,6 +737,7 @@ fn automatic_activity_preserves_its_six_queries_and_the_exact_distinct_followup_
             .unwrap();
         assert_eq!(retained, caller, "capture the caller choice once, including all independent dimensions");
         let blocking = workspace
+            .connections()
             .telemetry_recipes("fixture")
             .unwrap()
             .into_iter()

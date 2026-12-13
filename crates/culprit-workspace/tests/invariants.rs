@@ -179,7 +179,7 @@ fn browser_demo_outputs_match_current_analysis() {
             activity_seen += 1;
             assert_browser_json(
                 &waits["reports"][connection],
-                &browser_value(&admitted, &culprit_workspace::explain_waits_in(admitted.snapshot())),
+                &browser_value(&admitted, &admitted.snapshot().waits()),
                 &context,
             );
         }
@@ -240,7 +240,7 @@ fn no_stopped_finding_promises_a_fix_when_only_its_table_grows() {
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
             let admitted = resolve_report(&report, &roster).unwrap();
-            let code = culprit_workspace::agent_brief_in(&admitted, f).unwrap();
+            let code = culprit_core::analysis::agent_brief_in(&admitted, f).unwrap();
             assert!(
                 !brief_section(&code, "What to do in the codebase").contains("After any change is live"),
                 "{name} {}: {code}",
@@ -287,7 +287,7 @@ fn briefs_keep_lock_holders_as_the_fix_when_their_sql_only_diagnoses_waits() {
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
             let admitted = resolve_report(&report, &roster).unwrap();
-            let brief = culprit_workspace::agent_brief_in(&admitted, &diagnostic).unwrap();
+            let brief = culprit_core::analysis::agent_brief_in(&admitted, &diagnostic).unwrap();
             let code = brief_section(&brief, "What to do in the codebase");
             assert!(code.contains("Capture the native lock resource"), "{name} {}: {code}", f.id);
             assert!(code.contains("Keep investigating the waiting query's own work"), "{name} {}: {code}", f.id);
@@ -350,7 +350,7 @@ fn no_caveat_repeats_the_summary_or_the_fix() {
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
             let admitted = resolve_report(&report, &roster).unwrap();
-            let brief = culprit_workspace::agent_brief_in(&admitted, f).unwrap();
+            let brief = culprit_core::analysis::agent_brief_in(&admitted, f).unwrap();
             let said: std::collections::HashSet<String> = ["What's happening", "Suggested fix"]
                 .iter()
                 .flat_map(|h| brief_section(&brief, h).lines().filter(|l| !l.starts_with("```")))
@@ -408,7 +408,7 @@ fn an_event_session_is_one_session_created_once_and_stopped() {
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
             let admitted = resolve_report(&report, &roster).unwrap();
-            let brief = culprit_workspace::agent_brief_in(&admitted, f).unwrap();
+            let brief = culprit_core::analysis::agent_brief_in(&admitted, f).unwrap();
             if sql.contains("CREATE EVENT SESSION") {
                 assert!(brief.contains("remove it with the DROP"), "{name} {}: the brief says how to stop it", f.id);
             }
@@ -475,7 +475,7 @@ fn briefs_point_at_tables_not_indexes_and_at_every_table_of_the_finding() {
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
             let admitted = resolve_report(&report, &roster).unwrap();
-            let brief = culprit_workspace::agent_brief_in(&admitted, f).unwrap();
+            let brief = culprit_core::analysis::agent_brief_in(&admitted, f).unwrap();
             let code = brief_section(&brief, "What to do in the codebase");
             // The application reads and writes tables; an index is the database's.
             assert!(!code.contains("writes the index"), "{name} {}: {code}", f.id);
@@ -576,7 +576,7 @@ fn verify_of_statements_that_stopped_is_nothing_to_check() {
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
             let admitted = resolve_report(&report, &roster).unwrap();
-            let brief = culprit_workspace::agent_brief_in(&admitted, f).unwrap();
+            let brief = culprit_core::analysis::agent_brief_in(&admitted, f).unwrap();
             assert_eq!(brief.to_lowercase().matches("nothing to check").count(), 1, "{name} {}:\n{brief}", f.id);
         }
     }
@@ -682,7 +682,7 @@ fn verify_running_totals_said_once_per_brief() {
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
             let admitted = resolve_report(&report, &roster).unwrap();
-            let brief = culprit_workspace::agent_brief_in(&admitted, f).unwrap();
+            let brief = culprit_core::analysis::agent_brief_in(&admitted, f).unwrap();
             let said: usize = RUNNING_TOTALS.iter().map(|s| brief.matches(s).count()).sum();
             assert!(said <= 1, "{name} {}: the running-totals sentence {said} times:\n{brief}", f.id);
             assert!(!brief.contains("finding can stay until"), "{name} {}:\n{brief}", f.id);
@@ -1179,7 +1179,7 @@ fn scans_rule_holds(name: &str, report: &Report) -> usize {
     let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
     let admitted = resolve_report(report, &roster).unwrap();
     for f in &report.findings {
-        let brief = culprit_workspace::agent_brief_in(&admitted, f).unwrap();
+        let brief = culprit_core::analysis::agent_brief_in(&admitted, f).unwrap();
         for line in brief.lines().filter_map(|l| l.strip_prefix("Query `")) {
             let id = line.split('`').next().unwrap_or_default();
             let Some(q) = w.query(id) else { continue };
@@ -1342,7 +1342,7 @@ fn burst_said_as_it_came(name: &str, report: &Report, f: &culprit_core::Finding,
     assert_eq!(f.impact.time_ms_per_day, None, "{name} {}: a burst's time spread over a day", f.id);
     let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
     let admitted = resolve_report(report, &roster).unwrap();
-    let brief = culprit_workspace::agent_brief_in(&admitted, f).unwrap();
+    let brief = culprit_core::analysis::agent_brief_in(&admitted, f).unwrap();
     for q in queries {
         let Some(line) = brief.lines().find(|l| l.starts_with(&format!("Query `{}`", q.id))) else { continue };
         assert!(!line.contains(" a day"), "{name} {}: {line}", f.id);
@@ -1447,7 +1447,7 @@ fn one_run_or_two_far_apart_are_said_as_what_they_took() {
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
             let admitted = resolve_report(&report, &roster).unwrap();
-            let brief = culprit_workspace::agent_brief_in(&admitted, f).unwrap();
+            let brief = culprit_core::analysis::agent_brief_in(&admitted, f).unwrap();
             for q in f.queries.iter().filter_map(|r| w.query(&r.id)).filter(|q| q.few_runs().is_some()) {
                 seen += 1;
                 let line = brief.lines().find(|l| l.starts_with(&format!("Query `{}`", q.id)));
@@ -1573,7 +1573,7 @@ fn plan_rule_holds(name: &str, report: &Report) -> usize {
     let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
     let admitted = resolve_report(report, &roster).unwrap();
     for f in &report.findings {
-        let brief = culprit_workspace::agent_brief_in(&admitted, f).unwrap();
+        let brief = culprit_core::analysis::agent_brief_in(&admitted, f).unwrap();
         for r in &f.queries {
             let Some(q) = w.query(&r.id) else { continue };
             let Some(plan) = &q.plan else { continue };
@@ -1688,7 +1688,7 @@ fn a_whole_table_read_is_said_only_where_it_can_matter() {
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
             let admitted = resolve_report(&report, &roster).unwrap();
-            let brief = culprit_workspace::agent_brief_in(&admitted, f).unwrap();
+            let brief = culprit_core::analysis::agent_brief_in(&admitted, f).unwrap();
             let md = culprit_workspace::export::finding_markdown_in(
                 &crate::fixture_admission::admit_report(&report),
                 f,
@@ -2045,7 +2045,7 @@ fn stale_statistics_say_what_uses_them_and_count_changes() {
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
             let admitted = resolve_report(&report, &roster).unwrap();
-            let brief = culprit_workspace::agent_brief_in(&admitted, f).unwrap();
+            let brief = culprit_core::analysis::agent_brief_in(&admitted, f).unwrap();
             assert!(brief.contains("The fix's upkeep is optional"), "{name} {}: {brief}", f.id);
         }
     }
@@ -2144,7 +2144,7 @@ fn a_hint_names_its_index_and_a_fallback_in_the_code_is_briefed_as_one() {
                     culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine))
                         .unwrap();
                 let admitted = resolve_report(&report, &roster).unwrap();
-                let brief = culprit_workspace::agent_brief_in(&admitted, f).unwrap();
+                let brief = culprit_core::analysis::agent_brief_in(&admitted, f).unwrap();
                 assert!(
                     !brief.contains("The fix is upkeep of the database, not a change to the application's code"),
                     "{name} {}: {brief}",
@@ -2270,7 +2270,7 @@ fn no_surface_contains_nan_inf_or_broken_placeholders() {
                 assert!(m.value.is_finite(), "{name} {} metric {}: non-finite value", f.id, m.label);
             }
             check_text(&f.id, &finding_text(&report, f));
-            let brief = culprit_workspace::agent_brief_in(&admitted, f).unwrap();
+            let brief = culprit_core::analysis::agent_brief_in(&admitted, f).unwrap();
             check_text(&format!("brief:{}", f.id), &brief);
         }
         let advice_json = serde_json::to_string(&culprit_workspace::index_advice_in(&admitted).unwrap()).unwrap();
@@ -2452,7 +2452,7 @@ fn adversarial_and_nan_mutated_snapshots_never_panic_or_emit_nan() {
         let _ = culprit_core::analysis::digest_in(&analyzed, Some(&report), 100, 10, access, plans).unwrap();
         let _ = culprit_workspace::dashboard_report_in(&admitted).unwrap();
         for f in &analyzed.findings {
-            let brief = culprit_workspace::agent_brief_in(&admitted, f).unwrap();
+            let brief = culprit_core::analysis::agent_brief_in(&admitted, f).unwrap();
             assert!(!brief.contains("NaN") && !brief.contains("inf%"), "{name} {}: {brief}", f.id);
         }
         let sql_input = ResolvedSnapshot::open(&s, &roster, owner).unwrap();

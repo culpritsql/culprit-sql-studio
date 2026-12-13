@@ -172,7 +172,8 @@ async fn wrong_saved_connection_cancelled_original_or_unconfirmed_scan_never_pub
             .await
         } else {
             workspace
-                .add_connection_in(crate::observed::fixture_reader("foreign", &captured.source().target.engine()))
+                .connections()
+                .add(crate::observed::fixture_reader("foreign", &captured.source().target.engine()))
                 .unwrap();
             let original = captured.read(ScanAttachment::TABLE_MEMORY).await;
             attach(

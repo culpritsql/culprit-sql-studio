@@ -28,6 +28,13 @@ impl WaitReading for crate::WaitStat {
     }
 }
 
+impl crate::ResolvedSnapshot<'_> {
+    /// Interpret this snapshot's waits with the engine admitted for that same input.
+    pub fn waits(&self) -> Option<WaitsReport> {
+        explain_in(self.wire(), crate::EngineAccess::admitted(self.engine()))
+    }
+}
+
 pub fn explain_in(snapshot: &Snapshot, engine: crate::EngineAccess) -> Option<WaitsReport> {
     explain_with(snapshot, engine.resolved(), engine.profile())
 }

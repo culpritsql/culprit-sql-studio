@@ -35,7 +35,9 @@ pub(crate) async fn discover_azure(
 ) -> Result<culprit_workspace::DiscoveryResult> {
     lang.current()
         .run_async(async {
-            ws.preview_discoveries_in(requests.0.run(window.label(), &request_id, ws.discover_azure_in(&terms)).await?)
+            ws.connections().preview_discoveries(
+                requests.0.run(window.label(), &request_id, ws.connections().discover_azure(&terms)).await?,
+            )
         })
         .await
 }
@@ -51,8 +53,8 @@ pub(crate) async fn discover_aws(
 ) -> Result<culprit_workspace::DiscoveryResult> {
     lang.current()
         .run_async(async {
-            ws.preview_discoveries_in(
-                requests.0.run(window.label(), &request_id, ws.discover_aws_in(&regions, &terms)).await?,
+            ws.connections().preview_discoveries(
+                requests.0.run(window.label(), &request_id, ws.connections().discover_aws(&regions, &terms)).await?,
             )
         })
         .await
@@ -63,7 +65,8 @@ pub(crate) async fn add_discovered(
     lang: AppLang<'_>,
     items: Vec<ImportSelection>,
 ) -> Result<Vec<ConnectionInfo>> {
-    blocking_workspace(ws.inner().clone(), lang.current(), move |ws| ws.add_reviewed_discoveries_in(&items)).await
+    blocking_workspace(ws.inner().clone(), lang.current(), move |ws| ws.connections().save_reviewed_discoveries(&items))
+        .await
 }
 impl DiscoveryRequests {
     pub(crate) fn close(&self, window: &str) {

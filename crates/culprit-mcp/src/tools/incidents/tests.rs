@@ -76,7 +76,7 @@ impl Host {
         if let Some(metrics) = metrics {
             ws = ws.with_cloud_metrics_provider(metrics);
         }
-        assert!(ws.connections().unwrap().is_empty());
+        assert!(ws.connections().list().unwrap().is_empty());
         Self {
             server: CulpritMcp::new(
                 Arc::new(ws),
@@ -660,7 +660,8 @@ async fn forged_native_tools_are_denied_before_provider_observation_even_for_ena
     let host = Host::new();
     host.server
         .ws
-        .add_connection(NewConnection {
+        .connections()
+        .add(NewConnection {
             name: "native-production".into(),
             input: "Server=fixture.invalid,14333;Database=ExactDB".into(),
             engine: Some(culprit_core::engine_ids::MSSQL),

@@ -53,14 +53,15 @@ fn a_runtime_provider_lists_its_own_recipes_without_a_compiled_provider_or_facto
         .with_provider(engine_ids::POSTGRES, registration)
         .unwrap();
     workspace
-        .add_connection(NewConnection {
+        .connections()
+        .add(NewConnection {
             name: "external".into(),
             input: "postgres://reader@unreachable.invalid/catalog".into(),
             auth: Some(AuthKind::NONE),
             ..Default::default()
         })
         .unwrap();
-    assert_eq!(workspace.telemetry_recipes("external").unwrap(), vec![declaration]);
+    assert_eq!(workspace.connections().telemetry_recipes("external").unwrap(), vec![declaration]);
 }
 
 #[cfg(feature = "yugabyte")]
@@ -81,13 +82,14 @@ async fn retained_native_plans_open_offline_without_borrowing_current_catalog_or
             .unwrap(),
         )
         .unwrap();
-    ws.add_connection(NewConnection {
-        name: "native-cache".into(),
-        input: "yugabyte://reader@unavailable.invalid:5433/demo".into(),
-        auth: Some(AuthKind::NONE),
-        ..Default::default()
-    })
-    .unwrap();
+    ws.connections()
+        .add(NewConnection {
+            name: "native-cache".into(),
+            input: "yugabyte://reader@unavailable.invalid:5433/demo".into(),
+            auth: Some(AuthKind::NONE),
+            ..Default::default()
+        })
+        .unwrap();
     let mut snapshot: Snapshot = serde_json::from_str(include_str!("../../../fixtures/yugabyte-demo.json")).unwrap();
     snapshot.connection = "native-cache".into();
     let q = &mut snapshot.workload.as_mut().unwrap().queries[0];
@@ -137,7 +139,8 @@ async fn completion_uses_the_registered_catalog_and_retains_columns_when_a_suppl
         )
         .unwrap();
     workspace
-        .add_connection(NewConnection {
+        .connections()
+        .add(NewConnection {
             name: "catalog".into(),
             input: "postgres://reader@replay.invalid:5432/demo".into(),
             auth: Some(AuthKind::NONE),
@@ -372,13 +375,14 @@ async fn a_plugin_hands_the_engines_plan_text_to_the_built_in_parser() {
             .unwrap(),
         )
         .unwrap();
-    ws.add_connection(NewConnection {
-        name: "wrapped".into(),
-        input: "postgres://reader@replay.invalid:5432/demo".into(),
-        auth: Some(AuthKind::NONE),
-        ..Default::default()
-    })
-    .expect("save connection");
+    ws.connections()
+        .add(NewConnection {
+            name: "wrapped".into(),
+            input: "postgres://reader@replay.invalid:5432/demo".into(),
+            auth: Some(AuthKind::NONE),
+            ..Default::default()
+        })
+        .expect("save connection");
     let plan = ws
         .explain("wrapped", "SELECT * FROM events ORDER BY created_at DESC", ExplainMode::Estimated, true)
         .await
@@ -522,7 +526,7 @@ async fn scan_shared_resource_replay(
         provisioned_workspace(root.path().join("workspace"), Arc::new(culprit_portable_roster::builtin_roster()))
             .with_provider(engine.clone(), registration)
             .unwrap();
-    workspace.add_connection(crate::observed::fixture_reader("shop", &engine)).unwrap();
+    workspace.connections().add(crate::observed::fixture_reader("shop", &engine)).unwrap();
     let options = SnapshotOptions { collect_shared_resources: true, ..Default::default() };
     crate::observed::run(&workspace, culprit_core::ProviderReadKind::Scan, async |operation| {
         workspace.scan("shop", &options, operation).await
@@ -618,16 +622,18 @@ async fn testing_an_unsaved_connection_uses_its_provider_without_persisting_it()
     };
     assert_eq!(
         crate::observed::run(&ws, culprit_core::ProviderReadKind::Probe, async |operation| ws
-            .test_connection(&new, operation)
+            .connections()
+            .test_draft(&new, operation)
             .await)
         .await
         .expect("test unsaved connection")
         .engine,
         engine_ids::POSTGRES
     );
-    assert!(ws.connections().unwrap().is_empty());
+    assert!(ws.connections().list().unwrap().is_empty());
     assert_eq!(
         crate::observed::run(&ws, culprit_core::ProviderReadKind::Probe, async |operation| ws
+            .connections()
             .probe("unsaved", operation)
             .await)
         .await
@@ -655,16 +661,18 @@ async fn a_plugged_in_provider_serves_a_full_scan() {
         )
         .unwrap()
         .with_check(Arc::new(Marker(roster)));
-    ws.add_connection(NewConnection {
-        name: "replayed".into(),
-        input: "postgres://reader@replay.invalid:5432/demo".into(),
-        auth: Some(AuthKind::NONE),
-        ..Default::default()
-    })
-    .expect("save connection");
+    ws.connections()
+        .add(NewConnection {
+            name: "replayed".into(),
+            input: "postgres://reader@replay.invalid:5432/demo".into(),
+            auth: Some(AuthKind::NONE),
+            ..Default::default()
+        })
+        .expect("save connection");
 
     assert_eq!(
         crate::observed::run(&ws, culprit_core::ProviderReadKind::Probe, async |operation| ws
+            .connections()
             .probe("replayed", operation)
             .await)
         .await
@@ -702,13 +710,14 @@ async fn a_plan_opened_from_a_report_reads_with_the_reports_catalog() {
             .unwrap(),
         )
         .unwrap();
-    ws.add_connection(NewConnection {
-        name: "replayed".into(),
-        input: "postgres://reader@replay.invalid:5432/demo".into(),
-        auth: Some(AuthKind::NONE),
-        ..Default::default()
-    })
-    .expect("save connection");
+    ws.connections()
+        .add(NewConnection {
+            name: "replayed".into(),
+            input: "postgres://reader@replay.invalid:5432/demo".into(),
+            auth: Some(AuthKind::NONE),
+            ..Default::default()
+        })
+        .expect("save connection");
     let report = crate::observed::run(&ws, culprit_core::ProviderReadKind::Scan, async |operation| {
         ws.scan("replayed", &SnapshotOptions::default(), operation).await
     })
@@ -744,13 +753,14 @@ async fn advice_and_fetched_plans_follow_the_selected_report_not_the_latest_poin
             .unwrap(),
         )
         .unwrap();
-    ws.add_connection(NewConnection {
-        name: "replayed".into(),
-        input: "postgres://reader@replay.invalid:5432/demo".into(),
-        auth: Some(AuthKind::NONE),
-        ..Default::default()
-    })
-    .unwrap();
+    ws.connections()
+        .add(NewConnection {
+            name: "replayed".into(),
+            input: "postgres://reader@replay.invalid:5432/demo".into(),
+            auth: Some(AuthKind::NONE),
+            ..Default::default()
+        })
+        .unwrap();
     let mut snapshot = recorded();
     snapshot.id = "20260828T120000.000Z".into();
     snapshot.connection = "replayed".into();
@@ -805,14 +815,15 @@ async fn reads_run_freely_and_production_writes_need_confirmation() {
         )
         .unwrap();
     for (name, environment) in [("prod", Environment::Production), ("dev", Environment::Development)] {
-        ws.add_connection(NewConnection {
-            name: name.into(),
-            input: "postgres://reader@replay.invalid:5432/demo".into(),
-            auth: Some(AuthKind::NONE),
-            environment,
-            ..Default::default()
-        })
-        .expect("save connection");
+        ws.connections()
+            .add(NewConnection {
+                name: name.into(),
+                input: "postgres://reader@replay.invalid:5432/demo".into(),
+                auth: Some(AuthKind::NONE),
+                environment,
+                ..Default::default()
+            })
+            .expect("save connection");
     }
     let path = |r: ResultSet| r.messages[0].clone();
     let mut preview = culprit_core::TablePreviewOptions {
@@ -869,13 +880,14 @@ async fn verify_index_compares_baseline_and_hypothetical_plans_and_validates_ddl
             .unwrap(),
         )
         .unwrap();
-    ws.add_connection(NewConnection {
-        name: "replayed".into(),
-        input: "postgres://reader@replay.invalid:5432/demo".into(),
-        auth: Some(AuthKind::NONE),
-        ..Default::default()
-    })
-    .unwrap();
+    ws.connections()
+        .add(NewConnection {
+            name: "replayed".into(),
+            input: "postgres://reader@replay.invalid:5432/demo".into(),
+            auth: Some(AuthKind::NONE),
+            ..Default::default()
+        })
+        .unwrap();
 
     let q = recorded().workload.unwrap().queries.into_iter().find(|q| q.plan.is_some()).unwrap();
     assert!(ws.verify_index("replayed", &q.text, &[]).await.is_err());
@@ -978,13 +990,14 @@ async fn recorded_request(query_log: bool) {
             .unwrap(),
         )
         .unwrap();
-    ws.add_connection(NewConnection {
-        name: "recorded".into(),
-        input: "postgres://reader@replay.invalid:5432/demo".into(),
-        auth: Some(AuthKind::NONE),
-        ..Default::default()
-    })
-    .unwrap();
+    ws.connections()
+        .add(NewConnection {
+            name: "recorded".into(),
+            input: "postgres://reader@replay.invalid:5432/demo".into(),
+            auth: Some(AuthKind::NONE),
+            ..Default::default()
+        })
+        .unwrap();
     let report = crate::observed::run(&ws, culprit_core::ProviderReadKind::Scan, async |operation| {
         ws.scan("recorded", &SnapshotOptions::default(), operation).await
     })
@@ -1086,14 +1099,15 @@ async fn plugged_in_posture_provider_merges_with_db_posture_and_never_fails_scan
         )
         .unwrap()
         .with_posture_provider(Arc::new(CloudPostureStub { fail: false }));
-    ws.add_connection(NewConnection {
-        name: "cloud-prod".into(),
-        input: "postgres://reader@orders.posture.invalid:5432/demo".into(),
-        auth: Some(AuthKind::NONE),
-        environment: Environment::Production,
-        ..Default::default()
-    })
-    .unwrap();
+    ws.connections()
+        .add(NewConnection {
+            name: "cloud-prod".into(),
+            input: "postgres://reader@orders.posture.invalid:5432/demo".into(),
+            auth: Some(AuthKind::NONE),
+            environment: Environment::Production,
+            ..Default::default()
+        })
+        .unwrap();
 
     let report = crate::observed::run(&ws, culprit_core::ProviderReadKind::Scan, async |operation| {
         ws.scan("cloud-prod", &SnapshotOptions::default(), operation).await
@@ -1123,7 +1137,8 @@ async fn plugged_in_posture_provider_merges_with_db_posture_and_never_fails_scan
             .unwrap()
             .with_posture_provider(Arc::new(CloudPostureStub { fail: true }));
     failing_ws
-        .add_connection(NewConnection {
+        .connections()
+        .add(NewConnection {
             name: "cloud-denied".into(),
             input: "postgres://reader@orders.posture.invalid:5432/demo".into(),
             auth: Some(AuthKind::NONE),
@@ -1224,7 +1239,8 @@ async fn missing_driver_refuses_before_reading_secrets_minting_tokens_or_opening
         .unwrap();
 
     seeder
-        .add_connection_in(NewConnection {
+        .connections()
+        .add(NewConnection {
             name: "nodriver-pw".into(),
             input: "canary-db-host.invalid:5432".into(),
             engine: Some(NO_DRIVER_ID.clone()),
@@ -1236,7 +1252,8 @@ async fn missing_driver_refuses_before_reading_secrets_minting_tokens_or_opening
         })
         .unwrap();
     seeder
-        .add_connection_in(NewConnection {
+        .connections()
+        .add(NewConnection {
             name: "nodriver-token".into(),
             input: "canary-db-host.invalid:5432".into(),
             engine: Some(NO_DRIVER_ID.clone()),
@@ -1275,35 +1292,38 @@ async fn missing_driver_refuses_before_reading_secrets_minting_tokens_or_opening
     };
 
     for name in ["nodriver-pw", "nodriver-token"] {
-        let probe_err =
-            crate::observed::run(&ws, culprit_core::ProviderReadKind::Probe, async |op| ws.probe_in(name, op).await)
-                .await
-                .unwrap_err();
+        let probe_err = crate::observed::run(&ws, culprit_core::ProviderReadKind::Probe, async |op| {
+            ws.connections().probe(name, op).await
+        })
+        .await
+        .unwrap_err();
         assert_clean(&probe_err);
 
         let settings_err = crate::observed::run(&ws, culprit_core::ProviderReadKind::Probe, async |op| {
-            ws.test_connection_settings_in(
-                name,
-                &culprit_workspace::ConnectionSettings { environment: Environment::Production, security: None },
-                op,
-            )
-            .await
+            ws.connections()
+                .test_settings(
+                    name,
+                    &culprit_workspace::ConnectionSettings { environment: Environment::Production, security: None },
+                    op,
+                )
+                .await
         })
         .await
         .unwrap_err();
         assert_clean(&settings_err);
 
         let ssh_err = crate::observed::run(&ws, culprit_core::ProviderReadKind::Probe, async |op| {
-            ws.test_ssh_in(
-                name,
-                Some(culprit_core::SshConfig {
-                    destination: "canary-bastion.invalid".into(),
-                    port: None,
-                    identity_file: None,
-                }),
-                op,
-            )
-            .await
+            ws.connections()
+                .test_ssh(
+                    name,
+                    Some(culprit_core::SshConfig {
+                        destination: "canary-bastion.invalid".into(),
+                        port: None,
+                        identity_file: None,
+                    }),
+                    op,
+                )
+                .await
         })
         .await
         .unwrap_err();
@@ -1317,7 +1337,7 @@ async fn missing_driver_refuses_before_reading_secrets_minting_tokens_or_opening
         assert_clean(&scan_err);
     }
 
-    let set_pw_err = ws.set_password_in("nodriver-pw", &"canary-pw-secret".into()).unwrap_err();
+    let set_pw_err = ws.connections().set_password("nodriver-pw", &"canary-pw-secret".into()).unwrap_err();
     assert_clean(&set_pw_err);
 
     let draft = NewConnection {
@@ -1329,11 +1349,11 @@ async fn missing_driver_refuses_before_reading_secrets_minting_tokens_or_opening
         auth: Some(AuthKind::ENTRA),
         ..Default::default()
     };
-    let draft_validate_err = ws.validate_connection_draft_in(&draft).unwrap_err();
+    let draft_validate_err = ws.connections().validate_draft(&draft).unwrap_err();
     assert_clean(&draft_validate_err);
 
     let draft_err = crate::observed::run(&ws, culprit_core::ProviderReadKind::Probe, async |op| {
-        ws.test_connection_in(&draft, op).await
+        ws.connections().test_draft(&draft, op).await
     })
     .await
     .unwrap_err();

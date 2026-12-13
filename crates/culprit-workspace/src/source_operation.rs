@@ -140,7 +140,7 @@ impl crate::Workspace {
     /// Compare a historical start with the row that still owns its stable ID.
     pub fn current_scan_recovery_route(&self, connection_id: &str) -> Result<Option<ScanRecoveryRoute>> {
         let Some((name, row)) = self.store.find_by_id(connection_id)? else { return Ok(None) };
-        let revision = self.connection_service().revision_for(&name, &row)?;
+        let revision = self.connections().revision_for(&name, &row)?;
         Ok(Some(ScanRecoveryRoute { connection_id: row.id, name, revision }))
     }
 

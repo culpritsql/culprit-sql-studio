@@ -255,7 +255,7 @@ impl Workspace {
         let started = Instant::now();
         validate_selection(&inputs)?;
         let mut allowance = OriginalReadAllowance::new(budget, started)?;
-        let connections = self.connection_service();
+        let connections = self.connections();
         let route = Box::new(connections.saved_route(name)?);
         let owner = self.roster().require(&route.stored.engine)?;
         let mut originals = Vec::with_capacity(inputs.len());

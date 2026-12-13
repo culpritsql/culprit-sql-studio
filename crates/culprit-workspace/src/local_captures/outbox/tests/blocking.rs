@@ -271,14 +271,15 @@ async fn excluded_blocking_owner_is_rejected_before_a_corrupt_body_is_read() {
     let home = tempfile::tempdir().unwrap();
     let full = crate::Workspace::open_in(home.path(), Arc::new(culprit_portable_roster::builtin_roster()));
     let name = "blocked";
-    full.add_connection_in(crate::NewConnection {
-        name: name.into(),
-        input: "postgres://reader@fixture.example.test/orders".into(),
-        engine: Some(engine.clone()),
-        auth: Some(culprit_core::AuthKind::NONE),
-        ..Default::default()
-    })
-    .unwrap();
+    full.connections()
+        .add(crate::NewConnection {
+            name: name.into(),
+            input: "postgres://reader@fixture.example.test/orders".into(),
+            engine: Some(engine.clone()),
+            auth: Some(culprit_core::AuthKind::NONE),
+            ..Default::default()
+        })
+        .unwrap();
     let admitted = full.agent_read(name).unwrap();
     let route = admitted.local_capture_route();
     let fixture = LocalCaptureFixture::with_shutdown_on(

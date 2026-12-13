@@ -164,7 +164,7 @@ pub fn finding_in(
     masker: &IdentityMasker<'_>,
 ) -> Result<Value> {
     let brief = if policy.allows_original() {
-        json!(culprit_workspace::agent_brief_in(report, f)?)
+        json!(culprit_core::analysis::agent_brief_in(report, f)?)
     } else {
         json!(policy.opaque(&f.summary))
     };
@@ -682,7 +682,7 @@ pub fn table_at_publication(
         .iter()
         .filter(|i| mine(&i.schema, &i.table))
         .map(|i| -> Result<Value> {
-            let configuration = culprit_workspace::explain_index_configuration(s, i)?
+            let configuration = culprit_core::analysis::index_configuration::explain_index(s, i)?
                 .as_ref()
                 .map(|config| culprit_workspace::presentation::waits::wire::index_configuration::value_with(config, policy, masker));
             let used_by = usage.get(&bare(&i.name)).cloned().unwrap_or_default();
@@ -761,7 +761,7 @@ pub fn table_at_publication(
     if let Some(enrollment) = native_catalog.as_ref().and_then(|catalog| catalog.change_data_capture(t)) {
         out["change_data_capture"] = enrollment;
     }
-    if let Some(configuration) = culprit_workspace::explain_heap_configuration(s, t)? {
+    if let Some(configuration) = culprit_core::analysis::index_configuration::explain_heap(s, t)? {
         out["heap_configuration"] = culprit_workspace::presentation::waits::wire::index_configuration::value_with(
             &configuration,
             policy,

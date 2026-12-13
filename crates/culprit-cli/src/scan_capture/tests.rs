@@ -156,7 +156,8 @@ fn workspace_with_incarnation(
     )
     .unwrap();
     workspace
-        .add_connection(NewConnection {
+        .connections()
+        .add(NewConnection {
             name: "local-evidence".into(),
             input: "Server=fixture.invalid;Database=fixture".into(),
             engine: Some(culprit_core::engine_ids::MSSQL),
@@ -513,7 +514,7 @@ async fn attaching_a_local_original_never_scans_a_replacement_alias() {
         fn analyze<'a>(&'a self, request: LocalCaptureByIdRequest<'a>) -> LocalCaptureIdTask<'a> {
             Box::pin(async move {
                 let selected = self.reader.analyze(request).await?;
-                self.workspace.replace_connection_in(NewConnection {
+                self.workspace.connections().replace(NewConnection {
                     name: "local-evidence".into(),
                     input: "mssql://reader@replacement.example.test/orders".into(),
                     engine: Some(culprit_core::engine_ids::MSSQL),
@@ -557,7 +558,7 @@ async fn a_renamed_saved_id_keeps_historical_access_but_requires_a_new_capture_f
     let calls = Arc::new(AtomicUsize::new(0));
     let (_home, workspace) = workspace(calls.clone(), None);
     let fixture = snapshot_on(&workspace, source, rows).await;
-    workspace.rename_connection("local-evidence", "renamed").unwrap();
+    workspace.connections().rename("local-evidence", "renamed").unwrap();
     let mut renamed = args(&[]).unwrap();
     renamed.connection = "renamed".into();
     let reader = OutboxLocalCaptureReader::delivery(
@@ -604,7 +605,8 @@ async fn a_local_original_cannot_be_attached_under_another_saved_id() {
     let (_home, workspace) = workspace(starts.clone(), Some(pending.clone()));
     let fixture = snapshot_on(&workspace, source, rows).await;
     workspace
-        .add_connection_in(NewConnection {
+        .connections()
+        .add(NewConnection {
             name: "other".into(),
             input: "Server=fixture.invalid;Database=fixture".into(),
             engine: Some(culprit_core::engine_ids::MSSQL),

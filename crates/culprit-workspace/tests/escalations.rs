@@ -129,13 +129,14 @@ async fn each_scan_compares_escalations_with_the_scan_before() {
             .unwrap(),
         )
         .unwrap();
-    ws.add_connection(NewConnection {
-        name: "shop".into(),
-        input: "mssql://reader@replay.invalid:1433/culprit_demo".into(),
-        auth: Some(AuthKind::PASSWORD),
-        ..Default::default()
-    })
-    .expect("save connection");
+    ws.connections()
+        .add(NewConnection {
+            name: "shop".into(),
+            input: "mssql://reader@replay.invalid:1433/culprit_demo".into(),
+            auth: Some(AuthKind::PASSWORD),
+            ..Default::default()
+        })
+        .expect("save connection");
     let scan = || async {
         crate::observed::run(&ws, culprit_core::ProviderReadKind::Scan, async |operation| {
             ws.scan("shop", &SnapshotOptions::default(), operation).await

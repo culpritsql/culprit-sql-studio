@@ -195,13 +195,14 @@ fn digest_publishes_advice_as_sql_and_never_replays_baseline_text() {
 fn an_offline_file_digest_cannot_take_a_saved_connections_identity() {
     let h = home("offline-digest");
     let ws = Workspace::open_in(h.0.clone(), Arc::new(culprit_portable_roster::builtin_roster()));
-    ws.add_connection(NewConnection {
-        name: "saved".into(),
-        input: "postgres://reader@example.invalid:5432/shop".into(),
-        auth: Some(culprit_core::AuthKind::NONE),
-        ..Default::default()
-    })
-    .unwrap();
+    ws.connections()
+        .add(NewConnection {
+            name: "saved".into(),
+            input: "postgres://reader@example.invalid:5432/shop".into(),
+            auth: Some(culprit_core::AuthKind::NONE),
+            ..Default::default()
+        })
+        .unwrap();
     let output = cli(&h).args(["--json", "digest", "saved"]).output().unwrap();
     assert!(!output.status.success());
     let refused: Value = serde_json::from_slice(&output.stderr).unwrap();
@@ -354,14 +355,15 @@ fn report_exports_read_a_saved_original_and_withhold_values_by_default() {
     let ws = Workspace::open_in(&h.0, Arc::new(culprit_portable_roster::builtin_roster()));
     let name = "saved-shop";
     let engine = culprit_core::engine_ids::MSSQL;
-    ws.add_connection(NewConnection {
-        name: name.into(),
-        input: "Server=agent.example,14333;Database=culprit_demo".into(),
-        engine: Some(engine.clone()),
-        auth: Some(culprit_core::AuthKind::PASSWORD),
-        ..Default::default()
-    })
-    .unwrap();
+    ws.connections()
+        .add(NewConnection {
+            name: name.into(),
+            input: "Server=agent.example,14333;Database=culprit_demo".into(),
+            engine: Some(engine.clone()),
+            auth: Some(culprit_core::AuthKind::PASSWORD),
+            ..Default::default()
+        })
+        .unwrap();
     ws.set_agent_access(name, AgentAccess::Stats).unwrap();
     let owner = ws.roster().require(&engine).unwrap();
     let report = culprit_core::analysis::analyze_admitted(marked_snapshot(&engine), &[], ws.roster(), owner).unwrap();

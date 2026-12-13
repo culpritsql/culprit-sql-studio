@@ -164,14 +164,15 @@ fn request(focus: ActivityWaitFocus) -> CollectionRequest {
 fn fixture_collection_route(workspace: &Workspace) -> crate::connection::SavedRoute {
     let name = "fixture";
     workspace
-        .add_connection_in(crate::NewConnection {
+        .connections()
+        .add(crate::NewConnection {
             name: name.into(),
             input: "mssql://reader@fixture.example.test/orders".into(),
             auth: Some(culprit_core::AuthKind::PASSWORD),
             ..Default::default()
         })
         .unwrap();
-    workspace.connection_service().saved_route(name).unwrap()
+    workspace.connections().saved_route(name).unwrap()
 }
 
 fn assert_no_workspace_work(workspace: &Workspace, directory: &Path) {

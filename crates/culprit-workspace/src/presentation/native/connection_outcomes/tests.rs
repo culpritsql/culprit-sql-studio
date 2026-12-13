@@ -19,7 +19,7 @@ fn report(case: usize) -> ConnectionOutcomeReport {
     snapshot.server.database = "application".into();
     snapshot.bind_identity(source.target.database().unwrap().clone());
     snapshot.pressure.get_or_insert_default().native.connection_outcomes = Some(Box::new(read));
-    crate::explain_connection_outcomes(&snapshot).unwrap().unwrap()
+    culprit_core::analysis::connection_outcomes::explain_snapshot(&snapshot).unwrap().unwrap()
 }
 
 #[test]

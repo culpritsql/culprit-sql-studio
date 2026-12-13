@@ -486,7 +486,7 @@ fn complete_tool(
                 }
             });
             let attempt = observation.finish_call(call);
-            let acquisition = attempt.acquisition().map(culprit_workspace::explain_provider_acquisition);
+            let acquisition = attempt.acquisition().map(culprit_core::analysis::provider_acquisition::explain);
             let original_failure = attempt.original_failure().cloned();
             CompletedTool {
                 result: attempt.into_result().map_err(AgentReadFailure::Ordinary),

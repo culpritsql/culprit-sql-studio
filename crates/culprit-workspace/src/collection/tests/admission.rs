@@ -225,7 +225,8 @@ fn configured(path: &Path, state: &Arc<Boundaries>) -> Workspace {
         )
         .unwrap();
     workspace
-        .add_connection(NewConnection {
+        .connections()
+        .add(NewConnection {
             name: "pilot".into(),
             input: "host=fixture.postgres.database.azure.com port=5432 dbname=orders user=reader".into(),
             engine: Some(engine_ids::POSTGRES),
@@ -245,7 +246,7 @@ fn baseline_request() -> CollectionRequest {
 fn admitted(workspace: &Workspace) -> FleetSourceAdmission {
     FleetSourceAdmission {
         window: CollectionAdmissionWindow::new(Instant::now(), &baseline_request().budget).unwrap(),
-        route_revision: Some(workspace.connection_service().route_revision("pilot").unwrap()),
+        route_revision: Some(workspace.connections().route_revision("pilot").unwrap()),
         investigation: None,
         profile: None,
     }
@@ -332,7 +333,7 @@ fn native_route_revision_reads_only_saved_metadata_with_hostile_authentication_a
     let directory = tempfile::tempdir().unwrap();
     let state = Arc::new(Boundaries::default());
     let workspace = configured(directory.path(), &state);
-    let id = workspace.connection_id("pilot").unwrap();
+    let id = workspace.connections().id("pilot").unwrap();
     let account = workspace.store.stage_password_account(&id).unwrap();
     workspace
         .store
@@ -355,9 +356,9 @@ fn native_route_revision_reads_only_saved_metadata_with_hostile_authentication_a
             })
             .unwrap();
         let before = std::fs::read(workspace.paths.connections_file()).unwrap();
-        let revision = workspace.connection_service().route_revision("pilot").unwrap();
+        let revision = workspace.connections().route_revision("pilot").unwrap();
         assert!(valid_digest(&revision));
-        assert_eq!(workspace.connection_service().route_revision("pilot").unwrap(), revision);
+        assert_eq!(workspace.connections().route_revision("pilot").unwrap(), revision);
         assert_eq!(std::fs::read(workspace.paths.connections_file()).unwrap(), before);
     }
     assert_eq!(state.authentication.load(Ordering::SeqCst), 0);
@@ -382,11 +383,11 @@ async fn a_mutated_saved_route_or_expired_start_fails_before_ssh_authentication_
             });
         })
         .unwrap();
-    let error = workspace.connection_service().provider_admitted("pilot", &original).await.err().unwrap();
+    let error = workspace.connections().provider_admitted("pilot", &original).await.err().unwrap();
     assert_eq!(CollectionStop::from_error(&error), CollectionStop::SourceChanged);
     let expired = admitted(&workspace);
     tokio::time::advance(crate::collector::capture::SOURCE_ADMISSION_START_WINDOW).await;
-    let error = workspace.connection_service().provider_admitted("pilot", &expired).await.err().unwrap();
+    let error = workspace.connections().provider_admitted("pilot", &expired).await.err().unwrap();
     assert_eq!(CollectionStop::from_error(&error), CollectionStop::TimedOut);
     assert_eq!(state.authentication.load(Ordering::SeqCst), 0);
     assert_no_source(&state);
@@ -412,7 +413,7 @@ async fn admitted_authentication_keeps_the_captured_route_and_never_opens_after_
         client_id: original.option("entra-client-id").map(str::to_string),
         login: original.option("entra-login").map(str::to_string),
     };
-    let connections = workspace.connection_service();
+    let connections = workspace.connections();
     let provider = connections.provider_admitted("pilot", &admission);
     tokio::pin!(provider);
     tokio::select! { biased; _ = &mut provider => panic!("authentication must still own its gated future"), _ = state.entered.notified() => {} }
@@ -438,10 +439,7 @@ async fn admitted_authentication_keeps_the_captured_route_and_never_opens_after_
     assert_eq!(CollectionStop::from_error(&error), CollectionStop::SourceChanged);
     assert_eq!(*state.requests.lock().unwrap(), vec![route]);
     assert!(state.constructed.lock().unwrap().is_empty());
-    assert_ne!(
-        workspace.connection_service().route_revision("pilot").unwrap(),
-        admission.route_revision.as_deref().unwrap()
-    );
+    assert_ne!(workspace.connections().route_revision("pilot").unwrap(), admission.route_revision.as_deref().unwrap());
     assert_eq!(state.authentication.load(Ordering::SeqCst), 1);
     assert_eq!(state.factories.load(Ordering::SeqCst), 0);
     assert_eq!(state.sources.load(Ordering::SeqCst), 0);
@@ -455,7 +453,7 @@ async fn authentication_that_outlives_the_reserved_start_never_reaches_the_lazy_
     state.hold_authentication.store(true, Ordering::SeqCst);
     let workspace = configured(directory.path(), &state);
     let admission = admitted(&workspace);
-    let connections = workspace.connection_service();
+    let connections = workspace.connections();
     let provider = connections.provider_admitted("pilot", &admission);
     tokio::pin!(provider);
     tokio::select! { biased; _ = &mut provider => panic!("authentication must still own its gated future"), _ = state.entered.notified() => {} }
@@ -679,7 +677,8 @@ async fn interval_discovery_refuses_tls_hardening_before_authentication() {
     let writer = workspace.clone();
     route_change_test::change_once(move || {
         writer
-            .set_connection_settings(
+            .connections()
+            .set_settings(
                 "pilot",
                 &ConnectionSettings {
                     environment: Environment::Development,
@@ -718,7 +717,7 @@ async fn stale_fleet_revision_preserves_a_concurrent_deletion_error() {
             row.options.insert("sslmode".into(), "verify-full".into());
         })
         .unwrap();
-    let connections = workspace.connection_service();
+    let connections = workspace.connections();
 
     let Err(present) = connections.provider_admitted("pilot", &admission).await else {
         panic!("admitted an existing route with a stale fleet revision");

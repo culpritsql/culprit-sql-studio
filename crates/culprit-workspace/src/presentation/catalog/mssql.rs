@@ -98,7 +98,11 @@ pub fn table_full_text(
     table: &TableStat,
     policy: culprit_model::disclosure::SqlDisclosure,
 ) -> Result<Option<Value>> {
-    let Some(report) = crate::explain_table_full_text(snapshot, table)? else { return Ok(None) };
+    let Some(report) =
+        culprit_core::analysis::table_catalog::full_text_for_tables(snapshot, std::slice::from_ref(table))?
+    else {
+        return Ok(None);
+    };
     let entry = report.entries.first().ok_or_else(|| DeliveryProblem::Integrity.error())?;
     let mut value = full_text_fields(entry);
     // `source_reason` carries driver/engine error text (ProseSource::Engine): withhold on redacted paths.
@@ -136,7 +140,11 @@ pub fn table_temporal(
     table: &TableStat,
     policy: culprit_model::disclosure::SqlDisclosure,
 ) -> Result<Option<Value>> {
-    let Some(report) = crate::explain_table_temporal(snapshot, table)? else { return Ok(None) };
+    let Some(report) =
+        culprit_core::analysis::table_catalog::temporal_for_tables(snapshot, std::slice::from_ref(table))?
+    else {
+        return Ok(None);
+    };
     let entry = report.entries.first().ok_or_else(|| DeliveryProblem::Integrity.error())?;
     let source_reason = if policy.allows_original() { report.source_reason } else { None };
     let limitations = if policy.allows_original() {

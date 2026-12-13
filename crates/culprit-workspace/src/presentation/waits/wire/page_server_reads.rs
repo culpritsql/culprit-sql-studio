@@ -33,7 +33,7 @@ impl Origin<'_> {
 }
 
 pub(super) fn attach(response: &mut Value, report: &Report, policy: SqlDisclosure) -> Result<()> {
-    let view = match crate::explain_page_server_reads(&report.snapshot) {
+    let view = match culprit_core::analysis::page_server_reads::explain_snapshot(&report.snapshot) {
         Ok(Some(view)) => view,
         _ => {
             unavailable(response, report);

@@ -143,13 +143,14 @@ mod tests {
         let workspace =
             crate::Workspace::open_in(home.path(), std::sync::Arc::new(culprit_portable_roster::builtin_roster()));
         workspace
-            .add_connection_in(crate::NewConnection {
+            .connections()
+            .add(crate::NewConnection {
                 name: "orders".into(),
                 input: "postgres://reader@fixture.invalid/orders".into(),
                 ..Default::default()
             })
             .unwrap();
-        let connections = workspace.connection_service();
+        let connections = workspace.connections();
         let route = connections.saved_route("orders").unwrap();
         let approvals = Approvals::default();
         let sql = "UPDATE orders SET status = 1";
@@ -162,7 +163,7 @@ mod tests {
         let wrong_text =
             approvals.consume(&route, &approvals.issue(&route, &statements).unwrap(), "SELECT 1").err().unwrap();
         let wrong_route = approvals.issue(&route, &statements).unwrap();
-        workspace.set_environment("orders", culprit_core::Environment::Production).unwrap();
+        workspace.connections().set_environment("orders", culprit_core::Environment::Production).unwrap();
         let fresh = connections.saved_route("orders").unwrap();
         let changed = approvals.consume(&fresh, &wrong_route, sql).err().unwrap();
         let token = approvals.issue(&route, &statements).unwrap();

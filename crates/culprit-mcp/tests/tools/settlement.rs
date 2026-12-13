@@ -333,17 +333,18 @@ async fn assert_approved_read_settlement(loss: Option<QueryGrantLoss>, provider_
                 ws.set_agent_access(alias, AgentAccess::Off).unwrap();
             }
             QueryGrantLoss::Deleted => {
-                let _ = ws.remove_connection(alias).unwrap();
+                let _ = ws.connections().remove(alias).unwrap();
             }
             QueryGrantLoss::Replaced => {
-                ws.rename_connection(alias, "previous").unwrap();
-                ws.add_connection(culprit_workspace::NewConnection {
-                    name: alias.into(),
-                    input: "mssql://reader@replacement.invalid/orders".into(),
-                    auth: Some(culprit_core::AuthKind::PASSWORD),
-                    ..Default::default()
-                })
-                .unwrap();
+                ws.connections().rename(alias, "previous").unwrap();
+                ws.connections()
+                    .add(culprit_workspace::NewConnection {
+                        name: alias.into(),
+                        input: "mssql://reader@replacement.invalid/orders".into(),
+                        auth: Some(culprit_core::AuthKind::PASSWORD),
+                        ..Default::default()
+                    })
+                    .unwrap();
                 ws.set_agent_access(alias, AgentAccess::Off).unwrap();
             }
         };
@@ -395,7 +396,7 @@ async fn assert_approved_read_requires_current_query(downgrade_during_read: bool
     let hidden = call(&hidden_server, "run_query", args.clone()).await;
     assert!(hidden.0);
     assert_eq!(hidden.1["error"]["code"], "not_found");
-    baseline.ws.remove_connection(NAME).unwrap().report_retirement.unwrap();
+    baseline.ws.connections().remove(NAME).unwrap().report_retirement.unwrap();
     assert_eq!(call(&hidden_server, "run_query", args.clone()).await, hidden);
 
     let grants = [Some(AgentAccess::Stats), Some(AgentAccess::Off), None];
@@ -430,7 +431,7 @@ async fn assert_approved_read_requires_current_query(downgrade_during_read: bool
                     f.ws.set_agent_access(NAME, grant).unwrap();
                 }
                 None => {
-                    f.ws.remove_connection(NAME).unwrap().report_retirement.unwrap();
+                    f.ws.connections().remove(NAME).unwrap().report_retirement.unwrap();
                 }
             }
             if !downgrade_during_read {
@@ -777,15 +778,16 @@ async fn round_four_scans_record_new_sqlite_query_log_links_even_when_collection
         let bytes: &[u8] = if broken { b"invalid sqlite file" } else { b"" };
         std::fs::write(&database, bytes).unwrap();
         let connection = "file-demo";
-        f.ws.add_connection(NewConnection {
-            name: connection.into(),
-            engine: Some(culprit_core::engine_ids::SQLITE),
-            input: database.display().to_string().into(),
-            auth: Some(AuthKind::NONE),
-            ..Default::default()
-        })
-        .unwrap();
-        assert!(f.ws.connection(connection).unwrap().query_log.is_none());
+        f.ws.connections()
+            .add(NewConnection {
+                name: connection.into(),
+                engine: Some(culprit_core::engine_ids::SQLITE),
+                input: database.display().to_string().into(),
+                auth: Some(AuthKind::NONE),
+                ..Default::default()
+            })
+            .unwrap();
+        assert!(f.ws.connections().get(connection).unwrap().query_log.is_none());
         let log = f.dir.join("production.jsonl");
         std::fs::write(&log, br#"{"sql":"SELECT 1","ms":1}"#).unwrap();
         let dir = f.ws.connection_reports_dir(connection);
@@ -794,7 +796,7 @@ async fn round_four_scans_record_new_sqlite_query_log_links_even_when_collection
         let count = reports::list(&dir).unwrap().len();
         let (failed, body) = call(&server(&f, Options::default()), name, json!({"connection":connection})).await;
         assert_eq!(failed, broken, "{name}: {body}");
-        assert_eq!(f.ws.connection(connection).unwrap().query_log.as_deref(), log.to_str());
+        assert_eq!(f.ws.connections().get(connection).unwrap().query_log.as_deref(), log.to_str());
         assert_eq!(reports::list(&dir).unwrap().len(), count + usize::from(!broken));
         let row = audit_row(&f.ws).await;
         assert_eq!(row.outcome, if broken { AuditOutcome::Error } else { AuditOutcome::Ok });

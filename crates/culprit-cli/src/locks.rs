@@ -59,7 +59,7 @@ pub async fn blocking(ws: &Workspace, connection: &str, out: &Out) -> Result<u8>
         println!("{}", t!("cli.blocking.none", n = active, count = active.to_string()));
         return Ok(0);
     };
-    let policy = SqlDisclosure::redacted(ws.roster().require(&ws.connection(connection)?.engine)?);
+    let policy = SqlDisclosure::redacted(ws.roster().require(&ws.connections().get(connection)?.engine)?);
     for chain in &blocking.chains {
         println!("{}", out.bold(&chain.headline));
         print_node(&chain.tree, out, policy, 0);
@@ -133,7 +133,7 @@ pub async fn deadlocks(ws: &Workspace, args: DeadlocksArgs, out: &Out) -> Result
         }
         (None, Some(connection)) => {
             let report = ws.deadlocks(connection, parse_since(&args.since)?).await?;
-            let engine = ws.roster().require(&ws.connection(connection)?.engine)?;
+            let engine = ws.roster().require(&ws.connections().get(connection)?.engine)?;
             (report, SqlDisclosure::redacted(engine))
         }
         (None, None) => return Err(Error::invalid(t!("cli.deadlocks.name_one"))),

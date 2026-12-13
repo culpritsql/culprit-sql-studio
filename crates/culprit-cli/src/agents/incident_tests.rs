@@ -81,7 +81,7 @@ async fn real_mcp_warehouse_startup_needs_no_native_connection_and_refuses_forge
                 .unwrap(),
             )
             .unwrap();
-    assert!(workspace.connections().unwrap().is_empty());
+    assert!(workspace.connections().list().unwrap().is_empty());
     let path = directory.join("evidence.json");
     let config = json!({"pipeline":"pipeline", "shard":"shard", "credentials":{
         "archive-role":{"kind":"azure", "identity":{"kind":"managed-identity", "client_id":null}},

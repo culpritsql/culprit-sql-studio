@@ -175,20 +175,20 @@ pub(crate) enum AuthArg {
 pub(crate) async fn run(ws: &Workspace, command: ConnCommand, out: &Out) -> culprit_core::Result<u8> {
     match command {
         ConnCommand::List => {
-            let connections = ws.connections_in()?;
+            let connections = ws.connections().list()?;
             out.connections(&admitted_rows(&connections, ws.roster(), |row| &row.engine)?);
             Ok(0)
         }
         ConnCommand::Test { name } => {
             let observation = ws.begin_provider_read(culprit_core::ProviderReadKind::Probe)?;
-            let result = ws.probe_in(&name, observation.operation()?).await;
+            let result = ws.connections().probe(&name, observation.operation()?).await;
             let attempt = culprit_workspace::project_probe_attempt_in(observation.finish_call(result), ws.roster())?;
             out.observed_probe(&attempt, ws.roster())?;
             attempt.require_connected()?;
             Ok(0)
         }
         ConnCommand::Rename { old, new } => {
-            let info = ws.rename_connection(&old, &new)?;
+            let info = ws.connections().rename(&old, &new)?;
             out.connection_renamed(&old, &info);
             Ok(0)
         }
@@ -199,7 +199,7 @@ pub(crate) async fn run(ws: &Workspace, command: ConnCommand, out: &Out) -> culp
                         return Err(Error::invalid(culprit_core::t!("cli.discover.region_aws")));
                     }
                     out.progress(&culprit_core::t!("cli.discover.searching_azure"));
-                    ws.discover_azure_in(&args.terms).await?
+                    ws.connections().discover_azure(&args.terms).await?
                 }
                 CloudArg::Aws => {
                     let message = if args.regions.is_empty() {
@@ -208,7 +208,7 @@ pub(crate) async fn run(ws: &Workspace, command: ConnCommand, out: &Out) -> culp
                         culprit_core::t!("cli.discover.searching_aws", regions = args.regions.join(", "))
                     };
                     out.progress(&message);
-                    ws.discover_aws_in(&args.regions, &args.terms).await?
+                    ws.connections().discover_aws(&args.regions, &args.terms).await?
                 }
             };
             let saved = if args.save { save_discoveries(ws, &found, args.include_production)? } else { Vec::new() };
@@ -225,13 +225,13 @@ pub(crate) async fn run(ws: &Workspace, command: ConnCommand, out: &Out) -> culp
                 ImportFrom::Datagrip => Some(ImportSource::Datagrip),
             };
             let (mut found, skipped) = if args.files.is_empty() {
-                let scan = ws.import_candidates_scan_in(source)?;
+                let scan = ws.connections().scan_imports(source)?;
                 (scan.candidates, scan.skipped)
             } else {
                 let mut all = Vec::new();
                 let mut skipped = Vec::new();
                 for file in &args.files {
-                    let scan = ws.import_file_scan_in(file, source)?;
+                    let scan = ws.connections().scan_import_file(file, source)?;
                     all.extend(scan.candidates);
                     skipped.extend(scan.skipped);
                 }
@@ -244,7 +244,8 @@ pub(crate) async fn run(ws: &Workspace, command: ConnCommand, out: &Out) -> culp
                 terms.iter().all(|t| text.contains(t.as_str()))
             });
             let new: Vec<_> = found.iter().filter(|c| c.saved_as.is_none()).cloned().collect();
-            let saved = if args.dry_run || new.is_empty() { Vec::new() } else { ws.import_connections_in(&new)? };
+            let saved =
+                if args.dry_run || new.is_empty() { Vec::new() } else { ws.connections().save_imports(&new)? };
             let rows = admitted_rows(&found, ws.roster(), |row| &row.engine)?;
             out.imported(&rows, &saved, &skipped, args.dry_run);
             Ok(0)
@@ -254,7 +255,7 @@ pub(crate) async fn run(ws: &Workspace, command: ConnCommand, out: &Out) -> culp
         }
         ConnCommand::Set(args) => agents::set(ws, args, out),
         ConnCommand::Rm { name } => {
-            let removal = ws.remove_connection(&name)?;
+            let removal = ws.connections().remove(&name)?;
             cleanup_result(removal.report_retirement, removal.warning.as_deref())?;
             if let Some(warning) = &removal.warning {
                 out.warning(warning);
@@ -277,7 +278,7 @@ async fn run_add_command(
 ) -> culprit_core::Result<u8> {
     let engine = args.engine.clone();
     let argv_warning = args.argv_password_warning(engine.clone());
-    if !args.replace && ws.connection_id(&args.name).is_ok() {
+    if !args.replace && ws.connections().id(&args.name).is_ok() {
         return Err(Error::invalid(culprit_core::t!("engine.connection.name_taken", name = &args.name))
             .with_hint(culprit_core::t!("engine.connection.replace_hint")));
     }
@@ -308,7 +309,7 @@ async fn run_add_command(
     if args.password_stdin {
         read_password_stdin_if_requested(ws, &mut new, true, stdin)?;
     } else {
-        ws.validate_connection_draft_in(&new)?;
+        ws.connections().validate_draft(&new)?;
     }
     if let Some(warning) = &argv_warning {
         emit_warning(warning);
@@ -318,7 +319,7 @@ async fn run_add_command(
     } else {
         out.progress(&culprit_core::t!("cli.testing", name = &args.name));
         let observation = ws.begin_provider_read(culprit_core::ProviderReadKind::Probe)?;
-        let result = ws.test_connection_in(&new, observation.operation()?).await;
+        let result = ws.connections().test_draft(&new, observation.operation()?).await;
         let attempt = culprit_workspace::project_probe_attempt_in(observation.finish_call(result), ws.roster())?;
         if let Err(error) = attempt.require_connected() {
             out.observed_probe(&attempt, ws.roster())?;
@@ -327,9 +328,9 @@ async fn run_add_command(
         Some(attempt)
     };
     let (mut info, cleanup_warning) =
-        if args.replace { ws.replace_connection_in(new)? } else { (ws.add_connection_in(new)?, None) };
+        if args.replace { ws.connections().replace(new)? } else { (ws.connections().add(new)?, None) };
     if let Some(log) = args.query_log.as_deref() {
-        info = cleanup_result(ws.set_query_log(&info.name, Some(log)), cleanup_warning.as_deref())?;
+        info = cleanup_result(ws.connections().set_query_log(&info.name, Some(log)), cleanup_warning.as_deref())?;
     }
     if let Some(warning) = &cleanup_warning {
         out.warning(warning);
@@ -353,13 +354,13 @@ where
     F: FnOnce(String) -> Fut,
     Fut: std::future::Future<Output = culprit_core::Result<password::PasswordInput>>,
 {
-    ws.validate_password_target_in(name)?;
+    ws.connections().validate_password_target(name)?;
     let prompt = culprit_core::t!("cli.password_prompt", name = name);
     let password = match read_password(prompt).await? {
         password::PasswordInput::Line(password) => password,
         password::PasswordInput::Interrupted(status) => return Ok(status),
     };
-    let info = ws.set_password_in(name, &password)?;
+    let info = ws.connections().set_password(name, &password)?;
     out.done(&culprit_core::t!("cli.password_stored", name = &info.name));
     Ok(0)
 }
@@ -373,7 +374,7 @@ fn read_password_stdin_if_requested<R: Read>(
     if !password_stdin {
         return Ok(());
     }
-    ws.validate_connection_password_draft_in(new)?;
+    ws.connections().validate_password_draft(new)?;
     new.password = Some(password::read_to_end(stdin)?);
     Ok(())
 }
@@ -395,7 +396,7 @@ fn save_discoveries(
         return Err(Error::invalid(culprit_core::t!("cli.discover.incomplete"))
             .with_hint(culprit_core::t!("cli.discover.incomplete_hint")));
     }
-    ws.add_discoveries_in(
+    ws.connections().add_discoveries(
         found
             .items
             .iter()
@@ -423,7 +424,8 @@ mod tests {
         let home = crate::test_home::home("connection-label");
         let ws = Workspace::open_in(&home.0, Arc::new(culprit_portable_roster::builtin_roster()));
         let mut connection = ws
-            .add_connection_in(NewConnection {
+            .connections()
+            .add(NewConnection {
                 name: "shop".into(),
                 input: "mysql://reader@database.invalid/orders".into(),
                 ..Default::default()
@@ -459,12 +461,13 @@ mod tests {
 
         let home = crate::test_home::home("discovery-batch");
         let ws = Workspace::open_in(&home.0, Arc::new(culprit_portable_roster::builtin_roster()));
-        ws.add_connection(NewConnection {
-            name: "taken".into(),
-            input: "postgres://reader@existing.example/orders".into(),
-            ..Default::default()
-        })
-        .unwrap();
+        ws.connections()
+            .add(NewConnection {
+                name: "taken".into(),
+                input: "postgres://reader@existing.example/orders".into(),
+                ..Default::default()
+            })
+            .unwrap();
         let row = |alias: &str, host: &str| DiscoveredDatabase {
             alias: alias.into(),
             cloud: Cloud::Aws,
@@ -491,14 +494,14 @@ mod tests {
         let error = save_discoveries(&ws, &found, false).unwrap_err();
         assert_eq!(error.code, culprit_core::ErrorCode::InvalidInput);
         assert!(error.message.contains("taken"));
-        assert_eq!(ws.connection("taken").unwrap().host, "existing.example");
-        assert!(ws.connection("first").is_err(), "a rejected discovery batch committed its first row");
+        assert_eq!(ws.connections().get("taken").unwrap().host, "existing.example");
+        assert!(ws.connections().get("first").is_err(), "a rejected discovery batch committed its first row");
 
         found.items[1].alias = "second".into();
         let saved = save_discoveries(&ws, &found, false).unwrap();
         assert_eq!(saved.iter().map(|row| row.name.as_str()).collect::<Vec<_>>(), ["first", "second"]);
-        assert_eq!(ws.connection("first").unwrap().host, "first.example");
-        assert_eq!(ws.connection("second").unwrap().host, "second.example");
+        assert_eq!(ws.connections().get("first").unwrap().host, "first.example");
+        assert_eq!(ws.connections().get("second").unwrap().host, "second.example");
     }
 
     #[test]
@@ -580,20 +583,21 @@ mod tests {
 
         let home = crate::test_home::home("conn-cmd-validation");
         let full = Workspace::open_in(&home.0, Arc::new(culprit_portable_roster::builtin_roster()));
-        full.add_connection_in(NewConnection {
-            name: "pg-pw".into(),
-            input: "postgres://reader@db.invalid:5432/shop".into(),
-            auth: Some(AuthKind::PASSWORD),
-            ..Default::default()
-        })
-        .unwrap();
+        full.connections()
+            .add(NewConnection {
+                name: "pg-pw".into(),
+                input: "postgres://reader@db.invalid:5432/shop".into(),
+                auth: Some(AuthKind::PASSWORD),
+                ..Default::default()
+            })
+            .unwrap();
 
         let excluded = Workspace::open_in(
             &home.0,
             Arc::new(culprit_portable_roster::builtin_subset(&[engine_ids::SQLITE]).unwrap()),
         );
         // Empty password must NOT mask the excluded-engine refusal in set_password_in.
-        let excluded_err = excluded.set_password_in("pg-pw", &"".into()).unwrap_err();
+        let excluded_err = excluded.connections().set_password("pg-pw", &"".into()).unwrap_err();
         assert_eq!(excluded_err.code, ErrorCode::InvalidInput);
         assert_eq!(excluded_err.hint.as_deref(), Some("postgres"));
 
@@ -607,7 +611,7 @@ mod tests {
             auth: Some(AuthKind::PASSWORD),
             ..Default::default()
         };
-        assert_eq!(nodriver_ws.validate_connection_draft_in(&nodriver_draft).unwrap_err().code, ErrorCode::Unsupported);
+        assert_eq!(nodriver_ws.connections().validate_draft(&nodriver_draft).unwrap_err().code, ErrorCode::Unsupported);
 
         let unsupported_draft = NewConnection {
             name: "mssql-none".into(),
@@ -615,7 +619,7 @@ mod tests {
             auth: Some(AuthKind::NONE),
             ..Default::default()
         };
-        assert_eq!(full.validate_connection_draft_in(&unsupported_draft).unwrap_err().code, ErrorCode::Unsupported);
+        assert_eq!(full.connections().validate_draft(&unsupported_draft).unwrap_err().code, ErrorCode::Unsupported);
 
         // Verify --password-stdin refuses before touching stdin for missing driver, unsupported auth, and non-password auth.
         struct CountingReader(std::sync::Arc<std::sync::atomic::AtomicUsize>);
@@ -704,20 +708,22 @@ mod tests {
 
         let home = crate::test_home::home("conn-cmd-prompt-order");
         let full = Workspace::open_in(&home.0, Arc::new(culprit_portable_roster::builtin_roster()));
-        full.add_connection_in(NewConnection {
-            name: "pg-pw".into(),
-            input: "postgres://reader@db.invalid:5432/shop".into(),
-            auth: Some(AuthKind::PASSWORD),
-            ..Default::default()
-        })
-        .unwrap();
-        full.add_connection_in(NewConnection {
-            name: "pg-entra".into(),
-            input: "postgres://reader@db.invalid:5432/shop".into(),
-            auth: Some(AuthKind::ENTRA),
-            ..Default::default()
-        })
-        .unwrap();
+        full.connections()
+            .add(NewConnection {
+                name: "pg-pw".into(),
+                input: "postgres://reader@db.invalid:5432/shop".into(),
+                auth: Some(AuthKind::PASSWORD),
+                ..Default::default()
+            })
+            .unwrap();
+        full.connections()
+            .add(NewConnection {
+                name: "pg-entra".into(),
+                input: "postgres://reader@db.invalid:5432/shop".into(),
+                auth: Some(AuthKind::ENTRA),
+                ..Default::default()
+            })
+            .unwrap();
 
         let nodriver_roster = Arc::new(Roster::new([nodriver_profile], &[&NO_DRIVER_ID]).unwrap());
         let seeder = Workspace::open_in(&home.0, nodriver_roster.clone())
@@ -733,7 +739,8 @@ mod tests {
             )
             .unwrap();
         seeder
-            .add_connection_in(NewConnection {
+            .connections()
+            .add(NewConnection {
                 name: "nodriver-pw".into(),
                 input: "db.invalid:5432".into(),
                 engine: Some(NO_DRIVER_ID.clone()),

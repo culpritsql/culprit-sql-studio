@@ -266,7 +266,8 @@ fn closed_schemas_and_decoders_agree_about_required_optional_and_duplicate_alias
 fn add_shop(server: &CulpritMcp) {
     server
         .ws
-        .add_connection(NewConnection {
+        .connections()
+        .add(NewConnection {
             name: "shop".into(),
             input: "Server=localhost;Database=shop".into(),
             engine: Some(culprit_core::engine_ids::MSSQL),
@@ -300,7 +301,8 @@ async fn saved_waits_projects_both_query_lists_and_rechecks_the_route() {
     let name = "activity-demo";
     server
         .ws
-        .add_connection(NewConnection {
+        .connections()
+        .add(NewConnection {
             name: name.into(),
             input: "postgres://reader@fixture.invalid:5433/culprit_yugabyte".into(),
             engine: Some(culprit_core::engine_ids::YUGABYTE),
@@ -396,7 +398,8 @@ fn save_postgres_waits(host: &Host, report: &Report) -> (CulpritMcp, JsonObject)
     let name = "saved-waits";
     server
         .ws
-        .add_connection(NewConnection {
+        .connections()
+        .add(NewConnection {
             name: name.into(),
             input: "postgres://reader@fixture.invalid:55432/demo".into(),
             engine: Some(culprit_core::engine_ids::POSTGRES),
@@ -461,7 +464,7 @@ async fn saved_waits_rechecks_grant_and_route_after_projection() {
             if revoke_grant {
                 workspace.set_agent_access(&name, AgentAccess::Off).unwrap();
             } else {
-                workspace.set_environment(&name, culprit_core::Environment::Production).unwrap();
+                workspace.connections().set_environment(&name, culprit_core::Environment::Production).unwrap();
             }
         }));
         let refused = server.handle("contract", "waits", args.clone()).await;
@@ -536,7 +539,8 @@ fn save_marked_report(server: &CulpritMcp, engine: &culprit_core::EngineId) -> R
     };
     server
         .ws
-        .add_connection(NewConnection {
+        .connections()
+        .add(NewConnection {
             name: "shop".into(),
             input: input.into(),
             engine: Some(engine.clone()),
@@ -744,17 +748,18 @@ async fn assert_replacement_is_never_opened(
     let selected = Arc::new(AtomicUsize::new(0));
     let calls = selected.clone();
     let ws = server.ws.clone();
-    let original = ws.connection("shop").unwrap();
+    let original = ws.connections().get("shop").unwrap();
     server.after_agent_route_selected = Some(Arc::new(move || {
         assert_eq!(calls.fetch_add(1, Ordering::SeqCst), 0);
-        ws.replace_connection(NewConnection {
-            name: "shop".into(),
-            input: "Server=replacement.invalid;Database=culprit_demo".into(),
-            // SQL Server does not admit a connection with no sign-in method.
-            auth: Some(culprit_core::AuthKind::PASSWORD),
-            ..Default::default()
-        })
-        .unwrap();
+        ws.connections()
+            .replace(NewConnection {
+                name: "shop".into(),
+                input: "Server=replacement.invalid;Database=culprit_demo".into(),
+                // SQL Server does not admit a connection with no sign-in method.
+                auth: Some(culprit_core::AuthKind::PASSWORD),
+                ..Default::default()
+            })
+            .unwrap();
         ws.set_agent_access("shop", AgentAccess::Off).unwrap();
         prepare_replacement(&ws);
     }));
@@ -762,7 +767,7 @@ async fn assert_replacement_is_never_opened(
     assert_eq!(body(&stale), body(&missing), "{tool}");
     assert_eq!(stale.is_error, missing.is_error);
     assert_eq!(selected.load(Ordering::SeqCst), 1);
-    assert_ne!(server.ws.connection("shop").unwrap().host, original.host);
+    assert_ne!(server.ws.connections().get("shop").unwrap().host, original.host);
     host.assert_source_free();
 }
 
@@ -1128,12 +1133,13 @@ async fn session_and_connection_replies_admit_owners_after_grants() {
     let host = Host::new();
     let full_server = host.standard_server_with_warehouse();
     let full = &full_server.ws;
-    full.add_connection(NewConnection {
-        name: "shop".into(),
-        input: "postgres://reader@database.invalid/orders".into(),
-        ..Default::default()
-    })
-    .unwrap();
+    full.connections()
+        .add(NewConnection {
+            name: "shop".into(),
+            input: "postgres://reader@database.invalid/orders".into(),
+            ..Default::default()
+        })
+        .unwrap();
     full.set_agent_access("shop", AgentAccess::Query).unwrap();
 
     let args = json!({"connection":"shop","session":"invalid session"}).as_object().unwrap().clone();
@@ -1205,7 +1211,8 @@ async fn progress_never_reopens_a_replacement_after_grant_selection() {
     let alias = "shop";
     host.server
         .ws
-        .add_connection(NewConnection {
+        .connections()
+        .add(NewConnection {
             name: alias.into(),
             input: "postgres://reader@original.invalid/shop".into(),
             environment: Environment::Development,
@@ -1315,7 +1322,8 @@ async fn oversized_list_connections_is_refused_at_the_call_entry_point() {
         added += 1;
         server
             .ws
-            .add_connection(NewConnection {
+            .connections()
+            .add(NewConnection {
                 name: format!("shop{added:04}"),
                 input: "Server=localhost;Database=shop".into(),
                 engine: Some(culprit_core::engine_ids::MSSQL),
@@ -1655,7 +1663,7 @@ async fn revoked_snapshot_grants_hide_early_query_and_progress_policy_refusals()
             let ws = server.ws.clone();
             server.after_store_snapshot = Some(std::sync::Arc::new(move || {
                 if remove {
-                    ws.remove_connection("shop").unwrap().report_retirement.unwrap();
+                    ws.connections().remove("shop").unwrap().report_retirement.unwrap();
                 } else {
                     ws.set_agent_access("shop", AgentAccess::Off).unwrap();
                 }
@@ -2076,7 +2084,8 @@ async fn list_connections_publishes_all_rows_from_one_final_grant_snapshot() {
         add_shop(&original);
         original
             .ws
-            .add_connection(NewConnection {
+            .connections()
+            .add(NewConnection {
                 name: "spare".into(),
                 input: "postgres://reader@fixture.invalid/orders".into(),
                 auth: Some(AuthKind::NONE),
@@ -2117,17 +2126,18 @@ async fn list_connections_publishes_all_rows_from_one_final_grant_snapshot() {
                     ws.set_agent_access("shop", AgentAccess::Off).unwrap();
                 }
                 "rename" => {
-                    ws.rename_connection("shop", "renamed").unwrap();
+                    ws.connections().rename("shop", "renamed").unwrap();
                 }
                 "replace" => {
-                    ws.replace_connection(NewConnection {
-                        name: "shop".into(),
-                        input: "Server=replacement.invalid;Database=shop".into(),
-                        engine: Some(culprit_core::engine_ids::MSSQL),
-                        auth: Some(AuthKind::PASSWORD),
-                        ..Default::default()
-                    })
-                    .unwrap();
+                    ws.connections()
+                        .replace(NewConnection {
+                            name: "shop".into(),
+                            input: "Server=replacement.invalid;Database=shop".into(),
+                            engine: Some(culprit_core::engine_ids::MSSQL),
+                            auth: Some(AuthKind::PASSWORD),
+                            ..Default::default()
+                        })
+                        .unwrap();
                 }
                 _ => unreachable!(),
             }
@@ -2232,7 +2242,8 @@ async fn lint_sql_recomputes_on_redacted_snapshot_when_grant_downgrades_from_que
 
     server
         .ws
-        .add_connection(NewConnection {
+        .connections()
+        .add(NewConnection {
             name: "pg-toctou".into(),
             input: "postgres://reader@localhost/demo".into(),
             engine: Some(culprit_core::engine_ids::POSTGRES),

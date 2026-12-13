@@ -10,14 +10,15 @@ pub fn install_scan(ws: &Workspace, root: &Path) -> String {
     assert!(violation(&sql).is_some());
     let path = root.join("queries.jsonl");
     std::fs::write(&path, format!("{}\n", serde_json::json!({"sql":sql, "ms":12}))).unwrap();
-    ws.add_connection(NewConnection {
-        name: "local".into(),
-        input: format!("sqlite://{}", database.display()).into(),
-        auth: Some(culprit_core::AuthKind::NONE),
-        ..Default::default()
-    })
-    .unwrap();
+    ws.connections()
+        .add(NewConnection {
+            name: "local".into(),
+            input: format!("sqlite://{}", database.display()).into(),
+            auth: Some(culprit_core::AuthKind::NONE),
+            ..Default::default()
+        })
+        .unwrap();
     ws.set_agent_access("local", AgentAccess::Stats).unwrap();
-    ws.set_query_log("local", Some(&path)).unwrap();
+    ws.connections().set_query_log("local", Some(&path)).unwrap();
     sql
 }

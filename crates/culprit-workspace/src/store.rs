@@ -1097,7 +1097,8 @@ mod generation_tests {
         let workspace = Workspace::open_in(home.path(), Arc::new(culprit_portable_roster::builtin_roster()));
         for (alias, host) in [("orders", "first.example.test"), ("billing", "second.example.test")] {
             workspace
-                .add_connection_in(NewConnection {
+                .connections()
+                .add(NewConnection {
                     name: alias.into(),
                     input: format!("postgres://reader@{host}/store").into(),
                     ..Default::default()
@@ -1267,7 +1268,7 @@ mod generation_tests {
     #[test]
     fn restored_generation_files_cannot_revive_a_grant_or_repeat_an_issued_token() {
         let (_home, workspace) = workspace();
-        workspace.set_environment("orders", Environment::Production).unwrap();
+        workspace.connections().set_environment("orders", Environment::Production).unwrap();
         let sql = "UPDATE orders SET status = 1";
         let approval = workspace.prepare_run_approval("orders", &[sql.into()]).unwrap().unwrap();
         let original = workspace.agent_read("orders").unwrap();
@@ -1288,7 +1289,7 @@ mod generation_tests {
         // The restored counter did repeat, so the new nonce is the part that prevents reuse.
         assert_eq!(restored.rsplit_once('-').unwrap().1, intervening.rsplit_once('-').unwrap().1);
         assert!(original.current_grant().unwrap().is_none());
-        let current = workspace.connection_service().saved_route("orders").unwrap();
+        let current = workspace.connections().saved_route("orders").unwrap();
         assert!(workspace.run_approvals.consume(&current, &approval, sql).is_err());
     }
     #[test]
@@ -1296,7 +1297,7 @@ mod generation_tests {
         let (_home, workspace) = workspace();
         let state = state_file(&workspace);
         workspace.set_agent_access("orders", AgentAccess::Query).unwrap();
-        let mut query = workspace.connection_service().agent_route("orders").unwrap();
+        let mut query = workspace.connections().agent_route("orders").unwrap();
         query.require_query();
         let capture = workspace.agent_read("orders").unwrap();
         let operation = culprit_core::limits::OperationGuard::new(std::time::Duration::from_secs(30)).unwrap();
@@ -1305,7 +1306,7 @@ mod generation_tests {
         workspace.set_agent_access("orders", AgentAccess::Stats).unwrap();
         fs::remove_file(&state).unwrap();
         let before = generations::RECONCILE_ENTRIES.get();
-        assert!(workspace.connection_service().require_current_route(&query).is_err());
+        assert!(workspace.connections().require_current_route(&query).is_err());
         assert_eq!(generations::RECONCILE_ENTRIES.get(), before);
         assert!(!state.exists());
         workspace.set_agent_access("orders", AgentAccess::Off).unwrap();

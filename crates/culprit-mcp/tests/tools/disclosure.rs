@@ -189,14 +189,15 @@ fn expected_plugin_finding_id(
 
 fn unbound_fix_fixture(tag: &str) -> (Fixture, culprit_core::Finding) {
     let f = fixture_configured(tag, None, |ws| ws.with_check(Arc::new(UnboundFix)));
-    f.ws.add_connection(NewConnection {
-        name: FIX_CONNECTION.into(),
-        input: "orders.db".into(),
-        engine: Some(culprit_core::engine_ids::SQLITE),
-        auth: Some(AuthKind::NONE),
-        ..Default::default()
-    })
-    .unwrap();
+    f.ws.connections()
+        .add(NewConnection {
+            name: FIX_CONNECTION.into(),
+            input: "orders.db".into(),
+            engine: Some(culprit_core::engine_ids::SQLITE),
+            auth: Some(AuthKind::NONE),
+            ..Default::default()
+        })
+        .unwrap();
     let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/sqlite-demo.json");
     let report = f.ws.analyze_file(&fixture).unwrap();
     reports::save_for_connection(&f.ws, FIX_CONNECTION, &report).unwrap();
@@ -323,14 +324,15 @@ async fn dashboard_statistics_withholds_the_same_finding_fix_on_stats() {
 async fn lint_withholds_both_fix_sql_fields_on_stats() {
     let f = fixture("lint-fix-disclosure");
     let name = "lint-orders";
-    f.ws.add_connection(NewConnection {
-        name: name.into(),
-        input: "postgresql://localhost/demo".into(),
-        engine: Some(culprit_core::engine_ids::POSTGRES),
-        auth: Some(AuthKind::NONE),
-        ..Default::default()
-    })
-    .unwrap();
+    f.ws.connections()
+        .add(NewConnection {
+            name: name.into(),
+            input: "postgresql://localhost/demo".into(),
+            engine: Some(culprit_core::engine_ids::POSTGRES),
+            auth: Some(AuthKind::NONE),
+            ..Default::default()
+        })
+        .unwrap();
     let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/postgres-demo.json");
     let report = f.ws.analyze_file(&fixture).unwrap();
     reports::save_for_connection(&f.ws, name, &report).unwrap();
@@ -764,12 +766,12 @@ async fn editing_the_grant_hides_in_flight_reads_of_the_same_connection() {
 
 async fn assert_alias_reassignment(tool: &str) {
     let (error, value) = paused_read(tool, "reassigned", AgentAccess::Stats, Options::default(), |ws| {
-        let original_id = ws.connection_id(CONNECTION).unwrap();
-        ws.rename_connection(CONNECTION, "original-source").unwrap();
-        ws.rename_connection("replay-hidden", CONNECTION).unwrap();
+        let original_id = ws.connections().id(CONNECTION).unwrap();
+        ws.connections().rename(CONNECTION, "original-source").unwrap();
+        ws.connections().rename("replay-hidden", CONNECTION).unwrap();
         ws.set_agent_access(CONNECTION, AgentAccess::Query).unwrap();
-        assert_ne!(ws.connection_id(CONNECTION).unwrap(), original_id);
-        assert_eq!(ws.connection_id("original-source").unwrap(), original_id);
+        assert_ne!(ws.connections().id(CONNECTION).unwrap(), original_id);
+        assert_eq!(ws.connections().id("original-source").unwrap(), original_id);
     })
     .await;
     assert_no_literals(&value);
@@ -797,8 +799,8 @@ async fn blocking_alias_reassignment_hides_the_reply() {
 async fn removing_the_original_connection_hides_all_three_in_flight_responses() {
     for tool in ["query", "live", "blocking"] {
         let (error, value) = paused_read(tool, "removed", AgentAccess::Query, Options::default(), |ws| {
-            ws.remove_connection(CONNECTION).unwrap().report_retirement.unwrap();
-            ws.rename_connection("replay-hidden", CONNECTION).unwrap();
+            ws.connections().remove(CONNECTION).unwrap().report_retirement.unwrap();
+            ws.connections().rename("replay-hidden", CONNECTION).unwrap();
             ws.set_agent_access(CONNECTION, AgentAccess::Query).unwrap();
         })
         .await;
@@ -813,8 +815,8 @@ async fn renaming_the_original_outside_the_allowlist_hides_its_in_flight_respons
     for tool in ["query", "live", "blocking"] {
         let options = Options { connections: vec![CONNECTION.into()], ..Default::default() };
         let (error, value) = paused_read(tool, "allowlisted", AgentAccess::Query, options, |ws| {
-            ws.rename_connection(CONNECTION, "outside").unwrap();
-            ws.rename_connection("replay-hidden", CONNECTION).unwrap();
+            ws.connections().rename(CONNECTION, "outside").unwrap();
+            ws.connections().rename("replay-hidden", CONNECTION).unwrap();
             ws.set_agent_access(CONNECTION, AgentAccess::Query).unwrap();
         })
         .await;
@@ -836,8 +838,8 @@ async fn identity_ambiguity_refuses_before_reading_any_source() {
                 ws.set_agent_access("replay-hidden", AgentAccess::Query).unwrap();
                 let path = ws.paths().connections_file();
                 let text = std::fs::read_to_string(&path).unwrap();
-                let other = format!("id = {:?}", ws.connection_id("replay-hidden").unwrap());
-                let duplicate = format!("id = {:?}", ws.connection_id(CONNECTION).unwrap());
+                let other = format!("id = {:?}", ws.connections().id("replay-hidden").unwrap());
+                let duplicate = format!("id = {:?}", ws.connections().id(CONNECTION).unwrap());
                 assert_eq!(text.matches(&other).count(), 1);
                 // Bypass the checked store API to reproduce a malformed file on disk.
                 std::fs::write(path, text.replacen(&other, &duplicate, 1)).unwrap();
@@ -867,9 +869,9 @@ async fn identity_refusals_hide_whether_the_old_alias_was_reassigned_during_live
                 LivePause::Provider,
                 |_| {},
                 move |ws| {
-                    ws.rename_connection(CONNECTION, "original-source").unwrap();
+                    ws.connections().rename(CONNECTION, "original-source").unwrap();
                     if occupied {
-                        ws.rename_connection("replay-hidden", CONNECTION).unwrap();
+                        ws.connections().rename("replay-hidden", CONNECTION).unwrap();
                     }
                 },
             )
@@ -1651,14 +1653,15 @@ async fn every_mcp_tool_on_stats_never_computes_workspace_token_from_caller_inpu
     let f = fixture_configured("mcp-tool-no-caller-token-sweep", Some(factory), |ws| {
         ws.with_cloud_metrics_provider(cloud.clone())
     });
-    f.ws.add_connection(NewConnection {
-        name: PG_CONN.into(),
-        input: "postgresql://localhost/demo".into(),
-        engine: Some(culprit_core::engine_ids::POSTGRES),
-        auth: Some(AuthKind::NONE),
-        ..Default::default()
-    })
-    .unwrap();
+    f.ws.connections()
+        .add(NewConnection {
+            name: PG_CONN.into(),
+            input: "postgresql://localhost/demo".into(),
+            engine: Some(culprit_core::engine_ids::POSTGRES),
+            auth: Some(AuthKind::NONE),
+            ..Default::default()
+        })
+        .unwrap();
     let pg_fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/postgres-demo.json");
     let pg_report = f.ws.analyze_file(&pg_fixture).unwrap();
     reports::save_for_connection(&f.ws, PG_CONN, &pg_report).unwrap();
@@ -2384,14 +2387,15 @@ async fn every_mcp_tool_on_stats_masks_planted_canaries_across_all_identities() 
         ws.with_check(Arc::new(CanaryFindingCheck)).with_cloud_metrics_provider(cloud.clone())
     });
     for (alias, db) in [(CANARY_CONN, DATABASE_CANARY), (CANARY_STAGING, DATABASE_CANARY)] {
-        f.ws.add_connection(NewConnection {
-            name: alias.into(),
-            input: format!("Server={HOST_CANARY},1433;Database={db}").into(),
-            engine: Some(culprit_core::engine_ids::MSSQL),
-            auth: Some(AuthKind::PASSWORD),
-            ..Default::default()
-        })
-        .unwrap();
+        f.ws.connections()
+            .add(NewConnection {
+                name: alias.into(),
+                input: format!("Server={HOST_CANARY},1433;Database={db}").into(),
+                engine: Some(culprit_core::engine_ids::MSSQL),
+                auth: Some(AuthKind::PASSWORD),
+                ..Default::default()
+            })
+            .unwrap();
         f.ws.set_agent_access(alias, AgentAccess::Query).unwrap();
     }
     let mut analyzed = culprit_core::analysis::analyze_admitted(
@@ -3156,13 +3160,14 @@ async fn lint_sql_on_stats_ignores_masked_snapshot_canaries_and_matches_query_sc
         }
         let analyzed = culprit_core::analysis::analyze_admitted(snap, &[], &roster, pg).unwrap();
         let f = fixture_with_factory(tag, None);
-        f.ws.add_connection(NewConnection {
-            name: "pg-lint".into(),
-            input: "postgres://reader@localhost/shop".into(),
-            engine: Some(culprit_core::engine_ids::POSTGRES),
-            ..Default::default()
-        })
-        .unwrap();
+        f.ws.connections()
+            .add(NewConnection {
+                name: "pg-lint".into(),
+                input: "postgres://reader@localhost/shop".into(),
+                engine: Some(culprit_core::engine_ids::POSTGRES),
+                ..Default::default()
+            })
+            .unwrap();
         f.ws.set_agent_access("pg-lint", AgentAccess::Stats).unwrap();
         culprit_workspace::reports::save_for_connection(&f.ws, "pg-lint", &analyzed).unwrap();
         f
@@ -3274,13 +3279,14 @@ async fn server_banner_and_dashboard_deadlock_id_are_sanitized_on_stats() {
     let query_id = analyzed.snapshot.workload.as_ref().unwrap().queries[0].id.clone();
 
     let f = fixture_with_factory("banner-deadlock-stats", None);
-    f.ws.add_connection(NewConnection {
-        name: "pg-banner".into(),
-        input: "postgres://reader@localhost/demo".into(),
-        engine: Some(culprit_core::engine_ids::POSTGRES),
-        ..Default::default()
-    })
-    .unwrap();
+    f.ws.connections()
+        .add(NewConnection {
+            name: "pg-banner".into(),
+            input: "postgres://reader@localhost/demo".into(),
+            engine: Some(culprit_core::engine_ids::POSTGRES),
+            ..Default::default()
+        })
+        .unwrap();
     culprit_workspace::reports::save_for_connection(&f.ws, "pg-banner", &analyzed).unwrap();
     f.ws.set_agent_access("pg-banner", AgentAccess::Stats).unwrap();
 

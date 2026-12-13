@@ -220,7 +220,8 @@ async fn explicit_fleet_capture_needs_only_a_saved_route_and_reopens_the_origina
     let workspace =
         Workspace::open_in(&config.workspace, std::sync::Arc::new(culprit_portable_roster::builtin_roster()));
     workspace
-        .add_connection(NewConnection {
+        .connections()
+        .add(NewConnection {
             name: "postgres".into(),
             input: "postgresql://monitor@127.0.0.1:1/postgres".into(),
             environment: Environment::Development,
@@ -234,7 +235,7 @@ async fn explicit_fleet_capture_needs_only_a_saved_route_and_reopens_the_origina
             ssh: None,
         })
         .unwrap();
-    let connection_id = workspace.connection_id("postgres").unwrap();
+    let connection_id = workspace.connections().id("postgres").unwrap();
     let target = &mut config.inventory.targets[0];
     target.id = fixture.feed.config.target.clone();
     target.connection = "postgres".into();
@@ -380,14 +381,15 @@ async fn a_revoked_route_cannot_publish_the_completed_file_page_or_move_its_posi
         Workspace::open_in(fixture.path("workspace"), std::sync::Arc::new(culprit_portable_roster::builtin_roster()));
     let name = "route";
     workspace
-        .add_connection_in(crate::NewConnection {
+        .connections()
+        .add(crate::NewConnection {
             name: name.into(),
             input: "postgres://reader@fixture.example.test/orders".into(),
             auth: Some(culprit_core::AuthKind::NONE),
             ..Default::default()
         })
         .unwrap();
-    let connections = workspace.connection_service();
+    let connections = workspace.connections();
     let route = connections.saved_route(name).unwrap().for_collection();
     let mut outbox = fixture.outbox().await;
     let lease = outbox
@@ -401,7 +403,7 @@ async fn a_revoked_route_cannot_publish_the_completed_file_page_or_move_its_posi
     let authority = crate::connection::CaptureRoutePublication::new(connections.durable_routes(), route);
     let (page, rows) = segments::read(&fixture.feed, None, limits(&fixture.request.budget)).unwrap();
     assert_eq!(rows.len(), 1);
-    workspace.set_environment(name, culprit_core::Environment::Production).unwrap();
+    workspace.connections().set_environment(name, culprit_core::Environment::Production).unwrap();
     let error = lease.finish_file_page_in(page, rows, authority).await.unwrap_err();
     assert_eq!(CollectionStop::from_error(&error), CollectionStop::SourceChanged);
     assert!(outbox.file_feed_position(&fixture.feed.id).await.unwrap().is_none());

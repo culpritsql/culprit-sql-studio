@@ -98,7 +98,7 @@ async fn desktop_production_approval_stays_with_the_original_route() {
             .unwrap(),
         )
         .unwrap();
-    workspace.add_connection_in(production("original.example.test")).unwrap();
+    workspace.connections().add(production("original.example.test")).unwrap();
     let sql = "UPDATE orders SET status = 1";
     let statements = [sql.to_string()];
     let unchanged = ask(&workspace, &statements);
@@ -107,7 +107,7 @@ async fn desktop_production_approval_stays_with_the_original_route() {
     assert_eq!(writes.load(Ordering::SeqCst), 1);
 
     let pending = ask(&workspace, &statements);
-    workspace.replace_connection_in(production("replacement.example.test")).unwrap();
+    workspace.connections().replace(production("replacement.example.test")).unwrap();
     let result = approve(&workspace, sql, &pending).await;
     assert_eq!(factories.load(Ordering::SeqCst), 1, "replacement factory ran");
     assert_eq!(writes.load(Ordering::SeqCst), 1, "replacement received a write");

@@ -81,7 +81,8 @@ fn server_and_workspace(
     )
     .unwrap();
     workspace
-        .add_connection(NewConnection {
+        .connections()
+        .add(NewConnection {
             name: "local-evidence".into(),
             input: input.into(),
             engine: Some(engine),

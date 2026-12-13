@@ -37,7 +37,9 @@ fn report() -> Report {
                 instance_bytes_per_second: None,
             })),
         }));
-    report.set_configured_log_rates(crate::explain_configured_log_rates(&report.snapshot).unwrap().map(Box::new));
+    report.set_configured_log_rates(
+        culprit_core::analysis::configured_log_rates::explain_snapshot(&report.snapshot).unwrap().map(Box::new),
+    );
     report
 }
 

@@ -211,7 +211,7 @@ fn workspace(
     )
     .unwrap();
     let (workspace, state) = install_native_provider(workspace, roster, snapshots, shutdown);
-    workspace.add_connection_in(crate::observed::fixture_reader("shop", &id)).unwrap();
+    workspace.connections().add(crate::observed::fixture_reader("shop", &id)).unwrap();
     (home, workspace, state)
 }
 

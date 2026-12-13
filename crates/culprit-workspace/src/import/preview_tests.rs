@@ -24,7 +24,7 @@ fn selection(candidate: &ImportCandidate, alias: &str) -> ImportRequest {
 }
 
 fn import_and_read(ws: &Workspace, candidate: &ImportCandidate, alias: &str) -> store::StoredConnection {
-    ws.import_reviewed_connections_in(&[selection(candidate, alias)]).unwrap();
+    ws.connections().save_reviewed_imports(&[selection(candidate, alias)]).unwrap();
     let stored = Store::new(ws.paths()).get(alias).unwrap();
     let review = candidate.review.as_ref().unwrap();
     let imported_mode = matches!(review.tls_mode, ReviewedTlsMode::Explicit { .. });
@@ -190,9 +190,9 @@ fn desktop_selection_rejects_tampered_echoes_and_stale_identifiers() {
 
     let mut tampered = original.clone();
     tampered.options.insert("encrypt".into(), "false".into());
-    let invalid = ws.import_reviewed_connections(&[ImportRequest::Echo(Box::new(tampered))]).unwrap_err();
+    let invalid = ws.connections().save_reviewed_imports(&[ImportRequest::Echo(Box::new(tampered))]).unwrap_err();
     assert_eq!(invalid.code, ErrorCode::InvalidInput);
-    assert!(ws.connections().unwrap().is_empty());
+    assert!(ws.connections().list().unwrap().is_empty());
     assert!(
         serde_json::from_value::<ImportRequest>(json!({
             "candidate_id": original.candidate_id, "alias": "orders", "environment": "staging", "options": {}
@@ -201,14 +201,14 @@ fn desktop_selection_rejects_tampered_echoes_and_stale_identifiers() {
     );
 
     let candidates = preview_dbeaver(&ws, fixture);
-    let stale = ws.import_reviewed_connections(&[selection(original, "orders")]).unwrap_err();
+    let stale = ws.connections().save_reviewed_imports(&[selection(original, "orders")]).unwrap_err();
     assert_eq!(stale.message, invalid.message);
-    assert!(ws.connections().unwrap().is_empty());
+    assert!(ws.connections().list().unwrap().is_empty());
 
     let mut echo = serde_json::to_value(&candidates[0]).unwrap();
     echo["alias"] = json!("reviewed-orders");
     echo["environment"] = json!("staging");
-    ws.import_reviewed_connections(&[serde_json::from_value(echo).unwrap()]).unwrap();
+    ws.connections().save_reviewed_imports(&[serde_json::from_value(echo).unwrap()]).unwrap();
     let stored = Store::new(ws.paths()).get("reviewed-orders").unwrap();
     assert_eq!(stored.environment, Environment::Staging);
     assert_eq!(stored.options, candidates[0].options);
@@ -234,30 +234,30 @@ fn import_preview_is_bounded_expires_and_cannot_replay_or_mix_selections() {
     let fixture = json!({"pg": {"provider": "postgresql", "name": "Orders", "configuration": {"host": "localhost"}}});
     let rows = preview_dbeaver(&ws, fixture.clone());
     let row = &rows[0];
-    assert!(ws.import_reviewed_connections(&[selection(row, "one"), selection(row, "two")]).is_err());
+    assert!(ws.connections().save_reviewed_imports(&[selection(row, "one"), selection(row, "two")]).is_err());
     let mut invalid = row.clone();
     invalid.candidate_id = Some("unissued".into());
-    assert!(ws.import_reviewed_connections(&[selection(row, "one"), selection(&invalid, "two")]).is_err());
-    assert!(ws.connections().unwrap().is_empty());
+    assert!(ws.connections().save_reviewed_imports(&[selection(row, "one"), selection(&invalid, "two")]).is_err());
+    assert!(ws.connections().list().unwrap().is_empty());
     assert_eq!(row.review.as_ref().unwrap().default_port, Some(5432));
     assert_eq!(row.review.as_ref().unwrap().port, None);
     assert!(import_and_read(&ws, row, "one").port.is_none());
-    assert!(ws.import_reviewed_connections(&[selection(row, "replay")]).is_err());
+    assert!(ws.connections().save_reviewed_imports(&[selection(row, "replay")]).is_err());
 
     let rows = preview_dbeaver(&ws, fixture.clone());
     ws.pending_imports.expire();
-    assert!(ws.import_reviewed_connections(&[selection(&rows[0], "expired")]).is_err());
+    assert!(ws.connections().save_reviewed_imports(&[selection(&rows[0], "expired")]).is_err());
     let rows = preview_dbeaver(&ws, fixture);
     let (stored, _) = prepare_in(&rows[0], crate::fixture_admission::fixture_roster()).unwrap();
     let prepared = PreparedImport { row: rows[0].clone(), stored };
     let oversize = vec![prepared.clone(); 513];
     assert!(ws.pending_imports.publish(oversize).is_err());
-    assert!(ws.import_reviewed_connections(&[selection(&rows[0], "old")]).is_err());
+    assert!(ws.connections().save_reviewed_imports(&[selection(&rows[0], "old")]).is_err());
 
     let mut huge = prepared;
     huge.stored.host = "x".repeat(2 * 1024 * 1024);
     assert!(ws.pending_imports.publish(vec![huge]).is_err());
-    assert_eq!(ws.connections().unwrap().len(), 1);
+    assert_eq!(ws.connections().list().unwrap().len(), 1);
 }
 
 #[cfg(all(feature = "connection-tls-tests", debug_assertions))]
@@ -631,21 +631,23 @@ fn competing_alias_rejects_the_whole_batch_without_retiring_ids() {
     let (mut competing, _) = prepare_in(&rows[1], crate::fixture_admission::fixture_roster()).unwrap();
     competing.host = "competing.example".into();
     crate::connection::batch_save_test::compete_once(move || store.put("second", competing).unwrap());
-    let error =
-        ws.import_reviewed_connections(&[selection(&rows[0], "first"), selection(&rows[1], "second")]).unwrap_err();
+    let error = ws
+        .connections()
+        .save_reviewed_imports(&[selection(&rows[0], "first"), selection(&rows[1], "second")])
+        .unwrap_err();
     assert_eq!(error.code, ErrorCode::InvalidInput);
     assert!(error.message.contains("second"));
     assert!(ws.store.get_optional("first").unwrap().is_none());
     assert_eq!(ws.store.get("second").unwrap().host, "competing.example");
 
     let committed =
-        ws.import_reviewed_connections(&[selection(&rows[0], "first"), selection(&rows[1], "other")]).unwrap();
+        ws.connections().save_reviewed_imports(&[selection(&rows[0], "first"), selection(&rows[1], "other")]).unwrap();
     assert_eq!(committed.len(), 2);
     assert!(committed.iter().all(|row| row.save_warning.is_none()));
     assert_eq!(ws.store.get("first").unwrap().host, "first.example");
     assert_eq!(ws.store.get("other").unwrap().host, "second.example");
     for row in &rows {
-        assert!(ws.import_reviewed_connections(&[selection(row, "replay")]).is_err());
+        assert!(ws.connections().save_reviewed_imports(&[selection(row, "replay")]).is_err());
     }
 }
 
@@ -1082,7 +1084,7 @@ fn import_classifies_url_options_reports_not_imported_keys_and_marks_unparseable
             "{skipped_alias} must not appear as a coerced candidate"
         );
     }
-    let skipped = ws.last_import_skipped();
+    let skipped = ws.connections().last_import_skipped();
     assert_eq!(skipped.len(), 3, "preview must record typed skip notices for all 3 auth-selector skips: {skipped:?}");
     let conflict_notice = skipped.iter().find(|s| s.alias == "mssql-conflict-auth").unwrap();
     assert_eq!(conflict_notice.reason, ImportSkipReason::ConflictingAuthSelector);
@@ -1237,7 +1239,7 @@ fn round_45b_structured_properties_jtds_bare_flags_final_engine_and_dedupe_confl
         !ads_rows.iter().any(|r| r.alias == "ads-mysql-jdbc"),
         "conflicting explicit jdbc:sqlserver:// URL under MYSQL must be skipped, not guessed: {ads_rows:?}"
     );
-    let ads_skipped = ws.last_import_skipped();
+    let ads_skipped = ws.connections().last_import_skipped();
     let jdbc_skip = ads_skipped
         .iter()
         .find(|s| s.alias == "ads-mysql-jdbc")
@@ -1458,7 +1460,7 @@ fn round_47b_conflicting_url_engine_dbeaver_url_props_conflict_and_pending_clear
 
         let ads_rows = preview_file(&ws, ImportSource::Ads, "settings.json", ads_mismatch);
         assert!(ads_rows.is_empty(), "{roster_label}: ADS conflicting URL scheme must be skipped: {ads_rows:?}");
-        let ads_skipped = ws.last_import_skipped();
+        let ads_skipped = ws.connections().last_import_skipped();
         assert_eq!(ads_skipped.len(), 1, "{roster_label}: ADS conflicting URL scheme must not vanish silently");
         assert_eq!(ads_skipped[0].alias, "ads-mysql-sqlserver-url", "{roster_label}");
         assert_eq!(ads_skipped[0].engine, engine_ids::MYSQL, "{roster_label}");
@@ -1470,7 +1472,7 @@ fn round_47b_conflicting_url_engine_dbeaver_url_props_conflict_and_pending_clear
 
         let db_rows = preview_dbeaver(&ws, dbeaver_mismatch.clone());
         assert!(db_rows.is_empty(), "{roster_label}: DBeaver conflicting URL schemes must be skipped: {db_rows:?}");
-        let db_skipped = ws.last_import_skipped();
+        let db_skipped = ws.connections().last_import_skipped();
         assert_eq!(db_skipped.len(), 2, "{roster_label}: DBeaver conflicting URL schemes must emit 2 notices");
         for alias in ["db-mysql-sqlserver-url", "db-mysql-jtds-url"] {
             let notice = db_skipped
@@ -1487,7 +1489,7 @@ fn round_47b_conflicting_url_engine_dbeaver_url_props_conflict_and_pending_clear
 
         let dg_rows = preview_file(&ws, ImportSource::Datagrip, "dataSources.xml", datagrip_mismatch);
         assert!(dg_rows.is_empty(), "{roster_label}: DataGrip conflicting URL scheme must be skipped: {dg_rows:?}");
-        let dg_skipped = ws.last_import_skipped();
+        let dg_skipped = ws.connections().last_import_skipped();
         assert_eq!(dg_skipped.len(), 1, "{roster_label}: DataGrip conflicting URL scheme must emit notice");
         assert_eq!(dg_skipped[0].alias, "dg-mysql-sqlserver-url", "{roster_label}");
         assert_eq!(dg_skipped[0].engine, engine_ids::MYSQL, "{roster_label}");
@@ -1536,12 +1538,15 @@ fn round_47b_conflicting_url_engine_dbeaver_url_props_conflict_and_pending_clear
         </data-source>
     </project>"#;
     let _ = preview_file(&ws, ImportSource::Datagrip, "dataSources.xml", skipped_scan);
-    assert_eq!(ws.last_import_skipped().len(), 1, "skipped notice published");
+    assert_eq!(ws.connections().last_import_skipped().len(), 1, "skipped notice published");
     ws.pending_imports.expire();
-    assert!(ws.last_import_skipped().is_empty(), "expired import scan must not retain stale skipped notices");
+    assert!(
+        ws.connections().last_import_skipped().is_empty(),
+        "expired import scan must not retain stale skipped notices"
+    );
 
     let _ = preview_file(&ws, ImportSource::Datagrip, "dataSources.xml", skipped_scan);
-    assert_eq!(ws.last_import_skipped().len(), 1, "skipped notice published before failed publish");
+    assert_eq!(ws.connections().last_import_skipped().len(), 1, "skipped notice published before failed publish");
     // Build a >512-row scan so PendingPreview::publish fails with preview_too_large.
     let over_cap_dir = tempfile::tempdir().unwrap();
     let over_cap_path = over_cap_dir.path().join("over-cap.xml");
@@ -1558,5 +1563,5 @@ fn round_47b_conflicting_url_engine_dbeaver_url_props_conflict_and_pending_clear
         ws.pending_imports.publish_scan(over_cap_scan).is_err(),
         "513 candidates must fail PendingPreview::publish"
     );
-    assert!(ws.last_import_skipped().is_empty(), "failed publish_scan must clear stale skipped notices");
+    assert!(ws.connections().last_import_skipped().is_empty(), "failed publish_scan must clear stale skipped notices");
 }

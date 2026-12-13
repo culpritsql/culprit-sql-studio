@@ -108,7 +108,8 @@ fn workspace(path: &std::path::Path, roster: Roster, provider: PlanSource, input
             )
             .unwrap();
     workspace
-        .add_connection(NewConnection {
+        .connections()
+        .add(NewConnection {
             name: "sample".into(),
             input: input.into(),
             auth: Some(culprit_core::AuthKind::PASSWORD),

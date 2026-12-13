@@ -60,7 +60,7 @@ fn statement_work(report: &Report) -> Result<Option<StatementWork<'_>>, String> 
 }
 
 fn connection_outcomes(report: &Report) -> Result<Option<ConnectionOutcomeReport>, String> {
-    match crate::explain_connection_outcomes(&report.snapshot) {
+    match culprit_core::analysis::connection_outcomes::explain_snapshot(&report.snapshot) {
         Ok(Some(view)) => Ok(Some(view)),
         Ok(None) => match report.snapshot.source_problem(&[source_id::SESSIONS]) {
             Some(reason) => Err(reason),
@@ -76,7 +76,7 @@ struct CompletedSpillsUnavailable {
 }
 
 fn completed_spills(report: &Report) -> Result<Option<CompletedSpillReport>, CompletedSpillsUnavailable> {
-    match crate::explain_completed_spills(&report.snapshot) {
+    match culprit_core::analysis::completed_spills::explain_snapshot(&report.snapshot) {
         Ok(Some(view)) => Ok(Some(view)),
         Ok(None) | Err(_) => match completed_spills_unavailable(report) {
             Some(gap) => Err(gap),

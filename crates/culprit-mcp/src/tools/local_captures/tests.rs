@@ -39,7 +39,8 @@ impl Host {
         );
         let auth = if engine == culprit_core::engine_ids::SQLITE { AuthKind::NONE } else { AuthKind::PASSWORD };
         workspace
-            .add_connection(NewConnection {
+            .connections()
+            .add(NewConnection {
                 name: "local-evidence".into(),
                 input: input.into(),
                 engine: Some(engine),
@@ -336,13 +337,14 @@ async fn excluded_local_capture_routes_have_the_same_complete_reply_as_a_hidden_
         }
         let answer = match condition {
             "deleted" => {
-                host.server.ws.remove_connection(ALIAS).unwrap().report_retirement.unwrap();
+                host.server.ws.connections().remove(ALIAS).unwrap().report_retirement.unwrap();
                 token.clone()
             }
             "replaced" => {
                 host.server
                     .ws
-                    .replace_connection_in(NewConnection {
+                    .connections()
+                    .replace(NewConnection {
                         name: ALIAS.into(),
                         input: "mssql://reader@replacement.example.test/orders".into(),
                         engine: Some(culprit_core::engine_ids::MSSQL),
@@ -353,7 +355,7 @@ async fn excluded_local_capture_routes_have_the_same_complete_reply_as_a_hidden_
                 token.clone()
             }
             "edited" => {
-                host.server.ws.set_environment(ALIAS, culprit_core::Environment::Production).unwrap();
+                host.server.ws.connections().set_environment(ALIAS, culprit_core::Environment::Production).unwrap();
                 token.clone()
             }
             "missing" => missing_token,
@@ -364,7 +366,8 @@ async fn excluded_local_capture_routes_have_the_same_complete_reply_as_a_hidden_
         if condition == "deleted" {
             host.server
                 .ws
-                .add_connection_in(NewConnection {
+                .connections()
+                .add(NewConnection {
                     name: ALIAS.into(),
                     input: "mssql://reader@replacement.example.test/orders".into(),
                     engine: Some(culprit_core::engine_ids::MSSQL),
@@ -896,7 +899,8 @@ async fn analyze_capture_enforces_roster_admission_and_captured_engine_equality(
     ));
     let ws_full = Workspace::open_in(&dir, Arc::new(culprit_portable_roster::builtin_roster()));
     ws_full
-        .add_connection(NewConnection {
+        .connections()
+        .add(NewConnection {
             name: "mssql-conn".into(),
             input: "Server=localhost,14333;Database=fixture".into(),
             engine: Some(culprit_core::engine_ids::MSSQL),

@@ -96,14 +96,15 @@ async fn cli_mcp_and_viewer_select_the_same_plan_operator() {
         ("mssql-demo", "Server=localhost,14333;Database=culprit_demo", culprit_core::engine_ids::MSSQL),
         ("pg-demo", "postgres://localhost:55432/demo", culprit_core::engine_ids::POSTGRES),
     ] {
-        ws.add_connection(NewConnection {
-            name: name.into(),
-            input: input.into(),
-            engine: Some(engine),
-            auth: Some(AuthKind::PASSWORD),
-            ..Default::default()
-        })
-        .unwrap();
+        ws.connections()
+            .add(NewConnection {
+                name: name.into(),
+                input: input.into(),
+                engine: Some(engine),
+                auth: Some(AuthKind::PASSWORD),
+                ..Default::default()
+            })
+            .unwrap();
     }
     let server = culprit_mcp::CulpritMcp::new(ws.clone(), Default::default());
     for Case { name, plan, operator, time_share } in cases() {

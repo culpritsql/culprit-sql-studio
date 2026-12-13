@@ -85,14 +85,18 @@ async fn refusals_say_what_they_said() {
     let home = home("refusals");
     let dir = home.0.as_path();
     let ws = Workspace::open_in(dir, std::sync::Arc::new(culprit_portable_roster::builtin_roster()));
-    ws.add_connection(connection("prod", "postgres://reader@db.invalid/shop", Environment::Production)).unwrap();
-    ws.add_connection(connection("dev", "postgres://reader@db.invalid/shop", Environment::Development)).unwrap();
+    ws.connections().add(connection("prod", "postgres://reader@db.invalid/shop", Environment::Production)).unwrap();
+    ws.connections().add(connection("dev", "postgres://reader@db.invalid/shop", Environment::Development)).unwrap();
     let mut out = vec![
         // Connections.
-        said(dir, "bad name", ws.add_connection(connection("bad name", "postgres://a@b/c", Environment::Development))),
-        said(dir, "unknown", ws.connection("nope")),
-        said(dir, "rename onto another", ws.rename_connection("dev", "prod")),
-        said(dir, "remove unknown", ws.remove_connection("nope")),
+        said(
+            dir,
+            "bad name",
+            ws.connections().add(connection("bad name", "postgres://a@b/c", Environment::Development)),
+        ),
+        said(dir, "unknown", ws.connections().get("nope")),
+        said(dir, "rename onto another", ws.connections().rename("dev", "prod")),
+        said(dir, "remove unknown", ws.connections().remove("nope")),
         // Saved queries.
         said(dir, "saved unknown", ws.saved_query("nope")),
         said(dir, "delete unknown", ws.delete_saved_query("nope")),
@@ -203,13 +207,13 @@ fn files_that_dont_read_say_what_they_said() {
         said(dir, "summary as a snapshot", ws.analyze_file(&summary)),
         said(dir, "not a report", ws.analyze_file(&other)),
         said(dir, "not json", ws.analyze_file(&not_json)),
-        said(dir, "import unknown tool", ws.import_file(&not_json, None)),
+        said(dir, "import unknown tool", ws.connections().scan_import_file(&not_json, None)),
         said(dir, "import bad json", import::read_file(ImportSource::Ads, &not_json, ws.roster())),
         said(dir, "import bad xml", import::read_file(ImportSource::Datagrip, &not_json, ws.roster())),
     ];
     // An application log with no statements in it.
-    ws.add_connection(connection("dev", "postgres://reader@db.invalid/shop", Environment::Development)).unwrap();
-    let log = said(dir, "log without statements", ws.set_query_log("dev", Some(&empty_log)));
+    ws.connections().add(connection("dev", "postgres://reader@db.invalid/shop", Environment::Development)).unwrap();
+    let log = said(dir, "log without statements", ws.connections().set_query_log("dev", Some(&empty_log)));
     out.push(log);
     // What an import says of the connections it skips, plus direct import_connections refusals.
     let ads = write(
@@ -250,8 +254,8 @@ fn files_that_dont_read_say_what_they_said() {
     };
     let hostless = make_mssql("10.0.0.5-reports", " ", "reports", AuthKind::PASSWORD);
     let entra = make_mssql("sql.internal.example-shop", "sql.internal.example", "shop", AuthKind::ENTRA);
-    out.push(said(dir, "import without a host", ws.import_connections(&[hostless])));
-    out.push(said(dir, "import entra elsewhere", ws.import_connections(&[entra])));
+    out.push(said(dir, "import without a host", ws.connections().save_imports(&[hostless])));
+    out.push(said(dir, "import entra elsewhere", ws.connections().save_imports(&[entra])));
     pin("errors-files", &out.join("\n"));
 }
 

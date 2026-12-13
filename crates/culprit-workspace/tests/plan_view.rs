@@ -247,14 +247,15 @@ async fn workspace_plan_endpoints_project_the_selected_variant_and_execution_sta
         .unwrap(),
     )
     .unwrap();
-    ws.add_connection(culprit_workspace::NewConnection {
-        name: "replayed".into(),
-        input: "mssql://reader@replay.invalid/culprit_demo".into(),
-        auth: Some(culprit_core::AuthKind::PASSWORD),
-        environment: culprit_core::Environment::Development,
-        ..Default::default()
-    })
-    .unwrap();
+    ws.connections()
+        .add(culprit_workspace::NewConnection {
+            name: "replayed".into(),
+            input: "mssql://reader@replay.invalid/culprit_demo".into(),
+            auth: Some(culprit_core::AuthKind::PASSWORD),
+            environment: culprit_core::Environment::Development,
+            ..Default::default()
+        })
+        .unwrap();
     let mut snapshot: Snapshot = serde_json::from_str(include_str!("../../../fixtures/mssql-demo.json")).unwrap();
     snapshot.connection = "replayed".into();
     snapshot.identity = Some(target);
@@ -326,7 +327,8 @@ fn retained_workspace(
     )
     .unwrap();
     workspace
-        .add_connection(culprit_workspace::NewConnection {
+        .connections()
+        .add(culprit_workspace::NewConnection {
             name: "replayed".into(),
             input: "mssql://reader@replay.invalid/culprit_demo".into(),
             auth: Some(culprit_core::AuthKind::PASSWORD),
@@ -480,7 +482,8 @@ async fn an_engine_without_retained_plans_keeps_its_capability_refusal_without_r
     )
     .unwrap();
     workspace
-        .add_connection(culprit_workspace::NewConnection {
+        .connections()
+        .add(culprit_workspace::NewConnection {
             name: "replayed".into(),
             input: "postgres://reader@replay.invalid/sample".into(),
             auth: Some(culprit_core::AuthKind::NONE),

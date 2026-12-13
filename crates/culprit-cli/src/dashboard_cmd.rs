@@ -79,7 +79,7 @@ async fn from_connection(
         // A replaced route cannot publish even the progress receipt of its original operation.
         source.require_current()?;
         let attempt = observation.finish_call(result);
-        let current = attempt.acquisition().map(culprit_workspace::explain_provider_acquisition);
+        let current = attempt.acquisition().map(culprit_core::analysis::provider_acquisition::explain);
         match attempt.into_result() {
             Ok(_) => {
                 if let Some(current) = &current {
@@ -290,13 +290,13 @@ mod tests {
             auth: Some(AuthKind::NONE),
             ..Default::default()
         };
-        ws.add_connection(connection("original.invalid")).unwrap();
+        ws.connections().add(connection("original.invalid")).unwrap();
         let mut captured = ws.require_local_saved_report("shop.json").unwrap();
         let replace = ws.clone();
         BEFORE_SCAN.with(|hook| {
             assert!(
                 hook.replace(Some(Box::new(move || {
-                    replace.replace_connection(connection("replacement.invalid")).unwrap();
+                    replace.connections().replace(connection("replacement.invalid")).unwrap();
                 })))
                 .is_none()
             );
@@ -312,7 +312,7 @@ mod tests {
         assert_eq!(refused.code, culprit_core::ErrorCode::NotFound);
         assert_eq!(refused.message, "No connection named 'shop.json'");
         assert_eq!(factories.load(Ordering::SeqCst), 0);
-        assert_eq!(ws.connection("shop.json").unwrap().host, "replacement.invalid");
+        assert_eq!(ws.connections().get("shop.json").unwrap().host, "replacement.invalid");
         assert!(!ws.connection_reports_dir("shop.json").join("latest.json").exists());
     }
 

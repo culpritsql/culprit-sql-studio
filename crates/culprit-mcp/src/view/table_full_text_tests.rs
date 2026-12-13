@@ -21,8 +21,12 @@ fn single_table_schema_projects_original_native_catalog_values_and_never_a_stale
     });
     let name = format!("{}.{}", table.schema, table.name);
     let retained = table.mssql.clone();
-    let expected =
-        culprit_workspace::explain_table_full_text(&report.snapshot, &report.snapshot.tables[0]).unwrap().unwrap();
+    let expected = culprit_core::analysis::table_catalog::full_text_for_tables(
+        &report.snapshot,
+        std::slice::from_ref(&report.snapshot.tables[0]),
+    )
+    .unwrap()
+    .unwrap();
     report.set_table_full_text(Some(Box::new(expected.clone())));
     report.sections.table_full_text_mut().unwrap().entries[0].summary = "STALE_FULL_TEXT_MUST_NOT_RENDER".into();
     let output = super::table(&report, &name).unwrap();

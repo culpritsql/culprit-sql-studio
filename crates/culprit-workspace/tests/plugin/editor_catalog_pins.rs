@@ -49,7 +49,8 @@ async fn plugin_catalog_refusal_does_not_fall_back_to_the_built_in_engine_querie
         )
         .unwrap();
     workspace
-        .add_connection(NewConnection {
+        .connections()
+        .add(NewConnection {
             name: "no-editor-catalog".into(),
             input: "postgres://reader@replay.invalid:5432/demo".into(),
             auth: Some(AuthKind::NONE),

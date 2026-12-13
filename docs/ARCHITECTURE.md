@@ -542,7 +542,7 @@ exact observed cohort, including a verified empty cohort when the request ended.
 
 The selected `ProviderRegistration` binds one native factory to its source-owned telemetry recipe catalog.
 `Workspace::with_provider(engine, registration)` replaces both together; an empty runtime catalog is undeclared
-support and never inherits built-in recipes. `Workspace::telemetry_recipes(connection)` reads saved engine metadata
+support and never inherits built-in recipes. `workspace.connections().telemetry_recipes(connection)` reads saved engine metadata
 only: it does not construct a provider, resolve credentials, attach SSH or issue native reads. The Workspace registry
 selects built-in registrations behind their Cargo features. Every built-in provider's public static catalog comes
 from the same registrations that dispatch its native readers; shared-resource discovery also uses those registrations

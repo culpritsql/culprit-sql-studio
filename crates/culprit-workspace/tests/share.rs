@@ -28,12 +28,13 @@ async fn saved_query_export_keeps_the_plan_bytes_and_requires_its_own_engine() {
         home.path(),
         Arc::new(culprit_portable_roster::builtin_subset(&[engine_ids::MSSQL, engine_ids::POSTGRES]).unwrap()),
     );
-    ws.add_connection(NewConnection {
-        name: "shop".into(),
-        input: "mssql://reader@shop.example.test/shop".into(),
-        ..Default::default()
-    })
-    .unwrap();
+    ws.connections()
+        .add(NewConnection {
+            name: "shop".into(),
+            input: "mssql://reader@shop.example.test/shop".into(),
+            ..Default::default()
+        })
+        .unwrap();
     let mut snapshot: Snapshot = serde_json::from_str(include_str!("../../../fixtures/mssql-demo.json")).unwrap();
     snapshot.connection = "shop".into();
     let query = &mut snapshot.workload.as_mut().unwrap().queries[0];

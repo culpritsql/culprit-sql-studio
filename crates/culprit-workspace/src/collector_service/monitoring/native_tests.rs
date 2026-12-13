@@ -84,7 +84,8 @@ fn configured_workspace(
             .with_secrets(Arc::new(Memory::default()))
             .unwrap();
     workspace
-        .add_connection(NewConnection {
+        .connections()
+        .add(NewConnection {
             name: connection.into(),
             input: format!(
                 "postgres://postgres@127.0.0.1:{}/{}?sslmode=disable",

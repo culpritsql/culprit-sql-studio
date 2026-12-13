@@ -110,13 +110,14 @@ fn fixture_in(
             .unwrap(),
         )
         .unwrap();
-    ws.add_connection(NewConnection {
-        name: "replayed".into(),
-        input: format!("postgres://reader@{REPLAY_HOST}/{REPLAY_DATABASE}").into(),
-        auth: Some(AuthKind::NONE),
-        ..Default::default()
-    })
-    .unwrap();
+    ws.connections()
+        .add(NewConnection {
+            name: "replayed".into(),
+            input: format!("postgres://reader@{REPLAY_HOST}/{REPLAY_DATABASE}").into(),
+            auth: Some(AuthKind::NONE),
+            ..Default::default()
+        })
+        .unwrap();
     let mut report: Report = serde_json::from_str(include_str!("../../../fixtures/pg-demo.report.json")).unwrap();
     report.snapshot.id = CHOSEN_REPORT.into();
     report.snapshot.connection = "replayed".into();
@@ -208,7 +209,7 @@ async fn a_foreign_native_lock_is_refused_before_fallback_blocking_analysis() {
 async fn a_production_blocking_subtree_preserves_context_and_clears_its_action_target() {
     let mut live = with_nested_target(engine_ids::POSTGRES);
     let f = fixture("production-blocking", Ok(live.clone()));
-    f.ws.set_environment("replayed", culprit_core::Environment::Production).unwrap();
+    f.ws.connections().set_environment("replayed", culprit_core::Environment::Production).unwrap();
     nested_session(&mut live).action_target = None;
     let reply = f.ws.live("replayed").await.unwrap();
     assert_eq!(reply.blocking, live.blocking);
@@ -310,14 +311,15 @@ async fn other_dashboard_selections_do_not_evict_a_current_display() {
 async fn reassigned_alias_cannot_refresh_an_older_dashboard() {
     let f = fixture("reassigned-dashboard", Ok(recorded()));
     let (dashboard, binding) = f.ws.select_dashboard("replayed", None, Some(CHOSEN_REPORT)).unwrap();
-    f.ws.rename_connection("replayed", "original").unwrap();
-    f.ws.add_connection(NewConnection {
-        name: "replayed".into(),
-        input: "postgres://reader@replacement.example.test/demo".into(),
-        auth: Some(AuthKind::NONE),
-        ..Default::default()
-    })
-    .unwrap();
+    f.ws.connections().rename("replayed", "original").unwrap();
+    f.ws.connections()
+        .add(NewConnection {
+            name: "replayed".into(),
+            input: "postgres://reader@replacement.example.test/demo".into(),
+            auth: Some(AuthKind::NONE),
+            ..Default::default()
+        })
+        .unwrap();
     let mut report: Report = serde_json::from_str(include_str!("../../../fixtures/pg-demo.report.json")).unwrap();
     report.snapshot.id = dashboard.report_id.clone();
     culprit_workspace::reports::save(&f.ws.connection_reports_dir("replayed"), &report).unwrap();
@@ -331,9 +333,9 @@ async fn reassigned_alias_cannot_refresh_an_older_dashboard() {
 async fn editing_the_saved_route_invalidates_its_dashboard_even_with_the_same_report_id() {
     let f = fixture("edited-dashboard", Ok(recorded()));
     let (selected, binding) = f.ws.select_dashboard("replayed", None, Some(CHOSEN_REPORT)).unwrap();
-    let id = f.ws.connection_id("replayed").unwrap();
-    f.ws.set_environment("replayed", culprit_core::Environment::Production).unwrap();
-    assert_eq!(f.ws.connection_id("replayed").unwrap(), id);
+    let id = f.ws.connections().id("replayed").unwrap();
+    f.ws.connections().set_environment("replayed", culprit_core::Environment::Production).unwrap();
+    assert_eq!(f.ws.connections().id("replayed").unwrap(), id);
     let refusal = f.ws.dashboard_live("replayed", &selected.report_id, binding.as_deref().unwrap()).await.unwrap_err();
     assert_eq!(refusal.message, culprit_core::t!("engine.execution.live_elsewhere"));
     assert_eq!(f.factories.load(Ordering::Acquire), 0);
@@ -368,13 +370,14 @@ fn incomplete_lock_visibility_cannot_claim_zero_blocked_or_healthy_sessions() {
 #[tokio::test]
 async fn a_dashboard_is_pinned_to_the_displayed_report_when_another_window_finishes() {
     let f = fixture("selected-report", Err(Error::invalid("no live read needed")));
-    f.ws.add_connection(NewConnection {
-        name: "windowed".into(),
-        input: "mssql://reader@replay.invalid/culprit_demo".into(),
-        auth: Some(AuthKind::PASSWORD),
-        ..Default::default()
-    })
-    .unwrap();
+    f.ws.connections()
+        .add(NewConnection {
+            name: "windowed".into(),
+            input: "mssql://reader@replay.invalid/culprit_demo".into(),
+            auth: Some(AuthKind::PASSWORD),
+            ..Default::default()
+        })
+        .unwrap();
     let mut selected: Report = serde_json::from_str(include_str!("../../../fixtures/mssql-demo.report.json")).unwrap();
     selected.snapshot.connection = "windowed".into();
     selected.snapshot.id = "20261010T000000Z".into();
@@ -402,7 +405,7 @@ async fn renaming_a_connection_keeps_its_saved_dashboard_refreshable() {
     let mut report: Report = serde_json::from_str(include_str!("../../../fixtures/pg-demo.report.json")).unwrap();
     report.snapshot.connection = "replayed".into();
     culprit_workspace::reports::save(&f.ws.connection_reports_dir("replayed"), &report).unwrap();
-    f.ws.rename_connection("replayed", "renamed").unwrap();
+    f.ws.connections().rename("replayed", "renamed").unwrap();
     let (pinned, binding) = f.ws.select_dashboard("renamed", None, Some(&report.snapshot.id)).unwrap();
     assert_eq!(pinned.connection, "renamed");
     assert_eq!(f.ws.dashboard("renamed", None, false).await.unwrap().connection, "renamed");

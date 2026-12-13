@@ -276,7 +276,7 @@ async fn scoped_capture_refuses_replaced_edited_and_unbound_routes_before_projec
     let connection = "local-evidence";
     let draft =
         |input: &str| crate::NewConnection { name: connection.into(), input: input.into(), ..Default::default() };
-    workspace.add_connection_in(draft("mssql://reader@original.example.test/orders")).unwrap();
+    workspace.connections().add(draft("mssql://reader@original.example.test/orders")).unwrap();
     let grant = workspace.agent_read(connection).unwrap();
     let route = grant.local_capture_route();
     let fixture = LocalCaptureFixture::source_acquisition_on(
@@ -315,11 +315,11 @@ async fn scoped_capture_refuses_replaced_edited_and_unbound_routes_before_projec
     let path = fixture.capture_directory.join("manifest.json");
     let held = fixture.capture_directory.join("held-for-test.json");
     std::fs::rename(&path, &held).unwrap();
-    workspace.set_environment(connection, culprit_core::Environment::Production).unwrap();
+    workspace.connections().set_environment(connection, culprit_core::Environment::Production).unwrap();
     let edited = workspace.agent_read(connection).unwrap();
     let refused = reader.analyze(request(edited.local_capture_route())).await;
     assert_eq!(refused.unwrap_err().code, ErrorCode::NotFound);
-    workspace.replace_connection_in(draft("mssql://reader@replacement.example.test/orders")).unwrap();
+    workspace.connections().replace(draft("mssql://reader@replacement.example.test/orders")).unwrap();
     let replacement = workspace.agent_read(connection).unwrap();
     let refused = reader.analyze(request(replacement.local_capture_route())).await;
     assert_eq!(refused.unwrap_err().code, ErrorCode::NotFound);
@@ -368,7 +368,8 @@ async fn issued_capture_lookup_cannot_use_another_rows_observation_even_while_re
     let workspace = crate::Workspace::open_in(home.path(), Arc::new(culprit_portable_roster::builtin_roster()));
     for name in ["first", "second"] {
         workspace
-            .add_connection_in(crate::NewConnection {
+            .connections()
+            .add(crate::NewConnection {
                 name: name.into(),
                 input: "mssql://reader@fixture.example.test/orders".into(),
                 auth: Some(culprit_core::AuthKind::PASSWORD),
@@ -430,7 +431,8 @@ async fn reassigned_journal_does_not_make_another_rows_sealed_capture_wait_for_a
     let workspace = crate::Workspace::open_in(home.path(), Arc::new(culprit_portable_roster::builtin_roster()));
     for name in ["original", "substitute"] {
         workspace
-            .add_connection_in(crate::NewConnection {
+            .connections()
+            .add(crate::NewConnection {
                 name: name.into(),
                 input: "mssql://reader@fixture.example.test/orders".into(),
                 auth: Some(culprit_core::AuthKind::PASSWORD),
@@ -484,7 +486,8 @@ async fn an_observed_revocation_survives_restoring_the_capture_owners_files() {
     let workspace = crate::Workspace::open_in(home.path(), Arc::new(culprit_portable_roster::builtin_roster()));
     let name = "capture-owner";
     workspace
-        .add_connection_in(crate::NewConnection {
+        .connections()
+        .add(crate::NewConnection {
             name: name.into(),
             input: "mssql://reader@fixture.example.test/orders".into(),
             auth: Some(culprit_core::AuthKind::PASSWORD),
@@ -774,13 +777,14 @@ async fn default_analyze_authorized_and_workspace_analyze_local_capture_enforce_
         } else {
             "mssql://reader@fixture.example.test/orders"
         };
-        ws.add_connection_in(crate::NewConnection {
-            name: "other-conn".into(),
-            input: other_input.into(),
-            auth: Some(culprit_core::AuthKind::PASSWORD),
-            ..Default::default()
-        })
-        .unwrap();
+        ws.connections()
+            .add(crate::NewConnection {
+                name: "other-conn".into(),
+                input: other_input.into(),
+                auth: Some(culprit_core::AuthKind::PASSWORD),
+                ..Default::default()
+            })
+            .unwrap();
         let custom = DefaultAuthorizedReader { calls: AtomicUsize::new(0), next: Mutex::new(Some(read_once().await)) };
         let guard = OperationGuard::new(custom.timeout()).unwrap();
         let err = ws
@@ -805,7 +809,8 @@ async fn default_analyze_authorized_and_workspace_analyze_local_capture_enforce_
     let home = tempfile::tempdir().unwrap();
     let ws_full = crate::Workspace::open_in(home.path(), full_roster.clone());
     ws_full
-        .add_connection_in(crate::NewConnection {
+        .connections()
+        .add(crate::NewConnection {
             name: "mssql-conn".into(),
             input: "mssql://reader@fixture.example.test/orders".into(),
             auth: Some(culprit_core::AuthKind::PASSWORD),

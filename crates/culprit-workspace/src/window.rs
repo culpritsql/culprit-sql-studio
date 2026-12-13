@@ -193,14 +193,15 @@ mod tests {
 
         let temp = tempfile::tempdir().unwrap();
         let ws = crate::Workspace::open_in(temp.path(), std::sync::Arc::new(culprit_portable_roster::builtin_roster()));
-        ws.add_connection(crate::NewConnection {
-            name: "shop".into(),
-            input: "postgresql://localhost/shop".into(),
-            engine: Some(culprit_core::engine_ids::POSTGRES),
-            auth: Some(culprit_core::AuthKind::NONE),
-            ..Default::default()
-        })
-        .unwrap();
+        ws.connections()
+            .add(crate::NewConnection {
+                name: "shop".into(),
+                input: "postgresql://localhost/shop".into(),
+                engine: Some(culprit_core::engine_ids::POSTGRES),
+                auth: Some(culprit_core::AuthKind::NONE),
+                ..Default::default()
+            })
+            .unwrap();
         for bad in [0, MAX_WINDOW_MINUTES + 1, u32::MAX] {
             let err = ws.latest_report("shop", Some(bad)).unwrap_err();
             assert_eq!(err.code, culprit_core::ErrorCode::InvalidInput, "latest_report window={bad}");
@@ -247,13 +248,14 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let roster = std::sync::Arc::new(culprit_portable_roster::builtin_roster());
         let ws = crate::Workspace::open_in(dir.path(), roster);
-        ws.add_connection(crate::NewConnection {
-            name: "shop".into(),
-            input: "postgres://reader@fixture.invalid/shop".into(),
-            auth: Some(culprit_core::AuthKind::NONE),
-            ..Default::default()
-        })
-        .unwrap();
+        ws.connections()
+            .add(crate::NewConnection {
+                name: "shop".into(),
+                input: "postgres://reader@fixture.invalid/shop".into(),
+                auth: Some(culprit_core::AuthKind::NONE),
+                ..Default::default()
+            })
+            .unwrap();
         let fixture: culprit_core::Report =
             serde_json::from_str(include_str!("../../../fixtures/pg-demo.report.json")).unwrap();
         for (id, minutes) in [("20261001T010000", 1), ("20261001T020000", MAX_WINDOW_MINUTES)] {
@@ -275,13 +277,14 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let roster = std::sync::Arc::new(culprit_portable_roster::builtin_roster());
         let ws = crate::Workspace::open_in(dir.path(), roster);
-        ws.add_connection(crate::NewConnection {
-            name: "shop".into(),
-            input: "postgres://reader@fixture.invalid/shop".into(),
-            auth: Some(culprit_core::AuthKind::NONE),
-            ..Default::default()
-        })
-        .unwrap();
+        ws.connections()
+            .add(crate::NewConnection {
+                name: "shop".into(),
+                input: "postgres://reader@fixture.invalid/shop".into(),
+                auth: Some(culprit_core::AuthKind::NONE),
+                ..Default::default()
+            })
+            .unwrap();
         for bad in [0, 61, u32::MAX] {
             let err = ws.wait_sample("shop", bad).await.unwrap_err();
             assert_eq!(err.code, culprit_core::ErrorCode::InvalidInput, "wait_sample seconds={bad}: {err:?}");
@@ -293,13 +296,14 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let roster = std::sync::Arc::new(culprit_portable_roster::builtin_roster());
         let ws = crate::Workspace::open_in(dir.path(), roster);
-        ws.add_connection(crate::NewConnection {
-            name: "shop".into(),
-            input: "postgres://reader@fixture.invalid/shop".into(),
-            auth: Some(culprit_core::AuthKind::NONE),
-            ..Default::default()
-        })
-        .unwrap();
+        ws.connections()
+            .add(crate::NewConnection {
+                name: "shop".into(),
+                input: "postgres://reader@fixture.invalid/shop".into(),
+                auth: Some(culprit_core::AuthKind::NONE),
+                ..Default::default()
+            })
+            .unwrap();
         for bad in [0.0, 0.001, -1.0, f64::MIN_POSITIVE, 1e-320, f64::NAN, f64::INFINITY, f64::NEG_INFINITY, 2160.1] {
             let err = ws.deadlocks("shop", bad).await.unwrap_err();
             assert_eq!(err.code, culprit_core::ErrorCode::InvalidInput, "deadlocks since_hours={bad}: {err:?}");

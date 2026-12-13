@@ -38,7 +38,8 @@ fn registration(
 }
 fn saved(workspace: &Workspace, engine: EngineId) {
     workspace
-        .add_connection(NewConnection {
+        .connections()
+        .add(NewConnection {
             name: "metadata".into(),
             input: "postgres://reader@fixture.invalid/shop".into(),
             auth: Some(AuthKind::NONE),
@@ -62,10 +63,10 @@ fn runtime_registration_and_replacement_never_inherit_builtin_catalogs_for_any_e
             .with_provider(engine.clone(), registration(engine.clone(), calls.clone(), vec![declared.clone()]).unwrap())
             .unwrap();
         saved(&workspace, engine.clone());
-        let mut listed = workspace.telemetry_recipes("metadata").unwrap();
+        let mut listed = workspace.connections().telemetry_recipes("metadata").unwrap();
         assert_eq!(listed, vec![declared.clone()]);
         listed[0].id = "caller-modified".into();
-        assert_eq!(workspace.telemetry_recipes("metadata").unwrap(), vec![declared]);
+        assert_eq!(workspace.connections().telemetry_recipes("metadata").unwrap(), vec![declared]);
         let duplicate = workspace
             .with_provider(engine.clone(), registration(engine.clone(), calls.clone(), Vec::new()).unwrap())
             .err()
@@ -78,7 +79,7 @@ fn runtime_registration_and_replacement_never_inherit_builtin_catalogs_for_any_e
             .unwrap();
         saved(&empty_workspace, engine.clone());
         assert!(
-            empty_workspace.telemetry_recipes("metadata").unwrap().is_empty(),
+            empty_workspace.connections().telemetry_recipes("metadata").unwrap().is_empty(),
             "{engine:?}: empty registration is undeclared, not built-in fallback"
         );
         assert_eq!(calls.load(Ordering::SeqCst), 0);
@@ -98,9 +99,9 @@ async fn metadata_and_native_construction_select_the_same_bound_registration() {
             )
             .unwrap();
     saved(&workspace, engine_ids::POSTGRES);
-    assert_eq!(workspace.telemetry_recipes("metadata").unwrap()[0].id, "external.first");
+    assert_eq!(workspace.connections().telemetry_recipes("metadata").unwrap()[0].id, "external.first");
     assert_eq!((first.load(Ordering::SeqCst), second.load(Ordering::SeqCst)), (0, 0));
-    let error = workspace.connection_service().provider("metadata").await.err().unwrap();
+    let error = workspace.connections().provider("metadata").await.err().unwrap();
     assert_eq!(error.message, "selected provider factory reached");
     assert_eq!((first.load(Ordering::SeqCst), second.load(Ordering::SeqCst)), (1, 0));
 
@@ -130,7 +131,7 @@ fn invalid_catalogs_and_missing_routes_fail_without_native_factory_calls() {
         Workspace::open_in(directory.path(), std::sync::Arc::new(culprit_portable_roster::builtin_roster()))
             .with_provider(engine_ids::POSTGRES, registration(engine_ids::POSTGRES, calls.clone(), vec![]).unwrap())
             .unwrap();
-    assert_eq!(workspace.telemetry_recipes("missing").unwrap_err().code, ErrorCode::NotFound);
+    assert_eq!(workspace.connections().telemetry_recipes("missing").unwrap_err().code, ErrorCode::NotFound);
     assert_eq!(calls.load(Ordering::SeqCst), 0);
 }
 
@@ -177,7 +178,7 @@ async fn a_registration_cannot_open_another_owner_in_its_slot() {
     let workspace = Workspace::open_in(tmp.path(), roster).with_provider(engine_ids::POSTGRES, registration).unwrap();
     saved(&workspace, engine_ids::POSTGRES);
     let error = workspace
-        .connection_service()
+        .connections()
         .observed_provider_in("metadata", workspace.roster())
         .await
         .err()

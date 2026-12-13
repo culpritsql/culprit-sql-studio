@@ -1244,13 +1244,14 @@ fn detached_report_entry_points_clear_tokens_from_both_replay_copies() {
     collected.pressure.as_mut().unwrap().files[0].reads += 1.0;
     evidence.collected = Some(collected);
     let name = "orders";
-    ws.add_connection(NewConnection {
-        name: name.into(),
-        input: "postgres://localhost/demo".into(),
-        auth: Some(culprit_core::AuthKind::NONE),
-        ..Default::default()
-    })
-    .unwrap();
+    ws.connections()
+        .add(NewConnection {
+            name: name.into(),
+            input: "postgres://localhost/demo".into(),
+            auth: Some(culprit_core::AuthKind::NONE),
+            ..Default::default()
+        })
+        .unwrap();
     reports::save_for_connection(&ws, name, &report).unwrap();
     ws.set_agent_access(name, AgentAccess::Stats).unwrap();
     let route = ws.agent_read(name).unwrap();

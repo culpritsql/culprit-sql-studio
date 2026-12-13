@@ -165,19 +165,19 @@ pub(crate) fn mcp_server(ws: Workspace, args: McpArgs) -> Result<culprit_mcp::Cu
 
 pub fn set(ws: &Workspace, args: SetArgs, out: &Out) -> Result<u8> {
     if args.no_ssh || args.ssh.ssh.is_some() {
-        let info = ws.set_ssh_in(&args.name, if args.no_ssh { None } else { args.ssh.config() })?;
+        let info = ws.connections().set_ssh(&args.name, if args.no_ssh { None } else { args.ssh.config() })?;
         out.done(&match info.ssh {
             Some(ssh) => culprit_core::t!("cli.set.ssh", name = &info.name, destination = &ssh.destination),
             None => culprit_core::t!("cli.set.no_ssh", name = &info.name),
         });
     }
     if let Some(env) = args.env {
-        let info = ws.set_environment(&args.name, env.into())?;
+        let info = ws.connections().set_environment(&args.name, env.into())?;
         let environment = crate::output::environment_word(info.environment);
         out.done(&culprit_core::t!("cli.set.environment", name = &info.name, environment = environment));
     }
     if args.query_log.is_some() || args.no_query_log {
-        let info = ws.set_query_log(&args.name, args.query_log.as_deref())?;
+        let info = ws.connections().set_query_log(&args.name, args.query_log.as_deref())?;
         out.done(&match &info.query_log {
             Some(path) => culprit_core::t!("cli.set.query_log", name = &info.name, log = path),
             None => culprit_core::t!("cli.set.no_query_log", name = &info.name),

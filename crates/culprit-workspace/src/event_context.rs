@@ -339,12 +339,13 @@ mod tests {
         let narrow = crate::Workspace::open_in(home.path(), std::sync::Arc::new(roster));
         let full =
             crate::Workspace::open_in(home.path(), std::sync::Arc::new(culprit_portable_roster::builtin_roster()));
-        full.add_connection_in(crate::NewConnection {
-            name: "orders".into(),
-            input: "postgres://reader@fixture.example.test/orders".into(),
-            ..Default::default()
-        })
-        .unwrap();
+        full.connections()
+            .add(crate::NewConnection {
+                name: "orders".into(),
+                input: "postgres://reader@fixture.example.test/orders".into(),
+                ..Default::default()
+            })
+            .unwrap();
         let request = EventsRequest { start: Some("not a time".into()), ..Default::default() };
         let expected = request.range().unwrap_err();
         for workspace in [narrow, full] {
@@ -365,13 +366,14 @@ mod tests {
         assert_structure(workspace.cloud("absent", &request).await.unwrap_err());
 
         workspace
-            .add_connection_in(crate::NewConnection {
+            .connections()
+            .add(crate::NewConnection {
                 name: "orders".into(),
                 input: "postgres://reader@fixture.example.test/orders".into(),
                 ..Default::default()
             })
             .unwrap();
-        let route = workspace.connection_service().saved_route("orders").unwrap();
+        let route = workspace.connections().saved_route("orders").unwrap();
         let granted = workspace.agent_read("orders").unwrap();
         workspace.set_agent_access("orders", crate::AgentAccess::Off).unwrap();
         assert_structure(workspace.event_service().cloud_on(&route, &request).await.unwrap_err());
@@ -386,12 +388,12 @@ mod tests {
             crate::Workspace::open_in(home.path(), std::sync::Arc::new(culprit_portable_roster::builtin_roster()));
         let new =
             |input: &str| crate::NewConnection { name: "orders".into(), input: input.into(), ..Default::default() };
-        workspace.add_connection_in(new("postgres://reader@original.example.test/orders")).unwrap();
+        workspace.connections().add(new("postgres://reader@original.example.test/orders")).unwrap();
         let read = workspace.agent_read("orders").unwrap();
-        workspace.replace_connection_in(new("postgres://reader@replacement.example.test/orders")).unwrap();
+        workspace.connections().replace(new("postgres://reader@replacement.example.test/orders")).unwrap();
         let request = EventsRequest { cloud: Some(false), ..Default::default() };
         workspace.mark("orders", "replacement", None, "test").unwrap();
-        assert_ne!(workspace.connection_id("orders").unwrap(), read.local_capture_route().id);
+        assert_ne!(workspace.connections().id("orders").unwrap(), read.local_capture_route().id);
         let result = read.events(&request).await;
         assert_eq!(result.unwrap_err().code, ErrorCode::NotFound);
     }
@@ -402,7 +404,8 @@ mod tests {
         let workspace =
             crate::Workspace::open_in(home.path(), std::sync::Arc::new(culprit_portable_roster::builtin_roster()));
         workspace
-            .add_connection_in(crate::NewConnection {
+            .connections()
+            .add(crate::NewConnection {
                 name: "orders".into(),
                 input: "postgres://reader@fixture.invalid/orders".into(),
                 ..Default::default()
@@ -428,7 +431,8 @@ mod tests {
         let workspace =
             crate::Workspace::open_in(home.path(), std::sync::Arc::new(culprit_portable_roster::builtin_roster()));
         let info = workspace
-            .add_connection_in(crate::NewConnection {
+            .connections()
+            .add(crate::NewConnection {
                 name: "orders".into(),
                 input: "postgres://reader@fixture.invalid/orders".into(),
                 ..Default::default()
@@ -474,7 +478,7 @@ mod tests {
             started_without_offset: "2026-01-01T10:01:00".into(),
         });
         let events = workspace.event_service();
-        let route = workspace.connection_service().saved_route(&info.name).unwrap();
+        let route = workspace.connections().saved_route(&info.name).unwrap();
         let error = events.add_context(&route, &mut output, Some(false), vec![foreign], engine).await.unwrap_err();
         assert_eq!(error.code, ErrorCode::InvalidInput);
         assert_eq!(error.message, t!("collection.invalid_source"));

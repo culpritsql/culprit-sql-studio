@@ -13,7 +13,7 @@ use crate::{
 
 pub(super) async fn doctor(ws: &Workspace, connection: &str, out: &Out) -> Result<u8> {
     let observation = ws.begin_provider_read(culprit_core::ProviderReadKind::Probe)?;
-    let (info, call) = ws.probe_connection_in(connection, observation.operation()?).await?;
+    let (info, call) = ws.connections().probe_with_metadata(connection, observation.operation()?).await?;
     let attempt = culprit_workspace::project_probe_attempt_in(observation.finish_call(Ok(call)), ws.roster())?;
     let server = match attempt.require_connected() {
         Ok(server) => server,
@@ -44,7 +44,7 @@ pub(super) async fn scan(ws: &Workspace, args: ScanArgs, out: &Out) -> Result<u8
     let observation = ws.begin_provider_read(culprit_core::ProviderReadKind::Scan)?;
     let result = crate::scan_capture::scan(ws, &args, observation.operation()?).await;
     let attempt = observation.finish_call(result);
-    let current = attempt.acquisition().map(culprit_workspace::explain_provider_acquisition);
+    let current = attempt.acquisition().map(culprit_core::analysis::provider_acquisition::explain);
     let report = match attempt.into_result() {
         Ok(report) => report,
         Err(error) => {

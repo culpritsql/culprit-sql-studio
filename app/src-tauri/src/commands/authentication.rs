@@ -13,7 +13,7 @@ use tauri::{Emitter, Manager};
 pub(crate) struct SignIn(Arc<Mutex<Option<DeviceCodePrompt>>>);
 #[tauri::command]
 pub(crate) fn cancel_sign_in(ws: Ws) {
-    ws.cancel_sign_in();
+    ws.connections().cancel_sign_in();
 }
 #[tauri::command]
 pub(crate) async fn open_sign_in_page(sign_in: State<'_, SignIn>, lang: AppLang<'_>) -> Result<()> {

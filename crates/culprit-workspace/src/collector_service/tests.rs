@@ -12,7 +12,8 @@ use culprit_store_adx::write::{AdxDeliveryConfig, AdxDeliveryTransport};
 pub(super) fn config(root: &Path) -> CollectorConfig {
     let workspace = root.join("workspace");
     Workspace::open_in(&workspace, std::sync::Arc::new(culprit_portable_roster::builtin_roster()))
-        .add_connection(NewConnection {
+        .connections()
+        .add(NewConnection {
             name: "fixture".into(),
             input: "Server=never-contact.invalid;Database=fixture;Authentication=Active Directory Default".into(),
             environment: Environment::Development,
@@ -217,7 +218,8 @@ fn one_fleet_can_bind_azure_and_aws_sources_to_distinct_credential_profiles_offl
     let workspace =
         Workspace::open_in(&config.workspace, std::sync::Arc::new(culprit_portable_roster::builtin_roster()));
     workspace
-        .add_connection(NewConnection {
+        .connections()
+        .add(NewConnection {
             name: "rds".into(),
             input: "postgres://app@fixture.abc.eu-central-1.rds.amazonaws.com/shop".into(),
             engine: Some(culprit_core::engine_ids::POSTGRES),

@@ -203,13 +203,14 @@ async fn scan_keeps_provider_counters_before_history_and_does_not_invent_a_runti
         .unwrap(),
     )
     .unwrap();
-    ws.add_connection(NewConnection {
-        name: "replayed".into(),
-        input: "postgres://reader@replay.invalid:5432/demo".into(),
-        auth: Some(AuthKind::NONE),
-        ..Default::default()
-    })
-    .unwrap();
+    ws.connections()
+        .add(NewConnection {
+            name: "replayed".into(),
+            input: "postgres://reader@replay.invalid:5432/demo".into(),
+            auth: Some(AuthKind::NONE),
+            ..Default::default()
+        })
+        .unwrap();
     let report = crate::observed::run(&ws, culprit_core::ProviderReadKind::Scan, async |operation| {
         ws.scan("replayed", &SnapshotOptions::default(), operation).await
     })

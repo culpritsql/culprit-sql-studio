@@ -135,7 +135,8 @@ fn static_recipe_listing_never_touches_saved_secrets_tokens_ssh_or_the_provider_
     .with_provider(engine_ids::POSTGRES, registration)
     .unwrap();
     workspace
-        .add_connection(crate::NewConnection {
+        .connections()
+        .add(crate::NewConnection {
             name: "catalog".into(),
             input: "postgres://reader@fixture.internal/shop".into(),
             auth: Some(AuthKind::NONE),
@@ -166,7 +167,7 @@ fn static_recipe_listing_never_touches_saved_secrets_tokens_ssh_or_the_provider_
         stored.options.insert("sslrootcert".into(), "private-unavailable-certificate.pem".into());
         workspace.store.put("catalog", stored).unwrap();
         let before = std::fs::read(workspace.paths.connections_file()).unwrap();
-        assert!(workspace.telemetry_recipes("catalog").unwrap().is_empty());
+        assert!(workspace.connections().telemetry_recipes("catalog").unwrap().is_empty());
         assert_eq!(std::fs::read(workspace.paths.connections_file()).unwrap(), before);
     }
     assert_eq!(credentials.0.load(Ordering::SeqCst), 0);
@@ -453,22 +454,23 @@ fn editing_ssh_preserves_cloud_authentication_and_credentials_and_failed_edits_d
     let temp = Temp::new();
     let ws = crate::Workspace::open_in(&temp.0, std::sync::Arc::new(culprit_portable_roster::builtin_roster()));
     let saved = ws
-        .add_connection(crate::NewConnection {
+        .connections()
+        .add(crate::NewConnection {
             name: "cloud".into(),
             input: "postgres://app@shop.abc.us-east-1.rds.amazonaws.com/shop".into(),
             auth: Some(culprit_core::AuthKind::AWS_IAM),
             ..Default::default()
         })
         .unwrap();
-    let changed = ws.set_ssh("cloud", Some(ssh("reader@bastion:2222"))).unwrap();
+    let changed = ws.connections().set_ssh("cloud", Some(ssh("reader@bastion:2222"))).unwrap();
     assert_eq!(changed.host, saved.host);
     assert_eq!(changed.auth, saved.auth);
     assert_eq!(changed.database, saved.database);
     assert_eq!(changed.ssh.unwrap().port, Some(2222));
     let before = std::fs::read(temp.0.join("connections.toml")).unwrap();
-    assert!(ws.set_ssh("cloud", Some(ssh("host;bad"))).is_err());
+    assert!(ws.connections().set_ssh("cloud", Some(ssh("host;bad"))).is_err());
     assert_eq!(std::fs::read(temp.0.join("connections.toml")).unwrap(), before);
-    assert!(ws.set_ssh("cloud", None).unwrap().ssh.is_none());
+    assert!(ws.connections().set_ssh("cloud", None).unwrap().ssh.is_none());
 }
 
 #[tokio::test]
@@ -476,13 +478,14 @@ async fn testing_a_draft_uses_saved_credentials_and_preserves_the_saved_route() 
     let temp = Temp::new();
     let mut ws = crate::Workspace::open_in(&temp.0, std::sync::Arc::new(culprit_portable_roster::builtin_roster()));
     ws.ssh = manager("echo", None);
-    ws.add_connection(crate::NewConnection {
-        name: "draft".into(),
-        input: "postgres://reader@db.internal/shop".into(),
-        password: Some("private-db-password".into()),
-        ..Default::default()
-    })
-    .unwrap();
+    ws.connections()
+        .add(crate::NewConnection {
+            name: "draft".into(),
+            input: "postgres://reader@db.internal/shop".into(),
+            password: Some("private-db-password".into()),
+            ..Default::default()
+        })
+        .unwrap();
     let seen = Arc::new(AtomicUsize::new(0));
     let observed = seen.clone();
     let ws = ws
@@ -507,6 +510,7 @@ async fn testing_a_draft_uses_saved_credentials_and_preserves_the_saved_route() 
     let before = std::fs::read(temp.0.join("connections.toml")).unwrap();
     assert!(
         crate::tests::observe_provider(&ws, culprit_core::ProviderReadKind::Probe, async |operation| ws
+            .connections()
             .test_ssh("draft", Some(ssh("test-bastion")), operation)
             .await)
         .await
@@ -514,7 +518,7 @@ async fn testing_a_draft_uses_saved_credentials_and_preserves_the_saved_route() 
     );
     assert_eq!(seen.load(Ordering::SeqCst), 1);
     assert_eq!(std::fs::read(temp.0.join("connections.toml")).unwrap(), before);
-    assert!(ws.connection("draft").unwrap().ssh.is_none());
+    assert!(ws.connections().get("draft").unwrap().ssh.is_none());
 }
 
 #[tokio::test]
@@ -526,14 +530,15 @@ async fn recovery_records_the_jump_actually_used_by_a_saved_connection_probe() {
     let roster = Arc::new(culprit_portable_roster::builtin_roster());
     let mut ws = crate::Workspace::open_in(&temp.0, roster.clone());
     ws.ssh.factory = Arc::new(|_, _| Ok(culprit_process::command("unused-ssh-fixture", &[])));
-    ws.add_connection(crate::NewConnection {
-        name: "shop".into(),
-        input: "postgres://reader@localhost:5432/orders".into(),
-        auth: Some(culprit_core::AuthKind::NONE),
-        ssh: Some(ssh("saved-private-login@saved-jump.fixture.invalid:2222")),
-        ..Default::default()
-    })
-    .unwrap();
+    ws.connections()
+        .add(crate::NewConnection {
+            name: "shop".into(),
+            input: "postgres://reader@localhost:5432/orders".into(),
+            auth: Some(culprit_core::AuthKind::NONE),
+            ssh: Some(ssh("saved-private-login@saved-jump.fixture.invalid:2222")),
+            ..Default::default()
+        })
+        .unwrap();
     let selected = Arc::new(Mutex::new(Vec::new()));
     let recorded = selected.clone();
     let ws = ws
@@ -554,7 +559,7 @@ async fn recovery_records_the_jump_actually_used_by_a_saved_connection_probe() {
             .unwrap(),
         )
         .unwrap();
-    let binding = ws.current_scan_recovery_route(&ws.connection_id("shop").unwrap()).unwrap().unwrap();
+    let binding = ws.current_scan_recovery_route(&ws.connections().id("shop").unwrap()).unwrap().unwrap();
     let saved = RecoveryTransport::Ssh {
         draft: false,
         jump: RecoveryLabel::Named { label: "saved-jump.fixture.invalid".into() },
@@ -576,8 +581,8 @@ async fn recovery_records_the_jump_actually_used_by_a_saved_connection_probe() {
     ] {
         let error =
             crate::tests::observe_provider(&ws, culprit_core::ProviderReadKind::Probe, async |operation| match test {
-                None => ws.probe("shop", operation).await,
-                Some(ssh) => ws.test_ssh("shop", ssh, operation).await,
+                None => ws.connections().probe("shop", operation).await,
+                Some(ssh) => ws.connections().test_ssh("shop", ssh, operation).await,
             })
             .await
             .unwrap_err();
@@ -637,18 +642,19 @@ async fn real_openssh_preserves_strict_tls_identity_and_rejects_a_mismatched_hos
         Ok(command::configure(command, ssh, target))
     });
     for (name, host) in [("valid", "localhost"), ("mismatch", "127.0.0.1")] {
-        ws.add_connection(crate::NewConnection {
-            name: name.into(),
-            input: format!("postgres://ssh_fixture@{host}:{port}/ssh_fixture?sslmode=verify-full&sslrootcert={ca}")
-                .into(),
-            password: Some("fixture-only-password".into()),
-            ssh: Some(ssh("fixture-bastion")),
-            ..Default::default()
-        })
-        .unwrap();
+        ws.connections()
+            .add(crate::NewConnection {
+                name: name.into(),
+                input: format!("postgres://ssh_fixture@{host}:{port}/ssh_fixture?sslmode=verify-full&sslrootcert={ca}")
+                    .into(),
+                password: Some("fixture-only-password".into()),
+                ssh: Some(ssh("fixture-bastion")),
+                ..Default::default()
+            })
+            .unwrap();
     }
     let server = crate::tests::observe_provider(&ws, culprit_core::ProviderReadKind::Probe, async |operation| {
-        ws.probe("valid", operation).await
+        ws.connections().probe("valid", operation).await
     })
     .await
     .unwrap();
@@ -656,7 +662,7 @@ async fn real_openssh_preserves_strict_tls_identity_and_rejects_a_mismatched_hos
     let result = ws.run_read("valid", "SELECT 42 AS answer", 10).await.unwrap();
     assert_eq!(result.rows[0][0], serde_json::json!(42));
     let error = crate::tests::observe_provider(&ws, culprit_core::ProviderReadKind::Probe, async |operation| {
-        ws.probe("mismatch", operation).await
+        ws.connections().probe("mismatch", operation).await
     })
     .await
     .expect_err("The certificate only covers localhost, never its IP");
@@ -667,7 +673,7 @@ async fn real_openssh_preserves_strict_tls_identity_and_rejects_a_mismatched_hos
         error.hint_source(),
         Some(culprit_model::message!("provider.pgwire.connect.untrusted_certificate_hint"))
     );
-    assert_eq!(ws.connection("valid").unwrap().host, "localhost");
+    assert_eq!(ws.connections().get("valid").unwrap().host, "localhost");
 }
 
 #[tokio::test]
@@ -930,7 +936,8 @@ async fn refusal_paths_never_materialize_certs_invoke_ssh_factory_or_clean_passw
             .with_secrets(secrets.clone())
             .unwrap();
         seed_ws
-            .add_connection(crate::NewConnection {
+            .connections()
+            .add(crate::NewConnection {
                 name: "target".into(),
                 input: "postgres://canary_user:canary-pw-secret@canary-host.invalid:5432/shop".into(),
                 auth: Some(AuthKind::PASSWORD),
@@ -974,7 +981,7 @@ async fn refusal_paths_never_materialize_certs_invoke_ssh_factory_or_clean_passw
         let deletes_before = secrets.deletes.load(Ordering::SeqCst);
 
         let provider_err = ws
-            .connection_service()
+            .connections()
             .provider("target")
             .await
             .err()
@@ -986,7 +993,8 @@ async fn refusal_paths_never_materialize_certs_invoke_ssh_factory_or_clean_passw
 
         let obs = ws.begin_provider_read(culprit_core::ProviderReadKind::Probe).unwrap();
         let settings_call = ws
-            .test_connection_settings_in(
+            .connections()
+            .test_settings(
                 "target",
                 &crate::ConnectionSettings { environment: Environment::Production, security: None },
                 obs.operation().unwrap(),
@@ -997,7 +1005,8 @@ async fn refusal_paths_never_materialize_certs_invoke_ssh_factory_or_clean_passw
 
         let obs = ws.begin_provider_read(culprit_core::ProviderReadKind::Probe).unwrap();
         let ssh_call = ws
-            .test_ssh_in(
+            .connections()
+            .test_ssh(
                 "target",
                 (engine != engine_ids::SQLITE).then(|| ssh("canary-bastion.invalid")),
                 obs.operation().unwrap(),
@@ -1020,7 +1029,7 @@ async fn refusal_paths_never_materialize_certs_invoke_ssh_factory_or_clean_passw
             ..Default::default()
         };
         let obs = ws.begin_provider_read(culprit_core::ProviderReadKind::Probe).unwrap();
-        let draft_call = ws.test_connection_in(&draft, obs.operation().unwrap()).await.unwrap();
+        let draft_call = ws.connections().test_draft(&draft, obs.operation().unwrap()).await.unwrap();
         assert!(draft_call.into_result().is_err(), "{label}: test_connection_in must refuse");
 
         assert!(!dir.path().join("certs").exists(), "{label}: refusal must not materialize CA bundle");

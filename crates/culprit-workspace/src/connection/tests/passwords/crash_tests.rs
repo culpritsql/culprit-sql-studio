@@ -101,21 +101,22 @@ enum InitialCredential {
 
 fn setup(home: &Path, initial: InitialCredential) {
     let ws = open(home, Arc::new(DiskKeychain::new(home, ORIGINAL)));
-    ws.add_connection_in(NewConnection {
-        name: "orders".into(),
-        input: "postgres://reader@fixture.invalid/orders".into(),
-        password: matches!(initial, InitialCredential::Saved).then(|| "fixture-credential".into()),
-        password_env: matches!(initial, InitialCredential::Environment).then(|| "PATH".into()),
-        ..Default::default()
-    })
-    .unwrap();
+    ws.connections()
+        .add(NewConnection {
+            name: "orders".into(),
+            input: "postgres://reader@fixture.invalid/orders".into(),
+            password: matches!(initial, InitialCredential::Saved).then(|| "fixture-credential".into()),
+            password_env: matches!(initial, InitialCredential::Environment).then(|| "PATH".into()),
+            ..Default::default()
+        })
+        .unwrap();
 }
 
 async fn read_cold(home: &Path) -> Vec<String> {
     let keychain = Arc::new(DiskKeychain::new(home, ORIGINAL));
     let workspace = open(home, keychain.clone());
     let row = workspace.store.get("orders").unwrap();
-    workspace.connection_service().resolve_secrets_in("orders", &row, &mut row.spec(), None).await.unwrap();
+    workspace.connections().resolve_secrets_in("orders", &row, &mut row.spec(), None).await.unwrap();
     keychain.reads.lock().unwrap().clone()
 }
 
@@ -128,7 +129,7 @@ fn password_crash_child() {
         std::io::stdin().read_exact(&mut [0]).unwrap();
     }));
     let workspace = open(&home, keychain);
-    workspace.set_password_in("orders", &"fixture-credential".into()).unwrap();
+    workspace.connections().set_password("orders", &"fixture-credential".into()).unwrap();
 }
 
 struct Writer(Child);
@@ -178,7 +179,8 @@ async fn conflicting_metadata_with_failed_cleanup_never_changes_the_selected_cre
     let keychain = Arc::new(DiskKeychain::new(home, STAGED));
     let workspace = open(home, keychain.clone());
     workspace
-        .add_connection_in(NewConnection {
+        .connections()
+        .add(NewConnection {
             name: "other".into(),
             input: "postgres://reader@fixture.invalid/other".into(),
             ..Default::default()
@@ -194,11 +196,11 @@ async fn conflicting_metadata_with_failed_cleanup_never_changes_the_selected_cre
         store.update("other", |row| row.environment = Environment::Staging).unwrap();
     }));
     keychain.fail_deletion.store(true, Ordering::Release);
-    let error = workspace.set_password_in("orders", &"fixture-credential".into()).unwrap_err();
+    let error = workspace.connections().set_password("orders", &"fixture-credential".into()).unwrap_err();
     assert_eq!(error.message, culprit_core::SessionActionTarget::changed().message);
-    assert_eq!(workspace.connection("other").unwrap().environment, Environment::Staging);
+    assert_eq!(workspace.connections().get("other").unwrap().environment, Environment::Staging);
     let row = workspace.store.get("orders").unwrap();
-    workspace.connection_service().resolve_secrets_in("orders", &row, &mut row.spec(), None).await.unwrap();
+    workspace.connections().resolve_secrets_in("orders", &row, &mut row.spec(), None).await.unwrap();
     assert_eq!(*keychain.reads.lock().unwrap(), [ORIGINAL]);
     assert_eq!(keychain.markers(), [ORIGINAL, STAGED]);
     assert_eq!(read_cold(home).await, [ORIGINAL]);
@@ -213,7 +215,7 @@ async fn committed_password_keeps_its_new_account_when_retirement_needs_recovery
     let keychain = Arc::new(DiskKeychain::new(home, STAGED));
     let workspace = open(home, keychain.clone());
     keychain.fail_deletion.store(true, Ordering::Release);
-    assert!(workspace.set_password_in("orders", &"fixture-credential".into()).unwrap().has_secret);
+    assert!(workspace.connections().set_password("orders", &"fixture-credential".into()).unwrap().has_secret);
     assert_eq!(keychain.markers(), [ORIGINAL, STAGED]);
     assert_eq!(read_cold(home).await, [STAGED]);
     assert_eq!(keychain.markers(), [STAGED]);

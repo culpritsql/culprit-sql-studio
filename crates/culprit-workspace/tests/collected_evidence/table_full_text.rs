@@ -63,8 +63,14 @@ async fn original_table_catalog_states_share_the_scan_interpretation_without_cur
             scan_table.schema = table.schema.clone();
             scan_table.name = table.name.clone();
             scan_table.mssql_mut().full_text = Some(table.full_text.clone());
-            let mut expected =
-                culprit_workspace::explain_table_full_text(&scan, &scan.tables[0]).unwrap().unwrap().entries.remove(0);
+            let mut expected = culprit_core::analysis::table_catalog::full_text_for_tables(
+                &scan,
+                std::slice::from_ref(&scan.tables[0]),
+            )
+            .unwrap()
+            .unwrap()
+            .entries
+            .remove(0);
             expected.observation_key = entry.observation_key.clone();
             assert_eq!(serde_json::to_value(entry).unwrap(), serde_json::to_value(expected).unwrap());
             if table.full_text.index.is_none() {

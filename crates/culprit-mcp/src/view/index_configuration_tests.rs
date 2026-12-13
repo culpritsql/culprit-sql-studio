@@ -58,14 +58,17 @@ fn selected_index_and_heap_share_canonical_values_without_borrowing_saved_prose(
         let (actual, expected) = if case == IndexConfigurationCase::Heap {
             (
                 &output["heap_configuration"],
-                culprit_workspace::explain_heap_configuration(&report.snapshot, selected).unwrap().unwrap(),
+                culprit_core::analysis::index_configuration::explain_heap(&report.snapshot, selected).unwrap().unwrap(),
             )
         } else {
             (
                 &output["indexes"][0]["persisted_configuration"],
-                culprit_workspace::explain_index_configuration(&report.snapshot, &report.snapshot.indexes[0])
-                    .unwrap()
-                    .unwrap(),
+                culprit_core::analysis::index_configuration::explain_index(
+                    &report.snapshot,
+                    &report.snapshot.indexes[0],
+                )
+                .unwrap()
+                .unwrap(),
             )
         };
         assert_eq!(actual["entries"][0]["partitions"], json!(expected.entries[0].partitions));

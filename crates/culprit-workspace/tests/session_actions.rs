@@ -137,7 +137,8 @@ fn workspace(path: &std::path::Path, state: &Arc<State>) -> Workspace {
 }
 fn add(workspace: &Workspace, environment: Environment, auth: AuthKind) {
     workspace
-        .add_connection(NewConnection {
+        .connections()
+        .add(NewConnection {
             name: "pilot".into(),
             input: if auth == AuthKind::ENTRA {
                 "postgres://reader@fixture.postgres.database.azure.com:5432/shop"
@@ -249,7 +250,7 @@ async fn a_saved_route_change_refuses_before_credentials_factory_or_new_admissio
     let factories = state.factories.load(Ordering::SeqCst);
     let authenticated = credentials.calls.load(Ordering::SeqCst);
     let admission = debt(&workspace).await;
-    workspace.set_environment("pilot", Environment::Local).unwrap();
+    workspace.connections().set_environment("pilot", Environment::Local).unwrap();
     let error = workspace.interrupt_session(&request).await.unwrap_err();
     assert_eq!(error.detail, Some(ErrorDetail::SessionActionChanged));
     assert_eq!(credentials.calls.load(Ordering::SeqCst), authenticated);
@@ -271,7 +272,7 @@ async fn a_route_replaced_during_credential_acquisition_cannot_reach_a_provider_
     let running = workspace.clone();
     let task = tokio::spawn(async move { running.interrupt_session(&request).await });
     tokio::time::timeout(std::time::Duration::from_secs(2), credentials.entered.notified()).await.unwrap();
-    workspace.set_environment("pilot", Environment::Local).unwrap();
+    workspace.connections().set_environment("pilot", Environment::Local).unwrap();
     credentials.release.notify_one();
     let error = task.await.unwrap().unwrap_err();
     assert_eq!(error.detail, Some(ErrorDetail::SessionActionChanged));

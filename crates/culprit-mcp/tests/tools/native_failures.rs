@@ -171,15 +171,16 @@ fn fixture_native(
         .unwrap(),
     )
     .unwrap();
-    ws.add_connection(NewConnection {
-        name: "native-demo".into(),
-        input: input(&dir).into(),
-        engine: Some(engine.clone()),
-        environment: culprit_core::Environment::Development,
-        password: (engine != culprit_core::engine_ids::SQLITE).then(|| "fixture-password".into()),
-        ..Default::default()
-    })
-    .unwrap();
+    ws.connections()
+        .add(NewConnection {
+            name: "native-demo".into(),
+            input: input(&dir).into(),
+            engine: Some(engine.clone()),
+            environment: culprit_core::Environment::Development,
+            password: (engine != culprit_core::engine_ids::SQLITE).then(|| "fixture-password".into()),
+            ..Default::default()
+        })
+        .unwrap();
     Fixture { ws: Arc::new(ws), dir }
 }
 
@@ -271,13 +272,14 @@ async fn sqlite_rejection_uses_the_identifier_parsed_from_the_submitted_sql() {
 #[tokio::test(start_paused = true)]
 async fn approved_read_publishes_native_detail_and_stops_if_its_alias_moves() {
     let f = sqlite_source("approval");
-    f.ws.add_connection(NewConnection {
-        name: "replacement".into(),
-        input: f.dir.join("empty.sqlite").to_string_lossy().into_owned().into(),
-        engine: Some(culprit_core::engine_ids::SQLITE),
-        ..Default::default()
-    })
-    .unwrap();
+    f.ws.connections()
+        .add(NewConnection {
+            name: "replacement".into(),
+            input: f.dir.join("empty.sqlite").to_string_lossy().into_owned().into(),
+            engine: Some(culprit_core::engine_ids::SQLITE),
+            ..Default::default()
+        })
+        .unwrap();
     f.ws.set_agent_access("native-demo", AgentAccess::Query).unwrap();
     assert!(f.ws.pending_approvals().unwrap().is_empty());
     let s = server(&f, Options::default());
@@ -287,8 +289,8 @@ async fn approved_read_publishes_native_detail_and_stops_if_its_alias_moves() {
             loop {
                 if let Some(request) = f.ws.pending_approvals().unwrap().pop() {
                     if move_alias {
-                        f.ws.rename_connection("native-demo", "original").unwrap();
-                        f.ws.rename_connection("replacement", "native-demo").unwrap();
+                        f.ws.connections().rename("native-demo", "original").unwrap();
+                        f.ws.connections().rename("replacement", "native-demo").unwrap();
                     }
                     f.ws.decide_approval(&request.id, &request.hash, true).unwrap();
                     break;
@@ -348,13 +350,14 @@ async fn pre_native_alias_reassignment_stops_blocking_and_both_explain_paths() {
                 .unwrap(),
         );
         for name in ["replay-demo", "replacement"] {
-            ws.add_connection(NewConnection {
-                name: name.into(),
-                input: "postgres://fixture@127.0.0.1/db?sslmode=disable".into(),
-                password: Some("fixture".into()),
-                ..Default::default()
-            })
-            .unwrap();
+            ws.connections()
+                .add(NewConnection {
+                    name: name.into(),
+                    input: "postgres://fixture@127.0.0.1/db?sslmode=disable".into(),
+                    password: Some("fixture".into()),
+                    ..Default::default()
+                })
+                .unwrap();
             ws.set_agent_access(name, AgentAccess::Query).unwrap();
         }
         let fixture = Fixture { dir, ws };
@@ -376,8 +379,8 @@ impl SecretStore for ReassignOnGet {
     fn get(&self, account: &str) -> Result<Option<Secret>> {
         assert!(!self.observed.swap(true, Ordering::SeqCst));
         let ws = Workspace::open_in(&self.dir, std::sync::Arc::new(culprit_portable_roster::builtin_roster()));
-        ws.rename_connection("replay-demo", "original")?;
-        ws.rename_connection("replacement", "replay-demo")?;
+        ws.connections().rename("replay-demo", "original")?;
+        ws.connections().rename("replacement", "replay-demo")?;
         self.memory.get(account)
     }
 

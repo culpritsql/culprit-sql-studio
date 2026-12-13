@@ -494,14 +494,15 @@ async fn cli_and_mcp_publish_the_same_saved_sections_from_the_original() {
     let roster = Arc::new(culprit_portable_roster::builtin_roster());
     let ws = Arc::new(Workspace::open_in(&h.0, roster));
     let name = "saved-waits";
-    ws.add_connection(NewConnection {
-        name: name.into(),
-        input: "Server=agent.example,14333;Database=culprit_demo".into(),
-        engine: Some(engine_ids::MSSQL),
-        auth: Some(AuthKind::PASSWORD),
-        ..Default::default()
-    })
-    .unwrap();
+    ws.connections()
+        .add(NewConnection {
+            name: name.into(),
+            input: "Server=agent.example,14333;Database=culprit_demo".into(),
+            engine: Some(engine_ids::MSSQL),
+            auth: Some(AuthKind::PASSWORD),
+            ..Default::default()
+        })
+        .unwrap();
     ws.set_agent_access(name, AgentAccess::Stats).unwrap();
     let mut snapshot: culprit_core::SnapshotDraft =
         serde_json::from_str(include_str!("../../../fixtures/mssql-demo.json")).unwrap();
@@ -612,14 +613,15 @@ async fn cli_and_mcp_publish_the_same_bounded_cluster_wait_evidence() {
     let h = home("waits-cluster-evidence");
     let ws = Arc::new(Workspace::open_in(&h.0, Arc::new(culprit_portable_roster::builtin_roster())));
     let name = "saved-cluster";
-    ws.add_connection(NewConnection {
-        name: name.into(),
-        input: "postgres://reader@cluster.example:5433/yugabyte".into(),
-        engine: Some(engine_ids::YUGABYTE),
-        auth: Some(AuthKind::NONE),
-        ..Default::default()
-    })
-    .unwrap();
+    ws.connections()
+        .add(NewConnection {
+            name: name.into(),
+            input: "postgres://reader@cluster.example:5433/yugabyte".into(),
+            engine: Some(engine_ids::YUGABYTE),
+            auth: Some(AuthKind::NONE),
+            ..Default::default()
+        })
+        .unwrap();
     ws.set_agent_access(name, AgentAccess::Stats).unwrap();
     let mut snapshot: SnapshotDraft =
         serde_json::from_str(include_str!("../../../fixtures/yugabyte-demo.json")).unwrap();
@@ -777,14 +779,15 @@ async fn cli_and_mcp_publish_the_same_native_statement_counters_and_denied_sourc
     let home = home("waits-shared-statement-counters");
     let ws = Arc::new(Workspace::open_in(&home.0, Arc::new(culprit_portable_roster::builtin_roster())));
     let name = "saved-statement-counters";
-    ws.add_connection(NewConnection {
-        name: name.into(),
-        input: "mysql://reader@fixture.invalid:3306/app".into(),
-        engine: Some(engine_ids::MYSQL),
-        auth: Some(AuthKind::NONE),
-        ..Default::default()
-    })
-    .unwrap();
+    ws.connections()
+        .add(NewConnection {
+            name: name.into(),
+            input: "mysql://reader@fixture.invalid:3306/app".into(),
+            engine: Some(engine_ids::MYSQL),
+            auth: Some(AuthKind::NONE),
+            ..Default::default()
+        })
+        .unwrap();
     let mut snapshot: SnapshotDraft = serde_json::from_str(include_str!("../../../fixtures/mysql-demo.json")).unwrap();
     snapshot.identity = None;
     snapshot.server.database = "app".into();
@@ -895,14 +898,15 @@ async fn cli_and_mcp_publish_query_fragments_with_original_windows_and_no_native
     let h = home("waits-query-fragments");
     let ws = Arc::new(Workspace::open_in(&h.0, Arc::new(culprit_portable_roster::builtin_roster())));
     let name = "saved-fragments";
-    ws.add_connection(NewConnection {
-        name: name.into(),
-        input: "Server=source.example,14333;Database=culprit_demo".into(),
-        engine: Some(engine_ids::MSSQL),
-        auth: Some(AuthKind::PASSWORD),
-        ..Default::default()
-    })
-    .unwrap();
+    ws.connections()
+        .add(NewConnection {
+            name: name.into(),
+            input: "Server=source.example,14333;Database=culprit_demo".into(),
+            engine: Some(engine_ids::MSSQL),
+            auth: Some(AuthKind::PASSWORD),
+            ..Default::default()
+        })
+        .unwrap();
     ws.set_agent_access(name, AgentAccess::Stats).unwrap();
     let mut snapshot: SnapshotDraft = serde_json::from_str(include_str!("../../../fixtures/mssql-demo.json")).unwrap();
     snapshot.identity = None;
