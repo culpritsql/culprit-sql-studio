@@ -4,7 +4,7 @@
 //! detail some checks use; without it those checks say less, never something wrong.
 
 use crate::read_sources;
-use culprit_model::{Capability, Coverage, Error, ErrorCode, Message, Source};
+use culprit_model::{Capability, Coverage, Error, ErrorCode, Source, i18n::Message};
 pub const MANAGED_INSTANCE_RESOURCES: Source = Source {
     name: read_sources::resources::MANAGED_INSTANCE_RESOURCES.id,
     reads: read_sources::resources::MANAGED_INSTANCE_RESOURCES.reads,
