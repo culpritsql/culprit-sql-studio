@@ -126,6 +126,74 @@ fn measured(id: &str, calls: u64, clock: &str) -> StatementCounterSample {
 }
 
 #[test]
+fn retained_counters_require_the_same_extrema_evidence_as_native_reads() {
+    use crate::{
+        fixtures::statement_rows::{metadata, row},
+        statements::{counters, validate_guarded_sample},
+    };
+    let meta = metadata(180_006);
+    let sample = counters(&row(), &meta).unwrap();
+    validate_guarded_sample(&sample, &meta).unwrap();
+    assert!(entry_is_guarded(&sample));
+    for reset in [ResetMarker::Unknown, ResetMarker::At("2020-01-03T00:00:00Z".into())] {
+        let mut edited = sample.clone();
+        edited.distributions[0].extrema_reset = reset;
+        assert!(edited.is_valid());
+        assert!(validate_guarded_sample(&edited, &meta).is_err());
+        assert!(!entry_is_guarded(&edited));
+    }
+}
+
+#[test]
+fn a_statement_population_cannot_mix_databases_or_server_generations() {
+    let owner = context(3, 4);
+    let first = measured("42", 7, &owner.observed_until);
+    let mut second = measured("43", 3, &owner.observed_until);
+    second.identity.qualifiers.insert("userid".into(), "11".into());
+    let admitted = |other: &StatementCounterSample| {
+        let rows = [
+            CounterRow { position: 0, record_id: None, sample: &first },
+            CounterRow { position: 1, record_id: None, sample: other },
+        ];
+        CounterPoint::guarded(&owner, &rows).is_some()
+    };
+    assert!(admitted(&second), "different users share the same database");
+    for (field, value) in [("dbid", "16385"), ("postmaster_started_at", "2026-10-01T00:00:01.000000000Z")] {
+        let mut foreign = second.clone();
+        foreign.identity.qualifiers.insert(field.into(), value.into());
+        assert!(entry_is_guarded(&foreign));
+        assert!(!admitted(&foreign), "{field}");
+    }
+}
+
+#[test]
+fn zero_calls_cannot_connect_statement_windows_across_native_owners() {
+    let earlier = context(1, 2);
+    let later = context(3, 4);
+    let old = measured("42", 0, &earlier.observed_until);
+    let baseline = [CounterRow { position: 0, record_id: None, sample: &old }];
+    let previous = CounterPoint::guarded(&earlier, &baseline).unwrap();
+    let mut current = measured("43", 3, &later.observed_until);
+    let since = "2026-10-01T02:30:00.000000000Z";
+    current.identity.qualifiers.insert("stats_since".into(), since.into());
+    current.reset = ResetMarker::At(since.into());
+    let comparable = |sample: &StatementCounterSample| {
+        let rows = [CounterRow { position: 0, record_id: None, sample }];
+        let point = CounterPoint::guarded(&later, &rows).unwrap();
+        previous
+            .interval_until(point, &Definitions::default(), |_| panic!("new entry has no prior receipt"))
+            .unwrap()
+            .is_some()
+    };
+    assert!(comparable(&current));
+    for (field, value) in [("dbid", "16385"), ("postmaster_started_at", "2026-10-01T02:00:01.000000000Z")] {
+        let mut foreign = current.clone();
+        foreign.identity.qualifiers.insert(field.into(), value.into());
+        assert!(!comparable(&foreign), "{field}");
+    }
+}
+
+#[test]
 fn unknown_work_stays_in_the_denominator_and_only_application_rows_get_evidence() {
     let context = context(1, 2);
     let app = measured("42", 10, &context.observed_until);

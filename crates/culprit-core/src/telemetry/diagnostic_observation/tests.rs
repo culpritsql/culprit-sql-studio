@@ -359,6 +359,37 @@ fn client_output_requires_a_producer_even_for_a_well_formed_activity_envelope() 
 }
 
 #[test]
+fn an_activity_receipt_cannot_be_reassigned_by_recomputing_the_episode_id() {
+    use culprit_model::ValueAdmissionError;
+    use culprit_model::lookup_observer::observe_policy as observe_lookups;
+
+    for row in [actor(), lock_wait_actor()] {
+        let observed = observe(&frame(1, vec![row], true), None);
+        let original = &observed.checkpoint.episodes[0];
+        let mut population = original.clone();
+        population.scope.population =
+            DiagnosticPopulation::Activity { population: ActivityPopulation::DefaultDatabaseConnections };
+        let mut generation = original.clone();
+        generation.scope.native_epoch = Some("different-generation".into());
+        let mut scope = original.clone();
+        scope.scope.measurement_scope = MeasurementScope::Node;
+        let mut non_activity = original.clone();
+        non_activity.scope.population =
+            DiagnosticPopulation::Source { source: DiagnosticSourceKind::Cleanup, range: TelemetryRange::Current };
+
+        for mut changed in [population, generation, scope, non_activity] {
+            changed.id = changed.expected_id().unwrap();
+            assert_ne!(original.id, changed.id);
+            assert_eq!(observe_lookups(|| changed.is_valid()), (false, 0, 0, 0));
+            assert_eq!(
+                observe_lookups(|| culprit_portable_roster::builtin_roster().admit_value(&changed)),
+                (Err(ValueAdmissionError::InvalidValue), 0, 0, 0)
+            );
+        }
+    }
+}
+
+#[test]
 fn a_short_native_page_wait_is_retained_without_claiming_an_owner_or_a_peak() {
     let first = observe(&frame(1, vec![actor()], true), None);
     assert_eq!(first.revisions.len(), 1);
@@ -482,6 +513,9 @@ fn revision_construction_cannot_rewrite_the_start_regress_the_clock_or_reopen_a_
     reopened.lifecycle = DiagnosticLifecycle::Active;
     reopened.recovery = None;
     rejected(resolved, reopened);
+    let mut rewritten_peak = resolved.clone();
+    rewritten_peak.peak = Some(before.first.clone());
+    rejected(resolved, rewritten_peak);
 }
 
 #[test]
