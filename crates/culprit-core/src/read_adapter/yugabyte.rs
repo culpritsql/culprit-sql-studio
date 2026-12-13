@@ -1,7 +1,7 @@
 //! Attach YSQL row identities, settings and QPM counters to the selected host dataset.
 
 use crate::telemetry::SnapshotInput;
-use culprit_protocol::query_definitions::{NativeDefinitionIdentity, PlanDefinition};
+use culprit_protocol::query_definitions::{NativeDefinitionIdentity, NativeRetainedPlan, PlanDefinition};
 use culprit_yugabyte_knowledge::{
     evidence::ysql_operational_source, maintenance_progress::YsqlMaintenanceProgressObservation,
 };

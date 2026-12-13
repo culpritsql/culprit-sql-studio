@@ -1,7 +1,7 @@
 //! Plan definitions are analyzed inside their authenticated capture, without live metadata or counter joins.
 use super::super::{
-    CollectionDescription, DeliveryProblem, EvidenceCapture, NativeRetainedPlan, ObjectDefinitionFact,
-    ObjectDefinitionRecord, Result, SnapshotDataset, SourceObservation, invalid,
+    CollectionDescription, DeliveryProblem, EvidenceCapture, ObjectDefinitionFact, ObjectDefinitionRecord, Result,
+    SnapshotDataset, SourceObservation, invalid,
 };
 use crate::retained_synthesis::retained_access::RetainedAccess;
 use crate::telemetry::NativeDataset;
@@ -12,6 +12,7 @@ use culprit_model::{Roster, locate_error, plan::DefinitionPayload};
 use culprit_mssql::plan_capture::StoredStatement;
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_portable_roster::BuiltinPlan as Plan;
+use culprit_protocol::query_definitions::NativeRetainedPlan;
 use culprit_protocol::{TelemetryStream, reports::cached_plans::CachedPlanPayload};
 use std::collections::BTreeSet;
 
