@@ -5437,8 +5437,16 @@ class SemanticBoundaryTests(unittest.TestCase):
             (host, "self.0.open_current_work(", "self.0.unused("),
             (native + "telemetry/mod.rs", "current_request_work::open as open_current_work",
              "other::open as open_current_work"),
-            (native + "telemetry/current_request_work.rs", "type Frame = NativeCurrentWorkRead",
-             "type Frame = OtherRead"),
+            (native + "telemetry/current_request_work.rs", "Reader::new(reader, origin)", "Reader::new(other, origin)"),
+            (native + "telemetry/current_request_work.rs", "Reader::new(reader, origin)", "Reader::new(reader, other)"),
+            (native + "telemetry/held.rs", "HeldCapture::new(reader, request)", "HeldCapture::new(other, request)"),
+            (native + "telemetry/held.rs", "self.0.observe().await", "self.0.unused().await"),
+            ("crates/engines/mssql/knowledge/src/activity/reads/held/telemetry.rs",
+             "self.request.observe(&mut self.reader)", "self.request.observe(&mut self.other)"),
+            ("crates/engines/mssql/knowledge/src/activity/reads/held/telemetry/statements.rs",
+             "type Frame = NativeCurrentWorkRead", "type Frame = OtherRead"),
+            ("crates/engines/mssql/knowledge/src/activity/reads/held/telemetry/statements.rs",
+             "reader.read_current_request_work(self.as_origin())", "reader.read_current_request_work(other)"),
             (projection, "BoundFrozenReader::new(reader, bind_current_work_read",
              "BoundFrozenReader::new(reader, bind_other_read"),
             (projection, "dataset: SnapshotDataset::CurrentRequestWork", "dataset: SnapshotDataset::Other"),
@@ -5488,9 +5496,16 @@ class SemanticBoundaryTests(unittest.TestCase):
         host = "crates/culprit-workspace/src/registry/mssql.rs"
         projection = "crates/culprit-core/src/facts/mssql/recovery_capture.rs"
         source = "crates/culprit-core/src/telemetry/readable_secondary_recovery"
+        held = "crates/engines/mssql/knowledge/src/activity/reads/held/telemetry"
         self.assert_frozen_dataset_route("ReadableSecondaryRecovery", (
             (host, "bind_recovery_capture(reader, request", "bind_recovery_capture(other, request"),
-            (native, "type Frame = RecoveryRead", "type Frame = OtherFrame"),
+            (native, "let request = RecoveryRequest", "let request = OtherRequest"),
+            (native, "Reader::new(reader, request)", "Reader::new(other, request)"),
+            (native, "Reader::new(reader, request)", "Reader::new(reader, unused)"),
+            (held + ".rs", "Ok(frame)", "Ok(other)"),
+            (held + ".rs", "mod recovery;", "mod unused;"),
+            (held + "/recovery.rs", "type Frame = RecoveryRead", "type Frame = OtherFrame"),
+            (held + "/recovery.rs", "Ok((captured, proof))", "Ok((other, proof))"),
             (projection, "let point = bind_recovery_point(read,", "let point = bind_recovery_point(other,"),
             (projection, "point.into_source_read(focus)", "other.into_source_read(focus)"),
             (projection, "records: vec![record]", "records: vec![other]"),
