@@ -171,6 +171,58 @@ pub struct MssqlObjectLockPoint {
     pub blockers: Vec<MssqlObjectLockBlocker>,
 }
 impl MssqlObjectLockPoint {
+    pub fn queue_point<Resource: From<MssqlObjectLockResource>>(
+        &self,
+    ) -> culprit_protocol::blocking::queue::QueuePoint<Resource> {
+        use culprit_model::blocking::MetadataQueueIssue;
+        use culprit_protocol::blocking::queue::{QueueEdge, QueuePoint};
+
+        QueuePoint {
+            observed_at: self.observed_at.clone(),
+            object_label: None,
+            settled_at: Some(self.settled_at.clone()),
+            participant_matches: self.waiter_matches && self.waiter_settled,
+            unavailable_issue: match self.availability {
+                MssqlObjectLockAvailability::Observed => None,
+                MssqlObjectLockAvailability::PermissionDenied => Some(MetadataQueueIssue::NativeVisibilityUnavailable),
+                MssqlObjectLockAvailability::Limited => Some(MetadataQueueIssue::LockEvidenceLimited),
+                MssqlObjectLockAvailability::Unsupported | MssqlObjectLockAvailability::Unavailable => {
+                    Some(MetadataQueueIssue::NativeDetailsNotRecorded)
+                }
+            },
+            resource: self
+                .resource
+                .clone()
+                .filter(|resource| resource.created_without_offset.is_some())
+                .map(Resource::from),
+            requested_mode: self.requested_mode.as_ref().map(|mode| mode.native().into()),
+            snapshot_rows: self.snapshot_rows,
+            snapshot_limit: self.snapshot_limit,
+            snapshot_complete: self.snapshot_complete && self.availability == MssqlObjectLockAvailability::Observed,
+            blockers_complete: self.blockers_complete,
+            blockers: self
+                .blockers
+                .iter()
+                .map(|owner| QueueEdge {
+                    actor: owner.context.actor.clone(),
+                    native_owner: owner.context.owner.clone(),
+                    waiting_mode: owner.waiting_mode.as_ref().map(|mode| mode.native().into()),
+                    conflicting_granted_modes: owner
+                        .granted_modes
+                        .iter()
+                        .filter(|mode| {
+                            self.requested_mode.as_ref().and_then(|wanted| wanted.conflicts_with(mode)) == Some(true)
+                        })
+                        .map(|mode| mode.native().into())
+                        .collect(),
+                    relation: self.edge(owner),
+                })
+                .collect(),
+        }
+    }
+}
+
+impl MssqlObjectLockPoint {
     pub fn is_valid_for(&self, key: &ActivityKey) -> bool {
         &self.waiter == key
             && key.is_valid()

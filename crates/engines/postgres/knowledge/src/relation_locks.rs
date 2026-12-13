@@ -106,6 +106,46 @@ impl OutputLock for PostgresLockPoint {
 }
 
 impl PostgresLockPoint {
+    pub fn queue_point<Resource: From<PostgresRelationLockTag>>(
+        &self,
+    ) -> culprit_protocol::blocking::queue::QueuePoint<Resource> {
+        use culprit_protocol::blocking::queue::{QueueEdge, QueuePoint};
+
+        QueuePoint {
+            observed_at: self.observed_at.clone(),
+            object_label: None,
+            settled_at: None,
+            participant_matches: self.waiter_matches && self.single_backend,
+            unavailable_issue: None,
+            resource: self.resource.clone().map(Resource::from),
+            requested_mode: self.requested_mode.as_ref().map(|mode| mode.native().into()),
+            snapshot_rows: self.snapshot_rows,
+            snapshot_limit: self.snapshot_limit,
+            snapshot_complete: self.snapshot_complete && self.actor_rows <= MAX_BLOCKING_PARTICIPANTS,
+            blockers_complete: self.blockers_complete,
+            blockers: self
+                .blockers
+                .iter()
+                .map(|owner| QueueEdge {
+                    actor: owner.actor.clone(),
+                    native_owner: owner.owner(),
+                    waiting_mode: owner.waiting_mode.as_ref().map(|mode| mode.native().into()),
+                    conflicting_granted_modes: owner
+                        .granted_modes
+                        .iter()
+                        .filter(|mode| {
+                            self.requested_mode.as_ref().and_then(|wanted| wanted.conflicts_with(mode)) == Some(true)
+                        })
+                        .map(|mode| mode.native().into())
+                        .collect(),
+                    relation: self.edge(owner),
+                })
+                .collect(),
+        }
+    }
+}
+
+impl PostgresLockPoint {
     pub fn is_valid_for(&self, key: &ActivityKey) -> bool {
         &self.waiter == key
             && postgres_actor(key)
