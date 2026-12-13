@@ -1,4 +1,5 @@
 //! Host processors and SQL user schedulers are distinct server-scoped measurements.
+pub mod capture;
 use crate::resources::processor::Topology;
 use crate::row::{integer, invalid_data};
 use crate::session::{ReadError, SqlServerSession};

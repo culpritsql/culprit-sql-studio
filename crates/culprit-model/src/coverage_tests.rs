@@ -189,7 +189,7 @@ mod tests {
     #[test]
     fn a_capability_the_probe_expected_can_be_lost() {
         let mut c = Coverage::with(vec![Capability::TableStats, Capability::IndexUsage], Vec::new());
-        c.lost(Capability::IndexUsage, "Reading it failed: timeout", None);
+        c.lost_capability(MissingCapability::new(Capability::IndexUsage, "Reading it failed: timeout"));
         let (have, missing, _) = c.finish();
         assert_eq!(have, vec![Capability::TableStats]);
         assert_eq!(missing[0].capability, Capability::IndexUsage);

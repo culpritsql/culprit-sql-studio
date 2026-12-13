@@ -1,7 +1,9 @@
 //! Server identity, flavor, capabilities and source availability queries and interpretation.
 
 use culprit_model::i18n::Message;
-use culprit_model::{AdviceDisclosure, AdviceFragment, AdviceSql};
+use culprit_model::{
+    AdviceDisclosure, AdviceFragment, AdviceIdentifierQuote, AdviceSql, ErrorCode, ErrorDetail, SensitiveKind,
+};
 use culprit_model::{Capability, Error, MissingCapability, Platform, Profile, Result, ServerInfo, t};
 use culprit_mysql_portable::{PROFILE, advice_fragments as advice};
 
@@ -81,21 +83,49 @@ impl TableLogging {
     }
 }
 
+/// Only the source that refused SELECT can authorize a matching grant.
+pub(crate) enum GrantSource {
+    PerformanceSchema,
+    SlowLog,
+}
+
 impl Probe {
     pub fn product(&self) -> String {
         let short = self.version.split('-').next().unwrap_or(&self.version);
         format!("{} {short}", self.flavor.name())
     }
 
-    pub fn grant_target(&self) -> Result<String> {
-        match self.user.rsplit_once('@') {
-            Some((user, host)) => Ok(format!(
-                "{}@{}",
-                culprit_mysql_portable::quote_string_literal(user)?,
-                culprit_mysql_portable::quote_string_literal(host)?,
-            )),
-            None => culprit_mysql_portable::quote_string_literal(&self.user),
+    pub(crate) fn read_grant(&self, source: GrantSource, error: &Error) -> Option<AdviceSql> {
+        if error.code != ErrorCode::PermissionDenied || matches!(error.detail, Some(ErrorDetail::CollectionStopped(_)))
+        {
+            return None;
         }
+        self.select_grant(source).ok()
+    }
+
+    fn select_grant(&self, source: GrantSource) -> Result<AdviceSql> {
+        let grant = match source {
+            GrantSource::PerformanceSchema => advice::GRANT_PERFORMANCE_SCHEMA,
+            GrantSource::SlowLog => advice::GRANT_SLOW_LOG,
+        };
+        let (login, host) = match self.user.rsplit_once('@') {
+            Some((login, host)) => (login, Some(host)),
+            None => (self.user.as_str(), None),
+        };
+        let mut sql = AdviceSql::builder();
+        sql.fragment(grant).sensitive(SensitiveKind::LoginName, login, AdviceIdentifierQuote::StringLiteral);
+        if let Some(host) = host {
+            sql.fragment(advice::ACCOUNT_HOST).sensitive(
+                SensitiveKind::HostEndpoint,
+                host,
+                AdviceIdentifierQuote::StringLiteral,
+            );
+        }
+        sql.fragment(advice::SEMICOLON);
+        let statement = sql.build();
+        // Validate every component before attaching this optional action to the scan.
+        statement.render(AdviceDisclosure::Redacted, PROFILE.dialect(), PROFILE.grammar())?;
+        Ok(statement)
     }
 
     /// The slow query log is written to `mysql.slow_log`, where Culprit can read it.
@@ -465,18 +495,52 @@ mod tests {
     #[test]
     fn grant_target_escapes_backslashes_and_quotes_in_user_and_host() {
         let mut probe = fixture(Flavor::Mysql, true);
-        probe.user = r"app\@host\".into();
-        assert_eq!(probe.grant_target().unwrap(), r"'app\\'@'host\\'");
+        for (account, expected, masked) in [
+            (r"app\@host\", r"'app\\'@'host\\'", "[login-name]@[server]"),
+            (r"o'brien\@10.0.0.1\", r"'o''brien\\'@'10.0.0.1\\'", "[login-name]@[server]"),
+            (r"service\", r"'service\\'", "[login-name]"),
+            ("data@team@host's", "'data@team'@'host''s'", "[login-name]@[server]"),
+        ] {
+            probe.user = account.into();
+            let sql = probe.select_grant(GrantSource::PerformanceSchema).unwrap();
+            let render = |disclosure| sql.render(disclosure, PROFILE.dialect(), PROFILE.grammar()).unwrap();
+            assert_eq!(
+                render(AdviceDisclosure::Granted),
+                format!("GRANT SELECT ON performance_schema.* TO {expected};")
+            );
+            assert_eq!(
+                render(AdviceDisclosure::Redacted),
+                format!("GRANT SELECT ON performance_schema.* TO {masked};")
+            );
+        }
+    }
 
-        probe.user = r"o'brien\@10.0.0.1\".into();
-        assert_eq!(probe.grant_target().unwrap(), r"'o''brien\\'@'10.0.0.1\\'");
+    #[test]
+    fn stored_redacted_grant_cannot_recover_the_login_or_host() {
+        let mut probe = fixture(Flavor::Mariadb, false);
+        probe.user = "private-user@private-host".into();
+        let sql = probe.select_grant(GrantSource::SlowLog).unwrap();
+        let scrubbed = sql.redact(AdviceDisclosure::Redacted, PROFILE.dialect(), PROFILE.grammar()).unwrap();
+        let wire = serde_json::to_string(&scrubbed).unwrap();
+        assert!(!wire.contains("private-user") && !wire.contains("private-host"));
+        assert_eq!(
+            scrubbed.render(AdviceDisclosure::Granted, PROFILE.dialect(), PROFILE.grammar()).unwrap(),
+            "GRANT SELECT ON mysql.slow_log TO [login-name]@[server];"
+        );
+    }
 
-        probe.user = r"service\".into();
-        assert_eq!(probe.grant_target().unwrap(), r"'service\\'");
-
-        for bad in ["app\0@host", "app@host\x1a", "service\0", "service\x1a"] {
+    #[test]
+    fn invalid_accounts_cannot_authorize_a_partial_grant() {
+        let mut probe = fixture(Flavor::Mysql, true);
+        let denied = Error::new(ErrorCode::PermissionDenied, "denied");
+        for bad in ["app\0@host", "app@host\x1a", "service\0", "service\x1a", "", "@host", "app@", "app\n@host"] {
             probe.user = bad.into();
-            assert_eq!(probe.grant_target().unwrap_err().code, culprit_model::ErrorCode::InvalidInput, "{bad:?}");
+            assert_eq!(
+                probe.select_grant(GrantSource::PerformanceSchema).unwrap_err().code,
+                ErrorCode::InvalidInput,
+                "{bad:?}"
+            );
+            assert!(probe.read_grant(GrantSource::SlowLog, &denied).is_none());
         }
     }
 }

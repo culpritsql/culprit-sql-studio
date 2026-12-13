@@ -72,6 +72,7 @@ pub use culprit_mssql_knowledge::source_read::logical::{LogicalFocus, LogicalRea
 pub use native_failures::ExtendedEventsCapture;
 pub use read::qualification::AdmitQualificationPhase;
 pub use telemetry::{ChangeCapture, LogicalCapture, ReplicationCapture};
+#[cfg(test)]
 mod numa_nodes;
 #[cfg(test)]
 mod oom_events;

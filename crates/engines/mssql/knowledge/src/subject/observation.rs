@@ -87,3 +87,51 @@ impl<D: DatabasePoint> FrozenDeclaration for PointCapture<D> {
         self.observed.as_ref().ok_or_else(crate::row::invalid_data)?.verify(io, &self.host, self.port).await
     }
 }
+
+/// The approval and any observed local process must stay attached to the original connection.
+pub(crate) struct HeldSubject<'a> {
+    owner: &'a Identity,
+    binding: Option<&'a crate::activity::profile::ActivityBinding>,
+    instance_generation: Option<u64>,
+}
+
+impl<'a> HeldSubject<'a> {
+    pub(crate) fn new(owner: &'a Identity, binding: Option<&'a crate::activity::profile::ActivityBinding>) -> Self {
+        Self { owner, binding, instance_generation: None }
+    }
+    pub(crate) fn with_instance_generation(mut self, generation: Option<u64>) -> Self {
+        self.instance_generation = generation;
+        self
+    }
+    pub(crate) fn check(&self, io: &impl SqlServerSession) -> Result<()> {
+        let generation = io.connection_generation();
+        if self.instance_generation.is_some_and(|original| generation != Some(original)) {
+            return Err(CollectionStop::SourceChanged.error());
+        }
+        if let Some(binding) = self.binding {
+            binding.guard().check_connection(generation)?;
+        }
+        if let Identity::LocalDatabase(owner) = self.owner {
+            owner.check_transport(generation)?;
+        }
+        Ok(())
+    }
+    pub(crate) async fn admit(&self, io: &mut impl SqlServerSession) -> Result<()> {
+        self.check(io)?;
+        self.owner.admit(io).await?;
+        self.check(io)
+    }
+    pub(crate) async fn clock(&self, io: &mut impl SqlServerSession) -> Result<(String, bool)> {
+        self.check(io)?;
+        let result = native_clock(io).await;
+        self.confirm_after(io, &result)?;
+        result
+    }
+    /// Preserve the original native failure if authority also changed during the read.
+    pub(crate) fn confirm_after<T>(&self, io: &impl SqlServerSession, result: &Result<T>) -> Result<()> {
+        if let Err(changed) = self.check(io) {
+            return Err(result.as_ref().err().cloned().unwrap_or(changed));
+        }
+        Ok(())
+    }
+}
