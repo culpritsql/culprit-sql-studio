@@ -25,3 +25,15 @@ pub fn budget() -> CollectionBudget {
 pub fn bounded_budget(request: &CollectionBudget) -> CollectionBudget {
     request.intersection(&budget())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn caller_limits_survive_the_thread_pool_envelope() {
+        let strict =
+            CollectionBudget { max_queries: 9, max_snapshot_rows: 2, page_rows: 1, total_timeout_ms: 2000, ..budget() };
+        assert_eq!(bounded_budget(&strict), strict);
+        assert_eq!(bounded_budget(&CollectionBudget::upper_limits()), budget());
+    }
+}
