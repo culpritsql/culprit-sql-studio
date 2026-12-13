@@ -277,6 +277,7 @@ PROTOCOL = frozenset(name + ".ts" for name in """
     RetainedFailureReport
     WaitCounterSnapshot
     DerivedCaller DerivedQueryIdentity DerivedIncidentQuery
+    DerivedIncident
     HeadKind
 """.split())
 

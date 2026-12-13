@@ -45,7 +45,6 @@ DeclaredSample.ts
 DefinitionCoverage.ts
 DerivedDiagnosis.ts
 DerivedFinding.ts
-DerivedIncident.ts
 DiagnosticAnalysisIssue.ts DiagnosticAttemptReceipt.ts
 DiagnosticCaptureRef.ts
 DiagnosticEpisode.ts DiagnosticEvidenceRef.ts DiagnosticExecutionBinding.ts DiagnosticFocus.ts
@@ -75,7 +74,6 @@ LogRateGovernanceReason.ts
 MetadataQueueResource.ts
 MssqlAnswer.ts
 MssqlCaptureAnalysis.ts
-MssqlPoolOperationalRead.ts
 MysqlCaptureAnalysis.ts
 NativeLockEvidence.ts NativeLogAnalysis.ts
 NativeLogArtifact.ts NativeLogFormat.ts
