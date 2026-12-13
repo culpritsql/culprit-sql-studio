@@ -1,6 +1,6 @@
 import nativeCases from "../../../fixtures/instance-resources.sample.json" with { type: "json" };
 import type { InstanceResourceRead } from "../gen/InstanceResourceRead";
-import type { InstanceResourceReport } from "../gen/InstanceResourceReport";
+import type { InstanceResourceReport } from "../views/mssql/reports";
 import type { Report } from "../gen/Report";
 import { fromRust } from "./fixtures";
 import { healthReportFixture, nativeSection } from "./health-report";

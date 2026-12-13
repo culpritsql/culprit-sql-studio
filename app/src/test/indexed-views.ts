@@ -1,4 +1,4 @@
-import type { IndexedViewsReport } from "../gen/IndexedViewsReport";
+import type { IndexedViewsReport } from "../views/mssql/reports";
 import { t } from "../lib/i18n";
 import { indexConfigurationReport } from "./index-configuration";
 

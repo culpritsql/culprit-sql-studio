@@ -1,6 +1,5 @@
 use super::*;
 use crate::reports::mssql::{InstanceResourceReport, SchedulerReport};
-use culprit_core::telemetry::*;
 use culprit_model::coverage::SourceState;
 use culprit_model::{
     CaptureIdentity,

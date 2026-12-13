@@ -1,9 +1,9 @@
 //! Resolve native accounting before counters cross the provider boundary. An Azure edition not recognized here
 //! stays unknown; neither a file name nor a missing Hyperscale property establishes conventional storage.
 use super::*;
-use crate::read::boolean;
+use crate::platform::NativeDeployment;
+use crate::row::boolean;
 use culprit_model::resources::{FileIoContext, IoAccounting};
-use culprit_mssql_knowledge::platform::NativeDeployment;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct NativeContext {
@@ -12,7 +12,7 @@ pub(super) struct NativeContext {
 }
 
 impl NativeContext {
-    pub(super) fn decode(row: &Rec) -> Result<Self> {
+    pub(super) fn decode(row: &NativeRow) -> Result<Self> {
         let context =
             Self { deployment: NativeDeployment::decode(row)?, updateability: optional_text(row, "updateability")? };
         Ok(context)
@@ -22,7 +22,7 @@ impl NativeContext {
         self.deployment.hyperscale()
     }
 
-    pub(super) fn accounting(&self, row: &Rec, kind: FileKind) -> Result<FileIoContext> {
+    pub(super) fn accounting(&self, row: &NativeRow, kind: FileKind) -> Result<FileIoContext> {
         let cache = boolean(row, "cache")?;
         let temporary = boolean(row, "temporary")?;
         let database_id = integer(row, "database_id")?;

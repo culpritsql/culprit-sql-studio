@@ -436,8 +436,14 @@ impl ReadSession {
         if let Some(scope) = &self.application_scope {
             scope.ensure_available()?;
         }
+        let held = self.connection_generation();
         if let Some(profile) = &self.profile {
-            profile.check_connection(self.client.as_ref().map(|_| self.connection_generation))?;
+            profile.check_connection(held)?;
+        }
+        // Only a reader that has never acquired a session may open one. A drained
+        // interruption can be quiescent without permitting a replacement login.
+        if self.connection_generation != 0 && held.is_none() {
+            return Err(CollectionStop::SourceChanged.error());
         }
         if self.queries >= self.budget.max_queries {
             return Err(CollectionStop::QueryLimit.error());
@@ -455,8 +461,6 @@ impl ReadSession {
             Ok(completed) if completed.confirmed => {
                 if completed.client.is_none() {
                     self.initialized = false;
-                    // An interrupted normal session is retired, never replaced by a new login or a late cancel race.
-                    self.closed |= self.application_scope.is_some();
                 }
                 self.client = completed.client;
                 completed.result
@@ -471,7 +475,9 @@ impl ReadSession {
 #[async_trait::async_trait]
 impl QueryRead for ReadSession {
     fn connection_generation(&self) -> Option<u64> {
-        (self.connection_generation > 0).then_some(self.connection_generation)
+        let held = self.active.is_some() || self.client.as_ref().is_some_and(|client| !client.is_closed());
+        (held && !self.closed && !self.fence.is_uncertain() && self.connection_generation > 0)
+            .then_some(self.connection_generation)
     }
     async fn query(&mut self, sql: &str, row_limit: usize) -> Result<Vec<Row>> {
         self.initialize().await?;

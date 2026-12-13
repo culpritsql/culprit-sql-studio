@@ -1,11 +1,11 @@
 //! Exact same-read cache inputs stay separate from pressure grades and selected-database measurements.
 use super::*;
-use crate::value::Rec;
-use culprit_model::{
-    NativeIdentity, ObservationBounds,
-    native_counters::{CounterRatioGap, CounterRatioKind, CounterRatioSupport, NativeCounterRatio, NativeCounterSet},
+use crate::platform::NativeDeployment;
+use crate::row::NativeRow;
+use culprit_model::native_counters::{
+    CounterRatioGap, CounterRatioKind, CounterRatioSupport, NativeCounterRatio, NativeCounterSet,
 };
-use culprit_mssql_knowledge::platform::NativeDeployment;
+use culprit_model::{NativeIdentity, ObservationBounds};
 use std::collections::BTreeMap;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -14,7 +14,7 @@ struct ReadMetadata {
     at: Option<String>,
 }
 impl ReadMetadata {
-    fn decode(row: &Rec) -> Self {
+    fn decode(row: &NativeRow) -> Self {
         // Optional ratio metadata is decoded independently. A missing clock never erases a known deployment,
         // and malformed optional metadata cannot authorize a ratio or erase ordinary native counter rows.
         let deployment = NativeDeployment::decode(row).ok();
@@ -33,7 +33,7 @@ impl ReadMetadata {
 }
 
 pub(super) fn captured(
-    rows: &[Rec],
+    rows: &[NativeRow],
     counters: Vec<NativeCounterSample>,
     ratio_gaps: Vec<CounterRatioGap>,
     population: Population<'_>,
@@ -120,17 +120,14 @@ pub(super) fn captured(
         properties: {
             let mut properties = BTreeMap::from([
                 (
-                    culprit_mssql_knowledge::resources::performance::PERFORMANCE_COUNTER_PROFILE_PROPERTY.into(),
+                    crate::resources::performance::PERFORMANCE_COUNTER_PROFILE_PROPERTY.into(),
                     population.selection().into(),
                 ),
-                (
-                    culprit_mssql_knowledge::resources::performance::PERFORMANCE_COUNTER_ROWS_PROPERTY.into(),
-                    rows.len().to_string(),
-                ),
+                (crate::resources::performance::PERFORMANCE_COUNTER_ROWS_PROPERTY.into(), rows.len().to_string()),
             ]);
             if let Some(at) = &metadata.at {
                 properties.insert(
-                    culprit_mssql_knowledge::resources::performance::PERFORMANCE_COUNTER_CLOCK_PROPERTY.into(),
+                    crate::resources::performance::PERFORMANCE_COUNTER_CLOCK_PROPERTY.into(),
                     culprit_model::time::canonical_time(at)?,
                 );
             }

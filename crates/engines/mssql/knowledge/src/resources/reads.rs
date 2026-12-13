@@ -1,8 +1,12 @@
 //! Resource observations and optional-read admission shared by all session consumers.
+pub mod history;
+pub mod instance_admission;
 pub mod memory_clerks;
 pub mod numa_nodes;
+pub mod performance;
 pub mod processors;
 pub mod schedulers;
+pub mod storage_io;
 pub mod tempdb_metadata_memory;
 use crate::resources::database_history::Sample;
 use crate::row::{invalid_data, text};

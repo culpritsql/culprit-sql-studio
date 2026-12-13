@@ -1,4 +1,4 @@
-import type { MemoryClerkReport } from "../../gen/MemoryClerkReport";
+import type { MemoryClerkReport } from "./reports";
 import { t } from "../../lib/i18n";
 import { NativeValue } from "../../components/NativeObservationFields";
 import { ObservationList } from "../../components/ObservationList";

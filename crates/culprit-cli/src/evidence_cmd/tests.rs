@@ -393,7 +393,7 @@ fn human_summaries_bound_the_number_and_length_of_finding_titles() {
 
 #[test]
 fn maintenance_text_retains_native_phase_and_exact_counters_without_private_read_context() {
-    use culprit_core::{MaintenanceProgressEntry, MaintenanceProgressReport, telemetry::*};
+    use culprit_core::{MaintenanceProgressEntry, MaintenanceProgressReport};
     use culprit_model::{
         ActivityKey, Metric, NativeActivityIdentity,
         coverage::SourceState,

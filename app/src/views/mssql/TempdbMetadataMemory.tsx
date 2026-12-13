@@ -1,4 +1,4 @@
-import type { TempdbMetadataMemoryReport } from "../../gen/TempdbMetadataMemoryReport";
+import type { TempdbMetadataMemoryReport } from "./reports";
 import { digits } from "../../lib/format";
 import { t } from "../../lib/i18n";
 import { NativeValue } from "../../components/NativeObservationFields";

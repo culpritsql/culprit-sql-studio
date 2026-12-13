@@ -1,6 +1,4 @@
-import type { CompletedSpillEntry } from "../../gen/CompletedSpillEntry";
-import type { CompletedSpillReference } from "../../gen/CompletedSpillReference";
-import type { CompletedSpillReport } from "../../gen/CompletedSpillReport";
+import type { CompletedSpillEntry, CompletedSpillReference, CompletedSpillReport } from "./reports";
 import { digits, findingMetric } from "../../lib/format";
 import { t } from "../../lib/i18n";
 import { NativeValue } from "../../components/NativeObservationFields";
