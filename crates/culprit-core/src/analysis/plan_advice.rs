@@ -257,14 +257,14 @@ fn qualify_catalog_insight(
         i.fix = message!("view.plan_advice.index.no_keys").into();
         return;
     }
-    if table_gone(snapshot, &table, &[query]) {
+    if catalog::table_gone(snapshot, &table, snapshot.workload.as_ref(), &[query]) {
         i.severity = Severity::Low;
         i.fix_sql = None;
         i.fix = message!("view.plan_advice.index.table_gone").into();
         return;
     }
     let Some(access) = engine else { return };
-    let fixed = catalog::fix(snapshot, shape, &[query], access);
+    let fixed = catalog::fix(snapshot, shape, snapshot.workload.as_ref(), &[query], access);
     if fixed.fix.sql.is_none() && fixed.widens.is_some() {
         i.severity = Severity::Low;
         let object = format!("{schema}.{table}");
@@ -343,7 +343,7 @@ fn lookup_advice(
                     ix.schema.eq_ignore_ascii_case(&schema)
                         && ix.table.eq_ignore_ascii_case(&table)
                         && ix.name.eq_ignore_ascii_case(name)
-                        && fits_index_filter(access.grammar(), ix, &[query])
+                        && fits_index_filter(access.grammar(), ix, query)
                 })
             });
         if let Some(index) = index

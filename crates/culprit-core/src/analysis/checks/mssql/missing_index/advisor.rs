@@ -1,6 +1,9 @@
 //! Bind the advisor to the same admitted catalog and plan handles as the missing-index check.
 use super::parameterized::{parameterized_filter, remainder_sql, selected_index};
-use super::{MISSING_INDEX_DECLARATION, asking_queries, merge_candidates_in};
+use super::{
+    MISSING_INDEX_DECLARATION,
+    candidates::{asking_queries, merge_candidates},
+};
 use crate::SnapshotDraft as Snapshot;
 use crate::analysis::indexes::{catalog, write_cost_in};
 use crate::analysis::support::{since_phrase_in, writes_per_day};
@@ -19,7 +22,7 @@ pub(crate) fn candidates(
     plans: CheckPlans<'_>,
     findings: &HashSet<&FindingId>,
 ) -> Vec<IndexCandidate> {
-    merge_candidates_in(snapshot, engine.id())
+    merge_candidates(snapshot)
         .into_iter()
         .filter_map(|candidate| bind(snapshot, engine, plans, findings, candidate))
         .collect()
@@ -32,7 +35,7 @@ fn bind(
     findings: &HashSet<&FindingId>,
     mut candidate: Candidate,
 ) -> Option<IndexCandidate> {
-    let linked = asking_queries(snapshot.queries(), &candidate, Some(plans));
+    let linked = asking_queries(snapshot.queries(), snapshot, &candidate, plans);
     let assessment = Assessment::measure(
         &candidate,
         snapshot.workload.as_ref(),
@@ -59,7 +62,7 @@ fn bind(
             Remedy::Filtered { filter, remainder, sql }
         }
         None => {
-            let fix = catalog::fix(snapshot, candidate.shape(), &linked, engine);
+            let fix = catalog::fix(snapshot, candidate.shape(), snapshot.workload.as_ref(), &linked, engine);
             let rebuilt = fix.rebuilt_row.map(|row| selected_index(row, &snapshot.indexes[row]));
             Remedy::Catalog { fix, rebuilt }
         }

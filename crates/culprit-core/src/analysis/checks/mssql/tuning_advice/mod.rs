@@ -122,7 +122,7 @@ impl<'a> Measurements<'a> for PairedMeasurements<'a> {
     }
 
     fn can_change_index(&self, schema: &str, table: &str) -> bool {
-        indexes::permits_table_index_advice_in(self.snapshot, self.access.id(), schema, table)
+        super::missing_index::candidates::permits_table_advice(self.snapshot, schema, table)
     }
 
     fn index_counter_period(&self) -> CounterPeriod {

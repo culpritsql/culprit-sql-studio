@@ -53,7 +53,6 @@ pub trait Measurements<'a>: Send + Sync {
     fn new_index_cost(&self, candidate: &Candidate) -> Option<String>;
     fn since(&self) -> String;
     fn describe_writes(&self, total: f64, days: f64) -> String;
-    fn readable_filter(&self, filter: &str) -> String;
 }
 
 pub struct OptimizerIndexes<'a, M> {
@@ -541,10 +540,10 @@ fn too_small_words(
         how_many = small.writes.map(|(writes, days)| context.writes(writes, days)).unwrap_or_default()
     )];
     if let Some((i, seeks)) = &small.serving {
-        let (filtered, filter) = i
-            .filter
-            .as_deref()
-            .map_or_else(|| ("no", String::new()), |filter| ("yes", context.measurements.readable_filter(filter)));
+        let (filtered, filter) = i.filter.as_deref().map_or_else(
+            || ("no", String::new()),
+            |filter| ("yes", culprit_check_kit::index_filter::readable_filter(filter)),
+        );
         summary.push(t!(
             "check.missing_index.fix.too_small_serving",
             index = &i.name,

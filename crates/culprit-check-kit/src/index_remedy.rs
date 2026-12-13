@@ -50,6 +50,25 @@ pub struct FilterEvidence {
 }
 
 impl FilterEvidence {
+    /// Redaction retains predicate evidence independently of the displayed filter.
+    /// The same statement identities must support both original and shared advice.
+    pub fn from_queries(
+        grammar: &culprit_model::GrammarProfile,
+        table: &str,
+        filter: Option<&str>,
+        facts: Option<&culprit_model::catalog::IndexFilterFacts>,
+        statements: &[(&str, &str)],
+    ) -> Self {
+        use crate::index_filter::{captured_equalities, fits_index_filter_parts, readable_filter};
+        let fixed_columns =
+            captured_equalities(facts, filter).unwrap_or_default().into_iter().map(|(column, _)| column).collect();
+        let predicate = filter.map(|text| FilterPredicate {
+            applies: fits_index_filter_parts(grammar, table, filter, facts, statements),
+            description: readable_filter(text),
+        });
+        Self { predicate, fixed_columns }
+    }
+
     pub fn applies(&self) -> bool {
         self.predicate.as_ref().is_none_or(|predicate| predicate.applies)
     }
