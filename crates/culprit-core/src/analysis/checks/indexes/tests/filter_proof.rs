@@ -150,3 +150,49 @@ fn single_statement_selection_matches_the_catalog_scan_and_excludes_monitoring()
         }
     }
 }
+
+#[test]
+fn refreshed_selectivity_replaces_stale_marks_and_removes_them_without_sufficient_measurements() {
+    use culprit_model::plan::{MEASURED_KEPT, NodeKind};
+
+    let mut snapshot: Snapshot =
+        serde_json::from_str(include_str!("../../../../../../../fixtures/mysql-demo.json")).unwrap();
+    let access = crate::analysis::test_engine_access(&snapshot);
+    let query = &mut snapshot.workload.as_mut().unwrap().queries[1];
+    query.text = "SELECT id FROM shop.orders WHERE promo_code = ?".into();
+    query.executions = 10.0;
+    query.logical_reads = Some(5_000_000.0);
+    query.rows = Some(500.0);
+    query
+        .plan
+        .as_mut()
+        .unwrap()
+        .edit_portable(|plan| {
+            plan.root.facts_mut().measured_kept_share = Some(0.75);
+            plan.root.props.insert(MEASURED_KEPT.into(), "0.75".into());
+            Ok(())
+        })
+        .unwrap();
+
+    crate::analysis::indexes::mark_measured_kept(&mut snapshot, access);
+    let plan = snapshot.queries()[1].plan.as_ref().unwrap();
+    let marked: Vec<_> = plan
+        .nodes()
+        .into_iter()
+        .filter(|node| node.facts().measured_kept_share.is_some() || node.props.contains_key(MEASURED_KEPT))
+        .collect();
+    let [scan] = marked.as_slice() else { panic!("only the measured scan can retain selectivity") };
+    assert_eq!(scan.kind, NodeKind::Scan);
+    assert_eq!(scan.facts().measured_kept_share, Some(0.0001));
+    assert_eq!(scan.props[MEASURED_KEPT], "0.0001");
+
+    let query = &mut snapshot.workload.as_mut().unwrap().queries[1];
+    query.text.push_str(" LIMIT 1");
+    crate::analysis::indexes::mark_measured_kept(&mut snapshot, access);
+    let plan = snapshot.queries()[1].plan.as_ref().unwrap();
+    assert!(
+        plan.nodes()
+            .iter()
+            .all(|node| node.facts().measured_kept_share.is_none() && !node.props.contains_key(MEASURED_KEPT))
+    );
+}

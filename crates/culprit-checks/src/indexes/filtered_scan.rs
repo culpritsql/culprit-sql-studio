@@ -4,8 +4,9 @@ use culprit_check_kit::Tense;
 use culprit_model::finding::{
     Actionability, ElapsedTimeExplanation, FindingRole, IndexAdviceRole, NothingToCheck, QueryRef, WorkloadDependency,
 };
-use culprit_model::plan::PlanRelationName;
-use filter_groups::{ScanGroup, same_keys};
+use culprit_model::plan::{MEASURED_KEPT, NodeKind, PlanNode, PlanRelationName};
+use culprit_model::workload::QueryStat;
+use filter_groups::{ScanCatalog, ScanGroup, same_keys};
 use wording::{BetweenScans, IndexWriteCost};
 
 pub struct QueryImpact {
@@ -19,7 +20,6 @@ pub trait Measurements<'a>: Send + Sync {
     fn severity(&self, group: &ScanGroup<'_>, time_ms: f64, share: f64) -> Severity;
     fn history(&self, position: usize) -> bool;
     fn disabled(&self, group: &ScanGroup<'_>) -> Option<usize>;
-    fn relation_target(&self, relation: &PlanRelationName) -> Option<(String, String)>;
     fn omit_large(&self, schema: &str, table: &str, include: &mut Vec<String>) -> Option<Message>;
     fn create_sql(
         &self,
@@ -121,7 +121,11 @@ fn qualify<'a>(base: &'a SnapshotBase, host: &dyn Measurements<'a>, group: ScanG
     let dropped = group.keys.first().and_then(|first| dropped_index(base, &group.schema, &group.table, first));
     let mut include = Vec::new();
     for hint in group.queries.iter().flat_map(|scan| &scan.plan.index_hints) {
-        let Some((schema, table)) = hint.target.as_ref().and_then(|name| host.relation_target(name)) else { continue };
+        let Some((schema, table)) =
+            hint.target.as_ref().and_then(|name| relation_target_in(&fields.server.database, name))
+        else {
+            continue;
+        };
         let keys: Vec<_> = hint.equality.iter().chain(&hint.inequality).map(ToString::to_string).collect();
         if schema.eq_ignore_ascii_case(&group.schema)
             && table.eq_ignore_ascii_case(&group.table)
@@ -465,73 +469,129 @@ pub fn plan_target_in(
     relation_target_in(database, node.advice_relation(policy)?)
 }
 
+/// A filtered index covers a subset of the table. Use its own read estimate,
+/// as for a seek. A row goal can understate the size of an ordinary table scan.
 pub fn scan_rows_in(
+    catalog: &impl ScanCatalog,
     node: &culprit_model::plan::PlanNode,
-    is_filtered_index: impl FnOnce(&str) -> bool,
-    table_rows: impl FnOnce() -> Option<f64>,
+    schema: &str,
+    table: &str,
 ) -> Option<f64> {
-    if node.kind == culprit_model::plan::NodeKind::Seek {
+    let filtered = || {
+        node.index.as_deref().is_some_and(|index| {
+            let name = index.trim_matches(['[', ']', '"']);
+            catalog.indexes().any(|row| {
+                row.schema.eq_ignore_ascii_case(schema)
+                    && row.table.eq_ignore_ascii_case(table)
+                    && row.name.eq_ignore_ascii_case(name)
+                    && row.filter.is_some()
+            })
+        })
+    };
+    if node.kind == culprit_model::plan::NodeKind::Seek || filtered() {
         return node.rows_read.map(|read| read / node.runs());
     }
-    let filtered = node.index.as_deref().is_some_and(|index| is_filtered_index(index.trim_matches(['[', ']', '"'])));
-    if filtered {
-        return node.rows_read.map(|read| read / node.runs());
+    node.table_rows.or_else(|| catalog.table_rows(schema, table))
+}
+
+/// Match an enabled prefix in any equality order. Without equalities the
+/// first range column must lead, and a hash group cannot be assumed bound.
+pub fn leading_index(
+    catalog: &impl ScanCatalog,
+    schema: &str,
+    table: &str,
+    equality: &[String],
+    keys: &[String],
+) -> Option<usize> {
+    let wanted = if equality.is_empty() { keys.get(..1)? } else { equality };
+    catalog.indexes().position(|row| {
+        !row.disabled
+            && row.schema.eq_ignore_ascii_case(schema)
+            && row.table.eq_ignore_ascii_case(table)
+            && row.leads_with(equality, wanted)
+    })
+}
+
+/// A disabled index is a rebuild candidate only when it covers the needed
+/// prefix, including any extra seek conditions appended to the filter.
+pub fn disabled_leading_index(catalog: &impl ScanCatalog, group: &ScanGroup<'_>) -> Option<usize> {
+    let columns = culprit_check_kit::predicate_columns::predicate_columns(&group.predicate);
+    let wanted: &[String] = if group.keys.len() > columns.equality.len() + columns.range.len().min(1) {
+        &group.keys
+    } else if columns.equality.is_empty() {
+        group.keys.get(..1)?
+    } else {
+        &columns.equality
+    };
+    catalog.indexes().position(|row| {
+        row.disabled
+            && row.schema.eq_ignore_ascii_case(&group.schema)
+            && row.table.eq_ignore_ascii_case(&group.table)
+            && row.leads_with(&columns.equality, wanted)
+    })
+}
+
+#[derive(Clone, Copy)]
+struct MeasuredFilter {
+    node_id: u32,
+    kept_share: f64,
+}
+
+fn measured_filter<P, C, V, W>(
+    query: &QueryStat<P, C, V, W>,
+    nodes: &[&PlanNode],
+    catalog: &impl ScanCatalog,
+    profile: &culprit_model::Profile,
+) -> Option<MeasuredFilter> {
+    let mut scans = nodes.iter().copied().filter(|node| node.kind == NodeKind::Scan && node.names.relation.is_some());
+    let scan = scans.next()?;
+    if scans.next().is_some() || scan.act_rows.is_some() || scan.predicate.is_none() {
+        return None;
     }
-    node.table_rows.or_else(table_rows)
+    let (schema, table) = plan_target_in(catalog.database(), profile.plan, scan)?;
+    let rows = scan_rows_in(catalog, scan, &schema, &table)?;
+    measured_keeps_few_in(profile, query, rows)?;
+    let examined = query.reads_per_execution()?;
+    let returned = query.rows_per_execution()?;
+    Some(MeasuredFilter { node_id: scan.id, kept_share: (returned / examined.max(1.0)).clamp(0.0, 1.0) })
+}
+
+/// Replace the previous measurement throughout the tree in one validated edit.
+fn replace_measurement(root: &mut PlanNode, measured: Option<MeasuredFilter>) {
+    let mut pending = vec![root];
+    while let Some(node) = pending.pop() {
+        let share = measured.filter(|value| node.id == value.node_id).map(|value| value.kept_share);
+        node.facts_mut().measured_kept_share = share;
+        if let Some(share) = share {
+            node.props.insert(MEASURED_KEPT.into(), share.to_string());
+        } else {
+            node.props.remove(MEASURED_KEPT);
+        }
+        pending.extend(node.children.iter_mut());
+    }
 }
 
 pub fn mark_measured_kept_plans<F: culprit_model::plan::NativePlanFacts, C, V, W>(
-    queries: &mut [culprit_model::workload::QueryStat<culprit_model::plan::PlanWire<F>, C, V, W>],
-    database: &str,
+    queries: &mut [QueryStat<culprit_model::plan::PlanWire<F>, C, V, W>],
+    catalog: &impl ScanCatalog,
     profile: &culprit_model::Profile,
-    scan_rows_for: impl Fn(&culprit_model::plan::PlanNode, &str, &str) -> Option<f64>,
 ) {
     if profile.statement_metrics().reads != culprit_model::ReadUnit::RowsExamined {
         return;
     }
-    fn clear(node: &mut culprit_model::plan::PlanNode) {
-        node.facts_mut().measured_kept_share = None;
-        node.props.remove(culprit_model::plan::MEASURED_KEPT);
-        node.children.iter_mut().for_each(clear);
-    }
-    for plan in queries.iter_mut().filter_map(|q| q.plan.as_mut()) {
+    for query in queries {
+        let Some(plan) = &query.plan else { continue };
+        let nodes = plan.nodes();
+        let measured = measured_filter(query, &nodes, catalog, profile);
+        // Display properties have no evidentiary role. Remove any stale copy
+        // even when a prior capture had no corresponding typed measurement.
+        let needs_edit = measured.is_some()
+            || nodes
+                .iter()
+                .any(|node| node.facts().measured_kept_share.is_some() || node.props.contains_key(MEASURED_KEPT));
+        let Some(plan) = query.plan.as_mut().filter(|_| needs_edit) else { continue };
         plan.edit_portable(|plan| {
-            clear(&mut plan.root);
-            Ok(())
-        })
-        .expect("clearing measured selectivity preserves the paired plan");
-    }
-    let mut marks: Vec<(usize, u32, f64)> = Vec::new();
-    for (idx, q) in queries.iter().enumerate() {
-        let Some(plan) = &q.plan else { continue };
-        let scans: Vec<&culprit_model::plan::PlanNode> = plan
-            .nodes()
-            .into_iter()
-            .filter(|n| n.kind == culprit_model::plan::NodeKind::Scan && n.names.relation.is_some())
-            .collect();
-        let [scan] = scans.as_slice() else { continue };
-        if scan.act_rows.is_some() || scan.predicate.is_none() {
-            continue;
-        }
-        let Some((schema, table)) = plan_target_in(database, profile.plan, scan) else { continue };
-        let Some(rows) = scan_rows_for(scan, &schema, &table) else { continue };
-        if measured_keeps_few_in(profile, q, rows).is_none() {
-            continue;
-        }
-        let (Some(examined), Some(returned)) = (q.reads_per_execution(), q.rows_per_execution()) else { continue };
-        marks.push((idx, scan.id, (returned / examined.max(1.0)).clamp(0.0, 1.0)));
-    }
-    for (idx, node, kept) in marks {
-        let Some(plan) = queries[idx].plan.as_mut() else { continue };
-        fn mark(n: &mut culprit_model::plan::PlanNode, id: u32, kept: f64) {
-            if n.id == id {
-                n.facts_mut().measured_kept_share = Some(kept);
-                n.props.insert(culprit_model::plan::MEASURED_KEPT.into(), kept.to_string());
-            }
-            n.children.iter_mut().for_each(|c| mark(c, id, kept));
-        }
-        plan.edit_portable(|plan| {
-            mark(&mut plan.root, node, kept);
+            replace_measurement(&mut plan.root, measured);
             Ok(())
         })
         .expect("recording measured selectivity preserves the paired plan");

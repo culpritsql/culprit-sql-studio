@@ -142,7 +142,11 @@ fn table_gone(
     }
     plan.nodes().into_iter().filter(|n| matches!(n.kind, NodeKind::Scan | NodeKind::Seek | NodeKind::Lookup)).find_map(
         |n| {
-            let (schema, table) = crate::analysis::indexes::plan_target(snapshot, input.policy().plan, n)?;
+            let (schema, table) = culprit_checks::indexes::filtered_scan::plan_target_in(
+                &snapshot.server.database,
+                input.policy().plan,
+                n,
+            )?;
             if table.starts_with(['#', '@']) {
                 return None;
             }

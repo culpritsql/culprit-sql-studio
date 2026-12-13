@@ -96,11 +96,20 @@ impl<'a> Measurements<'a> for PairedMeasurements<'a> {
     }
 
     fn plan_target(&self, node: &PlanNode) -> Option<(String, String)> {
-        indexes::plan_target(self.snapshot, self.access.profile().plan, node)
+        culprit_checks::indexes::filtered_scan::plan_target_in(
+            &self.snapshot.server.database,
+            self.access.profile().plan,
+            node,
+        )
     }
 
     fn scan_rows(&self, node: &PlanNode, schema: &str, table: &str) -> Option<f64> {
-        indexes::scan_rows(self.snapshot, node, schema, table)
+        culprit_checks::indexes::filtered_scan::scan_rows_in(
+            &indexes::IndexCatalogRows::from_snapshot(self.snapshot),
+            node,
+            schema,
+            table,
+        )
     }
 
     fn leading_index(

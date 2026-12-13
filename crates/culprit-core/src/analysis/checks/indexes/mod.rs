@@ -6,7 +6,6 @@ pub(crate) use crate::analysis::support::{
     severity_for_impact, severity_for_time_of, since_phrase_in, supports_online_index_in, writes_per_day,
 };
 pub(crate) use crate::{Finding, IndexStat, QueryStat, SnapshotDraft as Snapshot};
-pub(crate) use culprit_check_kit::{index_findings::lower_set, predicate_columns::predicate_columns};
 pub(crate) use culprit_model::finding::{Category, CheckInfo};
 pub(crate) use culprit_model::{Capability, Fix, Severity, t};
 
@@ -19,7 +18,6 @@ pub(crate) mod wording;
 #[cfg(test)]
 pub(crate) use crate::analysis::checks::mssql::parent::permits_table_index_advice;
 pub(crate) use crate::analysis::checks::mssql::parent::permits_table_index_advice_in;
-pub(crate) use filtered_scan::plan_target;
 pub(crate) mod notes;
 #[cfg(test)]
 mod tests;
@@ -39,8 +37,7 @@ pub use filtered_scan::mark_measured_kept;
 #[cfg(test)]
 pub(crate) use filtered_scan::scan_groups;
 pub(crate) use filtered_scan::{
-    FilteredScanCheck, disabled_leading_index, filtered_scan_finding_id, leading_index, relation_target,
-    scan_groups_in, scan_rows,
+    FilteredScanCheck, disabled_leading_index, filtered_scan_finding_id, leading_index, scan_groups_in,
 };
 pub(crate) use unindexed_fk::bind_foreign_keys;
 #[cfg(test)]
@@ -183,12 +180,28 @@ pub(crate) fn new_index_fix_in(
 /// gaining access to workload, capture sections or a second profile.
 #[derive(Clone, Copy)]
 pub(crate) struct IndexCatalogRows<'a> {
-    pub tables: &'a [crate::TableStat],
+    database: &'a str,
+    tables: &'a [crate::TableStat],
+    indexes: &'a [IndexStat],
+}
+
+impl culprit_checks::indexes::filter_groups::ScanCatalog for IndexCatalogRows<'_> {
+    fn database(&self) -> &str {
+        self.database
+    }
+
+    fn table_rows(&self, schema: &str, table: &str) -> Option<f64> {
+        self.rows(schema, table)
+    }
+
+    fn indexes(&self) -> impl Iterator<Item = culprit_checks::indexes::catalog::SearchIndex<'_>> {
+        self.indexes.iter().map(diagnosis::search_index)
+    }
 }
 
 impl<'a> IndexCatalogRows<'a> {
     pub fn from_snapshot(snapshot: &'a Snapshot) -> Self {
-        Self { tables: &snapshot.tables }
+        Self { database: &snapshot.server.database, tables: &snapshot.tables, indexes: &snapshot.indexes }
     }
 
     pub fn table(self, schema: &str, table: &str) -> Option<&'a crate::TableStat> {
