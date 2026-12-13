@@ -638,8 +638,8 @@ fn configured_pattern(path: &str) -> Result<String> {
 
 fn source_error(error: ReadError) -> Error {
     let error = error.into_error();
-    if error.code == ErrorCode::PermissionDenied && error.detail.is_none() && error.hint.is_none() {
-        error.with_hint(culprit_model::message!("provider.mssql.native_failures.permissions"))
+    if error.detail.is_none() {
+        crate::sources::permission_hint(error, || culprit_model::message!("provider.mssql.native_failures.permissions"))
     } else {
         error
     }

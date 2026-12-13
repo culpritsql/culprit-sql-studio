@@ -57,9 +57,7 @@ pub async fn application_with<R: SqlServerSession>(
     } else {
         (tempdb, persistent)
     };
-    let permission = |error: culprit_model::Error| {
-        if error.code == culprit_model::ErrorCode::PermissionDenied { error.with_hint(grant_hint) } else { error }
-    };
+    let permission = |error: culprit_model::Error| crate::sources::permission_hint(error, || grant_hint);
     let tempdb_bytes =
         coverage.read(&crate::sources::VERSION_STORE, tempdb.map_err(permission)).as_ref().and_then(bytes);
     let (persistent, adr_enabled) = match persistent {

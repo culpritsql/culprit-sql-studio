@@ -45,13 +45,8 @@ pub async fn collect_queues<R: SqlServerSession>(
 ) -> Vec<Signal> {
     let mut observations = Vec::with_capacity(KINDS.len());
     for kind in KINDS {
-        let result = read(&mut reader, kind).await.map_err(|error| {
-            if error.code == culprit_model::ErrorCode::PermissionDenied {
-                error.with_hint(&permission_hint)
-            } else {
-                error
-            }
-        });
+        let result =
+            read(&mut reader, kind).await.map_err(|error| crate::sources::permission_hint(error, || &permission_hint));
         observations.push((kind, result));
     }
     if reader.close().await == culprit_protocol::SourceShutdown::Unconfirmed {

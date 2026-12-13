@@ -24,13 +24,9 @@ pub async fn collect(
     }
     let mut reader = sessions.open(CollectionBudget::default());
     let result = read(&mut reader, MAX_COMPILER_GATEWAYS).await;
-    let result = crate::session::finish(&mut reader, result).await.map_err(|error| {
-        if error.code == culprit_model::ErrorCode::PermissionDenied {
-            error.with_hint(probe.grant_hint())
-        } else {
-            error
-        }
-    });
+    let result = crate::session::finish(&mut reader, result)
+        .await
+        .map_err(|error| crate::sources::permission_hint(error, || probe.grant_hint()));
     let gateways = coverage.read_rows(&crate::sources::COMPILATION_GATEWAYS, result)?;
     let signals = gateways.iter().filter_map(|sample| sample.waiting_signal().transpose()).collect::<Result<Vec<_>>>();
     match signals {

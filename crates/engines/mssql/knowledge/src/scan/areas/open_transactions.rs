@@ -37,9 +37,7 @@ pub async fn collect_with<R: SqlServerSession>(
     } else {
         result
     };
-    let result = result.map_err(|error| {
-        if error.code == culprit_model::ErrorCode::PermissionDenied { error.with_hint(grant_hint) } else { error }
-    });
+    let result = result.map_err(|error| crate::sources::permission_hint(error, || grant_hint));
     let oldest = record_application_result(coverage, result.as_ref().map_err(Clone::clone), version_store_bytes);
     let cleanup = result.ok().map(|horizon| CleanupSample { observed_from, observed_until, value: horizon });
     TransactionContext { oldest, cleanup }

@@ -53,13 +53,8 @@ pub async fn collect_with<R: crate::session::SqlServerSession>(
     let shutdown = crate::session::settle(reader).await;
     let mut reads = Vec::with_capacity(staged.len());
     for (kind, result) in staged {
-        let mut result = culprit_protocol::confirm_shutdown(shutdown, result).map_err(|error| {
-            if error.code == culprit_model::ErrorCode::PermissionDenied {
-                error.with_hint(probe.grant_hint())
-            } else {
-                error
-            }
-        });
+        let mut result = culprit_protocol::confirm_shutdown(shutdown, result)
+            .map_err(|error| crate::sources::permission_hint(error, || probe.grant_hint()));
         if kind == native::Kind::SuspectPages {
             let settled = settled_suspect_pages(&target, &result, started, shutdown).and_then(|read| {
                 crate::suspect_pages::validate_scan_read(server, identity, &read)?;

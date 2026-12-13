@@ -1,7 +1,7 @@
 //! Only confirmed catalogue reads can contribute forwarded fetches or contention.
 use crate::catalog::projection::{ProjectedIndex, ProjectedTable};
 use crate::catalog::reads::index_operations::application;
-use culprit_model::{Coverage, ErrorCode};
+use culprit_model::Coverage;
 
 pub async fn collect(
     sessions: &impl crate::scan::ScanSessions,
@@ -15,11 +15,7 @@ pub async fn collect(
     let mut coverage = Coverage::default();
     match result {
         Err(error) => {
-            let error = if error.code == ErrorCode::PermissionDenied && error.hint.is_none() {
-                error.with_hint(probe.grant_hint())
-            } else {
-                error
-            };
+            let error = crate::sources::permission_hint(error, || probe.grant_hint());
             for source in [&crate::sources::FORWARDED_FETCHES, &crate::sources::INDEX_CONTENTION] {
                 coverage.source_failed(source, &error);
             }

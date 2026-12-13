@@ -87,13 +87,8 @@ pub async fn collect(
             counters.grants.push(grants);
         }
         let azure = probe.is_azure_sql_database();
-        let files = files(sessions, azure).await.map_err(|error| {
-            if error.code == culprit_model::ErrorCode::PermissionDenied {
-                error.with_hint(probe.grant_hint())
-            } else {
-                error
-            }
-        });
+        let files =
+            files(sessions, azure).await.map_err(|error| crate::sources::permission_hint(error, || probe.grant_hint()));
         if let Some(files) = coverage.read_rows(&sources::FILE_LATENCY, files) {
             counters.base.files = files;
         }

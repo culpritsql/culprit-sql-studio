@@ -57,13 +57,7 @@ pub async fn collect_application(
     });
     let (host, port) = sessions.endpoint();
     let result = collect_from(&mut reader, hashes, host, port, || sessions.observation_identity()).await;
-    let result = result.map_err(|error| {
-        if error.code == culprit_model::ErrorCode::PermissionDenied && error.hint.is_none() {
-            error.with_hint(probe.grant_hint())
-        } else {
-            error
-        }
-    });
+    let result = result.map_err(|error| crate::sources::permission_hint(error, || probe.grant_hint()));
     match result {
         Ok(snapshot) => {
             let state = &snapshot.coverage;

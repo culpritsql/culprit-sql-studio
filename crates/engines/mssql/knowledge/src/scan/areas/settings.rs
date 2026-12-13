@@ -79,11 +79,7 @@ pub async fn collect_with<R: SqlServerSession>(
             if stopped.is_none() && crate::session::stops_remaining_reads(&error) {
                 stopped = Some(error.clone());
             }
-            if error.code == culprit_model::ErrorCode::PermissionDenied {
-                error.with_hint(grant.to_owned())
-            } else {
-                error
-            }
+            crate::sources::permission_hint(error, || grant)
         });
         match coverage.read_rows(kind.source(), result.map(|read| read.values)) {
             Some(rows) => settings.extend(rows.iter().filter_map(SettingRow::application)),

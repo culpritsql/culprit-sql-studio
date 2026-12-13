@@ -25,13 +25,7 @@ impl TuningRead {
             } else {
                 result
             };
-            let result = result.map_err(|error| {
-                if error.code == culprit_model::ErrorCode::PermissionDenied && error.hint.is_none() {
-                    error.with_hint(grant_hint)
-                } else {
-                    error
-                }
-            });
+            let result = result.map_err(|error| crate::sources::permission_hint(error, || grant_hint));
             match result {
                 Ok(None) => coverage
                     .not_applicable(kind.source(), culprit_model::message!("provider.mssql.tuning.not_applicable")),

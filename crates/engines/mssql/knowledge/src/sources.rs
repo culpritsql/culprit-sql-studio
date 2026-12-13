@@ -4,7 +4,7 @@
 //! detail some checks use; without it those checks say less, never something wrong.
 
 use crate::read_sources;
-use culprit_model::{Capability, Coverage, ErrorCode, Source};
+use culprit_model::{Capability, Coverage, Error, ErrorCode, Message, Source};
 pub const MANAGED_INSTANCE_RESOURCES: Source = Source {
     name: read_sources::resources::MANAGED_INSTANCE_RESOURCES.id,
     reads: read_sources::resources::MANAGED_INSTANCE_RESOURCES.reads,
@@ -571,6 +571,11 @@ pub const ALL: &[Source] = &[
     LOGINS,
 ];
 
+/// The reader's own guidance wins. Do not construct grant SQL for other outcomes.
+pub(crate) fn permission_hint<M: Into<Message>>(error: Error, grant: impl FnOnce() -> M) -> Error {
+    if error.code == ErrorCode::PermissionDenied && error.hint.is_none() { error.with_hint(grant()) } else { error }
+}
+
 /// Record a bounded native read, adding this database's permission hint when applicable.
 pub fn read<T>(
     coverage: &mut Coverage,
@@ -578,16 +583,7 @@ pub fn read<T>(
     result: culprit_model::Result<T>,
     grant: impl FnOnce() -> String,
 ) -> Option<T> {
-    coverage.read(
-        source,
-        result.map_err(|error| {
-            if error.code == ErrorCode::PermissionDenied && error.hint.is_none() {
-                error.with_hint(grant())
-            } else {
-                error
-            }
-        }),
-    )
+    coverage.read(source, result.map_err(|error| permission_hint(error, grant)))
 }
 
 /// A catalog read also records whether it returned any rows.
@@ -612,3 +608,19 @@ pub const CPU_HISTORY: Source = Source {
     reads: culprit_model::key!("provider.mssql.source.cpu_history"),
     delivers: &[],
 };
+
+#[cfg(test)]
+mod permission_tests {
+    use super::*;
+    #[test]
+    fn permission_guidance_is_lazy_and_preserves_a_more_specific_denial() {
+        let denial = || Error::new(ErrorCode::PermissionDenied, "denied");
+        let generic = permission_hint(denial(), || "generic");
+        assert_eq!(generic.hint.as_deref(), Some("generic"));
+        let never = || -> &'static str { panic!("unexpected grant generation") };
+        let specific = permission_hint(denial().with_hint("specific"), never);
+        assert_eq!(specific.hint.as_deref(), Some("specific"));
+        let failure = permission_hint(Error::new(ErrorCode::QueryFailed, "failure"), never);
+        assert_eq!(failure.hint, None);
+    }
+}

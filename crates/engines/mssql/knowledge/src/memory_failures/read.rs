@@ -1,6 +1,6 @@
 use super::*;
 use crate::row::{NativeRow, integer, invalid_data, optional_signed_integer, optional_text, signed_integer, text};
-use culprit_model::{Error, ErrorCode};
+use culprit_model::Error;
 
 pub const NATIVE_OBJECT: &str = "sys.dm_os_out_of_memory_events";
 pub const PLATFORM_SQL: &str = "SELECT /* culprit */ CAST(SERVERPROPERTY('EngineEdition') AS int) AS edition";
@@ -92,8 +92,8 @@ pub fn history_sql() -> String {
 }
 
 pub fn qualify_read_error(error: Error) -> Error {
-    if error.code == ErrorCode::PermissionDenied && error.detail.is_none() {
-        error.with_hint(culprit_model::message!("provider.mssql.memory_failures.permissions"))
+    if error.detail.is_none() {
+        crate::sources::permission_hint(error, || culprit_model::message!("provider.mssql.memory_failures.permissions"))
     } else {
         error
     }
