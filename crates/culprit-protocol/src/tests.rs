@@ -656,6 +656,7 @@ fn export_protocol_declarations() {
     blocking::output::OutputBlockingCase::<()>::export(&config).unwrap();
     blocking::output::OutputBlockingEvidence::<()>::export(&config).unwrap();
     reports::blocking::OutputBlockingReport::<()>::export(&config).unwrap();
+    reports::blocking::MetadataQueueReport::<(), ()>::export(&config).unwrap();
 }
 
 #[test]

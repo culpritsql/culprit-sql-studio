@@ -1,6 +1,7 @@
 //! Bind the native lock enum to the portable queue proof. Ticket-only metadata stays with its own owner.
 use super::{Deserialize, Serialize, TS};
 use crate::telemetry::{ActivityFrameEvidence, MetadataLockContextReceipt};
+use culprit_checks::views::focused_blocking::metadata_queue::{QueueResource, QueueTarget};
 use culprit_model::Result;
 use culprit_mssql::activity::locks::MssqlObjectLockResource;
 use culprit_mysql_knowledge::metadata_locks::queue::{self, MetadataQueueCandidate};
@@ -58,6 +59,19 @@ pub fn metadata_queue(frame: &ActivityFrameEvidence<'_>) -> Result<MetadataQueue
         point.index,
         point.scope_id,
     )
+}
+
+impl QueueResource for MetadataQueueResource {
+    fn target(&self) -> QueueTarget<'_> {
+        match self {
+            Self::PostgresRelation(tag) => {
+                QueueTarget::Relation { database: &tag.database_oid, relation: &tag.relation_oid }
+            }
+            Self::MssqlObject(tag) => {
+                QueueTarget::Object { database: tag.database_id, object: &tag.associated_entity_id }
+            }
+        }
+    }
 }
 
 impl MetadataQueueResource {

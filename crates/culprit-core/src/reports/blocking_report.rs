@@ -4,7 +4,6 @@ use crate::Blocking;
 use culprit_model::coverage::SourceState;
 use culprit_model::i18n::ReportText;
 use culprit_model::identity::{BlockingRequestState, FocusedRequestBinding, FocusedRequestMembership};
-use culprit_model::reports::blocking_explanations::MetadataQueueExplanation;
 use culprit_protocol::maintenance::MaintenanceReport;
 use culprit_protocol::{
     BlockingObservation, DiagnosticEvidenceRef, NativeReadContext, activity::BlockingClosureDescription,
@@ -44,17 +43,10 @@ pub struct BlockingReport {
     pub verify: ReportText,
 }
 
-/// The native proof and its wording remain separate from the general blocking graph and from current action authority.
-#[derive(Serialize, Deserialize, TS, Clone, Debug)]
-#[ts(export)]
-#[derive(culprit_model::EngineOwners)]
-pub struct MetadataQueueReport {
-    pub evidence: crate::blocking::MetadataQueueEvidence,
-    pub summary: String,
-    pub explanations: Vec<MetadataQueueExplanation>,
-    pub limitations: Vec<ReportText>,
-}
-
+pub type MetadataQueueReport = culprit_protocol::reports::blocking::MetadataQueueReport<
+    crate::blocking::MetadataQueueResource,
+    culprit_mysql_knowledge::metadata_locks::queue::MetadataQueueCandidate,
+>;
 pub type OutputBlockingReport = culprit_protocol::reports::blocking::OutputBlockingReport<
     culprit_postgres_knowledge::secondary_recovery::PostgresRelationLockTag,
 >;

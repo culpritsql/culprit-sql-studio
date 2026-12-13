@@ -1,5 +1,9 @@
 //! Presentation of the existing native Activity/graph evidence, without another blocking classifier.
 
+use crate::{BlockingReport, telemetry::*};
+use culprit_checks::views::focused_blocking::{metadata_queue, output_retention};
+use culprit_model::{EngineId, ResolvedEngine, Result, Roster, locate_error, t};
+use culprit_model::{coverage::SourceState, engine_access::EngineAccess};
 use culprit_model::{
     error_detail::CollectionStop,
     identity::{BlockingRequestState, FocusedRequestBinding, FocusedRequestMembership},
@@ -12,11 +16,6 @@ use culprit_protocol::{
     ActivitySnapshotDescription, ActivityWaitOwner, BlockingObservation, TransactionWaitOwner,
     activity::BlockingClosureStatus,
 };
-mod metadata_queue;
-use crate::{BlockingReport, telemetry::*};
-use culprit_checks::views::focused_blocking::output_retention;
-use culprit_model::{EngineId, ResolvedEngine, Result, Roster, locate_error, t};
-use culprit_model::{coverage::SourceState, engine_access::EngineAccess};
 
 pub fn explain_in(
     source: &CollectionDescription,
@@ -118,7 +117,7 @@ fn explain_with(
     let relationships = relationships_from(&observations)?;
     let blocking = crate::blocking::analyze_activity_in(&frame, owner)?.map(Box::new);
     let maintenance = super::maintenance::explain_in(source, rows, read_complete, owner)?;
-    let metadata_queue = metadata_queue::explain(&frame)?;
+    let metadata_queue = metadata_queue::report(crate::blocking::metadata_queue(&frame)?);
     let output_retention = output_retention::report(crate::blocking::output_blocking_in(&frame, owner)?);
     let mut limitations = vec![
         ReportText::from(message!("view.blocking.limit.point")),
