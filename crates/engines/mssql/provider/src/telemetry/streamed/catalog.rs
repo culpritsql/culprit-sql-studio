@@ -10,7 +10,8 @@ use culprit_mssql_knowledge::catalog::capture::{CatalogHeader, CatalogRead, Cata
 use culprit_mssql_knowledge::database_identity::acquisition::DatabaseAcquisition;
 use culprit_mssql_knowledge::database_identity::profile;
 use culprit_protocol::{CollectionBudget, CollectionStop, SourcePartition, SourceShutdown};
-use culprit_read::{NativePagedCapture, ReadBatch, SnapshotRecheck, SnapshotScope};
+use culprit_protocol::{SnapshotRecheck, SnapshotScope};
+use culprit_read::{NativePagedCapture, ReadBatch};
 use std::{convert::Infallible, sync::Arc};
 
 const CATALOG_READER_QUERIES: u32 = 12;

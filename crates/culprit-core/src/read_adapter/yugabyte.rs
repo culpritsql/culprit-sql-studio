@@ -208,7 +208,7 @@ impl<R> PageBinding<R> for YugabyteOperationalBinding
 where
     R: NativePagedCapture<
             Header = OperationalHeader,
-            Row = culprit_read::SnapshotRecord<OperationalRow>,
+            Row = culprit_protocol::SnapshotRecord<OperationalRow>,
             Settings = Infallible,
             Work = ClientReadMetrics,
         >,
@@ -228,7 +228,7 @@ where
     }
     fn record(
         &self,
-        row: &culprit_read::SnapshotRecord<OperationalRow>,
+        row: &culprit_protocol::SnapshotRecord<OperationalRow>,
         _: &OperationalHeader,
         _: &CollectionDescription,
     ) -> Result<SnapshotRecord> {

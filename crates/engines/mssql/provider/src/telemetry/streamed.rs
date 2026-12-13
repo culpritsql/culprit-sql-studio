@@ -19,7 +19,8 @@ use culprit_mssql_knowledge::{
     source_read::logical::{LogicalFocus, LogicalHeader, LogicalRead, LogicalRow},
 };
 use culprit_protocol::{CollectionBudget, CollectionStop, NativeSourceReadScope, SourcePartition, SourceShutdown};
-use culprit_read::{NativePagedCapture, NativeProfileGuard, ReadBatch, SnapshotRecheck, SnapshotScope};
+use culprit_protocol::{SnapshotRecheck, SnapshotScope};
+use culprit_read::{NativePagedCapture, NativeProfileGuard, ReadBatch};
 use std::{convert::Infallible, sync::Arc};
 
 enum Authority {

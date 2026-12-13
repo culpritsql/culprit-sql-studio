@@ -14,7 +14,8 @@ use culprit_mssql_knowledge::{
     },
 };
 use culprit_protocol::{CollectionBudget, CollectionStop, SourcePartition, SourceShutdown};
-use culprit_read::{NativePagedCapture, NativeProfileGuard, ReadBatch, SnapshotRecheck, SnapshotScope};
+use culprit_protocol::{SnapshotRecheck, SnapshotScope};
+use culprit_read::{NativePagedCapture, NativeProfileGuard, ReadBatch};
 use std::{convert::Infallible, sync::Arc};
 
 /// Cache plans carry a row-level database and role witness. Grant statistics are observed on an Azure primary,
