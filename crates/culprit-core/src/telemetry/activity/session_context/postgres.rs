@@ -44,7 +44,7 @@ impl PostgresSessionContext {
         if idle { SessionLifecycle::Idle } else { SessionLifecycle::Running }
     }
     pub fn is_client_backend(&self) -> bool {
-        self.backend_type.as_deref() == Some("client backend")
+        culprit_postgres_knowledge::family::activity_point::is_client_backend(self.backend_type.as_deref())
     }
     pub(super) fn is_valid_for(&self, context: &ActivitySessionContext, key: &ActivityKey, idle: bool) -> bool {
         culprit_postgres_knowledge::family::activity_point::valid_backend(

@@ -1,16 +1,17 @@
-use super::{
-    ActivityFrameRow, ActivityObservation, ActivitySessionContext, ActivityWait, CollectionDescription,
-    MAX_MAINTENANCE_ENTRIES, MAX_MAINTENANCE_REFERENCES_PER_ENTRY, MaintenanceDirection, MaintenanceRelationIssue,
-    MaintenanceReport, Result, SourceObservation, TelemetryRecord, explain_in, t,
-};
+use super::{ActivityFrameRow, CollectionDescription, MaintenanceReport, Result, explain_in};
+use crate::telemetry::{ActivityObservation, ActivitySessionContext, ActivityWait, SourceObservation, TelemetryRecord};
 use culprit_model::MeasurementScope;
 use culprit_model::coverage::SourceState;
+use culprit_model::t;
 use culprit_model::{
     ActivityKey, ActivityScopeBasis, CaptureIdentity, CaptureRevision, NativeActivityIdentity,
     coverage::StateSourceCoverage,
     identity::{NativeIdentity, SessionLifecycle},
     plan::{DefinitionPayload, PayloadUnavailable, digest},
     time::SourceContinuity,
+};
+use culprit_protocol::maintenance::{
+    MAX_MAINTENANCE_ENTRIES, MAX_MAINTENANCE_REFERENCES_PER_ENTRY, MaintenanceDirection, MaintenanceRelationIssue,
 };
 use culprit_protocol::{
     ActivityBlockingStatus, ActivityPopulation, ActivitySnapshotDescription, ActivityWaitOwner, CollectionTarget,
@@ -191,6 +192,27 @@ fn multiple_current_requests_on_a_blocking_session_remain_competing_context() {
     assert_eq!(entry.competing_requests[0].activity, peer.key);
     assert!(entry.issues.contains(&MaintenanceRelationIssue::MultipleOwnerRequests));
     assert!(entry.explanation.contains(&t!("view.maintenance.entry.competing", count = "1")));
+}
+
+#[test]
+fn competing_requests_keep_source_order_and_total_beyond_the_reference_limit() {
+    let count = MAX_MAINTENANCE_REFERENCES_PER_ENTRY + 3;
+    let mut observations = vec![current("57", "ALTER INDEX ix ON dbo.orders REBUILD")];
+    observations.extend((1..=count).rev().map(|n| {
+        let mut peer = current("57", "SELECT id FROM dbo.orders");
+        peer.key.request = Some(NativeActivityIdentity { id: n.to_string(), generation: format!("peer-{n}") });
+        peer.statement_identity = Some(NativeIdentity::new(format!("statement-peer-{n}")));
+        peer
+    }));
+    let result = report(&frame(observations.len()), &observations, true).unwrap();
+    let entry = &result.entries[0];
+    assert_eq!(entry.competing_request_count, count as u32);
+    assert_eq!(entry.competing_requests.len(), MAX_MAINTENANCE_REFERENCES_PER_ENTRY);
+    assert!(entry.issues.contains(&MaintenanceRelationIssue::ReferencesLimited));
+    for (reference, peer) in entry.competing_requests.iter().zip(&observations[1..]) {
+        assert_eq!(reference.activity, peer.key);
+        assert_eq!(reference.statement, peer.statement_identity);
+    }
 }
 
 fn mars_peer_with_lifecycle(original: &ActivityObservation, lifecycle: SessionLifecycle) -> ActivityObservation {

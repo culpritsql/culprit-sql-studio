@@ -1,0 +1,313 @@
+//! Group only a consistent session across all its current requests, using one original activity census.
+use super::{ActivityRead, ClientReports};
+use culprit_model::{format, t};
+use culprit_protocol::activity::ActivityFrameEntry;
+use culprit_protocol::reports::session_census_report::{
+    RecentClientDisposition, SessionCensusClientGroup, SessionCensusClientGroups, SessionCensusField as Field,
+    SessionClientDatabase, SessionClientGroupKey,
+};
+use std::collections::BTreeMap;
+
+pub const MAX_PRESENTED_CLIENT_GROUPS: usize = 64;
+mod recent;
+
+/// Source-owned recency and connection details are optional. Missing evidence is never an observed zero.
+pub struct RecentPolicy<R> {
+    pub window_ms: u32,
+    pub reported_label_policy: &'static str,
+    pub combine: fn(R, R) -> Option<R>,
+    pub disposition: fn(&R) -> RecentClientDisposition,
+    pub append_fields: fn(&mut Vec<Field>, &[&R]),
+}
+
+pub struct ClientObservation<'a, R> {
+    pub facts: SessionFacts<'a>,
+    pub recent: Option<R>,
+}
+
+struct ClientSession<'a, R> {
+    facts: SessionFacts<'a>,
+    requests: u32,
+    recent: Option<R>,
+}
+
+#[derive(PartialEq, Eq)]
+pub struct SessionFacts<'a> {
+    pub key: SessionClientGroupKey,
+    pub times: SessionTimes<'a>,
+    pub elapsed_ms: Option<&'a str>,
+    pub logical_reads: Option<&'a str>,
+    pub writes: Option<&'a str>,
+}
+
+#[derive(PartialEq, Eq, Clone, Copy)]
+pub enum SessionTimes<'a> {
+    OffsetFree { login: &'a str, last_end: Option<&'a str> },
+    BackendUtc { started: &'a str },
+    Unavailable,
+}
+
+struct Group<'source, 'session, R> {
+    sessions: Vec<&'session ClientSession<'source, R>>,
+    requests: u32,
+}
+
+pub fn explain<'a, Row: ActivityFrameEntry + 'a, R>(
+    frame: &ActivityRead<'_, 'a, Row>,
+    project: impl Fn(&'a Row) -> Option<ClientObservation<'a, R>>,
+    policy: RecentPolicy<R>,
+) -> culprit_model::Result<ClientReports> {
+    let identities = frame.index.by_session();
+    let observed = identities.len() as u32;
+    let verified = frame.qualified && frame.read_complete;
+    let sessions = if verified {
+        identities
+            .iter()
+            .filter(|(identity, _)| frame.index.has_session_generation_authority(identity))
+            .filter_map(|(_, rows)| consistent_session(rows, &project, &policy))
+            .collect::<Vec<_>>()
+    } else {
+        Vec::new()
+    };
+    Ok(ClientReports {
+        captured: captured(verified, &sessions, observed),
+        recent: recent::explain(frame, &sessions, observed, &policy)?,
+    })
+}
+
+fn consistent_session<'a, Row: ActivityFrameEntry + 'a, R>(
+    rows: &[&'a Row],
+    project: &impl Fn(&'a Row) -> Option<ClientObservation<'a, R>>,
+    policy: &RecentPolicy<R>,
+) -> Option<ClientSession<'a, R>> {
+    let (&first, peers) = rows.split_first()?;
+    let ClientObservation { facts, mut recent } = project(first)?;
+    let mut requests = u32::from(first.activity_key().request.is_some());
+    for &peer in peers {
+        let candidate = project(peer)?;
+        if candidate.facts != facts {
+            return None;
+        }
+        recent = recent.zip(candidate.recent).and_then(|(left, right)| (policy.combine)(left, right));
+        requests += u32::from(peer.activity_key().request.is_some());
+    }
+    Some(ClientSession { facts, requests, recent })
+}
+
+fn groups<'source: 'session, 'session, R: 'session>(
+    sessions: impl IntoIterator<Item = &'session ClientSession<'source, R>>,
+) -> BTreeMap<&'session SessionClientGroupKey, Group<'source, 'session, R>> {
+    let mut groups = BTreeMap::new();
+    for session in sessions {
+        let group = groups.entry(&session.facts.key).or_insert_with(|| Group { sessions: Vec::new(), requests: 0 });
+        group.sessions.push(session);
+        group.requests += session.requests;
+    }
+    groups
+}
+
+fn captured<R>(verified: bool, sessions: &[ClientSession<'_, R>], observed: u32) -> SessionCensusClientGroups {
+    let groups = groups(sessions);
+    let grouped_sessions = groups.values().map(|group| group.sessions.len() as u32).sum::<u32>();
+    let grouped_requests = groups.values().map(|group| group.requests).sum::<u32>();
+    let ungrouped_sessions = observed - grouped_sessions;
+    let available_groups = groups.len() as u32;
+    let entries_limited = groups.len() > MAX_PRESENTED_CLIENT_GROUPS;
+    let mut limitations = vec![
+        t!("view.session_census.groups.limit.population"),
+        t!("view.session_census.groups.limit.participants"),
+        t!("view.session_census.limit.point"),
+        t!("view.session_census.limit.database_ids"),
+        t!("view.session_census.limit.client"),
+        t!("view.session_census.groups.limit.lifetimes"),
+        t!("view.session_census.groups.limit.consistency"),
+    ];
+    if !verified {
+        limitations.push(t!("view.session_census.groups.limit.unverified"));
+    }
+    if entries_limited {
+        limitations.push(t!(
+            "view.session_census.groups.limit.presentation",
+            presented = format::digits(MAX_PRESENTED_CLIENT_GROUPS.to_string()),
+            available = format::digits(available_groups.to_string())
+        ));
+    }
+    SessionCensusClientGroups {
+        title: t!("view.session_census.groups.title"),
+        summary: t!(
+            "view.session_census.groups.summary",
+            sessions = grouped_sessions,
+            requests = grouped_requests,
+            groups = available_groups,
+            ungrouped = ungrouped_sessions
+        ),
+        limitations,
+        grouped_sessions,
+        ungrouped_sessions,
+        available_groups,
+        entries_limited,
+        entries: groups
+            .into_iter()
+            .take(MAX_PRESENTED_CLIENT_GROUPS)
+            .map(|(key, group)| entry(key, group, None))
+            .collect(),
+    }
+}
+
+fn entry<R>(
+    key: &SessionClientGroupKey,
+    group: Group<'_, '_, R>,
+    policy: Option<&RecentPolicy<R>>,
+) -> SessionCensusClientGroup {
+    let mut limitations = if group.sessions.iter().any(|session| {
+        session.facts.elapsed_ms.is_some_and(|value| value.parse::<i32>().is_ok_and(|native| native < 0))
+    }) {
+        vec![t!("view.session_census.groups.limit.elapsed")]
+    } else {
+        Vec::new()
+    };
+    match &key.database {
+        SessionClientDatabase::Backend { .. } => limitations.push(t!("view.session_census.groups.limit.backend")),
+        SessionClientDatabase::CurrentDefault { .. } => {
+            limitations.push(t!("view.session_census.groups.limit.default_schema"))
+        }
+        SessionClientDatabase::CurrentSession { .. } => (),
+    }
+    let observed_sessions = group.sessions.len() as u32;
+    let mut fields = vec![
+        Field::text(
+            "session_database_id",
+            t!("view.session_census.field.session_database_id"),
+            key.database.native_id().map(str::to_owned),
+        ),
+        Field::text(
+            "session_database_name",
+            t!("view.session_census.field.session_database_name"),
+            key.database.name().map(str::to_owned),
+        ),
+        Field::text("host", t!("view.session_census.field.host"), key.host.clone()),
+        Field::text("application", t!("view.session_census.field.application"), key.application.clone()),
+        Field::text("library", t!("view.session_census.field.library"), key.library.clone()),
+        Field::number(
+            "observed_sessions",
+            t!("view.session_census.groups.field.sessions"),
+            Some(&observed_sessions.to_string()),
+        ),
+        Field::number(
+            "observed_requests",
+            t!("view.session_census.groups.field.requests"),
+            Some(&group.requests.to_string()),
+        ),
+        Field::text(
+            "database_basis",
+            t!("view.session_census.groups.field.database_basis"),
+            Some(match &key.database {
+                SessionClientDatabase::CurrentSession { .. } => {
+                    t!("view.session_census.groups.database.current_session")
+                }
+                SessionClientDatabase::Backend { .. } => t!("view.session_census.groups.database.backend"),
+                SessionClientDatabase::CurrentDefault { .. } => {
+                    t!("view.session_census.groups.database.current_default")
+                }
+            }),
+        ),
+    ];
+    fields.extend(time_fields(&group.sessions));
+    fields.extend([
+        Field::total(
+            "session_logical_reads",
+            t!("view.session_census.groups.field.logical_reads"),
+            group.sessions.iter().map(|session| session.facts.logical_reads),
+        ),
+        Field::total(
+            "session_writes",
+            t!("view.session_census.groups.field.writes"),
+            group.sessions.iter().map(|session| session.facts.writes),
+        ),
+        Field::total(
+            "session_age_ms",
+            t!("view.session_census.groups.field.elapsed"),
+            group.sessions.iter().map(|session| session.facts.elapsed_ms),
+        ),
+    ]);
+    if let Some(policy) = policy {
+        let details = group.sessions.iter().filter_map(|session| session.recent.as_ref()).collect::<Vec<_>>();
+        (policy.append_fields)(&mut fields, &details);
+    }
+    SessionCensusClientGroup {
+        key: key.clone(),
+        observed_sessions,
+        observed_requests: group.requests,
+        limitations,
+        fields,
+    }
+}
+
+/// A partial set of session clocks cannot establish the earliest or latest time for the group.
+fn complete_time<'a>(
+    mut values: impl Iterator<Item = Option<&'a str>>,
+    select: impl Fn(&'a str, &'a str) -> &'a str,
+) -> Option<String> {
+    let first = values.next()??;
+    values.try_fold(first, |current, next| Some(select(current, next?))).map(str::to_owned)
+}
+
+fn time_fields<R>(sessions: &[&ClientSession<'_, R>]) -> Vec<Field> {
+    match sessions.first().map(|session| session.facts.times) {
+        Some(SessionTimes::OffsetFree { .. }) => {
+            let login = complete_time(
+                sessions.iter().map(|session| match session.facts.times {
+                    SessionTimes::OffsetFree { login, .. } => Some(login),
+                    _ => None,
+                }),
+                std::cmp::min,
+            );
+            let end = complete_time(
+                sessions.iter().map(|session| match session.facts.times {
+                    SessionTimes::OffsetFree { last_end, .. } => last_end,
+                    _ => None,
+                }),
+                std::cmp::max,
+            );
+            vec![
+                Field::text("earliest_login", t!("view.session_census.groups.field.earliest_login"), login),
+                Field::text("latest_end", t!("view.session_census.groups.field.latest_end"), end),
+            ]
+        }
+        Some(SessionTimes::BackendUtc { .. }) => {
+            let started = complete_time(
+                sessions.iter().map(|session| match session.facts.times {
+                    SessionTimes::BackendUtc { started } => Some(started),
+                    _ => None,
+                }),
+                std::cmp::min,
+            );
+            vec![Field::text(
+                "earliest_backend_start_utc",
+                t!("view.session_census.groups.field.backend_start"),
+                started,
+            )]
+        }
+        _ => Vec::new(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::complete_time;
+    use std::cmp::{max, min};
+
+    #[test]
+    fn one_missing_clock_withholds_both_extremes_in_either_session_order() {
+        let earliest = Some("2025-01-03T07:00:00Z");
+        let latest = Some("2025-01-03T07:00:01Z");
+        for values in [[earliest, latest], [latest, earliest]] {
+            assert_eq!(complete_time(values.into_iter(), min).as_deref(), earliest);
+            assert_eq!(complete_time(values.into_iter(), max).as_deref(), latest);
+        }
+        for values in [[earliest, None], [None, latest]] {
+            assert!(complete_time(values.into_iter(), min).is_none());
+            assert!(complete_time(values.into_iter(), max).is_none());
+        }
+    }
+}
