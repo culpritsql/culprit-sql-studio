@@ -1,13 +1,12 @@
 //! A retained recovery row binds a native endpoint pair to one authenticated request.
 use super::{
     ActivityObservation, ActivityRequestFocus, CollectionDescription, ReadableSecondaryRecoveryAnswer, Result,
-    SnapshotCaptureHeader, SnapshotDataset, SourceObservation, SourceReadFocus, SourceReadQuestion,
-    StateSnapshotDescription, TelemetryRecord,
+    SnapshotCaptureHeader, SnapshotDataset, SourceObservation, SourceReadFocus, SourceReadQuestion, TelemetryRecord,
 };
 use crate::facts::EngineFact;
 use culprit_model::{
     coverage::StateSourceCoverage, error_detail::CollectionStop, identity::FocusedRequestMembership,
-    native_counters::NativeCounterSet, replication::NativeReplicationSample, time::SourceContinuity,
+    native_counters::NativeCounterSet, replication::NativeReplicationSample,
 };
 use culprit_postgres_knowledge::secondary_recovery::{self as postgres, RecoveryConflictChange};
 use culprit_protocol::{SourcePartition, secondary_recovery::RecoveryWindow};
@@ -87,24 +86,8 @@ pub fn recovery_source_read(
     let source = culprit_protocol::READABLE_SECONDARY_RECOVERY_SOURCE.to_owned();
     // Selected endpoints are not an exhaustive process population or an absence/recovery verdict.
     let coverage = StateSourceCoverage::observed(source.clone(), 1, false);
-    let description = CollectionDescription {
-        target: context.target.clone(),
-        partition: SourcePartition::Target,
-        source: source.clone(),
-        continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::source_read(
-            StateSnapshotDescription {
-                dataset: SnapshotDataset::ReadableSecondaryRecovery,
-                observed_from: context.observed_from.clone(),
-                observed_until: context.observed_until.clone(),
-                records: 1,
-                sources: vec![coverage],
-            },
-            SourceReadQuestion::ReadableSecondaryRecovery,
-            focus.key()?,
-            Box::new(context.clone()),
-        ),
-    };
+    let description =
+        focus.snapshot_description(SourceReadQuestion::ReadableSecondaryRecovery, context.clone(), coverage)?;
     if !description.matches_recovery(&window) {
         return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
     }

@@ -130,6 +130,24 @@ pub struct TaskSpaceRead {
     pub error_code: Option<culprit_model::ErrorCode>,
 }
 
+impl TaskSpaceRead {
+    pub fn coverage(&self) -> Result<culprit_model::StateSourceCoverage> {
+        let source = crate::read_sources::activity::TASK_SPACE.id;
+        let snapshot = &self.snapshot;
+        if snapshot.source != source
+            || !snapshot.is_valid()
+            || snapshot.observed_from != self.context.observed_from
+            || snapshot.observed_until != self.context.observed_until
+        {
+            return Err(crate::row::invalid_data());
+        }
+        let count = u32::try_from(snapshot.observations.len()).map_err(|_| crate::row::invalid_data())?;
+        let mut coverage = culprit_model::StateSourceCoverage::observed(source.into(), count, self.complete_scope);
+        coverage.error_code = self.error_code;
+        Ok(coverage)
+    }
+}
+
 impl<Request> TaskSpaceObservation<Request> {
     pub fn map_request<Bound>(self, bind: impl FnOnce(Request) -> Bound) -> TaskSpaceObservation<Bound> {
         TaskSpaceObservation {

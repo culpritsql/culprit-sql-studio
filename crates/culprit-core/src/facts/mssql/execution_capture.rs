@@ -1,22 +1,16 @@
 //! Reattach the exact admitted activity and source-read receipt to the native execution profile.
 
-use crate::telemetry::NativeDataset;
 use culprit_mssql::resources::session_read::qualification::SourceReadMetrics;
-use culprit_mssql_portable::capture::{MssqlDataset, MssqlQuestion};
+use culprit_mssql_portable::capture::MssqlQuestion;
 
 use super::MssqlFact;
 use crate::{
-    Observation,
     read_adapter::{BoundFrozenReader, FrozenObservation, FrozenSource},
     telemetry::*,
 };
 use culprit_model::error::Result;
-use culprit_model::{
-    error_detail::CollectionStop,
-    time::{ObservationBounds, SourceContinuity},
-};
+use culprit_model::{error_detail::CollectionStop, time::ObservationBounds};
 use culprit_mssql::request_work::execution_profile::{NativeExecutionFocus, NativeExecutionPoint};
-use culprit_protocol::SourcePartition;
 
 fn invalid() -> culprit_model::error::Error {
     CollectionStop::InvalidPage.error()
@@ -49,36 +43,17 @@ fn bind_execution_read(point: Box<NativeExecutionPoint>, request: &CollectionReq
         return Err(CollectionStop::SourceChanged.error());
     }
     let point = point.bind_original(participant)?;
-    let key = point.key()?;
-    let context = point.context.clone();
-    let source = crate::source_id::CURRENT_EXECUTION_PROFILE;
-    let description = CollectionDescription {
-        target: context.target.clone(),
-        partition: SourcePartition::Target,
-        source: source.into(),
-        continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::source_read(
-            StateSnapshotDescription {
-                dataset: SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CurrentExecutionProfile)),
-                observed_from: context.observed_from.clone(),
-                observed_until: context.observed_until.clone(),
-                records: 1,
-                sources: vec![culprit_mssql::request_work::execution_profile::observed_coverage()],
-            },
-            focus.question,
-            focus.key()?,
-            Box::new(context),
-        ),
-    };
+    let description = focus.snapshot_description(
+        SourceReadQuestion::Mssql(MssqlQuestion::CurrentExecutionProfile),
+        point.context.clone(),
+        culprit_mssql::request_work::execution_profile::observed_coverage(),
+    )?;
     if let Err(mismatch) = description.matches_request(request) {
         return Err(CollectionStop::SourceChanged.error().with_diagnostic_from(&mismatch));
     }
-    let record = TelemetryRecord::Operational(Observation::engine_sample(
-        source,
-        key,
-        MssqlFact::MssqlCurrentExecutionProfile(point).into(),
-    ));
-    Ok(FrozenObservation { description, records: vec![record] })
+    let record =
+        super::operational_capture::native_sample(&description.source, MssqlFact::MssqlCurrentExecutionProfile(point))?;
+    Ok(FrozenObservation { description, records: vec![TelemetryRecord::Operational(record)] })
 }
 
 pub fn bind_execution_capture(

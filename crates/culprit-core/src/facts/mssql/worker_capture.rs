@@ -1,19 +1,16 @@
 //! Attach the admitted worker question to a settled native task and request population.
 
-use crate::telemetry::NativeDataset;
 use culprit_mssql::resources::session_read::qualification::SourceReadMetrics;
-use culprit_mssql_portable::capture::{MssqlDataset, MssqlQuestion};
+use culprit_mssql_portable::capture::MssqlQuestion;
 
 use super::{MssqlFact, bind_activity_point};
 use crate::{
-    Observation,
     read_adapter::{BoundFrozenReader, FrozenObservation, FrozenSource},
     telemetry::*,
 };
 use culprit_model::error::Result;
-use culprit_model::{coverage::StateSourceCoverage, error_detail::CollectionStop, time::SourceContinuity};
+use culprit_model::error_detail::CollectionStop;
 use culprit_mssql::request_work::workers::{NativeWorkerStarvationPoint, WorkerReadScope};
-use culprit_protocol::SourcePartition;
 
 fn invalid() -> culprit_model::error::Error {
     CollectionStop::InvalidPage.error()
@@ -36,39 +33,21 @@ pub fn worker_request(request: &CollectionRequest) -> Result<WorkerReadScope> {
 }
 
 fn bind_worker_read(point: NativeWorkerStarvationPoint, request: &CollectionRequest) -> Result<FrozenObservation> {
-    let source = crate::source_id::WORKER_QUEUE;
     let CollectionSelection::SourceRead { focus, execution } = &request.selection else { return Err(invalid()) };
     if !execution.matches_context(&point.context) {
         return Err(CollectionStop::SourceChanged.error());
     }
     let point = point.map_requests(bind_activity_point);
-    let complete = point.is_complete_scope();
-    let key = point.key()?;
-    let context = point.context.clone();
-    let description = CollectionDescription {
-        target: context.target.clone(),
-        partition: SourcePartition::Target,
-        source: source.into(),
-        continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::source_read(
-            StateSnapshotDescription {
-                dataset: SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::WorkerStarvation)),
-                observed_from: context.observed_from.clone(),
-                observed_until: context.observed_until.clone(),
-                records: 1,
-                sources: vec![StateSourceCoverage::observed(source.into(), 1, complete)],
-            },
-            focus.question,
-            focus.key()?,
-            Box::new(context),
-        ),
-    };
-    let records = vec![TelemetryRecord::Operational(Observation::engine_sample(
-        source,
-        key,
-        MssqlFact::MssqlWorkerStarvation(Box::new(point)).into(),
-    ))];
-    Ok(FrozenObservation { description, records })
+    let description = focus.snapshot_description(
+        SourceReadQuestion::Mssql(MssqlQuestion::WorkerStarvation),
+        point.context.clone(),
+        point.coverage(),
+    )?;
+    let record = super::operational_capture::native_sample(
+        &description.source,
+        MssqlFact::MssqlWorkerStarvation(Box::new(point)),
+    )?;
+    Ok(FrozenObservation { description, records: vec![TelemetryRecord::Operational(record)] })
 }
 
 pub fn bind_worker_capture(

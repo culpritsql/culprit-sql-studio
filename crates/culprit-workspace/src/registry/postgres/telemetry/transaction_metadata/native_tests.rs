@@ -149,7 +149,18 @@ async fn capture_phase(fixture: &mut MaintenanceFixture, phase: &Phase) -> Box<C
     assert!(queries <= budget.max_queries);
     fixture.completed_transaction_probe(shutdown);
     let bind_caches = |read: &inspection::cache::Reading| {
-        read.caches.iter().cloned().map(culprit_core::facts::postgres::bind_backend_cache).collect::<Vec<_>>()
+        read.caches
+            .iter()
+            .map(|cache| {
+                let bound = cache.clone().map_actor(culprit_core::telemetry::family_activity::bind_locked_point);
+                assert_eq!(bound.backend_id, cache.backend_id);
+                assert_eq!(bound.transaction_started_at, cache.transaction_started_at);
+                assert_eq!(bound.cached_subxids, cache.cached_subxids);
+                assert_eq!(bound.overflowed, cache.overflowed);
+                assert_eq!(bound.actor.key, cache.actor.key);
+                bound
+            })
+            .collect::<Vec<_>>()
     };
     let receipt = serde_json::json!({
         "phase":phase.name,"native_focus":phase.focus,"native_partial_focus":phase.partial_focus,

@@ -226,6 +226,33 @@ fn result(
     };
     (source, capture, rows)
 }
+#[test]
+fn an_empty_native_result_cannot_be_relabelled_by_an_unrelated_focus_or_owner() {
+    let fixture = fixture(false);
+    let (source, _, _) = result(&fixture, Vec::new(), culprit_model::SourceState::Partial);
+    let context = source.observation.execution_context().unwrap().clone();
+    let coverage = StateSourceCoverage::observed(crate::source_id::TASK_SPACE.into(), 0, false);
+    let question = SourceReadQuestion::Mssql(MssqlQuestion::TemporarySpaceContributors);
+    let bind = |native, context| fixture.focus.snapshot_description(native, context, coverage.clone());
+    assert_eq!(bind(question, context.clone()).unwrap(), source);
+    assert!(bind(SourceReadQuestion::Mssql(MssqlQuestion::CurrentExecutionProfile), context.clone()).is_err());
+    let mut reversed = context.clone();
+    reversed.observed_from = "2020-01-01T12:00:04Z".into();
+    assert!(bind(question, reversed).is_err());
+    let foreign = NativeReadContext {
+        target: DatabaseIdentity::server(
+            culprit_portable_roster::engine_ids::MSSQL,
+            "other",
+            "owned.invalid",
+            1433,
+            None,
+        )
+        .into(),
+        ..context
+    };
+    assert!(bind(question, foreign).is_err());
+}
+
 fn answer(
     fixture: &Fixture,
     tasks: Vec<TaskSpaceObservation>,
