@@ -11,7 +11,7 @@ test("an archive-only user saves typed roles and investigates published original
   await expect(page.locator(".side-connections")).toHaveCount(0);
   const welcome = page.locator(".archives .workspace-welcome");
   await expect(welcome.getByRole("heading", { name: english["ui.archives.welcome.heading"] })).toBeVisible();
-  await expect(welcome.getByText(english["ui.archives.welcome.storage"])).toBeVisible();
+  await expect(welcome.getByText("Azure Blob Storage or Amazon S3", { exact: true })).toBeVisible();
   await page.screenshot({ path: info.outputPath("archives-landing.png") });
   const addArchive = welcome.getByRole("button", { name: english["ui.archives.add"], exact: true });
   await addArchive.focus();
@@ -185,6 +185,21 @@ test("cancel during pending registration dispatches no archive read and does not
   await assertNoNativeArchiveWork(page);
 });
 
+test("the archive welcome page and editors agree on installed adapters", async ({ page }) => {
+  await installArchiveApi(page, { saved: false, readers: [["clickhouse", "unknown-reader"], ["s3"]] });
+  await openArchives(page);
+  const welcome = page.locator(".archives .workspace-welcome");
+  await expect(welcome.getByText(english["ui.archives.clickhouse"], { exact: true })).toBeVisible();
+  await expect(welcome.getByText(english["ui.archives.s3"], { exact: true })).toBeVisible();
+  await expect(welcome).not.toContainText(english["ui.archives.adx"]);
+  await expect(welcome).not.toContainText(english["ui.archives.azure_blob"]);
+  await welcome.getByRole("button", { name: english["ui.archives.add"] }).click();
+  const selectors = page.getByRole("form", { name: english["ui.archives.add"] }).getByRole("combobox");
+  await expect(selectors).toHaveCount(2);
+  await expect(selectors.nth(0).locator("option")).toHaveText([english["ui.archives.clickhouse"]]);
+  await expect(selectors.nth(1).locator("option")).toHaveText([english["ui.archives.s3"]]);
+});
+
 test("archive setup groups the provider-specific fields and returns keyboard focus on cancel", async ({ page }, info) => {
   await installArchiveApi(page, { saved: false });
   await openArchives(page);
@@ -196,9 +211,23 @@ test("archive setup groups the provider-specific fields and returns keyboard foc
   await expect(form.getByLabel(english["ui.connection_card.name"], { exact: true })).toBeFocused();
   await expect(warehouse.getByLabel(english["ui.archives.tenant"])).toBeVisible();
   await page.screenshot({ path: info.outputPath("archive-setup.png") });
+  const store = warehouse.getByRole("combobox");
+  await store.selectOption("clickhouse");
+  const password = warehouse.getByLabel(english["ui.new_connection_form.password"], { exact: true });
+  const user = warehouse.getByLabel(english["ui.new_connection_form.user"], { exact: true });
+  await user.fill("reader");
+  await password.fill("example-password");
+  await store.selectOption("adx");
+  await expect(password).toHaveCount(0);
+  await store.selectOption("clickhouse");
+  await expect(password).toHaveValue("");
+  await expect(user).toHaveValue("");
+  await store.selectOption("adx");
+  await originals.getByLabel(english["ui.archives.tenant"]).fill("azure-only");
   await originals.getByRole("combobox").selectOption("s3");
   await expect(originals.getByLabel(english["ui.archives.expected_owner"])).toBeVisible();
   await expect(originals.getByLabel(english["ui.archives.aws_profile"])).toBeVisible();
+  await expect(originals.getByLabel(english["ui.archives.aws_profile"])).toHaveValue("");
   await expect(originals.getByLabel(english["ui.archives.tenant"])).toHaveCount(0);
   await page.setViewportSize({ width: 650, height: 844 });
   await originals.scrollIntoViewIfNeeded();
