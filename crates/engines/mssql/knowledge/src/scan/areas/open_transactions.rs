@@ -6,7 +6,7 @@ use crate::operations::reads::open_transactions::*;
 use crate::operations::transactions::{MssqlCleanupHorizon, oldest_open_transaction};
 use culprit_model::resources::OpenTransaction;
 use culprit_model::{Coverage, Result};
-use culprit_protocol::{CollectionBudget, CollectionStop, SourceShutdown};
+use culprit_protocol::CollectionBudget;
 
 pub async fn collect(
     sessions: &impl crate::scan::ScanSessions,
@@ -32,11 +32,7 @@ pub async fn collect_with<R: SqlServerSession>(
     let observed_from = chrono::Utc::now().to_rfc3339();
     let result = read(reader, Selection::Application).await;
     let observed_until = chrono::Utc::now().to_rfc3339();
-    let result = if reader.close().await == SourceShutdown::Unconfirmed {
-        Err(CollectionStop::CancellationUnconfirmed.error())
-    } else {
-        result
-    };
+    let result = crate::session::finish(reader, result).await;
     let result = result.map_err(|error| crate::sources::permission_hint(error, || grant_hint));
     let oldest = record_application_result(coverage, result.as_ref().map_err(Clone::clone), version_store_bytes);
     let cleanup = result.ok().map(|horizon| CleanupSample { observed_from, observed_until, value: horizon });

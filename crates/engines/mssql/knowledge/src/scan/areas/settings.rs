@@ -37,58 +37,61 @@ pub async fn collect_with<R: SqlServerSession>(
     grant: &str,
 ) -> CollectedSettings {
     let started = std::time::SystemTime::now();
-    let mut settings = Vec::new();
-    let mut properties = Err(CollectionStop::InvalidPage.error());
-    let mut failed = false;
-    let mut stopped: Option<culprit_model::Error> = None;
+    let mut series = crate::session::ReadSeries::default();
+    let mut pending = Vec::with_capacity(Kind::ALL.len());
     for kind in Kind::ALL {
-        if kind == Kind::Server && azure_sql_database {
-            coverage.not_applicable(kind.source(), culprit_model::message!("provider.mssql.settings.not_applicable"));
+        if kind == Kind::Server && azure_sql_database
+            || kind == Kind::QueryStore && matches!(options, QueryStoreProbe::UnsupportedVersion)
+        {
+            pending.push((kind, None));
             continue;
         }
         let result = match (kind, options) {
-            (Kind::QueryStore, QueryStoreProbe::UnsupportedVersion) => {
-                coverage
-                    .not_applicable(kind.source(), culprit_model::message!("provider.mssql.settings.not_applicable"));
-                continue;
-            }
             (Kind::QueryStore, QueryStoreProbe::Failed(error)) => Err(error.clone()),
             (Kind::QueryStore, QueryStoreProbe::Present(state)) => {
                 query_store_options(&state.options).map(|values| FamilyRead { values, properties: None })
             }
-            _ => match &stopped {
-                Some(error) => Err(error.clone()),
-                None => read_family(reader, kind, MAX_SETTINGS_PER_SOURCE, None).await,
-            },
-        };
-        let result = result.and_then(|read| {
-            if read
-                .properties
-                .as_ref()
-                .is_some_and(|point| target.database().is_none_or(|database| point.database != database.database))
-            {
-                return Err(CollectionStop::SourceChanged.error());
+            _ => {
+                series
+                    .read(async {
+                        let read = read_family(reader, kind, MAX_SETTINGS_PER_SOURCE, None).await?;
+                        if read.properties.as_ref().is_some_and(|point| {
+                            target.database().is_none_or(|database| point.database != database.database)
+                        }) {
+                            return Err(CollectionStop::SourceChanged.error());
+                        }
+                        Ok(read)
+                    })
+                    .await
             }
-            Ok(read)
-        });
+        };
+        pending.push((kind, Some(result)));
+    }
+
+    let settled = crate::session::finish(reader, Ok(())).await;
+    let mut settings = Vec::new();
+    let mut properties = Err(CollectionStop::InvalidPage.error());
+    let mut failed = false;
+    for (kind, result) in pending {
+        let Some(result) = result else {
+            coverage.not_applicable(kind.source(), culprit_model::message!("provider.mssql.settings.not_applicable"));
+            continue;
+        };
+        // Query Store options came from a separately settled probe. Every other
+        // family and its coverage must wait for this read session to settle.
+        let result = if kind == Kind::QueryStore { result } else { settled.clone().and(result) };
         if kind == Kind::Database {
             properties =
                 result.as_ref().map_err(Clone::clone).and_then(|read| read.properties.clone().ok_or_else(invalid_data));
         }
-        let result = result.map_err(|error| {
-            if stopped.is_none() && crate::session::stops_remaining_reads(&error) {
-                stopped = Some(error.clone());
-            }
-            crate::sources::permission_hint(error, || grant)
-        });
+        let result = result.map_err(|error| crate::sources::permission_hint(error, || grant));
         match coverage.read_rows(kind.source(), result.map(|read| read.values)) {
             Some(rows) => settings.extend(rows.iter().filter_map(SettingRow::application)),
             None => failed = true,
         }
     }
-    if reader.close().await == culprit_protocol::SourceShutdown::Unconfirmed {
-        coverage.source_failed(&crate::sources::SETTINGS, &CollectionStop::CancellationUnconfirmed.error());
-        properties = Err(CollectionStop::CancellationUnconfirmed.error());
+    if let Err(error) = settled {
+        coverage.source_failed(&crate::sources::SETTINGS, &error);
     } else if failed {
         coverage.partial(&crate::sources::SETTINGS, culprit_model::message!("provider.mssql.settings.partial"));
     } else {

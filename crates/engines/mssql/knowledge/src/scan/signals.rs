@@ -172,11 +172,8 @@ impl PendingCompilationRead {
     ) -> CompilationRead {
         let mut coverage = Coverage::default();
         clear_compilations(participants);
-        if shutdown == culprit_protocol::SourceShutdown::Unconfirmed {
-            coverage.source_failed(
-                &sources::QUERY_COMPILATION,
-                &culprit_protocol::CollectionStop::CancellationUnconfirmed.error(),
-            );
+        if let Err(error) = culprit_protocol::confirm_shutdown(shutdown, Ok(())) {
+            coverage.source_failed(&sources::QUERY_COMPILATION, &error);
             return CompilationRead { coverage, ..Default::default() };
         }
         let mut compilations = coverage.read(&sources::QUERY_COMPILATION, self.compilations);
