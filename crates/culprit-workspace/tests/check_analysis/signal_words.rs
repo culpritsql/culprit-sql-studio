@@ -1370,7 +1370,7 @@ caveat: Wait capture or class coverage is incomplete. The recorded total is a lo
 fn lock_time_of_reads_treats_row_versioning_as_a_candidate() {
     let read = |runs: f64, total: f64, lock: f64, max: Option<f64>| {
         let mut s = locked("mssql-demo", "SELECT id FROM dbo.orders WHERE customer_id = @P1", runs, total, lock, max);
-        set(&mut s, "is_read_committed_snapshot_on", "0");
+        crate::check_analysis::set_database_option(&mut s, "is_read_committed_snapshot_on", "0");
         s
     };
     let mut findings = run("lock-time", &read(1.0, 10_500.0, 10_400.0, None));
@@ -1776,7 +1776,7 @@ fn hot(before_hours: Option<f64>, rcsi: &str, counts: &[IndexWaits]) -> Vec<Owne
     use culprit_model::format::{epoch_seconds, iso_from_epoch};
     let mut s = fixture("mssql-demo");
     s.indexes.iter_mut().for_each(|i| i.contention = None);
-    set(&mut s, "is_read_committed_snapshot_on", rcsi);
+    crate::check_analysis::set_database_option(&mut s, "is_read_committed_snapshot_on", rcsi);
     let mut before = s.clone();
     for &(i, then, now, escalations) in counts {
         before.indexes[i].contention = Some(culprit_mssql::catalog::index_operations::contention::IndexContention {
@@ -3560,14 +3560,14 @@ fn lock_escalations_on_a_first_scan() {
     findings.extend(run("lock-escalations", &s));
     // Less than once a week, with a read that asks for a locking hint.
     let mut s = escalated("customers", 2.0, 0.0, Some("2025-12-15T12:13:47Z"));
-    set(&mut s, "is_read_committed_snapshot_on", "0");
+    crate::check_analysis::set_database_option(&mut s, "is_read_committed_snapshot_on", "0");
     ran(&mut s, "74", "SELECT * FROM shop.customers WITH (HOLDLOCK) WHERE region = @P1", 50.0, 3_000.0);
     ran(&mut s, "75", "SELECT id FROM shop.customers WHERE email = @P1", 50.0, 1.0);
     findings.extend(run("lock-escalations", &s));
     // Counting for three hours, then for twenty minutes and a minute; and since an unknown start.
     for started in ["2026-10-11T09:13:47Z", "2026-10-11T11:53:47Z", "2026-10-11T12:13:17Z"] {
         let mut s = escalated("products", 1.0, 0.0, Some(started));
-        set(&mut s, "is_read_committed_snapshot_on", "1");
+        crate::check_analysis::set_database_option(&mut s, "is_read_committed_snapshot_on", "1");
         ran(&mut s, "76", "SELECT * FROM shop.products WITH (UPDLOCK) WHERE sku = @P1", 50.0, 2.0);
         findings.extend(run("lock-escalations", &s));
     }
@@ -4100,9 +4100,37 @@ caveat: SQL Server counts escalations over each index metadata entry’s lifetim
 }
 
 #[test]
+fn unknown_row_versioning_neither_promises_enabled_reads_nor_recommends_a_switch() {
+    for language in ["en", "de", "es", "fr"] {
+        culprit_model::i18n::scope(language, || {
+            let mut s = escalated("customers", 2.0, 0.0, Some("2026-09-11T12:13:47Z"));
+            ran(&mut s, "91", "SELECT * FROM shop.customers WHERE region = @P1", 50.0, 3_000.0);
+            let advice = |s: &Snapshot| {
+                let findings = run("lock-escalations", s);
+                let [(_, finding)] = findings.as_slice() else { panic!("one escalated table") };
+                (finding.summary.to_string(), finding.fix.as_ref().unwrap().summary.to_string())
+            };
+            let name = "is_read_committed_snapshot_on";
+            super::set_database_option(&mut s, name, "1");
+            let enabled = advice(&s);
+            super::set_database_option(&mut s, name, "0");
+            let disabled = advice(&s);
+            assert_ne!(enabled.0, disabled.0, "{language}");
+            assert_ne!(enabled.1, disabled.1, "{language}");
+
+            let neutral = (disabled.0, enabled.1);
+            super::set_database_option(&mut s, name, "unknown");
+            assert_eq!(advice(&s), neutral, "{language}");
+            s.settings.retain(|row| row.name != name);
+            assert_eq!(advice(&s), neutral, "{language}");
+        });
+    }
+}
+
+#[test]
 fn lock_escalations_of_reads_with_row_versioning_on() {
     let mut s = escalated("customers", 2.0, 0.0, Some("2026-09-11T12:13:47Z"));
-    set(&mut s, "is_read_committed_snapshot_on", "1");
+    crate::check_analysis::set_database_option(&mut s, "is_read_committed_snapshot_on", "1");
     ran(&mut s, "91", "SELECT * FROM shop.customers WHERE region = @P1", 50.0, 3_000.0);
     says(
         &run("lock-escalations", &s),

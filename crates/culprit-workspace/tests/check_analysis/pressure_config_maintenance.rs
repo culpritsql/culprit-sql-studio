@@ -403,7 +403,7 @@ fn sql_server_stale_statistics_use_its_own_threshold() {
     assert!(f.caveats.iter().any(|c| c.contains(next)), "{:?}", f.caveats);
     assert!(!f.caveats.iter().any(|c| c.contains("no query has used it")), "{:?}", f.caveats);
     // With automatic updates off it stays stale for every query that reads the table.
-    set(&mut s, "is_auto_update_stats_on", "0");
+    crate::check_analysis::set_database_option(&mut s, "is_auto_update_stats_on", "0");
     let f = find(
         &{
             let snapshot = s;
@@ -443,7 +443,7 @@ fn stale_statistics_name_heavy_reads_only_where_there_are_some() {
     .unwrap();
     assert!(!f.summary.contains(heavy), "{}", f.summary);
     // Off: the demo's lookup of products by id, 2% of database time, reads it.
-    set(&mut s, "is_auto_update_stats_on", "0");
+    crate::check_analysis::set_database_option(&mut s, "is_auto_update_stats_on", "0");
     let f = find(
         &{
             let snapshot = s.clone();
