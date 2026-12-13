@@ -2,10 +2,11 @@
 //! built on [`culprit_model::sql`] lexical primitives with explicit input bounds.
 
 use culprit_model::dialect::{DashCommentRule, GrammarProfile};
-use culprit_model::sql::block_comment_end;
 use culprit_model::sql::lexer::{
-    dollar_quote_end, dollar_quoted_end, escape_string_end, opaque_identifier_spans, skip_quoted_bytes,
+    Token, dollar_quote_end, dollar_quoted_end, escape_string_end, opaque_identifier_spans, readings_for_grammar,
+    skip_quoted_bytes,
 };
+use culprit_model::sql::{block_comment_end, identifier_without_escapes};
 
 use super::{MAX_LINT_SQL_BYTES, MAX_LINT_STATEMENTS, MAX_LINT_TOKENS_PER_STATEMENT, SqlLintRefusal};
 
@@ -35,39 +36,28 @@ pub fn try_contains_identifier(
     if ident.len() > MAX_LINT_SQL_BYTES {
         return Err(SqlLintRefusal::InputTooLarge { bytes: ident.len(), max_bytes: MAX_LINT_SQL_BYTES });
     }
-    let lower_ident = ident.to_ascii_lowercase();
-    if lower_ident.is_empty() {
+    if ident.is_empty() || !sql_text.to_ascii_lowercase().contains(&ident.to_ascii_lowercase()) {
         return Ok(false);
     }
-    let lower_sql = sql_text.to_ascii_lowercase();
-    if !lower_sql.contains(&lower_ident) {
-        return Ok(false);
-    }
-    let Ok(opaque) = opaque_identifier_spans(sql_text, grammar) else { return Ok(false) };
-    let mut opaque_idx = 0usize;
-    let is_word = |ch: Option<char>| ch.is_some_and(|c| c.is_ascii_alphanumeric() || c == '_');
-    for (at, matched) in lower_sql.match_indices(&lower_ident) {
-        while opaque_idx < opaque.len() && opaque[opaque_idx].end <= at {
-            opaque_idx += 1;
+    let Ok(readings) = readings_for_grammar(sql_text, grammar) else { return Ok(false) };
+    // A name that is a string in another supported quoting mode is not column evidence.
+    Ok(readings.iter().all(|tokens| mentions_identifier(tokens, ident, grammar)))
+}
+
+/// Only the final component of a fully understood name can refer to the column.
+fn mentions_identifier(tokens: &[Token<'_>], ident: &str, grammar: &GrammarProfile) -> bool {
+    let mut tokens = tokens.iter().copied().peekable();
+    while let Some(token) = tokens.next() {
+        let mut name = identifier_without_escapes(&token, grammar);
+        while tokens.next_if_eq(&Token::Punct('.')).is_some() {
+            let Some(component) = tokens.next() else { return false };
+            name = name.and_then(|_| identifier_without_escapes(&component, grammar));
         }
-        let overlaps_opaque =
-            opaque.get(opaque_idx).is_some_and(|span| at < span.end && at + matched.len() > span.start);
-        if overlaps_opaque {
-            continue;
-        }
-        let before = lower_sql[..at].chars().last();
-        let rest = &lower_sql[at + lower_ident.len()..];
-        let after = rest.chars().next();
-        if !is_word(before) && !is_word(after) {
-            // `db.schema.table` uses the name as a qualifier. A dropped column is the name itself.
-            let qualifier = rest.trim_start();
-            if qualifier.starts_with('.') || qualifier.starts_with("].[") {
-                continue;
-            }
-            return Ok(true);
+        if name.is_some_and(|name| name.eq_ignore_ascii_case(ident)) {
+            return true;
         }
     }
-    Ok(false)
+    false
 }
 
 pub fn split_statements(sql: &str, grammar: &GrammarProfile) -> Vec<String> {

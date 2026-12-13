@@ -308,6 +308,35 @@ async fn finding_list_detail_and_export_disclose_fix_sql_by_current_grant() {
 }
 
 #[tokio::test]
+async fn copied_report_cannot_issue_or_resolve_the_saved_owners_finding_links() {
+    let (f, finding, _) = unbound_fix_fixture("detached-finding-links");
+    f.ws.set_agent_access(FIX_CONNECTION, AgentAccess::Stats).unwrap();
+    let server = server(&f, Options::default());
+    let owner = f.ws.agent_read(FIX_CONNECTION).unwrap();
+    let public_id = expected_plugin_finding_id(&owner.identity_masker().unwrap(), finding.id.as_str());
+    let args = json!({"connection": FIX_CONNECTION, "id": &public_id});
+    let owned = success(&server, "finding", args.clone()).await;
+    assert_eq!(owned["id"], public_id);
+
+    // Keep the content and file location identical. The copy has no saved-route provenance.
+    let directory = f.ws.reports().directory(FIX_CONNECTION).unwrap();
+    let saved = reports::latest(&directory, None).unwrap().unwrap();
+    reports::save(&directory, &saved).unwrap();
+    let list = success(&server, "findings", json!({"connection": FIX_CONNECTION, "limit": 100})).await;
+    let detached_id = format!("finding:{}", culprit_model::REDACTED_PLACEHOLDER);
+    assert!(list["findings"].as_array().unwrap().iter().any(|entry| entry["id"] == detached_id));
+    assert!(!list.to_string().contains(&public_id));
+    let (failed, error) = call(&server, "finding", args).await;
+    assert!(failed, "{error}");
+    let detail = success(&server, "finding", json!({"connection": FIX_CONNECTION, "id": &detached_id})).await;
+    assert_eq!(detail["id"], detached_id);
+    let export =
+        success(&server, "export_finding", json!({"connection": FIX_CONNECTION, "finding_id": &detached_id})).await;
+    assert!(export["markdown"].as_str().unwrap().contains(&detached_id));
+    assert!(!export.to_string().contains(&public_id));
+}
+
+#[tokio::test]
 async fn dashboard_statistics_withholds_the_same_finding_fix_on_stats() {
     let (f, finding, check) = unbound_fix_fixture("unbound-dashboard-fix");
     let server = server(&f, Options::default());
@@ -3218,7 +3247,7 @@ async fn lint_sql_on_stats_ignores_masked_snapshot_canaries_and_matches_query_sc
             }
             if let Some(q) = snap.workload.as_mut().and_then(|w| w.queries.first_mut()) {
                 q.text =
-                    "SELECT id FROM canary_lint_db_qualifier.public.orders WHERE note = 'canary_lint_literal_secret'"
+                    "SELECT id FROM canary_lint_db_qualifier.public.orders WHERE note = 'canary_lint_literal_secret' /* canary_lint_comment_secret */"
                         .into();
             }
         }
@@ -3242,26 +3271,32 @@ async fn lint_sql_on_stats_ignores_masked_snapshot_canaries_and_matches_query_sc
     let s_clean = server(&clean, Options::default());
     let s_canary = server(&canary, Options::default());
 
-    // Probing a column named after the planted 3-part DB qualifier must NOT change lint output on Stats.
-    let probe_sql = "ALTER TABLE public.orders DROP COLUMN canary_lint_db_qualifier;";
-    let (clean_failed, clean_probe) =
-        call(&s_clean, "lint_sql", json!({ "connection": "pg-lint", "sql": probe_sql })).await;
-    let (canary_failed, canary_probe) =
-        call(&s_canary, "lint_sql", json!({ "connection": "pg-lint", "sql": probe_sql })).await;
-    assert_eq!(clean_failed, canary_failed, "lint_sql error status changed when masked canary was planted");
-    assert_eq!(
-        clean_probe["findings"], canary_probe["findings"],
-        "lint_sql findings on Stats must not depend on masked snapshot properties"
-    );
-    assert_eq!(
-        clean_probe["error"], canary_probe["error"],
-        "lint_sql error text on Stats must not depend on masked snapshot properties"
-    );
-    let serialized = canary_probe.to_string();
-    for secret in
-        ["canary_lint_db_secret", "canary_lint_host_secret", "canary_lint_default_secret", "canary_lint_literal_secret"]
-    {
-        assert!(!serialized.contains(secret), "lint_sql on Stats leaked `{secret}`: {serialized}");
+    // Qualifiers, literal values and comments never establish a column reference.
+    for name in ["canary_lint_db_qualifier", "canary_lint_literal_secret", "canary_lint_comment_secret"] {
+        let probe_sql = format!("ALTER TABLE public.orders DROP COLUMN {name};");
+        let (clean_failed, clean_probe) =
+            call(&s_clean, "lint_sql", json!({ "connection": "pg-lint", "sql": probe_sql })).await;
+        let (canary_failed, canary_probe) =
+            call(&s_canary, "lint_sql", json!({ "connection": "pg-lint", "sql": probe_sql })).await;
+        assert_eq!(clean_failed, canary_failed, "lint_sql error status changed when masked canary was planted");
+        assert_eq!(
+            clean_probe["findings"], canary_probe["findings"],
+            "lint_sql findings on Stats must not depend on masked snapshot properties"
+        );
+        assert_eq!(
+            clean_probe["error"], canary_probe["error"],
+            "lint_sql error text on Stats must not depend on masked snapshot properties"
+        );
+        let serialized = canary_probe.to_string();
+        for secret in [
+            "canary_lint_db_secret",
+            "canary_lint_host_secret",
+            "canary_lint_default_secret",
+            "canary_lint_literal_secret",
+            "canary_lint_comment_secret",
+        ] {
+            assert!(!serialized.contains(secret), "lint_sql on Stats leaked `{secret}`: {serialized}");
+        }
     }
 
     // Ordinary schema/table/column/index lint findings match between Stats and Query on the demo snapshot.

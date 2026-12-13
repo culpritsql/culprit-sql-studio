@@ -3,6 +3,7 @@ use culprit_core::analysis::plan_presentation::PlanInput;
 use culprit_model::disclosure::{SqlDisclosure, project_insights, publish_plan};
 use culprit_model::{Severity, format, interactive::ResultSet, plan::PlanNode, t};
 use culprit_plans::view::{StepShare, hottest_step_in};
+use culprit_workspace::presentation::mask::IdentityMasker;
 use serde_json::{Value, json};
 
 use super::{BLUE, BOLD, DIM, Format, GREEN, Out, RED, YELLOW, bar, kb, plan_kind};
@@ -25,8 +26,9 @@ fn plan_json(
 pub(super) fn query_progress_json(
     progress: &culprit_core::QueryProgress,
     again: bool,
+    masker: &IdentityMasker<'_>,
 ) -> culprit_model::error::Result<Value> {
-    let projected = super::disclosure::query_progress(progress)?;
+    let projected = super::disclosure::query_progress(progress, masker)?;
     let mut value = json!(projected);
     if again {
         value["plan"] = Value::Null;
@@ -34,8 +36,11 @@ pub(super) fn query_progress_json(
     Ok(value)
 }
 
-pub(super) fn index_advice_json(a: &culprit_core::IndexAdvice) -> culprit_model::error::Result<Value> {
-    let projected = super::disclosure::index_advice(a)?;
+pub(super) fn index_advice_json(
+    a: &culprit_core::IndexAdvice,
+    report: &culprit_core::Report,
+) -> culprit_model::error::Result<Value> {
+    let projected = super::disclosure::index_advice(a, report)?;
     culprit_model::present_json_for_owners(
         &projected,
         &culprit_portable_roster::builtin_roster(),
@@ -287,14 +292,21 @@ impl Out {
     }
 
     /// A running statement. With `again`, a refresh under `--watch` (text mode reprints compactly).
-    pub fn query_progress(&self, progress: &culprit_core::QueryProgress, again: bool) {
+    pub fn query_progress(
+        &self,
+        progress: &culprit_core::QueryProgress,
+        again: bool,
+        masker: &IdentityMasker<'_>,
+    ) -> culprit_model::Result<()> {
         if self.format == Format::Json {
-            let value = match query_progress_json(progress, again) {
-                Ok(value) => value,
-                Err(error) => return self.error(&error),
-            };
-            return self.json(&value);
+            self.json(&query_progress_json(progress, again, masker)?);
+        } else {
+            self.progress_text(progress);
         }
+        Ok(())
+    }
+
+    fn progress_text(&self, progress: &culprit_core::QueryProgress) {
         if progress.running != Some(true) {
             let message = if progress.running == Some(false) {
                 t!("cli.progress.idle", session = &progress.session)
@@ -536,12 +548,16 @@ impl Out {
         println!("{}", query.sql.trim());
     }
 
-    pub fn index_advice(&self, a: &culprit_core::IndexAdvice) -> culprit_model::error::Result<()> {
+    pub fn index_advice(
+        &self,
+        a: &culprit_core::IndexAdvice,
+        report: &culprit_core::Report,
+    ) -> culprit_model::error::Result<()> {
         if self.format == Format::Json {
-            self.json(&index_advice_json(a)?);
+            self.json(&index_advice_json(a, report)?);
             return Ok(());
         }
-        let a = &super::disclosure::index_advice(a)?;
+        let a = &super::disclosure::index_advice(a, report)?;
         let roster = culprit_portable_roster::builtin_roster();
         let owner =
             a.engine.as_ref().ok_or_else(|| culprit_model::error_detail::DeliveryProblem::InvalidContract.error())?;

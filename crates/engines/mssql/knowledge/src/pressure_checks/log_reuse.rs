@@ -8,6 +8,10 @@ use culprit_check_kit::{
 use culprit_model::finding::{Actionability, Category, Confidence, Subject, SubjectKind};
 use culprit_model::{CheckId, Fix, Result, Severity, Unit, format, key, t};
 use culprit_model::{file_kind::FileKind, resources::FileScope};
+use culprit_model::{
+    i18n::{Message, MessageValue},
+    message,
+};
 
 const LOG_REUSE_WARNING_PERCENT: u32 = 75;
 const LOG_REUSE_HIGH_PERCENT: u32 = 85;
@@ -154,24 +158,32 @@ fn words(case: &BlockedLog) -> Words {
     };
 
     let share = format::percent(case.share);
-    f.title = t!("check.log_reuse_blocked.title", name = name, share = &share, reason = &case.reason);
+    let title = message!(
+        "check.log_reuse_blocked.title",
+        name = name,
+        share = MessageValue::Percent(case.share),
+        reason = &case.reason
+    );
+    f.title = title.render();
+    f.messages.title = Some(title);
     let summary_tail = if case.constrained {
-        t!("check.log_reuse_blocked.summary.constrained")
+        message!("check.log_reuse_blocked.summary.constrained")
     } else {
-        t!("check.log_reuse_blocked.summary.can_grow", reason = &case.reason)
+        message!("check.log_reuse_blocked.summary.can_grow", reason = &case.reason)
     };
-    f.summary = [
-        t!(
+    let summary = Message::paragraph(vec![
+        message!(
             "check.log_reuse_blocked.summary.base",
             name = name,
-            used = format::bytes(case.used),
-            capacity = format::bytes(case.capacity),
-            free = format::bytes(case.free),
+            used = MessageValue::Bytes(case.used),
+            capacity = MessageValue::Bytes(case.capacity),
+            free = MessageValue::Bytes(case.free),
             reason = &case.reason
         ),
         summary_tail,
-    ]
-    .join(" ");
+    ]);
+    f.summary = summary.render();
+    f.messages.summary = Some(summary);
     f.impact_label = t!("check.log_reuse_blocked.impact", share = &share, reason = &case.reason);
     let fix_summary = match case.blocker {
         LogReuseBlocker::ActiveTransaction => t!("check.log_reuse_blocked.fix.active_transaction"),

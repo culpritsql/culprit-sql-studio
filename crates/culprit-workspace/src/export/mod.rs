@@ -86,6 +86,7 @@ pub(crate) fn finding_file_in(
     let stem = if options.redact {
         // A filename may use a registered check identifier, never an arbitrary saved label.
         if culprit_core::analysis::is_builtin_check_id(&finding.check)
+            && finding.id.split_once(':').is_some_and(|(check, _)| finding.check == check)
             && report.wire().findings.iter().any(|member| member.id == finding.id && member.check == finding.check)
         {
             file_stem(&finding.check)

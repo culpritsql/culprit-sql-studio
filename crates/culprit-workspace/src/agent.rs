@@ -677,10 +677,9 @@ impl AgentRead<'_> {
         id: &str,
         missing: Error,
     ) -> Result<Option<(Report, usize)>> {
-        let masker = self.identity_masker()?;
         let allows_original = self.access() == AgentAccess::Query;
         self.select_saved_report(window_minutes, report_id, |view| {
-            view.finding_index_with_masker(id, allows_original, masker).ok_or(missing)
+            if allows_original { view.finding_index(id) } else { view.finding_index_as_published(id) }.ok_or(missing)
         })
     }
 
@@ -723,14 +722,6 @@ impl AgentRead<'_> {
             select(view)
         });
         self.finish_visible_read(result)
-    }
-
-    pub fn index_advice(&self) -> Result<culprit_core::IndexAdvice> {
-        let report =
-            self.report(None, None)?.ok_or_else(|| crate::reporting::no_saved_report(&self.admission.route().name))?;
-        let roster = self.workspace.roster();
-        let (engine, plans) = crate::reporting::scope(roster.require(&report.snapshot.server.engine)?, roster);
-        culprit_core::analysis::index_advice_in(&report, engine, plans)
     }
 
     pub fn export_finding(

@@ -1308,7 +1308,7 @@ mod tests {
             taken_at: "not-a-time".into(),
             ..Default::default()
         };
-        index_advice(&mut advice, policy, &masker, None, &roster).unwrap();
+        index_advice(&mut advice, policy, &masker, &[], &roster).unwrap();
         assert_eq!(advice.taken_at, "…");
     }
 
@@ -1335,7 +1335,7 @@ mod tests {
         assert_eq!(query_text(&advice), statement);
         let project = |policy| {
             let mut projected = advice.clone();
-            index_advice(&mut projected, policy, &IdentityMasker::unstamped(), None, &roster).unwrap();
+            index_advice(&mut projected, policy, &IdentityMasker::unstamped(), &[], &roster).unwrap();
             query_text(&projected)
         };
         let redacted = project(SqlDisclosure::redacted(owner));
@@ -1411,7 +1411,7 @@ mod tests {
             ..Default::default()
         };
         let masker = IdentityMasker::unstamped();
-        index_advice(&mut advice, policy, &masker, None, &roster).unwrap();
+        index_advice(&mut advice, policy, &masker, &[], &roster).unwrap();
         assert_ne!(
             crate::fixture_admission::granted_suggested(
                 advice.engine.as_ref().unwrap(),
