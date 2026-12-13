@@ -1,5 +1,7 @@
 //! PostgreSQL and TimescaleDB native facts (`PostgresFact`).
 
+use culprit_postgres_knowledge::native_failures::log::{PostgresLogFailureObservation, PostgresLogFailuresSnapshot};
+
 use culprit_postgres_portable::capture::PostgresDataset;
 
 use culprit_model::{

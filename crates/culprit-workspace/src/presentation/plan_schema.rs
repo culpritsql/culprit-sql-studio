@@ -1,9 +1,9 @@
 //! A compact projection of separately timed catalog context. SQL bodies and original evidence tokens stay outside.
-use culprit_core::{
-    engines::PlanView,
-    telemetry::{MssqlCurrentTableType, MssqlCurrentTypeIndex, MssqlCurrentTypeSchema, MssqlCurrentTypeSchemaStatus},
-};
+use culprit_core::engines::PlanView;
 use culprit_model::disclosure::SqlDisclosure;
+use culprit_mssql_portable::plan::{
+    MssqlCurrentTableType, MssqlCurrentTypeIndex, MssqlCurrentTypeSchema, MssqlCurrentTypeSchemaStatus,
+};
 use culprit_portable_roster::BuiltinPlanExt;
 use serde_json::{Value, json};
 

@@ -49,12 +49,8 @@ pub use cache_entry_memory::{
     MAX_CACHE_KEY_ATTRIBUTES, MAX_CACHE_KEY_VALUE_BYTES, MssqlCacheEntryMemory,
 };
 pub use cached_definitions::{
-    MAX_MSSQL_CURRENT_TYPE_COLUMNS, MAX_MSSQL_CURRENT_TYPE_INDEX_COLUMNS, MAX_MSSQL_CURRENT_TYPE_INDEXES,
-    MAX_MSSQL_CURRENT_TYPE_PARAMETERS, MAX_MSSQL_CURRENT_TYPE_SCHEMA_BYTES, MAX_MSSQL_CURRENT_TYPES,
-    MAX_MSSQL_PARAMETER_CONTEXT_BYTES, MssqlCachedDefinition, MssqlCachedPayload, MssqlCurrentTableType,
-    MssqlCurrentTypeColumn, MssqlCurrentTypeIndex, MssqlCurrentTypeModule, MssqlCurrentTypeParameter,
-    MssqlCurrentTypeSchema, MssqlCurrentTypeSchemaExt, MssqlCurrentTypeSchemaStatus, MssqlModuleParameters,
-    MssqlParameterContextProof, MssqlRetainedPlanDefinition, bind_retained_parameter_context,
+    MAX_MSSQL_PARAMETER_CONTEXT_BYTES, MssqlCachedDefinition, MssqlCachedPayload, MssqlCurrentTypeSchemaExt,
+    MssqlModuleParameters, MssqlParameterContextProof, MssqlRetainedPlanDefinition, bind_retained_parameter_context,
     parameter_context_matches_source, source_supports_parameter_context,
 };
 pub use cached_runtime_read::{

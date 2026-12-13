@@ -1,5 +1,7 @@
 //! Exercise the installed SQL Server snapshot and canonical collector writer on the same owned event fixture.
 
+use culprit_mssql_portable::plan::MssqlExtendedEventKind;
+
 use super::{InstalledSource, MssqlBinding};
 use crate::collector::capture;
 use culprit_admission::SourceGate;

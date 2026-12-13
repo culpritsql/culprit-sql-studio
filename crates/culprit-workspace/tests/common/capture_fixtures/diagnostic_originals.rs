@@ -1,9 +1,9 @@
 //! Controlled original facts reuse existing native-shaped corpora. They are not runtime/native qualification.
 use super::{
-    ActivitySessionContext, CollectionDescription, MSSQL_DATABASE_EVENTS_SOURCE, MssqlExtendedEventKind,
-    NativePlanIdentityExt, NativeQueryIdentityExt, SnapshotDataset, SourceObservation, StateSnapshotDescription,
-    StorageWaitObservation, TelemetryRecord, YSQL_ASH_SOURCE, YsqlStorageOperation, YsqlStorageRequest,
-    YsqlStorageWaitEvidence, ysql_operational_source,
+    ActivitySessionContext, CollectionDescription, MSSQL_DATABASE_EVENTS_SOURCE, NativePlanIdentityExt,
+    NativeQueryIdentityExt, SnapshotDataset, SourceObservation, StateSnapshotDescription, StorageWaitObservation,
+    TelemetryRecord, YSQL_ASH_SOURCE, YsqlStorageOperation, YsqlStorageRequest, YsqlStorageWaitEvidence,
+    ysql_operational_source,
 };
 use crate::capture_fixtures::{
     cleanup::{CleanupCase, cleanup_evidence},
@@ -12,6 +12,7 @@ use crate::capture_fixtures::{
     task_space::task_space_evidence_cases,
 };
 use culprit_model::{coverage::StateSourceCoverage, identity::SessionLifecycle, plan::digest, time::SourceContinuity};
+use culprit_mssql_portable::plan::MssqlExtendedEventKind;
 use culprit_protocol::{CollectionTarget, NativeReadContext, SourcePartition};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

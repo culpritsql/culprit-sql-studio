@@ -1,5 +1,7 @@
 //! Controlled reader/factory lifecycle only; these counters establish no native identity or cost proof.
 
+use culprit_mssql_portable::plan::{MssqlCurrentTypeSchema, MssqlCurrentTypeSchemaStatus};
+
 use super::*;
 use crate::{ConnectionSettings, NewConnection, ProviderConstructionPolicy, ProviderRegistration, Workspace};
 use async_trait::async_trait;

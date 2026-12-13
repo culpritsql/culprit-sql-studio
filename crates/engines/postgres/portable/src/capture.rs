@@ -21,3 +21,15 @@ pub enum PostgresQuestion {
 impl PostgresQuestion {
     pub const ALL: &[Self] = &[Self::TransactionMetadata];
 }
+
+/// CSV log columns are positional. Require the declared layout instead of inferring a layout from row contents.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum PostgresLogFormat {
+    /// PostgreSQL 15 and later `jsonlog`: one native JSON object per record.
+    Json,
+    /// PostgreSQL 13's documented 24-column `csvlog`, without leader PID and query ID.
+    Csv13,
+    /// PostgreSQL 14 and later's documented 26-column `csvlog`, including leader PID and query ID.
+    Csv,
+}

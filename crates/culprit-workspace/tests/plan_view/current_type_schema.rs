@@ -1,6 +1,6 @@
-use culprit_core::telemetry::MssqlCurrentTypeSchema;
-use culprit_core::telemetry::MssqlCurrentTypeSchemaStatus;
 use culprit_model::t;
+use culprit_mssql_portable::plan::MssqlCurrentTypeSchema;
+use culprit_mssql_portable::plan::MssqlCurrentTypeSchemaStatus;
 use culprit_portable_roster::BuiltinPlan as Plan;
 use culprit_portable_roster::BuiltinPlanExt;
 fn plan_type_schema_in(
