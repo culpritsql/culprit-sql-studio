@@ -46,7 +46,9 @@ mod database_properties;
 pub mod deadlocks;
 mod foreign_keys;
 mod full_text_populations;
+#[cfg(any(test, all(feature = "native-test-support", debug_assertions)))]
 mod grants;
+#[cfg(any(test, all(feature = "native-test-support", debug_assertions)))]
 mod index_operations;
 mod indexes;
 mod instance;
@@ -110,6 +112,7 @@ mod retained_definitions;
 pub mod safety;
 mod schedulers;
 mod settings;
+#[cfg(test)]
 mod signals;
 pub mod sources;
 pub(crate) use culprit_mssql_knowledge::sql_time;

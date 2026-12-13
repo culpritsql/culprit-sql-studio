@@ -49,11 +49,12 @@ async fn unsupported_or_unknown_compilation_profile_is_unavailable_without_selec
         let pending = read_compilations(&mut reader, &participants).await;
         assert_eq!(reader.queries(), 0, "both selected and SUM(count_compiles) must be refused before SQL");
         let closed = reader.close().await;
-        let result = pending.finish(60, &mut participants, closed, None);
+        let mut coverage = Coverage::default();
+        let result = observed(pending.finish(60, &mut participants, closed, None), &mut coverage);
         drop(participants);
         assert!(result.snapshot.is_none() && result.signals.is_empty());
         assert!(queries[0].costs.as_ref().is_none_or(|costs| costs.compile_history.is_none()));
-        let outcomes = result.coverage.outcomes();
+        let outcomes = coverage.outcomes();
         assert_eq!(outcomes.len(), 1);
         assert_eq!(outcomes[0].state, SourceState::Unavailable);
     }

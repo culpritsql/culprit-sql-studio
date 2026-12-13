@@ -21,7 +21,7 @@ use std::{sync::Arc, time::Duration};
 use culprit_model::ErrorCode;
 use culprit_model::{Error, Result};
 pub(crate) use culprit_mssql_knowledge::session::SqlServerSession;
-pub(crate) use culprit_mssql_knowledge::session::{ReadError, ReadResult, one, source_failure, stops_remaining_reads};
+pub(crate) use culprit_mssql_knowledge::session::{ReadError, ReadResult, one, stops_remaining_reads};
 use culprit_protocol::{CollectionBudget, CollectionStop};
 use futures_util::TryStreamExt;
 use tiberius::{Query, QueryItem};
@@ -517,10 +517,7 @@ impl ReadSession {
     }
 
     pub(crate) async fn finish<T>(&mut self, result: Result<T>) -> Result<T> {
-        if self.close().await == culprit_protocol::SourceShutdown::Unconfirmed {
-            return Err(CollectionStop::CancellationUnconfirmed.error());
-        }
-        result
+        culprit_mssql_knowledge::session::finish(self, result).await
     }
 }
 

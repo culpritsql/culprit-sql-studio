@@ -121,6 +121,14 @@ pub trait SqlServerSession: Send {
     async fn close(&mut self) -> culprit_protocol::SourceShutdown;
 }
 
+/// An unsettled session cannot publish evidence, even if its query already returned rows.
+pub async fn finish<T>(reader: &mut impl SqlServerSession, result: Result<T>) -> Result<T> {
+    if reader.close().await == culprit_protocol::SourceShutdown::Unconfirmed {
+        return Err(CollectionStop::CancellationUnconfirmed.error());
+    }
+    result
+}
+
 const APPLICATION_ROWS: usize = 10_000;
 
 pub async fn rows<R: SqlServerSession>(reader: &mut R, sql: &str) -> Result<Vec<NativeRow>> {
