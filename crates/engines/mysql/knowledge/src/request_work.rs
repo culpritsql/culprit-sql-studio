@@ -56,7 +56,7 @@ impl MysqlStageEvent {
         self.thread_id == request.thread_id
             && self.nesting_event_id == request.statement_event_id
             && self.nesting_event_type == "STATEMENT"
-            && positive_id(&self.event_id)
+            && activity::positive_id(&self.event_id).is_some()
             && self.event_id != self.nesting_event_id
             && !self.event_name.is_empty()
             && self.event_name.len() <= MAX_NATIVE_STAGE_NAME_BYTES
@@ -103,8 +103,8 @@ pub struct MysqlCurrentRequestWork {
 
 impl MysqlCurrentRequestWork {
     pub fn is_valid(&self) -> bool {
-        positive_id(&self.thread_id)
-            && positive_id(&self.statement_event_id)
+        activity::positive_id(&self.thread_id).is_some()
+            && activity::positive_id(&self.statement_event_id).is_some()
             && exact_counter(&self.timer_start_ps)
             && [
                 &self.timer_wait_ps,
@@ -128,9 +128,6 @@ fn exact_counter(value: &str) -> bool {
     culprit_model::Counter::parse(value).is_ok()
 }
 
-fn positive_id(value: &str) -> bool {
-    culprit_model::Counter::parse(value).is_ok_and(|number| number.get() > 0)
-}
 const PICOSECONDS_PER_MILLISECOND: f64 = 1_000_000_000.0;
 
 pub fn limitations() -> [ReportText; 2] {
@@ -267,12 +264,7 @@ fn metrics(native: &MysqlCurrentRequestWork) -> Vec<Metric> {
 
 pub fn matches_identity(actor: &ActivityKey, scope: ActivityScopeBasis, statement: &NativeIdentity) -> bool {
     matches!(scope, ActivityScopeBasis::RequestDatabase | ActivityScopeBasis::SessionDatabase)
-        && actor
-            .request
-            .as_ref()
-            .and_then(|request| activity::activity_statement_identity(&actor.session, request))
-            .as_ref()
-            == Some(statement)
+        && activity::matches_statement(actor, statement)
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
