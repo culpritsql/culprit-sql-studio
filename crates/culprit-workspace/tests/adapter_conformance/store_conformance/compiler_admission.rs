@@ -2,6 +2,7 @@ use super::*;
 use culprit_core::evidence::EvidenceCapture;
 use culprit_core::telemetry::NativeDataset;
 use culprit_model::{error_detail::DeliveryProblem, plan::digest};
+use culprit_mssql::request_work::compiler::focus::CompilerEvidence;
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::reports::focus::CompilationAdmissionMembership;
 use culprit_protocol::TelemetryStream;
@@ -43,11 +44,7 @@ pub async fn compiler_admission_round_trip_preserves_the_exact_waiter_and_indepe
     assert_eq!(waiter.request.key, result.focus.original.key);
     assert_eq!(waiter.request.statement_identity, Some(result.focus.statement_identity.clone()));
     assert_eq!(waiter.observed_at, result.observed_until);
-    let gateways = observations
-        .iter()
-        .skip(1)
-        .map(|row| culprit_core::telemetry::compiler_gateway_facts(row).unwrap())
-        .collect::<Vec<_>>();
+    let gateways = observations.iter().skip(1).map(|row| row.compiler_gateway_facts().unwrap()).collect::<Vec<_>>();
     assert_eq!(
         gateways.iter().map(|gateway| gateway.identity).collect::<Vec<_>>(),
         result.gateways.iter().collect::<Vec<_>>()

@@ -17,6 +17,7 @@ use culprit_model::{
     plan::digest,
     time::SourceContinuity,
 };
+use culprit_mssql::request_work::compiler::focus::CompilerEvidence;
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::reports::focus::{CompilationAdmissionMembership, FocusSourceState};
 use culprit_protocol::ActivityWaitClass;
@@ -141,7 +142,7 @@ pub fn compiler_admission_evidence() -> (CollectionDescription, Vec<TelemetryRec
         };
         let row =
             culprit_core::Observation::from_counters(culprit_core::source_id::COMPILATION_GATEWAYS, native).unwrap();
-        assert!(culprit_core::telemetry::compiler_gateway_facts(&row).is_ok());
+        assert!(row.compiler_gateway_facts().is_ok());
         records.push(TelemetryRecord::Operational(row));
         gateways.push(identity);
     }

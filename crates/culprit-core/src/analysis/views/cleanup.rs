@@ -12,6 +12,7 @@ use culprit_model::{
     cleanup_report::{CleanupReference, CleanupReport},
     coverage::{SourceOutcome, SourceState},
 };
+use culprit_mssql::operations::transactions::MAX_CLEANUP_OBSERVATIONS;
 use culprit_postgres_knowledge::retention::{
     MAX_RETENTION_HOLDERS, RetentionCoverage, RetentionObservation, RetentionSnapshot, RetentionSourceCoverage,
 };

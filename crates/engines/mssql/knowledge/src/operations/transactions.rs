@@ -1,5 +1,6 @@
 //! SQL Server's oldest qualifying cleanup holder is one current statistic, not a history of all transactions.
 use super::valid_counter;
+use crate::facts::snapshot::{SnapshotSample, original_rows};
 use culprit_model::{
     EngineId, NativeActivityIdentity, SourceState, StateSourceCoverage,
     ids::valid_evidence_key as valid_key,
@@ -199,5 +200,28 @@ mod tests {
         assert_eq!(cleared_boundary(&foreign, std::slice::from_ref(&complete), [point].into_iter()), None);
         assert_eq!(cleared_boundary(&crate::ID, std::slice::from_ref(&complete), std::iter::empty()), None);
         assert_eq!(cleared_boundary(&crate::ID, &[complete], [point, point].into_iter()), None);
+    }
+}
+
+pub const MAX_CLEANUP_OBSERVATIONS: usize = 10_000;
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, culprit_model::EngineOwners)]
+#[engine_owners(api=culprit_model)]
+pub struct CleanupSnapshot<Row> {
+    pub source: String,
+    pub observed_from: String,
+    pub observed_until: String,
+    pub observations: Vec<Row>,
+}
+
+pub trait CleanupSample: SnapshotSample {
+    fn is_cleanup_sample(&self) -> bool;
+}
+
+impl<Row: CleanupSample> CleanupSnapshot<Row> {
+    pub fn is_valid(&self) -> bool {
+        self.observations.len() <= MAX_CLEANUP_OBSERVATIONS
+            && culprit_model::ObservationBounds::new(&self.observed_from, &self.observed_until).is_some()
+            && original_rows(&self.source, &self.observations, CleanupSample::is_cleanup_sample)
     }
 }

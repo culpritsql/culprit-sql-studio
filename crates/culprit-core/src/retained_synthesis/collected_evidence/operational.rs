@@ -159,7 +159,7 @@ fn populate_operational(
         for coverage in &storage.sources {
             set_source_state(snapshot, &coverage.source, coverage.state, original.is_read_complete());
         }
-        storage.install_retained_storage(snapshot);
+        mssql::install_retained_storage(storage, snapshot);
     }
     read.apply_retained_posture(original, snapshot, measured)
 }
