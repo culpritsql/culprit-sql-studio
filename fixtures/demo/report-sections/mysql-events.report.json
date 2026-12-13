@@ -32,6 +32,11 @@
         ],
         "status": "collected",
         "title": {
+          "source": {
+            "arguments": {},
+            "key": "view.mysql_events.title",
+            "kind": "catalog"
+          },
           "text": "Scheduled events"
         },
         "unavailable_reasons": []

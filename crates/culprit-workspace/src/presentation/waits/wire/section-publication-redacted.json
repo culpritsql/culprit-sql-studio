@@ -3,7 +3,12 @@
     "header": {
       "id": "suspect_pages",
       "title": {
-        "text": "…"
+        "text": "Retained page-error history",
+        "source": {
+          "kind": "catalog",
+          "key": "view.suspect_pages.title",
+          "arguments": {}
+        }
       },
       "provenance": {
         "engine": "mssql",

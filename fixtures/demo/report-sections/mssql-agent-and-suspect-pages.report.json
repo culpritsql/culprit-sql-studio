@@ -78,6 +78,11 @@
         ],
         "status": "collected",
         "title": {
+          "source": {
+            "arguments": {},
+            "key": "view.suspect_pages.title",
+            "kind": "catalog"
+          },
           "text": "Retained page-error history"
         },
         "unavailable_reasons": []
@@ -113,6 +118,11 @@
         ],
         "status": "collected",
         "title": {
+          "source": {
+            "arguments": {},
+            "key": "view.mssql_agent_jobs.title",
+            "kind": "catalog"
+          },
           "text": "Recorded SQL Server Agent jobs"
         },
         "unavailable_reasons": []

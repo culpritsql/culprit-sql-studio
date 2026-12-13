@@ -919,7 +919,12 @@
         "source": "file_capacity",
         "state": "unavailable",
         "reason": {
-          "text": "Storage evidence is unavailable or incomplete for this read."
+          "text": "Storage evidence is unavailable or incomplete for this read.",
+          "source": {
+            "kind": "catalog",
+            "key": "view.storage.summary.unavailable",
+            "arguments": {}
+          }
         }
       },
       {
@@ -23958,7 +23963,12 @@
         "source": "log_capacity",
         "state": "unavailable",
         "reason": {
-          "text": "Storage evidence is unavailable or incomplete for this read."
+          "text": "Storage evidence is unavailable or incomplete for this read.",
+          "source": {
+            "kind": "catalog",
+            "key": "view.storage.summary.unavailable",
+            "arguments": {}
+          }
         }
       }
     ],
@@ -26534,7 +26544,12 @@
         "source": "file_capacity",
         "state": "unavailable",
         "reason": {
-          "text": "Storage evidence is unavailable or incomplete for this read."
+          "text": "Storage evidence is unavailable or incomplete for this read.",
+          "source": {
+            "kind": "catalog",
+            "key": "view.storage.summary.unavailable",
+            "arguments": {}
+          }
         }
       }
     ],
