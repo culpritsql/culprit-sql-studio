@@ -14,6 +14,7 @@ use culprit_model::{
     identity::{FocusedRequestBinding, FocusedRequestMembership},
     locate_error,
     plan::digest,
+    valid_digest,
 };
 use serde::Serialize;
 use serde_json::Value;
@@ -117,17 +118,38 @@ impl<Scope> DiagnosticCaptureDescription<Scope> {
 #[derive(Serialize)]
 #[serde(tag = "kind", content = "data", rename_all = "kebab-case")]
 enum PublicRead<'a, D> {
-    SourceReadContext { snapshot: &'a StateSnapshotDescription<D>, focus_key: &'a str, execution_key: String },
+    SourceReadContext {
+        snapshot: &'a StateSnapshotDescription<D>,
+        #[serde(flatten)]
+        keys: PublishedReadKeys<'a>,
+    },
+}
+
+/// Only opaque digests can enter the public focus and execution columns, including native activity projections.
+#[derive(Serialize)]
+pub struct PublishedReadKeys<'a> {
+    focus_key: &'a str,
+    execution_key: String,
 }
 
 impl SourceReadHeader {
     /// The engine authenticates the execution scope before supplying its public identifier.
+    pub fn published_keys(&self, execution_key: String) -> Result<PublishedReadKeys<'_>> {
+        if !valid_digest(&self.focus_key) || !valid_digest(&execution_key) {
+            return Err(locate_error!(
+                DeliveryProblem::Integrity.error(),
+                "evidence.publication_context.source_read_keys"
+            ));
+        }
+        Ok(PublishedReadKeys { focus_key: &self.focus_key, execution_key })
+    }
+
     pub fn published_snapshot<D: Serialize>(
         &self,
         snapshot: &StateSnapshotDescription<D>,
         execution_key: String,
     ) -> Result<Value> {
-        serde_json::to_value(PublicRead::SourceReadContext { snapshot, focus_key: &self.focus_key, execution_key })
+        serde_json::to_value(PublicRead::SourceReadContext { snapshot, keys: self.published_keys(execution_key)? })
             .map_err(|_| {
                 locate_error!(DeliveryProblem::Integrity.error(), "evidence.publication_context.source_read_serialize")
             })
