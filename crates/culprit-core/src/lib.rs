@@ -122,7 +122,7 @@ pub use crate::derived_diagnosis::{
 };
 pub use crate::events::ChangeEvent;
 pub use crate::facts::EngineFact;
-pub use crate::finding_facts::{FindingFacts, StatementGrantReference};
+pub use crate::finding_facts::FindingFacts;
 pub use crate::incident_read::{IncidentAnalysisContext, IncidentEvidenceRelationship, IncidentReadReport};
 pub use crate::local_capture_analysis::{LocalCaptureAnalysisKind, LocalCaptureReadPlan, LocalSnapshotReport};
 pub use crate::observation::{Observation, ObservationBody};

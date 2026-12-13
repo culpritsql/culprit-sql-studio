@@ -127,7 +127,7 @@ impl NativeEngineSpec for Mssql {
             Box::new(last_page_insert::bind(source, base)),
             Box::new(log_reuse_blocked::bind(source, base)),
             Box::new(storage_capacity::bind(source, base)),
-            Box::new(memory_grant::bind(source, base).0),
+            Box::new(memory_grant::bind(source, base)),
             Box::new(memory_queue::bind(source, base)),
             Box::new(hot_rows::bind(source, base)),
             Box::new(lock_escalations::bind(source, base)),

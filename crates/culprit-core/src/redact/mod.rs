@@ -668,7 +668,7 @@ fn add_finding_evidence_grammars(
     };
     let has_grant = finding.facts.statement_grant.is_some();
     if has_grant {
-        add(roster.require(&crate::StatementGrantReference::ENGINE)?.grammar());
+        add(roster.require(&culprit_mssql_portable::ID)?.grammar());
     }
 
     // Bare plan IDs in these facts have no query identity of their own. A baseline query

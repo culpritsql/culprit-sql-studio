@@ -2,6 +2,7 @@
 
 use culprit_model::check_evidence::PLAN_VARIANT_MIN_RUNS;
 use culprit_model::reports::digest::PlanBaseline;
+use culprit_mssql_portable::reports::statements::StatementGrantReference;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -46,18 +47,6 @@ impl std::ops::DerefMut for FindingFacts {
     fn deref_mut(&mut self) -> &mut Self::Target {
         &mut self.base
     }
-}
-
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[ts(export)]
-#[derive(culprit_model::EngineOwners)]
-#[engine_owners(fixed = Self::ENGINE)]
-pub struct StatementGrantReference {
-    pub snapshot_key: String,
-    pub observation_key: String,
-    /// Read and native tuple locate a unique original row; consumers do not recreate the opaque hashes.
-    pub capture: culprit_model::CaptureIdentity,
-    pub identity: culprit_mssql_portable::reports::statements::CachedStatementIdentity,
 }
 
 pub(crate) fn plan_recovery_problem(baseline: &PlanBaseline, snapshot: &crate::SnapshotDraft) -> Option<String> {
