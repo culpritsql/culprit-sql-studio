@@ -4,4 +4,4 @@ import type { CompilerWaiterExplanation } from "./CompilerWaiterExplanation";
 import type { ReportText } from "./ReportText";
 import type { SourceState } from "./SourceState";
 
-export type CompilerAdmissionReport = { source_state: SourceState | null, source_reason: string | null, title: string, summary: string, limitations: Array<ReportText>, waiters: Array<CompilerWaiterExplanation>, gateways: Array<CompilerGatewayExplanation>, };
+export type CompilerAdmissionReport = { source_state: SourceState | null, source_reason: ReportText | null, title: ReportText, summary: string, limitations: Array<ReportText>, waiters: Array<CompilerWaiterExplanation>, gateways: Array<CompilerGatewayExplanation>, };

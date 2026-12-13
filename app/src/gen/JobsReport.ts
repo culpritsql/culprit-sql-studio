@@ -2,6 +2,7 @@
 import type { JobEntry } from "./JobEntry";
 import type { JobExecutionProjection } from "./JobExecutionProjection";
 import type { NativeReadContext } from "./NativeReadContext";
+import type { ReportText } from "./ReportText";
 import type { SourceOutcome } from "./SourceOutcome";
 
-export type JobsReport = { context: NativeReadContext, sources: Array<SourceOutcome>, read_complete: boolean, native_rows: number, observed_rows: number, entries_limited: boolean, title: string, summary: string, limitations: Array<string>, entries: Array<JobEntry>, executions: JobExecutionProjection, };
+export type JobsReport = { context: NativeReadContext, sources: Array<SourceOutcome>, read_complete: boolean, native_rows: number, observed_rows: number, entries_limited: boolean, title: ReportText, summary: ReportText, limitations: Array<ReportText>, entries: Array<JobEntry>, executions: JobExecutionProjection, };

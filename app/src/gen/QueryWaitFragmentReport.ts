@@ -2,11 +2,12 @@
 import type { CapturedReadRef } from "./CapturedReadRef";
 import type { CollectionDescription } from "./CollectionDescription";
 import type { QueryWaitFragmentEntry } from "./QueryWaitFragmentEntry";
+import type { ReportText } from "./ReportText";
 import type { SourceState } from "./SourceState";
 import type { WaitCaptureCoverage } from "./WaitCaptureCoverage";
 import type { WaitCaptureState } from "./WaitCaptureState";
 
-export type QueryWaitFragmentReport = { source: string, source_state: SourceState, source_reason: string | null, title: string, summary: string, limitations: Array<string>, selected_rows: number | null, observed_rows: number, read_complete: boolean, 
+export type QueryWaitFragmentReport = { source: string, source_state: SourceState, source_reason: ReportText | null, title: ReportText, summary: string, limitations: Array<string>, selected_rows: number | null, observed_rows: number, read_complete: boolean, 
 /**
  * Original native recording configuration is independent of body completeness and interval coverage.
  */

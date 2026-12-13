@@ -4,6 +4,7 @@ import type { Metric } from "./Metric";
 import type { ObservationReadContext } from "./ObservationReadContext";
 import type { PerformanceCounterEntry } from "./PerformanceCounterEntry";
 import type { PerformanceCounterPopulation } from "./PerformanceCounterPopulation";
+import type { ReportText } from "./ReportText";
 import type { SourceState } from "./SourceState";
 import type { StateSourceCoverage } from "./StateSourceCoverage";
 
@@ -11,7 +12,7 @@ export type PerformanceCounterReport = { population: PerformanceCounterPopulatio
 /**
  * Exact original native population labels; never populated for shared _Total rows.
  */
-native_database_id: string | null, database: string | null, context: ObservationReadContext | null, native_source: StateSourceCoverage | null, source_state: SourceState | null, source_reason: string | null, read_complete: boolean | null, 
+native_database_id: string | null, database: string | null, context: ObservationReadContext | null, native_source: StateSourceCoverage | null, source_state: SourceState | null, source_reason: ReportText | null, read_complete: boolean | null, 
 /**
  * Source observations are aggregate sets, independently from the native DMV counter rows inside them.
  */
@@ -19,7 +20,7 @@ native_observations: number | null, observed_observations: number, native_counte
 /**
  * Requested fields/instances without a retained value, never invented native rows or measured zeroes.
  */
-missing_fields: Array<Metric>, title: string, summary: string, limitations: Array<string>, entries: Array<PerformanceCounterEntry>, 
+missing_fields: Array<Metric>, title: ReportText, summary: string, limitations: Array<string>, entries: Array<PerformanceCounterEntry>, 
 /**
  * The existing shared fraction policy interprets only source-declared same-read pairs.
  */

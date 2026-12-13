@@ -3,4 +3,4 @@ import type { ReportText } from "./ReportText";
 import type { SourceState } from "./SourceState";
 import type { TaskSpaceExplanation } from "./TaskSpaceExplanation";
 
-export type TaskSpaceReport = { source_state: SourceState | null, source_reason: string | null, title: ReportText, summary: ReportText, limitations: Array<ReportText>, entries: Array<TaskSpaceExplanation>, };
+export type TaskSpaceReport = { source_state: SourceState | null, source_reason: ReportText | null, title: ReportText, summary: ReportText, limitations: Array<ReportText>, entries: Array<TaskSpaceExplanation>, };

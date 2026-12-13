@@ -4,6 +4,7 @@ import type { PageServerReadAvailability } from "./PageServerReadAvailability";
 import type { PageServerReadEntry } from "./PageServerReadEntry";
 import type { QueryStoreDefinitionRead } from "./QueryStoreDefinitionRead";
 import type { ReferenceCoverage } from "./ReferenceCoverage";
+import type { ReportText } from "./ReportText";
 import type { SourceState } from "./SourceState";
 
 export type PageServerReadReport = { source: string, 
@@ -14,7 +15,7 @@ availability: PageServerReadAvailability | null,
 /**
  * Archive completeness is limited to the selected retained rows; scan completeness to its retained plans.
  */
-read_complete: boolean, selected_rows: number | null, observed_rows: number, presentation_limited: boolean, source_state: SourceState | null, source_reason: string | null, title: string, summary: string, limitations: Array<string>, entries: Array<PageServerReadEntry>, 
+read_complete: boolean, selected_rows: number | null, observed_rows: number, presentation_limited: boolean, source_state: SourceState | null, source_reason: ReportText | null, title: ReportText, summary: string, limitations: Array<string>, entries: Array<PageServerReadEntry>, 
 /**
  * Original runtime capture/source and stream counts, retained once for all captured row positions.
  */
