@@ -3900,6 +3900,23 @@ class SecretBoundaryTests(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError, reason):
                     self.verify()
 
+    def test_trailing_comma_in_grouped_import_cannot_hide_a_secret_behind_a_module_alias(self):
+        self.wire.write_text("""
+            mod resources {
+                pub struct Label;
+                pub mod pool { pub struct Context; }
+                pub mod history { pub mod pool { pub struct Context(pub crate::Secret); } }
+            }
+            mod consumer {
+                use super::resources::history::{self as resources};
+                use super::resources::{Label,};
+                #[derive(Debug)]
+                struct Draft(resources::pool::Context);
+            }
+        """)
+        with self.assertRaisesRegex(RuntimeError, "Draft derives Debug"):
+            self.verify()
+
     def test_nested_holders_cannot_format_or_serialize(self):
         for body, reason in [
             ('struct Inner(crate::Secret); struct Outer(Inner); impl std::fmt::Debug for Outer {'
