@@ -1,9 +1,10 @@
-use super::{
-    ConnectionOutcomeAvailability, ConnectionOutcomeMetricKind, ConnectionOutcomeSnapshot, MeasurementScope,
-    ResetMarker, SourceState, explain, t,
-};
+use super::{ConnectionOutcomeSnapshot, explain, t};
 use culprit_model::DatabaseIdentity;
 use culprit_model::resources::ConnectionOutcomeObservation;
+use culprit_model::{
+    MeasurementScope, ResetMarker, SourceState,
+    resources::{ConnectionOutcomeAvailability, ConnectionOutcomeMetricKind},
+};
 use culprit_model::{
     coverage::StateSourceCoverage,
     identity::NativeIdentity,
@@ -175,4 +176,40 @@ fn unavailable_and_unrelated_native_counters_keep_their_original_coverage() {
     assert_eq!((report.native_rows, report.observed_rows, report.mapped_rows), (1, 1, 0));
     assert_eq!(report.sources[0].state, SourceState::Collected);
     assert!(report.limitations.contains(&t!("view.connection_outcomes.limit.no_facts")));
+}
+
+#[test]
+fn report_profiles_each_row_once_and_refuses_a_bad_row_beyond_the_display_limit() {
+    use culprit_checks::views::connection_outcomes::{self, MAX_CONNECTION_OUTCOME_REPORT_ENTRIES};
+
+    let mut raw = snapshot(180000);
+    let sample = raw.observations.pop().unwrap();
+    raw.observations = (0..=MAX_CONNECTION_OUTCOME_REPORT_ENTRIES)
+        .map(|ordinal| {
+            let mut row = sample.clone();
+            row.counters.identity = NativeIdentity::new("pg_stat_database").qualified("dbid", ordinal.to_string());
+            row
+        })
+        .collect();
+    raw.sources[0].records = raw.observations.len() as u32;
+    raw.observations.last_mut().unwrap().counters.properties.insert("has_sessions_fatal".into(), "false".into());
+
+    let calls = std::cell::Cell::new(0);
+    let report = connection_outcomes::explain(raw.originals(), true, |row| {
+        calls.set(calls.get() + 1);
+        raw.profile(row)
+    })
+    .unwrap();
+    assert_eq!(calls.get(), raw.observations.len());
+    assert_eq!(report.entries.len(), MAX_CONNECTION_OUTCOME_REPORT_ENTRIES);
+    assert_eq!(report.mapped_rows, raw.sources[0].records);
+    assert!(report.entries_limited);
+    assert!(report.limitations.contains(&t!("view.connection_outcomes.limit.unsupported")));
+    assert!(report.entries.iter().flat_map(|entry| &entry.metrics).all(|metric| metric.rate.is_none()));
+
+    let last = raw.observations.last_mut().unwrap();
+    last.counters.properties.insert("datname".into(), "foreign".into());
+    assert!(explain(&raw, true).is_err());
+    assert!(explain(&raw, false).is_err());
+    assert!(raw.rates().is_empty());
 }

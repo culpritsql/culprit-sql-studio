@@ -91,7 +91,7 @@ impl ConnectionOutcomeSnapshot {
         self.target.engine() == id && self.is_valid_read_for_owner(read_complete, id.clone())
     }
 
-    fn originals(&self) -> ConnectionOutcomeRead<'_> {
+    pub(crate) fn originals(&self) -> ConnectionOutcomeRead<'_> {
         ConnectionOutcomeRead {
             target: &self.target,
             context: &self.context,
