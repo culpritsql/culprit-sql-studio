@@ -122,13 +122,21 @@ pub(super) fn from_qualified_request(
     request: &ActivityObservation,
     reference: DiagnosticEvidenceRef,
 ) -> DerivedIncidentQuery {
+    from_qualified_statement(request, request.statement.clone(), reference)
+}
+
+pub(super) fn from_qualified_statement(
+    request: &ActivityObservation,
+    sql: culprit_model::plan::DefinitionPayload,
+    reference: DiagnosticEvidenceRef,
+) -> DerivedIncidentQuery {
     DerivedIncidentQuery {
         causal_role: None,
         identity: Some(DerivedQueryIdentity::Activity {
             actor: request.key.clone(),
             statement: request.statement_identity.clone(),
         }),
-        sql: request.statement.clone(),
+        sql,
         caller: qualified_caller(request, &reference),
         evidence: vec![reference],
     }

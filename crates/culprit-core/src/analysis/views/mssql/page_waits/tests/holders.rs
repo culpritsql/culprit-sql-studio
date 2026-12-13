@@ -118,6 +118,21 @@ fn an_owner_change_preserves_both_exact_generations_instead_of_summing_or_dedupl
     let (focus, context, mut row) = fixture();
     row.after.holder.request.as_mut().unwrap().key.request.as_mut().unwrap().generation = "native-request-2".into();
     let report = explain_task_holders(&focus, &context, Some(&row), Some(&source(SourceState::Partial))).unwrap();
+    let incident = culprit_mssql::request_work::page_waits::report::incident::holders(
+        &focus,
+        &context,
+        &row,
+        &source(SourceState::Partial),
+    )
+    .unwrap();
+    assert_eq!(incident.culprits.len(), 2);
+    for (actor, entry) in incident.culprits.iter().zip(&report.entries) {
+        let culprit_mssql::request_work::participant::RequestParticipant::Actor { request, role } = actor else {
+            panic!("a current statement cannot establish task ownership")
+        };
+        assert_eq!(*role, culprit_model::derived_diagnosis::DerivedCausalRoleKind::NativeReportedTaskHolder);
+        assert_eq!(Some(&request.key), entry.request.as_ref());
+    }
     assert_eq!(report.summary, t!("view.page_holders.summary.different"));
     assert_ne!(report.entries[0].request, report.entries[1].request);
     assert_eq!(
