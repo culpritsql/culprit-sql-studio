@@ -480,7 +480,6 @@ impl Provider for SharedResourceReplay {
 }
 
 fn instance_resources_read() -> culprit_mssql::resources::instance::InstanceResourceRead {
-    use culprit_core::telemetry::*;
     use culprit_model::coverage::StateSourceCoverage;
     use culprit_mssql::resources::instance::{INSTANCE_RESOURCES_SOURCE, InstanceResourceRead};
     use culprit_protocol::ObservationReadContext;

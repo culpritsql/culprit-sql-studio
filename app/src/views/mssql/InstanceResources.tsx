@@ -1,9 +1,8 @@
 import { NativeValue } from "../../components/NativeObservationFields";
 import { ObservationList } from "../../components/ObservationList";
 import type { InstanceResourceGroup } from "../../gen/InstanceResourceGroup";
-import type { InstanceResourceReport } from "../../gen/InstanceResourceReport";
+import type { InstanceResourceReport, NumaNodeReport } from "./reports";
 import type { NumaNodeEntry } from "../../gen/NumaNodeEntry";
-import type { NumaNodeReport } from "../../gen/NumaNodeReport";
 import type { SchedulerEntry } from "../../gen/SchedulerEntry";
 import type { SchedulerField } from "../../gen/SchedulerField";
 import { digits } from "../../lib/format";

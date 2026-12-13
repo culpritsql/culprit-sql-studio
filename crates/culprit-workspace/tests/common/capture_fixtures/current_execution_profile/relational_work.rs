@@ -7,8 +7,6 @@ use super::{
 };
 use culprit_model::plan::facts::{RelationalInput, RelationalInputKind, RelationalInputProvenance};
 use culprit_model::plan::{DefinitionPayload, NodeKind, PayloadUnavailable, digest};
-#[cfg(test)]
-use culprit_mssql::request_work::execution_profile::CurrentExecutionProfileEvidence;
 use culprit_mssql::request_work::{
     execution_profile::{
         MssqlExecutionOperator, MssqlExecutionOperators, MssqlExecutionOperatorsUnavailable, MssqlExecutionProfiles,

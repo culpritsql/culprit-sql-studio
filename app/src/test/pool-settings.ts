@@ -1,5 +1,5 @@
 import { nativeSection } from "./health-report";
-import type { PoolSettingsReport } from "../gen/PoolSettingsReport";
+import type { PoolSettingsReport } from "../views/mssql/reports";
 import { t } from "../lib/i18n";
 import { tableMemoryHealthReport } from "./table-memory";
 

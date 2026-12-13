@@ -1,5 +1,5 @@
 import nativeReports from "../../../fixtures/storage.sample.json" with { type: "json" };
-import type { StorageReport } from "../gen/StorageReport";
+import type { StorageReport } from "../views/mssql/reports";
 import type { Report } from "../gen/Report";
 import { fromRust } from "./fixtures";
 import { healthReportFixture, nativeSection } from "./health-report";

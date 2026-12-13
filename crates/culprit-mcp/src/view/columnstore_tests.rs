@@ -1,5 +1,4 @@
 use super::*;
-use culprit_core::telemetry::*;
 use culprit_workspace::presentation::catalog::NativeCatalog;
 
 fn configuration(report: &Report) -> Option<Value> {

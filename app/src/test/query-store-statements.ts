@@ -1,5 +1,5 @@
 import type { DiagnosticEvidenceRef } from "../gen/DiagnosticEvidenceRef";
-import type { QueryStoreStatementExplanation } from "../gen/QueryStoreStatementExplanation";
+import type { QueryStoreStatementExplanation } from "../views/mssql/reports";
 import { t } from "../lib/i18n";
 import { partial } from "./fixtures";
 import { pageServerReadReport } from "./page-server-reads";

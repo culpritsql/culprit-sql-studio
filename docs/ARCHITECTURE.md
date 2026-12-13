@@ -22,7 +22,7 @@ receives its roster from its host. The same process can use two disjoint rosters
 | Boundary | Ownership |
 |---|---|
 | Model | Portable values, ownership traversal, SQL grammar mechanics, plan trees and tagged wire admission. |
-| Engine directory | `portable/` owns its profile, grammar, products, plan codecs and format-native facts. `knowledge/` owns declared reads, meanings, checks, sections and wording. The adjacent `provider/` crate owns the driver, acquisition and settlement, using credentials supplied by the host. |
+| Engine directory | `portable/` owns its profile, grammar, products, plan codecs, format-native facts and report data shared with presentation. `knowledge/` owns declared reads, meanings, checks, sections and wording. The adjacent `provider/` crate owns the driver, acquisition and settlement, using credentials supplied by the host. |
 | Roster | [`engines.toml`](../crates/culprit-portable-roster/engines.toml) declares portable owners. The generator produces Rust registrations, dependency entries and browser schema previews. Native composition installs the provider and knowledge for the engines it supports. |
 | Analysis | Protocol frames typed captures. Check Kit supplies evidence rules and typed decisions, verdicts and wording. Checks and synthesis consume scoped scans and owner contributions. |
 | Storage and front doors | Evidence defines durable shapes and read contracts. Collector writes and publishes. Warehouse reads and verifies the originals selected for replay. Hosts select adapters and language and present the resulting reports. |
@@ -31,6 +31,13 @@ receives its roster from its host. The same process can use two disjoint rosters
 Generic code takes a fact from an admitted profile or an owner contribution. Portable plan rules never
 interpret captured evidence. A native plan companion stays attached to its own owner and is admitted
 with the plan. A section or wording recipe carries the evidence or arguments needed for presentation.
+
+Import a record from the crate that declares it. Core binds concrete native unions and reports,
+including the receipt and context types supplied by Protocol. Portable records that carry such
+values take them as type parameters so the lower layer can depend on Model alone. The engine's
+Knowledge modules validate and interpret the bound values. The SQL Server UI derives its
+[report types](../app/src/views/mssql/reports.ts) from generated sections and observations.
+This keeps each presentation tied to its admitted evidence without duplicating generic arguments.
 
 ### Native service graph
 
@@ -76,6 +83,15 @@ Model, Protocol, Read, Admission, Auth and Check Kit define the lower contracts.
 at the same layer. Put tests that need Core's native union in Workspace's integration suite. The
 browser links Model, Plans and the portable roster with codecs. It embeds the selected English
 catalog and parses and analyzes plans on the client.
+
+CLI and MCP tests replay [recorded capture inputs](../crates/culprit-workspace/src/fixture_admission/recorded.rs).
+The [Workspace capture test](../crates/culprit-workspace/tests/recorded_captures.rs) constructs
+the native originals and compares every named case with the recorded JSON. When an intentional
+change affects those inputs, review the changed cases and regenerate the corpus with the same test.
+
+```sh
+CULPRIT_UPDATE_FRONT_DOOR_CAPTURES=1 cargo test --locked -p culprit-workspace --test all recorded_captures::front_door_inputs_match_native_builders
+```
 
 Run `python3 -B dev/check-boundaries.py --final-architecture` to check the resolved production graph
 with default, featureless, all-feature and all-target selections. The

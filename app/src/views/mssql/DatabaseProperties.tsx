@@ -1,5 +1,5 @@
 import { useState } from "react";
-import type { DatabasePropertiesReport } from "../../gen/DatabasePropertiesReport";
+import type { DatabasePropertiesReport } from "./reports";
 import { t } from "../../lib/i18n";
 import { NativeValue } from "../../components/NativeObservationFields";
 import { ObservationSourceIssue } from "../../components/ObservationList";

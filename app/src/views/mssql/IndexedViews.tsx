@@ -1,5 +1,5 @@
 import type { IndexedViewIndexEntry } from "../../gen/IndexedViewIndexEntry";
-import type { IndexedViewsReport } from "../../gen/IndexedViewsReport";
+import type { IndexedViewsReport } from "./reports";
 import { digits } from "../../lib/format";
 import { t } from "../../lib/i18n";
 import { IndexConfigurationDetails } from "./IndexConfigurations";

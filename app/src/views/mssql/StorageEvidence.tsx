@@ -1,6 +1,6 @@
 import type { StorageEntry } from "../../gen/StorageEntry";
 import type { StorageFileSummary } from "../../gen/StorageFileSummary";
-import type { StorageReport } from "../../gen/StorageReport";
+import type { StorageReport } from "./reports";
 import { t } from "../../lib/i18n";
 import { NativeValue, nativeTextPreview } from "../../components/NativeObservationFields";
 import { ObservationList, ObservationReadQualifications } from "../../components/ObservationList";

@@ -3,6 +3,7 @@ use culprit_model::{
     error_detail::CollectionStop,
     plan::{DefinitionPayload, digest},
 };
+use culprit_mssql::request_work::compiler::MAX_FOCUSED_COMPILER_GATEWAYS;
 use culprit_mssql_portable::capture::MssqlQuestion;
 use culprit_protocol::{
     CollectionStatus, DiagnosticLifecycle, MAX_READ_TEMPLATE_TEXT_BYTES, SourceWorkState, batch_id,

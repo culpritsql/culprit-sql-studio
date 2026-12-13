@@ -1,5 +1,4 @@
 use super::*;
-use culprit_core::telemetry::*;
 use culprit_model::plan::PayloadUnavailable;
 use culprit_model::resources::TransactionActivity;
 use culprit_pgwire_host::{NativeRead, QueryRead};

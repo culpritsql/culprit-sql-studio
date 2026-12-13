@@ -1991,7 +1991,6 @@ impl Provider for CanarySweepProvider {
             identity::{NativeIdentity, NativeQueryIdentity, SharedResourceIdentity, SharedResourceKind},
             workload::StatementOrigin,
         };
-        use culprit_mssql::plan_cache::{retained::RetainedPlanProvenance, runtime::CachedStatementContext};
         use culprit_mssql_portable::reports::statements::CachedStatementIdentity;
         use culprit_protocol::{CollectionTarget, NativeReadContext, SourcePartition};
         request.validate()?;
@@ -2023,41 +2022,44 @@ impl Provider for CanarySweepProvider {
             ]
             .into(),
         });
-        let provenance = RetainedPlanProvenance {
-            read: NativeReadContext {
-                target,
-                partition: SourcePartition::InstanceLocal {
-                    member: Some(SharedResourceIdentity {
-                        engine: culprit_portable_roster::engine_ids::MSSQL,
-                        kind: SharedResourceKind::Instance,
-                        namespace: NativeIdentity::new("owned-sweep-machine"),
-                        native: NativeIdentity::new("owned-sweep-instance"),
-                    }),
-                    epoch: Some("owned-sweep-process-epoch".into()),
-                },
-                observed_from: "2026-10-10T00:00:00Z".into(),
-                observed_until: "2026-10-10T00:00:01Z".into(),
-                database_writable: Some(true),
+        let read = NativeReadContext {
+            target,
+            partition: SourcePartition::InstanceLocal {
+                member: Some(SharedResourceIdentity {
+                    engine: culprit_portable_roster::engine_ids::MSSQL,
+                    kind: SharedResourceKind::Instance,
+                    namespace: NativeIdentity::new("owned-sweep-machine"),
+                    native: NativeIdentity::new("owned-sweep-instance"),
+                }),
+                epoch: Some("owned-sweep-process-epoch".into()),
             },
-            statement: CachedStatementContext {
-                identity: CachedStatementIdentity {
-                    plan_handle: "0x0102".into(),
-                    sql_handle: "0x0304".into(),
-                    statement_start_bytes: 0,
-                    statement_end_bytes: -1,
-                    created_without_offset: "2026-10-09T06:00:00.003".into(),
-                    plan_generation: "1".into(),
-                },
-                database_id: 7,
-                query_hash: None,
-                origin: StatementOrigin::Application,
-                monitoring_template_id: None,
-                source_text_bytes: None,
-                source_text_complete: false,
-            },
-            query: Some(query),
-            native_plan: request.expected_plan.clone(),
+            observed_from: "2026-10-10T00:00:00Z".into(),
+            observed_until: "2026-10-10T00:00:01Z".into(),
+            database_writable: Some(true),
         };
+        let identity = CachedStatementIdentity {
+            plan_handle: "0x0102".into(),
+            sql_handle: "0x0304".into(),
+            statement_start_bytes: 0,
+            statement_end_bytes: -1,
+            created_without_offset: "2026-10-09T06:00:00.003".into(),
+            plan_generation: "1".into(),
+        };
+        let provenance = serde_json::from_value(json!({
+            "read":read,
+            "statement":{
+                "identity":identity,
+                "database_id":7,
+                "query_hash":null,
+                "origin":StatementOrigin::Application,
+                "monitoring_template_id":null,
+                "source_text_bytes":null,
+                "source_text_complete":false
+            },
+            "query":query,
+            "native_plan":request.expected_plan,
+        }))
+        .expect("valid retained plan provenance");
         Ok(RetainedActualPlan { plan, provenance })
     }
     async fn wait_sample(&self, seconds: u32) -> Result<culprit_core::WaitSample> {
@@ -2401,16 +2403,17 @@ async fn every_mcp_tool_on_stats_masks_planted_canaries_across_all_identities() 
         source.state = culprit_model::coverage::SourceState::Partial;
         source.reason = Some(culprit_model::LocalizedText::raw("CANARY_ENGINE_ERR_TABLES_SOURCE_3319"));
     }
-    base.snapshot.tables[0].mssql_mut().full_text = Some(culprit_mssql::catalog::tables::MssqlTableFullText {
-        availability: culprit_mssql_portable::reports::catalog::MssqlCatalogAvailability::Available,
-        index: Some(culprit_mssql::catalog::tables::MssqlFullTextIndex {
-            unique_index_id: Some(1),
-            catalog_id: Some(2),
-            enabled: Some(true),
-            change_tracking: Some(culprit_mssql::catalog::tables::MssqlFullTextChangeTracking::Automatic),
-            last_crawl_completed: Some(true),
-        }),
-    });
+    base.snapshot.tables[0].mssql_mut().full_text = serde_json::from_value(json!({
+        "availability":culprit_mssql_portable::reports::catalog::MssqlCatalogAvailability::Available,
+        "index":{
+            "unique_index_id":1,
+            "catalog_id":2,
+            "enabled":true,
+            "change_tracking":"automatic",
+            "last_crawl_completed":true
+        }
+    }))
+    .expect("valid native full-text configuration");
     let table_name = base.snapshot.tables[0].qualified();
     let replay_report = Arc::new(base.clone());
     let factory: culprit_workspace::ProviderFactory =
