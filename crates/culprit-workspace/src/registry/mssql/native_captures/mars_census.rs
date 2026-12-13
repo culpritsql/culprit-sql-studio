@@ -2,9 +2,10 @@
 use super::{Captured, OwnedCaptures};
 use culprit_core::telemetry::CollectionSelection;
 use culprit_model::{NativeActivityIdentity, error::Result};
+use culprit_mssql::resources::session_read::qualification::SourceReadMetrics;
 use culprit_mssql::{activity::MssqlActivityPoint, row::invalid_data};
 use culprit_mssql_provider::{
-    MssqlProvider, SourceReadMetrics,
+    MssqlProvider,
     native_test_support::{
         CensusArchive, MarsActorChild, MeasurementReceipt, receipt_directory, run_mars_case, save_cost_receipt,
     },

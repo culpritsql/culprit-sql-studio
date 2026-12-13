@@ -237,12 +237,7 @@ async fn observe(
     assert!(scope.has_qualified_local_owner());
     assert_eq!(scope.target.database().unwrap().database, owned.database);
     assert_eq!(accounting["measurement_complete"], true);
-    assert!(metrics.as_ref().is_some_and(|metrics| {
-        metrics.is_valid(
-            culprit_protocol::read_metrics::ClientReadMetrics::is_valid,
-            culprit_protocol::read_metrics::ClientReadMetrics::task_count,
-        ) && !metrics.has_unconfirmed_work(culprit_protocol::read_metrics::ClientReadMetrics::has_unconfirmed_work)
-    }));
+    assert!(metrics.as_ref().is_some_and(|metrics| { metrics.is_valid() && !metrics.has_unconfirmed_work() }));
     verify_facts(&facts, &catalog.tables, family);
     assert_eq!(facts.len(), parents);
 }

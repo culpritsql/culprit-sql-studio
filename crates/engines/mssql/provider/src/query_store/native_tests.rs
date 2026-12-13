@@ -80,12 +80,7 @@ async fn native_streaming_reuses_the_owned_decoder_and_drains_late_errors_or_can
     let first = reader.next_batch().await.unwrap();
     assert!(!first.complete);
     assert_eq!(tokio::time::timeout(Duration::from_secs(3), reader.close()).await.unwrap(), SourceShutdown::Quiescent);
-    assert!(
-        !reader
-            .source_metrics()
-            .unwrap()
-            .has_unconfirmed_work(culprit_protocol::read_metrics::ClientReadMetrics::has_unconfirmed_work)
-    );
+    assert!(!reader.source_metrics().unwrap().has_unconfirmed_work());
 
     for sql in [
         "SELECT TOP(1000) REPLICATE(CAST('x' AS varchar(max)),512) AS payload FROM sys.all_objects OPTION(MAXDOP 1)",
@@ -100,10 +95,7 @@ async fn native_streaming_reuses_the_owned_decoder_and_drains_late_errors_or_can
         assert_eq!(work.client.active_tasks, 0);
         // A byte count is not a deadline guarantee. Both buffered responses can exceed bounded decoder drain
         // under load. Uncertainty must remain visible and prohibit replacement work.
-        assert_eq!(
-            work.has_unconfirmed_work(culprit_protocol::read_metrics::ClientReadMetrics::has_unconfirmed_work),
-            shutdown == SourceShutdown::Unconfirmed
-        );
+        assert_eq!(work.has_unconfirmed_work(), shutdown == SourceShutdown::Unconfirmed);
         if shutdown == SourceShutdown::Unconfirmed {
             let queries = reader.queries();
             assert!(matches!(
@@ -327,7 +319,7 @@ async fn native_query_store_fragments_definitions_and_interactive_projections_ag
         // Preserve the original rejection and await this same owner; no retry or replacement repairs Attention.
         let shutdown = operations.close().await;
         let read_work = operations.source_metrics().map(|metrics| {
-            serde_json::json!(culprit_mssql_knowledge::resources::session_read::qualification::CapturedRead {
+            serde_json::json!(culprit_mssql_knowledge::resources::session_read::qualification::SourceReadMetrics {
                 client: culprit_protocol::read_metrics::ClientReadMetrics {
                     templates: culprit_protocol::read_metrics::restrict_read_templates(&metrics.client.templates),
                     ..metrics.client

@@ -1,5 +1,6 @@
 //! Native driver outcomes; bounded accounting is shared with other providers.
 use crate::read::{ReadError, ReadOutcome};
+use culprit_mssql_knowledge::resources::session_read::qualification::SourceReadMetrics;
 use culprit_protocol::CollectionStop;
 pub(crate) use culprit_read::ReadMetricsRecorder as Metrics;
 pub(crate) use culprit_read::ReadProgress as Progress;
@@ -9,10 +10,6 @@ pub struct ReaderWork {
     pub source: Option<SourceReadMetrics>,
     pub setup: Option<(u32, Option<culprit_protocol::read_metrics::ClientReadMetrics>)>,
 }
-
-pub type SourceReadMetrics = culprit_mssql_knowledge::resources::session_read::qualification::CapturedRead<
-    culprit_protocol::read_metrics::ClientReadMetrics,
->;
 
 pub(crate) fn requested(outcome: &ReadOutcome) -> ReadTaskOutcome {
     match outcome {

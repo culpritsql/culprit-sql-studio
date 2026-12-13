@@ -319,7 +319,7 @@ async fn settle_reader<T>(reader: &mut ActivityReader, result: Result<T>, expect
     let shutdown = reader.close().await;
     let metrics = reader.session().source_metrics().ok_or_else(|| invalid("native page reader metrics were absent"))?;
     if shutdown != SourceShutdown::Quiescent
-        || metrics.has_unconfirmed_work(culprit_protocol::read_metrics::ClientReadMetrics::has_unconfirmed_work)
+        || metrics.has_unconfirmed_work()
         || metrics.client.untracked_tasks != 0
         || metrics.client.templates.iter().any(|template| template.failures != 0 || template.timeouts != 0)
     {

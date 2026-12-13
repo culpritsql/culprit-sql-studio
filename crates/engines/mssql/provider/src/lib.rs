@@ -80,7 +80,6 @@ mod native_failures;
 mod table_memory;
 pub use culprit_mssql_knowledge::source_read::logical::{LogicalFocus, LogicalRead};
 pub use native_failures::ExtendedEventsCapture;
-pub use read::qualification::AdmitQualificationPhase;
 pub use telemetry::{ChangeCapture, LogicalCapture, ReplicationCapture};
 #[cfg(test)]
 mod numa_nodes;
@@ -109,7 +108,8 @@ mod query_store;
 mod queues;
 mod read;
 mod read_metrics;
-pub use read_metrics::{ReaderWork, SourceReadMetrics};
+use culprit_mssql_knowledge::resources::session_read::qualification::SourceReadMetrics;
+pub use read_metrics::ReaderWork;
 #[cfg(any(test, all(feature = "native-test-support", debug_assertions)))]
 mod recorded;
 #[cfg(any(test, feature = "native-test-support"))]
@@ -243,16 +243,8 @@ impl MssqlProvider {
         &self,
         budget: &culprit_protocol::CollectionBudget,
         focus: Option<LogicalFocus>,
-        admit: AdmitQualificationPhase,
     ) -> Result<LogicalCapture> {
-        telemetry::measure_compilation(
-            self.pool.clone(),
-            budget,
-            focus,
-            self.endpoint_host.clone(),
-            self.endpoint_port,
-            admit,
-        )
+        telemetry::measure_compilation(self.pool.clone(), budget, focus, self.endpoint_host.clone(), self.endpoint_port)
     }
 
     async fn user_session(&self) -> Result<MsClient> {
