@@ -357,7 +357,7 @@ async fn pool_operational_composes_pool_read_performance_and_resource_views() {
         selection: CollectionSelection::plain_snapshot(SnapshotDataset::Operational),
         budget,
     };
-    let mut source = MssqlBinding(driver).telemetry_source(&request).unwrap();
+    let mut source = MssqlBinding(driver).telemetry_source(culprit_core::TelemetryRequest::Ordinary(&request)).unwrap();
     let original = source.describe().await.unwrap();
     let rows = drain_stream(source.as_mut(), TelemetryStream::OperationalSamples).await;
     assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
@@ -410,7 +410,8 @@ async fn pool_operational_composes_pool_read_performance_and_resource_views() {
         selection: CollectionSelection::plain_snapshot(SnapshotDataset::Operational),
         budget,
     };
-    let mut tight = MssqlBinding(driver).telemetry_source(&tight_req).unwrap();
+    let mut tight =
+        MssqlBinding(driver).telemetry_source(culprit_core::TelemetryRequest::Ordinary(&tight_req)).unwrap();
     tight.describe().await.unwrap();
     drain_stream(tight.as_mut(), TelemetryStream::OperationalSamples).await;
     assert_eq!(CollectionStop::from_error(&tight.finish().await.unwrap_err()), CollectionStop::QueryLimit);

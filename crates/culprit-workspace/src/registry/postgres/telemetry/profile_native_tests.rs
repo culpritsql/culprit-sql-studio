@@ -22,7 +22,7 @@ impl SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for Factory {
     }
 
     async fn open(&self, request: &CollectionRequest) -> Result<Box<dyn TelemetrySource>> {
-        self.provider.telemetry_source_for_profile(request, &self.admission)
+        self.provider.telemetry_source(culprit_core::TelemetryRequest::Profiled { request, profile: &self.admission })
     }
 }
 pub(super) fn admission(request: &CollectionRequest, active: Arc<AtomicBool>) -> SourceProfileAdmission {

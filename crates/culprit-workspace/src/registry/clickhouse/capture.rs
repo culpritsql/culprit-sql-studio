@@ -22,23 +22,32 @@ const SOURCE: &str = CURRENT_REQUEST_WORK.source();
 
 #[async_trait::async_trait]
 impl TelemetryProvider for ClickHouseBinding {
-    fn telemetry_source_for_safety(
+    fn telemetry_source(
         &self,
-        request: &CollectionRequest,
-        profile: &SourceProfileAdmission,
-    ) -> Result<Box<dyn TelemetrySource>> {
-        if !profile.matches_request(request)
-            || !telemetry_recipes().iter().any(|recipe| recipe.accepts(request) && profile.matches_recipe(recipe))
-        {
-            return Err(CollectionStop::SourceChanged.error());
+        input: culprit_core::TelemetryRequest<'_>,
+    ) -> Result<Box<dyn culprit_core::telemetry::TelemetrySource>> {
+        use culprit_core::TelemetryRequest;
+        match input {
+            TelemetryRequest::Ordinary(request) => self.capture(request, None),
+            TelemetryRequest::Profiled { profile, .. } if profile.qualification().is_some() => {
+                Err(culprit_core::Error::new(
+                    culprit_core::ErrorCode::Unsupported,
+                    culprit_core::t!("collection.unsupported"),
+                ))
+            }
+            TelemetryRequest::Profiled { request, profile } => {
+                if !profile.matches_request(request)
+                    || !telemetry_recipes()
+                        .iter()
+                        .any(|recipe| recipe.accepts(request) && profile.matches_recipe(recipe))
+                {
+                    return Err(CollectionStop::SourceChanged.error());
+                }
+                let profile = profile.clone();
+                let approval: ReadApproval = Arc::new(move || profile.approval_is_active());
+                self.capture(request, Some(approval))
+            }
         }
-        let profile = profile.clone();
-        let approval: ReadApproval = Arc::new(move || profile.approval_is_active());
-        self.capture(request, Some(approval))
-    }
-
-    fn telemetry_source(&self, request: &CollectionRequest) -> Result<Box<dyn TelemetrySource>> {
-        self.capture(request, None)
     }
 
     async fn telemetry_resources(&self, request: &ResourceDiscoveryRequest) -> Result<Vec<CollectionResource>> {

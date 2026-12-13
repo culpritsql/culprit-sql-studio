@@ -37,7 +37,7 @@ fn the_file_catalog_drives_every_constructor_without_opening_or_creating_a_file(
         assert!(recipe.accepts(&request));
         assert_eq!(select(&request).unwrap().id, recipe.id);
         assert_eq!(registrations().filter(|entry| entry.selector().matches(&request)).count(), 1);
-        let source = provider.telemetry_source(&request).unwrap();
+        let source = provider.telemetry_source(culprit_core::TelemetryRequest::Ordinary(&request)).unwrap();
         assert_eq!(source.query_count(), 0);
         assert!(source.read_metrics().is_none_or(|metrics| metrics.active_tasks == 0));
         assert!(!path.exists());
@@ -66,7 +66,10 @@ fn unsupported_native_scope_and_sources_never_borrow_a_file_recipe() {
     {
         assert!(select(&request).is_none());
         assert!(declarations().iter().all(|recipe| !recipe.accepts(&request)));
-        assert_eq!(provider.telemetry_source(&request).err().unwrap().code, ErrorCode::Unsupported);
+        assert_eq!(
+            provider.telemetry_source(culprit_core::TelemetryRequest::Ordinary(&request)).err().unwrap().code,
+            ErrorCode::Unsupported
+        );
         assert!(!path.exists());
     }
 }

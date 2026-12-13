@@ -38,7 +38,7 @@ fn source(
     generation: Option<u64>,
 ) -> (Box<dyn TelemetrySource>, Arc<ReadTrace>) {
     let (driver, trace) = scripted::provider("fixture.invalid", 1433, generation, data).unwrap();
-    (MssqlBinding(driver).telemetry_source(request).unwrap(), trace)
+    (MssqlBinding(driver).telemetry_source(culprit_core::TelemetryRequest::Ordinary(request)).unwrap(), trace)
 }
 
 fn trace_sql(trace: &ReadTrace) -> Vec<String> {
@@ -47,7 +47,7 @@ fn trace_sql(trace: &ReadTrace) -> Vec<String> {
 
 fn stream_source(script: StreamScript, request: &CollectionRequest) -> (Box<dyn TelemetrySource>, Arc<ReadTrace>) {
     let (driver, trace) = script.provider("fixture.invalid", 1433).unwrap();
-    (MssqlBinding(driver).telemetry_source(request).unwrap(), trace)
+    (MssqlBinding(driver).telemetry_source(culprit_core::TelemetryRequest::Ordinary(request)).unwrap(), trace)
 }
 
 fn safety_source(
@@ -57,7 +57,10 @@ fn safety_source(
     generation: Option<u64>,
 ) -> (Box<dyn TelemetrySource>, Arc<ReadTrace>) {
     let (driver, trace) = scripted::provider("fixture.invalid", 1433, generation, data).unwrap();
-    (MssqlBinding(driver).telemetry_source_for_safety(request, profile).unwrap(), trace)
+    (
+        MssqlBinding(driver).telemetry_source(culprit_core::TelemetryRequest::Profiled { request, profile }).unwrap(),
+        trace,
+    )
 }
 
 async fn drain_stream(source: &mut dyn TelemetrySource, stream: TelemetryStream) -> Vec<TelemetryRecord> {

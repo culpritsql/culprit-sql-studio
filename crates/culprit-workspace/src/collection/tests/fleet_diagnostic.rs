@@ -16,7 +16,8 @@ use std::sync::Arc;
 struct CursorProvider;
 
 impl TelemetryProvider for CursorProvider {
-    fn telemetry_source(&self, _: &CollectionRequest) -> Result<Box<dyn TelemetrySource>> {
+    fn telemetry_source(&self, input: culprit_core::TelemetryRequest<'_>) -> Result<Box<dyn TelemetrySource>> {
+        input.require_ordinary()?;
         let (description, records) = crate::capture_fixtures::statement_work::statement_work_evidence_cases().remove(0);
         Ok(Box::new(InvalidCursorSource { description, records }))
     }

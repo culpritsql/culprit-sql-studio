@@ -15,7 +15,8 @@ async fn capture_source(total: u32, shutdown: SourceShutdown) -> (tempfile::Temp
         selection: CollectionSelection::plain_snapshot(SnapshotDataset::Operational),
         budget,
     };
-    let source = super::MssqlBinding(native).telemetry_source(&request).unwrap();
+    let source =
+        super::MssqlBinding(native).telemetry_source(culprit_core::TelemetryRequest::Ordinary(&request)).unwrap();
     let (directory, outbox, manifest, _) = scripted::capture(SAVED_ID, request, source).await;
     (directory, outbox, manifest)
 }

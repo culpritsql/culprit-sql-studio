@@ -47,6 +47,19 @@ mod tests {
         Arc,
         atomic::{AtomicBool, Ordering},
     };
+    #[test]
+    fn ordinary_readers_refuse_a_profile_even_while_its_approval_is_active() {
+        use culprit_core::TelemetryRequest;
+        let fixture = QualificationFixture::baseline_activity(QualificationFixtureCase::Approve);
+        let request = fixture.request();
+        let context = fixture.source.activity_read_context().unwrap();
+        let profile = baseline_profile_expectation(&request, &context, || true);
+        let ordinary = TelemetryRequest::Ordinary(&request);
+        assert!(std::ptr::eq(ordinary.require_ordinary().unwrap(), &request));
+        let profiled = TelemetryRequest::Profiled { request: &request, profile: &profile };
+        assert_eq!(profiled.require_ordinary().unwrap_err().code, culprit_core::ErrorCode::Unsupported);
+    }
+
     #[tokio::test]
     async fn retirement_observed_by_the_outer_gate_cannot_be_healed_before_the_native_guard_or_close() {
         let fixture = QualificationFixture::baseline_activity(QualificationFixtureCase::Unconfirmed);

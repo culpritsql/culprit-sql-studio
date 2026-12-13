@@ -273,6 +273,6 @@ async fn a_recorded_prelogin_or_pool_reset_withdraws_original_generation_authori
         budget: CollectionBudget::default(),
     };
     let (driver, trace) = scripted::provider("fixture.invalid", 1433, None, vec![]).unwrap();
-    assert!(MssqlBinding(driver).telemetry_source(&request).is_err());
+    assert!(MssqlBinding(driver).telemetry_source(culprit_core::TelemetryRequest::Ordinary(&request)).is_err());
     assert!(trace.calls().is_empty());
 }

@@ -427,7 +427,7 @@ async fn live_cluster_telemetry_keeps_node_captures_in_distinct_namespaces() {
                 selection: CollectionSelection::plain_snapshot(dataset),
                 budget: Default::default(),
             };
-            let mut source = provider.telemetry_source(&request).unwrap();
+            let mut source = provider.telemetry_source(culprit_core::TelemetryRequest::Ordinary(&request)).unwrap();
             assert_eq!(source.query_count(), 0);
             let initial = source.describe().await.unwrap();
             let mut cursor = None;

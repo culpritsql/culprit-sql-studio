@@ -77,7 +77,8 @@ async fn capture_instance_counters(rows: Vec<NativeRow>) -> (CollectionDescripti
         budget: CollectionBudget::default(),
     };
     let (provider, trace) = scripted::provider("fixture.invalid", 1433, Some(1), replies).unwrap();
-    let mut source = MssqlBinding(provider).telemetry_source(&request).unwrap();
+    let mut source =
+        MssqlBinding(provider).telemetry_source(culprit_core::TelemetryRequest::Ordinary(&request)).unwrap();
     let description = source.describe().await.unwrap();
     let CollectionRead::Page { records, next_cursor } =
         source.read_page(TelemetryStream::OperationalSamples, None).await.unwrap()

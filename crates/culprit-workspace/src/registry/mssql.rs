@@ -525,16 +525,8 @@ impl Provider for MssqlBinding {
     }
 }
 
-#[async_trait::async_trait]
-impl TelemetryProvider for MssqlBinding {
-    async fn telemetry_resources(
-        &self,
-        request: &culprit_core::telemetry::ResourceDiscoveryRequest,
-    ) -> Result<Vec<culprit_core::telemetry::CollectionResource>> {
-        let resource = self.0.discover_resource(request.kind, &request.budget).await?;
-        culprit_core::facts::mssql::bind_resource_discovery(request, resource, recipes::collections_for)
-    }
-    fn telemetry_source(
+impl MssqlBinding {
+    fn ordinary_source(
         &self,
         request: &culprit_core::telemetry::CollectionRequest,
     ) -> Result<Box<dyn culprit_core::telemetry::TelemetrySource>> {
@@ -711,7 +703,7 @@ impl TelemetryProvider for MssqlBinding {
             }
         }
     }
-    fn telemetry_source_for_safety(
+    fn builtin_source(
         &self,
         request: &culprit_core::telemetry::CollectionRequest,
         profile: &culprit_core::telemetry::SourceProfileAdmission,
@@ -812,12 +804,29 @@ impl TelemetryProvider for MssqlBinding {
             }
         }
     }
-    fn telemetry_source_for_profile(
+}
+
+#[async_trait::async_trait]
+impl TelemetryProvider for MssqlBinding {
+    async fn telemetry_resources(
         &self,
-        request: &culprit_core::telemetry::CollectionRequest,
-        profile: &culprit_core::telemetry::SourceProfileAdmission,
+        request: &culprit_core::telemetry::ResourceDiscoveryRequest,
+    ) -> Result<Vec<culprit_core::telemetry::CollectionResource>> {
+        let resource = self.0.discover_resource(request.kind, &request.budget).await?;
+        culprit_core::facts::mssql::bind_resource_discovery(request, resource, recipes::collections_for)
+    }
+    fn telemetry_source(
+        &self,
+        input: culprit_core::TelemetryRequest<'_>,
     ) -> Result<Box<dyn culprit_core::telemetry::TelemetrySource>> {
-        recipes::profile_source(self, request, profile)
+        use culprit_core::TelemetryRequest;
+        match input {
+            TelemetryRequest::Ordinary(request) => self.ordinary_source(request),
+            TelemetryRequest::Profiled { request, profile } if profile.qualification().is_some() => {
+                recipes::profile_source(self, request, profile)
+            }
+            TelemetryRequest::Profiled { request, profile } => self.builtin_source(request, profile),
+        }
     }
     async fn telemetry_intervals(
         &self,

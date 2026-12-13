@@ -27,7 +27,7 @@ impl SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for Factory {
         self.provider
             .as_telemetry()
             .expect("installed MySQL reader")
-            .telemetry_source_for_safety(request, &self.admission)
+            .telemetry_source(culprit_core::TelemetryRequest::Profiled { request, profile: &self.admission })
     }
 }
 fn request() -> CollectionRequest {
@@ -150,7 +150,10 @@ async fn owned_settings_caller_seventeen_and_retired_profile_cannot_seal_or_repl
     let mut source = provider
         .as_telemetry()
         .expect("installed MySQL reader")
-        .telemetry_source_for_safety(&request, &admission(&request, active.clone()))
+        .telemetry_source(culprit_core::TelemetryRequest::Profiled {
+            request: &request,
+            profile: &admission(&request, active.clone()),
+        })
         .unwrap();
     let before = source.describe().await.unwrap();
     assert!(before.observation.snapshot_acquisition_context().is_none());

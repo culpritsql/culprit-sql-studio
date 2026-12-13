@@ -448,7 +448,10 @@ async fn unknown_original_scope_or_role_refuses_before_reader_work_and_declared_
             focus.partition = SourcePartition::Target;
         }
         let (driver, trace) = scripted::provider("fixture.invalid", 1433, Some(1), vec![]).unwrap();
-        assert!(MssqlBinding(driver).telemetry_source(&request).is_err(), "{unknown}");
+        assert!(
+            MssqlBinding(driver).telemetry_source(culprit_core::TelemetryRequest::Ordinary(&request)).is_err(),
+            "{unknown}"
+        );
         assert!(trace.calls().is_empty());
         assert_eq!(trace.close_count(), 0);
     }

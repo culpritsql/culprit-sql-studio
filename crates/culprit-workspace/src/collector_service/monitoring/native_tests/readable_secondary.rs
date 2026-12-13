@@ -339,7 +339,8 @@ async fn short_caller_source(fixture: &ReadableSecondaryFixture, request: &Colle
     let mut strict = request.clone();
     strict.budget.max_queries = 8;
     let provider = crate::registry::provider(&fixture.specification).unwrap();
-    let mut source = provider.telemetry().unwrap().telemetry_source(&strict).unwrap();
+    let mut source =
+        provider.telemetry().unwrap().telemetry_source(culprit_core::TelemetryRequest::Ordinary(&strict)).unwrap();
     let error = source.describe().await.unwrap_err();
     assert_eq!(CollectionStop::from_error(&error), CollectionStop::QueryLimit);
     let queries = source.query_count();
@@ -359,7 +360,8 @@ async fn ended_source(
 ) -> (PostgresReadableSecondaryRecoveryPoint, ReadWorkMetrics, u32) {
     owned::case::require_active(&fixture.cancellation).unwrap();
     let provider = crate::registry::provider(&fixture.specification).unwrap();
-    let mut source = provider.telemetry().unwrap().telemetry_source(request).unwrap();
+    let mut source =
+        provider.telemetry().unwrap().telemetry_source(culprit_core::TelemetryRequest::Ordinary(request)).unwrap();
     let result = async {
         let description = source.describe().await?;
         let CollectionRead::Page { records, next_cursor: None } =

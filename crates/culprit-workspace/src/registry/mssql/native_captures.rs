@@ -181,7 +181,7 @@ impl SourceFactory<BuiltinCaptureFiles> for InstalledSource<'_> {
     }
 
     async fn open(&self, request: &CollectionRequest) -> Result<Box<dyn TelemetrySource>> {
-        let source = self.provider.telemetry_source(request)?;
+        let source = self.provider.telemetry_source(culprit_core::TelemetryRequest::Ordinary(request))?;
         assert_eq!(source.query_count(), 0, "native work starts only after the collector owns the source");
         Ok(match &self.diagnostic {
             Some(capture) => source_diagnostics::source(source, capture.clone()),

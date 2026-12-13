@@ -1014,7 +1014,10 @@ async fn unknown_original_role_scope_and_foreign_question_refuse_before_any_nati
             _ => focus.question = SourceReadQuestion::Mssql(MssqlQuestion::RelationalInputContext),
         };
         let (driver, trace) = scripted::provider("fixture.invalid", 1433, Some(1), vec![]).unwrap();
-        assert!(MssqlBinding(driver).telemetry_source(&request).is_err(), "{defect}");
+        assert!(
+            MssqlBinding(driver).telemetry_source(culprit_core::TelemetryRequest::Ordinary(&request)).is_err(),
+            "{defect}"
+        );
         assert!(trace.calls().is_empty());
         assert_eq!(trace.close_count(), 0);
     }

@@ -31,7 +31,7 @@ fn construction_is_offline_and_does_not_advertise_unimplemented_native_sources()
         selection: CollectionSelection::plain_snapshot(SnapshotDataset::Settings),
         budget: Default::default(),
     };
-    let source = provider.telemetry_source(&request).unwrap();
+    let source = provider.telemetry_source(culprit_core::TelemetryRequest::Ordinary(&request)).unwrap();
     assert_eq!(source.query_count(), 0);
     for dataset in
         [SnapshotDataset::Mssql(MssqlDataset::MissingIndexes), SnapshotDataset::Mssql(MssqlDataset::TaskSpace)]
@@ -41,7 +41,10 @@ fn construction_is_offline_and_does_not_advertise_unimplemented_native_sources()
             selection: CollectionSelection::plain_snapshot(dataset),
             ..request.clone()
         };
-        assert_eq!(provider.telemetry_source(&unsupported).err().unwrap().code, ErrorCode::Unsupported);
+        assert_eq!(
+            provider.telemetry_source(culprit_core::TelemetryRequest::Ordinary(&unsupported)).err().unwrap().code,
+            ErrorCode::Unsupported
+        );
     }
 }
 fn assert_session_planning_scope(rows: &[TelemetryRecord]) {
@@ -81,7 +84,7 @@ async fn node_snapshots_preserve_native_scope_and_export_no_postgres_heap_counte
             selection: CollectionSelection::plain_snapshot(dataset),
             budget: CollectionBudget { page_rows: 2, ..Default::default() },
         };
-        let mut source = provider.telemetry_source(&request).unwrap();
+        let mut source = provider.telemetry_source(culprit_core::TelemetryRequest::Ordinary(&request)).unwrap();
         let initial = source.describe().await.unwrap();
         let mut cursor = None;
         let mut rows = vec![];
@@ -151,7 +154,7 @@ async fn capture_source(
         budget: Default::default(),
     };
     let collection = request.collection();
-    let mut source = provider.telemetry_source(&request).unwrap();
+    let mut source = provider.telemetry_source(culprit_core::TelemetryRequest::Ordinary(&request)).unwrap();
     let initial = source.describe().await.unwrap();
     let mut all = vec![];
     for stream in collection.source_streams() {
@@ -236,7 +239,7 @@ async fn node_baseline_preserves_idle_and_waiting_context_without_docdb_lock_or_
         budget: Default::default(),
     };
     // Describe freezes metadata only. Always release fixture transactions before inspecting its result.
-    let mut source = provider.telemetry_source(&request).unwrap();
+    let mut source = provider.telemetry_source(culprit_core::TelemetryRequest::Ordinary(&request)).unwrap();
     let result = source.describe().await;
     owner.batch_execute(&tagged("ROLLBACK")).await.unwrap();
     wait.await.unwrap().unwrap();
@@ -313,7 +316,7 @@ async fn retained_plan_payloads_use_the_common_inventory_and_restricted_logins_n
         selection: CollectionSelection::plain_snapshot(SnapshotDataset::RetainedPlans),
         budget: Default::default(),
     };
-    let mut source = provider.telemetry_source(&request).unwrap();
+    let mut source = provider.telemetry_source(culprit_core::TelemetryRequest::Ordinary(&request)).unwrap();
     source.describe().await.unwrap();
     let error = source.read_page(SnapshotDataset::RetainedPlans.stream(), None).await.err().unwrap();
     assert_eq!(error.code, ErrorCode::PermissionDenied);

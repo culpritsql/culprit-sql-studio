@@ -251,6 +251,13 @@ history, resource history and activity; an embedding application can supply inte
 provider factory. Unsupported collections fail explicitly. Source adapters own native identity, units, time semantics,
 paging and driver completion, with no filesystem, scheduling or destination responsibilities.
 
+Each provider implements one `telemetry_source` method. `TelemetryRequest::Ordinary` carries the explicit
+collection request. `TelemetryRequest::Profiled` also carries the admission for the selected route. Providers that
+only support ordinary reads call `require_ordinary()` before opening a source. For baseline enrollment,
+`ProviderRegistration::with_profile_selectors` declares which native readers enforce an approved profile.
+The registration checks the selected recipe, scope and authority before invoking the provider. The reader
+retains that approval through dispatch and completion. Revocation still permits the original owner to close.
+
 Shared telemetry identities are opaque native IDs with bounded, ordered qualifiers. Providers canonicalize their own
 native values before emitting them. Interval descriptions declare admissible dimensions; common capture and recovery
 validate those dimensions without knowing SQL Server replica groups. Measurements reference a query and optionally a

@@ -21,7 +21,8 @@ async fn bound_writer_investigation_accepts_observation_through_installed_bindin
         budget: CollectionBudget::default(),
     };
     let (provider, _) = scripted::provider("fixture.invalid", 1433, Some(7), native::writer_replies()).unwrap();
-    let mut source = MssqlBinding(provider).telemetry_source(&request).unwrap();
+    let mut source =
+        MssqlBinding(provider).telemetry_source(culprit_core::TelemetryRequest::Ordinary(&request)).unwrap();
     let description = source.describe().await.unwrap();
     let context = description.snapshot_read_context().unwrap();
     let CollectionRead::Page { records, next_cursor } =
@@ -70,7 +71,8 @@ async fn focused_counter_role_requires_the_exact_qualified_result_without_fillin
         native::coordinator_replies(vec![native::page_wait(42, "PAGELATCH_EX", "7:1:4144")]),
     )
     .unwrap();
-    let mut source = MssqlBinding(provider).telemetry_source(&request).unwrap();
+    let mut source =
+        MssqlBinding(provider).telemetry_source(culprit_core::TelemetryRequest::Ordinary(&request)).unwrap();
     let described = source.describe().await.unwrap();
     let CollectionRead::Page { records, next_cursor } =
         source.read_page(TelemetryStream::OperationalSamples, None).await.unwrap()

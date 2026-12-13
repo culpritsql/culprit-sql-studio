@@ -447,7 +447,9 @@ async fn an_actual_retired_profile_refuses_before_authentication_or_the_owned_se
         ..Default::default()
     })
     .unwrap();
-    let mut source = provider.telemetry_source_for_profile(&request, &admission).unwrap();
+    let mut source = provider
+        .telemetry_source(culprit_core::TelemetryRequest::Profiled { request: &request, profile: &admission })
+        .unwrap();
     active.store(false, Ordering::Release);
     assert_eq!(CollectionStop::from_error(&source.describe().await.unwrap_err()), CollectionStop::SourceChanged);
     assert_eq!(source.query_count(), 0);

@@ -19,7 +19,7 @@ async fn native_task_allocations_keep_checked_current_context_without_allocator_
         budget: recipe.budget.intersection(&CollectionBudget::default()),
     };
     assert_eq!(request.budget.max_queries, native_queries + 1);
-    let mut source = provider.telemetry_source(&request).unwrap();
+    let mut source = provider.telemetry_source(culprit_core::TelemetryRequest::Ordinary(&request)).unwrap();
     let created_queries = source.query_count();
     let captured = async {
         let description = source.describe().await?;

@@ -36,6 +36,24 @@ impl ServerStatement {
     }
 }
 
+/// The selected registration can require a source profile. A profiled read must keep
+/// its approval, native identity and budget checks through the last dispatch and close.
+#[derive(Clone, Copy)]
+pub enum TelemetryRequest<'a> {
+    Ordinary(&'a crate::telemetry::CollectionRequest),
+    Profiled { request: &'a crate::telemetry::CollectionRequest, profile: &'a crate::telemetry::SourceProfileAdmission },
+}
+
+impl<'a> TelemetryRequest<'a> {
+    /// Providers without a native profile reader must refuse a profiled request.
+    pub fn require_ordinary(self) -> Result<&'a crate::telemetry::CollectionRequest> {
+        match self {
+            Self::Ordinary(request) => Ok(request),
+            Self::Profiled { .. } => Err(Error::new(ErrorCode::Unsupported, crate::t!("collection.unsupported"))),
+        }
+    }
+}
+
 /// Opt-in bounded background telemetry and resource/interval discovery, separate from interactive [`Provider`] work.
 /// Construction must not start database work; async source methods own their native work until `close` settles it.
 #[async_trait]
@@ -44,30 +62,7 @@ pub trait TelemetryProvider: Send + Sync {
     /// Construction must not start database work. Async source methods own their native work until `close` settles it.
     /// The request selects a logical collection, independently of this provider's engine and any export destination.
     /// Unsupported collections must return an explicit error; they must not manufacture successful empty streams.
-    fn telemetry_source(
-        &self,
-        _request: &crate::telemetry::CollectionRequest,
-    ) -> Result<Box<dyn crate::telemetry::TelemetrySource>> {
-        Err(Error::new(ErrorCode::Unsupported, crate::t!("collection.unsupported")))
-    }
-
-    /// Open only an independently approved baseline profile through this selected deferred provider.
-    /// No normal-source fallback exists. The native reader must check the profile before login/setup and each
-    /// dispatch, bind the original native owner before population work, and preserve its final/close fences.
-    fn telemetry_source_for_profile(
-        &self,
-        _request: &crate::telemetry::CollectionRequest,
-        _profile: &crate::telemetry::SourceProfileAdmission,
-    ) -> Result<Box<dyn crate::telemetry::TelemetrySource>> {
-        Err(Error::new(ErrorCode::Unsupported, crate::t!("collection.unsupported")))
-    }
-
-    /// Only a selected trusted registration may supply this source-owned safety policy. This is not measured cost.
-    fn telemetry_source_for_safety(
-        &self,
-        _request: &crate::telemetry::CollectionRequest,
-        _profile: &crate::telemetry::SourceProfileAdmission,
-    ) -> Result<Box<dyn crate::telemetry::TelemetrySource>> {
+    fn telemetry_source(&self, _request: TelemetryRequest<'_>) -> Result<Box<dyn crate::telemetry::TelemetrySource>> {
         Err(Error::new(ErrorCode::Unsupported, crate::t!("collection.unsupported")))
     }
 

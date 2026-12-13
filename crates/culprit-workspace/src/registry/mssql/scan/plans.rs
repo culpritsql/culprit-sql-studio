@@ -98,7 +98,7 @@ pub(in crate::registry::mssql) async fn bind_cached_record(
         selection: CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::CachedDefinitions)),
         budget: capture_budgets::retained_definitions(&CollectionBudget::default()),
     };
-    let mut source = MssqlBinding(driver).telemetry_source(&request)?;
+    let mut source = MssqlBinding(driver).telemetry_source(culprit_core::TelemetryRequest::Ordinary(&request))?;
     let outcome = async {
         let initial = source.describe().await?;
         let CollectionRead::Page { records, next_cursor } =
@@ -154,7 +154,7 @@ pub(super) async fn bind_retained_row(
         selection: CollectionSelection::plain_snapshot(SnapshotDataset::RetainedPlans),
         budget: capture_budgets::retained_definitions(&budget),
     };
-    let mut source = MssqlBinding(driver).telemetry_source(&request)?;
+    let mut source = MssqlBinding(driver).telemetry_source(culprit_core::TelemetryRequest::Ordinary(&request))?;
     let outcome = async {
         let initial = source.describe().await?;
         let CollectionRead::Page { records, next_cursor } =

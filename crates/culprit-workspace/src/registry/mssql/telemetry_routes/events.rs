@@ -532,5 +532,5 @@ fn pool_subject_is_rejected_for_deadlock_history() {
     let CollectionSubject::Shared { resource } = &mut unsupported.subject else { panic!() };
     resource.kind = SharedResourceKind::Pool;
     let (driver, _) = scripted::provider("fixture.invalid", 1433, None, vec![]).unwrap();
-    assert!(MssqlBinding(driver).telemetry_source(&unsupported).is_err());
+    assert!(MssqlBinding(driver).telemetry_source(culprit_core::TelemetryRequest::Ordinary(&unsupported)).is_err());
 }

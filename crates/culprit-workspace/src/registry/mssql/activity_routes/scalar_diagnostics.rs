@@ -65,7 +65,8 @@ async fn bind_retained_row(row: NativeRow) -> (CollectionDescription, MssqlRetai
         budget: CollectionBudget::default(),
     };
     let (provider, trace) = script.provider("fixture.invalid", 1433).unwrap();
-    let mut source = MssqlBinding(provider).telemetry_source(&request).unwrap();
+    let mut source =
+        MssqlBinding(provider).telemetry_source(culprit_core::TelemetryRequest::Ordinary(&request)).unwrap();
     let description = source.describe().await.unwrap();
     let CollectionRead::Page { records, next_cursor } =
         source.read_page(TelemetryStream::ObjectDefinitions, None).await.unwrap()

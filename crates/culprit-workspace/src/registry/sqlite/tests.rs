@@ -27,7 +27,10 @@ fn unsupported_task_space_is_refused_before_opening_the_native_file() {
         selection: CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::TaskSpace)),
         budget: CollectionBudget::default(),
     };
-    assert_eq!(provider.telemetry_source(&request).err().unwrap().code, ErrorCode::Unsupported);
+    assert_eq!(
+        provider.telemetry_source(culprit_core::TelemetryRequest::Ordinary(&request)).err().unwrap().code,
+        ErrorCode::Unsupported
+    );
 }
 
 struct Fixture(PathBuf);
@@ -45,7 +48,7 @@ impl Fixture {
     fn source(&self, request: &CollectionRequest) -> Box<dyn TelemetrySource> {
         open(&ConnectionSpec { database: Some(self.0.to_string_lossy().into()), ..Default::default() })
             .unwrap()
-            .telemetry_source(request)
+            .telemetry_source(culprit_core::TelemetryRequest::Ordinary(request))
             .unwrap()
     }
 }
@@ -223,7 +226,7 @@ async fn selected_statistics_distinguish_an_absent_source_from_an_observed_empty
         ("ANALYZE", SourceState::Empty, true),
     ] {
         writer.execute_batch(sql).unwrap();
-        let mut source = provider.telemetry_source(&request).unwrap();
+        let mut source = provider.telemetry_source(culprit_core::TelemetryRequest::Ordinary(&request)).unwrap();
         let initial = source.describe().await.unwrap();
         let CollectionRead::Page { records, next_cursor: None } =
             source.read_page(dataset.stream(), None).await.unwrap()

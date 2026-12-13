@@ -202,7 +202,8 @@ async fn pool_resource_history_and_settings_bind_shared_measurements_and_setting
         ],
     )
     .unwrap();
-    let mut source = MssqlBinding(driver).telemetry_source(&history_request).unwrap();
+    let mut source =
+        MssqlBinding(driver).telemetry_source(culprit_core::TelemetryRequest::Ordinary(&history_request)).unwrap();
     let description = source.describe().await.unwrap();
     let CollectionRead::Page { records, next_cursor } =
         source.read_page(TelemetryStream::ResourceSamples, None).await.unwrap()
@@ -292,7 +293,8 @@ async fn pool_resource_history_and_settings_bind_shared_measurements_and_setting
         selection: culprit_core::facts::mssql::resource_pool_settings_selection(),
         budget: pool_settings_budget(&CollectionBudget::default()),
     };
-    let mut source = MssqlBinding(driver).telemetry_source(&settings_request).unwrap();
+    let mut source =
+        MssqlBinding(driver).telemetry_source(culprit_core::TelemetryRequest::Ordinary(&settings_request)).unwrap();
     let _description = source.describe().await.unwrap();
     let mut records = Vec::new();
     let mut cursor = None;

@@ -139,7 +139,9 @@ async fn disposable_http_source() {
             flag.load(std::sync::atomic::Ordering::Acquire)
         })
         .unwrap();
-    let mut source = provider.telemetry_source_for_safety(&request, &admission).unwrap();
+    let mut source = provider
+        .telemetry_source(culprit_core::TelemetryRequest::Profiled { request: &request, profile: &admission })
+        .unwrap();
     let description = source.describe().await.unwrap();
     assert!(description.matches_request(&request).is_ok());
     assert_eq!(diagnostic_original_source_kind(&description), Some(DiagnosticSourceKind::ClickHouseOperational));
@@ -211,10 +213,10 @@ async fn disposable_http_source() {
         table: None,
     };
     let mut focused = provider
-        .telemetry_source(&CollectionRequest {
+        .telemetry_source(culprit_core::TelemetryRequest::Ordinary(&CollectionRequest {
             selection: culprit_core::facts::clickhouse::investigation_selection(Box::new(pressure_focus.clone())),
             ..request.clone()
-        })
+        }))
         .unwrap();
     focused.describe().await.unwrap();
     let CollectionRead::Page { records, .. } =
@@ -227,9 +229,15 @@ async fn disposable_http_source() {
             && row.profile.get("ExternalAggregationCompressedBytes").is_some_and(|bytes| *bytes >= 64 << 20))));
     focused.finish().await.unwrap();
     assert_eq!(focused.close().await, SourceShutdown::Quiescent);
-    let mut retired = provider.telemetry_source_for_safety(&request, &admission).unwrap();
+    let mut retired = provider
+        .telemetry_source(culprit_core::TelemetryRequest::Profiled { request: &request, profile: &admission })
+        .unwrap();
     active.store(false, std::sync::atomic::Ordering::Release);
-    assert!(provider.telemetry_source_for_safety(&request, &admission).is_err());
+    assert!(
+        provider
+            .telemetry_source(culprit_core::TelemetryRequest::Profiled { request: &request, profile: &admission })
+            .is_err()
+    );
     assert!(retired.describe().await.is_err());
     assert_eq!(retired.close().await, SourceShutdown::Quiescent);
     let (position, _) = snapshot.queries().iter().enumerate().find(|(_, q)| q.text.contains("SELECT sum(n)")).unwrap();
@@ -243,7 +251,9 @@ async fn disposable_http_source() {
         earlier_request: None,
         table: None,
     }));
-    let mut reader = provider.telemetry_source(&CollectionRequest { selection, ..request.clone() }).unwrap();
+    let mut reader = provider
+        .telemetry_source(culprit_core::TelemetryRequest::Ordinary(&CollectionRequest { selection, ..request.clone() }))
+        .unwrap();
     reader.describe().await.unwrap();
     let CollectionRead::Page { records, .. } =
         reader.read_page(TelemetryStream::OperationalSamples, None).await.unwrap()
@@ -283,7 +293,9 @@ async fn disposable_http_source() {
         || true,
     )
     .unwrap();
-    let mut focused = provider.telemetry_source_for_safety(&request, &profile).unwrap();
+    let mut focused = provider
+        .telemetry_source(culprit_core::TelemetryRequest::Profiled { request: &request, profile: &profile })
+        .unwrap();
     let detail = focused.describe().await.unwrap();
     assert!(detail.matches_request(&request).is_ok());
     let CollectionRead::Page { records, .. } =
@@ -299,7 +311,7 @@ async fn disposable_http_source() {
     // A caller with the previous five-query ceiling still gets its original execution and table history.
     let mut request = request;
     request.budget.max_queries = 5;
-    let mut focused = provider.telemetry_source(&request).unwrap();
+    let mut focused = provider.telemetry_source(culprit_core::TelemetryRequest::Ordinary(&request)).unwrap();
     let description = focused.describe().await.unwrap();
     let sources = &description.observation.snapshot().unwrap().sources;
     assert!(

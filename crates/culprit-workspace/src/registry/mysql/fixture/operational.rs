@@ -76,7 +76,10 @@ impl SourceFactory<BuiltinCaptureFiles> for OperationalSource {
     }
 
     async fn open(&self, request: &CollectionRequest) -> Result<Box<dyn TelemetrySource>> {
-        self.0.as_telemetry().ok_or_else(|| CollectionStop::InvalidPage.error())?.telemetry_source(request)
+        self.0
+            .as_telemetry()
+            .ok_or_else(|| CollectionStop::InvalidPage.error())?
+            .telemetry_source(culprit_core::TelemetryRequest::Ordinary(request))
     }
 }
 

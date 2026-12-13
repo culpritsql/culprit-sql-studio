@@ -336,12 +336,8 @@ fn harden_tls_on_next_snapshot(ws: &std::rc::Rc<Workspace>) {
 async fn measured_profile_refuses_tls_hardening_after_profile_validation() {
     let root = tempfile::tempdir().unwrap();
     let fixture = QualificationFixture::baseline(QualificationFixtureCase::Approve);
-    let registration = registration(&fixture, true)
-        .with_profile_source(
-            vec![fixture.recipe.selector.clone()],
-            Arc::new(|_, _, _| panic!("the binding check must not open a source")),
-        )
-        .unwrap();
+    let registration =
+        registration(&fixture, true).with_profile_selectors(vec![fixture.recipe.selector.clone()]).unwrap();
     let ws = std::rc::Rc::new(
         Workspace::open_in(root.path(), std::sync::Arc::new(culprit_portable_roster::builtin_roster()))
             .with_provider(engine_ids::MSSQL, registration)

@@ -86,7 +86,7 @@ async fn memory_failures_paginate_frozen_multiset_and_enforce_budget_and_selecti
         selection: CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::Tuning)),
         budget: CollectionBudget::default(),
     };
-    assert!(MssqlBinding(driver).telemetry_source(&refused).is_err());
+    assert!(MssqlBinding(driver).telemetry_source(culprit_core::TelemetryRequest::Ordinary(&refused)).is_err());
 }
 
 #[tokio::test]

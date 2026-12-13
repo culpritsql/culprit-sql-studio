@@ -262,6 +262,7 @@ pub use crate::operations::{
 pub use crate::posture::{POSTURE_SOURCE, PostureSnapshot};
 pub use crate::provider::{
     ExplainMode, Provider, RecordedStatement, ServerStatement, SnapshotOptIn, SnapshotOptions, TelemetryProvider,
+    TelemetryRequest,
 };
 pub use crate::provider_observation::{
     MAX_PROVIDER_ACQUISITION_BYTES, MAX_PROVIDER_READERS, ProviderAcquisitionSummary, ProviderAttempt, ProviderCall,

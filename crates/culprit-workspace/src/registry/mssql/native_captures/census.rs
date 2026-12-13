@@ -128,7 +128,8 @@ async fn refuse_stricter_caller(
     let budget = CollectionBudget { max_queries: STRICT_QUERY_LIMIT, ..Default::default() };
     let request =
         CollectionRequest { subject: subject.clone(), selection: CollectionSelection::plain_activity(), budget };
-    let mut source = MssqlBinding(fixture.provider()).telemetry_source(&request)?;
+    let mut source =
+        MssqlBinding(fixture.provider()).telemetry_source(culprit_core::TelemetryRequest::Ordinary(&request))?;
     let outcome = AssertUnwindSafe(until_cancelled(cancellation, Box::pin(source.describe()))).catch_unwind().await;
     let queries = source.query_count();
     let completion = source.finish().await;

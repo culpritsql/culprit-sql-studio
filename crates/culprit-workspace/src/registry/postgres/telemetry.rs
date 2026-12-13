@@ -112,7 +112,10 @@ mod admission_tests {
             selection: CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::TaskSpace)),
             budget: CollectionBudget::default(),
         };
-        assert_eq!(provider.telemetry_source(&request).err().unwrap().code, culprit_core::ErrorCode::Unsupported);
+        assert_eq!(
+            provider.telemetry_source(culprit_core::TelemetryRequest::Ordinary(&request)).err().unwrap().code,
+            culprit_core::ErrorCode::Unsupported
+        );
     }
 }
 

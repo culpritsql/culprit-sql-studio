@@ -186,7 +186,12 @@ async fn owned_settings_caller_five_and_retirement_preserve_the_original_source_
     let active = Arc::new(AtomicBool::new(true));
     let request = request();
     let provider = crate::registry::postgres::PostgresBinding::new(&spec).unwrap();
-    let mut source = provider.telemetry_source_for_profile(&request, &admission(&request, active.clone())).unwrap();
+    let mut source = provider
+        .telemetry_source(culprit_core::TelemetryRequest::Profiled {
+            request: &request,
+            profile: &admission(&request, active.clone()),
+        })
+        .unwrap();
     active.store(false, Ordering::Release);
     assert_eq!(CollectionStop::from_error(&source.describe().await.unwrap_err()), CollectionStop::SourceChanged);
     assert_eq!(source.query_count(), 0);

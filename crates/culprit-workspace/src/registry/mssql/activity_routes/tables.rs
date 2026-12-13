@@ -46,7 +46,8 @@ async fn bind_table_row(row: NativeRow) -> (TelemetryRecord, MssqlTableSnapshot)
         budget: CollectionBudget::default(),
     };
     let (provider, trace) = script.provider("fixture.invalid", 1433).unwrap();
-    let mut source = MssqlBinding(provider).telemetry_source(&request).unwrap();
+    let mut source =
+        MssqlBinding(provider).telemetry_source(culprit_core::TelemetryRequest::Ordinary(&request)).unwrap();
     let initial = source.describe().await.unwrap();
     let CollectionRead::Page { records, next_cursor } =
         source.read_page(TelemetryStream::OperationalSamples, None).await.unwrap()

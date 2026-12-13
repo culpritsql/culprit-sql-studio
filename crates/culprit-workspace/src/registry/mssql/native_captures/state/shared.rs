@@ -55,7 +55,7 @@ async fn shared_instance_capture_and_scan_use_the_same_native_memory_and_schedul
         selection: CollectionSelection::plain_snapshot(SnapshotDataset::Operational),
         budget: CollectionBudget { page_rows: 7, ..Default::default() },
     };
-    let mut source = member.telemetry_source(&request).unwrap();
+    let mut source = member.telemetry_source(culprit_core::TelemetryRequest::Ordinary(&request)).unwrap();
     let description = source.describe().await.unwrap();
     assert_eq!(description.target, CollectionTarget::Shared(identity));
     let snapshot = description.observation.snapshot().unwrap();
@@ -316,7 +316,7 @@ async fn owned_instance_wait_counters_bind_valid_server_observations_with_unknow
         selection: CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::WaitCounters)),
         budget: CollectionBudget::default(),
     };
-    let mut source = member.telemetry_source(&request).unwrap();
+    let mut source = member.telemetry_source(culprit_core::TelemetryRequest::Ordinary(&request)).unwrap();
     let description = source.describe().await.unwrap();
     assert_eq!(description.target, CollectionTarget::Shared(identity));
     assert!(description.is_partition_qualified());

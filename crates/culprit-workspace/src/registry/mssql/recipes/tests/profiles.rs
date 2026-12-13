@@ -73,11 +73,24 @@ async fn scripted_readers_require_their_registered_policy_and_original_approval(
         let RecipeAdmission::BuiltinSafety(policy) = &mut changed_recipe.admission else { unreachable!() };
         policy.templates_sha256 = digest(b"other SQL templates");
         let changed = safety_admission(&request, &changed_recipe, active.clone());
-        assert!(binding.telemetry_source_for_safety(&request, &changed).is_err(), "{id}");
+        assert!(
+            binding
+                .telemetry_source(culprit_core::TelemetryRequest::Profiled { request: &request, profile: &changed })
+                .is_err(),
+            "{id}"
+        );
 
         let mut changed_budget = request.clone();
         changed_budget.budget.max_queries -= 1;
-        assert!(binding.telemetry_source_for_safety(&changed_budget, &profile).is_err(), "{id}");
+        assert!(
+            binding
+                .telemetry_source(culprit_core::TelemetryRequest::Profiled {
+                    request: &changed_budget,
+                    profile: &profile
+                })
+                .is_err(),
+            "{id}"
+        );
 
         if recipe.purpose == RecipePurpose::Investigation {
             let context = investigation_context(&request);
@@ -88,13 +101,20 @@ async fn scripted_readers_require_their_registered_policy_and_original_approval(
             approval.verify_final(&context, Some(1)).unwrap();
             assert!(approval.verify_final(&context, Some(2)).is_err(), "{id}");
         }
-        let mut source = binding.telemetry_source_for_safety(&request, &profile).unwrap();
+        let mut source = binding
+            .telemetry_source(culprit_core::TelemetryRequest::Profiled { request: &request, profile: &profile })
+            .unwrap();
         assert_eq!(source.query_count(), 0, "{id}");
         active.store(false, Ordering::Release);
         let error = source.describe().await.unwrap_err();
         assert_eq!(CollectionStop::from_error(&error), CollectionStop::SourceChanged, "{id}");
         assert_eq!(source.query_count(), 0, "{id}");
         assert_eq!(source.close().await, SourceShutdown::Quiescent, "{id}");
-        assert!(binding.telemetry_source_for_safety(&request, &profile).is_err(), "{id}");
+        assert!(
+            binding
+                .telemetry_source(culprit_core::TelemetryRequest::Profiled { request: &request, profile: &profile })
+                .is_err(),
+            "{id}"
+        );
     }
 }

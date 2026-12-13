@@ -132,11 +132,11 @@ fn pool_history_request() -> CollectionRequest {
 async fn the_provider_admits_only_its_supported_shared_route_without_opening_a_connection() {
     let provider = fixture_binding();
     let mut wanted = pool_history_request();
-    let mut source = provider.telemetry_source(&wanted).unwrap();
+    let mut source = provider.telemetry_source(culprit_core::TelemetryRequest::Ordinary(&wanted)).unwrap();
     assert_eq!(source.query_count(), 0);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
     wanted.selection = CollectionSelection::plain_snapshot(SnapshotDataset::Operational);
-    let mut pool_state = provider.telemetry_source(&wanted).unwrap();
+    let mut pool_state = provider.telemetry_source(culprit_core::TelemetryRequest::Ordinary(&wanted)).unwrap();
     assert_eq!(pool_state.query_count(), 0, "construction grants no native pool authority");
     assert_eq!(pool_state.close().await, SourceShutdown::Quiescent);
     let registration = crate::registry::registration(engine_ids::MSSQL).unwrap();
@@ -145,11 +145,11 @@ async fn the_provider_admits_only_its_supported_shared_route_without_opening_a_c
     assert_eq!(recipe.admission, RecipeAdmission::Unqualified);
     let CollectionSubject::Shared { resource } = &mut wanted.subject else { unreachable!() };
     resource.kind = SharedResourceKind::Instance;
-    let mut shared_state = provider.telemetry_source(&wanted).unwrap();
+    let mut shared_state = provider.telemetry_source(culprit_core::TelemetryRequest::Ordinary(&wanted)).unwrap();
     assert_eq!(shared_state.query_count(), 0);
     assert_eq!(shared_state.close().await, SourceShutdown::Quiescent);
     wanted.selection = CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::WaitCounters));
-    let mut instance_waits = provider.telemetry_source(&wanted).unwrap();
+    let mut instance_waits = provider.telemetry_source(culprit_core::TelemetryRequest::Ordinary(&wanted)).unwrap();
     assert_eq!(instance_waits.query_count(), 0, "construction grants no native instance wait authority");
     assert_eq!(instance_waits.close().await, SourceShutdown::Quiescent);
     let recipe = recipes.iter().find(|recipe| recipe.id == "mssql.instance-wait-counters").unwrap();
@@ -157,11 +157,11 @@ async fn the_provider_admits_only_its_supported_shared_route_without_opening_a_c
     assert_eq!(recipe.budget.max_queries, 8);
     let CollectionSubject::Shared { resource } = &mut wanted.subject else { unreachable!() };
     resource.kind = SharedResourceKind::Node;
-    assert!(provider.telemetry_source(&wanted).is_err());
+    assert!(provider.telemetry_source(culprit_core::TelemetryRequest::Ordinary(&wanted)).is_err());
     wanted = pool_history_request();
     let CollectionSubject::Shared { resource } = &mut wanted.subject else { unreachable!() };
     resource.engine = engine_ids::POSTGRES;
-    assert!(provider.telemetry_source(&wanted).is_err());
+    assert!(provider.telemetry_source(culprit_core::TelemetryRequest::Ordinary(&wanted)).is_err());
     assert_eq!(
         provider
             .telemetry_resources(&ResourceDiscoveryRequest {
@@ -238,7 +238,10 @@ fn foreign_runtime_distributions_and_session_memory_are_rejected_before_native_w
                 selection: CollectionSelection::plain_snapshot(SnapshotDataset::Mysql(dataset)),
                 budget: CollectionBudget::default(),
             };
-            let error = provider.telemetry_source(&request).err().expect("no distribution source is implemented");
+            let error = provider
+                .telemetry_source(culprit_core::TelemetryRequest::Ordinary(&request))
+                .err()
+                .expect("no distribution source is implemented");
             assert_eq!(error.code, culprit_core::ErrorCode::Unsupported);
             assert_eq!(provider.source_shutdown(), SourceShutdown::Quiescent);
         }
@@ -252,7 +255,7 @@ async fn constructing_the_profile_does_not_open_a_connection_or_query() {
         selection: CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::CurrentRequestMemory)),
         budget: CollectionBudget { page_rows: 1, ..Default::default() },
     };
-    let mut source = fixture_binding().telemetry_source(&request).unwrap();
+    let mut source = fixture_binding().telemetry_source(culprit_core::TelemetryRequest::Ordinary(&request)).unwrap();
     assert_eq!(source.query_count(), 0);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
     assert_eq!(source.query_count(), 0);

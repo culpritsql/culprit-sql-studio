@@ -650,11 +650,11 @@ fn provider_registration_authority_and_intake_builders_are_set_once() {
         let selector = baseline_recipe.selector.clone();
         let second_profile_source = registration(engine.clone(), factories.clone(), vec![baseline_recipe])
             .unwrap()
-            .with_profile_source(vec![selector.clone()], Arc::new(|_, _, _| panic!("not invoked")))
+            .with_profile_selectors(vec![selector.clone()])
             .unwrap()
-            .with_profile_source(vec![selector], Arc::new(|_, _, _| panic!("not invoked")))
+            .with_profile_selectors(vec![selector])
             .err()
-            .expect("second with_profile_source call must be refused");
+            .expect("second with_profile_selectors call must be refused");
         assert_eq!(second_profile_source.code, ErrorCode::InvalidInput);
 
         let second_issuer = registration(engine, factories, vec![fixture.recipe.clone()])
