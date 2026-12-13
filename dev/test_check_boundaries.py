@@ -36,12 +36,14 @@ def check_wasm_catalog_types():
     )
     artifacts = [entry for line in cargo.stdout.splitlines()
                  if (entry := json.loads(line))["reason"] == "compiler-artifact"]
-    model, = (file for entry in artifacts if entry["target"]["name"] == "culprit_model"
-             for file in entry["filenames"] if file.endswith(".rmeta"))
     dependencies = sorted({str(Path(file).parent) for entry in artifacts for file in entry["filenames"]
                            if Path(file).suffix in {".rmeta", ".rlib", ".dylib", ".so", ".dll"}})
     command = ["rustc", "--target", target, "--edition=2024", "--crate-type=lib", "--emit=metadata",
-               "--error-format=json", "--extern", f"culprit_model={model}"]
+               "--error-format=json"]
+    for library in ("culprit_model", "culprit_mssql_portable"):
+        metadata, = (file for entry in artifacts if entry["target"]["name"] == library
+                     for file in entry["filenames"] if file.endswith(".rmeta"))
+        command.extend(["--extern", f"{library}={metadata}"])
     for path in dependencies:
         command.extend(["-L", f"dependency={path}"])
 
@@ -62,6 +64,19 @@ def check_wasm_catalog_types():
     '''
     shadowed_core = 'extern crate self as core;\n#[macro_export]\n' + shadowed_macros
     probes = (
+        ("standalone_statement", '''
+            let _ = culprit_mssql_portable::plan::StatementOrigin::Original { namespace: None };
+            let _ = culprit_mssql_portable::plan::parse;
+        ''', None, None),
+        ("retained_statement", '''
+            let _ = culprit_mssql_portable::plan::StatementOrigin::StoredRedacted { bindings: None };
+        ''', "E0599", "StoredRedacted"),
+        ("retained_parameters", '''
+            let _ = culprit_mssql_portable::plan::restore_parameter_context;
+        ''', "E0425", "restore_parameter_context"),
+        ("native_delivery_error", '''
+            let _ = culprit_model::error_detail::DeliveryProblem::Integrity.error();
+        ''', "E0599", "error"),
         ("checked_literally", '''
             let key = culprit_model::catalog_key!("engine.plans.empty");
             let _ = i18n::t(i18n::CatalogKey::KEY_engine__plans__empty, &[]);
@@ -208,7 +223,10 @@ class BrowserCatalogTests(unittest.TestCase):
             (root / "keys").write_text("browser.used\n")
             (root / "en.json").write_text('{"browser.used": "Used", "native.only": "Native"}')
             source = root / "plan.rs"
-            for predicate in ('feature = "native-profile"', 'not(culprit_browser_catalog)', 'test'):
+            excluded = ('feature = "native-profile"', 'not(culprit_browser_catalog)', 'test',
+                        'any(feature = "native-profile", test)', 'all(feature = "native-profile", feature = "plan-codecs")',
+                        'not(any(culprit_browser_catalog, test))')
+            for predicate in excluded:
                 for item in ('const NATIVE: &str = "native.only";', 'fn unused() { t!("native.only"); }'):
                     with self.subTest(predicate=predicate, item=item):
                         source.write_text('const USED: &str = key!("browser.used");\n'
@@ -218,6 +236,16 @@ class BrowserCatalogTests(unittest.TestCase):
                         (root / "keys").write_text("browser.used\nnative.only\n")
                         with self.assertRaisesRegex(RuntimeError, r"no reference in compiler inputs: native\.only"):
                             BOUNDARIES.verify_named_browser_catalog_keys(root, paths=[source.name])
+            for predicate in ('any(feature = "native-profile", feature = "plan-codecs")',
+                              'not(any(test, feature = "native-profile"))', 'all(culprit_browser_catalog, not(test))'):
+                with self.subTest(active=predicate):
+                    source.write_text('const USED: &str = key!("browser.used");\n'
+                                      f'#[cfg({predicate})]\nfn lookup() {{ t!("native.only"); }}')
+                    (root / "keys").write_text("browser.used\nnative.only\n")
+                    BOUNDARIES.verify_named_browser_catalog_keys(root, paths=[source.name])
+                    (root / "keys").write_text("browser.used\n")
+                    with self.assertRaisesRegex(RuntimeError, r"missing from browser catalog: native\.only"):
+                        BOUNDARIES.verify_named_browser_catalog_keys(root, paths=[source.name])
             (root / "keys").write_text("browser.used\n")
             source.write_text('const ALSO_USED: &str = r#"native.only"#;')
             with self.assertRaisesRegex(RuntimeError, r"missing from browser catalog: native\.only"):

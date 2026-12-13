@@ -17,9 +17,9 @@ from boundary_driver_reads import verify_driver_reads
 from boundary_pgwire import verify_pgwire_drivers
 from boundary_rust import (
     ATTR, BRACES, BRACKETS, DECL, FOLLOWING_ATTRIBUTE, MOD, PARENTHESES, PATH, PATH_ATTR, RUST_TOKENS, TEST_ATTR, USE,
-    RustNames, RustSources, after_balanced, blank_ranges, comma_separated, containing_block, import_paths, item_end,
-    manifest_site, mask_tokens, module_item_surface, module_surface, modules_in_file, path_parts, production_source,
-    rust_ascii_string, rust_string_literals, without_doc_attributes,
+    RustNames, RustSources, after_balanced, blank_ranges, cfg_without_tests, comma_separated, containing_block,
+    import_paths, item_end, manifest_site, mask_tokens, module_item_surface, module_surface, modules_in_file,
+    path_parts, production_source, rust_ascii_string, rust_string_literals, without_doc_attributes,
 )
 from boundary_secrets import ACCESS_METHODS, GRAPH_LIMIT, secret_access_ceilings, verify_secret_holders
 from boundary_test_home import verify_test_workspaces
@@ -5295,15 +5295,23 @@ def verify_browser_catalog_sources(root=ROOT):
                 raise RuntimeError(f"{relative}: unchecked browser catalog access {sorted(extra.elements())}; use a literal key")
 
 
+def browser_cfg_value(predicate):
+    if re.fullmatch(r'feature\s*=\s*"native-profile"', predicate):
+        return False
+    if predicate == "culprit_browser_catalog":
+        return True
+    return None
+
+
 def without_native_browser_items(code):
     syntax = mask_tokens(code, literals=True)
-    non_browser = r'feature\s*=\s*"native-profile"|not\(\s*culprit_browser_catalog\s*\)'
     ranges = []
     for attr in ATTR.finditer(syntax):
         if ranges and attr.start() < ranges[-1][1]:
             continue
         end = after_balanced(syntax, attr.end(), BRACKETS, "[")
-        if not re.fullmatch(rf'\s*cfg\(\s*(?:{non_browser})\s*\)\s*', code[attr.end():end - 1]):
+        cfg = re.fullmatch(r"\s*cfg\s*\((.*)\)\s*", code[attr.end():end - 1], re.S)
+        if not cfg or cfg_without_tests(cfg[1], resolve=browser_cfg_value) is not False:
             continue
         while other := FOLLOWING_ATTRIBUTE.match(syntax, end):
             end = after_balanced(syntax, other.end(), BRACKETS, "[")

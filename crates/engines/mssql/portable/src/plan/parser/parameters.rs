@@ -24,6 +24,7 @@ pub(super) fn withhold_statement_binding(context: &mut PlanParameterContext) {
     }
 }
 
+#[cfg(any(feature = "native-profile", test))]
 pub fn restore(
     plan: &mut culprit_model::plan::PortablePlan,
     context: &PlanParameterContext,
@@ -64,6 +65,7 @@ pub fn restore(
 }
 
 // Redaction may change Recorded to Redacted/Unqualified; it does not add or remove native value attributes.
+#[cfg(any(feature = "native-profile", test))]
 fn attribute_presence_matches(original: State, reparsed: State) -> bool {
     (original == State::NotRecorded) == (reparsed == State::NotRecorded)
 }

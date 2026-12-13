@@ -85,15 +85,15 @@ def comma_separated(body):
     yield start, body[start:]
 
 
-def cfg_without_tests(expr):
-    """Three-valued cfg evaluation: platform and ordinary feature predicates may be true or false."""
+def cfg_without_tests(expr, *, resolve=None):
+    """Keep unknown predicates possible. A build may supply known feature or target facts."""
     expr = expr.strip()
     if expr == "test" or re.fullmatch(r'feature\s*=\s*"(?:native-)?test-support"', expr):
         return False
     group = re.fullmatch(r"(any|all|not)\s*\((.*)\)", expr, re.S)
     if not group:
-        return None
-    values = [cfg_without_tests(arg) for _, arg in comma_separated(group[2]) if arg.strip()]
+        return resolve(expr) if resolve is not None else None
+    values = [cfg_without_tests(arg, resolve=resolve) for _, arg in comma_separated(group[2]) if arg.strip()]
     if group[1] == "not":
         return not values[0] if len(values) == 1 and values[0] is not None else None
     decisive = group[1] == "any"

@@ -28,10 +28,13 @@ mod statement_input;
 mod writes;
 pub use writes::{PlannedWrites, WriteTarget, planned_writes};
 
+#[cfg(any(feature = "native-profile", test))]
 pub use parameters::restore as restore_parameter_context;
 pub use retained::clear_unrecorded_times;
 pub use runtime_inputs::{NativeRuntimeInputRelation, original_plan_hash, runtime_input_relation};
-pub use statement_input::{ExpectedBindings, OriginalNamespace, StatementInput, StatementOrigin};
+#[cfg(any(feature = "native-profile", test))]
+pub use statement_input::ExpectedBindings;
+pub use statement_input::{OriginalNamespace, StatementInput, StatementOrigin};
 
 const EXCHANGE_SPILL: &str = "ExchangeSpill";
 
