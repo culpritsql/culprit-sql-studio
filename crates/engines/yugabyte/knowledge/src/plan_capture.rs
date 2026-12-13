@@ -2,7 +2,7 @@
 use std::collections::BTreeMap;
 
 use culprit_model::{
-    EngineId, Error, ErrorCode, MeasurementScope, NativePlanIdentity, NativeQueryIdentity, Result,
+    EngineId, Error, ErrorCode, MeasurementScope, NativePlanIdentity, Result,
     native_counters::{CounterNature, CounterUnit, MeasurementValue, NativeCounterSample},
     plan::{PayloadUnavailable, PlanKind, PlanRegistration, PlanWire},
     t,
@@ -137,35 +137,23 @@ pub fn decode_retained_plan(
     maximum_bytes: usize,
 ) -> Result<RetainedPlanRow> {
     let cols = Columns(row);
-    let query_id = cols.text("queryid")?.to_owned();
-    query_id.parse::<i64>().map_err(|_| invalid())?;
+    let statement = crate::family::statements::identity(row)?;
+    let query = crate::statements::local_identity(statement, database_oid, node)?;
     let plan_id = cols.text("planid")?.to_owned();
     plan_id.parse::<i64>().map_err(|_| invalid())?;
-    if cols.required::<u64>("dbid")? != u64::from(database_oid) {
-        return Err(invalid());
-    }
-    let query = NativeQueryIdentity {
-        query_id,
-        qualifiers: BTreeMap::from([
-            ("node".into(), node.to_owned()),
-            ("database_oid".into(), database_oid.to_string()),
-            ("userid".into(), cols.required::<u64>("userid")?.to_string()),
-        ]),
-    };
     let identity = NativePlanIdentity {
         plan_id,
         query,
         qualifiers: BTreeMap::from([("node".into(), node.to_owned()), ("cache".into(), PLAN_CACHE.into())]),
     };
     let bytes = cols.parsed::<u64>("plan_bytes")?;
-    let plan = match cols.value("plan")? {
-        Some(plan) if plan.len() <= maximum_bytes => PlanBody::Observed(plan.to_owned()),
-        Some(_) => return Err(invalid()),
-        None => PlanBody::Unavailable(if bytes.is_some_and(|bytes| bytes > maximum_bytes as u64) {
-            PayloadUnavailable::Oversized
-        } else {
-            PayloadUnavailable::Missing
-        }),
+    let plan = match (bytes, cols.value("plan")?) {
+        (Some(size), Some(plan)) if size <= maximum_bytes as u64 && plan.len() <= maximum_bytes => {
+            PlanBody::Observed(plan.to_owned())
+        }
+        (Some(size), None) if size > maximum_bytes as u64 => PlanBody::Unavailable(PayloadUnavailable::Oversized),
+        (None, None) => PlanBody::Unavailable(PayloadUnavailable::Missing),
+        _ => return Err(invalid()),
     };
     let mut counters = vec![NativeCounterSample {
         nature: CounterNature::Cumulative,

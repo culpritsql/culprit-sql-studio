@@ -11,7 +11,7 @@ use culprit_model::{
     DatabaseIdentity, NativePlanIdentity, NativeQueryIdentity, ResolvedEngine, native_counters::NativeCounterSample,
     plan::PayloadUnavailable,
 };
-use culprit_protocol::{CatalogDefinitionKind, SourcePartition, StatementCounterSample};
+use culprit_protocol::{CatalogDefinitionKind, DatasetFields, SourcePartition, StatementCounterSample};
 
 mod evidence;
 #[cfg(test)]
@@ -44,6 +44,20 @@ pub enum PageRead {
     Schema(SchemaRead),
 }
 impl PageRead {
+    pub fn dataset<D>(self) -> DatasetFields<D> {
+        match self {
+            Self::Statements => DatasetFields::StatementCounters,
+            Self::Definitions => DatasetFields::StatementDefinitions,
+            Self::Plans => DatasetFields::RetainedPlans,
+            Self::Schema(kind) => match kind {
+                SchemaRead::Tables => DatasetFields::Tables,
+                SchemaRead::Indexes => DatasetFields::Indexes,
+                SchemaRead::Settings => DatasetFields::Settings,
+                SchemaRead::Catalog(kind) => kind.into(),
+            },
+        }
+    }
+
     pub fn source(self) -> &'static str {
         match self {
             Self::Statements | Self::Definitions => crate::statements::SOURCE,
@@ -53,28 +67,28 @@ impl PageRead {
     }
 }
 pub struct PageHeader {
-    pub read: PageRead,
-    pub target: DatabaseIdentity,
-    pub partition: SourcePartition,
-    pub node: String,
-    pub database_oid: u32,
-    pub version: String,
-    pub observed_from: String,
-    pub owner: ResolvedEngine,
-    pub max_sql_bytes: usize,
+    pub(crate) read: PageRead,
+    pub(crate) target: DatabaseIdentity,
+    pub(crate) partition: SourcePartition,
+    pub(crate) node: String,
+    pub(crate) database_oid: u32,
+    pub(crate) version: String,
+    pub(crate) observed_from: String,
+    pub(crate) owner: ResolvedEngine,
+    pub(crate) max_sql_bytes: usize,
 }
-pub enum PlanBody {
+pub(crate) enum PlanBody {
     Observed(String),
     Unavailable(PayloadUnavailable),
 }
 
 pub struct RetainedPlanRow {
-    pub identity: NativePlanIdentity,
-    pub bytes: Option<u64>,
-    pub body: PlanBody,
-    pub counters: Vec<NativeCounterSample>,
-    pub first_used: Option<String>,
-    pub last_used: Option<String>,
+    pub(crate) identity: NativePlanIdentity,
+    pub(crate) bytes: Option<u64>,
+    pub(crate) body: PlanBody,
+    pub(crate) counters: Vec<NativeCounterSample>,
+    pub(crate) first_used: Option<String>,
+    pub(crate) last_used: Option<String>,
 }
 pub enum PageRow {
     Setting(SettingRow),

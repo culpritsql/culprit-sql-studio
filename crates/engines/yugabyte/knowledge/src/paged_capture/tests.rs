@@ -45,3 +45,73 @@ fn plan_cache_identity_requires_the_same_qualified_node_as_a_statement_read() {
     assert!(decode_retained_plan(&row, "00000000000000000000000000000000", DATABASE, BUDGET).is_err());
     assert!(decode_retained_plan(&row, NODE, DATABASE + 1, BUDGET).is_err());
 }
+
+struct Capture;
+impl culprit_protocol::query_definitions::DefinitionSource for Capture {
+    fn scoped_definition(
+        &self,
+        domain: &'static str,
+        identity: &impl serde::Serialize,
+    ) -> culprit_model::Result<String> {
+        culprit_protocol::capture_digest(&(domain, identity))
+    }
+}
+
+fn header(read: PageRead) -> PageHeader {
+    PageHeader {
+        read,
+        owner: crate::reads::fixture_owner(),
+        target: DatabaseIdentity::server(culprit_yugabyte_portable::ID, "shop", "test.invalid", 5433, None),
+        partition: SourcePartition::Target,
+        node: NODE.into(),
+        database_oid: DATABASE,
+        version: "2025.2.0.0".into(),
+        observed_from: "2026-01-02T03:04:07Z".into(),
+        max_sql_bytes: BUDGET,
+    }
+}
+
+#[test]
+fn the_plan_receipt_owns_its_node_database_and_independent_counters_even_when_oversized() {
+    use culprit_model::plan::DefinitionPayload;
+    let read = header(PageRead::Plans);
+    let decode = |node, db| {
+        let row = plan_row(Some("513"), None);
+        decode_retained_plan(&row, node, db, BUDGET).unwrap()
+    };
+    let plan = read.retained(decode(NODE, DATABASE), &Capture).unwrap();
+    assert!(plan.is_valid());
+    assert_eq!(plan.counters.identity.id, plan.definition.id);
+    assert_eq!(plan.counters.identity.qualifiers["node"], NODE);
+    assert_eq!(plan.counters.properties["cache-lifetime"], "independent");
+    assert_eq!(plan.definition.source_text_bytes.as_deref(), Some("513"));
+    assert!(matches!(plan.definition.plan, DefinitionPayload::Unavailable { reason: PayloadUnavailable::Oversized }));
+    assert!(read.retained(decode("11111111111111111111111111111111", DATABASE), &Capture).is_err());
+    let mut another = header(PageRead::Plans);
+    another.database_oid += 1;
+    assert!(another.retained(decode(NODE, DATABASE), &Capture).is_err());
+    assert!(header(PageRead::Definitions).retained(decode(NODE, DATABASE), &Capture).is_err());
+}
+
+#[test]
+fn the_statement_identity_cannot_borrow_a_different_user_node_or_page_declaration() {
+    use crate::{family::statements::StatementIdentity, statements::local_identity};
+    let read = header(PageRead::Definitions);
+    let original = StatementDefinition {
+        identity: StatementIdentity { database_oid: DATABASE, user_oid: 10, query_id: -42, top_level: Some(false) },
+        text: None,
+        text_bytes: None,
+    };
+    let id = local_identity(original.identity, DATABASE, NODE).unwrap();
+    let definition = read.statement(id.clone(), original.clone(), &Capture).unwrap();
+    assert!(definition.is_valid() && definition.matches_source(&Capture).unwrap());
+    assert_eq!(definition.identity, id);
+    for (field, foreign) in
+        [("userid", "11"), ("node", "11111111111111111111111111111111"), ("database_oid", "1"), ("toplevel", "true")]
+    {
+        let mut changed = id.clone();
+        changed.qualifiers.insert(field.into(), foreign.into());
+        assert!(read.statement(changed, original.clone(), &Capture).is_err(), "{field}");
+    }
+    assert!(header(PageRead::Statements).statement(id, original, &Capture).is_err());
+}

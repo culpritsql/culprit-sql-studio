@@ -1,21 +1,90 @@
 //! Node qualification and counter provenance for YSQL catalog and plan-cache observations.
-use super::{PLAN_CACHE, PageHeader, PageRead, PageRow, RetainedPlanRow, SchemaRead};
-use crate::{catalog_scan::OriginalRelation, reads::native::invalid};
+use super::{PLAN_CACHE, PageHeader, PageRead, PageRow, PlanBody, RetainedPlanRow, SchemaRead};
+use crate::{
+    catalog_scan::OriginalRelation,
+    family::{settings::SettingRow, statements::StatementDefinition},
+    reads::native::invalid,
+    statements::{counter_member, local_identity},
+};
 use culprit_model::{
-    MeasurementScope, NativeIdentity, Result,
+    DatabaseIdentity, MeasurementScope, NativeIdentity, NativeQueryIdentity, Result,
     catalog::{CatalogEvidence, NativeCatalogDefinition},
     native_counters::{CounterUnit, NativeCounterSample, NativeCounterSet},
+    plan::DefinitionPayload,
     runtime_measurement::MeasurementValue,
 };
-use culprit_protocol::CatalogDefinitionKind;
+use culprit_protocol::{
+    CatalogDefinitionKind, DatasetFields, PagedSnapshotDescription, SourcePartition, StatementCounterSample,
+    query_definitions::{
+        DefinitionSource, NativeDefinitionIdentity, NativeRetainedPlan, PlanDefinition, QueryDefinition,
+    },
+    settings::SettingObservation,
+};
 use std::collections::BTreeMap;
 
 impl PageHeader {
+    pub fn target(&self) -> &DatabaseIdentity {
+        &self.target
+    }
+
+    pub fn partition(&self) -> &SourcePartition {
+        &self.partition
+    }
+
+    pub fn snapshot<D>(&self) -> PagedSnapshotDescription<DatasetFields<D>> {
+        PagedSnapshotDescription {
+            dataset: self.read.dataset(),
+            observed_from: self.observed_from.clone(),
+            sources: vec![self.native_source().into()],
+        }
+    }
+
+    pub fn native_source(&self) -> &'static str {
+        self.read.source()
+    }
+
     pub fn source(&self) -> String {
         match self.read {
             PageRead::Statements | PageRead::Definitions => self.read.source().into(),
             _ => format!("ysql-{}-{}", self.read.source(), self.node),
         }
+    }
+
+    fn owns_query(&self, identity: &NativeQueryIdentity) -> bool {
+        identity.qualifiers.get("database_oid") == Some(&self.database_oid.to_string())
+            && identity.qualifiers.get("node") == Some(&self.node)
+    }
+
+    pub fn counters(&self, sample: StatementCounterSample) -> Result<StatementCounterSample> {
+        if self.read != PageRead::Statements
+            || !self.owns_query(&sample.identity)
+            || sample.scope != MeasurementScope::Node
+            || sample.member.as_ref() != Some(&counter_member(&sample.identity).ok_or_else(invalid)?)
+        {
+            return Err(invalid());
+        }
+        Ok(sample)
+    }
+
+    pub fn statement(
+        &self,
+        identity: NativeQueryIdentity,
+        original: StatementDefinition,
+        source: &impl DefinitionSource,
+    ) -> Result<QueryDefinition> {
+        if self.read != PageRead::Definitions
+            || identity != local_identity(original.identity, self.database_oid, &self.node)?
+        {
+            return Err(invalid());
+        }
+        original.bind(identity, source, self.max_sql_bytes, self.owner.grammar())
+    }
+
+    pub fn setting(&self, row: SettingRow) -> Result<SettingObservation> {
+        if self.read != PageRead::Schema(SchemaRead::Settings) {
+            return Err(invalid());
+        }
+        row.into_observation(Some(&self.node))
     }
 
     pub fn catalog(&self, row: PageRow) -> Result<CatalogEvidence> {
@@ -71,19 +140,43 @@ fn measurements(estimate: Option<f64>) -> Vec<NativeCounterSample> {
         .collect()
 }
 
-impl RetainedPlanRow {
-    pub fn native_properties() -> BTreeMap<String, String> {
-        BTreeMap::from([("cache".into(), PLAN_CACHE.into())])
-    }
-
-    pub fn lifetime_counters(&self, id: &str, node: &str) -> NativeCounterSet {
-        NativeCounterSet {
+impl PageHeader {
+    pub fn retained(&self, row: RetainedPlanRow, source: &impl DefinitionSource) -> Result<NativeRetainedPlan> {
+        if self.read != PageRead::Plans
+            || !self.owns_query(&row.identity.query)
+            || row.identity.qualifiers.get("node") != Some(&self.node)
+        {
+            return Err(invalid());
+        }
+        let id = row.identity.definition_id(source)?;
+        let policy = self.owner.plan_policy();
+        let plan = match row.body {
+            PlanBody::Observed(text) => {
+                culprit_plans::redact::redact_native_definition(&text, policy.plan_profile(), policy.grammar())
+            }
+            PlanBody::Unavailable(reason) => DefinitionPayload::Unavailable { reason },
+        };
+        let counters = NativeCounterSet {
             ratios: Vec::new(),
             ratio_gaps: Vec::new(),
-            identity: NativeIdentity::new(id).qualified("node", node),
+            identity: NativeIdentity::new(&id).qualified("node", &self.node),
             scope: MeasurementScope::Node,
-            counters: self.counters.clone(),
+            counters: row.counters,
             properties: BTreeMap::from([("cache-lifetime".into(), "independent".into())]),
-        }
+        };
+        Ok(NativeRetainedPlan {
+            definition: PlanDefinition {
+                id,
+                identity: row.identity,
+                query_definition_id: None,
+                engine_version: Some(self.version.clone()),
+                native_properties: BTreeMap::from([("cache".into(), PLAN_CACHE.into())]),
+                source_text_bytes: row.bytes.map(|bytes| bytes.to_string()),
+                plan,
+            },
+            counters,
+            first_used: row.first_used,
+            last_used: row.last_used,
+        })
     }
 }
