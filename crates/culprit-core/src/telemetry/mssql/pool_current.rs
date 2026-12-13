@@ -1,11 +1,9 @@
 //! Current pool-native visibility and anchor membership. Neither a pool incarnation nor historical membership.
-use super::{CollectionDescription, Result, SnapshotDataset};
-use crate::telemetry::NativeDataset;
+use super::{CollectionDescription, Result};
 use crate::telemetry::{SourceObservation, StateSnapshotDescription};
 #[cfg(test)]
 use culprit_model::identity::SharedResourceKind;
 use culprit_mssql::resources::pool::{is_mssql_pool_shared_target, requires_pool_wait_authority};
-use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::CollectionStop;
 use culprit_protocol::wait_semantics::WaitCounterObservation;
 mod native;
@@ -18,21 +16,13 @@ pub(crate) fn pool_authority_matches_snapshot(
     snapshot: &StateSnapshotDescription,
 ) -> bool {
     snapshot.is_valid()
-        && snapshot.dataset == pool_dataset(authority)
+        && snapshot.dataset == authority.snapshot_dataset()
         && authority.matches_read(
             &snapshot.sources,
             snapshot.records,
             &snapshot.observed_from,
             &snapshot.observed_until,
         )
-}
-
-fn pool_dataset(authority: &MssqlPoolCurrentAuthority) -> SnapshotDataset {
-    if authority.native.is_some() {
-        SnapshotDataset::Operational
-    } else {
-        SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::WaitCounters))
-    }
 }
 
 pub fn mssql_pool_current_authority(source: &CollectionDescription) -> Result<Option<&MssqlPoolCurrentAuthority>> {

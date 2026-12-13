@@ -1,6 +1,6 @@
 //! Borrowed views used to verify a focused capture against its original evidence.
 
-use super::MssqlFact;
+use super::{MssqlCaptureFact, MssqlFact};
 use crate::ObservationBody;
 use crate::facts::EngineFact;
 use crate::telemetry::*;
@@ -50,10 +50,9 @@ impl SourceObservation {
     }
 
     pub fn focused_page_wait(&self) -> Option<&ActivityWaitFocusResult> {
-        match self.investigation_snapshot()? {
-            MssqlFact::FocusedPageWaitScope { result } => Some(result),
-            _ => None,
-        }
+        let fact = self.investigation_snapshot()?;
+        let MssqlFact::FocusedPageWaitScope { result } = fact else { return None };
+        fact.snapshot_scope_covers_request(self.snapshot()?).then_some(result)
     }
 
     pub fn page_wait_writer_focus(&self) -> Option<&PageWaitWriterFocus> {

@@ -107,6 +107,19 @@ pub struct PageWaitFocusCheck {
     pub request: PageWaitRequestState,
     pub wait: PageWaitRelation,
 }
+/// A focused recheck is bounded to one coordinator. A later check can
+/// supersede that point, so absence at the end does not require an empty read.
+pub fn matches_focused_snapshot<D>(
+    snapshot: &culprit_protocol::StateSnapshotDescription<D>,
+    observed_from: &str,
+    observed_until: &str,
+) -> bool {
+    snapshot.records <= 1
+        && snapshot.observed_from == observed_from
+        && snapshot.observed_until == observed_until
+        && super::validates_target_coverage(&snapshot.sources)
+}
+
 impl PageWaitFocusCheck {
     pub fn is_valid_after(&self, original_at: &str) -> bool {
         use culprit_model::time::ObservationBounds;
