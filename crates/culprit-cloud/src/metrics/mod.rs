@@ -19,7 +19,7 @@ use culprit_model::cloud::{CloudProvider, CloudSeries, CloudSignals, ThrottleEpi
 use culprit_model::{
     EngineId,
     error::{Error, ErrorCode, Result},
-    format, t,
+    format, message, t,
 };
 use serde::{Deserialize, Serialize};
 
@@ -243,7 +243,8 @@ fn span_words(start: f64, end: f64) -> String {
 
 async fn timed<T>(work: impl std::future::Future<Output = Result<T>>) -> Result<T> {
     tokio::time::timeout(CLI_TIMEOUT, work).await.map_err(|_| {
-        Error::new(ErrorCode::Timeout, t!("engine.cloud.timeout")).with_hint(t!("engine.cloud.timeout_hint"))
+        Error::new(ErrorCode::Timeout, message!("engine.cloud.timeout"))
+            .with_hint(message!("engine.cloud.timeout_hint"))
     })?
 }
 

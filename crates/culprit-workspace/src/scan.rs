@@ -336,10 +336,8 @@ fn record_unreported_optional_sources_in(
 
 fn apply_cloud_posture(snapshot: &mut Snapshot, result: &Result<culprit_model::posture::PostureSnapshot>) {
     use culprit_model::{
-        LocalizedText,
         coverage::{SourceOutcome, SourceState},
         posture::POSTURE_SOURCE,
-        t,
     };
     match result {
         Ok(cloud_posture) => {
@@ -359,28 +357,17 @@ fn apply_cloud_posture(snapshot: &mut Snapshot, result: &Result<culprit_model::p
         }
         Err(e) if e.code == ErrorCode::Unsupported => {}
         Err(e) => {
-            let note = match &e.hint {
-                Some(hint) => {
-                    t!("engine.events.cloud_unavailable_hint", error = e.message.trim_end_matches('.'), hint = hint)
-                }
-                None => t!("engine.events.cloud_unavailable", error = e.message.trim_end_matches('.')),
-            };
-            snapshot.notes.push(CollectorNote {
-                collector: POSTURE_SOURCE.into(),
-                message: LocalizedText::raw(note.clone()),
-                table: None,
-            });
+            let note = crate::cloud::unavailable(e);
+            snapshot.notes.push(CollectorNote::recorded(POSTURE_SOURCE, note.clone()));
             if let Some(existing) = snapshot.posture_mut()
                 && existing.has_any_observation()
             {
-                if !existing.coverage_notes.contains(&note) {
-                    existing.coverage_notes.push(note);
-                }
+                existing.record_coverage_note(note.into());
             } else if !snapshot.sources.iter().any(|s| s.source == POSTURE_SOURCE) {
                 snapshot.sources.push(SourceOutcome {
                     source: culprit_model::SourceId::parse(POSTURE_SOURCE).expect("a valid source identifier"),
                     state: SourceState::Unavailable,
-                    reason: Some(LocalizedText::raw(note)),
+                    reason: Some(note.into()),
                 });
             }
         }

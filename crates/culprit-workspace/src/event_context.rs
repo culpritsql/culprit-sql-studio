@@ -235,14 +235,7 @@ impl Timeline<'_> {
             .await
             {
                 Ok(signals) => events.extend(culprit_core::cloud::signal_events(&signals)),
-                Err(e) => notes.push(match e.hint {
-                    Some(hint) => t!(
-                        "engine.events.cloud_unavailable_hint",
-                        error = e.message.trim_end_matches('.'),
-                        hint = &hint
-                    ),
-                    None => t!("engine.events.cloud_unavailable", error = e.message.trim_end_matches('.')),
-                }),
+                Err(error) => notes.push(cloud::unavailable(&error).render()),
             }
         }
         Ok(culprit_core::events::in_range(events, start, end))

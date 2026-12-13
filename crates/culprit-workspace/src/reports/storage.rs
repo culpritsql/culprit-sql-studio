@@ -762,6 +762,8 @@ mod tests {
         use culprit_model::i18n::{MessageValue, scope};
         let mut snapshot: culprit_core::SnapshotDraft =
             serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.json")).unwrap();
+        let coverage = culprit_model::message!("engine.cloud.rds.note.log_exports_not_audit");
+        snapshot.posture_or_insert_default().record_coverage_note(coverage.clone().into());
         snapshot.notes.push(culprit_model::CollectorNote::recorded(
             "query log",
             culprit_model::message!("engine.query_log.statements", n = 1234, count = MessageValue::Count(1234.0)),
@@ -784,6 +786,11 @@ mod tests {
             culprit_core::analysis::analyze_admitted(*input.snapshot, &[], &roster, engine).unwrap()
         });
         assert_eq!(message(&fr), message(&replay));
+        let posture = |report: &Report| report.snapshot.posture().unwrap().coverage_notes.last().unwrap().clone();
+        assert_eq!(posture(&en).source(), Some(&coverage));
+        assert_eq!(posture(&fr).text(), scope("fr", || coverage.render()));
+        assert_ne!(posture(&en), posture(&fr));
+        assert_eq!(posture(&fr), posture(&replay));
     }
     #[test]
     fn saved_report_and_standalone_plan_require_the_current_wire_versions() {
