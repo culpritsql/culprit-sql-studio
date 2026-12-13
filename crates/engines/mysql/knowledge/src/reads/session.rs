@@ -371,11 +371,11 @@ mod tests {
     #[test]
     fn version_requires_one_nonempty_native_text_value() {
         let version = |value| Rec::from_values(vec![("version", value)]);
-        let valid = version(Value::Bytes(b"10.6-MariaDB".to_vec()));
-        assert_eq!(read_version(std::slice::from_ref(&valid)).unwrap(), "10.6-MariaDB");
+        let valid = || version(Value::Bytes(b"10.6-MariaDB".to_vec()));
+        assert_eq!(read_version(&[valid()]).unwrap(), "10.6-MariaDB");
         for rows in [
             vec![],
-            vec![valid.clone(), valid],
+            vec![valid(), valid()],
             vec![version(Value::Null)],
             vec![version(Value::UInt(8))],
             vec![version(Value::Bytes(b" ".to_vec()))],
