@@ -1,11 +1,11 @@
 //! The public summary retains exact rendered limits without private database or execution-owner metadata.
-use culprit_core::{Report, telemetry::CONFIGURED_LOG_RATES_SOURCE};
+use culprit_core::{Report, analysis::configured_log_rates};
 use serde_json::{Value, json};
 
 pub(super) fn attach(response: &mut Value, report: &Report) {
-    match culprit_core::analysis::configured_log_rates::explain_snapshot(&report.snapshot) {
+    match configured_log_rates::explain_snapshot(&report.snapshot) {
         Ok(Some(rates)) => response["configured_log_rates"] = value(&rates),
-        Ok(None) if report.snapshot.source_problem(&[CONFIGURED_LOG_RATES_SOURCE]).is_some() => {
+        Ok(None) if configured_log_rates::source_unavailable(&report.snapshot) => {
             response["configured_log_rates_unavailable"] =
                 json!(culprit_model::t!("view.configured_log_rates.unavailable"));
         }
