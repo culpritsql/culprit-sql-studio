@@ -6,9 +6,9 @@ use super::{
 };
 use crate::telemetry::MssqlDiagnosticFocus;
 use crate::telemetry::{
-    ActivityFrameEvidence, ActivityWaitFocus, DiagnosticReport, PageWaitWriterFocus, PageWaitWriterRequest,
-    SourceObservation,
+    ActivityFrameEvidence, ActivityWaitFocus, DiagnosticReport, PageWaitWriterFocus, SourceObservation,
 };
+use culprit_mssql::request_work::page_waits::writers::PageWaitWriterRequest;
 use culprit_mssql::request_work::page_waits::{
     PageWaitRelation, PageWaitRequestState, PageWaitResolution, writers::MAX_PAGE_WAIT_WRITER_CANDIDATES,
 };

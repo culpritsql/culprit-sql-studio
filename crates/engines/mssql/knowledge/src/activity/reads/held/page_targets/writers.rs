@@ -9,8 +9,8 @@ use crate::activity::reads::held::{ActivityRecord, RequestLocator};
 use crate::query_store::reads::payload::Payload;
 use crate::request_work::original::redact_showplan_payload_in;
 use crate::request_work::page_waits::writers::{
-    MAX_PAGE_WAIT_WRITER_CANDIDATES, NativeWriterObservation, PageWaitWriterCandidate as WriterCandidate, WriterLookup,
-    WriterRead, WriterRequest, WriterWireSize,
+    MAX_PAGE_WAIT_WRITER_CANDIDATES, NativeWriterObservation, PageWaitWriterCandidate as WriterCandidate,
+    PageWaitWriterRequest, WriterLookup, WriterRead, WriterWireSize,
 };
 use crate::row::integer;
 use culprit_model::plan::digest;
@@ -305,7 +305,7 @@ fn target_state(focus: &WriterLookup, target: &MappedPageTarget) -> PageWriterTa
     }
 }
 
-pub fn unverified(original: &WriterRequest) -> WriterCandidate<MssqlActivityPoint> {
+pub fn unverified(original: &PageWaitWriterRequest) -> WriterCandidate<MssqlActivityPoint> {
     WriterCandidate {
         parent: original.parent.clone(),
         request_state: PageWaitRequestState::Unverified,

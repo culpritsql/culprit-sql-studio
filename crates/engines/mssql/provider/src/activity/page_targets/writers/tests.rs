@@ -70,7 +70,7 @@ async fn writer_lookup() -> WriterLookup {
         key: digest(b"native-writer-focus"),
         address: page.observed_address.unwrap(),
         target: page.target.clone().unwrap(),
-        candidates: vec![WriterRequest {
+        candidates: vec![PageWaitWriterRequest {
             parent,
             key: candidate.key,
             statement_identity: candidate.statement_identity.unwrap(),

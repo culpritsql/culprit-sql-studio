@@ -1,5 +1,6 @@
 //! A writer list is an observed original roster with selected native access proof, never a latch-owner list.
 
+use culprit_mssql::request_work::page_waits::writers::PageWaitWriterRequest;
 use culprit_mssql::request_work::page_waits::{PageWaitRequestState, writers::PageWriterRelation};
 
 use culprit_model::NativeActivityIdentity;

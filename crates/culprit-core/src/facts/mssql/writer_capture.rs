@@ -12,7 +12,7 @@ use crate::{
 use culprit_model::error::Result;
 use culprit_model::{coverage::StateSourceCoverage, error_detail::CollectionStop, time::SourceContinuity};
 use culprit_mssql::request_work::page_waits::writers::{
-    NativeWriterObservation, WRITER_ENVELOPE_BYTES, WriterLookup, WriterRead, WriterRequest,
+    NativeWriterObservation, WRITER_ENVELOPE_BYTES, WriterLookup, WriterRead,
 };
 use culprit_protocol::CollectionBudget;
 
@@ -26,15 +26,7 @@ pub fn writer_lookup(focus: &PageWaitWriterFocus) -> Result<WriterLookup> {
         key: focus.key()?,
         address: focus.address,
         target: focus.target.clone(),
-        candidates: focus
-            .candidates
-            .iter()
-            .map(|candidate| WriterRequest {
-                parent: candidate.parent.clone(),
-                key: candidate.key.clone(),
-                statement_identity: candidate.statement_identity.clone(),
-            })
-            .collect(),
+        candidates: focus.candidates.clone(),
     })
 }
 
