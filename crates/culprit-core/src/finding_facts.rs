@@ -61,9 +61,7 @@ pub struct StatementGrantReference {
 }
 
 pub(crate) fn plan_recovery_problem(baseline: &PlanBaseline, snapshot: &crate::SnapshotDraft) -> Option<String> {
-    let unknown = || {
-        Some("Fresh, sufficiently sampled plan runs have not established recovery against the earlier fast-plan baseline.".into())
-    };
+    let unknown = || Some(culprit_model::t!("model.absence.plan_recovery_unproven"));
     let Some(w) = snapshot.workload.as_ref().filter(|w| w.kind() == Some(culprit_model::WorkloadKind::IntervalHistory))
     else {
         return unknown();

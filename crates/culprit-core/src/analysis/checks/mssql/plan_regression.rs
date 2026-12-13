@@ -193,6 +193,25 @@ mod tests {
     }
 
     #[test]
+    fn missing_workload_leaves_plan_recovery_unverified_in_the_requested_language() {
+        let mut snapshot = replaced();
+        snapshot.workload = None;
+        let baseline =
+            super::PlanBaseline { query: "8".into(), mean_ms: 9.0, observed_until: "2026-10-11T12:13:00Z".into() };
+        let reason = |language| {
+            culprit_model::i18n::scope(language, || {
+                crate::finding_facts::plan_recovery_problem(&baseline, &snapshot).unwrap()
+            })
+        };
+        assert_eq!(
+            reason("en"),
+            "Fresh, sufficiently sampled plan runs have not established recovery against the earlier fast-plan baseline."
+        );
+        #[cfg(feature = "locales")]
+        assert_ne!(reason("de"), reason("en"));
+    }
+
+    #[test]
     fn unforced_advice_requires_native_false_for_both_observed_plans() {
         let baseline = replaced();
         let query = baseline.workload.as_ref().unwrap().queries.iter().find(|query| query.id == "8").unwrap();
