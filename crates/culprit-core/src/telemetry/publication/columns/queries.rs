@@ -1,68 +1,9 @@
-//! Measurements and their identity remain distinct from the referenced definitions.
+//! Bind the native statement and plan definitions to their analytical fields.
 use super::cell;
-use crate::telemetry::{PlanDefinition, QueryDefinition, RuntimeMeasurement};
-use culprit_evidence::analytical::schema::{ProjectedRow, definitions, queries};
-use culprit_model::{
-    Result,
-    plan::DefinitionPayload,
-    runtime_measurement::{NativeMeasurementKey, RuntimeMetricUnit, WaitMeasurement},
-};
+use crate::telemetry::{PlanDefinition, QueryDefinition};
+use culprit_evidence::analytical::schema::{ProjectedRow, definitions};
+use culprit_model::{Result, plan::DefinitionPayload};
 use serde_json::{Value, json};
-
-fn identity(key: &NativeMeasurementKey, output: &mut ProjectedRow) -> Result<()> {
-    queries::StatementIdentity {
-        native_row_id: cell(&key.native.id)?,
-        native_dimensions: cell(&key.native.qualifiers)?,
-        native_cohort: cell(&key.cohort)?,
-        native_references: cell(&key.references)?,
-        query_definition_id: cell(&key.references.query.as_ref().map(|reference| &reference.definition_id))?,
-        plan_definition_id: cell(&key.references.plan.as_ref().map(|reference| &reference.definition_id))?,
-    }
-    .append_to(output)
-}
-
-pub(super) fn runtime(row: &RuntimeMeasurement, output: &mut ProjectedRow) -> Result<()> {
-    identity(&row.key, output)?;
-    queries::Runtime {
-        executions: cell(&row.executions)?,
-        metrics: cell(&row.metrics)?,
-        page_server_reads: cell(&row.page_server_reads)?,
-        first_execution_at: cell(&row.first_execution_at)?,
-        last_execution_at: cell(&row.last_execution_at)?,
-    }
-    .append_to(output)
-}
-
-pub(super) fn waits(row: &WaitMeasurement, output: &mut ProjectedRow) -> Result<()> {
-    identity(&row.key, output)?;
-    queries::Waits {
-        wait_category: cell(&row.category)?,
-        time_unit: cell(unit_name(row.unit))?,
-        total_wait: cell(&row.total)?,
-        average_wait: cell(&row.average)?,
-        minimum_wait: cell(&row.minimum)?,
-        maximum_wait: cell(&row.maximum)?,
-        last_wait: cell(&row.last)?,
-        wait_standard_deviation: cell(&row.standard_deviation)?,
-        wait_category_description: cell(&row.category_description)?,
-        execution_outcome_description: cell(&row.outcome_description)?,
-    }
-    .append_to(output)
-}
-
-fn unit_name(unit: RuntimeMetricUnit) -> &'static str {
-    match unit {
-        RuntimeMetricUnit::Picoseconds => "picoseconds",
-        RuntimeMetricUnit::Nanoseconds => "nanoseconds",
-        RuntimeMetricUnit::Microseconds => "microseconds",
-        RuntimeMetricUnit::Milliseconds => "milliseconds",
-        RuntimeMetricUnit::Seconds => "seconds",
-        RuntimeMetricUnit::Count => "count",
-        RuntimeMetricUnit::Bytes => "bytes",
-        RuntimeMetricUnit::Pages { .. } => "pages",
-        RuntimeMetricUnit::Ratio => "ratio",
-    }
-}
 
 struct PayloadStatus {
     state: Value,

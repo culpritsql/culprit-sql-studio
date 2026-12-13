@@ -9,6 +9,8 @@ use crate::telemetry::{CollectionDescription, CollectorConnectionObservation, Te
 use culprit_evidence::analytical::schema::{
     ProjectedRow, cell, control,
     facts::{Deadlock, ObjectVersion},
+    queries::{Runtime, Waits},
+    samples::WaitCounter,
 };
 use culprit_model::{Result, error_detail::DeliveryProblem, locate_error};
 use culprit_protocol::{CollectionStatus, CollectionTarget};
@@ -29,12 +31,12 @@ pub(crate) fn project_into(
 ) -> Result<()> {
     let mut native = prepared::PreparedNative::from_record(record)?;
     match record {
-        TelemetryRecord::QueryRuntime(row) => queries::runtime(row, output),
-        TelemetryRecord::QueryWaits(row) => queries::waits(row, output),
+        TelemetryRecord::QueryRuntime(row) => Runtime::project(row, output),
+        TelemetryRecord::QueryWaits(row) => Waits::project(row, output),
         TelemetryRecord::QueryDefinition(row) => queries::query(row, output),
         TelemetryRecord::PlanDefinition(row) => queries::plan(row, output),
         TelemetryRecord::Setting(row) => samples::settings(row, output),
-        TelemetryRecord::WaitCounter(row) => samples::counters(row, output),
+        TelemetryRecord::WaitCounter(row) => WaitCounter::from_observation(row)?.append_to(output),
         TelemetryRecord::ResourceSample(row) => samples::resources(row, &source.target, output),
         TelemetryRecord::Activity(row) => {
             let facts = native.document["record"]["data"].take();

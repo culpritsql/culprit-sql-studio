@@ -1,5 +1,7 @@
 use super::*;
 
+mod wait_counters;
+
 columns! {
     Resource {
         sample_at => "SampleAt": required Timestamp,

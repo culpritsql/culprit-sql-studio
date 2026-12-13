@@ -1,0 +1,73 @@
+use super::{
+    Decoded, EvidenceGapReason, NativeMeasurementKey, ProjectedRow, Runtime, RuntimeMeasurement, RuntimeMetricUnit,
+    WaitMeasurement, Waits,
+};
+use culprit_model::{
+    NativeIdentity,
+    runtime_measurement::{MeasurementValue, StatementReferences},
+};
+use serde_json::{Value, json};
+
+fn key() -> NativeMeasurementKey {
+    NativeMeasurementKey {
+        native: NativeIdentity::new("measurement-fragment"),
+        references: StatementReferences::default(),
+        cohort: Some(NativeIdentity::new("measurement-cohort")),
+    }
+}
+
+#[test]
+fn runtime_reconstruction_keeps_exact_counts_and_requires_present_nullable_columns() {
+    let original = RuntimeMeasurement {
+        key: key(),
+        executions: "9007199254740993".into(),
+        metrics: vec![],
+        page_server_reads: Some(Box::new(vec![2_u64, 5])),
+        first_execution_at: None,
+        last_execution_at: None,
+    };
+    let mut row = ProjectedRow::default();
+    Runtime::project(&original, &mut row).unwrap();
+    let mut values = serde_json::to_value(row).unwrap();
+    assert_eq!(values["Executions"], original.executions);
+    assert_eq!(values["NativeCohort"]["id"], "measurement-cohort");
+    let Decoded::Record(decoded) = Runtime::decode::<Vec<u64>>(values.as_object().unwrap()).unwrap() else { panic!() };
+    assert_eq!(*decoded, original);
+    assert!(matches!(
+        Runtime::decode::<String>(values.as_object().unwrap()).unwrap(),
+        Decoded::Unavailable(EvidenceGapReason::NativeRepresentationRequired)
+    ));
+    let fields = values.as_object_mut().unwrap();
+    assert_eq!(fields.remove("FirstExecutionAt"), Some(Value::Null));
+    assert!(Runtime::decode::<Vec<u64>>(fields).is_err());
+}
+
+#[test]
+fn wait_units_and_native_labels_round_trip_without_adding_a_last_value() {
+    let original = WaitMeasurement {
+        key: key(),
+        category: "3".into(),
+        unit: RuntimeMetricUnit::Picoseconds,
+        total: MeasurementValue::Integer("9007199254740993".into()),
+        average: None,
+        minimum: None,
+        maximum: None,
+        last: None,
+        standard_deviation: None,
+        category_description: Some("Native category".into()),
+        outcome_description: None,
+    };
+    let mut row = ProjectedRow::default();
+    Waits::project(&original, &mut row).unwrap();
+    let mut values = serde_json::to_value(row).unwrap();
+    assert_eq!(values["TimeUnit"], "picoseconds");
+    let Decoded::Record(decoded) = Waits::decode(values.as_object().unwrap()).unwrap() else { panic!() };
+    assert_eq!(*decoded, original);
+    values["TimeUnit"] = json!("unsupported-time-unit");
+    assert!(matches!(
+        Waits::decode(values.as_object().unwrap()).unwrap(),
+        Decoded::Unavailable(EvidenceGapReason::NativeRepresentationRequired)
+    ));
+    values["TimeUnit"] = Value::Null;
+    assert!(Waits::decode(values.as_object().unwrap()).is_err());
+}

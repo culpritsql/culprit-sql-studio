@@ -1,6 +1,8 @@
 //! Query measurements expose native identity, optional definitions and explicitly unit-bearing metrics.
 use super::*;
 
+mod measurements;
+
 columns! {
     StatementIdentity {
         native_row_id => "NativeRowId": required String,

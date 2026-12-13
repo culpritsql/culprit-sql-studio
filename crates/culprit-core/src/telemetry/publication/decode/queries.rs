@@ -1,108 +1,54 @@
-//! Reconstruct native query evidence only from the already proven canonical projection.
-use super::{
-    DeliveryProblem, EvidenceGapReason, Map, Result, TelemetryRecord, TelemetryStream, Value, invalid, json, text,
-};
-use culprit_model::locate_error;
+//! Native definition fields are bound to their authenticated payload inventory before deserialization.
+use super::{EvidenceGapReason, Map, PayloadInventory, Result, TelemetryRecord, Value, json};
+use culprit_evidence::analytical::schema::definitions::{PlanDefinition, QueryDefinition};
 use culprit_protocol::DecodedProjection as Decoded;
+use serde::de::DeserializeOwned;
 
-pub(super) fn record(
-    stream: TelemetryStream,
-    values: &Map<String, Value>,
-    payloads: &super::PayloadInventory<'_>,
-) -> Result<Decoded<TelemetryRecord>> {
-    let data = match stream {
-        TelemetryStream::QueryRuntime => json!({
-            "key": measurement_key(values)?,
-            "executions": field(values, "Executions")?,
-            "metrics": field(values, "Metrics")?,
-            "page_server_reads": field(values, "PageServerReads")?,
-            "first_execution_at": field(values, "FirstExecutionAt")?,
-            "last_execution_at": field(values, "LastExecutionAt")?,
-        }),
-        TelemetryStream::QueryWaits => json!({
-            "key": measurement_key(values)?,
-            "category": field(values, "WaitCategory")?,
-            "unit": {"kind": text(values, "TimeUnit")?},
-            "total": field(values, "TotalWait")?,
-            "average": field(values, "AverageWait")?,
-            "minimum": field(values, "MinimumWait")?,
-            "maximum": field(values, "MaximumWait")?,
-            "last": field(values, "LastWait")?,
-            "standard_deviation": field(values, "WaitStandardDeviation")?,
-            "category_description": field(values, "WaitCategoryDescription")?,
-            "outcome_description": field(values, "ExecutionOutcomeDescription")?,
-        }),
-        TelemetryStream::QueryDefinitions | TelemetryStream::PlanDefinitions => {
-            let data = definition(stream, values, payloads)?;
-            match data {
-                Decoded::Record(data) => *data,
-                Decoded::Unavailable(reason) => return Ok(Decoded::Unavailable(reason)),
-            }
-        }
-        _ => return Err(locate_error!(DeliveryProblem::UnsupportedSchema.error())),
-    };
-    let value = json!({"stream": stream, "data": data});
-    Ok(match serde_json::from_value(value) {
-        Ok(record) => Decoded::Record(Box::new(record)),
-        Err(_) => Decoded::Unavailable(EvidenceGapReason::NativeRepresentationRequired),
-    })
-}
-
-fn measurement_key(values: &Map<String, Value>) -> Result<Value> {
-    Ok(json!({
-        "native": {"id": text(values, "NativeRowId")?, "qualifiers": field(values, "NativeDimensions")?},
-        "references": field(values, "NativeReferences")?,
-        "cohort": field(values, "NativeCohort")?,
-    }))
-}
-
-fn definition(
-    stream: TelemetryStream,
-    values: &Map<String, Value>,
-    payloads: &super::PayloadInventory<'_>,
-) -> Result<Decoded<Value>> {
-    let (field_name, pointer) = match stream {
-        TelemetryStream::QueryDefinitions => ("sql", "/record/data/sql"),
-        TelemetryStream::PlanDefinitions => ("plan", "/record/data/plan"),
-        _ => return Err(locate_error!(DeliveryProblem::UnsupportedSchema.error())),
-    };
-    let payload = match payloads.definition(pointer)? {
+pub(super) fn query(values: &Map<String, Value>, payloads: &PayloadInventory<'_>) -> Result<Decoded<TelemetryRecord>> {
+    let sql = match payloads.definition("/record/data/sql")? {
         Decoded::Record(payload) => *payload,
         Decoded::Unavailable(reason) => return Ok(Decoded::Unavailable(reason)),
     };
-    let mut data = json!({
-        "id": text(values, "DefinitionId")?,
-        "identity": field(values, "NativeIdentity")?,
-        "source_text_bytes": field(values, "NativeSourceTextBytes")?,
-    });
-    let fields = data.as_object_mut().ok_or_else(|| locate_error!(invalid()))?;
-    fields.insert(field_name.into(), serde_json::to_value(payload).map_err(|_| locate_error!(invalid()))?);
-    match stream {
-        TelemetryStream::QueryDefinitions => {
-            for (key, column) in [
-                ("origin", "StatementOrigin"),
-                ("monitoring_template_id", "MonitoringTemplateId"),
-                ("context", "CompilationContext"),
-                ("context_available", "CompilationContextAvailable"),
-                ("variant_family", "QueryVariantFamily"),
-            ] {
-                fields.insert(key.into(), field(values, column)?.clone());
-            }
-        }
-        TelemetryStream::PlanDefinitions => {
-            for (key, column) in [
-                ("query_definition_id", "QueryDefinitionId"),
-                ("engine_version", "EngineVersion"),
-                ("native_properties", "NativeProperties"),
-            ] {
-                fields.insert(key.into(), field(values, column)?.clone());
-            }
-        }
-        _ => return Err(locate_error!(DeliveryProblem::UnsupportedSchema.error())),
-    }
-    Ok(Decoded::Record(Box::new(data)))
+    let row = QueryDefinition::read(values);
+    Ok(native(
+        json!({
+            "id":row.definition_id.text()?,
+            "identity":row.native_identity.value()?,
+            "source_text_bytes":row.native_source_text_bytes.value()?,
+            "sql":sql,
+            "origin":row.statement_origin.value()?,
+            "monitoring_template_id":row.monitoring_template_id.value()?,
+            "context":row.compilation_context.value()?,
+            "context_available":row.compilation_context_available.value()?,
+            "variant_family":row.query_variant_family.value()?,
+        }),
+        TelemetryRecord::QueryDefinition,
+    ))
 }
 
-fn field<'a>(values: &'a Map<String, Value>, name: &str) -> Result<&'a Value> {
-    values.get(name).ok_or_else(|| locate_error!(invalid()))
+pub(super) fn plan(values: &Map<String, Value>, payloads: &PayloadInventory<'_>) -> Result<Decoded<TelemetryRecord>> {
+    let plan = match payloads.definition("/record/data/plan")? {
+        Decoded::Record(payload) => *payload,
+        Decoded::Unavailable(reason) => return Ok(Decoded::Unavailable(reason)),
+    };
+    let row = PlanDefinition::read(values);
+    Ok(native(
+        json!({
+            "id":row.definition_id.text()?,
+            "identity":row.native_identity.value()?,
+            "source_text_bytes":row.native_source_text_bytes.value()?,
+            "plan":plan,
+            "query_definition_id": row.query_definition_id.value()?,
+            "engine_version": row.engine_version.value()?,
+            "native_properties":row.native_properties.value()?,
+        }),
+        TelemetryRecord::PlanDefinition,
+    ))
+}
+
+fn native<T: DeserializeOwned>(data: Value, bind: impl FnOnce(T) -> TelemetryRecord) -> Decoded<TelemetryRecord> {
+    match serde_json::from_value(data) {
+        Ok(value) => Decoded::Record(Box::new(bind(value))),
+        Err(_) => Decoded::Unavailable(EvidenceGapReason::NativeRepresentationRequired),
+    }
 }
