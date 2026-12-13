@@ -17,9 +17,7 @@ use culprit_model::{
     plan::{DefinitionPayload, PayloadUnavailable, digest},
     time::SourceContinuity,
 };
-use culprit_protocol::{
-    CollectionBudget, DiagnosticEvidenceRef, ReadQueryMetrics, SourcePartition, collector_fleet::ActivityPolicy,
-};
+use culprit_protocol::{CollectionBudget, DiagnosticEvidenceRef, ReadQueryMetrics, collector_fleet::ActivityPolicy};
 pub mod compiler_admission;
 pub mod memory;
 

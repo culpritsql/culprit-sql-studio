@@ -2,7 +2,7 @@
 
 use crate::presentation::mask::IdentityMasker;
 use crate::presentation::waits::{self, CompletedSpillsUnavailable};
-use culprit_core::{CompletedSpillEntry, CompletedSpillReference, Report, telemetry::*};
+use culprit_core::{CompletedSpillEntry, CompletedSpillReference, Report};
 use culprit_model::{SensitiveKind, disclosure::SqlDisclosure};
 use culprit_model::{coverage::SourceOutcome, error::Result};
 use culprit_model::{error_detail::DeliveryProblem, plan::digest};
