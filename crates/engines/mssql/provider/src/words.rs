@@ -19,7 +19,11 @@ fn said(error: &Error) -> String {
 fn signals(signals: &[Signal]) -> String {
     signals
         .iter()
-        .map(|s| format!("{}: {}", s.label, s.healthy.as_deref().unwrap_or("-")))
+        .cloned()
+        .map(|mut signal| {
+            signal.render_messages();
+            format!("{}: {}", signal.label, signal.healthy.as_deref().unwrap_or("-"))
+        })
         .collect::<Vec<_>>()
         .join("\n")
 }
