@@ -4,10 +4,7 @@ use super::{
     locate_error,
 };
 use crate::evidence::NativeProjection;
-use crate::telemetry::{
-    CollectionDescription, MssqlAnswer, PostgresAnswer, SourceReadAnswer, SourceReadExecutionScope, SourceReadFocus,
-    SourceReadStageState,
-};
+use crate::telemetry::{MssqlAnswer, PostgresAnswer, SourceReadAnswer, SourceReadFocus, SourceReadStageState};
 mod metadata_locks;
 mod mssql;
 mod postgres;
@@ -86,10 +83,12 @@ pub(in crate::retained_synthesis::checks_synthesis) fn verify_answer(
     focus: &SourceReadFocus,
     answer: &SourceReadAnswer,
 ) -> Result<()> {
-    let Some(AnswerOriginals { result, basis: Some((basis, position)) }) = select_originals(originals, focus, answer)?
-    else {
+    let Some(AnswerOriginals { result, basis }) = select_originals(originals, focus, answer)? else {
         return Ok(());
     };
+    if (basis.is_none() || !result.is_read_complete()) && !focus.selects_result_rows() {
+        return Ok(());
+    }
     let Some(rows) = culprit_evidence::original_projection::references::answer_rows::<
         crate::evidence::NativeRange,
         crate::telemetry::BuiltinCaptureFiles,
@@ -97,7 +96,13 @@ pub(in crate::retained_synthesis::checks_synthesis) fn verify_answer(
     else {
         return Ok(());
     };
-    let selected = rows.iter().map(|(receipt, row)| (receipt, *row)).collect::<Vec<_>>();
+    let Some((basis, position)) = basis.filter(|_| rows.is_complete()) else {
+        if let SourceReadAnswer::Mssql(value) = answer {
+            value.verify_selection(result.source(), &rows)?;
+        }
+        return Ok(());
+    };
+    let selected = rows.entries().collect::<Vec<_>>();
     let expected = focus
         .answer_from_originals(
             basis.source(),
@@ -127,13 +132,10 @@ fn select_originals<'a>(
     answer: &SourceReadAnswer,
 ) -> Result<Option<AnswerOriginals<'a>>> {
     let Some(original) = originals.capture(answer.result())? else { return Ok(None) };
-    let source = original.source();
-    if !matches_result(focus, answer, source)? {
+    let Some(execution) = answer.retained_execution(focus, original.source()).map_err(|_| locate_error!(invalid()))?
+    else {
         return Err(locate_error!(invalid()));
-    }
-    let context = source.observation.execution_context().ok_or_else(|| locate_error!(invalid()))?;
-    let execution =
-        SourceReadExecutionScope::from_context(focus.question, context).map_err(|_| locate_error!(invalid()))?;
+    };
     let basis = originals.resolve(answer.basis())?;
     if let Some((basis, at)) = basis
         && !focus.matches_basis_structure(basis.source(), basis.records()[at].row(), &execution)
@@ -146,25 +148,4 @@ fn select_originals<'a>(
         originals.resolve(reference)?;
     }
     Ok(Some(AnswerOriginals { result: original, basis }))
-}
-
-pub(in crate::retained_synthesis::checks_synthesis) fn matches_result(
-    focus: &SourceReadFocus,
-    answer: &SourceReadAnswer,
-    source: &CollectionDescription,
-) -> Result<bool> {
-    let Some(header) = source.observation.source_read_header() else { return Ok(false) };
-    if !answer.matches_focus(focus)
-        || header.focus_key != focus.key()?
-        || source.observation.source_read_question() != Some(focus.question)
-        || !source.observation.covers_request()
-        || !SourceReadExecutionScope::from_context(focus.question, &header.execution)
-            .is_ok_and(|execution| execution.matches_target(&focus.target))
-    {
-        return Ok(false);
-    }
-    if let SourceReadAnswer::Postgres(value) = answer {
-        return Ok(value.matches_retained_result(source, &header.execution));
-    }
-    Ok(true)
 }

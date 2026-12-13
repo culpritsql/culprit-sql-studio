@@ -351,11 +351,25 @@ pub fn ordered_stream<Row: RetainedRecord>(
     Ok(selected)
 }
 
-type AnswerRows<'a, Row> = Vec<(DiagnosticEvidenceRef, &'a ExportedRecord<Row>)>;
+/// A partially reopened response can corroborate an individual row. Only a
+/// complete population can prove a missing point or reconstruct the whole answer.
+pub struct AnswerRows<'a, Row> {
+    entries: Vec<(DiagnosticEvidenceRef, &'a ExportedRecord<Row>)>,
+    complete: bool,
+}
 
-/// Only a complete, explicitly requested result can contradict a saved answer's
-/// counts or prove a missing participant. Authenticate each full stream before
-/// applying the same native row selection used by the local journal.
+impl<'a, Row> AnswerRows<'a, Row> {
+    pub fn entries(&self) -> impl Iterator<Item = (&DiagnosticEvidenceRef, &'a ExportedRecord<Row>)> {
+        self.entries.iter().map(|(receipt, row)| (receipt, *row))
+    }
+
+    pub fn is_complete(&self) -> bool {
+        self.complete
+    }
+}
+
+/// Authenticate each selected stream before applying the same native row
+/// selection used by the local journal. Missing streams provide no evidence.
 pub fn answer_rows<'a, D, P>(
     original: &'a dyn OriginalProjection<ExportProjection<D::Row>>,
     focus: &P::Focus,
@@ -365,9 +379,7 @@ where
     P: DiagnosticCapturePolicy<Description = D::Source, Row = D::Row>,
 {
     let streams = D::streams(original.source());
-    if !original.is_read_complete()
-        || streams.iter().any(|&stream| !original.selected_streams().any(|selected| selected == stream))
-    {
+    if streams.iter().any(|&stream| !original.selected_streams().any(|selected| selected == stream)) {
         return Ok(None);
     }
     if streams.is_empty() || original.selected_streams().count() != streams.len() {
@@ -388,7 +400,7 @@ where
     if examined != original.records().len() {
         return Err(locate_error!(invalid()));
     }
-    Ok(Some(rows))
+    Ok(Some(AnswerRows { entries: rows, complete: original.is_read_complete() }))
 }
 
 /// Typed projections of a single authenticated stream, ordered by original ordinal.

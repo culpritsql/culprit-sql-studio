@@ -17,14 +17,9 @@ pub fn append(
     roster: &Roster,
     explanation: &mut Explanation,
 ) -> Result<()> {
-    if !answer.is_valid() {
-        return Err(locate_error!(invalid()));
-    }
     let RelationalInputSelection::Observed { observation, input_proof, .. } = &answer.selection else { return Ok(()) };
     let Some((original, position)) = originals.resolve(observation)? else { return Ok(()) };
-    if original.original() != &answer.result
-        || original.source().observation.execution_context() != Some(&answer.result_context)
-    {
+    if original.original() != &answer.result {
         return Err(locate_error!(invalid()));
     }
     let TelemetryRecord::ObjectDefinition(definition) = &original.records()[position].row().record else {

@@ -1,8 +1,8 @@
 //! A closed answer preserves one source family's interpretation without a generic payload or second lifecycle.
 use super::{
     CollectionDescription, Deserialize, DiagnosticEvidenceRef, ExportedRecord, MssqlAnswer, MysqlAnswer,
-    PostgresAnswer, ReadableSecondaryRecoveryAnswer, Result, Serialize, SourceReadFocus, SourceReadPrerequisite,
-    SourceReadQuestion, SourceReadStageState, TS, invalid, mysql::MysqlQuestionReceipts,
+    PostgresAnswer, ReadableSecondaryRecoveryAnswer, Result, Serialize, SourceReadExecutionScope, SourceReadFocus,
+    SourceReadPrerequisite, SourceReadQuestion, SourceReadStageState, TS, invalid, mysql::MysqlQuestionReceipts,
 };
 use crate::telemetry::{DiagnosticEpisode, DiagnosticFocus, DiagnosticInvestigationIntent};
 use culprit_model::i18n::Message;
@@ -56,6 +56,9 @@ macro_rules! native_answers {
                 match self {
                     $( Self::$variant(value) => &value.result, )+
                 }
+            }
+            pub(in crate::telemetry::source_read) fn response(&self) -> (&culprit_protocol::NativeReadContext, culprit_model::SourceState) {
+                match self { $( Self::$variant(value) => (&value.result_context, value.source_state), )+ }
             }
             pub(in crate::telemetry::source_read) fn references(&self) -> std::vec::IntoIter<&culprit_protocol::DiagnosticEvidenceRef> {
                 match self { $( Self::$variant(value) => value.references().collect::<Vec<_>>().into_iter(), )+ }
@@ -128,6 +131,53 @@ impl SourceReadAnswer {
             Self::Mysql(answer) => answer.metadata_lock().references().collect::<Vec<_>>().into_iter(),
         }
     }
+    /// Reopened result metadata is authoritative even when the triggering record is unavailable.
+    /// Use the native population state, independently of any gaps reading back the archive.
+    pub(crate) fn retained_execution(
+        &self,
+        focus: &SourceReadFocus,
+        source: &CollectionDescription,
+    ) -> Result<Option<SourceReadExecutionScope>> {
+        if !self.matches_focus(focus)
+            || source.observation.source_read_question() != Some(focus.question)
+            || !source.observation.covers_request()
+        {
+            return Ok(None);
+        }
+        let (header, state) = match self {
+            Self::Mysql(_) => {
+                let Some((frame, header, result)) = source.metadata_lock_context() else { return Ok(None) };
+                if !source.partition_is_consistent() || focus.metadata_lock_request() != Some(&result.request.focus) {
+                    return Ok(None);
+                }
+                (header, frame.coverage.state)
+            }
+            Self::ReadableSecondaryRecovery(_) | Self::Mssql(_) | Self::Postgres(_) => {
+                let Some((snapshot, header)) = source.bound_read_snapshot(focus.question) else { return Ok(None) };
+                (header, snapshot.coverage_state()?)
+            }
+        };
+        let (context, expected) = self.response();
+        if header.focus_key != focus.key()? || header.execution.as_ref() != context || state != expected {
+            return Ok(None);
+        }
+        Ok(SourceReadExecutionScope::from_context(focus.question, context)
+            .ok()
+            .filter(|scope| scope.matches_target(&focus.target)))
+    }
+
+    fn response(&self) -> (&culprit_protocol::NativeReadContext, culprit_model::SourceState) {
+        match self {
+            Self::ReadableSecondaryRecovery(value) => (&value.result_context, value.source_state),
+            Self::Mssql(value) => value.response(),
+            Self::Postgres(value) => value.response(),
+            Self::Mysql(answer) => {
+                let value = answer.metadata_lock();
+                (&value.result_context, value.source_state)
+            }
+        }
+    }
+
     pub fn matches_focus(&self, focus: &SourceReadFocus) -> bool {
         let (basis, context) = self.original();
         self.question() == focus.question

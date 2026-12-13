@@ -15,9 +15,7 @@ pub fn append(
     explanation: &mut Explanation,
 ) -> Result<()> {
     let Some((original, position)) = originals.resolve(&answer.point)? else { return Ok(()) };
-    if original.original() != &answer.result
-        || original.source().observation.execution_context() != Some(&answer.result_context)
-    {
+    if original.original() != &answer.result {
         return Err(locate_error!(invalid()));
     }
     let TelemetryRecord::Operational(crate::Observation {

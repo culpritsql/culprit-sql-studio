@@ -103,7 +103,7 @@ fn contributes_to_episode(
     }
     for (focus, answer) in explanations::source_answers::answered_stages(episode) {
         if answer.references().any(|evidence| evidence == reference) && answer.result() == &reference.capture_ref() {
-            return explanations::source_answers::matches_result(focus, answer, source);
+            return Ok(answer.retained_execution(focus, source)?.is_some());
         }
         if focus.basis.as_ref() == reference {
             return Ok(focus.matches_original_structure(source, row));

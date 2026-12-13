@@ -18,14 +18,7 @@ fn temporary(
     roster: &Roster,
     explanation: &mut Explanation,
 ) -> Result<()> {
-    if !answer.is_valid() {
-        return Err(locate_error!(invalid()));
-    }
     let Some(original) = originals.capture(&answer.result)? else { return Ok(()) };
-    // The logical data namespace is distinct from this source-owned native execution.
-    if original.source().observation.execution_context() != Some(&answer.result_context) {
-        return Err(locate_error!(invalid()));
-    }
     let access = RetainedAccess::resolve(roster, original.source().target.engine())?;
     let report = task_space_report(original, access)?;
     let mut tasks = Vec::new();

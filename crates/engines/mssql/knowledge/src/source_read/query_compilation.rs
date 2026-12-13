@@ -161,6 +161,24 @@ impl QueryCompilationAnswer {
             && failure.matches_record(native)
     }
 
+    /// Reopen the result independently of the failed execution. A present native
+    /// query proves its own identity and measurements, even with missing siblings.
+    pub fn verify_selection<'a>(
+        &self,
+        records: u32,
+        read_complete: bool,
+        candidates: impl Iterator<Item = Result<(&'a DiagnosticEvidenceRef, CompilationCounterPoint)>>,
+    ) -> Result<()> {
+        let selected = QueryCompilationSelection::from_candidates(&self.query, &self.result, records, candidates)?;
+        if !read_complete && selected == QueryCompilationSelection::NotObserved {
+            return Ok(());
+        }
+        if selected != self.selection {
+            return Err(locate_error!(CollectionStop::InvalidPage.error()));
+        }
+        Ok(())
+    }
+
     pub fn references(&self) -> impl Iterator<Item = &DiagnosticEvidenceRef> {
         let selected = match &self.selection {
             QueryCompilationSelection::Observed { observation, .. } => Some(observation.as_ref()),

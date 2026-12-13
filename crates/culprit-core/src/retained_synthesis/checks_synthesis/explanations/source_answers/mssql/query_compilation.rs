@@ -1,15 +1,31 @@
 //! Retained Query Store compilation totals supply bounded per-query compiler context and limitations,
 //! never a historical execution's caller, runtime inputs or a harmful plan-reuse verdict.
-use super::super::{Explanation, Result, Roster, TelemetryRecord, invalid};
+use super::super::{Explanation, MssqlAnswer, Result, Roster, invalid};
 use crate::retained_synthesis::checks_synthesis::IncidentReferences;
 use crate::retained_synthesis::remap_integrity;
-use culprit_model::engine_access::EngineAccess;
-use culprit_model::message;
-
+use crate::telemetry::{CollectionDescription, TelemetryRecord, compilation_counter_point};
 use culprit_core::analysis::compilation::CompilationEvidence;
-use culprit_model::SourceState;
-use culprit_model::locate_error;
+use culprit_evidence::original_projection::references::AnswerRows;
+use culprit_model::{engine_access::EngineAccess, locate_error};
 use culprit_mssql::source_read::query_compilation::{QueryCompilationAnswer, QueryCompilationSelection};
+
+impl MssqlAnswer {
+    pub(in crate::retained_synthesis::checks_synthesis::explanations::source_answers) fn verify_selection(
+        &self,
+        source: &CollectionDescription,
+        rows: &AnswerRows<'_, TelemetryRecord>,
+    ) -> Result<()> {
+        let Self::QueryCompilation(answer) = self else { return Err(locate_error!(invalid())) };
+        let snapshot = source.observation.snapshot().ok_or_else(|| locate_error!(invalid()))?;
+        let candidates = rows.entries().map(|(reference, row)| {
+            let TelemetryRecord::Operational(point) = &row.record else { return Err(locate_error!(invalid())) };
+            Ok((reference, compilation_counter_point(point)?))
+        });
+        answer
+            .verify_selection(snapshot.records, rows.is_complete(), candidates)
+            .map_err(|cause| remap_integrity(&cause, |error| locate_error!(error)))
+    }
+}
 
 pub fn append(
     originals: &IncidentReferences<'_>,
@@ -17,13 +33,7 @@ pub fn append(
     roster: &Roster,
     explanation: &mut Explanation,
 ) -> Result<()> {
-    if !answer.is_valid() {
-        return Err(locate_error!(invalid()));
-    }
     let Some(result_original) = originals.capture(&answer.result)? else { return Ok(()) };
-    if result_original.source().observation.execution_context() != Some(&answer.result_context) {
-        return Err(locate_error!(invalid()));
-    }
     let read = crate::retained_synthesis::original_projection::operational_read(result_original)?;
     let outcome = super::super::super::source(&read, crate::source_id::QUERY_COMPILATION)?;
     let context = result_original.source().snapshot_read_context()?;
@@ -38,39 +48,15 @@ pub fn append(
     })
     .map_err(|cause| remap_integrity(&cause, |error| locate_error!(error)))?;
 
-    match &answer.selection {
-        QueryCompilationSelection::Observed { observation, counters } => {
-            let Some((selected, position)) = originals.resolve(observation)? else { return Ok(()) };
-            if selected.original() != result_original.original() {
-                return Err(locate_error!(invalid()));
-            }
-            let TelemetryRecord::Operational(point) = &selected.records()[position].row().record else {
-                return Err(locate_error!(invalid()));
-            };
-            if point.key != counters.observation_key {
-                return Err(locate_error!(invalid()));
-            }
-            let entry = report
-                .entries
-                .iter()
-                .find(|entry| entry.observation_key == point.key)
-                .ok_or_else(|| locate_error!(invalid()))?;
-            explanation.mechanism = Some(entry.explanation.message());
-            explanation.action = Some(entry.investigation.message());
-            explanation.verify = Some(entry.verify.message());
-            for limitation in report.limitations {
-                explanation.add_limitation(limitation.into_message());
-            }
-        }
-        QueryCompilationSelection::NotObserved | QueryCompilationSelection::IncarnationChanged => match outcome.state {
-            SourceState::Partial => {
-                explanation.add_limitation(message!("view.compilation.limit.source_partial"));
-            }
-            SourceState::Unavailable | SourceState::NotApplicable => {
-                explanation.add_limitation(message!("view.compilation.limit.source_unavailable"));
-            }
-            SourceState::Collected | SourceState::Empty => (),
-        },
+    if let QueryCompilationSelection::Observed { observation, .. } = &answer.selection
+        && originals.resolve(observation)?.is_none()
+    {
+        return Ok(());
     }
+    explanation.merge_followup(
+        answer
+            .retained_explanation(report, outcome.state)
+            .map_err(|cause| remap_integrity(&cause, |error| locate_error!(error)))?,
+    );
     Ok(())
 }

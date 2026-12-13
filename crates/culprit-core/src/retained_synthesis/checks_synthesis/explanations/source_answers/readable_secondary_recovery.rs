@@ -20,9 +20,7 @@ pub fn append(
     let selected = answer.observation.as_ref().map(|reference| originals.resolve(reference)).transpose()?.flatten();
     let point = selected
         .map(|(original, position)| {
-            if original.original() != &answer.result
-                || original.source().observation.execution_context() != Some(&answer.result_context)
-            {
+            if original.original() != &answer.result {
                 return Err(locate_error!(invalid()));
             }
             let TelemetryRecord::Operational(observation) = &original.records()[position].row().record else {
