@@ -94,8 +94,8 @@ impl MssqlOriginalCondition {
     }
 }
 
-impl<Request, Managed, Pool, CachedRuntime, Operational, Row, History, Session>
-    crate::facts::MssqlFact<Request, Managed, Pool, CachedRuntime, Operational, Row, History, Session>
+impl<Request, Source, CachedRuntime, Row, History, Session>
+    crate::facts::MssqlFact<Request, Source, CachedRuntime, Row, History, Session>
 {
     pub fn original_failure_condition(&self) -> Option<MssqlOriginalCondition> {
         let Self::MssqlExtendedEvent(event) = self else { return None };

@@ -11,6 +11,8 @@ use std::collections::BTreeSet;
 use ts_rs::TS;
 
 pub mod population;
+mod read;
+pub use read::{CapturedPopulation, CapturedSnapshotRead, OperationalSource};
 mod references;
 pub use references::{CapturedPosition, CapturedReadBinding, CapturedReadRef, CapturedRecordReference};
 

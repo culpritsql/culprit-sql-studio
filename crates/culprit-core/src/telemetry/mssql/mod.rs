@@ -24,7 +24,6 @@ mod hyperscale_replicas;
 #[cfg(test)]
 mod indexes;
 mod instance_resources;
-mod memory_clerks;
 mod memory_failures;
 mod page_waits;
 mod pool_current;

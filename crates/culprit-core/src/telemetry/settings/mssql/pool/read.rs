@@ -1,17 +1,13 @@
-//! Saved Settings keep their original stream and use the common immutable snapshot receipt owner.
-use culprit_protocol::captured_snapshot::{CapturedSnapshotOrigin, CapturedSnapshotPosition};
-use culprit_protocol::settings::SettingObservation;
-#[cfg(test)]
-export_bindings!(CapturedPoolSettingsRead,);
-
+//! Saved settings keep their native membership and their original stream positions.
 use super::mssql_pool_settings_membership;
 use crate::telemetry::{CollectionDescription, TelemetryRecord};
-use culprit_model::error::Error;
-use culprit_model::error::Result;
+use culprit_model::error::{Error, Result};
 use culprit_mssql::resources::pool::settings::PoolSettingsRows;
-use culprit_protocol::{CollectionStop, DiagnosticCaptureRef, DiagnosticEvidenceRef};
-use serde::{Deserialize, Serialize};
-use ts_rs::TS;
+use culprit_protocol::{
+    CollectionStop,
+    captured_snapshot::{CapturedPopulation, CapturedSnapshotRead},
+    settings::SettingObservation,
+};
 
 pub fn validate_mssql_pool_settings_read<'a>(
     source: &'a CollectionDescription,
@@ -25,44 +21,23 @@ pub fn validate_mssql_pool_settings_read<'a>(
     membership.checked_rows(rows, read_complete).ok_or_else(|| culprit_model::locate_error!(invalid()))
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
-#[serde(deny_unknown_fields)]
-#[derive(culprit_model::EngineOwners)]
-pub struct CapturedPoolSettingsRead {
-    pub origin: CapturedSnapshotOrigin,
-    pub description: CollectionDescription,
-    pub observations: Vec<SettingObservation>,
-    pub read_complete: bool,
+pub type CapturedPoolSettingsRead = CapturedSnapshotRead<CollectionDescription, SettingObservation>;
+
+impl From<SettingObservation> for TelemetryRecord {
+    fn from(row: SettingObservation) -> Self {
+        Self::Setting(row)
+    }
 }
-impl CapturedPoolSettingsRead {
-    /// The caller authenticates these original files/positions. No receipt is issued for another body or scope.
-    pub fn captured(
-        description: CollectionDescription,
-        capture: DiagnosticCaptureRef,
-        positions: Vec<CapturedSnapshotPosition>,
-        observations: Vec<SettingObservation>,
-        read_complete: bool,
-    ) -> Result<Self> {
-        let origin = CapturedSnapshotOrigin::captured(&description, capture, positions)?;
-        let read = Self { origin, description, observations, read_complete };
-        read.is_valid().then_some(read).ok_or_else(|| culprit_model::locate_error!(invalid()))
-    }
-    pub fn is_valid(&self) -> bool {
-        self.verified_rows().is_ok()
-    }
-    pub(crate) fn verified_rows(&self) -> Result<PoolSettingsRows<'_>> {
-        let rows = validate_mssql_pool_settings_read(&self.description, &self.observations, self.read_complete)?;
-        self.origin.validate(&self.description, self.records(), self.read_complete)?;
-        Ok(rows)
-    }
-    pub fn captured_references(&self) -> Result<Vec<DiagnosticEvidenceRef>> {
-        if !self.is_valid() {
-            return Err(culprit_model::locate_error!(invalid()));
-        }
-        self.origin.references(&self.description, self.records(), self.read_complete)
-    }
-    fn records(&self) -> impl Iterator<Item = TelemetryRecord> + '_ {
-        self.observations.iter().cloned().map(TelemetryRecord::Setting)
+
+impl CapturedPopulation<SettingObservation> for CollectionDescription {
+    type Members<'a> = PoolSettingsRows<'a>;
+
+    fn validate_population<'a>(
+        &'a self,
+        rows: &'a [SettingObservation],
+        complete: bool,
+    ) -> Result<PoolSettingsRows<'a>> {
+        validate_mssql_pool_settings_read(self, rows, complete)
     }
 }
 

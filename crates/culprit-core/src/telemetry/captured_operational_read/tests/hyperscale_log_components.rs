@@ -1,4 +1,5 @@
 use super::{CapturedOperationalRead, CollectionDescription, SourceState, StateSourceCoverage, TelemetryRecord, bind};
+use crate::analysis::memory_clerks::captured_coverage;
 use crate::telemetry::NativeDataset;
 use crate::telemetry::{SnapshotDataset, SourceObservation, StateSnapshotDescription};
 use culprit_model::SourceContinuity;
@@ -69,7 +70,7 @@ fn component_capture_retains_original_positions_namespace_and_native_unknowns() 
     omitted.read_complete = false;
     assert!(omitted.is_valid());
     assert_eq!(omitted.source_coverage(HYPERSCALE_LOG_COMPONENTS_SOURCE).unwrap().records, 1);
-    assert!(omitted.memory_clerk_source().is_err());
+    assert!(captured_coverage(&omitted).is_err());
 }
 
 #[test]

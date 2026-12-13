@@ -17,8 +17,8 @@ use serde::Serialize;
 
 mod scope;
 
-impl<Request, Managed, Pool, CachedRuntime, Operational, Row, History, Session>
-    MssqlFact<Request, Managed, Pool, CachedRuntime, Operational, Row, History, Session>
+impl<Request, Source, CachedRuntime, Row, History, Session>
+    MssqlFact<Request, Source, CachedRuntime, Row, History, Session>
 {
     pub fn selection_recipe_kind(&self, dataset: DatasetFields<MssqlDataset>) -> Option<MssqlFocusedRecipeKind> {
         let kind = match self {
@@ -129,8 +129,8 @@ impl<Request, Managed, Pool, CachedRuntime, Operational, Row, History, Session>
         }
     }
 }
-impl<N: RequestSession, L: ActivityLock, Managed, Pool, CachedRuntime, Operational, Row, History, Session>
-    MssqlFact<RequestPoint<N, L>, Managed, Pool, CachedRuntime, Operational, Row, History, Session>
+impl<N: RequestSession, L: ActivityLock, Source, CachedRuntime, Row, History, Session>
+    MssqlFact<RequestPoint<N, L>, Source, CachedRuntime, Row, History, Session>
 {
     pub fn scope_focus_key(&self) -> culprit_model::Result<Option<String>>
     where
@@ -171,9 +171,9 @@ impl<N: RequestSession, L: ActivityLock, Managed, Pool, CachedRuntime, Operation
         }
     }
 }
-impl<N: RequestSession, L: ActivityLock, Managed, Pool, CachedRuntime, Operational, Row, History, Session>
+impl<N: RequestSession, L: ActivityLock, Source, CachedRuntime, Row, History, Session>
     SelectionTarget<RequestPoint<N, L>>
-    for MssqlFact<RequestPoint<N, L>, Managed, Pool, CachedRuntime, Operational, Row, History, Session>
+    for MssqlFact<RequestPoint<N, L>, Source, CachedRuntime, Row, History, Session>
 {
     type Dataset = MssqlDataset;
 
