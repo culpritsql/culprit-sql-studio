@@ -156,7 +156,7 @@ impl WriterArchive {
         )
         .unwrap();
         let mut episode = DiagnosticEpisode::start(
-            DiagnosticScope::from_source(&fixture.activity_source).unwrap(),
+            fixture.activity_source.diagnostic_scope().unwrap(),
             DiagnosticSignal::PageWait {
                 key: focus.waiter.participant.original.key.clone(),
                 statement_identity: Some(focus.waiter.participant.statement_identity.clone()),

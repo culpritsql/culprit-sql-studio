@@ -85,7 +85,7 @@ impl RecordedExecutionFocus {
         let execution = condition.execution_lookup(row.record.clickhouse_observation()?, source.target.database()?)?;
         let focus = Self {
             parent: parent.clone(),
-            scope: DiagnosticScope::from_source(source).ok()?,
+            scope: source.diagnostic_scope().ok()?,
             lookup: RecordedExecutionLookup::ClickHouse { execution },
         };
         focus.is_valid().then_some(focus)

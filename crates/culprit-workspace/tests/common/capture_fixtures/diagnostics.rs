@@ -1,8 +1,8 @@
 //! Synthetic diagnostic captures preserve private target authority only in recovery, not warehouse Details.
 use super::{
     ActivityObservation, CollectionDescription, DIAGNOSTIC_CONTROLLER_VERSION, DIAGNOSTICS_SOURCE,
-    DiagnosticCaptureDescription, DiagnosticCheckpointPart, DiagnosticEpisode, DiagnosticRevision, DiagnosticScope,
-    DiagnosticSignal, ExportedRecord, SourceObservation, TelemetryRecord,
+    DiagnosticCaptureDescription, DiagnosticCheckpointPart, DiagnosticEpisode, DiagnosticRevision, DiagnosticSignal,
+    ExportedRecord, SourceObservation, TelemetryRecord,
 };
 use crate::capture_fixtures::{
     activity::{activity_evidence_cases, activity_observation},
@@ -120,7 +120,7 @@ fn diagnostic_evidence_partition(
         DiagnosticEvidenceRef::from_export(&baseline, &digest(b"original-private-manifest"), &original, 0).unwrap();
     let parent = reference.capture_ref();
     let episode = DiagnosticEpisode::start(
-        DiagnosticScope::from_source(&baseline).unwrap(),
+        baseline.diagnostic_scope().unwrap(),
         DiagnosticSignal::Activity {
             key: observation.key,
             condition: ActivityCondition::LongRunning,

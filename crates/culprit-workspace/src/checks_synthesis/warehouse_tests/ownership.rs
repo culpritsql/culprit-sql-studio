@@ -249,7 +249,7 @@ async fn incident_contributors_must_share_the_scope_and_the_rows_typed_owner() {
     // A scheduled Activity read has no focused request binding. A focused export would reject
     // the changed actor before the archive reader had an independently authenticated row to check.
     source.observation = SourceObservation::plain_activity(source.observation.activity().unwrap().clone());
-    let mut scope = DiagnosticScope::from_source(&source).unwrap();
+    let mut scope = source.diagnostic_scope().unwrap();
     for (foreign_database, foreign_native) in [(true, false), (false, true), (false, false)] {
         let mut rows = rows.clone();
         for record in &mut rows {

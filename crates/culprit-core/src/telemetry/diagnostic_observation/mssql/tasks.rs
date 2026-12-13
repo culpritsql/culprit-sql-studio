@@ -4,8 +4,8 @@ use crate::telemetry::MssqlDiagnosticFocus;
 use crate::telemetry::diagnostic_observation::{invalid, record_transition};
 use crate::telemetry::{
     ActivityFrameEvidence, CollectionDescription, DIAGNOSTIC_CONTROLLER_VERSION, DiagnosticCheckpoint,
-    DiagnosticEpisode, DiagnosticFocus, DiagnosticFocusPlan, DiagnosticObservationUpdate, DiagnosticScope,
-    DiagnosticSignal, PageTaskHolderFocus, PageWaitObservation, plan_page_task_holder_focus, valid_utc_instant,
+    DiagnosticEpisode, DiagnosticFocus, DiagnosticFocusPlan, DiagnosticObservationUpdate, DiagnosticSignal,
+    PageTaskHolderFocus, PageWaitObservation, plan_page_task_holder_focus, valid_utc_instant,
 };
 use culprit_model::error::Result;
 use culprit_protocol::{CollectionStop, DiagnosticEvidenceRef, MAX_DIAGNOSTIC_EPISODES};
@@ -105,7 +105,7 @@ fn start_task_episode(frame: &ActivityFrameEvidence<'_>, focus: &PageTaskHolderF
             .ok_or_else(|| culprit_model::locate_error!(invalid()))?,
     };
     let episode = DiagnosticEpisode::start(
-        DiagnosticScope::from_source(frame.source())?,
+        frame.source().diagnostic_scope()?,
         signal,
         focus.task.observed_at.clone(),
         focus.page.clone(),

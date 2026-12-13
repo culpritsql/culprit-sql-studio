@@ -188,7 +188,7 @@ fn log_rate_request() -> CollectionRequest {
     let basis = DiagnosticEvidenceRef::from_export(&source, &digest(b"controlled original log-rate manifest"), &row, 0)
         .unwrap();
     let episode = DiagnosticEpisode::start(
-        DiagnosticScope::from_source(&source).unwrap(),
+        source.diagnostic_scope().unwrap(),
         DiagnosticSignal::LogRateGovernance { key: actor.key, statement_identity: actor.statement_identity },
         original.original_observed_at,
         basis,

@@ -49,6 +49,7 @@ pub use diagnostic_capture::{
 };
 mod diagnostic_restore;
 pub mod diagnostic_revision;
+pub mod diagnostic_scope;
 mod file_feed;
 mod fleet_lifecycle;
 mod incident_read;
