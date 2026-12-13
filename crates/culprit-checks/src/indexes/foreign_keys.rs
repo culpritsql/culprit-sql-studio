@@ -1149,24 +1149,46 @@ fn only_excludes_null_keys(filter: &str, columns: &[String]) -> bool {
     })
 }
 
-/// Whether `plan` shows no index serving `table` by `columns`: a full scan filtering on the key or an automatic index.
-pub fn plan_reads_whole_wire<F: culprit_model::plan::NativePlanFacts>(
-    database: &str,
+/// Text alone can establish that a statement mentions the key. If the owner
+/// admitted a plan, only a step for the same child can establish missing access.
+pub fn key_reads<'a, F: culprit_model::plan::NativePlanFacts + 'a>(
+    key: &ForeignKey,
+    target: &culprit_check_kit::statement_handle::TableTarget,
+    grammar: &culprit_model::GrammarProfile,
+    statements: impl Iterator<Item = (usize, &'a str, Option<crate::plan_presentation::PlanInput<'a, F>>)>,
+    indexes: impl Iterator<Item = &'a culprit_model::catalog::IndexStat>,
+) -> Vec<KeyRead> {
+    let mut by_name = std::collections::HashMap::new();
+    for index in indexes {
+        let non_unique = !index.is_unique && !index.is_primary_key;
+        by_name.entry(index.name.to_ascii_lowercase()).and_modify(|eligible| *eligible = false).or_insert(non_unique);
+    }
+    statements
+        .filter_map(|(position, text, plan)| {
+            if !culprit_check_kit::index_findings::uses_foreign_key_in(grammar, text, key) {
+                return None;
+            }
+            let relevant = match plan {
+                Some(input) => reads_whole(target, text, input, &key.columns, |name| {
+                    by_name.get(&name.to_ascii_lowercase()) == Some(&true)
+                }),
+                None => target.mentioned_in(text, grammar),
+            };
+            relevant.then_some(KeyRead { position, plan_reads_child: plan.is_some() })
+        })
+        .collect()
+}
+
+/// A plan must show a selective full read, a seek past this key on a nonunique
+/// index when local filters are omitted, or an automatic index on this key.
+fn reads_whole<F: culprit_model::plan::NativePlanFacts>(
+    target: &culprit_check_kit::statement_handle::TableTarget,
     query_text: &str,
     input: crate::plan_presentation::PlanInput<'_, F>,
-    table: &str,
     columns: &[String],
-    is_non_unique_index: impl Fn(&str, &str) -> bool,
+    is_non_unique_index: impl Fn(&str) -> bool,
 ) -> bool {
     let plan = input.wire();
-    let leaf = |name: &str| {
-        name.rsplit('.')
-            .next()
-            .unwrap_or(name)
-            .trim_matches(|c| matches!(c, '[' | ']' | '"' | '`'))
-            .to_ascii_lowercase()
-    };
-    let table = leaf(table);
     let names = |text: &str, valued: bool| {
         let text = text.to_ascii_lowercase();
         columns.iter().any(|c| {
@@ -1199,18 +1221,19 @@ pub fn plan_reads_whole_wire<F: culprit_model::plan::NativePlanFacts>(
     let searches_past_key = |n: &culprit_model::plan::PlanNode| {
         omits_filter_predicates
             && n.kind == culprit_model::plan::NodeKind::Seek
-            && n.names.index.as_ref().is_some_and(|name| is_non_unique_index(&table, name.as_str()))
+            && n.names.index.as_ref().is_some_and(|name| is_non_unique_index(name.as_str()))
             && !n.seek_predicate.as_deref().is_some_and(|s| names(s, false))
             && names(query_text, true)
     };
-    plan.nodes().iter().any(|n| {
-        n.names.relation.as_ref().is_some_and(|relation| {
-            relation.relation.as_str().eq_ignore_ascii_case(&table)
-                && relation.catalog.as_ref().is_none_or(|catalog| catalog.as_str() == database)
-        }) && ((n.kind == culprit_model::plan::NodeKind::Scan && by_key(n)) || searches_past_key(n))
-    }) || culprit_plans::insights::engine_built_indexes(plan.portable()).iter().any(|b| {
-        leaf(&b.table) == table
-            && b.keys.len() >= columns.len()
-            && b.keys.iter().zip(columns).all(|(k, c)| k.eq_ignore_ascii_case(c))
+    plan.nodes().into_iter().any(|n| {
+        if !n.names.relation.as_ref().is_some_and(|name| target.matches_relation(name)) {
+            return false;
+        }
+        if n.facts().automatic_index.is_some() {
+            return n.automatic_index_target().is_some_and(|(_, keys)| {
+                keys.len() >= columns.len() && keys.iter().zip(columns).all(|(k, c)| k.eq_ignore_ascii_case(c))
+            });
+        }
+        (n.kind == culprit_model::plan::NodeKind::Scan && by_key(n)) || searches_past_key(n)
     })
 }

@@ -25,12 +25,11 @@ fn engine_built<'a>(
 ) -> Vec<
     EngineBuiltGroup<'a, culprit_portable_roster::BuiltinPlan, crate::QueryCosts, crate::PlanVariant, crate::WaitStat>,
 > {
-    let tables: Vec<(&str, &str)> = s.tables.iter().map(|t| (t.schema.as_str(), t.name.as_str())).collect();
     let hints = app_queries_with_profile(s, profile).filter_map(|q| {
-        let plan = check_query_plan(q, plans).map(|p| p.wire())?;
-        Some((q, culprit_plans::insights::engine_built_indexes(plan)))
+        let plan = check_query_plan(q, plans)?.wire().portable();
+        Some((q, plan))
     });
-    portable::group_engine_built(&tables, hints)
+    portable::group_engine_built(&s.server, profile.grammar(), &s.tables, hints)
 }
 
 struct AdvisorScope<'a> {
@@ -738,9 +737,14 @@ mod tests {
         .unwrap();
         crate::analysis::plan_fixture::edit(&mut plan, |plan| {
             plan.root.facts.automatic_index = Some(culprit_model::plan::facts::PlanAutomaticIndex {
-                table: "orders".into(),
+                on_catalog_table: true,
                 columns: vec!["customer_id".into()],
-            })
+            });
+            plan.root.names.relation = Some(culprit_model::PlanRelationName {
+                catalog: None,
+                schema: None,
+                relation: culprit_model::SqlIdent::new("orders").unwrap(),
+            });
         });
         assert!(plans.plan_view(&plan).unwrap().is_some());
         ambiguous.workload.as_mut().unwrap().queries[0].plan = Some(plan.clone());
@@ -750,11 +754,25 @@ mod tests {
         );
         // Qualifying the object selects the exact schema.
         crate::analysis::plan_fixture::edit(&mut plan, |plan| {
-            plan.root.facts.automatic_index.as_mut().unwrap().table = "archive.orders".into()
+            plan.root.names.relation.as_mut().unwrap().schema = Some(culprit_model::SqlIdent::new("archive").unwrap())
         });
         ambiguous.workload.as_mut().unwrap().queries[0].plan = Some(plan);
         let resolved = engine_built(&ambiguous, owner.spec(), Some(plans));
         assert_eq!(resolved.len(), 1);
         assert_eq!(resolved[0].schema, "archive");
+        let mut foreign = ambiguous.clone();
+        crate::analysis::plan_fixture::edit(
+            foreign.workload.as_mut().unwrap().queries[0].plan.as_mut().unwrap(),
+            |plan| {
+                plan.root.names.relation.as_mut().unwrap().catalog =
+                    Some(culprit_model::SqlIdent::new("other_database").unwrap());
+            },
+        );
+        assert!(engine_built(&foreign, owner.spec(), Some(plans)).is_empty());
+        let mut duplicate =
+            ambiguous.tables.iter().find(|t| t.name == "orders" && t.schema == "archive").unwrap().clone();
+        duplicate.rows = Some(1.0);
+        ambiguous.tables.push(duplicate);
+        assert!(engine_built(&ambiguous, owner.spec(), Some(plans)).is_empty());
     }
 }

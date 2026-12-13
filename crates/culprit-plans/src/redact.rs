@@ -2,9 +2,9 @@
 
 use culprit_model::i18n::{matches_catalog_phrase, matches_catalog_signed_ints};
 use culprit_model::plan::{
-    MAX_PLAN_BYTES, PlanAutomaticIndex, PlanConversionIssue, PlanExecutionMode, PlanIndexColumns, PlanNode,
-    PlanParentRelationship, PortablePlan as Plan, is_hex_hash, is_iso_timestamp, is_server_version,
-    is_valid_decoded_plan_ident, is_valid_subplan_name, plan_redaction_codes as codes, redact_json_prop_for_profile,
+    MAX_PLAN_BYTES, PlanConversionIssue, PlanExecutionMode, PlanIndexColumns, PlanNode, PlanParentRelationship,
+    PortablePlan as Plan, is_hex_hash, is_iso_timestamp, is_server_version, is_valid_decoded_plan_ident,
+    is_valid_subplan_name, plan_redaction_codes as codes, redact_json_prop_for_profile,
     redact_plan_expression_for_grammar, sanitize_plan_index_hint, sanitize_scanner_identifier_keep,
     sanitize_sql_type_name, strip_expression_db_qualifiers,
 };
@@ -248,15 +248,17 @@ fn redact_node_facts(n: &PlanNode, policy: PlanRedaction) -> culprit_model::plan
     f.possible_index_names = f.possible_index_names.iter().filter_map(|v| policy.schema_object(v)).collect();
     f.possible_index_columns = f.possible_index_columns.as_deref().map(|list| sanitize_index_columns(list, policy));
     f.table_indexes = f.table_indexes.as_deref().map(|list| sanitize_index_columns(list, policy));
-    f.automatic_index = f.automatic_index.as_ref().and_then(|auto| {
-        let table = sanitize_scanner_identifier_keep(&auto.table, policy.grammar, 3, policy.ident_keep_parts, false)?;
-        let columns = auto
+    if let Some(index) = &mut f.automatic_index {
+        let before = index.columns.len();
+        index.columns = index
             .columns
             .iter()
-            .filter_map(|c| sanitize_scanner_identifier_keep(c, policy.grammar, 1, 1, false))
+            .filter_map(|column| sanitize_scanner_identifier_keep(column, policy.grammar, 1, 1, false))
             .collect();
-        Some(PlanAutomaticIndex { table, columns })
-    });
+        if index.columns.len() != before {
+            index.on_catalog_table = false;
+        }
+    }
     f.output_columns =
         f.output_columns.as_ref().map(|values| values.iter().map(|v| redact_plan_text(v, policy)).collect());
     f.user_functions = f
@@ -316,6 +318,11 @@ fn redact_node(n: &PlanNode, policy: PlanRedaction) -> PlanNode {
         children: Vec::new(),
     };
     projected.redact_names(policy.grammar, policy.plan);
+    if let Some(index) = &mut projected.facts.automatic_index
+        && (projected.names.relation.is_none() || projected.names.relation != n.names.relation)
+    {
+        index.on_catalog_table = false;
+    }
     projected
 }
 
@@ -1066,8 +1073,8 @@ mod tests {
                     hash_columns: Some(vec!["bad; CANARY_TBL_HASH".into()]),
                 }]),
                 automatic_index: Some(PlanAutomaticIndex {
-                    table: "bad; CANARY_AUTO_TBL".into(),
-                    columns: vec!["bad; CANARY_AUTO_COL".into()],
+                    on_catalog_table: true,
+                    columns: vec!["bad; CANARY_AUTO_COL".into(), "bad; CANARY_AUTO_TBL".into()],
                 }),
                 ..Default::default()
             },

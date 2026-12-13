@@ -1061,7 +1061,7 @@ fn portable_plan_redaction_strips_all_cross_engine_canaries_across_all_six_engin
                     }],
                     possible_index_names: vec!["good_idx".into(), "bad; CANARY_XENG_PIDX".into()],
                     automatic_index: Some(PlanAutomaticIndex {
-                        table: "prod_db.orders".into(),
+                        on_catalog_table: true,
                         columns: vec!["customer_id".into(), "bad; CANARY_XENG_ACOL".into()],
                     }),
                     ..Default::default()
@@ -1300,7 +1300,14 @@ fn owner_scoped_plan_new_and_redact_plan_in_redacts_every_engine_native_fact_fie
             total_cost: 1.0,
             root: PlanNode {
                 id: 1,
-                names: PlanNodeNames::default(),
+                names: PlanNodeNames {
+                    relation: Some(culprit_model::PlanRelationName {
+                        catalog: None,
+                        schema: Some(culprit_model::SqlIdent::new("attached_vault").unwrap()),
+                        relation: culprit_model::SqlIdent::new("orders").unwrap(),
+                    }),
+                    ..Default::default()
+                },
                 op: "SEARCH".into(),
                 kind: NodeKind::Seek,
                 detail: None,
@@ -1322,7 +1329,7 @@ fn owner_scoped_plan_new_and_redact_plan_in_redacts_every_engine_native_fact_fie
                 props: culprit_model::Properties::new(),
                 facts: PlanNodeFacts {
                     automatic_index: Some(PlanAutomaticIndex {
-                        table: "attached_vault.orders".into(),
+                        on_catalog_table: true,
                         columns: vec!["customer_id".into(), "bad; CANARY_SQ_COL".into()],
                     }),
                     ..Default::default()
@@ -1343,7 +1350,11 @@ fn owner_scoped_plan_new_and_redact_plan_in_redacts_every_engine_native_fact_fie
         assert!(!wire.contains("CANARY_") && !wire.contains("attached_vault"), "SQLite leaked: {wire}");
         assert_eq!(redacted.portable().root.object.as_deref(), Some("orders"));
         let auto = redacted.portable().root.facts.automatic_index.as_ref().unwrap();
-        assert_eq!(auto.table, "orders");
+        let relation = redacted.portable().root.names.relation.as_ref().unwrap();
+        assert_eq!(relation.relation.as_str(), "orders");
+        assert!(relation.schema.is_none());
+        assert!(!auto.on_catalog_table);
+        assert!(redacted.portable().root.automatic_index_target().is_none());
         assert_eq!(auto.columns, vec!["customer_id".to_string()]);
     }
 }

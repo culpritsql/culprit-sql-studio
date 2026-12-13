@@ -905,54 +905,6 @@ pub const EXCHANGE_SPILL: &str = "ExchangeSpill";
 /// A spill smaller than this is at most Low: it costs little next to the work around it.
 const SPILL_MATERIAL_BYTES: f64 = 1024.0 * 1024.0;
 
-/// An index the engine builds for itself on every run of a statement because none fits (SQLite's `AUTOMATIC COVERING
-/// INDEX ON t(x)`): its own verdict on what's missing, read once here for the plan insight and the index advisor.
-#[derive(Clone, Debug, PartialEq)]
-pub struct EngineBuiltIndex {
-    /// The plan step that builds it.
-    pub node: u32,
-    /// The table, with any alias the plan used resolved to it.
-    pub table: String,
-    pub keys: Vec<String>,
-}
-
-/// Every index `plan` builds for itself on a table; none on engines that don't. One SQLite builds on a common table
-/// expression or a subquery it materialized (`MATERIALIZE recent`, `CO-ROUTINE x`, `(subquery-1)`) is on rows that
-/// exist only while the statement runs: no index can be created on them, so it isn't listed.
-pub fn engine_built_indexes(plan: &Plan) -> Vec<EngineBuiltIndex> {
-    let nodes = plan.nodes();
-    let transient: Vec<String> = nodes
-        .iter()
-        .filter_map(|n| {
-            let detail = n.detail.as_deref()?.trim();
-            let upper = detail.to_ascii_uppercase();
-            let rest = ["MATERIALIZE ", "CO-ROUTINE "]
-                .iter()
-                .find_map(|w| upper.starts_with(w).then(|| &detail[w.len()..]))?;
-            Some(rest.split_whitespace().next()?.trim_matches(|c| c == '"' || c == '`').to_ascii_lowercase())
-        })
-        .collect();
-    nodes
-        .into_iter()
-        .filter_map(|n| {
-            let facts = n.facts();
-            let built = facts.automatic_index.as_ref()?;
-            let table = n.object.clone().unwrap_or_else(|| built.table.clone());
-            let leaf = n
-                .names
-                .relation
-                .as_ref()
-                .map(|relation| relation.relation.as_str().to_ascii_lowercase())
-                .unwrap_or_else(|| table_leaf(&table).to_ascii_lowercase());
-            if table.trim_start().starts_with('(') || transient.contains(&leaf) {
-                return None;
-            }
-            let keys = built.columns.clone();
-            Some(EngineBuiltIndex { node: n.id, table, keys })
-        })
-        .collect()
-}
-
 pub(crate) fn with_owner<
     F: culprit_model::plan::NativePlanFacts,
     E: culprit_model::EngineOwners<EngineId> + 'static,
