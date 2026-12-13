@@ -831,6 +831,40 @@ fn catalog_marks_require_the_recorded_plan_and_its_own_catalog() {
 }
 
 #[test]
+fn same_engine_index_columns_and_methods_require_the_captured_database() {
+    let roster = builtin_roster();
+    let mut snapshot: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/mysql-demo.json")).unwrap();
+    let index =
+        snapshot.indexes.iter().find(|i| !i.is_disabled && !i.key_names().is_empty() && !i.kind.is_empty()).unwrap();
+    let method = index.kind.to_ascii_lowercase();
+    let rows = [snapshot.server.database.as_str(), "other_database"]
+        .into_iter()
+        .map(|catalog| {
+            let mut plan = scan_plan(ids::MYSQL, &format!("{}.{}", index.schema, index.table), 1.0);
+            super::edit(&mut plan, |plan| {
+                let node = &mut plan.root;
+                node.names.relation.as_mut().unwrap().catalog = Some(culprit_model::SqlIdent::new(catalog).unwrap());
+                node.names.index = Some(culprit_model::SqlIdent::new(index.name.as_str()).unwrap());
+                node.facts_mut().possible_index_names = vec![index.name.clone()];
+            });
+            workload_row(&snapshot, plan, "SELECT 1", "2026-10-11T11:00:00Z")
+        })
+        .collect();
+    snapshot.workload.as_mut().unwrap().queries = rows;
+    let admitted = ResolvedSnapshot::resolve(&snapshot, &roster).unwrap();
+    let batch = insights::mark_snapshot_keys_in(admitted).unwrap();
+    for (position, row) in snapshot.queries().iter().enumerate() {
+        let view = PlanView::resolve(row.plan.as_ref().unwrap(), &roster).unwrap();
+        let marked = insights::mark_plan_in(view, admitted).unwrap();
+        let local = position == 0;
+        assert_eq!(marked.root.facts().index_method.as_deref(), local.then_some(method.as_str()));
+        for plan in [&marked, batch[position].as_ref().unwrap()] {
+            assert_eq!(plan.root.facts().possible_index_columns.is_some(), local);
+        }
+    }
+}
+
+#[test]
 fn matching_names_do_not_qualify_foreign_column_types_or_possible_keys() {
     let roster = builtin_roster();
     let mut mssql: Snapshot = serde_json::from_str(MSSQL).unwrap();
