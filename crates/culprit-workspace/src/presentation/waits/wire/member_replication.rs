@@ -1,5 +1,6 @@
 //! Bounded compact output omits native identities and authenticated receipt internals.
-use culprit_check_kit::replication::{MemberReportSurface, MemberReportView, ReplicationField};
+use culprit_check_kit::replication::{MemberReportSurface, MemberReportView};
+use culprit_model::replication::ReplicationField;
 use culprit_model::{SensitiveKind, disclosure::SqlDisclosure};
 use serde_json::{Value, json};
 

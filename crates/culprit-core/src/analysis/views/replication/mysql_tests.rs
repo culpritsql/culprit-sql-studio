@@ -25,7 +25,7 @@ fn explain(row: &ReplicationObservation, sample: &NativeReplicationSample) -> Op
     .map(|details| native_entry(row, details, None))
 }
 
-use culprit_check_kit::replication::ReplicationField;
+use culprit_model::replication::ReplicationField;
 use culprit_model::time::ResetMarker;
 use std::collections::BTreeMap;
 

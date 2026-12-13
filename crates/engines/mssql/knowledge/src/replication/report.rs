@@ -4,7 +4,8 @@ use super::samples::{
     AvailabilityGroupContext, AvailabilityReplicaContext, AvailabilityReplicaSample, GeoReplicationSample,
     MssqlAzureReplicaState, MssqlReplicaDatabaseProgress, Sample,
 };
-use culprit_check_kit::replication::{Details, ReplicationCondition, ReplicationField, ReplicationFieldGroup, native};
+use culprit_check_kit::replication::{Details, native};
+use culprit_model::replication::{ReplicationCondition, ReplicationField, ReplicationFieldGroup};
 use culprit_model::{MeasurementScope, format, t};
 use culprit_model::{i18n::Message, message};
 

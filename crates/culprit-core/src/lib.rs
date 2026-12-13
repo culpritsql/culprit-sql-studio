@@ -154,7 +154,6 @@ pub use crate::reports::page_wait_report::{PageWaitActivityEvidence, page_wait_b
 pub use crate::reports::provider_acquisition_report::{
     ObservedProbeAttempt, ObservedScanAttempt, ProviderAcquisitionReport, RecordedProviderAcquisition,
 };
-pub use crate::reports::replication_report::ReplicationReport;
 pub use crate::reports::retained_failure_report::RetainedFailureReport;
 pub use crate::reports::source_overhead_report::{
     CollectedSourceOverheadAnalysis, SourceOverheadCaptureSummary, SourceOverheadEvidence, SourceOverheadReport,
@@ -164,8 +163,8 @@ pub use crate::reports::statement_work_report::{
 };
 pub use crate::reports::{
     blocking_report, cached_plan_report, jobs_report, maintenance_blocking_report, maintenance_progress_report,
-    page_server_read_report, page_wait_report, query_runtime_report, query_wait_report, replication_report,
-    retained_failure_report, source_overhead_report, statement_work_report,
+    page_server_read_report, page_wait_report, query_runtime_report, query_wait_report, retained_failure_report,
+    source_overhead_report, statement_work_report,
 };
 pub use crate::runtime_population::{PopulationAcquisition, PopulationSnapshots};
 pub use crate::source_acquisition::{

@@ -120,6 +120,8 @@ MODEL = PLAN_MODEL | frozenset(name + ".ts" for name in """
     FileIoCounters FileSize FileSizeLimit
     StatementOrigin StatementTemporaryWork
     ConnectionOutcomeObservation NativeReplicationSample MeasurementValue CounterNature NativeCounterSample NativeCounterSet CounterRatioGap CounterRatioIssue CounterRatioKind CounterRatioSupport NativeCounterRatio
+    ReplicationCondition ReplicationEntry ReplicationField ReplicationFieldGroup
+    ReplicationReference
     CounterUnit
     EngineFacts ProductFacts ServerInfo EngineAbilities Ability Capability MissingCapability
     CapabilityAction Platform CloudProvider ConnectionSecurityMode ConnectionSecuritySpec ConnectionReview ReviewedTlsMode
@@ -224,6 +226,7 @@ PROTOCOL = frozenset(name + ".ts" for name in """
     ConnectionOutcomeReference ConnectionOutcomeMetric ConnectionOutcomeEntry ConnectionOutcomeReport
     CurrentRequestWorkEntry CurrentRequestWorkReport
     SessionCensusField SessionCensusEntry SessionCensusReport SessionClientGroupKey SessionCensusClientGroup
+    ReplicationReport
     SessionCensusClientGroups SessionClientDatabase RecentClientPopulationCoverage SessionCensusRecentClients
     DerivedDiagnosisDescription DerivedFindingAssessment DerivedFindingEvaluations DerivedFindingScope
     DerivedInputReference DerivedChangeEvaluation DerivedChange DerivedQuery DerivedCause
@@ -279,7 +282,12 @@ CORE_REPLIES = frozenset({
 # generic signatures. Check the specialization itself so a different shape cannot hide in a shadow.
 CONCRETE_SHADOWS = {
     "CollectionManifest": {
-        "Request": "CollectionRequest", "Investigation": "DiagnosticInvestigationLineage",
+        "Request": (
+            "CollectionRequest<CollectionSelection<NativeDataset, "
+            "ActivityPoint<ActivitySessionContext<SessionNativeContext> | null, NativeLockEvidence>, "
+            "EngineFact, SourceReadFocus, SourceReadExecutionScope>>"
+        ),
+        "Investigation": "DiagnosticInvestigationLineage",
         "Description": "CollectionDescription", "ReadMetrics": "ReadWorkMetrics<NativeSessionReadWork>",
     },
     "WarehouseArtifactRecord": {"Plan": "Plan", "WarehouseDefinitionArtifact<Plan>": "WarehouseDefinitionArtifact"},
@@ -389,6 +397,7 @@ def binding_owners():
             MssqlWorkerRequest MssqlWorkerStarvationPoint MssqlWorkerBinding MssqlWorkerTask MssqlWorkerWait WorkerContribution WorkerContributionKind WorkerBlockingContribution WorkerStarvationEvidence WorkerStarvationReport
             CompilerWaiterObservation MssqlDiagnosticReport
             ReadPhaseAccounting MssqlQualificationReadWork
+            CurrentExecutionPrerequisite MssqlPrerequisite
             RecordedChangeCaptureHistories
             CompilationSnapshot CompilerAdmissionSnapshot CleanupSnapshot StorageRead
             MssqlPageTaskWait PageIndexOperationRelation PageIndexOperations PageWaitAddress PageWaitRecheck PageWaitResolution PageWaitObservation PageWaitSnapshot

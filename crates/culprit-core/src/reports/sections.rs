@@ -239,7 +239,7 @@ details! {
         statement_work => StatementWork(Box<crate::StatementWorkReport>),
         native_failures => NativeFailures(Box<crate::retained_failure_report::RetainedFailureReport>),
         maintenance_progress => MaintenanceProgress(Box<crate::MaintenanceProgressReport>),
-        replication => Replication(Box<crate::ReplicationReport>),
+        replication => Replication(Box<culprit_protocol::reports::replication_report::ReplicationReport>),
         connection_outcomes => ConnectionOutcomes(Box<culprit_protocol::reports::connection_outcome_report::ConnectionOutcomeReport>),
         configured_log_rates => ConfiguredLogRates(Box<culprit_mssql::configured_log_rates::ConfiguredLogRateReport>),
         cleanup => Cleanup(Box<culprit_model::cleanup_report::CleanupReport>),

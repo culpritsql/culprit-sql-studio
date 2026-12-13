@@ -197,7 +197,7 @@ pub fn cleanup(report: &culprit_model::cleanup_report::CleanupReport) -> String 
     )
 }
 
-pub fn replication(report: &culprit_core::ReplicationReport) -> String {
+pub fn replication(report: &culprit_protocol::reports::replication_report::ReplicationReport) -> String {
     let (from, until) = report.context.bounds();
     render_summary(
         Summary {
@@ -231,7 +231,7 @@ pub fn replication(report: &culprit_core::ReplicationReport) -> String {
     )
 }
 
-fn append_replication_entry(text: &mut String, entry: &culprit_check_kit::replication::ReplicationEntry) {
+fn append_replication_entry(text: &mut String, entry: &culprit_model::replication::ReplicationEntry) {
     text.push_str("\n• ");
     text.push_str(&t!("evidence.cli.observation_entry", title = &entry.title, explanation = &entry.explanation));
     text.push('\n');
@@ -243,7 +243,14 @@ fn append_replication_entry(text: &mut String, entry: &culprit_check_kit::replic
     ));
     if !entry.conditions.is_empty() {
         text.push('\n');
-        text.push_str(&format::list(&entry.conditions.iter().map(|condition| condition.label()).collect::<Vec<_>>()));
+        text.push_str(&format::list(
+            &entry
+                .conditions
+                .iter()
+                .copied()
+                .map(culprit_checks::views::replication::condition_label)
+                .collect::<Vec<_>>(),
+        ));
     }
     for detail in [&entry.investigation, &entry.verify] {
         text.push('\n');
@@ -257,7 +264,7 @@ fn append_replication_entry(text: &mut String, entry: &culprit_check_kit::replic
     }
 }
 
-fn append_replication_fields(text: &mut String, fields: &[culprit_check_kit::replication::ReplicationField]) {
+fn append_replication_fields(text: &mut String, fields: &[culprit_model::replication::ReplicationField]) {
     for field in fields {
         let value = match field.value.as_deref() {
             None => t!("evidence.cli.replication_unknown"),
@@ -874,12 +881,12 @@ mod tests {
         assert!(!text.contains("duration_delta") && !text.contains("memory_total"));
     }
 
-    fn replication_report() -> culprit_core::ReplicationReport {
-        use culprit_check_kit::replication::{
+    fn replication_report() -> culprit_protocol::reports::replication_report::ReplicationReport {
+        use culprit_model::replication::{
             ReplicationEntry, ReplicationField, ReplicationFieldGroup, ReplicationReference,
         };
         use culprit_protocol::{NativeReadContext, ObservationReadContext, SourcePartition};
-        culprit_core::ReplicationReport {
+        culprit_protocol::reports::replication_report::ReplicationReport {
             context: ObservationReadContext::Native {
                 context: Box::new(NativeReadContext {
                     target: culprit_model::identity::DatabaseIdentity::server(
@@ -920,7 +927,7 @@ mod tests {
                         observation_key: format!("point-{i}"),
                     },
                     scope: culprit_model::MeasurementScope::Server,
-                    conditions: vec![culprit_check_kit::replication::ReplicationCondition::ReceiverStopped],
+                    conditions: vec![culprit_model::replication::ReplicationCondition::ReceiverStopped],
                     title: format!("Channel-{i}"),
                     explanation: culprit_model::message!("view.replication.mysql.explanation").into(),
                     fields: vec![ReplicationField {
@@ -1102,16 +1109,13 @@ mod tests {
 
     #[test]
     fn cached_plan_output_bounds_entries_and_keeps_unavailable_plan_and_source_reasons() {
-        let report = CachedPlanReport {
-            title: culprit_model::message!("engine.cached_plans.title").into(),
-            summary: culprit_model::message!("engine.cached_plans.summary", count = 8).into(),
-            sources: vec![SourceOutcome {
+        let mut report = culprit_checks::plan_presentation::cached::report(
+            vec![SourceOutcome {
                 source: culprit_model::SourceId::parse("native-definitions").expect("a valid source identifier"),
                 state: SourceState::Partial,
                 reason: Some(culprit_model::LocalizedText::raw("Original native visibility was incomplete.")),
             }],
-            limitations: vec![culprit_model::message!("engine.cached_plans.limitation.population").into()],
-            entries: (0..8)
+            (0..8)
                 .map(|id| CachedPlanEntry {
                     source: "native-definitions".into(),
                     definition_key: format!("definition-{id}"),
@@ -1124,7 +1128,7 @@ mod tests {
                     }],
                 })
                 .collect(),
-        };
+        );
         let text = cached_plans(&report);
         assert_eq!(text.matches('•').count(), crate::presentation::text::BRIEF_FINDING_LIMIT);
         assert!(text.contains("Original native visibility was incomplete."));
@@ -1137,8 +1141,13 @@ mod tests {
             );
             assert!(text.contains(&expected), "missing cached plan explanation: {expected}");
         }
-        assert!(text.contains("Retained evidence has its own lifetime."));
+        let population = t!("engine.cached_plans.limitation.population");
+        assert_eq!(text.lines().last(), Some(population.as_str()));
         assert!(!text.contains("definition-7"));
+
+        report.limitations = vec![ReportText::display_only("Retained evidence has its own lifetime.")];
+        let text = cached_plans(&report);
+        assert!(text.contains("Retained evidence has its own lifetime."));
     }
 
     #[test]

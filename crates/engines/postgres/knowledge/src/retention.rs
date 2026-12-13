@@ -28,6 +28,10 @@ pub struct RetentionHorizon {
     pub transactions_behind: Option<String>,
 }
 impl RetentionHorizon {
+    fn distance(&self) -> Option<u64> {
+        Some(culprit_model::Counter::parse(self.transactions_behind.as_deref()?).ok()?.get())
+    }
+
     fn is_valid(&self) -> bool {
         let mut protections = BTreeSet::new();
         !self.protects.is_empty()
@@ -35,7 +39,7 @@ impl RetentionHorizon {
             && self.protects.iter().all(|horizon| protections.insert(*horizon))
             && valid_key(&self.native_name)
             && valid_key(&self.native_value)
-            && self.transactions_behind.as_deref().is_none_or(|value| culprit_model::Counter::parse(value).is_ok())
+            && (self.transactions_behind.is_none() || self.distance().is_some())
     }
 }
 
@@ -146,11 +150,18 @@ impl RetentionObservation {
             && [&self.native_state, &self.database].into_iter().flatten().all(text)
             && self.age_seconds.is_none_or(|age| age.is_finite() && age >= 0.0)
     }
+    /// The built-in reader measures age(xid) as a signed 32-bit distance.
+    /// Embedded sources can report the full range of their exact counters.
+    fn qualified_distance(&self, horizon: &RetentionHorizon) -> Option<u64> {
+        let age = horizon.distance()?;
+        (read::Kind::declared(&self.source).is_none() || i32::try_from(age).is_ok()).then_some(age)
+    }
+
     pub fn transactions_behind(&self, kind: CleanupHorizon) -> Option<u64> {
         self.horizons
             .iter()
             .filter(|horizon| horizon.protects.contains(&kind))
-            .filter_map(|horizon| horizon.transactions_behind.as_deref()?.parse().ok())
+            .filter_map(RetentionHorizon::distance)
             .max()
     }
     /// Existing presentation vocabulary, projected from a selected native horizon; never used as a fallback read.
@@ -216,30 +227,61 @@ pub struct RetentionSnapshot {
     pub sources: Vec<RetentionSourceCoverage>,
     pub coverage: RetentionCoverage,
 }
+impl RetentionCoverage {
+    /// Captured populations and replayed holder references use the same membership and source rules.
+    pub(crate) fn valid_population<'a>(
+        &self,
+        sources: &[RetentionSourceCoverage],
+        holders: impl ExactSizeIterator<Item = &'a RetentionObservation>,
+    ) -> bool {
+        if !self.is_valid() || sources.len() != self.native_sources.len() || holders.len() > MAX_RETENTION_HOLDERS {
+            return false;
+        }
+        let mut names = BTreeSet::new();
+        if !sources
+            .iter()
+            .all(|source| self.native_sources.contains(&source.source) && names.insert(source.source.as_str()))
+        {
+            return false;
+        }
+        let mut identities = BTreeSet::new();
+        let mut observed = BTreeSet::new();
+        for holder in holders {
+            if !holder.is_valid()
+                || !names.contains(holder.source.as_str())
+                || !holder.key().is_ok_and(|key| identities.insert(key))
+            {
+                return false;
+            }
+            observed.insert(holder.source.as_str());
+        }
+        sources.iter().all(|source| {
+            let present = observed.contains(source.source.as_str());
+            match source.state {
+                SourceState::Collected => present,
+                SourceState::Empty | SourceState::Unavailable | SourceState::NotApplicable => !present,
+                SourceState::Partial => true,
+            }
+        })
+    }
+
+    pub(crate) fn complete_observations<'a>(
+        &self,
+        sources: &[RetentionSourceCoverage],
+        holders: impl Iterator<Item = &'a RetentionObservation>,
+        horizon: CleanupHorizon,
+    ) -> bool {
+        self.qualified_horizons.contains(&horizon)
+            && sources.iter().all(|source| matches!(source.state, SourceState::Collected | SourceState::Empty))
+            && every_distance_known(holders, horizon)
+    }
+}
+
 impl RetentionSnapshot {
     pub fn is_valid(&self) -> bool {
-        let mut sources = BTreeSet::new();
-        let mut identities = BTreeSet::new();
-        !self.sources.is_empty()
-            && self.coverage.is_valid()
-            && self.sources.len() <= 16
-            && self.sources.iter().all(|source| valid_key(&source.source) && sources.insert(source.source.as_str()))
-            && sources == self.coverage.native_sources.iter().map(String::as_str).collect()
-            && self.holders.len() <= MAX_RETENTION_HOLDERS
-            && self.holders.iter().all(|holder| {
-                holder.is_valid()
-                    && sources.contains(holder.source.as_str())
-                    && holder.key().is_ok_and(|key| identities.insert(key))
-            })
-            && self.sources.iter().all(|source| {
-                let rows = self.holders.iter().any(|holder| holder.source == source.source);
-                match source.state {
-                    SourceState::Collected => rows,
-                    SourceState::Empty | SourceState::Unavailable | SourceState::NotApplicable => !rows,
-                    SourceState::Partial => true,
-                }
-            })
+        self.coverage.valid_population(&self.sources, self.holders.iter())
     }
+
     /// Source visibility and native boundary qualification are both necessary. A complete database read does not
     /// establish the shared-catalog boundary across databases.
     pub fn is_horizon_complete(&self, horizon: CleanupHorizon) -> bool {
@@ -247,9 +289,7 @@ impl RetentionSnapshot {
     }
 
     fn complete_observations(&self, horizon: CleanupHorizon) -> bool {
-        self.coverage.qualified_horizons.contains(&horizon)
-            && self.sources.iter().all(|source| matches!(source.state, SourceState::Collected | SourceState::Empty))
-            && every_distance_known(&self.holders, horizon)
+        self.coverage.complete_observations(&self.sources, self.holders.iter(), horizon)
     }
 
     /// The table checks use data holders, even when a catalog horizon is older.
@@ -304,15 +344,13 @@ fn every_distance_known<'a>(
     holders: impl IntoIterator<Item = &'a RetentionObservation>,
     horizon: CleanupHorizon,
 ) -> bool {
-    holders
-        .into_iter()
-        .flat_map(|holder| &holder.horizons)
-        .filter(|h| h.protects.contains(&horizon))
-        .all(|h| h.transactions_behind.as_deref().and_then(|age| age.parse::<i32>().ok()).is_some_and(|age| age >= 0))
+    holders.into_iter().all(|holder| {
+        holder.horizons.iter().filter(|h| h.protects.contains(&horizon)).all(|h| holder.qualified_distance(h).is_some())
+    })
 }
 
 /// Age is the engine's XID distance. Equal ages retain each observed holder of the same boundary.
-fn oldest_retention_holders<'a>(
+pub(crate) fn oldest_retention_holders<'a>(
     holders: impl IntoIterator<Item = &'a RetentionObservation>,
     kind: CleanupHorizon,
 ) -> Vec<&'a RetentionObservation> {
@@ -338,7 +376,7 @@ pub mod read;
 
 /// Exact source identifiers produced by the native cleanup and transaction readers.
 pub fn declares_source(name: &str) -> bool {
-    read::Kind::ALL.into_iter().any(|reader| reader.source() == name)
+    read::Kind::declared(name).is_some()
         || matches!(
             name,
             RetentionCoverage::SOURCE

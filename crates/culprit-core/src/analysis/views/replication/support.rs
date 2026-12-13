@@ -1,6 +1,6 @@
 use crate::telemetry::*;
-use culprit_check_kit::replication::{ReplicationEntry, ReplicationReference};
 use culprit_model::i18n::ReportText;
+use culprit_model::replication::{ReplicationEntry, ReplicationReference};
 use culprit_model::{MeasurementScope, t};
 
 pub(crate) fn entry(

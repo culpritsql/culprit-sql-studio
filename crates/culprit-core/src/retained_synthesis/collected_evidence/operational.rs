@@ -164,9 +164,10 @@ fn record_posture_collected(snapshot: &mut Snapshot) {
 
 fn populate_cleanup(original: &dyn OriginalProjection<NativeProjection>, snapshot: &mut Snapshot) -> Result<()> {
     let read = crate::retained_synthesis::original_projection::operational_read(original)?;
-    for name in [source_id::OPEN_TRANSACTIONS, source_id::VERSION_STORE, source_id::PERSISTENT_VERSION_STORE] {
-        if let Some(coverage) = read.source_coverage(name) {
-            set_source_state(snapshot, name, coverage.state, original.is_read_complete());
+    let header = read.description.observation.snapshot().ok_or_else(|| locate_error!(invalid()))?;
+    for coverage in &header.sources {
+        if culprit_mssql::operations::reads::cleanup::CleanupFamily::declared(&coverage.source).is_some() {
+            set_source_state(snapshot, &coverage.source, coverage.state, original.is_read_complete());
         }
     }
     read.apply_retained_cleanup(snapshot)
