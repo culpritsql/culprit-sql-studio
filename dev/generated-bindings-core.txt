@@ -110,8 +110,6 @@ NativeDetail.ts ReportSection.ts SectionSet.ts SharedDetail.ts OriginalObservati
 OutboxEntry.ts OutboxStatus.ts OutputBlockingCase.ts
 OutputBlockingDependency.ts OutputBlockingEvidence.ts
 OutputBlockingReport.ts
-PageServerReadEntry.ts PageServerReadEntryIdentity.ts
-PageServerReadReport.ts
 PageTaskHolderFocus.ts
 PageWaitWriterExplanation.ts PageWaitWriterFocus.ts PageWaitWriterReport.ts
 ParallelWorkerCounts.ts
