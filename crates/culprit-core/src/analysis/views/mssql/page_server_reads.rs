@@ -1,7 +1,6 @@
 //! Bind Query Store archive receipts and workload plans to the owner's pure page-server-reads interpreter.
 
 use culprit_mssql::query_store::page_server_reads::declared_availability;
-use std::collections::BTreeSet;
 
 use super::query_store_definitions::{QueryStoreDefinitionEvidence, runtime_query_identity};
 use crate::{
@@ -13,10 +12,10 @@ use culprit_model::coverage::SourceOutcome;
 use culprit_model::{Result, locate_error};
 use culprit_mssql::query_store::definitions::binding::DefinitionIndex;
 use culprit_mssql::query_store::page_server_reads::report::{
-    self as owner, ArchiveEntryInput, ArchiveRenderInput, MAX_DETAIL_ENTRIES, MAX_RETAINED_ROWS,
-    PageServerReadEntryData, PageServerReadEntryIdentityData, PageServerReadReportData, WorkloadPlanInput, invalid,
+    self as owner, ArchiveEntryInput, ArchiveRenderInput, MAX_DETAIL_ENTRIES, PageServerReadEntryData,
+    PageServerReadEntryIdentityData, PageServerReadReportData, WorkloadPlanInput, invalid,
 };
-use culprit_protocol::{CollectionTarget, ReferenceCoverage, SourcePartition};
+use culprit_protocol::{ReferenceCoverage, TelemetryStream};
 
 mod snapshot;
 pub use snapshot::explain_snapshot;
@@ -39,31 +38,17 @@ pub struct PageServerReadEvidence<'a> {
 pub fn explain_archive(input: PageServerReadEvidence<'_>) -> Result<PageServerReadReport> {
     let PageServerReadEvidence { source, read, reference_coverage, rows, selected_rows, read_complete, definitions } =
         input;
-    source.captured_range().map_err(|_| locate_error!(invalid()))?;
-    let original = read.bind(source)?;
-    if !matches!(source.target, CollectionTarget::Database(_))
-        || source.partition != SourcePartition::Target
-        || source.query_history().is_none_or(|history| !history.is_valid())
-        || read.streams.len() != 1
-        || read.captured_rows(culprit_protocol::TelemetryStream::QueryRuntime) != Some(selected_rows)
-        || !reference_coverage.is_valid()
-        || rows.len() > MAX_RETAINED_ROWS
-        || rows.len() > selected_rows as usize
-        || read_complete && rows.len() != selected_rows as usize
-    {
+    let selected =
+        read.validate_history(source, TelemetryStream::QueryRuntime, reference_coverage, read_complete, rows, |row| {
+            (&row.reference, TelemetryRecord::QueryRuntime(row.runtime.clone()))
+        })?;
+    if selected != selected_rows {
         return Err(locate_error!(invalid()));
     }
     let availability = declared_availability(source.query_history())?;
     let definitions = definitions.map(|input| input.for_history(source, read)).transpose()?;
-    let mut physical_rows = BTreeSet::new();
     let mut entries = Vec::with_capacity(rows.len().min(MAX_DETAIL_ENTRIES));
     for row in rows {
-        original.validate_canonical_record(&row.reference, &TelemetryRecord::QueryRuntime(row.runtime.clone()))?;
-        if !physical_rows.insert(row.reference.row_ordinal())
-            || row.reference.is_informational() && reference_coverage.complete
-        {
-            return Err(locate_error!(invalid()));
-        }
         let identity =
             definitions.as_ref().map(|_| runtime_query_identity(source, &row.runtime.key)).transpose()?.flatten();
         if entries.len() == MAX_DETAIL_ENTRIES {
