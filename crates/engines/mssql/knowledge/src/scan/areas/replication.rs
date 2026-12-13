@@ -8,7 +8,6 @@ use crate::replication::samples::OwnedSample;
 use culprit_model::catalog::Setting;
 use culprit_model::resources::Replica;
 use culprit_model::{Coverage, Result};
-use culprit_protocol::CollectionStop;
 
 pub fn record_application_result(coverage: &mut Coverage, result: Result<Vec<OwnedSample>>) -> Vec<Replica> {
     let Some(rows) = coverage.read_rows(&crate::sources::REPLICATION, result) else { return vec![] };
@@ -49,13 +48,13 @@ pub async fn collect_from<R: SqlServerSession>(
     pressure: &mut Option<PressureReadings>,
 ) -> Coverage {
     use crate::replication::scan::ReplicationRead;
-    use culprit_protocol::{ObservationReadContext, SourceShutdown};
+    use culprit_protocol::ObservationReadContext;
     let from = std::time::SystemTime::now();
     let result = read_selected(reader, edition, MAX_REPLICAS).await;
-    let shutdown = reader.close().await;
+    let settled = crate::session::finish(reader, Ok(())).await;
     let until = std::time::SystemTime::now();
     let mut coverage = Coverage::default();
-    if shutdown == SourceShutdown::Unconfirmed {
+    if let Err(close_error) = settled {
         match &result {
             Err(error) => coverage.source_failed(&crate::sources::REPLICATION, error),
             Ok(read) => {
@@ -64,7 +63,7 @@ pub async fn collect_from<R: SqlServerSession>(
                 }
             }
         }
-        coverage.source_failed(&crate::sources::REPLICATION, &CollectionStop::CancellationUnconfirmed.error());
+        coverage.source_failed(&crate::sources::REPLICATION, &close_error);
         return coverage;
     }
     let completed = result.and_then(|read| {

@@ -121,6 +121,34 @@ pub trait SqlServerSession: Send {
     async fn close(&mut self) -> culprit_protocol::SourceShutdown;
 }
 
+/// Consecutive native reads share a stop condition. Passing an unpolled future
+/// allows the series to skip dispatch entirely after cancellation or owner loss.
+#[cfg(feature = "plan-codecs")]
+#[derive(Default)]
+pub(crate) struct ReadSeries {
+    stopped: Option<Error>,
+}
+
+#[cfg(feature = "plan-codecs")]
+impl ReadSeries {
+    pub fn stopped(&self) -> bool {
+        self.stopped.is_some()
+    }
+
+    pub async fn read<T>(&mut self, pending: impl Future<Output = Result<T>>) -> Result<T> {
+        if let Some(error) = &self.stopped {
+            return Err(error.clone());
+        }
+        let result = pending.await;
+        if let Err(error) = &result
+            && stops_remaining_reads(error)
+        {
+            self.stopped = Some(error.clone());
+        }
+        result
+    }
+}
+
 /// Adapt the engine session's close fence to the lower read contract.
 struct ReadSettlement<'a, R>(&'a mut R);
 
