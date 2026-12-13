@@ -12,6 +12,34 @@ fn blocks() -> StatementTemporaryWork {
 }
 
 #[test]
+fn temporary_work_rejects_noncanonical_counts_before_snapshot_or_history_admission() {
+    for (kind, field) in [
+        ("block-io", "read_blocks"),
+        ("block-io", "written_blocks"),
+        ("table-creation", "created_tables"),
+        ("table-creation", "disk_tables"),
+        ("table-creation", "sort_merge_passes"),
+    ] {
+        for raw in ["01", "+1", "-1", "", "1.0", "18446744073709551616"] {
+            let wire = serde_json::json!({"kind": kind, "source": "native", (field): raw});
+            assert!(serde_json::from_value::<culprit_model::workload::StatementTemporaryWork>(wire.clone()).is_err());
+            assert!(
+                serde_json::from_value::<StatementTemporaryWork>(wire.clone()).is_err(),
+                "{field} admitted {raw:?}"
+            );
+            let history = serde_json::json!({
+                "from": "2026-03-01T10:00:00Z",
+                "until": "2026-03-01T11:00:00Z",
+                "executions": 2.0,
+                "mean_time_ms": 3.0,
+                "temporary_work": wire
+            });
+            assert!(serde_json::from_value::<crate::signals::StatementWorkBaseline>(history).is_err());
+        }
+    }
+}
+
+#[test]
 fn native_counts_units_and_missing_timings_survive_round_trip_without_float_conversion() {
     let original = blocks();
     assert!(original.is_valid() && original.has_observed_work());
