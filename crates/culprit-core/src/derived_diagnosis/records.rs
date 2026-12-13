@@ -1,5 +1,5 @@
 use super::{
-    ActivityObservation, ActivitySessionContext, ChangeEvent, Deserialize, Finding, IncidentHistoryEntry, Result,
+    ActivityObservation, ActivitySessionContext, DerivedChange, Deserialize, Finding, IncidentHistoryEntry, Result,
     Serialize, TS, TelemetryRecord, invalid,
 };
 use culprit_model::{
@@ -186,17 +186,6 @@ impl DerivedFinding {
     }
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
-#[serde(deny_unknown_fields)]
-#[ts(export)]
-#[derive(culprit_model::EngineOwners)]
-pub struct DerivedChange {
-    pub analysis_id: String,
-    pub database: Option<IncidentDatabaseSelector>,
-    pub display: DerivedDisplayContext,
-    pub change: ChangeEvent,
-    pub inputs: Vec<DiagnosticEvidenceRef>,
-}
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
