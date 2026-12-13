@@ -3,7 +3,7 @@ mod catalog;
 mod config;
 mod selection;
 
-pub(crate) use selection::check_primary;
+pub(crate) use selection::Companion;
 pub use selection::{CompanionReadPlan, DefinitionRead, ReadPlan, RetainedBaseline, RetainedDefinition};
 pub mod recovery;
 pub mod stores;

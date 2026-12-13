@@ -1,5 +1,5 @@
 //! One declaration for selecting original families and their independent companion populations.
-use super::{Admission, Analysis, catalog::Input};
+use super::{Admission, Analysis, catalog::ArchiveRead};
 use culprit_evidence::{analytical::evidence::EvidenceFamily, reader_contract::archive::ArchiveSource};
 use culprit_model::{Error, NativeIdentity, Result, error_detail::DeliveryProblem, t, valid_digest};
 use culprit_protocol::WarehousePrimary;
@@ -42,13 +42,7 @@ pub enum RetainedBaseline {
 
 impl RetainedBaseline {
     pub fn check_primary(self, source: &impl ArchiveSource) -> Result<()> {
-        check_primary(
-            source,
-            match self {
-                Self::Compilation => WarehousePrimary::QueryCompilation,
-                Self::CacheEntryMemory => WarehousePrimary::CacheEntryMemory,
-            },
-        )
+        Companion::Baseline(self).check_primary(source)
     }
 }
 
@@ -61,10 +55,7 @@ pub enum RetainedDefinition {
 
 impl RetainedDefinition {
     pub fn for_analysis(analysis: Analysis) -> Option<Self> {
-        analysis.inputs().iter().find_map(|input| match input {
-            Input::Definitions(kind) => Some(*kind),
-            _ => None,
-        })
+        analysis.read().definition()
     }
 
     pub fn family(self) -> EvidenceFamily {
@@ -75,19 +66,49 @@ impl RetainedDefinition {
     }
 
     pub fn check_primary(self, source: &impl ArchiveSource) -> Result<()> {
-        check_primary(
-            source,
-            match self {
-                Self::QueryStoreCompilation => WarehousePrimary::QueryCompilation,
-                Self::QueryStoreRuntime => WarehousePrimary::QueryRuntime,
-                Self::CachedStatement => WarehousePrimary::CachedStatements,
-            },
-        )
+        Companion::Definitions(self).check_primary(source)
     }
 }
 
-pub(crate) fn check_primary(source: &impl ArchiveSource, required: WarehousePrimary) -> Result<()> {
-    if source.companion_primary() == Some(required) { Ok(()) } else { Err(DeliveryProblem::UnsupportedSchema.error()) }
+/// Each additional range belongs to one native primary. The portable declaration
+/// selects a read, and the authenticated source must prove that same primary.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Companion {
+    Activity,
+    Baseline(RetainedBaseline),
+    Blocking,
+    Definitions(RetainedDefinition),
+}
+
+impl Companion {
+    fn primary(self) -> WarehousePrimary {
+        match self {
+            Self::Activity => WarehousePrimary::PageWaits,
+            Self::Baseline(RetainedBaseline::Compilation)
+            | Self::Definitions(RetainedDefinition::QueryStoreCompilation) => WarehousePrimary::QueryCompilation,
+            Self::Baseline(RetainedBaseline::CacheEntryMemory) => WarehousePrimary::CacheEntryMemory,
+            Self::Blocking => WarehousePrimary::MaintenanceProgress,
+            Self::Definitions(RetainedDefinition::QueryStoreRuntime) => WarehousePrimary::QueryRuntime,
+            Self::Definitions(RetainedDefinition::CachedStatement) => WarehousePrimary::CachedStatements,
+        }
+    }
+
+    fn check_primary(self, source: &impl ArchiveSource) -> Result<()> {
+        if source.companion_primary() == Some(self.primary()) {
+            Ok(())
+        } else {
+            Err(DeliveryProblem::UnsupportedSchema.error())
+        }
+    }
+
+    pub(crate) fn bind(self, source: &impl ArchiveSource) -> Result<EvidenceFamily> {
+        self.check_primary(source)?;
+        Ok(match self {
+            Self::Activity | Self::Blocking => EvidenceFamily::ActivityObservations,
+            Self::Baseline(_) => EvidenceFamily::OperationalSamples,
+            Self::Definitions(kind) => kind.family(),
+        })
+    }
 }
 
 impl Analysis {
@@ -98,7 +119,7 @@ impl Analysis {
         population: Option<NativeIdentity>,
         requested: CompanionReadPlan<String>,
     ) -> Result<ReadPlan> {
-        let definition_kind = self.check_inputs(primary, population.as_ref(), &requested)?;
+        let definition_kind = self.read().check_inputs(primary, population.as_ref(), &requested)?;
         if !valid_digest(primary) {
             return Err(invalid());
         }
@@ -117,6 +138,19 @@ impl Analysis {
             },
         })
     }
+}
+
+impl ArchiveRead {
+    fn accepts(self, role: Companion) -> bool {
+        self == Self::Related(role.primary())
+    }
+
+    fn definition(self) -> Option<RetainedDefinition> {
+        use RetainedDefinition::{CachedStatement, QueryStoreCompilation, QueryStoreRuntime};
+        [CachedStatement, QueryStoreCompilation, QueryStoreRuntime]
+            .into_iter()
+            .find(|kind| self.accepts(Companion::Definitions(*kind)))
+    }
 
     fn check_inputs(
         self,
@@ -128,24 +162,23 @@ impl Analysis {
             if !identity.is_valid() {
                 return Err(Error::invalid(t!("cli.scan.workload_population_invalid")));
             }
-            if !self.inputs().contains(&Input::Population) {
-                return Err(Input::Population.unexpected());
+            if self != Self::QueryHistory {
+                return Err(Error::invalid(t!("evidence.cli.population_queries_only")));
             }
         }
         for (role, range) in requested.ranges() {
-            if !self.inputs().contains(&role) {
+            if !self.accepts(role) {
                 return Err(role.unexpected());
             }
             if !valid_digest(range) || range == primary {
                 return Err(invalid());
             }
         }
-        if self.inputs().contains(&Input::Blocking) && requested.blocking.is_none() {
+        if self.accepts(Companion::Blocking) && requested.blocking.is_none() {
             return Err(Error::invalid(t!("evidence.cli.maintenance_blocking_required")));
         }
         if let Some(range) = &requested.definitions {
-            let kind = RetainedDefinition::for_analysis(self)
-                .ok_or_else(|| Error::invalid(t!("evidence.cli.definitions_only")))?;
+            let kind = self.definition().ok_or_else(|| Error::invalid(t!("evidence.cli.definitions_only")))?;
             let range = range.as_ref();
             if !valid_digest(range)
                 || (range == primary && kind != RetainedDefinition::QueryStoreRuntime)
@@ -160,12 +193,12 @@ impl Analysis {
 }
 
 impl<D> CompanionReadPlan<D> {
-    fn ranges(&self) -> impl Iterator<Item = (Input, &str)> {
+    fn ranges(&self) -> impl Iterator<Item = (Companion, &str)> {
         [
-            (Input::Activity, self.activity.as_deref()),
-            (Input::Baseline(RetainedBaseline::Compilation), self.compilation_baseline.as_deref()),
-            (Input::Baseline(RetainedBaseline::CacheEntryMemory), self.cache_baseline.as_deref()),
-            (Input::Blocking, self.blocking.as_deref()),
+            (Companion::Activity, self.activity.as_deref()),
+            (Companion::Baseline(RetainedBaseline::Compilation), self.compilation_baseline.as_deref()),
+            (Companion::Baseline(RetainedBaseline::CacheEntryMemory), self.cache_baseline.as_deref()),
+            (Companion::Blocking, self.blocking.as_deref()),
         ]
         .into_iter()
         .filter_map(|(role, range)| range.map(|id| (role, id)))
@@ -178,10 +211,9 @@ impl AsRef<str> for DefinitionRead {
     }
 }
 
-impl Input {
+impl Companion {
     fn unexpected(self) -> Error {
         Error::invalid(match self {
-            Self::Population => t!("evidence.cli.population_queries_only"),
             Self::Activity => t!("evidence.cli.activity_page_waits_only"),
             Self::Baseline(RetainedBaseline::Compilation) => t!("evidence.cli.compilation_baseline_only"),
             Self::Baseline(RetainedBaseline::CacheEntryMemory) => t!("evidence.cli.cache_baseline_only"),
@@ -192,30 +224,31 @@ impl Input {
 }
 
 impl CompanionReadPlan {
-    fn has_companions(&self) -> bool {
-        self.definitions.is_some() || self.ranges().next().is_some()
+    fn roles(&self) -> impl Iterator<Item = Companion> {
+        self.ranges()
+            .map(|(role, _)| role)
+            .chain(self.definitions.iter().map(|input| Companion::Definitions(input.kind)))
     }
 
-    fn matches(&self, analysis: Analysis) -> bool {
-        self.ranges().all(|(role, _)| analysis.inputs().contains(&role))
-            && self
-                .definitions
-                .as_ref()
-                .is_none_or(|selected| RetainedDefinition::for_analysis(analysis) == Some(selected.kind))
-    }
-
-    /// The lower-level host API may also select raw families without naming an analysis.
-    /// No companion request may combine roles that do not belong to one declared read.
+    /// The lower-level host can request raw families without naming an analysis.
+    /// The first companion determines a unique primary. All others must agree.
     pub(crate) fn check_read(&self, primary: &str, families: &[EvidenceFamily]) -> Result<()> {
-        if !self.has_companions() {
-            return Ok(());
+        let Some(role) = self.roles().next() else { return Ok(()) };
+        let read = ArchiveRead::Related(role.primary());
+        self.validate(read, primary, families, None)
+    }
+
+    fn validate(
+        &self,
+        read: ArchiveRead,
+        primary: &str,
+        families: &[EvidenceFamily],
+        population: Option<&NativeIdentity>,
+    ) -> Result<()> {
+        if families != read.families() || !self.roles().all(|role| read.accepts(role)) {
+            return Err(invalid());
         }
-        let analysis = Analysis::ALL
-            .iter()
-            .copied()
-            .find(|analysis| analysis.required_families() == families && self.matches(*analysis))
-            .ok_or_else(invalid)?;
-        analysis.check_inputs(primary, None, self).map(|_| ())
+        read.check_inputs(primary, population, self).map(|_| ())
     }
 }
 
@@ -225,15 +258,12 @@ impl ReadPlan {
             return Err(invalid());
         }
         let Some(analysis) = self.analysis else {
-            if self.population.is_some() || self.companions.has_companions() {
+            if self.population.is_some() || self.companions.roles().next().is_some() {
                 return Err(invalid());
             }
             return Ok(Admission::Originals);
         };
-        if families != analysis.required_families() || !self.companions.matches(analysis) {
-            return Err(invalid());
-        }
-        analysis.check_inputs(primary, self.population.as_ref(), &self.companions)?;
+        self.companions.validate(*analysis.read(), primary, families, self.population.as_ref())?;
         Ok(analysis.admission())
     }
 }
@@ -269,6 +299,52 @@ mod tests {
         assert_eq!(Analysis::Compilation.admission(), Admission::Scoped);
         assert_eq!(Analysis::Storage.admission(), Admission::Originals);
         assert!(Analysis::MaintenanceBlocking.plan(&primary, None, CompanionReadPlan::default()).is_err());
+    }
+
+    #[test]
+    fn only_a_declared_pair_can_share_one_operational_read() {
+        let primary = digest(b"primary");
+        for (analysis, requested) in [
+            (Analysis::PageWaits, CompanionReadPlan { activity: Some(digest(b"activity")), ..Default::default() }),
+            (
+                Analysis::MaintenanceBlocking,
+                CompanionReadPlan { blocking: Some(digest(b"blocking")), ..Default::default() },
+            ),
+            (
+                Analysis::CacheEntryMemory,
+                CompanionReadPlan { cache_baseline: Some(digest(b"cache")), ..Default::default() },
+            ),
+            (
+                Analysis::CompletedSpills,
+                CompanionReadPlan { definitions: Some(digest(b"statement")), ..Default::default() },
+            ),
+            (
+                Analysis::Compilation,
+                CompanionReadPlan {
+                    compilation_baseline: Some(digest(b"baseline")),
+                    definitions: Some(digest(b"query")),
+                    ..Default::default()
+                },
+            ),
+        ] {
+            let mut plan = analysis.plan(&primary, None, requested).unwrap();
+            assert_eq!(plan.families, [EvidenceFamily::OperationalSamples]);
+            plan.companions.check_read(&primary, &plan.families).unwrap();
+            for candidate in Analysis::ALL {
+                plan.analysis = Some(*candidate);
+                assert_eq!(
+                    plan.check_selection(&primary, &plan.families).is_ok(),
+                    *candidate == analysis,
+                    "{analysis:?} with {candidate:?}"
+                );
+            }
+            if analysis == Analysis::PageWaits {
+                plan.companions.cache_baseline = Some(digest(b"other-cache"));
+            } else {
+                plan.companions.activity = Some(digest(b"other-activity"));
+            }
+            assert!(plan.companions.check_read(&primary, &plan.families).is_err());
+        }
     }
 
     #[test]

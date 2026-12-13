@@ -1,9 +1,8 @@
 //! A primary archive read and its explicitly selected companions share one budget and cancellation owner.
 use super::{ArchiveDomain, EvidenceRequest, EvidenceService};
-use crate::evidence::{Admission, CompanionReadPlan, ReadPlan, RetainedBaseline, check_primary};
+use crate::evidence::{Admission, Companion, CompanionReadPlan, ReadPlan, RetainedBaseline};
 use culprit_evidence::analytical::evidence::{EvidenceCapture, EvidenceFamily};
 use culprit_model::{Result, Roster, error_detail::DeliveryProblem};
-use culprit_protocol::WarehousePrimary;
 use culprit_read::cancellation::CollectionCancellation;
 
 pub async fn read_captures<D: ArchiveDomain>(
@@ -38,36 +37,22 @@ impl<'a> CompanionReads<'a> {
         source: &impl culprit_evidence::reader_contract::archive::ArchiveSource,
         requested: &'a CompanionReadPlan,
     ) -> Result<Self> {
-        let activity = if let Some(range) = &requested.activity {
-            check_primary(source, WarehousePrimary::PageWaits)?;
-            Some((range.as_str(), EvidenceFamily::ActivityObservations))
-        } else {
-            None
-        };
+        let select =
+            |range: &'a str, companion: Companion| -> Result<Selection<'a>> { Ok((range, companion.bind(source)?)) };
+        let activity = requested.activity.as_deref().map(|range| select(range, Companion::Activity)).transpose()?;
         let baseline = match (&requested.compilation_baseline, &requested.cache_baseline) {
             (Some(range), None) => Some((range, RetainedBaseline::Compilation)),
             (None, Some(range)) => Some((range, RetainedBaseline::CacheEntryMemory)),
             (None, None) => None,
             (Some(_), Some(_)) => return Err(DeliveryProblem::InvalidContract.error()),
         };
-        let baseline = if let Some((range, kind)) = baseline {
-            kind.check_primary(source)?;
-            Some((range.as_str(), EvidenceFamily::OperationalSamples))
-        } else {
-            None
-        };
-        let blocking = if let Some(range) = &requested.blocking {
-            check_primary(source, WarehousePrimary::MaintenanceProgress)?;
-            Some((range.as_str(), EvidenceFamily::ActivityObservations))
-        } else {
-            None
-        };
-        let definitions = if let Some(input) = &requested.definitions {
-            input.kind.check_primary(source)?;
-            Some((input.range.as_str(), input.kind.family()))
-        } else {
-            None
-        };
+        let baseline = baseline.map(|(range, kind)| select(range, Companion::Baseline(kind))).transpose()?;
+        let blocking = requested.blocking.as_deref().map(|range| select(range, Companion::Blocking)).transpose()?;
+        let definitions = requested
+            .definitions
+            .as_ref()
+            .map(|input| select(&input.range, Companion::Definitions(input.kind)))
+            .transpose()?;
         Ok(Self { activity, baseline, blocking, definitions })
     }
 }
