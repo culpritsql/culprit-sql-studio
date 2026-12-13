@@ -164,6 +164,8 @@ fn write_typescript(directory: &Path) -> Result<(), ExportError> {
     crate::actual::NodeState::export(&config)?;
     crate::workload::Timeline::export(&config)?;
     crate::workload::TimelineSource::export(&config)?;
+    crate::workload::NoRemoteReads::export(&config)?;
+    crate::workload::PlanVariant::<crate::workload::NoRemoteReads>::export(&config)?;
     crate::workload::QueryTrend::export(&config)?;
     crate::workload::Spread::export(&config)?;
     crate::workload::StatementCost::export(&config)?;
@@ -373,6 +375,15 @@ fn write_typescript(directory: &Path) -> Result<(), ExportError> {
     crate::reports::provider_acquisition::ProviderReaderExplanation::export(&config)?;
     crate::reports::provider_acquisition::OriginalProbeResult::export(&config)?;
     crate::reports::provider_acquisition::ProbeOutcome::export(&config)?;
+    crate::reports::advice::AdviceQuery::export(&config)?;
+    crate::reports::advice::CandidateSource::export(&config)?;
+    crate::reports::advice::CleanupKind::export(&config)?;
+    crate::reports::advice::IndexAdvice::export(&config)?;
+    crate::reports::advice::IndexCandidate::export(&config)?;
+    crate::reports::advice::IndexCleanup::export(&config)?;
+    crate::reports::advice::MergedRequest::export(&config)?;
+    crate::reports::advice::TableAdvice::export(&config)?;
+    crate::reports::advice::TableAdviceKind::export(&config)?;
     crate::reports::jobs::JobAcquisitionReference::export(&config)?;
     crate::reports::jobs::JobExecutionKind::export(&config)?;
     crate::reports::jobs::JobExecutionPlacement::export(&config)?;

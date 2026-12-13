@@ -1,15 +1,14 @@
-//! Statements that differ only in literals, plan-cache footprint, and the index advisor's consolidated view of a report.
+//! The index advisor's consolidated recommendations for one database.
 
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use culprit_model::EngineId;
+use crate::EngineId;
 
 /// The index advisor's plan for a database, built from one report: indexes to add, indexes to clean up, and tables
 /// whose shape costs reads or writes. Every item points at the finding that explains it, when there is one.
-#[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq)]
-#[ts(export)]
-#[derive(culprit_model::EngineOwners)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq, crate::EngineOwners)]
+#[engine_owners(api = crate)]
 pub struct IndexAdvice {
     pub connection: String,
     pub engine: Option<EngineId>,
@@ -25,8 +24,8 @@ pub struct IndexAdvice {
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
-#[ts(export)]
-#[derive(culprit_model::EngineOwners)]
+#[derive(crate::EngineOwners)]
+#[engine_owners(api = crate)]
 pub enum CandidateSource {
     /// SQL Server's optimizer recorded a missing-index request.
     Optimizer,
@@ -39,9 +38,8 @@ pub enum CandidateSource {
     EngineBuilt,
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
-#[ts(export)]
-#[derive(culprit_model::EngineOwners)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, crate::EngineOwners)]
+#[engine_owners(api = crate)]
 pub struct IndexCandidate {
     pub schema: String,
     pub table: String,
@@ -52,7 +50,7 @@ pub struct IndexCandidate {
     pub reason: String,
     /// Copy-only DDL; Culprit never runs it.
     #[ts(as = "Option<String>")]
-    pub sql: Option<culprit_model::SuggestedSql>,
+    pub sql: Option<crate::SuggestedSql>,
     /// Filter predicate when this candidate creates or widens a filtered/partial index.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -73,9 +71,8 @@ pub struct IndexCandidate {
     pub finding_id: Option<String>,
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
-#[ts(export)]
-#[derive(culprit_model::EngineOwners)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, crate::EngineOwners)]
+#[engine_owners(api = crate)]
 pub struct AdviceQuery {
     pub id: String,
     pub text: String,
@@ -83,9 +80,8 @@ pub struct AdviceQuery {
     pub runs_per_day: Option<f64>,
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
-#[ts(export)]
-#[derive(culprit_model::EngineOwners)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, crate::EngineOwners)]
+#[engine_owners(api = crate)]
 pub struct MergedRequest {
     pub equality: Vec<String>,
     pub inequality: Vec<String>,
@@ -96,8 +92,8 @@ pub struct MergedRequest {
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
-#[ts(export)]
-#[derive(culprit_model::EngineOwners)]
+#[derive(crate::EngineOwners)]
+#[engine_owners(api = crate)]
 pub enum CleanupKind {
     /// Same keys as another index.
     Duplicate,
@@ -109,9 +105,8 @@ pub enum CleanupKind {
     Unused,
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
-#[ts(export)]
-#[derive(culprit_model::EngineOwners)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, crate::EngineOwners)]
+#[engine_owners(api = crate)]
 pub struct IndexCleanup {
     pub kind: CleanupKind,
     pub schema: String,
@@ -126,15 +121,15 @@ pub struct IndexCleanup {
     pub writes: Option<f64>,
     pub reason: String,
     #[ts(as = "Option<String>")]
-    pub sql: Option<culprit_model::SuggestedSql>,
+    pub sql: Option<crate::SuggestedSql>,
     pub caveats: Vec<String>,
     pub finding_id: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
-#[ts(export)]
-#[derive(culprit_model::EngineOwners)]
+#[derive(crate::EngineOwners)]
+#[engine_owners(api = crate)]
 pub enum TableAdviceKind {
     /// Read in full over and over, with no index on what the queries filter by.
     ScanHeavy,
@@ -144,9 +139,8 @@ pub enum TableAdviceKind {
     OverIndexed,
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
-#[ts(export)]
-#[derive(culprit_model::EngineOwners)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, crate::EngineOwners)]
+#[engine_owners(api = crate)]
 pub struct TableAdvice {
     pub kind: TableAdviceKind,
     pub schema: String,
@@ -159,7 +153,7 @@ pub struct TableAdvice {
     pub rows_scanned_per_day: Option<f64>,
     pub forwarded_per_day: Option<f64>,
     #[ts(as = "Option<String>")]
-    pub sql: Option<culprit_model::SuggestedSql>,
+    pub sql: Option<crate::SuggestedSql>,
     pub queries: Vec<AdviceQuery>,
     pub finding_id: Option<String>,
 }

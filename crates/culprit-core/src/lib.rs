@@ -76,7 +76,6 @@ pub use signals::{
     ContentionBaseline, CountBaseline, EscalationBaseline, QueryCosts, SizeBaseline, TableStorage, escalations_by_table,
 };
 
-pub mod advice;
 pub mod analysis;
 pub mod blocking;
 pub mod catalog_projection;
@@ -119,10 +118,6 @@ mod warehouse_connection;
 mod warehouse_fleet;
 mod warehouse_window;
 
-pub use crate::advice::{
-    AdviceQuery, CandidateSource, CleanupKind, IndexAdvice, IndexCandidate, IndexCleanup, MergedRequest, TableAdvice,
-    TableAdviceKind,
-};
 pub use crate::blocking::{BlockNode, Blocking, BlockingChain, LockWait};
 pub use crate::check::{Check, CheckEngines, Diagnosis};
 pub use crate::collected_window::{

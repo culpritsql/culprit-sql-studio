@@ -3,18 +3,16 @@
 
 use std::collections::HashSet;
 
-use crate::{
-    AdviceQuery, CandidateSource, CleanupKind, IndexAdvice, IndexCandidate, IndexCleanup, MergedRequest, QueryStat,
-    Report, SnapshotDraft as Snapshot, TableAdvice, TableAdviceKind,
-};
+use crate::{QueryStat, Report, SnapshotDraft as Snapshot};
 use culprit_checks::views::advisor::{
-    self as portable, AdviceQueryOutput, AdvisorNotesInput, CandidateSourceOutput, CleanupKindOutput,
-    EngineBuiltCandidateInput, EngineBuiltGroup, ForeignKeyCandidateInput, ForwardedFetchesTableInput,
-    IndexAdviceOutput, IndexCandidateOutput, IndexCleanupOutput, InvalidCleanupInput, MergedRequestOutput,
-    OverIndexedTableInput, OverlapCleanupInput, PlanScanCandidateInput, PruneCandidatesContext, RedundantCleanupInput,
-    ScanHeavyTableInput, TableAdviceKindOutput, TableAdviceOutput, UnusedCleanupInput,
+    self as portable, AdvisorNotesInput, EngineBuiltCandidateInput, EngineBuiltGroup, ForeignKeyCandidateInput,
+    ForwardedFetchesTableInput, InvalidCleanupInput, OverIndexedTableInput, OverlapCleanupInput,
+    PlanScanCandidateInput, PruneCandidatesContext, RedundantCleanupInput, ScanHeavyTableInput, UnusedCleanupInput,
 };
 use culprit_model::finding::SubjectKind;
+use culprit_model::reports::advice::{
+    AdviceQuery, CandidateSource, IndexAdvice, IndexCandidate, IndexCleanup, MergedRequest, TableAdvice,
+};
 use culprit_model::{Capability, Profile, format, t};
 use culprit_model::{FindingId, engine_access::EngineAccess};
 
@@ -51,7 +49,7 @@ fn engine_built<'a>(
     portable::group_engine_built(&tables, hints)
 }
 
-fn advice_query(snapshot: &Snapshot, q: &QueryStat) -> AdviceQueryOutput {
+fn advice_query(snapshot: &Snapshot, q: &QueryStat) -> AdviceQuery {
     portable::advice_query(snapshot.workload.as_ref(), q)
 }
 
@@ -126,12 +124,7 @@ fn index_advice_with(
     let plans = Some(plans);
     let s = &report.snapshot;
     if let Some(reason) = crate::analysis::evidence::index_catalog_in(s, engine) {
-        return map_advice(portable::catalog_incomplete(
-            s.connection.clone(),
-            s.server.engine.clone(),
-            s.taken_at.clone(),
-            reason,
-        ));
+        return portable::catalog_incomplete(s.connection.clone(), s.server.engine.clone(), s.taken_at.clone(), reason);
     }
     let scope = AdvisorScope::new(report, profile, engine);
     let mut candidates = Vec::new();
@@ -178,7 +171,7 @@ fn index_advice_with(
     let table_advice = collect_table_advice(&scope);
     let notes = collect_advisor_notes(&scope, skipped, plans);
 
-    map_advice(IndexAdviceOutput {
+    IndexAdvice {
         connection: s.connection.clone(),
         engine: Some(s.server.engine.clone()),
         taken_at: s.taken_at.clone(),
@@ -187,13 +180,13 @@ fn index_advice_with(
         cleanups,
         tables: table_advice,
         notes,
-    })
+    }
 }
 
 /// What SQL Server's optimizer asked for, merged.
 fn collect_optimizer_candidates(
     scope: &AdvisorScope<'_>,
-    candidates: &mut Vec<IndexCandidateOutput>,
+    candidates: &mut Vec<IndexCandidate>,
     plans: Option<culprit_model::engine_access::CheckPlans<'_>>,
 ) {
     let s = scope.snapshot;
@@ -355,7 +348,7 @@ fn collect_optimizer_candidates(
         let requests = c
             .requests
             .iter()
-            .map(|m| MergedRequestOutput {
+            .map(|m| MergedRequest {
                 equality: m.equality.clone(),
                 inequality: m.inequality.clone(),
                 include: m.include.clone(),
@@ -363,12 +356,12 @@ fn collect_optimizer_candidates(
                 improvement: m.avg_impact_pct / 100.0,
             })
             .collect();
-        candidates.push(IndexCandidateOutput {
+        candidates.push(IndexCandidate {
             schema: c.schema.clone(),
             table: c.table.clone(),
             keys: index_keys,
             include,
-            source: CandidateSourceOutput::Optimizer,
+            source: CandidateSource::Optimizer,
             reason: reason.join(" "),
             sql,
             filter,
@@ -499,7 +492,7 @@ fn collect_foreign_key_inputs(
             let through_key = plans.map_or_else(Vec::new, |plans| {
                 crate::analysis::indexes::through_foreign_key_in(s, fk, scope.engine, plans)
             });
-            let slowed: Vec<AdviceQueryOutput> = through_key
+            let slowed: Vec<AdviceQuery> = through_key
                 .iter()
                 .copied()
                 .filter(|q| {
@@ -528,7 +521,7 @@ fn collect_foreign_key_inputs(
         .collect()
 }
 
-fn collect_cleanups(scope: &AdvisorScope<'_>, candidates: &[IndexCandidateOutput]) -> Vec<IndexCleanupOutput> {
+fn collect_cleanups(scope: &AdvisorScope<'_>, candidates: &[IndexCandidate]) -> Vec<IndexCleanup> {
     let s = scope.snapshot;
     let redundant: Vec<RedundantCleanupInput> = crate::analysis::indexes::redundant_indexes_in(s, scope.engine)
         .into_iter()
@@ -614,7 +607,7 @@ fn collect_cleanups(scope: &AdvisorScope<'_>, candidates: &[IndexCandidateOutput
     portable::assemble_cleanups(&scope.since(), redundant, overlapping, unused, invalid, candidates)
 }
 
-fn collect_table_advice(scope: &AdvisorScope<'_>) -> Vec<TableAdviceOutput> {
+fn collect_table_advice(scope: &AdvisorScope<'_>) -> Vec<TableAdvice> {
     let s = scope.snapshot;
     let report = scope.report;
     let counted = |total: f64, days: f64, noun: &str| scope.counted(total, days, noun);
@@ -628,7 +621,7 @@ fn collect_table_advice(scope: &AdvisorScope<'_>) -> Vec<TableAdviceOutput> {
                 && f.subject.name == table_name
         }) && let Some((scans_total, read_total, days)) = crate::analysis::index_health::full_scans_measured(s, t)
         {
-            let listed: Vec<AdviceQueryOutput> = f
+            let listed: Vec<AdviceQuery> = f
                 .queries
                 .iter()
                 .filter_map(|r| s.workload.as_ref()?.query(&r.id))
@@ -753,108 +746,6 @@ fn collect_advisor_notes(
         small_foreign_keys,
         skipped,
     })
-}
-
-fn map_advice_query(q: AdviceQueryOutput) -> AdviceQuery {
-    AdviceQuery { id: q.id, text: q.text, share: q.share, runs_per_day: q.runs_per_day }
-}
-
-fn map_advice(out: IndexAdviceOutput) -> IndexAdvice {
-    IndexAdvice {
-        connection: out.connection,
-        engine: out.engine,
-        taken_at: out.taken_at,
-        counters: out.counters,
-        candidates: out
-            .candidates
-            .into_iter()
-            .map(|c| IndexCandidate {
-                schema: c.schema,
-                table: c.table,
-                keys: c.keys,
-                include: c.include,
-                source: match c.source {
-                    CandidateSourceOutput::Optimizer => CandidateSource::Optimizer,
-                    CandidateSourceOutput::PlanScan => CandidateSource::PlanScan,
-                    CandidateSourceOutput::ForeignKey => CandidateSource::ForeignKey,
-                    CandidateSourceOutput::EngineBuilt => CandidateSource::EngineBuilt,
-                },
-                reason: c.reason,
-                sql: c.sql,
-                filter: c.filter,
-                widens: c.widens,
-                queries: c.queries.into_iter().map(map_advice_query).collect(),
-                requests: c
-                    .requests
-                    .into_iter()
-                    .map(|m| MergedRequest {
-                        equality: m.equality,
-                        inequality: m.inequality,
-                        include: m.include,
-                        lookups: m.lookups,
-                        improvement: m.improvement,
-                    })
-                    .collect(),
-                db_time_share: c.db_time_share,
-                lookups: c.lookups,
-                estimated_improvement: c.estimated_improvement,
-                table_rows: c.table_rows,
-                writes_per_day: c.writes_per_day,
-                write_cost: c.write_cost,
-                verify: c.verify,
-                finding_id: c.finding_id,
-            })
-            .collect(),
-        cleanups: out
-            .cleanups
-            .into_iter()
-            .map(|c| IndexCleanup {
-                kind: match c.kind {
-                    CleanupKindOutput::Duplicate => CleanupKind::Duplicate,
-                    CleanupKindOutput::Prefix => CleanupKind::Prefix,
-                    CleanupKindOutput::Overlap => CleanupKind::Overlap,
-                    CleanupKindOutput::Unused => CleanupKind::Unused,
-                },
-                schema: c.schema,
-                table: c.table,
-                index: c.index,
-                keys: c.keys,
-                other: c.other,
-                other_keys: c.other_keys,
-                size_bytes: c.size_bytes,
-                reads: c.reads,
-                writes: c.writes,
-                reason: c.reason,
-                sql: c.sql,
-                caveats: c.caveats,
-                finding_id: c.finding_id,
-            })
-            .collect(),
-        tables: out
-            .tables
-            .into_iter()
-            .map(|t| TableAdvice {
-                kind: match t.kind {
-                    TableAdviceKindOutput::ScanHeavy => TableAdviceKind::ScanHeavy,
-                    TableAdviceKindOutput::ForwardedFetches => TableAdviceKind::ForwardedFetches,
-                    TableAdviceKindOutput::OverIndexed => TableAdviceKind::OverIndexed,
-                },
-                schema: t.schema,
-                table: t.table,
-                reason: t.reason,
-                rows: t.rows,
-                indexes: t.indexes,
-                writes_per_day: t.writes_per_day,
-                full_scans_per_day: t.full_scans_per_day,
-                rows_scanned_per_day: t.rows_scanned_per_day,
-                forwarded_per_day: t.forwarded_per_day,
-                sql: t.sql,
-                queries: t.queries.into_iter().map(map_advice_query).collect(),
-                finding_id: t.finding_id,
-            })
-            .collect(),
-        notes: out.notes,
-    }
 }
 
 /// Whether a statement on the child table goes through the foreign key.

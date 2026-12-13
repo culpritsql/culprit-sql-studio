@@ -184,7 +184,7 @@ async fn original_runtime_identity_authorizes_definition_plan_and_same_populatio
     assert_eq!(query.native_identity.as_ref(), Some(&original));
     let original_plan = crate::query_store::decode::plan_identity(&summary_row()).unwrap().unwrap();
     assert_eq!(query.native_plan_identity.as_ref(), Some(&original_plan));
-    assert_eq!(query.plans[0].runtime.native_identity.as_ref(), Some(&original_plan));
+    assert_eq!(query.plans[0].native_identity.as_ref(), Some(&original_plan));
     let database = result.database.as_ref().expect("the same Query Store reader observed the database identity");
     assert_eq!(database.database, "culprit_demo");
     assert_eq!(database.identity("saved-alias.invalid", 1433).incarnation.as_deref(), Some("logical-database-guid"));

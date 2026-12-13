@@ -483,7 +483,7 @@ pub trait RefinePlanVariant: PlanVariantTiming {
     fn logical_reads(&self) -> Option<f64>;
 }
 
-impl RefinePlanVariant for PlanVariant {
+impl<R> RefinePlanVariant for PlanVariant<R> {
     fn logical_reads(&self) -> Option<f64> {
         self.logical_reads
     }
