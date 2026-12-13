@@ -17,6 +17,7 @@ pub(crate) const REGISTRATION: CaptureRegistration = CaptureRegistration {
     },
     plain_records: false,
     meaning: ReadProjection::Selected {
+        source: READ.selected.source,
         kind: LocalCaptureAnalysisKind::Mssql(MssqlCaptureAnalysis::SuspectPages),
         publish: |source| {
             let description = crate::telemetry::selected_suspect_pages_description(source)?;

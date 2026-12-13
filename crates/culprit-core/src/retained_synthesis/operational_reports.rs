@@ -36,7 +36,7 @@ pub fn explain_in(
     }
     culprit_model::roster::admit_claims(claims, |id| roster.resolve(id).map(|_| ()))?;
     if let Some(report) =
-        crate::retained_synthesis::collected_evidence::native_operations::project_selected_report(read, kind)?
+        crate::retained_synthesis::collected_evidence::native_operations::project_selected_report(read, Some(kind))?
     {
         return Ok(report);
     }
