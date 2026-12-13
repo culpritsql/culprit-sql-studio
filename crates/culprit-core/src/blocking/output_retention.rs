@@ -1,17 +1,24 @@
 //! Native blocker session plus its qualified same-point output request. No acquiring statement or client/network cause.
-use super::{
-    BTreeSet, Deserialize, NativeBlockingOwnerContext, NativeLockEvidence, NativeRelationLockEdge,
-    PostgresRelationLockTag, Serialize, TS,
-};
-use crate::{Result, telemetry::*};
 
-// bridge(core-cut): removed by the Core re-export sweep
-pub use culprit_model::blocking::{OutputBlockingIssue, OutputBlockingStatus};
+use super::{BTreeSet, Deserialize, NativeLockEvidence, Serialize, TS};
+use crate::telemetry::*;
+use culprit_model::error::Result;
+use culprit_model::{
+    ActivityKey,
+    error_detail::CollectionStop,
+    identity::{BlockingRequestState, FocusedRequestBinding, FocusedRequestMembership},
+    plan::digest,
+};
+use culprit_postgres_knowledge::secondary_recovery::PostgresRelationLockTag;
+use culprit_protocol::activity::{NativeBlockingOwnerContext, NativeRelationLockEdge};
+use culprit_protocol::{ActivityWaitOwner, activity::BlockingClosureStatus};
+
+use culprit_model::blocking::{OutputBlockingIssue, OutputBlockingStatus};
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub enum OutputBlockingDependency {
     /// Native blocker/session edge only. Exact held lock, mode and acquiring statement remain unknown.
     NativeSession,
@@ -24,7 +31,7 @@ pub enum OutputBlockingDependency {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub struct OutputBlockingCase {
     pub key: String,
     pub observed_at: String,
@@ -36,7 +43,7 @@ pub struct OutputBlockingCase {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub struct OutputBlockingEvidence {
     pub status: OutputBlockingStatus,
     pub cases: Vec<OutputBlockingCase>,
@@ -49,7 +56,7 @@ pub fn output_blocking(frame: &ActivityFrameEvidence<'_>) -> Result<OutputBlocki
 
 pub fn output_blocking_in(
     frame: &ActivityFrameEvidence<'_>,
-    engine: crate::ResolvedEngine,
+    engine: culprit_model::ResolvedEngine,
 ) -> Result<OutputBlockingEvidence> {
     let id = engine.id();
     if id != frame.source().target.engine() {
@@ -58,7 +65,10 @@ pub fn output_blocking_in(
     output_blocking_for_owner(frame, id.clone())
 }
 
-fn output_blocking_for_owner(frame: &ActivityFrameEvidence<'_>, id: crate::EngineId) -> Result<OutputBlockingEvidence> {
+fn output_blocking_for_owner(
+    frame: &ActivityFrameEvidence<'_>,
+    id: culprit_model::EngineId,
+) -> Result<OutputBlockingEvidence> {
     let mut issues = BTreeSet::new();
     let mut cases = Vec::new();
     let Some(result) = frame.source().observation.activity_blocking_result() else {
@@ -70,7 +80,7 @@ fn output_blocking_for_owner(frame: &ActivityFrameEvidence<'_>, id: crate::Engin
         || result.closure.status != BlockingClosureStatus::Observed
         || !frame.context().has_qualified_local_owner()
         || !frame.is_qualified()
-        || frame.native().coverage.error_code == Some(crate::ErrorCode::PermissionDenied)
+        || frame.native().coverage.error_code == Some(culprit_model::error::ErrorCode::PermissionDenied)
     {
         issues.insert(OutputBlockingIssue::UnqualifiedOriginal);
     }
@@ -187,7 +197,7 @@ fn dependency<'a>(
 }
 fn qualify(
     frame: &ActivityFrameEvidence<'_>,
-    id: crate::EngineId,
+    id: culprit_model::EngineId,
     waiter: &ActivityKey,
     point: Dependency<'_>,
     issues: &mut BTreeSet<OutputBlockingIssue>,
@@ -223,7 +233,7 @@ fn qualify(
         return Ok(None);
     };
     if crate::engines::native_spec_for_id(&id).native_wait_mechanism(native)
-        != Some(crate::telemetry::WaitMechanism::ClientResultOutput)
+        != Some(culprit_model::waits::WaitMechanism::ClientResultOutput)
     {
         return Ok(None);
     }
@@ -244,6 +254,6 @@ fn qualify(
         object_label: point.label,
     }))
 }
-fn invalid_output() -> crate::Error {
+fn invalid_output() -> culprit_model::error::Error {
     CollectionStop::InvalidPage.error()
 }

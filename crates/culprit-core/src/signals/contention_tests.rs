@@ -1,14 +1,15 @@
-use super::{ContentionBaseline, EscalationBaseline, IndexContention};
+use super::{ContentionBaseline, EscalationBaseline};
 use crate::SnapshotDraft as Snapshot;
 use crate::SnapshotDraft;
-use crate::{
-    ResetMarker,
-    telemetry::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
+use culprit_model::{
+    identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
+    time::ResetMarker,
 };
+use culprit_mssql::catalog::index_operations::contention::IndexContention;
 
 fn owner(member: &str) -> SharedResourceIdentity {
     SharedResourceIdentity {
-        engine: crate::engine_ids::MSSQL,
+        engine: culprit_portable_roster::engine_ids::MSSQL,
         kind: SharedResourceKind::Node,
         namespace: NativeIdentity::new("native-cluster-private"),
         native: NativeIdentity::new(member),

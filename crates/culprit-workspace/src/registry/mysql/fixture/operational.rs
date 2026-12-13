@@ -2,8 +2,13 @@ use crate::collector::{
     analytical::test_support::native_capture::{Captured, OwnedCaptures},
     capture::SourceFactory,
 };
-use culprit_core::{ConnectionSpec, Provider, Result, engine_ids, telemetry::*};
+use culprit_core::{Provider, telemetry::*};
+use culprit_model::error::Result;
+use culprit_model::error_detail::CollectionStop;
 use culprit_mysql_provider::native_test_support as support;
+use culprit_portable_roster::engine_ids;
+use culprit_protocol::connection::ConnectionSpec;
+use culprit_protocol::{CollectionStatus, CollectionSubject};
 use culprit_read::cancellation::CollectionCancellation;
 use std::sync::Arc;
 
@@ -76,7 +81,10 @@ impl SourceFactory<BuiltinCaptureFiles> for OperationalSource {
     }
 
     async fn open(&self, request: &CollectionRequest) -> Result<Box<dyn TelemetrySource>> {
-        self.0.as_telemetry().ok_or_else(|| CollectionStop::InvalidPage.error())?.telemetry_source(request)
+        self.0
+            .as_telemetry()
+            .ok_or_else(|| CollectionStop::InvalidPage.error())?
+            .telemetry_source(culprit_core::TelemetryRequest::Ordinary(request))
     }
 }
 

@@ -1,5 +1,5 @@
 use super::{StatementTemporaryWork, evidence, explain, t};
-use crate::{Unit, key};
+use culprit_model::{Unit, key};
 
 fn blocks() -> StatementTemporaryWork {
     StatementTemporaryWork::BlockIo {
@@ -87,7 +87,7 @@ fn invalid_native_facts_cannot_be_worded_and_absent_units_or_metrics_stay_absent
 fn native_explanations_localize_without_interpreting_the_source_identifier() {
     let work = blocks();
     for language in ["en", "es", "fr", "de"] {
-        crate::i18n::scope(language, || {
+        culprit_model::i18n::scope(language, || {
             let report = explain(evidence(&work).unwrap());
             assert_eq!(report.title, t!("view.temporary_work.blocks.title"));
             assert_eq!(report.metrics[1].text.as_deref(), Some("18446744073709551615"));

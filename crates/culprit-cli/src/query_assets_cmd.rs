@@ -4,11 +4,11 @@ use crate::{
     output::{Format, Out},
 };
 use clap::Args;
-use culprit_core::{ComponentVersion, Result, t, telemetry::DeliveryProblem};
 use culprit_evidence::analytical::{
     evidence::EvidenceReadBudget,
     query_helpers::{QueryHelperAssets, QueryHelperPolicy},
 };
+use culprit_model::{ComponentVersion, error::Result, error_detail::DeliveryProblem, t};
 use culprit_read::cancellation::CollectionCancellation;
 use culprit_workspace::evidence::EvidenceConfig;
 use std::{io::Write, path::PathBuf};
@@ -50,9 +50,9 @@ impl QueryAssetsArgs {
         Ok(policy)
     }
 }
-pub(crate) async fn run(args: QueryAssetsArgs, out: &Out, roster: std::sync::Arc<culprit_core::Roster>) -> Result<u8> {
+pub(crate) async fn run(args: QueryAssetsArgs, out: &Out, roster: std::sync::Arc<culprit_model::Roster>) -> Result<u8> {
     if !matches!(out.format(), Format::Text | Format::Json) {
-        return Err(culprit_core::Error::invalid(t!("evidence.cli.format")));
+        return Err(culprit_model::error::Error::invalid(t!("evidence.cli.format")));
     }
     bounded_output::validate_json_limit(args.max_output_bytes)?;
     let policy = args.policy()?;
@@ -70,7 +70,10 @@ pub(crate) async fn run(args: QueryAssetsArgs, out: &Out, roster: std::sync::Arc
 }
 fn emit(assets: QueryHelperAssets, out: &Out, limit: usize) -> Result<u8> {
     let bytes = encoded(assets, out.format(), limit)?;
-    std::io::stdout().lock().write_all(&bytes).map_err(|_| culprit_core::Error::internal(t!("cli.output_failed")))?;
+    std::io::stdout()
+        .lock()
+        .write_all(&bytes)
+        .map_err(|_| culprit_model::error::Error::internal(t!("cli.output_failed")))?;
     Ok(0)
 }
 fn encoded(assets: QueryHelperAssets, format: Format, limit: usize) -> Result<Vec<u8>> {

@@ -1,8 +1,15 @@
 use super::fixture::Fixture;
-use culprit_core::evidence::test_support::task_space_evidence_cases;
-use culprit_core::{SnapshotDraft as Snapshot, SourceOutcome, SourceState, telemetry::*};
+use crate::capture_fixtures::task_space::task_space_evidence_cases;
+use culprit_core::{SnapshotDraft as Snapshot, telemetry::*};
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_evidence::analytical::evidence::EvidenceGapReason;
+use culprit_model::coverage::{SourceOutcome, SourceState};
+use culprit_model::{
+    coverage::StateSourceCoverage,
+    identity::{NativeIdentity, SessionLifecycle, SharedResourceIdentity, SharedResourceKind},
+};
+use culprit_mssql::request_work::task_space::TaskRequestContext;
+use culprit_protocol::{CollectionTarget, TelemetryStream};
 use culprit_workspace::collected_resources;
 
 fn observations(rows: &[TelemetryRecord]) -> Vec<&TaskSpaceObservation> {
@@ -34,21 +41,21 @@ async fn ordinary_user_allocation_without_current_context_cannot_borrow_a_peer_s
     let capture = fixture.read_families(&[EvidenceFamily::OperationalSamples]).await;
     let analysis = collected_resources::task_space_in(&capture, &culprit_portable_roster::builtin_roster()).unwrap();
     let ordinary = analysis.report.entries.iter().find(|entry| entry.task == original.task).unwrap();
-    assert_eq!(ordinary.activity, culprit_core::TaskAllocationActivity::UserObjects);
+    assert_eq!(ordinary.activity, culprit_mssql_portable::reports::task_space::TaskAllocationActivity::UserObjects);
     assert!(
         ordinary.current_request.is_none(),
         "the same raw session/request IDs on another checked task cannot supply this row's missing generation/context"
     );
     let quiet = analysis.report.entries.iter().find(|entry| entry.task.execution_context_id == "0").unwrap();
-    assert_eq!(quiet.activity, culprit_core::TaskAllocationActivity::NoRecordedActivity);
+    assert_eq!(quiet.activity, culprit_mssql_portable::reports::task_space::TaskAllocationActivity::NoRecordedActivity);
     assert!(quiet.current_request.is_some(), "a real peer context stays on its own original row");
     assert_eq!(analysis.report.source_state, Some(SourceState::Partial));
     assert_eq!(analysis.context.source, source);
     assert_eq!(analysis.context.records.len(), rows.len());
     let words = serde_json::to_string(ordinary).unwrap();
     assert!(!words.contains("9264") && !words.contains("dbo.orders"));
-    let (cleanup_source, cleanup_rows) = culprit_core::evidence::test_support::cleanup_evidence(
-        culprit_core::evidence::test_support::CleanupCase::LocalRecoveredHorizon,
+    let (cleanup_source, cleanup_rows) = crate::capture_fixtures::cleanup::cleanup_evidence(
+        crate::capture_fixtures::cleanup::CleanupCase::LocalRecoveredHorizon,
     );
     let cleanup_fixture = Fixture::new(cleanup_source.clone(), cleanup_rows.clone()).await;
     let cleanup_capture = cleanup_fixture.read_families(&[EvidenceFamily::OperationalSamples]).await;
@@ -69,12 +76,12 @@ async fn authenticated_task_investigation_reuses_pure_explanations_and_keeps_ori
         let expected = culprit_core::analysis::task_space::explain(
             &observations(&rows),
             Some(&SourceOutcome {
-                source: culprit_core::coverage::SourceId::parse(&coverage.source).expect("a valid source identifier"),
+                source: culprit_model::SourceId::parse(&coverage.source).expect("a valid source identifier"),
                 state: coverage.state,
                 reason: None,
             }),
-            culprit_core::EngineAccess::admitted(
-                culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap(),
+            culprit_model::engine_access::EngineAccess::admitted(
+                culprit_portable_roster::builtin_roster().require(&culprit_portable_roster::engine_ids::MSSQL).unwrap(),
             ),
         )
         .unwrap();
@@ -84,7 +91,7 @@ async fn authenticated_task_investigation_reuses_pure_explanations_and_keeps_ori
         scan.identity = Some(database.clone());
         scan.sources.retain(|source| source.source.as_str() != coverage.source);
         scan.sources.push(SourceOutcome {
-            source: culprit_core::coverage::SourceId::parse(&coverage.source).expect("a valid source identifier"),
+            source: culprit_model::SourceId::parse(&coverage.source).expect("a valid source identifier"),
             state: coverage.state,
             reason: None,
         });
@@ -236,7 +243,7 @@ async fn task_analysis_rejects_wrong_dataset_subject_scope_and_independent_check
             }
             "shared-target" => {
                 source.target = CollectionTarget::Shared(SharedResourceIdentity {
-                    engine: culprit_core::engine_ids::MSSQL,
+                    engine: culprit_portable_roster::engine_ids::MSSQL,
                     kind: SharedResourceKind::Instance,
                     namespace: NativeIdentity::new("native-host"),
                     native: NativeIdentity::new("native-instance"),

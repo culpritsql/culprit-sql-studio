@@ -1,13 +1,14 @@
 //! Editable native page history is a retained snapshot, never a current integrity assessment or event feed.
 use super::{CollectionDescription, NativeReadContext, Result, SnapshotDataset};
-use crate::telemetry::MssqlDataset;
 use crate::telemetry::{CapturedOperationalRead, StateSnapshotDescription};
-use crate::{Observation, ObservationBody, SourceState, observation::DeclaredSample};
+use crate::{Observation, ObservationBody, observation::DeclaredSample};
+use culprit_model::coverage::SourceState;
 use culprit_mssql::suspect_pages::{READ, SuspectPageSample, SuspectPagesRead, SuspectPagesScope, validate_read};
+use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::CollectionStop;
 use culprit_protocol::{CapturedReadFields, CollectionDescriptionFields, ObservationFrame};
 
-pub use culprit_mssql::suspect_pages::CAPTURE_SOURCE as SUSPECT_PAGES_CAPTURE;
+use culprit_mssql::suspect_pages::CAPTURE_SOURCE as SUSPECT_PAGES_CAPTURE;
 
 pub fn suspect_page_observation(sample: SuspectPageSample) -> Observation {
     Observation::declared_sample(DeclaredSample::SuspectPages(Box::new(sample)))
@@ -101,7 +102,7 @@ pub fn suspect_page_context(source: &CollectionDescription) -> Result<NativeRead
     })
 }
 
-fn invalid() -> crate::Error {
+fn invalid() -> culprit_model::error::Error {
     CollectionStop::InvalidPage.error()
 }
 

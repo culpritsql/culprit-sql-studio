@@ -13,12 +13,12 @@ pub(crate) fn explain(snapshot: &Snapshot) -> Option<Vec<TableMemoryReport>> {
             RecordedOperationalRead::Unavailable { reason } => Ok(unavailable(reason)),
         },
         unavailable,
-        crate::message!("view.table_memory.invalid"),
+        culprit_model::message!("view.table_memory.invalid"),
         |shown, total| {
-            crate::message!(
+            culprit_model::message!(
                 "view.table_memory.presentation_limited",
-                shown = crate::format::digits(shown.to_string()),
-                total = crate::format::digits(total.to_string())
+                shown = culprit_model::i18n::MessageValue::Digits(shown.to_string()),
+                total = culprit_model::i18n::MessageValue::Digits(total.to_string())
             )
         },
     )

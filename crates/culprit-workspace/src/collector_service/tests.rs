@@ -6,17 +6,23 @@ use crate::{
 use culprit_auth::CredentialProfile;
 use culprit_auth_azure::{AzureProfile, IdentityConfig};
 use culprit_blob_azure::AzureBlobConfig;
-use culprit_core::{AuthKind, Environment};
+use culprit_model::error::Result;
+use culprit_model::{AuthKind, Environment};
+use culprit_protocol::{
+    CollectionBudget, OutboxLimits,
+    collector_fleet::{ActivityPolicy, MonitoringPolicy},
+};
 use culprit_store_adx::write::{AdxDeliveryConfig, AdxDeliveryTransport};
 
 pub(super) fn config(root: &Path) -> CollectorConfig {
     let workspace = root.join("workspace");
     Workspace::open_in(&workspace, std::sync::Arc::new(culprit_portable_roster::builtin_roster()))
-        .add_connection(NewConnection {
+        .connections()
+        .add(NewConnection {
             name: "fixture".into(),
             input: "Server=never-contact.invalid;Database=fixture;Authentication=Active Directory Default".into(),
             environment: Environment::Development,
-            engine: Some(culprit_core::engine_ids::MSSQL),
+            engine: Some(culprit_portable_roster::engine_ids::MSSQL),
             database: None,
             user: None,
             password: None,
@@ -34,7 +40,7 @@ pub(super) fn config(root: &Path) -> CollectorConfig {
         inventory: FleetInventory {
             targets: vec![FleetTarget {
                 id: "fixture".into(),
-                subject: culprit_core::telemetry::CollectionSubject::Database,
+                subject: culprit_protocol::CollectionSubject::Database,
                 connection: "fixture".into(),
                 shard: "alpha".into(),
                 admission_group: "pool".into(),
@@ -217,10 +223,11 @@ fn one_fleet_can_bind_azure_and_aws_sources_to_distinct_credential_profiles_offl
     let workspace =
         Workspace::open_in(&config.workspace, std::sync::Arc::new(culprit_portable_roster::builtin_roster()));
     workspace
-        .add_connection(NewConnection {
+        .connections()
+        .add(NewConnection {
             name: "rds".into(),
             input: "postgres://app@fixture.abc.eu-central-1.rds.amazonaws.com/shop".into(),
-            engine: Some(culprit_core::engine_ids::POSTGRES),
+            engine: Some(culprit_portable_roster::engine_ids::POSTGRES),
             auth: Some(AuthKind::AWS_IAM),
             ..Default::default()
         })
@@ -322,13 +329,13 @@ async fn collector_recovery_signs_s3_requests_with_ambient_keys_without_the_aws_
         tokio::task::spawn_blocking(move || {
             let mut socket = socket.into_std().unwrap();
             socket.set_nonblocking(false).unwrap();
-            let request = culprit_core::Secret::new(
+            let request = culprit_model::Secret::new(
                 http_fixture::request(&mut socket).unwrap_or_else(|_| panic!("could not capture the local S3 request")),
             );
             socket.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").unwrap();
             let request = std::str::from_utf8(request.expose_secret())
                 .unwrap_or_else(|_| panic!("local S3 request was not UTF-8"));
-            let normalized = culprit_core::Secret::new(request.to_ascii_lowercase());
+            let normalized = culprit_model::Secret::new(request.to_ascii_lowercase());
             assert!(
                 normalized.expose_secret().contains("authorization: aws4-hmac-sha256 credential=fixture-key/"),
                 "local S3 request lacked the fixture signing identity"
@@ -549,8 +556,8 @@ fn collector_runtime_credentials_and_synthesizer_are_set_once() {
 
     struct UnusedSynthesizer;
     impl Synthesizer for UnusedSynthesizer {
-        fn analyzer(&self) -> culprit_core::ComponentVersion {
-            culprit_core::ComponentVersion {
+        fn analyzer(&self) -> culprit_model::ComponentVersion {
+            culprit_model::ComponentVersion {
                 component: "test-analyzer".into(),
                 version: Some("1.0.0".into()),
                 revision: None,
@@ -571,7 +578,7 @@ fn collector_runtime_credentials_and_synthesizer_are_set_once() {
         .with_credentials(Arc::new(UnusedResolver))
         .err()
         .expect("second with_credentials call must be refused");
-    assert_eq!(second_creds.code, culprit_core::ErrorCode::InvalidInput);
+    assert_eq!(second_creds.code, culprit_model::error::ErrorCode::InvalidInput);
 
     let second_synth = CollectorRuntime::new(roster)
         .with_synthesizer(Arc::new(UnusedSynthesizer))
@@ -579,7 +586,7 @@ fn collector_runtime_credentials_and_synthesizer_are_set_once() {
         .with_synthesizer(Arc::new(UnusedSynthesizer))
         .err()
         .expect("second with_synthesizer call must be refused");
-    assert_eq!(second_synth.code, culprit_core::ErrorCode::InvalidInput);
+    assert_eq!(second_synth.code, culprit_model::error::ErrorCode::InvalidInput);
 }
 
 mod profile_resolution;

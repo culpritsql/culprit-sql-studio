@@ -1,9 +1,13 @@
 //! Publish the scope actually observed for the selected SQL Server replication families.
+
+use culprit_mssql::replication::MSSQL_REPLICATION_STATE_SOURCE;
+
 use crate::{
-    Result,
     read_adapter::{BoundFrozenReader, FrozenObservation, FrozenSource},
     telemetry::*,
 };
+use culprit_model::error::Result;
+use culprit_model::time::SourceContinuity;
 use culprit_mssql::{replication::ReplicationFrame, row::invalid_data};
 pub fn bind_replication_frame(frame: ReplicationFrame) -> Result<FrozenObservation> {
     let context = frame.context;

@@ -1,4 +1,10 @@
 use super::*;
+use culprit_model::coverage::SourceState;
+use culprit_mssql::resources::processor::{
+    MAX_MSSQL_CPU_POOLS, MSSQL_CPU_HISTORY_SOURCE, MSSQL_CPU_POOLS_SOURCE, MssqlCpuHistoryPoint, MssqlCpuPoolPoint,
+};
+use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_protocol::{CollectionStatus, CollectionSubject, SourceShutdown};
 #[tokio::test]
 #[ignore = "requires the positively nonce-owned SQL Server provider fixture and private receipt directory"]
 async fn owned_cpu_factory_retains_complete_native_pool_totals_and_truthful_retained_ring_availability() {
@@ -44,7 +50,7 @@ async fn capture_original_profile() {
         let culprit_core::ObservationBody::CounterSet(sample) = &row.body else { panic!() };
         let point = MssqlCpuPoolPoint::from_original(sample, &context).unwrap();
         assert!(point.total_ms().is_some());
-        assert!(sample.counters.iter().all(|counter| counter.reset == culprit_core::ResetMarker::Unknown));
+        assert!(sample.counters.iter().all(|counter| counter.reset == culprit_model::time::ResetMarker::Unknown));
     }
     let history = header.sources.iter().find(|coverage| coverage.source == MSSQL_CPU_HISTORY_SOURCE).unwrap();
     assert!(matches!(history.state, SourceState::Collected | SourceState::Empty));

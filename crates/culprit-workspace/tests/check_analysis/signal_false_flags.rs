@@ -1,11 +1,14 @@
 //! Signals that used to raise false flags, through the whole pipeline: each test is one claim a finding made that the
 //! engine's numbers didn't support, and what Culprit says now.
 
-use culprit_core::{
-    ColumnInfo, ConstraintIssue, ConstraintKind, FileIo, FileKind, Finding, IndexContention, Pressure, QueryCosts,
-    Replica, ReplicaRole, Report, Setting, Severity, Signal, SignalScope, SignalUnit, SnapshotDraft as Snapshot,
-    TableStorage, WaitStat,
+use culprit_core::{Finding, Pressure, QueryCosts, Report, SnapshotDraft as Snapshot, TableStorage, WaitStat};
+use culprit_model::{
+    FileKind, Severity,
+    catalog::{ColumnInfo, ConstraintIssue, ConstraintKind, Setting},
+    resources::{FileIo, Replica, ReplicaRole, Signal, SignalUnit},
+    waits::SignalScope,
 };
+use culprit_mssql::catalog::index_operations::contention::IndexContention;
 
 const MB: f64 = 1024.0 * 1024.0;
 const GB: f64 = 1024.0 * MB;
@@ -55,7 +58,7 @@ fn replica(name: &str, role: ReplicaRole, state: &str) -> Replica {
 }
 
 /// A replica in a condition its provider established, said from the catalog.
-fn stood(name: &str, role: ReplicaRole, condition: culprit_core::ReplicaCondition) -> Replica {
+fn stood(name: &str, role: ReplicaRole, condition: culprit_model::resources::ReplicaCondition) -> Replica {
     Replica { condition, ..Replica::new(name, role) }
 }
 
@@ -90,11 +93,12 @@ fn a_caught_up_standby_of_a_quiet_primary_is_not_behind() {
 // A log-shipping standby (restore_command, no primary_conninfo) has no WAL receiver by design: not "stopped".
 #[test]
 fn a_standby_restoring_from_an_archive_is_not_stopped() {
-    let shipping = stood("this server", ReplicaRole::ThisServer, culprit_core::ReplicaCondition::RestoringFromArchive);
+    let shipping =
+        stood("this server", ReplicaRole::ThisServer, culprit_model::resources::ReplicaCondition::RestoringFromArchive);
     assert!(of(&replicas("postgres-demo", vec![shipping]), "replica-lag").is_empty());
     let r = replicas(
         "postgres-demo",
-        vec![stood("this server", ReplicaRole::ThisServer, culprit_core::ReplicaCondition::NotReceiving)],
+        vec![stood("this server", ReplicaRole::ThisServer, culprit_model::resources::ReplicaCondition::NotReceiving)],
     );
     let f = of(&r, "replica-lag");
     assert_eq!(f[0].severity, Severity::High);
@@ -110,7 +114,7 @@ fn a_replica_delayed_by_design_is_judged_on_the_lag_beyond_its_delay() {
     let delayed = |lag: f64| Replica {
         lag_seconds: Some(lag),
         delay_seconds: Some(3_600.0),
-        ..stood("from 10.0.0.5", ReplicaRole::ThisServer, culprit_core::ReplicaCondition::Replicating)
+        ..stood("from 10.0.0.5", ReplicaRole::ThisServer, culprit_model::resources::ReplicaCondition::Replicating)
     };
     assert!(of(&replicas("mysql-demo", vec![delayed(20.0)]), "replica-lag").is_empty());
     let r = replicas("mysql-demo", vec![delayed(700.0)]);
@@ -128,8 +132,11 @@ fn stopped_threads_without_a_recorded_error_do_not_establish_intent_or_promotion
     for read_only in ["ON", "OFF"] {
         let mut snapshot = fixture("mysql-demo");
         set(&mut snapshot, "read_only", read_only);
-        pressure(&mut snapshot).replicas =
-            vec![stood("from 10.0.0.5", ReplicaRole::ThisServer, culprit_core::ReplicaCondition::ThreadsStopped)];
+        pressure(&mut snapshot).replicas = vec![stood(
+            "from 10.0.0.5",
+            ReplicaRole::ThisServer,
+            culprit_model::resources::ReplicaCondition::ThreadsStopped,
+        )];
         let report = {
             let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
@@ -139,7 +146,7 @@ fn stopped_threads_without_a_recorded_error_do_not_establish_intent_or_promotion
         assert_eq!(findings.len(), 1);
         let finding = findings[0];
         assert_eq!(finding.severity, Severity::Low);
-        assert_eq!(finding.actionability, culprit_core::Actionability::Information);
+        assert_eq!(finding.actionability, culprit_model::finding::Actionability::Information);
         assert_eq!(finding.title, "Replication threads are stopped; their intent is unknown");
         assert_eq!(
             finding.summary,
@@ -156,7 +163,7 @@ fn stopped_threads_without_a_recorded_error_do_not_establish_intent_or_promotion
 #[test]
 fn an_explicit_native_error_remains_separate_from_an_unknown_intent_stop() {
     let failed = Replica {
-        condition: culprit_core::ReplicaCondition::Stopped,
+        condition: culprit_model::resources::ReplicaCondition::Stopped,
         error: Some("1045 access denied".into()),
         ..replica("channel-1", ReplicaRole::ThisServer, "stopped (receiver error)")
     };
@@ -164,7 +171,7 @@ fn an_explicit_native_error_remains_separate_from_an_unknown_intent_stop() {
     let finding = of(&report, "replica-lag")[0];
     assert_eq!(finding.severity, Severity::High);
     assert!(finding.summary.contains("The last error was 1045 access denied."));
-    assert_ne!(finding.actionability, culprit_core::Actionability::Information);
+    assert_ne!(finding.actionability, culprit_model::finding::Actionability::Information);
     assert!(finding.fix.as_ref().unwrap().sql.is_none());
 }
 
@@ -172,8 +179,11 @@ fn an_explicit_native_error_remains_separate_from_an_unknown_intent_stop() {
 fn unqualified_state_text_and_an_idle_group_recovery_channel_do_not_gain_stop_intent() {
     let unqualified = replica("channel-1", ReplicaRole::ThisServer, "No/No");
     assert!(of(&replicas("mysql-demo", vec![unqualified]), "replica-lag").is_empty());
-    let gr =
-        stood("group_replication_recovery (from )", ReplicaRole::ThisServer, culprit_core::ReplicaCondition::Stopped);
+    let gr = stood(
+        "group_replication_recovery (from )",
+        ReplicaRole::ThisServer,
+        culprit_model::resources::ReplicaCondition::Stopped,
+    );
     assert!(of(&replicas("mysql-demo", vec![gr]), "replica-lag").is_empty());
 }
 
@@ -185,7 +195,7 @@ fn slot(name: &str, kind: &str, kept: f64) -> Replica {
         logical: Some(kind == "logical"),
         lag_bytes: Some(kept),
         wal_status: Some("extended".into()),
-        ..stood(name, ReplicaRole::Slot, culprit_core::ReplicaCondition::SlotInactive)
+        ..stood(name, ReplicaRole::Slot, culprit_model::resources::ReplicaCondition::SlotInactive)
     }
 }
 
@@ -195,7 +205,7 @@ fn an_inactive_slot_retains_context_without_authorizing_a_mutation_or_proving_di
     let f = of(&r, "replica-lag")[0];
     assert_eq!(f.title, "Logical slot fivetran_slot is inactive; its WAL position distance is 12.0 GB");
     assert_eq!(f.severity, Severity::Low, "a large position distance does not establish disk pressure");
-    assert_eq!(f.actionability, culprit_core::Actionability::Information);
+    assert_eq!(f.actionability, culprit_model::finding::Actionability::Information);
     assert!(f.summary.contains("max_slot_wal_keep_size is -1"));
     assert_eq!(
         super::granted_fix(&r.snapshot.server.engine, f).as_deref(),
@@ -208,7 +218,7 @@ fn an_inactive_slot_retains_context_without_authorizing_a_mutation_or_proving_di
     let r = replicas("postgres-demo", vec![capped]);
     let f = of(&r, "replica-lag")[0];
     assert_eq!(f.severity, Severity::Low);
-    assert_eq!(f.actionability, culprit_core::Actionability::Information);
+    assert_eq!(f.actionability, culprit_model::finding::Actionability::Information);
     assert!(!f.summary.contains("the disk is safe") && !f.summary.contains("until the disk fills"), "{}", f.summary);
     assert_eq!(
         super::granted_fix(&r.snapshot.server.engine, f).as_deref(),
@@ -237,13 +247,15 @@ fn an_inactive_slot_retains_context_without_authorizing_a_mutation_or_proving_di
     let report = replicas("postgres-demo", vec![unreserved]);
     let finding = of(&report, "replica-lag")[0];
     assert_eq!(finding.severity, Severity::Medium);
-    assert_eq!(finding.actionability, culprit_core::Actionability::NeedsAttention);
+    assert_eq!(finding.actionability, culprit_model::finding::Actionability::NeedsAttention);
     assert!(super::granted_fix(&report.snapshot.server.engine, finding).unwrap().starts_with("SELECT "));
 }
 
 #[test]
 fn unverified_or_active_slots_cannot_establish_an_inactive_or_abandoned_consumer() {
-    for condition in [culprit_core::ReplicaCondition::Reported, culprit_core::ReplicaCondition::SlotActive] {
+    for condition in
+        [culprit_model::resources::ReplicaCondition::Reported, culprit_model::resources::ReplicaCondition::SlotActive]
+    {
         let current = Replica { condition, ..slot("unverified-or-active-slot", "logical", 12.0 * GB) };
         assert!(of(&replicas("postgres-demo", vec![current]), "replica-lag").is_empty());
     }
@@ -254,7 +266,7 @@ fn a_native_lost_slot_remains_unusable_with_unknown_activity_and_without_a_large
     for kind in ["logical", "physical"] {
         for distance in [None, Some(0.0), Some(0.5 * GB)] {
             let lost = Replica {
-                condition: culprit_core::ReplicaCondition::Reported,
+                condition: culprit_model::resources::ReplicaCondition::Reported,
                 wal_status: Some("lost".into()),
                 lag_bytes: distance,
                 logical: Some(kind == "logical"),
@@ -265,7 +277,7 @@ fn a_native_lost_slot_remains_unusable_with_unknown_activity_and_without_a_large
             assert_eq!(findings.len(), 1);
             let finding = findings[0];
             assert_eq!(finding.severity, Severity::Medium);
-            assert_eq!(finding.actionability, culprit_core::Actionability::NeedsAttention);
+            assert_eq!(finding.actionability, culprit_model::finding::Actionability::NeedsAttention);
             assert_eq!(finding.title, "Replication slot lost-slot is no longer usable");
             assert!(finding.summary.contains("PostgreSQL reports wal_status=lost"));
             assert!(
@@ -365,7 +377,7 @@ fn server_wide_connection_counts_say_the_server_and_a_pools_are_not_graded() {
         let server = &mut s.server;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&server.engine)).unwrap();
         let owner = roster.require(&server.engine).unwrap();
-        server.set_platform_in(Some(culprit_core::Platform::AzureSqlDatabase), owner).unwrap()
+        server.set_platform_in(Some(culprit_model::platform::Platform::AzureSqlDatabase), owner).unwrap()
     });
     assert!(of(&r, "connection-churn").is_empty());
     // MySQL: a thread cache already this big isn't made smaller; on RDS the platform's control, not SQL.
@@ -376,7 +388,7 @@ fn server_wide_connection_counts_say_the_server_and_a_pools_are_not_graded() {
         let server = &mut s.server;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&server.engine)).unwrap();
         let owner = roster.require(&server.engine).unwrap();
-        server.set_platform_in(Some(culprit_core::Platform::AmazonRds), owner).unwrap()
+        server.set_platform_in(Some(culprit_model::platform::Platform::AmazonRds), owner).unwrap()
     });
     let fix = of(&r, "connection-churn")[0].fix.clone().unwrap();
     assert!(fix.sql.is_none() && fix.summary.contains("DB parameter group"), "{}", fix.summary);
@@ -497,7 +509,7 @@ fn hot_rows_are_one_finding_per_table() {
     );
     assert_eq!(
         hot[0].actionability,
-        culprit_core::Actionability::Information,
+        culprit_model::finding::Actionability::Information,
         "undated cumulative totals are not current contention"
     );
 }
@@ -603,7 +615,7 @@ fn a_not_valid_check_is_about_the_data_unless_the_planner_reads_it() {
 
 fn file(name: &str, db: &str, kind: FileKind, reads: (f64, f64, f64), writes: (f64, f64)) -> FileIo {
     FileIo {
-        context: culprit_core::FileIoContext::STORAGE,
+        context: culprit_model::resources::FileIoContext::STORAGE,
         name: name.into(),
         name_token: Some(super::fixture_file_token(name)),
         kind,
@@ -614,7 +626,7 @@ fn file(name: &str, db: &str, kind: FileKind, reads: (f64, f64, f64), writes: (f
         writes: writes.0,
         write_ms: Some(writes.1),
         write_bytes: None,
-        scope: Some(culprit_core::FileScope::Database),
+        scope: Some(culprit_model::resources::FileScope::Database),
         stats_reset: None,
         queued_read_ms: None,
         queued_write_ms: None,
@@ -629,8 +641,8 @@ fn storage_latency_is_weighted_per_kind_and_tempdbs_log_holds_no_commit() {
     let mut s = fixture("mssql-demo");
     let database = s.server.database.clone();
     let mut temporary_log = file("templog", "tempdb", FileKind::Log, (0.0, 0.0, 0.0), (50_000.0, 2_000_000.0));
-    temporary_log.context.write = culprit_core::IoAccounting::NonDurableLog;
-    temporary_log.scope = Some(culprit_core::FileScope::Server);
+    temporary_log.context.write = culprit_model::resources::IoAccounting::NonDurableLog;
+    temporary_log.scope = Some(culprit_model::resources::FileScope::Server);
     pressure(&mut s).files = vec![
         // Shared tempdb log work is retained, but does not establish durable commit or storage latency.
         temporary_log,
@@ -639,6 +651,10 @@ fn storage_latency_is_weighted_per_kind_and_tempdbs_log_holds_no_commit() {
         file("shop", &database, FileKind::Data, (100_000.0, 200_000.0, 100_000.0 * 8_192.0), (0.0, 0.0)),
         file("shop_archive", &database, FileKind::Data, (2_000.0, 600_000.0, 2_000.0 * MB), (0.0, 0.0)),
     ];
+    s.redaction_stamps = Some(culprit_model::resources::StorageIdentities::fixture_stamps(
+        &s.server.database,
+        &s.pressure.as_ref().unwrap().files,
+    ));
     let r = {
         let snapshot = s.clone();
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
@@ -655,15 +671,22 @@ fn storage_latency_is_weighted_per_kind_and_tempdbs_log_holds_no_commit() {
     assert_eq!(log.facts.storage_files.len(), 1);
     assert_eq!(log.facts.storage_files[0].name, "shop_log");
     assert_eq!(log.facts.storage_files[0].database.as_deref(), Some(database.as_str()));
-    assert_eq!(log.facts.storage_files[0].context.write, culprit_core::IoAccounting::StorageOperation);
-    assert_eq!(log.metrics.iter().find(|metric| metric.unit == culprit_core::Unit::Ms).unwrap().value, 12.0);
+    assert_eq!(log.facts.storage_files[0].context.write, culprit_model::resources::IoAccounting::StorageOperation);
+    assert_eq!(log.metrics.iter().find(|metric| metric.unit == culprit_model::Unit::Ms).unwrap().value, 12.0);
     assert!(log.queries.is_empty(), "native log averages do not identify an issuing query");
     assert!(log.impact.db_time_share.is_none(), "a log average does not establish a share of query elapsed time");
-    assert_eq!(r.snapshot.pressure.as_ref().unwrap().files[0].context.write, culprit_core::IoAccounting::NonDurableLog);
-    assert_eq!(r.snapshot.pressure.as_ref().unwrap().files[0].scope, Some(culprit_core::FileScope::Server));
+    assert_eq!(
+        r.snapshot.pressure.as_ref().unwrap().files[0].context.write,
+        culprit_model::resources::IoAccounting::NonDurableLog
+    );
+    assert_eq!(r.snapshot.pressure.as_ref().unwrap().files[0].scope, Some(culprit_model::resources::FileScope::Server));
     // Large requests remain a Low recorded observation, without identifying a backup or an issuing query.
     pressure(&mut s).files =
         vec![file("shop_archive", &database, FileKind::Data, (2_000.0, 600_000.0, 2_000.0 * MB), (0.0, 0.0))];
+    s.redaction_stamps = Some(culprit_model::resources::StorageIdentities::fixture_stamps(
+        &s.server.database,
+        &s.pressure.as_ref().unwrap().files,
+    ));
     let r = {
         let snapshot = s.clone();
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
@@ -681,7 +704,7 @@ fn storage_latency_is_weighted_per_kind_and_tempdbs_log_holds_no_commit() {
         let server = &mut s.server;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&server.engine)).unwrap();
         let owner = roster.require(&server.engine).unwrap();
-        server.set_platform_in(Some(culprit_core::Platform::AzureSqlManagedInstance), owner).unwrap()
+        server.set_platform_in(Some(culprit_model::platform::Platform::AzureSqlManagedInstance), owner).unwrap()
     };
     assert!(
         of(
@@ -923,7 +946,7 @@ fn an_explicit_recompile_hint_is_the_planning_time_fix() {
     super::record_compilation_policy(&s.server.engine, query);
     assert_eq!(query.recompile_on_execution, Some(true));
     let c = query.costs.as_mut().unwrap();
-    c.compile_history = Some(culprit_core::signals::CompileHistory {
+    c.compile_history = Some(culprit_mssql::query_store::compilation::CompileHistory {
         count: 300.0,
         total_ms: 6900.0,
         within_window: true,
@@ -1035,7 +1058,7 @@ fn counts_since_the_start_rise_only_on_a_measured_rate() {
     for check in ["hot-rows", "last-page-insert"] {
         let f = of(&r, check)[0];
         assert_eq!(f.severity, Severity::Low, "{check}");
-        assert_eq!(f.actionability, culprit_core::Actionability::Information, "{check}");
+        assert_eq!(f.actionability, culprit_model::finding::Actionability::Information, "{check}");
     }
     // Twelve hours of counting: 15 minutes of waiting is 30 a day.
     s.server.started_at = Some("2026-10-11T00:13:03Z".into());
@@ -1045,12 +1068,12 @@ fn counts_since_the_start_rise_only_on_a_measured_rate() {
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };
-    assert_eq!(of(&r, "hot-rows")[0].actionability, culprit_core::Actionability::Information);
-    assert_eq!(of(&r, "last-page-insert")[0].actionability, culprit_core::Actionability::Information);
+    assert_eq!(of(&r, "hot-rows")[0].actionability, culprit_model::finding::Actionability::Information);
+    assert_eq!(of(&r, "last-page-insert")[0].actionability, culprit_model::finding::Actionability::Information);
     // Only explicitly observed native reset evidence establishes twelve hours of counting.
     for index in &mut s.indexes {
         if let Some(counts) = &mut index.contention {
-            counts.reset = culprit_core::ResetMarker::At("2026-10-11T00:13:03Z".into());
+            counts.reset = culprit_model::time::ResetMarker::At("2026-10-11T00:13:03Z".into());
         }
     }
     let r = {
@@ -1256,7 +1279,7 @@ fn overlapping_lock_totals_keep_each_query_without_a_native_episode() {
             locks.iter().find(|f| f.id.as_str() == format!("lock-time:{id}")).expect("each query retains its evidence");
         assert_eq!(finding.queries.iter().map(|q| q.id.as_str()).collect::<Vec<_>>(), vec![id]);
         assert_eq!(finding.facts.lock_wait.as_ref().unwrap().ms, ms);
-        assert!(finding.metrics.iter().all(|metric| metric.unit != culprit_core::Unit::Ratio));
+        assert!(finding.metrics.iter().all(|metric| metric.unit != culprit_model::Unit::Ratio));
         assert!(
             super::granted_fix(&report.snapshot.server.engine, finding)
                 .is_none_or(|sql| !sql.contains("READ_COMMITTED_SNAPSHOT"))
@@ -1291,14 +1314,14 @@ fn jit_finding(setup: impl FnOnce(&mut Snapshot)) -> Finding {
     .clone()
 }
 
-fn jit(setup: impl FnOnce(&mut Snapshot)) -> culprit_core::Fix {
+fn jit(setup: impl FnOnce(&mut Snapshot)) -> culprit_model::Fix {
     jit_finding(setup).base.fix.unwrap()
 }
 
 #[test]
 fn jit_advice_raises_the_current_threshold_where_the_server_is_configured() {
-    let statement = |fix: &culprit_core::Fix| {
-        super::granted_suggested(&culprit_core::engine_ids::POSTGRES, fix.sql.as_ref()).unwrap()
+    let statement = |fix: &culprit_model::Fix| {
+        super::granted_suggested(&culprit_portable_roster::engine_ids::POSTGRES, fix.sql.as_ref()).unwrap()
     };
     // With no captured threshold, a default is no evidence of the application's current setting.
     let unknown = jit(|_| {});
@@ -1317,7 +1340,7 @@ fn jit_advice_raises_the_current_threshold_where_the_server_is_configured() {
             let server = &mut s.server;
             let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&server.engine)).unwrap();
             let owner = roster.require(&server.engine).unwrap();
-            server.set_platform_in(Some(culprit_core::Platform::AmazonRds), owner).unwrap()
+            server.set_platform_in(Some(culprit_model::platform::Platform::AmazonRds), owner).unwrap()
         };
         set(s, "jit_above_cost", "100000");
     });
@@ -1680,11 +1703,11 @@ fn an_escalation_lists_the_writes_to_its_own_table() {
     let plan = through.plan.as_mut().expect("the demo's plan reading order_items");
     let new_root = plan.nodes().into_iter().map(|node| node.id).max().unwrap() + 1;
     crate::check_analysis::plan_fixture::edit(plan, |plan| {
-        plan.root = culprit_core::PlanNode {
+        plan.root = culprit_model::plan::PlanNode {
             id: new_root,
             names: Default::default(),
             op: "Clustered Index Update".into(),
-            kind: culprit_core::NodeKind::Modify,
+            kind: culprit_model::plan::NodeKind::Modify,
             object: Some("[culprit_demo].[shop].[orders]".into()),
             index: Some("pk_orders".into()),
             children: vec![plan.root.clone()],

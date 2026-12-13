@@ -3,12 +3,17 @@ use super::{
     DatabaseIdentity, NativeActivityIdentity, NativeIdentity, SourcePartition, StateSourceCoverage, TelemetryRecord,
     focus, snapshot, source,
 };
-use crate::telemetry::MssqlCurrentRequestWorkObservation;
-use crate::telemetry::{
-    CachedStatementContext, CachedStatementIdentity, MssqlCurrentPlanUnavailable, MssqlCurrentRequestPlan,
-    MssqlCurrentRequestWork, StatementOrigin, mssql_request_statement_identity, mssql_request_work_fits_source,
-    mssql_request_work_observation,
+use crate::telemetry::{mssql_request_work_fits_source, mssql_request_work_observation};
+use culprit_model::workload::StatementOrigin;
+use culprit_mssql::request_work::original::MssqlCurrentRequestWorkObservation;
+use culprit_mssql::{
+    plan_cache::runtime::CachedStatementContext,
+    request_work::{
+        MssqlCurrentPlanUnavailable, mssql_request_statement_identity,
+        original::{MssqlCurrentRequestPlan, MssqlCurrentRequestWork},
+    },
 };
+use culprit_mssql_portable::reports::statements::CachedStatementIdentity;
 
 fn mssql_row(input: &CurrentRequestWorkSnapshot) -> &MssqlCurrentRequestWorkObservation {
     match &input.observations[0].body {
@@ -34,14 +39,15 @@ fn edit_mssql_row(input: &mut CurrentRequestWorkSnapshot, f: impl FnOnce(&mut Ms
 }
 
 pub(in crate::telemetry) fn input() -> CurrentRequestWorkSnapshot {
-    let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MSSQL]).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
     let mut input = snapshot();
     input.profile = CurrentRequestWorkProfile::MssqlRequest;
     input.source = crate::source_id::MSSQL_CURRENT_REQUEST_WORK.into();
     input.context.target =
-        DatabaseIdentity::server(crate::engine_ids::MSSQL, "sample", "owned.invalid", 1433, None).into();
+        DatabaseIdentity::server(culprit_portable_roster::engine_ids::MSSQL, "sample", "owned.invalid", 1433, None)
+            .into();
     let SourcePartition::InstanceLocal { member: Some(member), .. } = &mut input.context.partition else { panic!() };
-    member.engine = crate::engine_ids::MSSQL;
+    member.engine = culprit_portable_roster::engine_ids::MSSQL;
     input.coverage = StateSourceCoverage::collected(input.source.clone(), 1);
     let point = MssqlCurrentRequestWorkObservation {
         observed_at: "2020-01-01T12:00:00.5Z".into(),
@@ -53,9 +59,9 @@ pub(in crate::telemetry) fn input() -> CurrentRequestWorkSnapshot {
         database: "sample".into(),
         scope: ActivityScopeBasis::RequestDatabase,
         statement_identity: mssql_request_statement_identity("AABB", 0, -1, 7).unwrap(),
-        statement: crate::telemetry::DefinitionPayload::sql_with_grammar(
+        statement: culprit_model::plan::DefinitionPayload::sql_with_grammar(
             "SELECT value FROM sample.items",
-            crate::test_support::engine(&roster, &crate::engine_ids::MSSQL).grammar(),
+            crate::test_support::engine(&roster, &culprit_portable_roster::engine_ids::MSSQL).grammar(),
         ),
         work: Box::new(MssqlCurrentRequestWork {
             native_database_id: 7,
@@ -133,7 +139,7 @@ fn native_request_work_profile_accepts_only_original_request_database_locators_w
 
 #[test]
 fn selected_cache_payload_keeps_both_payload_owners_and_requires_ordered_request_cache_endpoints() {
-    let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MSSQL]).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
     let mut input = input();
     edit_mssql_row(&mut input, |row| {
         row.work.request_plan =
@@ -159,7 +165,7 @@ fn selected_cache_payload_keeps_both_payload_owners_and_requires_ordered_request
             }),
             plan: crate::telemetry::plan_in(
                 r#"<ShowPlanXML><BatchSequence><Batch><Statements><StmtSimple StatementText="SELECT 1"/></Statements></Batch></BatchSequence></ShowPlanXML>"#,
-                crate::test_support::engine(&roster, &crate::engine_ids::MSSQL).plan_policy(),
+                crate::test_support::engine(&roster, &culprit_portable_roster::engine_ids::MSSQL).plan_policy(),
             ),
         };
     });

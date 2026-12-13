@@ -7,21 +7,29 @@ use super::{
     StateSnapshotDescription, StateSourceCoverage, TelemetryRecord, WaitResourceKind, actor, analyze_diagnostic_focus,
     digest, focus_frame, frame, observe,
 };
-use crate::telemetry::MssqlDataset;
 use crate::telemetry::{
-    ActivityFrameEvidence, ActivityFrameRow, DiagnosticAttemptReceipt, DiagnosticFocus, DiagnosticInvestigationEvent,
+    ActivityFrameEvidence, ActivityFrameRow, DiagnosticFocus, DiagnosticInvestigationEvent,
     DiagnosticInvestigationOutcome, DiagnosticPageWriterRow, DiagnosticReport, DiagnosticRevision, FocusedRecipeKind,
-    MAX_DIAGNOSTIC_INPUTS, MAX_PAGE_WAIT_WRITER_CANDIDATES, MappedPageTarget, MssqlPageWriteAccess,
-    MssqlPageWritePlanProof, PageHeaderFacts, PageTargetIdentityBasis, PageTargetScope, PageWaitAddress,
-    PageWaitObject, PageWaitRecheck, PageWaitTargetKind, PageWaitWriterCandidate, PageWaitWriterFocus,
-    PageWaitWriterObservation, PageWriteOperation, PageWriterRelation, PageWriterTargetState, RecipeSelector,
+    MAX_DIAGNOSTIC_INPUTS, PageWaitWriterCandidate, PageWaitWriterFocus, PageWaitWriterObservation, RecipeSelector,
     analyze_diagnostic_page_writers, plan_page_wait_writer_focus, supports_page_wait_writers,
 };
-use crate::telemetry::{
-    ActivityWaitFocus, ActivityWaitOwner, DiagnosticFocusPlan, DiagnosticFocusRow, DiagnosticFocusUpdate,
-};
+use crate::telemetry::{ActivityWaitFocus, DiagnosticFocusPlan, DiagnosticFocusRow, DiagnosticFocusUpdate};
 use culprit_model::{SharedResourceIdentity, SharedResourceKind};
+use culprit_mssql::request_work::page_waits::{MappedPageTarget, PageTargetScope};
+use culprit_mssql::request_work::page_waits::{
+    PageWaitAddress, PageWaitRecheck,
+    writers::{
+        MAX_PAGE_WAIT_WRITER_CANDIDATES, MssqlPageWriteAccess, MssqlPageWritePlanProof, PageWriteOperation,
+        PageWriterRelation, PageWriterTargetState,
+    },
+};
+use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_mssql_portable::reports::page_waits::{
+    PageHeaderFacts, PageTargetIdentityBasis, PageWaitObject, PageWaitTargetKind,
+};
+use culprit_protocol::ActivityWaitOwner;
 use culprit_protocol::SourceWorkState;
+use culprit_protocol::collector_fleet::DiagnosticAttemptReceipt;
 
 type Baseline = (CollectionDescription, DiagnosticCaptureRef, Vec<(DiagnosticEvidenceRef, ActivityObservation)>);
 
@@ -60,7 +68,7 @@ fn scenario_with_role(peers: usize, role: Option<bool>) -> Scenario {
     let mut baseline = frame(1, rows.collect(), true);
     baseline.0.partition = SourcePartition::InstanceLocal {
         member: Some(SharedResourceIdentity {
-            engine: crate::engine_ids::MSSQL,
+            engine: culprit_portable_roster::engine_ids::MSSQL,
             kind: SharedResourceKind::Instance,
             namespace: NativeIdentity::new("fixture-host"),
             native: NativeIdentity::new("fixture-instance"),
@@ -205,7 +213,7 @@ fn writer_read(
     complete: bool,
 ) -> (CollectionDescription, DiagnosticCaptureRef, DiagnosticEvidenceRef, crate::Observation) {
     let roster = culprit_portable_roster::builtin_roster();
-    let mssql = crate::test_support::engine(&roster, &crate::engine_ids::MSSQL);
+    let mssql = crate::test_support::engine(&roster, &culprit_portable_roster::engine_ids::MSSQL);
     let focus = writer_focus(scenario);
     let mut page = scenario.page.clone();
     page.observed_from = "2020-01-01T00:03:00Z".into();
@@ -233,7 +241,7 @@ fn writer_read(
                     request: current.then(|| {
                         let mut request = row.1.clone();
                         request.command = Some("SELECT".into());
-                        request.statement = crate::telemetry::DefinitionPayload::sql_with_grammar(
+                        request.statement = culprit_model::plan::DefinitionPayload::sql_with_grammar(
                             "SELECT value FROM dbo.orders",
                             mssql.grammar(),
                         );
@@ -318,7 +326,9 @@ fn a_mapped_rowstore_page_advances_the_same_incident_to_a_bounded_original_write
         DiagnosticFocus::Mssql(crate::telemetry::MssqlDiagnosticFocus::PageWaitWriters { focus: Box::new(focus) });
     assert_eq!(
         question.selector(),
-        RecipeSelector::Focused(FocusedRecipeKind::Mssql(crate::telemetry::MssqlFocusedRecipeKind::PageWaitWriters))
+        RecipeSelector::Focused(FocusedRecipeKind::Mssql(
+            culprit_mssql_portable::capture::MssqlFocusedRecipeKind::PageWaitWriters
+        ))
     );
     assert_eq!(question.references().count(), MAX_PAGE_WAIT_WRITER_CANDIDATES + 1);
 }
@@ -583,9 +593,9 @@ fn a_bound_object_writer_plan_explains_the_original_incident_without_becoming_a_
     };
     let candidate = &mut point.candidates[1];
     candidate.request.as_mut().unwrap().command = Some("INSERT".into());
-    candidate.request.as_mut().unwrap().statement = crate::telemetry::DefinitionPayload::sql_with_grammar(
+    candidate.request.as_mut().unwrap().statement = culprit_model::plan::DefinitionPayload::sql_with_grammar(
         "INSERT INTO dbo.orders VALUES (9264)",
-        crate::test_support::engine(&roster, &crate::engine_ids::MSSQL).grammar(),
+        crate::test_support::engine(&roster, &culprit_portable_roster::engine_ids::MSSQL).grammar(),
     );
     candidate.relation = PageWriterRelation::TargetObjectWrite;
     candidate.binding = Some(
@@ -626,7 +636,7 @@ fn a_bound_object_writer_plan_explains_the_original_incident_without_becoming_a_
 
 #[test]
 fn oversized_context_roles_are_rejected_even_when_the_distinct_total_fits_the_input_policy() {
-    let scenario = scenario(crate::page_wait_report::MAX_PAGE_WAIT_BLOCKING_CONTEXTS + 1);
+    let scenario = scenario(culprit_mssql::page_wait_blocking::MAX_PAGE_WAIT_BLOCKING_CONTEXTS + 1);
     let (source, _, reference, row) = writer_read(&scenario, PageWriterTargetState::CurrentMapped, true);
     let SourceObservation::Snapshot {
         header: None,

@@ -42,7 +42,7 @@ pub fn append(
         roster,
     )?;
     for limitation in entry.limitations {
-        push_once(&mut explanation.limitations, limitation.explanation);
+        explanation.add_limitation(limitation.explanation.into_message());
     }
     if let Some(proof) = input_proof
         && !crate::telemetry::retained_relational_inputs_match(proof, original.source(), native)
@@ -65,7 +65,8 @@ pub fn append(
                     proof.bindings.iter().any(|binding| {
                         binding.node_id == node.id
                             && node.facts().relational_input == Some(binding.input)
-                            && binding.input.qualified_kind() != crate::plan_facts::RelationalInputKind::Unknown
+                            && binding.input.qualified_kind()
+                                != culprit_model::plan::facts::RelationalInputKind::Unknown
                     })
                 })
                 .map(|node| node.id)
@@ -106,23 +107,17 @@ pub fn append(
 
     let all_items = plan.insights.as_ref().map(|insights| insights.items.as_slice()).unwrap_or(&[]);
     let rendered =
-        explain_relational_and_parameter_insights(all_items, &qualified_relational, parameter_mechanism.as_ref());
+        explain_relational_and_parameter_insights(all_items, &qualified_relational, parameter_mechanism.as_ref())
+            .ok_or_else(|| locate_error!(invalid()))?;
     if let Some(mechanism) = rendered.mechanism {
         explanation.mechanism = Some(mechanism);
     }
     if let Some(action) = rendered.action {
         explanation.action = Some(action);
     }
-    explanation.action_message = rendered.action_message;
     if let Some(verify) = rendered.verify {
         explanation.verify = Some(verify);
     }
-    push_once(&mut explanation.limitations, rendered.execution_limit);
+    explanation.add_limitation(rendered.execution_limit);
     Ok(())
-}
-
-fn push_once(values: &mut Vec<String>, value: String) {
-    if !values.contains(&value) {
-        values.push(value);
-    }
 }

@@ -1,5 +1,8 @@
 use super::*;
-use culprit_core::{HistoricalSourceOverhead, RecordedSourceAcquisition, limits::OperationGuard};
+use culprit_core::{HistoricalSourceOverhead, RecordedSourceAcquisition};
+use culprit_model::error_detail::DeliveryProblem;
+use culprit_model::limits::OperationGuard;
+use culprit_protocol::SourceShutdown;
 use culprit_workspace::collector::analytical::test_support::{LocalCaptureFixture, SourceAcquisitionCase};
 #[tokio::test]
 async fn foreign_journal_connection_cannot_attach_to_a_scan_even_when_the_current_database_has_matching_labels() {
@@ -16,7 +19,7 @@ async fn foreign_journal_connection_cannot_attach_to_a_scan_even_when_the_curren
     let route = foreign.capture_local_scan("shop", ScanAttachment::SOURCE_OVERHEAD).unwrap();
     let captured = read_by_id(&route, &fixture).await;
     let error = attach(&workspace, "shop", ScanAttachment::SOURCE_OVERHEAD, captured).await.unwrap_err();
-    assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::InvalidContract)));
+    assert_eq!(error.detail, Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::InvalidContract)));
     assert_eq!(state.factories.load(Ordering::SeqCst), 0);
 }
 
@@ -64,7 +67,7 @@ async fn sealed_success_and_failure_history_attach_after_shutdown_and_reread_off
         let id = report.snapshot.id.clone();
         let expected_view = serde_json::to_value(report.sections.source_acquisitions().unwrap_or_default()).unwrap();
         drop(fixture);
-        let reopened = workspace.report_at("shop", &id).unwrap();
+        let reopened = workspace.reports().at("shop", &id).unwrap();
         assert_eq!(serde_json::to_value(reopened.sections.source_acquisitions().unwrap()).unwrap(), expected_view);
         assert_eq!(
             *culprit_workspace::reports::displayed_detail(
@@ -93,7 +96,7 @@ async fn sealed_success_and_failure_history_attach_after_shutdown_and_reread_off
             assert!(!contents.contains(&expected.summary.capture.observation_id));
         }
         let roster = workspace.roster();
-        let owner = roster.require(&culprit_core::engine_ids::MSSQL).unwrap();
+        let owner = roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap();
         let shared = culprit_core::redact::redact_snapshot_in(
             &culprit_core::ResolvedSnapshot::open(&reopened.snapshot, roster, owner).unwrap(),
         )
@@ -171,7 +174,9 @@ async fn by_id_attach_admits_a_sealed_failed_capture_only_on_the_saved_route_and
     .unwrap_err();
     assert_eq!(
         error.detail,
-        Some(culprit_core::ErrorDetail::Delivery(culprit_core::telemetry::DeliveryProblem::InvalidContract))
+        Some(culprit_model::error::ErrorDetail::Delivery(
+            culprit_model::error_detail::DeliveryProblem::InvalidContract
+        ))
     );
     assert_eq!(state.factories.load(Ordering::SeqCst), 1, "a refused attachment opens no provider");
 }

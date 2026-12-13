@@ -1,11 +1,20 @@
 //! Bind the original SQL Server catalog reader to its portable selection and host records.
+
+use culprit_mssql_portable::reports::catalog::{MssqlCatalogAvailability, MssqlIndexUsage};
+
 use super::*;
 use capture_budgets::catalog as bounded_budget;
 use culprit_core::{
     facts::mssql::{CatalogBinding, bind_catalog_capture, bind_reader_work, catalog_dataset},
     read_adapter::{BoundPagedReader, SnapshotSource},
 };
+use culprit_model::{
+    CaptureIdentity,
+    catalog::CatalogExpression,
+    plan::{DefinitionPayload, PayloadUnavailable, REDACTION_VERSION},
+};
 use culprit_mssql_provider::{CatalogCapture, CatalogRead, SourceReadMetrics, sources};
+use culprit_protocol::{CollectionBudget, CollectionSubject, SourceShutdown, TelemetryStream};
 use culprit_read::ReadBatch;
 use scripted::{StreamReply, StreamScript, catalog as native};
 mod native_owner;
@@ -111,7 +120,7 @@ async fn table_capture_shares_native_decoding_and_requires_full_metadata_visibil
             Default::default(),
         );
         if !visible {
-            assert_eq!(source.describe().await.err().unwrap().code, culprit_core::ErrorCode::PermissionDenied);
+            assert_eq!(source.describe().await.err().unwrap().code, culprit_model::error::ErrorCode::PermissionDenied);
             assert_eq!(trace.stream_count(), 0);
             assert!(source.finish().await.is_err());
             assert_eq!(source.close().await, SourceShutdown::Quiescent);
@@ -197,7 +206,7 @@ async fn foreign_key_versions_require_complete_metadata_and_seal_the_definition_
             Default::default(),
         );
         if !visible {
-            assert_eq!(source.describe().await.err().unwrap().code, culprit_core::ErrorCode::PermissionDenied);
+            assert_eq!(source.describe().await.err().unwrap().code, culprit_model::error::ErrorCode::PermissionDenied);
             assert_eq!(trace.stream_count(), 0);
             assert!(source.finish().await.is_err());
         } else {
@@ -310,7 +319,7 @@ async fn statistics_capture_keeps_unreadable_properties_explicit_after_native_st
     let completed = initial.completed(source.finish().await.unwrap()).unwrap().unwrap();
     let snapshot = completed.observation.snapshot().unwrap();
     assert_eq!(snapshot.records, 1);
-    assert_eq!(snapshot.sources[0].state, culprit_core::SourceState::Partial);
+    assert_eq!(snapshot.sources[0].state, culprit_model::coverage::SourceState::Partial);
     assert!(!snapshot.sources[0].complete_scope);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
 }
@@ -359,8 +368,8 @@ async fn losing_metadata_visibility_prevents_a_drained_catalog_from_certifying_c
     let completed = initial.completed(source.finish().await.unwrap()).unwrap().unwrap();
     let snapshot = completed.observation.snapshot().unwrap();
     assert_eq!(snapshot.records, 1, "retain the facts that were read");
-    assert_eq!(snapshot.sources[0].state, culprit_core::SourceState::Partial);
-    assert_eq!(snapshot.sources[0].error_code, Some(culprit_core::ErrorCode::PermissionDenied));
+    assert_eq!(snapshot.sources[0].state, culprit_model::coverage::SourceState::Partial);
+    assert_eq!(snapshot.sources[0].error_code, Some(culprit_model::error::ErrorCode::PermissionDenied));
     assert!(!snapshot.sources[0].complete_scope);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
 }
@@ -427,7 +436,11 @@ async fn unknown_trigger_events_remain_definitions_with_partial_scope_after_the_
         assert_eq!(coverage.records, 1);
         assert_eq!(
             coverage.state,
-            if known { culprit_core::SourceState::Collected } else { culprit_core::SourceState::Partial }
+            if known {
+                culprit_model::coverage::SourceState::Collected
+            } else {
+                culprit_model::coverage::SourceState::Partial
+            }
         );
         assert_eq!(source.close().await, SourceShutdown::Quiescent);
     }

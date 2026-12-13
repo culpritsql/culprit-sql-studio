@@ -1,15 +1,23 @@
 //! Real Outbox/Fleet/CAS ownership over controlled native facts; no fixture qualifies production cost.
+
+use culprit_mssql_portable::capture::{MssqlDataset, MssqlQuestion};
+
 use super::{
     runtime::Runtime,
     support::{Frame, Harness},
 };
+use crate::capture_fixtures::investigations::compiler_admission::compiler_admission_investigation_fixture;
+use crate::capture_fixtures::query_compilation_evidence;
 use crate::collector::diagnostics::analyze_pending;
 use crate::collector::fleet::journal::FocusedStage;
 use crate::collector::fleet::scheduler::Outcome;
 use crate::collector::outbox::DiagnosticInputState;
-use culprit_core::evidence::test_support::compiler_admission_investigation_fixture;
-use culprit_core::evidence::test_support::query_compilation_evidence;
 use culprit_core::telemetry::*;
+use culprit_model::{coverage::StateSourceCoverage, time::SourceContinuity};
+use culprit_protocol::{
+    CollectionStatus, CollectionTarget, DiagnosticAnalysisStatus, NativeReadContext, NativeSourceReadScope,
+    SourcePartition,
+};
 use culprit_read::cancellation::CollectionCancellation;
 
 mod failures;
@@ -73,7 +81,7 @@ async fn configured_fixture(activity: Frame, fence: Option<&culprit_evidence::de
     };
     let scope = DiagnosticScope::from_source(&fixture.backend.activity.source).unwrap();
     fixture.backend.recipe.selector = RecipeSelector::Focused(FocusedRecipeKind::Mssql(
-        culprit_core::telemetry::MssqlFocusedRecipeKind::CompilationAdmission,
+        culprit_mssql_portable::capture::MssqlFocusedRecipeKind::CompilationAdmission,
     ));
     fixture.backend.recipe.id = "fixture.focused-compiler-prerequisite".into();
     let RecipeAdmission::Measured(receipt) = &mut fixture.backend.recipe.admission else { panic!() };

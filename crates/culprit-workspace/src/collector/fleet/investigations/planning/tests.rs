@@ -2,6 +2,8 @@ use super::super::tests::support::*;
 use super::*;
 use crate::collector::fleet::scheduler::{FocusEnrollment, Scheduler};
 use culprit_model::ErrorDetail;
+use culprit_model::{error_detail::DeliveryProblem, plan::digest};
+use culprit_protocol::{ActivityBlockingStatus, CollectionBudget};
 use culprit_read::cancellation::CollectionCancellation;
 use std::sync::atomic::Ordering;
 mod optional_evidence;
@@ -27,7 +29,7 @@ async fn sealed_original_and_cost_evidence_prepare_one_verified_candidate_withou
 
 #[tokio::test]
 async fn a_native_lock_wait_without_duration_selects_its_question_but_unqualified_cost_cannot_open_or_enroll_it() {
-    let fixture = culprit_core::evidence::test_support::investigation_fixture();
+    let fixture = crate::capture_fixtures::investigations::investigation_fixture();
     let mut record = fixture.baseline_record.record;
     let TelemetryRecord::Activity(row) = &mut record else { panic!("original native Activity point") };
     row.waiting_on_lock = Some(true);

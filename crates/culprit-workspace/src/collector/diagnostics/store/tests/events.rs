@@ -1,6 +1,15 @@
 use super::focus::{admitted_intent, focus, page_activity, page_episode};
 use super::*;
-use culprit_core::telemetry::MssqlDataset;
+use culprit_model::{
+    CaptureIdentity, coverage::StateSourceCoverage, error_detail::OutboxProblem, identity::NativeIdentity,
+    plan::digest, time::SourceContinuity,
+};
+use culprit_mssql::request_work::page_waits::{PageWaitRelation, PageWaitRequestState};
+use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_protocol::{
+    CollectionStatus, CollectionSubject, DiagnosticAnalysisStatus, OutboxCaptureState, OutboxLimits, SourceWorkState,
+    collector_fleet::{DiagnosticAnalysisIssue, DiagnosticAttemptReceipt},
+};
 
 const ANALYZED_AT: &str = "2026-11-14T08:03:00Z";
 
@@ -95,7 +104,7 @@ impl Harness {
         let identity = reservation.entry.identity.clone();
         let source = "focused-native-pages".to_owned();
         let description = CollectionDescription {
-            partition: culprit_core::telemetry::SourcePartition::Target,
+            partition: culprit_protocol::SourcePartition::Target,
             target: self.intent.focus.target().clone(),
             source: source.clone(),
             continuity: SourceContinuity::Unverified,

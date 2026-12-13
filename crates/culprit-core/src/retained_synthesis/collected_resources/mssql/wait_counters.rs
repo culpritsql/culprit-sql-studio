@@ -2,20 +2,23 @@
 use crate::collected_resource_analysis::CollectedWaitCounterAnalysis;
 use crate::retained_synthesis::collected_resources::*;
 use crate::retained_synthesis::remap_integrity;
-use crate::telemetry::MssqlDataset;
 use culprit_model::locate_error;
+use culprit_mssql_portable::capture::MssqlDataset;
 
 pub fn wait_counters(capture: &EvidenceCapture) -> Result<CollectedWaitCounterAnalysis> {
     wait_counters_impl(capture, None)
 }
 
-pub fn wait_counters_in(capture: &EvidenceCapture, roster: &crate::Roster) -> Result<CollectedWaitCounterAnalysis> {
+pub fn wait_counters_in(
+    capture: &EvidenceCapture,
+    roster: &culprit_model::Roster,
+) -> Result<CollectedWaitCounterAnalysis> {
     wait_counters_impl(capture, Some(roster))
 }
 
 fn wait_counters_impl(
     capture: &EvidenceCapture,
-    roster: Option<&crate::Roster>,
+    roster: Option<&culprit_model::Roster>,
 ) -> Result<CollectedWaitCounterAnalysis> {
     let sources = CapturedState::sources_for(
         capture,
@@ -42,7 +45,7 @@ fn wait_counters_impl(
     let report = culprit_core::analysis::wait_counters::explain(&read, engine)
         .map_err(|cause| remap_integrity(&cause, |error| locate_error!(error)))?;
     Ok(CollectedWaitCounterAnalysis {
-        context: crate::retained_synthesis::collected_context::from_capture(capture),
+        context: culprit_evidence::original_projection::context::from_capture(capture),
         report,
     })
 }

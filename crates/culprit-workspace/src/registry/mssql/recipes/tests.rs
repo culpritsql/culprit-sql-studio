@@ -1,15 +1,17 @@
 use super::*;
+use culprit_model::error_detail::CollectionStop;
 use culprit_mssql_provider::capture_budgets as budgets;
+use culprit_protocol::{CollectionBudget, CollectionSubject, SourcePartition, SourceShutdown};
 mod profiles;
 mod selections;
 use crate::registry::mssql::MssqlBinding;
 use culprit_core::TelemetryProvider;
-use culprit_core::engine_ids;
-use culprit_core::telemetry::MssqlDataset;
-use culprit_core::telemetry::MssqlQuestion;
-use culprit_core::telemetry::MysqlDataset;
 use culprit_model::NativeIdentity;
+use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_mssql_portable::capture::MssqlQuestion;
 use culprit_mssql_provider::MssqlProvider;
+use culprit_mysql_knowledge::capture_dataset::MysqlCaptureDataset as MysqlDataset;
+use culprit_portable_roster::engine_ids;
 use selections::{selection, worker_request};
 use std::collections::BTreeSet;
 
@@ -125,7 +127,7 @@ fn selected_subject(id: &str, kind: RecipeSubject, selection: &mut CollectionSel
 }
 fn unused_provider(host: &str) -> MssqlBinding {
     MssqlBinding(
-        MssqlProvider::new(&culprit_core::ConnectionSpec {
+        MssqlProvider::new(&culprit_protocol::connection::ConnectionSpec {
             engine: Some(engine_ids::MSSQL),
             host: host.into(),
             port: Some(1433),
@@ -157,7 +159,9 @@ fn every_declared_recipe_uses_exactly_one_actual_constructor_without_native_work
             let request = CollectionRequest { subject, selection, budget: descriptor.budget.clone() };
             assert!(descriptor.accepts(&request));
             assert_eq!(REGISTRATIONS.iter().filter(|entry| entry.accepts(&request)).count(), 1, "{}", descriptor.id);
-            let source = match unused_provider("fixture.invalid").telemetry_source(&request) {
+            let source = match unused_provider("fixture.invalid")
+                .telemetry_source(culprit_core::TelemetryRequest::Ordinary(&request))
+            {
                 Ok(source) => source,
                 Err(error) => {
                     refused.push(format!("{} / {kind:?}: {error:?}", descriptor.id));
@@ -171,7 +175,7 @@ fn every_declared_recipe_uses_exactly_one_actual_constructor_without_native_work
             let mut only_setup = request.clone();
             only_setup.budget.max_queries = 1;
             let provider = unused_provider("fixture.invalid");
-            let Err(error) = provider.telemetry_source(&only_setup) else {
+            let Err(error) = provider.telemetry_source(culprit_core::TelemetryRequest::Ordinary(&only_setup)) else {
                 panic!("{} accepted no allowance for a source query after owned setup", descriptor.id);
             };
             assert_eq!(CollectionStop::from_error(&error), CollectionStop::QueryLimit, "{}", descriptor.id);
@@ -220,8 +224,11 @@ fn unregistered_datasets_or_subjects_return_unsupported_without_a_native_connect
             budget: CollectionBudget::default(),
         };
         assert!(REGISTRATIONS.iter().all(|recipe| !recipe.accepts(&request)));
-        let error = unused_provider("fixture.invalid").telemetry_source(&request).err().unwrap();
-        assert_eq!(error.code, culprit_core::ErrorCode::Unsupported);
+        let error = unused_provider("fixture.invalid")
+            .telemetry_source(culprit_core::TelemetryRequest::Ordinary(&request))
+            .err()
+            .unwrap();
+        assert_eq!(error.code, culprit_model::error::ErrorCode::Unsupported);
     }
     // Pool Operational does not authorize native process CPU collection: its request is itself invalid.
     let invalid_pool_cpu = CollectionRequest {
@@ -230,7 +237,10 @@ fn unregistered_datasets_or_subjects_return_unsupported_without_a_native_connect
         budget: CollectionBudget::default(),
     };
     assert!(REGISTRATIONS.iter().all(|recipe| !recipe.accepts(&invalid_pool_cpu)));
-    let error = unused_provider("fixture.invalid").telemetry_source(&invalid_pool_cpu).err().unwrap();
+    let error = unused_provider("fixture.invalid")
+        .telemetry_source(culprit_core::TelemetryRequest::Ordinary(&invalid_pool_cpu))
+        .err()
+        .unwrap();
     assert_eq!(CollectionStop::from_error(&error), CollectionStop::InvalidPage);
 }
 
@@ -255,7 +265,10 @@ fn an_ordinary_writer_snapshot_without_original_selectors_is_rejected_before_a_f
     };
     assert_eq!(CollectionStop::from_error(&request.validate().unwrap_err()), CollectionStop::InvalidPage);
     assert!(REGISTRATIONS.iter().all(|recipe| !recipe.accepts(&request)));
-    let error = unused_provider("fixture.invalid").telemetry_source(&request).err().unwrap();
+    let error = unused_provider("fixture.invalid")
+        .telemetry_source(culprit_core::TelemetryRequest::Ordinary(&request))
+        .err()
+        .unwrap();
     assert_eq!(CollectionStop::from_error(&error), CollectionStop::InvalidPage);
 }
 
@@ -280,7 +293,9 @@ fn caller_defaults_do_not_silently_cap_an_explicit_larger_history_capture() {
     assert!(request.validate().is_ok());
     assert!(request.budget.max_snapshot_rows > CollectionBudget::default().max_snapshot_rows);
     assert_eq!(recipe.bounded_request(&request).budget, request.budget);
-    let source = unused_provider("fixture.invalid").telemetry_source(&request).unwrap();
+    let source = unused_provider("fixture.invalid")
+        .telemetry_source(culprit_core::TelemetryRequest::Ordinary(&request))
+        .unwrap();
     assert_eq!(source.query_count(), 0);
 }
 
@@ -318,7 +333,8 @@ fn native_dispatch_enforces_profile_envelopes_and_every_stricter_caller_limit() 
         total_timeout_ms: 20,
     };
     assert_eq!(recipe.bounded_request(&strict).budget, strict.budget);
-    let source = unused_provider("fixture.invalid").telemetry_source(&strict).unwrap();
+    let source =
+        unused_provider("fixture.invalid").telemetry_source(culprit_core::TelemetryRequest::Ordinary(&strict)).unwrap();
     assert_eq!(source.query_count(), 0);
 }
 
@@ -369,7 +385,9 @@ async fn native_resource_discovery_derives_its_routes_from_registrations_and_obs
             let registration = REGISTRATIONS.iter().find(|entry| entry.accepts(&request)).unwrap();
             let builtin = builtin_safety::BUILTIN_SAFETY_IDS.contains(&registration.native.id);
             assert_eq!(matches!(registration.descriptor().admission, RecipeAdmission::BuiltinSafety(_)), builtin);
-            let mut source = unused_provider("never-connect.fixture.invalid").telemetry_source(&request).unwrap();
+            let mut source = unused_provider("never-connect.fixture.invalid")
+                .telemetry_source(culprit_core::TelemetryRequest::Ordinary(&request))
+                .unwrap();
             assert_eq!(source.query_count(), 0, "discovery is not native acquisition or approval");
             assert_eq!(source.close().await, SourceShutdown::Quiescent);
         }
@@ -485,13 +503,17 @@ fn selected_columnstore_rowgroups_recipe_requires_native_target_and_stays_manual
         selection: selection(recipe.selector.clone()),
         budget: CollectionBudget::default(),
     };
-    let source = unused_provider("original.invalid").telemetry_source(&request).unwrap();
+    let source = unused_provider("original.invalid")
+        .telemetry_source(culprit_core::TelemetryRequest::Ordinary(&request))
+        .unwrap();
     assert_eq!(source.query_count(), 0);
     let broad = CollectionRequest {
         selection: CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::ColumnstoreRowgroups)),
         ..request
     };
-    assert!(unused_provider("original.invalid").telemetry_source(&broad).is_err());
+    assert!(
+        unused_provider("original.invalid").telemetry_source(culprit_core::TelemetryRequest::Ordinary(&broad)).is_err()
+    );
 }
 
 #[test]
@@ -530,7 +552,9 @@ fn selected_database_performance_counters_are_manual_unqualified_and_bounded_ind
             _
         )
     ));
-    let source = unused_provider("original.invalid").telemetry_source(&request).unwrap();
+    let source = unused_provider("original.invalid")
+        .telemetry_source(culprit_core::TelemetryRequest::Ordinary(&request))
+        .unwrap();
     assert_eq!(source.query_count(), 0);
 }
 
@@ -568,13 +592,17 @@ fn suspect_page_history_is_one_explicit_unqualified_local_point_without_operatio
         budget: recipe.budget.clone(),
     };
     assert!(!recipe.accepts(&shared));
-    assert!(unused_provider("fixture.invalid").telemetry_source(&shared).is_err());
+    assert!(
+        unused_provider("fixture.invalid").telemetry_source(culprit_core::TelemetryRequest::Ordinary(&shared)).is_err()
+    );
     let request = CollectionRequest {
         subject: CollectionSubject::Database,
         selection: CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::SuspectPages)),
         budget: CollectionBudget::default(),
     };
-    let source = unused_provider("original.invalid").telemetry_source(&request).unwrap();
+    let source = unused_provider("original.invalid")
+        .telemetry_source(culprit_core::TelemetryRequest::Ordinary(&request))
+        .unwrap();
     assert_eq!(source.query_count(), 0);
 }
 
@@ -603,13 +631,17 @@ fn selected_table_memory_recipe_uses_actual_bounded_factory_and_remains_manual_u
         selection: selection(recipe.selector.clone()),
         budget: CollectionBudget::default(),
     };
-    let source = unused_provider("original.invalid").telemetry_source(&request).unwrap();
+    let source = unused_provider("original.invalid")
+        .telemetry_source(culprit_core::TelemetryRequest::Ordinary(&request))
+        .unwrap();
     assert_eq!(source.query_count(), 0);
     let broad = CollectionRequest {
         selection: CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::TableMemory)),
         ..request
     };
-    assert!(unused_provider("original.invalid").telemetry_source(&broad).is_err());
+    assert!(
+        unused_provider("original.invalid").telemetry_source(culprit_core::TelemetryRequest::Ordinary(&broad)).is_err()
+    );
 }
 
 #[test]
@@ -765,20 +797,30 @@ fn declared_node_followup_does_not_open_an_ordinary_or_foreign_provider_source()
     let node = subject(RecipeSubject::Shared(SharedResourceKind::Node));
     let mut request = worker_request(&node);
     assert!(registration.accepts(&request));
-    let source = unused_provider("fixture.invalid").telemetry_source(&request).unwrap();
+    let source = unused_provider("fixture.invalid")
+        .telemetry_source(culprit_core::TelemetryRequest::Ordinary(&request))
+        .unwrap();
     assert_eq!(source.query_count(), 0);
     drop(source);
 
     request.selection = CollectionSelection::plain_snapshot(SnapshotDataset::Operational);
     assert!(!REGISTRATIONS.iter().any(|entry| entry.accepts(&request)));
-    assert!(unused_provider("fixture.invalid").telemetry_source(&request).is_err());
+    assert!(
+        unused_provider("fixture.invalid")
+            .telemetry_source(culprit_core::TelemetryRequest::Ordinary(&request))
+            .is_err()
+    );
 
     let subject = subject(RecipeSubject::Shared(SharedResourceKind::Node));
     let mut request = worker_request(&subject);
     let CollectionSubject::Shared { resource } = &mut request.subject else { panic!() };
     resource.engine = engine_ids::POSTGRES;
     assert!(!REGISTRATIONS.iter().any(|entry| entry.accepts(&request)));
-    assert!(unused_provider("fixture.invalid").telemetry_source(&request).is_err());
+    assert!(
+        unused_provider("fixture.invalid")
+            .telemetry_source(culprit_core::TelemetryRequest::Ordinary(&request))
+            .is_err()
+    );
 }
 
 #[test]
@@ -924,6 +966,8 @@ fn managed_instance_settings_reuses_the_existing_database_recipe_and_never_adds_
     };
     assert_eq!(REGISTRATIONS.iter().filter(|recipe| recipe.accepts(&request)).count(), 1);
     assert!(!catalog.iter().any(|recipe| recipe.id == "mssql.managed-instance-settings"));
-    let source = unused_provider("unopened.invalid").telemetry_source(&request).unwrap();
+    let source = unused_provider("unopened.invalid")
+        .telemetry_source(culprit_core::TelemetryRequest::Ordinary(&request))
+        .unwrap();
     assert_eq!(source.query_count(), 0);
 }

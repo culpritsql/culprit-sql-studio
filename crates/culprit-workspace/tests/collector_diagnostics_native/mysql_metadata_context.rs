@@ -1,6 +1,10 @@
 use super::*;
-use culprit_core::evidence::test_support::metadata_lock_original;
-use culprit_core::telemetry::MysqlQuestion;
+use crate::capture_fixtures::mysql_metadata_context::metadata_lock_original;
+use culprit_mysql_knowledge::source_question::MysqlQuestion;
+use culprit_protocol::{
+    CollectionBudget, CollectionSubject, DiagnosticAnalysisStatus,
+    collector_fleet::{ActivityPolicy, DiagnosticAnalysisIssue},
+};
 #[tokio::test]
 async fn sealed_native_mdl_original_enrolls_an_independent_cost_deferred_question_without_changing_primary_blocking() {
     let original = metadata_lock_original();

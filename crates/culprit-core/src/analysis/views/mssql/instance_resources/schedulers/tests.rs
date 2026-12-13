@@ -1,11 +1,24 @@
 use super::{
-    CollectionDescription, CollectionTarget, MSSQL_SCHEDULER_FIELDS, MSSQL_SCHEDULER_OBJECT, MeasurementValue,
-    MssqlNativeFieldKind, NativeCounterSample, NativeCounterSet, NativeIdentity, Result, SchedulerReport,
-    SharedResourceIdentity, SharedResourceKind, Snapshot, SnapshotDataset, SourceContinuity, SourceObservation,
-    SourcePartition, StateSnapshotDescription, StateSourceCoverage, explain_snapshot, explain_source,
+    CollectionDescription, Result, SchedulerReport, Snapshot, SnapshotDataset, SourceObservation,
+    StateSnapshotDescription, explain_snapshot, explain_source,
 };
-use crate::{Pressure, ResetMarker, SourceOutcome, SourceState};
+use crate::Pressure;
 use culprit_model::{MeasurementScope, t};
+use culprit_model::{
+    coverage::StateSourceCoverage,
+    identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
+    native_counters::{NativeCounterSample, NativeCounterSet},
+    runtime_measurement::MeasurementValue,
+    time::SourceContinuity,
+};
+use culprit_model::{
+    coverage::{SourceOutcome, SourceState},
+    time::ResetMarker,
+};
+use culprit_mssql::resources::{
+    MSSQL_SCHEDULER_OBJECT, native_fields::MssqlNativeFieldKind, schedulers::MSSQL_SCHEDULER_FIELDS,
+};
+use culprit_protocol::{CollectionTarget, SourcePartition};
 use std::collections::BTreeMap;
 
 fn sample(id: u32) -> NativeCounterSet {
@@ -50,7 +63,7 @@ fn sample(id: u32) -> NativeCounterSet {
 
 fn source(rows: u32) -> CollectionDescription {
     let owner = SharedResourceIdentity {
-        engine: crate::engine_ids::MSSQL,
+        engine: culprit_portable_roster::engine_ids::MSSQL,
         kind: SharedResourceKind::Instance,
         namespace: NativeIdentity::new("private-scheduler-namespace"),
         native: NativeIdentity::new("private-scheduler-instance"),
@@ -86,11 +99,11 @@ fn foreign_engine_scope_source_and_unordered_bounds_refuse_measured_scheduler_co
         match mutation {
             "engine" => {
                 let CollectionTarget::Shared(target) = &mut source.target else { panic!() };
-                target.engine = crate::engine_ids::POSTGRES;
+                target.engine = culprit_portable_roster::engine_ids::POSTGRES;
                 let SourcePartition::InstanceLocal { member: Some(member), .. } = &mut source.partition else {
                     panic!()
                 };
-                member.engine = crate::engine_ids::POSTGRES;
+                member.engine = culprit_portable_roster::engine_ids::POSTGRES;
             }
             "scope" => {
                 let CollectionTarget::Shared(target) = &mut source.target else { panic!() };
@@ -132,7 +145,7 @@ fn ordinary_snapshot_rows_have_no_invented_native_read_interval_and_sharing_with
     });
     snapshot.sources.retain(|source| source.source != crate::source_id::SCHEDULERS);
     snapshot.sources.push(SourceOutcome {
-        source: crate::coverage::SourceId::parse(crate::source_id::SCHEDULERS).expect("a valid source identifier"),
+        source: culprit_model::SourceId::parse(crate::source_id::SCHEDULERS).expect("a valid source identifier"),
         state: SourceState::Collected,
         reason: None,
     });

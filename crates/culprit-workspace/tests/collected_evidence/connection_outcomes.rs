@@ -1,11 +1,15 @@
 use super::fixture::Fixture;
-use culprit_core::evidence::test_support::assert_connection_outcome_capture;
-use culprit_core::evidence::test_support::connection_outcome_evidence_cases;
-use culprit_core::{
-    ConnectionOutcomeAvailability, ConnectionOutcomeMetricKind, ConnectionOutcomeSnapshot, SourceState, telemetry::*,
-};
+use crate::capture_fixtures::connection_outcomes::assert_connection_outcome_capture;
+use crate::capture_fixtures::connection_outcomes::connection_outcome_evidence_cases;
+use culprit_core::{ConnectionOutcomeSnapshot, telemetry::*};
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_evidence::analytical::evidence::EvidenceGapReason;
+use culprit_model::{
+    coverage::SourceState,
+    resources::{ConnectionOutcomeAvailability, ConnectionOutcomeMetricKind},
+};
+use culprit_model::{error_detail::DeliveryProblem, runtime_measurement::MeasurementValue};
+use culprit_protocol::TelemetryStream;
 
 const FAMILY: &[EvidenceFamily] = &[EvidenceFamily::OperationalSamples];
 
@@ -65,7 +69,7 @@ async fn native_counts_zero_null_absent_layout_and_mysql_attempt_semantics_stay_
     let analysis =
         culprit_workspace::collected_resources::connection_outcomes(&fixture.read_families(FAMILY).await).unwrap();
     assert_eq!((analysis.report.native_rows, analysis.report.observed_rows, analysis.report.mapped_rows), (13, 13, 12));
-    assert!(analysis.report.entries.iter().all(|entry| entry.scope == culprit_core::MeasurementScope::Server));
+    assert!(analysis.report.entries.iter().all(|entry| entry.scope == culprit_model::MeasurementScope::Server));
     assert!(analysis.report.entries.iter().flat_map(|entry| &entry.metrics).all(|metric| metric.rate.is_none()));
     assert!(
         analysis
@@ -104,9 +108,9 @@ async fn missing_or_unpublished_evidence_keeps_original_counts_and_cannot_become
 
 #[tokio::test]
 async fn another_valid_operational_fact_shape_is_not_reinterpreted_as_connection_evidence() {
-    let (source, records) = culprit_core::evidence::test_support::file_io_evidence_cases().remove(0);
+    let (source, records) = crate::capture_fixtures::file_io::file_io_evidence_cases().remove(0);
     let fixture = Fixture::new(source, records).await;
     let capture = fixture.read_families(FAMILY).await;
     let error = culprit_workspace::collected_resources::connection_outcomes(&capture).unwrap_err();
-    assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::UnsupportedSchema)));
+    assert_eq!(error.detail, Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::UnsupportedSchema)));
 }

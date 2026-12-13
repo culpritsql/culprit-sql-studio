@@ -1,10 +1,17 @@
 //! Archive assertions for installed SQL Server state readers.
+
+use culprit_mssql::resources::performance::validate_database_performance_identity;
+
+use culprit_mssql_portable::capture::MssqlDataset;
+
 use super::OwnedCaptures;
-use culprit_core::{MeasurementScope, SourceState, telemetry::*};
+use culprit_core::telemetry::*;
+use culprit_model::{MeasurementScope, coverage::SourceState};
 use culprit_mssql::catalog::settings::SettingsCatalog;
 use culprit_mssql_provider::native_test_support::{
     OwnedSourceFixture, finish_case, receipt_directory, save_cost_receipt,
 };
+use culprit_protocol::{CollectionBudget, SourceShutdown};
 use culprit_read::cancellation::CollectionCancellation;
 use std::time::Duration;
 
@@ -68,7 +75,7 @@ async fn owned_boxed_settings_use_the_actual_factory_and_same_native_decoder_thr
         originals.verify_retained(&captured).await?;
         assert_eq!(fixture.source_shutdown(),SourceShutdown::Quiescent);
         eprintln!("owned boxed Settings: original_source_queries={}, server_settings={}, database_settings={}; cost_qualified=false",captured.manifest.source_queries,server,database);
-        Ok::<(),culprit_core::Error>(())
+        Ok::<(),culprit_model::error::Error>(())
     }).await;
     outcome.expect("the actual native local Settings profile must qualify every expected family");
     assert!(!expired);
@@ -142,7 +149,7 @@ async fn owned_selected_database_performance_counters_use_the_real_factory_and_s
             assert_eq!(set.scope, MeasurementScope::Database);
             assert!(set.counters.iter().all(|counter| {
                 counter.native_instance.as_deref() == Some(fixture.database())
-                    && counter.reset == culprit_core::ResetMarker::Unknown
+                    && counter.reset == culprit_model::time::ResetMarker::Unknown
                     && counter.value.integer().is_some()
             }));
             assert!(set.ratios.is_empty());
@@ -156,7 +163,7 @@ async fn owned_selected_database_performance_counters_use_the_real_factory_and_s
                 "owned database counters: original_source_queries={}, native_counter_rows=3, original_retained=true, cost_qualified=false",
                 captured.manifest.source_queries,
             );
-            Ok::<(), culprit_core::Error>(())
+            Ok::<(), culprit_model::error::Error>(())
         },
     )
     .await;

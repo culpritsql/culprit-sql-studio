@@ -1,15 +1,17 @@
 //! Genuine normal reads use the existing nonce admission and fixture lifecycle.
+
 use super::owned_fixture;
-use culprit_core::engine_ids;
-use culprit_core::telemetry::*;
+use culprit_model::{error_detail::CollectionStop, plan::digest};
 use culprit_pgwire_host::{ApplicationReadScope, COLLECTOR, NativeRead, QueryRead, ReadSession};
+use culprit_portable_roster::engine_ids;
 use culprit_postgres_provider::native_test_support::case;
+use culprit_protocol::{CollectionBudget, SourceShutdown};
 use culprit_read::cancellation::CollectionCancellation;
 use std::time::Duration;
 
 mod snapshot;
 
-async fn specification(cancel: &CollectionCancellation) -> culprit_core::ConnectionSpec {
+async fn specification(cancel: &CollectionCancellation) -> culprit_protocol::connection::ConnectionSpec {
     case::require_active(cancel).unwrap();
     owned_fixture::specification(&super::spec().database.unwrap(), CollectionBudget::default()).await
 }
@@ -47,7 +49,7 @@ async fn owned_normal_native_parameters_sqlstate_and_trust_cleanup_keep_one_orig
             case::require_active(&cancel)?;
             culprit_pgwire_host::trust::end(&mut reader).await;
             let released = case::admitted(&cancel,reader.query("SELECT pg_backend_pid()::text AS pid,current_setting('work_mem') AS work_mem",1)).await?;
-            Ok::<_,culprit_core::Error>((settings,parameters,prerequisite,synchronized,transaction,released,local_memory))
+            Ok::<_,culprit_model::error::Error>((settings,parameters,prerequisite,synchronized,transaction,released,local_memory))
         }.await;
         let shutdown = reader.close().await;
         (result,shutdown,reader.queries(),culprit_core::telemetry::ReadWorkMetrics::from(reader.metrics().unwrap()))
@@ -108,7 +110,7 @@ async fn owned_normal_dropped_query_retains_its_owner_without_a_replacement_logi
                     .is_err();
             let before = reader.queries();
             let replacement = case::admitted(&cancel, reader.query("SELECT 2 AS replacement", 1)).await;
-            Ok::<_, culprit_core::Error>((dropped, before, replacement, reader.queries()))
+            Ok::<_, culprit_model::error::Error>((dropped, before, replacement, reader.queries()))
         }
         .await;
         let shutdown = reader.close().await;

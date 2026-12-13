@@ -1,9 +1,11 @@
 //! A parallel task address is a point locator, never a generation or a lifecycle/absence proof.
 use super::{
-    DiagnosticEpisode, DiagnosticEvidenceRef, DiagnosticLifecycle, DiagnosticOriginalCondition, DiagnosticSignal,
-    NativeRecordIdentity, PageTaskHolderFocus, TelemetryStream,
+    DiagnosticEpisode, DiagnosticOriginalCondition, DiagnosticSignal, NativeRecordIdentity, PageTaskHolderFocus,
+    TelemetryStream,
 };
 use crate::telemetry::{CounterIncidentInterval, ReplicationPressureTrigger};
+use culprit_model::i18n::Message;
+use culprit_protocol::{DiagnosticEvidenceRef, DiagnosticLifecycle};
 
 impl DiagnosticSignal {
     pub(crate) fn is_task_point(&self) -> bool {
@@ -20,7 +22,7 @@ impl DiagnosticSignal {
             && page.stream == TelemetryStream::OperationalSamples
             && matches!(&page.native_key, NativeRecordIdentity::Operational { .. })
             && task.is_valid()
-            && task.resource.kind == crate::WaitResourceKind::MemoryPage
+            && task.resource.kind == culprit_model::wait_resources::WaitResourceKind::MemoryPage
             && task.matches_activity_key(key)
     }
 
@@ -47,7 +49,7 @@ impl DiagnosticSignal {
             _ => None,
         }
     }
-    pub fn recorded_details(&self) -> Vec<String> {
+    pub fn recorded_details(&self) -> Vec<Message> {
         match self {
             Self::OriginalObservation { condition: DiagnosticOriginalCondition::Provider { incident }, .. } => {
                 incident.recorded_details()

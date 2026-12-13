@@ -1,5 +1,9 @@
 //! Revocation stops new source calls; the original source still owns in-flight work and every close outcome.
-use culprit_core::{Result, telemetry::*};
+
+use culprit_core::telemetry::*;
+use culprit_model::error::Result;
+use culprit_model::error_detail::CollectionStop;
+use culprit_protocol::{SourceShutdown, TelemetryStream};
 
 pub(super) struct ProfileSource {
     source: Box<dyn TelemetrySource>,
@@ -40,13 +44,29 @@ impl TelemetrySource for ProfileSource {
 
 #[cfg(test)]
 mod tests {
+    use culprit_model::error_detail::CollectionStop;
+    use culprit_protocol::SourceShutdown;
+
     use super::*;
+    use crate::capture_fixtures::baseline_profile::baseline_profile_expectation;
     use crate::collector::analytical::test_support::{QualificationFixture, QualificationFixtureCase};
-    use culprit_core::evidence::test_support::baseline_profile_expectation;
     use std::sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
     };
+    #[test]
+    fn ordinary_readers_refuse_a_profile_even_while_its_approval_is_active() {
+        use culprit_core::TelemetryRequest;
+        let fixture = QualificationFixture::baseline_activity(QualificationFixtureCase::Approve);
+        let request = fixture.request();
+        let context = fixture.source.activity_read_context().unwrap();
+        let profile = baseline_profile_expectation(&request, &context, || true);
+        let ordinary = TelemetryRequest::Ordinary(&request);
+        assert!(std::ptr::eq(ordinary.require_ordinary().unwrap(), &request));
+        let profiled = TelemetryRequest::Profiled { request: &request, profile: &profile };
+        assert_eq!(profiled.require_ordinary().unwrap_err().code, culprit_model::error::ErrorCode::Unsupported);
+    }
+
     #[tokio::test]
     async fn retirement_observed_by_the_outer_gate_cannot_be_healed_before_the_native_guard_or_close() {
         let fixture = QualificationFixture::baseline_activity(QualificationFixtureCase::Unconfirmed);

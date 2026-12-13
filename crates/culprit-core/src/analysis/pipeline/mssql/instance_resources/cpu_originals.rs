@@ -1,4 +1,5 @@
-use crate::{InstanceResourceReport, SnapshotDraft as Snapshot, telemetry::*};
+use crate::{SnapshotDraft as Snapshot, telemetry::*};
+use culprit_mssql::resources::instance::report::InstanceResourceReport;
 use culprit_mssql::resources::instance::report::{
     process_cpu::interval::{CpuIntervalUnavailableReason, unavailable as unavailable_cpu_interval},
     unavailable_cpu_original, with_cpu_originals,
@@ -28,8 +29,8 @@ pub(super) fn attach(
         positions,
         crate::analysis::instance_resources::explain_cpu_recorded,
         unavailable_cpu_original,
-        crate::message!("view.process_cpu.invalid"),
-        |shown, total| crate::message!("view.process_cpu.limited", shown = shown, total = total),
+        culprit_model::message!("view.process_cpu.invalid"),
+        |shown, total| culprit_model::message!("view.process_cpu.limited", shown = shown, total = total),
     );
     match reports {
         Some(reports) => Some(with_cpu_originals(current, reports, interval)),

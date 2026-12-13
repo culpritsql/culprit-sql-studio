@@ -1,8 +1,10 @@
 //! Replay the canonical resource history writer over the shared scripted native owner.
+
 use super::scripted;
 use culprit_core::{TelemetryProvider, telemetry::*};
 use culprit_mssql::resources::readable_history::MssqlResourceReplicaRole;
 use culprit_mssql_provider::native_test_support::readonly_history_fixture;
+use culprit_protocol::{CollectionBudget, CollectionStatus, CollectionSubject, TelemetryStream};
 
 fn request() -> CollectionRequest {
     CollectionRequest {
@@ -20,7 +22,7 @@ async fn readonly_history_roundtrips_the_real_canonical_writer_and_eof_without_p
     let roster = culprit_portable_roster::builtin_roster();
     let request = request();
     let binding = super::MssqlBinding(readonly_history_fixture().unwrap());
-    let source = binding.telemetry_source(&request).unwrap();
+    let source = binding.telemetry_source(culprit_core::TelemetryRequest::Ordinary(&request)).unwrap();
     let (_directory, mut outbox, manifest, output) = scripted::capture("readonly-member", request, source).await;
     assert_eq!(manifest.status, CollectionStatus::Complete);
     assert_eq!(manifest.source_queries, 9);
@@ -34,7 +36,10 @@ async fn readonly_history_roundtrips_the_real_canonical_writer_and_eof_without_p
         panic!()
     };
     assert_eq!(history.observed_role, Some(MssqlResourceReplicaRole::HighAvailabilitySecondary));
-    assert_eq!(description.observation.native_coverage_state().unwrap(), Some(culprit_core::SourceState::Partial));
+    assert_eq!(
+        description.observation.native_coverage_state().unwrap(),
+        Some(culprit_model::coverage::SourceState::Partial)
+    );
     let attempt = outbox.attempt_receipt(&manifest.capture, None).await.unwrap();
     assert!(attempt.manifest_sha256.is_some());
     let verified = outbox.verify(&manifest.capture.observation_id).await.unwrap();

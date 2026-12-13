@@ -1,6 +1,8 @@
 //! Existing PostgreSQL structured decoder, isolated from the source-free XML intake.
+
 #[cfg(feature = "postgres")]
 use super::*;
+use culprit_model::plan::{NativeLogIssue, NativeLogLimits, NativeLogProblem};
 #[cfg(feature = "postgres")]
 use culprit_postgres_provider::structured_logs::{self, ParsedLogBatch, PostgresLogFormat};
 
@@ -21,7 +23,7 @@ pub(super) fn decode(input: &[u8], format: NativeLogFormat, limits: NativeLogLim
     };
     match parsed {
         Ok(batch) => safe_rows(batch),
-        Err(problem) => DecodedLog::stopped(problem, DecodedObservations::Postgres(vec![])),
+        Err(problem) => DecodedLog::stopped(problem, ImportedLogRows::Postgres(vec![])),
     }
 }
 #[cfg(feature = "postgres")]
@@ -37,7 +39,7 @@ fn safe_rows(batch: ParsedLogBatch) -> DecodedLog {
     }
     issues.sort_by_key(|issue| issue.position);
     DecodedLog {
-        observations: DecodedObservations::Postgres(observations),
+        observations: ImportedLogRows::Postgres(observations),
         issues,
         stopped: batch.stopped,
         records_examined: batch.records_examined,
@@ -49,7 +51,7 @@ fn safe_rows(batch: ParsedLogBatch) -> DecodedLog {
 pub(super) fn project(
     evidence: &mut culprit_core::facts::EngineFact,
     disclosure: culprit_model::AdviceDisclosure,
-) -> culprit_core::Result<()> {
+) -> culprit_model::error::Result<()> {
     use culprit_core::facts::{EngineFact, PostgresFact};
     let EngineFact::Postgres(PostgresFact::LogFailures(input)) = evidence else {
         return Err(super::invalid_capture());
@@ -61,24 +63,4 @@ pub(super) fn project(
         input.redact_for_sharing();
     }
     Ok(())
-}
-
-#[cfg(feature = "postgres")]
-pub(super) fn into_fact(
-    observations: Vec<culprit_core::telemetry::PostgresLogFailureObservation>,
-    source: String,
-    observed_from: String,
-    observed_until: String,
-) -> culprit_core::facts::EngineFact {
-    use culprit_core::{
-        facts::{EngineFact, PostgresFact},
-        telemetry::PostgresLogFailuresSnapshot,
-    };
-    EngineFact::Postgres(PostgresFact::LogFailures(Box::new(PostgresLogFailuresSnapshot {
-        source,
-        observed_from,
-        observed_until,
-        resource: None,
-        observations,
-    })))
 }

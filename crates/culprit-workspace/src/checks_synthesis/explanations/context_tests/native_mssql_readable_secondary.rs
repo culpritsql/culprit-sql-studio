@@ -10,6 +10,7 @@
 //! 3. Phase 3 (intervention & resolution): draining and retiring the secondary reader immediately unblocks redo
 //!    (`redo_col` visible on secondary) -> ended `ReadableSecondaryRecovery` (`NotObserved`) + post-recovery
 //!    `Activity` -> canonical reopen -> `DiagnosticLifecycle::Resolved` Gold retaining the native culprit and action.
+
 use super::*;
 use crate::collector::{
     analytical::test_support::native_capture::{Captured, OwnedCaptures},
@@ -19,8 +20,19 @@ use crate::collector::{
 use crate::registry::mssql::fixture_source::{FixtureSource, capture_request};
 use culprit_core::evidence::EvidenceCapture;
 use culprit_core::evidence::NativeProjection;
-use culprit_core::limits::OperationGuard;
+use culprit_model::limits::OperationGuard;
+use culprit_model::{
+    NativeActivityIdentity,
+    derived_diagnosis::{DerivedAttributionStatus, DerivedCausalRole, DerivedCausalRoleKind},
+    error::Result,
+    identity::FocusedRequestMembership,
+    t,
+};
 use culprit_mssql_provider::native_test_support::{self, AG_REDO_STREAM_ROWS, AgRedoBlockingFixture, SourceEndpoint};
+use culprit_protocol::{
+    ActivityCondition, ActivityWaitOwner, CollectionStatus, CollectionSubject, DiagnosticLifecycle,
+    collector_fleet::ActivityPolicy,
+};
 use culprit_read::cancellation::CollectionCancellation;
 use serde_json::json;
 

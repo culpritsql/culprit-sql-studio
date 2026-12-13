@@ -3,17 +3,33 @@ use super::localization::AppLang;
 use super::operation_error::{DesktopAttempt, DesktopError, DesktopResult};
 use super::workspace::{LocalizedWorkspace, Ws, blocking_workspace};
 use crate::requests;
-use culprit_core::Result;
-use culprit_core::Secret;
+use culprit_model::Secret;
+use culprit_model::error::Result;
 use culprit_workspace::SshConfig;
 use culprit_workspace::{
     ConnectionInfo, ConnectionSettings, ImportCandidate, ImportRequest, ImportSource, NewConnection, ParsedConnection,
-    SkippedImport,
+    ProbeRequest, SkippedImport,
 };
 use tauri::State;
 use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
 
 pub(crate) struct ConnectionTests(requests::WindowRequests);
+impl ConnectionTests {
+    async fn run(
+        &self,
+        workspace: &culprit_workspace::Workspace,
+        window: &str,
+        request_id: &str,
+        request: ProbeRequest<'_>,
+        asked_for: Option<bool>,
+    ) -> DesktopResult<DesktopAttempt> {
+        let reject = DesktopError::for_call(asked_for);
+        let attempt =
+            workspace.observed_probe(request, |task| self.0.run(window, request_id, task)).await.map_err(reject)?;
+        DesktopAttempt::probe(attempt, asked_for, workspace.roster()).map_err(reject)
+    }
+}
+
 impl Default for ConnectionTests {
     fn default() -> Self {
         Self(requests::WindowRequests::serialized())
@@ -21,14 +37,14 @@ impl Default for ConnectionTests {
 }
 #[tauri::command]
 pub(crate) async fn connections(ws: Ws<'_>, lang: AppLang<'_>) -> Result<Vec<ConnectionInfo>> {
-    blocking_workspace(ws.inner().clone(), lang.current(), move |ws| ws.connections_in()).await
+    blocking_workspace(ws.inner().clone(), lang.current(), move |ws| ws.connections().list()).await
 }
 #[tauri::command]
 pub(crate) fn parse_connection(
     ws: Ws<'_>,
     lang: AppLang<'_>,
     input: Secret,
-    engine: Option<culprit_core::EngineId>,
+    engine: Option<culprit_model::EngineId>,
     ssh: Option<bool>,
 ) -> Result<ParsedConnection> {
     lang.current().run(|| preview_connection(&ws, input.expose_secret(), engine, ssh.unwrap_or(false)))
@@ -37,10 +53,10 @@ pub(crate) fn parse_connection(
 fn preview_connection(
     ws: &culprit_workspace::Workspace,
     input: &str,
-    engine: Option<culprit_core::EngineId>,
+    engine: Option<culprit_model::EngineId>,
     ssh: bool,
 ) -> Result<ParsedConnection> {
-    ws.parse_connection_in(input, engine, ssh)
+    ws.connections().parse(input, engine, ssh)
 }
 #[tauri::command]
 pub(crate) async fn test_connection(
@@ -52,17 +68,7 @@ pub(crate) async fn test_connection(
     request_id: String,
     asked_for: Option<bool>,
 ) -> DesktopResult<DesktopAttempt> {
-    lang.current()
-        .run_async(async {
-            let reject = DesktopError::for_call(asked_for);
-            let observation = ws.begin_provider_read(culprit_core::ProviderReadKind::Probe).map_err(reject)?;
-            let operation = observation.operation().map_err(reject)?;
-            let result = tests.0.run(window.label(), &request_id, ws.test_connection_in(&input, operation)).await;
-            let attempt = culprit_workspace::project_probe_attempt_in(observation.finish_call(result), ws.roster())
-                .map_err(reject)?;
-            DesktopAttempt::probe(attempt, asked_for, ws.roster()).map_err(reject)
-        })
-        .await
+    lang.current().run_async(tests.run(&ws, window.label(), &request_id, ProbeRequest::Draft(&input), asked_for)).await
 }
 #[tauri::command]
 pub(crate) fn begin_connection_test(
@@ -92,15 +98,7 @@ pub(crate) async fn test_ssh(
 ) -> DesktopResult<DesktopAttempt> {
     let LocalizedWorkspace { ws, language } = context;
     language
-        .run_async(async {
-            let reject = DesktopError::for_call(asked_for);
-            let observation = ws.begin_provider_read(culprit_core::ProviderReadKind::Probe).map_err(reject)?;
-            let operation = observation.operation().map_err(reject)?;
-            let result = tests.0.run(window.label(), &request_id, ws.test_ssh_in(&name, ssh, operation)).await;
-            let attempt = culprit_workspace::project_probe_attempt_in(observation.finish_call(result), ws.roster())
-                .map_err(reject)?;
-            DesktopAttempt::probe(attempt, asked_for, ws.roster()).map_err(reject)
-        })
+        .run_async(tests.run(&ws, window.label(), &request_id, ProbeRequest::Ssh { name: &name, ssh }, asked_for))
         .await
 }
 #[tauri::command]
@@ -110,11 +108,11 @@ pub(crate) async fn set_ssh(
     name: String,
     ssh: Option<SshConfig>,
 ) -> Result<ConnectionInfo> {
-    blocking_workspace(ws.inner().clone(), lang.current(), move |ws| ws.set_ssh_in(&name, ssh)).await
+    blocking_workspace(ws.inner().clone(), lang.current(), move |ws| ws.connections().set_ssh(&name, ssh)).await
 }
 #[tauri::command]
 pub(crate) async fn add_connection(ws: Ws<'_>, lang: AppLang<'_>, input: NewConnection) -> Result<ConnectionInfo> {
-    blocking_workspace(ws.inner().clone(), lang.current(), move |ws| ws.add_connection_in(input)).await
+    blocking_workspace(ws.inner().clone(), lang.current(), move |ws| ws.connections().add(input)).await
 }
 #[tauri::command]
 pub(crate) async fn remove_connection(
@@ -123,7 +121,8 @@ pub(crate) async fn remove_connection(
     lang: AppLang<'_>,
     name: String,
 ) -> Result<()> {
-    let removal = blocking_workspace(ws.inner().clone(), lang.current(), move |ws| ws.remove_connection(&name)).await?;
+    let removal =
+        blocking_workspace(ws.inner().clone(), lang.current(), move |ws| ws.connections().remove(&name)).await?;
     if let Some(warning) = removal.warning {
         app.dialog().message(warning).kind(MessageDialogKind::Warning).show(|_| {});
     }
@@ -136,7 +135,7 @@ pub(crate) async fn set_connection_settings(
     name: String,
     settings: ConnectionSettings,
 ) -> Result<ConnectionInfo> {
-    blocking_workspace(ws.inner().clone(), lang.current(), move |ws| ws.set_connection_settings_in(&name, &settings))
+    blocking_workspace(ws.inner().clone(), lang.current(), move |ws| ws.connections().set_settings(&name, &settings))
         .await
 }
 #[tauri::command]
@@ -151,22 +150,13 @@ pub(crate) async fn test_connection_settings(
 ) -> DesktopResult<DesktopAttempt> {
     let LocalizedWorkspace { ws, language } = context;
     language
-        .run_async(async {
-            let reject = DesktopError::for_call(asked_for);
-            let observation = ws.begin_provider_read(culprit_core::ProviderReadKind::Probe).map_err(reject)?;
-            let operation = observation.operation().map_err(reject)?;
-            let result = tests
-                .0
-                .run(window.label(), &request_id, ws.test_connection_settings_in(&name, &settings, operation))
-                .await;
-            let result = match result {
-                Err(error) if error.code == culprit_core::ErrorCode::NotFound => return Err(reject(error)),
-                other => other,
-            };
-            let attempt = culprit_workspace::project_probe_attempt_in(observation.finish_call(result), ws.roster())
-                .map_err(reject)?;
-            DesktopAttempt::probe(attempt, asked_for, ws.roster()).map_err(reject)
-        })
+        .run_async(tests.run(
+            &ws,
+            window.label(),
+            &request_id,
+            ProbeRequest::Settings { name: &name, settings: &settings },
+            asked_for,
+        ))
         .await
 }
 #[tauri::command]
@@ -176,11 +166,12 @@ pub(crate) async fn rename_connection(
     old: String,
     new: String,
 ) -> Result<ConnectionInfo> {
-    blocking_workspace(ws.inner().clone(), lang.current(), move |ws| ws.rename_connection(&old, &new)).await
+    blocking_workspace(ws.inner().clone(), lang.current(), move |ws| ws.connections().rename(&old, &new)).await
 }
 #[tauri::command]
 pub(crate) async fn validate_password_target(ws: Ws<'_>, lang: AppLang<'_>, name: String) -> Result<()> {
-    blocking_workspace(ws.inner().clone(), lang.current(), move |ws| ws.validate_password_target_in(&name)).await
+    blocking_workspace(ws.inner().clone(), lang.current(), move |ws| ws.connections().validate_password_target(&name))
+        .await
 }
 #[tauri::command]
 pub(crate) async fn set_password(
@@ -189,7 +180,8 @@ pub(crate) async fn set_password(
     name: String,
     password: Secret,
 ) -> Result<ConnectionInfo> {
-    blocking_workspace(ws.inner().clone(), lang.current(), move |ws| ws.set_password_in(&name, &password)).await
+    blocking_workspace(ws.inner().clone(), lang.current(), move |ws| ws.connections().set_password(&name, &password))
+        .await
 }
 #[tauri::command]
 pub(crate) async fn import_candidates(
@@ -197,11 +189,11 @@ pub(crate) async fn import_candidates(
     lang: AppLang<'_>,
     source: Option<ImportSource>,
 ) -> Result<Vec<ImportCandidate>> {
-    blocking_workspace(ws.inner().clone(), lang.current(), move |ws| ws.preview_import_candidates_in(source)).await
+    blocking_workspace(ws.inner().clone(), lang.current(), move |ws| ws.connections().preview_imports(source)).await
 }
 #[tauri::command]
 pub(crate) async fn import_skipped(ws: Ws<'_>, lang: AppLang<'_>) -> Result<Vec<SkippedImport>> {
-    blocking_workspace(ws.inner().clone(), lang.current(), move |ws| Ok(ws.last_import_skipped())).await
+    blocking_workspace(ws.inner().clone(), lang.current(), move |ws| Ok(ws.connections().last_import_skipped())).await
 }
 #[tauri::command]
 pub(crate) async fn import_connections(
@@ -209,7 +201,8 @@ pub(crate) async fn import_connections(
     lang: AppLang<'_>,
     items: Vec<ImportRequest>,
 ) -> Result<Vec<ConnectionInfo>> {
-    blocking_workspace(ws.inner().clone(), lang.current(), move |ws| ws.import_reviewed_connections_in(&items)).await
+    blocking_workspace(ws.inner().clone(), lang.current(), move |ws| ws.connections().save_reviewed_imports(&items))
+        .await
 }
 #[tauri::command]
 pub(crate) async fn set_query_log(
@@ -219,7 +212,7 @@ pub(crate) async fn set_query_log(
     path: Option<String>,
 ) -> Result<ConnectionInfo> {
     blocking_workspace(ws.inner().clone(), lang.current(), move |ws| {
-        ws.set_query_log(&name, path.as_deref().map(std::path::Path::new))
+        ws.connections().set_query_log(&name, path.as_deref().map(std::path::Path::new))
     })
     .await
 }
@@ -231,6 +224,8 @@ impl ConnectionTests {
 
 #[cfg(test)]
 mod tests {
+    use culprit_model::Secret;
+
     use super::*;
 
     use culprit_portable_roster::builtin_roster;
@@ -242,25 +237,26 @@ mod tests {
     async fn connection_list_keeps_the_legacy_reply_and_refuses_an_excluded_engine() {
         let home = std::env::temp_dir().join(format!("culprit-desktop-connection-admission-{}", std::process::id()));
         let full = Arc::new(Workspace::open_in(&home, Arc::new(builtin_roster())));
-        full.add_connection(NewConnection {
-            name: "shop".into(),
-            input: "postgres://reader@database.invalid/orders".into(),
-            ..Default::default()
-        })
-        .unwrap();
+        full.connections()
+            .add(NewConnection {
+                name: "shop".into(),
+                input: "postgres://reader@database.invalid/orders".into(),
+                ..Default::default()
+            })
+            .unwrap();
         let app = tauri::test::mock_app();
         assert!(app.manage(crate::commands::localization::AppLanguage::default()));
         assert!(app.manage(full.clone()));
         assert_eq!(
             serde_json::to_vec(&connections(app.state(), app.state()).await.unwrap()).unwrap(),
-            serde_json::to_vec(&full.connections().unwrap()).unwrap()
+            serde_json::to_vec(&full.connections().list().unwrap()).unwrap()
         );
 
         let app = tauri::test::mock_app();
         assert!(app.manage(crate::commands::localization::AppLanguage::default()));
         let excluded = Arc::new(Workspace::open_in(
             &home,
-            Arc::new(culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::SQLITE]).unwrap()),
+            Arc::new(culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::SQLITE]).unwrap()),
         ));
         assert!(app.manage(excluded));
         let error = connections(app.state(), app.state()).await.unwrap_err();
@@ -271,14 +267,15 @@ mod tests {
 
     #[tokio::test]
     async fn validate_password_target_refuses_missing_excluded_missing_driver_and_non_password_targets() {
-        use culprit_core::{AuthKind, EngineId, ErrorCode, Roster, engine_ids};
+        use culprit_model::{AuthKind, EngineId, Roster, error::ErrorCode};
+        use culprit_portable_roster::engine_ids;
         use culprit_workspace::{ProviderConstructionPolicy, ProviderRegistration};
 
         static NO_DRIVER_ID: EngineId = EngineId::from_static("fixture-desktop-pw-nodriver");
-        static NO_DRIVER_PROFILE: std::sync::OnceLock<&'static culprit_core::Profile> = std::sync::OnceLock::new();
+        static NO_DRIVER_PROFILE: std::sync::OnceLock<&'static culprit_model::Profile> = std::sync::OnceLock::new();
         let nodriver_profile = *NO_DRIVER_PROFILE.get_or_init(|| {
             let base = builtin_roster().require(&engine_ids::POSTGRES).unwrap().spec();
-            Box::leak(Box::new(culprit_core::Profile {
+            Box::leak(Box::new(culprit_model::Profile {
                 id: &NO_DRIVER_ID,
                 debug_name: "FixtureDesktopPwNoDriver",
                 products: base.products,
@@ -295,20 +292,22 @@ mod tests {
         let home = std::env::temp_dir().join(format!("culprit-desktop-validate-pw-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&home);
         let full = Arc::new(Workspace::open_in(&home, Arc::new(builtin_roster())));
-        full.add_connection_in(NewConnection {
-            name: "pg-pw".into(),
-            input: "postgres://reader@database.invalid/orders".into(),
-            auth: Some(AuthKind::PASSWORD),
-            ..Default::default()
-        })
-        .unwrap();
-        full.add_connection_in(NewConnection {
-            name: "pg-entra".into(),
-            input: "postgres://reader@database.invalid/orders".into(),
-            auth: Some(AuthKind::ENTRA),
-            ..Default::default()
-        })
-        .unwrap();
+        full.connections()
+            .add(NewConnection {
+                name: "pg-pw".into(),
+                input: "postgres://reader@database.invalid/orders".into(),
+                auth: Some(AuthKind::PASSWORD),
+                ..Default::default()
+            })
+            .unwrap();
+        full.connections()
+            .add(NewConnection {
+                name: "pg-entra".into(),
+                input: "postgres://reader@database.invalid/orders".into(),
+                auth: Some(AuthKind::ENTRA),
+                ..Default::default()
+            })
+            .unwrap();
 
         let nodriver_roster = Arc::new(Roster::new([nodriver_profile], &[&NO_DRIVER_ID]).unwrap());
         let seeder = Workspace::open_in(&home, nodriver_roster.clone())
@@ -316,7 +315,7 @@ mod tests {
                 NO_DRIVER_ID.clone(),
                 ProviderRegistration::new(
                     NO_DRIVER_ID.clone(),
-                    Arc::new(|_, _| Err(culprit_core::Error::internal("seeder factory"))),
+                    Arc::new(|_, _| Err(culprit_model::error::Error::internal("seeder factory"))),
                     ProviderConstructionPolicy::DeferredNativeWork,
                     vec![],
                 )
@@ -324,7 +323,8 @@ mod tests {
             )
             .unwrap();
         seeder
-            .add_connection_in(NewConnection {
+            .connections()
+            .add(NewConnection {
                 name: "nodriver-pw".into(),
                 input: "database.invalid:5432".into(),
                 engine: Some(NO_DRIVER_ID.clone()),
@@ -400,13 +400,15 @@ mod preview_tests {
     #[test]
     fn preview_checks_structure_and_admission_before_tls_wording() {
         let home = std::env::temp_dir();
-        let roster = Arc::new(culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::SQLITE]).unwrap());
+        let roster =
+            Arc::new(culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::SQLITE]).unwrap());
         let ws = culprit_workspace::Workspace::open_in(&home, roster);
         for ssh in [false, true] {
             for malformed in ["postgres://", "postgres://fixture.invalid:bad/shop"] {
                 let expected =
                     culprit_workspace::Workspace::open_in(&home, Arc::new(culprit_portable_roster::builtin_roster()))
-                        .parse_connection_in(malformed, None, false)
+                        .connections()
+                        .parse(malformed, None, false)
                         .err()
                         .unwrap();
                 let actual = preview_connection(&ws, malformed, None, ssh).err().unwrap();
@@ -417,7 +419,7 @@ mod preview_tests {
             }
             let error =
                 preview_connection(&ws, "postgres://fixture.invalid/shop?sslmode=not-a-mode", None, ssh).err().unwrap();
-            let excluded = ws.roster().require(&culprit_core::engine_ids::POSTGRES).err().unwrap();
+            let excluded = ws.roster().require(&culprit_portable_roster::engine_ids::POSTGRES).err().unwrap();
             assert_eq!(error.message, excluded.message);
             assert_eq!(error.hint, excluded.hint);
         }

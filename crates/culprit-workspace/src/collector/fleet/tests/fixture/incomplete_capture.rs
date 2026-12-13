@@ -4,6 +4,10 @@ use crate::collector::{
     health::CollectorHealth,
 };
 use culprit_admission::SourceGate;
+use culprit_protocol::{
+    CollectionStatus, FleetCollectionEvent, OutboxCaptureState, SourceShutdown, SourceWorkState, TelemetryStream,
+    collector_fleet::{IntervalDiscoveryPage, IntervalDiscoveryRequest},
+};
 use std::path::PathBuf;
 
 #[derive(Clone, Copy)]
@@ -33,8 +37,7 @@ impl SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for FixtureSour
     }
 
     async fn open(&self, _: &CollectionRequest) -> Result<Box<dyn TelemetrySource>> {
-        let (mut description, records) =
-            culprit_core::evidence::test_support::statement_work_evidence_cases().remove(0);
+        let (mut description, records) = crate::fixture_admission::recorded::statement_work_original();
         if matches!(self.refusal, Refusal::Description) {
             description.observation = SourceObservation::paged(PagedSnapshotDescription {
                 dataset: SnapshotDataset::Settings,

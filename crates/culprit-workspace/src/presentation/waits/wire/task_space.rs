@@ -1,6 +1,6 @@
 //! Present only canonical task-report context. This transport grants no SQL from the raw task population.
-use culprit_core::{TaskSpaceCurrentRequest, TaskSpaceExplanation};
 use culprit_model::{SensitiveKind, disclosure::SqlDisclosure};
+use culprit_mssql_portable::reports::task_space::{TaskSpaceCurrentRequest, TaskSpaceExplanation};
 use serde_json::{Value, json};
 
 use crate::presentation::mask::{IdentityMasker, mask_activity_key};
@@ -44,7 +44,7 @@ fn local_current_request(request: &TaskSpaceCurrentRequest) -> Value {
         "request_check_bounds":{"from":request.observed_from,"until":request.observed_until},
         "statement":statement::public_json(&request.statement),
         "client":Value::Null,
-        "qualification":culprit_core::t!("view.task_space.current_request.qualification"),
+        "qualification":culprit_model::t!("view.task_space.current_request.qualification"),
     })
 }
 
@@ -54,7 +54,7 @@ fn current_request_in(request: &TaskSpaceCurrentRequest, policy: SqlDisclosure, 
         "request_check_bounds":{"from":request.observed_from,"until":request.observed_until},
         "statement":statement::public_json_with(&request.statement, policy),
         "client":request.client.as_ref().filter(|_| policy.allows_original()),
-        "qualification":culprit_core::t!("view.task_space.current_request.qualification"),
+        "qualification":culprit_model::t!("view.task_space.current_request.qualification"),
     })
 }
 

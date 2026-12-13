@@ -1,8 +1,4 @@
 //! Portable workload values and the exact positions of their native snapshot companions.
-pub use culprit_model::workload::{
-    Cadence, CounterScope, CounterSet, PER_DAY_MIN_HOURS, PlanHistoryKind, QueryTrend, QueryVariantFamily,
-    RATE_MIN_HOURS, ScanSpan, Spread, StatementActivity, StatementCost, Timeline, TimelineSource,
-};
 
 mod native;
 pub use native::{PlanAttachment, QueryCostsNative, QueryNative, WorkloadNative, WorkloadPlanSlot};
@@ -10,7 +6,8 @@ pub use native::{PlanAttachment, QueryCostsNative, QueryNative, WorkloadNative, 
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use crate::{Plan, StatementTemporaryWork, WaitStat, signals::QueryCosts};
+use crate::{StatementTemporaryWork, WaitStat, signals::QueryCosts};
+use culprit_portable_roster::BuiltinPlan as Plan;
 
 pub type Workload = culprit_model::workload::Workload<Plan, QueryCosts, PlanVariant, WaitStat, StatementTemporaryWork>;
 pub type QueryStat =
@@ -19,11 +16,11 @@ pub type PlanHistory = culprit_model::workload::PlanHistory<Plan>;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub struct PlanVariant {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
-    pub native_identity: Option<crate::telemetry::NativePlanIdentity>,
+    pub native_identity: Option<culprit_model::identity::NativePlanIdentity>,
     pub id: String,
     pub executions: f64,
     pub total_time_ms: f64,
@@ -45,7 +42,7 @@ pub struct PlanVariant {
     /// reads and runtime timing. Multiple fragments retain only explicitly derived statistics.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
-    pub page_server_reads: Option<Box<crate::telemetry::PageServerReadSummary>>,
+    pub page_server_reads: Option<Box<culprit_mssql::query_store::page_server_reads::PageServerReadSummary>>,
 }
 
 impl culprit_model::workload::VariantIdentity for PlanVariant {

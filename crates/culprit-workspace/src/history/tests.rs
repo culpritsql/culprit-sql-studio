@@ -1,10 +1,26 @@
-use super::provenance::latest_creation;
+use culprit_checks::history::ages;
+use culprit_core::analysis::history::{date_new_indexes, index_event, set_aside_replica_usage};
+use culprit_model::changes::epoch;
+
+fn is_usage_reset(event: &ChangeEvent) -> bool {
+    index_event(event).is_usage_reset()
+}
+
+fn latest_creation(index: &culprit_core::IndexStat, events: &[ChangeEvent], first: Option<f64>) -> Option<String> {
+    let events = events.iter().map(index_event).collect::<Vec<_>>();
+    ages::latest_creation(&index.qualified_table(), &index.name, &events, first)
+}
+
 use super::setting_text;
 use super::*;
 use culprit_core::analysis::history_diff::diff_in;
+use culprit_core::{Report, SnapshotDraft as Snapshot};
+use culprit_model::{
+    Capability,
+    events::{EventAction, EventKind, EventSource},
+};
 #[cfg(test)]
-use culprit_core::engine_ids;
-use culprit_core::{Capability, EventAction, EventKind, EventSource, Report, SnapshotDraft as Snapshot};
+use culprit_portable_roster::engine_ids;
 
 mod jobs;
 
@@ -50,7 +66,9 @@ fn warm_jobless_history_keeps_the_timeline_and_index_ages_without_full_decodes()
             previous.as_ref(),
             &snapshot,
             Vec::new(),
-            culprit_core::EngineAccess::admitted(crate::fixture_admission::fixture_engine(&snapshot.server.engine)),
+            culprit_model::engine_access::EngineAccess::admitted(crate::fixture_admission::fixture_engine(
+                &snapshot.server.engine,
+            )),
         );
         expected.extend(changes.iter().cloned());
         references.extend(event_inputs(&snapshot, previous.as_ref()));
@@ -64,7 +82,7 @@ fn warm_jobless_history_keeps_the_timeline_and_index_ages_without_full_decodes()
     let (actual, inputs) = events_traced(dir.path(), start, end, Some(&snapshot), &roster).unwrap();
     assert_eq!(actual, in_range(expected, start, end));
     assert_eq!(inputs, references);
-    let ages = date_new_indexes_admitted(dir.path(), &mut snapshot, &[], engine, &roster).unwrap();
+    let ages = date_new_indexes(&reports::SavedHistory::new(dir.path(), &roster), &mut snapshot, &[], engine).unwrap();
     assert_eq!(snapshot.indexes.last().unwrap().created_at_latest.as_deref(), Some(added_at.as_str()));
     assert!(ages.iter().any(|baseline| baseline.scan.taken_at == added_at));
     assert_eq!(HISTORY_FULL_DECODES.with(std::cell::Cell::get), 0);
@@ -87,8 +105,8 @@ fn saved_events_render_for_the_reader_without_changing_their_evidence() {
     previous.indexes.pop();
     let id = current.server.engine.clone();
     let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&id)).unwrap();
-    let access = culprit_core::EngineAccess::admitted(roster.require(&id).unwrap());
-    let mut events = culprit_core::i18n::scope("fr", || diff_in(Some(&previous), &current, Vec::new(), access));
+    let access = culprit_model::engine_access::EngineAccess::admitted(roster.require(&id).unwrap());
+    let mut events = culprit_model::i18n::scope("fr", || diff_in(Some(&previous), &current, Vec::new(), access));
     assert!(!events.is_empty());
     let raw = ChangeEvent::new(
         EventKind::Code,
@@ -112,8 +130,8 @@ fn saved_events_render_for_the_reader_without_changing_their_evidence() {
             .all(|e| e["title"]["text"] == "")
     );
     assert_eq!(stored["events"].as_array().unwrap().last().unwrap()["title"]["text"], raw.title.text());
-    let en = culprit_core::i18n::scope("en", || read(&dir, &current.id).unwrap().events);
-    let fr = culprit_core::i18n::scope("fr", || read(&dir, &current.id).unwrap().events);
+    let en = culprit_model::i18n::scope("en", || read(&dir, &current.id).unwrap().events);
+    let fr = culprit_model::i18n::scope("fr", || read(&dir, &current.id).unwrap().events);
     assert_eq!(en.len(), fr.len());
     assert_eq!(en.last(), Some(&raw));
     assert_eq!(fr.last(), Some(&raw));
@@ -143,9 +161,9 @@ fn a_scan_dates_the_index_it_saw_appear() {
     reports::save(&dir, &culprit_core::analysis::analyze_admitted(before.clone(), &[], &roster, owner).unwrap())
         .unwrap();
 
-    let access = culprit_core::EngineAccess::admitted(owner);
+    let access = culprit_model::engine_access::EngineAccess::admitted(owner);
     let changes = diff_in(Some(&before), &after, Vec::new(), access);
-    date_new_indexes_admitted(&dir, &mut after, &changes, owner, &roster).unwrap();
+    date_new_indexes(&reports::SavedHistory::new(&dir, &roster), &mut after, &changes, owner).unwrap();
     for i in &after.indexes {
         let expected = (i.name == added).then_some("2026-10-11T08:00:00Z");
         assert_eq!(i.created_at_latest.as_deref(), expected, "{}", i.name);
@@ -182,11 +200,11 @@ fn userstat_counters_count_from_the_scans_that_saw_them() {
     relabelled.server.capabilities.push(Capability::IndexUsage);
     assert_eq!(
         culprit_core::ResolvedSnapshot::resolve(&relabelled, &roster).err(),
-        Some(culprit_core::EngineRefusal::UnknownEngine { tag: "postgres".into() }),
+        Some(culprit_model::EngineRefusal::UnknownEngine { tag: "postgres".into() }),
     );
     let mut s = mariadb_userstat_demo();
     s.taken_at = "2026-10-11T08:00:00Z".into();
-    date_new_indexes_admitted(&dir, &mut s, &[], owner, &roster).unwrap();
+    date_new_indexes(&reports::SavedHistory::new(&dir, &roster), &mut s, &[], owner).unwrap();
     assert!(s.indexes.iter().all(|i| i.created_at_latest.as_deref() == Some("2026-10-11T08:00:00Z")));
     // A week of scans that all counted with userstat: since the first of them.
     let mut first = s.clone();
@@ -195,7 +213,7 @@ fn userstat_counters_count_from_the_scans_that_saw_them() {
     reports::save(&dir, &culprit_core::analysis::analyze_admitted(first, &[], &roster, owner).unwrap()).unwrap();
     // The next scan's own collect, dated afresh.
     s.indexes.iter_mut().for_each(|i| (i.counters_since, i.created_at_latest) = (None, None));
-    date_new_indexes_admitted(&dir, &mut s, &[], owner, &roster).unwrap();
+    date_new_indexes(&reports::SavedHistory::new(&dir, &roster), &mut s, &[], owner).unwrap();
     assert!(s.indexes.iter().all(|i| i.created_at_latest.as_deref() == Some("2026-10-03T08:00:00Z")));
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -207,7 +225,7 @@ fn index_age_uses_its_database_and_past_scans() {
     let dir = std::env::temp_dir().join(format!("culprit-history-scoped-age-{}", std::process::id()));
     let mut current = demo();
     let bind = |s: &mut Snapshot, host: &str| {
-        s.bind_identity(culprit_core::DatabaseIdentity::server(
+        s.bind_identity(culprit_model::identity::DatabaseIdentity::server(
             s.server.engine.clone(),
             &s.server.database.clone(),
             host,
@@ -246,7 +264,7 @@ fn index_age_uses_its_database_and_past_scans() {
     reports::save(&dir, &culprit_core::analysis::analyze_admitted(future.clone(), &[], &roster, owner).unwrap())
         .unwrap();
     keep_scan(&dir, &future, Some(&own), &[created(&future.taken_at).between(&own.taken_at)]);
-    let references = date_new_indexes_admitted(&dir, &mut current, &[], owner, &roster).unwrap();
+    let references = date_new_indexes(&reports::SavedHistory::new(&dir, &roster), &mut current, &[], owner).unwrap();
     assert_eq!(current.indexes[0].created_at_latest.as_deref(), Some("2026-10-09T08:00:00Z"));
     assert!(!references.is_empty());
     assert!(references.iter().all(|r| r.scan.id.as_deref() == Some(own.id.as_str())));
@@ -260,7 +278,7 @@ fn index_age_uses_its_database_and_past_scans() {
         ChangeEvent::new(EventKind::Table, EventSource::Database, "table", "2026-10-09T12:00:00Z", "altered")
             .table(current.indexes[0].qualified_table())
             .action(EventAction::Changed);
-    date_new_indexes_admitted(&dir, &mut current, &[alteration], owner, &roster).unwrap();
+    date_new_indexes(&reports::SavedHistory::new(&dir, &roster), &mut current, &[alteration], owner).unwrap();
     assert_eq!(current.indexes[0].created_at_latest.as_deref(), Some("2026-10-09T12:00:00Z"));
     std::fs::remove_dir_all(dir).unwrap();
 }
@@ -315,7 +333,7 @@ fn userstat_history_stops_at_a_different_database() {
     let dir = std::env::temp_dir().join(format!("culprit-history-userstat-scope-{}", std::process::id()));
     let mut relabelled = demo();
     relabelled.server.engine = engine_ids::MYSQL;
-    relabelled.bind_identity(culprit_core::DatabaseIdentity::server(
+    relabelled.bind_identity(culprit_model::identity::DatabaseIdentity::server(
         engine_ids::MYSQL,
         &relabelled.server.database.clone(),
         "current.invalid",
@@ -324,10 +342,10 @@ fn userstat_history_stops_at_a_different_database() {
     ));
     assert_eq!(
         culprit_core::ResolvedSnapshot::resolve(&relabelled, &roster).err(),
-        Some(culprit_core::EngineRefusal::UnknownEngine { tag: "postgres".into() }),
+        Some(culprit_model::EngineRefusal::UnknownEngine { tag: "postgres".into() }),
     );
     let mut current = mariadb_userstat_demo();
-    current.bind_identity(culprit_core::DatabaseIdentity::server(
+    current.bind_identity(culprit_model::identity::DatabaseIdentity::server(
         engine_ids::MYSQL,
         &current.server.database.clone(),
         "current.invalid",
@@ -342,7 +360,7 @@ fn userstat_history_stops_at_a_different_database() {
     reports::save(&dir, &culprit_core::analysis::analyze_admitted(old.clone(), &[], &roster, owner).unwrap()).unwrap();
     old.id = "20261011T080000.000Z".into();
     old.taken_at = "2026-10-11T08:00:00Z".into();
-    old.bind_identity(culprit_core::DatabaseIdentity::server(
+    old.bind_identity(culprit_model::identity::DatabaseIdentity::server(
         engine_ids::MYSQL,
         &old.server.database.clone(),
         "foreign.invalid",
@@ -350,7 +368,7 @@ fn userstat_history_stops_at_a_different_database() {
         None,
     ));
     reports::save(&dir, &culprit_core::analysis::analyze_admitted(old, &[], &roster, owner).unwrap()).unwrap();
-    date_new_indexes_admitted(&dir, &mut current, &[], owner, &roster).unwrap();
+    date_new_indexes(&reports::SavedHistory::new(&dir, &roster), &mut current, &[], owner).unwrap();
     assert!(current.indexes.iter().all(|i| i.counters_since.as_deref() == Some(current.taken_at.as_str())));
     std::fs::remove_dir_all(dir).unwrap();
 }
@@ -385,7 +403,7 @@ fn usage_counters_that_started_over_date_their_indexes() {
     for i in after.indexes.iter_mut() {
         (i.reads, i.writes, i.seeks, i.scans, i.lookups) = (Some(0.0), Some(0.0), Some(0.0), Some(0.0), Some(0.0));
     }
-    let access = culprit_core::EngineAccess::admitted(owner);
+    let access = culprit_model::engine_access::EngineAccess::admitted(owner);
     let events = diff_in(Some(&before), &after, Vec::new(), access);
     let reset: Vec<&ChangeEvent> = events.iter().filter(|e| is_usage_reset(e)).collect();
     assert_eq!(reset.len(), 1, "one event for the whole database: {events:?}");
@@ -394,7 +412,7 @@ fn usage_counters_that_started_over_date_their_indexes() {
     let dir = std::env::temp_dir().join(format!("culprit-history-usage-reset-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    date_new_indexes_admitted(&dir, &mut after, &events, owner, &roster).unwrap();
+    date_new_indexes(&reports::SavedHistory::new(&dir, &roster), &mut after, &events, owner).unwrap();
     for i in &after.indexes {
         // Counted only since the latest they can have started over: not unread for a month.
         assert_eq!(i.counters_since.as_deref(), Some("2026-10-11T12:00:00Z"), "{}", i.name);
@@ -435,17 +453,17 @@ fn a_replicas_usage_counters_are_set_aside() {
     let roster = culprit_portable_roster::builtin_subset(&[engine_ids::MSSQL]).unwrap();
     let owner = roster.require(&engine_ids::MSSQL).unwrap();
     let mut s = mssql_demo();
-    set_aside_replica_usage_in(&mut s, owner);
+    set_aside_replica_usage(&mut s, owner);
     assert!(s.server.has(Capability::IndexUsage), "not a replica: untouched");
     assert!(s.indexes.iter().any(|i| i.reads.is_some()));
 
-    s.settings.push(culprit_core::Setting {
+    s.settings.push(culprit_model::catalog::Setting {
         name: culprit_core::REPLICA_SETTING.into(),
         value: "readable-secondary".into(),
         default_value: None,
         scope: "database".into(),
     });
-    set_aside_replica_usage_in(&mut s, owner);
+    set_aside_replica_usage(&mut s, owner);
     assert!(!s.server.has(Capability::IndexUsage));
     let missing = s.server.missing.iter().find(|m| m.capability == Capability::IndexUsage).unwrap();
     assert!(missing.reason.text().contains("readable secondary"), "{}", missing.reason);
@@ -499,7 +517,7 @@ fn scans_notice_schema_settings_and_restarts() {
     let dropped = after.indexes.iter().position(|i| !i.is_primary_key).unwrap();
     let gone = after.indexes.remove(dropped);
     let first_table = after.tables[0].clone();
-    after.columns.push(culprit_core::ColumnInfo {
+    after.columns.push(culprit_model::catalog::ColumnInfo {
         schema: first_table.schema.clone(),
         table: first_table.name.clone(),
         name: "archived_at".into(),
@@ -523,7 +541,7 @@ fn scans_notice_schema_settings_and_restarts() {
     ];
     let id = after.server.engine.clone();
     let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&id)).unwrap();
-    let access = culprit_core::EngineAccess::admitted(roster.require(&id).unwrap());
+    let access = culprit_model::engine_access::EngineAccess::admitted(roster.require(&id).unwrap());
     let events = diff_in(Some(&before), &after, recorded, access);
     let find = |kind: EventKind| events.iter().filter(move |e| e.kind == kind);
     let index = find(EventKind::Index).next().expect("the dropped index");
@@ -554,7 +572,7 @@ fn missing_table_data_is_not_a_mass_drop() {
     after.indexes.clear();
     let id = after.server.engine.clone();
     let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&id)).unwrap();
-    let access = culprit_core::EngineAccess::admitted(roster.require(&id).unwrap());
+    let access = culprit_model::engine_access::EngineAccess::admitted(roster.require(&id).unwrap());
     assert!(
         diff_in(Some(&before), &after, vec![], access)
             .iter()
@@ -571,11 +589,11 @@ fn scans_notice_foreign_key_constraint_and_trigger_changes() {
     let mut after = before.clone();
     after.taken_at = "2026-10-11T12:00:00Z".into();
     after.foreign_keys[0].delete_rule = Some("CASCADE".into());
-    after.constraints.push(culprit_core::ConstraintIssue {
+    after.constraints.push(culprit_model::catalog::ConstraintIssue {
         schema: "public".into(),
         table: "orders".into(),
         name: "ck_orders_total".into(),
-        kind: culprit_core::ConstraintKind::Check,
+        kind: culprit_model::catalog::ConstraintKind::Check,
         disabled: false,
         inheritance_child: false,
     });
@@ -584,14 +602,14 @@ fn scans_notice_foreign_key_constraint_and_trigger_changes() {
 
     let id = after.server.engine.clone();
     let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&id)).unwrap();
-    let access = culprit_core::EngineAccess::admitted(roster.require(&id).unwrap());
+    let access = culprit_model::engine_access::EngineAccess::admitted(roster.require(&id).unwrap());
     let events = diff_in(Some(&before), &after, vec![], access);
     assert!(
         events.iter().any(|e| {
             e.kind == EventKind::Table
                 && e.table.as_deref() == Some("public.orders")
                 && e.title.text().contains("changed ON DELETE rule")
-                && e.detail.as_ref().map(culprit_core::LocalizedText::text)
+                && e.detail.as_ref().map(culprit_model::LocalizedText::text)
                     == Some("ON DELETE NO ACTION → ON DELETE CASCADE")
         }),
         "{events:?}"
@@ -610,7 +628,7 @@ fn scans_notice_foreign_key_constraint_and_trigger_changes() {
         .expect("trigger event");
     assert_eq!(trig_event.title.text(), "Trigger trg_orders_audit was created on public.orders");
     assert_eq!(trig_event.table.as_deref(), Some("public.orders"));
-    assert_eq!(trig_event.detail.as_ref().map(culprit_core::LocalizedText::text), Some("INSERT OR UPDATE"));
+    assert_eq!(trig_event.detail.as_ref().map(culprit_model::LocalizedText::text), Some("INSERT OR UPDATE"));
 
     let recorded_trig = ChangeEvent::new(
         EventKind::Code,
@@ -627,7 +645,7 @@ fn scans_notice_foreign_key_constraint_and_trigger_changes() {
     assert_eq!(code_events.len(), 1, "recorded trigger event should date the scan-diffed trigger event");
     assert_eq!(code_events[0].at, "2026-10-11T10:30:00Z");
     assert_eq!(code_events[0].source, EventSource::Database);
-    assert_eq!(code_events[0].detail.as_ref().map(culprit_core::LocalizedText::text), Some("INSERT OR UPDATE"));
+    assert_eq!(code_events[0].detail.as_ref().map(culprit_model::LocalizedText::text), Some("INSERT OR UPDATE"));
 }
 
 #[test]
@@ -636,15 +654,15 @@ fn compact_saved_reports_preserve_event_authority_and_raw_words_for_another_read
     let owner = roster.require(&engine_ids::POSTGRES).unwrap();
     let dir = tempfile::tempdir().unwrap();
     let mut report = culprit_core::analysis::analyze_admitted(demo(), &[], &roster, owner).unwrap();
-    let catalog = culprit_core::i18n::scope("en", || {
+    let catalog = culprit_model::i18n::scope("en", || {
         ChangeEvent::new(
             EventKind::Restart,
             EventSource::Database,
             "native-instance",
             &report.snapshot.taken_at,
-            culprit_core::message!("engine.history.restarted"),
+            culprit_model::message!("engine.history.restarted"),
         )
-        .detail(culprit_core::message!("engine.history.restart_detail"))
+        .detail(culprit_model::message!("engine.history.restart_detail"))
     });
     let raw = ChangeEvent::new(
         EventKind::Mark,
@@ -662,7 +680,7 @@ fn compact_saved_reports_preserve_event_authority_and_raw_words_for_another_read
     assert_eq!(events[0]["title"]["text"], "");
     assert_eq!(events[0]["detail"]["text"], "");
     assert_eq!(events[1]["title"]["text"], raw.title.text());
-    let french = culprit_core::i18n::scope("fr", || reports::load(&saved).unwrap());
+    let french = culprit_model::i18n::scope("fr", || reports::load(&saved).unwrap());
     let events = &french.evidence.as_ref().unwrap().recorded_changes;
     assert_ne!(events[0].title.text(), catalog.title.text());
     assert_eq!(events[0].title.source(), catalog.title.source());
@@ -670,6 +688,6 @@ fn compact_saved_reports_preserve_event_authority_and_raw_words_for_another_read
     assert_eq!(events[0].at, catalog.at);
     assert_eq!(events[0].source, catalog.source);
     assert_eq!(events[1], raw);
-    let english = culprit_core::i18n::scope("en", || reports::load(&saved).unwrap());
+    let english = culprit_model::i18n::scope("en", || reports::load(&saved).unwrap());
     assert_eq!(english.evidence.as_ref().unwrap().recorded_changes, vec![catalog, raw]);
 }

@@ -2,9 +2,10 @@
 //! establish pressure in this database. This preparation also corrects grades and wording in saved scans.
 
 use super::{EngineAccess, Finding, Pressure, SignalStatus, SignalUnit, format, parse_epoch_seconds};
+use crate::ResourceSample;
 use crate::SnapshotDraft as Snapshot;
-use crate::{ResourceSample, Signal};
 use culprit_model::SignalScope;
+use culprit_model::resources::Signal;
 use culprit_model::t;
 
 fn epoch(at: &str) -> Option<i64> {
@@ -52,7 +53,7 @@ pub(super) fn grade_on_evidence(snapshot: &mut Snapshot) {
 
 pub(crate) fn grade_on_evidence_in(snapshot: &mut Snapshot, access: EngineAccess) {
     let profile = access.profile();
-    let azure = snapshot.server.on(crate::Platform::AzureSqlDatabase);
+    let azure = snapshot.server.on(culprit_model::platform::Platform::AzureSqlDatabase);
     let selected = snapshot.options.as_ref().map(|o| o.window_in_minutes());
     let scan_at = epoch(&snapshot.taken_at);
     if let (Some(minutes), Some(end)) = (selected, scan_at) {
@@ -107,23 +108,26 @@ pub(crate) fn grade_on_evidence_in(snapshot: &mut Snapshot, access: EngineAccess
         let Some(u) = resource_usage(&snapshot.resources, pick) else {
             continue;
         };
-        let status =
-            if key == "memory-use" || data_io == Some(crate::telemetry::DataIoAccounting::Unknown) || !u.measured {
-                SignalStatus::Info
-            } else if u.at_limit >= 0.3 {
-                SignalStatus::Bad
-            } else if u.at_limit >= 0.1 {
-                SignalStatus::Watch
-            } else {
-                SignalStatus::Good
-            };
+        let status = if key == "memory-use"
+            || data_io == Some(culprit_model::resources::DataIoAccounting::Unknown)
+            || !u.measured
+        {
+            SignalStatus::Info
+        } else if u.at_limit >= 0.3 {
+            SignalStatus::Bad
+        } else if u.at_limit >= 0.1 {
+            SignalStatus::Watch
+        } else {
+            SignalStatus::Good
+        };
         let covers_selection = selected.zip(scan_at).is_some_and(|(minutes, end)| {
             let first = snapshot.resources.iter().filter(|s| pick(s).is_some()).filter_map(|s| epoch(&s.at)).min();
             let last = snapshot.resources.iter().filter(|s| pick(s).is_some()).filter_map(|s| epoch(&s.at)).max();
             first.is_some_and(|t| t <= end - i64::from(minutes) * 60 + 30) && last.is_some_and(|t| t >= end - 30)
         });
-        let span = crate::span_words(u.hours);
-        let coverage = selected.map(|m| t!("health.resource.selected", window = crate::window_label(m), span = &span));
+        let span = culprit_model::span::span_words(u.hours);
+        let coverage = selected
+            .map(|m| t!("health.resource.selected", window = culprit_model::window::window_label(m), span = &span));
         let said = [
             t!("health.resource.average", span = &span, peak = format::percent_value(u.peak)),
             t!("health.resource.at_limit", limit = format::percent(0.95), share = format::percent(u.at_limit)),
@@ -132,7 +136,7 @@ pub(crate) fn grade_on_evidence_in(snapshot: &mut Snapshot, access: EngineAccess
             } else if u.measured {
                 t!("health.resource.warning", share = format::percent(0.1))
             } else {
-                t!("health.resource.coverage", span = crate::span_words(0.5))
+                t!("health.resource.coverage", span = culprit_model::span::span_words(0.5))
             },
         ];
         let signal = Signal {
@@ -169,9 +173,9 @@ mod tests {
 
     #[test]
     fn cumulative_counters_cannot_borrow_an_unrelated_age_or_a_current_queue_verdict() {
-        let mut snapshot = crate::analysis::waits::snapshot_with(crate::engine_ids::POSTGRES);
+        let mut snapshot = crate::analysis::waits::snapshot_with(culprit_portable_roster::engine_ids::POSTGRES);
         let signal = |key, scope| Signal {
-            measurement_scope: Some(crate::MeasurementScope::Database),
+            measurement_scope: Some(culprit_model::MeasurementScope::Database),
             ..Signal::new(key, key, 5.0, SignalUnit::Count, scope).graded("test threshold", 1.0, 2.0, true)
         };
         snapshot.pressure = Some(Pressure {
@@ -211,16 +215,16 @@ mod tests {
                 signals: vec![
                     Signal::new(
                         "compiles-per-batch",
-                        crate::message!("provider.mssql.signal.plans_compiled", whole = "server"),
+                        culprit_model::message!("provider.mssql.signal.plans_compiled", whole = "server"),
                         4.0,
-                        crate::SignalUnit::Percent,
+                        culprit_model::resources::SignalUnit::Percent,
                         SignalScope::SinceStartup,
                     ),
                     Signal::new(
                         "signal-wait",
-                        crate::message!("provider.mssql.signal.scheduling_share"),
+                        culprit_model::message!("provider.mssql.signal.scheduling_share"),
                         4.0,
-                        crate::SignalUnit::Percent,
+                        culprit_model::resources::SignalUnit::Percent,
                         SignalScope::SinceStartup,
                     ),
                 ],
@@ -229,7 +233,7 @@ mod tests {
             ..Default::default()
         });
         for language in ["fr", "en", "de", "en"] {
-            crate::i18n::scope(language, || {
+            culprit_model::i18n::scope(language, || {
                 grade_on_evidence(&mut snapshot);
                 let signal = snapshot
                     .pressure
@@ -237,7 +241,7 @@ mod tests {
                     .unwrap()
                     .signal(&culprit_model::MetricKey::from_static("compiles-per-batch"))
                     .unwrap();
-                assert_eq!(signal.measurement_scope, Some(crate::MeasurementScope::Server));
+                assert_eq!(signal.measurement_scope, Some(culprit_model::MeasurementScope::Server));
                 assert_eq!(signal.scope, SignalScope::SinceStartup);
                 assert_eq!(signal.status, SignalStatus::Info);
                 assert_eq!(signal.label, t!("provider.mssql.signal.plans_compiled", whole = "server"));
@@ -251,15 +255,15 @@ mod tests {
             });
         }
     }
-    use crate::SnapshotOptions;
+    use culprit_model::snapshot_options::SnapshotOptions;
 
     fn azure(cpu: impl Fn(usize) -> f64) -> Snapshot {
-        let mut s = crate::analysis::waits::snapshot_with(crate::engine_ids::MSSQL);
+        let mut s = crate::analysis::waits::snapshot_with(culprit_portable_roster::engine_ids::MSSQL);
         {
             let server = &mut s.server;
             let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&server.engine)).unwrap();
             let owner = roster.require(&server.engine).unwrap();
-            server.set_platform_in(Some(crate::Platform::AzureSqlDatabase), owner).unwrap()
+            server.set_platform_in(Some(culprit_model::platform::Platform::AzureSqlDatabase), owner).unwrap()
         };
         s.taken_at = "2026-10-11T11:00:00Z".into();
         s.options = Some(SnapshotOptions::default().with_window_minutes(60).unwrap());
@@ -271,7 +275,7 @@ mod tests {
         s.resources = (0..240)
             .map(|i| ResourceSample {
                 measurement: None,
-                data_io_accounting: crate::telemetry::DataIoAccounting::Unknown,
+                data_io_accounting: culprit_model::resources::DataIoAccounting::Unknown,
                 at: format::iso_from_epoch(start + i as f64 * 15.0),
                 cpu_pct: Some(cpu(i)),
                 data_io_pct: Some(0.0),
@@ -332,7 +336,7 @@ mod tests {
             r.snapshot.pressure.as_ref().unwrap().signal(&culprit_model::MetricKey::from_static("cpu-use")).unwrap();
         assert!((cpu.value - 0.02275).abs() < 1e-9);
         assert_eq!(cpu.status, SignalStatus::Good);
-        assert_eq!(crate::analysis::views::dashboard::signal_value(cpu), "0.02%");
+        assert_eq!(culprit_checks::views::dashboard::signal_value(cpu), "0.02%");
         assert!(cpu.healthy.as_ref().unwrap().contains("peak 3.86%"));
         assert!(!r.findings.iter().any(|f| f.check == "tier-limit"));
     }
@@ -448,7 +452,11 @@ mod tests {
 
     #[test]
     fn historical_ratios_sizes_and_peaks_are_context_even_after_a_long_uptime() {
-        for engine in [crate::engine_ids::MSSQL, crate::engine_ids::POSTGRES, crate::engine_ids::MYSQL] {
+        for engine in [
+            culprit_portable_roster::engine_ids::MSSQL,
+            culprit_portable_roster::engine_ids::POSTGRES,
+            culprit_portable_roster::engine_ids::MYSQL,
+        ] {
             let mut s = crate::analysis::waits::snapshot_with(engine.clone());
             let keys = [
                 "signal-wait",
@@ -534,10 +542,10 @@ mod tests {
         ];
         let mut out = Vec::new();
         for engine in [
-            crate::engine_ids::MSSQL,
-            crate::engine_ids::POSTGRES,
-            crate::engine_ids::MYSQL,
-            crate::engine_ids::YUGABYTE,
+            culprit_portable_roster::engine_ids::MSSQL,
+            culprit_portable_roster::engine_ids::POSTGRES,
+            culprit_portable_roster::engine_ids::MYSQL,
+            culprit_portable_roster::engine_ids::YUGABYTE,
         ] {
             let mut s = crate::analysis::waits::snapshot_with(engine.clone());
             let label = crate::analysis::test_access(&engine).profile().label();
@@ -562,7 +570,7 @@ mod tests {
                             };
                             let mut signal = Signal::new(key, &label, 3.0, SignalUnit::Count, scope);
                             if matches!(*key, "batch-requests" | "connections") {
-                                signal.measurement_scope = Some(crate::MeasurementScope::Server);
+                                signal.measurement_scope = Some(culprit_model::MeasurementScope::Server);
                             }
                             signal
                         })

@@ -52,9 +52,9 @@ pub trait Prepare: Send + Sync {
     fn prepare_in_roster(
         &self,
         snapshot: &mut Snapshot,
-        engine: crate::EngineAccess,
-        roster: &crate::Roster,
-    ) -> crate::Result<()>;
+        engine: culprit_model::engine_access::EngineAccess,
+        roster: &culprit_model::Roster,
+    ) -> culprit_model::error::Result<()>;
     fn version(&self) -> Option<&str> {
         None
     }
@@ -74,9 +74,9 @@ pub trait Refine: Send + Sync {
         &self,
         snapshot: &Snapshot,
         findings: &mut Vec<Finding>,
-        engine: crate::EngineAccess,
+        engine: culprit_model::engine_access::EngineAccess,
         engines: crate::CheckEngines<'_>,
-    ) -> Vec<crate::RefinementDecision>;
+    ) -> Vec<culprit_model::refinement::RefinementDecision>;
 }
 
 /// A built-in preparation step: a name and a function.
@@ -85,7 +85,7 @@ pub(crate) struct Step<F> {
     pub run: F,
 }
 
-impl Prepare for Step<fn(&mut Snapshot, crate::EngineAccess)> {
+impl Prepare for Step<fn(&mut Snapshot, culprit_model::engine_access::EngineAccess)> {
     fn name(&self) -> &str {
         self.name
     }
@@ -93,9 +93,9 @@ impl Prepare for Step<fn(&mut Snapshot, crate::EngineAccess)> {
     fn prepare_in_roster(
         &self,
         snapshot: &mut Snapshot,
-        engine: crate::EngineAccess,
-        _: &crate::Roster,
-    ) -> crate::Result<()> {
+        engine: culprit_model::engine_access::EngineAccess,
+        _: &culprit_model::Roster,
+    ) -> culprit_model::error::Result<()> {
         (self.run)(snapshot, engine);
         Ok(())
     }
@@ -103,11 +103,13 @@ impl Prepare for Step<fn(&mut Snapshot, crate::EngineAccess)> {
 
 struct PlanCatalogStep {
     name: &'static str,
-    project: fn(crate::ResolvedSnapshot<'_>) -> crate::ResolveResult<Vec<Option<crate::Plan>>>,
+    project: fn(
+        crate::ResolvedSnapshot<'_>,
+    ) -> culprit_model::ResolveResult<Vec<Option<culprit_portable_roster::BuiltinPlan>>>,
 }
 
 impl PlanCatalogStep {
-    fn apply(snapshot: &mut Snapshot, plans: Vec<Option<crate::Plan>>) {
+    fn apply(snapshot: &mut Snapshot, plans: Vec<Option<culprit_portable_roster::BuiltinPlan>>) {
         if let Some(workload) = &mut snapshot.workload {
             for (query, plan) in workload.queries.iter_mut().zip(plans) {
                 query.plan = plan;
@@ -124,9 +126,9 @@ impl Prepare for PlanCatalogStep {
     fn prepare_in_roster(
         &self,
         snapshot: &mut Snapshot,
-        engine: crate::EngineAccess,
-        roster: &crate::Roster,
-    ) -> crate::Result<()> {
+        engine: culprit_model::engine_access::EngineAccess,
+        roster: &culprit_model::Roster,
+    ) -> culprit_model::error::Result<()> {
         let owner = roster.require(&engine.id())?;
         let admitted = crate::ResolvedSnapshot::open(snapshot, roster, owner)?;
         let plans = (self.project)(admitted)?;
@@ -137,7 +139,7 @@ impl Prepare for PlanCatalogStep {
 
 /// The built-in preparation steps, in the order they run.
 fn preparation() -> Vec<Arc<dyn Prepare>> {
-    let step = |name: &'static str, run: fn(&mut Snapshot, crate::EngineAccess)| {
+    let step = |name: &'static str, run: fn(&mut Snapshot, culprit_model::engine_access::EngineAccess)| {
         Arc::new(Step { name, run }) as Arc<dyn Prepare>
     };
     vec![
@@ -156,7 +158,7 @@ fn preparation() -> Vec<Arc<dyn Prepare>> {
         }),
         step("CTE writes named for their base table", |snapshot, engine| {
             if let Some(workload) = &mut snapshot.workload {
-                crate::sql::resolve_write_targets_for_grammar(&mut workload.queries, engine.grammar());
+                culprit_model::sql::resolve_write_targets_for_grammar(&mut workload.queries, engine.grammar());
             }
         }),
         Arc::new(PlanCatalogStep {
@@ -202,7 +204,7 @@ fn measurement_context(snapshot: &mut Snapshot) {
 /// ([`crate::signals::lock_time_counts_the_run`]): 49,963.3 ms of lock in a run of 49,963.9 ms. The real lock time isn't
 /// kept, so it is unknown (`None`, and no lock wait), never read as waiting by any check (what a heavy query waited
 /// on, how long reads waited on writes). The slow log's own total of lock time is made of such runs too. A note says so.
-fn lock_time_that_counts_the_run(snapshot: &mut Snapshot, engine: crate::EngineAccess) {
+fn lock_time_that_counts_the_run(snapshot: &mut Snapshot, engine: culprit_model::engine_access::EngineAccess) {
     let settings = &snapshot.settings;
     let product = engine.profile().product(&snapshot.server.product);
     invalidate_inflated_lock_waits(
@@ -221,8 +223,8 @@ pub struct Pipeline {
     prepare: Vec<Arc<dyn Prepare>>,
     checks: Vec<RegisteredCheck>,
     refine: Vec<Arc<dyn Refine>>,
-    extensions: Vec<crate::AnalysisExtension>,
-    policies: Option<Arc<crate::AnalysisPolicies>>,
+    extensions: Vec<culprit_model::analysis_provenance::AnalysisExtension>,
+    policies: Option<Arc<culprit_check_kit::engine_policy::AnalysisPolicies>>,
 }
 
 impl Pipeline {
@@ -238,12 +240,12 @@ impl Pipeline {
     }
 
     /// Supply a custom open policy registry for this pipeline run without mutating global built-in policies.
-    pub fn with_policies(mut self, policies: Arc<crate::AnalysisPolicies>) -> Self {
+    pub fn with_policies(mut self, policies: Arc<culprit_check_kit::engine_policy::AnalysisPolicies>) -> Self {
         self.policies = Some(policies);
         self
     }
 
-    fn policies(&self) -> &crate::AnalysisPolicies {
+    fn policies(&self) -> &culprit_check_kit::engine_policy::AnalysisPolicies {
         match self.policies.as_deref() {
             Some(policies) => policies,
             None => crate::engines::builtin_analysis_policies(),
@@ -259,8 +261,8 @@ impl Pipeline {
     pub fn with_check_in(mut self, check: Arc<dyn Check>, engines: crate::CheckEngines<'_>) -> Self {
         let id = check.info_in(engines).id;
         if !self.checks.iter().any(|c| c.info_in(engines).id == id) {
-            self.extensions.push(crate::AnalysisExtension {
-                stage: crate::AnalysisStage::Check,
+            self.extensions.push(culprit_model::analysis_provenance::AnalysisExtension {
+                stage: culprit_model::analysis_provenance::AnalysisStage::Check,
                 id: id.into_string(),
                 version: check.version().map(str::to_string),
             });
@@ -271,8 +273,8 @@ impl Pipeline {
 
     /// Adds a preparation step after the built-in ones.
     pub fn with_prepare(mut self, step: Arc<dyn Prepare>) -> Self {
-        self.extensions.push(crate::AnalysisExtension {
-            stage: crate::AnalysisStage::Prepare,
+        self.extensions.push(culprit_model::analysis_provenance::AnalysisExtension {
+            stage: culprit_model::analysis_provenance::AnalysisStage::Prepare,
             id: step.name().into(),
             version: step.version().map(str::to_string),
         });
@@ -282,8 +284,8 @@ impl Pipeline {
 
     /// Adds a rule after the built-in ones, before ranking.
     pub fn with_refine(mut self, rule: Arc<dyn Refine>) -> Self {
-        self.extensions.push(crate::AnalysisExtension {
-            stage: crate::AnalysisStage::Refine,
+        self.extensions.push(culprit_model::analysis_provenance::AnalysisExtension {
+            stage: culprit_model::analysis_provenance::AnalysisStage::Refine,
             id: rule.name().into(),
             version: rule.version().map(str::to_string),
         });
@@ -299,9 +301,9 @@ impl Pipeline {
     pub fn run_admitted(
         &self,
         snapshot: Snapshot,
-        roster: &crate::Roster,
-        engine: crate::ResolvedEngine,
-    ) -> crate::Result<Report> {
+        roster: &culprit_model::Roster,
+        engine: culprit_model::ResolvedEngine,
+    ) -> culprit_model::error::Result<Report> {
         self.run_with_contributions(snapshot, roster, engine, &Contributions::default())
     }
 
@@ -309,14 +311,14 @@ impl Pipeline {
     pub fn run_with_contributions(
         &self,
         snapshot: Snapshot,
-        roster: &crate::Roster,
-        engine: crate::ResolvedEngine,
+        roster: &culprit_model::Roster,
+        engine: culprit_model::ResolvedEngine,
         contributions: &Contributions,
-    ) -> crate::Result<Report> {
+    ) -> culprit_model::error::Result<Report> {
         let engine = crate::ResolvedSnapshot::open(&snapshot, roster, engine)?.engine();
         self.run_in(
             snapshot,
-            crate::EngineAccess::admitted(engine),
+            culprit_model::engine_access::EngineAccess::admitted(engine),
             crate::CheckEngines::Admitted(roster),
             contributions,
         )
@@ -325,40 +327,45 @@ impl Pipeline {
     pub(crate) fn analyze_admitted(
         snapshot: Snapshot,
         extra: &[Arc<dyn Check>],
-        roster: &crate::Roster,
-        engine: crate::ResolvedEngine,
-    ) -> crate::Result<Report> {
+        roster: &culprit_model::Roster,
+        engine: culprit_model::ResolvedEngine,
+    ) -> culprit_model::error::Result<Report> {
         let engine = crate::ResolvedSnapshot::open(&snapshot, roster, engine)?.engine();
         let engines = crate::CheckEngines::Admitted(roster);
         let pipeline =
             extra.iter().fold(Self::builtin(), |pipeline, check| pipeline.with_check_in(check.clone(), engines));
-        pipeline.run_in(snapshot, crate::EngineAccess::admitted(engine), engines, &Contributions::default())
+        pipeline.run_in(
+            snapshot,
+            culprit_model::engine_access::EngineAccess::admitted(engine),
+            engines,
+            &Contributions::default(),
+        )
     }
 
     fn run_in(
         &self,
         mut snapshot: Snapshot,
-        mut engine: crate::EngineAccess,
+        mut engine: culprit_model::engine_access::EngineAccess,
         engines: crate::CheckEngines<'_>,
         supplied: &Contributions,
-    ) -> crate::Result<Report> {
+    ) -> culprit_model::error::Result<Report> {
         let roster = engines.roster();
         let evidence =
             crate::ReportEvidence { input: Box::new(snapshot.clone()), collected: None, recorded_changes: Vec::new() };
         let check_ids = || self.checks.iter().map(|c| c.info_in(engines).id.into_string()).collect();
-        let mut provenance = crate::AnalysisProvenance {
-            analyzer: crate::ComponentVersion::package(
+        let mut provenance = culprit_model::analysis_provenance::AnalysisProvenance {
+            analyzer: culprit_model::ComponentVersion::package(
                 "culprit-checks",
                 env!("CARGO_PKG_VERSION"),
                 option_env!("CULPRIT_BUILD_REVISION").or(option_env!("GITHUB_SHA")),
             ),
-            pipeline: crate::PipelineProvenance {
+            pipeline: culprit_model::analysis_provenance::PipelineProvenance {
                 prepare: self.prepare.iter().map(|s| s.name().into()).collect(),
                 checks: Vec::new(),
                 refine: self.refine.iter().map(|r| r.name().into()).collect(),
             },
             extensions: self.extensions.clone(),
-            origin: crate::AnalysisOrigin::Snapshot,
+            origin: culprit_model::analysis_provenance::AnalysisOrigin::Snapshot,
             collection: None,
             previous_analyzer: None,
             baselines: snapshot.baseline_references_for(engine.id()),
@@ -381,7 +388,7 @@ impl Pipeline {
                 || snapshot.identity != evidence.input.identity
                 || snapshot.server.database != evidence.input.server.database)
         {
-            return Err(crate::EngineRefusal::InvalidSource.into());
+            return Err(culprit_model::EngineRefusal::InvalidSource.into());
         }
         let inputs = ScanInputs::new(source)?;
         let mut contributions = inputs.contributions(supplied)?;
@@ -414,10 +421,10 @@ impl Pipeline {
                 locked.push(locked_check);
                 continue;
             }
-            let mut assessment = crate::CheckAssessment {
+            let mut assessment = culprit_model::check_evidence::CheckAssessment {
                 check: info.id.to_string(),
                 title: info.title.clone(),
-                status: crate::CheckStatus::Assessed,
+                status: culprit_model::check_evidence::CheckStatus::Assessed,
                 reason: None,
                 assessed_queries: Vec::new(),
             };
@@ -474,14 +481,14 @@ fn explained_native_failures(snapshot: &mut Snapshot) -> Option<crate::RetainedF
     if result.is_err() && captured.engine() != snapshot.server.engine.clone() {
         return None;
     }
-    admit_explanation(snapshot, source_id, crate::message!("view.native_failures.invalid_capture"), result)
+    admit_explanation(snapshot, source_id, culprit_model::message!("view.native_failures.invalid_capture"), result)
 }
 
 pub(crate) fn admit_explanation<R>(
     snapshot: &mut Snapshot,
     source_id: String,
-    message: crate::i18n::Message,
-    explained: crate::Result<R>,
+    message: culprit_model::i18n::Message,
+    explained: culprit_model::error::Result<R>,
 ) -> Option<R> {
     match explained {
         Ok(report) => Some(report),
@@ -504,7 +511,16 @@ mod tests {
     use culprit_model::Capability;
 
     fn compilation_snapshot() -> Snapshot {
-        use crate::{CompilationMemory, ResetMarker, SourceOutcome, SourceState, telemetry::*};
+        use crate::telemetry::*;
+        use culprit_model::{
+            coverage::{SourceOutcome, SourceState},
+            identity::NativeQueryIdentity,
+            plan::{DefinitionPayload, PayloadUnavailable},
+            resources::CompilationMemory,
+            time::ResetMarker,
+            workload::StatementOrigin,
+        };
+        use culprit_mssql::query_store::compilation::MssqlQueryCompilation;
         let mut snapshot: Snapshot =
             serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.json")).unwrap();
         let source = "embedded.compilation-observations";
@@ -548,14 +564,14 @@ mod tests {
         snapshot.sources.push(SourceOutcome {
             source: culprit_model::SourceId::parse(source).unwrap(),
             state: SourceState::Collected,
-            reason: Some(crate::LocalizedText::raw("independently retained database compilation totals")),
+            reason: Some(culprit_model::LocalizedText::raw("independently retained database compilation totals")),
         });
         snapshot
     }
 
     #[test]
     fn compilation_replay_uses_the_same_pure_report_and_keeps_native_lifetimes_outside_read_bounds() {
-        use crate::telemetry::ObservationBounds;
+        use culprit_model::time::ObservationBounds;
         let snapshot = compilation_snapshot();
         let native = crate::facts::mssql::query_compilation(&snapshot).unwrap();
         let source = snapshot.sources.iter().find(|source| *source.source == *native.source).unwrap();
@@ -571,7 +587,7 @@ mod tests {
         assert!(!point.contains(&compilation.last_compile_at));
         let rows = native.observations.iter().collect::<Vec<_>>();
         let expected = crate::analysis::compilation::explain(crate::analysis::compilation::CompilationEvidence {
-            engine: crate::analysis::test_access(&crate::engine_ids::MSSQL),
+            engine: crate::analysis::test_access(&culprit_portable_roster::engine_ids::MSSQL),
             context: native.context.as_ref(),
             observations: &rows,
             source: Some(source),
@@ -600,7 +616,7 @@ mod tests {
 
     #[test]
     fn a_validated_empty_compilation_point_does_not_rewrite_collected_global_totals() {
-        use crate::SourceState;
+        use culprit_model::coverage::SourceState;
         let mut snapshot = compilation_snapshot();
         crate::facts::mssql::query_compilation_mut(&mut snapshot).unwrap().observations.clear();
         let native = crate::facts::mssql::query_compilation(&snapshot).cloned().unwrap();
@@ -625,7 +641,7 @@ mod tests {
 
     #[test]
     fn partial_unavailable_and_unknown_compilation_visibility_are_not_upgraded_by_replay() {
-        use crate::SourceState;
+        use culprit_model::coverage::SourceState;
         for (state, empty) in [
             (Some(SourceState::Partial), false),
             (Some(SourceState::Partial), true),
@@ -680,11 +696,11 @@ mod tests {
             fn prepare_in_roster(
                 &self,
                 snapshot: &mut Snapshot,
-                _: crate::EngineAccess,
-                _: &crate::Roster,
-            ) -> crate::Result<()> {
+                _: culprit_model::engine_access::EngineAccess,
+                _: &culprit_model::Roster,
+            ) -> culprit_model::error::Result<()> {
                 if self.replace_root {
-                    snapshot.server.engine = crate::engine_ids::POSTGRES;
+                    snapshot.server.engine = culprit_portable_roster::engine_ids::POSTGRES;
                 }
                 crate::analysis::plan_fixture::edit(
                     snapshot.workload.as_mut().unwrap().queries[0].plan.as_mut().unwrap(),
@@ -704,20 +720,22 @@ mod tests {
             fn prepare_in_roster(
                 &self,
                 _: &mut Snapshot,
-                _: crate::EngineAccess,
-                _: &crate::Roster,
-            ) -> crate::Result<()> {
+                _: culprit_model::engine_access::EngineAccess,
+                _: &culprit_model::Roster,
+            ) -> culprit_model::error::Result<()> {
                 self.0.store(true, Ordering::Relaxed);
                 Ok(())
             }
         }
 
         let snapshot: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/sqlite-demo.json")).unwrap();
-        let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::SQLITE]).unwrap();
-        let owner = roster.require(&crate::engine_ids::SQLITE).unwrap();
-        for (plan_owner, replace_root) in
-            [(crate::engine_ids::MYSQL, false), (crate::engine_ids::MYSQL, true), (crate::engine_ids::SQLITE, false)]
-        {
+        let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::SQLITE]).unwrap();
+        let owner = roster.require(&culprit_portable_roster::engine_ids::SQLITE).unwrap();
+        for (plan_owner, replace_root) in [
+            (culprit_portable_roster::engine_ids::MYSQL, false),
+            (culprit_portable_roster::engine_ids::MYSQL, true),
+            (culprit_portable_roster::engine_ids::SQLITE, false),
+        ] {
             let ran = Arc::new(AtomicBool::new(false));
             let mut pipeline = Pipeline::builtin().without_checks();
             pipeline.prepare.clear();
@@ -725,7 +743,7 @@ mod tests {
                 .with_prepare(Arc::new(SetPlanOwner { plan_owner: plan_owner.clone(), replace_root }))
                 .with_prepare(Arc::new(Observe(ran.clone())));
             let result = pipeline.run_admitted(snapshot.clone(), &roster, owner);
-            if plan_owner == crate::engine_ids::SQLITE {
+            if plan_owner == culprit_portable_roster::engine_ids::SQLITE {
                 assert!(result.is_ok());
                 assert!(ran.load(Ordering::Relaxed));
             } else {
@@ -739,7 +757,8 @@ mod tests {
 
     #[test]
     fn invalid_compilation_clocks_duplicate_keys_and_foreign_native_keys_withhold_only_the_explanation() {
-        use crate::{SourceState, telemetry::*};
+        use culprit_model::{coverage::SourceState, plan::digest};
+
         for defect in ["clock", "duplicate", "native-key"] {
             let mut snapshot = compilation_snapshot();
             let native = crate::facts::mssql::query_compilation_mut(&mut snapshot).unwrap();
@@ -779,7 +798,8 @@ mod tests {
 
     #[test]
     fn task_space_replay_keeps_empty_custom_source_coverage_and_withholds_invalid_clocks() {
-        use crate::{SourceOutcome, SourceState, telemetry::TaskSpaceSnapshot};
+        use crate::telemetry::TaskSpaceSnapshot;
+        use culprit_model::coverage::{SourceOutcome, SourceState};
         let mut snapshot: Snapshot =
             serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.json")).unwrap();
         let source = "embedded.task-observations";
@@ -793,7 +813,7 @@ mod tests {
         snapshot.sources.push(SourceOutcome {
             source: culprit_model::SourceId::parse(source).unwrap(),
             state: SourceState::Empty,
-            reason: Some(crate::LocalizedText::raw("native task read was empty")),
+            reason: Some(culprit_model::LocalizedText::raw("native task read was empty")),
         });
         let report = {
             let snapshot = snapshot.clone();
@@ -848,7 +868,12 @@ mod tests {
                 for step in preparation() {
                     let roster = culprit_portable_roster::builtin_roster();
                     let engine = roster.require(&s.server.engine).unwrap();
-                    step.prepare_in_roster(&mut s, crate::EngineAccess::admitted(engine), &roster).unwrap();
+                    step.prepare_in_roster(
+                        &mut s,
+                        culprit_model::engine_access::EngineAccess::admitted(engine),
+                        &roster,
+                    )
+                    .unwrap();
                 }
                 assert_eq!(s.waits.len(), 1, "{engine:?}, ratio={ratio}");
                 assert_eq!(s.waits[0].wait_ms, Some(total * ratio));
@@ -860,7 +885,8 @@ mod tests {
 
     #[test]
     fn page_wait_replay_preserves_native_coverage_and_withholds_invalid_capture_explanations() {
-        use crate::{SourceOutcome, SourceState, telemetry::PageWaitSnapshot};
+        use crate::telemetry::PageWaitSnapshot;
+        use culprit_model::coverage::{SourceOutcome, SourceState};
         let mut snapshot: Snapshot =
             serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.json")).unwrap();
         let source = "embedded.page-observations";
@@ -874,7 +900,7 @@ mod tests {
         snapshot.sources.push(SourceOutcome {
             source: culprit_model::SourceId::parse(source).unwrap(),
             state: SourceState::Partial,
-            reason: Some(crate::LocalizedText::raw("bounded coordinator observations")),
+            reason: Some(culprit_model::LocalizedText::raw("bounded coordinator observations")),
         });
         let report = {
             let snapshot = snapshot.clone();
@@ -910,7 +936,18 @@ mod tests {
 
     #[test]
     fn database_reports_reject_conflicting_claimed_membership_but_keep_unowned_native_context() {
-        use crate::{SourceOutcome, SourceState, WaitResourceKind, telemetry::*};
+        use crate::telemetry::*;
+        use culprit_model::{
+            ActivityScopeBasis,
+            coverage::{SourceOutcome, SourceState},
+            wait_resources::WaitResourceKind,
+        };
+        use culprit_mssql::request_work::{
+            memory::{ExecutionGrantState, RequestGrantAssociation},
+            page_waits::PageWaitResolution,
+        };
+        use culprit_mssql_portable::reports::admission::GrantStatementRelationship;
+        use culprit_protocol::{NativeReadContext, SourcePartition};
         let mut snapshot: Snapshot =
             serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.json")).unwrap();
         let mut grant = crate::analysis::views::request_memory::tests::observation("61", ExecutionGrantState::Granted);
@@ -918,7 +955,7 @@ mod tests {
         grant.request.as_mut().unwrap().database = Some(snapshot.server.database.clone());
         snapshot.pressure.get_or_insert_default().native.request_memory = Some(RequestMemorySnapshot {
             context: NativeReadContext {
-                target: crate::DatabaseIdentity::server(
+                target: culprit_model::identity::DatabaseIdentity::server(
                     snapshot.server.engine.clone(),
                     &snapshot.server.database,
                     "fixture.invalid",

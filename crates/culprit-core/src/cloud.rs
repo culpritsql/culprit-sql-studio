@@ -1,10 +1,7 @@
-// bridge(core-cut): removed by the Core re-export sweep
-pub use culprit_model::cloud::{
-    CloudLimitKind, CloudPoint, CloudProvider, CloudSeries, CloudSignals, CloudUnit, Rule, ThrottleEpisode,
-    ThrottleKind, aws, episodes, gp2_baseline_iops, rds_cpu_baseline, rds_vcpus, sum_series, summarize,
-};
+use culprit_model::cloud::CloudSignals;
 
-use crate::events::{ChangeEvent, EventKind, EventSource};
+use crate::events::ChangeEvent;
+use culprit_model::events::{EventKind, EventSource};
 
 /// The episodes as timeline events, so they line up with deploys, schema changes and query regressions.
 pub fn signal_events(signals: &CloudSignals) -> Vec<ChangeEvent> {
@@ -22,9 +19,9 @@ pub fn signal_events(signals: &CloudSignals) -> Vec<ChangeEvent> {
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        CloudPoint, CloudProvider, CloudSeries, CloudSignals, CloudUnit, EventKind, Rule, ThrottleKind, episodes,
-        signal_events, summarize,
+    use super::{EventKind, signal_events};
+    use culprit_model::cloud::{
+        CloudPoint, CloudProvider, CloudSeries, CloudSignals, CloudUnit, Rule, ThrottleKind, episodes, summarize,
     };
 
     #[test]

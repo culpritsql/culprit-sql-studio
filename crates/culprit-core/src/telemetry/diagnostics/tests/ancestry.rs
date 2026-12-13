@@ -3,7 +3,7 @@ use super::{
     DiagnosticRecoveryProof, DiagnosticReport, NativeRecordIdentity, TelemetryStream, batch_id, digest, reference,
     revision,
 };
-use crate::{DiagnosticAncestryRole, DiagnosticAncestryTarget};
+use culprit_protocol::{DiagnosticAncestryRole, DiagnosticAncestryTarget};
 #[test]
 fn one_ancestry_walk_preserves_original_positions_and_independent_first_latest_peak_and_report_roles() {
     let mut row = revision();

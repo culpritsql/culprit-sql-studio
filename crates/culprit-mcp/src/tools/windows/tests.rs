@@ -1,8 +1,14 @@
 //! Delegation/cancellation/presentation only. The Engine controls reopen genuine canonical archive originals.
+
 use super::super::incidents::tests::{Host, body, report, zero_work};
 use super::*;
-use culprit_core::telemetry::digest;
 use culprit_core::*;
+use culprit_model::plan::digest;
+use culprit_model::{error_detail::DeliveryProblem, t};
+use culprit_protocol::{
+    PublishedResourceCursor, PublishedResourcePosition, PublishedResourceRequest, PublishedResourceSelector,
+    PublishedResourceWindow, WarehouseWindowGap, WarehouseWindowQuery, WarehouseWindowView, WindowNativeClock,
+};
 use culprit_workspace::{WarehouseIncidentReader, WarehouseIncidentTask, WarehouseResourcesTask, WarehouseWindowTask};
 use rmcp::ServerHandler;
 use std::sync::{
@@ -70,7 +76,7 @@ impl WarehouseIncidentReader<culprit_workspace::BuiltinWarehouseReplies> for Rea
     }
     fn artifacts<'a>(
         &'a self,
-        _: &'a culprit_core::WarehouseArtifactQuery,
+        _: &'a culprit_protocol::WarehouseArtifactQuery,
         _: &'a CollectionCancellation,
     ) -> culprit_workspace::WarehouseArtifactsTask<'a> {
         Box::pin(async { Err(DeliveryProblem::UnsupportedSchema.error()) })
@@ -132,9 +138,10 @@ async fn delegated_window_is_source_free_and_returns_bound_continuation_and_unkn
 
 #[tokio::test]
 async fn window_without_workload_refuses_a_typed_excluded_blocking_context() {
-    use culprit_core::evidence::test_support::OutputBlockingCaseFixture;
-    use culprit_core::evidence::test_support::output_blocking_fixture;
-    use culprit_core::telemetry::{ActivityFrameRow, DiagnosticCaptureRef, TelemetryRecord};
+    use culprit_core::telemetry::{ActivityFrameRow, TelemetryRecord};
+    use culprit_protocol::DiagnosticCaptureRef;
+    use culprit_workspace::fixture_admission::cases::OutputBlockingCaseFixture;
+    use culprit_workspace::fixture_admission::recorded::output_blocking_fixture;
 
     let host = Host::new();
     let reader = reader(&host, false, false);
@@ -179,8 +186,9 @@ async fn window_without_workload_refuses_a_typed_excluded_blocking_context() {
     *full_reader.value.lock().unwrap() = reader.value.lock().unwrap().clone();
     let (full, _) = host.install(full_reader.clone());
     let (_, delegation) = host.install(reader.clone());
-    let roster = Arc::new(culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::SQLITE]).unwrap());
-    let ws = culprit_workspace::Workspace::open_in(host.server.ws.paths().config.clone(), roster);
+    let roster =
+        Arc::new(culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::SQLITE]).unwrap());
+    let ws = host.reopen(roster);
     let server = CulpritMcp::new(Arc::new(ws), crate::Options::default()).with_warehouse(delegation);
     let result = server.handle("window-test", WINDOW_TOOL, arguments(&host)).await;
     host.assert_source_free();

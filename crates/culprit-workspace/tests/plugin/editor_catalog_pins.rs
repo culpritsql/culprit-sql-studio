@@ -1,11 +1,18 @@
 use super::*;
+use culprit_model::{
+    AuthKind, ServerInfo,
+    error::Result,
+    interactive::{ExplainMode, ResultSet},
+    snapshot_options::SnapshotOptions,
+};
+use culprit_portable_roster::BuiltinPlan as Plan;
 
 struct NoEditorCatalog;
 
 #[async_trait]
 impl Provider for NoEditorCatalog {
-    fn engine(&self) -> culprit_core::ResolvedEngine {
-        culprit_portable_roster::builtin_roster().require(&(culprit_core::engine_ids::POSTGRES)).unwrap()
+    fn engine(&self) -> culprit_model::ResolvedEngine {
+        culprit_portable_roster::builtin_roster().require(&(culprit_portable_roster::engine_ids::POSTGRES)).unwrap()
     }
 
     fn editor_catalog_queries(&self) -> Option<culprit_protocol::editor::EditorCatalogQueries> {
@@ -38,9 +45,9 @@ async fn plugin_catalog_refusal_does_not_fall_back_to_the_built_in_engine_querie
     let dir = tempfile::tempdir().unwrap();
     let workspace = Workspace::open_in(dir.path(), std::sync::Arc::new(culprit_portable_roster::builtin_roster()))
         .with_provider(
-            culprit_core::engine_ids::POSTGRES,
+            culprit_portable_roster::engine_ids::POSTGRES,
             culprit_workspace::ProviderRegistration::new(
-                culprit_core::engine_ids::POSTGRES,
+                culprit_portable_roster::engine_ids::POSTGRES,
                 Arc::new(|_, _| Ok(Box::new(NoEditorCatalog) as Box<dyn Provider>)),
                 culprit_workspace::ProviderConstructionPolicy::DeferredNativeWork,
                 vec![],
@@ -49,7 +56,8 @@ async fn plugin_catalog_refusal_does_not_fall_back_to_the_built_in_engine_querie
         )
         .unwrap();
     workspace
-        .add_connection(NewConnection {
+        .connections()
+        .add(NewConnection {
             name: "no-editor-catalog".into(),
             input: "postgres://reader@replay.invalid:5432/demo".into(),
             auth: Some(AuthKind::NONE),
@@ -57,6 +65,6 @@ async fn plugin_catalog_refusal_does_not_fall_back_to_the_built_in_engine_querie
         })
         .unwrap();
 
-    let error = workspace.catalog("no-editor-catalog").await.expect_err("explicit plugin refusal");
-    assert_eq!(error.code, culprit_core::ErrorCode::Unsupported);
+    let error = workspace.execution().catalog("no-editor-catalog").await.expect_err("explicit plugin refusal");
+    assert_eq!(error.code, culprit_model::error::ErrorCode::Unsupported);
 }

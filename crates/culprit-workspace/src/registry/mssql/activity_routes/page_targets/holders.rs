@@ -1,17 +1,34 @@
 //! Composed holder binding, evidence compatibility and identity-receipt conformance over `MssqlBinding`.
+
+use culprit_mssql::request_work::page_waits::{
+    PageWaitRelation, holders::PageTaskHolderRelation, writers::PageWriterTargetState,
+};
+
 use super::{capture_activity, capture_page_waits, holder_focus};
+use crate::capture_fixtures::{
+    compatible_read::{require_readable_source, require_successful_reads},
+    page_holder::{NativeHolderEvidence, identity_receipt::*, validate_actual_points},
+};
 use crate::registry::mssql::MssqlBinding;
 use culprit_core::{
-    ErrorCode, Observation, ObservationBody, TelemetryProvider, WaitResourceKind,
-    evidence::test_support::{
-        page_holder::{NativeHolderEvidence, identity_receipt::*, validate_actual_points},
-        require_readable_source, require_successful_reads,
-    },
+    Observation, ObservationBody, TelemetryProvider,
     facts::{EngineFact, MssqlFact},
     telemetry::*,
 };
+use culprit_model::{
+    CaptureIdentity, CaptureRevision,
+    coverage::StateSourceCoverage,
+    error_detail::CollectionStop,
+    identity::SessionLifecycle,
+    plan::{DefinitionPayload, PayloadUnavailable, digest},
+};
+use culprit_model::{error::ErrorCode, wait_resources::WaitResourceKind};
 use culprit_mssql::row::{NativeRow, Val};
 use culprit_mssql_provider::native_test_support::scripted::{self, page_targets as native, replace};
+use culprit_protocol::{
+    CollectionBudget, CollectionSubject, DiagnosticEvidenceRef, NativeReadContext, ReadQueryMetrics, SourceShutdown,
+    TelemetryStream, collector_fleet::DiagnosticAnalysisIssue,
+};
 use std::collections::BTreeMap;
 
 struct RetainedScenario {
@@ -137,7 +154,8 @@ async fn capture_holder(
         budget: CollectionBudget::default(),
     };
     let (provider, _) = scripted::provider("fixture.invalid", 1433, Some(7), replies).unwrap();
-    let mut source = MssqlBinding(provider).telemetry_source(&request).unwrap();
+    let mut source =
+        MssqlBinding(provider).telemetry_source(culprit_core::TelemetryRequest::Ordinary(&request)).unwrap();
     let description = source.describe().await.unwrap();
     let context = description.snapshot_read_context().unwrap();
     let CollectionRead::Page { records, next_cursor } =

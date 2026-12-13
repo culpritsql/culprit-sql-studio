@@ -1,13 +1,23 @@
 use super::LocalCaptureReadPlan as Plan;
-use super::{
-    BackupHistoryReport, ColumnstoreRowgroupReport, CompilationReport, CompletedSpillReport, ConfiguredLogRateReport,
-    GenericSection, IndexConfigurationReport, IndexedViewsReport, InstanceResourceReport, MemoryParticipantsReport,
-    PerformanceCounterReport, TableFullTextReport, TableTemporalReport, TaskSpaceReport, TempdbMetadataMemoryReport,
-};
-use crate::telemetry::{MssqlDataset, SnapshotDataset as Dataset};
+use super::{IndexConfigurationReport, MemoryParticipantsReport, PerformanceCounterReport};
+use crate::telemetry::SnapshotDataset as Dataset;
+use culprit_model::GenericSection;
+use culprit_mssql::backup_history::BackupHistoryReport;
 use culprit_mssql::catalog::database_properties::DatabasePropertiesReport;
+use culprit_mssql::catalog::indexes::indexed_views_report::IndexedViewsReport;
 use culprit_mssql::operations::full_text_populations::FullTextPopulationReport;
 use culprit_mssql::operations::{cdc::CdcReport, change_feed::ChangeFeedReport, table_memory::TableMemoryReport};
+use culprit_mssql::{
+    columnstore_rowgroups::ColumnstoreRowgroupReport, plan_cache::runtime::spills_report::CompletedSpillReport,
+};
+use culprit_mssql::{
+    configured_log_rates::ConfiguredLogRateReport,
+    query_store::compilation::report::CompilationReport,
+    resources::{instance::report::InstanceResourceReport, tempdb_metadata_memory::report::TempdbMetadataMemoryReport},
+};
+use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_mssql_portable::reports::catalog::{TableFullTextReport, TableTemporalReport};
+use culprit_mssql_portable::reports::task_space::TaskSpaceReport;
 native_analyses!(
     MssqlCaptureAnalysis, MssqlSnapshotReport,
     specialized {

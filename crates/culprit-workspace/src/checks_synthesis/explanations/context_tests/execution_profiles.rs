@@ -1,8 +1,13 @@
 //! The existing neutral EOF/proof reader authenticates all inputs before shared source-free synthesis.
+
 use super::*;
+use crate::capture_fixtures::current_execution_profile::{
+    ExecutionProfileCase, current_execution_profile_fixture, current_execution_profile_result,
+};
 use culprit_core::evidence::NativeProjection;
-use culprit_core::telemetry::MssqlQuestion;
-use test_support::{ExecutionProfileCase, current_execution_profile_fixture, current_execution_profile_result};
+use culprit_model::t;
+use culprit_mssql_portable::capture::MssqlQuestion;
+use culprit_protocol::{DiagnosticAnalysisStatus, collector_fleet::DiagnosticAnalysisIssue};
 async fn captures(
     case: ExecutionProfileCase,
     sequence: u64,
@@ -26,7 +31,7 @@ async fn captures_with_context(
         include_context,
         |focus, execution| {
             if include_context {
-                test_support::current_execution_profile_result_with_input_context(focus, execution, case)
+                crate::capture_fixtures::current_execution_profile::relational_inputs::current_execution_profile_result_with_input_context(focus, execution, case)
             } else {
                 current_execution_profile_result(focus, execution, case)
             }
@@ -35,7 +40,7 @@ async fn captures_with_context(
     .await
 }
 async fn captures_from_fixture(
-    fixture: test_support::ExecutionProfileFixture,
+    fixture: crate::capture_fixtures::current_execution_profile::ExecutionProfileFixture,
     sequence: u64,
     include_context: bool,
     build_result: impl FnOnce(&SourceReadFocus, &SourceReadExecutionScope) -> (CollectionDescription, Vec<TelemetryRecord>),
@@ -154,7 +159,7 @@ async fn canonical_profile_uses_one_pure_gold_owner_and_keeps_affected_candidate
     assert!(incident.mechanism.as_ref().unwrap().contains("9007199254740993"));
     assert!(incident.mechanism.as_ref().unwrap().contains("PAGEIOLATCH_SH"));
     assert!(!incident.developer_action.is_empty() && !incident.verification.is_empty());
-    assert!(incident.entry.reasons.contains(&t!("view.execution_profile.population")));
+    assert!(incident.entry.reasons.iter().any(|text| text.as_str() == t!("view.execution_profile.population")));
     let read: DerivedDiagnosis = serde_json::from_slice(&serde_json::to_vec(&diagnosis).unwrap()).unwrap();
     assert_eq!(read, diagnosis);
 }
@@ -221,7 +226,11 @@ async fn tampered_answer_ranges_cannot_override_authenticated_operator_rows() {
     let refs = originals.iter().map(|input| input as &dyn OriginalProjection<NativeProjection>).collect::<Vec<_>>();
     if let Ok(stages) = SourceReadStages::from_stages(stages) {
         episode.source_reads = stages;
-        assert!(IncidentExplanations::new(&refs).for_episode(&episode).is_err());
+        assert!(
+            IncidentExplanations::new(&refs)
+                .for_episode_in(&episode, crate::fixture_admission::fixture_roster())
+                .is_err()
+        );
     }
 }
 

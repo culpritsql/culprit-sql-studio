@@ -1,8 +1,12 @@
 //! Capture the exact native columnstore target before deletion, after deletion and after truncation.
+
 use super::{Captured, OwnedCaptures};
-use culprit_core::{SourceState, TelemetryProvider, telemetry::*};
+use culprit_core::{TelemetryProvider, telemetry::*};
+use culprit_model::coverage::SourceState;
+use culprit_model::{error_detail::CollectionStop, time::SourceContinuity};
 use culprit_mssql::columnstore_rowgroups::{MssqlColumnstoreRowgroup, MssqlColumnstoreTarget};
 use culprit_mssql_provider::native_test_support::with_rowgroup_fixture;
+use culprit_protocol::{CollectionBudget, CollectionStatus, CollectionSubject};
 use culprit_read::cancellation::CollectionCancellation;
 
 fn selection(target: &MssqlColumnstoreTarget) -> CollectionSelection {
@@ -73,7 +77,8 @@ async fn owned_selected_rowgroups_keep_compressed_deleted_empty_and_native_targe
                 selection: selection(&wrong),
                 budget: CollectionBudget::default(),
             };
-            let mut refused = captures.provider.telemetry_source(&request).unwrap();
+            let mut refused =
+                captures.provider.telemetry_source(culprit_core::TelemetryRequest::Ordinary(&request)).unwrap();
             let error = refused.describe().await.unwrap_err();
             fixture.require_quiescent(refused.close().await);
             assert_eq!(CollectionStop::from_error(&error), CollectionStop::SourceChanged);

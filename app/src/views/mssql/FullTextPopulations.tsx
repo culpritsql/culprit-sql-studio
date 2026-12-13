@@ -1,4 +1,4 @@
-import type { FullTextPopulationReport } from "../../gen/FullTextPopulationReport";
+import type { FullTextPopulationReport } from "./reports";
 import { contextPreview } from "../../lib/context-preview";
 import { digits } from "../../lib/format";
 import { t } from "../../lib/i18n";

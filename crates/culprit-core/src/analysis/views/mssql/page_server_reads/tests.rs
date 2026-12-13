@@ -2,9 +2,25 @@ use super::{
     BTreeSet, MAX_DETAIL_ENTRIES, PageServerReadEntryIdentity, PageServerReadEvidence, RuntimeEvidence, Workload,
     explain_archive, explain_workload,
 };
-use crate::{SnapshotDraft as Snapshot, SourceState, telemetry::*};
+use crate::{SnapshotDraft as Snapshot, telemetry::*};
+use culprit_model::coverage::SourceState;
 use culprit_model::t;
+use culprit_model::{
+    CaptureIdentity, CaptureRevision,
+    identity::{NativeIdentity, NativePlanIdentity, NativeQueryIdentity},
+    plan::digest,
+    runtime_measurement::{NativeDefinitionReference, NativeMeasurementKey, StatementReferences},
+    time::{SourceContinuity, TelemetryInterval},
+};
+use culprit_mssql::query_store::page_server_reads::PageServerProperty;
 use culprit_mssql::query_store::page_server_reads::report::explain_statistics;
+use culprit_mssql::query_store::page_server_reads::{
+    PageServerReadAvailability, PageServerReadStatistics, PageServerReadSummary,
+};
+use culprit_protocol::{
+    CollectionTarget, DefinitionCoverage, DiagnosticEvidenceRef, QueryHistoryDescription,
+    QueryHistoryPopulationBinding, ReferenceCoverage, SourcePartition, TelemetryStream,
+};
 
 fn statistics() -> PageServerReadStatistics {
     PageServerReadStatistics {
@@ -27,8 +43,14 @@ struct Evidence {
 impl Evidence {
     fn new(count: usize) -> Self {
         let source = CollectionDescription {
-            target: crate::DatabaseIdentity::server(crate::engine_ids::MSSQL, "app", "fixture.invalid", 1433, None)
-                .into(),
+            target: culprit_model::identity::DatabaseIdentity::server(
+                culprit_portable_roster::engine_ids::MSSQL,
+                "app",
+                "fixture.invalid",
+                1433,
+                None,
+            )
+            .into(),
             partition: SourcePartition::Target,
             source: "original-query-store".into(),
             continuity: SourceContinuity::Unverified,

@@ -1,4 +1,9 @@
 //! Target representation only: native recovery records remain unchanged and own every full payload.
+
+use culprit_mssql::resources::performance::PERFORMANCE_COUNTER_PROFILE_PROPERTY;
+
+use culprit_model::{plan::REDACTION_VERSION, resources::ResourceMetricSample};
+use culprit_protocol::{CollectionStatus, CollectionTarget, DeadlockEvent};
 mod mssql;
 pub(crate) use mssql::MssqlPreparedFact;
 mod postgres;
@@ -46,10 +51,10 @@ pub fn prepare(input: &mut Value, record: &TelemetryRecord, target: &CollectionT
             let details = input["record"]["data"].clone();
             let bytes = serde_json::to_vec(&details)
                 .map_err(|_| locate_error!(invalid(), "evidence.row_preparation.derived_detail_serialize"))?;
-            if bytes.len() > crate::MAX_DERIVED_RECORD_BYTES {
+            if bytes.len() > culprit_protocol::derived_diagnosis::MAX_DERIVED_RECORD_BYTES {
                 return Err(locate_error!(DeliveryProblem::Capacity.error()));
             }
-            let description: crate::DerivedDiagnosisDescription = serde_json::from_value(
+            let description: culprit_protocol::derived_diagnosis::DerivedDiagnosisDescription = serde_json::from_value(
                 input
                     .pointer("/_culprit/derived")
                     .ok_or_else(|| locate_error!(invalid(), "evidence.row_preparation.derived_context"))?

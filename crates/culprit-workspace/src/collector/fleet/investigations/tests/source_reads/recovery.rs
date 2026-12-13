@@ -1,4 +1,5 @@
 //! Actual durable Ready/control boundaries survive a lost process without opening a replacement source.
+
 use super::*;
 use crate::collector::delivery::diagnostic_recovery::load_diagnostic_checkpoint;
 use crate::collector::delivery::diagnostic_recovery::load_diagnostic_input;
@@ -11,10 +12,12 @@ use crate::collector::fleet::scheduler::FocusStatus;
 use crate::collector::fleet::scheduler::Scheduler;
 use crate::collector::outbox::Outbox;
 use culprit_core::evidence::CommittedRange;
-use culprit_core::telemetry::MssqlQuestion;
 use culprit_evidence::delivery::contract::Contract;
 use culprit_evidence::delivery::mutations::Fence;
 use culprit_evidence::delivery::recovery::RecoveryRead as _;
+use culprit_model::plan::digest;
+use culprit_mssql_portable::capture::MssqlQuestion;
+use culprit_protocol::{OutboxCaptureState, OutboxLimits, SourceWorkState};
 use culprit_read::cancellation::CollectionCancellation;
 use tokio::time::Instant;
 

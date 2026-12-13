@@ -4,10 +4,13 @@ use super::super::{
 };
 use crate::collected_resource_analysis::CollectedPageWaitWriterAnalysis;
 use crate::retained_synthesis::remap_integrity;
-use crate::telemetry::MssqlDataset;
 use culprit_model::locate_error;
+use culprit_mssql_portable::capture::MssqlDataset;
 
-pub fn page_wait_writers(capture: &EvidenceCapture, roster: &crate::Roster) -> Result<CollectedPageWaitWriterAnalysis> {
+pub fn page_wait_writers(
+    capture: &EvidenceCapture,
+    roster: &culprit_model::Roster,
+) -> Result<CollectedPageWaitWriterAnalysis> {
     let input = CapturedState::new(capture, SnapshotDataset::Mssql(MssqlDataset::PageWaitWriters))?;
     let SourceObservation::Snapshot {
         header: None,
@@ -44,7 +47,7 @@ pub fn page_wait_writers(capture: &EvidenceCapture, roster: &crate::Roster) -> R
     let report =
         culprit_core::analysis::page_waits::explain_writers(focus, &context, observation, Some(&source), owner)?;
     Ok(CollectedPageWaitWriterAnalysis {
-        context: crate::retained_synthesis::collected_context::from_capture(capture),
+        context: culprit_evidence::original_projection::context::from_capture(capture),
         report,
     })
 }

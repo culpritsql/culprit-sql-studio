@@ -1,13 +1,24 @@
 use super::{
-    ActivityFrameEvidence, ActivityFrameRow, ActivityObservation, ActivityWaitOwner, CaptureIdentity, CaptureRevision,
-    CollectionDescription, DiagnosticEvidenceRef, FocusedRequestBinding, FocusedRequestMembership,
-    FocusedRequestResult, MaintenanceCommand, MaintenanceProgressEvidence, MaintenanceProgressSnapshot,
-    PostgresIndexBuildProgress, PostgresMaintenanceProgressObservation, PostgresMaintenanceWork, SnapshotDataset,
-    SourceContinuity, SourceObservation, StateSnapshotDescription, StateSourceCoverage, TelemetryRecord, digest,
-    explain, t,
+    ActivityFrameEvidence, ActivityFrameRow, ActivityObservation, CollectionDescription, FocusedRequestResult,
+    MaintenanceProgressEvidence, MaintenanceProgressSnapshot, SnapshotDataset, SourceObservation,
+    StateSnapshotDescription, TelemetryRecord, explain, t,
 };
 use crate::analysis::views::focused_blocking::tests::evidence;
 use crate::facts::{EngineFact, PostgresFact};
+use culprit_model::{
+    CaptureIdentity, CaptureRevision,
+    coverage::StateSourceCoverage,
+    identity::{FocusedRequestBinding, FocusedRequestMembership},
+    plan::digest,
+    time::SourceContinuity,
+};
+use culprit_postgres_knowledge::{
+    family::maintenance_command::MaintenanceCommand,
+    maintenance_progress::{
+        PostgresIndexBuildProgress, PostgresMaintenanceProgressObservation, PostgresMaintenanceWork,
+    },
+};
+use culprit_protocol::{ActivityWaitOwner, DiagnosticEvidenceRef};
 
 struct Pair {
     source: CollectionDescription,
@@ -227,5 +238,5 @@ fn an_altered_progress_payload_or_receipt_and_a_blocking_frame_without_receipts_
         pair.rows.iter().map(|observation| ActivityFrameRow { observation, reference: None }).collect::<Vec<_>>();
     let frame = ActivityFrameEvidence::new(&pair.later, &rows, true).unwrap();
     assert!(explain(pair.progress(true), &frame, &culprit_portable_roster::builtin_roster()).is_err());
-    assert_eq!(pair.source.target.engine(), crate::engine_ids::POSTGRES);
+    assert_eq!(pair.source.target.engine(), culprit_portable_roster::engine_ids::POSTGRES);
 }

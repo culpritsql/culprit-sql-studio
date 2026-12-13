@@ -1,4 +1,4 @@
-import type { HyperscaleLogComponentReport } from "../../gen/HyperscaleLogComponentReport";
+import type { HyperscaleLogComponentReport } from "./reports";
 import { t } from "../../lib/i18n";
 import { NativeValue } from "../../components/NativeObservationFields";
 import { ObservationList } from "../../components/ObservationList";

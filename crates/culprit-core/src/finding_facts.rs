@@ -3,16 +3,9 @@
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-pub use culprit_model::finding::{
-    AdviceDisposition, AdviceFacts, ApplicationAdvice, CatalogObjectRef, DashboardSignalSlot, ElapsedTimeExplanation,
-    FindingBloat, FindingCause, FindingLargeRows, FindingLockWait, FindingLogWrite, FindingPlanChange,
-    FindingPlanRecommendation, FindingRole, FindingRuntimeVariation, FixActionKind, IndexAdviceRole, NothingToCheck,
-    StatementEvidence, StatementQuote, WorkloadDependency,
-};
-
 #[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq)]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub struct FindingFacts {
     #[serde(flatten)]
     #[ts(flatten)]
@@ -55,20 +48,20 @@ impl std::ops::DerefMut for FindingFacts {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 #[engine_owners(fixed = Self::ENGINE)]
 pub struct StatementGrantReference {
     pub snapshot_key: String,
     pub observation_key: String,
     /// Read and native tuple locate a unique original row; consumers do not recreate the opaque hashes.
-    pub capture: crate::telemetry::CaptureIdentity,
-    pub identity: crate::telemetry::CachedStatementIdentity,
+    pub capture: culprit_model::CaptureIdentity,
+    pub identity: culprit_mssql_portable::reports::statements::CachedStatementIdentity,
 }
 
 /// No SQL or parameters: safe to keep in a digest between scans.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub struct PlanBaseline {
     pub query: String,
     pub mean_ms: f64,
@@ -76,15 +69,15 @@ pub struct PlanBaseline {
     pub observed_until: String,
 }
 
-// bridge(core-cut): removed by the Core re-export sweep
-pub use culprit_model::check_evidence::PLAN_VARIANT_MIN_RUNS;
+use culprit_model::check_evidence::PLAN_VARIANT_MIN_RUNS;
 
 impl PlanBaseline {
     pub(crate) fn recovery_problem(&self, snapshot: &crate::SnapshotDraft) -> Option<String> {
         let unknown = || {
             Some("Fresh, sufficiently sampled plan runs have not established recovery against the earlier fast-plan baseline.".into())
         };
-        let Some(w) = snapshot.workload.as_ref().filter(|w| w.kind() == Some(crate::WorkloadKind::IntervalHistory))
+        let Some(w) =
+            snapshot.workload.as_ref().filter(|w| w.kind() == Some(culprit_model::WorkloadKind::IntervalHistory))
         else {
             return unknown();
         };
@@ -93,7 +86,7 @@ impl PlanBaseline {
         }
         if snapshot
             .source_outcome(crate::source_id::QUERY_STORE)
-            .is_some_and(|o| o.state == crate::SourceState::NotApplicable)
+            .is_some_and(|o| o.state == culprit_model::coverage::SourceState::NotApplicable)
         {
             return unknown();
         }
@@ -101,12 +94,12 @@ impl PlanBaseline {
         let Some((start, end)) = w
             .window_start
             .as_deref()
-            .and_then(crate::format::epoch_seconds)
-            .zip(w.window_end.as_deref().and_then(crate::format::epoch_seconds))
+            .and_then(culprit_model::format::epoch_seconds)
+            .zip(w.window_end.as_deref().and_then(culprit_model::format::epoch_seconds))
         else {
             return unknown();
         };
-        let Some(observed) = crate::format::epoch_seconds(&self.observed_until) else { return unknown() };
+        let Some(observed) = culprit_model::format::epoch_seconds(&self.observed_until) else { return unknown() };
         if !self.mean_ms.is_finite() || self.mean_ms < 0.0 || q.workload_plans().is_empty() {
             return unknown();
         }
@@ -114,8 +107,8 @@ impl PlanBaseline {
             let span = p
                 .first_seen
                 .as_deref()
-                .and_then(crate::format::epoch_seconds)
-                .zip(p.last_seen.as_deref().and_then(crate::format::epoch_seconds));
+                .and_then(culprit_model::format::epoch_seconds)
+                .zip(p.last_seen.as_deref().and_then(culprit_model::format::epoch_seconds));
             p.executions.is_finite()
                 && p.executions >= PLAN_VARIANT_MIN_RUNS
                 && p.mean_time_ms.is_finite()

@@ -1,6 +1,11 @@
 //! Same canonical EOF/original/history owners as the existing profile path; no alternate diagnosis or source.
+
 use super::*;
-use test_support::{ParallelOperatorCase as Case, parallel_operator_fixture, parallel_operator_result};
+use crate::capture_fixtures::current_execution_profile::operator_context::{
+    ParallelOperatorCase as Case, parallel_operator_fixture, parallel_operator_result,
+};
+use culprit_model::{coverage::StateSourceCoverage, derived_diagnosis::DerivedAttributionStatus, t};
+use culprit_protocol::{DiagnosticLifecycle, collector_fleet::ActivityPolicy};
 async fn originals(case: Case, sequence: u64) -> (EvidenceCapture, EvidenceCapture, EvidenceCapture, EvidenceCapture) {
     captures_from_fixture(parallel_operator_fixture(case), sequence, false, |focus, execution| {
         parallel_operator_result(focus, execution, case)
@@ -22,7 +27,13 @@ async fn canonical_parallel_operator_read_context_reaches_gold_with_affected_que
     assert_eq!(incident.attribution_status, DerivedAttributionStatus::CandidatesOnly);
     assert!(incident.developer_action.contains(&t!("view.execution_profile.operator_context.read_action")));
     assert!(incident.verification.contains(&t!("view.execution_profile.operator_context.read_verify")));
-    assert!(incident.entry.reasons.contains(&t!("view.execution_profile.operator_context.independent")));
+    assert!(
+        incident
+            .entry
+            .reasons
+            .iter()
+            .any(|text| text.as_str() == t!("view.execution_profile.operator_context.independent"))
+    );
     let query = incident
         .candidate_queries
         .iter()
@@ -77,8 +88,20 @@ async fn parallel_operator_context_survives_resolution_and_never_claims_live_dop
     let active = project(&[&history, &basis, &work, &profile], vec![]).unwrap();
     active.validate().unwrap();
     let active_inc = &active.incidents[0];
-    assert!(active_inc.entry.reasons.contains(&t!("view.execution_profile.operator_context.not_skew")));
-    assert!(active_inc.entry.reasons.contains(&t!("view.execution_profile.operator_context.independent")));
+    assert!(
+        active_inc
+            .entry
+            .reasons
+            .iter()
+            .any(|text| text.as_str() == t!("view.execution_profile.operator_context.not_skew"))
+    );
+    assert!(
+        active_inc
+            .entry
+            .reasons
+            .iter()
+            .any(|text| text.as_str() == t!("view.execution_profile.operator_context.independent"))
+    );
 
     let raw_hist = history.verified_original().unwrap();
     let TelemetryRecord::Operational(culprit_core::Observation {

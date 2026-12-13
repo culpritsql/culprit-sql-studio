@@ -6,7 +6,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::PathBuf;
 
-use culprit_core::{AuthKind, ConnectionSpec, EngineId, Environment, Error, Result};
+use culprit_model::{
+    AuthKind, EngineId, Environment,
+    error::{Error, Result},
+};
+use culprit_protocol::connection::ConnectionSpec;
 use serde::{Deserialize, Serialize};
 
 use crate::private_fs;
@@ -47,7 +51,7 @@ pub struct StoredConnection {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub options: BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub ssh: Option<culprit_core::SshConfig>,
+    pub ssh: Option<culprit_protocol::connection::SshConfig>,
     /// What coding agents may do with this connection (`culprit mcp`); `stats` when unset.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent: Option<crate::agent::AgentAccess>,
@@ -137,11 +141,11 @@ fn xdg(var: &str, unix_default: &str, fallback: fn() -> Option<PathBuf>) -> Resu
         return Ok(PathBuf::from(v));
     }
     if cfg!(windows) {
-        return fallback().ok_or_else(|| Error::internal(culprit_core::t!("engine.store.no_data_dir")));
+        return fallback().ok_or_else(|| Error::internal(culprit_model::t!("engine.store.no_data_dir")));
     }
     dirs::home_dir()
         .map(|h| h.join(unix_default))
-        .ok_or_else(|| Error::internal(culprit_core::t!("engine.store.no_home_dir")))
+        .ok_or_else(|| Error::internal(culprit_model::t!("engine.store.no_home_dir")))
 }
 
 pub fn safe_file_name(name: &str) -> String {
@@ -186,11 +190,11 @@ pub fn new_connection_id() -> Result<String> {
     let mut bytes = [0u8; 16];
     #[cfg(test)]
     if DENY_ID_RANDOMNESS.get() {
-        return Err(Error::internal(culprit_core::t!("engine.agent.no_randomness")));
+        return Err(Error::internal(culprit_model::t!("engine.agent.no_randomness")));
     }
     SystemRandom::new()
         .fill(&mut bytes)
-        .map_err(|_| Error::internal(culprit_core::t!("engine.agent.no_randomness")))?;
+        .map_err(|_| Error::internal(culprit_model::t!("engine.agent.no_randomness")))?;
     let hex: String = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
     Ok(format!("conn-{hex}"))
 }
@@ -212,7 +216,7 @@ pub struct Store {
 
 #[doc(hidden)]
 pub fn connection_store_failure(error: Error) -> Error {
-    culprit_core::locate_error!(error, "workspace.connection_store.read")
+    culprit_model::locate_error!(error, "workspace.connection_store.read")
 }
 
 /// A required saved-row read failed, independently of the requested alias or operation.
@@ -224,8 +228,8 @@ pub fn is_connection_store_failure(error: &Error) -> bool {
 }
 
 pub(crate) fn connection_not_found(name: &str) -> Error {
-    Error::not_found(culprit_core::t!("engine.store.not_found", name = name))
-        .with_hint(culprit_core::t!("engine.store.not_found_hint"))
+    Error::not_found(culprit_model::t!("engine.store.not_found", name = name))
+        .with_hint(culprit_model::t!("engine.store.not_found_hint"))
 }
 
 impl Store {
@@ -259,13 +263,13 @@ impl Store {
                 if !PasswordAccounts::load(self)?.is_empty() {
                     return Err(self.disputed_id());
                 }
-                return Ok((ConnectionsFile::default(), culprit_core::telemetry::digest(b"")));
+                return Ok((ConnectionsFile::default(), culprit_model::plan::digest(b"")));
             }
             Err(error) => {
                 if fs::symlink_metadata(&self.file).is_ok_and(|meta| meta.file_type().is_symlink())
                     && fs::metadata(&self.file).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
                 {
-                    return Err(Error::invalid(culprit_core::t!(
+                    return Err(Error::invalid(culprit_model::t!(
                         "engine.store.dangling_symlink",
                         file = self.file.display().to_string(),
                     )));
@@ -275,7 +279,7 @@ impl Store {
         };
         let mut parsed: ConnectionsFile = toml::from_str(&text).map_err(|e| {
             // message() is the reason, without the source line. A rejected value is still quoted inside that reason.
-            Error::invalid(culprit_core::t!(
+            Error::invalid(culprit_model::t!(
                 "engine.store.file_invalid",
                 file = self.file.display().to_string(),
                 why = toml_reason(&e)
@@ -289,7 +293,7 @@ impl Store {
             }
         }
         self.validate_bindings(&parsed)?;
-        let digest = culprit_core::telemetry::digest(text.as_bytes());
+        let digest = culprit_model::plan::digest(text.as_bytes());
         parsed.observed = Some(digest.clone());
         Ok((parsed, digest))
     }
@@ -304,7 +308,7 @@ impl Store {
         if text.len() as u64 > MAX_CONNECTIONS_BYTES {
             return Err(io_error(&self.file, std::io::ErrorKind::FileTooLarge.into()));
         }
-        let digest = culprit_core::telemetry::digest(text.as_bytes());
+        let digest = culprit_model::plan::digest(text.as_bytes());
         Generations::beside(&self.file).reconcile(&mut file.connections, &digest, &written)?;
         #[cfg(test)]
         BEFORE_DECLARATION_PUBLISH.with(|hook| {
@@ -316,7 +320,7 @@ impl Store {
             None => private_fs::write_new(&self.file, text.as_bytes()),
             Some(expected) => private_fs::write_checked(&self.file, text.as_bytes(), || {
                 let current = private_fs::read_regular_bounded(&self.file, MAX_CONNECTIONS_BYTES)?;
-                if culprit_core::telemetry::digest(&current) != *expected {
+                if culprit_model::plan::digest(&current) != *expected {
                     return Err(std::io::ErrorKind::AlreadyExists.into());
                 }
                 Ok(())
@@ -386,12 +390,12 @@ impl Store {
     }
 
     fn disputed_id(&self) -> Error {
-        Error::invalid(culprit_core::t!(
+        Error::invalid(culprit_model::t!(
             "engine.store.file_invalid",
             file = self.file.display().to_string(),
             why = std::io::Error::from(std::io::ErrorKind::AlreadyExists).to_string(),
         ))
-        .with_hint(culprit_core::message!("engine.store.disputed_id_hint"))
+        .with_hint(culprit_model::message!("engine.store.disputed_id_hint"))
     }
 
     pub(crate) fn snapshot_rows(&self) -> Result<BTreeMap<String, StoredConnection>> {
@@ -510,7 +514,7 @@ impl Store {
                 .get(name)
                 .is_some_and(|old| old.id == connection.id && old.password_account.as_ref() == Some(account))
         }) {
-            return Err(culprit_core::SessionActionTarget::changed());
+            return Err(culprit_protocol::SessionActionTarget::changed());
         }
         let written_id = connection.id.clone();
         file.connections.insert(name.to_string(), connection);
@@ -532,8 +536,8 @@ impl Store {
         }
         let mut file = self.load_locked()?;
         if !replace && file.connections.contains_key(name) {
-            return Err(Error::invalid(culprit_core::t!("engine.connection.name_taken", name = name))
-                .with_hint(culprit_core::t!("engine.connection.replace_hint")));
+            return Err(Error::invalid(culprit_model::t!("engine.connection.name_taken", name = name))
+                .with_hint(culprit_model::t!("engine.connection.replace_hint")));
         }
         if let Some(reservation) = &file.new_connection_reservation
             && reservation.id == connection.id
@@ -559,8 +563,8 @@ impl Store {
         for (name, connection) in &mut rows {
             validate_name(name)?;
             if file.connections.contains_key(name) {
-                return Err(Error::invalid(culprit_core::t!("engine.connection.name_taken", name = name.as_str()))
-                    .with_hint(culprit_core::t!("engine.connection.name_taken_hint")));
+                return Err(Error::invalid(culprit_model::t!("engine.connection.name_taken", name = name.as_str()))
+                    .with_hint(culprit_model::t!("engine.connection.name_taken_hint")));
             }
             if connection.id.is_empty() {
                 connection.id = new_connection_id()?;
@@ -580,7 +584,7 @@ impl Store {
             let id = stored.id.clone();
             edit(stored);
             if stored.password_account.is_some() && (stored.password_account != account || stored.id != id) {
-                return Err(culprit_core::SessionActionTarget::changed());
+                return Err(culprit_protocol::SessionActionTarget::changed());
             }
             Ok(())
         })
@@ -600,7 +604,7 @@ impl Store {
         let stored = file
             .connections
             .get_mut(name)
-            .ok_or_else(|| Error::not_found(culprit_core::t!("engine.store.not_found", name = name)))?;
+            .ok_or_else(|| Error::not_found(culprit_model::t!("engine.store.not_found", name = name)))?;
         let result = edit(stored)?;
         let written_id = stored.id.clone();
         self.save(&mut file, BTreeSet::from([written_id.as_str()]))?;
@@ -621,7 +625,7 @@ impl Store {
 
     #[cfg(test)]
     pub(crate) fn stage_password_account(&self, id: &str) -> Result<String> {
-        let row = self.find_by_id(id)?.ok_or_else(culprit_core::SessionActionTarget::changed)?.1;
+        let row = self.find_by_id(id)?.ok_or_else(culprit_protocol::SessionActionTarget::changed)?.1;
         self.stage_password_account_for(id, &password_accounts::destination(&row.spec())?, false)
     }
 
@@ -634,7 +638,7 @@ impl Store {
         let _lock = private_fs::lock(&self.file).map_err(|error| io_error(&self.file, error))?;
         let mut file = self.load_locked()?;
         if !reserve_new_id && !file.connections.values().any(|row| row.id == id) {
-            return Err(culprit_core::SessionActionTarget::changed());
+            return Err(culprit_protocol::SessionActionTarget::changed());
         }
         let account = format!("password-{}", new_connection_id()?);
         let mut passwords = PasswordAccounts::load(self)?;
@@ -648,7 +652,7 @@ impl Store {
         // Never reinterpret a missing declaration next to registered accounts as an empty one.
         if fs::symlink_metadata(&self.file).is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound) {
             private_fs::create_empty_file(&self.file).map_err(|error| io_error(&self.file, error))?;
-            file.observed = Some(culprit_core::telemetry::digest(b""));
+            file.observed = Some(culprit_model::plan::digest(b""));
         }
         passwords.write(self)?;
         if reserve_new_id {
@@ -657,7 +661,7 @@ impl Store {
         Ok(account)
     }
 
-    pub(crate) fn password_destination(spec: &culprit_core::ConnectionSpec) -> Result<String> {
+    pub(crate) fn password_destination(spec: &culprit_protocol::connection::ConnectionSpec) -> Result<String> {
         password_accounts::destination(spec)
     }
 
@@ -668,8 +672,8 @@ impl Store {
         }
         if !accounts.matches_destination(account, &row.id, &Self::password_destination(&row.spec())?) {
             return Err(Error::new(
-                culprit_core::ErrorCode::AuthFailed,
-                culprit_core::t!("engine.connection.password_destination_changed"),
+                culprit_model::error::ErrorCode::AuthFailed,
+                culprit_model::t!("engine.connection.password_destination_changed"),
             ));
         }
         Ok(())
@@ -712,12 +716,12 @@ impl Store {
         validate_name(new)?;
         let mut file = self.load_locked()?;
         if file.connections.contains_key(new) {
-            return Err(Error::invalid(culprit_core::t!("engine.store.exists", name = new)));
+            return Err(Error::invalid(culprit_model::t!("engine.store.exists", name = new)));
         }
         let connection = file
             .connections
             .remove(old)
-            .ok_or_else(|| Error::not_found(culprit_core::t!("engine.store.not_found", name = old)))?;
+            .ok_or_else(|| Error::not_found(culprit_model::t!("engine.store.not_found", name = old)))?;
         let written_id = connection.id.clone();
         file.connections.insert(new.to_string(), connection);
         self.save(&mut file, BTreeSet::from([written_id.as_str()]))
@@ -804,8 +808,10 @@ mod windows_names {
 
 #[cfg(test)]
 mod identity_tests {
+    use culprit_model::{AuthKind, Environment};
+
     use super::*;
-    use culprit_core::ErrorCode;
+    use culprit_model::error::ErrorCode;
 
     const ROW: &str = "id = 'shared-id'\nengine = 'sqlite'\nenvironment = 'local'\nhost = ''\n";
 
@@ -818,7 +824,7 @@ mod identity_tests {
         let missing = directory.path().join("absent.toml");
         std::os::unix::fs::symlink(&missing, &store.file).unwrap();
 
-        let expected = culprit_core::t!("engine.store.dangling_symlink", file = store.file.display().to_string());
+        let expected = culprit_model::t!("engine.store.dangling_symlink", file = store.file.display().to_string());
         assert_eq!(store.list().unwrap_err().message, expected);
         assert_eq!(store.put("first", toml::from_str(ROW).unwrap()).unwrap_err().message, expected);
         assert_eq!(fs::read_link(&store.file).unwrap(), missing);
@@ -978,7 +984,7 @@ mod identity_tests {
         let store = Store { file: home.path().join("connections.toml") };
         let original = format!("[connections.first]\n{ROW}[connections.second]\n{ROW}");
         fs::write(&store.file, &original).unwrap();
-        let error = culprit_core::i18n::scope("en", || store.list().unwrap_err());
+        let error = culprit_model::i18n::scope("en", || store.list().unwrap_err());
         assert_eq!(error.code, ErrorCode::InvalidInput);
         assert_eq!(
             error.hint.as_deref(),
@@ -1019,6 +1025,8 @@ mod identity_tests {
 
 #[cfg(test)]
 mod concurrent_tests {
+    use culprit_model::Environment;
+
     use super::*;
     use std::{sync::mpsc, time::Duration};
 
@@ -1086,6 +1094,8 @@ mod concurrent_tests {
 
 #[cfg(test)]
 mod generation_tests {
+    use culprit_model::Environment;
+
     use super::*;
     use crate::{AgentAccess, NewConnection, Workspace};
     #[cfg(unix)]
@@ -1097,7 +1107,8 @@ mod generation_tests {
         let workspace = Workspace::open_in(home.path(), Arc::new(culprit_portable_roster::builtin_roster()));
         for (alias, host) in [("orders", "first.example.test"), ("billing", "second.example.test")] {
             workspace
-                .add_connection_in(NewConnection {
+                .connections()
+                .add(NewConnection {
                     name: alias.into(),
                     input: format!("postgres://reader@{host}/store").into(),
                     ..Default::default()
@@ -1267,9 +1278,9 @@ mod generation_tests {
     #[test]
     fn restored_generation_files_cannot_revive_a_grant_or_repeat_an_issued_token() {
         let (_home, workspace) = workspace();
-        workspace.set_environment("orders", Environment::Production).unwrap();
+        workspace.connections().set_environment("orders", Environment::Production).unwrap();
         let sql = "UPDATE orders SET status = 1";
-        let approval = workspace.prepare_run_approval("orders", &[sql.into()]).unwrap().unwrap();
+        let approval = workspace.execution().prepare_run_approval("orders", &[sql.into()]).unwrap().unwrap();
         let original = workspace.agent_read("orders").unwrap();
         let original_generation = original.local_capture_route().generation.to_owned();
         let state = state_file(&workspace);
@@ -1288,7 +1299,7 @@ mod generation_tests {
         // The restored counter did repeat, so the new nonce is the part that prevents reuse.
         assert_eq!(restored.rsplit_once('-').unwrap().1, intervening.rsplit_once('-').unwrap().1);
         assert!(original.current_grant().unwrap().is_none());
-        let current = workspace.connection_service().saved_route("orders").unwrap();
+        let current = workspace.connections().saved_route("orders").unwrap();
         assert!(workspace.run_approvals.consume(&current, &approval, sql).is_err());
     }
     #[test]
@@ -1296,16 +1307,16 @@ mod generation_tests {
         let (_home, workspace) = workspace();
         let state = state_file(&workspace);
         workspace.set_agent_access("orders", AgentAccess::Query).unwrap();
-        let mut query = workspace.connection_service().agent_route("orders").unwrap();
+        let mut query = workspace.connections().agent_route("orders").unwrap();
         query.require_query();
         let capture = workspace.agent_read("orders").unwrap();
-        let operation = culprit_core::limits::OperationGuard::new(std::time::Duration::from_secs(30)).unwrap();
+        let operation = culprit_model::limits::OperationGuard::new(std::time::Duration::from_secs(30)).unwrap();
         let request =
             capture.local_capture_request("fixture", crate::LocalCaptureAnalysisKind::Blocking, operation.handle());
         workspace.set_agent_access("orders", AgentAccess::Stats).unwrap();
         fs::remove_file(&state).unwrap();
         let before = generations::RECONCILE_ENTRIES.get();
-        assert!(workspace.connection_service().require_current_route(&query).is_err());
+        assert!(workspace.connections().require_current_route(&query).is_err());
         assert_eq!(generations::RECONCILE_ENTRIES.get(), before);
         assert!(!state.exists());
         workspace.set_agent_access("orders", AgentAccess::Off).unwrap();

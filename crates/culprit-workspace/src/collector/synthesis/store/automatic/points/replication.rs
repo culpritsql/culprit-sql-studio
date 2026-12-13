@@ -1,6 +1,8 @@
 //! The collector pins the same consecutive predecessors that archive replay will accept.
+
 use super::*;
 use culprit_model::locate_error;
+use culprit_protocol::{DiagnosticCaptureRef, NativeReadContext};
 
 pub(super) fn select(
     conn: &JournalRead<'_>,

@@ -1,14 +1,20 @@
 //! Controlled executable issuer for lifecycle tests. These synthetic facts qualify no built-in/native profile.
+
 use super::*;
 use crate::collector::{
     capture::SourceFactory,
     outbox::{NativeQualificationDecision, NativeQualificationEvidence, NativeQualificationSource},
 };
-use culprit_core::RecipeQualificationGap;
-use culprit_core::telemetry::MssqlDataset;
-use culprit_core::telemetry::MssqlQuestion;
+use crate::fixture_admission::recorded::{qualification, replica_activity_original};
 use culprit_model::ComponentVersion;
 use culprit_model::Result;
+use culprit_model::{CaptureIdentity, error_detail::CollectionStop, plan::digest};
+use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_mssql_portable::capture::MssqlQuestion;
+use culprit_protocol::RecipeQualificationGap;
+use culprit_protocol::{
+    CollectionBudget, CollectionSubject, CollectionTarget, NativeSourceReadScope, SourceShutdown, TelemetryStream,
+};
 use std::sync::{
     Arc,
     atomic::{AtomicBool, AtomicUsize, Ordering},
@@ -44,13 +50,12 @@ struct FixtureState {
 }
 impl QualificationFixture {
     pub fn new(case: QualificationFixtureCase) -> Self {
-        let original = investigation_fixture();
-        let mut source = original.source;
+        let (mut source, record, receipt) = qualification();
         let CollectionTarget::Database(database) = &mut source.target else { panic!() };
         database.incarnation = Some("controlled-qualification-database-incarnation".into());
         let scope = NativeSourceReadScope {
             target: database.clone(),
-            partition: replica_activity_evidence_cases().remove(0).0.partition,
+            partition: replica_activity_original().0.partition,
             database_writable: true,
         };
         assert!(scope.is_valid());
@@ -59,7 +64,6 @@ impl QualificationFixture {
             panic!()
         };
         header.dataset = SnapshotDataset::Mssql(MssqlDataset::QueryCompilation);
-        let receipt = original.intent.qualification.measured().expect("measured fixture").clone();
         Self {
             recipe: RecipeDescriptor {
                 id: "fixture.native-compilation".into(),
@@ -74,7 +78,7 @@ impl QualificationFixture {
             component: receipt.component,
             scope,
             case,
-            records: vec![original.record.record],
+            records: vec![record],
             metrics: receipt.read_metrics,
             state: Arc::new(FixtureState::default()),
         }
@@ -86,7 +90,7 @@ impl QualificationFixture {
     }
     pub fn baseline_activity(case: QualificationFixtureCase) -> Self {
         let mut fixture = Self::baseline(case);
-        let (mut source, records) = replica_activity_evidence_cases().remove(0);
+        let (mut source, records) = replica_activity_original();
         source.target = fixture.scope.target.clone().into();
         fixture.source = source;
         fixture.records = records;

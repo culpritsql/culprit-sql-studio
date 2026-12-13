@@ -1,4 +1,9 @@
 //! Shared execution is separately qualified; its result still belongs to the original database incident.
+
+use culprit_mssql::request_work::page_waits::{PageWaitRequestState, PageWaitResolution};
+
+use culprit_mssql_portable::capture::MssqlDataset;
+
 use super::{
     runtime::Runtime,
     support::{Harness, capture_frame},
@@ -14,6 +19,11 @@ use crate::collector::fleet::scheduler::Scheduler;
 use crate::collector::outbox::DiagnosticInputState;
 use crate::collector::outbox::Outbox;
 use culprit_core::telemetry::*;
+use culprit_model::coverage::StateSourceCoverage;
+use culprit_protocol::{
+    CollectionStatus, CollectionSubject, CollectionTarget, DiagnosticAnalysisStatus, DiagnosticLifecycle,
+    SourcePartition, SourceWorkState, collector_fleet::DiagnosticAnalysisIssue,
+};
 use culprit_read::cancellation::CollectionCancellation;
 use std::{path::Path, sync::atomic::Ordering, time::Duration};
 use tokio::time::Instant;

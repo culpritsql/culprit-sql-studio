@@ -1,10 +1,18 @@
 use super::*;
-use culprit_core::evidence::test_support::InvestigationFixture;
-use culprit_core::evidence::test_support::investigation_fixture;
+use crate::capture_fixtures::investigations::InvestigationFixture;
+use crate::capture_fixtures::investigations::investigation_fixture;
+use culprit_model::{
+    ComponentVersion,
+    error::{ErrorCode, Result},
+    plan::digest,
+    runtime_measurement::MeasurementValue,
+};
+use culprit_protocol::DiagnosticEvidenceRef;
 
 fn attach_native_issuer(registration: ProviderRegistration) -> ProviderRegistration {
     #[cfg(feature = "collector")]
     {
+        use culprit_model::error::Error;
         registration
             .with_native_qualification_issuer(
                 Arc::new(|_, _| Err(Error::internal("structural verification must not open a qualification source"))),
@@ -101,7 +109,7 @@ fn receipt_identity_component_budget_hash_and_ordinal_mismatches_never_reach_a_v
             "version" => receipt.recipe_version += 1,
             "selector" => {
                 receipt.selector = RecipeSelector::Focused(FocusedRecipeKind::Mssql(
-                    culprit_core::telemetry::MssqlFocusedRecipeKind::RequestMemory,
+                    culprit_mssql_portable::capture::MssqlFocusedRecipeKind::RequestMemory,
                 ))
             }
             "component" => receipt.component.component = "another-native-reader".into(),
@@ -134,7 +142,7 @@ fn changed_artifact_source_target_native_payload_capture_or_export_format_is_rej
         match changed {
             "source" => source.source = "another-native-observer".into(),
             "target" => {
-                source.target = culprit_core::DatabaseIdentity::server(
+                source.target = culprit_model::identity::DatabaseIdentity::server(
                     fixture.source.target.engine(),
                     "db",
                     "another-native-host.invalid",
@@ -227,9 +235,8 @@ fn valid_client_accounting_and_a_matching_reference_cannot_replace_native_cost_m
 
 #[test]
 fn unobserved_or_foreign_native_session_work_cannot_replace_native_cost_measurements() {
-    use culprit_core::telemetry::{
-        MssqlSessionReadWork, NativeReadSettlement, NativeReadWorkIssue, NativeSessionReadWork,
-    };
+    use culprit_core::telemetry::{MssqlSessionReadWork, NativeSessionReadWork};
+    use culprit_mssql::resources::session_read::{NativeReadSettlement, NativeReadWorkIssue};
 
     let build_empty_counter_fixture = |work: NativeSessionReadWork| {
         let mut fixture = investigation_fixture();
@@ -280,7 +287,7 @@ fn unobserved_or_foreign_native_session_work_cannot_replace_native_cost_measurem
     assert_eq!(factories.load(Ordering::SeqCst), 0);
 
     // 2. A valid settled native_session_work measured against a DIFFERENT target must NOT satisfy verify_cost.
-    let foreign_work = *culprit_core::evidence::test_support::native_source_overhead_read_metrics()
+    let foreign_work = *crate::capture_fixtures::source_overhead::native_source_overhead_read_metrics()
         .native_session_work
         .expect("fixture has settled native_session_work");
     let foreign_fixture = build_empty_counter_fixture(foreign_work.clone());
@@ -324,9 +331,10 @@ fn unobserved_or_foreign_native_session_work_cannot_replace_native_cost_measurem
 #[test]
 fn stale_window_or_unsettled_qualification_phases_cannot_satisfy_verify_cost() {
     use culprit_core::telemetry::{
-        MssqlQualificationReadWork, NativeReadSettlement, NativeReadWorkIssue, NativeSessionReadWork,
-        ReadPhaseAccounting, ReadProgress, ReadTaskOutcome, ReadWorkMetrics,
+        MssqlQualificationReadWork, NativeSessionReadWork, ReadPhaseAccounting, ReadWorkMetrics,
     };
+    use culprit_mssql::resources::session_read::{NativeReadSettlement, NativeReadWorkIssue};
+    use culprit_read::{ReadProgress, ReadTaskOutcome};
     use std::time::Duration;
 
     let build_empty_counter_fixture = |work: NativeSessionReadWork| {
@@ -359,7 +367,7 @@ fn stale_window_or_unsettled_qualification_phases_cannot_satisfy_verify_cost() {
     };
 
     let base_fixture = investigation_fixture();
-    let mut base_work = *culprit_core::evidence::test_support::native_source_overhead_read_metrics()
+    let mut base_work = *crate::capture_fixtures::source_overhead::native_source_overhead_read_metrics()
         .native_session_work
         .expect("fixture has settled native_session_work");
     base_work.as_mssql_mut().unwrap().interval.as_mut().unwrap().context.target = base_fixture.source.target.clone();
@@ -385,8 +393,11 @@ fn stale_window_or_unsettled_qualification_phases_cannot_satisfy_verify_cost() {
 
     // 2. Attached qualification_work whose observer phase carries a SessionChanged issue must NOT satisfy verify_cost.
     let phase_metrics = |queries: u32, native: Option<NativeSessionReadWork>| -> ReadWorkMetrics {
-        let recorder = culprit_core::telemetry::ReadMetricsRecorder::with_grammar(
-            culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap().grammar(),
+        let recorder = culprit_read::ReadMetricsRecorder::with_grammar(
+            culprit_portable_roster::builtin_roster()
+                .require(&culprit_portable_roster::engine_ids::MSSQL)
+                .unwrap()
+                .grammar(),
         );
         for _ in 0..queries {
             let id = recorder.begin("SELECT /* culprit */ 1");
@@ -414,7 +425,7 @@ fn stale_window_or_unsettled_qualification_phases_cannot_satisfy_verify_cost() {
     }
     let mut bad_qual_work = base_work.clone();
     bad_qual_work.as_mssql_mut().unwrap().qualification_work = Some(Box::new(MssqlQualificationReadWork {
-        aggregate_budget: culprit_core::telemetry::CollectionBudget::default(),
+        aggregate_budget: culprit_protocol::CollectionBudget::default(),
         preparation: ReadPhaseAccounting {
             queries: 1,
             metrics: Box::new(phase_metrics(1, Some(prep_native))),
@@ -451,7 +462,7 @@ fn stale_window_or_unsettled_qualification_phases_cannot_satisfy_verify_cost() {
     good_obs_native.as_mssql_mut().unwrap().interval.as_mut().unwrap().session.id = "74".into();
     let mut bad_prep_qual_work = base_work;
     bad_prep_qual_work.as_mssql_mut().unwrap().qualification_work = Some(Box::new(MssqlQualificationReadWork {
-        aggregate_budget: culprit_core::telemetry::CollectionBudget::default(),
+        aggregate_budget: culprit_protocol::CollectionBudget::default(),
         preparation: ReadPhaseAccounting {
             queries: 1,
             metrics: Box::new(phase_metrics(1, Some(bad_prep_native))),
@@ -650,11 +661,11 @@ fn provider_registration_authority_and_intake_builders_are_set_once() {
         let selector = baseline_recipe.selector.clone();
         let second_profile_source = registration(engine.clone(), factories.clone(), vec![baseline_recipe])
             .unwrap()
-            .with_profile_source(vec![selector.clone()], Arc::new(|_, _, _| panic!("not invoked")))
+            .with_profile_selectors(vec![selector.clone()])
             .unwrap()
-            .with_profile_source(vec![selector], Arc::new(|_, _, _| panic!("not invoked")))
+            .with_profile_selectors(vec![selector])
             .err()
-            .expect("second with_profile_source call must be refused");
+            .expect("second with_profile_selectors call must be refused");
         assert_eq!(second_profile_source.code, ErrorCode::InvalidInput);
 
         let second_issuer = registration(engine, factories, vec![fixture.recipe.clone()])

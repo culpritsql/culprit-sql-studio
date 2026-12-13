@@ -1,6 +1,7 @@
 use super::*;
-use culprit_core::evidence::test_support::FullTextPopulationCase;
-use culprit_core::evidence::test_support::full_text_population_evidence;
+use crate::capture_fixtures::full_text_populations::FullTextPopulationCase;
+use crate::capture_fixtures::full_text_populations::full_text_population_evidence;
+use crate::reports::mssql::FullTextPopulationReport;
 use culprit_core::telemetry::TelemetryRecord;
 fn report(case: FullTextPopulationCase) -> FullTextPopulationReport {
     let (source, records) = full_text_population_evidence(case);
@@ -45,7 +46,7 @@ fn unavailable_and_empty_outputs_remain_distinct_and_do_not_need_a_current_table
     let denied = full_text_populations(&report(FullTextPopulationCase::Denied));
     let empty = full_text_populations(&report(FullTextPopulationCase::Empty));
     assert_ne!(denied, empty);
-    assert!(empty.contains(&culprit_core::t!("view.full_text_populations.empty")));
+    assert!(empty.contains(&culprit_model::t!("view.full_text_populations.empty")));
     let native = full_text_populations(&report(FullTextPopulationCase::Processing));
     assert!(native.contains("2019-12-31T18:00:00.007"));
     assert!(!native.contains("2019-12-31T18:00:00.007Z"));

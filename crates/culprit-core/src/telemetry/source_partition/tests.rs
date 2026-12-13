@@ -2,22 +2,23 @@ use super::{
     ActivityPopulation, CollectionDescription, SharedResourceKind, SnapshotDataset, SourceObservation, SourcePartition,
     StateSourceCoverage,
 };
-use crate::DatabaseIdentity;
 use crate::telemetry::{
-    ActivityObservation, ActivitySnapshotDescription, DiagnosticScope, ExportedRecord, MssqlDataset,
-    QueryHistoryDescription, StateSnapshotDescription, TelemetryRecord,
+    ActivityObservation, DiagnosticScope, ExportedRecord, StateSnapshotDescription, TelemetryRecord,
 };
 use crate::telemetry::{NativePlanIdentityExt, NativeQueryIdentityExt};
-use crate::{MeasurementScope, SourceState};
+use culprit_model::identity::DatabaseIdentity;
 use culprit_model::{
     CaptureIdentity, CaptureRevision, NativeIdentity, NativePlanIdentity, NativeQueryIdentity, SharedResourceIdentity,
     SourceContinuity, TelemetryInterval,
 };
+use culprit_model::{MeasurementScope, coverage::SourceState};
+use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_protocol::{ActivitySnapshotDescription, QueryHistoryDescription};
 use serde_json::json;
 
 fn member(name: &str) -> SharedResourceIdentity {
     SharedResourceIdentity {
-        engine: crate::engine_ids::MSSQL,
+        engine: culprit_portable_roster::engine_ids::MSSQL,
         kind: SharedResourceKind::Node,
         namespace: NativeIdentity::new("native-logical-database"),
         native: NativeIdentity::new(name),
@@ -32,7 +33,14 @@ fn source(partition: SourcePartition) -> CollectionDescription {
     let complete = partition.is_qualified();
     CollectionDescription {
         partition,
-        target: DatabaseIdentity::server(crate::engine_ids::MSSQL, "db", "logical.invalid", 1433, None).into(),
+        target: DatabaseIdentity::server(
+            culprit_portable_roster::engine_ids::MSSQL,
+            "db",
+            "logical.invalid",
+            1433,
+            None,
+        )
+        .into(),
         source: "native-activity".into(),
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::plain_activity(ActivitySnapshotDescription {
@@ -113,7 +121,7 @@ fn target_history_has_one_database_namespace_independent_of_native_replica_cohor
     let mut target = source(SourcePartition::Target);
     target.observation = SourceObservation::QueryHistory(QueryHistoryDescription {
         acquisition_owner: None,
-        population_binding: crate::telemetry::QueryHistoryPopulationBinding::Unknown,
+        population_binding: culprit_protocol::QueryHistoryPopulationBinding::Unknown,
         population_catalog: None,
         waits: None,
         interval: TelemetryInterval {
@@ -191,7 +199,7 @@ fn unknown_local_authority_keeps_partial_points_capture_local_and_denies_stable_
 fn wrong_engine_member_and_contradictory_native_epochs_cannot_gain_partition_authority() {
     let mut wrong = source(local("member-a", "native-start"));
     let SourcePartition::InstanceLocal { member, .. } = &mut wrong.partition else { panic!() };
-    member.as_mut().unwrap().engine = crate::engine_ids::POSTGRES;
+    member.as_mut().unwrap().engine = culprit_portable_roster::engine_ids::POSTGRES;
     assert!(!wrong.partition_is_consistent());
     assert!(wrong.captured_range().is_err());
     let mut wrong = source(local("member-a", "native-start"));

@@ -1,8 +1,13 @@
+use crate::capture_fixtures::mysql_metadata_context::MetadataLockContextCase as Case;
+use crate::capture_fixtures::mysql_metadata_context::metadata_lock_context_evidence;
 use culprit_core::analysis::focused_blocking::*;
-use culprit_core::blocking::*;
-use culprit_core::evidence::test_support::MetadataLockContextCase as Case;
-use culprit_core::evidence::test_support::metadata_lock_context_evidence;
 use culprit_core::{reports::blocking_report::BlockingReport, telemetry::*};
+use culprit_model::{
+    CaptureIdentity, CaptureRevision,
+    blocking::{MetadataQueueIssue, MetadataQueueStatus},
+    plan::digest,
+};
+use culprit_protocol::SourcePartition;
 fn inspect(case: Case, complete: bool) -> BlockingReport {
     let (source, records) = metadata_lock_context_evidence(case);
     let rows = records
@@ -107,8 +112,8 @@ fn a_candidate_cohort_cannot_be_laundered_into_the_existing_reachable_blocking_f
 
 #[test]
 fn saved_typed_candidates_render_in_the_requested_language_without_reclassifying_original_evidence() {
-    let english = culprit_core::i18n::scope("en", || inspect(Case::Mysql, true));
-    let french = culprit_core::i18n::scope("fr", || inspect(Case::Mysql, true));
+    let english = culprit_model::i18n::scope("en", || inspect(Case::Mysql, true));
+    let french = culprit_model::i18n::scope("fr", || inspect(Case::Mysql, true));
     assert_eq!(english.metadata_queue.evidence, french.metadata_queue.evidence);
     assert_ne!(english.metadata_queue.summary, french.metadata_queue.summary);
     assert!(french.metadata_queue.evidence.cascades.is_empty());

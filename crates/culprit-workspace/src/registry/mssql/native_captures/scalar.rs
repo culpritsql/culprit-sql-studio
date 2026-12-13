@@ -1,6 +1,6 @@
 //! Test native scalar work and replay its own authenticated archive through the installed SQL Server binding.
 use super::{Captured, OwnedCaptures};
-use culprit_core::{BuiltinPlanExt, Plan, Severity, telemetry::*};
+use culprit_core::telemetry::*;
 use culprit_model::NativePlanIdentity;
 use culprit_mssql::plan_capture::{self, MssqlPlan};
 use culprit_mssql_provider::native_test_support::{
@@ -8,6 +8,7 @@ use culprit_mssql_provider::native_test_support::{
     ScalarProbe as Probe, assert_context, native_insights, native_runtime_pair, receipt_directory, run_scalar_fixture,
     save_cost_receipt, verify_scalar_actor_count,
 };
+use culprit_portable_roster::BuiltinPlanExt;
 use culprit_read::cancellation::CollectionCancellation;
 use futures_util::FutureExt;
 use std::panic::AssertUnwindSafe;

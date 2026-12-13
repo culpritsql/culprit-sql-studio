@@ -1,15 +1,22 @@
 //! Database-scoped Operational, Cleanup, PlanCacheSummary, WaitCounters, and DeadlockHistory captures feed pure checks without a connection.
+
 use crate::SnapshotDraft as Snapshot;
 use crate::evidence::NativeProjection;
+use culprit_protocol::EventHistoryDescription;
 mod mssql;
 use super::{
-    AnalysisOrigin, AnalysisPolicy, CollectedAnalysisLimit, CollectedAnalysisLimitation, OriginalProjection, Result,
-    RetainedAccess, Roster, SourceOutcome, SourceState, catalogs, finish_retained_report, invalid, limit, source_id,
+    AnalysisOrigin, AnalysisPolicy, OriginalProjection, Result, RetainedAccess, Roster, SourceOutcome, SourceState,
+    catalogs, finish_retained_report, invalid, limit, source_id,
 };
-use crate::{
-    CleanupHolder, DeadlockReport, MeasurementScope, OpenTransaction, PlanCacheUse, Pressure, Report,
-    TransactionActivity, WaitStat, locate_error, telemetry::*,
+use crate::{Pressure, Report, WaitStat, telemetry::*};
+use culprit_model::derived_diagnosis::{CollectedAnalysisLimit, CollectedAnalysisLimitation};
+use culprit_model::{
+    MeasurementScope,
+    deadlock::DeadlockReport,
+    locate_error,
+    resources::{CleanupHolder, OpenTransaction, TransactionActivity},
 };
+use culprit_mssql::plan_cache::PlanCacheUse;
 use std::collections::BTreeMap;
 
 pub struct RetainedOperationalAnalysis {
@@ -27,23 +34,12 @@ pub fn supports_operational(original: &dyn OriginalProjection<NativeProjection>)
             }))
 }
 
-#[cfg(any(test, feature = "test-support"))]
-pub fn analyze_operational_original(
-    original: &dyn OriginalProjection<NativeProjection>,
-    catalogs: &catalogs::CatalogContext,
-    pipeline: &dyn crate::retained_synthesis::report_parts::ReportPartsBuilder,
-) -> Result<RetainedOperationalAnalysis> {
-    let roster = culprit_portable_roster::builtin_roster();
-    let owner = roster.require(&original.source().target.engine())?;
-    analyze_operational_original_in(original, catalogs, pipeline, &roster, owner)
-}
-
 pub fn analyze_operational_original_in(
     original: &dyn OriginalProjection<NativeProjection>,
     catalogs: &catalogs::CatalogContext,
     pipeline: &dyn crate::retained_synthesis::report_parts::ReportPartsBuilder,
     roster: &Roster,
-    owner: crate::ResolvedEngine,
+    owner: culprit_model::ResolvedEngine,
 ) -> Result<RetainedOperationalAnalysis> {
     let meaning = super::native_operations::NativeMeaning::default();
     analyze_operational_original_registered(
@@ -61,7 +57,7 @@ pub(crate) fn analyze_operational_original_registered(
     catalogs: &catalogs::CatalogContext,
     pipeline: &dyn crate::retained_synthesis::report_parts::ReportPartsBuilder,
     roster: &Roster,
-    owner: crate::ResolvedEngine,
+    owner: culprit_model::ResolvedEngine,
     meaning: Option<&dyn super::native_operations::OperationalProjection>,
 ) -> Result<RetainedOperationalAnalysis> {
     let source = original.source();
@@ -101,7 +97,7 @@ pub(crate) fn analyze_operational_original_registered(
     let policy = AnalysisPolicy {
         analysis_key: &analysis_key,
         pipeline,
-        origin: crate::AnalysisOrigin::RetainedInput,
+        origin: culprit_model::analysis_provenance::AnalysisOrigin::RetainedInput,
         catalogs,
     };
     let mut snapshot = super::snapshot(original, database, None, !original.is_read_complete(), &policy, engine)?;
@@ -158,10 +154,11 @@ fn populate_projection(
     }
     for coverage in &header.sources {
         let count = observed.remove(coverage.source.as_str()).unwrap_or_default();
-        let outcome =
-            crate::retained_synthesis::collected_resources::read_outcome(coverage, count, read.read_complete)?;
-        if let Some(existing) =
-            snapshot.sources.iter_mut().find(|source| crate::coverage::same_source(&source.source, &coverage.source))
+        let outcome = culprit_model::coverage::read_outcome(coverage, count, read.read_complete)?;
+        if let Some(existing) = snapshot
+            .sources
+            .iter_mut()
+            .find(|source| culprit_model::coverage::same_source(&source.source, &coverage.source))
         {
             existing.state = outcome.state;
             if outcome.reason.is_some() || matches!(outcome.state, SourceState::Collected | SourceState::Empty) {
@@ -196,12 +193,15 @@ fn populate_operational(original: &dyn OriginalProjection<NativeProjection>, sna
 }
 
 fn record_posture_collected(snapshot: &mut Snapshot) {
-    if let Some(existing) = snapshot.sources.iter_mut().find(|entry| entry.source == crate::POSTURE_SOURCE) {
+    if let Some(existing) =
+        snapshot.sources.iter_mut().find(|entry| entry.source == culprit_model::posture::POSTURE_SOURCE)
+    {
         existing.state = SourceState::Collected;
         existing.reason = None;
     } else {
         snapshot.sources.push(SourceOutcome {
-            source: crate::coverage::SourceId::parse(crate::POSTURE_SOURCE).expect("a valid source identifier"),
+            source: culprit_model::SourceId::parse(culprit_model::posture::POSTURE_SOURCE)
+                .expect("a valid source identifier"),
             state: SourceState::Collected,
             reason: None,
         });
@@ -235,7 +235,7 @@ fn populate_deadlocks(
         if !original.records().is_empty() {
             return Err(locate_error!(invalid()));
         }
-        set_source_state(snapshot, source_id::DEADLOCKS, SourceState::Unavailable, false);
+        set_source_state(snapshot, culprit_model::coverage::sources::DEADLOCKS, SourceState::Unavailable, false);
         snapshot.deadlocks = None;
         return Ok(());
     }
@@ -248,7 +248,7 @@ fn populate_deadlocks(
     }
     deadlocks.sort_by(|a, b| b.at.cmp(&a.at));
     let state = if deadlocks.is_empty() { SourceState::Empty } else { SourceState::Collected };
-    set_source_state(snapshot, source_id::DEADLOCKS, state, original.is_read_complete());
+    set_source_state(snapshot, culprit_model::coverage::sources::DEADLOCKS, state, original.is_read_complete());
     snapshot.deadlocks = Some(DeadlockReport {
         scope: Some(MeasurementScope::Database),
         deadlocks,

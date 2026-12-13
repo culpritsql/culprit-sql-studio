@@ -2,21 +2,21 @@
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-pub use culprit_mssql::plan_cache::retained::RetainedPlanProvenance;
-pub use culprit_protocol::RetainedActualPlanRequest;
+use culprit_mssql::plan_cache::retained::RetainedPlanProvenance;
+use culprit_protocol::RetainedActualPlanRequest;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub struct RetainedActualPlan {
-    pub plan: crate::Plan,
+    pub plan: culprit_portable_roster::BuiltinPlan,
     pub provenance: RetainedPlanProvenance,
 }
 
 impl RetainedActualPlan {
     pub fn is_valid(&self) -> bool {
         self.provenance.is_valid()
-            && self.plan.kind == crate::PlanKind::Actual
+            && self.plan.kind == culprit_model::plan::PlanKind::Actual
             && self.plan.engine == self.provenance.read.target.engine()
     }
 

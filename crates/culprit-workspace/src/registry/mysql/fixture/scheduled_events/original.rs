@@ -1,6 +1,11 @@
 //! Jobs-specific original capture composition over the production Outbox and existing native factory.
+
+use culprit_mysql_knowledge::jobs::MysqlEventCatalogLayout;
+
 use super::*;
 use crate::collector::capture::collect;
+use culprit_model::{error::Result, error_detail::CollectionStop, plan::digest};
+use culprit_protocol::{CollectionStatus, SourceShutdown};
 use std::{
     io::Read,
     path::{Path, PathBuf},
@@ -9,7 +14,7 @@ use std::{
 const MAX_MANIFEST_BYTES: usize = 128 * 1024;
 pub(super) struct Original {
     pub manifest: Box<CollectionManifest>,
-    pub error: Option<culprit_core::ErrorCode>,
+    pub error: Option<culprit_model::error::ErrorCode>,
     output: PathBuf,
     manifest_sha256: String,
 }
@@ -36,7 +41,7 @@ pub(super) async fn take(
     }
     commit?;
     if let Err(error) = result
-        && (error.code != culprit_core::ErrorCode::PermissionDenied || error.detail.is_some())
+        && (error.code != culprit_model::error::ErrorCode::PermissionDenied || error.detail.is_some())
     {
         return Err(error);
     }
@@ -116,6 +121,6 @@ fn read_bounded(path: &Path, limit: usize) -> Result<Vec<u8>> {
     (bytes.len() <= limit).then_some(bytes).ok_or_else(invalid)
 }
 
-fn invalid() -> culprit_core::Error {
+fn invalid() -> culprit_model::error::Error {
     CollectionStop::InvalidPage.error()
 }

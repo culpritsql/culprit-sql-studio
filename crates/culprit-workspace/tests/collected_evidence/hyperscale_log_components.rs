@@ -1,9 +1,11 @@
 use super::fixture::Fixture;
-use culprit_core::evidence::test_support::assert_operational_capture;
-use culprit_core::evidence::test_support::hyperscale_log_component_evidence_cases;
-use culprit_core::{SourceState, telemetry::*};
+use crate::capture_fixtures::assert_operational_capture;
+use crate::capture_fixtures::hyperscale_log_components::hyperscale_log_component_evidence_cases;
+use culprit_core::telemetry::*;
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_evidence::analytical::evidence::EvidenceGapReason;
+use culprit_model::coverage::SourceState;
+use culprit_protocol::TelemetryStream;
 const FAMILIES: &[EvidenceFamily] = &[EvidenceFamily::OperationalSamples];
 #[tokio::test]
 async fn all_native_component_cases_use_the_same_view_and_preserve_exact_original_scope_and_clocks() {

@@ -1,11 +1,12 @@
 use super::*;
+use culprit_protocol::TelemetryStream;
 #[tokio::test]
 async fn shared_settings_projection_restores_all_nullable_native_fields_and_original_pool_header() {
     let roster = culprit_portable_roster::builtin_roster();
     let catalog = LogicalCatalog::new().unwrap();
-    for case in test_support::PoolSettingsCase::ALL {
-        let (source, records) = test_support::pool_settings_evidence(case);
-        let recovery = test_support::Recovery::capture(
+    for case in crate::capture_fixtures::pool_settings::PoolSettingsCase::ALL {
+        let (source, records) = crate::capture_fixtures::pool_settings::pool_settings_evidence(case);
+        let recovery = crate::capture_fixtures::Recovery::capture(
             "fixture:pool-settings",
             catalog.digest(),
             source.clone(),
@@ -47,8 +48,10 @@ async fn shared_settings_projection_restores_all_nullable_native_fields_and_orig
 async fn changed_setting_keeps_native_shape_valid_but_cannot_reuse_the_original_row_receipt() {
     let roster = culprit_portable_roster::builtin_roster();
     let catalog = LogicalCatalog::new().unwrap();
-    let (source, records) = test_support::pool_settings_evidence(test_support::PoolSettingsCase::Exact);
-    let recovery = test_support::Recovery::capture(
+    let (source, records) = crate::capture_fixtures::pool_settings::pool_settings_evidence(
+        crate::capture_fixtures::pool_settings::PoolSettingsCase::Exact,
+    );
+    let recovery = crate::capture_fixtures::Recovery::capture(
         "fixture:pool-settings",
         catalog.digest(),
         source.clone(),

@@ -1,15 +1,19 @@
-use culprit_core::Secret;
-use culprit_core::engine_ids;
+use culprit_model::Secret;
+use culprit_portable_roster::engine_ids;
 use std::{
     path::PathBuf,
     sync::{Arc, Mutex},
 };
 
 use async_trait::async_trait;
-use culprit_core::{
-    AuthKind, Environment, Error, ErrorCode, ExplainMode, LiveState, Plan, Provider, Result, ResultSet, ServerInfo,
-    SnapshotOptions,
+use culprit_core::{LiveState, Provider};
+use culprit_model::{
+    AuthKind, Environment, ServerInfo,
+    error::{Error, ErrorCode, Result},
+    interactive::{ExplainMode, ResultSet},
+    snapshot_options::SnapshotOptions,
 };
+use culprit_portable_roster::BuiltinPlan as Plan;
 use culprit_workspace::{
     EventsRequest, NewConnection, Workspace,
     secrets::{Memory, SecretStore},
@@ -26,8 +30,9 @@ fn home(tag: &str) -> PathBuf {
 #[tokio::test]
 #[ignore = "requires dev/yugabyte and CULPRIT_YSQL_TEST_PORT"]
 async fn live_native_workspace_session_progress_and_cancel() {
-    use culprit_core::{ConnectionSpec, SessionAction};
+    use culprit_model::SessionAction;
     use culprit_pgwire_host::{INTERACTIVE, query_one};
+    use culprit_protocol::connection::ConnectionSpec;
     let dir = home("native-session-routing");
     let port: u16 = std::env::var("CULPRIT_YSQL_TEST_PORT").expect("set CULPRIT_YSQL_TEST_PORT").parse().unwrap();
     let mut spec = ConnectionSpec {
@@ -65,17 +70,18 @@ async fn live_native_workspace_session_progress_and_cancel() {
     .unwrap()
     .unwrap();
     let original_id = format!("{}/{}/{}", row.string("node"), row.string("pid"), row.string("started"));
-    let (node, pid, generation) = culprit_core::ysql_session_target(&original_id).unwrap();
+    let (node, pid, generation) = culprit_yugabyte_portable::session_target(&original_id).unwrap();
     let id = owner.spec().live_session_id(&format!("{node}/{pid}"), &generation);
     let ws = Workspace::create_in(&dir, Arc::new(roster), Arc::new(Memory::default())).unwrap();
-    ws.add_connection(NewConnection {
-        name: "native-session-test".into(),
-        input: format!("yugabyte://yugabyte@127.0.0.1:{port}/culprit_yugabyte?sslmode=disable").into(),
-        environment: Environment::Local,
-        auth: Some(AuthKind::NONE),
-        ..Default::default()
-    })
-    .unwrap();
+    ws.connections()
+        .add(NewConnection {
+            name: "native-session-test".into(),
+            input: format!("yugabyte://yugabyte@127.0.0.1:{port}/culprit_yugabyte?sslmode=disable").into(),
+            environment: Environment::Local,
+            auth: Some(AuthKind::NONE),
+            ..Default::default()
+        })
+        .unwrap();
     let sleeping = tokio::spawn(async move {
         let stopped = session.client().batch_execute("SELECT pg_sleep(10)").await;
         session.finish(Ok(())).await.unwrap();
@@ -84,18 +90,21 @@ async fn live_native_workspace_session_progress_and_cancel() {
     let observed = async {
         let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(3);
         let progress = loop {
-            let progress = ws.query_progress("native-session-test", &id, false).await?;
+            let progress = ws.execution().query_progress("native-session-test", &id, false).await?;
             if progress.running == Some(true) || tokio::time::Instant::now() >= deadline {
                 break progress;
             }
             tokio::time::sleep(std::time::Duration::from_millis(50)).await;
         };
-        let original = ws.live("native-session-test").await?.action_request_in(
+        let original = ws.execution().live("native-session-test").await?.view().action_request_in(
             &id,
             SessionAction::Cancel,
             crate::fixture_admission::fixture_roster(),
         )?;
-        assert_eq!(ws.interrupt_session(&original).await?, culprit_core::SessionActionOutcome::SignalSent);
+        assert_eq!(
+            ws.execution().interrupt_session(&original).await?,
+            culprit_protocol::SessionActionOutcome::SignalSent
+        );
         Ok::<_, Error>(progress)
     }
     .await;
@@ -118,12 +127,12 @@ struct ParserProvider {
     types: Vec<String>,
     reject_read: bool,
     calls: Arc<Mutex<Vec<(String, usize)>>>,
-    period_population: Arc<Mutex<Option<Option<culprit_core::telemetry::NativeIdentity>>>>,
+    period_population: Arc<Mutex<Option<Option<culprit_model::identity::NativeIdentity>>>>,
 }
 
 #[async_trait]
 impl Provider for ParserProvider {
-    fn engine(&self) -> culprit_core::ResolvedEngine {
+    fn engine(&self) -> culprit_model::ResolvedEngine {
         culprit_portable_roster::builtin_roster().require(&(engine_ids::MSSQL)).unwrap()
     }
     async fn probe(&self) -> Result<ServerInfo> {
@@ -152,25 +161,25 @@ impl Provider for ParserProvider {
                 .collect(),
         ))
     }
-    fn session_actions(&self) -> Vec<culprit_core::SessionAction> {
-        vec![culprit_core::SessionAction::Terminate]
+    fn session_actions(&self) -> Vec<culprit_model::SessionAction> {
+        vec![culprit_model::SessionAction::Terminate]
     }
     async fn interrupt_session(
         &self,
-        _: &culprit_core::SessionActionTarget,
-        _: culprit_core::SessionAction,
-    ) -> Result<culprit_core::SessionActionOutcome> {
+        _: &culprit_protocol::SessionActionTarget,
+        _: culprit_model::SessionAction,
+    ) -> Result<culprit_protocol::SessionActionOutcome> {
         Err(Error::new(ErrorCode::AuthFailed, "test authentication failure"))
     }
     async fn period_stats(
         &self,
-        baseline: &culprit_core::Period,
-        recent: &culprit_core::Period,
-        population: Option<&culprit_core::telemetry::NativeIdentity>,
-    ) -> Result<Option<culprit_core::changes::PeriodData>> {
+        baseline: &culprit_model::changes::Period,
+        recent: &culprit_model::changes::Period,
+        population: Option<&culprit_model::identity::NativeIdentity>,
+    ) -> Result<Option<culprit_model::changes::PeriodData>> {
         self.calls.lock().unwrap().push((format!("periods:{population:?}"), 0));
-        Ok(Some(culprit_core::changes::PeriodData {
-            source: culprit_core::TimelineSource::IntervalHistory,
+        Ok(Some(culprit_model::changes::PeriodData {
+            source: culprit_model::workload::TimelineSource::IntervalHistory,
             population: self.period_population.lock().unwrap().clone().unwrap_or_else(|| population.cloned()),
             baseline: baseline.clone(),
             recent: recent.clone(),
@@ -186,7 +195,7 @@ impl Provider for ParserProvider {
     async fn recorded_changes_in(
         &self,
         _: &str,
-        _engine: culprit_core::EngineAccess,
+        _engine: culprit_model::engine_access::EngineAccess,
     ) -> Result<Vec<culprit_core::ChangeEvent>> {
         Err(Error::new(ErrorCode::AuthFailed, "test authentication failure"))
     }
@@ -235,18 +244,18 @@ fn workspace_with_secrets(
 
 #[tokio::test]
 async fn period_comparisons_preserve_exact_source_population_and_reject_substitutes() {
-    use culprit_core::telemetry::{CollectionStop, NativeIdentity};
+    use culprit_model::{error_detail::CollectionStop, identity::NativeIdentity};
     use culprit_workspace::changes::ChangeRequest;
     let (ws, provider, dir) = workspace("period-population", &["SELECT"], false);
     add(&ws, "shop", None);
     let request =
         ChangeRequest { workload_population: Some(NativeIdentity::new("7")), cloud: Some(false), ..Default::default() };
-    let result = ws.changes("shop", &request).await.unwrap();
+    let result = ws.timeline().changes("shop", &request).await.unwrap();
     assert_eq!(result.population, request.workload_population);
     assert_eq!(provider.calls.lock().unwrap().len(), 1);
     for actual in [None, Some(NativeIdentity::new("1")), Some(NativeIdentity::new(""))] {
         *provider.period_population.lock().unwrap() = Some(actual);
-        let error = ws.changes("shop", &request).await.unwrap_err();
+        let error = ws.timeline().changes("shop", &request).await.unwrap_err();
         assert_eq!(CollectionStop::from_error(&error), CollectionStop::SourceChanged);
     }
     std::fs::remove_dir_all(dir).unwrap();
@@ -254,26 +263,27 @@ async fn period_comparisons_preserve_exact_source_population_and_reject_substitu
 
 #[tokio::test]
 async fn invalid_period_population_is_rejected_before_connection_or_provider_work() {
-    use culprit_core::telemetry::NativeIdentity;
+    use culprit_model::identity::NativeIdentity;
     use culprit_workspace::changes::ChangeRequest;
     let (ws, provider, dir) = workspace("invalid-period-population", &["SELECT"], false);
     let request =
         ChangeRequest { workload_population: Some(NativeIdentity::new("bad\nidentity")), ..Default::default() };
-    assert_eq!(ws.changes("not-configured", &request).await.unwrap_err().code, ErrorCode::InvalidInput);
+    assert_eq!(ws.timeline().changes("not-configured", &request).await.unwrap_err().code, ErrorCode::InvalidInput);
     assert!(provider.calls.lock().unwrap().is_empty());
     let _ = std::fs::remove_dir_all(dir);
 }
 
 fn add(ws: &Workspace, name: &str, password: Option<&str>) {
-    ws.add_connection(NewConnection {
-        name: name.into(),
-        input: "mssql://reader@service.invalid:1433/shop".into(),
-        environment: Environment::Production,
-        auth: Some(AuthKind::PASSWORD),
-        password: password.map(Into::into),
-        ..Default::default()
-    })
-    .unwrap();
+    ws.connections()
+        .add(NewConnection {
+            name: name.into(),
+            input: "mssql://reader@service.invalid:1433/shop".into(),
+            environment: Environment::Production,
+            auth: Some(AuthKind::PASSWORD),
+            password: password.map(Into::into),
+            ..Default::default()
+        })
+        .unwrap();
 }
 
 #[tokio::test]
@@ -285,11 +295,11 @@ async fn server_parser_refusal_never_reaches_a_read_or_measured_execution() {
         let (ws, provider, dir) = workspace(tag, &types, false);
         add(&ws, "shop", None);
         assert_eq!(
-            ws.run_read("shop", "SELECT id FROM orders", 10).await.unwrap_err().code,
+            ws.execution().run_read("shop", "SELECT id FROM orders", 10).await.unwrap_err().code,
             ErrorCode::PermissionDenied
         );
         assert_eq!(
-            ws.explain("shop", "SELECT id FROM orders", ExplainMode::Analyze, true).await.unwrap_err().code,
+            ws.execution().explain("shop", "SELECT id FROM orders", ExplainMode::Analyze, true).await.unwrap_err().code,
             explain_error
         );
         assert!(provider.calls.lock().unwrap().is_empty());
@@ -301,7 +311,7 @@ async fn server_parser_refusal_never_reaches_a_read_or_measured_execution() {
 async fn a_confirmed_server_read_on_production_passes_single_statement_and_limit_to_provider() {
     let (ws, provider, dir) = workspace("read-transaction", &["SELECT"], false);
     add(&ws, "shop", None);
-    ws.run("shop", "SELECT id FROM orders", 17, false).await.unwrap();
+    ws.execution().run("shop", "SELECT id FROM orders", 17, false).await.unwrap();
     let calls = provider.calls.lock().unwrap();
     assert_eq!(calls.len(), 1);
     assert_eq!(calls[0].1, 17);
@@ -340,7 +350,7 @@ async fn an_execution_authentication_failure_forgets_only_that_connections_cache
     let store = Store::new(ws.paths());
     let first_account = store.get("first").unwrap().password_account.unwrap();
     let second_account = store.get("second").unwrap().password_account.unwrap();
-    assert_eq!(ws.run_read("first", "SELECT 1", 1).await.unwrap_err().code, ErrorCode::AuthFailed);
+    assert_eq!(ws.execution().run_read("first", "SELECT 1", 1).await.unwrap_err().code, ErrorCode::AuthFailed);
     assert_eq!(*secrets.forgotten.lock().unwrap(), vec![first_account.clone()]);
     // Invalidating an in-process cache must not delete either backing credential.
     assert!(secrets.get(&first_account).unwrap().is_some());
@@ -354,21 +364,23 @@ async fn session_and_optional_event_authentication_failures_invalidate_only_the_
         let secrets = Arc::new(ObservedSecrets::default());
         let tag = if events { "event-secret" } else { "session-secret" };
         let (ws, _, dir) = workspace_with_secrets(tag, &["SELECT"], false, secrets.clone());
-        ws.add_connection(NewConnection {
-            name: "first".into(),
-            input: "mssql://reader@service.invalid:1433/shop".into(),
-            environment: Environment::Development,
-            auth: Some(AuthKind::PASSWORD),
-            password: Some("first-test-secret".into()),
-            ..Default::default()
-        })
-        .unwrap();
+        ws.connections()
+            .add(NewConnection {
+                name: "first".into(),
+                input: "mssql://reader@service.invalid:1433/shop".into(),
+                environment: Environment::Development,
+                auth: Some(AuthKind::PASSWORD),
+                password: Some("first-test-secret".into()),
+                ..Default::default()
+            })
+            .unwrap();
         add(&ws, "second", Some("second-test-secret"));
         let store = Store::new(ws.paths());
         let first_account = store.get("first").unwrap().password_account.unwrap();
         let second_account = store.get("second").unwrap().password_account.unwrap();
         if events {
             let out = ws
+                .timeline()
                 .changes(
                     "first",
                     &culprit_workspace::changes::ChangeRequest { cloud: Some(false), ..Default::default() },
@@ -378,16 +390,18 @@ async fn session_and_optional_event_authentication_failures_invalidate_only_the_
             assert!(out.notes.iter().any(|n| n.contains("Database change events were unavailable")));
         } else {
             let request = ws
+                .execution()
                 .live("first")
                 .await
                 .unwrap()
+                .view()
                 .action_request_in(
                     "123",
-                    culprit_core::SessionAction::Terminate,
+                    culprit_model::SessionAction::Terminate,
                     crate::fixture_admission::fixture_roster(),
                 )
                 .unwrap();
-            assert_eq!(ws.interrupt_session(&request).await.unwrap_err().code, ErrorCode::AuthFailed);
+            assert_eq!(ws.execution().interrupt_session(&request).await.unwrap_err().code, ErrorCode::AuthFailed);
         }
         assert_eq!(*secrets.forgotten.lock().unwrap(), vec![first_account.clone()]);
         assert!(secrets.get(&first_account).unwrap().is_some());
@@ -420,12 +434,15 @@ fn failed_auxiliary_sessions_leave_checks_unassessed_even_without_a_capability_l
     for (fixture, sources, check) in groups {
         let mut snapshot: Snapshot = serde_json::from_str(fixture).unwrap();
         // The session that would have read them was lost: none of its sources was recorded before it failed.
-        snapshot.sources.retain(|o| !sources.iter().any(|s| culprit_core::same_source(&o.source, s.name)));
-        let mut coverage = culprit_core::Coverage::default();
+        snapshot.sources.retain(|o| !sources.iter().any(|s| culprit_model::coverage::same_source(&o.source, s.name)));
+        let mut coverage = culprit_model::coverage::Coverage::default();
         coverage.sources_failed(sources, &Error::internal("auxiliary session was lost"));
         coverage.append_to(&mut snapshot);
         for source in sources {
-            assert_eq!(snapshot.source_outcome(source.name).unwrap().state, culprit_core::SourceState::Unavailable);
+            assert_eq!(
+                snapshot.source_outcome(source.name).unwrap().state,
+                culprit_model::coverage::SourceState::Unavailable
+            );
         }
         let engine = snapshot.server.engine.clone();
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine)).unwrap();
@@ -443,11 +460,11 @@ async fn event_services_keep_identical_aliases_in_separate_workspace_stores() {
     add(&b, "shop", None);
     let at_a = (chrono::Utc::now() - chrono::Duration::minutes(2)).to_rfc3339();
     let at_b = (chrono::Utc::now() - chrono::Duration::minutes(1)).to_rfc3339();
-    let mark_a = a.mark("shop", "Deployment A", Some(&at_a), "test").unwrap();
-    let mark_b = b.mark("shop", "Deployment B", Some(&at_b), "test").unwrap();
+    let mark_a = a.timeline().mark("shop", "Deployment A", Some(&at_a), "test").unwrap();
+    let mark_b = b.timeline().mark("shop", "Deployment B", Some(&at_b), "test").unwrap();
     let request = EventsRequest { cloud: Some(false), ..Default::default() };
-    let events_a = a.events("shop", &request).await.unwrap().events;
-    let events_b = b.events("shop", &request).await.unwrap().events;
+    let events_a = a.timeline().events("shop", &request).await.unwrap().events;
+    let events_b = b.timeline().events("shop", &request).await.unwrap().events;
     assert!(events_a.iter().any(|e| e.id == mark_a.event().id));
     assert!(!events_a.iter().any(|e| e.id == mark_b.event().id));
     assert!(events_b.iter().any(|e| e.id == mark_b.event().id));
@@ -458,7 +475,8 @@ async fn event_services_keep_identical_aliases_in_separate_workspace_stores() {
 
 #[test]
 fn all_provider_sources_are_registered_in_the_canonical_source_contract() {
-    use culprit_core::{SnapshotOptIn, Source, same_source, source_id};
+    use culprit_core::{SnapshotOptIn, source_id};
+    use culprit_model::coverage::{Source, same_source};
     for (key, id) in source_id::exported_catalog() {
         assert!(source_id::ALL.contains(&id), "UI source {key} has no canonical ID {id}");
     }
@@ -536,7 +554,7 @@ fn each_provider_source_has_its_own_description_key() {
 #[tokio::test]
 async fn cloud_posture_success_and_failure_publish_registered_scan_outcomes() {
     use crate::plugin::{CloudPostureStub, Replay};
-    use culprit_core::{POSTURE_SOURCE, SourceState};
+    use culprit_model::{coverage::SourceState, posture::POSTURE_SOURCE};
     for (fail, state) in [(false, SourceState::Collected), (true, SourceState::Unavailable)] {
         let home = tempfile::tempdir().unwrap();
         let replay = culprit_workspace::ProviderRegistration::new(
@@ -555,13 +573,14 @@ async fn cloud_posture_success_and_failure_publish_registered_scan_outcomes() {
         .with_provider(engine_ids::POSTGRES, replay)
         .unwrap()
         .with_posture_provider(Arc::new(CloudPostureStub { fail }));
-        ws.add_connection(NewConnection {
-            name: "cloud".into(),
-            input: "postgres://reader@orders.posture.invalid/demo".into(),
-            auth: Some(AuthKind::NONE),
-            ..Default::default()
-        })
-        .unwrap();
+        ws.connections()
+            .add(NewConnection {
+                name: "cloud".into(),
+                input: "postgres://reader@orders.posture.invalid/demo".into(),
+                auth: Some(AuthKind::NONE),
+                ..Default::default()
+            })
+            .unwrap();
         let report = crate::observed::run(&ws, culprit_core::ProviderReadKind::Scan, async |operation| {
             ws.scan("cloud", &SnapshotOptions::default(), operation).await
         })
@@ -609,25 +628,25 @@ fn sql_server_lists_the_native_replication_families() {
 #[cfg(feature = "mssql")]
 #[test]
 fn native_request_memory_and_the_unsupported_request_share_an_id_but_describe_their_own_reads() {
-    let unsupported = culprit_core::Source::CURRENT_REQUEST_MEMORY;
+    let unsupported = culprit_model::coverage::Source::CURRENT_REQUEST_MEMORY;
     let native = culprit_workspace::registry::sources(engine_ids::MSSQL)
         .iter()
         .find(|source| source.name == unsupported.name)
         .expect("SQL Server lists its native request memory read");
-    assert_eq!(native.reads, culprit_core::key!("provider.mssql.source.current_request_memory"));
-    assert_eq!(unsupported.reads, culprit_core::key!("provider.request_memory.details"));
+    assert_eq!(native.reads, culprit_model::key!("provider.mssql.source.current_request_memory"));
+    assert_eq!(unsupported.reads, culprit_model::key!("provider.request_memory.details"));
 }
 
 #[cfg(feature = "clickhouse")]
 #[test]
 fn denied_clickhouse_table_statistics_name_the_native_table() {
-    let mut coverage = culprit_core::Coverage::default();
+    let mut coverage = culprit_model::coverage::Coverage::default();
     coverage.source_failed(
         &culprit_clickhouse_provider::sources::TABLES,
         &Error::new(ErrorCode::PermissionDenied, "denied"),
     );
     let (_, missing, _) = coverage.finish();
     let [lock] = missing.as_slice() else { panic!("expected one locked capability") };
-    assert_eq!(lock.capability, culprit_core::Capability::TableStats);
+    assert_eq!(lock.capability, culprit_model::Capability::TableStats);
     assert_eq!(lock.reason.text(), "This login lacks the permission to read table statistics (system.tables).");
 }

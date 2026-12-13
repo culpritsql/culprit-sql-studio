@@ -1,10 +1,14 @@
 //! Read-only warehouse configuration and registered adapter selection.
 mod catalog;
 mod config;
+mod selection;
+
+pub(crate) use selection::check_primary;
+pub use selection::{CompanionReadPlan, DefinitionRead, ReadPlan, RetainedBaseline, RetainedDefinition};
 pub mod recovery;
 pub mod stores;
 
-pub use catalog::Analysis;
+pub use catalog::{Admission, Analysis};
 pub use config::{EvidenceConfig, EvidenceStoreConfig};
 pub use recovery::EvidenceRecoveryProvider;
 pub use stores::EvidenceStoreProvider;

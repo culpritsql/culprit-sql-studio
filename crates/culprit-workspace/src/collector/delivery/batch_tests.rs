@@ -1,4 +1,5 @@
 //! A slow transfer remains bounded per batch and acknowledged progress survives a journal restart.
+
 use super::driver::DeliveryDriver;
 use super::driver::DeliveryPolicy;
 use super::file_sink::FileTelemetrySink;
@@ -10,7 +11,6 @@ use super::sink::*;
 use super::tests::contract;
 use crate::collector::delivery::evidence::PreparedRange;
 use async_trait::async_trait;
-use culprit_core::engine_ids;
 use culprit_core::evidence::{CommittedRange, RangeManifest, RecoveryPage};
 use culprit_core::telemetry::*;
 use culprit_evidence::delivery::contract::Contract;
@@ -18,6 +18,18 @@ use culprit_evidence::delivery::receipts::ReceiptPage;
 use culprit_evidence::delivery::recovery::RecoveryRead as _;
 use culprit_evidence::delivery::{mutations::*, recovery::*};
 use culprit_model::Result;
+use culprit_model::{
+    CaptureIdentity, CaptureRevision,
+    coverage::StateSourceCoverage,
+    error_detail::DeliveryProblem,
+    plan::digest,
+    time::{SourceContinuity, TelemetryInterval},
+};
+use culprit_portable_roster::engine_ids;
+use culprit_protocol::{
+    ActivityPopulation, ActivitySnapshotDescription, CapturedRange, CollectionBudget, CollectionSubject, DeliveryPhase,
+    DiagnosticCaptureRef, OutboxLimits, QueryHistoryDescription,
+};
 use std::{
     path::Path,
     sync::{
@@ -135,7 +147,7 @@ impl TelemetrySink<NativeRange> for Transfers {
 }
 pub(super) fn quiet_activity(root: &Path) -> PreparedRange<NativeRange> {
     let request = CollectionRequest {
-        subject: culprit_core::telemetry::CollectionSubject::Database,
+        subject: culprit_protocol::CollectionSubject::Database,
         selection: CollectionSelection::plain_activity(),
         budget: CollectionBudget::default(),
     };
@@ -144,7 +156,7 @@ pub(super) fn quiet_activity(root: &Path) -> PreparedRange<NativeRange> {
         revision: Some(CaptureRevision { outbox_id: "outbox".into(), owner_epoch: "1".into(), sequence: "1".into() }),
     };
     let source = CollectionDescription {
-        partition: culprit_core::telemetry::SourcePartition::Target,
+        partition: culprit_protocol::SourcePartition::Target,
         target: culprit_model::DatabaseIdentity::server(engine_ids::MSSQL, "db", "fixture.invalid", 1433, None).into(),
         source: "activity".into(),
         continuity: SourceContinuity::Unverified,
@@ -181,13 +193,13 @@ fn empty_query_history(root: &Path) -> PreparedRange<NativeRange> {
         budget: Default::default(),
     };
     let source = CollectionDescription {
-        partition: culprit_core::telemetry::SourcePartition::Target,
+        partition: culprit_protocol::SourcePartition::Target,
         target: culprit_model::DatabaseIdentity::server(engine_ids::MSSQL, "db", "fixture.invalid", 1433, None).into(),
         source: "query-store".into(),
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::QueryHistory(QueryHistoryDescription {
             acquisition_owner: None,
-            population_binding: culprit_core::telemetry::QueryHistoryPopulationBinding::Unknown,
+            population_binding: culprit_protocol::QueryHistoryPopulationBinding::Unknown,
             population_catalog: None,
             interval: TelemetryInterval {
                 native_id: "1".into(),
@@ -237,7 +249,7 @@ pub(super) fn empty_diagnostics_for_version(
         budget: Default::default(),
     };
     let source = CollectionDescription {
-        partition: culprit_core::telemetry::SourcePartition::Target,
+        partition: culprit_protocol::SourcePartition::Target,
         target: culprit_model::DatabaseIdentity::server(engine_ids::MSSQL, "db", "fixture.invalid", 1433, None).into(),
         source: DIAGNOSTICS_SOURCE.into(),
         continuity: SourceContinuity::Unverified,

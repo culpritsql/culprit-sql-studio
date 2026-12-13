@@ -1,7 +1,12 @@
 //! Bind the selected PostgreSQL capture to a host request.
+
+use culprit_postgres_portable::capture::PostgresQuestion;
+
 use super::recipes;
 use culprit_core::read_adapter::{BoundPagedReader, PostgresPageBinding, SnapshotSource};
-use culprit_core::{Error, ErrorCode, Result, telemetry::*};
+use culprit_core::telemetry::*;
+use culprit_model::error::{Error, ErrorCode, Result};
+use culprit_model::{error_detail::CollectionStop, identity::SharedResourceKind};
 
 use culprit_postgres_provider::{
     PostgresProvider,
@@ -24,7 +29,7 @@ pub(crate) async fn resources(
 ) -> Result<Vec<CollectionResource>> {
     request.budget.validate()?;
     if request.kind != SharedResourceKind::Instance {
-        return Err(Error::new(ErrorCode::Unsupported, culprit_core::t!("collection.unsupported")));
+        return Err(Error::new(ErrorCode::Unsupported, culprit_model::t!("collection.unsupported")));
     }
     let instance = provider.discover_instance(&request.budget).await?;
     let collections = recipes::collections_for(&instance.identity);
@@ -92,29 +97,7 @@ pub(super) fn job_source(driver: &PostgresProvider, request: &CollectionRequest)
 }
 
 #[cfg(test)]
-mod admission_tests {
-    use super::*;
-    use culprit_core::{ConnectionSpec, TelemetryProvider, telemetry::MssqlDataset};
-
-    #[test]
-    fn task_space_is_explicitly_unsupported_without_connecting_or_starting_a_runtime() {
-        let provider = crate::registry::postgres::PostgresBinding::new(&ConnectionSpec {
-            engine: Some(culprit_core::engine_ids::POSTGRES),
-            host: "fixture.invalid".into(),
-            port: Some(9),
-            database: Some("fixture".into()),
-            user: Some("monitor".into()),
-            ..Default::default()
-        })
-        .unwrap();
-        let request = CollectionRequest {
-            subject: CollectionSubject::Database,
-            selection: CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::TaskSpace)),
-            budget: CollectionBudget::default(),
-        };
-        assert_eq!(provider.telemetry_source(&request).err().unwrap().code, culprit_core::ErrorCode::Unsupported);
-    }
-}
+mod admission_tests;
 
 #[cfg(all(test, feature = "collector"))]
 mod native_tests;

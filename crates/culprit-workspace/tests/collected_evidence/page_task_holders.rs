@@ -1,10 +1,14 @@
 use super::fixture::Fixture;
-use culprit_core::evidence::test_support::PageTaskHolderCase;
-use culprit_core::evidence::test_support::page_task_holder_evidence;
-use culprit_core::{SourceOutcome, SourceState, telemetry::*};
+use crate::capture_fixtures::page_task_holders::PageTaskHolderCase;
+use crate::capture_fixtures::page_task_holders::page_task_holder_evidence;
+use culprit_core::telemetry::*;
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_evidence::analytical::evidence::EvidenceGapReason;
 use culprit_evidence::analytical::evidence::RecoveryPayloadBudget;
+use culprit_model::coverage::{SourceOutcome, SourceState};
+use culprit_model::plan::{DefinitionPayload, REDACTION_VERSION, digest};
+use culprit_mssql::request_work::page_waits::holders::PageTaskHolderRelation;
+use culprit_protocol::{SourcePartition, TelemetryStream};
 use culprit_workspace::collected_resources;
 
 const FAMILY: &[EvidenceFamily] = &[EvidenceFamily::OperationalSamples];
@@ -20,7 +24,7 @@ async fn every_holder_case_replays_the_same_point_explanation_with_exact_origina
             &source.snapshot_read_context().unwrap(),
             Some(point),
             Some(&SourceOutcome {
-                source: culprit_core::coverage::SourceId::parse(&coverage.source).expect("a valid source identifier"),
+                source: culprit_model::SourceId::parse(&coverage.source).expect("a valid source identifier"),
                 state: coverage.state,
                 reason: None,
             }),
@@ -133,7 +137,7 @@ async fn a_missing_warehouse_body_is_distinct_from_an_original_partial_or_permis
 #[test]
 fn producer_boundary_rejects_foreign_original_receipts_native_scopes_pointers_and_invalid_payloads() {
     let (source, records) = page_task_holder_evidence(PageTaskHolderCase::QualifiedBoth);
-    let capture = culprit_core::evidence::test_support::fixture().0.capture;
+    let capture = crate::capture_fixtures::fixture().0.capture;
     assert!(ExportedRecord::new(&source, &capture, records[0].clone()).is_ok());
     for field in ["page-receipt", "activity-receipt", "role", "member", "epoch", "database", "pointer", "payload"] {
         let mut changed_source = source.clone();
@@ -165,8 +169,8 @@ fn producer_boundary_rejects_foreign_original_receipts_native_scopes_pointers_an
                 *epoch = Some("different-native-process".into());
             }
             "database" => {
-                changed_source.target = culprit_core::DatabaseIdentity::server(
-                    culprit_core::engine_ids::MSSQL,
+                changed_source.target = culprit_model::identity::DatabaseIdentity::server(
+                    culprit_portable_roster::engine_ids::MSSQL,
                     "other",
                     "fixture.invalid",
                     1433,

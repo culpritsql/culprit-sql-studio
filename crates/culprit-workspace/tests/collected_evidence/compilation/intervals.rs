@@ -1,6 +1,13 @@
 use super::*;
-use culprit_core::CompilationComparisonIssue;
-use culprit_core::evidence::test_support::compilation_interval_evidence;
+use crate::capture_fixtures::compilation_intervals::compilation_interval_evidence;
+use culprit_model::{
+    coverage::SourceState,
+    error_detail::DeliveryProblem,
+    plan::{DefinitionPayload, PayloadUnavailable},
+    workload::StatementOrigin,
+};
+use culprit_mssql_portable::reports::compilation::CompilationComparisonIssue;
+use culprit_protocol::{CollectionTarget, TelemetryStream};
 
 #[tokio::test]
 async fn authenticated_reads_keep_both_original_proofs_and_compute_exact_native_count_changes() {
@@ -23,13 +30,13 @@ async fn authenticated_reads_keep_both_original_proofs_and_compute_exact_native_
     assert!(
         comparison.entries[0]
             .explanation
-            .ends_with(&culprit_core::t!("view.compilation.comparison.entry.elapsed_unavailable"))
+            .ends_with(&culprit_model::t!("view.compilation.comparison.entry.elapsed_unavailable"))
     );
     assert!(comparison.baseline.is_none(), "an archive reference never invents a scan id");
     assert_eq!(a.metrics().recovery_objects + b.metrics().recovery_objects, 0);
     let same = collected_resources::compilation_in(&a, Some(&a), None, &culprit_portable_roster::builtin_roster())
         .unwrap_err();
-    assert_eq!(same.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::InvalidContract)));
+    assert_eq!(same.detail, Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::InvalidContract)));
     let json = serde_json::to_string(&analysis).unwrap();
     assert_eq!(
         json.matches("\"kind\":\"mssql-query-compilation\"").count(),
@@ -41,8 +48,9 @@ async fn authenticated_reads_keep_both_original_proofs_and_compute_exact_native_
 
 #[tokio::test]
 async fn matched_original_reads_replay_approximate_elapsed_work_without_borrowing_sql_or_compiler_memory() {
-    let mssql_payload_roster = culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::MSSQL]).unwrap();
-    let mssql_payload_owner = mssql_payload_roster.require(&culprit_core::engine_ids::MSSQL).unwrap();
+    let mssql_payload_roster =
+        culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
+    let mssql_payload_owner = mssql_payload_roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap();
     for (case, available) in [(101031, true), (101041, false)] {
         let [(before_source, mut before_rows), (mut after_source, mut after_rows)] = compilation_interval_evidence();
         native(&mut before_rows[0]).compilations = "10".into();
@@ -91,21 +99,21 @@ async fn matched_original_reads_replay_approximate_elapsed_work_without_borrowin
         assert_eq!(
             changed.explanation,
             [
-                culprit_core::t!("view.compilation.comparison.entry.changed", count = "20"),
-                culprit_core::t!(
+                culprit_model::t!("view.compilation.comparison.entry.changed", count = "20"),
+                culprit_model::t!(
                     "view.compilation.comparison.entry.elapsed",
-                    elapsed = culprit_core::format::duration(50_000.0)
+                    elapsed = culprit_model::format::duration(50_000.0)
                 ),
-                culprit_core::t!(
+                culprit_model::t!(
                     "view.compilation.comparison.entry.cadence",
-                    span = culprit_core::format::duration(3_602_000.0),
-                    rate = culprit_core::format::count(20.0 / 3602.0 * 3600.0)
+                    span = culprit_model::format::duration(3_602_000.0),
+                    rate = culprit_model::format::count(20.0 / 3602.0 * 3600.0)
                 ),
             ]
             .join(" ")
         );
-        assert_eq!(changed.investigation, culprit_core::t!("view.compilation.comparison.investigate.cadence"));
-        assert_eq!(changed.verify, culprit_core::t!("view.compilation.comparison.verify"));
+        assert_eq!(changed.investigation, culprit_model::t!("view.compilation.comparison.investigate.cadence"));
+        assert_eq!(changed.verify, culprit_model::t!("view.compilation.comparison.verify"));
         let entry = &analysis.report.entries[0];
         assert_eq!(entry.identity, changed.identity);
         let statement = entry.statement.as_ref().unwrap();
@@ -136,7 +144,8 @@ async fn matched_original_reads_replay_approximate_elapsed_work_without_borrowin
             assert_eq!(
                 entry.metrics.iter().find(|m| m.is(metric)).unwrap().text.as_deref(),
                 Some(
-                    culprit_core::t!("common.bytes.kib", n = culprit_core::format::digits(value.to_string())).as_str()
+                    culprit_model::t!("common.bytes.kib", n = culprit_model::format::digits(value.to_string()))
+                        .as_str()
                 )
             );
         }

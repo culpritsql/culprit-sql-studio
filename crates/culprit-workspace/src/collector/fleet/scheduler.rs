@@ -1,7 +1,12 @@
 //! Fair, serial source admission. A completed read schedules future work from completion, never from missed ticks.
+
 use culprit_core::telemetry::*;
 use culprit_model::Result;
 use culprit_model::locate_error;
+use culprit_model::{CaptureIdentity, plan::digest};
+use culprit_protocol::{
+    CollectionBudget, CollectionSubject, DiagnosticCaptureRef, SourceWorkState, collector_fleet::MAX_TARGET_SCHEDULES,
+};
 use std::{collections::BTreeMap, time::Duration};
 mod catalog;
 mod checkpoint;

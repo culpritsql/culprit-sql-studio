@@ -1,10 +1,11 @@
-use super::{
-    CollectionDescription, MssqlChangeCaptureFamily, MssqlChangeFeedAvailability, MssqlChangeFeedData,
-    MssqlChangeFeedError, MssqlChangeFeedObservation, SourceContinuity,
-};
-use crate::telemetry::MssqlDataset;
+use super::{CollectionDescription, MssqlChangeCaptureFamily, SourceContinuity};
 use crate::telemetry::{ExportedRecord, SnapshotDataset, SourceObservation, StateSnapshotDescription, TelemetryRecord};
 use culprit_model::{CaptureIdentity, StateSourceCoverage};
+use culprit_mssql::operations::change_capture::ChangeCaptureSource;
+use culprit_mssql::operations::change_feed::{
+    MssqlChangeFeedAvailability, MssqlChangeFeedData, MssqlChangeFeedError, MssqlChangeFeedObservation,
+};
+use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::{CollectionTarget, SourcePartition};
 fn point() -> MssqlChangeFeedObservation {
     MssqlChangeFeedObservation {
@@ -12,7 +13,7 @@ fn point() -> MssqlChangeFeedObservation {
         database_id: 5,
         observed_at: "2020-01-01T12:00:00.500Z".into(),
         position: 1,
-        reset: crate::ResetMarker::Unknown,
+        reset: culprit_model::time::ResetMarker::Unknown,
         data: MssqlChangeFeedData::Availability(MssqlChangeFeedAvailability {
             native_major: 16,
             native_edition: 3,
@@ -76,8 +77,11 @@ fn either_documented_permission_preserves_false_null_and_unknown_separately() {
 }
 #[test]
 fn original_change_feed_cannot_borrow_cdc_dataset_other_vendor_member_reset_or_native_clock() {
-    let roster =
-        culprit_portable_roster::builtin_subset(&[crate::engine_ids::MSSQL, crate::engine_ids::POSTGRES]).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[
+        culprit_portable_roster::engine_ids::MSSQL,
+        culprit_portable_roster::engine_ids::POSTGRES,
+    ])
+    .unwrap();
     let original = point();
     let valid = source(&original);
     let capture = CaptureIdentity { observation_id: "change-feed-original".into(), revision: None };
@@ -102,11 +106,11 @@ fn original_change_feed_cannot_borrow_cdc_dataset_other_vendor_member_reset_or_n
             }
             "vendor" => {
                 let CollectionTarget::Database(db) = &mut s.target else { unreachable!() };
-                db.engine = crate::engine_ids::POSTGRES;
+                db.engine = culprit_portable_roster::engine_ids::POSTGRES;
                 let SourcePartition::InstanceLocal { member: Some(member), .. } = &mut s.partition else {
                     unreachable!()
                 };
-                member.engine = crate::engine_ids::POSTGRES;
+                member.engine = culprit_portable_roster::engine_ids::POSTGRES;
                 p.context.target = s.target.clone();
                 p.context.partition = s.partition.clone();
             }
@@ -122,7 +126,9 @@ fn original_change_feed_cannot_borrow_cdc_dataset_other_vendor_member_reset_or_n
                 };
                 h.observed_until = "2020-01-01T12:00:02Z".into();
             }
-            "reset" => p.reset = crate::ResetMarker::Generation("process-is-not-change-feed-reset".into()),
+            "reset" => {
+                p.reset = culprit_model::time::ResetMarker::Generation("process-is-not-change-feed-reset".into())
+            }
             "point-clock" => p.observed_at = "2020-01-01T12:00:02Z".into(),
             _ => p.position = 2,
         }
@@ -136,7 +142,11 @@ fn original_change_feed_cannot_borrow_cdc_dataset_other_vendor_member_reset_or_n
                 Box::new(p),
             ))),
         ));
-        let owner_id = if mutation == "vendor" { crate::engine_ids::POSTGRES } else { crate::engine_ids::MSSQL };
+        let owner_id = if mutation == "vendor" {
+            culprit_portable_roster::engine_ids::POSTGRES
+        } else {
+            culprit_portable_roster::engine_ids::MSSQL
+        };
         if mutation == "vendor" {
             let owner = roster.require(&s.target.engine()).unwrap();
             let native = bad.for_export(&s, owner.spec()).expect_err(mutation);

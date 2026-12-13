@@ -1,16 +1,22 @@
 //! Controlled source facts pass through the real Outbox owner; they never qualify native cost or live timing.
+
 use super::*;
+use crate::capture_fixtures::investigations::compiler_admission::compiler_admission_evidence;
+use crate::capture_fixtures::investigations::compiler_admission::compiler_admission_investigation_fixture;
+use crate::capture_fixtures::query_compilation_evidence;
 use crate::collector::capture;
 use crate::collector::capture::SourceFactory;
 use crate::collector::outbox::Outbox;
 use culprit_admission::SourceGate;
-use culprit_core::evidence::test_support::compiler_admission_evidence;
-use culprit_core::evidence::test_support::compiler_admission_investigation_fixture;
-use culprit_core::evidence::test_support::query_compilation_evidence;
 use culprit_core::read_adapter::{FrozenObservation, FrozenSource, ObservationReader};
-use culprit_core::telemetry::MssqlDataset;
-use culprit_core::telemetry::MssqlQuestion;
-use culprit_core::{ErrorDetail, SourceState};
+use culprit_model::{coverage::SourceState, error::ErrorDetail};
+use culprit_model::{coverage::StateSourceCoverage, error::Result, error_detail::DeliveryProblem};
+use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_mssql_portable::capture::MssqlQuestion;
+use culprit_protocol::{
+    CollectionBudget, CollectionStatus, CollectionSubject, CollectionTarget, NativeReadContext, NativeSourceReadScope,
+    OutboxLimits, SourcePartition, SourceShutdown, collector_fleet::DiagnosticAttemptReceipt,
+};
 use culprit_read::cancellation::CollectionCancellation;
 use std::sync::{
     Arc,
@@ -197,7 +203,7 @@ impl Fixture {
         let (mut source, mut rows) = if dataset == SnapshotDataset::Mssql(MssqlDataset::QueryCompilation) {
             query_compilation_evidence()
         } else {
-            culprit_core::evidence::test_support::cached_runtime_evidence_cases().pop().unwrap()
+            crate::capture_fixtures::cached_runtime::cached_runtime_evidence_cases().pop().unwrap()
         };
         let SourceObservation::Snapshot { snapshot: header, header: None, scope: None } = &mut source.observation
         else {
@@ -211,7 +217,7 @@ impl Fixture {
         *coverage = match state {
             SourceState::Unavailable => StateSourceCoverage::unavailable(
                 coverage.source.clone(),
-                culprit_core::ErrorCode::PermissionDenied,
+                culprit_model::error::ErrorCode::PermissionDenied,
                 None,
             ),
             _ => {
@@ -282,10 +288,10 @@ async fn a_real_source_read_reuses_compilation_view_and_preserves_originals_with
         })
         .collect::<Vec<_>>();
     let coverage = &source.observation.snapshot().unwrap().sources[0];
-    let outcome = state::read_outcome(coverage, raw.len(), true).unwrap();
+    let outcome = culprit_model::coverage::read_outcome(coverage, raw.len(), true).unwrap();
     let expected = culprit_core::analysis::compilation::explain(CompilationEvidence {
-        engine: culprit_core::EngineAccess::admitted(
-            culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap(),
+        engine: culprit_model::engine_access::EngineAccess::admitted(
+            culprit_portable_roster::builtin_roster().require(&culprit_portable_roster::engine_ids::MSSQL).unwrap(),
         ),
         context: Some(&context),
         observations: &raw,
@@ -296,7 +302,7 @@ async fn a_real_source_read_reuses_compilation_view_and_preserves_originals_with
     let calls = fixture.source_calls.load(Ordering::SeqCst);
     let analysis = completed_compilation(
         read,
-        culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap(),
+        culprit_portable_roster::builtin_roster().require(&culprit_portable_roster::engine_ids::MSSQL).unwrap(),
     )
     .unwrap();
     assert_eq!(serde_json::to_value(analysis.report()).unwrap(), serde_json::to_value(expected).unwrap());
@@ -318,7 +324,7 @@ async fn complete_local_body_keeps_native_partial_and_unavailable_outcomes_witho
         let calls = fixture.source_calls.load(Ordering::SeqCst);
         let analysis = completed_compilation(
             read,
-            culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap(),
+            culprit_portable_roster::builtin_roster().require(&culprit_portable_roster::engine_ids::MSSQL).unwrap(),
         )
         .unwrap();
         assert_eq!(analysis.report().source_state, Some(expected));
@@ -336,7 +342,7 @@ async fn another_valid_completed_dataset_cannot_be_reinterpreted_as_compiler_his
     let calls = fixture.source_calls.load(Ordering::SeqCst);
     let error = completed_compilation(
         read,
-        culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap(),
+        culprit_portable_roster::builtin_roster().require(&culprit_portable_roster::engine_ids::MSSQL).unwrap(),
     )
     .unwrap_err();
     assert_eq!(error.detail, Some(ErrorDetail::Delivery(DeliveryProblem::UnsupportedSchema)));

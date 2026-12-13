@@ -7,11 +7,13 @@ use super::{
     owner_manifest, scenario,
 };
 use crate::telemetry::DiagnosticFocusPlan;
-use crate::telemetry::MssqlDataset;
 use crate::telemetry::{
-    ActivityFrameEvidence, ActivityFrameRow, ActivityObservation, ActivityRequestSelector,
-    DIAGNOSTIC_CONTROLLER_VERSION, DiagnosticCheckpoint, DiagnosticFocus, mssql_request_statement_identity,
+    ActivityFrameEvidence, ActivityFrameRow, ActivityObservation, DIAGNOSTIC_CONTROLLER_VERSION, DiagnosticCheckpoint,
+    DiagnosticFocus,
 };
+use culprit_mssql::request_work::page_waits::capture::ActivityPageRoster;
+use culprit_mssql::request_work::{mssql_request_statement_identity, page_waits::capture::ActivityRequestSelector};
+use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::DiagnosticCaptureRef;
 
 struct PopulationCase {
@@ -69,8 +71,9 @@ impl PopulationCase {
         let fixture = scenario();
         let mut recipe = fixture.recipe;
         recipe.id = "fixture.page-wait-task-population".into();
-        recipe.selector =
-            RecipeSelector::Focused(FocusedRecipeKind::Mssql(crate::telemetry::MssqlFocusedRecipeKind::PageWaitTasks));
+        recipe.selector = RecipeSelector::Focused(FocusedRecipeKind::Mssql(
+            culprit_mssql_portable::capture::MssqlFocusedRecipeKind::PageWaitTasks,
+        ));
         let RecipeAdmission::Measured(receipt) = &mut recipe.admission else { panic!() };
         receipt.recipe_id = recipe.id.clone();
         receipt.selector = recipe.selector.clone();
@@ -252,7 +255,7 @@ fn siblings_from_one_original_frame_share_one_population_stage_but_never_one_tri
 
 #[test]
 fn changed_result_owner_role_parent_or_private_original_cannot_repair_a_paired_receipt() {
-    let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MSSQL]).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
     let case = PopulationCase::new();
     let intent = case.intent(0);
     let lineage = DiagnosticInvestigationLineage::from_intent(&intent).unwrap();
@@ -293,9 +296,9 @@ fn changed_result_owner_role_parent_or_private_original_cannot_repair_a_paired_r
     }
     let mut private = lineage.clone();
     private.focus.activity_participant_mut().unwrap().original.statement =
-        crate::telemetry::DefinitionPayload::sql_with_grammar(
+        culprit_model::plan::DefinitionPayload::sql_with_grammar(
             "SELECT secret FROM private_input",
-            crate::test_support::engine(&roster, &crate::engine_ids::MSSQL).grammar(),
+            crate::test_support::engine(&roster, &culprit_portable_roster::engine_ids::MSSQL).grammar(),
         );
     assert!(private.reconstruct(&private.focus).is_err());
     assert!(!private.matches_request(&CollectionRequest {

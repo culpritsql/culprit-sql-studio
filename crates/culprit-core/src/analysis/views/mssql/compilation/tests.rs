@@ -1,13 +1,18 @@
 use super::{CompilationEvidence, CompilationReport, MssqlQueryCompilation, Result, SourceOutcome};
-use crate::{CompilationMemory, ResetMarker, SourceState, telemetry::*};
 use culprit_model::t;
+use culprit_model::{coverage::SourceState, resources::CompilationMemory, time::ResetMarker};
+use culprit_model::{
+    identity::NativeQueryIdentity,
+    plan::{DefinitionPayload, PayloadUnavailable, digest},
+    workload::StatementOrigin,
+};
 
 pub(crate) fn explain_native(
     observations: &[&crate::Observation],
     source: Option<&SourceOutcome>,
 ) -> Result<CompilationReport> {
     super::explain(CompilationEvidence {
-        engine: crate::analysis::test_access(&crate::engine_ids::MSSQL),
+        engine: crate::analysis::test_access(&culprit_portable_roster::engine_ids::MSSQL),
         context: None,
         observations,
         source,
@@ -79,8 +84,8 @@ fn exact_compilation_counts_and_individual_memory_measurements_remain_query_scop
         assert_eq!(entry.metrics.iter().find(|item| item.is(metric)).unwrap().text.as_deref(), Some(expected));
     }
     assert_eq!(entry.explanation, t!("view.compilation.entry.multiple", count = "18446744073709551615"));
-    assert!(report.limitations.contains(&t!("check.planning_time.caveat.compile_memory")));
-    assert!(report.limitations.contains(&t!("view.compilation.limit.causes")));
+    assert!(report.limitations.iter().any(|text| text.as_str() == t!("check.planning_time.caveat.compile_memory")));
+    assert!(report.limitations.iter().any(|text| text.as_str() == t!("view.compilation.limit.causes")));
     let json = serde_json::to_value(&report).unwrap();
     assert!(json.get("snapshot").is_none() && json.get("workload").is_none());
     assert!(json["entries"][0].get("memory_total").is_none());
@@ -127,7 +132,7 @@ fn unknown_memory_zero_memory_and_clock_skew_preserve_different_native_facts() {
         Some("0 KiB")
     );
     assert!(!zero.entries[0].explanation.contains(&t!("view.compilation.entry.memory_unknown")));
-    assert!(zero.limitations.contains(&t!("view.compilation.limit.clock")));
+    assert!(zero.limitations.iter().any(|text| text.as_str() == t!("view.compilation.limit.clock")));
     native(&mut row).memory.as_mut().unwrap().last_kb = Some(f64::MAX);
     let largest = explain_native(&[&row], None).unwrap();
     assert!(serde_json::to_string(&largest).is_ok(), "native KiB must not overflow through derived bytes or totals");
@@ -158,7 +163,7 @@ fn empty_unavailable_partial_and_unknown_sources_never_become_healthy_compilatio
         let source = SourceOutcome {
             source: culprit_model::SourceId::parse(row.source.as_ref()).unwrap(),
             state,
-            reason: Some(crate::LocalizedText::raw("qualification")),
+            reason: Some(culprit_model::LocalizedText::raw("qualification")),
         };
         let report = explain_native(&[], Some(&source)).unwrap();
         assert_eq!(report.source_state, Some(state));
@@ -173,10 +178,10 @@ fn empty_unavailable_partial_and_unknown_sources_never_become_healthy_compilatio
     };
     let partial = explain_native(&[&row], Some(&source)).unwrap();
     assert_eq!(partial.source_state, Some(SourceState::Partial));
-    assert!(partial.limitations.contains(&t!("view.compilation.limit.source_partial")));
+    assert!(partial.limitations.iter().any(|text| text.as_str() == t!("view.compilation.limit.source_partial")));
     assert!(explain_native(&[], Some(&source)).is_ok());
     let collected = SourceOutcome { state: SourceState::Collected, ..source };
     assert!(explain_native(&[], Some(&collected)).is_err());
     let unknown = explain_native(&[&row], None).unwrap();
-    assert!(unknown.limitations.contains(&t!("view.compilation.limit.source_unknown")));
+    assert!(unknown.limitations.iter().any(|text| text.as_str() == t!("view.compilation.limit.source_unknown")));
 }

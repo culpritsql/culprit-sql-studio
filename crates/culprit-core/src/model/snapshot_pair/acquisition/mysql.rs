@@ -8,18 +8,25 @@ use culprit_protocol::SourceShutdown;
 
 use super::{Acquisition, SnapshotAcquisition, require_source_ownership};
 use crate::{
-    ConnectionOutcomeObservation, ConnectionOutcomeSnapshot, MeasurementScope, Observation, ObservationBody,
-    PostureSnapshot, ResetMarker, Result, Snapshot, SnapshotNative, engine_ids,
+    ConnectionOutcomeSnapshot, Observation, ObservationBody, Snapshot, SnapshotNative,
     facts::{EngineFact, MysqlFact},
     operations::IndexUsageScope,
     source_id,
-    telemetry::{
-        CollectionStop, MYSQL_SCHEDULED_EVENTS_SOURCE, MeasurementValue, ReplicationSnapshot, RuntimeMetricKey,
-        RuntimeMetricUnit, StatementCounter, StatementCounterSample, StatementCounterSnapshot, bind_event_acquisition,
-        mysql_channel_observation,
-    },
+    telemetry::{ReplicationSnapshot, StatementCounterSnapshot, bind_event_acquisition, mysql_channel_observation},
     waits::PressureNative,
 };
+use culprit_model::{
+    MeasurementScope,
+    error::Result,
+    error_detail::CollectionStop,
+    posture::PostureSnapshot,
+    resources::ConnectionOutcomeObservation,
+    runtime_measurement::{MeasurementValue, RuntimeMetricKey, RuntimeMetricUnit},
+    time::ResetMarker,
+};
+use culprit_mysql_knowledge::jobs::SOURCE as MYSQL_SCHEDULED_EVENTS_SOURCE;
+use culprit_portable_roster::engine_ids;
+use culprit_protocol::{StatementCounter, StatementCounterSample};
 
 impl SnapshotAcquisition {
     pub fn from_mysql(input: MysqlAcquisition) -> Self {
@@ -28,7 +35,7 @@ impl SnapshotAcquisition {
 }
 
 impl TryFrom<MysqlAcquisition> for Snapshot {
-    type Error = crate::Error;
+    type Error = culprit_model::error::Error;
 
     fn try_from(input: MysqlAcquisition) -> Result<Self> {
         let (base, originals, shutdown) = input.into_parts();
@@ -84,7 +91,7 @@ impl TryFrom<MysqlAcquisition> for Snapshot {
         };
         native.observations.extend(early_work);
         native.observations.push(Observation::database(
-            source_id::INDEXES,
+            culprit_model::coverage::sources::INDEXES,
             ObservationBody::IndexUsageScope(IndexUsageScope::ConnectedMember),
         ));
         let ScanOperations { redo_waits, allocators, cluster } = operations;
@@ -103,7 +110,7 @@ impl TryFrom<MysqlAcquisition> for Snapshot {
         }
         if let Some(count) = unencrypted_sessions {
             native.observations.push(Observation::database(
-                crate::POSTURE_SOURCE,
+                culprit_model::posture::POSTURE_SOURCE,
                 ObservationBody::Posture(Box::new(PostureSnapshot {
                     unencrypted_sessions: Some(count),
                     ..Default::default()
@@ -176,16 +183,18 @@ fn native_fact(fact: MysqlFact) -> ObservationBody {
     ObservationBody::Engine(EngineFact::Mysql(fact))
 }
 
-fn invalid() -> crate::Error {
+fn invalid() -> culprit_model::error::Error {
     CollectionStop::InvalidPage.error()
 }
 
 #[cfg(test)]
 mod tests {
     use super::bind_statement_work;
-    use crate::{ObservationBody, ResetMarker, engine_ids};
+    use crate::ObservationBody;
+    use culprit_model::time::ResetMarker;
     use culprit_model::{Counter, DatabaseIdentity, NativeQueryIdentity};
     use culprit_mysql_knowledge::scan::statement_outcomes::{DigestPoint, StatementOutcomeRead};
+    use culprit_portable_roster::engine_ids;
 
     #[test]
     fn host_binding_preserves_the_native_clock_exact_outcomes_and_partial_roster() {
@@ -203,7 +212,7 @@ mod tests {
         let expected_key = point.identity.statement_counter_key().unwrap();
         let read = StatementOutcomeRead::new(database, vec![point]).unwrap();
         let bound = bind_statement_work(read).unwrap();
-        assert_eq!(bound.coverage.state, crate::SourceState::Partial);
+        assert_eq!(bound.coverage.state, culprit_model::coverage::SourceState::Partial);
         assert!(!bound.coverage.complete_scope);
         let context = bound.context.as_ref().unwrap();
         assert_eq!(context.observed_from, "2026-03-04T12:00:00.123456Z");

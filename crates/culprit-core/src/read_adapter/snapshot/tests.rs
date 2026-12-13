@@ -1,14 +1,20 @@
 //! Every provider uses this lifecycle; native fixtures separately prove protocol completion and source semantics.
 use super::{
-    BTreeMap, CollectionBudget, CollectionDescription, CollectionRead, CollectionRequest, CollectionSelection,
-    CollectionStop, CollectionSubject, CounterUnit, NativeCounterSample, NativeCounterSet, NativeIdentity,
-    PagedSnapshotDescription, ReadBatch, ReadWorkMetrics, Result, SnapshotBuffer, SnapshotDataset, SnapshotReader,
-    SnapshotRecheck, SnapshotRecord, SnapshotScope, SnapshotSource, SourceCompletion, SourceContinuity,
-    SourceObservation, SourcePartition, SourceShutdown, TelemetryRecord, TelemetrySource, TelemetryStream,
+    BTreeMap, CollectionDescription, CollectionRead, CollectionRequest, CollectionSelection, PagedSnapshotDescription,
+    ReadBatch, ReadWorkMetrics, Result, SnapshotBuffer, SnapshotDataset, SnapshotReader, SnapshotRecheck,
+    SnapshotRecord, SnapshotSource, SourceCompletion, SourceObservation, TelemetryRecord, TelemetrySource,
     invalid_source,
 };
-use crate::{DatabaseIdentity, MeasurementScope, SourceState};
 use culprit_model::ErrorCode;
+use culprit_model::{MeasurementScope, coverage::SourceState, identity::DatabaseIdentity};
+use culprit_model::{
+    error_detail::CollectionStop,
+    identity::NativeIdentity,
+    native_counters::{CounterUnit, NativeCounterSample, NativeCounterSet},
+    time::SourceContinuity,
+};
+use culprit_protocol::{CollectionBudget, CollectionSubject, SourcePartition, SourceShutdown, TelemetryStream};
+use culprit_read::SnapshotScope;
 use std::{
     collections::VecDeque,
     sync::{Arc, Mutex},
@@ -58,9 +64,15 @@ impl SnapshotReader for Reader {
     async fn describe(&mut self, _: &CollectionRequest) -> Result<CollectionDescription> {
         self.called("describe");
         Ok(CollectionDescription {
-            partition: crate::telemetry::SourcePartition::Target,
-            target: DatabaseIdentity::server(crate::engine_ids::POSTGRES, "fixture", "fixture.invalid", 5432, None)
-                .into(),
+            partition: culprit_protocol::SourcePartition::Target,
+            target: DatabaseIdentity::server(
+                culprit_portable_roster::engine_ids::POSTGRES,
+                "fixture",
+                "fixture.invalid",
+                5432,
+                None,
+            )
+            .into(),
             source: "scripted-native-source".into(),
             continuity: SourceContinuity::Unverified,
             observation: SourceObservation::paged(PagedSnapshotDescription {
@@ -130,7 +142,7 @@ impl SnapshotReader for Reader {
 }
 fn request() -> CollectionRequest {
     CollectionRequest {
-        subject: crate::telemetry::CollectionSubject::Database,
+        subject: culprit_protocol::CollectionSubject::Database,
         selection: CollectionSelection::plain_snapshot(SnapshotDataset::Operational),
         budget: CollectionBudget { page_rows: 1, max_snapshot_rows: 2, ..Default::default() },
     }

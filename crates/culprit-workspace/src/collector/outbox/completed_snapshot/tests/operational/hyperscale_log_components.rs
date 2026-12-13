@@ -1,5 +1,7 @@
 use super::*;
-use culprit_core::evidence::test_support::hyperscale_log_component_evidence_cases;
+use crate::capture_fixtures::hyperscale_log_components::hyperscale_log_component_evidence_cases;
+use culprit_mssql::resources::hyperscale_log_components::HYPERSCALE_LOG_COMPONENTS_SOURCE;
+use culprit_protocol::{CollectionStatus, CollectionTarget, SourceShutdown};
 
 #[tokio::test]
 async fn genuine_ready_component_captures_keep_original_native_coverage_all_bodies_and_positions() {

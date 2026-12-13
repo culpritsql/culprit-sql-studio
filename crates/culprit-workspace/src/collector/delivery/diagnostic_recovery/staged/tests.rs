@@ -1,5 +1,8 @@
 use super::*;
-use culprit_core::evidence::test_support::investigation_fixture;
+use crate::capture_fixtures::investigations::investigation_fixture;
+use culprit_model::{error_detail::DeliveryProblem, plan::digest};
+use culprit_postgres_knowledge::transaction_metadata::TransactionMetadataWait;
+use culprit_protocol::MAX_DIAGNOSTIC_EPISODES;
 
 #[test]
 fn staged_refusals_distinguish_manifest_checkpoint_intent_and_transition_rules() {
@@ -183,7 +186,7 @@ fn original_history_lookups_report_the_missing_row_or_group() {
 
 #[test]
 fn original_history_cannot_advance_without_a_baseline_or_erase_an_enrolled_read() {
-    use culprit_core::evidence::test_support::transaction_metadata_original;
+    use crate::capture_fixtures::transaction_metadata::transaction_metadata_original;
 
     let fixture = transaction_metadata_original(TransactionMetadataWait::Subtransaction);
     let before = fixture.episode.enroll_source_read(fixture.focus).unwrap();
@@ -213,7 +216,7 @@ fn original_history_cannot_advance_without_a_baseline_or_erase_an_enrolled_read(
 
 #[test]
 fn shared_recovery_requires_its_episode_and_cross_target_references_require_every_owner() {
-    use culprit_core::evidence::test_support::shared_investigation_fixture;
+    use crate::capture_fixtures::investigations::shared::shared_investigation_fixture;
 
     let fixture = shared_investigation_fixture();
     let (intent, episode) = (&fixture.investigation.intent, &fixture.investigation.episode);

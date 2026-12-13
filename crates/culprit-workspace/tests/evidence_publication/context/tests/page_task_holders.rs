@@ -1,8 +1,11 @@
 use super::*;
+use culprit_protocol::DiagnosticCaptureRef;
 
 #[test]
 fn page_population_context_retains_its_role_and_only_an_opaque_original_activity_association() {
-    let fixture = test_support::page_task_holder_fixture(test_support::PageTaskHolderCase::QualifiedBoth);
+    let fixture = crate::capture_fixtures::page_task_holders::page_task_holder_fixture(
+        crate::capture_fixtures::page_task_holders::PageTaskHolderCase::QualifiedBoth,
+    );
     let SourceObservation::Snapshot {
         header: None,
         scope:

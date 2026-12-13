@@ -1,4 +1,4 @@
-use crate::{Dialect, NewIndex, Online};
+use culprit_model::dialect::grammar::{Dialect, NewIndex, Online};
 
 fn analyze(dialect: &dyn Dialect, schema: &str, table: &str) -> String {
     let target = dialect.qualified(&[schema, table]).unwrap();
@@ -7,53 +7,70 @@ fn analyze(dialect: &dyn Dialect, schema: &str, table: &str) -> String {
 
 #[test]
 fn postgres_analyzes_reserved_names() {
-    let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::POSTGRES]).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::POSTGRES]).unwrap();
     assert_eq!(
-        analyze(crate::test_support::engine(&roster, &crate::engine_ids::POSTGRES).spec().dialect(), "select", "order"),
+        analyze(
+            crate::test_support::engine(&roster, &culprit_portable_roster::engine_ids::POSTGRES).spec().dialect(),
+            "select",
+            "order"
+        ),
         r#"ANALYZE "select"."order";"#
     );
 }
 
 #[test]
 fn timescale_analyzes_reserved_names() {
-    let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::POSTGRES]).unwrap();
-    let dialect =
-        crate::test_support::engine(&roster, &crate::engine_ids::POSTGRES).spec().table_dialect(Some("hypertable"));
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::POSTGRES]).unwrap();
+    let dialect = crate::test_support::engine(&roster, &culprit_portable_roster::engine_ids::POSTGRES)
+        .spec()
+        .table_dialect(Some("hypertable"));
     assert_eq!(analyze(dialect, "select", "order"), r#"ANALYZE "select"."order";"#);
 }
 
 #[test]
 fn yugabyte_analyzes_reserved_names() {
-    let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::YUGABYTE]).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::YUGABYTE]).unwrap();
     assert_eq!(
-        analyze(crate::test_support::engine(&roster, &crate::engine_ids::YUGABYTE).spec().dialect(), "select", "order"),
+        analyze(
+            crate::test_support::engine(&roster, &culprit_portable_roster::engine_ids::YUGABYTE).spec().dialect(),
+            "select",
+            "order"
+        ),
         r#"ANALYZE "select"."order";"#
     );
 }
 
 #[test]
 fn mssql_updates_statistics_on_reserved_names() {
-    let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MSSQL]).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
     assert_eq!(
-        analyze(crate::test_support::engine(&roster, &crate::engine_ids::MSSQL).spec().dialect(), "select", "order"),
+        analyze(
+            crate::test_support::engine(&roster, &culprit_portable_roster::engine_ids::MSSQL).spec().dialect(),
+            "select",
+            "order"
+        ),
         "UPDATE STATISTICS [select].[order];"
     );
 }
 
 #[test]
 fn mysql_and_mariadb_analyze_reserved_names() {
-    let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MYSQL]).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MYSQL]).unwrap();
     assert_eq!(
-        analyze(crate::test_support::engine(&roster, &crate::engine_ids::MYSQL).spec().dialect(), "select", "order"),
+        analyze(
+            crate::test_support::engine(&roster, &culprit_portable_roster::engine_ids::MYSQL).spec().dialect(),
+            "select",
+            "order"
+        ),
         "ANALYZE TABLE `select`.`order`;"
     );
 }
 
 #[test]
 fn clickhouse_qualifies_the_table_and_quotes_the_index() {
-    let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::CLICKHOUSE]).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::CLICKHOUSE]).unwrap();
     assert_eq!(
-        crate::test_support::engine(&roster, &crate::engine_ids::CLICKHOUSE)
+        crate::test_support::engine(&roster, &culprit_portable_roster::engine_ids::CLICKHOUSE)
             .spec()
             .dialect()
             .drop_index("select", "order", "index"),
@@ -63,8 +80,8 @@ fn clickhouse_qualifies_the_table_and_quotes_the_index() {
 
 #[test]
 fn sqlite_qualifies_the_index_with_the_tables_schema() {
-    let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::SQLITE]).unwrap();
-    let dialect = crate::test_support::engine(&roster, &crate::engine_ids::SQLITE).spec().dialect();
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::SQLITE]).unwrap();
+    let dialect = crate::test_support::engine(&roster, &culprit_portable_roster::engine_ids::SQLITE).spec().dialect();
     for (schema, table, expected) in [
         (
             "select",
@@ -129,16 +146,16 @@ fn check_reserved_words(dialect: &dyn Dialect, production: &[&str], expected: &s
     for word in words {
         let quoted = dialect.quote(word).unwrap();
         assert_eq!(quoted, format!(r#""{word}""#));
-        assert_eq!(crate::sql::identifier_parts(&quoted).unwrap(), [word]);
+        assert_eq!(culprit_model::sql::lexer::identifier_parts(&quoted).unwrap(), [word]);
         assert_eq!(analyze(dialect, word, word), format!("ANALYZE {quoted}.{quoted};"));
     }
 }
 
 #[test]
 fn postgres_reserved_words_in_fixes_round_trip() {
-    let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::POSTGRES]).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::POSTGRES]).unwrap();
     check_reserved_words(
-        crate::test_support::engine(&roster, &crate::engine_ids::POSTGRES).spec().dialect(),
+        crate::test_support::engine(&roster, &culprit_portable_roster::engine_ids::POSTGRES).spec().dialect(),
         culprit_postgres_portable::RESERVED_IDENTIFIERS,
         EXPECTED_POSTGRES,
     );
@@ -146,9 +163,11 @@ fn postgres_reserved_words_in_fixes_round_trip() {
 
 #[test]
 fn timescale_reserved_words_in_fixes_round_trip() {
-    let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::POSTGRES]).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::POSTGRES]).unwrap();
     check_reserved_words(
-        crate::test_support::engine(&roster, &crate::engine_ids::POSTGRES).spec().table_dialect(Some("hypertable")),
+        crate::test_support::engine(&roster, &culprit_portable_roster::engine_ids::POSTGRES)
+            .spec()
+            .table_dialect(Some("hypertable")),
         culprit_postgres_portable::RESERVED_IDENTIFIERS,
         EXPECTED_POSTGRES,
     );
@@ -156,9 +175,9 @@ fn timescale_reserved_words_in_fixes_round_trip() {
 
 #[test]
 fn yugabyte_reserved_words_in_fixes_round_trip() {
-    let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::YUGABYTE]).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::YUGABYTE]).unwrap();
     check_reserved_words(
-        crate::test_support::engine(&roster, &crate::engine_ids::YUGABYTE).spec().dialect(),
+        crate::test_support::engine(&roster, &culprit_portable_roster::engine_ids::YUGABYTE).spec().dialect(),
         culprit_yugabyte_portable::RESERVED_IDENTIFIERS,
         EXPECTED_YSQL,
     );
@@ -167,8 +186,9 @@ fn yugabyte_reserved_words_in_fixes_round_trip() {
 #[test]
 fn postgres_and_ysql_reserve_different_words() {
     let roster = culprit_portable_roster::builtin_roster();
-    let postgres = crate::test_support::engine(&roster, &crate::engine_ids::POSTGRES).spec().dialect();
-    let ysql = crate::test_support::engine(&roster, &crate::engine_ids::YUGABYTE).spec().dialect();
+    let postgres =
+        crate::test_support::engine(&roster, &culprit_portable_roster::engine_ids::POSTGRES).spec().dialect();
+    let ysql = crate::test_support::engine(&roster, &culprit_portable_roster::engine_ids::YUGABYTE).spec().dialect();
     assert_eq!(analyze(postgres, "nonconcurrently", "system_user"), r#"ANALYZE nonconcurrently."system_user";"#);
     assert_eq!(analyze(ysql, "nonconcurrently", "system_user"), r#"ANALYZE "nonconcurrently".system_user;"#);
 }
@@ -190,20 +210,26 @@ fn ordinary_identifiers_keep_their_original_spelling_in_each_dialect() {
         for fixture_owner in roster.engines() {
             let engine = fixture_owner.id();
             let expected = match engine {
-                ref owner if *owner == crate::engine_ids::POSTGRES || *owner == crate::engine_ids::YUGABYTE => {
+                ref owner
+                    if *owner == culprit_portable_roster::engine_ids::POSTGRES
+                        || *owner == culprit_portable_roster::engine_ids::YUGABYTE =>
+                {
                     name.to_owned()
                 }
-                ref owner if *owner == crate::engine_ids::CLICKHOUSE || *owner == crate::engine_ids::MYSQL => {
+                ref owner
+                    if *owner == culprit_portable_roster::engine_ids::CLICKHOUSE
+                        || *owner == culprit_portable_roster::engine_ids::MYSQL =>
+                {
                     format!("`{name}`")
                 }
-                ref owner if *owner == crate::engine_ids::MSSQL => format!("[{name}]"),
-                ref owner if *owner == crate::engine_ids::SQLITE => format!(r#""{name}""#),
+                ref owner if *owner == culprit_portable_roster::engine_ids::MSSQL => format!("[{name}]"),
+                ref owner if *owner == culprit_portable_roster::engine_ids::SQLITE => format!(r#""{name}""#),
                 _ => unreachable!("fixture owner outside the built-in roster"),
             };
             assert_eq!(fixture_owner.spec().dialect().quote(name).unwrap(), expected, "{engine:?}");
         }
         assert_eq!(
-            crate::test_support::engine(&roster, &crate::engine_ids::POSTGRES)
+            crate::test_support::engine(&roster, &culprit_portable_roster::engine_ids::POSTGRES)
                 .spec()
                 .table_dialect(Some("hypertable"))
                 .quote(name)
@@ -219,27 +245,31 @@ fn catalog_identifiers_apply_the_syntax_case_policy() {
     for fixture_owner in roster.engines() {
         let engine = fixture_owner.id();
         let parts =
-            crate::dialect::catalog_identifier_parts_for_grammar(fixture_owner.grammar(), "Store.Orders").unwrap();
+            culprit_model::dialect::catalog_identifier_parts_for_grammar(fixture_owner.grammar(), "Store.Orders")
+                .unwrap();
         assert_eq!(parts.len(), 2);
         let (expected, other, could_name_other) = match engine {
-            ref owner if *owner == crate::engine_ids::POSTGRES || *owner == crate::engine_ids::YUGABYTE => {
+            ref owner
+                if *owner == culprit_portable_roster::engine_ids::POSTGRES
+                    || *owner == culprit_portable_roster::engine_ids::YUGABYTE =>
+            {
                 ("orders", "Orders", false)
             }
             ref owner
-                if *owner == crate::engine_ids::MYSQL
-                    || *owner == crate::engine_ids::MSSQL
-                    || *owner == crate::engine_ids::SQLITE =>
+                if *owner == culprit_portable_roster::engine_ids::MYSQL
+                    || *owner == culprit_portable_roster::engine_ids::MSSQL
+                    || *owner == culprit_portable_roster::engine_ids::SQLITE =>
             {
                 ("Orders", "orders", true)
             }
-            ref owner if *owner == crate::engine_ids::CLICKHOUSE => ("Orders", "orders", false),
+            ref owner if *owner == culprit_portable_roster::engine_ids::CLICKHOUSE => ("Orders", "orders", false),
             _ => unreachable!("fixture owner outside the built-in roster"),
         };
         assert!(parts[1].is_exact(expected), "{engine:?}");
         assert!(!parts[1].is_exact(other), "{engine:?}");
         assert_eq!(parts[1].could_name(other), could_name_other, "{engine:?}");
         let non_ascii =
-            crate::dialect::catalog_identifier_parts_for_grammar(fixture_owner.grammar(), "Ärenden").unwrap();
+            culprit_model::dialect::catalog_identifier_parts_for_grammar(fixture_owner.grammar(), "Ärenden").unwrap();
         assert_eq!(non_ascii[0].could_name("ärenden"), could_name_other, "{engine:?}");
     }
 }
@@ -247,16 +277,17 @@ fn catalog_identifiers_apply_the_syntax_case_policy() {
 #[test]
 fn catalog_identifiers_keep_dots_and_doubled_delimiters_inside_names() {
     let roster = culprit_portable_roster::builtin_roster();
-    let postgres_grammar = crate::test_support::engine(&roster, &crate::engine_ids::POSTGRES).grammar();
+    let postgres_grammar =
+        crate::test_support::engine(&roster, &culprit_portable_roster::engine_ids::POSTGRES).grammar();
     for (engine, name, spelling) in [
-        (crate::engine_ids::POSTGRES, r#"shop."a.b""c""#, "a.b\"c"),
-        (crate::engine_ids::YUGABYTE, r#"shop."a.b""c""#, "a.b\"c"),
-        (crate::engine_ids::MYSQL, "shop.`a.b``c`", "a.b`c"),
-        (crate::engine_ids::MSSQL, "shop.[a.b]]c]", "a.b]c"),
-        (crate::engine_ids::SQLITE, r#"shop."a.b""c""#, "a.b\"c"),
-        (crate::engine_ids::CLICKHOUSE, "`shop`.`a.b`", "a.b"),
+        (culprit_portable_roster::engine_ids::POSTGRES, r#"shop."a.b""c""#, "a.b\"c"),
+        (culprit_portable_roster::engine_ids::YUGABYTE, r#"shop."a.b""c""#, "a.b\"c"),
+        (culprit_portable_roster::engine_ids::MYSQL, "shop.`a.b``c`", "a.b`c"),
+        (culprit_portable_roster::engine_ids::MSSQL, "shop.[a.b]]c]", "a.b]c"),
+        (culprit_portable_roster::engine_ids::SQLITE, r#"shop."a.b""c""#, "a.b\"c"),
+        (culprit_portable_roster::engine_ids::CLICKHOUSE, "`shop`.`a.b`", "a.b"),
     ] {
-        let parts = crate::dialect::catalog_identifier_parts_for_grammar(
+        let parts = culprit_model::dialect::catalog_identifier_parts_for_grammar(
             crate::test_support::engine(&roster, &engine).grammar(),
             name,
         )
@@ -265,16 +296,21 @@ fn catalog_identifiers_keep_dots_and_doubled_delimiters_inside_names() {
         assert!(parts[0].is_exact("shop"));
         assert!(parts[1].is_exact(spelling));
         assert!(
-            crate::dialect::catalog_identifier_parts_for_grammar(
+            culprit_model::dialect::catalog_identifier_parts_for_grammar(
                 crate::test_support::engine(&roster, &engine).grammar(),
                 &format!("{name}.")
             )
             .is_none()
         );
     }
-    assert!(crate::dialect::catalog_identifier_parts_for_grammar(postgres_grammar, "select").is_none());
-    assert!(crate::dialect::catalog_identifier_parts_for_grammar(postgres_grammar, r#"public."orders"#).is_none());
-    assert!(crate::dialect::catalog_identifier_parts_for_grammar(postgres_grammar, r#"public."orders"tail"#).is_none());
+    assert!(culprit_model::dialect::catalog_identifier_parts_for_grammar(postgres_grammar, "select").is_none());
+    assert!(
+        culprit_model::dialect::catalog_identifier_parts_for_grammar(postgres_grammar, r#"public."orders"#).is_none()
+    );
+    assert!(
+        culprit_model::dialect::catalog_identifier_parts_for_grammar(postgres_grammar, r#"public."orders"tail"#)
+            .is_none()
+    );
 }
 
 #[test]
@@ -283,17 +319,18 @@ fn reserved_statement_identifiers_are_known_only_for_the_postgres_grammars() {
     for fixture_owner in roster.engines() {
         let engine = fixture_owner.id();
         let spec = fixture_owner.spec();
-        let postgres_grammar =
-            matches!(&engine, owner if *owner == crate::engine_ids::POSTGRES || *owner == crate::engine_ids::YUGABYTE);
+        let postgres_grammar = matches!(&engine, owner if *owner == culprit_portable_roster::engine_ids::POSTGRES || *owner == culprit_portable_roster::engine_ids::YUGABYTE);
         assert_eq!(spec.is_reserved_identifier("GrOuP"), postgres_grammar, "{engine:?}");
         assert!(!spec.is_reserved_identifier(r#""group""#), "{engine:?}");
         assert!(!spec.is_reserved_identifier("MixedName"), "{engine:?}");
     }
     assert!(
-        crate::test_support::engine(&roster, &crate::engine_ids::POSTGRES).spec().is_reserved_identifier("system_user")
+        crate::test_support::engine(&roster, &culprit_portable_roster::engine_ids::POSTGRES)
+            .spec()
+            .is_reserved_identifier("system_user")
     );
     assert!(
-        crate::test_support::engine(&roster, &crate::engine_ids::YUGABYTE)
+        crate::test_support::engine(&roster, &culprit_portable_roster::engine_ids::YUGABYTE)
             .spec()
             .is_reserved_identifier("nonconcurrently")
     );
@@ -302,14 +339,14 @@ fn reserved_statement_identifiers_are_known_only_for_the_postgres_grammars() {
 /// Item A (queue B, 14:27): a plan name renders bare only when the engine's declared regular-identifier
 /// grammar admits every character, the shared content predicate passes and it is no reserved word of that
 /// grammar; everything else is strictly quoted.
-fn render_plan_name(engine: &crate::EngineId, name: &str) -> String {
+fn render_plan_name(engine: &culprit_model::EngineId, name: &str) -> String {
     let roster = culprit_portable_roster::builtin_roster();
     culprit_model::plan::format_plan_ident_for_grammar(name, crate::test_support::engine(&roster, engine).grammar())
 }
 
 #[test]
 fn postgres_plan_names_follow_its_regular_identifier_grammar() {
-    let pg = &crate::engine_ids::POSTGRES;
+    let pg = &culprit_portable_roster::engine_ids::POSTGRES;
     assert_eq!(render_plan_name(pg, "14_sensor_readings_pkey"), r#""14_sensor_readings_pkey""#);
     assert_eq!(render_plan_name(pg, "123"), r#""123""#);
     for numeric_or_digit_leading in ["0x1F", "0b101", "1e10", "123", "1st_orders"] {
@@ -328,7 +365,7 @@ fn postgres_plan_names_follow_its_regular_identifier_grammar() {
 
 #[test]
 fn yugabyte_plan_names_follow_its_regular_identifier_grammar() {
-    let yb = &crate::engine_ids::YUGABYTE;
+    let yb = &culprit_portable_roster::engine_ids::YUGABYTE;
     assert_eq!(render_plan_name(yb, "14_sensor_readings_pkey"), r#""14_sensor_readings_pkey""#);
     assert_eq!(render_plan_name(yb, "123"), r#""123""#);
     assert_eq!(render_plan_name(yb, "orders"), "orders");
@@ -339,7 +376,7 @@ fn yugabyte_plan_names_follow_its_regular_identifier_grammar() {
 
 #[test]
 fn mysql_plan_names_follow_its_regular_identifier_grammar() {
-    let my = &crate::engine_ids::MYSQL;
+    let my = &culprit_portable_roster::engine_ids::MYSQL;
     assert_eq!(render_plan_name(my, "14_sensor_readings_pkey"), "14_sensor_readings_pkey");
     assert_eq!(render_plan_name(my, "2026orders"), "2026orders");
     assert_eq!(render_plan_name(my, "123"), "`123`");
@@ -355,7 +392,7 @@ fn mysql_plan_names_follow_its_regular_identifier_grammar() {
 
 #[test]
 fn clickhouse_plan_names_follow_its_regular_identifier_grammar() {
-    let ch = &crate::engine_ids::CLICKHOUSE;
+    let ch = &culprit_portable_roster::engine_ids::CLICKHOUSE;
     assert_eq!(render_plan_name(ch, "14_sensor_readings_pkey"), "`14_sensor_readings_pkey`");
     assert_eq!(render_plan_name(ch, "123"), "`123`");
     assert_eq!(render_plan_name(ch, "orders"), "orders");
@@ -365,7 +402,7 @@ fn clickhouse_plan_names_follow_its_regular_identifier_grammar() {
 
 #[test]
 fn sqlite_plan_names_follow_its_regular_identifier_grammar() {
-    let lite = &crate::engine_ids::SQLITE;
+    let lite = &culprit_portable_roster::engine_ids::SQLITE;
     assert_eq!(render_plan_name(lite, "14_sensor_readings_pkey"), r#""14_sensor_readings_pkey""#);
     assert_eq!(render_plan_name(lite, "123"), r#""123""#);
     assert_eq!(render_plan_name(lite, "orders"), "orders");
@@ -375,7 +412,7 @@ fn sqlite_plan_names_follow_its_regular_identifier_grammar() {
 
 #[test]
 fn mssql_plan_names_follow_its_regular_identifier_grammar() {
-    let ms = &crate::engine_ids::MSSQL;
+    let ms = &culprit_portable_roster::engine_ids::MSSQL;
     assert_eq!(render_plan_name(ms, "14_sensor_readings_pkey"), "[14_sensor_readings_pkey]");
     assert_eq!(render_plan_name(ms, "123"), "[123]");
     assert_eq!(render_plan_name(ms, "orders"), "orders");

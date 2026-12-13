@@ -6,18 +6,26 @@ pub(crate) mod fixture;
 use std::sync::Arc;
 
 use culprit_core::{
-    ChangeEvent, ConnectionSpec, DeadlockReport, EngineAccess, ExplainMode, LiveState, LockWait, Plan, Provider,
-    ProviderReadContext, ProviderReadGap, QueryProgress, RecordedStatement, ResolvedEngine, Result, ResultSet,
-    ServerInfo, SessionAction, SessionActionOutcome, SessionActionTarget, SnapshotAcquisition, SnapshotOptions,
-    TelemetryProvider, WaitSample, WaitStat,
-    changes::{Period, PeriodData},
+    ChangeEvent, LiveState, LockWait, Provider, ProviderReadContext, ProviderReadGap, QueryProgress,
+    SnapshotAcquisition, TelemetryProvider, WaitSample, WaitStat,
 };
 use culprit_model::{ComponentVersion, NativeIdentity};
+use culprit_model::{
+    ResolvedEngine, ServerInfo, SessionAction,
+    changes::{Period, PeriodData},
+    deadlock::DeadlockReport,
+    engine_access::EngineAccess,
+    error::Result,
+    interactive::{ExplainMode, ResultSet},
+    snapshot_options::SnapshotOptions,
+};
 use culprit_mysql_provider::{
     LiveLockWait, LiveReply, MysqlNativeSource, MysqlPlan, MysqlProvider, compiled_read_signature, component_version,
     declared_reads,
 };
+use culprit_portable_roster::BuiltinPlan as Plan;
 use culprit_protocol::SourceShutdown;
+use culprit_protocol::{RecordedStatement, SessionActionOutcome, SessionActionTarget, connection::ConnectionSpec};
 use culprit_read::{ReaderObservation, ReaderObserver};
 
 pub(super) struct MysqlBinding(pub(super) MysqlProvider);
@@ -41,7 +49,7 @@ impl MysqlBinding {
     pub(super) fn new(spec: &ConnectionSpec, context: ProviderReadContext) -> Result<Self> {
         let owner = context.admitted_engine().unwrap_or_else(|| {
             culprit_portable_roster::builtin_roster()
-                .require(&culprit_core::engine_ids::MYSQL)
+                .require(&culprit_portable_roster::engine_ids::MYSQL)
                 .expect("the built-in roster includes MySQL")
         });
         let observer =
@@ -161,9 +169,18 @@ impl Provider for MysqlBinding {
     }
 }
 
-#[async_trait::async_trait]
-impl TelemetryProvider for MysqlBinding {
-    fn telemetry_source_for_safety(
+impl MysqlBinding {
+    fn ordinary_source(
+        &self,
+        request: &culprit_core::telemetry::CollectionRequest,
+    ) -> Result<Box<dyn culprit_core::telemetry::TelemetrySource>> {
+        let (selection, request) =
+            culprit_core::read_adapter::prepare_mysql_capture(request, &declared_reads(), || {
+                self.0.check_capture_database()
+            })?;
+        bind_native_source(self.0.open_capture(selection, &request.budget)?, &request)
+    }
+    fn builtin_source(
         &self,
         request: &culprit_core::telemetry::CollectionRequest,
         profile: &culprit_core::telemetry::SourceProfileAdmission,
@@ -178,16 +195,25 @@ impl TelemetryProvider for MysqlBinding {
         let native = culprit_mysql_provider::MysqlNativeProfile::builtin(guard, move || verify_builtin_safety(&policy));
         bind_native_source(self.0.open_profiled_capture(selection, &request.budget, native)?, request)
     }
+}
 
+#[async_trait::async_trait]
+impl TelemetryProvider for MysqlBinding {
     fn telemetry_source(
         &self,
-        request: &culprit_core::telemetry::CollectionRequest,
+        input: culprit_core::TelemetryRequest<'_>,
     ) -> Result<Box<dyn culprit_core::telemetry::TelemetrySource>> {
-        let (selection, request) =
-            culprit_core::read_adapter::prepare_mysql_capture(request, &declared_reads(), || {
-                self.0.check_capture_database()
-            })?;
-        bind_native_source(self.0.open_capture(selection, &request.budget)?, &request)
+        use culprit_core::TelemetryRequest;
+        match input {
+            TelemetryRequest::Ordinary(request) => self.ordinary_source(request),
+            TelemetryRequest::Profiled { profile, .. } if profile.qualification().is_some() => {
+                Err(culprit_model::error::Error::new(
+                    culprit_model::error::ErrorCode::Unsupported,
+                    culprit_model::t!("collection.unsupported"),
+                ))
+            }
+            TelemetryRequest::Profiled { request, profile } => self.builtin_source(request, profile),
+        }
     }
 
     async fn telemetry_resources(
@@ -342,10 +368,9 @@ mod tests {
     fn retained_digest_definition_without_text_has_no_origin_or_template() {
         use culprit_core::{
             read_adapter::bind_mysql_digest_definition,
-            telemetry::{
-                CollectionDescription, PagedSnapshotDescription, SnapshotDataset, SourceObservation, StatementOrigin,
-            },
+            telemetry::{CollectionDescription, PagedSnapshotDescription, SnapshotDataset, SourceObservation},
         };
+        use culprit_model::workload::StatementOrigin;
         use culprit_model::{
             DatabaseIdentity, NativeQueryIdentity, SourceContinuity,
             plan::{DefinitionPayload, PayloadUnavailable},
@@ -435,9 +460,10 @@ mod tests {
     fn native_instance_profiles_bind_only_their_own_retained_datasets() {
         use culprit_core::{
             read_adapter::bind_mysql_instance,
-            telemetry::{MysqlDataset, ResourceDiscoveryRequest, SnapshotDataset, TelemetryCollection},
+            telemetry::{ResourceDiscoveryRequest, SnapshotDataset, TelemetryCollection},
         };
         use culprit_model::{NativeIdentity, SharedResourceIdentity, SharedResourceKind};
+        use culprit_mysql_knowledge::capture_dataset::MysqlCaptureDataset as MysqlDataset;
         use culprit_mysql_knowledge::resource_discovery::{DiscoveredInstance, InstanceRead};
         let identity = SharedResourceIdentity {
             engine: culprit_mysql_knowledge::ID,
@@ -479,7 +505,7 @@ mod tests {
 
     #[test]
     fn catalog_change_binding_keeps_the_native_date_and_trigger_parent() {
-        use culprit_core::{EventAction, EventKind, EventSource};
+        use culprit_model::events::{EventAction, EventKind, EventSource};
         use culprit_mysql_knowledge::catalog::{CatalogChange, CatalogChangeKind};
 
         let event = culprit_core::ChangeEvent::from(CatalogChange {
@@ -498,7 +524,8 @@ mod tests {
 
     #[test]
     fn live_binding_builds_the_blocking_graph_from_the_settled_native_rows() {
-        let owner = culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MYSQL).unwrap();
+        let owner =
+            culprit_portable_roster::builtin_roster().require(&culprit_portable_roster::engine_ids::MYSQL).unwrap();
         let sessions = serde_json::from_value(serde_json::json!([
             {"id":"17", "state":"idle in transaction", "transaction_ms":1000.0},
             {"id":"23", "state":"active", "wait":"table lock", "waiting_on_lock":true, "blocked_by":"17"}
@@ -530,7 +557,8 @@ mod tests {
 
     #[test]
     fn mysql_reader_receipts_keep_absolute_work_and_abandon_unsettled_callbacks() {
-        let engine = culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MYSQL).unwrap();
+        let engine =
+            culprit_portable_roster::builtin_roster().require(&culprit_portable_roster::engine_ids::MYSQL).unwrap();
         for (finish, expected) in
             [(true, ProviderReaderDisposition::Quiescent), (false, ProviderReaderDisposition::Abandoned)]
         {
@@ -558,7 +586,7 @@ mod tests {
                 drop(receipt.settle);
             }
             let _ = operation.source_finished(
-                &Ok::<(), culprit_core::Error>(()),
+                &Ok::<(), culprit_model::error::Error>(()),
                 ProviderReadDisposition::NotStarted,
                 Ok(()),
             );
@@ -575,7 +603,7 @@ mod tests {
 }
 
 #[cfg(test)]
-mod recipes;
+mod recipe_tests;
 
 #[cfg(test)]
 mod archive_sources_tests {

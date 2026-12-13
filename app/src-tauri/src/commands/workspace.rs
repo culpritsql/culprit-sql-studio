@@ -1,6 +1,6 @@
 //! Desktop workspace capability; native work remains with the existing Workspace owner.
 use super::localization::AppLang;
-use culprit_core::{Result, i18n::LanguageContext};
+use culprit_model::{error::Result, i18n::LanguageContext};
 use culprit_workspace::Workspace;
 use std::sync::Arc;
 use tauri::ipc::{CommandArg, CommandItem, InvokeError};
@@ -27,7 +27,7 @@ pub(crate) async fn blocking_workspace<T: Send + 'static>(
     language: LanguageContext,
     update: impl FnOnce(&Workspace) -> Result<T> + Send + 'static,
 ) -> Result<T> {
-    culprit_workspace::run_blocking(move || language.run(|| update(&ws))).await
+    ws.blocking().run(move || language.run(|| update(&ws))).await
 }
 
 #[cfg(test)]
@@ -38,7 +38,7 @@ mod command_tests {
 
     #[tauri::command]
     fn current_context(context: LocalizedWorkspace<'_>) -> (String, bool) {
-        let admitted = context.ws.roster().require(&culprit_core::engine_ids::POSTGRES).is_ok();
+        let admitted = context.ws.roster().require(&culprit_portable_roster::engine_ids::POSTGRES).is_ok();
         (context.language.code().to_owned(), admitted)
     }
 
@@ -77,6 +77,8 @@ mod command_tests {
 
 #[cfg(test)]
 mod workspace_write_tests {
+    use culprit_model::i18n::LanguageContext;
+
     use super::*;
     use std::time::Duration;
 
@@ -92,18 +94,19 @@ mod workspace_write_tests {
             .unwrap(),
         );
         // Let the store create the private lock. Contend on that same file while updating the query.
-        ws.save_query(culprit_workspace::saved::SaveQuery {
-            name: "health".into(),
-            sql: "SELECT 0".into(),
-            ..Default::default()
-        })
-        .unwrap();
+        ws.queries()
+            .put(culprit_workspace::saved::SaveQuery {
+                name: "health".into(),
+                sql: "SELECT 0".into(),
+                ..Default::default()
+            })
+            .unwrap();
         let held = std::fs::OpenOptions::new().read(true).write(true).open(dir.join("queries.toml.lock")).unwrap();
         held.lock().unwrap();
         let (started, waiting) = tokio::sync::oneshot::channel();
         let write = tokio::spawn(blocking_workspace(ws.clone(), LanguageContext::english(), move |ws| {
             let _ = started.send(());
-            ws.save_query(culprit_workspace::saved::SaveQuery {
+            ws.queries().put(culprit_workspace::saved::SaveQuery {
                 name: "health".into(),
                 sql: "SELECT 1".into(),
                 ..Default::default()
@@ -115,7 +118,7 @@ mod workspace_write_tests {
         let saved = tokio::time::timeout(Duration::from_secs(2), write).await.unwrap().unwrap().unwrap();
         assert!(runtime_progressed_while_waiting);
         assert_eq!(saved.name, "health");
-        let queries = ws.saved_queries().unwrap();
+        let queries = ws.queries().list().unwrap();
         assert_eq!(queries.len(), 1);
         assert_eq!(queries[0].sql, "SELECT 1");
         std::fs::remove_dir_all(dir).unwrap();

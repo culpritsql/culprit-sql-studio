@@ -1,23 +1,25 @@
 //! Controlled native facts test structural retention; the fixture issues no archive authentication.
-use crate::telemetry::MssqlDataset;
+use culprit_mssql_portable::capture::MssqlDataset;
 mod hyperscale_log_components;
 use super::{
     CaptureIdentity, CaptureRevision, CapturedOperationalRead, CapturedSnapshotOrigin, CapturedSnapshotPosition,
     CollectionDescription, CollectionStop, DeliveryProblem, DiagnosticCaptureRef, MAX_RECORDED_OPERATIONAL_READS,
     RecordedOperationalRead, Result, StateSourceCoverage, TelemetryRecord, append_recorded_operational_read,
 };
-use crate::ErrorCode;
-use crate::telemetry::{
-    CounterUnit, ExportedRecord, MeasurementValue, NativeCounterSample, NativeCounterSet, SnapshotDataset,
-    SourceObservation, StateSnapshotDescription, digest,
-};
-use crate::{MeasurementScope, SourceState};
+use crate::telemetry::{ExportedRecord, SnapshotDataset, SourceObservation, StateSnapshotDescription};
+use culprit_model::error::ErrorCode;
+use culprit_model::{MeasurementScope, coverage::SourceState};
 use culprit_model::{NativeIdentity, SharedResourceIdentity, SharedResourceKind, SourceContinuity};
+use culprit_model::{
+    native_counters::{CounterUnit, NativeCounterSample, NativeCounterSet},
+    plan::digest,
+    runtime_measurement::MeasurementValue,
+};
 use culprit_protocol::{CollectionTarget, SourcePartition};
 
 fn read() -> CapturedOperationalRead {
     let member = SharedResourceIdentity {
-        engine: crate::engine_ids::MSSQL,
+        engine: culprit_portable_roster::engine_ids::MSSQL,
         kind: SharedResourceKind::Instance,
         namespace: NativeIdentity::new("private-native-namespace"),
         native: NativeIdentity::new("private-instance-owner"),
@@ -316,9 +318,14 @@ fn generic_operational_capture_is_not_a_clerk_read_when_scope_dataset_or_family_
                 header.dataset = SnapshotDataset::Settings;
             }
             "database" => {
-                description.target =
-                    crate::DatabaseIdentity::server(crate::engine_ids::MSSQL, "app", "reader.invalid", 1433, None)
-                        .into();
+                description.target = culprit_model::identity::DatabaseIdentity::server(
+                    culprit_portable_roster::engine_ids::MSSQL,
+                    "app",
+                    "reader.invalid",
+                    1433,
+                    None,
+                )
+                .into();
                 description.partition = SourcePartition::Target;
             }
             "no-clerk-source" => {
@@ -426,9 +433,9 @@ fn sharing_drops_the_whole_original_carrier_and_retains_only_independent_live_co
             .unwrap()
             .reason
             .as_ref()
-            .and_then(crate::LocalizedText::source)
+            .and_then(culprit_model::LocalizedText::source)
             .cloned(),
-        source.reason.as_ref().and_then(crate::LocalizedText::source).cloned()
+        source.reason.as_ref().and_then(culprit_model::LocalizedText::source).cloned()
     );
     assert_eq!(before, serde_json::to_vec(&crate::facts::mssql::memory_clerks(&snapshot)).unwrap());
 }
@@ -505,10 +512,10 @@ fn replay_deduplicates_exact_originals_after_json_without_merging_distinct_captu
     assert!(first.is_valid() && second.is_valid());
     let mut originals = vec![
         RecordedOperationalRead::Captured { read: Box::new(first.clone()) },
-        RecordedOperationalRead::Unavailable { reason: crate::message!("view.table_memory.sharing_withheld") },
+        RecordedOperationalRead::Unavailable { reason: culprit_model::message!("view.table_memory.sharing_withheld") },
         RecordedOperationalRead::Captured { read: Box::new(second) },
         RecordedOperationalRead::Captured { read: Box::new(first.clone()) },
-        RecordedOperationalRead::Unavailable { reason: crate::message!("view.table_memory.sharing_withheld") },
+        RecordedOperationalRead::Unavailable { reason: culprit_model::message!("view.table_memory.sharing_withheld") },
     ];
     let before = serde_json::to_vec(&originals).unwrap();
     originals = serde_json::from_slice(&before).unwrap();
@@ -536,10 +543,10 @@ fn both_orders_of_same_original_contradiction_withdraw_every_copy_and_append_can
         assert_eq!(positions.len(), 1);
         assert!(matches!(
             positions[0].as_ref().unwrap_err().detail,
-            Some(crate::ErrorDetail::Delivery(DeliveryProblem::Conflict))
+            Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Conflict))
         ));
         let error = append_recorded_operational_read(&mut originals, Box::new(first.clone())).unwrap_err();
-        assert_eq!(error.detail, Some(crate::ErrorDetail::Delivery(DeliveryProblem::Conflict)));
+        assert_eq!(error.detail, Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Conflict)));
         assert_eq!(originals, before);
         // Other original identities remain independent of this refusal.
         append_recorded_operational_read(&mut originals, Box::new(another_capture(&first, 1))).unwrap();

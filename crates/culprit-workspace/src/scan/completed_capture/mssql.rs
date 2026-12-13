@@ -1,12 +1,14 @@
 use super::*;
 use culprit_core::local_capture_analysis::MssqlCaptureAnalysis as Analysis;
-use culprit_core::telemetry::MssqlDataset;
+use culprit_model::error::Result;
+use culprit_mssql_portable::capture::MssqlDataset;
 pub(super) fn attachment(kind: Analysis, dataset: Option<SnapshotDataset>) -> Result<Attachment> {
     if kind == Analysis::ManagedInstanceResources {
         return Ok(Attachment::ResourceSamples(|capture, owner| {
             let bytes = capture.bytes_read();
             let read = capture.into_managed_instance_read()?;
-            culprit_core::EngineAccess::admitted(owner).require_owner(read.description.target.engine())?;
+            culprit_model::engine_access::EngineAccess::admitted(owner)
+                .require_owner(read.description.target.engine())?;
             Ok(CompletedOriginal {
                 rows: read.observations.len(),
                 bytes,
@@ -15,7 +17,7 @@ pub(super) fn attachment(kind: Analysis, dataset: Option<SnapshotDataset>) -> Re
         }));
     }
     let dataset = dataset.ok_or_else(unsupported)?;
-    let decode: fn(CompletedSnapshot, culprit_core::ResolvedEngine) -> Result<CapturedScanEvidence> = match kind {
+    let decode: fn(CompletedSnapshot, culprit_model::ResolvedEngine) -> Result<CapturedScanEvidence> = match kind {
         Analysis::InstanceResources if dataset == SnapshotDataset::Mssql(MssqlDataset::ProcessCpu) => {
             |captured, _| CapturedScanEvidence::process_cpu(Box::new(captured.into_operational_read()?))
         }

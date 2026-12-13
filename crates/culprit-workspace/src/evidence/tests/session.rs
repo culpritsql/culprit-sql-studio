@@ -1,12 +1,12 @@
 use super::{super::EvidenceSession, lifecycle::fixture::Fixture};
-use culprit_core::{
-    ErrorDetail,
-    telemetry::{CollectionStop, DeliveryProblem},
-};
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_evidence::analytical::evidence::EvidenceGapReason;
 use culprit_evidence::analytical::evidence::EvidenceReadBudget;
 use culprit_evidence::analytical::evidence::RecoveryPayloadBudget;
+use culprit_model::{
+    error::ErrorDetail,
+    error_detail::{CollectionStop, DeliveryProblem},
+};
 use culprit_read::cancellation::CollectionCancellation;
 use std::{sync::atomic::Ordering, time::Duration};
 use tokio::time::Instant;
@@ -63,7 +63,7 @@ async fn selected_manifest_rows_consume_the_action_budget_even_when_no_verified_
 
 #[tokio::test]
 async fn distinct_selected_families_can_complete_in_one_action_without_charging_unselected_rows() {
-    let (source, records) = culprit_core::evidence::test_support::query_evidence();
+    let (source, records) = crate::capture_fixtures::queries::query_evidence();
     let families = [EvidenceFamily::QueryDefinitions, EvidenceFamily::PlanDefinitions];
     let expected =
         families.map(|family| records.iter().filter(|record| record.stream() == family.stream()).count() as u32);
@@ -143,7 +143,7 @@ async fn warehouse_queries_complete_responses_and_projection_proofs_share_one_ac
 
 #[tokio::test]
 async fn whole_recovery_objects_and_bytes_are_not_refilled_for_the_next_capture_read() {
-    let (source, records) = culprit_core::evidence::test_support::object_definition_recovery_only_evidence();
+    let (source, records) = crate::capture_fixtures::object_definitions::object_definition_recovery_only_evidence();
     let mut fixture = Fixture::capture(source, records).await;
     fixture.request.families = vec![EvidenceFamily::ObjectDefinitions];
     fixture.request.budget.recovery_payloads = Some(RecoveryPayloadBudget::default());
@@ -216,7 +216,7 @@ async fn later_recovery_work_gets_only_the_unspent_absolute_time_and_drops_its_o
 
 #[tokio::test(start_paused = true)]
 async fn cancellation_drops_a_later_owned_payload_body_and_permanently_closes_the_session() {
-    let (source, records) = culprit_core::evidence::test_support::object_definition_recovery_only_evidence();
+    let (source, records) = crate::capture_fixtures::object_definitions::object_definition_recovery_only_evidence();
     let mut fixture = Fixture::capture(source, records).await;
     fixture.request.families = vec![EvidenceFamily::ObjectDefinitions];
     fixture.request.budget.recovery_payloads = Some(RecoveryPayloadBudget::default());
@@ -256,7 +256,7 @@ async fn a_cancelled_or_failed_action_cannot_retry_even_when_the_original_failur
             assert_eq!(error.detail, Some(ErrorDetail::CollectionStopped(CollectionStop::Cancelled)));
             assert_eq!(io_counts(&fixture), before);
         } else {
-            assert_eq!(error.code, culprit_core::ErrorCode::PermissionDenied);
+            assert_eq!(error.code, culprit_model::error::ErrorCode::PermissionDenied);
             assert!(io_counts(&fixture).1 > before.1);
             fixture.store.denied.store(false, Ordering::SeqCst);
         }
@@ -269,19 +269,20 @@ async fn exact_original_reference_binding_keeps_native_position_and_rejects_chan
     let fixture = Fixture::new().await;
     let cancellation = CollectionCancellation::default();
     let capture = fixture.service.read(&fixture.request, &cancellation).await.unwrap();
-    let reference = crate::collected_resources::references::from_record(&capture, &capture.records()[0]).unwrap();
+    let reference =
+        culprit_evidence::original_projection::references::from_record(&capture, &capture.records()[0]).unwrap();
     let mut session = fixture.service.session(fixture.request.budget, &cancellation).unwrap();
     let replay = session.read_reference(&reference.capture_ref(), &fixture.request.families).await.unwrap();
     assert_eq!(
-        crate::collected_resources::references::selected_record(&replay, &reference).unwrap().unwrap().row(),
+        culprit_evidence::original_projection::references::selected_record(&replay, &reference).unwrap().unwrap().row(),
         capture.records()[0].row()
     );
     for scope in [false, true] {
         let mut changed = reference.capture_ref();
         if scope {
-            changed.source_scope_id = culprit_core::telemetry::digest(b"another original scope");
+            changed.source_scope_id = culprit_model::plan::digest(b"another original scope");
         } else {
-            changed.manifest_sha256 = culprit_core::telemetry::digest(b"another original manifest");
+            changed.manifest_sha256 = culprit_model::plan::digest(b"another original manifest");
         }
         let mut session = fixture.service.session(fixture.request.budget, &cancellation).unwrap();
         let error = session.read_reference(&changed, &fixture.request.families).await.unwrap_err();
@@ -294,7 +295,7 @@ async fn exact_metadata_reference_keeps_header_binding_and_failed_publication_ex
     let fixture = Fixture::new().await;
     let cancellation = CollectionCancellation::default();
     let capture = fixture.service.read(&fixture.request, &cancellation).await.unwrap();
-    let reference = culprit_core::telemetry::DiagnosticCaptureRef {
+    let reference = culprit_protocol::DiagnosticCaptureRef {
         capture: capture.capture().clone(),
         manifest_sha256: capture.capture_manifest_sha256().into(),
         source_scope_id: capture.source().captured_range().unwrap().scope_id,
@@ -318,7 +319,8 @@ async fn cancelled_exact_ancestry_read_cannot_reopen_the_action_or_publish_a_par
     let fixture = Fixture::new().await;
     let cancellation = CollectionCancellation::default();
     let capture = fixture.service.read(&fixture.request, &cancellation).await.unwrap();
-    let reference = crate::collected_resources::references::from_record(&capture, &capture.records()[0]).unwrap();
+    let reference =
+        culprit_evidence::original_projection::references::from_record(&capture, &capture.records()[0]).unwrap();
     let before = io_counts(&fixture);
     cancellation.cancel();
     let mut session = fixture.service.session(fixture.request.budget, &cancellation).unwrap();
@@ -330,7 +332,7 @@ async fn cancelled_exact_ancestry_read_cannot_reopen_the_action_or_publish_a_par
 
 #[tokio::test]
 async fn three_materialized_gold_families_share_one_action_row_allowance_without_default_or_source_reads() {
-    let (source, records) = culprit_core::evidence::test_support::derived_diagnosis_evidence_cases().remove(0);
+    let (source, records) = crate::capture_fixtures::derived_diagnoses::derived_diagnosis_evidence_cases().remove(0);
     let fixture = Fixture::capture(source, records).await;
     let families = [EvidenceFamily::DerivedIncidents, EvidenceFamily::DerivedFindings, EvidenceFamily::DerivedChanges];
     let cancellation = CollectionCancellation::default();
@@ -352,14 +354,14 @@ async fn an_original_not_committed_in_a_valid_root_is_a_paid_lookup_value_and_do
     let fixture = Fixture::new().await;
     let token = CollectionCancellation::default();
     let first = fixture.service.read(&fixture.request, &token).await.unwrap();
-    let original = culprit_core::telemetry::DiagnosticCaptureRef {
+    let original = culprit_protocol::DiagnosticCaptureRef {
         capture: first.capture().clone(),
         manifest_sha256: first.capture_manifest_sha256().into(),
         source_scope_id: first.source().captured_range().unwrap().scope_id,
     };
-    let (source, rows) = culprit_core::evidence::test_support::memory_failure_evidence();
+    let (source, rows) = crate::capture_fixtures::observations::memory_failure_evidence();
     let next = fixture.append_capture(source, rows, 100_001).await;
-    let next_reference = culprit_core::telemetry::DiagnosticCaptureRef {
+    let next_reference = culprit_protocol::DiagnosticCaptureRef {
         capture: next.manifest().capture.clone(),
         manifest_sha256: next.manifest().capture_manifest_sha256.clone(),
         source_scope_id: next.manifest().source.captured_range().unwrap().scope_id,
@@ -411,7 +413,7 @@ async fn missing_unvalidated_root_corrupt_manifest_and_denied_publication_never_
         let fixture = Fixture::new().await;
         let token = CollectionCancellation::default();
         let actual = fixture.service.read(&fixture.request, &token).await.unwrap();
-        let reference = culprit_core::telemetry::DiagnosticCaptureRef {
+        let reference = culprit_protocol::DiagnosticCaptureRef {
             capture: actual.capture().clone(),
             manifest_sha256: actual.capture_manifest_sha256().into(),
             source_scope_id: actual.source().captured_range().unwrap().scope_id,
@@ -425,7 +427,7 @@ async fn missing_unvalidated_root_corrupt_manifest_and_denied_publication_never_
         let mut session = fixture.service.session(fixture.request.budget, &token).unwrap();
         let error = session.lookup_metadata_reference(&reference).await.unwrap_err();
         if failure == "permission" {
-            assert_eq!(error.code, culprit_core::ErrorCode::PermissionDenied);
+            assert_eq!(error.code, culprit_model::error::ErrorCode::PermissionDenied);
         } else {
             assert!(matches!(
                 error.detail,

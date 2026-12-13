@@ -1,5 +1,11 @@
 //! Offline analysis choices describe the original captures they accept. Native reports belong to their engine.
+
+use culprit_mssql::resources::space::report::StorageReport;
+
 use crate::*;
+use culprit_protocol::reports::{
+    connection_outcome_report::ConnectionOutcomeReport, current_request_work_report::CurrentRequestWorkReport,
+};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 

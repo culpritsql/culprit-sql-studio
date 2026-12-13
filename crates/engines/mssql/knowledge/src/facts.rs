@@ -65,6 +65,7 @@ use crate::source_read::MssqlQuestion;
 use crate::workload_advice::AutomaticTuningOption;
 use culprit_model::NativeIdentity;
 use culprit_mssql_portable::plan::{MssqlExtendedEventObservation, MssqlObjectIdentity};
+use culprit_protocol::redact::{FactShareDisposition, WithholdRecordedRead};
 use culprit_protocol::{DiagnosticCaptureRef, NativeReadContext};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -465,12 +466,157 @@ impl<
         }
     }
 
-    pub fn redact_native_sample(&mut self, grammar: &culprit_model::GrammarProfile)
+    /// Withhold originals whose indivisible receipts cannot authorize a rewritten body.
+    pub fn withdraw_for_sharing(
+        &mut self,
+        withdraw_changes: impl FnOnce(&mut RecordedChangeCaptureHistories),
+    ) -> FactShareDisposition
     where
+        RecordedManagedInstanceResourceRead: WithholdRecordedRead,
+        RecordedOperationalRead: WithholdRecordedRead,
+        RecordedPerformanceCounters: WithholdRecordedRead,
+        RecordedPoolSettingsRead: WithholdRecordedRead,
+        RecordedQueryHistoryRead: WithholdRecordedRead,
+    {
+        match self {
+            Self::ManagedInstanceResources(read) => {
+                read.withhold_for_sharing(culprit_model::message!("view.mi_resources.sharing_withheld"))
+            }
+            Self::PoolSettings(read) => {
+                read.withhold_for_sharing(culprit_model::message!("view.pool_settings.sharing_withheld"))
+            }
+            Self::RuntimeFragments(read) => {
+                read.withhold_for_sharing(culprit_model::message!("view.runtime_fragments.sharing_withheld"))
+            }
+            Self::QueryWaitFragments(read) => {
+                read.withhold_for_sharing(culprit_model::message!("view.query_wait_fragments.sharing_withheld"))
+            }
+            Self::IndexedViewOriginal(read) => {
+                read.withhold_for_sharing(culprit_model::message!("view.indexed_views.sharing_withheld"))
+            }
+            Self::IndexConfiguration(read) => {
+                read.withhold_for_sharing(culprit_model::message!("view.index_configuration.sharing_withheld"))
+            }
+            Self::TableMemory(read) => {
+                read.withhold_for_sharing(culprit_model::message!("view.table_memory.sharing_withheld"))
+            }
+            Self::ProcessCpuOriginal(read) => {
+                read.withhold_for_sharing(culprit_model::message!("view.process_cpu.sharing_withheld"))
+            }
+            Self::NumaNodes(read) => {
+                read.withhold_for_sharing(culprit_model::message!("view.numa_nodes.sharing_withheld"))
+            }
+            Self::FullTextPopulation(read) => {
+                read.withhold_for_sharing(culprit_model::message!("view.full_text_populations.sharing_withheld"))
+            }
+            Self::DatabasePerformanceCounters(read) => {
+                read.withhold_for_sharing(culprit_model::message!("view.performance_counters.sharing_withheld"))
+            }
+            Self::ChangeCapture(read) => withdraw_changes(read),
+            _ => return self.original_disposition(),
+        }
+        FactShareDisposition::Keep
+    }
+
+    fn original_disposition(&self) -> FactShareDisposition {
+        match self {
+            Self::HyperscaleLogComponents(_) => FactShareDisposition::DropAndRecordUnavailable {
+                order: 0,
+                source: crate::resources::hyperscale_log_components::HYPERSCALE_LOG_COMPONENTS_SOURCE,
+                message: culprit_model::message!("view.hyperscale_log_components.sharing_withheld"),
+            },
+            Self::Storage(_) => FactShareDisposition::DropAndRecordUnavailable {
+                order: 1,
+                source: crate::operations::storage::FILE_CAPACITY.name,
+                message: culprit_model::message!("view.storage.sharing_withheld"),
+            },
+            Self::TempdbMetadataMemory(_) => FactShareDisposition::DropAndRecordUnavailable {
+                order: 2,
+                source: crate::read_sources::resources::TEMPDB_METADATA_MEMORY.id,
+                message: culprit_model::message!("view.tempdb_metadata_memory.sharing_withheld"),
+            },
+            Self::MemoryClerks(_) => FactShareDisposition::DropAndRecordUnavailable {
+                order: 3,
+                source: crate::read_sources::resources::MEMORY_CLERKS.id,
+                message: culprit_model::message!("collected.memory_clerks.sharing_withheld"),
+            },
+            Self::DatabasePropertiesRead(_) => FactShareDisposition::DropAndRecordUnavailable {
+                order: 5,
+                source: crate::catalog::database_properties::DATABASE_PROPERTIES_SOURCE,
+                message: culprit_model::message!("view.database_properties.sharing_withheld"),
+            },
+            _ => FactShareDisposition::Keep,
+        }
+    }
+
+    pub fn visit_native_sensitive(
+        &self,
+        visit: &mut dyn FnMut(culprit_model::SensitiveKind, &str),
+        visit_request: impl Fn(&Request, &mut dyn FnMut(culprit_model::SensitiveKind, &str)),
+    ) {
+        match self {
+            Self::MemoryFailures(evidence) => crate::redact::visit_memory_failures(evidence, visit),
+            Self::ExtendedEvents(evidence) => crate::redact::visit_extended_events(evidence, visit),
+            Self::PageWaits(read) => read.visit_sensitive(visit, visit_request),
+            Self::TaskSpaceRead(read) => read.visit_sensitive(visit, visit_request),
+            _ => {}
+        }
+    }
+
+    pub fn redact_compilation_sample(
+        &mut self,
+        grammar: &culprit_model::GrammarProfile,
+        redact_request: impl FnOnce(&mut Request),
+    ) {
+        match self {
+            Self::CompilerWaiter(waiter) => redact_request(&mut waiter.request),
+            Self::MssqlQueryCompilation(compilation) => compilation.statement.redact_for_grammar(grammar),
+            _ => {}
+        }
+    }
+
+    pub fn redact_native_for_sharing(&mut self, lookup: &culprit_model::StampLookup<'_>) {
+        match self {
+            Self::MemoryFailures(evidence) => crate::redact::redact_memory_failures(evidence, lookup),
+            Self::ExtendedEvents(evidence) => crate::redact::redact_extended_events(evidence, lookup),
+            _ => {}
+        }
+    }
+
+    pub fn is_withheld_replication_fact(&self) -> bool {
+        matches!(self, Self::HyperscaleReplica(_) | Self::AzureReplicaState(_))
+    }
+
+    pub fn visit_replication_sensitive(&self, visit: &mut dyn FnMut(culprit_model::SensitiveKind, &str)) {
+        match self {
+            Self::AvailabilityGroup(sample) => crate::redact::visit_availability_replica(sample, visit),
+            Self::GeoLink(sample) => crate::redact::visit_geo_link(sample, visit),
+            _ => {}
+        }
+    }
+
+    pub fn redact_replication_for_sharing(
+        &mut self,
+        lookup: &culprit_model::StampLookup<'_>,
+    ) -> culprit_model::Result<()> {
+        match self {
+            Self::AvailabilityGroup(sample) => crate::redact::redact_availability_replica(sample, lookup),
+            Self::GeoLink(sample) => crate::redact::redact_geo_link(sample, lookup),
+            _ => return Err(culprit_protocol::CollectionStop::InvalidPage.error()),
+        }
+        Ok(())
+    }
+
+    pub fn redact_sample(
+        &mut self,
+        grammar: &culprit_model::GrammarProfile,
+        redact_recovery: impl FnOnce(&mut MssqlReadableSecondaryRecoveryPoint),
+    ) where
         Request: CompilationWaitRequest + PageWaitRequest + WorkerRequestObservation,
         ExecutionFocus: OriginalExecutionFocus + crate::request_work::execution_profile::ExecutionFocusRedaction,
     {
         match self {
+            Self::ReadableSecondaryRecovery(point) => redact_recovery(point),
             Self::CompilerWaiter(waiter) => waiter.request.redact_for_grammar(grammar),
             Self::PageWait(obs) => obs.redact_for_grammar(grammar),
             Self::PageWaitWriters(obs) => obs.redact(),

@@ -1,7 +1,8 @@
 use super::*;
-use culprit_core::evidence::test_support::GaleraCase;
-use culprit_core::evidence::test_support::galera_evidence;
+use culprit_model::plan::digest;
 use culprit_workspace::LocalCaptureAnalysisKind;
+use culprit_workspace::fixture_admission::cases::GaleraCase;
+use culprit_workspace::fixture_admission::recorded::galera_evidence;
 #[tokio::test]
 async fn actual_local_mcp_galera_route_keeps_native_values_and_authenticated_references_without_original_proof_exposure()
  {
@@ -59,7 +60,7 @@ async fn actual_local_mcp_galera_route_keeps_native_values_and_authenticated_ref
         if case == GaleraCase::Queued {
             assert_eq!(
                 report["entries"][0]["groups"][1]["fields"][0]["value"],
-                culprit_core::format::digits("9007199254740993".into())
+                culprit_model::format::digits("9007199254740993".into())
             );
         }
         assert_eq!(calls.load(Ordering::SeqCst), 0);

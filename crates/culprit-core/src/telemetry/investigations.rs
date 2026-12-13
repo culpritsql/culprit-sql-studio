@@ -1,13 +1,17 @@
 //! Immutable targeted questions and source-issued cost approvals. Structural validity is never native admission.
+#[cfg(test)]
+export_bindings!(RecipeCostReceipt, DiagnosticInvestigationIntent, DiagnosticInvestigationLineage,);
+
 use super::{
-    CollectionBudget, CollectionDescription, CollectionRequest, CollectionStop, CollectionTarget, Deserialize,
-    DiagnosticCaptureRef, DiagnosticEpisode, DiagnosticEvidenceRef, DiagnosticFocus, Error, FocusedRecipeKind,
-    NativeReadSettlement, ReadWorkMetrics, RecipeDescriptor, RecipeExecutionAdmission, RecipePurpose, RecipeSelector,
-    Result, Serialize, SourceReadExecutionScope, SourceReadFocus, SourceReadQuestion, TS, digest, source_read,
-    valid_digest,
+    CollectionDescription, CollectionRequest, Deserialize, DiagnosticEpisode, DiagnosticFocus, Error,
+    FocusedRecipeKind, ReadWorkMetrics, RecipeDescriptor, RecipeExecutionAdmission, RecipePurpose, RecipeSelector,
+    Result, Serialize, SourceReadExecutionScope, SourceReadFocus, SourceReadQuestion, TS, source_read,
 };
-use crate::ComponentVersion;
 use crate::telemetry::valid_key;
+use culprit_model::ComponentVersion;
+use culprit_model::{error_detail::CollectionStop, plan::digest, valid_digest};
+use culprit_mssql::resources::session_read::NativeReadSettlement;
+use culprit_protocol::{CollectionBudget, CollectionTarget, DiagnosticCaptureRef, DiagnosticEvidenceRef};
 mod admission;
 mod execution;
 mod retained;
@@ -20,8 +24,7 @@ pub use scope::RecipeCostScope;
 /// against the recovered native artifact. Client read metrics alone establish neither native cost nor safety.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub struct RecipeCostReceipt {
     pub recipe_id: String,
     pub recipe_version: u32,
@@ -42,8 +45,7 @@ pub struct RecipeCostReceipt {
 /// The selected registration's authenticated cost verifier remains mandatory even when every relation here matches.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub struct DiagnosticInvestigationIntent {
     pub episode_id: String,
     pub episode_revision: String,
@@ -60,7 +62,6 @@ pub struct DiagnosticInvestigationIntent {
 /// It records structural provenance, never permission to dispatch or a replacement for the source's verifier.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
-#[ts(export)]
 pub struct DiagnosticInvestigationLineage {
     pub intent_key: String,
     /// The admitted question stays immutable when a native header contains only a capture-level association.
@@ -94,7 +95,7 @@ impl DiagnosticInvestigationIntent {
 
     pub fn key(&self) -> Result<String> {
         if !self.is_valid() {
-            return Err(crate::locate_error!(invalid()));
+            return Err(culprit_model::locate_error!(invalid()));
         }
         hash(&("diagnostic-investigation-intent-v1", self))
     }
@@ -102,7 +103,7 @@ impl DiagnosticInvestigationIntent {
     /// New baselines, recipe versions and revisions cannot create competing outstanding work for this same stage.
     pub fn episode_stage_key(&self) -> Result<String> {
         if !self.is_valid() {
-            return Err(crate::locate_error!(invalid()));
+            return Err(culprit_model::locate_error!(invalid()));
         }
         if let Some(focus) = self.focus.population_participant() {
             // One native population belongs to this exact original capture, even if several incident rows
@@ -133,7 +134,7 @@ pub(super) fn question_stage_key(
     target: &CollectionTarget,
 ) -> Result<String> {
     if !valid_digest(episode_id) {
-        return Err(crate::locate_error!(invalid()));
+        return Err(culprit_model::locate_error!(invalid()));
     }
     match question {
         QuestionStage::Native(selector) => {
@@ -151,7 +152,7 @@ pub(super) fn question_stage_key(
 }
 
 fn hash(value: &impl Serialize) -> Result<String> {
-    serde_json::to_vec(value).map(|bytes| digest(&bytes)).map_err(|_| crate::locate_error!(invalid()))
+    serde_json::to_vec(value).map(|bytes| digest(&bytes)).map_err(|_| culprit_model::locate_error!(invalid()))
 }
 
 fn invalid() -> Error {
@@ -160,7 +161,7 @@ fn invalid() -> Error {
 
 impl RecipeSelector {
     pub fn requires_original_population(&self) -> bool {
-        matches!(self, RecipeSelector::Focused(FocusedRecipeKind::Mssql(kind)) if kind.requires_original_population())
+        matches!(self, RecipeSelector::Focused(FocusedRecipeKind::Mssql(kind)) if culprit_mssql::focused_recipe::requires_original_population(*kind))
     }
     /// The exact original capture and execution target identify the stage across revisions and restarts.
     pub fn population_stage_key(
@@ -169,7 +170,7 @@ impl RecipeSelector {
         execution_target: &CollectionTarget,
     ) -> Result<String> {
         if !self.requires_original_population() || !original.is_valid() {
-            return Err(crate::locate_error!(invalid()));
+            return Err(culprit_model::locate_error!(invalid()));
         }
         hash(&("diagnostic-activity-population-stage-v1", original, self, execution_target.telemetry_id()?))
     }

@@ -1,6 +1,8 @@
 use super::tests::{inventory, seconds};
 use super::*;
 use chrono::{DateTime, TimeDelta, Utc};
+use culprit_model::{CaptureIdentity, CaptureRevision, plan::digest};
+use culprit_protocol::{CollectionBudget, DiagnosticCaptureRef, SourceWorkState};
 
 fn wall(seconds: i64) -> DateTime<Utc> {
     "2026-11-14T12:00:00Z".parse::<DateTime<Utc>>().unwrap() + TimeDelta::seconds(seconds)
@@ -526,7 +528,7 @@ fn enrollment_is_durable_route_bound_and_deduplicates_an_episode_across_baseline
 
 #[test]
 fn compact_focus_binds_the_exact_validated_intent_without_copying_parent_or_cost_payloads() {
-    let fixture = culprit_core::evidence::test_support::investigation_fixture();
+    let fixture = crate::capture_fixtures::investigations::investigation_fixture();
     let inventory = single_target(180);
     let job = crate::collector::fleet::scheduler::focused_job(&fixture.intent, &inventory.targets[0], 60).unwrap();
     assert!(matches_intent(&job, &fixture.intent));

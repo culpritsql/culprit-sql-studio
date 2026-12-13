@@ -1,5 +1,9 @@
 use super::support::*;
-use culprit_core::{ReplicaCondition, ReplicaRole, SourceState, telemetry::*};
+use culprit_core::telemetry::*;
+use culprit_model::{
+    coverage::SourceState,
+    resources::{ReplicaCondition, ReplicaRole},
+};
 use futures_util::FutureExt;
 use std::collections::BTreeMap;
 

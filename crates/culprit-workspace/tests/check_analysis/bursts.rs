@@ -3,8 +3,12 @@
 //! stretches on two of six days), a minute-long burst in two hours of counters, and reads that waited on locks one
 //! afternoon and stopped.
 
-use culprit_core::format::{epoch_seconds, iso_from_epoch};
-use culprit_core::{QueryTrend, Severity, SnapshotDraft as Snapshot, Timeline, TimelineSource, WaitStat};
+use culprit_core::{SnapshotDraft as Snapshot, WaitStat};
+use culprit_model::format::{epoch_seconds, iso_from_epoch};
+use culprit_model::{
+    Severity,
+    workload::{QueryTrend, Timeline, TimelineSource},
+};
 
 fn fixture(name: &str) -> Snapshot {
     let text =

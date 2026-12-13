@@ -1,10 +1,10 @@
 use super::{SourceOutcome, SourceState, explain, primary_source, t};
 use crate::facts::{EngineFact, MssqlFact, MysqlFact, PostgresFact};
-use crate::telemetry::{
-    DefinitionPayload, MssqlExtendedEventKind, MssqlExtendedEventObservation, MssqlExtendedEventsSnapshot,
-    MysqlErrorLogObservation, MysqlErrorLogSnapshot, PayloadUnavailable, PostgresLogFailureObservation,
-    PostgresLogFailuresSnapshot,
-};
+use culprit_model::plan::{DefinitionPayload, PayloadUnavailable};
+use culprit_mssql::native_failures::extended_events::MssqlExtendedEventsSnapshot;
+use culprit_mssql_portable::plan::{MssqlExtendedEventKind, MssqlExtendedEventObservation};
+use culprit_mysql_knowledge::native_failures::error_log::{MysqlErrorLogObservation, MysqlErrorLogSnapshot};
+use culprit_postgres_knowledge::native_failures::log::{PostgresLogFailureObservation, PostgresLogFailuresSnapshot};
 
 fn row(position: u32, code: Option<&str>) -> MysqlErrorLogObservation {
     MysqlErrorLogObservation {
@@ -81,9 +81,9 @@ fn retained_diagnostics_preserve_duplicate_positions_order_and_older_utc_events_
     let report = explain(&evidence, Some(&source(&evidence, SourceState::Collected))).unwrap();
     assert_eq!(report.entries.iter().map(|entry| entry.position).collect::<Vec<_>>(), [8, 2]);
     assert_eq!(report.summary, t!("view.native_failures.summary.retained", n = 2, count = "2"));
-    assert!(report.limitations.contains(&t!("view.native_failures.limit.coverage")));
-    assert!(report.limitations.contains(&t!("view.native_failures.limit.attribution")));
-    assert!(report.limitations.contains(&t!("view.memory_failures.limit.unowned")));
+    assert!(report.limitations.iter().any(|text| text.as_str() == t!("view.native_failures.limit.coverage")));
+    assert!(report.limitations.iter().any(|text| text.as_str() == t!("view.native_failures.limit.attribution")));
+    assert!(report.limitations.iter().any(|text| text.as_str() == t!("view.memory_failures.limit.unowned")));
 }
 
 #[test]
@@ -101,8 +101,14 @@ fn partial_unavailable_empty_and_unknown_reads_keep_their_actual_qualification()
     let report = explain(&evidence, Some(&partial)).unwrap();
     assert_eq!(report.source_reason.as_deref(), partial.reason_text());
     assert_eq!(report.entries.len(), 1);
-    assert!(report.limitations.contains(&t!("view.memory_failures.limit.source_partial")));
-    assert!(explain(&evidence, None).unwrap().limitations.contains(&t!("view.memory_failures.limit.source_unknown")));
+    assert!(report.limitations.iter().any(|text| text.as_str() == t!("view.memory_failures.limit.source_partial")));
+    assert!(
+        explain(&evidence, None)
+            .unwrap()
+            .limitations
+            .iter()
+            .any(|text| text.as_str() == t!("view.memory_failures.limit.source_unknown"))
+    );
 }
 
 #[test]
@@ -112,7 +118,7 @@ fn duplicate_positions_or_contradictory_source_cannot_become_an_explanation() {
         assert!(explain(&evidence, Some(&source(&evidence, state))).is_err());
     }
     let mismatch = SourceOutcome {
-        source: crate::coverage::SourceId::parse("different-source").expect("a valid source identifier"),
+        source: culprit_model::SourceId::parse("different-source").expect("a valid source identifier"),
         ..source(&evidence, SourceState::Collected)
     };
     assert!(explain(&evidence, Some(&mismatch)).is_err());
@@ -169,9 +175,11 @@ fn postgres_native_conditions_select_specific_explanations_without_cancellation_
         let report = explain(&evidence, Some(&source(&evidence, SourceState::Collected))).unwrap();
         assert_eq!(report.entries[0].title, title, "{code}");
         assert!(!report.entries[0].investigation.is_empty());
-        assert!(report.limitations.contains(&t!("view.native_failures.postgres.limit.identity")));
-        assert!(report.limitations.contains(&t!("view.native_failures.postgres.limit.clock")));
-        assert!(report.limitations.contains(&t!("view.memory_failures.limit.unowned")));
+        assert!(
+            report.limitations.iter().any(|text| text.as_str() == t!("view.native_failures.postgres.limit.identity"))
+        );
+        assert!(report.limitations.iter().any(|text| text.as_str() == t!("view.native_failures.postgres.limit.clock")));
+        assert!(report.limitations.iter().any(|text| text.as_str() == t!("view.memory_failures.limit.unowned")));
     }
     let cancellation = postgres_evidence(vec![postgres_row(0, "57014")]);
     assert_eq!(
@@ -210,10 +218,10 @@ fn native_attention_and_intercepted_informational_errors_never_turn_into_timeout
         database: None,
         client: None,
         statement: {
-            let engine_id = crate::engine_ids::MSSQL;
+            let engine_id = culprit_portable_roster::engine_ids::MSSQL;
             let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
             let owner = roster.require(&engine_id).unwrap();
-            crate::telemetry::DefinitionPayload::sql_with_grammar("SELECT 'message-says-timeout'", owner.grammar())
+            culprit_model::plan::DefinitionPayload::sql_with_grammar("SELECT 'message-says-timeout'", owner.grammar())
         },
     };
     let first = row.clone();
@@ -229,8 +237,8 @@ fn native_attention_and_intercepted_informational_errors_never_turn_into_timeout
     let report = explain(&evidence, Some(&source(&evidence, SourceState::Collected))).unwrap();
     assert_eq!(report.entries[0].explanation, t!("native_logs.mssql.attention.explanation"));
     assert_eq!(report.entries[1].explanation, t!("native_logs.mssql.error.explanation"));
-    assert!(report.limitations.contains(&t!("native_logs.mssql.limit.scope")));
-    assert!(report.limitations.contains(&t!("native_logs.mssql.unplaced")));
+    assert!(report.limitations.iter().any(|text| text.as_str() == t!("native_logs.mssql.limit.scope")));
+    assert!(report.limitations.iter().any(|text| text.as_str() == t!("native_logs.mssql.unplaced")));
     assert!(!serde_json::to_string(&report).unwrap().contains("message-says-timeout"));
 }
 

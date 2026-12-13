@@ -21,14 +21,14 @@ fn statement_locations_are_exact_and_locale_independent_in_unicode_scripts() {
         crate::analysis::lint_sql_in(
             snapshot,
             &script,
-            crate::EngineAccess::admitted(owner),
+            culprit_model::engine_access::EngineAccess::admitted(owner),
             crate::CheckEngines::Admitted(&roster).plans(),
         )
         .unwrap()
     };
     assert_eq!(reference.len(), 2);
-    for language in crate::i18n::languages() {
-        let findings = crate::i18n::scope(&language.code, || {
+    for language in culprit_model::i18n::languages() {
+        let findings = culprit_model::i18n::scope(&language.code, || {
             let snapshot: &crate::SnapshotDraft = &snapshot;
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
@@ -36,7 +36,7 @@ fn statement_locations_are_exact_and_locale_independent_in_unicode_scripts() {
             crate::analysis::lint_sql_in(
                 snapshot,
                 &script,
-                crate::EngineAccess::admitted(owner),
+                culprit_model::engine_access::EngineAccess::admitted(owner),
                 crate::CheckEngines::Admitted(&roster).plans(),
             )
             .unwrap()
@@ -67,7 +67,7 @@ fn flags_blocking_create_index_unless_concurrent() {
         crate::analysis::lint_sql_in(
             snapshot,
             &sql,
-            crate::EngineAccess::admitted(owner),
+            culprit_model::engine_access::EngineAccess::admitted(owner),
             crate::CheckEngines::Admitted(&roster).plans(),
         )
         .unwrap()
@@ -90,7 +90,7 @@ fn flags_blocking_create_index_unless_concurrent() {
             crate::analysis::lint_sql_in(
                 snapshot,
                 &ok_sql,
-                crate::EngineAccess::admitted(owner),
+                culprit_model::engine_access::EngineAccess::admitted(owner),
                 crate::CheckEngines::Admitted(&roster).plans(),
             )
             .unwrap()
@@ -122,7 +122,7 @@ fn timescale_hypertables_do_not_require_concurrent_index_ddl() {
             crate::analysis::lint_sql_in(
                 snapshot,
                 &sql,
-                crate::EngineAccess::admitted(owner),
+                culprit_model::engine_access::EngineAccess::admitted(owner),
                 crate::CheckEngines::Admitted(&roster).plans(),
             )
             .unwrap()
@@ -137,7 +137,7 @@ fn flags_unindexed_and_mismatched_foreign_key_additions() {
     let child = s.tables[0].name.clone();
     let parent = s.tables[1].name.clone();
     let schema = s.tables[0].schema.clone();
-    s.columns.push(crate::ColumnInfo {
+    s.columns.push(culprit_model::catalog::ColumnInfo {
         schema: schema.clone(),
         table: child.clone(),
         name: "parent_ref_id".into(),
@@ -148,7 +148,7 @@ fn flags_unindexed_and_mismatched_foreign_key_additions() {
         ordinal: 99,
     });
     s.columns.retain(|c| !(c.table == parent && c.name == "id"));
-    s.columns.push(crate::ColumnInfo {
+    s.columns.push(culprit_model::catalog::ColumnInfo {
         schema: schema.clone(),
         table: parent.clone(),
         name: "id".into(),
@@ -167,7 +167,7 @@ fn flags_unindexed_and_mismatched_foreign_key_additions() {
         crate::analysis::lint_sql_in(
             snapshot,
             &sql,
-            crate::EngineAccess::admitted(owner),
+            culprit_model::engine_access::EngineAccess::admitted(owner),
             crate::CheckEngines::Admitted(&roster).plans(),
         )
         .unwrap()
@@ -186,7 +186,7 @@ fn flags_unindexed_and_mismatched_foreign_key_additions() {
         crate::analysis::lint_sql_in(
             snapshot,
             &with_index,
-            crate::EngineAccess::admitted(owner),
+            culprit_model::engine_access::EngineAccess::admitted(owner),
             crate::CheckEngines::Admitted(&roster).plans(),
         )
         .unwrap()
@@ -210,7 +210,7 @@ fn flags_table_rewrite_and_set_not_null_on_large_tables() {
         crate::analysis::lint_sql_in(
             snapshot,
             &sql,
-            crate::EngineAccess::admitted(owner),
+            culprit_model::engine_access::EngineAccess::admitted(owner),
             crate::CheckEngines::Admitted(&roster).plans(),
         )
         .unwrap()
@@ -238,7 +238,7 @@ fn flags_concurrent_index_in_transaction_and_multi_action_alter_table() {
         crate::analysis::lint_sql_in(
             snapshot,
             &sql,
-            crate::EngineAccess::admitted(owner),
+            culprit_model::engine_access::EngineAccess::admitted(owner),
             crate::CheckEngines::Admitted(&roster).plans(),
         )
         .unwrap()
@@ -262,7 +262,7 @@ fn flags_concurrent_index_in_transaction_and_multi_action_alter_table() {
             crate::analysis::lint_sql_in(
                 snapshot,
                 &valid_sql,
-                crate::EngineAccess::admitted(owner),
+                culprit_model::engine_access::EngineAccess::admitted(owner),
                 crate::CheckEngines::Admitted(&roster).plans(),
             )
             .unwrap()
@@ -297,7 +297,7 @@ fn flags_blocking_drop_index_truncate_and_workload_breaking_ddl() {
         crate::analysis::lint_sql_in(
             snapshot,
             &sql,
-            crate::EngineAccess::admitted(owner),
+            culprit_model::engine_access::EngineAccess::admitted(owner),
             crate::CheckEngines::Admitted(&roster).plans(),
         )
         .unwrap()
@@ -324,7 +324,7 @@ fn flags_not_null_without_default_blocking_unique_and_recognizes_validated_not_n
         crate::analysis::lint_sql_in(
             snapshot,
             &sql,
-            crate::EngineAccess::admitted(owner),
+            culprit_model::engine_access::EngineAccess::admitted(owner),
             crate::CheckEngines::Admitted(&roster).plans(),
         )
         .unwrap()
@@ -353,7 +353,7 @@ fn flags_not_null_without_default_blocking_unique_and_recognizes_validated_not_n
             crate::analysis::lint_sql_in(
                 snapshot,
                 &safe_sql,
-                crate::EngineAccess::admitted(owner),
+                culprit_model::engine_access::EngineAccess::admitted(owner),
                 crate::CheckEngines::Admitted(&roster).plans(),
             )
             .unwrap()
@@ -368,7 +368,7 @@ fn skips_metadata_only_type_widenings_and_flags_rewriting_type_changes() {
     s.tables[0].rows = Some(500_000.0);
     let table = s.tables[0].name.clone();
     let schema = s.tables[0].schema.clone();
-    s.columns.push(crate::ColumnInfo {
+    s.columns.push(culprit_model::catalog::ColumnInfo {
         schema: schema.clone(),
         table: table.clone(),
         name: "short_code".into(),
@@ -378,7 +378,7 @@ fn skips_metadata_only_type_widenings_and_flags_rewriting_type_changes() {
         generated: false,
         ordinal: 90,
     });
-    s.columns.push(crate::ColumnInfo {
+    s.columns.push(culprit_model::catalog::ColumnInfo {
         schema: schema.clone(),
         table: table.clone(),
         name: "amount".into(),
@@ -405,7 +405,7 @@ fn skips_metadata_only_type_widenings_and_flags_rewriting_type_changes() {
             crate::analysis::lint_sql_in(
                 snapshot,
                 &widen_sql,
-                crate::EngineAccess::admitted(owner),
+                culprit_model::engine_access::EngineAccess::admitted(owner),
                 crate::CheckEngines::Admitted(&roster).plans(),
             )
             .unwrap()
@@ -424,7 +424,7 @@ fn skips_metadata_only_type_widenings_and_flags_rewriting_type_changes() {
             crate::analysis::lint_sql_in(
                 snapshot,
                 &narrow_sql,
-                crate::EngineAccess::admitted(owner),
+                culprit_model::engine_access::EngineAccess::admitted(owner),
                 crate::CheckEngines::Admitted(&roster).plans(),
             )
             .unwrap()
@@ -443,7 +443,7 @@ fn skips_metadata_only_type_widenings_and_flags_rewriting_type_changes() {
             crate::analysis::lint_sql_in(
                 snapshot,
                 &scale_sql,
-                crate::EngineAccess::admitted(owner),
+                culprit_model::engine_access::EngineAccess::admitted(owner),
                 crate::CheckEngines::Admitted(&roster).plans(),
             )
             .unwrap()
@@ -462,7 +462,7 @@ fn skips_metadata_only_type_widenings_and_flags_rewriting_type_changes() {
             crate::analysis::lint_sql_in(
                 snapshot,
                 &using_sql,
-                crate::EngineAccess::admitted(owner),
+                culprit_model::engine_access::EngineAccess::admitted(owner),
                 crate::CheckEngines::Admitted(&roster).plans(),
             )
             .unwrap()
@@ -493,7 +493,7 @@ fn flags_vacuum_full_cluster_blocking_reindex_and_suppresses_concurrent_quick_fi
         crate::analysis::lint_sql_in(
             snapshot,
             &maint_sql,
-            crate::EngineAccess::admitted(owner),
+            culprit_model::engine_access::EngineAccess::admitted(owner),
             crate::CheckEngines::Admitted(&roster).plans(),
         )
         .unwrap()
@@ -512,7 +512,7 @@ fn flags_vacuum_full_cluster_blocking_reindex_and_suppresses_concurrent_quick_fi
         crate::analysis::lint_sql_in(
             snapshot,
             &tx_sql,
-            crate::EngineAccess::admitted(owner),
+            culprit_model::engine_access::EngineAccess::admitted(owner),
             crate::CheckEngines::Admitted(&roster).plans(),
         )
         .unwrap()
@@ -529,7 +529,7 @@ fn flags_vacuum_full_cluster_blocking_reindex_and_suppresses_concurrent_quick_fi
         crate::analysis::lint_sql_in(
             snapshot,
             &non_tx_sql,
-            crate::EngineAccess::admitted(owner),
+            culprit_model::engine_access::EngineAccess::admitted(owner),
             crate::CheckEngines::Admitted(&roster).plans(),
         )
         .unwrap()
@@ -541,7 +541,7 @@ fn flags_vacuum_full_cluster_blocking_reindex_and_suppresses_concurrent_quick_fi
 
     // MySQL online DDL: CREATE INDEX, DROP INDEX, and ALTER TABLE without LOCK=NONE or ALGORITHM=INSTANT are flagged.
     let mut mysql_s = s.clone();
-    mysql_s.server.engine = crate::engine_ids::MYSQL;
+    mysql_s.server.engine = culprit_portable_roster::engine_ids::MYSQL;
     let mysql_sql = format!(
         "CREATE INDEX idx_mysql_test ON {table} (created_at);\n\
          DROP INDEX {idx_name} ON {table};\n\
@@ -554,7 +554,7 @@ fn flags_vacuum_full_cluster_blocking_reindex_and_suppresses_concurrent_quick_fi
         crate::analysis::lint_sql_in(
             snapshot,
             &mysql_sql,
-            crate::EngineAccess::admitted(owner),
+            culprit_model::engine_access::EngineAccess::admitted(owner),
             crate::CheckEngines::Admitted(&roster).plans(),
         )
         .unwrap()
@@ -580,7 +580,7 @@ fn flags_vacuum_full_cluster_blocking_reindex_and_suppresses_concurrent_quick_fi
             crate::analysis::lint_sql_in(
                 snapshot,
                 &mysql_safe,
-                crate::EngineAccess::admitted(owner),
+                culprit_model::engine_access::EngineAccess::admitted(owner),
                 crate::CheckEngines::Admitted(&roster).plans(),
             )
             .unwrap()
@@ -601,7 +601,7 @@ fn flags_vacuum_full_cluster_blocking_reindex_and_suppresses_concurrent_quick_fi
         crate::analysis::apply_sql_fixes_in(
             snapshot,
             &raw_migration,
-            crate::EngineAccess::admitted(owner),
+            culprit_model::engine_access::EngineAccess::admitted(owner),
             crate::CheckEngines::Admitted(&roster).plans(),
         )
         .unwrap()
@@ -619,7 +619,7 @@ fn flags_vacuum_full_cluster_blocking_reindex_and_suppresses_concurrent_quick_fi
             crate::analysis::lint_sql_in(
                 snapshot,
                 &rewritten,
-                crate::EngineAccess::admitted(owner),
+                culprit_model::engine_access::EngineAccess::admitted(owner),
                 crate::CheckEngines::Admitted(&roster).plans(),
             )
             .unwrap()
@@ -634,7 +634,7 @@ fn flags_vacuum_full_cluster_blocking_reindex_and_suppresses_concurrent_quick_fi
             crate::analysis::lint_sql_in(
                 snapshot,
                 &rewritten,
-                crate::EngineAccess::admitted(owner),
+                culprit_model::engine_access::EngineAccess::admitted(owner),
                 crate::CheckEngines::Admitted(&roster).plans(),
             )
             .unwrap()
@@ -660,7 +660,7 @@ fn flags_vacuum_full_cluster_blocking_reindex_and_suppresses_concurrent_quick_fi
             crate::analysis::lint_sql_in(
                 snapshot,
                 &plpgsql_sql,
-                crate::EngineAccess::admitted(owner),
+                culprit_model::engine_access::EngineAccess::admitted(owner),
                 crate::CheckEngines::Admitted(&roster).plans(),
             )
             .unwrap()
@@ -683,7 +683,7 @@ fn flags_vacuum_full_cluster_blocking_reindex_and_suppresses_concurrent_quick_fi
             crate::analysis::lint_sql_in(
                 snapshot,
                 &fk_val_sql,
-                crate::EngineAccess::admitted(owner),
+                culprit_model::engine_access::EngineAccess::admitted(owner),
                 crate::CheckEngines::Admitted(&roster).plans(),
             )
             .unwrap()
@@ -704,7 +704,7 @@ fn flags_vacuum_full_cluster_blocking_reindex_and_suppresses_concurrent_quick_fi
         crate::analysis::lint_sql_in(
             snapshot,
             &multi_alter_sql,
-            crate::EngineAccess::admitted(owner),
+            culprit_model::engine_access::EngineAccess::admitted(owner),
             crate::CheckEngines::Admitted(&roster).plans(),
         )
         .unwrap()
@@ -729,7 +729,7 @@ fn flags_vacuum_full_cluster_blocking_reindex_and_suppresses_concurrent_quick_fi
         crate::analysis::apply_sql_fixes_in(
             snapshot,
             &nested_and_cr,
-            crate::EngineAccess::admitted(owner),
+            culprit_model::engine_access::EngineAccess::admitted(owner),
             crate::CheckEngines::Admitted(&roster).plans(),
         )
         .unwrap()
@@ -745,7 +745,7 @@ fn flags_vacuum_full_cluster_blocking_reindex_and_suppresses_concurrent_quick_fi
             crate::analysis::lint_sql_in(
                 snapshot,
                 &rewritten_nested,
-                crate::EngineAccess::admitted(owner),
+                culprit_model::engine_access::EngineAccess::admitted(owner),
                 crate::CheckEngines::Admitted(&roster).plans(),
             )
             .unwrap()
@@ -767,7 +767,7 @@ fn flags_vacuum_full_cluster_blocking_reindex_and_suppresses_concurrent_quick_fi
             crate::analysis::lint_sql_in(
                 snapshot,
                 &col_edge_sql,
-                crate::EngineAccess::admitted(owner),
+                culprit_model::engine_access::EngineAccess::admitted(owner),
                 crate::CheckEngines::Admitted(&roster).plans(),
             )
             .unwrap()
@@ -782,7 +782,7 @@ fn flags_vacuum_full_cluster_blocking_reindex_and_suppresses_concurrent_quick_fi
             crate::analysis::lint_sql_in(
                 snapshot,
                 &col_edge_sql,
-                crate::EngineAccess::admitted(owner),
+                culprit_model::engine_access::EngineAccess::admitted(owner),
                 crate::CheckEngines::Admitted(&roster).plans(),
             )
             .unwrap()
@@ -803,7 +803,7 @@ fn flags_vacuum_full_cluster_blocking_reindex_and_suppresses_concurrent_quick_fi
             crate::analysis::lint_sql_in(
                 snapshot,
                 dotted_sql,
-                crate::EngineAccess::admitted(owner),
+                culprit_model::engine_access::EngineAccess::admitted(owner),
                 crate::CheckEngines::Admitted(&roster).plans(),
             )
             .unwrap()
@@ -818,7 +818,7 @@ fn flags_vacuum_full_cluster_blocking_reindex_and_suppresses_concurrent_quick_fi
             crate::analysis::lint_sql_in(
                 snapshot,
                 dotted_sql,
-                crate::EngineAccess::admitted(owner),
+                culprit_model::engine_access::EngineAccess::admitted(owner),
                 crate::CheckEngines::Admitted(&roster).plans(),
             )
             .unwrap()
@@ -833,7 +833,7 @@ fn flags_vacuum_full_cluster_blocking_reindex_and_suppresses_concurrent_quick_fi
         crate::analysis::lint_sql_in(
             snapshot,
             &format!("BEGIN;\nCREATE INDEX CONCURRENTLY IF NOT EXISTS idx_orders ON {table} (customer_id);\nCOMMIT;"),
-            crate::EngineAccess::admitted(owner),
+            culprit_model::engine_access::EngineAccess::admitted(owner),
             crate::CheckEngines::Admitted(&roster).plans(),
         )
         .unwrap()
@@ -862,7 +862,7 @@ fn flags_vacuum_full_cluster_blocking_reindex_and_suppresses_concurrent_quick_fi
             crate::analysis::lint_sql_in(
                 snapshot,
                 &multi_constraint_sql,
-                crate::EngineAccess::admitted(owner),
+                culprit_model::engine_access::EngineAccess::admitted(owner),
                 crate::CheckEngines::Admitted(&roster).plans(),
             )
             .unwrap()
@@ -877,7 +877,7 @@ fn flags_vacuum_full_cluster_blocking_reindex_and_suppresses_concurrent_quick_fi
             crate::analysis::lint_sql_in(
                 snapshot,
                 &multi_constraint_sql,
-                crate::EngineAccess::admitted(owner),
+                culprit_model::engine_access::EngineAccess::admitted(owner),
                 crate::CheckEngines::Admitted(&roster).plans(),
             )
             .unwrap()
@@ -901,7 +901,7 @@ fn flags_vacuum_full_cluster_blocking_reindex_and_suppresses_concurrent_quick_fi
         crate::analysis::lint_sql_in(
             snapshot,
             &format!("ALTER TABLE {table} RENAME legacy_col TO buyer_id;"),
-            crate::EngineAccess::admitted(owner),
+            culprit_model::engine_access::EngineAccess::admitted(owner),
             crate::CheckEngines::Admitted(&roster).plans(),
         )
         .unwrap()
@@ -919,7 +919,7 @@ fn lint_and_apply_refuse_scripts_over_the_input_byte_bound() {
     let snapshot = postgres_snapshot();
     let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
     let owner = roster.require(&snapshot.server.engine).unwrap();
-    let access = crate::EngineAccess::admitted(owner);
+    let access = culprit_model::engine_access::EngineAccess::admitted(owner);
     let plans = crate::CheckEngines::Admitted(&roster).plans();
     let oversized = "SELECT 1;\n".repeat((culprit_check_kit::sql_lint::MAX_LINT_SQL_BYTES / 10) + 2);
     assert!(super::lint_sql_in(&snapshot, &oversized, access, plans).is_err());
@@ -931,7 +931,7 @@ fn lint_sql_in_surfaces_subject_statement_and_workload_bound_limitations() {
     let mut snapshot = lint_target_snapshot("public", "orders");
     let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
     let owner = roster.require(&snapshot.server.engine).unwrap();
-    let access = crate::EngineAccess::admitted(owner);
+    let access = culprit_model::engine_access::EngineAccess::admitted(owner);
     let plans = crate::CheckEngines::Admitted(&roster).plans();
 
     let huge_col = "a".repeat(600);
@@ -984,7 +984,7 @@ fn assert_lint_rewrite(snapshot: &Snapshot, sql: &str, expected: Option<&str>) {
         crate::analysis::lint_sql_in(
             snapshot,
             sql,
-            crate::EngineAccess::admitted(owner),
+            culprit_model::engine_access::EngineAccess::admitted(owner),
             crate::CheckEngines::Admitted(&roster).plans(),
         )
         .unwrap()
@@ -1003,7 +1003,7 @@ fn assert_lint_rewrite(snapshot: &Snapshot, sql: &str, expected: Option<&str>) {
                 crate::analysis::apply_sql_fixes_in(
                     snapshot,
                     sql,
-                    crate::EngineAccess::admitted(owner),
+                    culprit_model::engine_access::EngineAccess::admitted(owner),
                     crate::CheckEngines::Admitted(&roster).plans(),
                 )
                 .unwrap()
@@ -1056,7 +1056,7 @@ fn postgres_index_edits_require_the_diagnostic_index_and_keep_its_source_spellin
                     crate::analysis::lint_sql_in(
                         snapshot,
                         &sql,
-                        crate::EngineAccess::admitted(owner),
+                        culprit_model::engine_access::EngineAccess::admitted(owner),
                         crate::CheckEngines::Admitted(&roster).plans(),
                     )
                     .unwrap()
@@ -1081,7 +1081,7 @@ fn postgres_index_edits_require_the_diagnostic_index_and_keep_its_source_spellin
                         crate::analysis::apply_sql_fixes_in(
                             snapshot,
                             &sql,
-                            crate::EngineAccess::admitted(owner),
+                            culprit_model::engine_access::EngineAccess::admitted(owner),
                             crate::CheckEngines::Admitted(&roster).plans(),
                         )
                         .unwrap()
@@ -1122,7 +1122,7 @@ fn maintenance_edits_require_the_diagnostic_table_and_keep_its_source_spelling()
                         crate::analysis::lint_sql_in(
                             snapshot,
                             &sql,
-                            crate::EngineAccess::admitted(owner),
+                            culprit_model::engine_access::EngineAccess::admitted(owner),
                             crate::CheckEngines::Admitted(&roster).plans(),
                         )
                         .unwrap()
@@ -1145,7 +1145,7 @@ fn maintenance_edits_require_the_diagnostic_table_and_keep_its_source_spelling()
                         crate::analysis::apply_sql_fixes_in(
                             snapshot,
                             &sql,
-                            crate::EngineAccess::admitted(owner),
+                            culprit_model::engine_access::EngineAccess::admitted(owner),
                             crate::CheckEngines::Admitted(&roster).plans(),
                         )
                         .unwrap()
@@ -1167,7 +1167,7 @@ fn maintenance_edits_require_the_diagnostic_table_and_keep_its_source_spelling()
                         crate::analysis::apply_sql_fixes_in(
                             snapshot,
                             &sql,
-                            crate::EngineAccess::admitted(owner),
+                            culprit_model::engine_access::EngineAccess::admitted(owner),
                             crate::CheckEngines::Admitted(&roster).plans(),
                         )
                         .unwrap()
@@ -1192,7 +1192,7 @@ fn maintenance_edits_require_the_diagnostic_table_and_keep_its_source_spelling()
                 crate::analysis::apply_sql_fixes_in(
                     snapshot,
                     &sql,
-                    crate::EngineAccess::admitted(owner),
+                    culprit_model::engine_access::EngineAccess::admitted(owner),
                     crate::CheckEngines::Admitted(&roster).plans(),
                 )
                 .unwrap()
@@ -1215,7 +1215,7 @@ fn foreign_key_index_renders_statement_keys_without_repairing_them() {
             crate::analysis::apply_sql_fixes_in(
                 snapshot,
                 &sql,
-                crate::EngineAccess::admitted(owner),
+                culprit_model::engine_access::EngineAccess::admitted(owner),
                 crate::CheckEngines::Admitted(&roster).plans(),
             )
             .unwrap()
@@ -1223,7 +1223,7 @@ fn foreign_key_index_renders_statement_keys_without_repairing_them() {
         assert_eq!(count, 1, "{sql}");
         assert!(output.contains(&format!("ON public.orders ({token});")), "{output}");
     }
-    for engine in [crate::engine_ids::POSTGRES, crate::engine_ids::YUGABYTE] {
+    for engine in [culprit_portable_roster::engine_ids::POSTGRES, culprit_portable_roster::engine_ids::YUGABYTE] {
         let mut snapshot = snapshot.clone();
         snapshot.server.engine = engine.clone();
         let sql = "ALTER TABLE public.orders ADD CONSTRAINT fk FOREIGN KEY (GrOuP) REFERENCES parent (id);";
@@ -1237,7 +1237,7 @@ fn foreign_key_index_renders_statement_keys_without_repairing_them() {
                 crate::analysis::lint_sql_in(
                     snapshot,
                     sql,
-                    crate::EngineAccess::admitted(owner),
+                    culprit_model::engine_access::EngineAccess::admitted(owner),
                     crate::CheckEngines::Admitted(&roster).plans(),
                 )
                 .unwrap()
@@ -1263,7 +1263,7 @@ fn anonymous_constraint_examples_use_a_placeholder() {
             crate::analysis::lint_sql_in(
                 snapshot,
                 &format!("ALTER TABLE public.orders {clause};"),
-                crate::EngineAccess::admitted(owner),
+                culprit_model::engine_access::EngineAccess::admitted(owner),
                 crate::CheckEngines::Admitted(&roster).plans(),
             )
             .unwrap()
@@ -1276,16 +1276,37 @@ fn anonymous_constraint_examples_use_a_placeholder() {
 #[test]
 fn statement_spans_follow_the_dialect_backslash_default() {
     for (engine, first) in [
-        (crate::engine_ids::POSTGRES, r"ALTER TABLE orders ADD COLUMN path text DEFAULT 'C:\';"),
-        (crate::engine_ids::MYSQL, r"ALTER TABLE orders ADD COLUMN path text DEFAULT 'C:\\';"),
-        (crate::engine_ids::POSTGRES, r"ALTER TABLE orders ADD COLUMN path text DEFAULT E'C:\\';"),
-        (crate::engine_ids::POSTGRES, r"ALTER TABLE orders ADD COLUMN path text DEFAULT E'C:\';still inside';"),
-        (crate::engine_ids::POSTGRES, r"ALTER TABLE orders ADD COLUMN path text DEFAULT e'C:\';still inside';"),
-        (crate::engine_ids::POSTGRES, r"ALTER TABLE orders ADD COLUMN path text DEFAULT 1#E'C:\';still inside';"),
-        (crate::engine_ids::POSTGRES, r"ALTER TABLE orders ADD COLUMN path text DEFAULT 1+E'C:\';still inside';"),
-        (crate::engine_ids::POSTGRES, r"ALTER TABLE orders ADD COLUMN path text DEFAULT ends_in_e'C:\';"),
-        (crate::engine_ids::POSTGRES, r"ALTER TABLE orders ADD COLUMN path text DEFAULT E'it''s C:\';still inside';"),
-        (crate::engine_ids::MYSQL, r"ALTER TABLE orders ADD COLUMN path text DEFAULT 'C:\';still inside';"),
+        (culprit_portable_roster::engine_ids::POSTGRES, r"ALTER TABLE orders ADD COLUMN path text DEFAULT 'C:\';"),
+        (culprit_portable_roster::engine_ids::MYSQL, r"ALTER TABLE orders ADD COLUMN path text DEFAULT 'C:\\';"),
+        (culprit_portable_roster::engine_ids::POSTGRES, r"ALTER TABLE orders ADD COLUMN path text DEFAULT E'C:\\';"),
+        (
+            culprit_portable_roster::engine_ids::POSTGRES,
+            r"ALTER TABLE orders ADD COLUMN path text DEFAULT E'C:\';still inside';",
+        ),
+        (
+            culprit_portable_roster::engine_ids::POSTGRES,
+            r"ALTER TABLE orders ADD COLUMN path text DEFAULT e'C:\';still inside';",
+        ),
+        (
+            culprit_portable_roster::engine_ids::POSTGRES,
+            r"ALTER TABLE orders ADD COLUMN path text DEFAULT 1#E'C:\';still inside';",
+        ),
+        (
+            culprit_portable_roster::engine_ids::POSTGRES,
+            r"ALTER TABLE orders ADD COLUMN path text DEFAULT 1+E'C:\';still inside';",
+        ),
+        (
+            culprit_portable_roster::engine_ids::POSTGRES,
+            r"ALTER TABLE orders ADD COLUMN path text DEFAULT ends_in_e'C:\';",
+        ),
+        (
+            culprit_portable_roster::engine_ids::POSTGRES,
+            r"ALTER TABLE orders ADD COLUMN path text DEFAULT E'it''s C:\';still inside';",
+        ),
+        (
+            culprit_portable_roster::engine_ids::MYSQL,
+            r"ALTER TABLE orders ADD COLUMN path text DEFAULT 'C:\';still inside';",
+        ),
     ] {
         let mut snapshot = lint_target_snapshot("public", "orders");
         snapshot.server.engine = engine.clone();
@@ -1300,7 +1321,7 @@ fn statement_spans_follow_the_dialect_backslash_default() {
             crate::analysis::lint_sql_in(
                 snapshot,
                 &script,
-                crate::EngineAccess::admitted(owner),
+                culprit_model::engine_access::EngineAccess::admitted(owner),
                 crate::CheckEngines::Admitted(&roster).plans(),
             )
             .unwrap()
@@ -1336,7 +1357,7 @@ fn postgres_create_and_fk_edits_require_the_named_table() {
                 crate::analysis::apply_sql_fixes_in(
                     snapshot,
                     &source,
-                    crate::EngineAccess::admitted(owner),
+                    culprit_model::engine_access::EngineAccess::admitted(owner),
                     crate::CheckEngines::Admitted(&roster).plans(),
                 )
                 .unwrap()
@@ -1352,7 +1373,7 @@ fn postgres_create_and_fk_edits_require_the_named_table() {
             crate::analysis::apply_sql_fixes_in(
                 snapshot,
                 &fk,
-                crate::EngineAccess::admitted(owner),
+                culprit_model::engine_access::EngineAccess::admitted(owner),
                 crate::CheckEngines::Admitted(&roster).plans(),
             )
             .unwrap()
@@ -1384,7 +1405,7 @@ fn postgres_create_and_fk_edits_require_the_named_table() {
             crate::analysis::lint_sql_in(
                 snapshot,
                 unique,
-                crate::EngineAccess::admitted(owner),
+                culprit_model::engine_access::EngineAccess::admitted(owner),
                 crate::CheckEngines::Admitted(&roster).plans(),
             )
             .unwrap()
@@ -1397,7 +1418,7 @@ fn postgres_create_and_fk_edits_require_the_named_table() {
             crate::analysis::lint_sql_in(
                 snapshot,
                 missing,
-                crate::EngineAccess::admitted(owner),
+                culprit_model::engine_access::EngineAccess::admitted(owner),
                 crate::CheckEngines::Admitted(&roster).plans(),
             )
             .unwrap()
@@ -1412,7 +1433,7 @@ fn postgres_create_and_fk_edits_require_the_named_table() {
 #[test]
 fn mysql_edits_resolve_exact_table_and_index_within_the_on_clause() {
     let mut snapshot = index_targets();
-    snapshot.server.engine = crate::engine_ids::MYSQL;
+    snapshot.server.engine = culprit_portable_roster::engine_ids::MYSQL;
     let drop = "DROP INDEX `order` ON west.orders;";
     let replacement = "ALTER TABLE west.orders DROP INDEX `order`, ALGORITHM=INPLACE, LOCK=NONE;";
     assert_lint_rewrite(&snapshot, drop, Some(replacement));
@@ -1425,7 +1446,7 @@ fn mysql_edits_resolve_exact_table_and_index_within_the_on_clause() {
             crate::analysis::apply_sql_fixes_in(
                 snapshot,
                 drop,
-                crate::EngineAccess::admitted(owner),
+                culprit_model::engine_access::EngineAccess::admitted(owner),
                 crate::CheckEngines::Admitted(&roster).plans(),
             )
             .unwrap()
@@ -1461,7 +1482,7 @@ fn mysql_edits_resolve_exact_table_and_index_within_the_on_clause() {
                 crate::analysis::apply_sql_fixes_in(
                     snapshot,
                     &sql,
-                    crate::EngineAccess::admitted(owner),
+                    culprit_model::engine_access::EngineAccess::admitted(owner),
                     crate::CheckEngines::Admitted(&roster).plans(),
                 )
                 .unwrap()
@@ -1520,7 +1541,7 @@ fn alter_examples_preserve_statement_tokens_independently_of_the_diagnostic_matc
             crate::analysis::lint_sql_in(
                 snapshot,
                 &format!(r#"ALTER TABLE "select"."order" {clause};"#),
-                crate::EngineAccess::admitted(owner),
+                culprit_model::engine_access::EngineAccess::admitted(owner),
                 crate::CheckEngines::Admitted(&roster).plans(),
             )
             .unwrap()
@@ -1539,7 +1560,7 @@ fn alter_examples_preserve_statement_tokens_independently_of_the_diagnostic_matc
         crate::analysis::lint_sql_in(
             snapshot,
             sql,
-            crate::EngineAccess::admitted(owner),
+            culprit_model::engine_access::EngineAccess::admitted(owner),
             crate::CheckEngines::Admitted(&roster).plans(),
         )
         .unwrap()
@@ -1563,7 +1584,7 @@ fn scripts_keep_unqualified_vacuum_and_mysql_drop_bound_at_runtime() {
             crate::analysis::apply_sql_fixes_in(
                 snapshot,
                 sql,
-                crate::EngineAccess::admitted(owner),
+                culprit_model::engine_access::EngineAccess::admitted(owner),
                 crate::CheckEngines::Admitted(&roster).plans(),
             )
             .unwrap()
@@ -1578,7 +1599,7 @@ fn scripts_keep_unqualified_vacuum_and_mysql_drop_bound_at_runtime() {
         crate::analysis::apply_sql_fixes_in(
             snapshot,
             fk,
-            crate::EngineAccess::admitted(owner),
+            culprit_model::engine_access::EngineAccess::admitted(owner),
             crate::CheckEngines::Admitted(&roster).plans(),
         )
         .unwrap()
@@ -1590,7 +1611,7 @@ fn scripts_keep_unqualified_vacuum_and_mysql_drop_bound_at_runtime() {
     snapshot.tables.truncate(1);
     snapshot.indexes.truncate(1);
     snapshot.indexes[0].name = "idx".into();
-    snapshot.server.engine = crate::engine_ids::MYSQL;
+    snapshot.server.engine = culprit_portable_roster::engine_ids::MYSQL;
     let sql = "USE east; DROP INDEX idx ON orders;";
     let replacement = "ALTER TABLE orders DROP INDEX idx, ALGORITHM=INPLACE, LOCK=NONE;";
     assert_lint_rewrite(&snapshot, sql, Some(replacement));
@@ -1603,7 +1624,7 @@ fn scripts_keep_unqualified_vacuum_and_mysql_drop_bound_at_runtime() {
             crate::analysis::apply_sql_fixes_in(
                 snapshot,
                 sql,
-                crate::EngineAccess::admitted(owner),
+                culprit_model::engine_access::EngineAccess::admitted(owner),
                 crate::CheckEngines::Admitted(&roster).plans(),
             )
             .unwrap()
@@ -1650,7 +1671,7 @@ fn mssql_index_with_storage_placement_has_no_edit() {
 #[test]
 fn sqlite_fk_index_preserves_the_authors_schema_and_table_tokens() {
     let mut snapshot = lint_target_snapshot("main", "Orders");
-    snapshot.server.engine = crate::engine_ids::SQLITE;
+    snapshot.server.engine = culprit_portable_roster::engine_ids::SQLITE;
     for (source, prefix) in [
         ("main.[Orders]", "main."),
         ("[Orders]", ""),
@@ -1666,7 +1687,7 @@ fn sqlite_fk_index_preserves_the_authors_schema_and_table_tokens() {
             crate::analysis::apply_sql_fixes_in(
                 snapshot,
                 &sql,
-                crate::EngineAccess::admitted(owner),
+                culprit_model::engine_access::EngineAccess::admitted(owner),
                 crate::CheckEngines::Admitted(&roster).plans(),
             )
             .unwrap()
@@ -1685,7 +1706,7 @@ fn sqlite_fk_index_preserves_the_authors_schema_and_table_tokens() {
 fn rewrites_require_the_complete_supported_shape() {
     let postgres = index_targets();
     let mut mysql = postgres.clone();
-    mysql.server.engine = crate::engine_ids::MYSQL;
+    mysql.server.engine = culprit_portable_roster::engine_ids::MYSQL;
 
     for (snapshot, plain, expected, extra) in [
         (&postgres, "VACUUM FULL west.orders;", "VACUUM (ANALYZE) west.orders;", "VACUUM (FULL, VERBOSE) west.orders;"),
@@ -1742,7 +1763,7 @@ fn rewrites_require_the_complete_supported_shape() {
                 crate::analysis::apply_sql_fixes_in(
                     snapshot,
                     plain,
-                    crate::EngineAccess::admitted(owner),
+                    culprit_model::engine_access::EngineAccess::admitted(owner),
                     crate::CheckEngines::Admitted(&roster).plans(),
                 )
                 .unwrap()
@@ -1773,7 +1794,7 @@ fn executable_mysql_comments_cannot_authorize_an_edit() {
     snapshot.tables.truncate(1);
     snapshot.indexes.truncate(1);
     snapshot.indexes[0].name = "idx".into();
-    snapshot.server.engine = crate::engine_ids::MYSQL;
+    snapshot.server.engine = culprit_portable_roster::engine_ids::MYSQL;
     for statement in [
         "ALTER TABLE {comment} orders ADD FOREIGN KEY (parent_id) REFERENCES parent (id);",
         "DROP INDEX idx ON {comment} orders;",
@@ -1806,7 +1827,7 @@ fn executable_mysql_comments_cannot_authorize_an_edit() {
             crate::analysis::apply_sql_fixes_in(
                 snapshot,
                 sql,
-                crate::EngineAccess::admitted(owner),
+                culprit_model::engine_access::EngineAccess::admitted(owner),
                 crate::CheckEngines::Admitted(&roster).plans(),
             )
             .unwrap()
@@ -1825,7 +1846,7 @@ fn executable_mysql_comments_cannot_authorize_an_edit() {
             crate::analysis::apply_sql_fixes_in(
                 snapshot,
                 sql,
-                crate::EngineAccess::admitted(owner),
+                culprit_model::engine_access::EngineAccess::admitted(owner),
                 crate::CheckEngines::Admitted(&roster).plans(),
             )
             .unwrap()
@@ -1844,7 +1865,7 @@ fn executable_mysql_comments_cannot_authorize_an_edit() {
             crate::analysis::apply_sql_fixes_in(
                 snapshot,
                 sql,
-                crate::EngineAccess::admitted(owner),
+                culprit_model::engine_access::EngineAccess::admitted(owner),
                 crate::CheckEngines::Admitted(&roster).plans(),
             )
             .unwrap()
@@ -1870,7 +1891,7 @@ fn alter_examples_share_the_full_source_target_span() {
                 crate::analysis::lint_sql_in(
                     snapshot,
                     &format!("ALTER TABLE {target} ADD COLUMN marker integer, {clause};"),
-                    crate::EngineAccess::admitted(owner),
+                    culprit_model::engine_access::EngineAccess::admitted(owner),
                     crate::CheckEngines::Admitted(&roster).plans(),
                 )
                 .unwrap()
@@ -1892,7 +1913,7 @@ fn alter_examples_share_the_full_source_target_span() {
             crate::analysis::lint_sql_in(
                 snapshot,
                 sql,
-                crate::EngineAccess::admitted(owner),
+                culprit_model::engine_access::EngineAccess::admitted(owner),
                 crate::CheckEngines::Admitted(&roster).plans(),
             )
             .unwrap()
@@ -1906,7 +1927,7 @@ fn alter_examples_share_the_full_source_target_span() {
 #[test]
 fn sqlite_unqualified_fk_index_requires_the_main_schema() {
     let mut snapshot = lint_target_snapshot("east", "orders");
-    snapshot.server.engine = crate::engine_ids::SQLITE;
+    snapshot.server.engine = culprit_portable_roster::engine_ids::SQLITE;
     let bare = "ALTER TABLE orders ADD FOREIGN KEY (CustomerId) REFERENCES parent (id);";
     assert_lint_rewrite(&snapshot, bare, None);
     let qualified = "ALTER TABLE east.orders ADD FOREIGN KEY (CustomerId) REFERENCES parent (id);";
@@ -1917,7 +1938,7 @@ fn sqlite_unqualified_fk_index_requires_the_main_schema() {
         crate::analysis::apply_sql_fixes_in(
             snapshot,
             qualified,
-            crate::EngineAccess::admitted(owner),
+            culprit_model::engine_access::EngineAccess::admitted(owner),
             crate::CheckEngines::Admitted(&roster).plans(),
         )
         .unwrap()
@@ -1945,7 +1966,7 @@ fn corrected_literal_boundaries_keep_the_vacuum_finding_without_an_edit() {
             crate::analysis::lint_sql_in(
                 snapshot,
                 sql,
-                crate::EngineAccess::admitted(owner),
+                culprit_model::engine_access::EngineAccess::admitted(owner),
                 crate::CheckEngines::Admitted(&roster).plans(),
             )
             .unwrap()
@@ -1966,7 +1987,7 @@ fn corrected_literal_boundaries_keep_the_vacuum_finding_without_an_edit() {
             crate::analysis::apply_sql_fixes_in(
                 snapshot,
                 sql,
-                crate::EngineAccess::admitted(owner),
+                culprit_model::engine_access::EngineAccess::admitted(owner),
                 crate::CheckEngines::Admitted(&roster).plans(),
             )
             .unwrap()
@@ -1978,7 +1999,7 @@ fn corrected_literal_boundaries_keep_the_vacuum_finding_without_an_edit() {
 #[test]
 fn mysql_lint_edits_require_agreement_in_every_quoting_mode() {
     let mut snapshot = lint_target_snapshot("public", "orders");
-    snapshot.server.engine = crate::engine_ids::MYSQL;
+    snapshot.server.engine = culprit_portable_roster::engine_ids::MYSQL;
     let foreign_key = "ALTER TABLE orders ADD FOREIGN KEY (ParentId) REFERENCES parent (id);";
     for sql in [
         format!(r"SET sql_mode='NO_BACKSLASH_ESCAPES'; SELECT 'C:\' # ignored'; {foreign_key}"),
@@ -1993,7 +2014,7 @@ fn mysql_lint_edits_require_agreement_in_every_quoting_mode() {
             crate::analysis::lint_sql_in(
                 snapshot,
                 &sql,
-                crate::EngineAccess::admitted(owner),
+                culprit_model::engine_access::EngineAccess::admitted(owner),
                 crate::CheckEngines::Admitted(&roster).plans(),
             )
             .unwrap()
@@ -2005,7 +2026,7 @@ fn mysql_lint_edits_require_agreement_in_every_quoting_mode() {
 #[test]
 fn literal_carriage_returns_withhold_edits_and_crlf_does_not() {
     let mut mysql = lint_target_snapshot("public", "orders");
-    mysql.server.engine = crate::engine_ids::MYSQL;
+    mysql.server.engine = culprit_portable_roster::engine_ids::MYSQL;
     let foreign_key = "ALTER TABLE orders ADD FOREIGN KEY (ParentId) REFERENCES parent (id);";
     for comment in ["# hold;", "-- hold;"] {
         let bare = format!("{comment}\r{foreign_key}");
@@ -2018,7 +2039,7 @@ fn literal_carriage_returns_withhold_edits_and_crlf_does_not() {
                 crate::analysis::lint_sql_in(
                     snapshot,
                     &bare,
-                    crate::EngineAccess::admitted(owner),
+                    culprit_model::engine_access::EngineAccess::admitted(owner),
                     crate::CheckEngines::Admitted(&roster).plans(),
                 )
                 .unwrap()
@@ -2034,7 +2055,7 @@ fn literal_carriage_returns_withhold_edits_and_crlf_does_not() {
                 crate::analysis::apply_sql_fixes_in(
                     snapshot,
                     &bare,
-                    crate::EngineAccess::admitted(owner),
+                    culprit_model::engine_access::EngineAccess::admitted(owner),
                     crate::CheckEngines::Admitted(&roster).plans(),
                 )
                 .unwrap()
@@ -2050,7 +2071,7 @@ fn literal_carriage_returns_withhold_edits_and_crlf_does_not() {
             crate::analysis::lint_sql_in(
                 snapshot,
                 &crlf,
-                crate::EngineAccess::admitted(owner),
+                culprit_model::engine_access::EngineAccess::admitted(owner),
                 crate::CheckEngines::Admitted(&roster).plans(),
             )
             .unwrap()
@@ -2065,7 +2086,7 @@ fn literal_carriage_returns_withhold_edits_and_crlf_does_not() {
             crate::analysis::apply_sql_fixes_in(
                 snapshot,
                 &crlf,
-                crate::EngineAccess::admitted(owner),
+                culprit_model::engine_access::EngineAccess::admitted(owner),
                 crate::CheckEngines::Admitted(&roster).plans(),
             )
             .unwrap()
@@ -2085,7 +2106,7 @@ fn literal_carriage_returns_withhold_edits_and_crlf_does_not() {
         crate::analysis::lint_sql_in(
             snapshot,
             bare,
-            crate::EngineAccess::admitted(owner),
+            culprit_model::engine_access::EngineAccess::admitted(owner),
             crate::CheckEngines::Admitted(&roster).plans(),
         )
         .unwrap()
@@ -2096,7 +2117,7 @@ fn literal_carriage_returns_withhold_edits_and_crlf_does_not() {
 #[test]
 fn trailing_mysql_hash_comment_keeps_its_semicolon() {
     let mut snapshot = index_targets();
-    snapshot.server.engine = crate::engine_ids::MYSQL;
+    snapshot.server.engine = culprit_portable_roster::engine_ids::MYSQL;
     snapshot.tables.truncate(1);
     snapshot.indexes.truncate(1);
     snapshot.indexes[0].name = "idx#1".into();
@@ -2112,7 +2133,7 @@ fn trailing_mysql_hash_comment_keeps_its_semicolon() {
             crate::analysis::apply_sql_fixes_in(
                 snapshot,
                 sql,
-                crate::EngineAccess::admitted(owner),
+                culprit_model::engine_access::EngineAccess::admitted(owner),
                 crate::CheckEngines::Admitted(&roster).plans(),
             )
             .unwrap()
@@ -2124,7 +2145,7 @@ fn trailing_mysql_hash_comment_keeps_its_semicolon() {
 #[test]
 fn mysql_hash_comments_cannot_supply_lint_statements() {
     let mut snapshot = index_targets();
-    snapshot.server.engine = crate::engine_ids::MYSQL;
+    snapshot.server.engine = culprit_portable_roster::engine_ids::MYSQL;
     snapshot.tables.truncate(1);
     snapshot.indexes.truncate(1);
     snapshot.indexes[0].name = "idx".into();
@@ -2141,7 +2162,7 @@ fn mysql_hash_comments_cannot_supply_lint_statements() {
                 crate::analysis::lint_sql_in(
                     snapshot,
                     &sql,
-                    crate::EngineAccess::admitted(owner),
+                    culprit_model::engine_access::EngineAccess::admitted(owner),
                     crate::CheckEngines::Admitted(&roster).plans(),
                 )
                 .unwrap()
@@ -2158,7 +2179,7 @@ fn mysql_hash_comments_cannot_supply_lint_statements() {
                 crate::analysis::apply_sql_fixes_in(
                     snapshot,
                     &sql,
-                    crate::EngineAccess::admitted(owner),
+                    culprit_model::engine_access::EngineAccess::admitted(owner),
                     crate::CheckEngines::Admitted(&roster).plans(),
                 )
                 .unwrap()
@@ -2174,7 +2195,7 @@ fn mysql_hash_comments_cannot_supply_lint_statements() {
         crate::analysis::lint_sql_in(
             snapshot,
             &active,
-            crate::EngineAccess::admitted(owner),
+            culprit_model::engine_access::EngineAccess::admitted(owner),
             crate::CheckEngines::Admitted(&roster).plans(),
         )
         .unwrap()
@@ -2198,7 +2219,7 @@ fn mysql_hash_comments_cannot_supply_lint_statements() {
                 crate::analysis::apply_sql_fixes_in(
                     snapshot,
                     sql,
-                    crate::EngineAccess::admitted(owner),
+                    culprit_model::engine_access::EngineAccess::admitted(owner),
                     crate::CheckEngines::Admitted(&roster).plans(),
                 )
                 .unwrap()
@@ -2207,7 +2228,7 @@ fn mysql_hash_comments_cannot_supply_lint_statements() {
         );
     }
     let mut clickhouse = snapshot.clone();
-    clickhouse.server.engine = crate::engine_ids::CLICKHOUSE;
+    clickhouse.server.engine = culprit_portable_roster::engine_ids::CLICKHOUSE;
     let invalid_hash = "DROP INDEX idx ON orders#keep this text";
     assert_eq!(
         {
@@ -2218,7 +2239,7 @@ fn mysql_hash_comments_cannot_supply_lint_statements() {
             crate::analysis::apply_sql_fixes_in(
                 snapshot,
                 invalid_hash,
-                crate::EngineAccess::admitted(owner),
+                culprit_model::engine_access::EngineAccess::admitted(owner),
                 crate::CheckEngines::Admitted(&roster).plans(),
             )
             .unwrap()
@@ -2235,7 +2256,7 @@ fn mysql_hash_comments_cannot_supply_lint_statements() {
             crate::analysis::apply_sql_fixes_in(
                 snapshot,
                 bare_cr,
-                crate::EngineAccess::admitted(owner),
+                culprit_model::engine_access::EngineAccess::admitted(owner),
                 crate::CheckEngines::Admitted(&roster).plans(),
             )
             .unwrap()
@@ -2254,7 +2275,7 @@ fn mysql_hash_comments_cannot_supply_lint_statements() {
             crate::analysis::lint_sql_in(
                 snapshot,
                 &hidden,
-                crate::EngineAccess::admitted(owner),
+                culprit_model::engine_access::EngineAccess::admitted(owner),
                 crate::CheckEngines::Admitted(&roster).plans(),
             )
             .unwrap()
@@ -2270,7 +2291,7 @@ fn mysql_hash_comments_cannot_supply_lint_statements() {
             crate::analysis::apply_sql_fixes_in(
                 snapshot,
                 &hidden,
-                crate::EngineAccess::admitted(owner),
+                culprit_model::engine_access::EngineAccess::admitted(owner),
                 crate::CheckEngines::Admitted(&roster).plans(),
             )
             .unwrap()
@@ -2285,7 +2306,7 @@ fn mysql_hash_comments_cannot_supply_lint_statements() {
         crate::analysis::lint_sql_in(
             snapshot,
             &active,
-            crate::EngineAccess::admitted(owner),
+            culprit_model::engine_access::EngineAccess::admitted(owner),
             crate::CheckEngines::Admitted(&roster).plans(),
         )
         .unwrap()
@@ -2307,7 +2328,7 @@ fn mysql_hash_comments_cannot_supply_lint_statements() {
                 crate::analysis::apply_sql_fixes_in(
                     snapshot,
                     &source,
-                    crate::EngineAccess::admitted(owner),
+                    culprit_model::engine_access::EngineAccess::admitted(owner),
                     crate::CheckEngines::Admitted(&roster).plans(),
                 )
                 .unwrap()
@@ -2326,7 +2347,7 @@ fn mysql_hash_comments_cannot_supply_lint_statements() {
             crate::analysis::apply_sql_fixes_in(
                 snapshot,
                 &source,
-                crate::EngineAccess::admitted(owner),
+                culprit_model::engine_access::EngineAccess::admitted(owner),
                 crate::CheckEngines::Admitted(&roster).plans(),
             )
             .unwrap()
@@ -2343,7 +2364,7 @@ fn postgres_array_brackets_neither_hide_nor_invent_statement_boundaries() {
         crate::analysis::lint_sql_in(
             snapshot,
             sql,
-            crate::EngineAccess::admitted(owner),
+            culprit_model::engine_access::EngineAccess::admitted(owner),
             crate::CheckEngines::Admitted(&roster).plans(),
         )
         .unwrap()
@@ -2354,7 +2375,7 @@ fn postgres_array_brackets_neither_hide_nor_invent_statement_boundaries() {
         crate::analysis::apply_sql_fixes_in(
             snapshot,
             sql,
-            crate::EngineAccess::admitted(owner),
+            culprit_model::engine_access::EngineAccess::admitted(owner),
             crate::CheckEngines::Admitted(&roster).plans(),
         )
         .unwrap()
@@ -2387,7 +2408,7 @@ fn postgres_array_boundaries_cannot_supply_editable_statements() {
         crate::analysis::lint_sql_in(
             snapshot,
             sql,
-            crate::EngineAccess::admitted(owner),
+            culprit_model::engine_access::EngineAccess::admitted(owner),
             crate::CheckEngines::Admitted(&roster).plans(),
         )
         .unwrap()
@@ -2398,7 +2419,7 @@ fn postgres_array_boundaries_cannot_supply_editable_statements() {
         crate::analysis::apply_sql_fixes_in(
             snapshot,
             sql,
-            crate::EngineAccess::admitted(owner),
+            culprit_model::engine_access::EngineAccess::admitted(owner),
             crate::CheckEngines::Admitted(&roster).plans(),
         )
         .unwrap()
@@ -2423,7 +2444,7 @@ fn postgres_array_boundaries_cannot_supply_editable_statements() {
         assert_no_edit(&snapshot, sql);
     }
     let mut yugabyte_array = lint_target_snapshot("main", "orders");
-    yugabyte_array.server.engine = crate::engine_ids::YUGABYTE;
+    yugabyte_array.server.engine = culprit_portable_roster::engine_ids::YUGABYTE;
     for sql in [
         r"SELECT ARRAY['C:\'];still inside']; ALTER TABLE orders ADD FOREIGN KEY (ParentId) REFERENCES parent (id);",
         r"SELECT ARRAY['C:\']; ALTER TABLE orders ADD FOREIGN KEY (ParentId) REFERENCES parent (id); still inside'];",
@@ -2435,7 +2456,7 @@ fn postgres_array_boundaries_cannot_supply_editable_statements() {
     //     never supply an automatic edit (even when semicolons happen to align across modes).
     let main_orders = lint_target_snapshot("main", "orders");
     let mut mysql = main_orders.clone();
-    mysql.server.engine = crate::engine_ids::MYSQL;
+    mysql.server.engine = culprit_portable_roster::engine_ids::MYSQL;
     for sql in [r"SELECT 'C:\'; VACUUM FULL orders; SELECT '';", r"SELECT 'a\'', 'b\''; VACUUM FULL orders;"] {
         let findings = lint_in(&snapshot, sql);
         assert_eq!(findings.len(), 1, "{sql}");
@@ -2466,7 +2487,7 @@ fn postgres_array_boundaries_cannot_supply_editable_statements() {
     // 2c. On engines where `[...]` is a quoted identifier, text inside brackets never becomes a
     //     statement and trailing unclosed strings still suppress edits across the script.
     let mut sqlite = main_orders.clone();
-    sqlite.server.engine = crate::engine_ids::SQLITE;
+    sqlite.server.engine = culprit_portable_roster::engine_ids::SQLITE;
     let mut mssql: Snapshot = serde_json::from_str(include_str!("../../../../../../fixtures/mssql-demo.json")).unwrap();
     mssql.tables = main_orders.tables.clone();
     let foreign_key = "ALTER TABLE orders ADD FOREIGN KEY (ParentId) REFERENCES parent (id);";
@@ -2494,7 +2515,7 @@ fn postgres_array_boundaries_cannot_supply_editable_statements() {
     // 2d. A fixable statement appearing only inside a string, comment, or quoted identifier
     //     never produces findings or edits on any engine that has a rewrite rule.
     let mut yugabyte = main_orders.clone();
-    yugabyte.server.engine = crate::engine_ids::YUGABYTE;
+    yugabyte.server.engine = culprit_portable_roster::engine_ids::YUGABYTE;
     for (eng_snap, fixable, open_q, close_q) in [
         (&main_orders, "VACUUM FULL orders;", "\"", "\""),
         (&yugabyte, foreign_key, "\"", "\""),
@@ -2524,7 +2545,7 @@ fn ambiguous_double_quotes_refuse_edits_on_sql_server_and_mysql() {
         crate::analysis::lint_sql_in(
             snapshot,
             sql,
-            crate::EngineAccess::admitted(owner),
+            culprit_model::engine_access::EngineAccess::admitted(owner),
             crate::CheckEngines::Admitted(&roster).plans(),
         )
         .unwrap()
@@ -2535,7 +2556,7 @@ fn ambiguous_double_quotes_refuse_edits_on_sql_server_and_mysql() {
         crate::analysis::apply_sql_fixes_in(
             snapshot,
             sql,
-            crate::EngineAccess::admitted(owner),
+            culprit_model::engine_access::EngineAccess::admitted(owner),
             crate::CheckEngines::Admitted(&roster).plans(),
         )
         .unwrap()
@@ -2543,7 +2564,7 @@ fn ambiguous_double_quotes_refuse_edits_on_sql_server_and_mysql() {
 
     let main_orders = lint_target_snapshot("main", "orders");
     let mut mysql = main_orders.clone();
-    mysql.server.engine = crate::engine_ids::MYSQL;
+    mysql.server.engine = culprit_portable_roster::engine_ids::MYSQL;
     let mut mssql: Snapshot = serde_json::from_str(include_str!("../../../../../../fixtures/mssql-demo.json")).unwrap();
     mssql.tables = main_orders.tables.clone();
 
@@ -2568,11 +2589,11 @@ fn ambiguous_double_quotes_refuse_edits_on_sql_server_and_mysql() {
 fn core_boundaries_allow_edits_for_ordinary_scripts() {
     let postgres = lint_target_snapshot("main", "orders");
     let mut yugabyte = postgres.clone();
-    yugabyte.server.engine = crate::engine_ids::YUGABYTE;
+    yugabyte.server.engine = culprit_portable_roster::engine_ids::YUGABYTE;
     let mut mysql = postgres.clone();
-    mysql.server.engine = crate::engine_ids::MYSQL;
+    mysql.server.engine = culprit_portable_roster::engine_ids::MYSQL;
     let mut sqlite = postgres.clone();
-    sqlite.server.engine = crate::engine_ids::SQLITE;
+    sqlite.server.engine = culprit_portable_roster::engine_ids::SQLITE;
     let mut mssql: Snapshot = serde_json::from_str(include_str!("../../../../../../fixtures/mssql-demo.json")).unwrap();
     mssql.tables = postgres.tables.clone();
 
@@ -2593,7 +2614,7 @@ fn core_boundaries_allow_edits_for_ordinary_scripts() {
             crate::analysis::lint_sql_in(
                 snapshot,
                 &sql,
-                crate::EngineAccess::admitted(owner),
+                culprit_model::engine_access::EngineAccess::admitted(owner),
                 crate::CheckEngines::Admitted(&roster).plans(),
             )
             .unwrap()
@@ -2609,7 +2630,7 @@ fn core_boundaries_allow_edits_for_ordinary_scripts() {
             crate::analysis::apply_sql_fixes_in(
                 snapshot,
                 &sql,
-                crate::EngineAccess::admitted(owner),
+                culprit_model::engine_access::EngineAccess::admitted(owner),
                 crate::CheckEngines::Admitted(&roster).plans(),
             )
             .unwrap()
@@ -2622,7 +2643,7 @@ fn core_boundaries_allow_edits_for_ordinary_scripts() {
 
     // ClickHouse has no automatic SQL for these rules. Its advice still names the established table.
     let mut clickhouse = postgres;
-    clickhouse.server.engine = crate::engine_ids::CLICKHOUSE;
+    clickhouse.server.engine = culprit_portable_roster::engine_ids::CLICKHOUSE;
     let sql = "SELECT 1; /* leading */ ALTER TABLE orders ADD COLUMN stamp UInt32 DEFAULT rand(); -- trailing";
     assert_lint_rewrite(&clickhouse, sql, None);
     let findings = {
@@ -2632,7 +2653,7 @@ fn core_boundaries_allow_edits_for_ordinary_scripts() {
         crate::analysis::lint_sql_in(
             snapshot,
             sql,
-            crate::EngineAccess::admitted(owner),
+            culprit_model::engine_access::EngineAccess::admitted(owner),
             crate::CheckEngines::Admitted(&roster).plans(),
         )
         .unwrap()
@@ -2660,7 +2681,7 @@ fn alter_examples_reject_a_partial_unicode_delimited_target() {
             crate::analysis::lint_sql_in(
                 snapshot,
                 &sql,
-                crate::EngineAccess::admitted(owner),
+                culprit_model::engine_access::EngineAccess::admitted(owner),
                 crate::CheckEngines::Admitted(&roster).plans(),
             )
             .unwrap()
@@ -2675,7 +2696,7 @@ fn alter_examples_reject_a_partial_unicode_delimited_target() {
 #[test]
 fn lint_declines_opaque_table_names() {
     let mut snapshot = lint_target_snapshot("sample", "“a//b”");
-    snapshot.server.engine = crate::engine_ids::CLICKHOUSE;
+    snapshot.server.engine = culprit_portable_roster::engine_ids::CLICKHOUSE;
     let mut table = snapshot.tables[0].clone();
     table.name = "a//b".into();
     snapshot.tables.push(table.clone());
@@ -2685,12 +2706,15 @@ fn lint_declines_opaque_table_names() {
     let opaque = ["TRUNCATE TABLE “a//b”", "TRUNCATE TABLE sample.“a//b”", r#"TRUNCATE TABLE “sample”."a//b""#];
     let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
     let owner = roster.require(&snapshot.server.engine).unwrap();
-    let engine = crate::EngineAccess::admitted(owner);
+    let engine = culprit_model::engine_access::EngineAccess::admitted(owner);
     let plans = crate::CheckEngines::Admitted(&roster).plans();
     let limited = |sql: &str| {
         let outcome = super::lint_sql_outcome_in(&snapshot, sql, engine, plans).unwrap();
         assert_eq!(outcome.limitations, [super::SqlLintLimitation::OpaqueIdentifier]);
-        assert_eq!(super::lint_sql_in(&snapshot, sql, engine, plans).unwrap_err().code, crate::ErrorCode::InvalidInput);
+        assert_eq!(
+            super::lint_sql_in(&snapshot, sql, engine, plans).unwrap_err().code,
+            culprit_model::error::ErrorCode::InvalidInput
+        );
         assert_eq!(super::apply_sql_fixes_in(&snapshot, sql, engine, plans).unwrap(), (sql.to_owned(), 0));
         outcome.findings
     };
@@ -2706,9 +2730,84 @@ fn lint_declines_opaque_table_names() {
 }
 
 #[test]
+fn plan_free_workload_requires_an_identifiable_relation() {
+    use culprit_check_kit::sql_lint::SqlLintWorkload;
+    use culprit_portable_roster::engine_ids;
+
+    let roster = culprit_portable_roster::builtin_roster();
+    let mut snapshot = lint_target_snapshot("sample", "records");
+    snapshot.server.database = "db".into();
+    let references = |snapshot: &mut Snapshot, engine, sql: &str| {
+        snapshot.server.engine = engine;
+        let queries = &mut snapshot.workload.as_mut().unwrap().queries;
+        queries.truncate(1);
+        let query = &mut queries[0];
+        query.text = sql.into();
+        query.plan = None;
+        query.last_seen = None;
+        query.executions = 10.0;
+
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        let profile = super::EngineAccess::admitted(owner).profile();
+        let plans = crate::CheckEngines::Admitted(&roster).plans();
+        let workload = super::SnapshotWorkload { snapshot, profile, plans: Some(plans) };
+        let count = workload.active_queries_touching("sample", "records", None).len();
+        assert_eq!(
+            count,
+            crate::analysis::support::check_queries_touching(
+                snapshot,
+                "sample",
+                "records",
+                profile.grammar(),
+                Some(plans)
+            )
+            .count(),
+            "{sql}"
+        );
+        count
+    };
+
+    for sql in [
+        "SELECT records FROM another",
+        "SELECT 'records' FROM another",
+        "SELECT * FROM another /* FROM sample.records */",
+        "SELECT * FROM other.records",
+        "SELECT * FROM foreign_db.sample.records",
+        "SELECT * FROM elsewhere.db.sample.records",
+        r#"SELECT * FROM sample."Records""#,
+        "WITH records AS (SELECT * FROM other) SELECT * FROM records",
+        r#"WITH first AS (SELECT 1), "records"(id) AS MATERIALIZED (SELECT 2) SELECT * FROM records"#,
+        "SELECT * FROM sample.records_archive",
+        r#"SELECT * FROM "sample.records""#,
+        "SELECT * FROM records()",
+    ] {
+        assert_eq!(references(&mut snapshot, engine_ids::POSTGRES, sql), 0, "{sql}");
+    }
+    for (engine, sql) in [
+        (engine_ids::POSTGRES, "SELECT id FROM records"),
+        (engine_ids::POSTGRES, "WITH records AS (SELECT * FROM sample.records) SELECT * FROM records"),
+        (engine_ids::POSTGRES, "WITH records AS (SELECT 1) SELECT * FROM records; SELECT * FROM records"),
+        (engine_ids::POSTGRES, r#"SELECT * FROM (SELECT * FROM "sample"."records") t"#),
+        (engine_ids::YUGABYTE, "WITH r AS (SELECT * FROM ONLY sample.records) SELECT * FROM r"),
+        (engine_ids::MYSQL, "SELECT * FROM other JOIN `sample` . `records` r ON r.id=other.id"),
+        (engine_ids::CLICKHOUSE, "SELECT * FROM sample.records"),
+        (engine_ids::MSSQL, "UPDATE [db].[sample].[records] SET [a] = 2"),
+        (engine_ids::SQLITE, "INSERT INTO sample.records (id) VALUES (10)"),
+    ] {
+        assert_eq!(references(&mut snapshot, engine, sql), 1, "{sql}");
+    }
+
+    let mut other = snapshot.tables[0].clone();
+    other.schema = "other".into();
+    snapshot.tables.push(other);
+    assert_eq!(references(&mut snapshot, engine_ids::POSTGRES, "SELECT * FROM records"), 0);
+    assert_eq!(references(&mut snapshot, engine_ids::POSTGRES, "SELECT * FROM sample.records"), 1);
+}
+
+#[test]
 fn lint_workload_matching_ignores_opaque_names() {
     let mut snapshot = lint_target_snapshot("sample", "records");
-    snapshot.server.engine = crate::engine_ids::CLICKHOUSE;
+    snapshot.server.engine = culprit_portable_roster::engine_ids::CLICKHOUSE;
     let queries = &mut snapshot.workload.as_mut().unwrap().queries;
     queries.truncate(1);
     queries[0].plan = None;
@@ -2723,7 +2822,7 @@ fn lint_workload_matching_ignores_opaque_names() {
         crate::analysis::lint_sql_in(
             snapshot,
             script,
-            crate::EngineAccess::admitted(owner),
+            culprit_model::engine_access::EngineAccess::admitted(owner),
             crate::CheckEngines::Admitted(&roster).plans(),
         )
         .unwrap()
@@ -2746,7 +2845,7 @@ fn lint_workload_matching_ignores_opaque_names() {
             crate::analysis::lint_sql_in(
                 snapshot,
                 r#"DROP TABLE "“a//b”""#,
-                crate::EngineAccess::admitted(owner),
+                culprit_model::engine_access::EngineAccess::admitted(owner),
                 crate::CheckEngines::Admitted(&roster).plans(),
             )
             .unwrap()
@@ -2756,10 +2855,10 @@ fn lint_workload_matching_ignores_opaque_names() {
     for sql in ["INSERT INTO sample.“a//b” VALUES (1)", "INSERT INTO sample . “a//b” VALUES (1)"] {
         assert_eq!(
             {
-                let engine_id = crate::engine_ids::CLICKHOUSE;
+                let engine_id = culprit_portable_roster::engine_ids::CLICKHOUSE;
                 let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
                 let owner = roster.require(&engine_id).unwrap();
-                crate::analysis::support::write_target_in(sql, owner.grammar())
+                culprit_check_kit::statement_handle::write_target_in(sql, owner.grammar())
             },
             None,
             "{sql}"
@@ -2767,10 +2866,10 @@ fn lint_workload_matching_ignores_opaque_names() {
     }
     assert_eq!(
         {
-            let engine_id = crate::engine_ids::CLICKHOUSE;
+            let engine_id = culprit_portable_roster::engine_ids::CLICKHOUSE;
             let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
             let owner = roster.require(&engine_id).unwrap();
-            crate::analysis::support::write_target_in(
+            culprit_check_kit::statement_handle::write_target_in(
                 "INSERT INTO sample.records SELECT “a//b” FROM other",
                 owner.grammar(),
             )
@@ -2782,10 +2881,10 @@ fn lint_workload_matching_ignores_opaque_names() {
 #[test]
 fn native_quote_forms_do_not_truncate_diagnostic_spans() {
     for (engine, sql) in [
-        (crate::engine_ids::CLICKHOUSE, "SELECT 1 AS “a//b”, 2; SELECT 3"),
-        (crate::engine_ids::CLICKHOUSE, "SELECT $1$a# b$1$, 2; SELECT 3"),
-        (crate::engine_ids::SQLITE, "SELECT $arg(--note), 2; SELECT 3"),
-        (crate::engine_ids::POSTGRES, "SELECT E'a' -- note\n'b\\' -- sample', 2; SELECT 3"),
+        (culprit_portable_roster::engine_ids::CLICKHOUSE, "SELECT 1 AS “a//b”, 2; SELECT 3"),
+        (culprit_portable_roster::engine_ids::CLICKHOUSE, "SELECT $1$a# b$1$, 2; SELECT 3"),
+        (culprit_portable_roster::engine_ids::SQLITE, "SELECT $arg(--note), 2; SELECT 3"),
+        (culprit_portable_roster::engine_ids::POSTGRES, "SELECT E'a' -- note\n'b\\' -- sample', 2; SELECT 3"),
     ] {
         let spans = super::lex::split_statement_spans(sql, {
             let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine)).unwrap();
@@ -2802,7 +2901,7 @@ fn native_quote_forms_do_not_truncate_diagnostic_spans() {
     let sql = format!("{routine}; SELECT 3");
     assert_eq!(
         super::lex::split_statements(&sql, {
-            let engine_id = crate::engine_ids::MYSQL;
+            let engine_id = culprit_portable_roster::engine_ids::MYSQL;
             let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
             let owner = roster.require(&engine_id).unwrap();
             owner.grammar()
@@ -2818,7 +2917,7 @@ fn slash_comments_keep_quotes_out_of_diagnostic_spans() {
     let sql = "SELECT 1 // note 'sample\n+ 2;\nSELECT 3";
     assert_eq!(
         split_statements(sql, {
-            let engine_id = crate::engine_ids::CLICKHOUSE;
+            let engine_id = culprit_portable_roster::engine_ids::CLICKHOUSE;
             let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
             let owner = roster.require(&engine_id).unwrap();
             owner.grammar()
@@ -2827,7 +2926,7 @@ fn slash_comments_keep_quotes_out_of_diagnostic_spans() {
     );
     assert_eq!(
         split_statements(sql, {
-            let engine_id = crate::engine_ids::POSTGRES;
+            let engine_id = culprit_portable_roster::engine_ids::POSTGRES;
             let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
             let owner = roster.require(&engine_id).unwrap();
             owner.grammar()
@@ -2841,7 +2940,11 @@ fn bare_cr_does_not_end_lf_only_comments() {
     use super::lex::split_statements;
 
     let sql = "SELECT 1 -- note\r'sample\n+ 2;\nSELECT 3";
-    for engine in [crate::engine_ids::CLICKHOUSE, crate::engine_ids::MYSQL, crate::engine_ids::SQLITE] {
+    for engine in [
+        culprit_portable_roster::engine_ids::CLICKHOUSE,
+        culprit_portable_roster::engine_ids::MYSQL,
+        culprit_portable_roster::engine_ids::SQLITE,
+    ] {
         assert_eq!(
             split_statements(sql, {
                 let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine)).unwrap();
@@ -2854,7 +2957,7 @@ fn bare_cr_does_not_end_lf_only_comments() {
     }
     assert_eq!(
         split_statements(sql, {
-            let engine_id = crate::engine_ids::POSTGRES;
+            let engine_id = culprit_portable_roster::engine_ids::POSTGRES;
             let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
             let owner = roster.require(&engine_id).unwrap();
             owner.grammar()
@@ -2868,7 +2971,7 @@ fn hash_comments_keep_quotes_out_of_diagnostic_spans() {
     use super::lex::split_statements;
 
     let sql = "SELECT sample# note 'sample\n+ 2;\nSELECT 3";
-    for engine in [crate::engine_ids::CLICKHOUSE, crate::engine_ids::MYSQL] {
+    for engine in [culprit_portable_roster::engine_ids::CLICKHOUSE, culprit_portable_roster::engine_ids::MYSQL] {
         assert_eq!(
             split_statements(sql, {
                 let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine)).unwrap();
@@ -2881,7 +2984,7 @@ fn hash_comments_keep_quotes_out_of_diagnostic_spans() {
     }
     assert_eq!(
         split_statements(sql, {
-            let engine_id = crate::engine_ids::POSTGRES;
+            let engine_id = culprit_portable_roster::engine_ids::POSTGRES;
             let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
             let owner = roster.require(&engine_id).unwrap();
             owner.grammar()
@@ -2891,7 +2994,7 @@ fn hash_comments_keep_quotes_out_of_diagnostic_spans() {
     let invalid = "SELECT 1 #sample; SELECT 2";
     assert_eq!(
         split_statements(invalid, {
-            let engine_id = crate::engine_ids::CLICKHOUSE;
+            let engine_id = culprit_portable_roster::engine_ids::CLICKHOUSE;
             let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
             let owner = roster.require(&engine_id).unwrap();
             owner.grammar()
@@ -2900,7 +3003,7 @@ fn hash_comments_keep_quotes_out_of_diagnostic_spans() {
     );
     assert_eq!(
         split_statements(invalid, {
-            let engine_id = crate::engine_ids::MYSQL;
+            let engine_id = culprit_portable_roster::engine_ids::MYSQL;
             let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
             let owner = roster.require(&engine_id).unwrap();
             owner.grammar()
@@ -2911,7 +3014,7 @@ fn hash_comments_keep_quotes_out_of_diagnostic_spans() {
     let sql = "CREATE INDEX idx ON orders#batch\n (id);";
     let expected = "CREATE INDEX idx ON orders#batch\n (id) ALGORITHM=INPLACE LOCK=NONE;";
     let mut snapshot = lint_target_snapshot("public", "orders");
-    snapshot.server.engine = crate::engine_ids::MYSQL;
+    snapshot.server.engine = culprit_portable_roster::engine_ids::MYSQL;
     assert_lint_rewrite(&snapshot, sql, Some(expected));
     assert_eq!(
         {
@@ -2922,14 +3025,14 @@ fn hash_comments_keep_quotes_out_of_diagnostic_spans() {
             crate::analysis::apply_sql_fixes_in(
                 snapshot,
                 sql,
-                crate::EngineAccess::admitted(owner),
+                culprit_model::engine_access::EngineAccess::admitted(owner),
                 crate::CheckEngines::Admitted(&roster).plans(),
             )
             .unwrap()
         },
         (expected.into(), 1)
     );
-    snapshot.server.engine = crate::engine_ids::CLICKHOUSE;
+    snapshot.server.engine = culprit_portable_roster::engine_ids::CLICKHOUSE;
     assert_eq!(
         {
             let snapshot: &crate::SnapshotDraft = &snapshot;
@@ -2939,7 +3042,7 @@ fn hash_comments_keep_quotes_out_of_diagnostic_spans() {
             crate::analysis::apply_sql_fixes_in(
                 snapshot,
                 sql,
-                crate::EngineAccess::admitted(owner),
+                culprit_model::engine_access::EngineAccess::admitted(owner),
                 crate::CheckEngines::Admitted(&roster).plans(),
             )
             .unwrap()
@@ -2954,7 +3057,7 @@ fn non_nesting_comment_keeps_following_diagnostic_spans() {
 
     let sql = "SELECT 1 /* note ' /* inner */ + 2;\nSELECT 3 -- */\n";
     let statements = split_statements(sql, {
-        let engine_id = crate::engine_ids::SQLITE;
+        let engine_id = culprit_portable_roster::engine_ids::SQLITE;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
         let owner = roster.require(&engine_id).unwrap();
         owner.grammar()
@@ -2965,7 +3068,7 @@ fn non_nesting_comment_keeps_following_diagnostic_spans() {
     );
     assert_eq!(
         split_statements(sql, {
-            let engine_id = crate::engine_ids::POSTGRES;
+            let engine_id = culprit_portable_roster::engine_ids::POSTGRES;
             let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
             let owner = roster.require(&engine_id).unwrap();
             owner.grammar()
@@ -2977,7 +3080,7 @@ fn non_nesting_comment_keeps_following_diagnostic_spans() {
 #[test]
 fn lint_keeps_literal_boundaries_and_disagrees_on_ambiguous_rewrites() {
     use super::{lex::split_statements, rewrite::confirmed_statement_spans};
-    for engine in [crate::engine_ids::POSTGRES, crate::engine_ids::YUGABYTE] {
+    for engine in [culprit_portable_roster::engine_ids::POSTGRES, culprit_portable_roster::engine_ids::YUGABYTE] {
         let sql = r"SELECT E'a\';still a literal'; SELECT $note$from orders;$note$;";
         let statements = [r"SELECT E'a\';still a literal'", "SELECT $note$from orders;$note$"];
         assert_eq!(
@@ -3002,7 +3105,7 @@ fn lint_keeps_literal_boundaries_and_disagrees_on_ambiguous_rewrites() {
     let sql = r#"SELECT "a\"; SELECT 2; rest";"#;
     assert!(
         confirmed_statement_spans(sql, {
-            let engine_id = crate::engine_ids::MYSQL;
+            let engine_id = culprit_portable_roster::engine_ids::MYSQL;
             let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
             let owner = roster.require(&engine_id).unwrap();
             owner.grammar()
@@ -3016,21 +3119,25 @@ fn admitted_lint_and_rewrite_match_saved_entry_output() {
     let mut snapshot = postgres_snapshot();
     snapshot.tables[0].rows = Some(500_000.0);
     let sql = format!("CREATE INDEX idx_example ON {} (created_at);", snapshot.tables[0].qualified());
-    let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::POSTGRES]).unwrap();
-    let engine = crate::EngineAccess::admitted(roster.resolve(&crate::engine_ids::POSTGRES).unwrap());
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::POSTGRES]).unwrap();
+    let engine = culprit_model::engine_access::EngineAccess::admitted(
+        roster.resolve(&culprit_portable_roster::engine_ids::POSTGRES).unwrap(),
+    );
     let plans = crate::CheckEngines::Admitted(&roster).plans();
     let admitted = super::lint_sql_in(&snapshot, &sql, engine, plans).unwrap();
     assert!(!admitted.is_empty());
     // Advice is now persisted with provenance. The granted JSON contract keeps the original SQL bytes.
-    let target = culprit_model::AdvicePresentation::granted_for(roster.require(&crate::engine_ids::POSTGRES).unwrap());
+    let target = culprit_model::AdvicePresentation::granted_for(
+        roster.require(&culprit_portable_roster::engine_ids::POSTGRES).unwrap(),
+    );
     let displayed = culprit_model::present_json_string(&admitted, target).unwrap();
     assert_eq!(
-        crate::telemetry::digest(displayed.as_bytes()),
+        culprit_model::plan::digest(displayed.as_bytes()),
         "afcef10f1aeab619c3bb5f50a76358c8108f98f93ded0f6a7f78d01cf9b13457",
         "{displayed}"
     );
     let wire = serde_json::to_vec(&admitted).unwrap();
-    assert_eq!(crate::telemetry::digest(&wire), "6449b2c1c8d423c5087e2a84bde7a799ec1239f073764aea7ae135ba87893921");
+    assert_eq!(culprit_model::plan::digest(&wire), "6449b2c1c8d423c5087e2a84bde7a799ec1239f073764aea7ae135ba87893921");
     let rewritten = super::apply_sql_fixes_in(&snapshot, &sql, engine, plans).unwrap();
     assert_eq!(rewritten.0, "CREATE INDEX CONCURRENTLY idx_example ON public.orders (created_at);");
     assert_eq!(rewritten.1, 1);
@@ -3044,12 +3151,16 @@ fn refused_plan_lint_references_match_missing_plan() {
     q.text = "SELECT * FROM shop.orders".into();
     q.last_seen = None;
     q.executions = q.executions.max(2.0);
-    let mut plan =
-        crate::analysis::plan_fixture::for_owner(q.plan.take().as_ref().unwrap(), culprit_core::engine_ids::MYSQL);
+    let mut plan = crate::analysis::plan_fixture::for_owner(
+        q.plan.take().as_ref().unwrap(),
+        culprit_portable_roster::engine_ids::MYSQL,
+    );
     crate::analysis::plan_fixture::edit(&mut plan, |plan| plan.root.children.clear());
     *queries = vec![q];
-    let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::POSTGRES]).unwrap();
-    let access = crate::EngineAccess::admitted(roster.require(&crate::engine_ids::POSTGRES).unwrap());
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::POSTGRES]).unwrap();
+    let access = culprit_model::engine_access::EngineAccess::admitted(
+        roster.require(&culprit_portable_roster::engine_ids::POSTGRES).unwrap(),
+    );
     let plans = crate::CheckEngines::Admitted(&roster).plans();
     let sql = "DROP TABLE shop.orders";
     let expected = super::lint_sql_in(&snapshot, sql, access, plans).unwrap();

@@ -1,8 +1,11 @@
 //! Compact scheduler metadata references one immutable, independently validated diagnostic intent.
+
 use super::*;
 use crate::collector::fleet::journal::{NativeSchedule, ScheduleDomain};
 use chrono::{DateTime, Utc};
+use culprit_model::CaptureIdentity;
 use culprit_model::locate_error;
+use culprit_protocol::{DiagnosticCaptureRef, SourceWorkState};
 pub(in crate::collector::fleet) fn focused_job(
     intent: &DiagnosticInvestigationIntent,
     target: &FleetTarget,

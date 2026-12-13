@@ -1,5 +1,11 @@
 use super::*;
-use culprit_core::{CounterRatioEntry, CounterRatioReport, MeasurementScope, Metric, SourceState, telemetry::*};
+use crate::reports::fixtures::ReportFixture;
+use culprit_model::{MeasurementScope, Metric, coverage::SourceState};
+use culprit_model::{
+    identity::NativeIdentity,
+    native_counters::{CounterRatioIssue, CounterRatioKind, NativeCounterSet},
+};
+use culprit_mssql_portable::reports::performance::{CounterRatioEntry, CounterRatioReport};
 
 fn report() -> Report {
     let mut report: Report = serde_json::from_str(include_str!(concat!(
@@ -7,16 +13,16 @@ fn report() -> Report {
         "/../../fixtures/mssql-demo.report.json"
     )))
     .unwrap();
-    report.set_counter_ratios(Some(Box::new(CounterRatioReport {
+    report.put_shared_fixture(culprit_core::SharedDetail::CounterRatios(Box::new(CounterRatioReport {
         source_state: Some(SourceState::Partial),
         source_reason: Some("private-native-failure-transcript".into()),
         read_complete: false,
         declared_ratios: 25,
         presented_ratios: 25,
         entries_limited: false,
-        title: culprit_core::t!("view.counter_ratios.title"),
-        summary: culprit_core::t!("view.counter_ratios.summary.partial"),
-        limitations: vec![culprit_core::t!("view.counter_ratios.limit.aggregate")],
+        title: culprit_model::t!("view.counter_ratios.title"),
+        summary: culprit_model::t!("view.counter_ratios.summary.partial"),
+        limitations: vec![culprit_model::t!("view.counter_ratios.limit.aggregate")],
         entries: (0..25)
             .map(|n| CounterRatioEntry {
                 observation_key: format!("private-native-reference-{n}"),
@@ -26,10 +32,10 @@ fn report() -> Report {
                 native_object: Some("private-native-counter-owner".into()),
                 native_instance: Some("private-native-instance".into()),
                 issues: vec![CounterRatioIssue::MissingBase],
-                title: culprit_core::t!("view.counter_ratios.local_ssd.title"),
-                explanation: culprit_core::t!("view.counter_ratios.issue.missing_base"),
+                title: culprit_model::t!("view.counter_ratios.local_ssd.title"),
+                explanation: culprit_model::t!("view.counter_ratios.issue.missing_base"),
                 metrics: vec![Metric::text(
-                    culprit_core::t!("view.counter_ratios.metric.numerator"),
+                    culprit_model::t!("view.counter_ratios.metric.numerator"),
                     "9007199254740993",
                 )],
             })

@@ -1,15 +1,19 @@
 use super::{
-    CollectionDescription, MSSQL_TABLE_MEMORY_SOURCE, MssqlTableMemory, MssqlTableMemoryMetadata, Result,
-    SnapshotDataset, SourceObservation, StateSnapshotDescription, table_memory_from_original,
-};
-use crate::{
-    t,
-    telemetry::{MssqlDataset, NativeIdentity, SharedResourceIdentity, SharedResourceKind, SourcePartition},
+    CollectionDescription, Result, SnapshotDataset, SourceObservation, StateSnapshotDescription,
+    table_memory_from_original,
 };
 use culprit_model::{SourceContinuity, SourceState, StateSourceCoverage};
+use culprit_model::{
+    identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
+    t,
+};
 use culprit_mssql::operations::table_memory::TableMemoryReport;
+use culprit_mssql::operations::table_memory::{MSSQL_TABLE_MEMORY_SOURCE, MssqlTableMemory};
+use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::plan::MssqlObjectIdentity;
+use culprit_mssql_portable::reports::table_memory::MssqlTableMemoryMetadata;
 use culprit_protocol::CollectionStop;
+use culprit_protocol::SourcePartition;
 fn original() -> (CollectionDescription, crate::Observation) {
     let target = MssqlObjectIdentity {
         database_id: 7,
@@ -42,10 +46,17 @@ fn original() -> (CollectionDescription, crate::Observation) {
         ))),
     );
     let source = CollectionDescription {
-        target: crate::DatabaseIdentity::server(crate::engine_ids::MSSQL, "db", "original.invalid", 1433, None).into(),
+        target: culprit_model::identity::DatabaseIdentity::server(
+            culprit_portable_roster::engine_ids::MSSQL,
+            "db",
+            "original.invalid",
+            1433,
+            None,
+        )
+        .into(),
         partition: SourcePartition::InstanceLocal {
             member: Some(SharedResourceIdentity {
-                engine: crate::engine_ids::MSSQL,
+                engine: culprit_portable_roster::engine_ids::MSSQL,
                 kind: SharedResourceKind::Instance,
                 namespace: NativeIdentity::new("machine"),
                 native: NativeIdentity::new("member"),
@@ -84,7 +95,10 @@ fn four_independent_exact_native_kibibytes_are_not_rows_pressure_or_an_atomic_to
     assert_eq!(read.observed_rows, 1);
     assert_eq!(read.summary, t!("view.table_memory.recorded"));
     assert_eq!(read.metrics.len(), 4);
-    assert_eq!(read.metrics[0].text.as_deref(), Some(crate::format::digits("9007199254740993".into()).as_str()));
+    assert_eq!(
+        read.metrics[0].text.as_deref(),
+        Some(culprit_model::format::digits("9007199254740993".into()).as_str())
+    );
     assert_eq!(read.metrics[1].text.as_deref(), Some("0"));
     assert_eq!(read.metrics[2].text.as_deref(), Some(t!("view.table_memory.unknown").as_str()));
     assert_eq!(read.metrics[3].text.as_deref(), Some("4"));
@@ -142,8 +156,8 @@ fn unavailable_missing_native_row_disk_table_and_partial_original_are_distinct()
     assert_eq!(missing.summary, t!("view.table_memory.missing_row"));
     assert!(missing.metrics.is_empty());
     for (code, reason) in [
-        (crate::ErrorCode::PermissionDenied, t!("view.table_memory.permission")),
-        (crate::ErrorCode::Unsupported, t!("view.table_memory.unsupported")),
+        (culprit_model::error::ErrorCode::PermissionDenied, t!("view.table_memory.permission")),
+        (culprit_model::error::ErrorCode::Unsupported, t!("view.table_memory.unsupported")),
     ] {
         let SourceObservation::Snapshot {
             snapshot,

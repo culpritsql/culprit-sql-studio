@@ -1,6 +1,7 @@
 use super::*;
-use culprit_core::evidence::test_support::TableMemoryCase;
-use culprit_core::evidence::test_support::table_memory_evidence;
+use crate::capture_fixtures::table_memory::TableMemoryCase;
+use crate::capture_fixtures::table_memory::table_memory_evidence;
+use crate::reports::mssql::TableMemoryReport;
 use culprit_core::telemetry::TelemetryRecord;
 fn report(case: TableMemoryCase) -> TableMemoryReport {
     let (source, records) = table_memory_evidence(case);

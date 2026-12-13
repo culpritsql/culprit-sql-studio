@@ -1,12 +1,16 @@
 use super::{
-    CONFIGURED_LOG_RATES_SOURCE, CachedRuntimeRead, CachedRuntimeReadOrigin, CapturedOperationalRead,
-    CompilationEvidence, DATABASE_PROPERTIES_SOURCE, DeliveryProblem, EngineAccess, LocalSnapshotReport,
-    NativeReadContext, ObservationBounds, OwnerVisitor, Result, configured_log_rate_read, database_properties_read,
+    CachedRuntimeRead, CachedRuntimeReadOrigin, CapturedOperationalRead, CompilationEvidence, DeliveryProblem,
+    EngineAccess, LocalSnapshotReport, OwnerVisitor, Result, configured_log_rate_read, database_properties_read,
     invalid, required_source, rows_for, single_source,
 };
 use crate::local_capture_analysis::MssqlSnapshotReport;
 use crate::telemetry::{ExecutionGrantObservation, TaskSpaceObservation};
 use culprit_model::locate_error;
+use culprit_model::time::ObservationBounds;
+use culprit_mssql::{
+    catalog::database_properties::DATABASE_PROPERTIES_SOURCE, resources::log_rates::CONFIGURED_LOG_RATES_SOURCE,
+};
+use culprit_protocol::NativeReadContext;
 
 pub(in crate::retained_synthesis) fn task_allocations<'a>(
     rows: Vec<&'a crate::Observation>,
@@ -36,8 +40,7 @@ pub(super) fn task_space(read: &CapturedOperationalRead, access: EngineAccess) -
     let bounds = ObservationBounds::new(&context.observed_from, &context.observed_until)
         .ok_or_else(|| locate_error!(invalid()))?;
     let observations = task_allocations(rows, &database.database, &bounds)?;
-    let source =
-        crate::retained_synthesis::collected_resources::read_outcome(coverage, observations.len(), read.read_complete)?;
+    let source = culprit_model::coverage::read_outcome(coverage, observations.len(), read.read_complete)?;
     Ok(LocalSnapshotReport::Mssql(MssqlSnapshotReport::TaskSpace(Box::new(
         culprit_core::analysis::task_space::explain(&observations, Some(&source), access)?,
     ))))
@@ -54,8 +57,7 @@ pub(super) fn request_memory(read: &CapturedOperationalRead, access: EngineAcces
         .map_err(|_| locate_error!(invalid()))?;
     let (coverage, rows) = single_source(read)?;
     let observations = execution_grants(rows)?;
-    let source =
-        crate::retained_synthesis::collected_resources::read_outcome(coverage, observations.len(), read.read_complete)?;
+    let source = culprit_model::coverage::read_outcome(coverage, observations.len(), read.read_complete)?;
     let report = culprit_core::analysis::request_memory::explain_in(
         culprit_core::analysis::request_memory::RequestMemoryEvidence {
             context: &context,
@@ -81,7 +83,7 @@ pub(super) fn configured_log_rates(read: &CapturedOperationalRead) -> Result<Loc
     };
     let native = configured_log_rate_read(&read.description, point)?;
     Ok(LocalSnapshotReport::Mssql(MssqlSnapshotReport::ConfiguredLogRates(Box::new(
-        culprit_core::analysis::configured_log_rates::explain(&native, read.read_complete)?,
+        culprit_mssql::configured_log_rates::explain(&native, read.read_complete)?,
     ))))
 }
 
@@ -142,11 +144,7 @@ impl MssqlCaptureAnalysis {
             }
             MssqlCaptureAnalysis::Compilation => {
                 let (coverage, rows) = single_source(read)?;
-                let outcome = crate::retained_synthesis::collected_resources::read_outcome(
-                    coverage,
-                    rows.len(),
-                    read.read_complete,
-                )?;
+                let outcome = culprit_model::coverage::read_outcome(coverage, rows.len(), read.read_complete)?;
                 Ok(LocalSnapshotReport::Mssql(MssqlSnapshotReport::Compilation(Box::new(
                     culprit_core::analysis::compilation::explain(CompilationEvidence {
                         engine: access,

@@ -1,10 +1,12 @@
 use crate::analysis::views::mssql::storage::explain;
-use crate::telemetry::OperationalSpace;
-use crate::telemetry::{StoragePopulation, StorageRead};
-use crate::{StorageEntry, t};
+use crate::telemetry::StorageRead;
 use culprit_model::coverage::{SourceState, StateSourceCoverage};
 use culprit_model::identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind};
 use culprit_model::plan::digest;
+use culprit_model::t;
+use culprit_mssql::resources::space::OperationalSpace;
+use culprit_mssql::resources::space::StoragePopulation;
+use culprit_mssql_portable::reports::storage::StorageEntry;
 use culprit_protocol::{CollectionTarget, NativeReadContext, ObservationReadContext, SourcePartition};
 
 fn read() -> StorageRead {
@@ -15,15 +17,15 @@ fn read() -> StorageRead {
     row.key = "shared-tempdb-log".into();
     let space = space_mut(&mut read);
     space.population = StoragePopulation::SharedTempdbTransactionLog;
-    space.kind = crate::FileKind::Log;
-    space.scope = crate::FileScope::Server;
+    space.kind = culprit_model::FileKind::Log;
+    space.scope = culprit_model::resources::FileScope::Server;
     space.database = None;
     space.native_name = Some("tempdb".into());
     space.used_bytes = Some("1".into());
     space.reuse_wait = Some("ACTIVE_TRANSACTION".into());
     space.parts.clear();
     let owner = SharedResourceIdentity {
-        engine: crate::engine_ids::MSSQL,
+        engine: culprit_portable_roster::engine_ids::MSSQL,
         kind: SharedResourceKind::Instance,
         namespace: NativeIdentity::new("original-native-machine"),
         native: NativeIdentity::new("original-native-instance"),
@@ -58,7 +60,7 @@ fn original_shared_log_point_explains_exact_allocated_free_bytes_and_a_last_chec
     let original = read.clone();
     let report = explain(&read).unwrap();
     let [entry] = report.entries.as_slice() else { panic!("one original shared log point") };
-    assert_eq!(entry.scope, crate::FileScope::Server);
+    assert_eq!(entry.scope, culprit_model::resources::FileScope::Server);
     assert_eq!(entry.source, crate::source_id::LOG_CAPACITY);
     assert_eq!(entry.observation_key, "shared-tempdb-log");
     assert_eq!(entry.title, t!("view.storage.temp_log.title"));
@@ -87,7 +89,7 @@ fn exact_native_reuse_categories_choose_only_their_recorded_follow_up_and_never_
         space_mut(&mut read).reuse_wait = reason.map(str::to_owned);
         let report = explain(&read).unwrap();
         let entry = &report.entries[0];
-        assert!(entry.explanation.ends_with(&crate::i18n::t(message, &[])));
+        assert!(entry.explanation.ends_with(&culprit_model::i18n::t(message, &[])));
         assert_eq!(entry.fields.iter().find(|field| field.key == "reuse_wait").unwrap().value.as_deref(), reason);
         assert!(!entry.explanation.contains("BACKUP LOG"));
         assert!(report.limitations.contains(&t!("view.storage.limit.growth")));
@@ -129,7 +131,7 @@ fn independent_data_capacity_and_partial_log_visibility_never_supply_the_log_fre
     data.key = "shared-tempdb".into();
     let crate::ObservationBody::OperationalSpace(space) = &mut data.body else { unreachable!() };
     space.population = StoragePopulation::SharedTempdbDataFiles;
-    space.kind = crate::FileKind::Temp;
+    space.kind = culprit_model::FileKind::Temp;
     space.total_bytes = Some("18446744073709551615".into());
     space.used_bytes = Some("18446744073709551615".into());
     read.observations.push(data);
@@ -141,7 +143,7 @@ fn independent_data_capacity_and_partial_log_visibility_never_supply_the_log_fre
     read.observations.remove(0);
     read.sources[0] = StateSourceCoverage::unavailable(
         crate::source_id::LOG_CAPACITY.into(),
-        crate::ErrorCode::PermissionDenied,
+        culprit_model::error::ErrorCode::PermissionDenied,
         None,
     );
     let unavailable = explain(&read).unwrap();
@@ -155,7 +157,7 @@ fn original_shared_scope_is_required_and_saved_explanation_is_identical_in_each_
     let read = read();
     let restored: StorageRead = serde_json::from_slice(&serde_json::to_vec(&read).unwrap()).unwrap();
     for language in ["en", "es", "fr", "de"] {
-        crate::i18n::scope(language, || {
+        culprit_model::i18n::scope(language, || {
             assert_eq!(
                 serde_json::to_value(explain(&read).unwrap()).unwrap(),
                 serde_json::to_value(explain(&restored).unwrap()).unwrap()

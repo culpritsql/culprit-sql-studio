@@ -1,20 +1,50 @@
 //! Warehouse synthesis for database-scoped Operational, PlanCacheSummary, Cleanup, and enriched FocusedBlocking causes.
+
+use culprit_mssql::{
+    backup_history::{MssqlBackupHistoryObservation, SOURCE as MSSQL_BACKUP_HISTORY_SOURCE},
+    catalog::database_properties::{
+        DATABASE_PROPERTIES_SOURCE, DatabasePropertiesObservation, DatabasePropertyCode, MssqlDatabaseReplicaRole,
+    },
+    resources::space::{OperationalSpace, StoragePopulation},
+};
+
+use culprit_mssql_portable::reports::backup::{
+    MssqlAzureSqlBackup, MssqlBackupHistoryProfile, MssqlBackupHistoryScope, MssqlBackupRecord, MssqlBackupType,
+};
+
 use super::*;
 use crate::collected_evidence::RetainedEvidenceFixture as Fixture;
-use culprit_core::engine_ids;
 use culprit_core::evidence::EvidenceCapture;
 use culprit_core::evidence::NativeProjection;
 use culprit_core::evidence::ObjectRecoveryReader;
-use culprit_core::evidence::test_support;
-use culprit_core::evidence::test_support::BlockingCase;
-use culprit_core::evidence::test_support::CleanupCase;
-use culprit_core::evidence::test_support::ReadOnlyFixture;
-use culprit_core::telemetry::MssqlDataset;
+use culprit_model::plan::digest;
+use culprit_model::{
+    CaptureIdentity, CaptureRevision, FileKind, MeasurementScope, Severity,
+    check_evidence::CheckStatus,
+    coverage::{SourceState, StateSourceCoverage},
+    derived_diagnosis::{DerivedAttributionStatus, DerivedDisplayContext, DerivedGuidance, DerivedOutputCoverage},
+    error::ErrorCode,
+    identity::{DatabaseIdentity, NativeIdentity, SharedResourceIdentity, SharedResourceKind},
+    native_counters::{CounterUnit, NativeCounterSample},
+    resources::FileScope,
+    time::{ResetMarker, SourceContinuity},
+};
+use culprit_portable_roster::engine_ids;
+use culprit_protocol::{
+    ActivityPopulation, ActivitySnapshotDescription, ActivityWaitOwner, CollectionTarget, DeadlockEvent,
+    DiagnosticCaptureRef, DiagnosticEvidenceRef, EventHistoryDescription, ReferenceCoverage, SourcePartition,
+    TelemetryStream, derived_diagnosis::DerivedFindingScope, wait_semantics::WaitCounterObservation,
+};
+
+use crate::capture_fixtures::ReadOnlyFixture;
+use crate::capture_fixtures::blocking::BlockingCase;
+use crate::capture_fixtures::cleanup::CleanupCase;
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_evidence::analytical::evidence::EvidenceReadBudget;
 use culprit_evidence::analytical::evidence::EvidenceReader;
 use culprit_evidence::analytical::indexes::ProjectionIndexes;
 use culprit_evidence::delivery::recovery::reopen;
+use culprit_mssql_portable::capture::MssqlDataset;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 const RECORDED_AT: &str = "2020-01-01T12:02:00Z";
@@ -61,7 +91,7 @@ fn mssql_database_base(
     sources: Vec<StateSourceCoverage>,
     records: u32,
 ) -> CollectionDescription {
-    let (mut base, _) = test_support::cleanup_evidence(CleanupCase::LocalLoggedGenerator);
+    let (mut base, _) = crate::capture_fixtures::cleanup::cleanup_evidence(CleanupCase::LocalLoggedGenerator);
     let snapshot = base.observation.snapshot().unwrap().clone();
     base.observation = SourceObservation::plain_snapshot(StateSnapshotDescription {
         dataset,
@@ -204,7 +234,7 @@ async fn plan_cache_summary_capture_synthesizes_single_use_plan_cache_bloat_with
 
 #[tokio::test]
 async fn cleanup_capture_synthesizes_held_cleanup_for_confirmed_database_horizon() {
-    let (source, records) = test_support::cleanup_evidence(CleanupCase::LocalLoggedGenerator);
+    let (source, records) = crate::capture_fixtures::cleanup::cleanup_evidence(CleanupCase::LocalLoggedGenerator);
     let capture = seal_operational(source, records).await;
     let output = policy().synthesize_captures(&capture, &[], RECORDED_AT, &display()).unwrap();
     output.validate().unwrap();
@@ -219,28 +249,46 @@ async fn cleanup_capture_synthesizes_held_cleanup_for_confirmed_database_horizon
 
 #[tokio::test]
 async fn idle_open_transaction_and_mssql_object_lock_escalation_enrich_verified_blocking_explanations() {
-    let (idle_source, idle_records) = test_support::blocking_evidence(BlockingCase::IdleOwner);
+    let (idle_source, idle_records) = crate::capture_fixtures::blocking::blocking_evidence(BlockingCase::IdleOwner);
     let idle_fixture = Fixture::new(idle_source, idle_records).await;
     let idle_capture = idle_fixture.read_families(&[EvidenceFamily::ActivityObservations]).await;
     let idle_original = idle_capture.verified_original().unwrap();
-    let idle_exp = explanations::blocking(&idle_original).unwrap();
+    let idle_exp = explanations::blocking_in(&idle_original, crate::fixture_admission::fixture_roster()).unwrap();
     assert!(
-        idle_exp.victim_summary.as_deref().is_some_and(|text| text.contains("43") && text.contains("3 min")),
+        idle_exp
+            .victim_summary
+            .as_ref()
+            .map(|message| message.render())
+            .as_deref()
+            .is_some_and(|text| text.contains("43") && text.contains("3 min")),
         "{:?}",
         idle_exp.victim_summary
     );
-    assert!(idle_exp.mechanism.as_deref().is_some_and(|text| text.contains("idle")));
-    assert!(idle_exp.action.as_deref().is_some_and(|text| text.contains("COMMIT")));
+    assert!(
+        idle_exp
+            .mechanism
+            .as_ref()
+            .map(|message| message.render())
+            .as_deref()
+            .is_some_and(|text| text.contains("idle"))
+    );
+    assert!(
+        idle_exp.action.as_ref().map(|message| message.render()).as_deref().is_some_and(|text| text.contains("COMMIT"))
+    );
 
-    let (unverified_source, unverified_records) = test_support::blocking_evidence(BlockingCase::UnverifiedOriginal);
+    let (unverified_source, unverified_records) =
+        crate::capture_fixtures::blocking::blocking_evidence(BlockingCase::UnverifiedOriginal);
     let unverified_fixture = Fixture::new(unverified_source, unverified_records).await;
     let unverified_capture = unverified_fixture.read_families(&[EvidenceFamily::ActivityObservations]).await;
     let unverified_original = unverified_capture.verified_original().unwrap();
-    let unverified_exp = explanations::blocking(&unverified_original).unwrap();
+    let unverified_exp =
+        explanations::blocking_in(&unverified_original, crate::fixture_admission::fixture_roster()).unwrap();
     assert!(unverified_exp.victim_summary.is_none());
 
     let (mut mssql_source, mut mssql_records) =
-        test_support::mssql_metadata_queue_evidence(test_support::MssqlMetadataQueueCase::RunningHolder);
+        crate::capture_fixtures::mssql_metadata_queue::mssql_metadata_queue_evidence(
+            crate::capture_fixtures::mssql_metadata_queue::MssqlMetadataQueueCase::RunningHolder,
+        );
     let holder = mssql_records.remove(2);
     mssql_records.truncate(1);
     {
@@ -304,16 +352,25 @@ async fn idle_open_transaction_and_mssql_object_lock_escalation_enrich_verified_
     let mssql_fixture = Fixture::new(mssql_source, mssql_records).await;
     let mssql_capture = mssql_fixture.read_families(&[EvidenceFamily::ActivityObservations]).await;
     let mssql_original = mssql_capture.verified_original().unwrap();
-    let mssql_exp = explanations::blocking(&mssql_original).unwrap();
+    let mssql_exp = explanations::blocking_in(&mssql_original, crate::fixture_admission::fixture_roster()).unwrap();
     assert!(
         mssql_exp
             .mechanism
+            .as_ref()
+            .map(|message| message.render())
             .as_deref()
             .is_some_and(|text| text.contains("dbo.Orders") && text.contains("OBJECT") && text.contains("5,000")),
         "{:?}",
         mssql_exp.mechanism
     );
-    assert!(mssql_exp.action.as_deref().is_some_and(|text| text.contains("TOP (1000)")));
+    assert!(
+        mssql_exp
+            .action
+            .as_ref()
+            .map(|message| message.render())
+            .as_deref()
+            .is_some_and(|text| text.contains("TOP (1000)"))
+    );
 }
 
 struct DeadlockCaptureBuffer {
@@ -404,7 +461,7 @@ impl OriginalProjection<NativeProjection> for RetainedDeadlockProjection<'_> {
     fn collected_until(&self) -> &str {
         "2020-01-01T12:00:01Z"
     }
-    fn gaps(&self) -> &[culprit_core::collected_analysis::EvidenceGap] {
+    fn gaps(&self) -> &[culprit_protocol::EvidenceGap] {
         &[]
     }
 }
@@ -417,7 +474,7 @@ fn sample_deadlock_record() -> TelemetryRecord {
         graph_ordinal: 0,
         at: "2020-01-01T11:55:00.000000000Z".into(),
         processes: vec![
-            culprit_core::DeadlockProcess {
+            culprit_model::deadlock::DeadlockProcess {
                 id: "process1".into(),
                 session: Some("52".into()),
                 victim: true,
@@ -425,7 +482,7 @@ fn sample_deadlock_record() -> TelemetryRecord {
                 wait_mode: Some("S".into()),
                 ..Default::default()
             },
-            culprit_core::DeadlockProcess {
+            culprit_model::deadlock::DeadlockProcess {
                 id: "process2".into(),
                 session: Some("67".into()),
                 victim: false,
@@ -435,24 +492,36 @@ fn sample_deadlock_record() -> TelemetryRecord {
             },
         ],
         resources: vec![
-            culprit_core::DeadlockResource {
+            culprit_model::deadlock::DeadlockResource {
                 id: "keylock1".into(),
                 kind: "keylock".into(),
                 object: Some("dbo.Orders".into()),
                 index: Some("PK_Orders".into()),
-                holders: vec![culprit_core::LockHolder { process: "process2".into(), mode: Some("X".into()) }],
-                waiters: vec![culprit_core::LockHolder { process: "process1".into(), mode: Some("S".into()) }],
+                holders: vec![culprit_model::deadlock::LockHolder {
+                    process: "process2".into(),
+                    mode: Some("X".into()),
+                }],
+                waiters: vec![culprit_model::deadlock::LockHolder {
+                    process: "process1".into(),
+                    mode: Some("S".into()),
+                }],
             },
-            culprit_core::DeadlockResource {
+            culprit_model::deadlock::DeadlockResource {
                 id: "keylock2".into(),
                 kind: "keylock".into(),
                 object: Some("dbo.Orders".into()),
                 index: Some("IX_Orders_CustomerId".into()),
-                holders: vec![culprit_core::LockHolder { process: "process1".into(), mode: Some("S".into()) }],
-                waiters: vec![culprit_core::LockHolder { process: "process2".into(), mode: Some("X".into()) }],
+                holders: vec![culprit_model::deadlock::LockHolder {
+                    process: "process1".into(),
+                    mode: Some("S".into()),
+                }],
+                waiters: vec![culprit_model::deadlock::LockHolder {
+                    process: "process2".into(),
+                    mode: Some("X".into()),
+                }],
             },
         ],
-        pattern: culprit_core::DeadlockPattern::KeyLookup,
+        pattern: culprit_model::deadlock::DeadlockPattern::KeyLookup,
     };
     event.redact_in(crate::fixture_admission::fixture_engine(engine_ids::MSSQL).spec());
     TelemetryRecord::Deadlock(event)
@@ -472,7 +541,7 @@ fn shared_and_database_deadlock_captures_project_both_gold_incidents_and_databas
             member: Some(instance),
             epoch: Some(digest(b"system-health-epoch-v3")),
         },
-        source: source_id::DEADLOCKS.into(),
+        source: culprit_model::coverage::sources::DEADLOCKS.into(),
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::event_history(EventHistoryDescription {
             from: "2020-01-01T11:00:00Z".into(),
@@ -566,11 +635,11 @@ fn shared_and_database_deadlock_captures_project_both_gold_incidents_and_databas
     assert_eq!(incident.candidate_queries.len(), 1);
     assert_eq!(incident.attribution_status, DerivedAttributionStatus::CandidatesOnly);
 
-    let (base_db, _) = test_support::cleanup_evidence(CleanupCase::LocalLoggedGenerator);
+    let (base_db, _) = crate::capture_fixtures::cleanup::cleanup_evidence(CleanupCase::LocalLoggedGenerator);
     let db_source = CollectionDescription {
         target: base_db.target,
         partition: SourcePartition::Target,
-        source: source_id::DEADLOCKS.into(),
+        source: culprit_model::coverage::sources::DEADLOCKS.into(),
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::event_history(EventHistoryDescription {
             from: "2020-01-01T11:00:00Z".into(),
@@ -864,11 +933,11 @@ async fn backup_history_and_database_properties_captures_synthesize_posture_find
 
 #[test]
 fn retained_deadlock_synthesis_classifies_once_and_strips_database_qualifiers() {
-    let (base_db, _) = test_support::cleanup_evidence(CleanupCase::LocalLoggedGenerator);
+    let (base_db, _) = crate::capture_fixtures::cleanup::cleanup_evidence(CleanupCase::LocalLoggedGenerator);
     let db_source = CollectionDescription {
         target: base_db.target,
         partition: SourcePartition::Target,
-        source: source_id::DEADLOCKS.into(),
+        source: culprit_model::coverage::sources::DEADLOCKS.into(),
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::event_history(EventHistoryDescription {
             from: "2020-01-01T11:00:00Z".into(),
@@ -880,14 +949,14 @@ fn retained_deadlock_synthesis_classifies_once_and_strips_database_qualifiers() 
         }),
     };
     let canary_db = "canary_retained_db";
-    let event = culprit_core::telemetry::DeadlockEvent {
+    let event = culprit_protocol::DeadlockEvent {
         position: digest(b"retained-deadlock-pos"),
         file_id: digest(b"retained-deadlock-file"),
         file_offset: "100".into(),
         graph_ordinal: 0,
         at: "2020-01-01T11:30:00Z".into(),
         processes: vec![
-            culprit_core::DeadlockProcess {
+            culprit_model::deadlock::DeadlockProcess {
                 id: "p1".into(),
                 session: Some("52".into()),
                 victim: true,
@@ -897,7 +966,7 @@ fn retained_deadlock_synthesis_classifies_once_and_strips_database_qualifiers() 
                 wait_mode: Some("S".into()),
                 ..Default::default()
             },
-            culprit_core::DeadlockProcess {
+            culprit_model::deadlock::DeadlockProcess {
                 id: "p2".into(),
                 session: Some("67".into()),
                 victim: false,
@@ -908,24 +977,24 @@ fn retained_deadlock_synthesis_classifies_once_and_strips_database_qualifiers() 
             },
         ],
         resources: vec![
-            culprit_core::DeadlockResource {
+            culprit_model::deadlock::DeadlockResource {
                 id: "keylock1".into(),
                 kind: "keylock".into(),
                 object: Some(format!("{canary_db}.dbo.Orders")),
                 index: Some("PK_Orders".into()),
-                holders: vec![culprit_core::LockHolder { process: "p2".into(), mode: Some("X".into()) }],
-                waiters: vec![culprit_core::LockHolder { process: "p1".into(), mode: Some("S".into()) }],
+                holders: vec![culprit_model::deadlock::LockHolder { process: "p2".into(), mode: Some("X".into()) }],
+                waiters: vec![culprit_model::deadlock::LockHolder { process: "p1".into(), mode: Some("S".into()) }],
             },
-            culprit_core::DeadlockResource {
+            culprit_model::deadlock::DeadlockResource {
                 id: "keylock2".into(),
                 kind: "keylock".into(),
                 object: Some(format!("{canary_db}.dbo.Orders")),
                 index: Some("IX_Orders_CustomerId".into()),
-                holders: vec![culprit_core::LockHolder { process: "p1".into(), mode: Some("S".into()) }],
-                waiters: vec![culprit_core::LockHolder { process: "p2".into(), mode: Some("X".into()) }],
+                holders: vec![culprit_model::deadlock::LockHolder { process: "p1".into(), mode: Some("S".into()) }],
+                waiters: vec![culprit_model::deadlock::LockHolder { process: "p2".into(), mode: Some("X".into()) }],
             },
         ],
-        pattern: culprit_core::DeadlockPattern::KeyLookup,
+        pattern: culprit_model::deadlock::DeadlockPattern::KeyLookup,
     };
     let db_buf = DeadlockCaptureBuffer::new(db_source, "db-deadlock-canary-1", vec![TelemetryRecord::Deadlock(event)]);
     let TelemetryRecord::Deadlock(retained) = &db_buf.exported[0].record else { panic!("expected retained graph") };
@@ -955,17 +1024,19 @@ fn retained_deadlock_synthesis_classifies_once_and_strips_database_qualifiers() 
             &culprit_portable_roster::builtin_roster(),
         )
         .unwrap();
-    let victim_summary = incident_explanation.victim_summary.as_deref().unwrap_or("");
+    let victim_summary =
+        incident_explanation.victim_summary.as_ref().map(|message| message.render()).unwrap_or_default();
     assert!(victim_summary.contains("….dbo.Orders"), "incident explanation lost placeholder table: {victim_summary}");
     assert!(!victim_summary.contains(canary_db), "incident explanation victim_summary leaked db: {victim_summary}");
-    let action = incident_explanation.action.as_deref().unwrap_or("");
+    let action = incident_explanation.action.as_ref().map(|message| message.render()).unwrap_or_default();
     assert!(action.contains(&expected_rcsi), "incident explanation lost RCSI SQL ({expected_rcsi}): {action}");
     assert!(!action.contains(canary_db), "incident explanation action leaked db: {action}");
-    let mechanism = incident_explanation.mechanism.as_deref().unwrap_or("");
+    let mechanism = incident_explanation.mechanism.as_ref().map(|message| message.render()).unwrap_or_default();
     assert!(!mechanism.contains(canary_db), "incident explanation mechanism leaked db: {mechanism}");
-    let verify = incident_explanation.verify.as_deref().unwrap_or("");
+    let verify = incident_explanation.verify.as_ref().map(|message| message.render()).unwrap_or_default();
     assert!(!verify.contains(canary_db), "incident explanation verify leaked db: {verify}");
     for limitation in &incident_explanation.limitations {
+        let limitation = limitation.render();
         assert!(!limitation.contains(canary_db), "incident explanation limitation leaked db: {limitation}");
     }
     let queries_json = serde_json::to_string(&(

@@ -1,21 +1,21 @@
 use super::{
     DiagnosticEpisode, DiagnosticSignal, IncidentExplanations, NativeProjection, OriginalProjection, TelemetryRecord,
 };
-use crate::evidence::test_support::{self, ReadOnlyFixture};
-use crate::retained_synthesis::collected_evidence::window_fixture::{capture_selected, read_selected_fixture};
-use crate::telemetry::{
-    ActivityCondition, ActivityPolicy, DiagnosticScope, MysqlSessionContext, SessionNativeContext, SourceObservation,
-};
+use crate::telemetry::{DiagnosticScope, SessionNativeContext, SourceObservation};
+use crate::test_support::captures::{self, ReadOnlyFixture};
 use culprit_evidence::analytical::evidence::{EvidenceFamily, EvidenceReadBudget};
 use culprit_model::NativeActivityIdentity;
+use culprit_mysql_knowledge::session_context::MysqlSessionContext;
+use culprit_protocol::{ActivityCondition, collector_fleet::ActivityPolicy};
 
 #[tokio::test]
 async fn malformed_later_original_precedes_membership_and_any_explanation_builder() {
-    let (mut source, rows) = test_support::blocking_evidence_with_backend_context();
+    let (mut source, rows) = captures::blocking_context();
     // Use a scheduled Activity frame so the original receipt is independent of request focus.
     source.observation = SourceObservation::plain_activity(source.observation.activity().unwrap().clone());
     let families = &[EvidenceFamily::ActivityObservations];
-    let first = capture_selected(source.clone(), rows.clone(), 590, "2020-01-01T12:00:00Z", families).await;
+    let first =
+        ReadOnlyFixture::capture_selected(source.clone(), rows.clone(), 590, "2020-01-01T12:00:00Z", families).await;
     let first = first.verified_original().unwrap();
     let TelemetryRecord::Activity(actor) = &first.records()[0].row().record else { panic!("expected activity") };
     let episode = DiagnosticEpisode::start(
@@ -49,11 +49,11 @@ async fn malformed_later_original_precedes_membership_and_any_explanation_builde
         "2020-01-01T12:00:02Z",
     )
     .await;
-    let later = read_selected_fixture(fixture, families, EvidenceReadBudget::default()).await;
+    let later = fixture.read_selected(families, EvidenceReadBudget::default()).await;
     let later = later.verified_original().unwrap();
 
     let full = culprit_portable_roster::builtin_roster();
-    let excluding = culprit_portable_roster::builtin_subset(&[crate::engine_ids::SQLITE]).unwrap();
+    let excluding = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::SQLITE]).unwrap();
     let only_valid: [&dyn OriginalProjection<NativeProjection>; 1] = [&first];
     let admitted = IncidentExplanations::new(&only_valid);
     admitted.for_episode_in(&episode, &full).unwrap();
@@ -70,7 +70,7 @@ async fn malformed_later_original_precedes_membership_and_any_explanation_builde
         for roster in [&full, &excluding] {
             let explanations = IncidentExplanations::new(&originals);
             let error = explanations.for_episode_in(&episode, roster).err().expect("invalid typed session owner");
-            let expected = crate::Error::from(crate::EngineRefusal::InvalidSource);
+            let expected = culprit_model::error::Error::from(culprit_model::EngineRefusal::InvalidSource);
             assert_eq!(serde_json::to_value(error).unwrap(), serde_json::to_value(expected).unwrap());
             assert!(explanations.jobs.get().is_none());
         }

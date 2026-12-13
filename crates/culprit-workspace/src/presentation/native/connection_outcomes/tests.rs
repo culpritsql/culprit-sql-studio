@@ -1,6 +1,8 @@
 use super::*;
-use culprit_core::evidence::test_support::connection_outcome_evidence_cases;
+use crate::capture_fixtures::connection_outcomes::connection_outcome_evidence_cases;
 use culprit_core::{ConnectionOutcomeSnapshot, SnapshotDraft as Snapshot, telemetry::*};
+use culprit_model::t;
+use culprit_protocol::reports::connection_outcome_report::ConnectionOutcomeReport;
 
 fn report(case: usize) -> ConnectionOutcomeReport {
     let (source, records) = connection_outcome_evidence_cases().remove(case);
@@ -19,7 +21,7 @@ fn report(case: usize) -> ConnectionOutcomeReport {
     snapshot.server.database = "application".into();
     snapshot.bind_identity(source.target.database().unwrap().clone());
     snapshot.pressure.get_or_insert_default().native.connection_outcomes = Some(Box::new(read));
-    crate::explain_connection_outcomes(&snapshot).unwrap().unwrap()
+    culprit_core::analysis::connection_outcomes::explain_snapshot(&snapshot).unwrap().unwrap()
 }
 
 #[test]

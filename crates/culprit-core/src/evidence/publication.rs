@@ -3,7 +3,7 @@ use crate::telemetry::{CollectionDescription, ExportedRecord, NativeRange, ReadW
 use culprit_evidence::analytical::{
     ProjectionCatalog,
     evidence::EvidenceDomain,
-    publication::{self, PublicationContent, PublicationDomain, PublicationRow, PublicationSource},
+    publication::{self, PublicationContent, PublicationDomain, PublicationRow, PublicationSource, PublishedSource},
 };
 use culprit_model::Result;
 use serde_json::Value;
@@ -42,8 +42,8 @@ pub(crate) fn publication_content<'a>(
     let read_metrics =
         manifest.read_metrics.as_ref().map(|metrics| metrics.summary(Some(&manifest.source))).transpose()?;
     Ok(PublicationContent {
-        source: &manifest.source.source,
-        continuity: &manifest.source.continuity,
+        source: manifest.source.source_name(),
+        continuity: manifest.source.continuity(),
         observation,
         read_metrics,
     })

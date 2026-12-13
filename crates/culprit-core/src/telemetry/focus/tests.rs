@@ -5,16 +5,18 @@ use super::{
     ObservedWaitResource, PageWaitObservation, PageWaitRelation, PageWaitRequestState, SourcePartition,
     TelemetryStream, WaitResourceKind, digest,
 };
-use crate::telemetry::ActivityWaitClass;
-use crate::telemetry::MssqlDataset;
 use crate::telemetry::{
-    ActivityWait, CollectionRequest, CollectionSelection, DIAGNOSTIC_CONTROLLER_VERSION, MssqlPageTaskWait,
-    PageWaitResolution, SessionLifecycle, SnapshotDataset, SourceObservation, StateSnapshotDescription,
+    ActivityWait, CollectionRequest, CollectionSelection, DIAGNOSTIC_CONTROLLER_VERSION, SnapshotDataset,
+    SourceObservation, StateSnapshotDescription,
 };
+use culprit_model::identity::SessionLifecycle;
 use culprit_model::{
     CaptureIdentity, CaptureRevision, SharedResourceIdentity, SharedResourceKind, SourceContinuity, StateSourceCoverage,
 };
 use culprit_mssql::request_work::page_waits::capture::ActivityRequestSelector;
+use culprit_mssql::request_work::page_waits::{MssqlPageTaskWait, PageWaitResolution};
+use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_protocol::ActivityWaitClass;
 use culprit_protocol::{CollectionBudget, REPRESENTATION_VERSION, batch_id};
 
 fn focus() -> ActivityWaitFocus {
@@ -41,7 +43,7 @@ fn focus() -> ActivityWaitFocus {
     ActivityWaitFocus {
         participant: ActivityRequestFocus {
             database_writable: None,
-            partition: crate::telemetry::SourcePartition::Target,
+            partition: culprit_protocol::SourcePartition::Target,
             parent: DiagnosticEvidenceRef {
                 batch_id: batch_id(&capture.observation_id, TelemetryStream::ActivityObservations).unwrap(),
                 capture,
@@ -54,8 +56,14 @@ fn focus() -> ActivityWaitFocus {
                 representation_version: REPRESENTATION_VERSION,
                 row_ordinal: 0,
             },
-            target: crate::DatabaseIdentity::server(crate::engine_ids::MSSQL, "sample", "fixture.invalid", 1433, None)
-                .into(),
+            target: culprit_model::identity::DatabaseIdentity::server(
+                culprit_portable_roster::engine_ids::MSSQL,
+                "sample",
+                "fixture.invalid",
+                1433,
+                None,
+            )
+            .into(),
             source: "native-activity".into(),
             epoch: "native-epoch".into(),
             original_observed_at: "2020-01-01T00:00:00Z".into(),
@@ -190,7 +198,7 @@ fn source_declared_session_database_context_does_not_authorize_request_database_
     let mut original = point.participant;
     original.partition = SourcePartition::InstanceLocal {
         member: Some(SharedResourceIdentity {
-            engine: crate::engine_ids::MSSQL,
+            engine: culprit_portable_roster::engine_ids::MSSQL,
             kind: SharedResourceKind::Instance,
             namespace: NativeIdentity::new("native-machine"),
             native: NativeIdentity::new("native-member"),
@@ -209,7 +217,7 @@ fn compiler_capture_namespaces_bind_the_exact_original_question_and_ignore_follo
     let mut original = focus().participant;
     original.partition = SourcePartition::InstanceLocal {
         member: Some(SharedResourceIdentity {
-            engine: crate::engine_ids::MSSQL,
+            engine: culprit_portable_roster::engine_ids::MSSQL,
             kind: SharedResourceKind::Instance,
             namespace: NativeIdentity::new("native-machine"),
             native: NativeIdentity::new("native-member"),
@@ -277,7 +285,7 @@ fn compiler_capture_namespaces_bind_the_exact_original_question_and_ignore_follo
 #[test]
 fn a_shared_followup_keeps_the_database_parent_and_verifies_a_distinct_native_resource_epoch() {
     let resource = SharedResourceIdentity {
-        engine: crate::engine_ids::MSSQL,
+        engine: culprit_portable_roster::engine_ids::MSSQL,
         kind: SharedResourceKind::Instance,
         namespace: NativeIdentity::new("native-machine"),
         native: NativeIdentity::new("native-member"),
@@ -346,7 +354,7 @@ fn a_shared_followup_keeps_the_database_parent_and_verifies_a_distinct_native_re
 
 #[test]
 fn focus_identity_binds_original_receipt_and_client_without_a_warehouse_range_requirement() {
-    let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MSSQL]).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
     let first = focus();
     let key = first.key().unwrap();
     for field in ["ordinal", "manifest", "source", "epoch", "clock", "sql"] {
@@ -358,9 +366,9 @@ fn focus_identity_binds_original_receipt_and_client_without_a_warehouse_range_re
             "epoch" => changed.participant.epoch = "another source incarnation".into(),
             "clock" => changed.participant.original_observed_at = "2020-01-01T00:00:01Z".into(),
             _ => {
-                changed.participant.original.statement = crate::telemetry::DefinitionPayload::sql_with_grammar(
+                changed.participant.original.statement = culprit_model::plan::DefinitionPayload::sql_with_grammar(
                     "SELECT 1",
-                    crate::test_support::engine(&roster, &crate::engine_ids::MSSQL).grammar(),
+                    crate::test_support::engine(&roster, &culprit_portable_roster::engine_ids::MSSQL).grammar(),
                 )
             }
         }

@@ -1,7 +1,7 @@
 //! Rule S3 failing-first corpus: comments and optimizer hints are never kept.
 
 use super::{all_engines, assert_sql_clean, grammar_of};
-use crate::redact::redact_sql_for_grammar;
+use culprit_model::sql::redact_sql_for_grammar;
 
 #[test]
 fn s3_masks_all_comments_hints_and_culprit_marker() {
@@ -45,35 +45,43 @@ fn s3_masks_all_comments_hints_and_culprit_marker() {
         assert_eq!(assert_sql_clean(&engine, "SELECT /* culprit */ 1", &["culprit"]), "SELECT /* … */ ?", "{engine:?}");
     }
 
-    for engine in [crate::engine_ids::MYSQL, crate::engine_ids::CLICKHOUSE] {
+    for engine in [culprit_portable_roster::engine_ids::MYSQL, culprit_portable_roster::engine_ids::CLICKHOUSE] {
         assert_eq!(
             assert_sql_clean(&engine, "SELECT 1 # secret\nFROM t", &["secret"]),
             "SELECT ? # …\nFROM t",
             "{engine:?}"
         );
     }
-    assert_sql_clean(&crate::engine_ids::CLICKHOUSE, "SELECT 1 #secret_no_space\nFROM t", &["secret_no_space"]);
+    assert_sql_clean(
+        &culprit_portable_roster::engine_ids::CLICKHOUSE,
+        "SELECT 1 #secret_no_space\nFROM t",
+        &["secret_no_space"],
+    );
     assert_eq!(
-        assert_sql_clean(&crate::engine_ids::CLICKHOUSE, "SELECT 1 // secret\nFROM t", &["secret"]),
+        assert_sql_clean(&culprit_portable_roster::engine_ids::CLICKHOUSE, "SELECT 1 // secret\nFROM t", &["secret"]),
         "SELECT ? // …\nFROM t"
     );
 
     // MySQL executable comments: identical raw & SQL end masks to /* … */; divergence triggers S8.
     assert_eq!(
-        assert_sql_clean(&crate::engine_ids::MYSQL, "SELECT /*!50000 1 */ FROM t", &["50000"]),
+        assert_sql_clean(&culprit_portable_roster::engine_ids::MYSQL, "SELECT /*!50000 1 */ FROM t", &["50000"]),
         "SELECT /* … */ FROM t"
     );
     assert_eq!(
-        assert_sql_clean(&crate::engine_ids::MYSQL, "SELECT /*!50000 '*/' ; SELECT 'SECRET' -- */ 1", &["SECRET"]),
+        assert_sql_clean(
+            &culprit_portable_roster::engine_ids::MYSQL,
+            "SELECT /*!50000 '*/' ; SELECT 'SECRET' -- */ 1",
+            &["SECRET"]
+        ),
         "SELECT …"
     );
 
     // Nested comments on nesting grammars; apparent inner opener withheld on non-nesting grammars.
     for engine in [
-        crate::engine_ids::POSTGRES,
-        crate::engine_ids::YUGABYTE,
-        crate::engine_ids::MSSQL,
-        crate::engine_ids::CLICKHOUSE,
+        culprit_portable_roster::engine_ids::POSTGRES,
+        culprit_portable_roster::engine_ids::YUGABYTE,
+        culprit_portable_roster::engine_ids::MSSQL,
+        culprit_portable_roster::engine_ids::CLICKHOUSE,
     ] {
         assert_eq!(
             assert_sql_clean(
@@ -85,7 +93,7 @@ fn s3_masks_all_comments_hints_and_culprit_marker() {
             "{engine:?}"
         );
     }
-    for engine in [crate::engine_ids::MYSQL, crate::engine_ids::SQLITE] {
+    for engine in [culprit_portable_roster::engine_ids::MYSQL, culprit_portable_roster::engine_ids::SQLITE] {
         assert_eq!(assert_sql_clean(&engine, "SELECT /*/*/ 'SECRET'", &["SECRET"]), "SELECT …", "{engine:?}");
     }
 }

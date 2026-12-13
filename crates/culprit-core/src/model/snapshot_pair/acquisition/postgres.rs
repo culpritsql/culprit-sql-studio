@@ -5,14 +5,17 @@ use culprit_postgres_knowledge::scan::{PostgresAcquisition, PostgresScanParts, P
 use super::{Acquisition, SnapshotAcquisition, require_source_ownership};
 use crate::model::{scan_request::RecordedScanRequest, snapshot_pair::workload_rows};
 use crate::{
-    FileScope, MeasurementScope, Observation, ObservationBody, PostureSnapshot, Result, Snapshot, SnapshotNative,
-    SnapshotOptions, TableNative, engine_ids,
+    Observation, ObservationBody, Snapshot, SnapshotNative, TableNative,
     facts::{EngineFact, PostgresFact},
     operations::IndexUsageScope,
     source_id,
     telemetry::TimescaleJobsSnapshot,
     waits::PressureNative,
 };
+use culprit_model::{
+    MeasurementScope, error::Result, posture::PostureSnapshot, resources::FileScope, snapshot_options::SnapshotOptions,
+};
+use culprit_portable_roster::engine_ids;
 
 /// The plan, generic counter and retained-receipt values composed by Core.
 struct PostgresScanBindings {
@@ -127,16 +130,18 @@ impl PostgresPending {
         }
         if let Some(settings) = settings {
             native.observations.push(scan_fact(
-                source_id::SETTINGS,
+                culprit_model::coverage::sources::SETTINGS,
                 PostgresFact::SettingsRead(Box::new(crate::facts::postgres::bind_settings_read(*settings)?)),
             ));
         }
         if let Some(count) = unencrypted_sessions {
             let posture = Box::new(PostureSnapshot { unencrypted_sessions: Some(count), ..Default::default() });
-            native.observations.push(Observation::database(crate::POSTURE_SOURCE, ObservationBody::Posture(posture)));
+            native
+                .observations
+                .push(Observation::database(culprit_model::posture::POSTURE_SOURCE, ObservationBody::Posture(posture)));
         }
         native.observations.push(Observation::database(
-            source_id::INDEXES,
+            culprit_model::coverage::sources::INDEXES,
             ObservationBody::IndexUsageScope(IndexUsageScope::ConnectedMember),
         ));
         let ScanOperations { freeze_ages, counters, sequences, timescale_filtered } = operations;
@@ -161,7 +166,7 @@ impl PostgresPending {
         }
         if let Some(jobs) = jobs {
             native.observations.push(scan_fact(
-                crate::telemetry::TIMESCALE_JOBS_SOURCE,
+                culprit_postgres_knowledge::timescale::jobs::evidence::TIMESCALE_JOBS_SOURCE,
                 PostgresFact::TimescaleJobs { snapshot: Box::new(jobs), read_complete: true },
             ));
         }

@@ -1,10 +1,24 @@
 use super::*;
+use crate::capture_fixtures::activity::activity_evidence_cases;
+use crate::capture_fixtures::activity::activity_observation;
 use culprit_admission::SourceGate;
-use culprit_core::evidence::test_support::activity_evidence_cases;
-use culprit_core::evidence::test_support::activity_observation;
 use culprit_core::read_adapter::{FrozenObservation, FrozenSource, ObservationReader};
-use culprit_core::telemetry::MssqlDataset;
-use culprit_core::{ErrorCode, ErrorDetail, ObservedWaitResource, WaitResourceKind, telemetry::*};
+use culprit_core::telemetry::*;
+use culprit_model::{
+    coverage::StateSourceCoverage,
+    error::Result,
+    error_detail::{CollectionStop, OutboxProblem},
+    identity::{NativeIdentity, SharedResourceIdentity},
+    plan::{DefinitionPayload, digest},
+};
+use culprit_model::{
+    error::{ErrorCode, ErrorDetail},
+    wait_resources::{ObservedWaitResource, WaitResourceKind},
+};
+use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_protocol::{
+    CollectionBudget, CollectionStatus, CollectionSubject, OutboxLimits, SourcePartition, SourceShutdown,
+};
 use std::sync::{
     Arc,
     atomic::{AtomicU32, Ordering},
@@ -83,7 +97,7 @@ async fn retained_parent_for_route(
     }
     let mut observation = activity_observation(DefinitionPayload::sql_with_grammar(
         "SELECT payload FROM dbo.orders WHERE tenant_id=9264",
-        crate::fixture_admission::fixture_engine(culprit_core::engine_ids::MSSQL).grammar(),
+        crate::fixture_admission::fixture_engine(culprit_portable_roster::engine_ids::MSSQL).grammar(),
     ));
     let resource = ObservedWaitResource { kind: WaitResourceKind::MemoryPage, native: NativeIdentity::new("7:1:4144") };
     observation.wait = Some(ActivityWait {
@@ -164,14 +178,15 @@ fn request(focus: ActivityWaitFocus) -> CollectionRequest {
 fn fixture_collection_route(workspace: &Workspace) -> crate::connection::SavedRoute {
     let name = "fixture";
     workspace
-        .add_connection_in(crate::NewConnection {
+        .connections()
+        .add(crate::NewConnection {
             name: name.into(),
             input: "mssql://reader@fixture.example.test/orders".into(),
-            auth: Some(culprit_core::AuthKind::PASSWORD),
+            auth: Some(culprit_model::AuthKind::PASSWORD),
             ..Default::default()
         })
         .unwrap();
-    workspace.connection_service().saved_route(name).unwrap()
+    workspace.connections().saved_route(name).unwrap()
 }
 
 fn assert_no_workspace_work(workspace: &Workspace, directory: &Path) {

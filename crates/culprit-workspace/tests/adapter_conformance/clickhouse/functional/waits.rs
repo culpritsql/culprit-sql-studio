@@ -1,6 +1,11 @@
 use super::*;
 use culprit_evidence::analytical::evidence::*;
 use culprit_evidence::analytical::indexes::ProjectionIndexes;
+use culprit_model::error_detail::DeliveryProblem;
+use culprit_protocol::{
+    TelemetryStream,
+    wait_semantics::{WaitCaptureCoverage, WaitCaptureState},
+};
 
 #[tokio::test]
 #[ignore = "requires the owned ClickHouse container from dev/smoke-clickhouse.py"]
@@ -10,7 +15,9 @@ async fn authenticated_wait_meanings_preserve_empty_unknown_and_missing_native_e
     let catalog = SchemaCatalog::new().unwrap();
     let families = [EvidenceFamily::QueryWaits];
     let budget = EvidenceReadBudget::default();
-    for (index, (source, records)) in test_support::query_wait_evidence_cases().into_iter().enumerate() {
+    for (index, (source, records)) in
+        crate::capture_fixtures::queries::query_wait_evidence_cases().into_iter().enumerate()
+    {
         let scenario = Scenario::new(
             &server,
             Recovery::capture(
@@ -84,6 +91,6 @@ async fn authenticated_wait_meanings_preserve_empty_unknown_and_missing_native_e
         let changed = serde_json::to_string(&description).unwrap().replace('\'', "''");
         server.execute(&format!("INSERT INTO {publication} SELECT * REPLACE('{changed}' AS SourceDescription) FROM {publication} WHERE RangeId='{range}' LIMIT 1"));
         let error = reader.read_capture(&scenario.range, &families, budget, None).await.unwrap_err();
-        assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
+        assert_eq!(error.detail, Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
     }
 }

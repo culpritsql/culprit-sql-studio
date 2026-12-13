@@ -4,11 +4,21 @@ use crate::collector::analytical::test_support::LocalCaptureFixture;
 use crate::collector::outbox::CompletedCaptureBudget;
 use crate::collector::synthesis::SynthesisRequest;
 use culprit_core::SnapshotDraft;
-#[cfg(test)]
-use culprit_core::engine_ids;
 use culprit_core::evidence::NativeProjection;
-use culprit_core::evidence::test_support;
-use culprit_core::limits::OperationGuard;
+use culprit_model::{
+    check_evidence::CheckStatus,
+    coverage::StateSourceCoverage,
+    derived_diagnosis::{DerivedAttributionStatus, DerivedContextIssue, DerivedOutputCoverage, DerivedOutputGap},
+    error::{ErrorDetail, Result},
+    error_detail::DeliveryProblem,
+    plan::ActivityClient,
+    time::canonical_time,
+};
+#[cfg(test)]
+use culprit_portable_roster::engine_ids;
+use culprit_protocol::{DiagnosticCaptureRef, DiagnosticLifecycle, TelemetryStream};
+
+use culprit_model::limits::OperationGuard;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 fn synthesizer() -> ChecksSynthesizer {
@@ -44,7 +54,7 @@ async fn run(
 }
 #[tokio::test]
 async fn sealed_query_original_reuses_native_checks_without_warehouse_handles_or_source_work() {
-    let (source, records) = test_support::query_evidence();
+    let (source, records) = crate::capture_fixtures::queries::query_evidence();
     let fixture = LocalCaptureFixture::query_history(source, records).await;
     assert_eq!(fixture.manifest.source_queries, 0);
     let guard = OperationGuard::new(std::time::Duration::from_secs(10)).unwrap();
@@ -157,7 +167,7 @@ async fn original_affected_query_is_not_relabelled_as_culprit_and_native_clocks_
 }
 #[tokio::test]
 async fn cancelled_or_tampered_originals_do_not_enter_the_pure_pipeline() {
-    let (source, records) = test_support::query_evidence();
+    let (source, records) = crate::capture_fixtures::queries::query_evidence();
     let fixture = LocalCaptureFixture::query_history(source, records).await;
     let entered = Arc::new(AtomicBool::new(false));
     let observed = entered.clone();
@@ -207,7 +217,7 @@ async fn cancelled_or_tampered_originals_do_not_enter_the_pure_pipeline() {
 }
 #[tokio::test]
 async fn unqualified_task_point_has_no_caller_or_allocating_query_but_checked_child_can_retain_db_client() {
-    let cases = test_support::task_space_evidence_cases();
+    let cases = crate::capture_fixtures::task_space::task_space_evidence_cases();
     for qualified in [true, false] {
         let (source, mut records) = cases[0].clone();
         records.truncate(1);
@@ -254,7 +264,8 @@ async fn unqualified_task_point_has_no_caller_or_allocating_query_but_checked_ch
                 (),
                 move |input| {
                     let view = input.primary().verified_original()?;
-                    let explanation = explanations::original_observation(&view, 0)?;
+                    let explanation =
+                        explanations::original_observation_in(&view, 0, crate::fixture_admission::fixture_roster())?;
                     if qualified {
                         assert_eq!(explanation.candidates.len(), 1);
                         let caller = explanation.candidates[0].caller.as_ref().unwrap();
@@ -275,7 +286,7 @@ async fn unqualified_task_point_has_no_caller_or_allocating_query_but_checked_ch
 #[tokio::test]
 async fn injected_pipeline_rules_and_capture_wide_basis_are_preserved_and_output_is_bounded_before_retention() {
     for many in [false, true] {
-        let (source, records) = test_support::query_evidence();
+        let (source, records) = crate::capture_fixtures::queries::query_evidence();
         let fixture = LocalCaptureFixture::query_history(source, records).await;
         let pipeline = Arc::new(culprit_core::analysis::Pipeline::builtin().with_check_in(
             Arc::new(CaptureFinding { many }),
@@ -303,7 +314,9 @@ async fn injected_pipeline_rules_and_capture_wide_basis_are_preserved_and_output
 
 #[tokio::test]
 async fn independent_native_populations_retain_compact_assessments_when_findings_are_empty_or_partial() {
-    for (source, records) in test_support::query_population_evidence_cases().into_iter().take(4) {
+    for (source, records) in
+        crate::capture_fixtures::query_populations::query_population_evidence_cases().into_iter().take(4)
+    {
         let fixture = LocalCaptureFixture::query_history(source.clone(), records).await;
         let output = run(&fixture, vec![], synthesizer()).await.unwrap();
         let evaluations = &output.description.finding_evaluations;
@@ -346,7 +359,7 @@ async fn missing_context_adds_plain_reasons_without_changing_native_lifecycle_or
                 assert!(output.description.input_read_complete);
                 assert_eq!(output.incidents[0].entry.lifecycle, DiagnosticLifecycle::Resolved);
                 assert!(
-                    output.incidents[0].entry.reasons.contains(&DerivedContextIssue::MissingOriginal.explanation())
+                    output.incidents[0].entry.reasons.contains(&DerivedContextIssue::MissingOriginal.message().into())
                 );
                 assert!(output.incidents[0].affected_queries.is_empty());
                 assert!(output.incidents[0].culprit_queries.is_empty());
@@ -368,14 +381,14 @@ async fn the_workspace_synthesis_adapter_admits_before_running_checks_and_preser
         fn prepare_in_roster(
             &self,
             _: &mut SnapshotDraft,
-            _: culprit_core::EngineAccess,
-            _: &culprit_core::Roster,
-        ) -> culprit_core::Result<()> {
+            _: culprit_model::engine_access::EngineAccess,
+            _: &culprit_model::Roster,
+        ) -> culprit_model::error::Result<()> {
             panic!("the Workspace adapter analyzed a capture whose owner the roster excluded");
         }
     }
 
-    let (source, rows) = test_support::query_evidence();
+    let (source, rows) = crate::capture_fixtures::queries::query_evidence();
     let engine = source.target.engine();
     let fixture = LocalCaptureFixture::query_history(source, rows).await;
     let roster = Arc::new(culprit_portable_roster::builtin_subset(&[engine_ids::SQLITE]).unwrap());

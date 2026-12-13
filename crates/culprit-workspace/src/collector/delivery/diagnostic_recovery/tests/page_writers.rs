@@ -1,8 +1,11 @@
 use super::*;
+use crate::capture_fixtures::page_writers::PageWriterCase;
+use crate::capture_fixtures::page_writers::page_writer_fixture;
 use culprit_core::evidence::RangeManifest;
-use culprit_core::evidence::test_support::PageWriterCase;
-use culprit_core::evidence::test_support::page_writer_fixture;
-use culprit_core::telemetry::MssqlDataset;
+use culprit_model::{error_detail::DeliveryProblem, plan::digest};
+use culprit_mssql::request_work::page_waits::writers::MssqlPageWritePlanProof;
+use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_protocol::{CollectionSubject, DiagnosticAnalysisStatus, DiagnosticEvidenceRef};
 
 struct WriterArchive {
     root: tempfile::TempDir,

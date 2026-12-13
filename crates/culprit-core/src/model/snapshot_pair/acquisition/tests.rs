@@ -1,8 +1,8 @@
 use super::{ClickHouseAcquisition, CollectionStop, ResolvedServer, SnapshotAcquisition, SnapshotDraft};
 use crate::ResolvedSnapshot;
-use crate::engine_ids;
 use crate::facts::clickhouse::observations;
 use culprit_model::{DatabaseLocation, snapshot::SnapshotBase};
+use culprit_portable_roster::engine_ids;
 
 fn clickhouse_demo() -> SnapshotDraft {
     serde_json::from_str(include_str!("../../../../../../fixtures/clickhouse-demo.json")).unwrap()
@@ -37,7 +37,10 @@ fn typed_clickhouse_acquisition_keeps_the_scan_wire_and_checks_the_host_owner() 
     let mut draft = clickhouse_demo();
     let query = &mut draft.workload.as_mut().unwrap().queries[0];
     query.costs.as_mut().unwrap().clickhouse =
-        Some(Box::new(crate::telemetry::ClickHouseQueryResources { bytes_read: 4_096, ..Default::default() }));
+        Some(Box::new(culprit_clickhouse_knowledge::evidence::ClickHouseQueryResources {
+            bytes_read: 4_096,
+            ..Default::default()
+        }));
     let expected = serde_json::to_value(&draft).unwrap();
     let sealed = || {
         let points = observations(&draft).cloned().collect();
@@ -170,7 +173,7 @@ fn postgres_acquisition_keeps_native_scan_order_and_checks_the_owner() {
                 unencrypted_sessions: None,
                 jobs: None,
             },
-            &crate::SnapshotOptions::default(),
+            &culprit_model::snapshot_options::SnapshotOptions::default(),
         )
         .unwrap()
     };
@@ -178,7 +181,7 @@ fn postgres_acquisition_keeps_native_scan_order_and_checks_the_owner() {
     let admitted = acquire().compose(roster.require(&engine_ids::POSTGRES).unwrap(), &roster).unwrap();
     assert_eq!(
         admitted.observations.iter().map(|observation| observation.source.as_str()).collect::<Vec<_>>(),
-        [crate::source_id::INDEXES, crate::source_id::MULTIXACTS]
+        [culprit_model::coverage::sources::INDEXES, crate::source_id::MULTIXACTS]
     );
     assert_eq!(crate::facts::postgres::multixacts(&admitted).next().unwrap().subject, "synthetic");
     let other = culprit_portable_roster::builtin_subset(&[engine_ids::YUGABYTE]).unwrap();
@@ -201,12 +204,12 @@ fn an_attached_plan_is_opened_under_its_own_admitted_owner() {
         serde_json::from_str(include_str!("../../../../../../fixtures/postgres-demo.json")).unwrap();
     let portable = crate::plan::plan_fixture(engine_ids::MSSQL);
     let root_id = portable.root.id;
-    let plan = crate::Plan::from_parts(
+    let plan = culprit_portable_roster::BuiltinPlan::from_parts(
         portable,
-        Some(crate::AnyNativePlan::Mssql(Box::new(crate::MssqlPlanFacts {
+        Some(culprit_portable_roster::AnyNativePlan::Mssql(Box::new(culprit_mssql_portable::plan::MssqlPlanFacts {
             page_server_io: std::collections::BTreeMap::from([(
                 root_id,
-                crate::PlanPageServerIo {
+                culprit_mssql_portable::plan::page_server_io::PlanPageServerIo {
                     threads_observed: 1,
                     reads: Some("1".into()),
                     read_aheads: Some("0".into()),

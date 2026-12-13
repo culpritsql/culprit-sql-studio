@@ -34,6 +34,48 @@ PLANS = frozenset(name + ".ts" for name in """
 """.split())
 NATIVE_PLAN = {
     "mssql": frozenset(name + ".ts" for name in """
+        PageServerReadAvailability PageServerReadExplanation
+        ActivityRequestSelector MssqlPageTaskIdentity PageTaskHolderBound PageTaskHolderExplanation
+        PageTaskHolderRelation PageTaskHolderReport PageWaitRelation PageWaitRequestState PageWriterTargetState
+        QueryStoreScope TuningExplanation TuningReport
+        MappedPageTarget PageHeaderFacts PageTargetIdentityBasis PageTargetScope PageTaskHolderTargetCheck
+        PageWaitActivityReference PageWaitBlockingBasis PageWaitBlockingContext PageWaitBlockingIssue
+        PageWaitBlockingParticipation PageWaitExplanation PageWaitObject PageWaitRecordedIncident
+        PageWaitRecordedRequest PageWaitReport PageWaitTargetKind PageWaitTaskReference
+        BackupHistoryEntry BackupHistoryReport MssqlAzureSqlBackup MssqlBackupFlags MssqlBackupHistoryProfile
+        MssqlBackupHistoryScope MssqlBackupLsns MssqlBackupRecord MssqlBackupSoftware MssqlBackupType
+        MssqlMsdbBackup
+        TaskAllocationActivity TaskSpaceCurrentRequest TaskSpaceExplanation TaskSpaceIdentity TaskSpaceReport
+        MssqlTableMemoryMetadata TableMemoryOrigin TableMemoryReport
+        CachedStatementIdentity CompletedSpillEntry CompletedSpillReference CompletedSpillReport
+        CompletedSpillState CompletedSpillStatementBinding StatementGrantExplanation StatementGrantRead
+        StatementGrantReport
+        FullTextPopulationEntry FullTextPopulationOrigin FullTextPopulationReport MssqlFullTextPopulationMetadata
+        MssqlFullTextPopulationTarget
+        ColumnstoreRowgroupEntry ColumnstoreRowgroupReport MssqlColumnstoreTarget
+        ManagedInstanceResourceField ManagedInstanceResourceInterval ManagedInstanceResourceReport
+        MssqlManagedInstanceResourceLayout
+        MssqlDataset MssqlFocusedRecipeKind MssqlQuestion
+        StorageEntry StorageReport
+        CounterRatioEntry CounterRatioReport MssqlResourceGovernorCounterKind PerformanceCounterPopulation
+        MemoryClerkEntry MemoryClerkField MemoryClerkReport TempdbMetadataMemoryEntry TempdbMetadataMemoryReport
+        InstanceResourceField InstanceResourceGroup InstanceResourceReport MssqlNumaNodeKind NumaNodeEntry
+        NumaNodeField NumaNodeFieldAvailability NumaNodePopulationReport NumaNodeReport ProcessCpuIntervalReport
+        ProcessCpuPopulationReport ProcessCpuReport SchedulerEntry SchedulerField SchedulerFieldAvailability
+        SchedulerReport SchedulerUnqualifiedValue
+        CompilationChange CompilationComparisonIssue CompilationComparisonReport CompilationExplanation
+        CompilationReport QueryStoreDefinitionNamespace QueryStoreDefinitionRead QueryStoreStatementBinding
+        QueryStoreStatementExplanation
+        CdcReport ChangeFeedReport
+        ConfiguredLogRateEntry ConfiguredLogRateReport ConfiguredLogRateScope HyperscaleLogComponentEntry
+        HyperscaleLogComponentReport PoolSettingField PoolSettingsReport
+        CacheEntryContextDifference CacheEntryMemoryExplanation CacheEntryMemoryReport
+        CacheEntryPopulationComparison CacheEntryRetainedChange
+        CompilerAdmissionReport CompilerGatewayExplanation CompilerWaiterExplanation GrantStatementRelationship
+        DatabasePropertiesReport DatabasePropertyField IndexConfigurationEntry IndexConfigurationField
+        IndexedViewIndexEntry IndexedViewsReport MssqlCatalogAvailability MssqlIndexParentKind MssqlIndexUsage
+        MssqlIndexUsageCounters PartitionConfigurationEntry TableFullTextEntry TableFullTextReport
+        TableTemporalEntry TableTemporalField TableTemporalReport
         ExtendedEventsBatch ExtendedEventsFormat ImportedEventDeadlock ImportedEventLocation
         MssqlCatalogIndexColumn MssqlCurrentTableType MssqlCurrentTypeColumn MssqlCurrentTypeIndex
         MssqlCurrentTypeModule MssqlCurrentTypeParameter MssqlCurrentTypeSchema MssqlCurrentTypeSchemaStatus
@@ -41,9 +83,15 @@ NATIVE_PLAN = {
         PlanPageServerIo PlanPageServerIoIssue PlanPageServerMetric
     """.split()),
     "mysql": frozenset({"RuntimeDistributionExplanation.ts", "RuntimeDistributionReport.ts"}),
-    "yugabyte": frozenset({"DocdbMetrics.ts", "StatementRetryCounts.ts", "YugabytePlanFacts.ts"}),
+    "yugabyte": frozenset(name + ".ts" for name in """
+        DocdbMetrics StatementRetryCounts YugabytePlanFacts MemoryLimit NodeResource NodeResources ProcessMemory
+        QueryTermination TerminationHistory TerminationReason
+    """.split()),
     "clickhouse": frozenset({"ClickHouseOperatorShape.ts", "ClickHousePlanFacts.ts"}),
-    "postgres": frozenset({"PostgresFailureKind.ts"}),
+    "postgres": frozenset(name + ".ts" for name in """
+        PostgresDataset PostgresQuestion
+        PostgresFailureKind
+    """.split()),
 }
 MODEL = PLAN_MODEL | frozenset(name + ".ts" for name in """
     NativeDefinitionReference StatementReferences NativeMeasurementKey RuntimeMeasurement RuntimeMetricKey RuntimeMetricUnit RuntimeMetric StatementCounter WaitMeasurement
@@ -62,6 +110,7 @@ MODEL = PLAN_MODEL | frozenset(name + ".ts" for name in """
     CollectorNote SourceOutcome SourceState StateSourceCoverage ActivityKey ActivityScopeBasis BaselinePurpose BaselineReference CounterReading
     CaptureIdentity CaptureRevision ConfiguredConnectionIdentity DatabaseIdentity DatabaseLocation NativeActivityIdentity
     NativeIdentity NativePlanIdentity NativeQueryIdentity ScanReference SharedResourceIdentity SharedResourceKind
+    Error ErrorCode ErrorDetail NamedRule StatementProblem LexError OutboxProblem DeliveryProblem CollectionStop
     CheckId ConnectionName FindingId MetricKey SourceId StoreKind Comparison ComparisonReason MeasurementContext
     MeasurementPeriod MeasurementSource ObservationWindow ResetMarker SourceContinuity TelemetryInterval WorkloadKind
     Counter AuthKind Environment ScanRequestSummary PopulationIntent RedactionToken SensitiveValue ComponentVersion
@@ -70,7 +119,7 @@ MODEL = PLAN_MODEL | frozenset(name + ".ts" for name in """
     StatementCost StatementActivity CounterSet CounterScope PlanHistoryKind PeriodStats
     CheckInfo LockedCheck DashboardSignalSlot IndexAdviceRole PortableFinding PortableFindingFacts FindingMessages
     RetainedFailureExplanation
-    LocalizedText GenericSection SectionHeader SectionProvenance SectionStatus SectionSource SectionReason
+    LocalizedText ReportText GenericSection SectionHeader SectionProvenance SectionStatus SectionSource SectionReason
     SectionBody SectionCell SectionValue SectionColumn SectionTable SectionEntry JobsSection JobEntryRow JobState JobExecutionStatus JobExecutionLabel JobExecutionLabelOrigin
     ChangeCaptureEntry ChangeCaptureEntryKind ChangeCaptureField
     FileIo FileReference FileScope FileWriteOperation FileIoContext IoAccounting SequenceCapacity CleanupHorizon
@@ -119,6 +168,7 @@ PROTOCOL = frozenset(name + ".ts" for name in """
     OutboxCaptureState OutboxLimits OutboxRecovery OutboxReplay RecoveredQuarantine SourceWorkState
     protocol/CapturedRead protocol/CollectionDescription protocol/Sample protocol/ObservationFrame protocol/Dataset
     protocol/Selection protocol/CollectionRequest protocol/CollectionRead protocol/SourceCompletion
+    DeadlockEvent EventHistoryDescription ExportedRecord
     LocalResourceReadScope NativeSourceReadScope CollectionBudget TelemetryStream TelemetrySemantics RecipeQualificationGap ConnectionTestKind SourceAdmissionRoute
     CollectionAdmissionRecord CollectionAdmissionStatus SavedAdmissionTarget ScanRecoveryRoute ScanRecoveryStatus
     CurrentRecoveryTarget RecoveryLabel RecoveryTransport
@@ -131,6 +181,7 @@ PROTOCOL = frozenset(name + ".ts" for name in """
     WarehouseFleetCursor WarehouseFleetFilter WarehouseFleetFreshness WarehouseFleetGap WarehouseFleetReport WarehouseFleetRequest
     WarehouseFleetRow WarehouseFleetRowTelemetry WarehouseFleetSharedGroup WarehouseFleetSort WarehouseFleetSummary
     WarehouseWindowGap WarehouseWindowQuery protocol/WarehouseWindowReportFields WarehouseWindowView WindowNativeClock WindowOriginal WindowWorkload
+    DiagnosticAncestryRole WindowOriginalTime WindowRowTime WindowRowPlacement WindowPublishedRules
     CollectionManifest
     FleetCollectionEvent FleetGap FleetGapPage FleetGapReason FleetSummary FleetWork
     MonitoringEnrollmentSummary MonitoringGap MonitoringGapReason MonitoringScheduleSummary
@@ -231,7 +282,7 @@ def binding_owners():
             MaintenanceCommand MaintenanceProgressSnapshot
         """.split()),
         "postgres-knowledge": frozenset(name + ".ts" for name in """
-            HypertableChunk HypertableStorage PostgresDataset PostgresFact PostgresQuestion
+            HypertableChunk HypertableStorage PostgresFact
             PostgresErrorInterval PostgresErrorReading
             PostgresReadableSecondaryRecoveryPoint PostgresRecoveryEndpoint PostgresRecoveryProcess
             PostgresRecoveryRelationEdge PostgresRelationLockMode PostgresRelationLockTag PostgresLockPoint PostgresLockBlocker
@@ -250,8 +301,7 @@ def binding_owners():
             RetentionSnapshot RetentionSourceCoverage RetentionTransactionContext
         """.split()),
         "yugabyte-knowledge": frozenset(name + ".ts" for name in """
-            DocdbIndex DocdbTable DocdbStatementMetrics MemoryLimit NodeResource NodeResources ProcessMemory QueryTermination
-            TerminationHistory TerminationReason YsqlIndexBuildProgress YsqlMaintenanceProgressObservation
+            DocdbIndex DocdbTable DocdbStatementMetrics YsqlIndexBuildProgress YsqlMaintenanceProgressObservation
             YsqlStorageOperation YsqlStorageRequest YsqlTerminationObservation YugabyteFact
         """.split()),
         "clickhouse-knowledge": frozenset(name + ".ts" for name in """
@@ -269,15 +319,15 @@ def binding_owners():
         """.split()),
         "mssql-knowledge": frozenset(name + ".ts" for name in """
             MssqlRecoveryEndpoint MssqlRedoRequest
-            TableFullTextEntry TableFullTextReport TableTemporalField TableTemporalEntry TableTemporalReport CacheEntryMemoryReport CacheEntryPopulationComparison CacheEntryRetainedChange CacheEntryMemoryExplanation CacheEntryContextDifference
+
             RetainedPlanProvenance MssqlCachedDefinition MssqlCachedPayload MssqlModuleParameters MssqlParameterContextProof MssqlRelationalInputBinding MssqlRelationalInputProof MssqlRetainedPlanDefinition
-            ExecutionGrantObservation ExecutionGrantQueue ExecutionGrantResourceObservation ExecutionGrantState GrantStatementRelationship MssqlStoredTempdbDataLimits MssqlWorkloadGroupTempdbObservation RequestGrantAssociation RequestMemorySnapshot
-            TaskRequestCheck TaskRequestContext TaskRequestState TaskSpaceIdentity TaskSpaceObservation TaskSpaceSnapshot
+            ExecutionGrantObservation ExecutionGrantQueue ExecutionGrantResourceObservation ExecutionGrantState MssqlStoredTempdbDataLimits MssqlWorkloadGroupTempdbObservation RequestGrantAssociation RequestMemorySnapshot
+            TaskRequestCheck TaskRequestContext TaskRequestState TaskSpaceObservation TaskSpaceSnapshot
             MssqlWorkerRequest MssqlWorkerStarvationPoint MssqlWorkerBinding MssqlWorkerTask MssqlWorkerWait WorkerContribution WorkerContributionKind WorkerBlockingContribution WorkerStarvationEvidence WorkerStarvationReport
             CompilerWaiterObservation
-            ActivityRequestSelector MappedPageTarget MssqlPageTaskWait PageHeaderFacts PageIndexOperationRelation PageIndexOperations PageTargetIdentityBasis PageTargetScope PageWaitAddress PageWaitObject PageWaitRecheck PageWaitRelation PageWaitRequestState PageWaitResolution PageWaitTargetKind PageWaitObservation PageWaitSnapshot
-            MssqlPageTaskHolder MssqlPageTaskHolderPoint MssqlPageTaskIdentity PageTaskHolderObservation PageTaskHolderRelation PageTaskHolderTargetCheck
-            MssqlPageWriteAccess MssqlPageWritePlanProof PageWriteOperation PageWaitWriterCandidate PageWaitWriterObservation PageWriterRelation PageWriterTargetState
+            MssqlPageTaskWait PageIndexOperationRelation PageIndexOperations PageWaitAddress PageWaitRecheck PageWaitResolution PageWaitObservation PageWaitSnapshot
+            MssqlPageTaskHolder MssqlPageTaskHolderPoint PageTaskHolderObservation
+            MssqlPageWriteAccess MssqlPageWritePlanProof PageWriteOperation PageWaitWriterCandidate PageWaitWriterObservation PageWriterRelation
             CurrentExecutionProfileEvidence ExecutionInputRows ExecutionInputRowsUnavailable ExecutionProfileAvailability ExecutionProfileNodeEvidence ExecutionProfileThreadEvidence ExecutionTaskContext ExecutionTaskWaitKind ExecutionThreadRange MssqlCurrentExecutionProfilePoint MssqlExecutionOperator MssqlExecutionOperators MssqlExecutionOperatorsUnavailable MssqlExecutionProfiles MssqlExecutionProfilesUnavailable MssqlExecutionRelationalInputs MssqlOperatorThreadCounters MssqlOperatorThreadProfile MssqlParallelExchangeWait MssqlSelectedWorkerPoint OutputRowsSoFar ParallelOperatorContext ParallelOperatorContextGap ParallelOperatorObservation
             CompilationBaseline CompilationCounterPoint
             MssqlReadableResourceHistory MssqlReadableResourceLimitation MssqlResourceReplicaRole
@@ -286,50 +336,50 @@ def binding_owners():
             MssqlSessionReadInterval MssqlSessionReadPoint NativeReadOwnerBinding NativeReadSettlement NativeReadWorkIssue NativeReadWorkState NativeSessionIntervalSummary NativeSessionReadSummary
             MssqlAgentJobActivity MssqlAgentJob MssqlAgentStep ReportedMssqlAgentStep MssqlAgentHistory MssqlAgentContextBound MssqlAgentSession MssqlAgentService MssqlAgentContext MssqlAgentObject MssqlAgentAccess MssqlAgentCapability MssqlAgentAvailability MssqlAgentVisibility MssqlAgentMetadataRecheck MssqlAgentJobsMetadata
             CompileHistory MssqlCompilationStage MssqlCompilationTimings MssqlQueryCompilation
-            StatementGrantExplanation StatementGrantRead StatementGrantReport StatementGrantStatistics
+            StatementGrantStatistics
             CacheEntryMemoryFocus CacheEntryStatement CacheKeyAttribute MssqlCacheEntryMemory
-            CachedStatementIdentity CachedStatementContext CachedRuntimeMetric CachedCounterDistribution CachedStatementRuntime
+            CachedStatementContext CachedRuntimeMetric CachedCounterDistribution CachedStatementRuntime
             MssqlPoolCurrentAuthority MssqlPoolCurrentPoint MssqlPoolNativeMember MssqlPoolNativeLimitation MssqlPoolNativeScope MssqlPoolNativeAuthority MssqlPoolSettingsMembership MssqlPoolSettingsPoint
-            CounterRatioEntry CounterRatioReport PerformanceCounterFamily MssqlResourceGovernorCounterContext MssqlResourceGovernorCounterKind
+            PerformanceCounterFamily MssqlResourceGovernorCounterContext
             MssqlDatabaseFile StorageFileSizeBasis
             OperationalSpace SpaceAllocation SpaceAllocationKind StoragePopulation PlanCacheUse
             NativeTuningRecommendation NativeForcedPlan NativeQueryHint TuningPlanStatistics
-            DatabasePropertiesObservation DatabasePropertiesRead DatabasePropertiesReport DatabasePropertyCode DatabasePropertyCodeKind DatabasePropertyField DatabasePropertyState MssqlDatabaseReplicaRole MssqlDatabaseReplicaRoleSource MssqlDatabaseReplicaRoleUnavailable
+            DatabasePropertiesObservation DatabasePropertiesRead DatabasePropertyCode DatabasePropertyCodeKind DatabasePropertyState MssqlDatabaseReplicaRole MssqlDatabaseReplicaRoleSource MssqlDatabaseReplicaRoleUnavailable
             MssqlInstanceResourceObservation MssqlInstanceSchedulerPoint MssqlInstanceMemoryPoint MssqlPendingIoPoint MssqlIoWaitPoint InstanceResourceRead
             MssqlFact
-            CdcReport ChangeCaptureReports ChangeFeedReport
-            FullTextPopulationEntry FullTextPopulationOrigin FullTextPopulationReport
+            ChangeCaptureReports
+
             MssqlCdcData MssqlCdcError MssqlCdcObservation MssqlCdcPermission MssqlCdcScanSession
             MssqlCdcStatus MssqlChangeFeedAvailability MssqlChangeFeedData MssqlChangeFeedError MssqlChangeFeedObservation
-            MssqlChangeFeedScanSession MssqlCleanupHorizon MssqlCleanupTransaction MssqlFullTextPopulation MssqlFullTextPopulationMetadata
-            MssqlFullTextPopulationTarget MssqlPersistentVersionStore MssqlTableMemory MssqlTableMemoryMetadata MssqlVersionCleanupSweep
-            TableMemoryOrigin TableMemoryReport
+            MssqlChangeFeedScanSession MssqlCleanupHorizon MssqlCleanupTransaction MssqlFullTextPopulation
+            MssqlPersistentVersionStore MssqlTableMemory MssqlVersionCleanupSweep
+
             QueueKind QueueSample
-            MssqlNumaNodeKind
+
             MssqlSessionContext MssqlSessionTimeTokens MssqlIdleSessionConnection
             MssqlBlockingSessionPoint MssqlLockTransaction MssqlObjectLockAvailability MssqlObjectLockBlocker MssqlObjectLockMode MssqlObjectLockPoint MssqlObjectLockResource MssqlObjectLockWaitEdge
-            PageServerReadAvailability PageServerReadStatistics PageServerReadSummary
+            PageServerReadStatistics PageServerReadSummary
             IndexContention IndexEscalationCounts IndexLockCounts MssqlIndexExt MssqlTableExt
             DefaultGenerator MssqlCatalogObject MssqlCheckConstraint MssqlColumnDefinition MssqlColumnstoreColumn
             MssqlColumnstoreConfiguration MssqlDmlTrigger MssqlForeignKey MssqlForeignKeyAction MssqlForeignKeyColumn
             MssqlFullTextChangeTracking MssqlFullTextIndex MssqlIndexConfiguration MssqlIndexCounter MssqlIndexIdentity
-            MssqlIndexOperations MssqlIndexParentKind MssqlIndexSnapshot MssqlIndexUsage MssqlIndexUsageCounters
+            MssqlIndexOperations MssqlIndexSnapshot
             MssqlIndexedViewCatalog MssqlMissingIndexSnapshot MssqlPartitionBoundary MssqlPartitionCompression MssqlStatisticsSnapshot
             MssqlStoredIndexOptions MssqlTableFullText MssqlTableSizeSource MssqlTableSnapshot MssqlTableStorageConfiguration
             MssqlTableTemporalConfiguration
-            BackupHistoryEntry BackupHistoryReport MssqlAzureSqlBackup MssqlBackupFlags MssqlBackupHistoryObservation
-            MssqlBackupHistoryProfile MssqlBackupHistoryScope MssqlBackupLsns MssqlBackupRecord MssqlBackupSoftware
-            MssqlBackupType MssqlMsdbBackup
-            ColumnstoreRowgroupEntry ColumnstoreRowgroupReport MssqlColumnstoreRowgroup MssqlColumnstoreTarget
+            MssqlBackupHistoryObservation
+
+
+            MssqlColumnstoreRowgroup
             MemoryFailureJsonDocument MemoryFailureJsonQualification MemoryFailureSnapshot MssqlOutOfMemoryObservation
-            MssqlDataset MssqlQuestion MssqlFocusedRecipeKind SharedResourceReadScope
+            SharedResourceReadScope
             QueryCompilationAnswer QueryCompilationGap QueryCompilationSelection
             TemporaryResourceAnswer TemporaryResourceContribution TemporaryResourceMechanism
-            ConfiguredLogRateEntry ConfiguredLogRateLimits ConfiguredLogRateRead ConfiguredLogRateReport ConfiguredLogRateScope
-            HyperscaleLogComponent HyperscaleLogComponentEntry HyperscaleLogComponentReport
-            ManagedInstanceResourceField ManagedInstanceResourceInterval ManagedInstanceResourceReport
-            MssqlCatalogAvailability MssqlHyperscaleReplica MssqlManagedInstanceResourceHistory
-            MssqlExtendedEventsSnapshot MssqlManagedInstanceResourceLayout MssqlManagedInstanceResourceSample MssqlReplicationScope
+            ConfiguredLogRateLimits ConfiguredLogRateRead
+            HyperscaleLogComponent
+
+            MssqlHyperscaleReplica MssqlManagedInstanceResourceHistory
+            MssqlExtendedEventsSnapshot MssqlManagedInstanceResourceSample MssqlReplicationScope
             AvailabilityGroupContext AvailabilityReplicaContext AvailabilityReplicaSample GeoReplicationSample
             MssqlAzureReplicaState MssqlReplicaDatabaseProgress
         """.split()),

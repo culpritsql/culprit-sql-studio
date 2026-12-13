@@ -1,11 +1,12 @@
-use super::{
-    MssqlPageTaskHolder, MssqlPageTaskHolderPoint, MssqlPageTaskIdentity, PageTaskHolderFocus,
-    PageTaskHolderObservation, PageTaskHolderRelation, PageTaskHolderTargetCheck,
-};
-use crate::telemetry::{DefinitionPayload, PayloadUnavailable};
-use crate::telemetry::{MssqlPageTaskWait, PageWaitRelation, PageWaitRequestState, PageWriterTargetState};
-use crate::{ObservedWaitResource, WaitResourceKind};
+use super::{MssqlPageTaskHolder, MssqlPageTaskHolderPoint, PageTaskHolderFocus, PageTaskHolderObservation};
 use culprit_model::NativeIdentity;
+use culprit_model::plan::{DefinitionPayload, PayloadUnavailable};
+use culprit_model::wait_resources::{ObservedWaitResource, WaitResourceKind};
+use culprit_mssql::request_work::page_waits::holders::PageTaskHolderTargetCheck;
+use culprit_mssql::request_work::page_waits::holders::{MssqlPageTaskIdentity, PageTaskHolderRelation};
+use culprit_mssql::request_work::page_waits::{
+    MssqlPageTaskWait, PageWaitRelation, PageWaitRequestState, writers::PageWriterTargetState,
+};
 use culprit_protocol::NativeReadContext;
 use culprit_protocol::{NativeRecordIdentity, SourcePartition};
 mod planning;
@@ -209,9 +210,14 @@ fn task_request_member_role_database_mapping_and_clock_tampering_cannot_borrow_o
             }
             "role" => changed.database_writable = None,
             _ => {
-                changed.target =
-                    crate::DatabaseIdentity::server(crate::engine_ids::MSSQL, "other", "fixture.invalid", 1433, None)
-                        .into()
+                changed.target = culprit_model::identity::DatabaseIdentity::server(
+                    culprit_portable_roster::engine_ids::MSSQL,
+                    "other",
+                    "fixture.invalid",
+                    1433,
+                    None,
+                )
+                .into()
             }
         }
         assert!(!focus.accepts_observation(&changed, &value), "{field}");

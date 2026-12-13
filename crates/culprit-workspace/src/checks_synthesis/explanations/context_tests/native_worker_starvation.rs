@@ -8,6 +8,15 @@
 //!    (`CollectionStatus::Complete`, `SourceShutdown::Quiescent`).
 //! 3. Releases the blocker gate and resets `max worker threads = 0` -> captures post-intervention `Snapshot(Operational)`
 //!    (`QueueKind::WorkerTasks == "0"`) -> canonical reopen -> Gold `DerivedDiagnosis` (answered + stopped controls).
+
+use culprit_mssql::{
+    request_work::workers::WorkerContributionKind,
+    resources::{
+        native_fields::MssqlNativeFieldValue,
+        schedulers::{MSSQL_SCHEDULER_FIELDS, MssqlSchedulerPoint},
+    },
+};
+
 use super::*;
 use crate::collector::{
     analytical::test_support::{
@@ -20,10 +29,19 @@ use crate::collector::{
 use crate::registry::mssql::fixture_source::{FixtureSource, capture_request};
 use culprit_core::evidence::EvidenceCapture;
 use culprit_core::evidence::NativeProjection;
-use culprit_core::limits::OperationGuard;
-use culprit_core::telemetry::MssqlQuestion;
+use culprit_model::limits::OperationGuard;
+use culprit_model::{
+    derived_diagnosis::DerivedAttributionStatus,
+    error::{ErrorCode, Result},
+    error_detail::CollectionStop,
+    t,
+};
+use culprit_mssql_portable::capture::MssqlQuestion;
 use culprit_mssql_provider::native_test_support::{
     self, WORKER_LOCK_WAITER_APP, WORKER_PARALLEL_APP, WorkerStarvationFixture,
+};
+use culprit_protocol::{
+    CollectionStatus, CollectionSubject, DiagnosticLifecycle, collector_fleet::DiagnosticAnalysisIssue,
 };
 use culprit_read::cancellation::CollectionCancellation;
 use serde_json::json;
@@ -156,8 +174,8 @@ async fn prove(fixture: &mut WorkerStarvationFixture<'_>, cancellation: &Collect
             && q.caller.as_ref().and_then(|c| c.client.as_ref()).and_then(|cl| cl.application.as_deref())
                 == Some(WORKER_LOCK_WAITER_APP)
     }));
-    assert!(active_inc.mechanism.as_ref().unwrap().contains(&report.summary));
-    assert!(active_inc.entry.reasons.contains(&t!("view.worker_starvation.units")));
+    assert!(active_inc.mechanism.as_ref().unwrap().contains(report.summary.as_str()));
+    assert!(active_inc.entry.reasons.iter().any(|reason| reason == &t!("view.worker_starvation.units")));
 
     // Stopped Gold when the diagnostic worker itself timed out during full 128-worker saturation.
     let stopped_ep = episode
@@ -178,8 +196,14 @@ async fn prove(fixture: &mut WorkerStarvationFixture<'_>, cancellation: &Collect
     let [stopped_inc] = stopped_gold.incidents.as_slice() else { panic!() };
     assert_eq!(stopped_inc.entry.lifecycle, DiagnosticLifecycle::Uncertain);
     assert!(stopped_inc.culprit_queries.is_empty() && stopped_inc.candidate_queries.is_empty());
-    assert!(stopped_inc.entry.reasons.contains(&t!("view.incident_history.source_stage", state = "stopped")));
-    assert!(stopped_inc.entry.reasons.contains(&t!("view.worker_starvation.question")));
+    assert!(
+        stopped_inc
+            .entry
+            .reasons
+            .iter()
+            .any(|reason| reason == &t!("view.incident_history.source_stage", state = "stopped"))
+    );
+    assert!(stopped_inc.entry.reasons.iter().any(|reason| reason == &t!("view.worker_starvation.question")));
 
     native_test_support::save_worker_starvation_receipt(&json!({
         "warm_open_queries": started.warm_open_queries,
@@ -304,7 +328,7 @@ fn build_worker_question(basis: &Captured) -> Result<(DiagnosticEpisode, SourceR
         .find(|ep| {
             ep.source_read_focus(SourceReadQuestion::Mssql(MssqlQuestion::WorkerStarvation)).ok().flatten().is_some()
         })
-        .ok_or_else(|| culprit_core::Error::invalid("positive native queue could not bind a worker episode"))?;
+        .ok_or_else(|| culprit_model::error::Error::invalid("positive native queue could not bind a worker episode"))?;
     let focus = episode.source_read_focus(SourceReadQuestion::Mssql(MssqlQuestion::WorkerStarvation))?.unwrap();
     let execution = SourceReadExecutionScope::from_context(focus.question, &focus.original_context(source)?)?;
     Ok((episode, focus, execution))

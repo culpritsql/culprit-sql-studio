@@ -3,10 +3,13 @@
 //! tiles said when they wrote it in code.
 
 use culprit_core::analysis::dashboard::{refresh, with_now};
-use culprit_core::{
-    Dashboard, DeadlockReport, LiveState, Report, Session, Signal, SignalStatus, SnapshotDraft as Snapshot, Tile,
-    TileKey, Timeline,
+use culprit_core::{Dashboard, LiveState, Report, SnapshotDraft as Snapshot, Tile, TileKey};
+use culprit_model::{
+    deadlock::DeadlockReport,
+    resources::{Signal, SignalStatus},
+    workload::Timeline,
 };
+use culprit_protocol::Session;
 use serde_json::json;
 
 fn report(name: &str) -> Report {
@@ -55,7 +58,7 @@ fn said(s: Snapshot, key: TileKey) -> String {
             let owner = roster.require(&report.snapshot.server.engine).unwrap();
             culprit_core::analysis::dashboard_in(
                 report,
-                culprit_core::EngineAccess::admitted(owner),
+                culprit_model::engine_access::EngineAccess::admitted(owner),
                 culprit_core::CheckEngines::Admitted(&roster).plans(),
             )
             .unwrap()
@@ -77,7 +80,7 @@ fn as_saved(name: &str, s: Snapshot, key: TileKey) -> String {
             let owner = roster.require(&report.snapshot.server.engine).unwrap();
             culprit_core::analysis::dashboard_in(
                 report,
-                culprit_core::EngineAccess::admitted(owner),
+                culprit_model::engine_access::EngineAccess::admitted(owner),
                 culprit_core::CheckEngines::Admitted(&roster).plans(),
             )
             .unwrap()
@@ -120,10 +123,10 @@ fn remove_body(v: &mut serde_json::Value, kind: &str) {
 }
 
 fn timeline(w: &mut culprit_core::Workload, end: &str, hours: usize, time_ms: Vec<f64>) {
-    let end_s = culprit_core::format::epoch_seconds(end).unwrap();
+    let end_s = culprit_model::format::epoch_seconds(end).unwrap();
     let n = time_ms.len();
     let starts: Vec<String> =
-        (0..n).map(|k| culprit_core::format::iso_from_epoch(end_s - ((n - k) * hours * 3600) as f64)).collect();
+        (0..n).map(|k| culprit_model::format::iso_from_epoch(end_s - ((n - k) * hours * 3600) as f64)).collect();
     w.window_start = Some(starts[0].clone());
     w.timeline = Some(Timeline {
         source: Default::default(),
@@ -180,7 +183,7 @@ fn database_time_and_its_spans_say_what_they_said() {
     for hours in [24.0, 72.0, 30.0, 5.0, 1.0, 0.5, 0.01] {
         let mut s = base.clone();
         s.deadlocks = Some(DeadlockReport {
-            scope: Some(culprit_core::MeasurementScope::Database),
+            scope: Some(culprit_model::MeasurementScope::Database),
             source: "system_health".into(),
             since_hours: hours,
             ..Default::default()
@@ -243,15 +246,15 @@ fn deadlocks_say_what_they_said() {
     let mut out = Vec::new();
     // These word pins exercise a synthetic database-scoped report, not system_health attribution.
     let sample =
-        DeadlockReport { scope: Some(culprit_core::MeasurementScope::Database), ..super::mssql_deadlock_sample() };
+        DeadlockReport { scope: Some(culprit_model::MeasurementScope::Database), ..super::mssql_deadlock_sample() };
     let (opposite, lookup) = (sample.deadlocks[0].clone(), sample.deadlocks[1].clone());
-    let at = |d: &culprit_core::Deadlock, n: usize| {
+    let at = |d: &culprit_model::deadlock::Deadlock, n: usize| {
         let mut d = d.clone();
         d.id = format!("{}-{n}", d.id);
         d.at = Some(format!("2026-10-11T13:{:02}:00Z", 10 + n));
         d
     };
-    let cases: Vec<Vec<culprit_core::Deadlock>> = vec![
+    let cases: Vec<Vec<culprit_model::deadlock::Deadlock>> = vec![
         vec![at(&lookup, 1), at(&lookup, 2), at(&lookup, 3)],
         vec![at(&lookup, 1), at(&opposite, 2)],
         vec![at(&lookup, 1), at(&lookup, 2), at(&opposite, 3)],
@@ -274,7 +277,7 @@ fn deadlocks_say_what_they_said() {
     for (counted, since) in [(0.0, true), (0.0, false), (1.0, false), (3.0, false)] {
         let mut s = snapshot("pg-demo.report.json");
         s.deadlocks = Some(DeadlockReport {
-            scope: Some(culprit_core::MeasurementScope::Database),
+            scope: Some(culprit_model::MeasurementScope::Database),
             source: "pg_stat_database".into(),
             since_hours: 24.0,
             counted: Some(counted),
@@ -337,7 +340,7 @@ fn findings_say_what_they_said() {
     let base = report("mssql-demo.report.json");
     // The retained server-wide graph is context; it does not add a database deadlock opportunity.
     let deadlocks = base.snapshot.deadlocks.as_ref().expect("retained deadlock graph");
-    assert_eq!(deadlocks.scope, Some(culprit_core::MeasurementScope::Server));
+    assert_eq!(deadlocks.scope, Some(culprit_model::MeasurementScope::Server));
     assert!(!deadlocks.deadlocks.is_empty());
     assert!(base.findings.iter().all(|finding| finding.check != "deadlocks"));
     let board = |r: &Report| {
@@ -350,7 +353,7 @@ fn findings_say_what_they_said() {
                 let owner = roster.require(&report.snapshot.server.engine).unwrap();
                 culprit_core::analysis::dashboard_in(
                     report,
-                    culprit_core::EngineAccess::admitted(owner),
+                    culprit_model::engine_access::EngineAccess::admitted(owner),
                     culprit_core::CheckEngines::Admitted(&roster).plans(),
                 )
                 .unwrap()
@@ -535,7 +538,7 @@ fn health_says_what_it_said() {
     crate::check_analysis::record(
         &mut s,
         culprit_core::source_id::DOCDB_NODE_RESOURCES,
-        culprit_core::SourceState::Unavailable,
+        culprit_model::coverage::SourceState::Unavailable,
         Some("The login can't read yb_servers_metrics."),
     );
     out.push(said(s, TileKey::Health));
@@ -565,8 +568,8 @@ fn health_says_what_it_said() {
         "extra",
         "Extra",
         5.0,
-        culprit_core::SignalUnit::PerHour,
-        culprit_core::SignalScope::Now,
+        culprit_model::resources::SignalUnit::PerHour,
+        culprit_model::waits::SignalScope::Now,
     ));
     out.push(said(s, TileKey::Health));
     same(&out.join("\n"), HEALTH);
@@ -668,7 +671,7 @@ fn indexes_and_plans_say_what_they_said() {
             let owner = roster.require(&report.snapshot.server.engine).unwrap();
             culprit_core::analysis::index_advice_in(
                 report,
-                culprit_core::EngineAccess::admitted(owner),
+                culprit_model::engine_access::EngineAccess::admitted(owner),
                 culprit_core::CheckEngines::Admitted(&roster).plans(),
             )
             .unwrap()
@@ -691,7 +694,7 @@ fn indexes_and_plans_say_what_they_said() {
                 let owner = roster.require(&report.snapshot.server.engine).unwrap();
                 culprit_core::analysis::dashboard_in(
                     report,
-                    culprit_core::EngineAccess::admitted(owner),
+                    culprit_model::engine_access::EngineAccess::admitted(owner),
                     culprit_core::CheckEngines::Admitted(&roster).plans(),
                 )
                 .unwrap()
@@ -721,10 +724,10 @@ fn indexes_and_plans_say_what_they_said() {
             q.plan = None;
         }
         out.push(said(s.clone(), TileKey::Plans));
-        s.server.missing.push(culprit_core::MissingCapability {
+        s.server.missing.push(culprit_model::MissingCapability {
             action: None,
-            capability: culprit_core::Capability::QueryPlans,
-            reason: culprit_core::LocalizedText::raw("The login can't read plans."),
+            capability: culprit_model::Capability::QueryPlans,
+            reason: culprit_model::LocalizedText::raw("The login can't read plans."),
             fix: None,
         });
         out.push(said(s, TileKey::Plans));
@@ -993,7 +996,7 @@ fn session(id: &str, state: &str) -> Session {
 fn live(sessions: Vec<Session>, chains: bool) -> LiveState {
     let blocking = chains
         .then(|| {
-            let engine_id = culprit_core::engine_ids::POSTGRES;
+            let engine_id = culprit_portable_roster::engine_ids::POSTGRES;
             let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
             let owner = roster.require(&engine_id).unwrap();
             culprit_core::blocking::analyze_in(owner.spec(), &sessions, &[], &[])
@@ -1016,17 +1019,18 @@ fn live(sessions: Vec<Session>, chains: bool) -> LiveState {
 #[test]
 fn sessions_and_the_headline_say_what_they_said() {
     let mut out = Vec::new();
-    let board = {
+    let (board, profile) = {
         let report: &culprit_core::Report = &report("pg-demo.report.json");
         let roster =
             culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
         let owner = roster.require(&report.snapshot.server.engine).unwrap();
-        culprit_core::analysis::dashboard_in(
+        let dashboard = culprit_core::analysis::dashboard_in(
             report,
-            culprit_core::EngineAccess::admitted(owner),
+            culprit_model::engine_access::EngineAccess::admitted(owner),
             culprit_core::CheckEngines::Admitted(&roster).plans(),
         )
-        .unwrap()
+        .unwrap();
+        (dashboard, owner.spec())
     };
     let mut quick = session("51", "active");
     quick.elapsed_ms = Some(200.0);
@@ -1045,13 +1049,14 @@ fn sessions_and_the_headline_say_what_they_said() {
         (vec![slow.clone(), waiting.clone()], false),
         (vec![slow.clone(), waiting.clone(), other.clone()], false),
     ] {
-        let now = refresh(board.clone(), Ok(live(sessions, chains)));
+        let now = refresh(profile, board.clone(), Ok(live(sessions, chains)));
         out.push(tile(&now.dashboard, TileKey::Now));
     }
     let failed = refresh(
+        profile,
         board.clone(),
-        Err(culprit_core::Error::new(
-            culprit_core::ErrorCode::PermissionDenied,
+        Err(culprit_model::error::Error::new(
+            culprit_model::error::ErrorCode::PermissionDenied,
             "Permission denied for pg_stat_activity",
         )),
     );
@@ -1067,7 +1072,7 @@ fn sessions_and_the_headline_say_what_they_said() {
                 culprit_core::TileStatus::Good
             };
         }
-        with_now(&mut d, &live(vec![], true));
+        with_now(profile, &mut d, &live(vec![], true));
         out.push(format!("headline: {}", d.headline));
     }
     same(&out.join("\n"), SESSIONS);
@@ -1161,10 +1166,10 @@ fn storage_connections_replication_failures_and_statistics_say_what_they_said() 
         .expect("file statistics")
         .files
         .iter()
-        .find(|file| file.kind == culprit_core::FileKind::Temp)
+        .find(|file| file.kind == culprit_model::FileKind::Temp)
         .expect("tempdb data file");
     assert_eq!(tempdb.database.as_deref(), Some("tempdb"));
-    assert_eq!(tempdb.scope, Some(culprit_core::FileScope::Database));
+    assert_eq!(tempdb.scope, Some(culprit_model::resources::FileScope::Database));
     let mut s = edited(&mssql, |v| {
         for f in v["pressure"]["files"].as_array_mut().unwrap() {
             if f["kind"] == json!("log") {
@@ -1179,14 +1184,14 @@ fn storage_connections_replication_failures_and_statistics_say_what_they_said() 
     let mysql = snapshot("mysql-demo.report.json");
     let mut s = mysql.clone();
     s.pressure.as_mut().unwrap().signals.push(Signal::new(
-        culprit_core::signal_id::NEW_CONNECTIONS,
+        culprit_model::resources::signal_id::NEW_CONNECTIONS,
         "Provided native connection rate",
         12.5,
-        culprit_core::SignalUnit::PerSecond,
-        culprit_core::SignalScope::SinceStartup,
+        culprit_model::resources::SignalUnit::PerSecond,
+        culprit_model::waits::SignalScope::SinceStartup,
     ));
     out.push(said(s.clone(), TileKey::Connections));
-    s.pressure.as_mut().unwrap().signals.retain(|g| g.key != culprit_core::signal_id::NEW_CONNECTIONS);
+    s.pressure.as_mut().unwrap().signals.retain(|g| g.key != culprit_model::resources::signal_id::NEW_CONNECTIONS);
     out.push(said(s, TileKey::Connections));
     // Replicas behind by time, by log, by state and in sync; a replication source that couldn't be read.
     let s = edited(&pg, |v| {
@@ -1208,9 +1213,9 @@ fn storage_connections_replication_failures_and_statistics_say_what_they_said() 
     out.push(said(s, TileKey::Replication));
     let mut s = pg.clone();
     s.pressure.as_mut().unwrap().replicas.clear();
-    s.notes.push(culprit_core::CollectorNote {
+    s.notes.push(culprit_model::CollectorNote {
         collector: culprit_core::source_id::REPLICATION.into(),
-        message: culprit_core::LocalizedText::raw("The login can't read pg_stat_replication."),
+        message: culprit_model::LocalizedText::raw("The login can't read pg_stat_replication."),
         table: None,
     });
     out.push(said(s, TileKey::Replication));
@@ -1239,7 +1244,7 @@ fn storage_connections_replication_failures_and_statistics_say_what_they_said() 
     crate::check_analysis::record(
         &mut s,
         culprit_core::source_id::DOCDB_TERMINATIONS,
-        culprit_core::SourceState::Unavailable,
+        culprit_model::coverage::SourceState::Unavailable,
         Some("The login can't read yb_terminated_queries."),
     );
     out.push(said(s, TileKey::Failures));
@@ -1267,7 +1272,7 @@ fn storage_connections_replication_failures_and_statistics_say_what_they_said() 
                 let owner = roster.require(&report.snapshot.server.engine).unwrap();
                 culprit_core::analysis::dashboard_in(
                     report,
-                    culprit_core::EngineAccess::admitted(owner),
+                    culprit_model::engine_access::EngineAccess::admitted(owner),
                     culprit_core::CheckEngines::Admitted(&roster).plans(),
                 )
                 .unwrap()
@@ -1320,7 +1325,7 @@ fn storage_connections_replication_failures_and_statistics_say_what_they_said() 
         ("query_store_options.size_based_cleanup_mode_desc", "OFF"),
     ] {
         s.settings.retain(|x| x.name != name);
-        s.settings.push(culprit_core::Setting {
+        s.settings.push(culprit_model::catalog::Setting {
             name: name.into(),
             value: value.into(),
             default_value: None,
@@ -1342,7 +1347,7 @@ fn storage_connections_replication_failures_and_statistics_say_what_they_said() 
                 let owner = roster.require(&report.snapshot.server.engine).unwrap();
                 culprit_core::analysis::dashboard_in(
                     report,
-                    culprit_core::EngineAccess::admitted(owner),
+                    culprit_model::engine_access::EngineAccess::admitted(owner),
                     culprit_core::CheckEngines::Admitted(&roster).plans(),
                 )
                 .unwrap()
@@ -1490,8 +1495,8 @@ fn top_queries_and_waits_say_what_they_said() {
     let mut s = mssql.clone();
     let w = s.workload.as_mut().unwrap();
     crate::check_analysis::last_hours(w, 48.0);
-    let end = culprit_core::format::epoch_seconds(w.window_end.as_deref().unwrap()).unwrap();
-    let before_end = culprit_core::format::iso_from_epoch(end - 36.0 * 3600.0);
+    let end = culprit_model::format::epoch_seconds(w.window_end.as_deref().unwrap()).unwrap();
+    let before_end = culprit_model::format::iso_from_epoch(end - 36.0 * 3600.0);
     let total = w.total_time_ms;
     let mut k = 0;
     for q in w.queries.iter_mut() {
@@ -1537,11 +1542,11 @@ fn top_queries_and_waits_say_what_they_said() {
     out.push(said(s.clone(), TileKey::Waits));
     s.waits.clear();
     out.push(said(s.clone(), TileKey::Waits));
-    s.server.missing.push(culprit_core::MissingCapability {
+    s.server.missing.push(culprit_model::MissingCapability {
         action: None,
-        capability: culprit_core::Capability::WaitStats,
-        reason: culprit_core::LocalizedText::raw("The login lacks VIEW SERVER STATE"),
-        fix: Some(culprit_core::LocalizedText::raw("GRANT VIEW SERVER STATE TO culprit;")),
+        capability: culprit_model::Capability::WaitStats,
+        reason: culprit_model::LocalizedText::raw("The login lacks VIEW SERVER STATE"),
+        fix: Some(culprit_model::LocalizedText::raw("GRANT VIEW SERVER STATE TO culprit;")),
     });
     out.push(said(s, TileKey::Waits));
     for name in ["pg-demo.report.json", "mysql-demo.report.json", "mariadb-demo.report.json"] {
@@ -1656,15 +1661,16 @@ Waits Unavailable Where time goes: MariaDB recorded no waits in this scan.
 /// One tile that names its engine for every engine, with what that engine lacks.
 #[test]
 fn every_engine_says_what_it_lacks() {
-    use culprit_core::{CheckEngines, EngineAccess, EngineRefusal, ResolvedSnapshot};
+    use culprit_core::{CheckEngines, ResolvedSnapshot};
+    use culprit_model::{EngineRefusal, engine_access::EngineAccess};
     let mut out = Vec::new();
     let base = snapshot("pg-demo.report.json");
     for engine in [
-        culprit_core::engine_ids::MSSQL,
-        culprit_core::engine_ids::YUGABYTE,
-        culprit_core::engine_ids::MYSQL,
-        culprit_core::engine_ids::SQLITE,
-        culprit_core::engine_ids::CLICKHOUSE,
+        culprit_portable_roster::engine_ids::MSSQL,
+        culprit_portable_roster::engine_ids::YUGABYTE,
+        culprit_portable_roster::engine_ids::MYSQL,
+        culprit_portable_roster::engine_ids::SQLITE,
+        culprit_portable_roster::engine_ids::CLICKHOUSE,
     ] {
         let mut relabelled = base.clone();
         relabelled.server.engine = engine.clone();

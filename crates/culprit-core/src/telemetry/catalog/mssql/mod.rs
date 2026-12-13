@@ -1,15 +1,13 @@
 //! SQL Server native catalog availability, datetime parsing, object definitions, and projections.
+
 use super::{CollectionStop, Result};
 
 mod projection;
-pub use projection::MssqlIndexPresentation;
-
-pub use culprit_mssql::catalog::MssqlCatalogAvailability;
 
 pub(crate) trait MssqlDefinitionFact {
     fn definition_key(&self) -> Result<String>;
     fn is_valid_definition(&self) -> bool;
-    fn redact_definition(&mut self, profile: &crate::Profile) -> Result<()>;
+    fn redact_definition(&mut self, profile: &culprit_model::Profile) -> Result<()>;
 }
 
 impl MssqlDefinitionFact for crate::facts::MssqlFact {
@@ -23,7 +21,7 @@ impl MssqlDefinitionFact for crate::facts::MssqlFact {
             Self::MssqlPartitionBoundary(boundary) => boundary.key(),
             Self::MssqlCachedDefinition(definition) => definition.context.identity.key(),
             Self::MssqlRetainedPlan(definition) => definition.context.identity.key(),
-            _ => Err(crate::locate_error!(CollectionStop::InvalidPage.error())),
+            _ => Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error())),
         }
     }
     fn is_valid_definition(&self) -> bool {
@@ -39,7 +37,7 @@ impl MssqlDefinitionFact for crate::facts::MssqlFact {
             _ => false,
         }
     }
-    fn redact_definition(&mut self, profile: &crate::Profile) -> Result<()> {
+    fn redact_definition(&mut self, profile: &culprit_model::Profile) -> Result<()> {
         match self {
             Self::MssqlCheckConstraint(constraint) => constraint.definition.redact(profile.grammar()),
             Self::MssqlCachedDefinition(definition) => definition.redact(),
@@ -55,7 +53,7 @@ impl MssqlDefinitionFact for crate::facts::MssqlFact {
                 }
             }
             Self::MssqlForeignKey(_) | Self::MssqlObject(_) | Self::MssqlDmlTrigger(_) => {}
-            _ => return Err(crate::locate_error!(CollectionStop::InvalidPage.error())),
+            _ => return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error())),
         }
         Ok(())
     }

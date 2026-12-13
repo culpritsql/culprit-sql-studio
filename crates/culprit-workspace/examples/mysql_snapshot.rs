@@ -1,7 +1,8 @@
 //! Print a snapshot of the MySQL database at CULPRIT_MYSQL_URL as JSON.
 
-use culprit_core::{Environment, SnapshotOptions, engine_ids};
 use culprit_model::Secret;
+use culprit_model::{Environment, snapshot_options::SnapshotOptions};
+use culprit_portable_roster::engine_ids;
 use culprit_workspace::{connstr, registry};
 
 #[tokio::main]

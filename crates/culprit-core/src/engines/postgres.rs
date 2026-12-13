@@ -1,10 +1,10 @@
 //! PostgreSQL, including the managed services (RDS, Aurora, Azure, Cloud SQL).
 
 use super::{
-    ExistingIndexAdvice, ExistingIndexChange, MissingWaitEvidence, NativeEngineSpec, OperationalDashboard,
-    SettingChange, key, t,
+    ExistingIndexAdvice, ExistingIndexChange, MissingWaitEvidence, NativeEngineSpec, OperationalDashboard, key, t,
 };
 use crate::retained_synthesis::collected_evidence::catalogs;
+use culprit_model::SettingChange;
 
 use culprit_postgres_portable as portable;
 pub(super) use portable::PRIMARY_PRODUCT;
@@ -12,24 +12,24 @@ pub(super) use portable::PRIMARY_PRODUCT;
 pub(super) struct Postgres;
 
 const ARCHIVE_PLACEHOLDERS: &[&str] = crate::source_id::archive_sources![
-    crate::source_id::TABLES,
-    crate::source_id::INDEXES,
-    crate::source_id::COLUMNS,
-    crate::source_id::FOREIGN_KEYS,
-    crate::source_id::TABLE_STORAGE,
+    culprit_model::coverage::sources::TABLES,
+    culprit_model::coverage::sources::INDEXES,
+    culprit_model::coverage::sources::COLUMNS,
+    culprit_model::coverage::sources::FOREIGN_KEYS,
+    culprit_model::coverage::sources::TABLE_STORAGE,
     crate::source_id::CONSTRAINTS,
     crate::source_id::TIMESCALE_HYPERTABLES,
     crate::source_id::TIMESCALE_CHUNKS,
     crate::source_id::TIMESCALE_INDEXES,
-    crate::telemetry::TIMESCALE_JOBS_SOURCE,
-    crate::telemetry::TIMESCALE_JOB_RUNS_SOURCE,
-    crate::telemetry::TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE,
-    crate::source_id::WORKLOAD,
-    crate::source_id::QUERY_COSTS,
-    crate::source_id::SETTINGS,
+    culprit_postgres_knowledge::timescale::jobs::evidence::TIMESCALE_JOBS_SOURCE,
+    culprit_postgres_knowledge::timescale::jobs::evidence::TIMESCALE_JOB_RUNS_SOURCE,
+    culprit_postgres_knowledge::timescale::jobs::evidence::TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE,
+    culprit_model::coverage::sources::WORKLOAD,
+    culprit_model::coverage::sources::QUERY_COSTS,
+    culprit_model::coverage::sources::SETTINGS,
     crate::source_id::ADVICE_SETTINGS,
     crate::source_id::SHARED_MEMORY_ALLOCATIONS,
-    crate::source_id::READABLE_SECONDARY_RECOVERY,
+    culprit_protocol::READABLE_SECONDARY_RECOVERY_SOURCE,
     crate::source_id::DATABASE_STATS,
     crate::source_id::CHECKPOINTS,
     crate::source_id::OPEN_TRANSACTIONS,
@@ -56,14 +56,25 @@ pub(crate) static ANALYSIS_POLICY: culprit_check_kit::engine_policy::EngineAnaly
         id: &portable::ID,
         plan: &PLAN_ANALYSIS_POLICY,
         brief_rules: &portable::BRIEF_RULES,
-        non_config_settings: &["datfrozenxid_age", "pg_stat_statements.dealloc"],
+        non_config_settings: &["datfrozenxid_age", culprit_postgres_knowledge::statements::EVICTIONS_SETTING],
         short_plan_rule_labels: culprit_postgres_knowledge::family::plan_labels::SHORT_PLAN_RULE_LABELS,
-        connection_detail_signals: &[crate::signal_id::SESSION_LENGTH, crate::signal_id::SESSIONS_ABANDONED],
+        connection_detail_signals: &[
+            culprit_model::resources::signal_id::SESSION_LENGTH,
+            culprit_model::resources::signal_id::SESSIONS_ABANDONED,
+        ],
     };
 
 impl NativeEngineSpec for Postgres {
+    fn statement_evictions_setting(&self) -> Option<&'static str> {
+        Some(culprit_postgres_knowledge::statements::EVICTIONS_SETTING)
+    }
+
     fn sql_lint_contribution(&self) -> &'static culprit_check_kit::sql_lint::SqlLintContribution {
         &culprit_postgres_knowledge::sql_lint::CONTRIBUTION
+    }
+
+    fn public_evidence_issues(&self, source: &str) -> &'static [culprit_model::i18n::CatalogKey<'static>] {
+        culprit_postgres_knowledge::redact::public_evidence_issues(source)
     }
 
     fn declares_native_source(&self, source: &str) -> bool {
@@ -86,28 +97,30 @@ impl NativeEngineSpec for Postgres {
         culprit_postgres_knowledge::replication::declares_counter(key, native_name)
     }
 
-    fn replica_statuses(&self, role: crate::ReplicaRole) -> super::ReplicaStatuses {
+    fn replica_statuses(&self, role: culprit_model::resources::ReplicaRole) -> super::ReplicaStatuses {
         match role {
-            crate::ReplicaRole::Slot => super::ReplicaStatuses {
+            culprit_model::resources::ReplicaRole::Slot => super::ReplicaStatuses {
                 states: &[],
                 sync_modes: &["logical", "physical"],
                 wal_states: &["reserved", "extended", "unreserved", "lost"],
             },
-            crate::ReplicaRole::Replica | crate::ReplicaRole::ThisServer => super::ReplicaStatuses {
-                states: &[
-                    "startup",
-                    "catchup",
-                    "streaming",
-                    "backup",
-                    "stopping",
-                    "starting",
-                    "waiting",
-                    "restarting",
-                    "stopped",
-                ],
-                sync_modes: &["async", "potential", "sync", "quorum"],
-                wal_states: &[],
-            },
+            culprit_model::resources::ReplicaRole::Replica | culprit_model::resources::ReplicaRole::ThisServer => {
+                super::ReplicaStatuses {
+                    states: &[
+                        "startup",
+                        "catchup",
+                        "streaming",
+                        "backup",
+                        "stopping",
+                        "starting",
+                        "waiting",
+                        "restarting",
+                        "stopped",
+                    ],
+                    sync_modes: &["async", "potential", "sync", "quorum"],
+                    wal_states: &[],
+                }
+            }
         }
     }
 
@@ -141,13 +154,13 @@ impl NativeEngineSpec for Postgres {
     fn cleanup_check_evidence(
         &self,
         source: crate::ResolvedSnapshot<'_>,
-    ) -> crate::Result<Vec<culprit_check_kit::maintenance::RetainedCleanup>> {
+    ) -> culprit_model::error::Result<Vec<culprit_check_kit::maintenance::RetainedCleanup>> {
         let snapshot = source.wire();
         let Some(retention) = snapshot.pressure.as_ref().and_then(|pressure| pressure.native.retention.as_ref()) else {
             return Ok(Vec::new());
         };
         culprit_model::OwnerVisitor::walk(retention, &mut |id| id == &source.engine().id())
-            .map_err(|_| crate::EngineRefusal::InvalidSource)?;
+            .map_err(|_| culprit_model::EngineRefusal::InvalidSource)?;
         Ok(culprit_postgres_knowledge::retention::diagnosis_holders(retention))
     }
 
@@ -165,8 +178,8 @@ impl NativeEngineSpec for Postgres {
     fn prepared_owner_checks<'a>(
         &self,
         source: crate::ResolvedSnapshot<'a>,
-        base: &'a crate::SnapshotBase,
-    ) -> crate::Result<Vec<Box<dyn culprit_check_kit::Check + 'a>>> {
+        base: &'a culprit_model::SnapshotBase,
+    ) -> culprit_model::error::Result<Vec<Box<dyn culprit_check_kit::Check + 'a>>> {
         use crate::analysis::checks::postgres::{
             dead_rows, hot_updates, jit_overhead, multixact_age, parallel_worker_shortfall, table_bloat, xid_age,
         };
@@ -192,9 +205,9 @@ impl NativeEngineSpec for Postgres {
     fn configuration_check<'s>(
         &self,
         snapshot: &'s crate::SnapshotDraft,
-        access: crate::EngineAccess,
-        _plans: crate::CheckPlans<'_>,
-    ) -> crate::Result<Option<Box<dyn culprit_check_kit::Check + 's>>> {
+        access: culprit_model::engine_access::EngineAccess,
+        _plans: culprit_model::engine_access::CheckPlans<'_>,
+    ) -> culprit_model::error::Result<Option<Box<dyn culprit_check_kit::Check + 's>>> {
         Ok(Some(Box::new(crate::analysis::checks::postgres::config::PostgresConfigDiagnosis::from_snapshot(
             snapshot, access,
         )?)))
@@ -238,12 +251,12 @@ impl NativeEngineSpec for Postgres {
                     && culprit_postgres_knowledge::settings::SELECTED.names().any(|key| key == name)
             }
             "database" => name == "datfrozenxid_age",
-            "status" => name == "pg_stat_statements.dealloc",
+            "status" => name == culprit_postgres_knowledge::statements::EVICTIONS_SETTING,
             _ => false,
         }
     }
 
-    fn record_profile(&self) -> Option<&'static super::Profile> {
+    fn record_profile(&self) -> Option<&'static culprit_model::Profile> {
         Some(&culprit_postgres_portable::PROFILE)
     }
 
@@ -251,10 +264,10 @@ impl NativeEngineSpec for Postgres {
         ARCHIVE_PLACEHOLDERS
     }
     fn snapshot_opt_in_sources(&self, opt_in: crate::SnapshotOptIn) -> &'static [&'static str] {
-        use crate::telemetry::{
+        use crate::{SnapshotOptIn::*, source_id};
+        use culprit_postgres_knowledge::timescale::jobs::evidence::{
             TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE, TIMESCALE_JOB_RUNS_SOURCE, TIMESCALE_JOBS_SOURCE,
         };
-        use crate::{SnapshotOptIn::*, source_id};
 
         match opt_in {
             SharedResources => &[source_id::SHARED_MEMORY_ALLOCATIONS],
@@ -286,15 +299,15 @@ impl NativeEngineSpec for Postgres {
     fn commit_counter_kind(
         &self,
         source: &str,
-        set: &crate::telemetry::NativeCounterSet,
-        counter: &crate::telemetry::NativeCounterSample,
+        set: &culprit_model::native_counters::NativeCounterSet,
+        counter: &culprit_model::native_counters::NativeCounterSample,
     ) -> Option<crate::CommitPipelineCounterKind> {
         commit_pipeline::counter_kind(source, set, counter)
     }
 
     fn commit_wait_stage(&self, native_type: &str) -> Option<crate::CommitPipelineStage> {
         commit_pipeline::wait_stage(native_type).or_else(|| match self.native_wait_mechanism(native_type) {
-            Some(crate::telemetry::WaitMechanism::LogRateGovernance(component)) => {
+            Some(culprit_model::waits::WaitMechanism::LogRateGovernance(component)) => {
                 Some(crate::CommitPipelineStage::RateGovernance { component: Some(component) })
             }
             _ => None,
@@ -312,7 +325,7 @@ impl NativeEngineSpec for Postgres {
         Some("Client: ClientWrite")
     }
 
-    fn native_wait_class(&self, native_type: &str) -> Option<crate::telemetry::WaitClass> {
+    fn native_wait_class(&self, native_type: &str) -> Option<culprit_model::waits::WaitClass> {
         culprit_postgres_knowledge::family::activity::wait_class(self.native_wait_mechanism(native_type), native_type)
     }
 
@@ -341,8 +354,8 @@ impl NativeEngineSpec for Postgres {
     fn connection_outcome_profile(
         &self,
         source: &str,
-        counters: &crate::telemetry::NativeCounterSet,
-    ) -> Option<crate::ConnectionOutcomeProfile> {
+        counters: &culprit_model::native_counters::NativeCounterSet,
+    ) -> Option<culprit_model::resources::ConnectionOutcomeProfile> {
         culprit_postgres_knowledge::connection_outcomes::profile(source, counters)
     }
 
@@ -352,7 +365,7 @@ impl NativeEngineSpec for Postgres {
         }
         use portable::advice_fragments as sql;
         let index = &change.index.name;
-        let (action, summary) = if crate::version_at_least(&change.server().version, [12, 0, 0]) {
+        let (action, summary) = if culprit_model::version_at_least(&change.server().version, [12, 0, 0]) {
             (sql::REINDEX_CONCURRENTLY, t!("common.bring_back.postgres", index = index))
         } else {
             (sql::REINDEX, t!("common.bring_back.postgres_not_concurrently", index = index))
@@ -372,19 +385,19 @@ impl NativeEngineSpec for Postgres {
     fn wait_report_notes(
         &self,
         snapshot: &crate::SnapshotDraft,
-        _scope: crate::WaitScope,
+        _scope: culprit_model::waits::WaitScope,
         io_timing_change: Option<&SettingChange>,
     ) -> Vec<String> {
         let computed = io_timing_change.is_none().then(|| {
             let timing_off = match snapshot.setting("track_io_timing") {
                 Some(s) => !matches!(s.value.trim().to_ascii_lowercase().as_str(), "on" | "true" | "1"),
                 None => !snapshot.waits.iter().any(|w| {
-                    crate::waits::WaitClass::classify(&w.category) == crate::waits::WaitClass::Io
+                    culprit_model::waits::WaitClass::classify(&w.category) == culprit_model::waits::WaitClass::Io
                         && w.measured_wait_ms().is_some()
                 }),
             };
             timing_off.then(|| {
-                crate::analysis::support::setting_change_in(
+                culprit_check_kit::settings::setting_change(
                     &snapshot.server,
                     "track_io_timing",
                     &portable::PROFILE.setting_on(),

@@ -1,16 +1,24 @@
 use super::{CapturedOperationalRead, CollectionDescription, SourceState, StateSourceCoverage, TelemetryRecord, bind};
-use crate::telemetry::MssqlDataset;
-use crate::telemetry::{
-    HYPERSCALE_LOG_COMPONENTS_SOURCE, HyperscaleLogComponent, SnapshotDataset, SourceObservation,
-    StateSnapshotDescription, digest,
-};
+use crate::telemetry::{SnapshotDataset, SourceObservation, StateSnapshotDescription};
 use culprit_model::SourceContinuity;
+use culprit_model::plan::digest;
+use culprit_mssql::resources::hyperscale_log_components::{HYPERSCALE_LOG_COMPONENTS_SOURCE, HyperscaleLogComponent};
+use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::{CollectionTarget, SourcePartition};
 
 fn component_read() -> CapturedOperationalRead {
-    let point: HyperscaleLogComponent =
-        serde_json::from_str(include_str!("../../mssql/hyperscale_log_components/tests/component.json")).unwrap();
-    let mut database = crate::DatabaseIdentity::server(crate::engine_ids::MSSQL, "app", "fixture.invalid", 1433, None);
+    let point: HyperscaleLogComponent = serde_json::from_str(include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../fixtures/retained/hyperscale_log_component.json"
+    )))
+    .unwrap();
+    let mut database = culprit_model::identity::DatabaseIdentity::server(
+        culprit_portable_roster::engine_ids::MSSQL,
+        "app",
+        "fixture.invalid",
+        1433,
+        None,
+    );
     database.incarnation = Some(point.database_incarnation.clone());
     let source = CollectionDescription {
         target: database.into(),

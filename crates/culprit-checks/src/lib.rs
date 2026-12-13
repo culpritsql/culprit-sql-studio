@@ -9,6 +9,7 @@ pub mod finding_names;
 pub mod health;
 pub mod heavy_query;
 pub mod held_cleanup;
+pub mod history;
 pub mod indexes;
 pub mod large_rows;
 pub mod lock_time;

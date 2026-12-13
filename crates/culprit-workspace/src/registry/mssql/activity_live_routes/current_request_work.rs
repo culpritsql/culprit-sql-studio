@@ -1,10 +1,23 @@
 //! Composed SQL Server current-request-work tests routed through `MssqlBinding`.
+
+use culprit_mssql::request_work::original::{MssqlCurrentRequestPlan, MssqlCurrentRequestWorkObservation};
+
 use super::*;
 use culprit_core::{
-    Error, ErrorCode, Observation, ObservationBody, SourceState,
+    Observation, ObservationBody,
     facts::{EngineFact, MssqlFact},
 };
+use culprit_model::{
+    CaptureIdentity, CaptureRevision,
+    error_detail::CollectionStop,
+    identity::{FocusedRequestBinding, FocusedRequestMembership},
+};
+use culprit_model::{
+    coverage::SourceState,
+    error::{Error, ErrorCode},
+};
 use culprit_mssql_provider::capture_budgets;
+use culprit_protocol::{CollectionBudget, CollectionSubject, SourcePartition, SourceShutdown, TelemetryStream};
 
 pub(super) const SQL: &str = "SELECT id FROM dbo.items WHERE secret='private-current-request-secret'";
 pub(super) const XML: &str = r#"<ShowPlanXML><BatchSequence><Batch><Statements><StmtSimple StatementText="SELECT id FROM dbo.items WHERE secret='private-current-request-secret'" /></Statements></Batch></BatchSequence></ShowPlanXML>"#;
@@ -360,7 +373,7 @@ async fn bound_role_member_process_database_clock_or_generation_conflicts_never_
 #[test]
 fn bound_current_request_work_output_stays_bounded() {
     const MAX_REQUEST_CAPTURE_OUTPUT_BYTES: usize = 4 * 1024;
-    let output_bytes = std::mem::size_of::<culprit_core::Result<CurrentRequestWorkSnapshot>>();
+    let output_bytes = std::mem::size_of::<culprit_model::error::Result<CurrentRequestWorkSnapshot>>();
     assert!(output_bytes <= MAX_REQUEST_CAPTURE_OUTPUT_BYTES, "actual request output: {output_bytes} bytes");
 }
 
@@ -448,7 +461,10 @@ async fn unknown_original_scope_or_role_refuses_before_reader_work_and_declared_
             focus.partition = SourcePartition::Target;
         }
         let (driver, trace) = scripted::provider("fixture.invalid", 1433, Some(1), vec![]).unwrap();
-        assert!(MssqlBinding(driver).telemetry_source(&request).is_err(), "{unknown}");
+        assert!(
+            MssqlBinding(driver).telemetry_source(culprit_core::TelemetryRequest::Ordinary(&request)).is_err(),
+            "{unknown}"
+        );
         assert!(trace.calls().is_empty());
         assert_eq!(trace.close_count(), 0);
     }

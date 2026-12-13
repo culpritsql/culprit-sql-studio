@@ -1,12 +1,15 @@
 //! Functional query/mapping correctness only. The Kusto emulator is never used for capacity or performance tests.
+
+use culprit_model::{error_detail::DeliveryProblem, identity::SharedResourceKind};
 pub(crate) mod query_helpers;
-use super::test_support;
-use super::test_support::Blobs;
-use super::test_support::Recovery;
 use async_trait::async_trait;
 use culprit_core::evidence::CommittedRange;
-use culprit_core::{Result, telemetry::*};
+
+use crate::capture_fixtures::Recovery;
+use culprit_core::telemetry::*;
+use culprit_evidence::analytical::test_support::Blobs;
 use culprit_evidence::delivery::recovery::reopen;
+use culprit_model::error::Result;
 use culprit_store_adx::catalog::SchemaCatalog;
 use culprit_store_adx::client;
 use culprit_store_adx::client::QueryRequest;
@@ -211,7 +214,9 @@ async fn functional_contract_and_canonical_sets() {
     query_helpers::run(&emulator, &catalog).await;
     provider_incident_readback(&emulator, &catalog).await;
     shared_resource_scopes(&emulator, &catalog).await;
-    let first = Scenario::new(Recovery::new("adx:test", catalog.digest()), emulator.clone()).await;
+    let first =
+        Scenario::new(crate::adapter_conformance::sample_recovery("adx:test", catalog.digest()), emulator.clone())
+            .await;
     first.dispatch(&emulator).await;
     assert_eq!(emulator.count("CulpritResourceSamplesV2Rows", &first.range, false).await, 0);
     first.publish(&emulator).await;
@@ -223,7 +228,7 @@ async fn functional_contract_and_canonical_sets() {
         emulator.ingest("CulpritResourceSamplesV2", bytes);
     }
     assert_eq!(emulator.count("CulpritResourceSamplesV2Rows", &first.range, false).await, 1);
-    let (manifest, mut row) = test_support::fixture();
+    let (manifest, mut row) = crate::capture_fixtures::fixture();
     let TelemetryRecord::ResourceSample(culprit_core::telemetry::ResourceSampleRecord::Portable(sample)) =
         &mut row.record
     else {
@@ -245,7 +250,7 @@ async fn functional_contract_and_canonical_sets() {
     let [(source, records), partial, (mut empty_source, empty_records), unavailable]: [(
         CollectionDescription,
         Vec<TelemetryRecord>,
-    ); 4] = culprit_core::evidence::test_support::activity_evidence_cases().try_into().unwrap();
+    ); 4] = crate::capture_fixtures::activity::activity_evidence_cases().try_into().unwrap();
     let expected_active = records.len() as u64;
     let active =
         Scenario::new(Recovery::capture("adx:test", catalog.digest(), source, records, 4), emulator.clone()).await;
@@ -276,7 +281,7 @@ async fn functional_contract_and_canonical_sets() {
     empty.publish(&emulator).await;
     assert_eq!(emulator.count("CulpritActivityV1Current", &active.range, true).await, 0);
     let counter =
-        Scenario::new(test_support::waits("adx:test", catalog.digest(), 6, false, true), emulator.clone()).await;
+        Scenario::new(crate::common::waits("adx:test", catalog.digest(), 6, false, true), emulator.clone()).await;
     counter.dispatch(&emulator).await;
     counter.publish(&emulator).await;
     assert_eq!(emulator.count("CulpritWaitCountersV1Current", &counter.range, true).await, 1);
@@ -290,16 +295,17 @@ async fn functional_contract_and_canonical_sets() {
         vec![vec![json!("9007199254740993"), json!("9223372036854775807"), json!("unknown")]]
     );
     let partial =
-        Scenario::new(test_support::waits("adx:test", catalog.digest(), 7, true, false), emulator.clone()).await;
+        Scenario::new(crate::common::waits("adx:test", catalog.digest(), 7, true, false), emulator.clone()).await;
     partial.dispatch(&emulator).await;
     partial.publish(&emulator).await;
     assert_eq!(emulator.count("CulpritWaitCountersV1Current", &counter.range, true).await, 1);
     let cleared =
-        Scenario::new(test_support::waits("adx:test", catalog.digest(), 8, true, true), emulator.clone()).await;
+        Scenario::new(crate::common::waits("adx:test", catalog.digest(), 8, true, true), emulator.clone()).await;
     cleared.dispatch(&emulator).await;
     cleared.publish(&emulator).await;
     assert_eq!(emulator.count("CulpritWaitCountersV1Current", &counter.range, true).await, 0);
-    let history = Scenario::new(test_support::interval_queries("adx:test", catalog.digest()), emulator.clone()).await;
+    let history =
+        Scenario::new(crate::common::collector::interval_queries("adx:test", catalog.digest()), emulator.clone()).await;
     history.dispatch(&emulator).await;
     history.publish(&emulator).await;
     assert_eq!(emulator.count("CulpritQueryRuntimeV1Rows", &history.range, false).await, 1);
@@ -322,7 +328,8 @@ async fn functional_contract_and_canonical_sets() {
         vec![vec![json!("microseconds"), json!(1.25), json!(false)]]
     );
     let cumulative =
-        Scenario::new(test_support::cumulative_queries("adx:test", catalog.digest()), emulator.clone()).await;
+        Scenario::new(crate::common::collector::cumulative_queries("adx:test", catalog.digest()), emulator.clone())
+            .await;
     cumulative.dispatch(&emulator).await;
     cumulative.publish(&emulator).await;
     let cumulative_query = "declare query_parameters(c:string,s:string,d:string); CulpritOperationalV1Current(c,s,d,datetime(2020-01-01T12:05:00Z),1h) | project RangeKind, N=tostring(Details.totals[0].total.value), Reset=tostring(Details.reset.kind)";
@@ -349,26 +356,31 @@ async fn functional_contract_and_canonical_sets() {
 }
 
 async fn provider_incident_readback(emulator: &Arc<Emulator>, catalog: &SchemaCatalog) {
-    use culprit_core::evidence::test_support as evidence;
     use culprit_evidence::analytical::evidence::*;
     use culprit_evidence::analytical::indexes::ProjectionIndexes;
 
     let cases = [
-        evidence::clickhouse_archive_capture(),
-        evidence::galera_evidence(evidence::GaleraCase::NonPrimary),
-        evidence::galera_evidence(evidence::GaleraCase::Disconnected),
-        evidence::ysql_storage_wait_evidence(),
-        evidence::jobs_evidence(evidence::JobsCase::MaterializationDeadline),
-        evidence::group_replication_evidence(evidence::GroupReplicationCase::MemberError),
-        evidence::group_replication_evidence(evidence::GroupReplicationCase::Unreachable),
+        crate::capture_fixtures::clickhouse::clickhouse_archive_capture(),
+        crate::capture_fixtures::galera::galera_evidence(crate::capture_fixtures::galera::GaleraCase::NonPrimary),
+        crate::capture_fixtures::galera::galera_evidence(crate::capture_fixtures::galera::GaleraCase::Disconnected),
+        crate::capture_fixtures::diagnostic_originals::ysql_storage_wait_evidence(),
+        crate::capture_fixtures::jobs::jobs_evidence(crate::capture_fixtures::jobs::JobsCase::MaterializationDeadline),
+        crate::capture_fixtures::group_replication::group_replication_evidence(
+            crate::capture_fixtures::group_replication::GroupReplicationCase::MemberError,
+        ),
+        crate::capture_fixtures::group_replication::group_replication_evidence(
+            crate::capture_fixtures::group_replication::GroupReplicationCase::Unreachable,
+        ),
     ];
     let samples = cases
         .into_iter()
-        .chain(evidence::mysql_digest_windows())
+        .chain(crate::capture_fixtures::mysql_digest::mysql_digest_windows())
         .map(|case| (EvidenceFamily::OperationalSamples, case))
         .chain([(
             EvidenceFamily::ReplicationSamples,
-            evidence::replication_evidence(evidence::ReplicationCase::MySqlPurgedGtids),
+            crate::capture_fixtures::replication::replication_evidence(
+                crate::capture_fixtures::replication::ReplicationCase::MySqlPurgedGtids,
+            ),
         )]);
     for (index, (family, (source, records))) in samples.enumerate() {
         let recovery =
@@ -384,9 +396,9 @@ async fn provider_incident_readback(emulator: &Arc<Emulator>, catalog: &SchemaCa
         let capture =
             reader.read_capture(&scenario.range, &[family], EvidenceReadBudget::default(), None).await.unwrap();
         if family == EvidenceFamily::ReplicationSamples {
-            evidence::assert_replication_capture(&capture, &source, &records);
+            crate::capture_fixtures::replication::assert_replication_capture(&capture, &source, &records);
         } else {
-            evidence::assert_operational_capture(&capture, &source, &records);
+            crate::capture_fixtures::assert_operational_capture(&capture, &source, &records);
         }
     }
 }
@@ -397,7 +409,7 @@ async fn shared_resource_scopes(emulator: &Arc<Emulator>, catalog: &SchemaCatalo
         [SharedResourceKind::Instance, SharedResourceKind::Pool, SharedResourceKind::Cluster, SharedResourceKind::Node]
     {
         for namespace in ["native-namespace-a", "native-namespace-b"] {
-            let (source, record) = culprit_core::evidence::test_support::shared_resource(kind, namespace);
+            let (source, record) = crate::common::collector::shared_resource(kind, namespace);
             let scenario = Scenario::new(
                 Recovery::capture("adx:test", catalog.digest(), source, vec![record], sequence),
                 emulator.clone(),

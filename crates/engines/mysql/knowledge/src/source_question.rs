@@ -1,4 +1,5 @@
 //! The native follow-up question and the typed witness it publishes.
+use culprit_model::i18n::Message;
 use std::collections::BTreeSet;
 
 use culprit_model::{ActivityKey, NativeIdentity, ObservationBounds, SourceState};
@@ -133,7 +134,7 @@ impl<Evidence> MysqlAnswer<Evidence> {
         }
     }
 
-    pub fn history_reason(&self) -> String {
+    pub fn history_reason(&self) -> Message {
         match self {
             Self::MetadataLockContext(_) => crate::incident_history::metadata_lock_context(),
         }

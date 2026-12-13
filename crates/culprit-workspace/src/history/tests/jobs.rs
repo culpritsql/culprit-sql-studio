@@ -1,8 +1,12 @@
 use super::*;
-use crate::trends;
-use culprit_core::evidence::test_support::JobExecutionCase;
-use culprit_core::evidence::test_support::job_execution_evidence;
+use crate::capture_fixtures::job_executions::JobExecutionCase;
+use crate::capture_fixtures::job_executions::job_execution_evidence;
+use culprit_checks::views::history_diff::HISTORY_DAYS;
 use culprit_core::telemetry::TelemetryRecord;
+use culprit_model::{
+    changes::epoch,
+    events::{EventKind, EventSource},
+};
 
 #[test]
 fn a_late_native_job_record_keeps_its_original_time_and_completion_in_retained_scan_history() {
@@ -31,13 +35,13 @@ fn a_late_native_job_record_keeps_its_original_time_and_completion_in_retained_s
     let old_mark = ChangeEvent::new(EventKind::Mark, EventSource::Mark, "older-mark", &expected.at, "Earlier mark");
     let id = current.server.engine.clone();
     let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&id)).unwrap();
-    let access = culprit_core::EngineAccess::admitted(roster.require(&id).unwrap());
+    let access = culprit_model::engine_access::EngineAccess::admitted(roster.require(&id).unwrap());
     let events = diff_in(Some(&previous), &current, vec![old_mark.clone()], access);
     let jobs = events.iter().filter(|event| event.kind == EventKind::JobExecution).collect::<Vec<_>>();
     assert_eq!(jobs, vec![&expected]);
     assert!(!events.iter().any(|event| event.id == old_mark.id), "other scan event boundaries stay unchanged");
 
-    current.taken_at = (ended + chrono::Duration::days(trends::HISTORY_DAYS as i64 + 1)).to_rfc3339();
+    current.taken_at = (ended + chrono::Duration::days(HISTORY_DAYS as i64 + 1)).to_rfc3339();
     assert!(
         diff_in(Some(&previous), &current, vec![], access).iter().all(|event| event.kind != EventKind::JobExecution)
     );
@@ -73,7 +77,7 @@ fn history_checks_the_native_run_receipt_in_the_report_and_cached_sidecar() {
         panic!("Timescale history receipt");
     };
     *run_id = "93472".into();
-    false_receipt.status = culprit_core::JobExecutionStatus::Succeeded;
+    false_receipt.status = culprit_model::JobExecutionStatus::Succeeded;
     false_job.id =
         format!("{}:{}:{}", EventKind::JobExecution.slug(), false_receipt.reference.key().unwrap(), false_job.at,);
     assert_ne!(false_job.id, job.id, "the native jobs cannot reconcile as duplicate events");

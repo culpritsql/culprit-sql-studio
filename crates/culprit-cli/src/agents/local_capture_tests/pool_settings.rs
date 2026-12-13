@@ -1,7 +1,7 @@
 use super::*;
-use culprit_core::evidence::test_support::PoolSettingsCase;
-use culprit_core::evidence::test_support::pool_settings_evidence;
 use culprit_workspace::LocalCaptureAnalysisKind;
+use culprit_workspace::fixture_admission::cases::PoolSettingsCase;
+use culprit_workspace::fixture_admission::recorded::pool_settings_evidence;
 #[tokio::test]
 async fn actual_local_mcp_pool_analysis_keeps_original_settings_references_scope_and_unknowns_without_native_factory_work()
  {

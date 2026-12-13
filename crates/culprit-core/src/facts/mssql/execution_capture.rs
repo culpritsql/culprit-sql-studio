@@ -1,13 +1,22 @@
 //! Reattach the exact admitted activity and source-read receipt to the native execution profile.
+
+use culprit_mssql_portable::capture::{MssqlDataset, MssqlQuestion};
+
 use super::{MssqlFact, current_work_origin};
 use crate::{
-    Observation, Result,
+    Observation,
     read_adapter::{BoundFrozenReader, FrozenObservation, FrozenSource},
     telemetry::*,
 };
+use culprit_model::error::Result;
+use culprit_model::{
+    error_detail::CollectionStop,
+    time::{ObservationBounds, SourceContinuity},
+};
 use culprit_mssql::request_work::execution_profile::{NativeExecutionFocus, NativeExecutionPoint};
+use culprit_protocol::SourcePartition;
 
-fn invalid() -> crate::Error {
+fn invalid() -> culprit_model::error::Error {
     CollectionStop::InvalidPage.error()
 }
 

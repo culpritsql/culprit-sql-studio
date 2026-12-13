@@ -8,11 +8,13 @@ use super::{
 };
 use crate::telemetry::{
     ActivityRequestFocus, CurrentRequestWorkProfile, DiagnosticCurrentRequestWorkRow, DiagnosticFocus,
-    FocusedRecipeKind, FocusedRequestBinding, FocusedRequestMembership, FocusedRequestResult, MysqlCurrentRequestWork,
-    MysqlStageObservation, RecipeSelector, analyze_diagnostic_current_request_work,
+    FocusedRecipeKind, FocusedRequestResult, RecipeSelector, analyze_diagnostic_current_request_work,
 };
-use crate::telemetry::{DiagnosticFocusPlan, DiagnosticFocusUpdate, MysqlCurrentRequestWorkObservation};
+use crate::telemetry::{DiagnosticFocusPlan, DiagnosticFocusUpdate};
+use culprit_model::identity::{FocusedRequestBinding, FocusedRequestMembership};
 use culprit_model::{SharedResourceIdentity, SharedResourceKind};
+use culprit_mysql_knowledge::request_work::MysqlCurrentRequestWorkObservation;
+use culprit_mysql_knowledge::request_work::{MysqlCurrentRequestWork, MysqlStageObservation};
 
 fn current_actor() -> ActivityObservation {
     let mut row = actor();
@@ -35,11 +37,13 @@ fn current_frame(
 ) -> (CollectionDescription, DiagnosticCaptureRef, Vec<(DiagnosticEvidenceRef, ActivityObservation)>) {
     let roster = culprit_portable_roster::builtin_roster();
     let (mut source, mut input, rows) = frame(sequence, observations, true);
-    source.target = DatabaseIdentity::server(crate::engine_ids::MYSQL, "app", "fixture.invalid", 3306, None).into();
+    source.target =
+        DatabaseIdentity::server(culprit_portable_roster::engine_ids::MYSQL, "app", "fixture.invalid", 3306, None)
+            .into();
     if local {
         source.partition = SourcePartition::InstanceLocal {
             member: Some(SharedResourceIdentity {
-                engine: crate::engine_ids::MYSQL,
+                engine: culprit_portable_roster::engine_ids::MYSQL,
                 kind: SharedResourceKind::Node,
                 namespace: NativeIdentity::new("synthetic-native-system"),
                 native: NativeIdentity::new("synthetic-native-member"),

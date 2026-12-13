@@ -22,7 +22,7 @@ receives its roster from its host. The same process can use two disjoint rosters
 | Boundary | Ownership |
 |---|---|
 | Model | Portable values, ownership traversal, SQL grammar mechanics, plan trees and tagged wire admission. |
-| Engine directory | `portable/` owns its profile, grammar, products, plan codecs and format-native facts. `knowledge/` owns declared reads, meanings, checks, sections and wording. The adjacent `provider/` crate owns the driver, acquisition and settlement, using credentials supplied by the host. |
+| Engine directory | `portable/` owns its profile, grammar, products, plan codecs, format-native facts and report data shared with presentation. `knowledge/` owns declared reads, meanings, checks, sections and wording. The adjacent `provider/` crate owns the driver, acquisition and settlement, using credentials supplied by the host. |
 | Roster | [`engines.toml`](../crates/culprit-portable-roster/engines.toml) declares portable owners. The generator produces Rust registrations, dependency entries and browser schema previews. Native composition installs the provider and knowledge for the engines it supports. |
 | Analysis | Protocol frames typed captures. Check Kit supplies evidence rules and typed decisions, verdicts and wording. Checks and synthesis consume scoped scans and owner contributions. |
 | Storage and front doors | Evidence defines durable shapes and read contracts. Collector writes and publishes. Warehouse reads and verifies the originals selected for replay. Hosts select adapters and language and present the resulting reports. |
@@ -31,6 +31,13 @@ receives its roster from its host. The same process can use two disjoint rosters
 Generic code takes a fact from an admitted profile or an owner contribution. Portable plan rules never
 interpret captured evidence. A native plan companion stays attached to its own owner and is admitted
 with the plan. A section or wording recipe carries the evidence or arguments needed for presentation.
+
+Import a record from the crate that declares it. Core binds concrete native unions and reports,
+including the receipt and context types supplied by Protocol. Portable records that carry such
+values take them as type parameters so the lower layer can depend on Model alone. The engine's
+Knowledge modules validate and interpret the bound values. The SQL Server UI derives its
+[report types](../app/src/views/mssql/reports.ts) from generated sections and observations.
+This keeps each presentation tied to its admitted evidence without duplicating generic arguments.
 
 ### Native service graph
 
@@ -76,6 +83,15 @@ Model, Protocol, Read, Admission, Auth and Check Kit define the lower contracts.
 at the same layer. Put tests that need Core's native union in Workspace's integration suite. The
 browser links Model, Plans and the portable roster with codecs. It embeds the selected English
 catalog and parses and analyzes plans on the client.
+
+CLI and MCP tests replay [recorded capture inputs](../crates/culprit-workspace/src/fixture_admission/recorded.rs).
+The [Workspace capture test](../crates/culprit-workspace/tests/recorded_captures.rs) constructs
+the native originals and compares every named case with the recorded JSON. When an intentional
+change affects those inputs, review the changed cases and regenerate the corpus with the same test.
+
+```sh
+CULPRIT_UPDATE_FRONT_DOOR_CAPTURES=1 cargo test --locked -p culprit-workspace --test all recorded_captures::front_door_inputs_match_native_builders
+```
 
 Run `python3 -B dev/check-boundaries.py --final-architecture` to check the resolved production graph
 with default, featureless, all-feature and all-target selections. The
@@ -126,24 +142,36 @@ becomes evidence. [PostgreSQL collection](../crates/engines/postgres/provider/sr
 
 ### Workspace services
 
-`Workspace` keeps the public API and owns its configured stores, checks, authentication and provider factories.
-It constructs borrowed services from those dependencies for each operation, so replacing a secret store or provider
-factory applies to subsequent calls without maintaining a second copy of configuration:
+A `Workspace` owns its configured stores, engine roster, checks, authentication and provider factories.
+Each handle borrows those dependencies. A new handle sees the current configuration without copying it.
 
-- `connection.rs::Connections` owns connection metadata, imports/discovery, credential and token resolution, certificates
-  and provider creation. It receives the stores, authentication handler and provider factories explicitly.
-- `scan.rs::Scan` owns one operation's clock, history enrichment, analysis handoff and persistence. Its clock starts
-  before provider authentication; the façade supplies the primary snapshot and handles rejected credentials. The
-  remaining operation receives a provider, report directory and checks, and consumes its scan context once.
-- `reporting.rs::Reports` owns saved-file replay, exact report/window selection, history, digest and advisor views.
-  It receives paths and checks, with no provider or secret store, so offline reads cannot open a database.
-- `execution.rs::Execution` combines connection resolution and report context for plans, live reads, queries and
-  session actions. Read-only, server-parser, production and confirmation guards stay at this boundary.
-- `event_context.rs::Events` combines the same dependencies for period comparisons, marks, historical events and
-  cloud context. Each operation uses that workspace's report directory and the requested period.
+- `workspace.connections()` returns `Connections`. It manages saved identities, imports, discovery, credentials,
+  certificates, telemetry recipes and provider creation. `ProbeRequest` selects a saved connection, a draft,
+  candidate settings or an SSH change.
+- `workspace.reports()` returns `Reports`. `ReportTarget::Latest` selects by `ReportOptions`, including the requested
+  window and workload population. `ReportTarget::Exact` pins a report ID. Offline replay, history, digest and
+  advisor reads use the admitted saved files and checks. Reports has no provider factory. A redacted export can
+  use the configured secret store to bind its redaction key.
+- `workspace.execution()` returns `Execution` for read-only queries, plans, live reads, dashboards and session
+  actions. It checks the saved route, read-only status, server parser, production policy and required approval.
+  `PreparedPlan` keeps a plan with its presentation policy. `PreparedLive` retains the engine that supplied the
+  session data, so a later alias change cannot select a different session classifier or disclosure policy.
+- `workspace.queries()` exposes the saved query store. Running a saved query goes through `Execution`.
+- `workspace.timeline()` returns `Timeline` for period comparisons, marks, historical events and cloud context.
+  Each operation uses that workspace's report directory and the requested period.
 
-Services do not hold a `Workspace` or call the façade to perform their work. Existing modules continue to own storage,
-provider registration, bounded host transports and pure analysis; services compose them without duplicating their rules.
+The caller passes an operation observation to `Workspace::scan` alongside a reference to `SnapshotOptions` or
+a `ScanRequest` with an application query log.
+`WindowMinutes` checks the one-minute to 90-day range at construction and during decoding. The scan clock starts
+before provider authentication. `Workspace::observed_probe` and `Workspace::scan_attempt` settle the underlying
+operation before projecting its acquisition evidence. The front door schedules work and decides when to publish.
+A publication refusal withholds the receipt as well as the result.
+
+The scan and replay paths both call `culprit_core::analysis::history::Preparation::apply`. Core admits the native
+snapshot facts and adapts them for `culprit_checks::history::trends::WorkloadPreparation`. Checks owns counter
+comparability, history windows, trends, baseline selection and period comparison. Workspace's `SavedHistory` in
+`reports/history.rs` inventories the files once per operation, reads the requested records and checks their owners.
+It supplies the `HistoryReader` and `ScanHistory` interfaces without putting disk access in analysis.
 
 `files.rs` owns the desktop export writer shared by query results, plans and reports: document extensions only,
 a plain filename, a size limit (`MAX_EXPORT_BYTES`) and exclusive creation in Downloads. Files inherit the folder's Windows access rules;
@@ -250,6 +278,13 @@ adapter for a logical `TelemetryCollection`, separate from interactive `Provider
 history, resource history and activity; an embedding application can supply interactive `Provider` alone or opt into `TelemetryProvider` through the existing runtime
 provider factory. Unsupported collections fail explicitly. Source adapters own native identity, units, time semantics,
 paging and driver completion, with no filesystem, scheduling or destination responsibilities.
+
+Each provider implements one `telemetry_source` method. `TelemetryRequest::Ordinary` carries the explicit
+collection request. `TelemetryRequest::Profiled` also carries the admission for the selected route. Providers that
+only support ordinary reads call `require_ordinary()` before opening a source. For baseline enrollment,
+`ProviderRegistration::with_profile_selectors` declares which native readers enforce an approved profile.
+The registration checks the selected recipe, scope and authority before invoking the provider. The reader
+retains that approval through dispatch and completion. Revocation still permits the original owner to close.
 
 Shared telemetry identities are opaque native IDs with bounded, ordered qualifiers. Providers canonicalize their own
 native values before emitting them. Interval descriptions declare admissible dimensions; common capture and recovery
@@ -542,7 +577,7 @@ exact observed cohort, including a verified empty cohort when the request ended.
 
 The selected `ProviderRegistration` binds one native factory to its source-owned telemetry recipe catalog.
 `Workspace::with_provider(engine, registration)` replaces both together; an empty runtime catalog is undeclared
-support and never inherits built-in recipes. `Workspace::telemetry_recipes(connection)` reads saved engine metadata
+support and never inherits built-in recipes. `workspace.connections().telemetry_recipes(connection)` reads saved engine metadata
 only: it does not construct a provider, resolve credentials, attach SSH or issue native reads. The Workspace registry
 selects built-in registrations behind their Cargo features. Every built-in provider's public static catalog comes
 from the same registrations that dispatch its native readers; shared-resource discovery also uses those registrations
@@ -943,7 +978,7 @@ Rules every source follows:
 - **Date the counters.** Usage counters count from the latest moment they may have started: the server's start, a
   statistics reset, a database restored since (SQL Server's `create_date`), one that reopens with AUTO_CLOSE, MariaDB's
   userstat turned on. The collector dates what it can see (`IndexStat::counters_since`) and the scans add what they saw
-  (`culprit-workspace/src/history.rs::date_new_indexes`); absence waits a week from then.
+  (`culprit-core/src/analysis/history/indexes.rs::date_new_indexes`). Absence waits a week from then.
 
 ### Provider collection boundaries
 
@@ -1158,6 +1193,20 @@ Sharing masks SQL literals, database names, physical paths, endpoint details and
 identities. Redaction version 2 uses the admitted engine's grammar to scan statements. A schema, relation, index or
 column name can survive in an identifier position. The engine's qualification rules decide how much of a name is safe
 to keep. A database occupying a schema slot is still private. Unsupported or incomplete input must fail closed.
+
+`culprit_workspace::redaction_ingress` alone holds the workspace key. It discards provider and imported stamps,
+then issues one HMAC token per distinct label and kind after admitting scan history. The saved connection route
+selects the key, so a connection rename preserves continuity and a different route cannot join those labels.
+Retained baselines carry only their own entries. Replaying a shared value keeps its projected labels without
+retaining the original labels or the key. A scan or a saved connection digest fails if the key is unavailable.
+An explicit file digest uses a separate scope. Offline file reads and saved selections without verified authority
+can display detached evidence but cannot claim a saved connection's identities.
+
+Use `StorageIdentities` with the admitted snapshot to compare original file measurements. A portable
+`FileReference` can establish a key by itself only after its path, database, replica and reset epoch have all
+been projected. A path token alone cannot identify that population. Engine knowledge owns native sharing rules
+and declares which coverage reasons may survive. The admitted portable plan profile owns XML and parameter
+type handling for desktop and browser callers alike.
 
 Capture typed facts before masking. For example, `IndexFilterFacts` keeps an opaque equivalence fingerprint and the
 query ids whose original text established coverage. Different predicates can display the same placeholders without
@@ -1401,11 +1450,12 @@ schemas cannot establish one. Column-type context retains schema and target type
 their physical table is known. Redacted exports mask SQL values in typed facts as well as in properties, while
 preserving measurements and PostgreSQL's structural SubPlan references.
 
-`dashboard::refresh` applies a live read to an existing dashboard and returns `DashboardLive` (dashboard, sessions,
-optional error). Desktop polling calls `Workspace::dashboard_live`, so grades, attention and headlines share the CLI's
-implementation. The cold dashboard is pinned to the displayed report, and a reply from a previous connection, report
-or selected window is discarded. A failed read clears current measurements; incomplete visibility cannot establish
-zero blocked sessions. MCP returns the original numeric signal values, leaving display rounding to its consumer.
+`dashboard::refresh` applies the admitted engine's session policy to a live read and returns `DashboardLive`
+(dashboard, sessions, optional error). Blocking and the dashboard use the same `SessionActivity` classification.
+Desktop polling calls `workspace.execution().dashboard_live(...)` and shares the CLI's grading, attention and
+headline rules. The cold dashboard is pinned to the displayed report, and a reply from a previous connection,
+report or selected window is discarded. A failed read clears current measurements. Incomplete visibility cannot
+establish zero blocked sessions. MCP returns the original numeric signal values, leaving rounding to its consumer.
 
 PostgreSQL and YugabyteDB share HypoPG wire operations, with read-only/trust checks before virtual-index registration
 as well as planning. Native YSQL omits heap enrichment and retains the virtual-index label through native parsing and

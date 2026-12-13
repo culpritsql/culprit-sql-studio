@@ -1,13 +1,9 @@
 //! Bind the qualified SQL Server request observation to its original typed read.
 use super::{CollectionDescription, CurrentRequestWorkProfile, request_work_fits_source};
-use crate::Result;
+use culprit_model::error::Result;
 use culprit_protocol::CollectionStop;
 
-pub use culprit_mssql::request_work::original::{
-    MAX_CURRENT_REQUEST_WORK_PLAN_BYTES, MssqlCurrentRequestPlan, MssqlCurrentRequestWork,
-    MssqlCurrentRequestWorkObservation,
-};
-pub use culprit_mssql::request_work::{MssqlCurrentPlanUnavailable, mssql_request_statement_identity};
+use culprit_mssql::request_work::original::MssqlCurrentRequestWorkObservation;
 
 pub fn mssql_request_work_fits_source(
     point: &MssqlCurrentRequestWorkObservation,
@@ -18,7 +14,7 @@ pub fn mssql_request_work_fits_source(
 
 pub fn mssql_request_work_observation(
     point: MssqlCurrentRequestWorkObservation,
-    source: impl Into<crate::SourceId>,
+    source: impl Into<culprit_protocol::ObservedSourceId>,
 ) -> Result<crate::Observation> {
     let key = point.key()?;
     let obs = crate::Observation::engine_sample(
@@ -27,7 +23,7 @@ pub fn mssql_request_work_observation(
         crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::CurrentRequestWork(Box::new(point))),
     );
     if !obs.is_valid() {
-        return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
+        return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
     }
     Ok(obs)
 }

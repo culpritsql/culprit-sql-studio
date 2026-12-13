@@ -1,6 +1,8 @@
 //! Heap ownership surrounds existing actual capture helpers; the same Outbox owns parent and follow-ups.
+
 use super::super::{owned_fixture, retained_activity};
 use super::*;
+use culprit_protocol::CollectionBudget;
 pub(super) async fn original(fixture: &mut MaintenanceFixture) -> Box<retained_activity::Original> {
     fixture.begin_relation_source_capture();
     let pid = fixture.relation_identity(RelationQueueRole::Affected).id.parse().unwrap();

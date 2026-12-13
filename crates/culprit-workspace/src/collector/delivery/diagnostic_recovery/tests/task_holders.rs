@@ -1,9 +1,16 @@
 //! Synthetic native inputs use the existing manifest writer and actual recovery commit/EOF verification.
+
+use culprit_mssql::request_work::mssql_request_statement_identity;
+
 use super::*;
+use crate::capture_fixtures::page_task_holders::PageTaskHolderCase;
+use crate::capture_fixtures::page_task_holders::page_task_holder_fixture;
 use culprit_core::evidence::RangeManifest;
-use culprit_core::evidence::test_support::PageTaskHolderCase;
-use culprit_core::evidence::test_support::page_task_holder_fixture;
-use culprit_core::telemetry::MssqlDataset;
+use culprit_model::plan::digest;
+use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_protocol::{
+    ActivityCondition, CollectionBudget, CollectionSubject, DiagnosticEvidenceRef, collector_fleet::ActivityPolicy,
+};
 
 struct ManualArchive {
     root: tempfile::TempDir,
@@ -277,10 +284,10 @@ async fn cold_paired_question_authenticates_the_full_original_frame_and_rejects_
     };
     // The independent cost fields are structural fixture data only. This read-only test authenticates original
     // prerequisites; it neither invokes a native cost verifier nor admits any source work.
-    let mut recipe = culprit_core::evidence::test_support::investigation_fixture().recipe;
+    let mut recipe = crate::capture_fixtures::investigations::investigation_fixture().recipe;
     recipe.id = "fixture.archived-page-task-population".into();
     recipe.selector = RecipeSelector::Focused(FocusedRecipeKind::Mssql(
-        culprit_core::telemetry::MssqlFocusedRecipeKind::PageWaitTasks,
+        culprit_mssql_portable::capture::MssqlFocusedRecipeKind::PageWaitTasks,
     ));
     let RecipeAdmission::Measured(cost) = &mut recipe.admission else { panic!() };
     cost.recipe_id = recipe.id.clone();

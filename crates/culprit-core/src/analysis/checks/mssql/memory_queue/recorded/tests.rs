@@ -1,16 +1,25 @@
-use super::{
-    ActivitySessionContext, ActivityWait, CollectionTarget, DefinitionPayload, ExecutionGrantObservation,
-    ExecutionGrantState, GrantStatementRelationship, NativeActivityIdentity, NativeIdentity, PayloadUnavailable,
-    RequestGrantAssociation, RequestMemorySnapshot, SessionLifecycle, SourcePartition, SourceState, digest,
-};
+use super::SourceState;
 use crate::analysis::checks::KitCheck;
 use crate::analysis::views::request_memory::tests::{associated, context, observation};
-use crate::{CheckStatus, OpenTransaction, SourceOutcome, TransactionActivity};
+use crate::telemetry::{ActivitySessionContext, ActivityWait, ExecutionGrantObservation, RequestMemorySnapshot};
 use crate::{Finding, SnapshotDraft as Snapshot};
 use culprit_model::finding::Actionability;
 use culprit_model::plan_leaves::Severity;
 use culprit_model::t;
+use culprit_model::{
+    NativeActivityIdentity,
+    identity::{NativeIdentity, SessionLifecycle},
+    plan::{DefinitionPayload, PayloadUnavailable, digest},
+};
+use culprit_model::{
+    check_evidence::CheckStatus,
+    coverage::SourceOutcome,
+    resources::{OpenTransaction, TransactionActivity},
+};
 use culprit_mssql::memory_queue::{MAX_DISPLAYED_CONTEXTS, MAX_STATEMENT_CHARACTERS};
+use culprit_mssql::request_work::memory::{ExecutionGrantState, RequestGrantAssociation};
+use culprit_mssql_portable::reports::admission::GrantStatementRelationship;
+use culprit_protocol::{CollectionTarget, SourcePartition};
 use serde_json::json;
 
 fn grant(id: &str, state: ExecutionGrantState) -> ExecutionGrantObservation {
@@ -23,10 +32,10 @@ fn grant(id: &str, state: ExecutionGrantState) -> ExecutionGrantObservation {
     }
     let request = row.request.as_mut().unwrap();
     request.statement = {
-        let engine_id = crate::engine_ids::MSSQL;
+        let engine_id = culprit_portable_roster::engine_ids::MSSQL;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
         let owner = roster.require(&engine_id).unwrap();
-        crate::telemetry::DefinitionPayload::sql_with_grammar(
+        culprit_model::plan::DefinitionPayload::sql_with_grammar(
             if state == ExecutionGrantState::Waiting {
                 "SELECT waiting_marker FROM dbo.orders"
             } else {
@@ -67,7 +76,7 @@ fn snapshot(rows: Vec<ExecutionGrantObservation>) -> Snapshot {
     });
     snapshot.sources.retain(|source| source.source != "current request memory");
     snapshot.sources.push(SourceOutcome {
-        source: crate::coverage::SourceId::parse("current request memory").expect("a valid source identifier"),
+        source: culprit_model::SourceId::parse("current request memory").expect("a valid source identifier"),
         state: SourceState::Collected,
         reason: None,
     });
@@ -180,9 +189,13 @@ fn partial_native_reads_never_establish_a_healthy_queue_from_missing_or_unowned_
                 let roster =
                     culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
                 let owner = roster.require(&snapshot.server.engine).unwrap();
-                KitCheck::evidence_in(&super::super::MemoryQueueCheck, snapshot, crate::EngineAccess::admitted(owner))
+                KitCheck::evidence_in(
+                    &super::super::MemoryQueueCheck,
+                    snapshot,
+                    culprit_model::engine_access::EngineAccess::admitted(owner),
+                )
             },
-            crate::CheckEvidence::Insufficient(_)
+            culprit_model::check_evidence::CheckEvidence::Insufficient(_)
         ));
         let report = {
             let roster =
@@ -245,10 +258,10 @@ fn partial_mars_context_never_borrows_sql_from_a_peer_or_negative_session_genera
     peer.request.as_mut().unwrap().key.request =
         Some(NativeActivityIdentity { id: "1".into(), generation: "request-2".into() });
     peer.request.as_mut().unwrap().statement = {
-        let engine_id = crate::engine_ids::MSSQL;
+        let engine_id = culprit_portable_roster::engine_ids::MSSQL;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
         let owner = roster.require(&engine_id).unwrap();
-        crate::telemetry::DefinitionPayload::sql_with_grammar(
+        culprit_model::plan::DefinitionPayload::sql_with_grammar(
             "SELECT mars_peer_canary FROM dbo.other_rows",
             owner.grammar(),
         )
@@ -287,9 +300,13 @@ fn the_pipeline_keeps_native_positive_evidence_without_an_unrelated_aggregate_si
                 let roster =
                     culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
                 let owner = roster.require(&snapshot.server.engine).unwrap();
-                KitCheck::evidence_in(&super::super::MemoryQueueCheck, snapshot, crate::EngineAccess::admitted(owner))
+                KitCheck::evidence_in(
+                    &super::super::MemoryQueueCheck,
+                    snapshot,
+                    culprit_model::engine_access::EngineAccess::admitted(owner),
+                )
             },
-            crate::CheckEvidence::Insufficient(_)
+            culprit_model::check_evidence::CheckEvidence::Insufficient(_)
         ));
         let report = {
             let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
@@ -310,12 +327,12 @@ fn the_pipeline_keeps_native_positive_evidence_without_an_unrelated_aggregate_si
 fn an_independent_aggregate_queue_never_supplies_severity_time_or_sql_authority() {
     let mut snapshot =
         snapshot(vec![grant("41", ExecutionGrantState::Waiting), grant("42", ExecutionGrantState::Granted)]);
-    snapshot.pressure.as_mut().unwrap().signals.push(crate::Signal::new(
-        crate::signal_id::MEMORY_GRANTS_PENDING,
+    snapshot.pressure.as_mut().unwrap().signals.push(culprit_model::resources::Signal::new(
+        culprit_model::resources::signal_id::MEMORY_GRANTS_PENDING,
         "aggregate",
         20.0,
-        crate::SignalUnit::Count,
-        crate::SignalScope::Now,
+        culprit_model::resources::SignalUnit::Count,
+        culprit_model::waits::SignalScope::Now,
     ));
     let native = finding_at_point(&snapshot).unwrap();
     let all = super::super::memory_queue(&snapshot);
@@ -375,8 +392,10 @@ fn missing_foreign_recycled_or_unknown_scope_and_native_clocks_cannot_authorize_
                     };
                     database.database = "foreign".into();
                 }
-                "foreign-endpoint" => snapshot.identity.as_mut().unwrap().location = crate::DatabaseLocation::Unknown,
-                "native-engine" => snapshot.server.engine = crate::engine_ids::POSTGRES,
+                "foreign-endpoint" => {
+                    snapshot.identity.as_mut().unwrap().location = culprit_model::identity::DatabaseLocation::Unknown
+                }
+                "native-engine" => snapshot.server.engine = culprit_portable_roster::engine_ids::POSTGRES,
                 "scan-database" => snapshot.server.database = "foreign".into(),
                 "native-epoch" => {
                     let SourcePartition::InstanceLocal { epoch, .. } = &mut captured(&mut snapshot).context.partition
@@ -406,7 +425,7 @@ fn missing_foreign_recycled_or_unknown_scope_and_native_clocks_cannot_authorize_
                     culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
                 assert_eq!(
                     crate::ResolvedSnapshot::resolve(&snapshot, &roster).err(),
-                    Some(crate::EngineRefusal::InvalidSource),
+                    Some(culprit_model::EngineRefusal::InvalidSource),
                     "{state:?} {change}",
                 );
                 continue;
@@ -500,10 +519,10 @@ fn request_count_and_unicode_statement_previews_are_bounded_and_order_independen
     }
     for row in &mut rows {
         row.request.as_mut().unwrap().statement = {
-            let engine_id = crate::engine_ids::MSSQL;
+            let engine_id = culprit_portable_roster::engine_ids::MSSQL;
             let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
             let owner = roster.require(&engine_id).unwrap();
-            crate::telemetry::DefinitionPayload::sql_with_grammar(
+            culprit_model::plan::DefinitionPayload::sql_with_grammar(
                 &format!("SELECT {} FROM dbo.long_statement", "列".repeat(1000)),
                 owner.grammar(),
             )
@@ -548,10 +567,10 @@ fn ordinary_reservation(id: &str, granted: Option<&str>) -> ExecutionGrantObserv
     let request = row.request.as_mut().unwrap();
     request.wait = None;
     request.statement = {
-        let engine_id = crate::engine_ids::MSSQL;
+        let engine_id = culprit_portable_roster::engine_ids::MSSQL;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
         let owner = roster.require(&engine_id).unwrap();
-        crate::telemetry::DefinitionPayload::sql_with_grammar(
+        culprit_model::plan::DefinitionPayload::sql_with_grammar(
             &format!("SELECT reservation_{id} FROM dbo.inputs"),
             owner.grammar(),
         )
@@ -752,10 +771,10 @@ fn partial_concurrent_reservations_preserve_positive_context_with_bounded_redact
     let mut later_sql = ordinary_reservation("43", Some("2048"));
     later_sql.statement_relationship = GrantStatementRelationship::Unresolved;
     later_sql.request.as_mut().unwrap().statement = {
-        let engine_id = crate::engine_ids::MSSQL;
+        let engine_id = culprit_portable_roster::engine_ids::MSSQL;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
         let owner = roster.require(&engine_id).unwrap();
-        crate::telemetry::DefinitionPayload::sql_with_grammar(
+        culprit_model::plan::DefinitionPayload::sql_with_grammar(
             "SELECT later_statement_must_not_be_borrowed",
             owner.grammar(),
         )

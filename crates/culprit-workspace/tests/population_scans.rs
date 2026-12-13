@@ -2,13 +2,21 @@
 #[cfg(feature = "collector")]
 mod completed_runtime;
 use async_trait::async_trait;
-use culprit_core::{
-    Category, Check, CheckEvidence, CheckInfo, DatabaseIdentity, Error, ExplainMode, Finding, LiveState, Plan,
-    PopulationSnapshots, Provider, Result, RuntimePopulation, RuntimePopulationCatalog, ServerInfo,
-    SnapshotDraft as Snapshot, SnapshotOptions,
+use culprit_core::{Check, Finding, LiveState, PopulationSnapshots, Provider, SnapshotDraft as Snapshot};
+use culprit_model::{
+    ServerInfo,
+    check_evidence::CheckEvidence,
+    error::{Error, Result},
+    error_detail::CollectionStop,
+    finding::{Category, CheckInfo},
     i18n::Message,
-    telemetry::{CollectionStop, NativeIdentity, SourceShutdown},
+    identity::{DatabaseIdentity, NativeIdentity},
+    interactive::ExplainMode,
+    snapshot_options::SnapshotOptions,
+    workload::{RuntimePopulation, RuntimePopulationCatalog},
 };
+use culprit_portable_roster::BuiltinPlan as Plan;
+use culprit_protocol::SourceShutdown;
 use culprit_workspace::{ProviderRegistration, Workspace};
 use std::sync::{
     Arc, Mutex,
@@ -16,7 +24,7 @@ use std::sync::{
 };
 
 struct NativeState {
-    owner: culprit_core::ResolvedEngine,
+    owner: culprit_model::ResolvedEngine,
     snapshots: PopulationSnapshots,
     active: AtomicUsize,
     acquisitions: AtomicUsize,
@@ -37,7 +45,7 @@ impl Drop for NativeProvider {
 }
 #[async_trait]
 impl Provider for NativeProvider {
-    fn engine(&self) -> culprit_core::ResolvedEngine {
+    fn engine(&self) -> culprit_model::ResolvedEngine {
         self.0.owner
     }
     fn source_shutdown(&self) -> SourceShutdown {
@@ -75,14 +83,18 @@ impl Provider for NativeProvider {
         }
         self.0.snapshots.clone().try_into()
     }
-    async fn deadlocks_in(&self, _: f64, engine: culprit_core::EngineAccess) -> Result<culprit_core::DeadlockReport> {
+    async fn deadlocks_in(
+        &self,
+        _: f64,
+        engine: culprit_model::engine_access::EngineAccess,
+    ) -> Result<culprit_model::deadlock::DeadlockReport> {
         self.0.deadlocks.fetch_add(1, Ordering::SeqCst);
-        Err(engine.refused(culprit_core::Ability::Deadlocks))
+        Err(engine.refused(culprit_model::Ability::Deadlocks))
     }
     async fn recorded_changes_in(
         &self,
         _: &str,
-        _engine: culprit_core::EngineAccess,
+        _engine: culprit_model::engine_access::EngineAccess,
     ) -> Result<Vec<culprit_core::ChangeEvent>> {
         self.0.events.fetch_add(1, Ordering::SeqCst);
         Ok(vec![])
@@ -93,19 +105,19 @@ impl Provider for NativeProvider {
     async fn live(&self) -> Result<LiveState> {
         panic!("no activity reads are needed for pure population analysis")
     }
-    async fn run(&self, _: &str, _: usize) -> Result<culprit_core::ResultSet> {
+    async fn run(&self, _: &str, _: usize) -> Result<culprit_model::interactive::ResultSet> {
         panic!("population acquisition never executes application SQL")
     }
 }
 
 struct OwnerCheck {
     state: Arc<NativeState>,
-    roster: Arc<culprit_core::Roster>,
+    roster: Arc<culprit_model::Roster>,
 }
 impl Check for OwnerCheck {
     fn info_in(&self, _engines: culprit_core::CheckEngines<'_>) -> CheckInfo {
         CheckInfo {
-            id: culprit_core::CheckId::parse("fixture.owner").expect("declared check ID"),
+            id: culprit_model::CheckId::parse("fixture.owner").expect("declared check ID"),
             title: "Native lifecycle".into(),
             category: Category::Configuration,
             engines: vec![self.state.owner.id()],
@@ -113,14 +125,14 @@ impl Check for OwnerCheck {
             description: "Proves the source owner has ended".into(),
         }
     }
-    fn evidence_in(&self, _: &Snapshot, _engine: culprit_core::EngineAccess) -> CheckEvidence {
+    fn evidence_in(&self, _: &Snapshot, _engine: culprit_model::engine_access::EngineAccess) -> CheckEvidence {
         CheckEvidence::Available
     }
     fn run_in(
         &self,
         snapshot: &Snapshot,
-        engine: culprit_core::EngineAccess,
-        _plans: culprit_core::CheckPlans<'_>,
+        engine: culprit_model::engine_access::EngineAccess,
+        _plans: culprit_model::engine_access::CheckPlans<'_>,
     ) -> Vec<Finding> {
         assert_eq!(self.state.active.load(Ordering::SeqCst), 0, "analysis must not retain a provider");
         self.state
@@ -131,9 +143,9 @@ impl Check for OwnerCheck {
         let owner = engine.resolved();
         let report = culprit_core::analysis::analyze_admitted(snapshot.clone(), &[], &self.roster, owner).unwrap();
         let mut finding = report.findings.into_iter().next().unwrap();
-        finding.check = culprit_core::CheckId::parse("fixture.owner").expect("declared check ID");
-        finding.id = culprit_core::FindingId::new(&finding.check, "shared-id").expect("fixture finding ID");
-        finding.subject.kind = culprit_core::SubjectKind::Query;
+        finding.check = culprit_model::CheckId::parse("fixture.owner").expect("declared check ID");
+        finding.id = culprit_model::FindingId::new(&finding.check, "shared-id").expect("fixture finding ID");
+        finding.subject.kind = culprit_model::finding::SubjectKind::Query;
         // A plugin supplies its own title, without a recorded message from the template finding.
         finding.facts.base.messages.title = None;
         finding.title = match snapshot.workload.as_ref().and_then(|workload| workload.population.as_ref()) {
@@ -160,7 +172,7 @@ fn snapshots_from(json: &str) -> PopulationSnapshots {
         None,
     );
     let catalog = RuntimePopulationCatalog {
-        membership: culprit_core::RuntimePopulationMembership::NativeCatalog,
+        membership: culprit_model::workload::RuntimePopulationMembership::NativeCatalog,
         source: requested.workload.as_ref().unwrap().evidence_source().into(),
         partitioned: true,
         requires_selection: true,
@@ -193,7 +205,7 @@ fn snapshots_from(json: &str) -> PopulationSnapshots {
     PopulationSnapshots { requested, populations, catalog: Some(catalog) }
 }
 fn options() -> SnapshotOptions {
-    SnapshotOptions { window_minutes: 60, ..Default::default() }
+    SnapshotOptions::default().with_window_minutes(60).unwrap()
 }
 
 fn workspace(
@@ -211,13 +223,13 @@ fn workspace(
     )
     .unwrap();
     let (workspace, state) = install_native_provider(workspace, roster, snapshots, shutdown);
-    workspace.add_connection_in(crate::observed::fixture_reader("shop", &id)).unwrap();
+    workspace.connections().add(crate::observed::fixture_reader("shop", &id)).unwrap();
     (home, workspace, state)
 }
 
 fn install_native_provider(
     workspace: Workspace,
-    roster: Arc<culprit_core::Roster>,
+    roster: Arc<culprit_model::Roster>,
     snapshots: PopulationSnapshots,
     shutdown: SourceShutdown,
 ) -> (Workspace, Arc<NativeState>) {
@@ -270,18 +282,28 @@ async fn ordinary_scan_analyzes_all_groups_once_and_keeps_the_default_cache_inde
     assert_eq!(state.deadlocks.load(Ordering::SeqCst), 1);
     assert_eq!(state.events.load(Ordering::SeqCst), 1);
     assert_eq!(*state.analyzed.lock().unwrap(), [None, Some(NativeIdentity::new("1")), Some(NativeIdentity::new("7"))]);
-    let default = workspace.latest_report("shop", Some(60)).unwrap().unwrap();
+    let default =
+        workspace.reports().latest("shop", culprit_workspace::ReportOptions::window(Some(60))).unwrap().unwrap();
     assert_eq!(default.snapshot.id, report.snapshot.id);
     let mut ids = std::collections::BTreeSet::from([report.snapshot.id.clone()]);
     for id in ["1", "7"] {
-        let selected =
-            workspace.latest_population_report("shop", Some(60), Some(&NativeIdentity::new(id))).unwrap().unwrap();
+        let selected = workspace
+            .reports()
+            .latest(
+                "shop",
+                culprit_workspace::ReportOptions {
+                    window_minutes: Some(60),
+                    population: Some(&NativeIdentity::new(id)),
+                },
+            )
+            .unwrap()
+            .unwrap();
         assert!(ids.insert(selected.snapshot.id.clone()));
         assert_eq!(selected.snapshot.taken_at, report.snapshot.taken_at);
         assert_eq!(selected.snapshot.options.as_ref().unwrap().workload_population, Some(NativeIdentity::new(id)));
         assert_eq!(selected.snapshot.workload.as_ref().unwrap().population, Some(NativeIdentity::new(id)));
     }
-    assert_eq!(workspace.report_history("shop").unwrap().len(), 3);
+    assert_eq!(workspace.reports().history("shop").unwrap().len(), 3);
     assert_eq!(state.acquisitions.load(Ordering::SeqCst), 1, "cache rereads cannot open a source");
 }
 
@@ -296,9 +318,18 @@ async fn explicit_selection_acquires_and_publishes_only_the_requested_group() {
     .unwrap();
     assert!(reports.populations.is_empty());
     assert_eq!(reports.requested.snapshot.workload.as_ref().unwrap().population, selected.workload_population);
-    assert!(workspace.latest_report("shop", None).unwrap().is_none());
-    assert!(workspace.latest_population_report("shop", None, Some(&NativeIdentity::new("1"))).unwrap().is_none());
-    assert_eq!(workspace.report_history("shop").unwrap().len(), 1);
+    assert!(workspace.reports().latest("shop", Default::default()).unwrap().is_none());
+    assert!(
+        workspace
+            .reports()
+            .latest(
+                "shop",
+                culprit_workspace::ReportOptions { window_minutes: None, population: Some(&NativeIdentity::new("1")) }
+            )
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(workspace.reports().history("shop").unwrap().len(), 1);
     assert_eq!(*state.analyzed.lock().unwrap(), [Some(NativeIdentity::new("7"))]);
 }
 
@@ -326,7 +357,7 @@ async fn invalid_batch_membership_is_rejected_before_auxiliary_reads_analysis_or
         assert_eq!(state.deadlocks.load(Ordering::SeqCst), 0);
         assert_eq!(state.events.load(Ordering::SeqCst), 0);
         assert!(state.analyzed.lock().unwrap().is_empty());
-        assert!(workspace.report_history("shop").unwrap().is_empty());
+        assert!(workspace.reports().history("shop").unwrap().is_empty());
         assert_eq!(state.active.load(Ordering::SeqCst), 0);
     }
 }
@@ -343,12 +374,12 @@ async fn foreign_population_owner_is_rejected_before_auxiliary_reads_or_publicat
     })
     .await
     .unwrap_err();
-    assert_eq!(error.code, culprit_core::ErrorCode::InvalidInput);
-    assert_eq!(error.message, culprit_core::t!("collection.invalid_source"));
+    assert_eq!(error.code, culprit_model::error::ErrorCode::InvalidInput);
+    assert_eq!(error.message, culprit_model::t!("collection.invalid_source"));
     assert_eq!(state.deadlocks.load(Ordering::SeqCst), 0);
     assert_eq!(state.events.load(Ordering::SeqCst), 0);
     assert!(state.analyzed.lock().unwrap().is_empty());
-    assert!(workspace.report_history("shop").unwrap().is_empty());
+    assert!(workspace.reports().history("shop").unwrap().is_empty());
     assert_eq!(state.active.load(Ordering::SeqCst), 0);
 }
 
@@ -362,9 +393,77 @@ async fn unconfirmed_native_shutdown_cannot_publish_any_population() {
     .unwrap_err();
     assert_eq!(CollectionStop::from_error(&error), CollectionStop::CancellationUnconfirmed);
     assert!(state.analyzed.lock().unwrap().is_empty());
-    assert!(workspace.latest_report("shop", None).unwrap().is_none());
-    assert!(workspace.report_history("shop").unwrap().is_empty());
+    assert!(workspace.reports().latest("shop", Default::default()).unwrap().is_none());
+    assert!(workspace.reports().history("shop").unwrap().is_empty());
     assert_eq!(state.active.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
+async fn redacted_verification_preserves_selected_finding_links_and_withholds_unknown_selectors() {
+    use culprit_workspace::presentation::{disclosure, mask::finding_id_embeds_identity};
+
+    let (_home, workspace, state) = workspace(snapshots(), SourceShutdown::Quiescent);
+    let reports = crate::observed::run(&workspace, culprit_core::ProviderReadKind::Scan, async |operation| {
+        workspace.scan_populations("shop", &options(), operation).await
+    })
+    .await
+    .unwrap();
+    let selected = &reports.populations[0];
+    let admitted = culprit_workspace::resolve_report(selected, workspace.roster()).unwrap();
+    let published = disclosure::report(&admitted).unwrap();
+    let (original, public) = selected
+        .findings
+        .iter()
+        .zip(&published.findings)
+        .find(|(finding, _)| finding_id_embeds_identity(finding))
+        .expect("the selected scan has a finding on a named object");
+    assert_ne!(original.id, public.id);
+    let (_, token) = public.id.split_once(':').unwrap();
+    assert!(culprit_model::RedactionToken::parse(token).is_ok());
+
+    let unknown = "fixture.owner:private-unknown-selector";
+    let targets = [public.id.to_string(), unknown.into()];
+    let options = culprit_workspace::VerifyOptions { report_id: Some(&selected.snapshot.id), finding_ids: &targets };
+    let verified = workspace.verify_redacted("shop", options).await.unwrap();
+    assert_eq!(verified.findings.len(), 2);
+    assert_eq!(verified.findings[0].status, culprit_core::VerifyStatus::StillPresent);
+    assert_eq!(verified.findings[0].id, public.id.as_str());
+    assert_eq!(verified.findings[1].status, culprit_core::VerifyStatus::Unknown);
+    assert_eq!(verified.findings[1].id, "[unknown]");
+    let json = serde_json::to_string(&verified).unwrap();
+    assert!(!json.contains(original.id.as_str()));
+    assert!(!json.contains(unknown));
+    assert_eq!(state.acquisitions.load(Ordering::SeqCst), 2);
+}
+
+#[tokio::test]
+async fn fresh_scan_does_not_confer_its_key_on_an_unowned_verification_baseline() {
+    use culprit_workspace::presentation::{disclosure, mask::finding_id_embeds_identity};
+
+    let (_home, workspace, _) = workspace(snapshots(), SourceShutdown::Quiescent);
+    let reports = crate::observed::run(&workspace, culprit_core::ProviderReadKind::Scan, async |operation| {
+        workspace.scan_populations("shop", &options(), operation).await
+    })
+    .await
+    .unwrap();
+    let selected = &reports.populations[0];
+    let path = workspace.reports().directory("shop").unwrap();
+    culprit_workspace::reports::save(&path, selected).unwrap();
+    let detached = workspace.reports().at("shop", &selected.snapshot.id).unwrap();
+    assert!(detached.snapshot.redaction_stamps.is_none());
+    let index = detached.findings.iter().position(finding_id_embeds_identity).unwrap();
+    let published =
+        disclosure::report(&culprit_workspace::resolve_report(&detached, workspace.roster()).unwrap()).unwrap();
+    let alias = published.findings[index].id.to_string();
+    assert!(alias.contains(culprit_model::REDACTED_PLACEHOLDER));
+    let options = culprit_workspace::VerifyOptions {
+        report_id: Some(&selected.snapshot.id),
+        finding_ids: std::slice::from_ref(&alias),
+    };
+    let verified = workspace.verify_redacted("shop", options).await.unwrap();
+    assert_eq!(verified.before_report_id.as_deref(), Some(culprit_model::REDACTED_PLACEHOLDER));
+    assert_eq!(verified.findings[0].status, culprit_core::VerifyStatus::StillPresent);
+    assert_eq!(verified.findings[0].id, alias);
 }
 
 #[tokio::test]
@@ -383,15 +482,23 @@ async fn exact_report_actions_cannot_export_or_verify_the_default_view_with_the_
         .unwrap();
     let id = "fixture.owner:shared-id".to_owned();
     let exported = workspace
-        .export_finding_at("shop", &selected.snapshot.id, &id, ExportFormat::Markdown, &ExportOptions::default())
+        .reports()
+        .export_finding(
+            "shop",
+            culprit_workspace::ReportTarget::Exact(&selected.snapshot.id),
+            &id,
+            ExportFormat::Markdown,
+            &ExportOptions::default(),
+        )
         .unwrap();
     assert!(exported.contents.contains("Group ? evidence"));
     assert!(!exported.contents.contains("Group 7 evidence"));
     assert!(!exported.contents.contains("Overview evidence"));
     let granted = workspace
-        .export_finding_at(
+        .reports()
+        .export_finding(
             "shop",
-            &selected.snapshot.id,
+            culprit_workspace::ReportTarget::Exact(&selected.snapshot.id),
             &id,
             ExportFormat::Markdown,
             &ExportOptions { redact: false, ..Default::default() },
@@ -400,17 +507,45 @@ async fn exact_report_actions_cannot_export_or_verify_the_default_view_with_the_
     assert!(granted.contents.contains("Group 7 evidence"));
     assert!(!granted.contents.contains("Overview evidence"));
     assert!(
-        workspace.export_finding_at("shop", "missing", &id, ExportFormat::Markdown, &ExportOptions::default()).is_err()
+        workspace
+            .reports()
+            .export_finding(
+                "shop",
+                culprit_workspace::ReportTarget::Exact("missing"),
+                &id,
+                ExportFormat::Markdown,
+                &ExportOptions::default()
+            )
+            .is_err()
     );
-    let verified = workspace.verify_at("shop", &selected.snapshot.id, &[id]).await.unwrap();
+    let verified = workspace
+        .verify("shop", culprit_workspace::VerifyOptions { report_id: Some(&selected.snapshot.id), finding_ids: &[id] })
+        .await
+        .unwrap();
     assert_eq!(verified.before_report_id.as_deref(), Some(selected.snapshot.id.as_str()));
-    let exact_after = workspace.report_at("shop", verified.after_report_id.as_deref().unwrap()).unwrap();
+    let exact_after = workspace.reports().at("shop", verified.after_report_id.as_deref().unwrap()).unwrap();
     assert_eq!(exact_after.snapshot.workload.as_ref().unwrap().population, Some(NativeIdentity::new("7")));
     assert_eq!(verified.findings[0].title, "Group 7 evidence");
-    let after = workspace.latest_population_report("shop", Some(60), Some(&NativeIdentity::new("7"))).unwrap().unwrap();
+    let after = workspace
+        .reports()
+        .latest(
+            "shop",
+            culprit_workspace::ReportOptions { window_minutes: Some(60), population: Some(&NativeIdentity::new("7")) },
+        )
+        .unwrap()
+        .unwrap();
     assert_eq!(after.snapshot.workload.as_ref().unwrap().population, Some(NativeIdentity::new("7")));
     assert_eq!(state.acquisitions.load(Ordering::SeqCst), 2);
-    assert_eq!(workspace.latest_report("shop", Some(60)).unwrap().unwrap().snapshot.id, reports.requested.snapshot.id);
+    assert_eq!(
+        workspace
+            .reports()
+            .latest("shop", culprit_workspace::ReportOptions::window(Some(60)))
+            .unwrap()
+            .unwrap()
+            .snapshot
+            .id,
+        reports.requested.snapshot.id
+    );
 }
 
 #[tokio::test]
@@ -421,7 +556,13 @@ async fn a_failed_explicit_group_cannot_borrow_an_application_logs_unpartitioned
     let selected = SnapshotOptions { workload_population: Some(NativeIdentity::new("7")), ..options() };
     let missing_log = home.path().join("must-not-be-opened.jsonl");
     let report = crate::observed::run(&workspace, culprit_core::ProviderReadKind::Scan, async |operation| {
-        workspace.scan_with_log("shop", &selected, Some(&missing_log), operation).await
+        workspace
+            .scan(
+                "shop",
+                culprit_workspace::ScanRequest { options: &selected, query_log: Some(&missing_log) },
+                operation,
+            )
+            .await
     })
     .await
     .unwrap();
@@ -453,11 +594,22 @@ async fn a_selected_or_automatic_group_cannot_borrow_another_connections_last_ac
         assert_eq!(state.factories.load(Ordering::SeqCst), 1, "one scan provider");
         let query = &report.snapshot.workload.as_ref().unwrap().queries[0];
         let error = workspace
-            .last_actual_plan_at("shop", &query.id, query.plan_id.as_deref(), Some(&report.snapshot.id))
+            .execution()
+            .last_actual_plan(
+                "shop",
+                culprit_workspace::QueryPlanRequest {
+                    query_id: &query.id,
+                    plan_id: query.plan_id.as_deref(),
+                    report_id: Some(&report.snapshot.id),
+                },
+            )
             .await
             .unwrap_err();
-        assert_eq!(error.code, culprit_core::ErrorCode::Unsupported);
-        assert!(matches!(error.detail, Some(culprit_core::ErrorDetail::ActualPlanExecutionPopulationUnverified)));
+        assert_eq!(error.code, culprit_model::error::ErrorCode::Unsupported);
+        assert!(matches!(
+            error.detail,
+            Some(culprit_model::error::ErrorDetail::ActualPlanExecutionPopulationUnverified)
+        ));
         assert_eq!(state.factories.load(Ordering::SeqCst), 1, "a refused lookup opens no provider");
     }
 }

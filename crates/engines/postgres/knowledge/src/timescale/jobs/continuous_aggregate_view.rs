@@ -28,7 +28,7 @@ impl TimescaleContinuousAggregate {
             metrics
                 .push(Metric::said_text(key!("view.jobs.continuous_aggregates.boundary"), &materialization.boundary));
             if let Some(freshness) = self.freshness_description() {
-                metrics.push(Metric::said_text(key!("view.jobs.continuous_aggregates.objective"), freshness));
+                metrics.push(Metric::said_text(key!("view.jobs.continuous_aggregates.objective"), freshness.render()));
             }
             if let Some(range) = &materialization.pending {
                 metrics.push(Metric::said_text(

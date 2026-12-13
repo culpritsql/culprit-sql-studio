@@ -1485,7 +1485,12 @@ def installed_frozen_datasets(root, engine, rust):
     if not re.search(r"Constructor::Frozen\(kind\)\s*=>\s*\w+::Frozen\(kind,\s*bounded\)", recipes):
         return set()
     adapter = syntax(workspace / f"{engine}.rs")
-    dispatch = rust_function_body(adapter, "telemetry_source")
+    source = rust_function_body(adapter, "telemetry_source")
+    # Only a delegate reached by the ordinary request arm can own a frozen dataset.
+    route = re.search(r"\bTelemetryRequest::Ordinary\((\w+)\)\s*=>\s*self\.(\w+)\(\1\)\s*,", source)
+    if not route:
+        return set()
+    dispatch = rust_function_body(adapter, route[2])
     if not re.search(r"\bmatch (?:\w+::)*plan_collection\(request\)\?\s*\{", dispatch):
         return set()
     projections = [syntax(path) for path in owners.glob("*_capture.rs")]
@@ -2169,7 +2174,7 @@ PROFILE_SURFACE_TYPES = {
     "ParallelCatalogSettings", "ParallelWorkerRows", "ParallelWorkerUnit", "PartitionTail", "PlanSpillAdvice",
     "StatisticsAdviceFn", "StatisticsAdviceInput", "ValidateSessionGeneration", "AllowsRedirectTarget", "BlockingLockKind",
     "PlanCatalogNumbers", "PlanCoverageWording", "PlanFlavorLabel", "PlanQueryWork", "QueryFamilyGrouping", "Refusal",
-    "ReplicaLagKind", "Result", "SequenceAllocationAdvice", "SessionAction", "SessionIdFormat", "SettingChange", "SettingValue",
+    "ReplicaLagKind", "Result", "SequenceAllocationAdvice", "SessionAction", "SessionActivity", "SessionIdFormat", "SettingChange", "SettingValue",
     "SignalScope", "StatementMetrics", "StorageFileGrouping", "UnstableQueryGuidance", "UuidStorage", "WaitScope",
     "WaitSampling",
 }
@@ -2497,7 +2502,7 @@ def verify_native_spec_selector(root, rust, native_module):
     # Require the admitted entry to be an exact forwarder and the ID entry to be its adjacent,
     # crate-private implementation. The rest of the module is still checked for a second selector.
     helper = re.match(
-        r"\s*pub\(crate\)\s+fn\s+native_spec_for_id\(\s*id\s*:\s*&\s*crate::EngineId\s*\)\s*->"
+        r"\s*pub\(crate\)\s+fn\s+native_spec_for_id\(\s*id\s*:\s*&\s*culprit_model::EngineId\s*\)\s*->"
         r"\s*&\s*'static\s+dyn\s+NativeEngineSpec\s*\{",
         native_module.surface[end:],
     )
@@ -2547,7 +2552,7 @@ def verify_unique_native_spec_result(root, rust, modules, names, selector):
 PROFILE_MODULE = ("profile",)
 PROFILE_RECORDS = {
     (*PROFILE_MODULE, name) for name in (
-        "Profile", "ConnectionProfile", "PlanProfile", "CatalogProfile", "CapabilityProfile", "ReportingProfile",
+        "Profile", "ConnectionProfile", "PlanProfile", "XmlPlanRedaction", "CatalogProfile", "CapabilityProfile", "ReportingProfile",
         "ConnectValues", "FileConnection", "EvidenceValues", "TlsValues", "TlsModeValues", "StatementMetricValues", "RefusalKeys",
         "ConnectionAuthentication", "ConnectionDisplay", "TableDdlProfile", "NativeReadingPresentation",
     )
@@ -3329,7 +3334,7 @@ ALLOWED_PROCESS_DISALLOW_PATHS = frozenset({
     "app/src-tauri/src/sign_in_page.rs",
 })
 DISALLOWED_PROCESS_ALLOW_ATTR = re.compile(r"\bclippy\s*::\s*disallowed_(?:types|methods)\b")
-CORE_CUT_BRIDGE_CEILING = 68
+CORE_CUT_BRIDGE_CEILING = 65
 CORE_CUT_BRIDGE = re.compile(r"\bbridge\s*\(\s*core-cut\s*\)")
 
 HTTP_AGENT_CONSTRUCTION = re.compile(
@@ -3360,9 +3365,15 @@ TS_DYNAMIC_IMPORT = re.compile(r"""\b(?:import|require)\s*\(\s*(["'])([^"'\n]+)\
 TS_VIEWS_ALIAS = re.compile(r"^(?:@/|~/|src/|app/src/)?views(?:/|$)")
 
 FRONT_DOOR_WINDOW_CRATES = ("crates/culprit-cli", "crates/culprit-mcp", "app/src-tauri")
-FORBIDDEN_FRONT_DOOR_WINDOW = re.compile(r"\b(?:MINUTES_PER_DAY|MAX_WINDOW_MINUTES|parse_window)\b")
+FORBIDDEN_FRONT_DOOR_WINDOW = re.compile(
+    r"\b(?:MINUTES_PER_DAY|MIN_WINDOW_MINUTES|MAX_WINDOW_MINUTES|MAX_WINDOW_DAYS|parse_window(?:_redacted)?|"
+    r"MIN_SINCE_HOURS|MAX_SINCE_HOURS|MAX_(?:AGENT_)?WAIT_SAMPLE_SECONDS)\b"
+)
 RAW_WINDOW_ARITHMETIC = re.compile(
     r"\b(?:window_days|window_minutes|since_hours|seconds)\s*\.\s*(?:max|min|clamp|saturating_mul)\s*\("
+    r"|\b(?:window_days|window_minutes|since_hours)\s*\.\s*(?:checked|wrapping)_mul\s*\("
+    r"|\b(?:window_days|window_minutes|since_hours)\s*[*/]"
+    r"|\b[\d_]+\s*\*\s*(?:window_days|window_minutes|since_hours)\b"
 )
 FRONT_DOOR_WINDOW_USAGE = re.compile(r"\b(?:window_days|window_minutes|parse_since|since_hours)\b")
 WORKSPACE_WINDOW_REF = re.compile(r"\bculprit_workspace\s*::\s*window\b")
@@ -3786,22 +3797,65 @@ def verify_ui_component_layer(root):
                     )
 
 
-def verify_front_door_window_boundary(root, rust):
-    window_mod = root / "crates/culprit-workspace/src/window.rs"
-    if window_mod.is_file():
-        window_syntax = mask_tokens(rust.read(window_mod).code, literals=True)
-        for required in (
-            r"\bpub\s+struct\s+WindowMinutes\b",
-            r"\bpub\s+fn\s+resolve_window\b",
-            r"\bpub\s+fn\s+parse_since_hours\b",
-            r"\bpub\s+fn\s+validate_since_hours\b",
-            r"\bpub\s+fn\s+validate_wait_sample_seconds\b",
-        ):
-            if not re.search(required, window_syntax):
-                raise RuntimeError(f"crates/culprit-workspace/src/window.rs: missing bounded window entry matching {required}")
-    elif rust.strict:
-        raise RuntimeError("missing crates/culprit-workspace/src/window.rs")
+def verify_bounded_window_owners(root, rust):
+    def source(relative):
+        path = root / relative
+        if not path.is_file():
+            if rust.strict:
+                raise RuntimeError(f"missing {relative}")
+            return None
+        return mask_tokens(rust.read(path).code, literals=True)
 
+    def require(relative, syntax, pattern, reason):
+        if not re.search(pattern, syntax):
+            raise RuntimeError(f"{relative}: {reason}")
+
+    model = "crates/culprit-model/src/window.rs"
+    if (syntax := source(model)) is not None:
+        require(model, syntax, r"\bpub\s+struct\s+WindowMinutes\s*\(\s*u32\s*\)\s*;",
+                "WindowMinutes must have a private numeric field")
+        require(model, syntax, r"\bDeserialize\b[^;{}]*\bfor\s+WindowMinutes\b",
+                "WindowMinutes needs checked decoding")
+        require(model, rust_function_body(syntax, "deserialize"), r"\bSelf\s*::\s*from_minutes\s*\(",
+                "wire minutes must enter the bounded constructor")
+        for constructor in ("from_minutes", "from_days", "checked"):
+            require(model, rust_function_body(syntax, constructor), r"\bSelf\s*::\s*bounded\s*\(",
+                    f"WindowMinutes::{constructor} must share the numeric bounds")
+        bounds = rust_function_body(syntax, "bounded")
+        for limit in ("MIN_WINDOW_MINUTES", "MAX_WINDOW_MINUTES"):
+            require(model, bounds, rf"\b{limit}\b", f"window bounds must check {limit}")
+
+    options = "crates/culprit-model/src/snapshot_options.rs"
+    if (syntax := source(options)) is not None:
+        require(options, syntax, r"\bstruct\s+SnapshotOptions\s*\{[^{}]*\bwindow_minutes\s*:\s*WindowMinutes\b",
+                "SnapshotOptions must store bounded WindowMinutes")
+        require(options, rust_function_body(syntax, "with_window_minutes"), r"\bWindowMinutes\s*::\s*checked\s*\(",
+                "the snapshot builder must reject out-of-range minutes")
+
+    workspace = "crates/culprit-workspace/src/window.rs"
+    if (syntax := source(workspace)) is not None:
+        if re.search(r"\b(?:struct|enum|type)\s+WindowMinutes\b", syntax):
+            raise RuntimeError(f"{workspace}: WindowMinutes belongs to culprit-model")
+        require(workspace, syntax, r"\bculprit_model\s*::\s*window\s*::\s*(?:\{[^}]*\b)?WindowMinutes\b",
+                "reuse the model's WindowMinutes")
+        for name in ("resolve_window", "resolve_parsed", "parse_since_hours", "validate_since_hours"):
+            require(workspace, syntax, rf"\bpub\s+fn\s+{name}\b", f"missing bounded window entry {name}")
+        require(workspace, syntax, r"\bpub\s+struct\s+WaitSampleDuration\s*\(\s*u32\s*\)\s*;",
+                "wait samples must have a private duration")
+        for method, limit in (("local", "MAX_WAIT_SAMPLE_SECONDS"), ("agent", "MAX_AGENT_WAIT_SAMPLE_SECONDS")):
+            require(workspace, rust_function_body(syntax, method), rf"\bSelf\s*::\s*bounded\s*\([^)]*\b{limit}\b",
+                    f"WaitSampleDuration::{method} must enforce {limit}")
+
+    for module, method in (("execution", "local"), ("agent", "agent")):
+        relative = f"crates/culprit-workspace/src/{module}.rs"
+        if (syntax := source(relative)) is not None:
+            body = rust_function_body(syntax, "wait_sample").partition("wait_sample_on")[0]
+            require(relative, body, rf"\bWaitSampleDuration\s*::\s*{method}\s*\(",
+                    f"wait samples must use the {method} limit before provider acquisition")
+
+
+def verify_front_door_window_boundary(root, rust):
+    verify_bounded_window_owners(root, rust)
     for crate_rel in FRONT_DOOR_WINDOW_CRATES:
         crate = root / crate_rel
         src = crate / "src"
@@ -4268,8 +4322,8 @@ def strongly_connected_cycles(edges):
     return sorted(cycles)
 
 
-def _collector_sql_literals(code):
-    """Keep SQL strings and Rust literal concatenations with their source locations."""
+def _rust_string_literals(code):
+    """Keep strings and Rust literal concatenations with their source locations."""
     if "concat" in code:
         syntax = mask_tokens(code, literals=True)
         ranges = []
@@ -4278,7 +4332,7 @@ def _collector_sql_literals(code):
                 continue
             end = after_balanced(syntax, call.end(), PARENTHESES, "(")
             pieces = RUST_TOKENS.finditer(code, call.end(), end)
-            yield call.start(), "".join(rust_ascii_string(piece[0]) for piece in pieces)
+            yield call.start(), "".join(rust_ascii_string(piece[0].removeprefix("b")) for piece in pieces)
             ranges.append((call.start(), end))
         code = blank_ranges(code, ranges)
     for token in RUST_TOKENS.finditer(code):
@@ -4293,7 +4347,7 @@ def collector_host_capture_table_sites(root, loaded, *, workspace_bindings=False
         # The file body already contains inline modules. Unit-test-only fault injection was stripped by the loader.
         if module.offset or (not workspace_bindings and module.name[:2] == ("outbox", "repository")):
             continue
-        for offset, sql in _collector_sql_literals(without_doc_attributes(code)):
+        for offset, sql in _rust_string_literals(without_doc_attributes(code)):
             sql = sql.replace(r'\n', '\n').replace(r'\r', '\r').replace(r'\t', '\t').replace(r'\"', '"')
             sql = re.sub(r"/\*.*?\*/|--[^\n]*|'(?:''|[^'])*'", lambda match: (
                 match[0] if match[0][1:-1].lower() in COLLECTOR_CAPTURE_TABLES else " "
@@ -4376,6 +4430,58 @@ def core_namespace_ceilings(root):
     yield "parent glob import", "culprit-core", CORE_PARENT_GLOB_CEILING, parent_globs
 
 
+def _redaction_stamp_constructors(syntax):
+    """Include renamed imports of the model receipt, including nested use groups."""
+    names = {"RedactionStamps"}
+    for decl in USE.finditer(syntax):
+        end = syntax.find(";", decl.end())
+        if end >= 0:
+            names.update(alias for parts, alias in import_paths(syntax[decl.end():end])
+                         if parts[-1] == "RedactionStamps")
+    for call in re.finditer(r"\b(\w+)\s*::\s*from_entries\b", syntax):
+        if call[1] in names:
+            yield call.start()
+    for call in re.finditer(r"(?:\.|::)\s*extend_derived\b", syntax):
+        yield call.start()
+
+
+def redaction_producer_sites(root, rust):
+    """Only Workspace ingress issues stamps. Projectors consume the issued labels."""
+    workspace = Path("crates/culprit-workspace/src")
+    for path in workspace_production_rust_paths(root, rust):
+        rel = path.relative_to(root)
+        if rel == workspace / "redaction_ingress.rs":
+            continue
+        code = rust.read(path).code
+        projection = ("redact" in rel.parts or rel.stem in {"redact", "redaction_token", "file_identity"}
+                      or rel == workspace / "presentation/mask.rs")
+        # Native evidence admission uses the shared model digest to validate
+        # custody receipts. Neither Knowledge nor Protocol owns a hash primitive.
+        native = ("knowledge" in rel.parts or "culprit-protocol" in rel.parts)
+        if not projection and not any(word in code for word in (
+            "redact", "RedactionIngress", "from_entries", "extend_derived", "stamp_kind", "concat", r"\x", r"\u{",
+        )) and not (native and any(word in code for word in ("Sha256", "sha2", "Hmac", "hmac", "DefaultHasher"))):
+            continue
+        code = without_doc_attributes(code)
+        syntax = mask_tokens(code, literals=True)
+        for offset, literal in _rust_string_literals(code):
+            if literal == "redacted-" and rel == Path("crates/culprit-model/src/redaction_token.rs"):
+                continue  # The model validates the public wire prefix.
+            if literal.startswith(("culprit:redaction:", "workspace-redaction:", "redacted-")):
+                yield location(rel, code, offset, "redaction token domain belongs to Workspace ingress")
+        for offset in _redaction_stamp_constructors(syntax):
+            yield location(rel, code, offset, "only Workspace ingress can issue redaction stamps")
+        if not rel.is_relative_to(workspace):
+            for match in re.finditer(r"\b(?:RedactionIngress|redaction_ingress|stamp_kind)\b", syntax):
+                yield location(rel, code, match.start(), "the redaction key stays in Workspace")
+        if projection or native:
+            for match in re.finditer(r"\b(?:Sha256|sha2|Hmac|hmac|DefaultHasher)\b|\bsha256\s*\(", syntax):
+                yield location(rel, code, match.start(), "redaction must consume stamps without hashing labels")
+        if projection:
+            for match in re.finditer(r"\bdigest\s*(?:\(|as\b)", syntax):
+                yield location(rel, code, match.start(), "redaction must consume stamps without hashing labels")
+
+
 def architecture_ceilings(root, rust=None):
     rust = rust or RustSources(root)
     crates = root / "crates"
@@ -4413,6 +4519,7 @@ def architecture_ceilings(root, rust=None):
     yield from core_namespace_ceilings(root)
     yield from adapter_glob_ceilings(root)
     yield from collector_host_ceilings(root, rust)
+    yield "redaction outside ingress", "workspace", 0, list(redaction_producer_sites(root, rust))
     yield "raw process spawn", "workspace", RAW_PROCESS_SPAWN_CEILING, raw_process_spawn_sites(root, rust)
     yield "core-cut bridge", "workspace", CORE_CUT_BRIDGE_CEILING, core_cut_bridge_sites(root)
     yield from core_model_ceilings(root, rust)
@@ -5174,13 +5281,12 @@ def verify_engine_fact_catalogs(root, rust):
         facade = rust.read(fact_file).code
         enums = pub_enum.findall(facade)
         knowledge_crate = "culprit_mssql" if engine == "mssql" else f"culprit_{engine}_knowledge"
-        knowledge_import = rf"\bpub\s+use\s+{knowledge_crate}\s*::\s*(evidence|facts)\s*::\s*{fact}\s*;"
+        knowledge_import = rf"(?m)^\s*use\s+{knowledge_crate}\s*::\s*(evidence|facts)\s*::\s*{fact}\s*;"
         knowledge_binding = (
             rf"\bpub\s+type\s+{fact}\s*=\s*{knowledge_crate}\s*::"
             rf"\s*(evidence|facts)\s*::\s*{fact}\s*<[^;]+>;")
-        imports = re.findall(knowledge_import, facade) + re.findall(knowledge_binding, facade)
-        if engine != "mssql" and enums == [fact] and not imports:
-            continue
+        binding = knowledge_binding if engine in {"mssql", "mysql", "postgres"} else knowledge_import
+        imports = re.findall(binding, facade)
         if not enums and len(imports) == 1:
             knowledge = root / "crates/engines" / engine / "knowledge"
             modules = [module for path, _ in rust.under(knowledge / "src") for module in rust.modules[path]]
@@ -5193,14 +5299,7 @@ def verify_engine_fact_catalogs(root, rust):
                     path = declaration.path.relative_to(root)
                     raise RuntimeError(f"serde(untagged) forbidden in {path}; keep EngineFact catalogs explicitly tagged")
                 continue
-        if engine == "mssql":
-            raise RuntimeError(
-                f"{fact_file.relative_to(root)} must bind MssqlFact to its Knowledge declaration"
-            )
-        raise RuntimeError(
-            f"{fact_file.relative_to(root)} must define exactly one pub enum ({fact}) "
-            f"or re-export exactly that enum from its knowledge owner; found: {enums}"
-        )
+        raise RuntimeError(f"{fact_file.relative_to(root)} must bind {fact} to its Knowledge declaration")
 
 
 # Current wire types have one declaration. Core and engine adapters may import the owners' types.
@@ -5257,11 +5356,11 @@ CAPTURE_TYPE_OWNERS = {
     "NativeForcedPlan": "engines/mssql/knowledge",
     "NativeQueryHint": "engines/mssql/knowledge",
     "MssqlManagedInstanceResourceHistory": "engines/mssql/knowledge",
-    "MssqlManagedInstanceResourceLayout": "engines/mssql/knowledge",
+    "MssqlManagedInstanceResourceLayout": "engines/mssql/portable",
     "MssqlManagedInstanceResourceSample": "engines/mssql/knowledge",
-    "ManagedInstanceResourceField": "engines/mssql/knowledge",
-    "ManagedInstanceResourceInterval": "engines/mssql/knowledge",
-    "ManagedInstanceResourceReport": "engines/mssql/knowledge",
+    "ManagedInstanceResourceField": "engines/mssql/portable",
+    "ManagedInstanceResourceInterval": "engines/mssql/portable",
+    "ManagedInstanceResourceReport": "engines/mssql/portable",
     "MssqlReplicationScope": "engines/mssql/knowledge",
     "MssqlHyperscaleReplica": "engines/mssql/knowledge",
 }

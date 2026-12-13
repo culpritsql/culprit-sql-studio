@@ -1,17 +1,36 @@
 //! The actual adaptive owner runs on sealed synthetic native events, never on qualified production cost.
+
+use culprit_mysql_knowledge::request_work::{
+    MysqlCurrentRequestWork, MysqlCurrentRequestWorkObservation, MysqlStageObservation,
+};
+
 use super::{
     runtime::Runtime,
     support::{Frame, Harness},
 };
+use crate::capture_fixtures::investigations::investigation_fixture;
 use crate::collector::diagnostics::analyze_pending;
 use crate::collector::fleet::journal::FocusedStage;
 use crate::collector::fleet::scheduler::Outcome;
 use crate::collector::outbox::DiagnosticInputState;
 use crate::collector::outbox::DiagnosticUpdate;
 use crate::collector::outbox::Outbox;
-use culprit_core::evidence::test_support::investigation_fixture;
 use culprit_core::telemetry::*;
 use culprit_model::DatabaseIdentity;
+use culprit_model::{
+    ActivityKey, ActivityScopeBasis, NativeActivityIdentity,
+    coverage::StateSourceCoverage,
+    error_detail::OutboxProblem,
+    identity::{
+        FocusedRequestBinding, FocusedRequestMembership, NativeIdentity, SharedResourceIdentity, SharedResourceKind,
+    },
+    plan::{DefinitionPayload, PayloadUnavailable, digest},
+    time::SourceContinuity,
+};
+use culprit_protocol::{
+    ActivityBlockingStatus, ActivityCondition, CollectionStatus, DiagnosticAnalysisStatus, DiagnosticLifecycle,
+    SourcePartition, collector_fleet::DiagnosticAnalysisIssue,
+};
 use culprit_read::cancellation::CollectionCancellation;
 use std::sync::atomic::Ordering;
 
@@ -49,11 +68,10 @@ fn activity() -> Frame {
     row.blocking_status = ActivityBlockingStatus::Known;
     row.elapsed_ms = Some("120000".into());
     row.statement = DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected };
-    row.statement_identity = row
-        .key
-        .request
-        .as_ref()
-        .and_then(|request| culprit_core::engines::mysql_activity_statement_identity(&row.key.session, request));
+    row.statement_identity =
+        row.key.request.as_ref().and_then(|request| {
+            culprit_mysql_knowledge::activity::activity_statement_identity(&row.key.session, request)
+        });
     assert!(row.is_valid());
     Frame { source, records: vec![record] }
 }
@@ -281,7 +299,7 @@ async fn unqualified_or_selector_mismatched_cost_never_enrolls_a_current_work_so
         } else {
             let RecipeAdmission::Measured(receipt) = &mut fixture.backend.recipe.admission else { panic!() };
             receipt.selector = RecipeSelector::Focused(FocusedRecipeKind::Mssql(
-                culprit_core::telemetry::MssqlFocusedRecipeKind::RequestMemory,
+                culprit_mssql_portable::capture::MssqlFocusedRecipeKind::RequestMemory,
             ));
             assert!(!fixture.backend.recipe.is_valid());
         }

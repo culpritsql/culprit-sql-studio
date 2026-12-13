@@ -1,10 +1,21 @@
 //! Composed SQL Server focused blocking, metadata-lock queue and output-context tests routed through `MssqlBinding`.
+
 use super::*;
-use culprit_core::{
-    DatabaseIdentity, Error, ErrorCode,
-    blocking::{
-        MetadataQueueIssue, MetadataQueueStatus, OutputBlockingDependency, OutputBlockingStatus, output_blocking,
-    },
+use culprit_core::blocking::{OutputBlockingDependency, output_blocking};
+use culprit_model::{
+    CaptureIdentity, CaptureRevision,
+    error_detail::CollectionStop,
+    identity::{BlockingRequestState, FocusedRequestBinding, FocusedRequestMembership, SessionLifecycle},
+    plan::digest,
+};
+use culprit_model::{
+    blocking::{MetadataQueueIssue, MetadataQueueStatus, OutputBlockingStatus},
+    error::{Error, ErrorCode},
+    identity::DatabaseIdentity,
+};
+use culprit_protocol::{
+    CollectionBudget, CollectionSubject, DiagnosticEvidenceRef, SourceShutdown, TelemetryStream,
+    activity::BlockingClosureStatus,
 };
 use serde_json::json;
 
@@ -280,7 +291,7 @@ async fn bound_blocking_refuses_unknown_role_prelogin_origin_and_foreign_target_
         wrong.database_writable = role;
         let request = blocking_request(wrong, CollectionBudget::default());
         let (driver, trace) = scripted::provider("fixture.invalid", 1433, Some(1), vec![]).unwrap();
-        assert!(MssqlBinding(driver).telemetry_source(&request).is_err());
+        assert!(MssqlBinding(driver).telemetry_source(culprit_core::TelemetryRequest::Ordinary(&request)).is_err());
         assert!(trace.calls().is_empty());
     }
     let mut prelogin = original.clone();
@@ -294,7 +305,7 @@ async fn bound_blocking_refuses_unknown_role_prelogin_origin_and_foreign_target_
     }));
     let request = blocking_request(prelogin, CollectionBudget::default());
     let (driver, trace) = scripted::provider("fixture.invalid", 1433, Some(1), vec![]).unwrap();
-    assert!(MssqlBinding(driver).telemetry_source(&request).is_err());
+    assert!(MssqlBinding(driver).telemetry_source(culprit_core::TelemetryRequest::Ordinary(&request)).is_err());
     assert!(trace.calls().is_empty());
 
     let mut wrong_target = original;

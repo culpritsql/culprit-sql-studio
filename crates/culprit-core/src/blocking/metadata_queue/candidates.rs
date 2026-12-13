@@ -1,10 +1,17 @@
 //! Ticket presence is useful context; no native pending-blocker pointer is exposed by these tables.
 use super::{
-    ActivityFrameEvidence, ActivityKey, BTreeMap, BTreeSet, BlockingRequestState, MetadataLockContextDescription,
-    MetadataLockContextReceipt, MetadataQueueCandidate, MetadataQueueCandidateActor, MetadataQueueEvidence,
-    MetadataQueueIssue, MetadataQueueStatus, Result, digest, invalid,
+    ActivityFrameEvidence, BTreeMap, BTreeSet, MetadataLockContextDescription, MetadataLockContextReceipt,
+    MetadataQueueCandidate, MetadataQueueEvidence, Result, invalid,
 };
-use crate::blocking::{MysqlMetadataLockAvailability, MysqlMetadataLockPoint, MysqlMetadataLockTicket};
+use culprit_model::{
+    ActivityKey,
+    blocking::{MetadataQueueCandidateActor, MetadataQueueIssue, MetadataQueueStatus},
+    identity::BlockingRequestState,
+    plan::digest,
+};
+use culprit_mysql_knowledge::metadata_locks::{
+    MysqlMetadataLockAvailability, MysqlMetadataLockPoint, MysqlMetadataLockTicket,
+};
 
 pub(super) fn explain(
     frame: &ActivityFrameEvidence<'_>,

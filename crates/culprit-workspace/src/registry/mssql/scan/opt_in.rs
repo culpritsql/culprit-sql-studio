@@ -1,13 +1,13 @@
 use super::harness::{binding, compose, denied, extend, route_probe, scan_options};
-use culprit_core::{
-    Provider, SnapshotDraft as Snapshot, SnapshotOptIn, SnapshotOptions, SourceState, engine_ids,
-    telemetry::{CollectionStop, SourceShutdown},
-};
+use culprit_core::{Provider, SnapshotDraft as Snapshot, SnapshotOptIn};
+use culprit_model::{coverage::SourceState, error_detail::CollectionStop, snapshot_options::SnapshotOptions};
 use culprit_mssql::row::{NativeRow, Val};
 use culprit_mssql_provider::native_test_support::scripted::{
     self, ScriptError, activity_memory_columns, activity_metadata, database_context, instance_epoch, instance_metadata,
     instance_pressure, memory_clerks_row, pool_member, replace, schedulers_columns, schedulers_row,
 };
+use culprit_portable_roster::engine_ids;
+use culprit_protocol::SourceShutdown;
 use std::sync::Arc;
 
 async fn acquire_pair(handler: scripted::ScanHandler, opt_in: SnapshotOptIn) -> (Snapshot, Snapshot) {

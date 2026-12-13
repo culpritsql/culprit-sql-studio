@@ -1,32 +1,28 @@
 //! Deadlock engine-policy wrappers over `culprit_model::deadlock`.
 
-// bridge(core-cut): removed by the Core re-export sweep
-pub use culprit_model::deadlock::{
-    Deadlock, DeadlockFix, DeadlockFixKind, DeadlockFixMessages, DeadlockMessages, DeadlockPattern, DeadlockPolicy,
-    DeadlockProcess, DeadlockReport, DeadlockResource, LockHolder, classify_for, classify_in, redact_in,
-};
+use culprit_model::deadlock::{Deadlock, classify_in, redact_in};
 
 /// Retained event identity comes from its validated position and graph ordinal. A
 /// timestamp plus graph-local session labels would collapse simultaneous events.
 pub(crate) fn from_capture(
     source: &crate::telemetry::CollectionDescription,
-    event: &crate::telemetry::DeadlockEvent,
+    event: &culprit_protocol::DeadlockEvent,
     owner: culprit_model::ResolvedEngine,
-) -> crate::Result<Deadlock> {
+) -> culprit_model::error::Result<Deadlock> {
     if source.target.engine() != owner.id() || !source.is_partition_qualified() {
-        return Err(crate::Error::invalid(crate::t!("collection.invalid_source")));
+        return Err(culprit_model::error::Error::invalid(culprit_model::t!("collection.invalid_source")));
     }
     from_event(&source.source, source.target.measurement_scope(), event, owner)
 }
 
 pub(crate) fn from_event(
     source: &str,
-    scope: crate::MeasurementScope,
-    event: &crate::telemetry::DeadlockEvent,
+    scope: culprit_model::MeasurementScope,
+    event: &culprit_protocol::DeadlockEvent,
     owner: culprit_model::ResolvedEngine,
-) -> crate::Result<Deadlock> {
+) -> culprit_model::error::Result<Deadlock> {
     if !event.is_valid() {
-        return Err(crate::Error::invalid(crate::t!("collection.invalid_source")));
+        return Err(culprit_model::error::Error::invalid(culprit_model::t!("collection.invalid_source")));
     }
     let mut graph = Deadlock::new(source, Some(event.at.clone()), event.processes.clone(), event.resources.clone());
     graph.id = culprit_model::plan::digest(
@@ -54,7 +50,7 @@ pub fn classify_postgres(deadlock: &mut Deadlock) {
 
 #[cfg(test)]
 mod tests {
-    use super::{Deadlock, DeadlockPattern, DeadlockProcess, DeadlockResource, LockHolder};
+    use culprit_model::deadlock::{Deadlock, DeadlockPattern, DeadlockProcess, DeadlockResource, LockHolder};
 
     fn process(id: &str, session: &str, victim: bool) -> DeadlockProcess {
         DeadlockProcess {
@@ -79,7 +75,7 @@ mod tests {
 
     #[test]
     fn a_key_lookup_deadlock_is_named_and_offers_a_covering_index_and_rcsi() {
-        let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MSSQL]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
         let mut d = Deadlock::new(
             "pasted",
             Some("2026-10-11T12:00:00Z".into()),
@@ -89,25 +85,29 @@ mod tests {
                 resource("keylock", "shop.customers", "PK_customers", ("p2", "X"), ("p1", "S")),
             ],
         );
-        let spec = crate::test_support::engine(&roster, &crate::engine_ids::MSSQL).spec();
-        crate::deadlock::classify_in(spec, &mut d);
+        let spec = crate::test_support::engine(&roster, &culprit_portable_roster::engine_ids::MSSQL).spec();
+        culprit_model::deadlock::classify_in(spec, &mut d);
         assert_eq!(d.pattern, DeadlockPattern::KeyLookup);
         assert!(d.headline.starts_with("Key-lookup deadlock on shop.customers: a read through ix_customers_email"));
         assert!(d.headline.contains("session 61's transaction was rolled back"));
         assert!(d.fixes.iter().any(|f| f.finding.as_deref() == Some("config:read-committed-snapshot")));
-        let owner = roster.require(&crate::engine_ids::MSSQL).unwrap();
+        let owner = roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap();
         let fixes = d.present_fixes(culprit_model::AdvicePresentation::granted_for(owner)).unwrap();
         assert!(fixes.iter().any(|(_, sql)| sql.as_ref().is_some_and(|sql| sql.contains("[shop]"))));
 
         // A retained target may corroborate database scope, never the process-supplied name.
-        for scope in
-            [crate::MeasurementScope::Server, crate::MeasurementScope::Unknown, crate::MeasurementScope::Database]
-        {
+        for scope in [
+            culprit_model::MeasurementScope::Server,
+            culprit_model::MeasurementScope::Unknown,
+            culprit_model::MeasurementScope::Database,
+        ] {
             culprit_model::deadlock::classify_retained_in(spec, &mut d, scope);
             let fixes = d.present_fixes(culprit_model::AdvicePresentation::granted_for(owner)).unwrap();
-            let (_, sql) =
-                fixes.iter().find(|(fix, _)| fix.kind == Some(super::DeadlockFixKind::ReadCommittedSnapshot)).unwrap();
-            if scope == crate::MeasurementScope::Database {
+            let (_, sql) = fixes
+                .iter()
+                .find(|(fix, _)| fix.kind == Some(culprit_model::deadlock::DeadlockFixKind::ReadCommittedSnapshot))
+                .unwrap();
+            if scope == culprit_model::MeasurementScope::Database {
                 let template = sql.as_deref().unwrap();
                 assert!(template.contains(culprit_model::SensitiveKind::DatabaseName.sql_placeholder()));
                 assert!(!template.contains("[shop]"));
@@ -120,7 +120,7 @@ mod tests {
     #[test]
     fn opposite_order_conversion_and_parallelism() {
         let roster = culprit_portable_roster::builtin_roster();
-        let mssql_profile = crate::test_support::engine(&roster, &crate::engine_ids::MSSQL).spec();
+        let mssql_profile = crate::test_support::engine(&roster, &culprit_portable_roster::engine_ids::MSSQL).spec();
         let mut d = Deadlock::new(
             "pasted",
             None,
@@ -130,7 +130,7 @@ mod tests {
                 resource("keylock", "shop.customers", "PK_customers", ("p2", "X"), ("p1", "X")),
             ],
         );
-        crate::deadlock::classify_in(mssql_profile, &mut d);
+        culprit_model::deadlock::classify_in(mssql_profile, &mut d);
         assert_eq!(d.pattern, DeadlockPattern::OppositeOrder);
         assert!(d.headline.contains("shop.customers and shop.orders in opposite order"));
 
@@ -150,8 +150,8 @@ mod tests {
         };
         let mut c =
             Deadlock::new("pasted", None, vec![process("p1", "61", false), process("p2", "64", true)], vec![shared]);
-        let mysql_profile = crate::test_support::engine(&roster, &crate::engine_ids::MYSQL).spec();
-        crate::deadlock::classify_in(mysql_profile, &mut c);
+        let mysql_profile = crate::test_support::engine(&roster, &culprit_portable_roster::engine_ids::MYSQL).spec();
+        culprit_model::deadlock::classify_in(mysql_profile, &mut c);
         assert_eq!(c.pattern, DeadlockPattern::LockConversion);
         assert!(
             culprit_model::present_advice(
@@ -170,7 +170,7 @@ mod tests {
             vec![process("p1", "70", false), process("p2", "70", false)],
             vec![DeadlockResource { id: "e".into(), kind: "exchangeEvent".into(), ..Default::default() }],
         );
-        crate::deadlock::classify_in(mssql_profile, &mut p);
+        culprit_model::deadlock::classify_in(mssql_profile, &mut p);
         assert_eq!(p.pattern, DeadlockPattern::Parallelism);
     }
 
@@ -354,20 +354,19 @@ mod tests {
         }
         // These fixtures use backend session IDs and relational row-lock graphs.
         for engine in [
-            crate::engine_ids::MSSQL,
-            crate::engine_ids::POSTGRES,
-            crate::engine_ids::YUGABYTE,
-            crate::engine_ids::MYSQL,
-            crate::engine_ids::SQLITE,
+            culprit_portable_roster::engine_ids::MSSQL,
+            culprit_portable_roster::engine_ids::POSTGRES,
+            culprit_portable_roster::engine_ids::YUGABYTE,
+            culprit_portable_roster::engine_ids::MYSQL,
+            culprit_portable_roster::engine_ids::SQLITE,
         ] {
             // Every pattern on SQL Server; elsewhere the cases whose fixes are the engine's own.
-            for (name, case) in every_case()
-                .into_iter()
-                .filter(|(name, _)| engine == crate::engine_ids::MSSQL || matches!(*name, "key lookup" | "conversion"))
-            {
+            for (name, case) in every_case().into_iter().filter(|(name, _)| {
+                engine == culprit_portable_roster::engine_ids::MSSQL || matches!(*name, "key lookup" | "conversion")
+            }) {
                 let mut d = case.clone();
                 let spec = crate::test_support::engine(&roster, &engine).spec();
-                crate::deadlock::classify_in(spec, &mut d);
+                culprit_model::deadlock::classify_in(spec, &mut d);
                 out.push(format!("\n## {engine:?} {name}: {:?}\n{}\n{}", d.pattern, d.headline, d.explanation));
                 for fix in &d.fixes {
                     let rendered = fix.sql.as_ref().map(|sql| {
@@ -555,7 +554,7 @@ Both took a shared lock to read, then asked for an exclusive lock to write. A sh
     #[test]
     fn public_graph_aliases_preserve_only_real_edges_and_are_stable_on_replay() {
         let roster = culprit_portable_roster::builtin_roster();
-        let engine = roster.require(&crate::engine_ids::MSSQL).unwrap();
+        let engine = roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap();
         let mut graph = who_ran_what("SELECT 'PRIVATE_value'", "DELETE FROM orders");
         graph.id = "PRIVATE_graph".into();
         graph.at = Some("PRIVATE_timestamp".into());
@@ -575,9 +574,9 @@ Both took a shared lock to read, then asked for an exclusive lock to write. A sh
         // A missing reference that already spells the eventual first alias cannot point at that process.
         graph.resources[0].holders.push(LockHolder { process: "p1".into(), mode: Some("S".into()) });
         graph.resources[0].kind = "PRIVATE_kind".into();
-        crate::deadlock::classify_in(engine.spec(), &mut graph);
+        culprit_model::deadlock::classify_in(engine.spec(), &mut graph);
         graph.fixes[0].finding = Some("PRIVATE_finding".into());
-        let report = super::DeadlockReport {
+        let report = culprit_model::deadlock::DeadlockReport {
             note: Some("PRIVATE_note".into()),
             counted_since: Some("PRIVATE_since".into()),
             source: "PRIVATE_collection".into(),
@@ -593,7 +592,7 @@ Both took a shared lock to read, then asked for an exclusive lock to write. A sh
         assert_eq!(granted["deadlocks"][0]["resources"][0]["kind"], "PRIVATE_kind");
         assert_eq!(granted["note"], "PRIVATE_note");
         assert!(!public.to_string().contains("PRIVATE_"));
-        crate::deadlock::redact_in(&mut graph, engine.spec());
+        culprit_model::deadlock::redact_in(&mut graph, engine.spec());
         let first = &graph.processes[0];
         let second = &graph.processes[1];
         assert_ne!(first.id, second.id);
@@ -607,36 +606,36 @@ Both took a shared lock to read, then asked for an exclusive lock to write. A sh
         assert!(graph.explanation.contains(second.session.as_deref().unwrap()));
         let once = serde_json::to_string(&graph).unwrap();
         assert!(!once.contains("PRIVATE_"));
-        crate::deadlock::redact_in(&mut graph, engine.spec());
+        culprit_model::deadlock::redact_in(&mut graph, engine.spec());
         assert_eq!(serde_json::to_string(&graph).unwrap(), once);
     }
 
     #[test]
     fn ambiguous_participant_ids_cannot_impersonate_a_valid_process() {
         let roster = culprit_portable_roster::builtin_roster();
-        let engine = roster.require(&crate::engine_ids::MSSQL).unwrap();
+        let engine = roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap();
         let mut graph = who_ran_what("SELECT 1", "SELECT 2");
         graph.processes[1].id = graph.processes[0].id.clone();
         let mut other = graph.processes[0].clone();
         other.id = "p3".into();
         graph.processes.push(other);
-        crate::deadlock::redact_in(&mut graph, engine.spec());
+        culprit_model::deadlock::redact_in(&mut graph, engine.spec());
         assert_ne!(graph.processes[0].id, graph.processes[1].id);
         assert_eq!(graph.processes[0].session, graph.processes[2].session);
         for reference in [&graph.resources[0].holders[0].process, &graph.resources[0].waiters[0].process] {
             assert!(graph.processes.iter().all(|p| &p.id != reference));
         }
         let once = graph.clone();
-        crate::deadlock::redact_in(&mut graph, engine.spec());
+        culprit_model::deadlock::redact_in(&mut graph, engine.spec());
         assert_eq!(graph, once);
     }
 
     #[test]
     fn retained_graph_identity_survives_aliasing_without_collapsing_simultaneous_events() {
         let roster = culprit_portable_roster::builtin_roster();
-        let owner = roster.require(&crate::engine_ids::MSSQL).unwrap();
+        let owner = roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap();
         let graph = who_ran_what("SELECT 1", "SELECT 2");
-        let mut event = crate::telemetry::DeadlockEvent {
+        let mut event = culprit_protocol::DeadlockEvent {
             position: culprit_model::plan::digest(b"position"),
             file_id: culprit_model::plan::digest(b"file"),
             file_offset: "23".into(),
@@ -646,8 +645,8 @@ Both took a shared lock to read, then asked for an exclusive lock to write. A sh
             resources: graph.resources,
             pattern: graph.pattern,
         };
-        let project = |event: &crate::telemetry::DeadlockEvent| {
-            super::from_event("system_health", crate::MeasurementScope::Unknown, event, owner)
+        let project = |event: &culprit_protocol::DeadlockEvent| {
+            super::from_event("system_health", culprit_model::MeasurementScope::Unknown, event, owner)
         };
         let first = project(&event).unwrap();
         event.redact_in(owner.spec());
@@ -665,9 +664,9 @@ Both took a shared lock to read, then asked for an exclusive lock to write. A sh
     fn catalog_lists_are_refused_in_deadlock_sql_participant_and_prose_slots() {
         use culprit_model::i18n::{Message, MessageValue};
         let roster = culprit_portable_roster::builtin_roster();
-        let engine = roster.require(&crate::engine_ids::POSTGRES).unwrap();
+        let engine = roster.require(&culprit_portable_roster::engine_ids::POSTGRES).unwrap();
         let mut original = who_ran_what("SELECT 'secret'", "UPDATE t SET i = 1");
-        super::classify_in(engine.spec(), &mut original);
+        culprit_model::deadlock::classify_in(engine.spec(), &mut original);
         let read = |graph: &Deadlock| {
             let wire = serde_json::to_string(graph).unwrap();
             culprit_model::with_engine_advice_fragments(engine, || serde_json::from_str::<Deadlock>(&wire))
@@ -684,7 +683,7 @@ Both took a shared lock to read, then asked for an exclusive lock to write. A sh
                 culprit_model::present_json_value(&graph, culprit_model::AdvicePresentation::redacted_for(engine))
                     .unwrap();
             assert!(!public.to_string().contains("PRIVATE_nested"));
-            super::redact_in(&mut graph, engine.spec());
+            culprit_model::deadlock::redact_in(&mut graph, engine.spec());
             assert!(!serde_json::to_string(&graph).unwrap().contains("PRIVATE_nested"));
             assert_eq!(read(&graph).unwrap(), graph);
         };
@@ -733,7 +732,7 @@ Both took a shared lock to read, then asked for an exclusive lock to write. A sh
     /// every engine.
     #[test]
     fn a_redacted_story_clips_the_redacted_statement_at_a_token_boundary() {
-        use crate::engine_ids::{CLICKHOUSE, MSSQL, MYSQL, POSTGRES, SQLITE, YUGABYTE};
+        use culprit_portable_roster::engine_ids::{CLICKHOUSE, MSSQL, MYSQL, POSTGRES, SQLITE, YUGABYTE};
 
         let roster = culprit_portable_roster::builtin_roster();
         let engines = [MSSQL, MYSQL, POSTGRES, YUGABYTE, CLICKHOUSE, SQLITE];
@@ -742,11 +741,11 @@ Both took a shared lock to read, then asked for an exclusive lock to write. A sh
         // Classify and redact a story of `first` and `other`. Whatever the input, each clip is the participant's
         // redacted statement, or a prefix of it marked with `…`, at most 60 characters with every quote it opens
         // closed, the explanation renders it, and a second redaction pass changes no byte.
-        let redact = |id: &crate::EngineId, first: &str| -> (Deadlock, String) {
+        let redact = |id: &culprit_model::EngineId, first: &str| -> (Deadlock, String) {
             let spec = crate::test_support::engine(&roster, id).spec();
             let mut d = who_ran_what(first, other);
-            crate::deadlock::classify_in(spec, &mut d);
-            crate::deadlock::redact_in(&mut d, spec);
+            culprit_model::deadlock::classify_in(spec, &mut d);
+            culprit_model::deadlock::redact_in(&mut d, spec);
             let clips = story_sql(&d);
             for (clip, process) in clips.iter().zip(&d.processes) {
                 let statement = collapsed(process.statement.as_deref().expect("a redacted statement"));
@@ -767,7 +766,7 @@ Both took a shared lock to read, then asked for an exclusive lock to write. A sh
                 assert!(d.explanation.contains(clip.as_str()), "{id:?}: {clip:?} is not in {}", d.explanation);
             }
             let once = serde_json::to_vec(&d).unwrap();
-            crate::deadlock::redact_in(&mut d, spec);
+            culprit_model::deadlock::redact_in(&mut d, spec);
             assert_eq!(serde_json::to_vec(&d).unwrap(), once, "{id:?}: a second redaction pass changed {first:?}");
             let [first_clip, _] = clips;
             (d, first_clip)
@@ -810,7 +809,7 @@ Both took a shared lock to read, then asked for an exclusive lock to write. A sh
         fn shows_part_of_the_name(clip: &str) -> bool {
             shows_q_or_z(clip) && !clip.contains("qz zq qz")
         }
-        type ClipMarker = (&'static str, Vec<crate::EngineId>, fn(&str) -> bool);
+        type ClipMarker = (&'static str, Vec<culprit_model::EngineId>, fn(&str) -> bool);
         let markers: [ClipMarker; 8] = [
             ("'qzqzqzqzqzqzqzqzqzqz'", engines.to_vec(), shows_q_or_z),
             ("deadbeef-1234-5678-9abc-def012345678", engines.to_vec(), shows_hex),

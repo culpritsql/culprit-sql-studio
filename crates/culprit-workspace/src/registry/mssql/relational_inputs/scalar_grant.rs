@@ -1,5 +1,13 @@
 //! The live fixture keeps the native clients. Workspace qualifies only the sealed captures and reopens them
 //! after those clients retire; the report and copied receipt rows never become native reader authority.
+
+use culprit_mssql::{
+    plan_cache::definitions::MssqlRetainedPlanDefinition,
+    request_work::memory::{ExecutionGrantState, RequestGrantAssociation},
+};
+
+use culprit_mssql_portable::reports::admission::GrantStatementRelationship;
+
 use super::*;
 use crate::collector::{
     analytical::test_support::{
@@ -8,7 +16,12 @@ use crate::collector::{
     },
     outbox::CompletedSnapshot,
 };
-use culprit_core::{BuiltinPlanExt, MemoryParticipantMechanism, MemoryParticipantsReport, SourceOutcome};
+use culprit_core::{MemoryParticipantMechanism, MemoryParticipantsReport};
+use culprit_model::coverage::SourceOutcome;
+use culprit_model::{
+    NativeActivityIdentity, error::Result, error_detail::CollectionStop, limits::OperationGuard,
+    plan::facts::PlanParameterComparison, time::ObservationBounds,
+};
 use culprit_mssql::{
     dataset::MssqlDataset, plan_cache::runtime::CachedStatementContext, plan_capture::MssqlPlan,
     resources::session_read::NativeReadSettlement,
@@ -20,6 +33,9 @@ use culprit_mssql_provider::{
         save_cost_receipt, scalar_grant_future_sizes,
     },
 };
+use culprit_portable_roster::BuiltinPlan as Plan;
+use culprit_portable_roster::BuiltinPlanExt;
+use culprit_protocol::NativeReadContext;
 use culprit_read::cancellation::CollectionCancellation;
 use serde_json::json;
 use std::path::Path;
@@ -41,7 +57,7 @@ struct Archive {
 
 struct RetainedSelection {
     position: usize,
-    parameters: culprit_core::plan_facts::PlanParameterContext,
+    parameters: culprit_model::plan::facts::PlanParameterContext,
     lookup_insights: Vec<culprit_plans::insights::PlanInsight>,
 }
 
@@ -121,7 +137,7 @@ impl Archive {
             let roster = culprit_portable_roster::builtin_roster();
             let insights = insights(&plan, &roster)?;
             assert!(insights.items.iter().filter(|item| item.rule.as_str() == "parameter-context").all(|item| {
-                item.severity == culprit_core::Severity::Low && item.impact == 0.0 && item.fix_sql.is_none()
+                item.severity == culprit_model::Severity::Low && item.impact == 0.0 && item.fix_sql.is_none()
             }));
             if context.parameters.iter().all(|parameter| parameter.comparison == PlanParameterComparison::Unavailable) {
                 assert!(!insights.items.iter().any(|item| item.rule.as_str() == "parameter-context"));
@@ -370,7 +386,7 @@ fn retained_definition(row: &TelemetryRecord) -> Option<&MssqlRetainedPlanDefini
     Some(definition)
 }
 
-fn insights(plan: &Plan, roster: &culprit_core::Roster) -> Result<culprit_plans::insights::PlanInsights> {
+fn insights(plan: &Plan, roster: &culprit_model::Roster) -> Result<culprit_plans::insights::PlanInsights> {
     let view = culprit_core::engines::PlanView::resolve(plan, roster)?;
     culprit_core::analysis::plan_presentation::insights_in(
         culprit_core::analysis::plan_presentation::PlanInput::from_view(view),
@@ -402,7 +418,7 @@ fn project_memory(original: CompletedSnapshot) -> Result<MemoryPoint> {
         return Err(invalid());
     };
     let outcome = SourceOutcome {
-        source: culprit_core::coverage::SourceId::parse(&coverage.source).map_err(|_| invalid())?,
+        source: culprit_model::SourceId::parse(&coverage.source).map_err(|_| invalid())?,
         state: coverage.state,
         reason: None,
     };
@@ -434,7 +450,7 @@ fn project_memory(original: CompletedSnapshot) -> Result<MemoryPoint> {
             observations: &observations,
         },
         Some(&outcome),
-        culprit_core::EngineAccess::admitted(owner),
+        culprit_model::engine_access::EngineAccess::admitted(owner),
     )?;
     Ok(MemoryPoint { context, grants, report })
 }
@@ -519,7 +535,7 @@ fn the_live_scalar_grant_future_keeps_the_archive_out_of_its_inline_frame() {
 
 #[tokio::test]
 async fn sealed_grant_memory_report_withholds_holder_authority_when_source_owner_is_missing() {
-    use culprit_core::evidence::test_support::{GrantOutputCase, grant_output_evidence};
+    use crate::capture_fixtures::grant_output::{GrantOutputCase, grant_output_evidence};
 
     for (case, qualified) in [(GrantOutputCase::Qualified, true), (GrantOutputCase::UnknownOwner, false)] {
         let (source, rows) = grant_output_evidence(case);

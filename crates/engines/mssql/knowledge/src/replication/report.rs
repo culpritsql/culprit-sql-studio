@@ -6,6 +6,7 @@ use super::samples::{
 };
 use culprit_check_kit::replication::{Details, ReplicationCondition, ReplicationField, ReplicationFieldGroup, native};
 use culprit_model::{MeasurementScope, format, t};
+use culprit_model::{i18n::Message, message};
 
 mod fields;
 use fields::{clock_fields, database_fields, group_fields, movement_fields, position_fields, replica_fields};
@@ -97,37 +98,37 @@ fn availability(sample: &AvailabilityReplicaSample) -> Details {
     result
 }
 
-fn availability_explanation(sample: &AvailabilityReplicaSample, conditions: &[ReplicationCondition]) -> String {
-    let mut words = vec![t!("view.replication.mssql.availability.explanation")];
+fn availability_explanation(sample: &AvailabilityReplicaSample, conditions: &[ReplicationCondition]) -> Message {
+    let mut words = vec![message!("view.replication.mssql.availability.explanation")];
     if conditions.contains(&ReplicationCondition::MovementSuspended) {
-        words.push(t!("view.replication.mssql.availability.suspended"));
+        words.push(message!("view.replication.mssql.availability.suspended"));
     } else if conditions.contains(&ReplicationCondition::NotSynchronizing) {
-        words.push(t!("view.replication.mssql.availability.not_synchronizing"));
+        words.push(message!("view.replication.mssql.availability.not_synchronizing"));
     }
     if conditions.contains(&ReplicationCondition::Disconnected) {
-        words.push(t!("view.replication.mssql.availability.disconnected"));
+        words.push(message!("view.replication.mssql.availability.disconnected"));
     }
     if sample.replica.as_ref().and_then(|replica| replica.last_connect_error_number).is_some_and(|number| number != 0) {
-        words.push(t!("view.replication.mssql.availability.historical_error"));
+        words.push(message!("view.replication.mssql.availability.historical_error"));
     }
-    words.join(" ")
+    Message::paragraph(words)
 }
 
 fn geo(sample: &GeoReplicationSample) -> Details {
-    let explanation = match sample.role {
-        Some(0) => t!("view.replication.mssql.geo.primary"),
-        Some(1) => t!("view.replication.mssql.geo.secondary"),
-        _ => t!("view.replication.mssql.geo.unknown"),
-    };
-    let mut result = Details::new(MeasurementScope::Database, t!("view.replication.mssql.geo.title"), explanation);
-    result.conditions = geo_conditions(sample);
-    if result.conditions.contains(&ReplicationCondition::MovementSuspended) {
-        result.explanation.push(' ');
-        result.explanation.push_str(&t!("view.replication.mssql.geo.suspended"));
+    let mut words = vec![match sample.role {
+        Some(0) => message!("view.replication.mssql.geo.primary"),
+        Some(1) => message!("view.replication.mssql.geo.secondary"),
+        _ => message!("view.replication.mssql.geo.unknown"),
+    }];
+    let conditions = geo_conditions(sample);
+    if conditions.contains(&ReplicationCondition::MovementSuspended) {
+        words.push(message!("view.replication.mssql.geo.suspended"));
     } else if sample.state == Some(1) {
-        result.explanation.push(' ');
-        result.explanation.push_str(&t!("view.replication.mssql.geo.seeding"));
+        words.push(message!("view.replication.mssql.geo.seeding"));
     }
+    let mut result =
+        Details::new(MeasurementScope::Database, t!("view.replication.mssql.geo.title"), Message::paragraph(words));
+    result.conditions = conditions;
     let primary = sample.role == Some(0);
     result.fields = vec![
         native("link_id", t!("view.replication.mssql.field.link_id"), Some(sample.link_id.as_str())),
@@ -176,7 +177,7 @@ fn hyperscale(sample: &MssqlHyperscaleReplica) -> Details {
     let mut result = Details::new(
         MeasurementScope::Database,
         t!("view.replication.mssql.hyperscale.title"),
-        t!("view.replication.mssql.hyperscale.explanation"),
+        message!("view.replication.mssql.hyperscale.explanation"),
     );
     result.fields = vec![
         native("replica_id", t!("view.replication.mssql.field.replica_id"), Some(sample.replica_id.as_str())),
@@ -224,7 +225,7 @@ fn azure_local(point: &MssqlAzureReplicaState) -> Details {
     let mut result = Details::new(
         MeasurementScope::Database,
         t!("view.replication.mssql.azure_local.title"),
-        t!("view.replication.mssql.azure_local.explanation"),
+        message!("view.replication.mssql.azure_local.explanation"),
     );
     result.conditions = database_conditions(&point.progress);
     result.fields = vec![

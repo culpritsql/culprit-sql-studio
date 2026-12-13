@@ -1,7 +1,12 @@
 use super::*;
-use culprit_core::{
-    CompilerAdmissionReport, CompilerGatewayExplanation, CompilerWaiterExplanation, SourceState, t, telemetry::*,
+use crate::reports::fixtures::ReportFixture;
+use culprit_core::telemetry::*;
+use culprit_model::{coverage::SourceState, t};
+use culprit_model::{identity::NativeIdentity, plan::DefinitionPayload};
+use culprit_mssql_portable::reports::admission::{
+    CompilerAdmissionReport, CompilerGatewayExplanation, CompilerWaiterExplanation,
 };
+use culprit_protocol::{NativeReadContext, SourcePartition};
 
 fn data() -> Report {
     let mut data: Report = serde_json::from_str(include_str!(concat!(
@@ -20,15 +25,18 @@ fn data() -> Report {
     let mut waiter = CompilerWaiterObservation { observed_at: "2026-11-16T10:00:00Z".into(), request };
     waiter.request.statement = DefinitionPayload::sql_with_grammar(
         "SELECT private_value FROM compiler_raw_sql_body_canary",
-        culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap().grammar(),
+        culprit_portable_roster::builtin_roster()
+            .require(&culprit_portable_roster::engine_ids::MSSQL)
+            .unwrap()
+            .grammar(),
     );
     culprit_core::facts::mssql::set_compiler_admission(
         &mut data.snapshot,
         Some(CompilerAdmissionSnapshot {
             source: culprit_core::source_id::COMPILATION_GATEWAYS.into(),
             context: Some(NativeReadContext {
-                target: culprit_core::DatabaseIdentity::server(
-                    culprit_core::engine_ids::MSSQL,
+                target: culprit_model::identity::DatabaseIdentity::server(
+                    culprit_portable_roster::engine_ids::MSSQL,
                     "app",
                     "private-native-owner-canary.invalid",
                     1433,
@@ -52,20 +60,20 @@ fn data() -> Report {
             )],
         }),
     );
-    data.set_compiler_admission(Some(CompilerAdmissionReport {
+    data.put_native_fixture(culprit_core::NativeDetail::CompilerAdmission(Box::new(CompilerAdmissionReport {
         source_state: Some(SourceState::Partial),
         source_reason: Some("Synthetic partial native gateway read.".into()),
         title: t!("view.compiler_admission.title"),
         summary: t!("view.compiler_admission.summary.waiter"),
-        limitations: vec![t!("view.compiler_admission.limit.ownership")],
+        limitations: vec![culprit_model::message!("view.compiler_admission.limit.ownership").into()],
         waiters: (0..COMPILER_ADMISSION_ENTRIES + 3)
             .map(|index| CompilerWaiterExplanation {
                 observation_key: format!("waiter-proof-{index}"),
                 activity: waiter.request.key.clone(),
                 title: t!("view.compiler_admission.waiter.title", request = "0"),
-                explanation: t!("view.compiler_admission.waiter.explanation"),
-                investigation: t!("view.compiler_admission.waiter.investigate"),
-                verify: t!("view.compiler_admission.waiter.verify"),
+                explanation: culprit_model::message!("view.compiler_admission.waiter.explanation").into(),
+                investigation: culprit_model::message!("view.compiler_admission.waiter.investigate").into(),
+                verify: culprit_model::message!("view.compiler_admission.waiter.verify").into(),
             })
             .collect(),
         gateways: (0..COMPILER_ADMISSION_ENTRIES + 2)
@@ -77,7 +85,7 @@ fn data() -> Report {
                 explanation: "Active: 1; configured limit: 4; waiting: 9007199254740993.".into(),
             })
             .collect(),
-    }));
+    })));
     data
 }
 
@@ -117,7 +125,7 @@ fn empty_partial_and_unavailable_compiler_reads_keep_their_original_coverage_in_
         original.source_state = Some(state);
         original.waiters.clear();
         original.gateways.clear();
-        data.set_compiler_admission(Some(original));
+        data.put_native_fixture(culprit_core::NativeDetail::CompilerAdmission(Box::new(original)));
         let value = render_redacted_fixture_report(&data).unwrap();
         assert_eq!(value["compiler_admission"]["source_state"], serde_json::to_value(state).unwrap());
         assert_eq!(value["compiler_admission"]["waiters_retained"], 0);

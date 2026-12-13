@@ -31,7 +31,7 @@ verify: Let the workload run, re-scan, then open a complex or resource-intensive
         let server = &mut s.server;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&server.engine)).unwrap();
         let owner = roster.require(&server.engine).unwrap();
-        server.set_platform_in(Some(culprit_core::Platform::AzureSqlDatabase), owner).unwrap()
+        server.set_platform_in(Some(culprit_model::platform::Platform::AzureSqlDatabase), owner).unwrap()
     };
     set(&mut s, "LIGHTWEIGHT_QUERY_PROFILING", "OFF");
     pin(
@@ -93,7 +93,7 @@ mod last_actual_plans {
     #[test]
     fn a_trace_flag_is_mentioned_only_where_one_can_be_set() {
         let mut s = snapshot("mssql-demo.json");
-        s.server.platform = Some(culprit_core::Platform::AzureSqlDatabase);
+        s.server.platform = Some(culprit_model::platform::Platform::AzureSqlDatabase);
         let found = crate::check_analysis::run("last-actual-plans", &s);
         assert!(!found[0].summary.contains("Trace flag"), "{}", found[0].summary);
         assert!(

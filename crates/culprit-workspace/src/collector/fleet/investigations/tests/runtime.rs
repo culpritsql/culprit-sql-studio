@@ -18,6 +18,12 @@ use crate::collector::fleet::work::WorkResult;
 use crate::collector::outbox::DiagnosticInputState;
 use crate::collector::outbox::Outbox;
 use culprit_core::telemetry::*;
+use culprit_model::{CaptureIdentity, coverage::StateSourceCoverage, error_detail::CollectionStop, plan::digest};
+use culprit_mssql::request_work::page_waits::{PageWaitRelation, PageWaitRequestState};
+use culprit_protocol::{
+    CollectionStatus, CollectionSubject, DiagnosticAnalysisStatus, DiagnosticLifecycle, SourceWorkState,
+    collector_fleet::{ActivityPolicy, DiagnosticAnalysisIssue},
+};
 use culprit_read::cancellation::CollectionCancellation;
 use std::{path::Path, sync::atomic::Ordering};
 use tokio::time::Instant;

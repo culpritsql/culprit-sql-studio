@@ -3,11 +3,12 @@ use super::{
     DiagnosticCheckpoint, DiagnosticFocusUpdate, analyze_diagnostic_blocking, analyze_diagnostic_current_request_work,
     invalid,
 };
-use crate::Result;
 use crate::telemetry::{
-    ActivityRequestFocus, CollectionDescription, DIAGNOSTIC_CONTROLLER_VERSION, DeliveryProblem,
-    DiagnosticInvestigationIntent, DiagnosticOriginalRow, SourceObservation, TelemetryRecord,
+    ActivityRequestFocus, CollectionDescription, DIAGNOSTIC_CONTROLLER_VERSION, DiagnosticInvestigationIntent,
+    DiagnosticOriginalRow, SourceObservation, TelemetryRecord,
 };
+use culprit_model::error::Result;
+use culprit_model::error_detail::DeliveryProblem;
 use culprit_protocol::{CollectionTarget, DiagnosticCaptureRef, DiagnosticEvidenceRef};
 
 pub struct ReferencedObservation<'a, T> {
@@ -31,7 +32,7 @@ impl<'a> FocusedAnalysisInput<'a> {
         self.rows
             .iter()
             .map(|row| {
-                let observation = select(row.record).ok_or_else(|| crate::locate_error!(invalid()))?;
+                let observation = select(row.record).ok_or_else(|| culprit_model::locate_error!(invalid()))?;
                 Ok(ReferencedObservation { reference: row.reference, observation })
             })
             .collect()

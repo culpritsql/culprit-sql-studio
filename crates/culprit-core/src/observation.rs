@@ -6,23 +6,32 @@
 //! [`ObservationBody::Engine`] ([`crate::facts::EngineFact`]), which only `<engine>` modules may open.
 //! Samples produced by an owner-declared read retain their typed witness in [`ObservationBody::DeclaredSample`].
 
+#[cfg(test)]
+export_bindings!(Observation, ObservationBody, DeclaredSample,);
+
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use crate::facts::EngineFact;
-use crate::operations::{IndexUsageScope, LoggedFailure, OperationalCounter, SequenceCapacity, SpaceUsage};
-use crate::telemetry::{
-    CollectionStop, DefinitionContentKind, DefinitionReference, DiagnosticRevision, NativeCatalogCounters,
-    NativeCounterSample, NativeCounterSet, NativeIdentity, OperationalSpace, SnapshotDataset, StatementCounterSample,
-    StatementCounterSnapshot, StatementRuntimeDistribution, TelemetryStream,
+use crate::operations::{IndexUsageScope, LoggedFailure, SpaceUsage};
+use crate::telemetry::{DiagnosticRevision, SnapshotDataset, StatementCounterSnapshot};
+use crate::{RecordedProviderAcquisition, RecordedSourceAcquisition};
+use culprit_model::resources::{OperationalCounter, SequenceCapacity};
+use culprit_model::{
+    MeasurementScope, coverage::SourceOutcome, error::Result, posture::PostureSnapshot, resources::FileScope,
 };
-use crate::{
-    FileScope, MeasurementScope, PostureSnapshot, RecordedProviderAcquisition, RecordedSourceAcquisition, Result,
-    SourceOutcome,
+use culprit_model::{
+    catalog::NativeCatalogCounters,
+    error_detail::CollectionStop,
+    identity::NativeIdentity,
+    native_counters::{NativeCounterSample, NativeCounterSet},
+    workload::StatementRuntimeDistribution,
 };
+use culprit_mssql::resources::space::OperationalSpace;
+use culprit_protocol::{DefinitionContentKind, DefinitionReference, StatementCounterSample, TelemetryStream};
 
-pub use culprit_model::ObservationWindow;
-pub use culprit_protocol::ObservedSourceId as SourceId;
+use culprit_model::ObservationWindow;
+use culprit_protocol::ObservedSourceId as SourceId;
 
 fn default_observation_scope() -> MeasurementScope {
     MeasurementScope::Database
@@ -35,8 +44,7 @@ pub(crate) const PROVIDER_ACQUISITION: &str = "provider-acquisition";
 /// [`crate::telemetry::TelemetryRecord::Operational`], and [`crate::telemetry::CapturedOperationalRead`].
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub struct Observation {
     #[ts(as = "culprit_model::SourceId")]
     pub source: SourceId,
@@ -63,8 +71,8 @@ impl Observation {
             FileScope::Server => MeasurementScope::Server,
         };
         let src = match space.kind {
-            crate::FileKind::Log => crate::source_id::LOG_CAPACITY,
-            crate::FileKind::Temp => crate::source_id::TEMP_CAPACITY,
+            culprit_model::FileKind::Log => crate::source_id::LOG_CAPACITY,
+            culprit_model::FileKind::Temp => crate::source_id::TEMP_CAPACITY,
             _ => crate::source_id::FILE_CAPACITY,
         };
         Self::new(src, scope, ObservationBody::Space(space))
@@ -96,7 +104,7 @@ impl Observation {
         observation
             .is_valid_sample()
             .then_some(observation)
-            .ok_or_else(|| crate::locate_error!(CollectionStop::InvalidPage.error()))
+            .ok_or_else(|| culprit_model::locate_error!(CollectionStop::InvalidPage.error()))
     }
 
     pub fn declared_sample(sample: DeclaredSample) -> Self {
@@ -200,8 +208,7 @@ impl Observation {
 /// records owned by one engine's `facts/<engine>.rs` catalog.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(tag = "kind", content = "data", rename_all = "kebab-case")]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub enum ObservationBody {
     // Live / synthesized snapshot observations
     Space(SpaceUsage),
@@ -229,9 +236,8 @@ pub enum ObservationBody {
 }
 
 /// Native samples already typed by their owner declaration before entering the custody envelope.
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, crate::EngineOwners)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, culprit_model::EngineOwners)]
 #[serde(tag = "read", content = "sample", rename_all = "kebab-case")]
-#[ts(export)]
 pub enum DeclaredSample {
     SuspectPages(Box<culprit_mssql::suspect_pages::SuspectPageSample>),
 }
@@ -368,7 +374,7 @@ impl ObservationBody {
         }
     }
 
-    pub(crate) fn redact_sample(&mut self, profile: &crate::Profile) {
+    pub(crate) fn redact_sample(&mut self, profile: &culprit_model::Profile) {
         match self {
             Self::CatalogCounters(counters) => counters.catalog.redact(profile.grammar()),
             Self::Engine(fact) => fact.redact_sample(profile),
@@ -545,7 +551,7 @@ impl crate::SnapshotDraft {
     pub fn set_index_usage_scope(&mut self, scope: Option<IndexUsageScope>) {
         set_portable_singleton(
             self,
-            crate::source_id::INDEXES,
+            culprit_model::coverage::sources::INDEXES,
             MeasurementScope::Database,
             |b| matches!(b, ObservationBody::IndexUsageScope(_)),
             scope.map(ObservationBody::IndexUsageScope),
@@ -568,8 +574,10 @@ impl crate::SnapshotDraft {
 
     pub fn posture_or_insert_default(&mut self) -> &mut PostureSnapshot {
         if self.posture().is_none() {
-            self.observations
-                .push(Observation::database(crate::POSTURE_SOURCE, ObservationBody::Posture(Box::default())));
+            self.observations.push(Observation::database(
+                culprit_model::posture::POSTURE_SOURCE,
+                ObservationBody::Posture(Box::default()),
+            ));
         }
         self.posture_mut().expect("posture inserted")
     }
@@ -577,7 +585,7 @@ impl crate::SnapshotDraft {
     pub fn set_posture(&mut self, value: Option<Box<PostureSnapshot>>) {
         set_portable_singleton(
             self,
-            crate::POSTURE_SOURCE,
+            culprit_model::posture::POSTURE_SOURCE,
             MeasurementScope::Database,
             |b| matches!(b, ObservationBody::Posture(_)),
             value.map(ObservationBody::Posture),
@@ -660,7 +668,8 @@ impl crate::SnapshotDraft {
     }
 
     pub fn set_statement_work(&mut self, value: Option<Box<StatementCounterSnapshot>>) {
-        let source = value.as_ref().map_or(crate::source_id::WORKLOAD, |v| v.source.as_str()).to_owned();
+        let source =
+            value.as_ref().map_or(culprit_model::coverage::sources::WORKLOAD, |v| v.source.as_str()).to_owned();
         set_portable_singleton(
             self,
             &source,

@@ -1,7 +1,10 @@
 use super::*;
-use culprit_core::evidence::test_support::BlockingCase;
-use culprit_core::evidence::test_support::blocking_evidence;
-use culprit_core::{SourceState, telemetry::*};
+use crate::capture_fixtures::blocking::BlockingCase;
+use crate::capture_fixtures::blocking::blocking_evidence;
+use culprit_core::telemetry::*;
+use culprit_model::coverage::SourceState;
+use culprit_model::t;
+use culprit_protocol::ActivityWaitOwner;
 
 fn report(case: BlockingCase) -> BlockingReport {
     let (source, rows) = blocking_evidence(case);
@@ -12,7 +15,13 @@ fn report(case: BlockingCase) -> BlockingReport {
             ActivityFrameRow { observation, reference: None }
         })
         .collect::<Vec<_>>();
-    crate::explain_blocking(&source, &rows, true, &culprit_portable_roster::builtin_roster()).unwrap()
+    culprit_core::analysis::focused_blocking::explain_in_roster(
+        &source,
+        &rows,
+        true,
+        &culprit_portable_roster::builtin_roster(),
+    )
+    .unwrap()
 }
 
 #[test]
@@ -26,7 +35,7 @@ fn prepared_zero_is_transaction_ownership_not_a_session_and_request_generation_i
     assert!(text.contains(&format!("{:?}", request.generation)));
     assert!(text.contains(&format!("{:?}", report.relationships[0].waiter.session.generation)));
     assert!(text.contains(&t!("view.blocking.limit.prepared")));
-    assert!(text.contains(&report.investigation) && text.contains(&report.verify));
+    assert!(text.contains(report.investigation.as_str()) && text.contains(report.verify.as_str()));
 }
 
 #[test]
@@ -48,11 +57,11 @@ fn a_same_session_native_relationship_is_visible_without_a_fabricated_graph_or_h
     let waiter = report.relationships[0].waiter.session.clone();
     report.relationships[0].owner = ActivityWaitOwner::Session { id: waiter.id, generation: Some(waiter.generation) };
     report.blocking = None;
-    report.limitations.push(t!("view.blocking.limit.self_session"));
+    report.limitations.push(culprit_model::message!("view.blocking.limit.self_session").into());
     let text = blocking(&report);
     assert!(text.contains(&request(&report.relationships[0].waiter)));
     assert!(text.contains(&t!("view.blocking.limit.self_session")));
-    assert!(text.contains(&report.summary));
+    assert!(text.contains(report.summary.as_str()));
     assert!(text.contains(&t!("evidence.cli.source_partial")));
     assert_eq!(text.matches('•').count(), 1);
 }
@@ -80,7 +89,7 @@ fn text_bounds_rendering_without_changing_native_counts_or_losing_read_and_origi
             copy
         })
         .collect();
-    report.limitations.push(t!("view.blocking.limit.read"));
+    report.limitations.push(culprit_model::message!("view.blocking.limit.read").into());
     let text = blocking(&report);
     assert_eq!(text.matches('•').count(), 2 * crate::presentation::text::BRIEF_FINDING_LIMIT);
     assert!(text.contains(&t!(
@@ -100,7 +109,13 @@ fn text_bounds_rendering_without_changing_native_counts_or_losing_read_and_origi
 #[test]
 fn actual_archive_row_loss_and_native_unavailability_remain_unknown_with_independent_coverage() {
     let (source, _) = blocking_evidence(BlockingCase::Matched);
-    let missing = crate::explain_blocking(&source, &[], false, &culprit_portable_roster::builtin_roster()).unwrap();
+    let missing = culprit_core::analysis::focused_blocking::explain_in_roster(
+        &source,
+        &[],
+        false,
+        &culprit_portable_roster::builtin_roster(),
+    )
+    .unwrap();
     let text = blocking(&missing);
     assert!(!missing.read_complete);
     assert_eq!(missing.source_state, SourceState::Partial);
@@ -121,8 +136,8 @@ fn actual_archive_row_loss_and_native_unavailability_remain_unknown_with_indepen
 
 #[test]
 fn typed_native_queue_words_reach_the_existing_blocking_output_without_acquiring_sql_or_action_authority() {
-    let (source, records) = culprit_core::evidence::test_support::metadata_queue_evidence(
-        culprit_core::evidence::test_support::MetadataQueueCase::Observed,
+    let (source, records) = crate::capture_fixtures::metadata_queue::metadata_queue_evidence(
+        crate::capture_fixtures::metadata_queue::MetadataQueueCase::Observed,
     );
     let rows = records
         .iter()
@@ -131,14 +146,20 @@ fn typed_native_queue_words_reach_the_existing_blocking_output_without_acquiring
             _ => unreachable!(),
         })
         .collect::<Vec<_>>();
-    let report = crate::explain_blocking(&source, &rows, true, &culprit_portable_roster::builtin_roster()).unwrap();
+    let report = culprit_core::analysis::focused_blocking::explain_in_roster(
+        &source,
+        &rows,
+        true,
+        &culprit_portable_roster::builtin_roster(),
+    )
+    .unwrap();
     let text = blocking(&report);
     assert!(text.contains(&report.metadata_queue.summary));
     for case in &report.metadata_queue.explanations {
-        assert!(text.contains(&case.victim_summary));
-        assert!(text.contains(&case.mechanism));
-        assert!(text.contains(&case.investigation));
-        assert!(text.contains(&case.verify));
+        assert!(text.contains(case.victim_summary.as_str()));
+        assert!(text.contains(case.mechanism.as_str()));
+        assert!(text.contains(case.investigation.as_str()));
+        assert!(text.contains(case.verify.as_str()));
     }
     assert!(text.contains(&t!("view.metadata_queue.limit.sql")));
     assert!(text.contains(&t!("view.metadata_queue.limit.point")));
@@ -147,8 +168,8 @@ fn typed_native_queue_words_reach_the_existing_blocking_output_without_acquiring
 
 #[test]
 fn output_blocking_words_keep_native_owner_and_acquiring_statement_limits_for_same_corpus() {
-    use culprit_core::evidence::test_support::OutputBlockingCaseFixture as Case;
-    use culprit_core::evidence::test_support::output_blocking_fixture;
+    use crate::capture_fixtures::output_blocking::OutputBlockingCaseFixture as Case;
+    use crate::capture_fixtures::output_blocking::output_blocking_fixture;
     for case in [Case::Mssql, Case::PgRelation, Case::Mars, Case::UnknownRoster] {
         let fixture = output_blocking_fixture(case);
         let rows = fixture
@@ -159,8 +180,13 @@ fn output_blocking_words_keep_native_owner_and_acquiring_statement_limits_for_sa
                 ActivityFrameRow { observation, reference: None }
             })
             .collect::<Vec<_>>();
-        let report =
-            crate::explain_blocking(&fixture.source, &rows, true, &culprit_portable_roster::builtin_roster()).unwrap();
+        let report = culprit_core::analysis::focused_blocking::explain_in_roster(
+            &fixture.source,
+            &rows,
+            true,
+            &culprit_portable_roster::builtin_roster(),
+        )
+        .unwrap();
         let original = serde_json::to_value(&report).unwrap();
         let text = blocking(&report);
         assert!(text.contains(&report.output_retention.summary));
@@ -173,8 +199,8 @@ fn output_blocking_words_keep_native_owner_and_acquiring_statement_limits_for_sa
 
 #[test]
 fn same_object_ticket_candidates_reach_existing_output_with_the_native_pending_edge_and_sql_limits() {
-    use culprit_core::evidence::test_support::MetadataLockContextCase;
-    use culprit_core::evidence::test_support::metadata_lock_context_evidence;
+    use crate::capture_fixtures::mysql_metadata_context::MetadataLockContextCase;
+    use crate::capture_fixtures::mysql_metadata_context::metadata_lock_context_evidence;
     for case in [MetadataLockContextCase::Mysql, MetadataLockContextCase::Mariadb, MetadataLockContextCase::Prefix] {
         let (source, records) = metadata_lock_context_evidence(case);
         let rows = records
@@ -184,15 +210,21 @@ fn same_object_ticket_candidates_reach_existing_output_with_the_native_pending_e
                 _ => panic!(),
             })
             .collect::<Vec<_>>();
-        let report = crate::explain_blocking(&source, &rows, true, &culprit_portable_roster::builtin_roster()).unwrap();
+        let report = culprit_core::analysis::focused_blocking::explain_in_roster(
+            &source,
+            &rows,
+            true,
+            &culprit_portable_roster::builtin_roster(),
+        )
+        .unwrap();
         let original = serde_json::to_value(&report).unwrap();
         let text = blocking(&report);
         assert!(text.contains(&report.metadata_queue.summary));
         assert!(text.contains(&t!("view.metadata_queue.issue.pending_native")));
         for words in &report.metadata_queue.explanations {
-            assert!(text.contains(&words.mechanism));
-            assert!(text.contains(&words.investigation));
-            assert!(text.contains(&words.verify));
+            assert!(text.contains(words.mechanism.as_str()));
+            assert!(text.contains(words.investigation.as_str()));
+            assert!(text.contains(words.verify.as_str()));
         }
         assert!(report.metadata_queue.evidence.cascades.is_empty());
         assert!(!text.contains("mdl-private-canary"));

@@ -1,24 +1,25 @@
 //! What actually happened when a statement ran: runtime counters on plan operators (actual plans, the last actual plan
 //! SQL Server kept, live progress), and the progress of a statement that is still running.
 
+#[cfg(test)]
+export_bindings!(QueryProgress,);
+
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use crate::model::EngineId;
-use crate::plan::Plan;
+use culprit_model::EngineId;
 #[cfg(test)]
-use crate::plan::{PlanKind, PlanNode};
+use culprit_model::plan::{PlanKind, PlanNode};
+use culprit_portable_roster::BuiltinPlan as Plan;
 
-pub mod page_server_io;
+#[cfg(test)]
+mod page_server_io;
 
-pub use culprit_model::actual::{ActualSummary, NodeProgress, NodeRuntime, NodeState, TriggerTiming, WorkerSkew};
+use culprit_model::actual::{ActualSummary, NodeProgress, NodeState, TriggerTiming};
 use culprit_model::plan::actual::own_times;
-pub use culprit_model::plan::actual::{self_times, worker_skew};
 
 /// A statement that is running right now, as far along as the engine can say.
-#[derive(Serialize, Deserialize, TS, Clone, Debug)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, culprit_model::EngineOwners)]
 pub struct QueryProgress {
     pub session: String,
     pub engine: EngineId,
@@ -37,7 +38,7 @@ pub struct QueryProgress {
     pub page_server_reads: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
-    pub page_server_reads_report: Option<Box<crate::page_server_read_report::PageServerReadExplanation>>,
+    pub page_server_reads_report: Option<Box<culprit_mssql_portable::reports::page_reads::PageServerReadExplanation>>,
     /// Rows the statement has examined so far (MySQL).
     pub rows_examined: Option<f64>,
     pub statement: Option<String>,
@@ -58,16 +59,32 @@ pub struct QueryProgress {
     /// Why the view is coarser than full per-operator progress on this engine or server, in plain language.
     pub note: Option<String>,
     pub current_work: Option<Box<crate::telemetry::CurrentRequestWorkSnapshot>>,
-    pub current_work_report: Option<Box<crate::CurrentRequestWorkReport>>,
+    pub current_work_report:
+        Option<Box<culprit_protocol::reports::current_request_work_report::CurrentRequestWorkReport>>,
     /// Independent session observations carry no request-generation or cached-plan ownership.
     pub session_context: Option<Box<SessionProgressContext>>,
     /// An opaque cache key from native request ownership, not SQL text or a session number alone.
     pub request_key: Option<String>,
 }
 
-pub use culprit_protocol::activity::SessionProgressContext;
+use culprit_protocol::activity::SessionProgressContext;
 
 impl QueryProgress {
+    /// Bind only a running request to its native page-server count. A session is not an individual request.
+    pub fn explain_page_server_reads(&mut self) -> culprit_model::Result<()> {
+        if self.running != Some(true) || self.session_context.is_some() {
+            self.page_server_reads = None;
+            return Ok(());
+        }
+        self.page_server_reads_report = self
+            .page_server_reads
+            .as_deref()
+            .map(culprit_mssql::query_store::page_server_reads::report::explain_request)
+            .transpose()?
+            .map(Box::new);
+        Ok(())
+    }
+
     pub fn unobserved(session: &str, engine: EngineId, taken_at: String) -> QueryProgress {
         QueryProgress {
             session: session.to_string(),
@@ -152,13 +169,14 @@ pub fn trigger_timings_in(view: crate::engines::PlanView<'_>) -> Vec<TriggerTimi
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        NodeProgress, NodeRuntime, NodeState, PlanKind, PlanNode, QueryProgress, TriggerTiming, actual_summary_in,
-        self_times,
+    use super::{PlanKind, PlanNode, QueryProgress, actual_summary_in};
+    use culprit_model::Properties;
+    use culprit_model::plan::NodeKind;
+    use culprit_model::{
+        actual::{NodeProgress, NodeRuntime, NodeState, TriggerTiming},
+        plan::actual::self_times,
     };
-    use crate::Plan;
-    use crate::model::Properties;
-    use crate::plan::NodeKind;
+    use culprit_portable_roster::BuiltinPlan as Plan;
 
     fn node(id: u32, time: f64, est: f64, act: f64, cost: f64, children: Vec<PlanNode>) -> PlanNode {
         PlanNode {
@@ -189,11 +207,11 @@ mod tests {
     }
 
     fn plan(root: PlanNode) -> Plan {
-        plan_for(crate::engine_ids::POSTGRES, root)
+        plan_for(culprit_portable_roster::engine_ids::POSTGRES, root)
     }
 
-    fn plan_for(engine: crate::EngineId, root: PlanNode) -> Plan {
-        Plan::new(crate::PortablePlan {
+    fn plan_for(engine: culprit_model::EngineId, root: PlanNode) -> Plan {
+        Plan::new(culprit_model::plan::PortablePlan {
             facts: Default::default(),
             view: None,
             engine,
@@ -244,16 +262,16 @@ mod tests {
         );
         let mut hash = node(2, 15.0, 1.0, 1.0, 1.0, vec![]);
         for n in [&mut join, &mut hash] {
-            n.facts_mut().actual_execution_mode = Some(crate::PlanExecutionMode::Batch);
+            n.facts_mut().actual_execution_mode = Some(culprit_model::plan::facts::PlanExecutionMode::Batch);
         }
         for child in &mut join.children {
-            child.facts_mut().actual_execution_mode = Some(crate::PlanExecutionMode::Batch);
+            child.facts_mut().actual_execution_mode = Some(culprit_model::plan::facts::PlanExecutionMode::Batch);
         }
         hash.children.push(join);
         let mut compute = node(1, 0.0, 1.0, 1.0, 1.0, vec![hash]);
         compute.act_time_ms = None;
         let root = node(0, 47.0, 1.0, 1.0, 1.0, vec![compute]);
-        let own = self_times(&plan_for(crate::engine_ids::MSSQL, root)).unwrap();
+        let own = self_times(&plan_for(culprit_portable_roster::engine_ids::MSSQL, root)).unwrap();
         assert_eq!(own[&0], 9.0, "the exchange only waited for its batch-mode inputs (38 ms)");
         assert_eq!((own[&1], own[&2], own[&3]), (0.0, 15.0, 7.0));
         assert_eq!(own.values().sum::<f64>(), 47.0);
@@ -262,7 +280,7 @@ mod tests {
     #[test]
     fn progress_weights_operators_by_cost() {
         let p = plan(node(0, 0.0, 1.0, 0.0, 1.0, vec![node(1, 0.0, 1000.0, 0.0, 9.0, vec![])]));
-        let mut progress = QueryProgress::unobserved("52", crate::engine_ids::MSSQL, String::new());
+        let mut progress = QueryProgress::unobserved("52", culprit_portable_roster::engine_ids::MSSQL, String::new());
         progress.running = Some(true);
         progress.plan = Some(p);
         progress.nodes = vec![
@@ -356,7 +374,7 @@ mod tests {
         .unwrap();
         assert!(crate::actual::actual_summary_in(crate::test_support::plan(&roster, &p)).unwrap().skew.is_none());
         // Times no clock can read are unknown as they're read, never a measured value.
-        let mut read = serde_json::to_value(crate::PlanFacts::default()).unwrap();
+        let mut read = serde_json::to_value(culprit_model::plan::facts::PlanFacts::default()).unwrap();
         (read["elapsed_ms"], read["cpu_ms"]) = ((-5.0).into(), (-1.0).into());
         *p.facts_mut() = serde_json::from_value(read).unwrap();
         let actual = crate::actual::actual_summary_in(crate::test_support::plan(&roster, &p)).unwrap();

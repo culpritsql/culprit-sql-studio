@@ -1,6 +1,8 @@
 use super::*;
-use culprit_core::evidence::test_support::hyperscale_log_component_evidence_cases;
+use culprit_model::coverage::StateSourceCoverage;
+use culprit_protocol::SourceShutdown;
 use culprit_workspace::LocalCaptureAnalysisKind;
+use culprit_workspace::fixture_admission::recorded::hyperscale_log_component_evidence_cases;
 
 fn component_originals(count: usize) -> (CollectionDescription, Vec<TelemetryRecord>) {
     let (mut source, rows) = hyperscale_log_component_evidence_cases().remove(0);
@@ -21,7 +23,7 @@ fn component_originals(count: usize) -> (CollectionDescription, Vec<TelemetryRec
         .collect();
     let SourceObservation::Snapshot { snapshot: header, .. } = &mut source.observation else { panic!() };
     header.records = count as u32;
-    header.sources[0] = StateSourceCoverage::collected(HYPERSCALE_LOG_COMPONENTS_SOURCE.into(), count as u32);
+    header.sources[0] = StateSourceCoverage::collected(header.sources[0].source.clone(), count as u32);
     (source, rows)
 }
 #[tokio::test]
@@ -36,7 +38,7 @@ async fn original_component_capture_reaches_real_mcp_action_in_english_with_boun
         drop(fixture.outbox.take());
         let native_calls = Arc::new(AtomicUsize::new(0));
         let server = server(&fixture, native_calls.clone());
-        let (error, result) = culprit_core::i18n::scope_async(
+        let (error, result) = culprit_model::i18n::scope_async(
             "fr",
             analyze(
                 &server,
@@ -51,7 +53,7 @@ async fn original_component_capture_reaches_real_mcp_action_in_english_with_boun
         let view = &result["hyperscale_log_components"];
         assert_eq!(
             view["title"],
-            culprit_core::i18n::scope("en", || culprit_core::t!("view.hyperscale_log_components.title"))
+            culprit_model::i18n::scope("en", || culprit_model::t!("view.hyperscale_log_components.title"))
         );
         assert_eq!(view["native_rows"], coverage.records);
         assert_eq!(view["observed_rows"], coverage.records);

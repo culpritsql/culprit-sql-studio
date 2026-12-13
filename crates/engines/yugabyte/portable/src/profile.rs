@@ -20,6 +20,7 @@ use culprit_model::{
 };
 #[cfg(feature = "native-profile")]
 use culprit_model::{CreateIndexGrammar, MaintenanceGrammar, WaitPolicyPeriod};
+use culprit_model::{i18n::Message, message};
 use culprit_postgres_family_portable as family;
 
 pub(crate) static PRODUCTS: &[ProductDescriptor] = &[ProductDescriptor {
@@ -143,8 +144,8 @@ pub(crate) static PLAN: PlanProfile = PlanProfile {
     redact_database_qualifiers: false,
     preserve_subplan_references: true,
     redact_function_to_two_parts: false,
-    redact_parameter_type_schema: false,
-    redact_xml_plan: false,
+    redact_parameter_type: None,
+    xml_plan_redaction: None,
     plan_operators: family::plan::redaction::OPERATORS,
     plan_text_labels: family::plan::redaction::TEXT_LABELS,
     plan_text_measures: family::plan::redaction::TEXT_MEASURES,
@@ -466,7 +467,7 @@ pub(crate) static REPORTING: ReportingProfile = ReportingProfile {
     session_wait_reports_lock_type: true,
     idle_in_transaction_prevention_advice: family::IDLE_IN_TRANSACTION_ADVICE,
     reader_lock_rcsi_advice: None,
-    blocking_head_kind: culprit_model::profile::blocking_codes::default_head_state,
+    session_activity: culprit_model::profile::default_session_activity,
     blocking_lock_kind: family::classify_postgres_lock,
     is_lock_wait_type: family::is_postgres_lock_wait,
     is_reader_lock_wait: culprit_model::profile::blocking_codes::no_wait_match,
@@ -649,12 +650,12 @@ fn validate_session_id(session: &str) -> culprit_model::Result<()> {
     session_target(session).map(|_| ())
 }
 
-fn leading_wildcard_wording(_: &str, _: &str) -> String {
-    culprit_model::t!("insight.leading_wildcard.fix.yugabyte")
+fn leading_wildcard_wording(_: bool, _: &str) -> Message {
+    message!("insight.leading_wildcard.fix.yugabyte")
 }
 
-fn non_sargable_advice(input: culprit_model::NonSargableAdviceInput<'_>) -> String {
-    culprit_model::t!(
+fn non_sargable_advice(input: culprit_model::NonSargableAdviceInput<'_>) -> Message {
+    message!(
         "insight.non_sargable.fix.yugabyte",
         column = input.column,
         table = input.table,
@@ -662,6 +663,6 @@ fn non_sargable_advice(input: culprit_model::NonSargableAdviceInput<'_>) -> Stri
     )
 }
 
-fn statistics_advice(input: culprit_model::StatisticsAdviceInput<'_>) -> (String, Option<culprit_model::AdviceSql>) {
-    (culprit_model::t!("insight.misestimate.fix.yugabyte", table = input.table_label()), input.refresh())
+fn statistics_advice(input: culprit_model::StatisticsAdviceInput<'_>) -> (Message, Option<culprit_model::AdviceSql>) {
+    (message!("insight.misestimate.fix.yugabyte", table = input.table_label()), input.refresh())
 }

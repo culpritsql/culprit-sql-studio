@@ -1,5 +1,8 @@
 //! Project settled SQL Server activity after validating the whole original census.
-use crate::{LiveState, Result, WaitStat, telemetry::*};
+
+use crate::{LiveState, WaitStat, telemetry::*};
+use culprit_model::error::Result;
+use culprit_model::error_detail::CollectionStop;
 use culprit_mssql::activity::live::{LiveReading, LiveSessionInput, project_validated};
 
 pub fn bind_live(read: LiveReading) -> Result<LiveState> {
@@ -69,10 +72,7 @@ pub fn bind_live(read: LiveReading) -> Result<LiveState> {
 #[cfg(test)]
 mod tests {
     use super::bind_live;
-    use crate::telemetry::{
-        ActivityPopulation, ActivitySnapshotDescription, CollectionStop, MAX_ACTIVITY_FRAME_OBSERVATIONS,
-        NativeReadContext, SourcePartition,
-    };
+    use culprit_model::error_detail::CollectionStop;
     use culprit_model::{
         ActivityKey, ActivityScopeBasis, DatabaseIdentity, MeasurementScope, NativeActivityIdentity, NativeIdentity,
         SharedResourceIdentity, SharedResourceKind, StateSourceCoverage,
@@ -83,6 +83,10 @@ mod tests {
         live::{LiveParticipant, LiveReading},
     };
     use culprit_protocol::activity::{ActivityBlockingStatus, ActivityCounters, ActivityFrame, ActivityPoint};
+    use culprit_protocol::{
+        ActivityPopulation, ActivitySnapshotDescription, NativeReadContext, SourcePartition,
+        activity::MAX_ACTIVITY_FRAME_OBSERVATIONS,
+    };
 
     fn participant(session_id: &str, session_generation: &str, request_id: &str) -> LiveParticipant {
         LiveParticipant {

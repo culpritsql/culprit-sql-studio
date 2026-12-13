@@ -2,7 +2,20 @@
 //! `dev/sqlite/app-log.py` writes). The index SQLite builds for itself on every run becomes index advice, weighed by
 //! the statements that need it; nothing the plan doesn't have (costs, a hottest step) is invented.
 
-use culprit_core::{CandidateSource, Severity, SnapshotDraft as Snapshot};
+use culprit_core::{CandidateSource, SnapshotDraft as Snapshot};
+use culprit_model::Severity;
+
+pub(super) fn set_wal_sizes(snapshot: &mut Snapshot, current_mb: f64, previous_mb: Option<f64>) {
+    const BYTES_PER_MIB: f64 = 1024.0 * 1024.0;
+    let before = previous_mb.map(|mb| culprit_model::measurement::CounterReading {
+        at: "2026-10-16T09:00:00Z".into(),
+        count: mb * BYTES_PER_MIB,
+        reference: None,
+    });
+    let health =
+        serde_json::from_value(serde_json::json!({"wal_bytes":current_mb*BYTES_PER_MIB,"before":before})).unwrap();
+    culprit_core::facts::sqlite::set_file_health(snapshot, Some(health));
+}
 
 fn demo() -> Snapshot {
     let text = std::fs::read_to_string(format!("{}/../../fixtures/sqlite-demo.json", env!("CARGO_MANIFEST_DIR")))
@@ -16,7 +29,7 @@ fn demo() -> Snapshot {
 fn a_file_at_an_unknown_location_keeps_its_workload() {
     let mut snapshot = demo();
     let mut identity = snapshot.identity.clone().expect("the demo's identity");
-    identity.location = culprit_core::DatabaseLocation::Unknown;
+    identity.location = culprit_model::identity::DatabaseLocation::Unknown;
     snapshot.bind_identity(identity);
     assert!(!snapshot.same_database(&snapshot.clone()), "an unknown location compares with nothing");
     let queries = demo().workload.expect("the log's statements").queries.len();
@@ -58,7 +71,7 @@ fn an_index_sqlite_builds_on_every_run_is_advice() {
         let owner = roster.require(&report.snapshot.server.engine).unwrap();
         culprit_core::analysis::index_advice_in(
             report,
-            culprit_core::EngineAccess::admitted(owner),
+            culprit_model::engine_access::EngineAccess::admitted(owner),
             culprit_core::CheckEngines::Admitted(&roster).plans(),
         )
         .unwrap()
@@ -141,7 +154,7 @@ fn without_a_foreign_key_the_engine_built_index_is_its_own_finding() {
         let owner = roster.require(&report.snapshot.server.engine).unwrap();
         culprit_core::analysis::index_advice_in(
             report,
-            culprit_core::EngineAccess::admitted(owner),
+            culprit_model::engine_access::EngineAccess::admitted(owner),
             culprit_core::CheckEngines::Admitted(&roster).plans(),
         )
         .unwrap()
@@ -171,7 +184,7 @@ fn an_index_that_exists_is_never_advised() {
         let owner = roster.require(&report.snapshot.server.engine).unwrap();
         culprit_core::analysis::index_advice_in(
             report,
-            culprit_core::EngineAccess::admitted(owner),
+            culprit_model::engine_access::EngineAccess::admitted(owner),
             culprit_core::CheckEngines::Admitted(&roster).plans(),
         )
         .unwrap()
@@ -247,7 +260,7 @@ fn definition_based_cleanup_does_not_claim_usage_counters() {
         let owner = roster.require(&report.snapshot.server.engine).unwrap();
         culprit_core::analysis::index_advice_in(
             report,
-            culprit_core::EngineAccess::admitted(owner),
+            culprit_model::engine_access::EngineAccess::admitted(owner),
             culprit_core::CheckEngines::Admitted(&roster).plans(),
         )
         .unwrap()
@@ -297,7 +310,7 @@ fn repeated_requests_say_what_the_log_shows_in_english() {
     let said = |sample_truncated: bool| {
         let mut s = demo();
         let q = &mut s.workload.as_mut().expect("the log's statements").queries[0];
-        q.requests = Some(culprit_core::operations::RequestEvidence {
+        q.requests = Some(culprit_model::workload::RequestEvidence {
             requests: 1_500,
             repeated_requests: 1_200,
             most_calls: 42,

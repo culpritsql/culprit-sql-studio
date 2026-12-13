@@ -1,10 +1,13 @@
 //! An explicitly installed local owner supplies originals without granting native collection rights.
 use crate::{LocalCaptureReader, LocalCaptureRequest, LocalCapturedAnalysis, Workspace};
-#[cfg(feature = "collector")]
-use culprit_core::{Report, ResolvedEngine, SnapshotOptions};
-use culprit_core::{Result, telemetry::DeliveryProblem};
+use culprit_model::{error::Result, error_detail::DeliveryProblem};
 #[cfg(feature = "collector")]
 use std::path::Path;
+#[cfg(feature = "collector")]
+use {
+    culprit_core::Report,
+    culprit_model::{ResolvedEngine, snapshot_options::SnapshotOptions},
+};
 
 impl Workspace {
     /// A saved connection authorizes lookup, while the injected reader authenticates the capture's journal owner.
@@ -14,7 +17,7 @@ impl Workspace {
         reader: &dyn LocalCaptureReader,
         request: LocalCaptureRequest<'_>,
     ) -> Result<LocalCapturedAnalysis> {
-        let connections = self.connection_service();
+        let connections = self.connections();
         let selected = connections.saved_route(request.connection)?;
         if request
             .route
@@ -78,7 +81,7 @@ impl Workspace {
     /// [`crate::OutboxLocalCaptureReader`], then pass the authenticated result to [`LocalCaptureScan::attach`].
     /// Standalone historical reads by id are for inspection only, even when the alias still matches.
     pub fn capture_local_scan(&self, alias: &str, attachment: ScanAttachment) -> Result<LocalCaptureScan<'_>> {
-        let route = self.connection_service().saved_route(alias)?;
+        let route = self.connections().saved_route(alias)?;
         Ok(LocalCaptureScan { workspace: self, route, attachment })
     }
 }
@@ -96,7 +99,7 @@ impl LocalCaptureScan<'_> {
     pub fn request<'a>(
         &'a self,
         observation_id: &'a str,
-        operation: culprit_core::limits::OperationHandle,
+        operation: culprit_model::limits::OperationHandle,
     ) -> crate::LocalCaptureByIdRequest<'a> {
         crate::LocalCaptureByIdRequest {
             connection: self.label(),
@@ -116,7 +119,7 @@ impl LocalCaptureScan<'_> {
         observation: culprit_core::ProviderOperationObservation,
     ) -> Result<culprit_core::ProviderCall<Box<Report>>> {
         observation.require_kind(culprit_core::ProviderReadKind::Scan)?;
-        self.workspace.connection_service().require_current_route(&self.route)?;
+        self.workspace.connections().require_current_route(&self.route)?;
         let roster = self.workspace.roster();
         let owner = roster.require(&self.route.stored.engine)?;
         let analysis = captured.into_scan_analysis(roster, &self.route, self.attachment.analysis)?;

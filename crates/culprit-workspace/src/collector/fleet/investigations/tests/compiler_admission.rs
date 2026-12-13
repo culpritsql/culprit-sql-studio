@@ -1,15 +1,22 @@
 //! Real durable admission and offline consumption over synthetic compiler evidence; never production qualification.
+
+use culprit_mssql_portable::capture::MssqlDataset;
+
 use super::{
     runtime::Runtime,
     support::{Frame, Harness},
 };
+use crate::capture_fixtures::investigations::compiler_admission::compiler_admission_evidence;
+use crate::capture_fixtures::investigations::compiler_admission::compiler_admission_investigation_fixture;
 use crate::collector::diagnostics::analyze_pending;
 use crate::collector::fleet::journal::FocusedStage;
 use crate::collector::fleet::scheduler::Outcome;
 use crate::collector::outbox::DiagnosticInputState;
-use culprit_core::evidence::test_support::compiler_admission_evidence;
-use culprit_core::evidence::test_support::compiler_admission_investigation_fixture;
 use culprit_core::telemetry::*;
+use culprit_model::{coverage::StateSourceCoverage, time::SourceContinuity};
+use culprit_protocol::{
+    CollectionStatus, DiagnosticAnalysisStatus, DiagnosticLifecycle, collector_fleet::DiagnosticAnalysisIssue,
+};
 use culprit_read::cancellation::CollectionCancellation;
 
 pub(super) fn focused_frame(
@@ -90,12 +97,12 @@ async fn fixture() -> Harness {
     fixture.backend.activity =
         Frame { source: compiler.baseline_source, records: vec![compiler.baseline_record.record] };
     fixture.backend.recipe.selector = RecipeSelector::Focused(FocusedRecipeKind::Mssql(
-        culprit_core::telemetry::MssqlFocusedRecipeKind::CompilationAdmission,
+        culprit_mssql_portable::capture::MssqlFocusedRecipeKind::CompilationAdmission,
     ));
     fixture.backend.recipe.id = "synthetic.focused-compiler-admission".into();
     let RecipeAdmission::Measured(receipt) = &mut fixture.backend.recipe.admission else { panic!() };
     receipt.selector = RecipeSelector::Focused(FocusedRecipeKind::Mssql(
-        culprit_core::telemetry::MssqlFocusedRecipeKind::CompilationAdmission,
+        culprit_mssql_portable::capture::MssqlFocusedRecipeKind::CompilationAdmission,
     ));
     receipt.recipe_id = fixture.backend.recipe.id.clone();
     receipt.scope = DiagnosticScope::from_source(&fixture.backend.activity.source).unwrap().into();
@@ -114,7 +121,7 @@ async fn an_admitted_compiler_waiter_retains_original_incident_and_all_gateway_r
     assert_eq!(
         intent.focus.selector(),
         RecipeSelector::Focused(FocusedRecipeKind::Mssql(
-            culprit_core::telemetry::MssqlFocusedRecipeKind::CompilationAdmission
+            culprit_mssql_portable::capture::MssqlFocusedRecipeKind::CompilationAdmission
         ))
     );
     let parent = intent.focus.parent().clone();

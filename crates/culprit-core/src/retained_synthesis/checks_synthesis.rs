@@ -1,14 +1,26 @@
 //! One pure host adapter reuses the existing diagnosis pipeline and original-evidence interpreters.
 //! Native acquisition, durable scheduling, authentication and publication stay with their existing owners.
+
 use crate::evidence::NativeProjection;
 use crate::retained_synthesis::retained_access::RetainedAccess;
 use crate::{
-    Blocking, BlockingReport, ChangeEvent, ComponentVersion, EngineAccess, EngineId, Error, EventKind, EventSource,
-    Finding, IncidentHistoryEvidence, JobExecutionProjection, LocalizedText, MeasurementScope,
-    MemoryParticipantExplanation, MemoryParticipantMechanism, ResolvedEngine, ResolvedSnapshot, Setting, SourceOutcome,
-    SubjectKind, locate_error, telemetry::*,
+    Blocking, BlockingReport, ChangeEvent, Finding, JobExecutionProjection, MemoryParticipantExplanation,
+    MemoryParticipantMechanism, ResolvedSnapshot, telemetry::*,
+};
+use culprit_model::derived_diagnosis::DerivedContextIssue;
+use culprit_model::{
+    ComponentVersion, EngineId, LocalizedText, MeasurementScope, ResolvedEngine,
+    catalog::Setting,
+    coverage::SourceOutcome,
+    engine_access::EngineAccess,
+    error::Error,
+    events::{EventKind, EventSource},
+    finding::SubjectKind,
+    locate_error,
 };
 use culprit_model::{Result, Roster, error_detail::DeliveryProblem};
+use culprit_protocol::derived_diagnosis::{DerivedChangeEvaluation, DerivedDiagnosisDescription};
+use culprit_protocol::reports::incident_history_report::IncidentHistoryEvidence;
 
 use culprit_evidence::original_projection::{OriginalProjection, SelectedOriginals};
 use std::sync::Arc;
@@ -41,7 +53,7 @@ pub mod incidents;
 pub mod queries;
 
 // Advance this policy when retained interpretation changes, including builds sharing a package version.
-pub const BUILTIN_RULES_VERSION: &str = concat!(env!("CARGO_PKG_VERSION"), "/retained-diagnosis-26");
+pub const BUILTIN_RULES_VERSION: &str = concat!(env!("CARGO_PKG_VERSION"), "/retained-diagnosis-27");
 
 pub struct ChecksSynthesizer {
     pipeline: Arc<culprit_core::analysis::Pipeline>,

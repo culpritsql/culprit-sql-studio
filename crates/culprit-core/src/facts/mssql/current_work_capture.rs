@@ -1,13 +1,15 @@
 //! Attach the admitted activity receipt to the native SQL Server current-work point.
+
 use crate::{
-    Result,
     read_adapter::{BoundFrozenReader, FrozenObservation, FrozenSource},
     telemetry::*,
 };
+use culprit_model::error::Result;
+use culprit_model::{error_detail::CollectionStop, time::SourceContinuity};
 use culprit_mssql::request_work::original::{NativeCurrentWorkRead, validate_current_work_focus};
 use culprit_protocol::request_work::NativeRequestOrigin;
 
-fn invalid() -> crate::Error {
+fn invalid() -> culprit_model::error::Error {
     CollectionStop::InvalidPage.error()
 }
 

@@ -1,5 +1,14 @@
 use super::*;
 use culprit_model::locate_error;
+use culprit_model::{
+    CaptureIdentity, CaptureRevision,
+    error_detail::{CollectionStop, DeliveryProblem, OutboxProblem},
+};
+use culprit_mssql_portable::reports::page_holders::ActivityRequestSelector;
+use culprit_protocol::{
+    CollectionTarget, DiagnosticCaptureRef, DiagnosticEvidenceRef, NativeReadContext, NativeRecordIdentity,
+    TelemetryStream,
+};
 mod rows;
 pub(super) use rows::RowSelection;
 use rows::referenced_rows;

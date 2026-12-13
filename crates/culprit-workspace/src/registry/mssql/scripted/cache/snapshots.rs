@@ -1,5 +1,13 @@
 use super::*;
 use CacheRead::{Definitions as CachedDefinitions, RetainedPlans, Runtime as CachedRuntime};
+use culprit_model::{
+    CaptureIdentity,
+    error_detail::CollectionStop,
+    plan::{DefinitionPayload, PayloadUnavailable},
+    time::canonical_time,
+};
+use culprit_mssql::plan_cache::runtime::CachedRuntimeMetric;
+use culprit_protocol::{CollectionBudget, CollectionSubject, SourceShutdown, TelemetryStream};
 
 struct CatalogReplies {
     layout: Replies,
@@ -200,7 +208,7 @@ async fn retained_input_binding_uses_the_original_stream_descriptor_and_still_re
                 culprit_core::analysis::mssql_plan_capture::parse_cached_definition(definition, &completed).unwrap();
             assert_eq!(
                 plan.root.children[0].facts().relational_input.unwrap().qualified_kind(),
-                culprit_core::plan_facts::RelationalInputKind::TableValuedParameter
+                culprit_model::plan::facts::RelationalInputKind::TableValuedParameter
             );
             assert_eq!(source.query_count(), 7, "retained classification adds no source SQL");
         }

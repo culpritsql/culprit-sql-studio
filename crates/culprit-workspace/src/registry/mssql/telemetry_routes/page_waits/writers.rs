@@ -1,5 +1,11 @@
 use super::*;
 use culprit_core::facts::{EngineFact, MssqlFact};
+use culprit_model::{CaptureIdentity, CaptureRevision, coverage::SourceState, plan::digest};
+use culprit_mssql::request_work::page_waits::writers::PageWriterRelation;
+use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_protocol::{
+    CollectionBudget, CollectionSubject, DiagnosticEvidenceRef, NativeRecordIdentity, SourceShutdown, TelemetryStream,
+};
 
 const STATEMENT: &str = "INSERT INTO dbo.orders(id) VALUES (1)";
 
@@ -112,7 +118,7 @@ async fn writer_request() -> CollectionRequest {
 async fn writer_source_is_lazy() {
     let request = writer_request().await;
     let (driver, _) = scripted::provider("fixture.invalid", 1433, None, vec![]).unwrap();
-    let source = MssqlBinding(driver).telemetry_source(&request).unwrap();
+    let source = MssqlBinding(driver).telemetry_source(culprit_core::TelemetryRequest::Ordinary(&request)).unwrap();
     assert_eq!(source.query_count(), 0);
 }
 

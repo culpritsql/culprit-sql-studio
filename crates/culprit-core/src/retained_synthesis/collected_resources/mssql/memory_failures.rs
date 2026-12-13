@@ -1,11 +1,15 @@
 use super::super::{
-    CollectedRetainedFailureAnalysis, CollectionDescription, CollectionTarget, DeliveryProblem, EvidenceCapture,
-    EvidenceFamily, MemoryFailureSnapshot, Result, SharedResourceIdentity, SharedResourceKind, SnapshotDataset,
-    StateSnapshotDescription, TelemetryRecord, TelemetryStream, invalid, read_outcome,
+    CollectedRetainedFailureAnalysis, CollectionDescription, DeliveryProblem, EvidenceCapture, EvidenceFamily,
+    MemoryFailureSnapshot, Result, SnapshotDataset, StateSnapshotDescription, TelemetryRecord, invalid,
 };
 use crate::evidence::NativeProjection;
-use crate::telemetry::MssqlDataset;
 use culprit_model::locate_error;
+use culprit_model::{
+    coverage::read_outcome,
+    identity::{SharedResourceIdentity, SharedResourceKind},
+};
+use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_protocol::{CollectionTarget, TelemetryStream};
 fn memory_failures_target(
     source: &CollectionDescription,
 ) -> Result<(&StateSnapshotDescription, &SharedResourceIdentity)> {
@@ -19,7 +23,7 @@ fn memory_failures_target(
         return Err(DeliveryProblem::UnsupportedSchema.error());
     };
     if !matches!(resource.kind, SharedResourceKind::Instance | SharedResourceKind::Pool)
-        || resource.engine != crate::engine_ids::MSSQL
+        || resource.engine != culprit_portable_roster::engine_ids::MSSQL
     {
         return Err(DeliveryProblem::UnsupportedSchema.error());
     }
@@ -34,14 +38,14 @@ pub fn memory_failures(capture: &EvidenceCapture) -> Result<CollectedRetainedFai
 
 pub fn memory_failures_in(
     capture: &EvidenceCapture,
-    roster: &crate::Roster,
+    roster: &culprit_model::Roster,
 ) -> Result<CollectedRetainedFailureAnalysis> {
     memory_failures_with(capture, Some(roster))
 }
 
 fn memory_failures_with(
     capture: &EvidenceCapture,
-    roster: Option<&crate::Roster>,
+    roster: Option<&culprit_model::Roster>,
 ) -> Result<CollectedRetainedFailureAnalysis> {
     if !capture.families().contains(&EvidenceFamily::OperationalSamples) {
         return Err(DeliveryProblem::UnsupportedSchema.error());
@@ -50,7 +54,7 @@ fn memory_failures_with(
     let original = capture.verified_original()?;
     let report = memory_failures_from_original_with(&original, roster)?;
     Ok(CollectedRetainedFailureAnalysis {
-        context: crate::retained_synthesis::collected_context::from_capture(capture),
+        context: culprit_evidence::original_projection::context::from_capture(capture),
         report,
     })
 }
@@ -63,7 +67,7 @@ pub fn memory_failures_from_original(
 
 fn memory_failures_from_original_with(
     original: &dyn culprit_evidence::original_projection::OriginalProjection<NativeProjection>,
-    roster: Option<&crate::Roster>,
+    roster: Option<&culprit_model::Roster>,
 ) -> Result<crate::RetainedFailureReport> {
     let source = original.source();
     let (native, resource) = memory_failures_target(source)?;

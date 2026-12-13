@@ -7,7 +7,7 @@ use culprit_model::locate_error;
 pub fn maintenance_blocking_in(
     maintenance: &EvidenceCapture,
     blocking: &EvidenceCapture,
-    roster: &crate::Roster,
+    roster: &culprit_model::Roster,
 ) -> Result<CollectedMaintenanceBlockingAnalysis> {
     maintenance_blocking_impl(maintenance, blocking, roster)
 }
@@ -15,7 +15,7 @@ pub fn maintenance_blocking_in(
 fn maintenance_blocking_impl(
     maintenance: &EvidenceCapture,
     blocking: &EvidenceCapture,
-    roster: &crate::Roster,
+    roster: &culprit_model::Roster,
 ) -> Result<CollectedMaintenanceBlockingAnalysis> {
     let progress = super::maintenance_progress::CapturedMaintenance::new(maintenance)?;
     let focus = progress.snapshot.result.focus.as_deref().ok_or_else(|| locate_error!(invalid()))?;
@@ -45,8 +45,8 @@ fn maintenance_blocking_impl(
     .map_err(|cause| remap_integrity(&cause, |error| locate_error!(error)))?;
     progress.qualify_report(&mut report.maintenance);
     Ok(CollectedMaintenanceBlockingAnalysis {
-        maintenance_context: crate::retained_synthesis::collected_context::from_capture(maintenance),
-        blocking_context: crate::retained_synthesis::collected_context::from_capture(blocking),
+        maintenance_context: culprit_evidence::original_projection::context::from_capture(maintenance),
+        blocking_context: culprit_evidence::original_projection::context::from_capture(blocking),
         report,
     })
 }

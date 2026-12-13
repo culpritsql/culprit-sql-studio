@@ -1,7 +1,18 @@
 //! Exercise the native Query Store reader and the host's source-read binding against the original request.
+
+use culprit_mssql_portable::capture::{MssqlDataset, MssqlQuestion};
+
 use super::*;
 use culprit_core::facts::mssql::{LogicalBinding, bind_activity_point, bind_reader_work};
+use culprit_model::{
+    CaptureIdentity, CaptureRevision, coverage::StateSourceCoverage, error_detail::CollectionStop, plan::digest,
+    time::SourceContinuity,
+};
 use culprit_mssql_provider::LogicalRead::QueryCompilation;
+use culprit_protocol::{
+    ActivityPopulation, ActivitySnapshotDescription, CollectionBudget, CollectionSubject, DiagnosticEvidenceRef,
+    NativeReadContext, NativeSourceReadScope, SourcePartition, SourceShutdown, TelemetryStream,
+};
 use scripted::compilation::{self, FIRST, LAST, Script, authority};
 mod selected;
 
@@ -335,7 +346,7 @@ async fn compilation_capture_preserves_stage_timings_and_distinguishes_incarnati
         ..Default::default()
     };
     let (driver, _) = script.provider("fixture.invalid", 1433).unwrap();
-    let mut source = MssqlBinding(driver).telemetry_source(&request).unwrap();
+    let mut source = MssqlBinding(driver).telemetry_source(culprit_core::TelemetryRequest::Ordinary(&request)).unwrap();
     let initial = source.describe().await.unwrap();
     let CollectionRead::Page { records, next_cursor } =
         source.read_page(TelemetryStream::OperationalSamples, None).await.unwrap()

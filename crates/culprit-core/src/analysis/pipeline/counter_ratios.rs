@@ -1,7 +1,9 @@
 use super::admit_explanation;
 use crate::SnapshotDraft as Snapshot;
 
-pub(super) fn explain(snapshot: &mut Snapshot) -> Option<Box<crate::CounterRatioReport>> {
+pub(super) fn explain(
+    snapshot: &mut Snapshot,
+) -> Option<Box<culprit_mssql_portable::reports::performance::CounterRatioReport>> {
     let samples = snapshot.pressure.as_ref()?.native.resource_counters.as_ref()?;
     let samples = samples.iter().filter(|sample| !sample.ratios.is_empty()).cloned().collect::<Vec<_>>();
     if samples.is_empty() {
@@ -12,7 +14,7 @@ pub(super) fn explain(snapshot: &mut Snapshot) -> Option<Box<crate::CounterRatio
     admit_explanation(
         snapshot,
         crate::source_id::PERFORMANCE_COUNTERS.into(),
-        crate::message!("view.counter_ratios.invalid"),
+        culprit_model::message!("view.counter_ratios.invalid"),
         result,
     )
 }

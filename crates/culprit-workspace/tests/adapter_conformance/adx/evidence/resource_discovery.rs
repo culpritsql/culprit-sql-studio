@@ -1,9 +1,10 @@
 use super::*;
-use culprit_core::{
-    PublishedResourceCursor, PublishedResourcePosition, PublishedResourceRequest, PublishedResourceWindow,
-};
 use culprit_evidence::analytical::evidence::PublishedResourceQuery;
 use culprit_evidence::delivery::contract::Contract;
+use culprit_model::plan::digest;
+use culprit_protocol::{
+    PublishedResourceCursor, PublishedResourcePosition, PublishedResourceRequest, PublishedResourceWindow,
+};
 fn request() -> PublishedResourceQuery {
     PublishedResourceQuery {
         selection: PublishedResourceRequest {
@@ -67,7 +68,7 @@ async fn published_resource_search_uses_existing_table_parameterized_namespace_w
 }
 #[tokio::test]
 async fn genuine_publication_projection_roundtrips_through_the_existing_physical_decoder() {
-    let (source, records) = test_support::informational_query_evidence();
+    let (source, records) = crate::capture_fixtures::informational::informational_query_evidence();
     let fixture = Fixture::new(source.clone(), records).await;
     let mut request = request();
     request.selection.window = None;
@@ -82,7 +83,7 @@ async fn genuine_publication_projection_roundtrips_through_the_existing_physical
     assert_eq!(page.candidates[0].position.resource_id, source.target.telemetry_id().unwrap());
     assert_eq!(
         page.candidates[0].database,
-        Some(culprit_core::IncidentDatabaseSelector::from_route(source.target.database().unwrap()).unwrap())
+        Some(culprit_protocol::IncidentDatabaseSelector::from_route(source.target.database().unwrap()).unwrap())
     );
     assert_eq!(page.candidates[0].position.source_id, source.captured_range().unwrap().scope_id);
     assert_eq!(page.metrics.recovery_objects, 0, "candidate discovery does not read native bodies");
@@ -98,7 +99,7 @@ async fn selected_native_window_uses_the_same_publication_owner_and_preserves_la
             .unwrap();
     let reader = EvidenceReader::new(store, Arc::new(ProjectionIndexes::new(Arc::new(Blobs::default()))));
     let mut request = request();
-    let database = culprit_core::IncidentDatabaseSelector::from_key(&digest(b"selected database route")).unwrap();
+    let database = culprit_protocol::IncidentDatabaseSelector::from_key(&digest(b"selected database route")).unwrap();
     request.database = Some(database.clone());
     request.clock = culprit_evidence::analytical::evidence::PublishedResourceClock::NativeWindowCandidates;
     query.replies.lock().unwrap().push_back(Reply::Rows(vec![]));
@@ -136,7 +137,7 @@ async fn published_answer_headers_use_the_existing_kusto_query_with_bound_observ
 }
 #[tokio::test]
 async fn actual_derived_publication_headers_survive_the_same_decoder_while_raw_hints_are_refused() {
-    let (source, output) = test_support::empty_derived_diagnosis_output(true);
+    let (source, output) = crate::capture_fixtures::derived_diagnoses::empty_derived_diagnosis_output(true);
     let fixture = Fixture::new(source, output.into_records().collect()).await;
     let mut request = request();
     request.selection.window = None;
@@ -149,7 +150,7 @@ async fn actual_derived_publication_headers_survive_the_same_decoder_while_raw_h
     assert!(
         culprit_evidence::analytical::evidence::matches_resource_hint(&page.candidates[0], &fixture.range).unwrap()
     );
-    let (source, rows) = test_support::informational_query_evidence();
+    let (source, rows) = crate::capture_fixtures::informational::informational_query_evidence();
     let raw = Fixture::new(source, rows).await;
     request.recovery_store_id = raw.range.store_id().into();
     raw.query.replies.lock().unwrap().push_back(Reply::Rows(vec![raw.publication.clone()]));

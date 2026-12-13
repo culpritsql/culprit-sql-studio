@@ -1,6 +1,7 @@
 use std::sync::Arc;
 
-use crate::{AnalysisOrigin, AnalysisStage, Check, Finding, Report, SnapshotDraft as Snapshot};
+use crate::{Check, Finding, Report, SnapshotDraft as Snapshot};
+use culprit_model::analysis_provenance::{AnalysisOrigin, AnalysisStage};
 use culprit_model::finding::CheckInfo;
 
 use crate::analysis::pipeline::{Pipeline, Prepare, Refine};
@@ -20,9 +21,9 @@ impl Prepare for CatalogRemoved {
     fn prepare_in_roster(
         &self,
         snapshot: &mut Snapshot,
-        _engine: crate::EngineAccess,
-        _: &crate::Roster,
-    ) -> crate::Result<()> {
+        _engine: culprit_model::engine_access::EngineAccess,
+        _: &culprit_model::Roster,
+    ) -> culprit_model::error::Result<()> {
         snapshot.tables.clear();
         Ok(())
     }
@@ -37,13 +38,13 @@ impl Refine for NoChange {
         &self,
         _: &Snapshot,
         _: &mut Vec<Finding>,
-        _: crate::EngineAccess,
+        _: culprit_model::engine_access::EngineAccess,
         _: crate::CheckEngines<'_>,
-    ) -> Vec<crate::RefinementDecision> {
-        vec![crate::RefinementDecision {
+    ) -> Vec<culprit_model::refinement::RefinementDecision> {
+        vec![culprit_model::refinement::RefinementDecision {
             rule: self.name().into(),
             finding: None,
-            outcome: crate::RefinementOutcome::RuleApplied,
+            outcome: culprit_model::refinement::RefinementOutcome::RuleApplied,
             queries: vec![],
             tables: vec![],
         }]
@@ -66,8 +67,8 @@ impl Check for Extra {
     fn run_in(
         &self,
         _snapshot: &Snapshot,
-        _engine: crate::EngineAccess,
-        _plans: crate::CheckPlans<'_>,
+        _engine: culprit_model::engine_access::EngineAccess,
+        _plans: culprit_model::engine_access::CheckPlans<'_>,
     ) -> Vec<Finding> {
         Vec::new()
     }
@@ -200,11 +201,20 @@ fn wrong_snapshot_owner_is_refused_before_any_plugin_callback() {
             panic!("ownership must be checked before metadata");
         }
 
-        fn run_in(&self, _: &Snapshot, _: crate::EngineAccess, _: crate::CheckPlans<'_>) -> Vec<Finding> {
+        fn run_in(
+            &self,
+            _: &Snapshot,
+            _: culprit_model::engine_access::EngineAccess,
+            _: culprit_model::engine_access::CheckPlans<'_>,
+        ) -> Vec<Finding> {
             panic!("wrong-owner analysis cannot execute a check");
         }
 
-        fn evidence_in(&self, _: &Snapshot, _: crate::EngineAccess) -> crate::CheckEvidence {
+        fn evidence_in(
+            &self,
+            _: &Snapshot,
+            _: culprit_model::engine_access::EngineAccess,
+        ) -> culprit_model::check_evidence::CheckEvidence {
             panic!("wrong-owner analysis cannot inspect evidence");
         }
 
@@ -215,10 +225,10 @@ fn wrong_snapshot_owner_is_refused_before_any_plugin_callback() {
 
     let snapshot = snapshot();
     let roster = culprit_portable_roster::builtin_roster();
-    let foreign_id = if snapshot.server.engine == crate::engine_ids::SQLITE {
-        crate::engine_ids::POSTGRES
+    let foreign_id = if snapshot.server.engine == culprit_portable_roster::engine_ids::SQLITE {
+        culprit_portable_roster::engine_ids::POSTGRES
     } else {
-        crate::engine_ids::SQLITE
+        culprit_portable_roster::engine_ids::SQLITE
     };
     let engine = roster.resolve(&foreign_id).unwrap();
     let expected = crate::ResolvedSnapshot::open(&snapshot, &roster, engine).err().unwrap();
@@ -228,7 +238,12 @@ fn wrong_snapshot_owner_is_refused_before_any_plugin_callback() {
 
 #[test]
 fn plans_inserted_by_preparation_are_admitted_before_check_callbacks() {
-    use crate::{CheckEngines, CheckEvidence, CheckPlans, EngineAccess, Plan};
+    use crate::CheckEngines;
+    use culprit_model::{
+        check_evidence::CheckEvidence,
+        engine_access::{CheckPlans, EngineAccess},
+    };
+    use culprit_portable_roster::BuiltinPlan as Plan;
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed};
 
     struct InsertPlan {
@@ -240,13 +255,18 @@ fn plans_inserted_by_preparation_are_admitted_before_check_callbacks() {
             "insert nested plan"
         }
 
-        fn prepare_in_roster(&self, snapshot: &mut Snapshot, _: EngineAccess, _: &crate::Roster) -> crate::Result<()> {
+        fn prepare_in_roster(
+            &self,
+            snapshot: &mut Snapshot,
+            _: EngineAccess,
+            _: &culprit_model::Roster,
+        ) -> culprit_model::error::Result<()> {
             let query = &mut snapshot.workload.as_mut().unwrap().queries[0];
             if self.retained {
                 query.plan_history = Some(crate::PlanHistory {
-                    source: crate::LocalizedText::raw("saved plan"),
-                    kind: crate::PlanHistoryKind::Workload,
-                    note: crate::LocalizedText::raw("retained plan"),
+                    source: culprit_model::LocalizedText::raw("saved plan"),
+                    kind: culprit_model::workload::PlanHistoryKind::Workload,
+                    note: culprit_model::LocalizedText::raw("retained plan"),
                     captured_plan_id: None,
                     captured_plan: Some(self.plan.clone()),
                 });
@@ -273,10 +293,10 @@ fn plans_inserted_by_preparation_are_admitted_before_check_callbacks() {
         fn info_in(&self, _: CheckEngines<'_>) -> CheckInfo {
             self.callback();
             CheckInfo {
-                id: crate::CheckId::parse("nested-plan-witness").expect("declared check ID"),
+                id: culprit_model::CheckId::parse("nested-plan-witness").expect("declared check ID"),
                 title: "Nested plan witness".into(),
-                category: crate::Category::Queries,
-                engines: vec![crate::engine_ids::MSSQL],
+                category: culprit_model::finding::Category::Queries,
+                engines: vec![culprit_portable_roster::engine_ids::MSSQL],
                 requires: vec![],
                 description: "Checks the prepared plan policy".into(),
             }
@@ -296,7 +316,7 @@ fn plans_inserted_by_preparation_are_admitted_before_check_callbacks() {
             self.callback();
             let query = &snapshot.queries()[0];
             let plan = query.plan.as_ref().or_else(|| query.plan_history.as_ref()?.captured_plan.as_ref()).unwrap();
-            assert_eq!(plans.plan_view(plan).unwrap().unwrap().id(), crate::engine_ids::POSTGRES);
+            assert_eq!(plans.plan_view(plan).unwrap().unwrap().id(), culprit_portable_roster::engine_ids::POSTGRES);
             self.runs.fetch_add(1, Relaxed);
             Vec::new()
         }
@@ -310,9 +330,12 @@ fn plans_inserted_by_preparation_are_admitted_before_check_callbacks() {
     queries[0].plan = None;
     queries[0].plan_history = None;
 
-    let restricted = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MSSQL]).unwrap();
-    let shared =
-        culprit_portable_roster::builtin_subset(&[crate::engine_ids::MSSQL, crate::engine_ids::POSTGRES]).unwrap();
+    let restricted = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
+    let shared = culprit_portable_roster::builtin_subset(&[
+        culprit_portable_roster::engine_ids::MSSQL,
+        culprit_portable_roster::engine_ids::POSTGRES,
+    ])
+    .unwrap();
     for retained in [false, true] {
         let prepare = Arc::new(InsertPlan { plan: plan.clone(), retained });
         let witness = Arc::new(CheckWitness::default());
@@ -320,14 +343,14 @@ fn plans_inserted_by_preparation_are_admitted_before_check_callbacks() {
             Pipeline::builtin().with_prepare(prepare).with_check_in(witness.clone(), CheckEngines::Admitted(&shared));
 
         witness.refuse_callbacks.store(true, Relaxed);
-        let engine = restricted.require(&crate::engine_ids::MSSQL).unwrap();
-        let expected = restricted.require(&crate::engine_ids::POSTGRES).unwrap_err();
+        let engine = restricted.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap();
+        let expected = restricted.require(&culprit_portable_roster::engine_ids::POSTGRES).unwrap_err();
         let error = pipeline.run_admitted(snapshot.clone(), &restricted, engine).unwrap_err();
         assert_eq!((error.code, error.message, error.hint), (expected.code, expected.message, expected.hint));
         assert_eq!(witness.runs.load(Relaxed), 0);
 
         witness.refuse_callbacks.store(false, Relaxed);
-        let engine = shared.require(&crate::engine_ids::MSSQL).unwrap();
+        let engine = shared.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap();
         pipeline.run_admitted(snapshot.clone(), &shared, engine).unwrap();
         assert_eq!(witness.runs.load(Relaxed), 1);
     }

@@ -1,15 +1,32 @@
 use super::*;
+use crate::capture_fixtures::ReadOnlyFixture;
 use culprit_core::evidence::ObjectRecoveryReader;
 use culprit_core::evidence::RangeManifest;
-use culprit_core::evidence::test_support::ReadOnlyFixture;
-use culprit_core::evidence::test_support::ReadOnlyStore;
-use culprit_core::{collected_analysis::CollectedAnalysisLimit, telemetry::*, *};
+use culprit_core::{telemetry::*, *};
 use culprit_evidence::analytical::ProjectionCatalog;
 use culprit_evidence::analytical::evidence::IncidentDiscoveryRequest;
 use culprit_evidence::analytical::evidence::PublishedResourceQuery;
 use culprit_evidence::analytical::read_store::AnalyticalReadPage;
 use culprit_evidence::analytical::read_store::AnalyticalReadStore;
+use culprit_evidence::analytical::test_support::read_only::ReadOnlyStore;
 use culprit_evidence::delivery::recovery::RangeProof;
+use culprit_model::derived_diagnosis::CollectedAnalysisLimit;
+use culprit_model::plan::digest;
+use culprit_model::{
+    EngineId,
+    derived_diagnosis::DerivedInputRole,
+    error::{ErrorDetail, Result},
+    error_detail::{CollectionStop, DeliveryProblem},
+    identity::SessionLifecycle,
+    plan::{DefinitionPayload, PayloadUnavailable, REDACTION_VERSION},
+    t,
+};
+use culprit_mysql_knowledge::session_context::MysqlSessionContext;
+use culprit_protocol::{
+    ActivityWaitOwner, CollectionTarget, DEFAULT_WAREHOUSE_WINDOW_PAGE_ROWS, DefinitionContentKind,
+    DiagnosticCaptureRef, PublishedResourceRequest, PublishedResourceWindow, TelemetryStream, WarehouseArtifactQuery,
+    WarehouseArtifactText, WarehouseArtifactTextRead, WarehouseWindowQuery, WarehouseWindowView, WindowNativeClock,
+};
 use serde_json::{Map, Value};
 
 const SHOWPLAN: &str = r#"<ShowPlanXML><BatchSequence><Batch><Statements><StmtSimple StatementText="SELECT id FROM orders"><QueryPlan><RelOp NodeId="0" PhysicalOp="Table Scan" EstimateRows="10" EstimatedTotalSubtreeCost="1"><TableScan><Object Schema="[dbo]" Table="[orders]" /></TableScan></RelOp></QueryPlan></StmtSimple></Statements></Batch></BatchSequence></ShowPlanXML>"#;
@@ -72,7 +89,7 @@ impl AnalyticalReadStore for PublishedFixture {
 }
 
 async fn archive(engine: EngineId, plan_text: Option<&str>) -> (EvidenceService, RangeManifest) {
-    use culprit_core::retained_synthesis::collected_evidence::window_fixture;
+    use crate::capture_fixtures::window as window_fixture;
     let (mut source, mut records) = window_fixture::case(6, Some("orders-generation"));
     let CollectionTarget::Database(database) = &mut source.target else { panic!("expected database target") };
     database.engine = engine.clone();
@@ -111,7 +128,7 @@ async fn queries(
     service: &EvidenceService,
     manifest: &RangeManifest,
 ) -> (WarehouseArtifactQuery, WarehouseWindowQuery, culprit_core::evidence::EvidenceCapture) {
-    use culprit_core::retained_synthesis::{collected_evidence::window_fixture, collected_resources::references};
+    use crate::capture_fixtures::window as window_fixture;
     let token = CollectionCancellation::default();
     let window = window_fixture::window(6, 7);
     let material =
@@ -138,7 +155,7 @@ async fn queries(
     (
         WarehouseArtifactQuery {
             resource: resource.clone(),
-            references: vec![references::from_record(&capture, row).unwrap()],
+            references: vec![culprit_evidence::original_projection::references::from_record(&capture, row).unwrap()],
             full_payloads: true,
             text: WarehouseArtifactTextRead::Complete,
             expected_sql_sha256: None,
@@ -156,7 +173,7 @@ async fn queries(
 }
 
 async fn assert_sqlite_refuses(text: &str, unavailable: bool) {
-    let (mut service, manifest) = archive(culprit_core::engine_ids::MSSQL, Some(text)).await;
+    let (mut service, manifest) = archive(culprit_portable_roster::engine_ids::MSSQL, Some(text)).await;
     let (artifact, window, _) = queries(&service, &manifest).await;
     window.validate().unwrap();
     let cancellation = CollectionCancellation::default();
@@ -184,9 +201,9 @@ async fn assert_sqlite_refuses(text: &str, unavailable: bool) {
     );
 
     service.set_test_roster(Arc::new(
-        culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::SQLITE]).unwrap(),
+        culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::SQLITE]).unwrap(),
     ));
-    let expected = service.roster().require(&culprit_core::engine_ids::MSSQL).unwrap_err();
+    let expected = service.roster().require(&culprit_portable_roster::engine_ids::MSSQL).unwrap_err();
     let artifact =
         service.artifacts(&artifact, EvidenceService::artifact_budget(&artifact), &cancellation).await.unwrap_err();
     let window = service.window(&window, EvidenceReadBudget::default(), &cancellation).await.unwrap_err();
@@ -208,7 +225,7 @@ async fn malformed_excluded_plan_is_refused_before_it_can_become_a_limitation() 
     let scope = culprit_core::analysis::plan_presentation::scope(&detection_roster);
     let detection = culprit_plans::detect_in(MALFORMED_SHOWPLAN, culprit_plans::PlanSource::Detect, true, scope);
     assert_eq!(detection.unwrap().unwrap().tag, "showplan-xml");
-    assert!(fixture_native_plan(MALFORMED_SHOWPLAN, culprit_core::engine_ids::MSSQL).is_err());
+    assert!(fixture_native_plan(MALFORMED_SHOWPLAN, culprit_portable_roster::engine_ids::MSSQL).is_err());
     assert_sqlite_refuses(MALFORMED_SHOWPLAN, true).await;
 }
 
@@ -217,12 +234,12 @@ async fn foreign_plan_format_is_unavailable_without_admitting_the_format_owner()
     let mysql = r#"{"query_block":{"select_id":1,"table":{"table_name":"orders","access_type":"ALL","rows_examined_per_scan":10}}}"#;
     let malformed = r#"{"query_block":null}"#;
     for text in [mysql, malformed] {
-        let (mut service, manifest) = archive(culprit_core::engine_ids::POSTGRES, Some(text)).await;
+        let (mut service, manifest) = archive(culprit_portable_roster::engine_ids::POSTGRES, Some(text)).await;
         let (artifact, window, _) = queries(&service, &manifest).await;
         let cancellation = CollectionCancellation::default();
         for roster in [
             culprit_portable_roster::builtin_roster(),
-            culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::POSTGRES]).unwrap(),
+            culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::POSTGRES]).unwrap(),
         ] {
             service.set_test_roster(Arc::new(roster));
             let report =
@@ -249,12 +266,12 @@ async fn foreign_plan_format_is_unavailable_without_admitting_the_format_owner()
 
 #[tokio::test]
 async fn selected_sql_artifacts_require_the_original_owner_in_all_views() {
-    let (mut service, manifest) = archive(culprit_core::engine_ids::MSSQL, Some(SHOWPLAN)).await;
+    let (mut service, manifest) = archive(culprit_portable_roster::engine_ids::MSSQL, Some(SHOWPLAN)).await;
     let (mut artifact, _, capture) = queries(&service, &manifest).await;
     let query =
         capture.records().iter().find(|row| matches!(row.row().record, TelemetryRecord::QueryDefinition(_))).unwrap();
     artifact.references =
-        vec![culprit_core::retained_synthesis::collected_resources::references::from_record(&capture, query).unwrap()];
+        vec![culprit_evidence::original_projection::references::from_record(&capture, query).unwrap()];
     artifact.text = WarehouseArtifactTextRead::Inventory { chunk_chars: 8 };
     let token = CollectionCancellation::default();
     let budget = EvidenceService::artifact_budget(&artifact);
@@ -266,9 +283,9 @@ async fn selected_sql_artifacts_require_the_original_owner_in_all_views() {
     let mut invalid_cursor = cursor.clone();
     invalid_cursor.binding = digest(b"mismatched cursor");
     service.set_test_roster(Arc::new(
-        culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::SQLITE]).unwrap(),
+        culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::SQLITE]).unwrap(),
     ));
-    let expected = service.roster().require(&culprit_core::engine_ids::MSSQL).unwrap_err();
+    let expected = service.roster().require(&culprit_portable_roster::engine_ids::MSSQL).unwrap_err();
     for text in [artifact.text.clone(), chunk, WarehouseArtifactTextRead::Complete] {
         artifact.text = text;
         let error = service.artifacts(&artifact, budget, &token).await.unwrap_err();
@@ -282,10 +299,10 @@ async fn selected_sql_artifacts_require_the_original_owner_in_all_views() {
 
 #[tokio::test]
 async fn unavailable_plan_still_requires_the_authenticated_owner_of_its_record() {
-    use culprit_core::retained_synthesis::collected_evidence::window_fixture;
+    use crate::capture_fixtures::window as window_fixture;
     let (mut source, mut records) = window_fixture::case(6, Some("orders-generation"));
     let CollectionTarget::Database(database) = &mut source.target else { panic!("expected database target") };
-    database.engine = culprit_core::engine_ids::MSSQL;
+    database.engine = culprit_portable_roster::engine_ids::MSSQL;
     for row in &mut records {
         if let TelemetryRecord::PlanDefinition(plan) = row {
             plan.plan = DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected };
@@ -307,9 +324,9 @@ async fn unavailable_plan_still_requires_the_authenticated_owner_of_its_record()
     assert!(field.plan.is_none());
     assert!(field.limitations.is_empty());
     service.set_test_roster(Arc::new(
-        culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::SQLITE]).unwrap(),
+        culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::SQLITE]).unwrap(),
     ));
-    let expected = service.roster().require(&culprit_core::engine_ids::MSSQL).unwrap_err();
+    let expected = service.roster().require(&culprit_portable_roster::engine_ids::MSSQL).unwrap_err();
     let refusal = service.artifacts(&artifact, budget, &token).await.unwrap_err();
     assert_eq!(refusal.message, expected.message);
     assert_eq!(refusal.hint, expected.hint);
@@ -317,7 +334,7 @@ async fn unavailable_plan_still_requires_the_authenticated_owner_of_its_record()
 
 #[tokio::test]
 async fn published_only_window_admits_the_authenticated_analysis_owner() {
-    let (source, records) = culprit_core::evidence::test_support::derived_diagnosis_evidence_cases().remove(0);
+    let (source, records) = crate::capture_fixtures::derived_diagnoses::derived_diagnosis_evidence_cases().remove(0);
     let engine = source.target.engine();
     let (mut service, _) = service_for(ReadOnlyFixture::capture(source, records).await).await;
     let token = CollectionCancellation::default();
@@ -344,7 +361,7 @@ async fn published_only_window_admits_the_authenticated_analysis_owner() {
 #[tokio::test]
 async fn compatible_window_refuses_a_foreign_blocker_before_reporting_activity_counts() {
     for foreign in [false, true] {
-        let (source, mut rows) = culprit_core::evidence::test_support::blocking_evidence_with_backend_context();
+        let (source, mut rows) = crate::capture_fixtures::blocking::blocking_evidence_with_backend_context();
         if foreign {
             let [TelemetryRecord::Activity(waiter), TelemetryRecord::Activity(blocker)] = rows.as_mut_slice() else {
                 panic!()
@@ -380,7 +397,8 @@ async fn compatible_window_refuses_a_foreign_blocker_before_reporting_activity_c
             .collect::<Vec<_>>();
         if foreign {
             let full = culprit_portable_roster::builtin_roster();
-            let narrow = culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::POSTGRES]).unwrap();
+            let narrow =
+                culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::POSTGRES]).unwrap();
             for roster in [&full, &narrow] {
                 let error = culprit_core::analysis::focused_blocking::explain_in_roster(&source, &frame, true, roster)
                     .unwrap_err();
@@ -388,12 +406,14 @@ async fn compatible_window_refuses_a_foreign_blocker_before_reporting_activity_c
                 assert_eq!(error.detail, CollectionStop::InvalidPage.error().detail);
             }
         } else {
-            let roster = culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::SQLITE]).unwrap();
+            let roster =
+                culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::SQLITE]).unwrap();
             let error = culprit_core::analysis::focused_blocking::explain_in_roster(&source, &frame, true, &roster)
                 .unwrap_err();
             assert_eq!(
                 serde_json::to_value(error).unwrap(),
-                serde_json::to_value(roster.require(&culprit_core::engine_ids::POSTGRES).unwrap_err()).unwrap()
+                serde_json::to_value(roster.require(&culprit_portable_roster::engine_ids::POSTGRES).unwrap_err())
+                    .unwrap()
             );
         }
         let fixture = if foreign {
@@ -444,7 +464,7 @@ async fn compatible_window_refuses_a_foreign_blocker_before_reporting_activity_c
         };
         let full = service.window(&request, budget, &token).await;
         service.set_test_roster(Arc::new(
-            culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::POSTGRES]).unwrap(),
+            culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::POSTGRES]).unwrap(),
         ));
         let result = service.window(&request, budget, &token).await;
         if foreign {
@@ -471,13 +491,12 @@ async fn compatible_window_refuses_a_foreign_blocker_before_reporting_activity_c
 
 #[tokio::test]
 async fn publication_ancestry_is_admitted_before_native_clock_placement() {
-    use culprit_core::evidence::test_support;
-    use culprit_core::evidence::test_support::BlockingCase;
-    let (parent, records) = test_support::blocking_evidence(BlockingCase::Matched);
+    use crate::capture_fixtures::blocking::BlockingCase;
+    let (parent, records) = crate::capture_fixtures::blocking::blocking_evidence(BlockingCase::Matched);
     let original =
         ReadOnlyFixture::capture_at(parent.clone(), records, 770_031, "2020-01-01T12:00:00Z", "2020-01-01T12:00:01Z")
             .await;
-    let (mut source, mut output) = test_support::empty_derived_diagnosis_output(false);
+    let (mut source, mut output) = crate::capture_fixtures::derived_diagnoses::empty_derived_diagnosis_output(false);
     let observation =
         output.description.inputs.iter_mut().find(|input| input.role == DerivedInputRole::Observation).unwrap();
     observation.capture = DiagnosticCaptureRef {
@@ -516,9 +535,9 @@ async fn publication_ancestry_is_admitted_before_native_clock_placement() {
         let report = service.window(&request, budget, &token).await.unwrap();
         assert!(!matches!(report.published[0].native_clock, WindowNativeClock::Unknown));
         service.set_test_roster(Arc::new(
-            culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::MSSQL]).unwrap(),
+            culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap(),
         ));
-        let expected = service.roster().require(&culprit_core::engine_ids::POSTGRES).unwrap_err();
+        let expected = service.roster().require(&culprit_portable_roster::engine_ids::POSTGRES).unwrap_err();
         let refusal = service.window(&request, budget, &token).await.unwrap_err();
         assert_eq!(serde_json::to_value(refusal).unwrap(), serde_json::to_value(expected).unwrap());
 
@@ -531,13 +550,13 @@ async fn publication_ancestry_is_admitted_before_native_clock_placement() {
 
 #[tokio::test]
 async fn missing_positive_detail_is_refused_before_compatible_workload_admission() {
-    let (mut service, _) = archive(culprit_core::engine_ids::MSSQL, Some(MALFORMED_SHOWPLAN)).await;
+    let (mut service, _) = archive(culprit_portable_roster::engine_ids::MSSQL, Some(MALFORMED_SHOWPLAN)).await;
     let token = CollectionCancellation::default();
     let budget = EvidenceReadBudget { recovery_payloads: Some(Default::default()), ..Default::default() };
     let material = service.resources(&PublishedResourceRequest::default(), budget, &token).await.unwrap();
     let request = NamedWindowQuery {
         resource_name: &material.resources[0].database_name,
-        window: &culprit_core::retained_synthesis::collected_evidence::window_fixture::window(6, 7),
+        window: &crate::capture_fixtures::window::window(6, 7),
         as_of: "2030-01-01T00:00:00Z",
         view: WarehouseWindowView::CompatibleWorkload,
         page_rows: DEFAULT_WAREHOUSE_WINDOW_PAGE_ROWS,
@@ -545,7 +564,7 @@ async fn missing_positive_detail_is_refused_before_compatible_workload_admission
     };
     for roster in [
         culprit_portable_roster::builtin_roster(),
-        culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::SQLITE]).unwrap(),
+        culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::SQLITE]).unwrap(),
     ] {
         service.set_test_roster(Arc::new(roster));
         let error = service.window_artifact_named(&request, 1, budget, &token).await.unwrap_err();
@@ -555,7 +574,7 @@ async fn missing_positive_detail_is_refused_before_compatible_workload_admission
 
 #[tokio::test]
 async fn canonical_demo_artifact_and_window_serialize_identically_to_saved_interpretation() {
-    let (service, manifest) = archive(culprit_core::engine_ids::POSTGRES, None).await;
+    let (service, manifest) = archive(culprit_portable_roster::engine_ids::POSTGRES, None).await;
     let (artifact, window, capture) = queries(&service, &manifest).await;
     window.validate().unwrap();
     let cancellation = CollectionCancellation::default();
@@ -566,7 +585,7 @@ async fn canonical_demo_artifact_and_window_serialize_identically_to_saved_inter
     let WarehouseArtifactText::Complete { payload: DefinitionPayload::Available { text, .. } } = &field.payload else {
         panic!("expected complete plan")
     };
-    let mut old_plan = fixture_native_plan(text, culprit_core::engine_ids::POSTGRES).unwrap();
+    let mut old_plan = fixture_native_plan(text, culprit_portable_roster::engine_ids::POSTGRES).unwrap();
     old_plan
         .edit_portable(|plan_fields| {
             plan_fields.raw = None;
@@ -592,7 +611,10 @@ async fn canonical_demo_artifact_and_window_serialize_identically_to_saved_inter
     assert_eq!(serde_json::to_vec(&report).unwrap(), serde_json::to_vec(&legacy).unwrap());
 }
 
-fn fixture_native_plan(text: &str, engine: culprit_core::EngineId) -> culprit_core::Result<culprit_core::Plan> {
+fn fixture_native_plan(
+    text: &str,
+    engine: culprit_model::EngineId,
+) -> culprit_model::error::Result<culprit_portable_roster::BuiltinPlan> {
     let roster = culprit_portable_roster::builtin_roster();
     culprit_plans::read_plan_in(
         text,

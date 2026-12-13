@@ -3,13 +3,14 @@ use super::{
     DiagnosticLifecycle, DiagnosticSignal, ExportedRecord, NativeIdentity, SourceObservation, SourcePartition,
     TelemetryRecord, actor, frame, observe,
 };
-use crate::telemetry::{MssqlPrerequisite, MssqlQuestion, SourceReadFocus, SourceReadPrerequisite, SourceReadQuestion};
+use crate::telemetry::{MssqlPrerequisite, SourceReadFocus, SourceReadPrerequisite, SourceReadQuestion};
 use culprit_model::{SharedResourceIdentity, SharedResourceKind};
+use culprit_mssql_portable::capture::MssqlQuestion;
 
 fn partition(member: Option<&str>, epoch: Option<&str>) -> SourcePartition {
     SourcePartition::InstanceLocal {
         member: member.map(|member| SharedResourceIdentity {
-            engine: crate::engine_ids::MSSQL,
+            engine: culprit_portable_roster::engine_ids::MSSQL,
             kind: SharedResourceKind::Node,
             namespace: NativeIdentity::new("logical-db-native-id"),
             native: NativeIdentity::new(member),
@@ -61,12 +62,12 @@ fn output_stage(sequence: u64) -> (DiagnosticEpisode, SourceReadFocus, Collectio
         .find(|episode| matches!(episode.signal, DiagnosticSignal::ClientResultOutput { .. }))
         .unwrap();
     let (reference, row) = &frame.2[0];
-    let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MSSQL]).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
     let original = ExportedRecord::new_in(
         &frame.0,
         &frame.1.capture,
         TelemetryRecord::from(row.clone()),
-        roster.require(&crate::engine_ids::MSSQL).unwrap(),
+        roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap(),
     )
     .unwrap();
     let focus = SourceReadFocus::from_followup_input(
@@ -84,11 +85,12 @@ fn output_stage(sequence: u64) -> (DiagnosticEpisode, SourceReadFocus, Collectio
 
 #[test]
 fn saved_output_grant_stages_check_structure_before_reading_native_wait_policy() {
-    use crate::engines::{ValueAdmissionError, lookup_observer::observe_policy as observe};
+    use culprit_model::ValueAdmissionError;
+    use culprit_model::lookup_observer::observe_policy as observe;
 
     let (valid, focus, source, original) = output_stage(1);
     let full = culprit_portable_roster::builtin_roster();
-    let excluding = culprit_portable_roster::builtin_subset(&[crate::engine_ids::SQLITE]).unwrap();
+    let excluding = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::SQLITE]).unwrap();
     for (episode, valid_revision) in
         [(valid.clone(), true), (DiagnosticEpisode { revision: "0".into(), ..valid }, false)]
     {
@@ -99,7 +101,7 @@ fn saved_output_grant_stages_check_structure_before_reading_native_wait_policy()
         assert_eq!(observe(|| decoded.is_valid()), (valid_revision, 0, 0, 0));
         if valid_revision {
             assert_eq!(observe(|| full.admit_value(&decoded)), (Ok(()), 1, 1, 0));
-            let refusal = excluding.resolve(&crate::engine_ids::MSSQL).unwrap_err();
+            let refusal = excluding.resolve(&culprit_portable_roster::engine_ids::MSSQL).unwrap_err();
             assert_eq!(
                 observe(|| excluding.admit_value(&decoded)),
                 (Err(ValueAdmissionError::Refused(refusal)), 1, 0, 0)
@@ -124,7 +126,7 @@ fn saved_output_grant_stages_check_structure_before_reading_native_wait_policy()
         &source,
         &wrong_row.capture,
         wrong_row.record,
-        full.require(&crate::engine_ids::MSSQL).unwrap(),
+        full.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap(),
     )
     .unwrap();
     let receipt = DiagnosticEvidenceRef::from_export(
@@ -149,18 +151,19 @@ fn saved_output_grant_stages_check_structure_before_reading_native_wait_policy()
 
 #[test]
 fn a_stage_with_the_same_engine_still_needs_its_own_episode_and_original() {
-    use crate::engines::{ValueAdmissionError, lookup_observer::observe_policy as observe};
+    use culprit_model::ValueAdmissionError;
+    use culprit_model::lookup_observer::observe_policy as observe;
 
     let (mut first, _, _, _) = output_stage(1);
     let (second, _, _, _) = output_stage(2);
     let full = culprit_portable_roster::builtin_roster();
-    let excluding = culprit_portable_roster::builtin_subset(&[crate::engine_ids::SQLITE]).unwrap();
+    let excluding = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::SQLITE]).unwrap();
     assert_eq!(first.scope.target, second.scope.target);
     assert_ne!(first.first, second.first);
     for candidate in [&first, &second] {
         assert_eq!(observe(|| full.admit_value(candidate)), (Ok(()), 1, 1, 0));
     }
-    let refusal = excluding.resolve(&crate::engine_ids::MSSQL).unwrap_err();
+    let refusal = excluding.resolve(&culprit_portable_roster::engine_ids::MSSQL).unwrap_err();
     assert_eq!(observe(|| excluding.admit_value(&first)), (Err(ValueAdmissionError::Refused(refusal)), 1, 0, 0));
 
     first.source_reads = second.source_reads;

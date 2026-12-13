@@ -3,10 +3,18 @@ use crate::collector::capture::SourceFactory;
 use crate::collector::capture::collect_once;
 use culprit_admission::SourceGate;
 use culprit_core::TelemetryProvider;
-use culprit_core::engine_ids;
-use culprit_core::{ConnectionSpec, SourceState};
+use culprit_model::coverage::SourceState;
+use culprit_model::{
+    error::{ErrorCode, Result},
+    error_detail::CollectionStop,
+    replication::NativeReplicationSample,
+    time::SourceContinuity,
+};
 use culprit_pgwire_host::NativeRead;
+use culprit_portable_roster::engine_ids;
 use culprit_postgres_provider::native_test_support::inspection::quote_ident;
+use culprit_protocol::connection::ConnectionSpec;
+use culprit_protocol::{CollectionBudget, CollectionStatus, CollectionSubject, SourceShutdown, TelemetryStream};
 use culprit_read::cancellation::CollectionCancellation;
 use futures_util::{FutureExt, future::LocalBoxFuture};
 use std::{
@@ -261,7 +269,7 @@ impl Fixture {
     pub(super) async fn scan(
         &mut self,
         specification: &ConnectionSpec,
-    ) -> (ReplicationSnapshot, Vec<culprit_core::Replica>, bool) {
+    ) -> (ReplicationSnapshot, Vec<culprit_model::resources::Replica>, bool) {
         let roster = culprit_postgres_provider::native_test_support::inspection::roster();
         self.observers.push(ReadSession::new(
             {
@@ -524,7 +532,7 @@ impl SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for Factory<'_>
     }
 
     async fn open(&self, request: &CollectionRequest) -> Result<Box<dyn TelemetrySource>> {
-        let source = self.0.telemetry_source(request)?;
+        let source = self.0.telemetry_source(culprit_core::TelemetryRequest::Ordinary(request))?;
         assert_eq!(source.query_count(), 0, "source construction must remain lazy");
         Ok(source)
     }
@@ -547,7 +555,7 @@ impl SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for ObservedFac
     }
 
     async fn open(&self, request: &CollectionRequest) -> Result<Box<dyn TelemetrySource>> {
-        let inner = self.provider.telemetry_source(request)?;
+        let inner = self.provider.telemetry_source(culprit_core::TelemetryRequest::Ordinary(request))?;
         assert_eq!(inner.query_count(), 0);
         Ok(Box::new(ObservedSource {
             inner,

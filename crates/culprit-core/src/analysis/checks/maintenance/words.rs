@@ -3,10 +3,14 @@
 
 use super::CHECKS;
 use crate::SnapshotDraft as Snapshot;
+use crate::TableStorage;
 use crate::analysis::checks::pressure::words::pin;
 use crate::analysis::waits::snapshot_with;
-use crate::operations::FreezeAge;
-use crate::{CleanupHolder, OpenTransaction, Setting, StatisticsInfo, TableStorage};
+use culprit_model::{
+    catalog::{Setting, StatisticsInfo},
+    resources::{CleanupHolder, OpenTransaction},
+};
+use culprit_postgres_knowledge::maintenance::FreezeAge;
 
 fn set(s: &mut Snapshot, name: &str, value: &str) {
     s.settings.retain(|x| x.name != name);
@@ -32,7 +36,7 @@ fn session(behind: f64) -> OpenTransaction {
     OpenTransaction {
         session: "4242".into(),
         seconds: 7200.0,
-        activity: crate::TransactionActivity::IdleInTransaction,
+        activity: culprit_model::resources::TransactionActivity::IdleInTransaction,
         state: Some("idle in transaction".into()),
         holder: CleanupHolder::Session,
         xid_age: Some(behind),
@@ -56,7 +60,7 @@ fn every_maintenance_check_describes_itself() {
 
 fn said_slot(id: &str, snapshot: &Snapshot) -> String {
     let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
-    let access = crate::EngineAccess::admitted(roster.require(&snapshot.server.engine).unwrap());
+    let access = culprit_model::engine_access::EngineAccess::admitted(roster.require(&snapshot.server.engine).unwrap());
     let engines = crate::CheckEngines::Admitted(&roster);
     let check = crate::analysis::all().into_iter().find(|check| check.info_in(engines).id == id).unwrap();
     let findings = check.run_in(snapshot, access, engines.plans()).unwrap();
@@ -71,7 +75,7 @@ fn said_slot(id: &str, snapshot: &Snapshot) -> String {
 #[test]
 fn multixact_age_words() {
     let ages = |ages: &[(f64, Option<f64>)]| {
-        let mut s = snapshot_with(crate::engine_ids::POSTGRES);
+        let mut s = snapshot_with(culprit_portable_roster::engine_ids::POSTGRES);
         crate::facts::postgres::set_multixacts(
             &mut s,
             ages.iter()
@@ -97,7 +101,7 @@ fn multixact_age_words() {
 #[test]
 fn xid_age_words() {
     let aged = |age: f64, freeze_max: Option<&str>, t: Option<OpenTransaction>| {
-        let mut s = snapshot_with(crate::engine_ids::POSTGRES);
+        let mut s = snapshot_with(culprit_portable_roster::engine_ids::POSTGRES);
         set(&mut s, "datfrozenxid_age", &format!("{age}"));
         if let Some(m) = freeze_max {
             set(&mut s, "autovacuum_freeze_max_age", m);
@@ -137,7 +141,7 @@ fn registered_freeze_checks_replay_and_preserve_unavailable_evidence() {
     use crate::retained_synthesis::report_parts::{ReportInput, ReportPartsBuilder};
     use crate::synthesis_report::RetainedReportParts;
 
-    let mut snapshot = snapshot_with(crate::engine_ids::POSTGRES);
+    let mut snapshot = snapshot_with(culprit_portable_roster::engine_ids::POSTGRES);
     set(&mut snapshot, "datfrozenxid_age", "1300000000");
     crate::facts::postgres::set_multixacts(
         &mut snapshot,
@@ -172,16 +176,16 @@ fn registered_freeze_checks_replay_and_preserve_unavailable_evidence() {
     assert_eq!(observed, findings(&replay(snapshot.clone())));
 
     snapshot.sources.retain(|source| source.source != crate::source_id::MULTIXACTS);
-    snapshot.sources.push(crate::SourceOutcome {
+    snapshot.sources.push(culprit_model::coverage::SourceOutcome {
         source: culprit_model::SourceId::parse(crate::source_id::MULTIXACTS).expect("a valid source identifier"),
-        state: crate::SourceState::Unavailable,
+        state: culprit_model::coverage::SourceState::Unavailable,
         reason: None,
     });
     crate::facts::postgres::set_multixacts(&mut snapshot, vec![]);
     let denied = replay(snapshot);
     assert_eq!(findings(&denied).len(), 1);
     let status = denied.assessments.iter().find(|assessment| assessment.check == "multixact-age").unwrap().status;
-    assert_eq!(status, crate::CheckStatus::Unavailable);
+    assert_eq!(status, culprit_model::check_evidence::CheckStatus::Unavailable);
 }
 
 #[test]
@@ -189,7 +193,7 @@ fn registered_dead_rows_replay_keeps_the_qualified_holder() {
     use crate::retained_synthesis::report_parts::{ReportInput, ReportPartsBuilder};
     use crate::synthesis_report::RetainedReportParts;
 
-    let mut snapshot = snapshot_with(crate::engine_ids::POSTGRES);
+    let mut snapshot = snapshot_with(culprit_portable_roster::engine_ids::POSTGRES);
     let orders = table(&mut snapshot, "orders");
     orders.dead_rows = Some(1_000_000.0);
     orders.last_vacuum = None;
@@ -223,7 +227,7 @@ fn registered_dead_rows_replay_keeps_the_qualified_holder() {
 #[test]
 fn dead_rows_words() {
     let orders = |last_vacuum: Option<&str>, storage: &[&str]| {
-        let mut s = snapshot_with(crate::engine_ids::POSTGRES);
+        let mut s = snapshot_with(culprit_portable_roster::engine_ids::POSTGRES);
         let t = table(&mut s, "orders");
         t.dead_rows = Some(1_000_000.0);
         t.last_vacuum = last_vacuum.map(str::to_string);
@@ -234,12 +238,12 @@ fn dead_rows_words() {
     };
     let mut held = orders(Some("2026-10-09T11:54:21Z"), &[]);
     holder(&mut held, session(5_000_000.0));
-    let mut scale = snapshot_with(crate::engine_ids::POSTGRES);
+    let mut scale = snapshot_with(culprit_portable_roster::engine_ids::POSTGRES);
     let t = table(&mut scale, "events");
     (t.rows, t.dead_rows) = (Some(6_000_000.0), Some(200_000.0));
     let t = table(&mut scale, "customers");
     (t.rows, t.dead_rows, t.updates, t.deletes) = (Some(5_500_000.0), Some(0.0), Some(300_000.0), Some(0.0));
-    let mut disabled = snapshot_with(crate::engine_ids::POSTGRES);
+    let mut disabled = snapshot_with(culprit_portable_roster::engine_ids::POSTGRES);
     options(table(&mut disabled, "products"), &["autovacuum_enabled=false"]);
     options(table(&mut disabled, "customers"), &["toast.autovacuum_enabled=off"]);
     pin(
@@ -279,7 +283,7 @@ fn stat(table: &str, name: &str, at: Option<&str>, rows: f64, modifications: f64
 #[test]
 fn stale_stats_words() {
     let mssql = |auto: bool, stats: Vec<StatisticsInfo>| {
-        let mut s = snapshot_with(crate::engine_ids::MSSQL);
+        let mut s = snapshot_with(culprit_portable_roster::engine_ids::MSSQL);
         s.statistics = stats;
         if !auto {
             set(&mut s, "is_auto_update_stats_on", "0");
@@ -287,7 +291,7 @@ fn stale_stats_words() {
         said_slot("stale-stats", &s)
     };
     let products = |name: &str, at: Option<&str>, mods: f64| stat("products", name, at, 20_000.0, mods);
-    let mut pg = snapshot_with(crate::engine_ids::POSTGRES);
+    let mut pg = snapshot_with(culprit_portable_roster::engine_ids::POSTGRES);
     let t = table(&mut pg, "orders");
     (t.modifications_since_analyze, t.last_analyze) = (Some(1_500_000.0), Some("2026-10-01T00:00:00Z".into()));
     let t = table(&mut pg, "customers");

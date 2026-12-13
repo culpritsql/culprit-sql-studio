@@ -4,15 +4,15 @@ use super::{
 };
 use crate::analysis::views::commit_pipeline::{facts, invalid, relevant_target};
 use crate::telemetry::TelemetryRecord;
-use crate::telemetry::digest;
 use culprit_model::locate_error;
+use culprit_model::plan::digest;
 use culprit_model::time::ResetMarker;
 use culprit_protocol::TelemetryStream;
 use std::collections::BTreeSet;
 pub(super) fn collect<'a>(
     originals: &'a [Original<'a>],
     report: &mut CommitPipelineReport,
-    owner: crate::ResolvedEngine,
+    owner: culprit_model::ResolvedEngine,
 ) -> Result<Vec<Frame<'a>>> {
     let mut frames = Vec::new();
     for original in originals {

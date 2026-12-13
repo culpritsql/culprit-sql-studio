@@ -1,7 +1,13 @@
 use super::*;
+use crate::capture_fixtures::cleanup::CleanupCase;
 use culprit_core::evidence::EvidenceCapture;
-use culprit_core::evidence::test_support::CleanupCase;
 use culprit_core::source_id;
+use culprit_model::{
+    coverage::{SourceState, StateSourceCoverage},
+    derived_diagnosis::{DerivedAttributionStatus, DerivedContextIssue},
+    t,
+};
+use culprit_protocol::DiagnosticLifecycle;
 
 fn local_resource(
     (mut source, records): (CollectionDescription, Vec<TelemetryRecord>),
@@ -60,7 +66,7 @@ async fn cleanup_originals_project_shared_cleanup_report_to_gold_without_inventi
             t!("view.cleanup.transaction.investigate_snapshot"),
         ),
     ] {
-        let (source, records) = local_resource(test_support::cleanup_evidence(case));
+        let (source, records) = local_resource(crate::capture_fixtures::cleanup::cleanup_evidence(case));
         let basis = retained(source, records, 920_001).await;
         let expected_report = crate::collected_resources::cleanup(&basis).unwrap().report;
         let expected_entry = expected_report
@@ -76,9 +82,9 @@ async fn cleanup_originals_project_shared_cleanup_report_to_gold_without_inventi
         let incident = &output.incidents[0];
         assert_eq!(incident.mechanism.as_deref(), Some(expected_entry.explanation.as_str()));
         assert!(incident.mechanism.as_deref().unwrap().contains(&expected_context), "{case:?}");
-        assert_eq!(incident.developer_action, expected_entry.investigation);
+        assert_eq!(incident.developer_action, expected_entry.investigation.as_str());
         assert!(incident.developer_action.contains(&expected_action), "{case:?}");
-        assert_eq!(incident.verification, expected_entry.verify);
+        assert_eq!(incident.verification, expected_entry.verify.as_str());
         assert!(incident.affected_queries.is_empty());
         assert!(incident.culprit_queries.is_empty());
         assert!(incident.candidate_queries.is_empty());
@@ -92,8 +98,9 @@ async fn cleanup_originals_project_shared_cleanup_report_to_gold_without_inventi
 
 #[tokio::test]
 async fn cleanup_original_retains_sibling_pvs_skip_mechanisms_and_resolved_history_across_recovery() {
-    let (mut source, mut records) = local_resource(test_support::cleanup_evidence(CleanupCase::LocalSnapshotProtector));
-    let (_, mut pvs_records) = test_support::cleanup_evidence(CleanupCase::PersistentVersions);
+    let (mut source, mut records) =
+        local_resource(crate::capture_fixtures::cleanup::cleanup_evidence(CleanupCase::LocalSnapshotProtector));
+    let (_, mut pvs_records) = crate::capture_fixtures::cleanup::cleanup_evidence(CleanupCase::PersistentVersions);
     let pvs_row = pvs_records
         .drain(..)
         .find(|row| {
@@ -148,7 +155,7 @@ async fn cleanup_original_retains_sibling_pvs_skip_mechanisms_and_resolved_histo
     };
 
     let (mut recovered_source, recovered_records) =
-        local_resource(test_support::cleanup_evidence(CleanupCase::LocalRecoveredHorizon));
+        local_resource(crate::capture_fixtures::cleanup::cleanup_evidence(CleanupCase::LocalRecoveredHorizon));
     let SourceObservation::Snapshot {
         snapshot,
         header: Some(SnapshotCaptureHeader::LocalResource { .. }),
@@ -201,7 +208,7 @@ async fn cleanup_original_retains_sibling_pvs_skip_mechanisms_and_resolved_histo
     let missing = project(&[&revisions], vec![DerivedContextIssue::MissingOriginal]).unwrap();
     assert_eq!(missing.incidents[0].entry.lifecycle, DiagnosticLifecycle::Resolved);
     assert!(missing.incidents[0].mechanism.is_none());
-    assert!(missing.incidents[0].entry.reasons.contains(&DerivedContextIssue::MissingOriginal.explanation()));
+    assert!(missing.incidents[0].entry.reasons.contains(&DerivedContextIssue::MissingOriginal.message().into()));
 }
 
 #[tokio::test]
@@ -223,12 +230,13 @@ async fn cleanup_original_combined_with_task_space_followup_retains_cleanup_mech
     assert!(incident.culprit_queries.is_empty());
     assert!(incident.affected_queries.is_empty());
     assert_eq!(incident.attribution_status, DerivedAttributionStatus::CandidatesOnly);
-    assert!(incident.entry.reasons.contains(&t!("view.cleanup.limit.ownership")));
+    assert!(incident.entry.reasons.iter().any(|text| text.as_str() == t!("view.cleanup.limit.ownership")));
 }
 
 #[tokio::test]
 async fn cleanup_original_observation_refuses_non_horizon_record_positions_and_unqualified_local_owners() {
-    let (source, records) = local_resource(test_support::cleanup_evidence(CleanupCase::LocalLoggedGenerator));
+    let (source, records) =
+        local_resource(crate::capture_fixtures::cleanup::cleanup_evidence(CleanupCase::LocalLoggedGenerator));
     let basis = retained(source.clone(), records.clone(), 923_001).await;
     let view = basis.verified_original().unwrap();
     let version_store_position = view
@@ -238,6 +246,8 @@ async fn cleanup_original_observation_refuses_non_horizon_record_positions_and_u
             matches!(&row.row().record, TelemetryRecord::Operational(point) if point.source == source_id::VERSION_STORE)
         })
         .unwrap();
-    assert!(original_observation(&view, version_store_position).is_err());
-    assert!(original_observation(&view, view.records().len()).is_err());
+    assert!(
+        original_observation_in(&view, version_store_position, crate::fixture_admission::fixture_roster()).is_err()
+    );
+    assert!(original_observation_in(&view, view.records().len(), crate::fixture_admission::fixture_roster()).is_err());
 }

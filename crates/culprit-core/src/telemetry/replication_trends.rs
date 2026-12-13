@@ -1,14 +1,12 @@
 //! Compare native queue gauges at two ordered observations. No rate, continuous ownership or query cause is inferred.
 use super::{
-    CollectionDescription, Deserialize, NativeIdentity, NativeReadContext, Serialize, SnapshotCaptureHeader,
-    SnapshotDataset, SourceObservation, TS, TelemetryRecord, TelemetryStream,
+    CollectionDescription, Deserialize, Serialize, SnapshotCaptureHeader, SnapshotDataset, SourceObservation, TS,
+    TelemetryRecord,
 };
+use culprit_model::identity::NativeIdentity;
+use culprit_protocol::{NativeReadContext, TelemetryStream};
 mod channels;
 mod member_history;
-pub use member_history::{
-    ReplicationMemberCondition, ReplicationMemberCounters, ReplicationMemberIdentity, ReplicationMemberInterval,
-    ReplicationMemberReading,
-};
 pub(in crate::telemetry) use member_history::{ReplicationMemberReceipt, member_reading_in_capture};
 mod history;
 mod mysql;
@@ -50,7 +48,7 @@ pub fn replication_trend_context(source: &CollectionDescription) -> Option<Nativ
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 #[ts(export)]
 #[serde(rename_all = "kebab-case")]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub enum ReplicationGauge {
     RetainedWal,
     SenderReplayBytes,
@@ -78,10 +76,10 @@ impl ReplicationGauge {
         later.checked_sub(earlier).is_some_and(|growth| growth >= threshold)
     }
 
-    pub fn verification(self) -> crate::i18n::Message {
+    pub fn verification(self) -> culprit_model::i18n::Message {
         match self {
-            Self::RetainedWal => crate::message!("incident.trend.slot.verify"),
-            Self::SenderReplayBytes => crate::message!("incident.trend.sender.verify"),
+            Self::RetainedWal => culprit_model::message!("incident.trend.slot.verify"),
+            Self::SenderReplayBytes => culprit_model::message!("incident.trend.sender.verify"),
             Self::ChannelLag => mysql::Gauge::ChannelLag.verification(),
             Self::CertificationQueue => mysql::Gauge::CertificationQueue.verification(),
             Self::ApplierQueue => mysql::Gauge::ApplierQueue.verification(),
@@ -90,19 +88,19 @@ impl ReplicationGauge {
         }
     }
 
-    pub fn change(self, subject: &str, before: u64, after: u64) -> crate::i18n::Message {
+    pub fn change(self, subject: &str, before: u64, after: u64) -> culprit_model::i18n::Message {
         match self {
-            Self::RetainedWal => crate::message!(
+            Self::RetainedWal => culprit_model::message!(
                 "incident.trend.slot",
                 name = subject,
-                before = self.format_value(before),
-                after = self.format_value(after)
+                before = self.typed_value(before),
+                after = self.typed_value(after)
             ),
-            Self::SenderReplayBytes => crate::message!(
+            Self::SenderReplayBytes => culprit_model::message!(
                 "incident.trend.sender",
                 name = subject,
-                before = self.format_value(before),
-                after = self.format_value(after)
+                before = self.typed_value(before),
+                after = self.typed_value(after)
             ),
             Self::ChannelLag => mysql::Gauge::ChannelLag.change(subject, before, after),
             Self::CertificationQueue => mysql::Gauge::CertificationQueue.change(subject, before, after),
@@ -112,10 +110,10 @@ impl ReplicationGauge {
         }
     }
 
-    pub fn format_value(self, value: u64) -> String {
+    pub fn typed_value(self, value: u64) -> culprit_model::i18n::MessageValue {
         match self.mysql_gauge() {
-            Some(gauge) => gauge.format_value(value),
-            None => crate::format::bytes(value as f64),
+            Some(gauge) => gauge.typed_value(value),
+            None => culprit_model::i18n::MessageValue::Bytes(value as f64),
         }
     }
 }

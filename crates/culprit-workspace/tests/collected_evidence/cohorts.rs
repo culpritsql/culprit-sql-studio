@@ -1,15 +1,17 @@
 use super::*;
-use culprit_core::evidence::test_support::QueryCohortCase;
-use culprit_core::evidence::test_support::assert_query_cohort_capture;
-use culprit_core::evidence::test_support::query_cohort_evidence;
-use culprit_core::{Actionability, FindingRuntimeVariation, collected_analysis::CollectedQueryAnalysis};
+use crate::capture_fixtures::query_cohorts::QueryCohortCase;
+use crate::capture_fixtures::query_cohorts::assert_query_cohort_capture;
+use crate::capture_fixtures::query_cohorts::query_cohort_evidence;
+use culprit_core::collected_analysis::CollectedQueryAnalysis;
+use culprit_model::finding::{Actionability, FindingRuntimeVariation};
+use culprit_model::{derived_diagnosis::CollectedAnalysisLimit, waits::WaitClass};
 
 async fn analyze_case(case: QueryCohortCase) -> CollectedQueryAnalysis {
     let (source, records) = query_cohort_evidence(case);
     let fixture = Fixture::new(source.clone(), records.clone()).await;
     let capture = fixture.read().await;
     assert_query_cohort_capture(&capture, &source, &records);
-    let analysis = collected_evidence::analyze(&capture, None).unwrap();
+    let analysis = crate::collected_evidence::analyze_capture(&capture, None).unwrap();
     assert_eq!(analysis.context.records.len(), records.len());
     for input in &analysis.analyses[0].query_inputs {
         for measurement in &input.measurements {
@@ -164,7 +166,7 @@ async fn an_unretrieved_runtime_fragment_withholds_the_denominator_instead_of_im
     fixture.remove_first_runtime();
     let capture = fixture.read().await;
     assert!(!capture.is_read_complete());
-    let analysis = collected_evidence::analyze(&capture, None).unwrap();
+    let analysis = crate::collected_evidence::analyze_capture(&capture, None).unwrap();
     assert!(analysis.analyses[0].workload.is_none());
     assert!(
         analysis.analyses[0]
@@ -184,7 +186,7 @@ async fn separate_native_intervals_do_not_append_or_recount_an_earlier_capture()
         history.interval.native_id = interval_id.into();
         let fixture = Fixture::new(source, records).await;
         let capture = fixture.read().await;
-        let analysis = collected_evidence::analyze(&capture, None).unwrap();
+        let analysis = crate::collected_evidence::analyze_capture(&capture, None).unwrap();
         let workload = analysis.analyses[0].workload.as_ref().unwrap();
         assert_eq!((workload.total_executions, workload.total_time_ms), (50.0, 9500.0));
         row_ids.push(

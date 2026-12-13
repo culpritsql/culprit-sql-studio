@@ -1,17 +1,30 @@
 //! Structural canonical bindings, not native acquisition or cost qualification.
-use crate::plan_facts::{RelationalInput, RelationalInputKind, RelationalInputProvenance};
-use crate::telemetry::{
-    CachedStatementContext, CachedStatementIdentity, CurrentExecutionProfileEvidence, DefinitionPayload,
-    ExecutionInputRows, MssqlCurrentExecutionProfilePoint, MssqlCurrentRequestPlan, MssqlExecutionOperator,
-    MssqlExecutionProfiles, MssqlExecutionRelationalInputs, MssqlModuleParameters, MssqlRelationalInputBinding,
-    PayloadUnavailable, StatementOrigin, digest,
+use crate::telemetry::MssqlCurrentExecutionProfilePoint;
+use culprit_model::plan::facts::{RelationalInput, RelationalInputKind, RelationalInputProvenance};
+use culprit_model::{
+    plan::{DefinitionPayload, PayloadUnavailable, digest},
+    workload::StatementOrigin,
 };
-use crate::telemetry::{MssqlExecutionOperators, MssqlExecutionProfilesUnavailable};
+use culprit_mssql::request_work::execution_profile::{MssqlExecutionOperators, MssqlExecutionProfilesUnavailable};
+use culprit_mssql::{
+    plan_cache::{
+        definitions::{MssqlModuleParameters, MssqlRelationalInputBinding},
+        runtime::CachedStatementContext,
+    },
+    request_work::{
+        execution_profile::{
+            CurrentExecutionProfileEvidence, ExecutionInputRows, MssqlExecutionOperator, MssqlExecutionProfiles,
+            MssqlExecutionRelationalInputs,
+        },
+        original::MssqlCurrentRequestPlan,
+    },
+};
+use culprit_mssql_portable::reports::statements::CachedStatementIdentity;
 use culprit_protocol::SourcePartition;
 
 fn bound_point(known: bool) -> MssqlCurrentExecutionProfilePoint {
-    let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MSSQL]).unwrap();
-    let mssql = crate::test_support::engine(&roster, &crate::engine_ids::MSSQL);
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
+    let mssql = crate::test_support::engine(&roster, &culprit_portable_roster::engine_ids::MSSQL);
     let mut point = super::super::tests::point();
     let sql = "SELECT r.id FROM @Rows r";
     let xml = r#"<ShowPlanXML><BatchSequence><Batch><Statements><StmtSimple StatementText="SELECT r.id FROM @Rows r" QueryHash="0x0123456789ABCDEF"><QueryPlan><RelOp NodeId="0" PhysicalOp="Table Scan" LogicalOp="Table Scan" Parallel="false" EstimateRows="1"><TableScan><Object Table="[@Rows]" Alias="[r]"/></TableScan></RelOp></QueryPlan></StmtSimple></Statements></Batch></BatchSequence></ShowPlanXML>"#;
@@ -31,7 +44,7 @@ fn bound_point(known: bool) -> MssqlCurrentExecutionProfilePoint {
         source_text_bytes: Some((sql.len() * 2).to_string()),
         source_text_complete: true,
     });
-    point.statement = crate::telemetry::DefinitionPayload::sql_with_grammar(sql, mssql.grammar());
+    point.statement = culprit_model::plan::DefinitionPayload::sql_with_grammar(sql, mssql.grammar());
     let work = point.work.as_mut().unwrap();
     work.current_plan = MssqlCurrentRequestPlan::Observed {
         observed_from: "2020-01-01T12:00:00.56Z".into(),
@@ -51,7 +64,7 @@ fn bound_point(known: bool) -> MssqlCurrentExecutionProfilePoint {
         nodes: vec![MssqlExecutionOperator {
             node_id: 0,
             parent_node_id: None,
-            kind: crate::NodeKind::Scan,
+            kind: culprit_model::plan::NodeKind::Scan,
             parallel: Some(false),
             inner_join: None,
             hash_build_input: None,
@@ -132,8 +145,8 @@ fn unknown_type_and_unavailable_profiling_preserve_full_input_context_but_missin
 }
 #[test]
 fn original_parent_owner_clock_cache_and_payload_substitution_cannot_reuse_a_positive_type_proof() {
-    let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MSSQL]).unwrap();
-    let mssql = crate::test_support::engine(&roster, &crate::engine_ids::MSSQL);
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
+    let mssql = crate::test_support::engine(&roster, &culprit_portable_roster::engine_ids::MSSQL);
     for defect in
         ["parent", "owner", "clock", "cache", "module", "statement", "plan", "native-hash", "node", "missing-proof"]
     {
@@ -145,7 +158,7 @@ fn original_parent_owner_clock_cache_and_payload_substitution_cannot_reuse_a_pos
             "cache" => point.relational_inputs.as_mut().unwrap().context.identity.plan_generation = "5".into(),
             "module" => point.relational_inputs.as_mut().unwrap().module_parameters.as_mut().unwrap().object_id = 1002,
             "statement" => {
-                point.statement = crate::telemetry::DefinitionPayload::sql_with_grammar(
+                point.statement = culprit_model::plan::DefinitionPayload::sql_with_grammar(
                     "SELECT r.id FROM @Rows r WHERE r.id>0",
                     mssql.grammar(),
                 )

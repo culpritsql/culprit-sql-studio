@@ -1,8 +1,12 @@
 use super::fixture::Fixture;
-use culprit_core::evidence::test_support::session_memory_evidence_cases;
-use culprit_core::{SnapshotDraft as Snapshot, SourceOutcome, SourceState, telemetry::*};
+use crate::capture_fixtures::session_memory::session_memory_evidence_cases;
+use culprit_core::{SnapshotDraft as Snapshot, telemetry::*};
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_evidence::analytical::evidence::EvidenceGapReason;
+use culprit_model::coverage::{SourceOutcome, SourceState};
+use culprit_model::{error_detail::DeliveryProblem, identity::SharedResourceKind};
+use culprit_mysql_knowledge::session_memory::{SessionMemoryObservation, SessionMemorySnapshot};
+use culprit_protocol::{CollectionTarget, TelemetryStream};
 use culprit_workspace::collected_resources;
 
 fn observations(rows: &[TelemetryRecord]) -> Vec<&SessionMemoryObservation> {
@@ -35,7 +39,7 @@ fn scan(source: &CollectionDescription, rows: &[TelemetryRecord]) -> Snapshot {
     let coverage = &native.sources[0];
     scan.sources.retain(|source| source.source.as_str() != coverage.source);
     scan.sources.push(SourceOutcome {
-        source: culprit_core::coverage::SourceId::parse(&coverage.source).expect("a valid source identifier"),
+        source: culprit_model::SourceId::parse(&coverage.source).expect("a valid source identifier"),
         state: coverage.state,
         reason: None,
     });
@@ -98,7 +102,7 @@ async fn native_allocation_and_current_event_clocks_stay_distinct_and_unknown_co
     assert_eq!(unassociated.current_bytes.as_deref(), Some("0"));
     let entry =
         result.report.entries.iter().find(|entry| entry.observation_key == unassociated.key().unwrap()).unwrap();
-    assert!(entry.explanation.contains(&culprit_core::t!("view.session_memory.context.unavailable")));
+    assert!(entry.explanation.contains(&culprit_model::t!("view.session_memory.context.unavailable")));
 }
 
 #[tokio::test]
@@ -136,8 +140,8 @@ async fn conflicting_session_scope_family_and_independent_clock_bounds_are_rejec
         };
         match shape {
             "database-target" => {
-                source.target = culprit_core::DatabaseIdentity::server(
-                    culprit_core::engine_ids::MYSQL,
+                source.target = culprit_model::identity::DatabaseIdentity::server(
+                    culprit_portable_roster::engine_ids::MYSQL,
                     "context-only-other-db",
                     "fixture.invalid",
                     3306,
@@ -172,6 +176,6 @@ async fn conflicting_session_scope_family_and_independent_clock_bounds_are_rejec
         } else {
             DeliveryProblem::UnsupportedSchema
         };
-        assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(problem)), "{shape}");
+        assert_eq!(error.detail, Some(culprit_model::error::ErrorDetail::Delivery(problem)), "{shape}");
     }
 }

@@ -1,6 +1,11 @@
 use super::*;
-use culprit_core::evidence::test_support::ExecutionRelationalCase as Case;
-use culprit_core::evidence::test_support::current_execution_profile_relational_fixture;
+use crate::capture_fixtures::current_execution_profile::relational_work::ExecutionRelationalCase as Case;
+use crate::capture_fixtures::current_execution_profile::relational_work::current_execution_profile_relational_fixture;
+use culprit_model::t;
+use culprit_mssql::request_work::execution_profile::{
+    ExecutionInputRows, ExecutionInputRowsUnavailable, MssqlExecutionProfiles,
+};
+use culprit_protocol::SourcePartition;
 #[test]
 fn serial_tvp_and_table_variable_use_same_execution_counts_with_conditional_action_and_no_cause_verdict() {
     for case in [Case::TableValuedParameter, Case::LocalTableVariable, Case::Spill] {
@@ -10,8 +15,13 @@ fn serial_tvp_and_table_variable_use_same_execution_counts_with_conditional_acti
         assert!(report.evidence.nodes[0].input_rows.as_ref().unwrap().exceeds_estimate());
         assert_eq!(report.investigation, t!("view.execution_profile.input.action"));
         assert_eq!(report.verify, t!("view.execution_profile.input.verify"));
-        assert!(report.limitations.contains(&t!("view.execution_profile.input.causality")));
-        assert!(report.limitations.contains(&t!("view.execution_profile.input.comparison_missing")));
+        assert!(report.limitations.iter().any(|text| text.as_str() == t!("view.execution_profile.input.causality")));
+        assert!(
+            report
+                .limitations
+                .iter()
+                .any(|text| text.as_str() == t!("view.execution_profile.input.comparison_missing"))
+        );
         let spills = report.mechanisms.iter().any(|line| line.contains("spill page writes"));
         assert_eq!(spills, matches!(case, Case::Spill));
     }
@@ -87,7 +97,7 @@ fn lightweight_output_stays_cumulative_and_keeps_native_type_unknown_kind_and_ex
         )));
         assert!(!report.mechanisms.iter().any(|line| line.contains("one observed serial scan")));
         assert_eq!(report.investigation, t!("view.execution_profile.input.action"));
-        assert!(report.limitations.contains(&t!("view.execution_profile.input.causality")));
+        assert!(report.limitations.iter().any(|text| text.as_str() == t!("view.execution_profile.input.causality")));
         if matches!(case, Case::LightweightUnknownKind) {
             assert!(report.mechanisms.iter().any(|line| line.contains("kind is unknown")));
             assert!(!report.mechanisms.iter().any(|line| line.contains("to a table-valued parameter")));

@@ -1,5 +1,6 @@
 use super::*;
-use culprit_core::engine_ids;
+use culprit_model::error::Result;
+use culprit_portable_roster::engine_ids;
 use std::sync::{
     Mutex,
     atomic::{AtomicUsize, Ordering},
@@ -110,7 +111,7 @@ async fn scoped_cloud_services_filter_extension_rows_before_returning_them() {
                         engine,
                         alias: "shop".into(),
                         cloud: Cloud::Azure,
-                        environment: culprit_core::Environment::Development,
+                        environment: culprit_model::Environment::Development,
                         host: "db.example.test".into(),
                         server: "db".into(),
                         database: "shop".into(),
@@ -120,7 +121,7 @@ async fn scoped_cloud_services_filter_extension_rows_before_returning_them() {
                         port: None,
                         user: None,
                         region: None,
-                        auth: culprit_core::AuthKind::PASSWORD,
+                        auth: culprit_model::AuthKind::PASSWORD,
                         saved_as: None,
                         review: None,
                         candidate_id: None,
@@ -174,11 +175,11 @@ impl MetricsProvider for Metrics {
         self.resolves.fetch_add(1, Ordering::SeqCst);
         Ok(serde_json::json!({"opaque":"native-metadata"}))
     }
-    async fn read(&self, metadata: &Value, start: f64, end: f64) -> Result<culprit_core::CloudSignals> {
+    async fn read(&self, metadata: &Value, start: f64, end: f64) -> Result<culprit_model::cloud::CloudSignals> {
         assert_eq!(metadata["opaque"], "native-metadata");
         self.reads.fetch_add(1, Ordering::SeqCst);
-        Ok(culprit_core::CloudSignals {
-            provider: culprit_core::cloud::CloudProvider::Azure,
+        Ok(culprit_model::cloud::CloudSignals {
+            provider: culprit_model::cloud::CloudProvider::Azure,
             service: "fixture".into(),
             resource: "fixture".into(),
             tier: None,

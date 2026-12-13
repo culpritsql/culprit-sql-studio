@@ -1,5 +1,6 @@
 //! Operator-visible qualification state contains no private native scope or approval authority.
-use crate::telemetry::{CaptureIdentity, ReadWorkSummary};
+use crate::telemetry::ReadWorkSummary;
+use culprit_model::CaptureIdentity;
 use serde::Serialize;
 use ts_rs::TS;
 
@@ -12,7 +13,7 @@ pub enum RecipeQualificationState {
     Refused,
 }
 
-pub use culprit_protocol::RecipeQualificationGap;
+use culprit_protocol::RecipeQualificationGap;
 
 #[derive(Clone, Debug, Serialize, TS)]
 #[ts(export)]

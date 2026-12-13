@@ -1,4 +1,11 @@
 use super::*;
+use culprit_model::{
+    error_detail::DeliveryProblem,
+    plan::{DefinitionPayload, PayloadUnavailable, digest},
+    runtime_measurement::{MeasurementValue, RuntimeMetricKey, RuntimeMetricUnit},
+    workload::StatementOrigin,
+};
+use culprit_protocol::TelemetryStream;
 
 const FAMILIES: &[EvidenceFamily] = &[
     EvidenceFamily::QueryDefinitions,
@@ -9,7 +16,7 @@ const FAMILIES: &[EvidenceFamily] = &[
 
 #[tokio::test]
 async fn explicit_native_cohorts_preserve_every_definition_fragment_and_population_boundary() {
-    for (case, source, records) in test_support::query_cohort_evidence_cases() {
+    for (case, source, records) in crate::capture_fixtures::query_cohorts::query_cohort_evidence_cases() {
         let fixture = Fixture::new(source.clone(), records.clone()).await;
         fixture.reply_families(FAMILIES, 1);
         let capture = fixture
@@ -17,7 +24,7 @@ async fn explicit_native_cohorts_preserve_every_definition_fragment_and_populati
             .read_capture(&fixture.range, FAMILIES, EvidenceReadBudget { page_rows: 1, ..budget() }, None)
             .await
             .unwrap();
-        test_support::assert_query_cohort_capture(&capture, &source, &records);
+        crate::capture_fixtures::query_cohorts::assert_query_cohort_capture(&capture, &source, &records);
         assert_eq!(capture.metrics().pages as usize, records.len(), "{case:?}");
         assert!(matches!(*fixture.recovery.fault.lock().unwrap(), Fault::Stall));
     }
@@ -26,7 +33,9 @@ async fn explicit_native_cohorts_preserve_every_definition_fragment_and_populati
 #[tokio::test]
 async fn changing_or_removing_a_native_cohort_cannot_pass_the_original_row_receipt() {
     for family in [EvidenceFamily::QueryRuntime, EvidenceFamily::QueryWaits] {
-        let (source, records) = test_support::query_cohort_evidence(test_support::QueryCohortCase::PlanVariation);
+        let (source, records) = crate::capture_fixtures::query_cohorts::query_cohort_evidence(
+            crate::capture_fixtures::query_cohorts::QueryCohortCase::PlanVariation,
+        );
         let fixture = Fixture::new(source, records).await;
         let schema = fixture.catalog.get(family.stream()).unwrap();
         let column = schema.columns().iter().position(|column| column.name == "NativeCohort").unwrap();
@@ -38,14 +47,14 @@ async fn changing_or_removing_a_native_cohort_cannot_pass_the_original_row_recei
             rows[0][column] = changed;
             fixture.replies(vec![rows]);
             let error = fixture.reader().read_capture(&fixture.range, &[family], budget(), None).await.unwrap_err();
-            assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
+            assert_eq!(error.detail, Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
         }
     }
 }
 
 #[tokio::test]
 async fn native_variant_metadata_round_trips_without_requiring_or_synthesizing_parent_runtime() {
-    let (source, records) = test_support::query_variant_evidence();
+    let (source, records) = crate::capture_fixtures::queries::query_variant_evidence();
     let fixture = Fixture::new(source.clone(), records.clone()).await;
     fixture.reply_families(FAMILIES, 250);
     let captured = fixture.reader().read_capture(&fixture.range, FAMILIES, budget(), None).await.unwrap();
@@ -72,7 +81,7 @@ async fn native_variant_metadata_round_trips_without_requiring_or_synthesizing_p
 
 #[tokio::test]
 async fn changed_variant_parent_dispatcher_or_incarnation_fails_the_original_projection_proof() {
-    let (source, records) = test_support::query_variant_evidence();
+    let (source, records) = crate::capture_fixtures::queries::query_variant_evidence();
     let fixture = Fixture::new(source, records).await;
     let schema = fixture.catalog.get(TelemetryStream::QueryDefinitions).unwrap();
     let column = schema.columns().iter().position(|column| column.name == "QueryVariantFamily").unwrap();
@@ -89,13 +98,13 @@ async fn changed_variant_parent_dispatcher_or_incarnation_fails_the_original_pro
             .read_capture(&fixture.range, &[EvidenceFamily::QueryDefinitions], budget(), None)
             .await
             .unwrap_err();
-        assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
+        assert_eq!(error.detail, Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
     }
 }
 
 #[tokio::test]
 async fn temporary_space_average_or_page_unit_tampering_fails_the_original_committed_proof() {
-    let (source, records) = test_support::query_evidence();
+    let (source, records) = crate::capture_fixtures::queries::query_evidence();
     let fixture = Fixture::new(source, records).await;
     let schema = fixture.catalog.get(TelemetryStream::QueryRuntime).unwrap();
     let column = schema.columns().iter().position(|column| column.name == "Metrics").unwrap();
@@ -110,13 +119,13 @@ async fn temporary_space_average_or_page_unit_tampering_fails_the_original_commi
             .read_capture(&fixture.range, &[EvidenceFamily::QueryRuntime], budget(), None)
             .await
             .unwrap_err();
-        assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
+        assert_eq!(error.detail, Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
     }
 }
 
 #[tokio::test]
 async fn query_reads_preserve_exact_references_outcomes_metrics_scope_and_redacted_text() {
-    let (source, records) = test_support::query_evidence();
+    let (source, records) = crate::capture_fixtures::queries::query_evidence();
     let fixture = Fixture::new(source.clone(), records.clone()).await;
     fixture.reply_families(FAMILIES, 1);
     let result = fixture
@@ -160,7 +169,7 @@ async fn query_reads_preserve_exact_references_outcomes_metrics_scope_and_redact
 
 #[tokio::test]
 async fn missing_query_definition_is_not_replaced_by_identical_sql_from_another_native_context() {
-    let (source, mut records) = test_support::query_evidence();
+    let (source, mut records) = crate::capture_fixtures::queries::query_evidence();
     let TelemetryRecord::QueryDefinition(original) = &records[0] else { panic!() };
     let mut decoy = original.clone();
     decoy.identity.qualifiers.insert("userid".into(), "18".into());
@@ -195,7 +204,7 @@ async fn missing_query_definition_is_not_replaced_by_identical_sql_from_another_
 
 #[tokio::test]
 async fn changed_plan_parent_identity_or_source_scope_fails_against_the_committed_native_closure() {
-    let (source, records) = test_support::query_evidence();
+    let (source, records) = crate::capture_fixtures::queries::query_evidence();
     let fixture = Fixture::new(source, records).await;
     let schema = fixture.catalog.get(TelemetryStream::PlanDefinitions).unwrap();
     for column_name in ["QueryDefinitionId", "NativeIdentity", "ResourceId"] {
@@ -211,13 +220,13 @@ async fn changed_plan_parent_identity_or_source_scope_fails_against_the_committe
         };
         fixture.replies(vec![fixture.rows_for(EvidenceFamily::QueryDefinitions), plans]);
         let error = fixture.reader().read_capture(&fixture.range, FAMILIES, budget(), None).await.unwrap_err();
-        assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
+        assert_eq!(error.detail, Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
     }
 }
 
 #[tokio::test]
 async fn conflicting_sql_with_the_same_definition_id_and_native_hash_is_rejected() {
-    let (source, records) = test_support::query_evidence();
+    let (source, records) = crate::capture_fixtures::queries::query_evidence();
     let fixture = Fixture::new(source, records).await;
     let schema = fixture.catalog.get(TelemetryStream::QueryDefinitions).unwrap();
     let column = schema.columns().iter().position(|column| column.name == "DefinitionPayloads").unwrap();
@@ -231,13 +240,13 @@ async fn conflicting_sql_with_the_same_definition_id_and_native_hash_is_rejected
     queries.push(conflict);
     fixture.replies(vec![queries]);
     let error = fixture.reader().read_capture(&fixture.range, FAMILIES, budget(), None).await.unwrap_err();
-    assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
+    assert_eq!(error.detail, Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
 }
 
 #[tokio::test]
 async fn truncated_sql_and_plan_payloads_remain_explicit_recovery_gaps_with_references_intact() {
     for large_sql in [true, false] {
-        let (source, mut records) = test_support::query_evidence();
+        let (source, mut records) = crate::capture_fixtures::queries::query_evidence();
         let id = source.target.engine();
         let owner = culprit_portable_roster::builtin_subset(std::slice::from_ref(&id)).unwrap().require(&id).unwrap();
         let (record, stream) = if large_sql {
@@ -255,9 +264,10 @@ async fn truncated_sql_and_plan_payloads_remain_explicit_recovery_gaps_with_refe
             );
             (1, TelemetryStream::PlanDefinitions)
         };
-        let expected_id = ExportedRecord::new(&source, &test_support::fixture().0.capture, records[record].clone())
-            .unwrap()
-            .record_id;
+        let expected_id =
+            ExportedRecord::new(&source, &crate::capture_fixtures::fixture().0.capture, records[record].clone())
+                .unwrap()
+                .record_id;
         let fixture = Fixture::new(source, records).await;
         fixture.reply_families(FAMILIES, 250);
         let result = fixture.reader().read_capture(&fixture.range, FAMILIES, budget(), None).await.unwrap();
@@ -272,7 +282,7 @@ async fn truncated_sql_and_plan_payloads_remain_explicit_recovery_gaps_with_refe
 
 #[tokio::test]
 async fn native_unavailable_payloads_are_preserved_as_source_facts_without_inventing_read_gaps() {
-    let (source, mut records) = test_support::query_evidence();
+    let (source, mut records) = crate::capture_fixtures::queries::query_evidence();
     let TelemetryRecord::QueryDefinition(query) = &mut records[0] else { panic!() };
     query.sql = DefinitionPayload::Unavailable { reason: PayloadUnavailable::Restricted };
     query.origin = StatementOrigin::CulpritMonitoring;
@@ -300,7 +310,7 @@ async fn native_unavailable_payloads_are_preserved_as_source_facts_without_inven
 
 #[tokio::test]
 async fn verified_timestamp_rounding_never_becomes_an_exact_runtime_measurement() {
-    let (source, mut records) = test_support::query_evidence();
+    let (source, mut records) = crate::capture_fixtures::queries::query_evidence();
     let TelemetryRecord::QueryRuntime(runtime) = &mut records[2] else { panic!() };
     runtime.first_execution_at = Some("2020-01-01T06:00:00.123456001Z".into());
     let fixture = Fixture::new(source, records).await;
@@ -314,7 +324,7 @@ async fn verified_timestamp_rounding_never_becomes_an_exact_runtime_measurement(
 
 #[tokio::test]
 async fn all_declared_families_are_admitted_and_absent_families_remain_explicit() {
-    let (source, records) = test_support::query_evidence();
+    let (source, records) = crate::capture_fixtures::queries::query_evidence();
     let fixture = Fixture::new(source, records).await;
     fixture.reply_families(EvidenceFamily::ALL, 250);
     let result = fixture.reader().read_capture(&fixture.range, EvidenceFamily::ALL, budget(), None).await.unwrap();
@@ -332,7 +342,7 @@ async fn all_declared_families_are_admitted_and_absent_families_remain_explicit(
 
 #[tokio::test]
 async fn changed_wait_last_deviation_or_native_descriptions_cannot_pass_the_original_projection_receipt() {
-    let (source, records) = test_support::query_wait_fragment_evidence();
+    let (source, records) = crate::capture_fixtures::queries::query_wait_fragment_evidence();
     let fixture = Fixture::new(source, records).await;
     let schema = fixture.catalog.get(TelemetryStream::QueryWaits).unwrap();
     let original = fixture.rows_for(EvidenceFamily::QueryWaits);
@@ -351,14 +361,18 @@ async fn changed_wait_last_deviation_or_native_descriptions_cannot_pass_the_orig
             .read_capture(&fixture.range, &[EvidenceFamily::QueryWaits], budget(), None)
             .await
             .unwrap_err();
-        assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Integrity)), "{name}");
+        assert_eq!(
+            error.detail,
+            Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Integrity)),
+            "{name}"
+        );
     }
 }
 
 #[tokio::test]
 async fn nullable_runtime_means_keep_exact_bigint_endpoints_counts_and_native_read_operation_units() {
     for missing in [false, true] {
-        let (source, records) = test_support::query_runtime_fragment_evidence(missing);
+        let (source, records) = crate::capture_fixtures::queries::query_runtime_fragment_evidence(missing);
         let expected =
             records.iter().filter(|row| matches!(row, TelemetryRecord::QueryRuntime(_))).cloned().collect::<Vec<_>>();
         let fixture = Fixture::new(source.clone(), records).await;
@@ -395,6 +409,6 @@ async fn nullable_runtime_means_keep_exact_bigint_endpoints_counts_and_native_re
             .read_capture(&fixture.range, &[EvidenceFamily::QueryRuntime], EvidenceReadBudget::default(), None)
             .await
             .unwrap_err();
-        assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
+        assert_eq!(error.detail, Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
     }
 }

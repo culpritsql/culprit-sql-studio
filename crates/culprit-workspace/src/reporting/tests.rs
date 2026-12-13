@@ -1,11 +1,12 @@
 use super::*;
-#[cfg(test)]
-use culprit_core::engine_ids;
 use culprit_core::telemetry::DatabaseIdentityExt;
-use culprit_core::{SnapshotOptions, telemetry::NativeIdentity};
+use culprit_model::{EngineRefusal, Roster, error::Error, t};
+use culprit_model::{identity::NativeIdentity, snapshot_options::SnapshotOptions};
+#[cfg(test)]
+use culprit_portable_roster::engine_ids;
 use std::path::{Path, PathBuf};
 
-fn fixture_scope(snapshot: &Snapshot) -> (culprit_core::ResolvedEngine, &'static Roster) {
+fn fixture_scope(snapshot: &Snapshot) -> (culprit_model::ResolvedEngine, &'static Roster) {
     let roster = crate::fixture_admission::fixture_roster();
     (roster.require(&snapshot.server.engine).unwrap(), roster)
 }
@@ -13,26 +14,25 @@ fn fixture_scope(snapshot: &Snapshot) -> (culprit_core::ResolvedEngine, &'static
 fn detached_digest_input(path: &Path) -> analysis::Input {
     let mut input = reports::load_analysis_input(path).unwrap();
     let (owner, roster) = fixture_scope(&input.snapshot);
-    reports::rebase_on_scans_in(path.parent().unwrap(), &mut input.snapshot, roster, owner);
+    reports::rebase_on_scans_in(path.parent().unwrap(), &mut input.snapshot, roster, owner).unwrap();
     // A file has no authority to supply stamps to a keyless test service.
     input.detach_redaction_tokens();
     input
 }
 
-fn fixture_shared(input: analysis::Input) -> Report {
+fn fixture_source(input: analysis::Input) -> Report {
     let (owner, roster) = fixture_scope(&input.snapshot);
-    analysis::shared_in(input, &[], roster, owner).unwrap()
+    analysis::digest_source(input, &[], roster, owner).unwrap()
 }
 
 fn fixture_digest(report: &Report, previous: Option<&Report>, top: usize, top_queries: usize) -> culprit_core::Digest {
     let (owner, roster) = fixture_scope(&report.snapshot);
     let (engine, plans) = scope(owner, roster);
-    culprit_core::analysis::digest_in(report, previous, top, top_queries, engine, plans).unwrap()
-}
-
-fn fixture_digest_details(report: &Report, digest: culprit_core::Digest) -> culprit_core::Digest {
-    let (owner, roster) = fixture_scope(&report.snapshot);
-    with_details_in(report, digest, roster, owner, None, None).unwrap()
+    let source = resolve_report(report, roster).unwrap();
+    let view = digest_view(&source).unwrap();
+    let prior = previous.map(|p| digest_view(&resolve_report(p, roster).unwrap()).unwrap());
+    let digest = view.digest(prior.as_ref(), top, top_queries, engine, plans).unwrap();
+    with_details_in(&source, &view, digest, previous).unwrap()
 }
 
 fn save(paths: &Paths, at: &str, population: Option<NativeIdentity>) -> (PathBuf, Report) {
@@ -44,12 +44,21 @@ fn save(paths: &Paths, at: &str, population: Option<NativeIdentity>) -> (PathBuf
         Some(SnapshotOptions { workload_population: population.clone(), ..SnapshotOptions::default() });
     report.snapshot.workload.as_mut().unwrap().population = population;
     let ingress =
-        crate::redaction_ingress::RedactionIngress::from_test_secret(&culprit_core::Secret::new("7".repeat(64)))
+        crate::redaction_ingress::RedactionIngress::from_test_secret(&culprit_model::Secret::new("7".repeat(64)))
             .unwrap();
     crate::redaction_ingress::stamp_snapshot_with(&mut report.snapshot, &ingress);
     let directory = paths.reports_dir("shop");
     reports::save(&directory, &report).unwrap();
     (directory.join(format!("{}.json", report.snapshot.id)), report)
+}
+
+fn report_reader<'a>(
+    paths: &'a Paths,
+    store: &'a crate::store::Store,
+    roster: &'a Arc<Roster>,
+    secrets: Option<&'a Arc<dyn crate::secrets::SecretStore>>,
+) -> Reports<'a> {
+    Reports { blocking: Default::default(), paths, store, roster, checks: &[], secrets }
 }
 
 fn paths(home: &Path) -> Paths {
@@ -73,9 +82,11 @@ fn default_digest_keeps_its_anchor_and_baseline_across_interleaved_selected_scan
     save(&paths, "2026-11-01T13:00:00Z", Some(NativeIdentity::new("18")));
     let store = crate::store::Store::new(&paths);
     let roster = Arc::new(culprit_portable_roster::builtin_roster());
-    let service = Reports { paths: &paths, store: &store, roster: &roster, checks: &[], secrets: Some(&secrets) };
-    let latest = service.latest_report("shop", None).unwrap().unwrap();
-    let digest = service.digest(Some("shop"), None, None, 5, 5).unwrap();
+    let service = report_reader(&paths, &store, &roster, Some(&secrets));
+    let latest = service.latest("shop", Default::default()).unwrap().unwrap();
+    let digest = service
+        .digest(crate::DigestOptions { name: Some("shop"), report: None, since: None, top: 5, top_queries: 5 })
+        .unwrap();
     assert_eq!(latest.snapshot.taken_at, "2026-11-01T12:00:00Z");
     assert_eq!(digest.taken_at, latest.snapshot.taken_at);
     assert_eq!(digest.since.unwrap().taken_at, "2026-11-01T10:00:00Z");
@@ -90,11 +101,15 @@ fn selected_reports_need_an_explicit_file_when_no_default_digest_exists() {
     let (path, mut report) = save(&paths, "2026-11-01T11:00:00Z", Some(NativeIdentity::new("7")));
     let store = crate::store::Store::new(&paths);
     let roster = Arc::new(culprit_portable_roster::builtin_roster());
-    let service = Reports { paths: &paths, store: &store, roster: &roster, checks: &[], secrets: Some(&secrets) };
-    assert!(service.latest_report("shop", None).unwrap().is_none());
-    let error = service.digest(Some("shop"), None, None, 5, 5).unwrap_err();
-    assert_eq!(error.code, culprit_core::ErrorCode::NotFound);
-    let explicit = service.digest(Some("shop"), Some(&path), None, 5, 5).unwrap();
+    let service = report_reader(&paths, &store, &roster, Some(&secrets));
+    assert!(service.latest("shop", Default::default()).unwrap().is_none());
+    let error = service
+        .digest(crate::DigestOptions { name: Some("shop"), report: None, since: None, top: 5, top_queries: 5 })
+        .unwrap_err();
+    assert_eq!(error.code, culprit_model::error::ErrorCode::NotFound);
+    let explicit = service
+        .digest(crate::DigestOptions { name: Some("shop"), report: Some(&path), since: None, top: 5, top_queries: 5 })
+        .unwrap();
     assert_eq!(explicit.taken_at, report.snapshot.taken_at);
     // The test file carries a deliberately unrelated key. Derive the expected selector from this
     // workspace and directory, independently of any identity metadata supplied by the file.
@@ -116,13 +131,21 @@ fn malformed_current_digest_input_wins_over_a_missing_baseline() {
     let paths = paths(home.path());
     let store = crate::store::Store::new(&paths);
     let roster = Arc::new(culprit_portable_roster::builtin_roster());
-    let service = Reports { paths: &paths, store: &store, roster: &roster, checks: &[], secrets: None };
+    let service = report_reader(&paths, &store, &roster, None);
     let malformed = home.path().join("bad.json");
     let missing = home.path().join("missing.json");
     std::fs::write(&malformed, "{").unwrap();
 
     let expected = reports::load_analysis_input(&malformed).err().unwrap();
-    let actual = service.digest(None, Some(&malformed), Some(&missing), 5, 5).unwrap_err();
+    let actual = service
+        .digest(crate::DigestOptions {
+            name: None,
+            report: Some(&malformed),
+            since: Some(&missing),
+            top: 5,
+            top_queries: 5,
+        })
+        .unwrap_err();
     assert_eq!((actual.code, actual.message, actual.hint), (expected.code, expected.message, expected.hint));
 }
 
@@ -133,14 +156,22 @@ fn explicit_baseline_decode_wins_over_the_excluded_digest_owner() {
     let (path, _) = save(&paths, "2026-11-01T10:00:00Z", None);
     let store = crate::store::Store::new(&paths);
     let roster = Arc::new(culprit_portable_roster::builtin_subset(&[]).unwrap());
-    let service = Reports { paths: &paths, store: &store, roster: &roster, checks: &[], secrets: None };
+    let service = report_reader(&paths, &store, &roster, None);
     let missing = home.path().join("missing.json");
     let malformed = home.path().join("bad.json");
     std::fs::write(&malformed, "{").unwrap();
 
     for since in [&missing, &malformed] {
         let expected = read_digest(since).unwrap_err();
-        let actual = service.digest(None, Some(&path), Some(since), 5, 5).unwrap_err();
+        let actual = service
+            .digest(crate::DigestOptions {
+                name: None,
+                report: Some(&path),
+                since: Some(since),
+                top: 5,
+                top_queries: 5,
+            })
+            .unwrap_err();
         assert_eq!((actual.code, actual.message, actual.hint), (expected.code, expected.message, expected.hint));
     }
 }
@@ -152,16 +183,29 @@ fn public_digest_replays_only_scoped_selectors_and_never_renders_imported_fields
     let secrets = digest_secrets(&paths);
     let store = crate::store::Store::new(&paths);
     let roster = Arc::new(culprit_portable_roster::builtin_roster());
-    let service = Reports { paths: &paths, store: &store, roster: &roster, checks: &[], secrets: Some(&secrets) };
+    let service = report_reader(&paths, &store, &roster, Some(&secrets));
     let scan = home.path().join("scan.json");
     std::fs::write(&scan, include_bytes!("../../../../fixtures/pg-demo.report.json")).unwrap();
     let prior = home.path().join("previous-digest.json");
-    let current = service.digest_json(None, Some(&scan), None, 100, 5).unwrap();
+    let current = service
+        .digest_json(crate::DigestOptions { name: None, report: Some(&scan), since: None, top: 100, top_queries: 5 })
+        .unwrap();
     let compare = |baseline: &serde_json::Value| {
         std::fs::write(&prior, serde_json::to_vec(baseline).unwrap()).unwrap();
-        service.digest_json(None, Some(&scan), Some(&prior), 100, 5)
+        service.digest_json(crate::DigestOptions {
+            name: None,
+            report: Some(&scan),
+            since: Some(&prior),
+            top: 100,
+            top_queries: 5,
+        })
     };
-    let wire = serde_json::to_value(service.digest(None, Some(&scan), None, 100, 5).unwrap()).unwrap();
+    let wire = serde_json::to_value(
+        service
+            .digest(crate::DigestOptions { name: None, report: Some(&scan), since: None, top: 100, top_queries: 5 })
+            .unwrap(),
+    )
+    .unwrap();
     assert!(wire["top"].as_array().unwrap().iter().any(|row| row["detail"]["fix"]["sql"].is_object()));
     assert!(current["top"].as_array().unwrap().iter().any(|row| row["detail"]["fix"]["sql"].is_string()));
     // A counter source cannot compare an observation to itself. Replay both forms of the
@@ -172,7 +216,9 @@ fn public_digest_replays_only_scoped_selectors_and_never_renders_imported_fields
     next.id = observed.format("%Y%m%dT%H%M%SZ").to_string();
     next.taken_at = observed.to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
     std::fs::write(&scan, serde_json::to_vec(&next).unwrap()).unwrap();
-    let expected = service.digest_json(None, Some(&scan), None, 100, 5).unwrap();
+    let expected = service
+        .digest_json(crate::DigestOptions { name: None, report: Some(&scan), since: None, top: 100, top_queries: 5 })
+        .unwrap();
     for prior in [&current, &wire] {
         let replay = compare(prior).unwrap();
         assert_eq!(replay["since"]["taken_at"], current["taken_at"]);
@@ -221,8 +267,10 @@ fn digest_masks_database_qualifiers_and_keeps_each_index_and_query_link() {
     let path = home.path().join("mysql.json");
     std::fs::write(&path, include_bytes!("../../../../fixtures/mysql-demo.json")).unwrap();
     for key in [None, Some(&secrets)] {
-        let service = Reports { paths: &paths, store: &store, roster: &roster, checks: &[], secrets: key };
-        let digest = service.digest(None, Some(&path), None, 100, 20).unwrap();
+        let service = report_reader(&paths, &store, &roster, key);
+        let digest = service
+            .digest(crate::DigestOptions { name: None, report: Some(&path), since: None, top: 100, top_queries: 20 })
+            .unwrap();
         let ids = digest.findings.iter().map(|row| row.id.as_str()).collect::<std::collections::BTreeSet<_>>();
         assert_eq!(ids.len(), digest.findings.len());
         assert!(digest.top.iter().all(|row| ids.contains(row.id.as_str())));
@@ -253,22 +301,45 @@ fn digest_comparison_rejects_malformed_evidence_and_unadmitted_owners_without_ec
     let (path, _) = save(&paths, "2026-11-01T10:00:00Z", None);
     let store = crate::store::Store::new(&paths);
     let roster = Arc::new(culprit_portable_roster::builtin_subset(&[engine_ids::MSSQL]).unwrap());
-    let service = Reports { paths: &paths, store: &store, roster: &roster, checks: &[], secrets: None };
+    let service = report_reader(&paths, &store, &roster, None);
     let prior = home.path().join("previous-digest.json");
-    let digest = serde_json::to_value(service.digest(None, Some(&path), None, 100, 5).unwrap()).unwrap();
+    let digest = serde_json::to_value(
+        service
+            .digest(crate::DigestOptions { name: None, report: Some(&path), since: None, top: 100, top_queries: 5 })
+            .unwrap(),
+    )
+    .unwrap();
     assert!(digest["findings"].as_array().unwrap().len() >= 2);
     let marker = "PRIVATE_imported_digest_input";
     for field in ["/taken_at", "/findings/0/id", "/findings/0/severity", "/counts/high", "/identity/engine"] {
         let mut malformed = digest.clone();
         *malformed.pointer_mut(field).unwrap() = marker.into();
         std::fs::write(&prior, serde_json::to_vec(&malformed).unwrap()).unwrap();
-        let err = service.digest(None, Some(&path), Some(&prior), 5, 5).unwrap_err();
+        let err = service
+            .digest(crate::DigestOptions {
+                name: None,
+                report: Some(&path),
+                since: Some(&prior),
+                top: 5,
+                top_queries: 5,
+            })
+            .unwrap_err();
         assert!(!serde_json::to_string(&err).unwrap().contains(marker), "{field}");
     }
     let mut duplicate = digest;
     duplicate["findings"][1]["id"] = duplicate["findings"][0]["id"].clone();
     std::fs::write(&prior, serde_json::to_vec(&duplicate).unwrap()).unwrap();
-    assert!(service.digest(None, Some(&path), Some(&prior), 5, 5).is_err());
+    assert!(
+        service
+            .digest(crate::DigestOptions {
+                name: None,
+                report: Some(&path),
+                since: Some(&prior),
+                top: 5,
+                top_queries: 5
+            })
+            .is_err()
+    );
 }
 
 #[test]
@@ -282,7 +353,7 @@ fn a_mistyped_digest_does_not_repeat_its_text() {
     )
     .unwrap();
     let error = read_digest(&path).unwrap_err();
-    assert_eq!(error.code, culprit_core::ErrorCode::InvalidInput, "{error}");
+    assert_eq!(error.code, culprit_model::error::ErrorCode::InvalidInput, "{error}");
     assert!(!error.message.contains(canary), "{error}");
 }
 
@@ -299,7 +370,7 @@ fn detached_views_do_not_depend_on_other_admitted_engines() {
         let admitted = resolve_report(&report, roster).unwrap();
         serde_json::to_vec(&serde_json::json!({
             "dashboard": crate::dashboard_report_in(&admitted).unwrap(),
-            "waits": crate::explain_waits_in(admitted.snapshot()),
+            "waits": admitted.snapshot().waits(),
             "drift": crate::drift_reports_in(&report, &report, roster).unwrap(),
             "text": crate::reading::text_in(&admitted).unwrap(),
         }))
@@ -315,15 +386,17 @@ fn report_views_and_digest_refuse_an_excluded_owner() {
     let (path, report) = save(&paths, "2026-11-01T10:00:00Z", None);
     let store = crate::store::Store::new(&paths);
     let roster = Arc::new(culprit_portable_roster::builtin_subset(&[]).unwrap());
-    let service = Reports { paths: &paths, store: &store, roster: &roster, checks: &[], secrets: None };
+    let service = report_reader(&paths, &store, &roster, None);
     for error in [
         resolve_report(&report, &roster).err().unwrap(),
-        service.index_advice_for_in(report.clone()).unwrap_err(),
+        service.index_advice_for_report(report.clone()).unwrap_err(),
         crate::reading::open_in(&path, &roster).unwrap_err(),
-        service.digest(None, Some(&path), None, 5, 5).unwrap_err(),
+        service
+            .digest(crate::DigestOptions { name: None, report: Some(&path), since: None, top: 5, top_queries: 5 })
+            .unwrap_err(),
         crate::drift_reports_in(&report, &report, &roster).unwrap_err(),
     ] {
-        assert_eq!(error.code, culprit_core::ErrorCode::InvalidInput);
+        assert_eq!(error.code, culprit_model::error::ErrorCode::InvalidInput);
         assert_eq!(error.message, "Can't tell which database engine this is");
         assert_eq!(error.hint.as_deref(), Some("mssql"));
     }
@@ -352,10 +425,12 @@ fn report_admission_checks_a_nested_plans_own_engine() {
     report.snapshot.workload.as_mut().unwrap().queries[0].plan = Some(plan);
     let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
     let error = resolve_report(&report, &roster).err().unwrap();
-    assert_eq!(error.code, culprit_core::ErrorCode::InvalidInput);
+    assert_eq!(error.code, culprit_model::error::ErrorCode::InvalidInput);
     assert_eq!(error.message, "Can't tell which database engine this is");
     assert_eq!(error.hint.as_deref(), Some("postgres"));
 }
+
+mod projection;
 
 #[test]
 fn digest_preserves_single_report_redacted_output() {
@@ -364,11 +439,13 @@ fn digest_preserves_single_report_redacted_output() {
     let (path, _) = save(&paths, "2026-11-01T10:00:00Z", None);
     let store = crate::store::Store::new(&paths);
     let roster = Arc::new(culprit_portable_roster::builtin_roster());
-    let service = Reports { paths: &paths, store: &store, roster: &roster, checks: &[], secrets: None };
+    let service = report_reader(&paths, &store, &roster, None);
     let input = detached_digest_input(&path);
-    let expected_report = fixture_shared(input);
-    let expected = fixture_digest_details(&expected_report, fixture_digest(&expected_report, None, 5, 5));
-    let scoped = service.digest(None, Some(&path), None, 5, 5).unwrap();
+    let expected_report = fixture_source(input);
+    let expected = fixture_digest(&expected_report, None, 5, 5);
+    let scoped = service
+        .digest(crate::DigestOptions { name: None, report: Some(&path), since: None, top: 5, top_queries: 5 })
+        .unwrap();
     assert_eq!(serde_json::to_string(&scoped).unwrap(), serde_json::to_string(&expected).unwrap());
 }
 
@@ -376,10 +453,10 @@ fn digest_preserves_single_report_redacted_output() {
 fn digest_preserves_plan_owner_priority_after_structural_preflight() {
     use culprit_core::{
         Observation, ObservationBody,
-        engines::lookup_observer::observe_policy,
         facts::{EngineFact, PostgresFact},
-        operations::FreezeAge,
     };
+    use culprit_model::lookup_observer::observe_policy;
+    use culprit_postgres_knowledge::maintenance::FreezeAge;
 
     let home = tempfile::tempdir().unwrap();
     let paths = paths(home.path());
@@ -400,17 +477,17 @@ fn digest_preserves_plan_owner_priority_after_structural_preflight() {
     let sqlite = Arc::new(culprit_portable_roster::builtin_subset(&[engine_ids::SQLITE]).unwrap());
     let full = Arc::new(culprit_portable_roster::builtin_roster());
     let digest = |roster| {
-        Reports { paths: &paths, store: &store, roster, checks: &[], secrets: None }.digest(
-            None,
-            Some(&path),
-            None,
-            5,
-            5,
-        )
+        report_reader(&paths, &store, roster, None).digest(crate::DigestOptions {
+            name: None,
+            report: Some(&path),
+            since: None,
+            top: 5,
+            top_queries: 5,
+        })
     };
     std::fs::write(&path, serde_json::to_vec(&snapshot).unwrap()).unwrap();
     let error = digest(&sqlite).unwrap_err();
-    assert_eq!(error.code, culprit_core::ErrorCode::InvalidInput);
+    assert_eq!(error.code, culprit_model::error::ErrorCode::InvalidInput);
     assert_eq!(error.message, "Can't tell which database engine this is");
     assert_eq!(error.hint.as_deref(), Some("mysql"));
     assert_eq!(digest(&full).unwrap().taken_at, snapshot.taken_at);
@@ -420,7 +497,7 @@ fn digest_preserves_plan_owner_priority_after_structural_preflight() {
     std::fs::write(&path, serde_json::to_vec(&snapshot).unwrap()).unwrap();
     for roster in [&sqlite, &full] {
         let (error, lookups, native, profiles) = observe_policy(|| digest(roster).unwrap_err());
-        assert_eq!(error.code, culprit_core::ErrorCode::InvalidInput);
+        assert_eq!(error.code, culprit_model::error::ErrorCode::InvalidInput);
         assert_eq!(error.message, "The telemetry source returned missing, invalid or unsupported fields.");
         assert_eq!(error.hint, None);
         assert_eq!((lookups, native, profiles), (0, 0, 0));
@@ -435,28 +512,27 @@ fn digest_with_a_prior_report_or_digest_preserves_details_and_plan_wording() {
     let (path, _) = save(&paths, "2026-11-01T11:00:00Z", None);
     let store = crate::store::Store::new(&paths);
     let roster = Arc::new(culprit_portable_roster::builtin_roster());
-    let service = Reports { paths: &paths, store: &store, roster: &roster, checks: &[], secrets: None };
-    let prior = fixture_shared(detached_digest_input(&prior_path));
+    let service = report_reader(&paths, &store, &roster, None);
+    let prior = fixture_source(detached_digest_input(&prior_path));
     let top = 100;
     let top_queries = 5;
 
-    let input = detached_digest_input(&path);
-    let mut redacted =
-        culprit_core::redact::redact_snapshot_in(&crate::fixture_admission::admit_snapshot(&input.snapshot)).unwrap();
-    redacted.escalations_before = prior
+    let mut input = detached_digest_input(&path);
+    input.snapshot.escalations_before = prior
         .snapshot
-        .report_comparison(&redacted)
+        .report_comparison(&input.snapshot)
         .allows_comparison()
-        .then(|| culprit_core::EscalationBaseline::from_scan(&prior.snapshot, &redacted))
+        .then(|| culprit_core::EscalationBaseline::from_scan(&prior.snapshot, &input.snapshot))
         .flatten();
-    if redacted.evictions_before.is_none() {
-        redacted.evictions_before =
-            culprit_core::CountBaseline::from_setting(&prior.snapshot, &redacted, trends::EVICTIONS_SETTING);
+    if input.snapshot.evictions_before.is_none() {
+        input.snapshot.evictions_before =
+            culprit_core::analysis::history::eviction_comparison(&prior.snapshot, &input.snapshot);
     }
-    let (owner, roster) = fixture_scope(&input.snapshot);
-    let report = analysis::admitted_shared(input, redacted, &[], roster, owner).unwrap();
-    let expected = fixture_digest_details(&report, fixture_digest(&report, Some(&prior), top, top_queries));
-    let actual = service.digest(None, Some(&path), Some(&prior_path), top, top_queries).unwrap();
+    let report = fixture_source(input);
+    let expected = fixture_digest(&report, Some(&prior), top, top_queries);
+    let actual = service
+        .digest(crate::DigestOptions { name: None, report: Some(&path), since: Some(&prior_path), top, top_queries })
+        .unwrap();
     assert_eq!(serde_json::to_vec(&actual).unwrap(), serde_json::to_vec(&expected).unwrap());
     assert!(
         actual
@@ -472,13 +548,22 @@ fn digest_with_a_prior_report_or_digest_preserves_details_and_plan_wording() {
     std::fs::write(&prior_digest_path, serde_json::to_vec(&prior_digest).unwrap()).unwrap();
     let mut input = detached_digest_input(&path);
     input.snapshot.escalations_before = None;
-    let report = fixture_shared(input);
+    let report = fixture_source(input);
     let (owner, roster) = fixture_scope(&report.snapshot);
     let (engine, plans) = scope(owner, roster);
-    let expected =
-        culprit_core::analysis::digest_since_in(&report, &prior_digest, top, top_queries, engine, plans).unwrap();
-    let expected = fixture_digest_details(&report, expected);
-    let actual = service.digest(None, Some(&path), Some(&prior_digest_path), top, top_queries).unwrap();
+    let source = resolve_report(&report, roster).unwrap();
+    let view = digest_view(&source).unwrap();
+    let expected = view.since(&prior_digest, top, top_queries, engine, plans).unwrap();
+    let expected = with_details_in(&source, &view, expected, None).unwrap();
+    let actual = service
+        .digest(crate::DigestOptions {
+            name: None,
+            report: Some(&path),
+            since: Some(&prior_digest_path),
+            top,
+            top_queries,
+        })
+        .unwrap();
     assert_eq!(serde_json::to_vec(&actual).unwrap(), serde_json::to_vec(&expected).unwrap());
 }
 
@@ -488,15 +573,15 @@ fn report_selection_never_returns_unadmitted_provenance_after_selecting() {
     let paths = paths(home.path());
     let store = crate::store::Store::new(&paths);
     let roster = Arc::new(culprit_portable_roster::builtin_subset(&[engine_ids::SQLITE]).unwrap());
-    let service = Reports { paths: &paths, store: &store, roster: &roster, checks: &[], secrets: None };
+    let service = report_reader(&paths, &store, &roster, None);
     let mut report: Report =
         serde_json::from_str(include_str!("../../../../fixtures/sqlite-demo.report.json")).unwrap();
-    report.provenance.as_mut().unwrap().baselines.push(culprit_core::BaselineReference {
-        purpose: culprit_core::BaselinePurpose::IndexAge,
-        scan: culprit_core::ScanReference {
+    report.provenance.as_mut().unwrap().baselines.push(culprit_model::identity::BaselineReference {
+        purpose: culprit_model::identity::BaselinePurpose::IndexAge,
+        scan: culprit_model::identity::ScanReference {
             id: Some("previous".into()),
             taken_at: "2026-10-14T21:01:15Z".into(),
-            database: Some(culprit_core::DatabaseIdentity::server(
+            database: Some(culprit_model::identity::DatabaseIdentity::server(
                 engine_ids::MYSQL,
                 "shop",
                 "fixture.invalid",
@@ -529,7 +614,7 @@ fn report_selection_binds_collected_copy_after_the_selection_succeeds() {
     let paths = paths(home.path());
     let store = crate::store::Store::new(&paths);
     let roster = Arc::new(culprit_portable_roster::builtin_roster());
-    let service = Reports { paths: &paths, store: &store, roster: &roster, checks: &[], secrets: None };
+    let service = report_reader(&paths, &store, &roster, None);
     let mut report: Report =
         serde_json::from_str(include_str!("../../../../fixtures/sqlite-demo.report.json")).unwrap();
     let collected: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/mysql-demo.json")).unwrap();
@@ -558,7 +643,7 @@ fn report_selection_binds_collected_copy_after_the_selection_succeeds() {
 
 #[test]
 fn reopen_binds_collected_evidence_to_the_decoded_acquisition_before_resolving_the_engine() {
-    use culprit_core::DatabaseIdentity;
+    use culprit_model::identity::DatabaseIdentity;
 
     let home = tempfile::tempdir().unwrap();
     let paths = paths(home.path());
@@ -566,7 +651,7 @@ fn reopen_binds_collected_evidence_to_the_decoded_acquisition_before_resolving_t
     let roster = Arc::new(culprit_portable_roster::builtin_roster());
     let engine = roster.require(&engine_ids::SQLITE).unwrap();
     let excluded = culprit_portable_roster::builtin_subset(&[engine_ids::MYSQL]).unwrap();
-    let service = Reports { paths: &paths, store: &store, roster: &roster, checks: &[], secrets: None };
+    let service = report_reader(&paths, &store, &roster, None);
     let collected: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/sqlite-demo.json")).unwrap();
     let query = collected.queries()[0].id.clone();
     let mut report = culprit_core::analysis::analyze_admitted(collected.clone(), &[], &roster, engine).unwrap();
@@ -614,8 +699,8 @@ fn reopen_binds_collected_evidence_to_the_decoded_acquisition_before_resolving_t
 }
 
 fn timescale_replay_event() -> (Snapshot, culprit_core::ChangeEvent) {
-    use culprit_core::evidence::test_support::JobExecutionCase;
-    use culprit_core::evidence::test_support::job_execution_evidence;
+    use crate::capture_fixtures::job_executions::JobExecutionCase;
+    use crate::capture_fixtures::job_executions::job_execution_evidence;
     use culprit_core::{facts::EngineFact, telemetry::TelemetryRecord};
 
     let mut snapshot: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/postgres-demo.json")).unwrap();
@@ -640,7 +725,8 @@ fn timescale_replay_event() -> (Snapshot, culprit_core::ChangeEvent) {
 
 #[test]
 fn replay_binds_recorded_job_receipts_to_the_selected_acquisition() {
-    use culprit_core::{JobExecutionIdentity, JobExecutionStatus};
+    use culprit_core::JobExecutionIdentity;
+    use culprit_model::JobExecutionStatus;
 
     let home = tempfile::tempdir().unwrap();
     let paths = paths(home.path());
@@ -654,8 +740,11 @@ fn replay_binds_recorded_job_receipts_to_the_selected_acquisition() {
     report.evidence.as_mut().unwrap().collected = Some(Box::new(snapshot.clone()));
     let directory = paths.reports_dir("shop");
     let path = directory.join(format!("{}.json", report.snapshot.id));
-    let other_target =
-        culprit_core::DatabaseIdentity { incarnation: None, database: "another-database".into(), ..database };
+    let other_target = culprit_model::identity::DatabaseIdentity {
+        incarnation: None,
+        database: "another-database".into(),
+        ..database
+    };
     let expected_error = serde_json::to_value(Error::from(EngineRefusal::InvalidSource)).unwrap();
     let above_nanoseconds = format!("{}1Z", event.at.strip_suffix('Z').unwrap());
     // Chrono alone truncates the extra digit to the genuine instant.
@@ -696,7 +785,7 @@ fn replay_binds_recorded_job_receipts_to_the_selected_acquisition() {
         for roster in [&roster, &narrow] {
             let error = crate::reading::open_in(&path, roster).unwrap_err();
             assert_eq!(serde_json::to_value(error).unwrap(), expected_error, "{field}");
-            let service = Reports { paths: &paths, store: &store, roster, checks: &[], secrets: None };
+            let service = report_reader(&paths, &store, roster, None);
             let error = service
                 .select_from_file(&path, |selection| {
                     assert_eq!(selection.contains_query(&query), Some(true));
@@ -708,8 +797,7 @@ fn replay_binds_recorded_job_receipts_to_the_selected_acquisition() {
     }
 
     let offset = chrono::FixedOffset::east_opt(3600).unwrap();
-    let equivalent =
-        |clock: &str| culprit_core::telemetry::parse_utc_instant(clock).unwrap().with_timezone(&offset).to_rfc3339();
+    let equivalent = |clock: &str| culprit_model::parse_utc_instant(clock).unwrap().with_timezone(&offset).to_rfc3339();
     let evidence = report.evidence.as_mut().unwrap();
     evidence.collected.as_mut().unwrap().taken_at = equivalent(&snapshot.taken_at);
     let mut event = event;
@@ -720,8 +808,8 @@ fn replay_binds_recorded_job_receipts_to_the_selected_acquisition() {
     event.until = event.until.as_deref().map(equivalent);
     evidence.recorded_changes = vec![event.clone()];
 
-    let collector = culprit_core::ComponentVersion::package("fixture-collector", "1", None);
-    let collection = |completed_at| culprit_core::CollectionProvenance {
+    let collector = culprit_model::ComponentVersion::package("fixture-collector", "1", None);
+    let collection = |completed_at| culprit_model::analysis_provenance::CollectionProvenance {
         collector: collector.clone(),
         started_at: equivalent(&snapshot.taken_at),
         completed_at,
@@ -749,8 +837,8 @@ fn replay_binds_recorded_job_receipts_to_the_selected_acquisition() {
         let key = &event.job_execution.as_ref().unwrap().reference.observation_key;
         let run = section.rows.iter().find(|row| row.observation_key == *key).unwrap();
         assert_eq!(
-            culprit_core::telemetry::parse_utc_instant(run.occurred_at.as_ref().unwrap().as_str()).unwrap(),
-            culprit_core::telemetry::parse_utc_instant(&event.at).unwrap(),
+            culprit_model::parse_utc_instant(run.occurred_at.as_ref().unwrap().as_str()).unwrap(),
+            culprit_model::parse_utc_instant(&event.at).unwrap(),
         );
         assert_eq!(reopened.evidence.as_ref().unwrap().recorded_changes, [event.clone()]);
         assert!(reopened.provenance.unwrap().collection.unwrap().completed_at.is_none());
@@ -759,7 +847,8 @@ fn replay_binds_recorded_job_receipts_to_the_selected_acquisition() {
 
 #[test]
 fn replay_refuses_a_native_job_event_with_its_receipt_stripped() {
-    use culprit_core::{ChangeEvent, EventKind, EventSource};
+    use culprit_core::ChangeEvent;
+    use culprit_model::events::{EventKind, EventSource};
 
     let (snapshot, mut event) = timescale_replay_event();
     let mark = ChangeEvent::new(EventKind::Mark, EventSource::Mark, "orders", &event.at, "Fixture mark");
@@ -785,7 +874,7 @@ fn replay_refuses_a_native_job_event_with_its_receipt_stripped() {
 
 #[test]
 fn replay_requires_an_index_age_database_basis_even_after_the_original_file_is_pruned() {
-    use culprit_core::{BaselinePurpose, ScanReference};
+    use culprit_model::identity::{BaselinePurpose, ScanReference};
 
     let home = tempfile::tempdir().unwrap();
     let mut snapshot: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/sqlite-demo.json")).unwrap();
@@ -797,8 +886,13 @@ fn replay_requires_an_index_age_database_basis_even_after_the_original_file_is_p
     let previous_file = home.path().join(format!("{}.json", previous.id));
     let roster = culprit_portable_roster::builtin_roster();
     let engine = roster.require(&engine_ids::SQLITE).unwrap();
-    let baselines =
-        crate::history::date_new_indexes_admitted(home.path(), &mut snapshot, &[], engine, &roster).unwrap();
+    let baselines = culprit_core::analysis::history::date_new_indexes(
+        &reports::SavedHistory::new(home.path(), &roster),
+        &mut snapshot,
+        &[],
+        engine,
+    )
+    .unwrap();
     let baseline = baselines
         .iter()
         .find(|reference| {
@@ -829,15 +923,19 @@ fn replay_requires_an_index_age_database_basis_even_after_the_original_file_is_p
 fn replay_keeps_authentic_collection_history_and_changes_byte_for_byte() {
     let roster = culprit_portable_roster::builtin_subset(&[engine_ids::SQLITE]).unwrap();
     let engine = roster.require(&engine_ids::SQLITE).unwrap();
-    use culprit_core::{BaselinePurpose, BaselineReference, ChangeEvent, EventKind, EventSource, ScanReference};
+    use culprit_core::ChangeEvent;
+    use culprit_model::{
+        events::{EventKind, EventSource},
+        identity::{BaselinePurpose, BaselineReference, ScanReference},
+    };
 
     let home = tempfile::tempdir().unwrap();
     let directory = home.path();
     let collected: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/sqlite-demo.json")).unwrap();
     let mut report = culprit_core::analysis::analyze_admitted(collected.clone(), &[], &roster, engine).unwrap();
     let provenance = report.provenance.as_mut().unwrap();
-    provenance.collection = Some(culprit_core::CollectionProvenance {
-        collector: culprit_core::ComponentVersion::package("fixture-collector", "1", None),
+    provenance.collection = Some(culprit_model::analysis_provenance::CollectionProvenance {
+        collector: culprit_model::ComponentVersion::package("fixture-collector", "1", None),
         started_at: collected.taken_at.clone(),
         completed_at: None,
     });
@@ -851,7 +949,7 @@ fn replay_keeps_authentic_collection_history_and_changes_byte_for_byte() {
     let mut superseded = baseline.clone();
     superseded.purpose = BaselinePurpose::WorkloadTrend;
     superseded.scan.database =
-        Some(culprit_core::DatabaseIdentity::server(engine_ids::MYSQL, "shop", "fixture.test", 3306, None));
+        Some(culprit_model::identity::DatabaseIdentity::server(engine_ids::MYSQL, "shop", "fixture.test", 3306, None));
     provenance.baselines.extend([baseline.clone(), superseded.clone()]);
     let change = ChangeEvent::new(EventKind::Table, EventSource::Database, "orders", at, "Fixture table changed");
     let evidence = report.evidence.as_mut().unwrap();
@@ -875,8 +973,8 @@ fn replay_keeps_authentic_collection_history_and_changes_byte_for_byte() {
 }
 
 fn add_mismatched_native_observation(snapshot: &mut Snapshot) {
-    use culprit_core::evidence::test_support::ReadableSecondaryCase;
-    use culprit_core::evidence::test_support::readable_secondary_evidence;
+    use crate::capture_fixtures::readable_secondary_recovery::ReadableSecondaryCase;
+    use crate::capture_fixtures::readable_secondary_recovery::readable_secondary_evidence;
     use culprit_core::{
         ObservationBody,
         facts::{EngineFact, PostgresFact},
@@ -897,8 +995,8 @@ fn add_mismatched_native_observation(snapshot: &mut Snapshot) {
     point.focus.original.session_context = census.observations[0].session_context.clone();
     snapshot.observations.push(observation);
     assert_eq!(
-        culprit_core::OwnerVisitor::walk(snapshot, &mut |_| true),
-        Err(culprit_core::OwnerWalkError::InvalidContext),
+        culprit_model::OwnerVisitor::walk(snapshot, &mut |_| true),
+        Err(culprit_model::OwnerWalkError::InvalidContext),
     );
 }
 
@@ -973,7 +1071,7 @@ fn replay_refuses_malformed_identity_before_roster_exclusion_and_rebase() {
         let expected = serde_json::to_vec(&expected).unwrap();
         let reply = crate::reading::open_in(&path, roster).unwrap_err();
         assert_eq!(serde_json::to_vec(&reply).unwrap(), expected);
-        let service = Reports { paths: &paths, store: &store, roster, checks: &[], secrets: None };
+        let service = report_reader(&paths, &store, roster, None);
         let reply = service.select_from_file::<()>(&path, |_| panic!("selection must not run")).unwrap_err();
         assert_eq!(serde_json::to_vec(&reply).unwrap(), expected);
         assert_eq!(REPLAY_REBASES.with(std::cell::Cell::get), 0);
@@ -1012,24 +1110,26 @@ fn duplicate_saved_id_blocks_named_report_readers_and_history() {
     let (_, report) = save(&paths, "2026-11-01T10:00:00Z", None);
     let store = crate::store::Store::new(&paths);
     let roster = Arc::new(culprit_portable_roster::builtin_roster());
-    let service = Reports { paths: &paths, store: &store, roster: &roster, checks: &[], secrets: None };
+    let service = report_reader(&paths, &store, &roster, None);
     let row = "id = 'shop'\nengine = 'mssql'\nenvironment = 'local'\nhost = 'fixture.invalid'\n";
     let good = format!("[connections.shop]\n{row}");
     let cfg = paths.connections_file();
     std::fs::create_dir_all(&paths.config).unwrap();
     std::fs::write(&cfg, format!("{good}[connections.other]\n{row}")).unwrap();
     let results = [
-        service.latest_report("shop", None).map(drop),
-        service.report_at("shop", &report.snapshot.id).map(drop),
-        service.report_history("shop").map(drop),
+        service.latest("shop", Default::default()).map(drop),
+        service.at("shop", &report.snapshot.id).map(drop),
+        service.history("shop").map(drop),
+        service.directory("shop").map(drop),
     ];
     assert!(
         results
             .into_iter()
-            .all(|result| result.is_err_and(|error| error.code == culprit_core::ErrorCode::InvalidInput))
+            .all(|result| result.is_err_and(|error| error.code == culprit_model::error::ErrorCode::InvalidInput))
     );
     std::fs::write(&cfg, good).unwrap();
-    assert!(service.latest_report("shop", None).unwrap().is_some());
-    assert!(service.report_at("shop", &report.snapshot.id).is_ok());
-    assert_eq!(service.report_history("shop").unwrap().len(), 1);
+    assert!(service.latest("shop", Default::default()).unwrap().is_some());
+    assert!(service.at("shop", &report.snapshot.id).is_ok());
+    assert_eq!(service.history("shop").unwrap().len(), 1);
+    assert_eq!(service.directory("shop").unwrap(), paths.reports_dir("shop"));
 }

@@ -1,14 +1,18 @@
-use super::unavailable;
 use super::{GroupReplicationEvidence, explain};
-use crate::GroupReplicationReport;
-use crate::telemetry::{
-    CollectionDescription, CollectionTarget, MYSQL_GROUP_MEMBERS_SOURCE, MYSQL_GROUP_REPLICATION_SOURCE,
-    MYSQL_GROUP_STATISTICS_SOURCE, MysqlDataset, MysqlGroupMember, MysqlGroupReplicationMetadata,
-    MysqlGroupReplicationPoint, MysqlGroupStatistics, SnapshotDataset, SourceContinuity, SourceObservation,
-    SourcePartition, StateSnapshotDescription, StateSourceCoverage,
-};
+use crate::telemetry::{CollectionDescription, SnapshotDataset, SourceObservation, StateSnapshotDescription};
 use culprit_model::{MeasurementScope, Result, SourceState, format, t};
+use culprit_model::{coverage::StateSourceCoverage, time::SourceContinuity};
+use culprit_mysql_knowledge::replication_reports::group_replication::GroupReplicationReport;
 use culprit_mysql_knowledge::replication_reports::group_replication::MAX_GROUP_REPLICATION_ENTRIES;
+use culprit_mysql_knowledge::replication_reports::group_replication::unavailable;
+use culprit_mysql_knowledge::{
+    capture_dataset::MysqlCaptureDataset as MysqlDataset,
+    group_replication::{
+        MYSQL_GROUP_MEMBERS_SOURCE, MYSQL_GROUP_REPLICATION_SOURCE, MYSQL_GROUP_STATISTICS_SOURCE, MysqlGroupMember,
+        MysqlGroupReplicationMetadata, MysqlGroupReplicationPoint, MysqlGroupStatistics,
+    },
+};
+use culprit_protocol::{CollectionTarget, SourcePartition};
 fn point() -> MysqlGroupReplicationPoint {
     MysqlGroupReplicationPoint::Statistics(Box::new(MysqlGroupStatistics {
         group_id: "group-native".into(),
@@ -161,7 +165,7 @@ fn native_error_unreachable_and_recovery_states_have_exact_meaning_without_chang
         stats.certification_queue = Some("0".into());
         stats.applier_queue = Some("0".into());
         let report = report(&source, &rows, true).unwrap();
-        assert_eq!(report.entries[0].explanation, crate::i18n::t(key, &[]));
+        assert_eq!(report.entries[0].explanation, culprit_model::i18n::t(key, &[]));
         assert_eq!(report.entries[0].groups[0].fields[1].value.as_deref(), Some("0"));
         assert!(report.entries[0].conditions.is_empty());
     }
@@ -181,7 +185,8 @@ fn source_denial_and_missing_body_do_not_lend_other_members_roles_or_create_zero
         };
         snapshot.records = 1;
         let item = snapshot.sources.iter_mut().find(|s| s.source == denied).unwrap();
-        *item = StateSourceCoverage::unavailable(denied.into(), crate::ErrorCode::PermissionDenied, None);
+        *item =
+            StateSourceCoverage::unavailable(denied.into(), culprit_model::error::ErrorCode::PermissionDenied, None);
         let report = report(&source, &rows, true).unwrap();
         assert_eq!(report.sources.iter().find(|s| s.source == denied).unwrap().state, SourceState::Unavailable);
         let entry = &report.entries[0];
@@ -258,7 +263,7 @@ fn qualified_empty_and_unavailable_are_historical_context_and_withdrawal_loses_i
     assert!(empty.entries.is_empty());
     assert!(empty.sources.iter().all(|s| s.state == SourceState::Empty));
     assert!(empty.limitations.contains(&t!("view.group_replication.limit.coverage")));
-    let withdrawn = unavailable(&crate::message!("view.group_replication.sharing_withheld"));
+    let withdrawn = unavailable(&culprit_model::message!("view.group_replication.sharing_withheld"));
     assert!(withdrawn.original.is_none());
     assert_eq!(withdrawn.native_rows, None);
     assert!(withdrawn.entries.is_empty());
@@ -310,7 +315,7 @@ fn incomplete_read_keeps_terminal_native_source_outcomes() {
         snapshot.sources[1] = match expected {
             SourceState::Unavailable => StateSourceCoverage::unavailable(
                 MYSQL_GROUP_STATISTICS_SOURCE.into(),
-                crate::ErrorCode::PermissionDenied,
+                culprit_model::error::ErrorCode::PermissionDenied,
                 None,
             ),
             SourceState::NotApplicable => StateSourceCoverage::not_applicable(MYSQL_GROUP_STATISTICS_SOURCE.into()),

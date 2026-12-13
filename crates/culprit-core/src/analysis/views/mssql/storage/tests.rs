@@ -1,6 +1,10 @@
 use super::{Snapshot, explain, explain_snapshot};
-use crate::{SourceState, telemetry::*};
+use crate::telemetry::*;
+use culprit_model::coverage::SourceState;
+use culprit_model::coverage::StateSourceCoverage;
 use culprit_model::t;
+use culprit_mssql::resources::files::{MssqlDatabaseFile, StorageFileSizeBasis};
+use culprit_protocol::ObservationReadContext;
 pub(crate) fn read() -> StorageRead {
     let fixture: serde_json::Value =
         serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/storage.native.json")))
@@ -8,8 +12,14 @@ pub(crate) fn read() -> StorageRead {
     let space = serde_json::from_value(fixture["space"].clone()).unwrap();
     let file: MssqlDatabaseFile = serde_json::from_value(fixture["file"].clone()).unwrap();
     StorageRead {
-        target: crate::DatabaseIdentity::server(crate::engine_ids::MSSQL, "sample", "fixture.invalid", 1433, None)
-            .into(),
+        target: culprit_model::identity::DatabaseIdentity::server(
+            culprit_portable_roster::engine_ids::MSSQL,
+            "sample",
+            "fixture.invalid",
+            1433,
+            None,
+        )
+        .into(),
         context: ObservationReadContext::Collector {
             observed_from: "2020-01-01T12:00:00Z".into(),
             observed_until: "2020-01-01T12:00:01Z".into(),
@@ -43,7 +53,7 @@ fn exact_quantities_zero_unknown_and_native_size_populations_are_not_summed_or_g
     };
     file.used_pages = None;
     file.native_type = "2".into();
-    file.kind = crate::FileKind::Other;
+    file.kind = culprit_model::FileKind::Other;
     file.type_description = Some("FILESTREAM".into());
     file.size_basis = StorageFileSizeBasis::ContainerUsed;
     let report = explain(&read).unwrap();
@@ -117,7 +127,7 @@ fn a_saved_file_cannot_advertise_a_size_meaning_or_usage_its_native_fields_do_no
         match change {
             "filestream" => {
                 file.native_type = "2".into();
-                file.kind = crate::FileKind::Other;
+                file.kind = culprit_model::FileKind::Other;
                 file.used_pages = None;
             }
             "snapshot" => file.database_is_snapshot = Some(true),

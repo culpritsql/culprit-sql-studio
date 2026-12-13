@@ -1,5 +1,6 @@
 //! Compose native SQL Server resource samples into records for the host.
-use crate::{Observation, ObservationBody, Result};
+use crate::{Observation, ObservationBody};
+use culprit_model::error::Result;
 use culprit_model::resources::FileIoCounters;
 use culprit_mssql::{
     operations::queues::QueueSample,

@@ -1,5 +1,11 @@
 //! Native diagnostic interpretation for authenticated Collector input.
 
+use culprit_model::{
+    error_detail::{CollectionStop, DeliveryProblem},
+    plan::digest,
+};
+use culprit_protocol::{DiagnosticEvidenceRef, collector_fleet::ActivityPolicy};
+
 use crate::telemetry::*;
 use culprit_model::{Result, locate_error};
 use culprit_protocol::collector_diagnostics::{

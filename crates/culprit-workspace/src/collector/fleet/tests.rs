@@ -1,5 +1,7 @@
 use super::*;
 use crate::collector::fleet::{scheduler::Job, test_support::*, work::Checkpoint};
+use culprit_model::{CaptureIdentity, coverage::StateSourceCoverage, error_detail::CollectionStop, plan::digest};
+use culprit_protocol::{CollectionStatus, FleetGap, FleetGapReason, FleetWork, SourceWorkState, TelemetryRange};
 use culprit_read::cancellation::CollectionCancellation;
 mod completion;
 mod remote_receipts;

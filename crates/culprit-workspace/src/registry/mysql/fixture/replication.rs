@@ -1,7 +1,9 @@
 use super::operational::OwnedServer;
 use crate::collector::analytical::test_support::native_capture::{Captured, OwnedCaptures};
 use culprit_core::telemetry::*;
+use culprit_mysql_knowledge::capture_dataset::MysqlCaptureDataset as MysqlDataset;
 use culprit_mysql_provider::native_test_support as support;
+use culprit_protocol::CollectionSubject;
 
 mod galera;
 mod group_replication;

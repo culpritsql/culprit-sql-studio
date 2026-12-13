@@ -115,6 +115,31 @@ pub struct ConnectionProfile {
     pub read_safety: &'static ReadSafetyProfile,
 }
 
+/// The native XML vocabulary is supplied only by its engine. Candidate detection
+/// includes malformed fragments so they cannot fall through to the text redactor.
+pub struct XmlPlanRedaction {
+    pub contains_markup: fn(&str) -> bool,
+    pub redact: fn(&str, &GrammarProfile) -> String,
+    pub is_document: fn(&str) -> bool,
+}
+
+impl XmlPlanRedaction {
+    /// An inert marker for a refused XML plan. This is never an available definition.
+    pub const WITHHELD: &'static str = "<!-- Culprit could not safely redact this XML plan. -->";
+
+    /// A native fragment can be displayable without being evidence of a complete plan.
+    pub fn definition(&self, raw: &str, grammar: &GrammarProfile) -> crate::plan::DefinitionPayload {
+        use crate::plan::{DefinitionPayload, PayloadUnavailable};
+
+        let redacted = (self.redact)(raw, grammar);
+        if (self.is_document)(&redacted) {
+            DefinitionPayload::from_redacted_text(redacted)
+        } else {
+            DefinitionPayload::Unavailable { reason: PayloadUnavailable::RedactionFailed }
+        }
+    }
+}
+
 pub struct PlanProfile {
     /// Whether this qualified operator target belongs to the engine's system catalog.
     pub system_relation: fn(Option<&str>, Option<&str>, &str) -> bool,
@@ -126,7 +151,7 @@ pub struct PlanProfile {
     pub plan_export_flavor_labels: &'static [PlanFlavorLabel],
     pub coverage_wording: PlanCoverageWording,
     pub leading_wildcard_advice: Option<LeadingWildcardAdvice>,
-    pub non_sargable_advice: fn(NonSargableAdviceInput<'_>) -> String,
+    pub non_sargable_advice: fn(NonSargableAdviceInput<'_>) -> crate::i18n::Message,
     pub statistics_advice: Option<StatisticsAdviceFn>,
     pub spill_advice: Option<PlanSpillAdvice>,
     pub query_work: &'static PlanQueryWork,
@@ -156,8 +181,9 @@ pub struct PlanProfile {
     pub redact_database_qualifiers: bool,
     pub preserve_subplan_references: bool,
     pub redact_function_to_two_parts: bool,
-    pub redact_parameter_type_schema: bool,
-    pub redact_xml_plan: bool,
+    /// Native parameter syntax with owner-specific qualifier and size rules.
+    pub redact_parameter_type: Option<fn(&str) -> Option<String>>,
+    pub xml_plan_redaction: Option<&'static XmlPlanRedaction>,
     pub plan_operators: &'static [&'static str],
     pub plan_text_labels: &'static [&'static str],
     pub plan_text_measures: &'static [(&'static str, u8)],
@@ -186,12 +212,12 @@ pub struct PlanProfile {
 /// Advice an owner can give for a leading wildcard on a filtered column.
 #[derive(Clone, Copy)]
 pub struct LeadingWildcardAdvice {
-    pub wording: fn(&str, &str) -> String,
+    pub wording: fn(bool, &str) -> crate::i18n::Message,
     pub index_sql: Option<fn(LeadingWildcardIndexInput<'_>) -> Option<crate::AdviceSql>>,
 }
 
 impl LeadingWildcardAdvice {
-    pub const fn text(wording: fn(&str, &str) -> String) -> Self {
+    pub const fn text(wording: fn(bool, &str) -> crate::i18n::Message) -> Self {
         Self { wording, index_sql: None }
     }
 }
@@ -216,7 +242,7 @@ pub struct NonSargableAdviceInput<'a> {
 }
 
 /// Render statistics advice and any supported maintenance SQL.
-pub type StatisticsAdviceFn = fn(StatisticsAdviceInput<'_>) -> (String, Option<crate::AdviceSql>);
+pub type StatisticsAdviceFn = fn(StatisticsAdviceInput<'_>) -> (crate::i18n::Message, Option<crate::AdviceSql>);
 
 /// An actionable relation and plain predicate columns, already resolved by the plan rule.
 pub struct StatisticsAdviceInput<'a> {
@@ -484,7 +510,8 @@ pub struct ReportingProfile {
     pub session_wait_reports_lock_type: bool,
     pub idle_in_transaction_prevention_advice: TextSpec,
     pub reader_lock_rcsi_advice: Option<TextSpec>,
-    pub blocking_head_kind: fn(&str, bool) -> u8,
+    /// Interpret native session status once for Live, blocking and the dashboard.
+    pub session_activity: fn(&str, bool) -> SessionActivity,
     pub blocking_lock_kind: BlockingLockKind,
     pub is_lock_wait_type: fn(&str) -> bool,
     pub is_reader_lock_wait: fn(&str) -> bool,
@@ -1432,8 +1459,8 @@ impl Profile {
         self.reporting.reader_lock_rcsi_advice.as_ref().map(TextSpec::render)
     }
 
-    pub fn classify_blocking_head_code(&self, state: &str, has_transaction_ms: bool) -> u8 {
-        (self.reporting.blocking_head_kind)(state, has_transaction_ms)
+    pub fn session_activity(&self, state: &str, has_transaction_ms: bool) -> SessionActivity {
+        (self.reporting.session_activity)(state, has_transaction_ms)
     }
 
     pub fn classify_blocking_lock_code(
@@ -1490,11 +1517,11 @@ impl Profile {
     }
 
     pub fn redact_parameter_type_schema(&self) -> bool {
-        self.plan.redact_parameter_type_schema
+        self.plan.redact_parameter_type.is_some()
     }
 
     pub fn redact_xml_plan(&self) -> bool {
-        self.plan.redact_xml_plan
+        self.plan.xml_plan_redaction.is_some()
     }
 
     pub fn character_types_share_fk_text_family(&self) -> bool {
@@ -1638,15 +1665,27 @@ pub fn wait_per_unit(hours: f64, keys: [CatalogKey<'static>; 3], args: &[(&str, 
     i18n::t(key, &all)
 }
 
-/// Primitive classification codes returned by [`ReportingProfile`] blocking hooks.
-///
-/// Using primitive codes keeps [`ReportingProfile`]'s static surface independent of protocol-layer
-/// blocking types while letting each engine own its native state and lock spellings.
-pub mod blocking_codes {
-    pub const HEAD_RUNNING: u8 = 0;
-    pub const HEAD_IDLE: u8 = 1;
-    pub const HEAD_IDLE_IN_TRANSACTION: u8 = 2;
+/// An engine’s activity classification, independent of how its native session state is displayed.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum SessionActivity {
+    Running,
+    Idle,
+    IdleInTransaction,
+}
 
+pub fn default_session_activity(state: &str, has_transaction_ms: bool) -> SessionActivity {
+    let lower = state.to_ascii_lowercase();
+    if lower.contains("idle in transaction") || (lower == "idle" && has_transaction_ms) {
+        SessionActivity::IdleInTransaction
+    } else if lower == "idle" {
+        SessionActivity::Idle
+    } else {
+        SessionActivity::Running
+    }
+}
+
+/// Native lock classification codes keep ReportingProfile independent of protocol-layer lock types.
+pub mod blocking_codes {
     pub const SCOPE_NONE: u8 = 0;
     pub const SCOPE_INSERT_INTENTION: u8 = 1;
     pub const SCOPE_GAP: u8 = 2;
@@ -1669,17 +1708,6 @@ pub mod blocking_codes {
     pub const LOCK_ANY: u8 = 14;
     pub const LOCK_NAMED: u8 = 15;
     pub const LOCK_NAMED_MODE: u8 = 16;
-
-    pub fn default_head_state(state: &str, has_transaction_ms: bool) -> u8 {
-        let lower = state.to_ascii_lowercase();
-        if lower.contains("idle in transaction") || (lower == "idle" && has_transaction_ms) {
-            HEAD_IDLE_IN_TRANSACTION
-        } else if lower == "idle" {
-            HEAD_IDLE
-        } else {
-            HEAD_RUNNING
-        }
-    }
 
     pub fn no_lock_kind(_: Option<&str>, _: Option<&str>, _: Option<&str>) -> Option<(u8, u8, Option<String>)> {
         None

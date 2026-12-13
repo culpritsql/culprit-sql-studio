@@ -18,7 +18,11 @@ fn exact_native_database_namespace_survives_an_endpoint_alias_and_database_renam
     let before = serde_json::to_vec(&read.description).unwrap();
     let current = snapshot.identity.as_mut().unwrap();
     current.database = "native-renamed-database".into();
-    current.location = crate::DatabaseLocation::Server { host: "new-alias.invalid".into(), port: 1444, instance: None };
+    current.location = culprit_model::identity::DatabaseLocation::Server {
+        host: "new-alias.invalid".into(),
+        port: 1444,
+        instance: None,
+    };
     snapshot.server.database = current.database.clone();
     assert!(read.matches_native_database(&snapshot));
     assert_eq!(before, serde_json::to_vec(&read.description).unwrap());
@@ -55,8 +59,10 @@ fn a_native_identifier_cannot_correct_an_identity_that_names_another_scan_engine
     for change in ["server-engine", "identity-engine", "server-database", "identity-database"] {
         let (read, mut snapshot) = known_database();
         match change {
-            "server-engine" => snapshot.server.engine = crate::engine_ids::POSTGRES,
-            "identity-engine" => snapshot.identity.as_mut().unwrap().engine = crate::engine_ids::POSTGRES,
+            "server-engine" => snapshot.server.engine = culprit_portable_roster::engine_ids::POSTGRES,
+            "identity-engine" => {
+                snapshot.identity.as_mut().unwrap().engine = culprit_portable_roster::engine_ids::POSTGRES
+            }
             "server-database" => snapshot.server.database = "another-database".into(),
             _ => snapshot.identity.as_mut().unwrap().database = "another-database".into(),
         }

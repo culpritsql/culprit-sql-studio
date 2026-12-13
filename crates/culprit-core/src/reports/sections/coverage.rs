@@ -45,8 +45,12 @@ impl DetailCoverage {
 impl SharedDetail {
     pub(super) fn coverage(&self) -> Result<DetailCoverage> {
         match self {
-            Self::SourceAcquisitions(_) => Ok(DetailCoverage::new(crate::message!("view.source_overhead.title"))),
-            Self::ProviderAcquisition(_) => Ok(DetailCoverage::new(crate::message!("view.provider_acquisition.title"))),
+            Self::SourceAcquisitions(_) => {
+                Ok(DetailCoverage::new(culprit_model::message!("view.source_overhead.title")))
+            }
+            Self::ProviderAcquisition(_) => {
+                Ok(DetailCoverage::new(culprit_model::message!("view.provider_acquisition.title")))
+            }
             Self::WaitCounters(item) => {
                 let mut coverage = DetailCoverage::new(item.title.as_str()).measured(item.observed_rows);
                 coverage.outcomes(&item.sources);
@@ -85,7 +89,7 @@ impl SharedDetail {
             Self::ConfiguredLogRates(item) => {
                 let mut coverage = DetailCoverage::new(item.title.as_str()).measured(item.observed_rows);
                 coverage.record(
-                    telemetry::CONFIGURED_LOG_RATES_SOURCE,
+                    culprit_mssql::resources::log_rates::CONFIGURED_LOG_RATES_SOURCE,
                     item.source_state,
                     item.source_reason.as_deref(),
                 )?;
@@ -112,8 +116,8 @@ impl NativeDetail {
                 let mut coverage = DetailCoverage::from_reports(items, |item| &item.title);
                 for item in items {
                     let source = match item.dataset {
-                        Some(telemetry::SnapshotDataset::Tables) => source_id::TABLES,
-                        Some(telemetry::SnapshotDataset::Indexes) => source_id::INDEXES,
+                        Some(telemetry::SnapshotDataset::Tables) => culprit_model::coverage::sources::TABLES,
+                        Some(telemetry::SnapshotDataset::Indexes) => culprit_model::coverage::sources::INDEXES,
                         _ => continue,
                     };
                     coverage.record(source, item.source_state, item.source_reason.as_deref())?;
@@ -135,7 +139,11 @@ impl NativeDetail {
                             coverage.record(&population.native_source.source, population.source_state, None)?;
                         }
                     } else {
-                        coverage.record(telemetry::MSSQL_NUMA_NODES_SOURCE, item.source_state, None)?;
+                        coverage.record(
+                            culprit_mssql::resources::numa_nodes::MSSQL_NUMA_NODES_SOURCE,
+                            item.source_state,
+                            None,
+                        )?;
                     }
                 }
                 Ok(coverage)
@@ -152,12 +160,20 @@ impl NativeDetail {
             }
             Self::TableFullText(item) => {
                 let mut coverage = DetailCoverage::new(item.title.as_str()).measured(item.observed_rows);
-                coverage.record(source_id::TABLES, item.source_state, item.source_reason.as_deref())?;
+                coverage.record(
+                    culprit_model::coverage::sources::TABLES,
+                    item.source_state,
+                    item.source_reason.as_deref(),
+                )?;
                 Ok(coverage)
             }
             Self::TableTemporal(item) => {
                 let mut coverage = DetailCoverage::new(item.title.as_str()).measured(item.observed_rows);
-                coverage.record(source_id::TABLES, item.source_state, item.source_reason.as_deref())?;
+                coverage.record(
+                    culprit_model::coverage::sources::TABLES,
+                    item.source_state,
+                    item.source_reason.as_deref(),
+                )?;
                 Ok(coverage)
             }
             Self::InstanceResources(item) => {
@@ -165,7 +181,9 @@ impl NativeDetail {
                 coverage.record(
                     item.native_source
                         .as_ref()
-                        .map_or(telemetry::INSTANCE_RESOURCES_SOURCE, |source| source.source.as_str()),
+                        .map_or(culprit_mssql::resources::instance::INSTANCE_RESOURCES_SOURCE, |source| {
+                            source.source.as_str()
+                        }),
                     item.source_state,
                     None,
                 )?;
@@ -236,7 +254,9 @@ impl NativeDetail {
                 coverage.record(
                     item.native_source
                         .as_ref()
-                        .map_or(telemetry::DATABASE_PROPERTIES_SOURCE, |source| source.source.as_str()),
+                        .map_or(culprit_mssql::catalog::database_properties::DATABASE_PROPERTIES_SOURCE, |source| {
+                            source.source.as_str()
+                        }),
                     item.source_state,
                     None,
                 )?;
@@ -247,7 +267,9 @@ impl NativeDetail {
                 coverage.record(
                     item.native_source
                         .as_ref()
-                        .map_or(telemetry::MSSQL_POOL_SETTINGS_SOURCE, |source| source.source.as_str()),
+                        .map_or(culprit_mssql::resources::pool::settings::MSSQL_POOL_SETTINGS_SOURCE, |source| {
+                            source.source.as_str()
+                        }),
                     item.source_state,
                     None,
                 )?;

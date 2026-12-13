@@ -1,7 +1,6 @@
 use super::*;
 use async_trait::async_trait;
 use culprit_core::evidence::EvidenceCapture;
-use culprit_core::telemetry::MssqlDataset;
 use culprit_evidence::{
     analytical::{
         ProjectionCatalog, RowProjection,
@@ -14,6 +13,9 @@ use culprit_evidence::{
     delivery::recovery::RangeProof,
 };
 use culprit_model::{Result, SourceState};
+use culprit_model::{coverage::StateSourceCoverage, error_detail::DeliveryProblem};
+use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_protocol::TelemetryStream;
 use serde_json::{Map, Value};
 use std::sync::Arc;
 
@@ -83,11 +85,15 @@ async fn empty_capture(
     families: &[EvidenceFamily],
 ) -> EvidenceCapture {
     let (mut source, _) = match dataset {
-        SnapshotDataset::Mssql(MssqlDataset::MemoryFailures) => test_support::memory_failure_evidence(),
-        SnapshotDataset::Cleanup => test_support::cleanup_evidence(test_support::CleanupCase::LocalSnapshotProtector),
-        SnapshotDataset::Operational => {
-            test_support::memory_clerk_evidence(test_support::MemoryClerkCase::SharedInstance)
+        SnapshotDataset::Mssql(MssqlDataset::MemoryFailures) => {
+            crate::capture_fixtures::observations::memory_failure_evidence()
         }
+        SnapshotDataset::Cleanup => crate::capture_fixtures::cleanup::cleanup_evidence(
+            crate::capture_fixtures::cleanup::CleanupCase::LocalSnapshotProtector,
+        ),
+        SnapshotDataset::Operational => crate::capture_fixtures::memory_clerks::memory_clerk_evidence(
+            crate::capture_fixtures::memory_clerks::MemoryClerkCase::SharedInstance,
+        ),
         _ => panic!("this control requires an existing native-shaped operational fixture"),
     };
     let snapshot = match &mut source.observation {
@@ -104,12 +110,13 @@ async fn empty_capture(
     assert!(source.partition_is_consistent(), "the zero-row original keeps its actual native owner");
     assert!(source.observation.covers_request());
     let catalog = Arc::new(PhysicalCatalog::<LogicalProjection>::new().unwrap());
-    let recovery = test_support::Recovery::capture("fixture:test", catalog.digest(), source.clone(), vec![], 150_000);
+    let recovery =
+        crate::capture_fixtures::Recovery::capture("fixture:test", catalog.digest(), source.clone(), vec![], 150_000);
     let range = reopen(&recovery, &recovery.manifest.range_id).await.unwrap();
     assert_eq!(range.manifest().batches.len(), 1);
     assert!(range.manifest().batches[0].rows.is_empty());
     assert!(range.manifest().batches[0].delivery_required);
-    *recovery.fault.lock().unwrap() = test_support::Fault::Stall;
+    *recovery.fault.lock().unwrap() = culprit_evidence::analytical::test_support::retained::Fault::Stall;
     let publication = if published {
         vec![catalog.publication().project(&publication::input(catalog.as_ref(), &range).unwrap()).unwrap()]
     } else {
@@ -117,7 +124,7 @@ async fn empty_capture(
     };
     let reader = EvidenceReader::new(
         Arc::new(EmptyStore { catalog, publication }),
-        Arc::new(ProjectionIndexes::new(Arc::new(test_support::Blobs::default()))),
+        Arc::new(ProjectionIndexes::new(Arc::new(culprit_evidence::analytical::test_support::Blobs::default()))),
     );
     let result = reader.read_capture(&range, families, EvidenceReadBudget::default(), None).await.unwrap();
     assert_eq!(result.source(), &source);
@@ -178,7 +185,7 @@ async fn an_unpublished_empty_snapshot_remains_unpublished_evidence() {
 
 #[test]
 fn a_bare_shared_pool_cannot_impersonate_a_complete_empty_operational_original() {
-    let (mut source, _) = test_support::memory_failure_evidence();
+    let (mut source, _) = crate::capture_fixtures::observations::memory_failure_evidence();
     let SourceObservation::Snapshot { snapshot, .. } = &mut source.observation else { panic!() };
     snapshot.dataset = SnapshotDataset::Operational;
     snapshot.records = 0;
@@ -186,5 +193,8 @@ fn a_bare_shared_pool_cannot_impersonate_a_complete_empty_operational_original()
     assert!(source.observation.covers_request());
     assert!(!source.partition_is_consistent(), "a pool route does not supply current pool authority");
     let catalog = PhysicalCatalog::<LogicalProjection>::new().unwrap();
-    assert!(test_support::Recovery::try_capture("fixture:test", catalog.digest(), source, vec![], 150_001).is_err());
+    assert!(
+        crate::capture_fixtures::Recovery::try_capture("fixture:test", catalog.digest(), source, vec![], 150_001)
+            .is_err()
+    );
 }

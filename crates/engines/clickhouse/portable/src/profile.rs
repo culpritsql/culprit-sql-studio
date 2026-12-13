@@ -23,6 +23,7 @@ use culprit_model::{
     ServerPolicyInput, SessionIdFormat, SettingChange, StatisticsFreshness, StorageFileGrouping, StorageWaitComparison,
     TextSpec, UnstableQueryGuidance, WriteLog, catalog_key, key, t,
 };
+use culprit_model::{i18n::Message, message};
 
 use crate::dialect::validate_session_id;
 use crate::{ClickHouse, ID};
@@ -367,8 +368,8 @@ static PLAN: PlanProfile = PlanProfile {
     redact_database_qualifiers: false,
     preserve_subplan_references: false,
     redact_function_to_two_parts: false,
-    redact_parameter_type_schema: false,
-    redact_xml_plan: false,
+    redact_parameter_type: None,
+    xml_plan_redaction: None,
     plan_operators: crate::plan::redaction::OPERATORS,
     plan_text_labels: crate::plan::redaction::TEXT_LABELS,
     plan_text_measures: crate::plan::redaction::TEXT_MEASURES,
@@ -553,7 +554,7 @@ static REPORTING: ReportingProfile = ReportingProfile {
         args: &[],
     },
     reader_lock_rcsi_advice: None,
-    blocking_head_kind: culprit_model::profile::blocking_codes::default_head_state,
+    session_activity: culprit_model::profile::default_session_activity,
     blocking_lock_kind: culprit_model::profile::blocking_codes::no_lock_kind,
     is_lock_wait_type: culprit_model::profile::blocking_codes::no_wait_match,
     is_reader_lock_wait: culprit_model::profile::blocking_codes::no_wait_match,
@@ -659,16 +660,16 @@ fn classify_maintenance(tokens: &[SqlToken<'_>]) -> culprit_model::Result<Option
         .then_some(MaintenanceKind::TableOptimize))
 }
 
-fn leading_wildcard_wording(_: &str, _: &str) -> String {
-    culprit_model::t!("core.engines.clickhouse.sort_key")
+fn leading_wildcard_wording(_: bool, _: &str) -> Message {
+    message!("core.engines.clickhouse.sort_key")
 }
 
-fn non_sargable_advice(_: culprit_model::NonSargableAdviceInput<'_>) -> String {
-    culprit_model::t!("core.engines.clickhouse.sort_key")
+fn non_sargable_advice(_: culprit_model::NonSargableAdviceInput<'_>) -> Message {
+    message!("core.engines.clickhouse.sort_key")
 }
 
-fn statistics_advice(_: culprit_model::StatisticsAdviceInput<'_>) -> (String, Option<culprit_model::AdviceSql>) {
-    (culprit_model::t!("core.engines.clickhouse.sort_key"), None)
+fn statistics_advice(_: culprit_model::StatisticsAdviceInput<'_>) -> (Message, Option<culprit_model::AdviceSql>) {
+    (message!("core.engines.clickhouse.sort_key"), None)
 }
 
 /// ClickHouse `system.processes` has no persistent server session incarnation; its running-query

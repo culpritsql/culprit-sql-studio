@@ -1,11 +1,12 @@
 //! Exact wait inputs retain acquisition authority and native source coverage independently of body visibility.
-use super::{CollectionDescription, MssqlPoolCurrentAuthority, Result, SnapshotDataset, mssql_pool_current_authority};
-use crate::Error;
-use crate::telemetry::MssqlDataset;
+use super::{CollectionDescription, Result, SnapshotDataset, mssql_pool_current_authority};
 use crate::telemetry::WaitCounterBinding;
-use crate::telemetry::WaitCounterObservation;
 use culprit_model::StateSourceCoverage;
+use culprit_model::error::Error;
+use culprit_mssql::resources::pool::MssqlPoolCurrentAuthority;
 use culprit_mssql::resources::pool::{is_mssql_pool_shared_target, requires_pool_wait_authority};
+use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_protocol::wait_semantics::WaitCounterObservation;
 use culprit_protocol::{CollectionBudget, CollectionStop, ObservationReadContext};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -17,7 +18,7 @@ pub const MAX_WAIT_COUNTER_OBSERVATIONS: usize = CollectionBudget::upper_limits(
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub struct WaitCounterSnapshot {
     #[serde(deserialize_with = "Option::deserialize")]
     pub pool_current: Option<Box<MssqlPoolCurrentAuthority>>,
@@ -34,9 +35,9 @@ impl WaitCounterSnapshot {
         observations: Vec<WaitCounterObservation>,
         read_complete: bool,
     ) -> Result<Self> {
-        let snapshot = source.observation.snapshot().ok_or_else(|| crate::locate_error!(invalid()))?;
+        let snapshot = source.observation.snapshot().ok_or_else(|| culprit_model::locate_error!(invalid()))?;
         if snapshot.dataset != SnapshotDataset::Mssql(MssqlDataset::WaitCounters) || !source.partition_is_consistent() {
-            return Err(crate::locate_error!(invalid()));
+            return Err(culprit_model::locate_error!(invalid()));
         }
         let read = Self {
             pool_current: mssql_pool_current_authority(source)?.cloned().map(Box::new),
@@ -47,7 +48,7 @@ impl WaitCounterSnapshot {
         };
         (read.is_valid_for(source.target.engine()) && read.observations.iter().all(|row| row.fits_source(source)))
             .then_some(read)
-            .ok_or_else(|| crate::locate_error!(invalid()))
+            .ok_or_else(|| culprit_model::locate_error!(invalid()))
     }
 
     pub fn is_valid(&self) -> bool {
@@ -105,7 +106,10 @@ impl WaitCounterSnapshot {
             // This is exactly NativeRecordIdentity::WaitCounter. Scope/reset changes cannot create a second row.
             if !row.is_valid()
                 || !keys.insert((&row.source, &row.wait_type))
-                || !matches!(coverage.state, crate::SourceState::Collected | crate::SourceState::Partial)
+                || !matches!(
+                    coverage.state,
+                    culprit_model::coverage::SourceState::Collected | culprit_model::coverage::SourceState::Partial
+                )
             {
                 return false;
             }
@@ -116,7 +120,7 @@ impl WaitCounterSnapshot {
         })
     }
 
-    pub fn is_valid_for(&self, engine: crate::EngineId) -> bool {
+    pub fn is_valid_for(&self, engine: culprit_model::EngineId) -> bool {
         self.is_valid()
             && (self.pool_current.is_some()
                 || !self.observations.iter().any(|row| requires_pool_wait_authority(&engine, row.scope)))

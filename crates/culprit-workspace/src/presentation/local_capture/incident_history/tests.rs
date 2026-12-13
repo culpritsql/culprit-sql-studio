@@ -1,8 +1,9 @@
 use super::*;
-use culprit_core::{
-    IncidentHistoryEntry, IncidentHistoryEvidence, IncidentHistoryProvenance, IncidentHistoryReport, MeasurementScope,
-    telemetry::{
-        CaptureIdentity, CaptureRevision, DiagnosticAnalysisStatus, DiagnosticCaptureRef, DiagnosticLifecycle, digest,
+use culprit_model::{CaptureIdentity, CaptureRevision, MeasurementScope, plan::digest};
+use culprit_protocol::{
+    DiagnosticAnalysisStatus, DiagnosticCaptureRef, DiagnosticLifecycle,
+    reports::incident_history_report::{
+        IncidentHistoryEntry, IncidentHistoryEvidence, IncidentHistoryProvenance, IncidentHistoryReport,
     },
 };
 fn report() -> IncidentHistoryReport {
@@ -15,14 +16,14 @@ fn report() -> IncidentHistoryReport {
         scope_id: digest(b"scope"),
         source: "private-source-not-projected".into(),
         scope: MeasurementScope::Server,
-        scope_label: "controlled shared scope".into(),
+        scope_label: culprit_model::i18n::Message::from("controlled shared scope").into(),
         revision: "9007199254740993".into(),
         previous_revision: Some("9007199254740992".into()),
         predecessor_selected: false,
         lifecycle: DiagnosticLifecycle::Resolved,
         analysis: DiagnosticAnalysisStatus::Unresolved,
-        title: "controlled title".into(),
-        phase: "controlled phase".into(),
+        title: culprit_model::i18n::Message::from("controlled title").into(),
+        phase: culprit_model::i18n::Message::from("controlled phase").into(),
         first_seen_at: "2020-01-01T12:00:00Z".into(),
         last_seen_at: "2020-01-01T12:00:01Z".into(),
         recorded_at: "2020-01-01T12:01:00Z".into(),
@@ -31,7 +32,7 @@ fn report() -> IncidentHistoryReport {
         followup_recipe: None,
         followup_recipe_version: None,
         evidence: vec![IncidentHistoryEvidence {
-            label: "controlled reference".into(),
+            label: culprit_model::i18n::Message::from("controlled reference").into(),
             capture: DiagnosticCaptureRef {
                 capture: CaptureIdentity {
                     observation_id: "private-observation".into(),
@@ -45,11 +46,11 @@ fn report() -> IncidentHistoryReport {
                 source_scope_id: digest(b"scope"),
             },
             reference: None,
-            availability: "reference-only".into(),
+            availability: culprit_model::i18n::Message::from("reference-only").into(),
         }],
         issue: None,
-        reasons: vec!["controlled reason".into()],
-        next_step: "controlled next step".into(),
+        reasons: vec![culprit_model::i18n::Message::from("controlled reason").into()],
+        next_step: culprit_model::i18n::Message::from("controlled next step").into(),
     };
     IncidentHistoryReport {
         provenance: IncidentHistoryProvenance::ImportedArtifact,
@@ -87,17 +88,15 @@ fn malformed_reference_does_not_get_a_fabricated_hash_or_empty_success() {
 
 #[test]
 fn canonical_tempdb_answer_survives_the_existing_compact_history_projection_without_native_authority() {
-    use culprit_core::evidence::test_support::IncidentHistoryCase;
-    use culprit_core::evidence::test_support::incident_history_evidence;
+    use crate::capture_fixtures::incident_history::IncidentHistoryCase;
+    use crate::capture_fixtures::incident_history::incident_history_evidence;
     let (source, rows) = incident_history_evidence(IncidentHistoryCase::TemporaryResources);
     let capture = CaptureIdentity {
         observation_id: "tempdb-history".into(),
         revision: Some(CaptureRevision { outbox_id: "owner".into(), owner_epoch: "1".into(), sequence: "1".into() }),
     };
     let mut bytes = Vec::new();
-    for row in
-        rows.into_iter().filter(|row| row.stream() == culprit_core::telemetry::TelemetryStream::OperationalSamples)
-    {
+    for row in rows.into_iter().filter(|row| row.stream() == culprit_protocol::TelemetryStream::OperationalSamples) {
         serde_json::to_writer(
             &mut bytes,
             &culprit_core::telemetry::ExportedRecord::new(&source, &capture, row).unwrap(),
@@ -105,15 +104,15 @@ fn canonical_tempdb_answer_survives_the_existing_compact_history_projection_with
         .unwrap();
         bytes.push(b'\n');
     }
-    let guard = culprit_core::limits::OperationGuard::new(crate::incident_history::HISTORY_IMPORT_TIMEOUT).unwrap();
+    let guard = culprit_model::limits::OperationGuard::new(crate::incident_history::HISTORY_IMPORT_TIMEOUT).unwrap();
     let report = crate::incident_history::import_reader(bytes.as_slice(), &guard.handle()).unwrap();
     let result = value(&report, bytes.len() as u64).unwrap();
     let entry = &result["incident_history"]["entries"][0];
     let reasons = entry["reasons"].as_array().unwrap();
     assert!(
-        reasons.contains(&serde_json::json!(culprit_core::t!("view.tempdb_question.internal", state = "unresolved")))
+        reasons.contains(&serde_json::json!(culprit_model::t!("view.tempdb_question.internal", state = "unresolved")))
     );
-    assert!(reasons.contains(&serde_json::json!(culprit_core::t!("view.tempdb_question.spill"))));
+    assert!(reasons.contains(&serde_json::json!(culprit_model::t!("view.tempdb_question.spill"))));
     assert_eq!(entry["original"], serde_json::Value::Null);
     assert!(entry.get("basis_context").is_none());
     assert_eq!(result["incident_history"]["provenance"], "imported-artifact");
@@ -124,12 +123,12 @@ fn compact_history_keeps_canonical_compilation_context_and_all_competing_evidenc
     let mut report = report();
     report.entries.truncate(1);
     report.entries[0].reasons = vec![
-        culprit_core::t!("view.incident_history.compilation.independent"),
-        culprit_core::t!("view.incident_history.compilation.gap.actual_plan"),
-        culprit_core::t!("view.incident_history.compilation.gap.inputs"),
-        culprit_core::t!("view.incident_history.compilation.gap.work"),
-        culprit_core::t!("view.incident_history.compilation.gap.waits"),
-        culprit_core::t!("view.incident_history.compilation.gap.context"),
+        culprit_model::message!("view.incident_history.compilation.independent").into(),
+        culprit_model::message!("view.incident_history.compilation.gap.actual_plan").into(),
+        culprit_model::message!("view.incident_history.compilation.gap.inputs").into(),
+        culprit_model::message!("view.incident_history.compilation.gap.work").into(),
+        culprit_model::message!("view.incident_history.compilation.gap.waits").into(),
+        culprit_model::message!("view.incident_history.compilation.gap.context").into(),
     ];
     let projected = value(&report, 0).unwrap();
     assert_eq!(projected["incident_history"]["entries"][0]["reasons"], serde_json::json!(report.entries[0].reasons));

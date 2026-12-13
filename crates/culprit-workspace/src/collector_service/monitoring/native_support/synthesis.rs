@@ -1,8 +1,20 @@
 //! Observe the installed default pure analyzer, then verify its actual queued output through the raw archive.
+
 use super::archive::{ArchivedCapture, NativeArchive};
 use super::*;
 use crate::collector::synthesis::{AutomaticSynthesis, SynthesisInput, SynthesisTurn, Synthesizer};
-use culprit_core::{ComponentVersion, serialization::json_size};
+use culprit_model::{
+    CaptureIdentity, NativeActivityIdentity,
+    derived_diagnosis::{DerivedAttributionStatus, DerivedCausalRoleKind},
+    error::Result,
+    error_detail::DeliveryProblem,
+    plan::digest,
+};
+use culprit_model::{ComponentVersion, plan::json_size};
+use culprit_protocol::{
+    ActivityWaitOwner, CollectionStatus, DiagnosticCaptureRef, DiagnosticEvidenceRef, MAX_DERIVED_OUTPUT_BYTES,
+    derived_diagnosis::DerivedDiagnosisDescription,
+};
 use std::sync::Mutex;
 
 const MAX_EXPECTED_OUTPUTS: usize = 16;
@@ -35,7 +47,7 @@ impl Synthesizer for ObservingSynthesizer {
         json_size(&output, MAX_DERIVED_OUTPUT_BYTES).map_err(|_| DeliveryProblem::Capacity.error())?;
         // A capture can contain distinct attention and mechanism episodes for one original row.
         // Preserve every output under the same production byte limit and archive row allowance.
-        let engine = input.primary().source().target.engine();
+        let owner = culprit_portable_roster::builtin_roster().require(&input.primary().source().target.engine())?;
         let incident_digests = output
             .incidents
             .iter()
@@ -43,7 +55,7 @@ impl Synthesizer for ObservingSynthesizer {
                 // The public Core operation is also used by canonical export; stored identity is
                 // checked independently by the real writer and BatchManifest validator below.
                 let mut incident = incident.clone();
-                incident.redact(engine);
+                incident.redact_for_grammar(owner.grammar())?;
                 let record = TelemetryRecord::DerivedIncident(Box::new(incident));
                 serde_json::to_vec(&record).map(|bytes| digest(&bytes)).map_err(|_| DeliveryProblem::Integrity.error())
             })
@@ -53,7 +65,7 @@ impl Synthesizer for ObservingSynthesizer {
             .iter()
             .map(|finding| {
                 let mut finding = finding.clone();
-                finding.redact(engine);
+                finding.redact_for_profile(owner.spec())?;
                 serde_json::to_vec(&TelemetryRecord::DerivedFinding(Box::new(finding)))
                     .map(|bytes| digest(&bytes))
                     .map_err(|_| DeliveryProblem::Integrity.error())
@@ -64,7 +76,7 @@ impl Synthesizer for ObservingSynthesizer {
             .iter()
             .map(|change| {
                 let mut change = change.clone();
-                change.redact(engine);
+                change.redact_for_grammar(owner.grammar());
                 serde_json::to_vec(&TelemetryRecord::DerivedChange(Box::new(change)))
                     .map(|bytes| digest(&bytes))
                     .map_err(|_| DeliveryProblem::Integrity.error())

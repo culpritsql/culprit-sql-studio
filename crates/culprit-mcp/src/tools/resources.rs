@@ -1,9 +1,10 @@
 //! Bounded observed-resource lookup delegates to the same configured evidence reader and cumulative action owner.
+
 use super::warehouse::{arguments, check};
 use super::*;
-use culprit_core::{
-    PublishedResourceCursor, PublishedResourceRequest, PublishedResourceWindow, telemetry::DeliveryProblem,
-};
+use culprit_model::error::Error;
+use culprit_model::error_detail::DeliveryProblem;
+use culprit_protocol::{PublishedResourceCursor, PublishedResourceRequest, PublishedResourceWindow};
 use culprit_read::cancellation::CollectionCancellation;
 mod presentation;
 
@@ -27,19 +28,19 @@ pub(super) struct ResourcesArgs {
     page_rows: Option<u32>,
 }
 pub(super) fn definition() -> Tool {
-    culprit_core::i18n::scope("en", || {
+    culprit_model::i18n::scope("en", || {
         Tool::new(
             super::ToolId::Resources.name(),
             format!(
                 "{}{DATA_NOTE}",
-                culprit_core::t!(
+                culprit_model::t!(
                     "mcp.resources.description",
-                    limit = culprit_core::format::count(f64::from(PAGE_ROWS))
+                    limit = culprit_model::format::count(f64::from(PAGE_ROWS))
                 )
             ),
             super::ToolId::Resources.input_schema(),
         )
-        .with_title(culprit_core::t!("mcp.resources.title"))
+        .with_title(culprit_model::t!("mcp.resources.title"))
         .with_annotations(ToolAnnotations::new().read_only(true).destructive(false).open_world(false))
     })
 }
@@ -52,7 +53,7 @@ impl CulpritMcp {
         let args: ResourcesArgs = arguments(value)?;
         let page_rows = args.page_rows.unwrap_or(PAGE_ROWS);
         if !(1..=PAGE_ROWS).contains(&page_rows) || args.after.is_some() && args.as_of.is_none() {
-            return Err(ToolFailure::InvalidArguments(Error::invalid(culprit_core::t!(
+            return Err(ToolFailure::InvalidArguments(Error::invalid(culprit_model::t!(
                 "mcp.warehouse.invalid_arguments"
             ))));
         }
@@ -65,7 +66,7 @@ impl CulpritMcp {
         if request.as_of.len() > 64
             || request.window.as_ref().is_some_and(|window| window.from.len() > 64 || window.until.len() > 64)
         {
-            return Err(ToolFailure::InvalidArguments(Error::invalid(culprit_core::t!(
+            return Err(ToolFailure::InvalidArguments(Error::invalid(culprit_model::t!(
                 "mcp.warehouse.invalid_arguments"
             ))));
         }

@@ -1,10 +1,23 @@
 use super::{Result, SourceState, StatementCounterSnapshot, StatementWorkReport, t};
-use crate::{ResetMarker, SourceOutcome, telemetry::*};
 use culprit_model::MeasurementScope;
+use culprit_model::{coverage::SourceOutcome, time::ResetMarker};
+use culprit_model::{
+    coverage::StateSourceCoverage,
+    identity::NativeQueryIdentity,
+    runtime_measurement::{MeasurementValue, RuntimeMetricKey, RuntimeMetricUnit},
+};
+use culprit_protocol::{NativeReadContext, SourcePartition, StatementCounter, StatementCounterSample};
 
 fn context() -> NativeReadContext {
     NativeReadContext {
-        target: crate::DatabaseIdentity::server(crate::engine_ids::MYSQL, "db", "fixture.invalid", 3306, None).into(),
+        target: culprit_model::identity::DatabaseIdentity::server(
+            culprit_portable_roster::engine_ids::MYSQL,
+            "db",
+            "fixture.invalid",
+            3306,
+            None,
+        )
+        .into(),
         partition: SourcePartition::Target,
         observed_from: "2020-01-01T12:00:00Z".into(),
         observed_until: "2020-01-01T12:00:01Z".into(),
@@ -93,8 +106,10 @@ fn original_counter_roster_survives_partial_read_without_fabricated_zero_or_heal
         coverage: StateSourceCoverage::collected(original.source.to_string(), 1),
         observations: vec![],
     };
-    let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MYSQL]).unwrap();
-    let access = crate::EngineAccess::admitted(roster.require(&crate::engine_ids::MYSQL).unwrap());
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MYSQL]).unwrap();
+    let access = culprit_model::engine_access::EngineAccess::admitted(
+        roster.require(&culprit_portable_roster::engine_ids::MYSQL).unwrap(),
+    );
     let report = super::explain_in(&snapshot, false, access).unwrap();
     assert!(report.entries.is_empty());
     assert_eq!(report.source_state, Some(SourceState::Partial));
@@ -121,7 +136,7 @@ fn conflicting_source_state_duplicate_identity_or_non_database_scope_is_rejected
         assert!(report_for(&context(), &[&changed], None).is_err());
     }
     let source = SourceOutcome {
-        source: crate::coverage::SourceId::parse("another-source").expect("a valid source identifier"),
+        source: culprit_model::SourceId::parse("another-source").expect("a valid source identifier"),
         state: SourceState::Collected,
         reason: None,
     };
@@ -132,9 +147,9 @@ fn conflicting_source_state_duplicate_identity_or_non_database_scope_is_rejected
 fn unavailable_empty_and_partial_native_reads_stay_explicit_without_manufacturing_work() {
     for state in [SourceState::Empty, SourceState::Unavailable, SourceState::NotApplicable, SourceState::Partial] {
         let source = SourceOutcome {
-            source: crate::coverage::SourceId::parse("arbitrary-native-source").expect("a valid source identifier"),
+            source: culprit_model::SourceId::parse("arbitrary-native-source").expect("a valid source identifier"),
             state,
-            reason: Some(crate::LocalizedText::raw("native source qualification")),
+            reason: Some(culprit_model::LocalizedText::raw("native source qualification")),
         };
         let report = report_for(&context(), &[], Some(&source)).unwrap();
         assert_eq!(report.source_state, Some(state));
@@ -145,8 +160,14 @@ fn unavailable_empty_and_partial_native_reads_stay_explicit_without_manufacturin
 
 fn node_context() -> NativeReadContext {
     let mut context = context();
-    context.target =
-        crate::DatabaseIdentity::server(crate::engine_ids::YUGABYTE, "db", "fixture.invalid", 5433, None).into();
+    context.target = culprit_model::identity::DatabaseIdentity::server(
+        culprit_portable_roster::engine_ids::YUGABYTE,
+        "db",
+        "fixture.invalid",
+        5433,
+        None,
+    )
+    .into();
     context.partition = SourcePartition::InstanceLocal {
         member: culprit_yugabyte_knowledge::statements::node_member("0123456789abcdef0123456789abcdef"),
         epoch: Some("native-process-generation".into()),
@@ -270,6 +291,6 @@ fn report_for(
     };
     let id = context.target.engine();
     let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&id)).unwrap();
-    let access = crate::EngineAccess::admitted(roster.require(&id).unwrap());
+    let access = culprit_model::engine_access::EngineAccess::admitted(roster.require(&id).unwrap());
     super::explain_in(&snapshot, true, access)
 }

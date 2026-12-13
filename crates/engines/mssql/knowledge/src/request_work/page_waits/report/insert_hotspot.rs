@@ -1,4 +1,5 @@
 //! A recorded end-of-leaf position and an INSERT access plan permit a candidate, never a cause or owner.
+use crate::request_work::page_waits::MappedPageIdentity;
 use culprit_model::{SourceOutcome, SourceState, wait_resources::WaitResourceKind};
 
 use super::super::{

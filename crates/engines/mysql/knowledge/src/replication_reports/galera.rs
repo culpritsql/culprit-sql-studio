@@ -103,7 +103,7 @@ fn entry(row: &MemberRow<'_, MariadbGaleraPoint>, point: &MariadbGaleraPoint) ->
         scope: MeasurementScope::Server,
         conditions: Vec::new(),
         title: t!("view.galera.node_title"),
-        explanation: t!("view.galera.node_context"),
+        explanation: culprit_model::message!("view.galera.node_context").into(),
         fields: vec![
             text(point, "wsrep_ready", key!("view.galera.ready"), point.ready.map(boolean).as_deref()),
             text(point, "wsrep_connected", key!("view.galera.connected"), point.connected.map(boolean).as_deref()),
@@ -208,8 +208,8 @@ pub fn invalid_original() -> culprit_model::i18n::Message {
 pub fn presentation_limited(shown: usize, total: usize) -> culprit_model::i18n::Message {
     culprit_model::message!(
         "view.galera.presentation_limited",
-        shown = format::digits(shown.to_string()),
-        total = format::digits(total.to_string())
+        shown = culprit_model::i18n::MessageValue::Digits(shown.to_string()),
+        total = culprit_model::i18n::MessageValue::Digits(total.to_string())
     )
 }
 

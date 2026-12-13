@@ -1,12 +1,6 @@
 //! Portable SHA-256 digests, canonical UTC bounds, and light plan/event primitives shared by portable and full builds.
-use crate::{DatabaseIdentity, EngineId, Result};
-pub use culprit_model::error_detail::{CollectionStop, OutboxProblem};
-
-pub use crate::engines::TIMESCALE_FRESHNESS_OPTION;
-pub use culprit_model::plan::MAX_NATIVE_FAILURE_OBSERVATIONS;
-
-pub use culprit_model::plan::digest;
-pub use culprit_model::valid_digest;
+use culprit_model::error_detail::CollectionStop;
+use culprit_model::{EngineId, error::Result, identity::DatabaseIdentity};
 
 pub(crate) fn exact_counter(value: &str) -> bool {
     culprit_model::Counter::parse(value).is_ok()
@@ -28,9 +22,8 @@ impl DatabaseIdentityExt for DatabaseIdentity {
     }
 }
 
-pub use culprit_model::identity::ConfiguredConnectionIdentity;
-pub use culprit_model::parse_utc_instant;
-pub use culprit_model::time::{ObservationBounds, canonical_time};
+use culprit_model::identity::ConfiguredConnectionIdentity;
+use culprit_model::parse_utc_instant;
 
 pub(crate) fn valid_utc_instant(value: &str) -> bool {
     parse_utc_instant(value).is_ok()
@@ -45,18 +38,14 @@ impl ConfiguredConnectionIdentityExt for ConfiguredConnectionIdentity {
     fn new(namespace: &str, route_revision: &str, name: &str, engine: EngineId) -> Result<Self> {
         let id = culprit_model::Digest::sha256(
             &serde_json::to_vec(&("configured-collector-connection-v1", namespace, name, &engine))
-                .map_err(|_| crate::locate_error!(CollectionStop::InvalidPage.error()))?,
+                .map_err(|_| culprit_model::locate_error!(CollectionStop::InvalidPage.error()))?,
         );
         let route_revision = culprit_model::Digest::parse(route_revision)
-            .map_err(|_| crate::locate_error!(CollectionStop::InvalidPage.error()))?;
+            .map_err(|_| culprit_model::locate_error!(CollectionStop::InvalidPage.error()))?;
         let target = Self { id, route_revision, name: name.into(), engine };
         if namespace.is_empty() || namespace.len() > 128 || !target.is_valid() {
-            return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
+            return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
         }
         Ok(target)
     }
 }
-
-pub use culprit_mssql_portable::plan::{MssqlCatalogIndexColumn, MssqlObjectIdentity};
-
-pub use culprit_model::plan::ActivityClient;

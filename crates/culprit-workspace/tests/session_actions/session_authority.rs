@@ -1,5 +1,8 @@
 use super::*;
-use culprit_core::{blocking::HeadKind, telemetry::*};
+use culprit_core::telemetry::*;
+use culprit_model::{ActivityScopeBasis, AuthKind, Environment, NativeActivityIdentity, identity::SessionLifecycle};
+use culprit_protocol::blocking::HeadKind;
+use culprit_protocol::{ActivityWaitOwner, activity::ActivityCounters};
 
 fn recorded_live(lifecycle: SessionLifecycle) -> LiveState {
     let mut census: ActivityCensusRead = serde_json::from_str(include_str!(concat!(
@@ -7,7 +10,7 @@ fn recorded_live(lifecycle: SessionLifecycle) -> LiveState {
         "/../../fixtures/session-census.native.json"
     )))
     .unwrap();
-    let context = support::target(culprit_core::engine_ids::POSTGRES, "42").context;
+    let context = support::target(culprit_portable_roster::engine_ids::POSTGRES, "42").context;
     census.source.target = context.target;
     census.source.partition = context.partition;
     let mut head = census.observations.remove(0);
@@ -49,7 +52,7 @@ fn recorded_live(lifecycle: SessionLifecycle) -> LiveState {
     native.observations = 2;
     native.coverage.records = 2;
     census.frame().unwrap();
-    let mut live = support::live(culprit_core::engine_ids::POSTGRES, "42");
+    let mut live = support::live(culprit_portable_roster::engine_ids::POSTGRES, "42");
     live.activity_census = Some(Box::new(census));
     let head = &mut live.sessions[0];
     head.state = "idle".into();
@@ -76,7 +79,7 @@ async fn live_blocking_keeps_census_rows_but_cannot_borrow_an_unestablished_sess
         *state.live_override.lock().unwrap() = Some(original.clone());
         let workspace = workspace(directory.path(), &state);
         add(&workspace, Environment::Development, AuthKind::NONE);
-        let live = workspace.live("pilot").await.unwrap();
+        let live = workspace.execution().live("pilot").await.unwrap().into_live();
         assert_eq!(live.activity_census, original.activity_census);
         let mut expected_sessions = original.sessions.clone();
         for session in &mut expected_sessions {

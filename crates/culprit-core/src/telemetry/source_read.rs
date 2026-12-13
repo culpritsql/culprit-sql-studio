@@ -1,9 +1,11 @@
 //! Finite source questions keep logical data identity separate from the qualified execution/cost owner.
 use super::{
-    ActivityCaptureHeader, ActivityRequestFocus, CollectionDescription, CollectionStop, CollectionTarget,
-    CompilationAdmissionReport, Deserialize, DiagnosticEvidenceRef, Error, ExportedRecord, NativeReadContext,
-    NativeRecordIdentity, Result, Serialize, SharedResourceKind, SnapshotCaptureHeader, SourceObservation,
-    SourcePartition, TS, TelemetryRecord, TelemetryStream, canonical_time, digest,
+    ActivityCaptureHeader, ActivityRequestFocus, CollectionDescription, CompilationAdmissionReport, Deserialize, Error,
+    ExportedRecord, Result, Serialize, SnapshotCaptureHeader, SourceObservation, TS, TelemetryRecord,
+};
+use culprit_model::{error_detail::CollectionStop, identity::SharedResourceKind, plan::digest, time::canonical_time};
+use culprit_protocol::{
+    CollectionTarget, DiagnosticEvidenceRef, NativeReadContext, NativeRecordIdentity, SourcePartition, TelemetryStream,
 };
 
 mod question;
@@ -19,7 +21,7 @@ pub use stages::{MAX_SOURCE_READ_STAGES, MAX_TRANSACTION_METADATA_OBSERVATIONS, 
 mod followup;
 mod lifecycle;
 mod scope;
-pub use scope::{LocalResourceReadScope, SourceReadExecutionScope};
+pub use scope::SourceReadExecutionScope;
 mod mssql;
 mod mysql;
 use mysql::MysqlPrerequisiteReceipts;
@@ -28,22 +30,13 @@ mod preference;
 pub use preference::SourceReadContextReuse;
 mod readable_secondary_recovery;
 pub use mssql::{
-    CurrentExecutionPrerequisite, CurrentExecutionProfileAnswer, MssqlAnswer, MssqlPrerequisite, MssqlQuestion,
-    OutputGrantRetentionAnswer, OutputGrantRetentionReport, OutputGrantRetentionStatus, QueryCompilationAnswer,
-    QueryCompilationGap, QueryCompilationSelection, RelationalInputAnswer, RelationalInputGap,
-    RelationalInputSelection, SharedResourceReadScope, TemporaryResourceAnswer, TemporaryResourceContribution,
-    TemporaryResourceMechanism, WorkerStarvationAnswer,
+    CurrentExecutionPrerequisite, CurrentExecutionProfileAnswer, MssqlAnswer, MssqlPrerequisite,
+    OutputGrantRetentionAnswer, OutputGrantRetentionReport, OutputGrantRetentionStatus, RelationalInputAnswer,
+    RelationalInputGap, RelationalInputSelection, WorkerStarvationAnswer,
 };
-pub use mysql::{
-    MYSQL_METADATA_LOCK_CONTEXT_SOURCE, MetadataLockContextAnswer, MysqlAnswer, MysqlPrerequisite, MysqlQuestion,
-    reopen_mysql_metadata_lock_answer,
-};
-pub use postgres::{
-    PostgresAnswer, PostgresPrerequisite, PostgresQuestion, TransactionMetadataAnswer, TransactionMetadataContinuation,
-};
+pub use mysql::{MetadataLockContextAnswer, MysqlAnswer, MysqlPrerequisite, reopen_mysql_metadata_lock_answer};
+pub use postgres::{PostgresAnswer, PostgresPrerequisite, TransactionMetadataContinuation};
 pub use readable_secondary_recovery::ReadableSecondaryRecoveryAnswer;
-
-pub use culprit_protocol::NativeSourceReadScope;
 
 pub use question::SourceReadQuestion;
 /// Only compilation history requires a prior gateway answer. A native log-governance wait is itself the
@@ -51,7 +44,7 @@ pub use question::SourceReadQuestion;
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "kind", content = "proof", rename_all = "kebab-case", deny_unknown_fields)]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 #[engine_owners(owner = Self::admission_owner)]
 pub enum SourceReadPrerequisite {
     ObservedReadableSecondaryReader { request: Box<ActivityRequestFocus> },
@@ -60,7 +53,7 @@ pub enum SourceReadPrerequisite {
     Mysql(MysqlPrerequisite),
 }
 impl SourceReadPrerequisite {
-    fn admission_owner(&self) -> Option<crate::EngineId> {
+    fn admission_owner(&self) -> Option<culprit_model::EngineId> {
         match self {
             Self::Mssql(_) => Some(crate::engines::admission_ids::MSSQL),
             Self::Mysql(_) => Some(crate::engines::admission_ids::MYSQL),
@@ -96,7 +89,7 @@ impl SourceReadPrerequisite {
     ) -> Result<Option<&'a ActivityRequestFocus>> {
         match self {
             Self::Postgres(proof) => proof.activity_participant(source),
-            _ => source.observation.focus().map(Some).ok_or_else(|| crate::locate_error!(invalid())),
+            _ => source.observation.focus().map(Some).ok_or_else(|| culprit_model::locate_error!(invalid())),
         }
     }
 
@@ -124,7 +117,7 @@ impl SourceReadPrerequisite {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 #[engine_owners(owner = Self::admission_owner)]
 pub struct SourceReadFocus {
     pub basis: Box<DiagnosticEvidenceRef>,
@@ -142,7 +135,7 @@ fn basis_is_operational(basis: &DiagnosticEvidenceRef) -> bool {
         && matches!(basis.native_key, NativeRecordIdentity::Operational { .. })
 }
 impl SourceReadFocus {
-    fn admission_owner(&self) -> Option<crate::EngineId> {
+    fn admission_owner(&self) -> Option<culprit_model::EngineId> {
         Some(self.target.engine())
     }
 
@@ -172,7 +165,7 @@ impl SourceReadFocus {
     }
     pub fn key(&self) -> Result<String> {
         if !self.is_valid() {
-            return Err(crate::locate_error!(invalid()));
+            return Err(culprit_model::locate_error!(invalid()));
         }
         hash(&("source-read-focus-v1", &self.basis, self.target.telemetry_id()?, self.question, &self.prerequisite))
     }
@@ -266,7 +259,7 @@ impl SourceReadFocus {
         &self,
         source: &CollectionDescription,
         row: &ExportedRecord,
-        owner: crate::ResolvedEngine,
+        owner: culprit_model::ResolvedEngine,
     ) -> bool {
         owner.id() == source.target.engine()
             && self.matches_original_with(source, row, |request| request.is_output_memory_focus_in(owner))
@@ -316,7 +309,7 @@ pub(in crate::telemetry) fn same_time(left: &str, right: &str) -> bool {
     canonical_time(left).ok().zip(canonical_time(right).ok()).is_some_and(|(left, right)| left == right)
 }
 fn hash(value: &impl Serialize) -> Result<String> {
-    serde_json::to_vec(value).map(|bytes| digest(&bytes)).map_err(|_| crate::locate_error!(invalid()))
+    serde_json::to_vec(value).map(|bytes| digest(&bytes)).map_err(|_| culprit_model::locate_error!(invalid()))
 }
 fn invalid() -> Error {
     CollectionStop::InvalidPage.error()

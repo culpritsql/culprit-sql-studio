@@ -1,4 +1,5 @@
 use super::*;
+use culprit_model::error::{Error, Result};
 
 use rmcp::model::JsonObject;
 use tokio::sync::mpsc;
@@ -39,7 +40,7 @@ impl From<Error> for ToolFailure {
 pub(super) type ToolResult<T> = Result<T, ToolFailure>;
 
 fn invalid_arguments() -> ToolFailure {
-    ToolFailure::InvalidArguments(Error::invalid(culprit_core::t!("mcp.error.invalid_arguments")))
+    ToolFailure::InvalidArguments(Error::invalid(culprit_model::t!("mcp.error.invalid_arguments")))
 }
 
 pub(super) fn validate_argument<T, E>(result: Result<T, E>) -> ToolResult<T> {
@@ -67,7 +68,7 @@ fn check_sql_limits(arguments: &Value) -> ToolResult<()> {
 }
 
 pub(super) fn validate_timestamp(timestamp: Option<&str>) -> ToolResult<()> {
-    if timestamp.is_some_and(|text| culprit_core::changes::epoch(text).is_none()) {
+    if timestamp.is_some_and(|text| culprit_model::changes::epoch(text).is_none()) {
         Err(invalid_arguments())
     } else {
         Ok(())
@@ -251,7 +252,7 @@ impl PendingReceipt {
         if let (Some(audit), Some(name)) = (&self.audit, self.connection) {
             audit
                 .send(AuditFields::Connection(name))
-                .map_err(|_| culprit_core::telemetry::CollectionStop::Cancelled.error())?;
+                .map_err(|_| culprit_model::error_detail::CollectionStop::Cancelled.error())?;
         }
         Ok(EngineAdmission(self.audit))
     }
@@ -262,17 +263,17 @@ impl EngineAdmission {
     pub(super) fn statement<'a, T>(
         self,
         source: &AgentRead<'_>,
-        engine: culprit_core::ResolvedEngine,
+        engine: culprit_model::ResolvedEngine,
         text: &'a str,
         indexes: &[String],
-        classify: impl FnOnce(&str, culprit_core::ResolvedEngine) -> T,
+        classify: impl FnOnce(&str, culprit_model::ResolvedEngine) -> T,
     ) -> ToolResult<(&'a str, T)> {
         let grammar = engine.grammar();
-        let statement = validate_argument(sql::single_statement_for_grammar(text, grammar))?;
+        let statement = validate_argument(culprit_model::sql::single_statement_for_grammar(text, grammar))?;
         for index in indexes {
-            validate_argument(sql::single_statement_for_grammar(index, grammar))?;
-            if !sql::creates_index_for_grammar(index, grammar) {
-                return Err(ToolFailure::InvalidArguments(Error::invalid(culprit_core::t!(
+            validate_argument(culprit_model::sql::single_statement_for_grammar(index, grammar))?;
+            if !culprit_model::sql::creates_index_for_grammar(index, grammar) {
+                return Err(ToolFailure::InvalidArguments(Error::invalid(culprit_model::t!(
                     "engine.execution.not_an_index"
                 ))));
             }
@@ -280,13 +281,13 @@ impl EngineAdmission {
         let classification = classify(statement, engine);
         if let Some(audit) = self.0 {
             audit
-                .send(AuditFields::Statement(source.audit_statement(text, indexes)))
-                .map_err(|_| culprit_core::telemetry::CollectionStop::Cancelled.error())?;
+                .send(AuditFields::Statement(source.audit_statement(text, indexes)?))
+                .map_err(|_| culprit_model::error_detail::CollectionStop::Cancelled.error())?;
         }
         Ok((statement, classification))
     }
 
-    pub(super) fn session_in(self, profile: &culprit_core::Profile, session: &str) -> ToolResult<()> {
+    pub(super) fn session_in(self, profile: &culprit_model::Profile, session: &str) -> ToolResult<()> {
         validate_argument(profile.validate_session_id(session))
     }
 }

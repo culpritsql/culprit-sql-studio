@@ -1,7 +1,10 @@
 //! Queued investigation parents share the existing capture pin owner; they never authorize native work.
+
 use super::*;
 use crate::collector::outbox::repository::pins;
 use culprit_model::locate_error;
+use culprit_model::{CaptureIdentity, error_detail::OutboxProblem, valid_digest};
+use culprit_protocol::MAX_DIAGNOSTIC_EPISODES;
 
 const OWNER_PREFIX: &str = "investigation:";
 

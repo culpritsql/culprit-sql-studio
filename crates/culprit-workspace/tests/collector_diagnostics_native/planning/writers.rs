@@ -1,8 +1,15 @@
 use super::*;
-use culprit_core::evidence::test_support::PageWriterCase;
-use culprit_core::evidence::test_support::investigation_fixture;
-use culprit_core::evidence::test_support::page_writer_fixture;
-use culprit_core::telemetry::MssqlDataset;
+use crate::capture_fixtures::investigations::investigation_fixture;
+use crate::capture_fixtures::page_writers::PageWriterCase;
+use crate::capture_fixtures::page_writers::page_writer_fixture;
+use culprit_model::{coverage::StateSourceCoverage, wait_resources::WaitResourceKind};
+use culprit_mssql::request_work::page_waits::{PageWaitRelation, PageWaitRequestState, PageWaitResolution};
+use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_mssql_portable::reports::page_waits::PageWaitTargetKind;
+use culprit_protocol::{
+    CollectionBudget, CollectionSubject, DiagnosticAnalysisStatus, DiagnosticLifecycle,
+    collector_fleet::{ActivityPolicy, DiagnosticAnalysisIssue},
+};
 
 async fn mapped_input(kind: &str) -> (Harness, DiagnosticInput) {
     let fixture = page_writer_fixture(PageWriterCase::ReportedBlockingSession);
@@ -115,7 +122,7 @@ fn writer_recipe(input: &DiagnosticInput, measured: bool) -> RecipeDescriptor {
         return RecipeDescriptor {
             id: "fixture.page-writers".into(),
             selector: RecipeSelector::Focused(FocusedRecipeKind::Mssql(
-                culprit_core::telemetry::MssqlFocusedRecipeKind::PageWaitWriters,
+                culprit_mssql_portable::capture::MssqlFocusedRecipeKind::PageWaitWriters,
             )),
             ..recipe()
         };
@@ -123,7 +130,7 @@ fn writer_recipe(input: &DiagnosticInput, measured: bool) -> RecipeDescriptor {
     let mut recipe = investigation_fixture().recipe;
     recipe.id = "fixture.page-writers".into();
     recipe.selector = RecipeSelector::Focused(FocusedRecipeKind::Mssql(
-        culprit_core::telemetry::MssqlFocusedRecipeKind::PageWaitWriters,
+        culprit_mssql_portable::capture::MssqlFocusedRecipeKind::PageWaitWriters,
     ));
     let RecipeAdmission::Measured(receipt) = &mut recipe.admission else { panic!() };
     receipt.recipe_id = recipe.id.clone();

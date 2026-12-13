@@ -1,9 +1,14 @@
 use crate::SnapshotDraft;
-use crate::telemetry::*;
+use culprit_model::{
+    coverage::StateSourceCoverage,
+    identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
+};
+use culprit_mssql::resources::instance::{INSTANCE_RESOURCES_SOURCE, InstanceResourceRead};
+use culprit_protocol::{CollectionTarget, NativeReadContext, ObservationReadContext, SourcePartition};
 
 fn private_instance_read() -> InstanceResourceRead {
     let member = SharedResourceIdentity {
-        engine: crate::engine_ids::MSSQL,
+        engine: culprit_portable_roster::engine_ids::MSSQL,
         kind: SharedResourceKind::Instance,
         namespace: NativeIdentity::new("INSTANCE-PRIVATE-namespace")
             .qualified("endpoint", "INSTANCE-PRIVATE-host.example"),
@@ -81,8 +86,8 @@ fn invalid_original_instance_measurements_are_withheld_with_a_persistent_unavail
     let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &original)).unwrap();
     assert!(shared.pressure.as_ref().unwrap().native.instance_resources.is_none());
     let gap = shared.sources.iter().find(|source| source.source == INSTANCE_RESOURCES_SOURCE).unwrap();
-    assert_eq!(gap.state, crate::SourceState::Unavailable);
-    assert_eq!(gap.reason_text(), Some(crate::t!("view.instance_resources.invalid").as_str()));
+    assert_eq!(gap.state, culprit_model::coverage::SourceState::Unavailable);
+    assert_eq!(gap.reason_text(), Some(culprit_model::t!("view.instance_resources.invalid").as_str()));
     assert_eq!(
         serde_json::to_value(
             crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &shared)).unwrap()

@@ -1,8 +1,38 @@
 //! Executable conformance verification for all 59 Azure SQL Database Watcher routes, 13 Database Hub
 //! Microsoft SQL tables (169 fields), Hub PostgreSQL native vs externally measured boundaries, and
 //! CollectorHealth readiness/freshness safety invariants. Runs in normal `cargo test` without I/O.
+
+use culprit_mssql::{
+    agent_jobs::{HISTORY as MSSQL_AGENT_HISTORY_SOURCE, JOBS as MSSQL_AGENT_JOBS_SOURCE},
+    backup_history::SOURCE as MSSQL_BACKUP_HISTORY_SOURCE,
+    catalog::database_properties::DATABASE_PROPERTIES_SOURCE,
+    operations::{
+        cdc::{MSSQL_CDC_ERRORS_SOURCE, MSSQL_CDC_SCANS_SOURCE},
+        change_feed::MSSQL_CHANGE_FEED_ERRORS_SOURCE,
+    },
+    resources::pool::settings::MSSQL_POOL_SETTINGS_SOURCE,
+};
+
 use super::*;
-use culprit_core::engine_ids;
+use crate::capture_fixtures::{
+    Recovery,
+    activity::activity_evidence_cases,
+    database_properties::{DatabasePropertiesCase, database_properties_evidence},
+    file_io::file_io_evidence_cases,
+    instance_resources::process_cpu_profile::{ProcessCpuIntervalCase, process_cpu_interval_evidence},
+    memory_clerks::{MemoryClerkCase, memory_clerk_evidence},
+    performance_counters::{PerformanceCounterCase, performance_counter_evidence},
+    replication::{ReplicationCase, replication_evidence},
+    session_census::recent::{RecentClientCase, recent_client_evidence},
+    storage::{StorageCase, storage_evidence},
+    wait_counters::{WaitCounterCase, wait_counter_evidence},
+};
+use culprit_model::identity::SharedResourceKind;
+use culprit_portable_roster::engine_ids;
+use culprit_protocol::{
+    CollectionBudget, CollectionStatus, CollectionSubject, DeliveryBacklog, FleetCollectionEvent, FleetWork,
+    OutboxLimits, TelemetryStream, collector_fleet::ActivityPolicy,
+};
 use std::collections::{BTreeMap, BTreeSet};
 
 struct WatcherDatasetSpec {
@@ -93,7 +123,7 @@ const WATCHER_59: &[WatcherDatasetSpec] = &[
         dataset: "Index metadata",
         recipe_id: "mssql.indexes",
         subject: RecipeSubject::Database,
-        source_name: culprit_core::source_id::INDEXES,
+        source_name: culprit_model::coverage::sources::INDEXES,
         stream: TelemetryStream::OperationalSamples,
     },
     WatcherDatasetSpec {
@@ -165,7 +195,7 @@ const WATCHER_59: &[WatcherDatasetSpec] = &[
         dataset: "Query wait statistics",
         recipe_id: "mssql.query-history",
         subject: RecipeSubject::Database,
-        source_name: culprit_core::source_id::QUERY_WAITS,
+        source_name: culprit_model::coverage::sources::QUERY_WAITS,
         stream: TelemetryStream::QueryWaits,
     },
     WatcherDatasetSpec {
@@ -228,7 +258,7 @@ const WATCHER_59: &[WatcherDatasetSpec] = &[
         dataset: "Table metadata",
         recipe_id: "mssql.tables",
         subject: RecipeSubject::Database,
-        source_name: culprit_core::source_id::TABLES,
+        source_name: culprit_model::coverage::sources::TABLES,
         stream: TelemetryStream::OperationalSamples,
     },
     WatcherDatasetSpec {
@@ -419,7 +449,7 @@ const WATCHER_59: &[WatcherDatasetSpec] = &[
         dataset: "Index metadata",
         recipe_id: "mssql.indexes",
         subject: RecipeSubject::Database,
-        source_name: culprit_core::source_id::INDEXES,
+        source_name: culprit_model::coverage::sources::INDEXES,
         stream: TelemetryStream::OperationalSamples,
     },
     WatcherDatasetSpec {
@@ -491,7 +521,7 @@ const WATCHER_59: &[WatcherDatasetSpec] = &[
         dataset: "Query wait statistics",
         recipe_id: "mssql.query-history",
         subject: RecipeSubject::Database,
-        source_name: culprit_core::source_id::QUERY_WAITS,
+        source_name: culprit_model::coverage::sources::QUERY_WAITS,
         stream: TelemetryStream::QueryWaits,
     },
     WatcherDatasetSpec {
@@ -554,7 +584,7 @@ const WATCHER_59: &[WatcherDatasetSpec] = &[
         dataset: "Table metadata",
         recipe_id: "mssql.tables",
         subject: RecipeSubject::Database,
-        source_name: culprit_core::source_id::TABLES,
+        source_name: culprit_model::coverage::sources::TABLES,
         stream: TelemetryStream::OperationalSamples,
     },
     WatcherDatasetSpec {
@@ -826,7 +856,7 @@ async fn project_wire_rows(
     records: Vec<TelemetryRecord>,
     sequence: u64,
 ) -> Vec<(TelemetryStream, Value)> {
-    let recovery = corpus::Recovery::capture("conformance-verify", catalog.digest(), source, records, sequence);
+    let recovery = Recovery::capture("conformance-verify", catalog.digest(), source, records, sequence);
     recovery.manifest.validate().unwrap();
     let mut out = Vec::new();
     for batch in &recovery.manifest.batches {
@@ -864,7 +894,7 @@ async fn watcher_59_datasets_map_to_registered_recipes_sources_and_canonical_pro
 
     let catalog = LogicalCatalog::new().unwrap();
     let recipes: BTreeMap<String, RecipeDescriptor> =
-        culprit_workspace::registry::registration(culprit_core::engine_ids::MSSQL)
+        culprit_workspace::registry::registration(culprit_portable_roster::engine_ids::MSSQL)
             .unwrap()
             .telemetry_recipes()
             .to_vec()
@@ -942,13 +972,12 @@ async fn hub_13_sql_tables_169_fields_and_hub_postgres_boundaries_are_verified()
 
     // Project canonical corpus records for all 13 Hub SQL tables and verify every projected/envelope pointer exists!
     let mut table_wires: BTreeMap<&str, Vec<Value>> = BTreeMap::new();
-    let [(_, cpu_rows_a), (cpu_src, cpu_rows_b)] =
-        corpus::process_cpu_interval_evidence(corpus::ProcessCpuIntervalCase::Exact);
+    let [(_, cpu_rows_a), (cpu_src, cpu_rows_b)] = process_cpu_interval_evidence(ProcessCpuIntervalCase::Exact);
     let _ = cpu_rows_a;
     let cpu_projected = project_wire_rows(&catalog, cpu_src, cpu_rows_b, 1).await;
     table_wires.insert("SqlServerCPUUtilization", cpu_projected.into_iter().map(|(_, w)| w).collect());
 
-    let (wait_src, wait_rows) = corpus::wait_counter_evidence(corpus::WaitCounterCase::Exact);
+    let (wait_src, wait_rows) = wait_counter_evidence(WaitCounterCase::Exact);
     let TelemetryRecord::WaitCounter(wait_sample) = &wait_rows[0] else { panic!() };
     assert!(wait_sample.resource_wait_time_ms().is_some());
     table_wires.insert(
@@ -956,19 +985,19 @@ async fn hub_13_sql_tables_169_fields_and_hub_postgres_boundaries_are_verified()
         project_wire_rows(&catalog, wait_src, wait_rows, 2).await.into_iter().map(|(_, w)| w).collect(),
     );
 
-    let (clerk_src, clerk_rows) = corpus::memory_clerk_evidence(corpus::MemoryClerkCase::SharedInstance);
+    let (clerk_src, clerk_rows) = memory_clerk_evidence(MemoryClerkCase::SharedInstance);
     table_wires.insert(
         "SqlServerMemoryUtilization",
         project_wire_rows(&catalog, clerk_src, clerk_rows, 3).await.into_iter().map(|(_, w)| w).collect(),
     );
 
-    let (perf_src, perf_rows) = corpus::performance_counter_evidence(corpus::PerformanceCounterCase::Exact);
+    let (perf_src, perf_rows) = performance_counter_evidence(PerformanceCounterCase::Exact);
     let perf_wires: Vec<Value> =
         project_wire_rows(&catalog, perf_src, perf_rows, 4).await.into_iter().map(|(_, w)| w).collect();
     table_wires.insert("SqlServerPerformanceCountersCommon", perf_wires.clone());
     table_wires.insert("SqlServerPerformanceCountersDetailed", perf_wires);
 
-    let (io_src, io_rows) = corpus::file_io_evidence_cases()
+    let (io_src, io_rows) = file_io_evidence_cases()
         .into_iter()
         .find(|(src, rows)| src.target.engine() == engine_ids::MSSQL && !rows.is_empty())
         .unwrap();
@@ -977,19 +1006,19 @@ async fn hub_13_sql_tables_169_fields_and_hub_postgres_boundaries_are_verified()
         project_wire_rows(&catalog, io_src, io_rows, 5).await.into_iter().map(|(_, w)| w).collect(),
     );
 
-    let (storage_src, storage_rows) = corpus::storage_evidence(corpus::StorageCase::FileCensus);
+    let (storage_src, storage_rows) = storage_evidence(StorageCase::FileCensus);
     table_wires.insert(
         "SqlServerDatabaseStorageUtilization",
         project_wire_rows(&catalog, storage_src, storage_rows, 6).await.into_iter().map(|(_, w)| w).collect(),
     );
 
-    let (prop_src, prop_rows) = corpus::database_properties_evidence(corpus::DatabasePropertiesCase::Exact);
+    let (prop_src, prop_rows) = database_properties_evidence(DatabasePropertiesCase::Exact);
     table_wires.insert(
         "SqlServerDatabaseProperties",
         project_wire_rows(&catalog, prop_src, prop_rows, 7).await.into_iter().map(|(_, w)| w).collect(),
     );
 
-    let (act_src, act_rows) = corpus::activity_evidence_cases()
+    let (act_src, act_rows) = activity_evidence_cases()
         .into_iter()
         .find(|(src, rows)| src.target.engine() == engine_ids::MSSQL && !rows.is_empty())
         .unwrap();
@@ -998,12 +1027,12 @@ async fn hub_13_sql_tables_169_fields_and_hub_postgres_boundaries_are_verified()
         project_wire_rows(&catalog, act_src, act_rows, 8).await.into_iter().map(|(_, w)| w).collect(),
     );
 
-    let (client_src, client_rows) = corpus::recent_client_evidence(corpus::RecentClientCase::IdlePool);
+    let (client_src, client_rows) = recent_client_evidence(RecentClientCase::IdlePool);
     let frame_rows: Vec<ActivityFrameRow<'_>> = client_rows
         .iter()
         .map(|row| {
             let TelemetryRecord::Activity(observation) = row else { panic!() };
-            ActivityFrameRow { observation, reference: None }
+            ActivityFrameRow { observation: observation.as_ref(), reference: None }
         })
         .collect();
     let frame = ActivityFrameEvidence::new(&client_src, &frame_rows, true).unwrap();
@@ -1014,7 +1043,7 @@ async fn hub_13_sql_tables_169_fields_and_hub_postgres_boundaries_are_verified()
         project_wire_rows(&catalog, client_src, client_rows, 9).await.into_iter().map(|(_, w)| w).collect(),
     );
 
-    let (ag_src, ag_rows) = corpus::replication_evidence(corpus::ReplicationCase::MssqlAvailabilityGroup);
+    let (ag_src, ag_rows) = replication_evidence(ReplicationCase::MssqlAvailabilityGroup);
     let ag_wires: Vec<Value> =
         project_wire_rows(&catalog, ag_src, ag_rows, 10).await.into_iter().map(|(_, w)| w).collect();
     table_wires.insert("SqlServerAvailabilityGroupStates", ag_wires.clone());
@@ -1046,8 +1075,8 @@ async fn hub_13_sql_tables_169_fields_and_hub_postgres_boundaries_are_verified()
     }
 
     // Linux SystemIdle = 0 must never fabricate other-process CPU utilization (Plan §2 / §4).
-    assert_eq!(corpus::ProcessCpuIntervalCase::LinuxIdle.expected_history_other_percent(), None);
-    assert_eq!(corpus::ProcessCpuIntervalCase::Exact.expected_history_other_percent(), Some(40));
+    assert_eq!(ProcessCpuIntervalCase::LinuxIdle.expected_history_other_percent(), None);
+    assert_eq!(ProcessCpuIntervalCase::Exact.expected_history_other_percent(), Some(40));
 
     // Hub PostgreSQL native vs externally measured host/cloud boundaries & explicit Cosmos deferral (Plan §1.4, §12).
     #[cfg(feature = "postgres")]
@@ -1061,7 +1090,7 @@ async fn hub_13_sql_tables_169_fields_and_hub_postgres_boundaries_are_verified()
             culprit_core::source_id::REPLICATION,
             culprit_core::source_id::STANDBY_CONFLICTS,
             culprit_core::source_id::MULTIXACTS,
-            culprit_core::source_id::WORKLOAD,
+            culprit_model::coverage::sources::WORKLOAD,
         ] {
             assert!(pg_sources.contains(required_native), "missing native PG source {required_native}");
         }
@@ -1072,7 +1101,7 @@ async fn hub_13_sql_tables_169_fields_and_hub_postgres_boundaries_are_verified()
             );
         }
         let pg_recipes: BTreeSet<String> =
-            culprit_workspace::registry::registration(culprit_core::engine_ids::POSTGRES)
+            culprit_workspace::registry::registration(culprit_portable_roster::engine_ids::POSTGRES)
                 .unwrap()
                 .telemetry_recipes()
                 .iter()
@@ -1125,7 +1154,7 @@ fn collector_health_exposes_independent_freshness_stages_and_never_clears_unconf
             schedule: "activity".into(),
             work: FleetWork::Capture,
             status: CollectionStatus::Complete,
-            native_coverage: Some(culprit_core::SourceState::Collected),
+            native_coverage: Some(culprit_model::coverage::SourceState::Collected),
             capture: None,
             error_code: None,
             diagnostic: None,

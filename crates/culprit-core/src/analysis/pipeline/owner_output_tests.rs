@@ -1,20 +1,22 @@
 use super::{Arc, Check, Finding, Pipeline, Refine, Report};
 use crate::SnapshotDraft as Snapshot;
-use crate::{
-    CheckEngines, CheckPlans, EngineAccess, StatementGrantReference,
-    telemetry::{CachedStatementIdentity, CaptureIdentity},
-};
+use crate::{CheckEngines, StatementGrantReference};
 use culprit_model::finding::{Category, CheckInfo};
+use culprit_model::{
+    CaptureIdentity,
+    engine_access::{CheckPlans, EngineAccess},
+};
+use culprit_mssql_portable::reports::statements::CachedStatementIdentity;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 struct FixedFinding(Finding);
 impl Check for FixedFinding {
     fn info_in(&self, engines: CheckEngines<'_>) -> CheckInfo {
         engines.restrict(CheckInfo {
-            id: crate::CheckId::parse("fixture-check").expect("declared check ID"),
+            id: culprit_model::CheckId::parse("fixture-check").expect("declared check ID"),
             title: String::new(),
             category: Category::Queries,
-            engines: vec![crate::engine_ids::SQLITE],
+            engines: vec![culprit_portable_roster::engine_ids::SQLITE],
             requires: vec![],
             description: String::new(),
         })
@@ -35,9 +37,9 @@ impl Refine for InsertGrant {
         &self,
         _: &Snapshot,
         findings: &mut Vec<Finding>,
-        _: crate::EngineAccess,
+        _: culprit_model::engine_access::EngineAccess,
         _: crate::CheckEngines<'_>,
-    ) -> Vec<crate::RefinementDecision> {
+    ) -> Vec<culprit_model::refinement::RefinementDecision> {
         findings[0].facts.statement_grant = Some(self.0.clone());
         Vec::new()
     }
@@ -53,9 +55,9 @@ impl Refine for Observe {
         &self,
         _: &Snapshot,
         _: &mut Vec<Finding>,
-        _: crate::EngineAccess,
+        _: culprit_model::engine_access::EngineAccess,
         _: crate::CheckEngines<'_>,
-    ) -> Vec<crate::RefinementDecision> {
+    ) -> Vec<culprit_model::refinement::RefinementDecision> {
         self.0.store(true, Ordering::Relaxed);
         Vec::new()
     }
@@ -80,9 +82,10 @@ fn grant_reference() -> StatementGrantReference {
 #[test]
 fn excluded_check_and_refine_output_stop_before_the_next_consumer() {
     let report: Report = serde_json::from_str(include_str!("../../../../../fixtures/sqlite-demo.report.json")).unwrap();
-    let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::SQLITE]).unwrap();
-    let owner = roster.require(&crate::engine_ids::SQLITE).unwrap();
-    let expected = serde_json::to_value(roster.require(&crate::engine_ids::MSSQL).unwrap_err()).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::SQLITE]).unwrap();
+    let owner = roster.require(&culprit_portable_roster::engine_ids::SQLITE).unwrap();
+    let expected =
+        serde_json::to_value(roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap_err()).unwrap();
     let engines = CheckEngines::Admitted(&roster);
 
     for from_check in [true, false] {
@@ -121,14 +124,14 @@ fn admitted_replay_of_retained_input_matches_saved_serialization_with_all_engine
     // Pin both the retained input and the prepared snapshot, omitting only the build revision.
     analyzer.revision = None;
     assert_eq!(
-        crate::telemetry::digest(&serde_json::to_vec(&admitted).unwrap()),
+        culprit_model::plan::digest(&serde_json::to_vec(&admitted).unwrap()),
         "f6f640ff09227293f3caf11a7e698bd2567e1ef63cf6b8befd2f06a5d21030fa"
     );
     // Pin presentation independently from the storage layout of the advice parts.
     let target = culprit_model::AdvicePresentation::granted_for(owner);
     let presented = culprit_model::present_json_string(&admitted, target).unwrap();
     assert_eq!(
-        crate::telemetry::digest(presented.as_bytes()),
+        culprit_model::plan::digest(presented.as_bytes()),
         "de5c6fc75ceac6bad9e78d1bfee03cb3018ce48ae4451f67a35566029ede1fea"
     );
 }

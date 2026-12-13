@@ -1,15 +1,20 @@
 //! An application embedding the engine can plug in its own checks and its own provider; scans, `checks` and offline analysis
 //! all go through them.
 
-use culprit_core::engine_ids;
+use culprit_portable_roster::engine_ids;
 use std::path::PathBuf;
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use culprit_core::{
-    AuthKind, Capability, Category, Check, CheckInfo, EngineId, Environment, Error, ErrorCode, ExplainMode, Finding,
-    LiveState, Plan, Provider, Result, ResultSet, ServerInfo, SnapshotDraft as Snapshot, SnapshotOptions,
+use culprit_core::{Check, Finding, LiveState, Provider, SnapshotDraft as Snapshot};
+use culprit_model::{
+    AuthKind, Capability, EngineId, Environment, ServerInfo,
+    error::{Error, ErrorCode, Result},
+    finding::{Category, CheckInfo},
+    interactive::{ExplainMode, ResultSet},
+    snapshot_options::SnapshotOptions,
 };
+use culprit_portable_roster::BuiltinPlan as Plan;
 use culprit_workspace::saved::SaveQuery;
 use culprit_workspace::{NewConnection, Workspace};
 
@@ -23,20 +28,21 @@ fn temp_home(tag: &str) -> PathBuf {
     dir
 }
 
-fn provisioned_workspace(dir: PathBuf, roster: Arc<culprit_core::Roster>) -> Workspace {
+fn provisioned_workspace(dir: PathBuf, roster: Arc<culprit_model::Roster>) -> Workspace {
     Workspace::create_in(dir, roster, Arc::new(culprit_workspace::secrets::Memory::default())).unwrap()
 }
 
 #[test]
 fn a_runtime_provider_lists_its_own_recipes_without_a_compiled_provider_or_factory_call() {
     use culprit_core::telemetry::*;
+    use culprit_protocol::CollectionBudget;
     let root = tempfile::tempdir().unwrap();
     let declaration = RecipeDescriptor {
         id: "external.focused-page".into(),
         version: 1,
         purpose: RecipePurpose::Investigation,
         selector: RecipeSelector::Focused(FocusedRecipeKind::Mssql(
-            culprit_core::telemetry::MssqlFocusedRecipeKind::PageWait,
+            culprit_mssql_portable::capture::MssqlFocusedRecipeKind::PageWait,
         )),
         subjects: vec![RecipeSubject::Database],
         budget: CollectionBudget::default(),
@@ -53,14 +59,15 @@ fn a_runtime_provider_lists_its_own_recipes_without_a_compiled_provider_or_facto
         .with_provider(engine_ids::POSTGRES, registration)
         .unwrap();
     workspace
-        .add_connection(NewConnection {
+        .connections()
+        .add(NewConnection {
             name: "external".into(),
             input: "postgres://reader@unreachable.invalid/catalog".into(),
             auth: Some(AuthKind::NONE),
             ..Default::default()
         })
         .unwrap();
-    assert_eq!(workspace.telemetry_recipes("external").unwrap(), vec![declaration]);
+    assert_eq!(workspace.connections().telemetry_recipes("external").unwrap(), vec![declaration]);
 }
 
 #[cfg(feature = "yugabyte")]
@@ -81,34 +88,47 @@ async fn retained_native_plans_open_offline_without_borrowing_current_catalog_or
             .unwrap(),
         )
         .unwrap();
-    ws.add_connection(NewConnection {
-        name: "native-cache".into(),
-        input: "yugabyte://reader@unavailable.invalid:5433/demo".into(),
-        auth: Some(AuthKind::NONE),
-        ..Default::default()
-    })
-    .unwrap();
+    ws.connections()
+        .add(NewConnection {
+            name: "native-cache".into(),
+            input: "yugabyte://reader@unavailable.invalid:5433/demo".into(),
+            auth: Some(AuthKind::NONE),
+            ..Default::default()
+        })
+        .unwrap();
     let mut snapshot: Snapshot = serde_json::from_str(include_str!("../../../fixtures/yugabyte-demo.json")).unwrap();
     snapshot.connection = "native-cache".into();
     let q = &mut snapshot.workload.as_mut().unwrap().queries[0];
     let mut cached = crate::fixture_admission::parse_native_plan_fixture(
         include_str!("../../engines/yugabyte/provider/tests/data/qpm.json"),
-        culprit_core::engine_ids::YUGABYTE,
+        culprit_portable_roster::engine_ids::YUGABYTE,
     )
     .unwrap();
     cached.facts_mut().constants_redacted = true;
     q.plan_history = Some(culprit_core::PlanHistory {
-        source: culprit_core::LocalizedText::raw("yb_pg_stat_plans"),
-        kind: culprit_core::PlanHistoryKind::Cache,
-        note: culprit_core::LocalizedText::raw("Retained cache periods are independent of statement statistics"),
+        source: culprit_model::LocalizedText::raw("yb_pg_stat_plans"),
+        kind: culprit_model::workload::PlanHistoryKind::Cache,
+        note: culprit_model::LocalizedText::raw("Retained cache periods are independent of statement statistics"),
         captured_plan_id: Some("-123".into()),
         captured_plan: Some(cached),
     });
     let query = q.id.clone();
     let engine = ws.roster().require(&engine_ids::YUGABYTE).unwrap();
     let report = culprit_core::analysis::analyze_admitted(snapshot, &[], ws.roster(), engine).unwrap();
-    culprit_workspace::reports::save(&ws.connection_reports_dir("native-cache"), &report).unwrap();
-    let plan = ws.query_plan_at("native-cache", &query, Some("-123"), Some(&report.snapshot.id)).await.unwrap();
+    culprit_workspace::reports::save(&ws.reports().directory("native-cache").unwrap(), &report).unwrap();
+    let plan = ws
+        .execution()
+        .query_plan(
+            "native-cache",
+            culprit_workspace::QueryPlanRequest {
+                query_id: &query,
+                plan_id: Some("-123"),
+                report_id: Some(&report.snapshot.id),
+            },
+        )
+        .await
+        .unwrap()
+        .into_plan();
     assert!(plan.facts().constants_redacted && plan.facts().estimated_cost_unavailable);
     assert!(plan.nodes().iter().all(|n| n.table_rows.is_none()));
     let view = plan.view.as_ref().unwrap();
@@ -137,14 +157,15 @@ async fn completion_uses_the_registered_catalog_and_retains_columns_when_a_suppl
         )
         .unwrap();
     workspace
-        .add_connection(NewConnection {
+        .connections()
+        .add(NewConnection {
             name: "catalog".into(),
             input: "postgres://reader@replay.invalid:5432/demo".into(),
             auth: Some(AuthKind::NONE),
             ..Default::default()
         })
         .unwrap();
-    let catalog = workspace.catalog("catalog").await.unwrap();
+    let catalog = workspace.execution().catalog("catalog").await.unwrap();
     assert_eq!(catalog.databases, ["replay-db"]);
     assert_eq!(catalog.tables.len(), 1);
     assert_eq!(catalog.tables[0].name, "replayed");
@@ -152,12 +173,12 @@ async fn completion_uses_the_registered_catalog_and_retains_columns_when_a_suppl
     assert!(catalog.truncated);
 }
 
-struct Marker(Arc<culprit_core::Roster>);
+struct Marker(Arc<culprit_model::Roster>);
 
 impl Check for Marker {
     fn info_in(&self, _engines: culprit_core::CheckEngines<'_>) -> CheckInfo {
         CheckInfo {
-            id: culprit_core::CheckId::parse("acme.marker").expect("declared check ID"),
+            id: culprit_model::CheckId::parse("acme.marker").expect("declared check ID"),
             title: "Marker".into(),
             category: Category::Configuration,
             engines: vec![engine_ids::POSTGRES],
@@ -169,14 +190,14 @@ impl Check for Marker {
     fn run_in(
         &self,
         snapshot: &Snapshot,
-        engine: culprit_core::EngineAccess,
-        _plans: culprit_core::CheckPlans<'_>,
+        engine: culprit_model::engine_access::EngineAccess,
+        _plans: culprit_model::engine_access::CheckPlans<'_>,
     ) -> Vec<Finding> {
         let owner = engine.resolved();
         let report = culprit_core::analysis::analyze_admitted(snapshot.clone(), &[], &self.0, owner).unwrap();
         let mut f = report.findings.into_iter().next().expect("the demo has findings");
-        f.check = culprit_core::CheckId::parse("acme.marker").expect("declared check ID");
-        f.id = culprit_core::FindingId::new(&f.check, "demo").expect("fixture finding ID");
+        f.check = culprit_model::CheckId::parse("acme.marker").expect("declared check ID");
+        f.id = culprit_model::FindingId::new(&f.check, "demo").expect("fixture finding ID");
         vec![f]
     }
 }
@@ -186,7 +207,7 @@ pub(super) struct Replay;
 
 #[async_trait]
 impl Provider for Replay {
-    fn engine(&self) -> culprit_core::ResolvedEngine {
+    fn engine(&self) -> culprit_model::ResolvedEngine {
         culprit_portable_roster::builtin_roster().require(&(engine_ids::POSTGRES)).unwrap()
     }
 
@@ -230,7 +251,7 @@ impl Provider for Replay {
             "/* culprit */ replay catalog databases" => vec![vec!["replay-db".into()]],
             "/* culprit */ replay optional tables" => return Err(Error::invalid("optional catalog unavailable")),
             _ => {
-                assert!(limit <= culprit_core::limits::MAX_RESULT_ROWS);
+                assert!(limit <= culprit_model::limits::MAX_RESULT_ROWS);
                 Vec::new()
             }
         };
@@ -242,7 +263,7 @@ impl Provider for Replay {
     }
 
     async fn execute(&self, _: &str, limit: usize) -> Result<ResultSet> {
-        assert!(limit <= culprit_core::limits::MAX_RESULT_ROWS);
+        assert!(limit <= culprit_model::limits::MAX_RESULT_ROWS);
         Ok(ResultSet {
             columns: vec![],
             rows: vec![],
@@ -259,7 +280,7 @@ struct Explains;
 
 #[async_trait]
 impl Provider for Explains {
-    fn engine(&self) -> culprit_core::ResolvedEngine {
+    fn engine(&self) -> culprit_model::ResolvedEngine {
         culprit_portable_roster::builtin_roster().require(&(engine_ids::POSTGRES)).unwrap()
     }
 
@@ -284,8 +305,8 @@ impl Provider for Explains {
         let mut plan = self.explain(sql, ExplainMode::Estimated).await?;
         plan.edit_portable(|plan_fields| {
             plan_fields.root.op = "Index Scan".into();
-            plan_fields.root.kind = culprit_core::NodeKind::Seek;
-            let index = culprit_core::SqlIdent::new("<13542>btree_hypothetical_ix")?;
+            plan_fields.root.kind = culprit_model::plan::NodeKind::Seek;
+            let index = culprit_model::SqlIdent::new("<13542>btree_hypothetical_ix")?;
             plan_fields.root.index = Some(index.as_str().to_owned());
             plan_fields.root.names.index = Some(index);
             plan_fields.root.self_cost = (plan_fields.root.self_cost * 0.05).max(1.0);
@@ -329,7 +350,7 @@ const SPILLED_SORT: &str = r#"[{"Plan": {
 #[cfg(feature = "postgres")]
 #[async_trait]
 impl Provider for NativeText {
-    fn engine(&self) -> culprit_core::ResolvedEngine {
+    fn engine(&self) -> culprit_model::ResolvedEngine {
         culprit_portable_roster::builtin_roster().require(&(engine_ids::POSTGRES)).unwrap()
     }
 
@@ -372,14 +393,16 @@ async fn a_plugin_hands_the_engines_plan_text_to_the_built_in_parser() {
             .unwrap(),
         )
         .unwrap();
-    ws.add_connection(NewConnection {
-        name: "wrapped".into(),
-        input: "postgres://reader@replay.invalid:5432/demo".into(),
-        auth: Some(AuthKind::NONE),
-        ..Default::default()
-    })
-    .expect("save connection");
+    ws.connections()
+        .add(NewConnection {
+            name: "wrapped".into(),
+            input: "postgres://reader@replay.invalid:5432/demo".into(),
+            auth: Some(AuthKind::NONE),
+            ..Default::default()
+        })
+        .expect("save connection");
     let plan = ws
+        .execution()
         .explain("wrapped", "SELECT * FROM events ORDER BY created_at DESC", ExplainMode::Estimated, true)
         .await
         .expect("explained");
@@ -416,7 +439,7 @@ struct SharedResourceReplay {
 
 #[async_trait]
 impl Provider for SharedResourceReplay {
-    fn engine(&self) -> culprit_core::ResolvedEngine {
+    fn engine(&self) -> culprit_model::ResolvedEngine {
         culprit_portable_roster::builtin_roster().require(&(self.engine)).unwrap()
     }
 
@@ -426,7 +449,7 @@ impl Provider for SharedResourceReplay {
 
     async fn acquire(&self, _: &str, options: &SnapshotOptions) -> Result<culprit_core::SnapshotAcquisition> {
         assert!(options.collect_shared_resources);
-        let file = fixture().with_file_name(format!("{}-demo.json", culprit_core::wire_name(&self.engine)));
+        let file = fixture().with_file_name(format!("{}-demo.json", culprit_model::wire_name(&self.engine)));
         let mut snapshot: Snapshot = serde_json::from_slice(&std::fs::read(file).unwrap()).unwrap();
         snapshot.options = Some(options.clone());
         match self.evidence {
@@ -455,8 +478,10 @@ impl Provider for SharedResourceReplay {
     }
 }
 
-fn instance_resources_read() -> culprit_core::telemetry::InstanceResourceRead {
-    use culprit_core::telemetry::*;
+fn instance_resources_read() -> culprit_mssql::resources::instance::InstanceResourceRead {
+    use culprit_model::coverage::StateSourceCoverage;
+    use culprit_mssql::resources::instance::{INSTANCE_RESOURCES_SOURCE, InstanceResourceRead};
+    use culprit_protocol::ObservationReadContext;
     let observation = serde_json::from_str(include_str!("../../../fixtures/instance-resources.native.json")).unwrap();
     let time = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_577_880_000);
     let read = InstanceResourceRead {
@@ -471,6 +496,14 @@ fn instance_resources_read() -> culprit_core::telemetry::InstanceResourceRead {
 
 fn memory_clerk_read() -> culprit_core::telemetry::CapturedOperationalRead {
     use culprit_core::telemetry::*;
+    use culprit_model::{
+        CaptureIdentity, CaptureRevision,
+        coverage::StateSourceCoverage,
+        identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
+        plan::digest,
+        time::SourceContinuity,
+    };
+    use culprit_protocol::{CollectionTarget, DiagnosticCaptureRef, SourcePartition};
     let resource = SharedResourceIdentity {
         engine: engine_ids::MSSQL,
         kind: SharedResourceKind::Instance,
@@ -522,7 +555,7 @@ async fn scan_shared_resource_replay(
         provisioned_workspace(root.path().join("workspace"), Arc::new(culprit_portable_roster::builtin_roster()))
             .with_provider(engine.clone(), registration)
             .unwrap();
-    workspace.add_connection(crate::observed::fixture_reader("shop", &engine)).unwrap();
+    workspace.connections().add(crate::observed::fixture_reader("shop", &engine)).unwrap();
     let options = SnapshotOptions { collect_shared_resources: true, ..Default::default() };
     crate::observed::run(&workspace, culprit_core::ProviderReadKind::Scan, async |operation| {
         workspace.scan("shop", &options, operation).await
@@ -531,8 +564,9 @@ async fn scan_shared_resource_replay(
 }
 
 fn assert_shared_resource_fallbacks(snapshot: &Snapshot, expected: usize) {
-    use culprit_core::{LocalizedText, source_id};
-    let reason = LocalizedText::new(culprit_core::message!("provider.optional_source.unreported"));
+    use culprit_core::source_id;
+    use culprit_model::LocalizedText;
+    let reason = LocalizedText::new(culprit_model::message!("provider.optional_source.unreported"));
     assert_eq!(
         snapshot
             .sources
@@ -557,12 +591,12 @@ async fn a_plugged_in_provider_can_answer_shared_resources_with_matching_typed_c
     let snapshot = &report.snapshot;
     assert_shared_resource_fallbacks(snapshot, 0);
     assert!(snapshot.pressure.as_ref().unwrap().native.instance_resources.as_ref().unwrap().is_valid());
-    assert!(snapshot.source_outcome(culprit_core::telemetry::INSTANCE_RESOURCES_SOURCE).is_none());
+    assert!(snapshot.source_outcome(culprit_mssql::resources::instance::INSTANCE_RESOURCES_SOURCE).is_none());
 }
 
 #[tokio::test]
 async fn a_plugged_in_provider_cannot_claim_another_engines_shared_resources() {
-    use culprit_core::{ErrorDetail, telemetry::CollectionStop};
+    use culprit_model::{error::ErrorDetail, error_detail::CollectionStop};
 
     // InstanceResourceRead is SQL Server evidence. The acquisition boundary rejects the
     // mismatched native owner before the workspace can record any optional-source fallback.
@@ -570,7 +604,7 @@ async fn a_plugged_in_provider_cannot_claim_another_engines_shared_resources() {
     assert_eq!(error.detail, Some(ErrorDetail::CollectionStopped(CollectionStop::InvalidPage)));
     let missing = scan_shared_resource_replay(engine_ids::POSTGRES, SharedResourceEvidence::None).await.unwrap();
     assert_shared_resource_fallbacks(&missing.snapshot, 1);
-    assert!(missing.snapshot.source_outcome(culprit_core::telemetry::INSTANCE_RESOURCES_SOURCE).is_none());
+    assert!(missing.snapshot.source_outcome(culprit_mssql::resources::instance::INSTANCE_RESOURCES_SOURCE).is_none());
 }
 
 #[tokio::test]
@@ -590,7 +624,7 @@ fn plugged_in_checks_reach_listing_and_offline_analysis() {
     let roster = Arc::new(culprit_portable_roster::builtin_subset(&[engine_ids::POSTGRES]).unwrap());
     let ws = provisioned_workspace(home.clone(), roster.clone()).with_check(Arc::new(Marker(roster)));
     assert!(ws.checks().iter().any(|c| c.id == "acme.marker"));
-    let report = ws.analyze_file(&fixture()).expect("analyze");
+    let report = ws.reports().analyze_file(&fixture()).expect("analyze");
     assert!(report.findings.iter().any(|f| f.id == "acme.marker:demo"));
     let _ = std::fs::remove_dir_all(home);
 }
@@ -618,17 +652,19 @@ async fn testing_an_unsaved_connection_uses_its_provider_without_persisting_it()
     };
     assert_eq!(
         crate::observed::run(&ws, culprit_core::ProviderReadKind::Probe, async |operation| ws
-            .test_connection(&new, operation)
+            .connections()
+            .probe(culprit_workspace::ProbeRequest::Draft(&new), operation)
             .await)
         .await
         .expect("test unsaved connection")
         .engine,
         engine_ids::POSTGRES
     );
-    assert!(ws.connections().unwrap().is_empty());
+    assert!(ws.connections().list().unwrap().is_empty());
     assert_eq!(
         crate::observed::run(&ws, culprit_core::ProviderReadKind::Probe, async |operation| ws
-            .probe("unsaved", operation)
+            .connections()
+            .probe(culprit_workspace::ProbeRequest::Saved("unsaved"), operation)
             .await)
         .await
         .unwrap_err()
@@ -655,17 +691,19 @@ async fn a_plugged_in_provider_serves_a_full_scan() {
         )
         .unwrap()
         .with_check(Arc::new(Marker(roster)));
-    ws.add_connection(NewConnection {
-        name: "replayed".into(),
-        input: "postgres://reader@replay.invalid:5432/demo".into(),
-        auth: Some(AuthKind::NONE),
-        ..Default::default()
-    })
-    .expect("save connection");
+    ws.connections()
+        .add(NewConnection {
+            name: "replayed".into(),
+            input: "postgres://reader@replay.invalid:5432/demo".into(),
+            auth: Some(AuthKind::NONE),
+            ..Default::default()
+        })
+        .expect("save connection");
 
     assert_eq!(
         crate::observed::run(&ws, culprit_core::ProviderReadKind::Probe, async |operation| ws
-            .probe("replayed", operation)
+            .connections()
+            .probe(culprit_workspace::ProbeRequest::Saved("replayed"), operation)
             .await)
         .await
         .expect("probe")
@@ -680,7 +718,7 @@ async fn a_plugged_in_provider_serves_a_full_scan() {
     assert_eq!(report.snapshot.connection, "replayed");
     assert!(report.findings.iter().any(|f| f.check == "filtered-scan"), "built-in checks ran on the replayed snapshot");
     assert!(report.findings.iter().any(|f| f.id == "acme.marker:demo"), "plugged-in checks ran too");
-    let saved = ws.latest_report("replayed", None).expect("read back").expect("report was stored");
+    let saved = ws.reports().latest("replayed", Default::default()).expect("read back").expect("report was stored");
     assert_eq!(saved.snapshot.id, report.snapshot.id);
     let _ = std::fs::remove_dir_all(home);
 }
@@ -702,13 +740,14 @@ async fn a_plan_opened_from_a_report_reads_with_the_reports_catalog() {
             .unwrap(),
         )
         .unwrap();
-    ws.add_connection(NewConnection {
-        name: "replayed".into(),
-        input: "postgres://reader@replay.invalid:5432/demo".into(),
-        auth: Some(AuthKind::NONE),
-        ..Default::default()
-    })
-    .expect("save connection");
+    ws.connections()
+        .add(NewConnection {
+            name: "replayed".into(),
+            input: "postgres://reader@replay.invalid:5432/demo".into(),
+            auth: Some(AuthKind::NONE),
+            ..Default::default()
+        })
+        .expect("save connection");
     let report = crate::observed::run(&ws, culprit_core::ProviderReadKind::Scan, async |operation| {
         ws.scan("replayed", &SnapshotOptions::default(), operation).await
     })
@@ -724,7 +763,12 @@ async fn a_plan_opened_from_a_report_reads_with_the_reports_catalog() {
         .expect("a scan the report's catalog marks");
     let explained = Explains.explain(&q.text, ExplainMode::Estimated).await.expect("explained");
     assert!(!marked(&explained), "the engine's plan has no catalog marks of its own");
-    let plan = ws.query_plan("replayed", &q.id, None).await.expect("plan");
+    let plan = ws
+        .execution()
+        .query_plan("replayed", culprit_workspace::QueryPlanRequest { query_id: &q.id, plan_id: None, report_id: None })
+        .await
+        .expect("plan")
+        .into_plan();
     assert!(marked(&plan), "{:?}", plan.nodes().iter().map(|n| &n.props).collect::<Vec<_>>());
     let _ = std::fs::remove_dir_all(home);
 }
@@ -744,43 +788,85 @@ async fn advice_and_fetched_plans_follow_the_selected_report_not_the_latest_poin
             .unwrap(),
         )
         .unwrap();
-    ws.add_connection(NewConnection {
-        name: "replayed".into(),
-        input: "postgres://reader@replay.invalid:5432/demo".into(),
-        auth: Some(AuthKind::NONE),
-        ..Default::default()
-    })
-    .unwrap();
+    ws.connections()
+        .add(NewConnection {
+            name: "replayed".into(),
+            input: "postgres://reader@replay.invalid:5432/demo".into(),
+            auth: Some(AuthKind::NONE),
+            ..Default::default()
+        })
+        .unwrap();
     let mut snapshot = recorded();
     snapshot.id = "20260828T120000.000Z".into();
     snapshot.connection = "replayed".into();
     let owner = ws.roster().require(&engine_ids::POSTGRES).unwrap();
     let selected = culprit_core::analysis::analyze_admitted(snapshot.clone(), &[], ws.roster(), owner).unwrap();
     let q = selected.snapshot.queries().iter().find(|q| q.plan.is_some() && q.executions > 1.0).unwrap();
-    let dir = ws.connection_reports_dir("replayed");
+    let dir = ws.reports().directory("replayed").unwrap();
     culprit_workspace::reports::save(&dir, &selected).unwrap();
     snapshot.id = "20260828T130000.000Z".into();
     snapshot.workload = None;
     let latest = culprit_core::analysis::analyze_admitted(snapshot, &[], ws.roster(), owner).unwrap();
     culprit_workspace::reports::save(&dir, &latest).unwrap();
-    let actual = ws.index_advice_at("replayed", &selected.snapshot.id).unwrap();
-    let expected = ws.index_advice_for_in(selected.clone()).unwrap();
+    let actual =
+        ws.reports().index_advice("replayed", culprit_workspace::ReportTarget::Exact(&selected.snapshot.id)).unwrap();
+    let expected = ws.reports().index_advice_for_report(selected.clone()).unwrap();
     assert_eq!(serde_json::to_value(actual).unwrap(), serde_json::to_value(expected).unwrap());
     assert_ne!(
-        serde_json::to_value(ws.index_advice("replayed").unwrap()).unwrap(),
-        serde_json::to_value(ws.index_advice_at("replayed", &selected.snapshot.id).unwrap()).unwrap()
+        serde_json::to_value(ws.reports().index_advice("replayed", Default::default()).unwrap()).unwrap(),
+        serde_json::to_value(
+            ws.reports()
+                .index_advice("replayed", culprit_workspace::ReportTarget::Exact(&selected.snapshot.id))
+                .unwrap()
+        )
+        .unwrap()
     );
-    let plan = ws.query_plan_at("replayed", &q.id, None, Some(&selected.snapshot.id)).await.unwrap();
+    let plan = ws
+        .execution()
+        .query_plan(
+            "replayed",
+            culprit_workspace::QueryPlanRequest {
+                query_id: &q.id,
+                plan_id: None,
+                report_id: Some(&selected.snapshot.id),
+            },
+        )
+        .await
+        .unwrap()
+        .into_plan();
     assert!(plan.insights.is_some());
-    assert!(ws.query_plan("replayed", &q.id, None).await.is_err(), "latest has no such query");
     assert!(
-        ws.query_plan_at("replayed", &q.id, Some("999999"), Some(&selected.snapshot.id)).await.is_err(),
+        ws.execution()
+            .query_plan(
+                "replayed",
+                culprit_workspace::QueryPlanRequest { query_id: &q.id, plan_id: None, report_id: None }
+            )
+            .await
+            .is_err(),
+        "latest has no such query"
+    );
+    assert!(
+        ws.execution()
+            .query_plan(
+                "replayed",
+                culprit_workspace::QueryPlanRequest {
+                    query_id: &q.id,
+                    plan_id: Some("999999"),
+                    report_id: Some(&selected.snapshot.id)
+                }
+            )
+            .await
+            .is_err(),
         "a missing requested variant must not be silently replaced"
     );
     for id in ["missing", "../latest", "../../other/20260828T120000.000Z"] {
-        assert!(ws.index_advice_at("replayed", id).is_err(), "{id}");
+        assert!(ws.reports().index_advice("replayed", culprit_workspace::ReportTarget::Exact(id)).is_err(), "{id}");
     }
-    assert!(ws.index_advice_at("another-connection", &selected.snapshot.id).is_err());
+    assert!(
+        ws.reports()
+            .index_advice("another-connection", culprit_workspace::ReportTarget::Exact(&selected.snapshot.id))
+            .is_err()
+    );
     std::fs::remove_dir_all(home).unwrap();
 }
 
@@ -805,52 +891,63 @@ async fn reads_run_freely_and_production_writes_need_confirmation() {
         )
         .unwrap();
     for (name, environment) in [("prod", Environment::Production), ("dev", Environment::Development)] {
-        ws.add_connection(NewConnection {
-            name: name.into(),
-            input: "postgres://reader@replay.invalid:5432/demo".into(),
-            auth: Some(AuthKind::NONE),
-            environment,
-            ..Default::default()
-        })
-        .expect("save connection");
+        ws.connections()
+            .add(NewConnection {
+                name: name.into(),
+                input: "postgres://reader@replay.invalid:5432/demo".into(),
+                auth: Some(AuthKind::NONE),
+                environment,
+                ..Default::default()
+            })
+            .expect("save connection");
     }
     let path = |r: ResultSet| r.messages[0].clone();
-    let mut preview = culprit_core::TablePreviewOptions {
+    let mut preview = culprit_model::sql::TablePreviewOptions {
         schema: "public".into(),
         table: "orders".into(),
         filter: Some("id > 1".into()),
-        order: Some(culprit_core::ColumnSort { column: "id".into(), direction: culprit_core::SortDirection::Desc }),
+        order: Some(culprit_model::sql::ColumnSort {
+            column: "id".into(),
+            direction: culprit_model::sql::SortDirection::Desc,
+        }),
         limit: 100,
     };
     for name in ["prod", "dev"] {
-        let result = ws.preview_table(name, &preview).await.unwrap();
+        let result = ws.execution().preview_table(name, &preview).await.unwrap();
         assert_eq!(path(result.result), "read", "Table previews always use the read-only provider path");
         assert!(result.sql.ends_with("ORDER BY \"id\" DESC LIMIT 100"));
     }
     preview.filter = Some("1=1); DELETE FROM orders; --".into());
-    assert!(ws.preview_table("dev", &preview).await.is_err());
+    assert!(ws.execution().preview_table("dev", &preview).await.is_err());
     preview.filter = Some("pg_advisory_lock(1) IS NULL".into());
-    assert_eq!(ws.preview_table("dev", &preview).await.unwrap_err().code, ErrorCode::PermissionDenied);
-    assert_eq!(path(ws.run("prod", "SELECT * FROM orders", 10, false).await.unwrap()), "read");
-    assert_eq!(path(ws.run("prod", "SELECT * FROM orders", usize::MAX, false).await.unwrap()), "read");
-    assert_eq!(path(ws.run("dev", "DELETE FROM orders WHERE id = 1", usize::MAX, false).await.unwrap()), "wrote");
-    let refused = ws.run("prod", "DELETE FROM orders", 10, false).await.unwrap_err();
+    assert_eq!(ws.execution().preview_table("dev", &preview).await.unwrap_err().code, ErrorCode::PermissionDenied);
+    assert_eq!(path(ws.execution().run("prod", "SELECT * FROM orders", 10, false).await.unwrap()), "read");
+    assert_eq!(path(ws.execution().run("prod", "SELECT * FROM orders", usize::MAX, false).await.unwrap()), "read");
+    assert_eq!(
+        path(ws.execution().run("dev", "DELETE FROM orders WHERE id = 1", usize::MAX, false).await.unwrap()),
+        "wrote"
+    );
+    let refused = ws.execution().run("prod", "DELETE FROM orders", 10, false).await.unwrap_err();
     assert_eq!(refused.code, ErrorCode::ConfirmationRequired);
     assert!(refused.hint.unwrap().contains("every row"));
-    assert_eq!(path(ws.run("prod", "DELETE FROM orders WHERE id = 1", 10, true).await.unwrap()), "wrote");
-    assert_eq!(path(ws.run("dev", "UPDATE orders SET note = '' WHERE id = 1", 10, false).await.unwrap()), "wrote");
+    assert_eq!(path(ws.execution().run("prod", "DELETE FROM orders WHERE id = 1", 10, true).await.unwrap()), "wrote");
+    assert_eq!(
+        path(ws.execution().run("dev", "UPDATE orders SET note = '' WHERE id = 1", 10, false).await.unwrap()),
+        "wrote"
+    );
 
-    ws.save_query(SaveQuery {
-        name: "Purge one".into(),
-        sql: "DELETE FROM orders WHERE id = 1".into(),
-        connection: Some("prod".into()),
-        ..Default::default()
-    })
-    .unwrap();
-    let saved = ws.run_saved("purge ONE", None, 10, false).await.unwrap_err();
+    ws.queries()
+        .put(SaveQuery {
+            name: "Purge one".into(),
+            sql: "DELETE FROM orders WHERE id = 1".into(),
+            connection: Some("prod".into()),
+            ..Default::default()
+        })
+        .unwrap();
+    let saved = ws.execution().run_saved("purge ONE", None, 10, false).await.unwrap_err();
     assert_eq!(saved.code, ErrorCode::ConfirmationRequired, "saved queries follow the same rule");
-    assert_eq!(path(ws.run_saved("Purge one", Some("dev"), 10, false).await.unwrap()), "wrote");
-    assert!(ws.saved_query("Purge one").unwrap().last_run_at.is_some());
+    assert_eq!(path(ws.execution().run_saved("Purge one", Some("dev"), 10, false).await.unwrap()), "wrote");
+    assert!(ws.queries().get("Purge one").unwrap().last_run_at.is_some());
     let _ = std::fs::remove_dir_all(home);
 }
 
@@ -869,19 +966,21 @@ async fn verify_index_compares_baseline_and_hypothetical_plans_and_validates_ddl
             .unwrap(),
         )
         .unwrap();
-    ws.add_connection(NewConnection {
-        name: "replayed".into(),
-        input: "postgres://reader@replay.invalid:5432/demo".into(),
-        auth: Some(AuthKind::NONE),
-        ..Default::default()
-    })
-    .unwrap();
+    ws.connections()
+        .add(NewConnection {
+            name: "replayed".into(),
+            input: "postgres://reader@replay.invalid:5432/demo".into(),
+            auth: Some(AuthKind::NONE),
+            ..Default::default()
+        })
+        .unwrap();
 
     let q = recorded().workload.unwrap().queries.into_iter().find(|q| q.plan.is_some()).unwrap();
-    assert!(ws.verify_index("replayed", &q.text, &[]).await.is_err());
-    assert!(ws.verify_index("replayed", &q.text, &["DROP TABLE orders".into()]).await.is_err());
+    assert!(ws.execution().verify_index("replayed", &q.text, &[]).await.is_err());
+    assert!(ws.execution().verify_index("replayed", &q.text, &["DROP TABLE orders".into()]).await.is_err());
 
     let verified = ws
+        .execution()
         .verify_index("replayed", &q.text, &["CREATE INDEX CONCURRENTLY ix_test ON public.orders (customer_id)".into()])
         .await
         .expect("verify_index succeeds");
@@ -894,7 +993,7 @@ async fn verify_index_compares_baseline_and_hypothetical_plans_and_validates_ddl
 
 struct ObservedRecordedRequest {
     source_id: Option<String>,
-    native_identity: Option<culprit_core::telemetry::NativeQueryIdentity>,
+    native_identity: Option<culprit_model::identity::NativeQueryIdentity>,
 }
 #[derive(Clone)]
 struct RecordedRequestProvider {
@@ -903,7 +1002,7 @@ struct RecordedRequestProvider {
 }
 #[async_trait]
 impl Provider for RecordedRequestProvider {
-    fn engine(&self) -> culprit_core::ResolvedEngine {
+    fn engine(&self) -> culprit_model::ResolvedEngine {
         culprit_portable_roster::builtin_roster().require(&(engine_ids::POSTGRES)).unwrap()
     }
     async fn probe(&self) -> Result<ServerInfo> {
@@ -917,9 +1016,9 @@ impl Provider for RecordedRequestProvider {
         let mut snapshot = recorded();
         let workload = snapshot.workload.as_mut().unwrap();
         workload.kind = Some(if self.query_log {
-            culprit_core::WorkloadKind::QueryLog
+            culprit_model::WorkloadKind::QueryLog
         } else {
-            culprit_core::WorkloadKind::StatementStats
+            culprit_model::WorkloadKind::StatementStats
         });
         let query = workload.queries.first_mut().unwrap();
         query.id = "opaque/model/id/that-is-not-native".into();
@@ -927,7 +1026,7 @@ impl Provider for RecordedRequestProvider {
         query.plan_id = None;
         query.plans.clear();
         query.plan_history = None;
-        query.native_identity = (!self.query_log).then(|| culprit_core::telemetry::NativeQueryIdentity {
+        query.native_identity = (!self.query_log).then(|| culprit_model::identity::NativeQueryIdentity {
             query_id: "-777".into(),
             qualifiers: std::collections::BTreeMap::from([
                 ("userid".into(), "10".into()),
@@ -942,7 +1041,7 @@ impl Provider for RecordedRequestProvider {
     async fn explain(&self, sql: &str, mode: ExplainMode) -> Result<Plan> {
         Explains.explain(sql, mode).await
     }
-    async fn explain_recorded(&self, statement: culprit_core::RecordedStatement<'_>) -> Result<Plan> {
+    async fn explain_recorded(&self, statement: culprit_protocol::RecordedStatement<'_>) -> Result<Plan> {
         self.requests.lock().unwrap().push(ObservedRecordedRequest {
             source_id: statement.source_id().map(str::to_owned),
             native_identity: statement.native_identity().cloned(),
@@ -978,13 +1077,14 @@ async fn recorded_request(query_log: bool) {
             .unwrap(),
         )
         .unwrap();
-    ws.add_connection(NewConnection {
-        name: "recorded".into(),
-        input: "postgres://reader@replay.invalid:5432/demo".into(),
-        auth: Some(AuthKind::NONE),
-        ..Default::default()
-    })
-    .unwrap();
+    ws.connections()
+        .add(NewConnection {
+            name: "recorded".into(),
+            input: "postgres://reader@replay.invalid:5432/demo".into(),
+            auth: Some(AuthKind::NONE),
+            ..Default::default()
+        })
+        .unwrap();
     let report = crate::observed::run(&ws, culprit_core::ProviderReadKind::Scan, async |operation| {
         ws.scan("recorded", &SnapshotOptions::default(), operation).await
     })
@@ -993,7 +1093,14 @@ async fn recorded_request(query_log: bool) {
     let query =
         report.snapshot.queries().iter().find(|query| query.id == "opaque/model/id/that-is-not-native").unwrap();
     let expected = query.native_identity.clone();
-    ws.query_plan("recorded", &query.id, None).await.unwrap();
+    ws.execution()
+        .query_plan(
+            "recorded",
+            culprit_workspace::QueryPlanRequest { query_id: &query.id, plan_id: None, report_id: None },
+        )
+        .await
+        .unwrap()
+        .into_plan();
     let calls = requests.lock().unwrap();
     assert_eq!(calls.len(), 1);
     assert_eq!(calls[0].source_id, (!query_log).then(|| query.id.clone()));
@@ -1022,12 +1129,15 @@ impl culprit_cloud::PostureProvider for CloudPostureStub {
     fn recognizes(&self, conn: &culprit_cloud::CloudConnection) -> bool {
         conn.host.ends_with(".posture.invalid")
     }
-    async fn read_posture(&self, _: &culprit_cloud::CloudConnection) -> Result<culprit_core::PostureSnapshot> {
+    async fn read_posture(
+        &self,
+        _: &culprit_cloud::CloudConnection,
+    ) -> Result<culprit_model::posture::PostureSnapshot> {
         if self.fail {
             return Err(Error::new(ErrorCode::PermissionDenied, "ARM Resource Graph access denied")
                 .with_hint("Sign in with az login"));
         }
-        Ok(culprit_core::PostureSnapshot {
+        Ok(culprit_model::posture::PostureSnapshot {
             public_network_access: Some(true),
             tls_enforced: Some(false),
             backup_retention_days: Some(2),
@@ -1040,7 +1150,7 @@ struct DbPostureReplay;
 
 #[async_trait]
 impl Provider for DbPostureReplay {
-    fn engine(&self) -> culprit_core::ResolvedEngine {
+    fn engine(&self) -> culprit_model::ResolvedEngine {
         culprit_portable_roster::builtin_roster().require(&(engine_ids::POSTGRES)).unwrap()
     }
     async fn probe(&self) -> Result<ServerInfo> {
@@ -1053,7 +1163,7 @@ impl Provider for DbPostureReplay {
     ) -> Result<culprit_core::SnapshotAcquisition> {
         let mut s = recorded();
         s.environment = Environment::Production;
-        s.set_posture(Some(Box::new(culprit_core::PostureSnapshot {
+        s.set_posture(Some(Box::new(culprit_model::posture::PostureSnapshot {
             unencrypted_sessions: Some(3),
             ..Default::default()
         })));
@@ -1086,14 +1196,15 @@ async fn plugged_in_posture_provider_merges_with_db_posture_and_never_fails_scan
         )
         .unwrap()
         .with_posture_provider(Arc::new(CloudPostureStub { fail: false }));
-    ws.add_connection(NewConnection {
-        name: "cloud-prod".into(),
-        input: "postgres://reader@orders.posture.invalid:5432/demo".into(),
-        auth: Some(AuthKind::NONE),
-        environment: Environment::Production,
-        ..Default::default()
-    })
-    .unwrap();
+    ws.connections()
+        .add(NewConnection {
+            name: "cloud-prod".into(),
+            input: "postgres://reader@orders.posture.invalid:5432/demo".into(),
+            auth: Some(AuthKind::NONE),
+            environment: Environment::Production,
+            ..Default::default()
+        })
+        .unwrap();
 
     let report = crate::observed::run(&ws, culprit_core::ProviderReadKind::Scan, async |operation| {
         ws.scan("cloud-prod", &SnapshotOptions::default(), operation).await
@@ -1123,7 +1234,8 @@ async fn plugged_in_posture_provider_merges_with_db_posture_and_never_fails_scan
             .unwrap()
             .with_posture_provider(Arc::new(CloudPostureStub { fail: true }));
     failing_ws
-        .add_connection(NewConnection {
+        .connections()
+        .add(NewConnection {
             name: "cloud-denied".into(),
             input: "postgres://reader@orders.posture.invalid:5432/demo".into(),
             auth: Some(AuthKind::NONE),
@@ -1136,7 +1248,7 @@ async fn plugged_in_posture_provider_merges_with_db_posture_and_never_fails_scan
     })
     .await
     .expect("cloud posture failure must never fail a scan");
-    assert!(degraded.snapshot.notes.iter().any(|n| n.collector == culprit_core::POSTURE_SOURCE));
+    assert!(degraded.snapshot.notes.iter().any(|n| n.collector == culprit_model::posture::POSTURE_SOURCE));
     assert!(
         degraded.findings.iter().any(|f| f.check == "unencrypted-connections"),
         "DB-observed posture findings still evaluate when cloud control-plane posture is denied"
@@ -1149,11 +1261,11 @@ async fn missing_driver_refuses_before_reading_secrets_minting_tokens_or_opening
     use culprit_workspace::secrets::{Memory, SecretStore};
     use std::sync::atomic::{AtomicUsize, Ordering};
 
-    static NO_DRIVER_ID: culprit_core::EngineId = culprit_core::EngineId::from_static("fixture-plugin-nodriver");
-    static NO_DRIVER_PROFILE: std::sync::OnceLock<&'static culprit_core::Profile> = std::sync::OnceLock::new();
+    static NO_DRIVER_ID: culprit_model::EngineId = culprit_model::EngineId::from_static("fixture-plugin-nodriver");
+    static NO_DRIVER_PROFILE: std::sync::OnceLock<&'static culprit_model::Profile> = std::sync::OnceLock::new();
     let nodriver_profile = *NO_DRIVER_PROFILE.get_or_init(|| {
         let base = culprit_portable_roster::builtin_roster().require(&engine_ids::POSTGRES).unwrap().spec();
-        Box::leak(Box::new(culprit_core::Profile {
+        Box::leak(Box::new(culprit_model::Profile {
             id: &NO_DRIVER_ID,
             debug_name: "FixturePluginNoDriver",
             products: base.products,
@@ -1166,7 +1278,7 @@ async fn missing_driver_refuses_before_reading_secrets_minting_tokens_or_opening
             reporting: base.reporting,
         }))
     });
-    let roster = Arc::new(culprit_core::Roster::new([nodriver_profile], &[&NO_DRIVER_ID]).unwrap());
+    let roster = Arc::new(culprit_model::Roster::new([nodriver_profile], &[&NO_DRIVER_ID]).unwrap());
 
     struct CountingSecrets {
         inner: Memory,
@@ -1174,11 +1286,11 @@ async fn missing_driver_refuses_before_reading_secrets_minting_tokens_or_opening
         writes: Arc<AtomicUsize>,
     }
     impl SecretStore for CountingSecrets {
-        fn get(&self, account: &str) -> Result<Option<culprit_core::Secret>> {
+        fn get(&self, account: &str) -> Result<Option<culprit_model::Secret>> {
             self.reads.fetch_add(1, Ordering::SeqCst);
             self.inner.get(account)
         }
-        fn set(&self, account: &str, secret: &culprit_core::Secret) -> Result<()> {
+        fn set(&self, account: &str, secret: &culprit_model::Secret) -> Result<()> {
             self.writes.fetch_add(1, Ordering::SeqCst);
             self.inner.set(account, secret)
         }
@@ -1224,7 +1336,8 @@ async fn missing_driver_refuses_before_reading_secrets_minting_tokens_or_opening
         .unwrap();
 
     seeder
-        .add_connection_in(NewConnection {
+        .connections()
+        .add(NewConnection {
             name: "nodriver-pw".into(),
             input: "canary-db-host.invalid:5432".into(),
             engine: Some(NO_DRIVER_ID.clone()),
@@ -1236,7 +1349,8 @@ async fn missing_driver_refuses_before_reading_secrets_minting_tokens_or_opening
         })
         .unwrap();
     seeder
-        .add_connection_in(NewConnection {
+        .connections()
+        .add(NewConnection {
             name: "nodriver-token".into(),
             input: "canary-db-host.invalid:5432".into(),
             engine: Some(NO_DRIVER_ID.clone()),
@@ -1275,35 +1389,45 @@ async fn missing_driver_refuses_before_reading_secrets_minting_tokens_or_opening
     };
 
     for name in ["nodriver-pw", "nodriver-token"] {
-        let probe_err =
-            crate::observed::run(&ws, culprit_core::ProviderReadKind::Probe, async |op| ws.probe_in(name, op).await)
-                .await
-                .unwrap_err();
+        let probe_err = crate::observed::run(&ws, culprit_core::ProviderReadKind::Probe, async |op| {
+            ws.connections().probe(culprit_workspace::ProbeRequest::Saved(name), op).await
+        })
+        .await
+        .unwrap_err();
         assert_clean(&probe_err);
 
         let settings_err = crate::observed::run(&ws, culprit_core::ProviderReadKind::Probe, async |op| {
-            ws.test_connection_settings_in(
-                name,
-                &culprit_workspace::ConnectionSettings { environment: Environment::Production, security: None },
-                op,
-            )
-            .await
+            ws.connections()
+                .probe(
+                    culprit_workspace::ProbeRequest::Settings {
+                        name,
+                        settings: &culprit_workspace::ConnectionSettings {
+                            environment: Environment::Production,
+                            security: None,
+                        },
+                    },
+                    op,
+                )
+                .await
         })
         .await
         .unwrap_err();
         assert_clean(&settings_err);
 
         let ssh_err = crate::observed::run(&ws, culprit_core::ProviderReadKind::Probe, async |op| {
-            ws.test_ssh_in(
-                name,
-                Some(culprit_core::SshConfig {
-                    destination: "canary-bastion.invalid".into(),
-                    port: None,
-                    identity_file: None,
-                }),
-                op,
-            )
-            .await
+            ws.connections()
+                .probe(
+                    culprit_workspace::ProbeRequest::Ssh {
+                        name,
+                        ssh: Some(culprit_protocol::connection::SshConfig {
+                            destination: "canary-bastion.invalid".into(),
+                            port: None,
+                            identity_file: None,
+                        }),
+                    },
+                    op,
+                )
+                .await
         })
         .await
         .unwrap_err();
@@ -1317,7 +1441,7 @@ async fn missing_driver_refuses_before_reading_secrets_minting_tokens_or_opening
         assert_clean(&scan_err);
     }
 
-    let set_pw_err = ws.set_password_in("nodriver-pw", &"canary-pw-secret".into()).unwrap_err();
+    let set_pw_err = ws.connections().set_password("nodriver-pw", &"canary-pw-secret".into()).unwrap_err();
     assert_clean(&set_pw_err);
 
     let draft = NewConnection {
@@ -1329,11 +1453,11 @@ async fn missing_driver_refuses_before_reading_secrets_minting_tokens_or_opening
         auth: Some(AuthKind::ENTRA),
         ..Default::default()
     };
-    let draft_validate_err = ws.validate_connection_draft_in(&draft).unwrap_err();
+    let draft_validate_err = ws.connections().validate_draft(&draft).unwrap_err();
     assert_clean(&draft_validate_err);
 
     let draft_err = crate::observed::run(&ws, culprit_core::ProviderReadKind::Probe, async |op| {
-        ws.test_connection_in(&draft, op).await
+        ws.connections().probe(culprit_workspace::ProbeRequest::Draft(&draft), op).await
     })
     .await
     .unwrap_err();

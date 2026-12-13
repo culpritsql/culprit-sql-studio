@@ -1,12 +1,19 @@
 //! The `missing-index` check: Index suggestions recorded by SQL Server's optimizer, merged with each other and checked against existing indexes.
 
-use crate::EngineAccess;
+use culprit_model::{
+    Capability, Severity,
+    catalog::MissingIndex,
+    finding::{Category, CheckInfo},
+};
+
 use crate::analysis::checks::indexes::*;
 use crate::analysis::evidence::Requirement as Evidence;
 use culprit_check_kit::{CheckDecl, Scan};
 use culprit_model::catalog::IndexStat as PortableIndex;
+use culprit_model::engine_access::EngineAccess;
 use culprit_model::t;
 use culprit_model::workload::QueryStat as PortableQuery;
+use culprit_mssql::included_columns::LargeIncludes;
 pub(crate) use culprit_mssql::index_filter::{compared_to, is_literal};
 #[cfg(test)]
 pub(crate) use culprit_mssql::index_filter::{filter_equalities, same_literal};
@@ -27,7 +34,8 @@ mod parameterized;
 
 #[cfg(test)]
 pub(crate) use candidates::merge_candidates;
-pub(crate) use candidates::{Candidate, asking_queries, merge_candidates_in};
+pub(crate) use candidates::{asking_queries, merge_candidates_in};
+pub(crate) use culprit_mssql::optimizer_requests::Candidate;
 #[cfg(test)]
 pub(crate) use parameterized::compares_to_parameter;
 pub(crate) use parameterized::{ParameterizedFilter, Remainder};
@@ -54,14 +62,14 @@ check!(
     evidence = &[Evidence::IndexCatalog, Evidence::Source(crate::source_id::MISSING_INDEXES)],
 );
 
-fn run(source: crate::ResolvedSnapshot<'_>, scan: &Scan<'_>) -> crate::Result<Vec<Finding>> {
+fn run(source: crate::ResolvedSnapshot<'_>, scan: &Scan<'_>) -> culprit_model::error::Result<Vec<Finding>> {
     let check = bind(source, scan.base());
     Ok(culprit_checks::analyze(scan, source.roster(), &[&check])?.into_iter().map(Finding::from).collect())
 }
 
 pub(crate) fn bind<'a>(
     source: crate::ResolvedSnapshot<'a>,
-    base: &'a crate::SnapshotBase,
+    base: &'a culprit_model::SnapshotBase,
 ) -> optimizer::OptimizerIndexes<'a, impl optimizer::Measurements<'a>> {
     let snapshot = source.wire();
     let access = EngineAccess::admitted(source.engine());
@@ -81,8 +89,8 @@ pub(crate) fn bind<'a>(
 struct Measurements<'a> {
     snapshot: &'a Snapshot,
     access: EngineAccess,
-    plans: crate::CheckPlans<'a>,
-    base: &'a crate::SnapshotBase,
+    plans: culprit_model::engine_access::CheckPlans<'a>,
+    base: &'a culprit_model::SnapshotBase,
     requests: Vec<&'a MissingIndex>,
 }
 
@@ -206,7 +214,7 @@ impl<'a> optimizer::Measurements<'a> for Measurements<'a> {
         crate::analysis::support::counter_period_in(self.snapshot, self.access).how_many(
             total,
             days,
-            crate::key!("common.noun.write"),
+            culprit_model::key!("common.noun.write"),
             per_day,
         )
     }

@@ -4,8 +4,8 @@ use crate::SnapshotDraft as Snapshot;
 pub(crate) fn explain(snapshot: &mut Snapshot) -> Vec<crate::IndexConfigurationReport> {
     let mut reports = Vec::new();
     for (dataset, source) in [
-        (crate::telemetry::SnapshotDataset::Indexes, crate::source_id::INDEXES),
-        (crate::telemetry::SnapshotDataset::Tables, crate::source_id::TABLES),
+        (crate::telemetry::SnapshotDataset::Indexes, culprit_model::coverage::sources::INDEXES),
+        (crate::telemetry::SnapshotDataset::Tables, culprit_model::coverage::sources::TABLES),
     ] {
         match crate::analysis::index_configuration::explain_snapshot(snapshot, dataset) {
             Ok(Some(report)) => reports.push(report),
@@ -14,7 +14,7 @@ pub(crate) fn explain(snapshot: &mut Snapshot) -> Vec<crate::IndexConfigurationR
                 let _ = admit_explanation(
                     snapshot,
                     source.into(),
-                    crate::message!("view.index_configuration.invalid"),
+                    culprit_model::message!("view.index_configuration.invalid"),
                     Err::<(), _>(error),
                 );
             }
@@ -24,8 +24,10 @@ pub(crate) fn explain(snapshot: &mut Snapshot) -> Vec<crate::IndexConfigurationR
         &crate::facts::mssql::index_configurations(snapshot),
         crate::analysis::index_configuration::explain_recorded,
         crate::analysis::index_configuration::unavailable,
-        crate::message!("view.index_configuration.invalid"),
-        |shown, total| crate::message!("view.index_configuration.presentation_limited", shown = shown, total = total),
+        culprit_model::message!("view.index_configuration.invalid"),
+        |shown, total| {
+            culprit_model::message!("view.index_configuration.presentation_limited", shown = shown, total = total)
+        },
     ) {
         reports.extend(originals);
     }

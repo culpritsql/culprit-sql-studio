@@ -1,9 +1,15 @@
 //! The index advisor and the checks behind it, on the three demo snapshots with planted conditions.
 
-use culprit_core::{
-    AutomaticTuningOption, CleanupKind, Finding, ForcedPlan, MissingIndex, PlanCacheUse, PlanNode, QueryFamily,
-    RecommendedIndex, Setting, Severity, SnapshotDraft as Snapshot, TableAdviceKind, TuningAdvice,
-    TuningRecommendation,
+use culprit_core::{CleanupKind, Finding, SnapshotDraft as Snapshot, TableAdviceKind};
+use culprit_model::{
+    Severity,
+    catalog::{MissingIndex, Setting},
+    plan::PlanNode,
+    workload::QueryFamily,
+};
+use culprit_mssql::{
+    plan_cache::PlanCacheUse,
+    workload_advice::{AutomaticTuningOption, ForcedPlan, RecommendedIndex, TuningAdvice, TuningRecommendation},
 };
 
 fn snapshot(name: &str) -> Snapshot {
@@ -29,7 +35,7 @@ fn setting(name: &str, value: &str, scope: &str) -> Setting {
 fn unavailable_index_usage_never_claims_a_counter_period() {
     for name in ["mssql-demo.json", "postgres-demo.json", "mysql-demo.json"] {
         let mut s = snapshot(name);
-        s.server.capabilities.retain(|c| *c != culprit_core::Capability::IndexUsage);
+        s.server.capabilities.retain(|c| *c != culprit_model::Capability::IndexUsage);
         let advice = {
             let report: &culprit_core::Report = &{
                 let snapshot = s;
@@ -43,7 +49,7 @@ fn unavailable_index_usage_never_claims_a_counter_period() {
             let owner = roster.require(&report.snapshot.server.engine).unwrap();
             culprit_core::analysis::index_advice_in(
                 report,
-                culprit_core::EngineAccess::admitted(owner),
+                culprit_model::engine_access::EngineAccess::admitted(owner),
                 culprit_core::CheckEngines::Admitted(&roster).plans(),
             )
             .unwrap()
@@ -93,7 +99,7 @@ fn postgres_tables_read_in_full_are_flagged_and_advised() {
         let owner = roster.require(&report.snapshot.server.engine).unwrap();
         culprit_core::analysis::index_advice_in(
             report,
-            culprit_core::EngineAccess::admitted(owner),
+            culprit_model::engine_access::EngineAccess::admitted(owner),
             culprit_core::CheckEngines::Admitted(&roster).plans(),
         )
         .unwrap()
@@ -150,7 +156,7 @@ fn the_advisor_lists_a_table_read_in_full_only_with_its_finding() {
         let owner = roster.require(&report.snapshot.server.engine).unwrap();
         culprit_core::analysis::index_advice_in(
             report,
-            culprit_core::EngineAccess::admitted(owner),
+            culprit_model::engine_access::EngineAccess::admitted(owner),
             culprit_core::CheckEngines::Admitted(&roster).plans(),
         )
         .unwrap()
@@ -178,7 +184,7 @@ fn the_advisor_lists_a_table_read_in_full_only_with_its_finding() {
             let owner = roster.require(&report.snapshot.server.engine).unwrap();
             culprit_core::analysis::index_advice_in(
                 report,
-                culprit_core::EngineAccess::admitted(owner),
+                culprit_model::engine_access::EngineAccess::admitted(owner),
                 culprit_core::CheckEngines::Admitted(&roster).plans(),
             )
             .unwrap()
@@ -276,7 +282,7 @@ fn overlapping_and_over_indexed_tables_on_every_engine() {
             let owner = roster.require(&report.snapshot.server.engine).unwrap();
             culprit_core::analysis::index_advice_in(
                 report,
-                culprit_core::EngineAccess::admitted(owner),
+                culprit_model::engine_access::EngineAccess::admitted(owner),
                 culprit_core::CheckEngines::Admitted(&roster).plans(),
             )
             .unwrap()
@@ -299,7 +305,7 @@ fn a_plan_forced_by_hand_says_what_automatic_plan_correction_does() {
         let mut s = snapshot("mssql-demo.json");
         let query = s.workload.as_ref().unwrap().queries[0].id.clone();
         s.tuning = Some(TuningAdvice {
-            plan_scope: culprit_core::QueryStoreScope::Local,
+            plan_scope: culprit_mssql_portable::reports::tuning::QueryStoreScope::Local,
             automatic_tuning: vec![AutomaticTuningOption {
                 name: "FORCE_LAST_GOOD_PLAN".into(),
                 desired: actual.into(),
@@ -352,7 +358,7 @@ fn sql_server_tuning_advice_and_forced_plan_failures() {
     let mut s = snapshot("mssql-demo.json");
     let query = s.workload.as_ref().unwrap().queries[0].id.clone();
     s.tuning = Some(TuningAdvice {
-        plan_scope: culprit_core::QueryStoreScope::Local,
+        plan_scope: culprit_mssql_portable::reports::tuning::QueryStoreScope::Local,
         automatic_tuning: vec![AutomaticTuningOption {
             name: "FORCE_LAST_GOOD_PLAN".into(),
             desired: "OFF".into(),
@@ -401,7 +407,7 @@ fn sql_server_tuning_advice_and_forced_plan_failures() {
 fn forced_plans_are_listed_and_one_that_scans_past_a_newer_index_stands_out() {
     let mut s = snapshot("mssql-demo.json");
     s.tuning = Some(TuningAdvice {
-        plan_scope: culprit_core::QueryStoreScope::Local,
+        plan_scope: culprit_mssql_portable::reports::tuning::QueryStoreScope::Local,
         recommendations: vec![TuningRecommendation {
             name: "PR_9".into(),
             kind: "FORCE_LAST_GOOD_PLAN".into(),
@@ -543,7 +549,7 @@ fn node_mut(node: &mut PlanNode, id: u32) -> Option<&mut PlanNode> {
 fn a_scan_of_a_small_filtered_index_is_not_a_read_of_the_whole_table() {
     let mut s = snapshot("mssql-demo.json");
     s.tuning = Some(TuningAdvice {
-        plan_scope: culprit_core::QueryStoreScope::Local,
+        plan_scope: culprit_mssql_portable::reports::tuning::QueryStoreScope::Local,
         forced_plans: vec![ForcedPlan {
             query_id: "9".into(),
             plan_id: "9".into(),
@@ -609,7 +615,7 @@ fn azure_index_recommendations_are_findings_unless_another_finding_has_them() {
         ..Default::default()
     };
     s.tuning = Some(TuningAdvice {
-        plan_scope: culprit_core::QueryStoreScope::Local,
+        plan_scope: culprit_mssql_portable::reports::tuning::QueryStoreScope::Local,
         recommendations: vec![
             recommend("CreateIndex", "order_items", "nci_wi_order_items_1", &["order_id"]),
             recommend("CreateIndex", "orders", "nci_wi_orders_2", &["customer_id"]),
@@ -647,7 +653,7 @@ fn azure_index_recommendations_are_findings_unless_another_finding_has_them() {
         report.findings.iter().find(|f| f.id == "tuning-advice:create-index:shop.orders(channel,created_at)").unwrap();
     assert!(new.title.starts_with("Azure SQL recommends an index on orders ("), "{}", new.title);
     assert!(new.summary.contains(", since Oct 6, and scores it 64 out of 100."), "{}", new.summary);
-    assert_eq!(new.actionability, culprit_core::Actionability::Information);
+    assert_eq!(new.actionability, culprit_model::finding::Actionability::Information);
     assert!(new.fix.as_ref().unwrap().sql.is_none());
 
     // ix_customers_email leads with email but lacks the column the recommendation includes: widening it does the same.
@@ -747,7 +753,7 @@ fn health_settings_per_engine() {
         setting("pg_stat_statements.dealloc", "4200", "status"),
         setting("pg_stat_statements.max", "5000", "server"),
     ]);
-    crate::check_analysis::postgres_settings_fixture::record_settings_acquisition(&mut pg, true);
+    super::native_inputs::autovacuum_settings(&mut pg);
     let found = ids(pg);
     for id in ["config:autovacuum", "config:pg_stat_statements.track", "config:pg_stat_statements.max"] {
         assert!(found.iter().any(|f| f == id), "missing {id}: {found:?}");
@@ -834,7 +840,7 @@ fn a_missing_index_names_the_query_that_asked_for_it() {
         let owner = roster.require(&report.snapshot.server.engine).unwrap();
         culprit_core::analysis::index_advice_in(
             report,
-            culprit_core::EngineAccess::admitted(owner),
+            culprit_model::engine_access::EngineAccess::admitted(owner),
             culprit_core::CheckEngines::Admitted(&roster).plans(),
         )
         .unwrap()
@@ -890,7 +896,7 @@ fn a_filtered_index_missed_through_a_parameter_is_a_rewrite_not_a_new_index() {
         "Write the filter as the index does, is_deleted = 0, instead of a parameter in the query below: ix_support_tickets_open \
          then serves it, and no new index is needed."
     );
-    assert_eq!((f.severity, f.confidence), (Severity::Low, culprit_core::Confidence::Medium));
+    assert_eq!((f.severity, f.confidence), (Severity::Low, culprit_model::finding::Confidence::Medium));
     assert_eq!(f.queries.iter().map(|q| q.id.as_str()).collect::<Vec<_>>(), ["4242"]);
     // Nor does the index advisor, or the digest's list to create, suggest it.
     let advice = {
@@ -900,7 +906,7 @@ fn a_filtered_index_missed_through_a_parameter_is_a_rewrite_not_a_new_index() {
         let owner = roster.require(&report.snapshot.server.engine).unwrap();
         culprit_core::analysis::index_advice_in(
             report,
-            culprit_core::EngineAccess::admitted(owner),
+            culprit_model::engine_access::EngineAccess::admitted(owner),
             culprit_core::CheckEngines::Admitted(&roster).plans(),
         )
         .unwrap()
@@ -970,7 +976,7 @@ fn a_filtered_index_that_only_partly_serves_the_request_leaves_a_filtered_index_
         "{}",
         f.summary
     );
-    assert_eq!((f.severity, f.confidence), (Severity::Low, culprit_core::Confidence::Low));
+    assert_eq!((f.severity, f.confidence), (Severity::Low, culprit_model::finding::Confidence::Low));
     let fix = f.fix.as_ref().unwrap();
     assert!(
         fix.summary.starts_with(
@@ -999,7 +1005,7 @@ fn a_filtered_index_that_only_partly_serves_the_request_leaves_a_filtered_index_
         let owner = roster.require(&report.snapshot.server.engine).unwrap();
         culprit_core::analysis::index_advice_in(
             report,
-            culprit_core::EngineAccess::admitted(owner),
+            culprit_model::engine_access::EngineAccess::admitted(owner),
             culprit_core::CheckEngines::Admitted(&roster).plans(),
         )
         .unwrap()
@@ -1022,7 +1028,7 @@ fn a_filtered_index_that_only_partly_serves_the_request_leaves_a_filtered_index_
             None,
             10,
             5,
-            culprit_core::EngineAccess::admitted(owner),
+            culprit_model::engine_access::EngineAccess::admitted(owner),
             culprit_core::CheckEngines::Admitted(&roster).plans(),
         )
         .unwrap()
@@ -1065,14 +1071,14 @@ fn a_filtered_index_is_widened_only_for_queries_that_fit_its_filter() {
 
     // The query asks for is_deleted = 0, as the index's filter does: widen it, filter kept.
     let widen = fix(request("[support_tickets].[is_deleted] = (0)", Some(filtered)));
-    let sql = super::granted_suggested(&culprit_core::engine_ids::MSSQL, widen.sql.as_ref()).unwrap();
+    let sql = super::granted_suggested(&culprit_portable_roster::engine_ids::MSSQL, widen.sql.as_ref()).unwrap();
     assert!(sql.starts_with("CREATE NONCLUSTERED INDEX [ix_support_tickets_open]"), "{sql}");
     assert!(sql.contains("INCLUDE ([status])\n    WHERE ([is_deleted]=(0))\n    WITH (DROP_EXISTING = ON"), "{sql}");
 
     // The query doesn't ask for only those rows: a new index, and why the filtered one isn't it.
     let create = fix(request("[priority] = @par1", Some(filtered)));
     assert!(
-        super::granted_suggested(&culprit_core::engine_ids::MSSQL, create.sql.as_ref())
+        super::granted_suggested(&culprit_portable_roster::engine_ids::MSSQL, create.sql.as_ref())
             .unwrap()
             .contains("ON [shop].[support_tickets] ([customer_id], [created_at])\n    INCLUDE ([status])")
     );
@@ -1114,7 +1120,7 @@ fn run(check: &str, s: &Snapshot) -> Vec<Finding> {
         let snapshot: &culprit_core::SnapshotDraft = s;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
-        culprit_core::analysis::all().into_iter().find(|c| { let roster = culprit_portable_roster::builtin_roster(); c.info_in(culprit_core::CheckEngines::Admitted(&roster)) }.id == check).expect("a check").run_in(snapshot, culprit_core::EngineAccess::admitted(owner), culprit_core::CheckEngines::Admitted(&roster).plans()).unwrap()
+        culprit_core::analysis::all().into_iter().find(|c| { let roster = culprit_portable_roster::builtin_roster(); c.info_in(culprit_core::CheckEngines::Admitted(&roster)) }.id == check).expect("a check").run_in(snapshot, culprit_model::engine_access::EngineAccess::admitted(owner), culprit_core::CheckEngines::Admitted(&roster).plans()).unwrap()
     }
 }
 
@@ -1188,7 +1194,7 @@ fn a_request_one_column_past_an_existing_index_widens_it() {
         "{}",
         widen.summary
     );
-    let sql = super::granted_suggested(&culprit_core::engine_ids::MSSQL, widen.sql.as_ref()).unwrap();
+    let sql = super::granted_suggested(&culprit_portable_roster::engine_ids::MSSQL, widen.sql.as_ref()).unwrap();
     assert!(
         sql.starts_with(
             "CREATE NONCLUSTERED INDEX [ix_support_tickets_priority_customer]\n    ON [shop].[support_tickets] ([priority], [customer_id])\n    INCLUDE ([is_deleted], [status])\n    WITH (DROP_EXISTING = ON"
@@ -1202,7 +1208,7 @@ fn a_request_one_column_past_an_existing_index_widens_it() {
         let owner = roster.require(&report.snapshot.server.engine).unwrap();
         culprit_core::analysis::index_advice_in(
             report,
-            culprit_core::EngineAccess::admitted(owner),
+            culprit_model::engine_access::EngineAccess::admitted(owner),
             culprit_core::CheckEngines::Admitted(&roster).plans(),
         )
         .unwrap()
@@ -1223,7 +1229,7 @@ fn a_request_one_column_past_an_existing_index_widens_it() {
         widen.summary
     );
     assert!(
-        super::granted_suggested(&culprit_core::engine_ids::MSSQL, widen.sql.as_ref())
+        super::granted_suggested(&culprit_portable_roster::engine_ids::MSSQL, widen.sql.as_ref())
             .unwrap()
             .contains("INCLUDE ([status])\n    WHERE ([is_deleted]=(0))\n    WITH (DROP_EXISTING = ON")
     );
@@ -1261,11 +1267,11 @@ fn a_missing_index_is_as_confident_as_what_its_runs_read() {
     };
     let busy = request(None, 2_000.0);
     assert!(busy.severity >= Severity::Medium, "{:?}", busy.severity);
-    assert_eq!(busy.confidence, culprit_core::Confidence::High);
+    assert_eq!(busy.confidence, culprit_model::finding::Confidence::High);
     let quiet = request(Some(27.0), 2_000.0);
-    assert_eq!((quiet.severity, quiet.confidence), (Severity::Low, culprit_core::Confidence::High));
+    assert_eq!((quiet.severity, quiet.confidence), (Severity::Low, culprit_model::finding::Confidence::High));
     let cheap = request(None, 3.0);
-    assert_eq!(cheap.confidence, culprit_core::Confidence::Medium);
+    assert_eq!(cheap.confidence, culprit_model::finding::Confidence::Medium);
 
     // The demo's lookup by order_id scans the 1.5M-row clustered index for 1.5 rows (7,993 pages a run), and SQL
     // Server estimates 99% cheaper: certain, though it takes little time.
@@ -1276,7 +1282,7 @@ fn a_missing_index_is_as_confident_as_what_its_runs_read() {
         culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };
     let f = report.findings.iter().find(|f| f.id == "missing-index:shop.order_items(order_id)").expect("the request");
-    assert_eq!(f.confidence, culprit_core::Confidence::High);
+    assert_eq!(f.confidence, culprit_model::finding::Confidence::High);
     // One key: no word about the order of keys.
     assert_eq!(f.fix.as_ref().unwrap().summary, "Create an index on order_id.");
 }
@@ -1317,7 +1323,7 @@ fn a_table_too_small_for_an_index_gets_none() {
             let owner = roster.require(&report.snapshot.server.engine).unwrap();
             culprit_core::analysis::index_advice_in(
                 report,
-                culprit_core::EngineAccess::admitted(owner),
+                culprit_model::engine_access::EngineAccess::admitted(owner),
                 culprit_core::CheckEngines::Admitted(&roster).plans(),
             )
             .unwrap()
@@ -1410,7 +1416,7 @@ fn a_widen_is_verified_on_the_index_it_rebuilds() {
         let owner = roster.require(&report.snapshot.server.engine).unwrap();
         culprit_core::analysis::index_advice_in(
             report,
-            culprit_core::EngineAccess::admitted(owner),
+            culprit_model::engine_access::EngineAccess::admitted(owner),
             culprit_core::CheckEngines::Admitted(&roster).plans(),
         )
         .unwrap()
@@ -1496,7 +1502,7 @@ fn azure_index_recommendations_are_weighed_against_the_indexes_there() {
         }
     };
     s.tuning = Some(TuningAdvice {
-        plan_scope: culprit_core::QueryStoreScope::Local,
+        plan_scope: culprit_mssql_portable::reports::tuning::QueryStoreScope::Local,
         recommendations: vec![
             recommend("nci_1", &["priority", "customer_id"], &["subject"], 2.0),
             recommend("nci_2", &["customer_id", "priority"], &["subject", "status"], 40.0),
@@ -1549,7 +1555,7 @@ fn azure_index_recommendations_are_weighed_against_the_indexes_there() {
         "{:?}",
         widen.caveats
     );
-    let sql = super::granted_fix(&culprit_core::engine_ids::MSSQL, widen).unwrap();
+    let sql = super::granted_fix(&culprit_portable_roster::engine_ids::MSSQL, widen).unwrap();
     assert!(
         sql.starts_with(
             "CREATE NONCLUSTERED INDEX [ix_support_tickets_customer_priority]\n    ON [shop].[support_tickets] ([customer_id], [priority])\n    INCLUDE ([status])\n    WITH (DROP_EXISTING = ON"
@@ -1564,7 +1570,7 @@ fn azure_index_recommendations_are_weighed_against_the_indexes_there() {
     assert!(fix.summary.starts_with("Azure scores it 3 out of 100"), "{}", fix.summary);
     assert!(fix.summary.contains("If the queries that read support_tickets are slow all the same, create it online"));
     assert!(
-        super::granted_suggested(&culprit_core::engine_ids::MSSQL, fix.sql.as_ref())
+        super::granted_suggested(&culprit_portable_roster::engine_ids::MSSQL, fix.sql.as_ref())
             .unwrap()
             .starts_with("CREATE NONCLUSTERED INDEX [nci_3]")
     );
@@ -1583,7 +1589,7 @@ fn azure_index_recommendations_are_weighed_against_the_indexes_there() {
 /// The demo with Azure's recommendation of an index on `table` (`columns`, including `include`), scored `score`.
 fn recommended(s: &mut Snapshot, table: &str, columns: &[&str], include: &[&str], score: f64) {
     s.tuning = Some(TuningAdvice {
-        plan_scope: culprit_core::QueryStoreScope::Local,
+        plan_scope: culprit_mssql_portable::reports::tuning::QueryStoreScope::Local,
         recommendations: vec![TuningRecommendation {
             name: "IR_low".into(),
             kind: "CreateIndex".into(),

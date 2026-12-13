@@ -1,7 +1,9 @@
 use super::*;
-use culprit_core::{ErrorDetail, SourceState, telemetry::*};
+use culprit_core::telemetry::*;
 use culprit_evidence::analytical::evidence::EvidenceGapReason;
 use culprit_evidence::analytical::evidence::RecoveryPayloadBudget;
+use culprit_model::error_detail::{CollectionStop, DeliveryProblem};
+use culprit_model::{coverage::SourceState, error::ErrorDetail};
 use std::sync::atomic::Ordering;
 
 pub(super) mod fixture;
@@ -9,7 +11,7 @@ use fixture::Fixture;
 
 #[tokio::test]
 async fn committed_request_memory_investigation_keeps_participants_and_native_source_qualification() {
-    for (source, records) in culprit_core::evidence::test_support::request_memory_evidence_cases() {
+    for (source, records) in crate::capture_fixtures::request_memory::request_memory_evidence_cases() {
         let expected_state = source.observation.snapshot().unwrap().sources[0].state;
         let fixture = Fixture::capture(source.clone(), records.clone()).await;
         let before = fixture.objects.snapshot();
@@ -29,7 +31,7 @@ async fn committed_request_memory_investigation_keeps_participants_and_native_so
 
 #[tokio::test]
 async fn committed_session_memory_investigation_keeps_instance_scope_and_tracking_unknowns() {
-    for (source, records) in culprit_core::evidence::test_support::session_memory_evidence_cases() {
+    for (source, records) in crate::capture_fixtures::session_memory::session_memory_evidence_cases() {
         let expected_state = source.observation.snapshot().unwrap().sources[0].state;
         let fixture = Fixture::capture(source.clone(), records.clone()).await;
         let before = fixture.objects.snapshot();
@@ -46,7 +48,7 @@ async fn committed_session_memory_investigation_keeps_instance_scope_and_trackin
 
 #[tokio::test]
 async fn committed_page_wait_investigation_reads_only_authenticated_original_waiters_and_targets() {
-    for (source, records) in culprit_core::evidence::test_support::page_wait_evidence_cases() {
+    for (source, records) in crate::capture_fixtures::page_waits::page_wait_evidence_cases() {
         let expected_state = source.observation.snapshot().unwrap().sources[0].state;
         let fixture = Fixture::capture(source.clone(), records.clone()).await;
         let before = fixture.objects.snapshot();
@@ -64,7 +66,7 @@ async fn committed_page_wait_investigation_reads_only_authenticated_original_wai
 
 #[tokio::test]
 async fn committed_query_capture_reaches_the_existing_offline_analysis_with_exact_native_references() {
-    let (source, mut records) = culprit_core::evidence::test_support::query_evidence();
+    let (source, mut records) = crate::capture_fixtures::queries::query_evidence();
     for record in &mut records {
         if let TelemetryRecord::QueryRuntime(runtime) = record {
             runtime.executions = "2".into();
@@ -81,7 +83,13 @@ async fn committed_query_capture_reaches_the_existing_offline_analysis_with_exac
     let before = fixture.objects.snapshot();
     let capture = fixture.service.read(&fixture.request, &CollectionCancellation::default()).await.unwrap();
     assert!(capture.is_read_complete(), "{:?}", capture.gaps());
-    let analysis = crate::collected_evidence::analyze(&capture, None).unwrap();
+    let analysis = crate::collected_evidence::analyze_in(
+        &capture,
+        None,
+        &culprit_core::analysis::Pipeline::builtin(),
+        crate::fixture_admission::fixture_roster(),
+    )
+    .unwrap();
     assert_eq!(analysis.context.source, source);
     assert_eq!(analysis.context.records.len(), expected_records);
     assert!(!analysis.analyses[0].query_inputs.is_empty());
@@ -91,7 +99,7 @@ async fn committed_query_capture_reaches_the_existing_offline_analysis_with_exac
             .limitations
             .iter()
             .any(|limitation| limitation.reason
-                == culprit_core::collected_analysis::CollectedAnalysisLimit::MissingSchema)
+                == culprit_model::derived_diagnosis::CollectedAnalysisLimit::MissingSchema)
     );
     assert_eq!(before, fixture.objects.snapshot());
 }
@@ -118,7 +126,7 @@ async fn archive_read_uses_committed_proofs_and_existing_analysis_without_source
 
 #[tokio::test]
 async fn explicit_recovery_payload_reads_restore_exact_native_details_and_report_their_cost_without_writes() {
-    let (source, records) = culprit_core::evidence::test_support::object_definition_recovery_only_evidence();
+    let (source, records) = crate::capture_fixtures::object_definitions::object_definition_recovery_only_evidence();
     let original = records[0].clone();
     let mut fixture = Fixture::capture(source.clone(), records).await;
     fixture.request.families = vec![EvidenceFamily::ObjectDefinitions];
@@ -149,7 +157,8 @@ async fn explicit_recovery_payload_reads_restore_exact_native_details_and_report
         .sum::<u64>();
     assert_eq!(capture.metrics().recovery_bytes, expected_bytes);
     assert!(expected_bytes > 1024);
-    let analysis = crate::collected_resources::cached_plans(&capture).unwrap();
+    let analysis =
+        crate::collected_resources::cached_plans_in(&capture, crate::fixture_admission::fixture_roster()).unwrap();
     assert_eq!(
         serde_json::to_value(&analysis.context.metrics).unwrap(),
         serde_json::to_value(capture.metrics()).unwrap()
@@ -209,7 +218,7 @@ async fn absent_publication_and_permission_failure_cannot_appear_as_healthy_empt
     assert_eq!(capture.gaps()[0].reason, EvidenceGapReason::NotPublished);
     fixture.store.denied.store(true, Ordering::SeqCst);
     let error = fixture.service.read(&fixture.request, &CollectionCancellation::default()).await.unwrap_err();
-    assert_eq!(error.code, culprit_core::ErrorCode::PermissionDenied);
+    assert_eq!(error.code, culprit_model::error::ErrorCode::PermissionDenied);
 }
 
 #[tokio::test]
@@ -292,7 +301,7 @@ async fn caller_cancellation_and_deadline_drop_owned_recovery_reads_without_chan
 
 #[tokio::test(start_paused = true)]
 async fn cancellation_and_deadline_drop_the_raw_payload_body_without_changing_history() {
-    let (source, records) = culprit_core::evidence::test_support::object_definition_recovery_only_evidence();
+    let (source, records) = crate::capture_fixtures::object_definitions::object_definition_recovery_only_evidence();
     let mut fixture = Fixture::capture(source, records).await;
     fixture.request.families = vec![EvidenceFamily::ObjectDefinitions];
     fixture.request.budget.recovery_payloads = Some(RecoveryPayloadBudget::default());

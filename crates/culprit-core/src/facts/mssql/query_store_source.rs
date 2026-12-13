@@ -1,10 +1,13 @@
 //! Seal each native Query Store page and completion against the original collection description.
+
 use super::{
     query_store_definitions::bind_query_store_page,
     query_store_history::{bind_query_store_completion, bind_query_store_source},
 };
-use crate::{Result, telemetry::*};
+use crate::telemetry::*;
+use culprit_model::error::Result;
 use culprit_mssql::query_store::history::{HistoryMetadata, HistoryRecheck, HistoryRow};
+use culprit_protocol::{SourceShutdown, TelemetryStream};
 use culprit_read::{NativeHistoryCapture, PagedProgress, invalid_source};
 
 pub struct QueryStoreSource<R: NativeHistoryCapture> {
@@ -22,11 +25,6 @@ impl<R: NativeHistoryCapture> QueryStoreSource<R> {
             description: None,
             work,
         }
-    }
-
-    #[cfg(feature = "test-support")]
-    pub fn native(&self) -> &R {
-        &self.native
     }
 }
 

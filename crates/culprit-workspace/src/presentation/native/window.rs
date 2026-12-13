@@ -1,10 +1,11 @@
 //! Plain bounded archive presentation reuses the existing incident, workload and native comparison text owners.
-use culprit_core::{Result, WarehouseWindowReport, WindowWorkload, format, t, telemetry::DeliveryProblem};
+use culprit_core::{WarehouseWindowReport, WindowWorkload};
+use culprit_model::{error::Result, error_detail::DeliveryProblem, format, t};
 const TEXT_CHARS: usize = 2048;
 fn text(value: &str) -> String {
     format::escaped_preview(value, TEXT_CHARS).text
 }
-pub fn window(report: &WarehouseWindowReport, roster: &culprit_core::Roster) -> Result<String> {
+pub fn window(report: &WarehouseWindowReport, roster: &culprit_model::Roster) -> Result<String> {
     let mut paragraphs = vec![t!(
         "window.cli.scope",
         from = text(&report.request.window.from),
@@ -73,15 +74,13 @@ pub fn window(report: &WarehouseWindowReport, roster: &culprit_core::Roster) -> 
     }
     if let Some(telemetry) = &report.telemetry {
         for point in &telemetry.jobs {
-            if let culprit_core::WindowNativeClock::Observation { from, until } = &point.native_clock {
+            if let culprit_protocol::WindowNativeClock::Observation { from, until } = &point.native_clock {
                 paragraphs.push(t!("window.cli.native_section", from = text(from), until = text(until)));
             }
             paragraphs.push(culprit_model::presentation::section::Section::Jobs(&point.section).text());
         }
     }
-    for (index, choice) in
-        culprit_core::warehouse_projection::replay::window_artifact_choices(report).iter().enumerate()
-    {
+    for (index, choice) in window_artifact_choices(report).iter().enumerate() {
         paragraphs.push(t!(
             "artifact.cli.choice",
             index = format::digits((index + 1).to_string()),
@@ -97,7 +96,8 @@ pub fn window(report: &WarehouseWindowReport, roster: &culprit_core::Roster) -> 
 }
 
 pub fn artifacts(report: &culprit_core::WarehouseArtifactReport) -> String {
-    use culprit_core::{WarehouseArtifactText, telemetry::DefinitionPayload};
+    use culprit_model::plan::DefinitionPayload;
+    use culprit_protocol::WarehouseArtifactText;
     let mut paragraphs = report.qualifications.iter().map(|reason| text(reason)).collect::<Vec<_>>();
     for row in &report.records {
         paragraphs.push(t!(
@@ -119,4 +119,11 @@ pub fn artifacts(report: &culprit_core::WarehouseArtifactReport) -> String {
         }
     }
     paragraphs.join("\n\n") + "\n"
+}
+
+/// Borrowed choices are always selected again from the exact authenticated window on detail read.
+pub fn window_artifact_choices(
+    report: &culprit_core::WarehouseWindowReport,
+) -> Vec<culprit_evidence::reader_contract::archive::WindowArtifactChoice<'_>> {
+    culprit_evidence::reader_contract::archive::artifact_choices(report.incidents.incidents.iter(), &report.published)
 }

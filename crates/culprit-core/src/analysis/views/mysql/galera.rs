@@ -1,12 +1,12 @@
 //! Bind original catalog telemetry to the owner's native interpretation.
-use crate::GaleraReport;
 use crate::telemetry::{
-    CapturedOperationalRead, CollectionDescription, CollectionStop, RecordedOperationalRead, SourceObservation,
-    galera_context,
+    CapturedOperationalRead, CollectionDescription, RecordedOperationalRead, SourceObservation, galera_context,
 };
+use culprit_model::error_detail::CollectionStop;
 use culprit_model::{Result, locate_error};
+use culprit_mysql_knowledge::replication_reports::galera::GaleraReport;
+use culprit_mysql_knowledge::replication_reports::galera::unavailable;
 use culprit_mysql_knowledge::replication_reports::{MemberRead, MemberRow, galera as owner};
-pub use owner::unavailable;
 
 pub struct GaleraEvidence<'a> {
     pub source: &'a CollectionDescription,
@@ -64,7 +64,7 @@ pub fn explain_recorded(recorded: &RecordedOperationalRead) -> Result<GaleraRepo
         RecordedOperationalRead::Unavailable { reason } => Ok(unavailable(reason)),
     }
 }
-fn invalid() -> crate::Error {
+fn invalid() -> culprit_model::error::Error {
     CollectionStop::InvalidPage.error()
 }
 #[cfg(test)]

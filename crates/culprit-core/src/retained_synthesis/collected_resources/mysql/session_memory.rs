@@ -1,10 +1,9 @@
 //! Tracked session allocation evidence belongs to its shared instance, never a current event's database label.
-use super::super::{
-    CapturedState, EvidenceCapture, Result, SharedResourceKind, SnapshotDataset, admit_selected, invalid,
-};
+use super::super::{CapturedState, EvidenceCapture, Result, SnapshotDataset, admit_selected, invalid};
 use crate::collected_resource_analysis::CollectedMemoryParticipantsAnalysis;
-use crate::telemetry::MysqlDataset;
+use culprit_model::identity::SharedResourceKind;
 use culprit_model::locate_error;
+use culprit_mysql_knowledge::capture_dataset::MysqlCaptureDataset as MysqlDataset;
 
 pub fn session_memory(capture: &EvidenceCapture) -> Result<CollectedMemoryParticipantsAnalysis> {
     session_memory_impl(capture, None)
@@ -12,14 +11,14 @@ pub fn session_memory(capture: &EvidenceCapture) -> Result<CollectedMemoryPartic
 
 pub fn session_memory_in(
     capture: &EvidenceCapture,
-    roster: &crate::Roster,
+    roster: &culprit_model::Roster,
 ) -> Result<CollectedMemoryParticipantsAnalysis> {
     session_memory_impl(capture, Some(roster))
 }
 
 fn session_memory_impl(
     capture: &EvidenceCapture,
-    roster: Option<&crate::Roster>,
+    roster: Option<&culprit_model::Roster>,
 ) -> Result<CollectedMemoryParticipantsAnalysis> {
     let input = CapturedState::new(capture, SnapshotDataset::Mysql(MysqlDataset::SessionMemory))?;
     input.shared(&[SharedResourceKind::Instance])?;
@@ -44,7 +43,7 @@ fn session_memory_impl(
     }
     let report = culprit_core::analysis::session_memory::explain(&observations, Some(&source))?;
     Ok(CollectedMemoryParticipantsAnalysis {
-        context: crate::retained_synthesis::collected_context::from_capture(capture),
+        context: culprit_evidence::original_projection::context::from_capture(capture),
         report,
     })
 }

@@ -1,7 +1,9 @@
 use super::*;
-use culprit_core::evidence::test_support::CounterRatioCase;
-use culprit_core::evidence::test_support::counter_ratio_evidence;
-use culprit_core::{SourceOutcome, telemetry::*};
+use crate::capture_fixtures::counter_ratios::CounterRatioCase;
+use crate::capture_fixtures::counter_ratios::counter_ratio_evidence;
+use culprit_core::telemetry::*;
+use culprit_model::coverage::SourceOutcome;
+use culprit_mssql_portable::reports::performance::CounterRatioReport;
 
 fn report(case: CounterRatioCase) -> CounterRatioReport {
     let (source, records) = counter_ratio_evidence(case);
@@ -20,7 +22,7 @@ fn report(case: CounterRatioCase) -> CounterRatioReport {
         .collect::<Vec<_>>();
     let native = &source.observation.snapshot().unwrap().sources[0];
     let outcome = SourceOutcome {
-        source: culprit_core::coverage::SourceId::parse(&native.source).expect("a valid source identifier"),
+        source: culprit_model::SourceId::parse(&native.source).expect("a valid source identifier"),
         state: native.state,
         reason: None,
     };

@@ -1,10 +1,17 @@
 use super::{Finding, PlanWarning, PlanWarningsCheck};
 use crate::SnapshotDraft as Snapshot;
-use crate::{NodeKind, PlanKind, actual::NodeRuntime, plan_facts::*};
+use culprit_model::plan::facts::{
+    PlanMemoryGrantFeedback, PlanMemoryGrantFeedbackState, RelationalInput, RelationalInputKind,
+    RelationalInputProvenance,
+};
 use culprit_model::t;
+use culprit_model::{
+    actual::NodeRuntime,
+    plan::{NodeKind, PlanKind},
+};
 
 fn snapshot(kind: NodeKind, op: &str) -> Snapshot {
-    let mut snapshot = crate::analysis::waits::snapshot_with(crate::engine_ids::MSSQL);
+    let mut snapshot = crate::analysis::waits::snapshot_with(culprit_portable_roster::engine_ids::MSSQL);
     let mut plan = snapshot.queries().iter().find_map(|query| query.plan.clone()).unwrap();
     crate::analysis::plan_fixture::edit(&mut plan, |plan| {
         plan.kind = PlanKind::Actual;
@@ -40,7 +47,7 @@ fn snapshot(kind: NodeKind, op: &str) -> Snapshot {
 fn spill(snapshot: &Snapshot) -> Finding {
     crate::analysis::checks::test_kit_run(&PlanWarningsCheck, snapshot)
         .into_iter()
-        .find(|finding| finding.facts.cause == Some(crate::FindingCause::Spill))
+        .find(|finding| finding.facts.cause == Some(culprit_model::finding::FindingCause::Spill))
         .unwrap()
 }
 
@@ -49,7 +56,7 @@ fn the_finding_reuses_qualified_native_spill_guidance_size_and_verification() {
     let snapshot = snapshot(NodeKind::Sort, "Sort");
     let plan = snapshot.queries()[0].plan.as_ref().unwrap();
     let native = {
-        let plan: &crate::Plan = plan;
+        let plan: &culprit_portable_roster::BuiltinPlan = plan;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&plan.engine)).unwrap();
         let view = crate::engines::PlanView::resolve(plan, &roster).unwrap();
         crate::analysis::plan_presentation::insights_in(crate::analysis::plan_presentation::PlanInput::from_view(view))
@@ -57,13 +64,13 @@ fn the_finding_reuses_qualified_native_spill_guidance_size_and_verification() {
             .items
     }
     .into_iter()
-    .find(|insight| insight.rule == crate::plan::PortablePlanRule::Spill.id())
+    .find(|insight| insight.rule == culprit_model::PortablePlanRule::Spill.id())
     .unwrap();
     let finding = spill(&snapshot);
     assert!(finding.title.contains("5.0 MB"));
-    assert_eq!(finding.summary, native.detail);
-    assert_eq!(finding.fix.as_ref().unwrap().summary, native.fix);
-    assert_eq!(finding.verify, [native.verify]);
+    assert_eq!(finding.summary, native.detail.as_str());
+    assert_eq!(finding.fix.as_ref().unwrap().summary, native.fix.as_str());
+    assert_eq!(finding.verify, [native.verify.as_str()]);
     assert!(finding.fix.as_ref().unwrap().sql.is_none());
     assert_eq!(finding.queries[0].plan_node, Some(41));
     assert_eq!(plan.facts.memory_granted_kb, Some(512.0));
@@ -104,9 +111,12 @@ fn hash_spills_above_native_tvp_and_local_inputs_cannot_get_statistics_or_sort_c
 
 #[test]
 fn a_plan_only_warning_preserves_the_symptom_without_inventing_operator_cause_or_a_mutation() {
-    for engine in
-        [crate::engine_ids::MSSQL, crate::engine_ids::POSTGRES, crate::engine_ids::YUGABYTE, crate::engine_ids::MYSQL]
-    {
+    for engine in [
+        culprit_portable_roster::engine_ids::MSSQL,
+        culprit_portable_roster::engine_ids::POSTGRES,
+        culprit_portable_roster::engine_ids::YUGABYTE,
+        culprit_portable_roster::engine_ids::MYSQL,
+    ] {
         let source = snapshot(NodeKind::Other, "Unresolved operator");
         let mut query = source.queries()[0].clone();
         let original = query.plan.as_ref().unwrap();
@@ -165,7 +175,7 @@ fn a_native_disabled_feedback_verdict_adds_context_without_replacing_the_spill_o
     assert_eq!(finding.confidence, baseline.confidence);
     assert_eq!(finding.fix.as_ref().unwrap().summary, baseline.fix.as_ref().unwrap().summary);
     assert!(finding.fix.as_ref().unwrap().sql.is_none());
-    assert_eq!(finding.facts.cause, Some(crate::FindingCause::Spill));
+    assert_eq!(finding.facts.cause, Some(culprit_model::finding::FindingCause::Spill));
     assert_eq!(finding.verify[0], baseline.verify[0]);
     assert_eq!(finding.verify.len(), 2);
     assert_eq!(

@@ -1,0 +1,98 @@
+{
+  "stream": "operational-samples",
+  "data": {
+    "source": "task space",
+    "key": "d559cdba0f19788c4a6434de924d67c6e491595bb05f4c1bee70ec49f15fd169",
+    "scope": "server",
+    "body": {
+      "kind": "engine",
+      "data": {
+        "engine": "mssql",
+        "fact": {
+          "kind": "task-space",
+          "data": {
+            "source": "task space",
+            "observed_at": "2020-01-01T12:00:00.250000000Z",
+            "task": {
+              "session_id": "61",
+              "request_id": "0",
+              "execution_context_id": "0"
+            },
+            "native_database_id": "2",
+            "bytes_per_page": 8192,
+            "user_allocated_pages": "9223372036854775807",
+            "user_deallocated_pages": "0",
+            "internal_allocated_pages": null,
+            "internal_deallocated_pages": "9007199254740993",
+            "request": {
+              "blocking_status": "known",
+              "waiting_on_lock": null,
+              "key": {
+                "session": {
+                  "id": "61",
+                  "generation": "2020-01-01T07:00:00.1533333"
+                },
+                "request": {
+                  "id": "0",
+                  "generation": "request-1"
+                },
+                "transaction": null
+              },
+              "idle": false,
+              "scope": "request-database",
+              "state": "running",
+              "database": "db",
+              "command": "SELECT",
+              "last_request_age_ms": null,
+              "open_transactions": 0,
+              "elapsed_ms": "120000",
+              "transaction_age_ms": null,
+              "session_counters": {
+                "cpu_ms": null,
+                "logical_reads": null,
+                "physical_reads": null,
+                "writes": null
+              },
+              "request_counters": {
+                "cpu_ms": null,
+                "logical_reads": null,
+                "physical_reads": null,
+                "writes": null
+              },
+              "wait": null,
+              "query_hash": null,
+              "statement_identity": {
+                "id": "native-task-sql-handle",
+                "qualifiers": {}
+              },
+              "client": null,
+              "statement": {
+                "state": "available",
+                "text": "SELECT note FROM dbo.orders WHERE id=?",
+                "sha256": "7c8b406eb522611c332351134fef64acf501863b65757ea3e36b03fd5cf97522",
+                "redaction_version": 2,
+                "recompile_on_execution": false
+              }
+            },
+            "before_check": {
+              "observed_at": "2020-01-01T12:00:00.300000000Z",
+              "state": "same-statement"
+            },
+            "after_check": {
+              "observed_at": "2020-01-01T12:00:00.700000000Z",
+              "state": "same-statement"
+            },
+            "statement_identity": {
+              "id": "native-task-sql-handle",
+              "qualifiers": {}
+            },
+            "plan_identity": {
+              "id": "native-task-plan-handle",
+              "qualifiers": {}
+            }
+          }
+        }
+      }
+    }
+  }
+}

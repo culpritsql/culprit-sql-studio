@@ -2,12 +2,12 @@ use super::{
     CollectionTarget, MeasurementScope, MeasurementValue, Snapshot, SnapshotDataset, SourceObservation,
     SourcePartition, SourceState, database_evidence, digest, outcome, sample, t,
 };
-use crate::PerformanceCounterPopulation;
 use crate::analysis::views::mssql::performance_counters::{explain_database_captured, explain_recorded};
 use crate::telemetry::{
     CapturedOperationalRead, CapturedSnapshotPosition, RecordedPerformanceCounters, TelemetryRecord,
 };
 use culprit_model::identity::{CaptureIdentity, CaptureRevision};
+use culprit_mssql_portable::reports::performance::PerformanceCounterPopulation;
 use culprit_protocol::DiagnosticCaptureRef;
 
 fn original() -> CapturedOperationalRead {
@@ -47,7 +47,8 @@ fn captured(read: CapturedOperationalRead) -> RecordedPerformanceCounters {
 fn saved_counter_populations_keep_distinct_original_counts_scope_and_clocks() {
     let original = original();
     let expected =
-        explain_database_captured(&original, crate::analysis::test_access(&crate::engine_ids::MSSQL)).unwrap();
+        explain_database_captured(&original, crate::analysis::test_access(&culprit_portable_roster::engine_ids::MSSQL))
+            .unwrap();
     let mut scan = snapshot(captured(original.clone()));
     scan.server.database = "a-new-current-database".into();
     scan.identity = None;
@@ -124,7 +125,8 @@ fn edited_original_scope_member_epoch_clock_body_and_receipt_withdraw_only_the_s
             }
         }
         assert!(
-            explain_database_captured(&read, crate::analysis::test_access(&crate::engine_ids::MSSQL)).is_err(),
+            explain_database_captured(&read, crate::analysis::test_access(&culprit_portable_roster::engine_ids::MSSQL))
+                .is_err(),
             "{cause}"
         );
         let scan = snapshot(captured(read));
@@ -164,7 +166,9 @@ fn missing_original_body_preserves_native_counts_without_zero_or_a_counter_lifet
     read.origin.positions.clear();
     read.read_complete = false;
     assert!(read.is_valid());
-    let report = explain_database_captured(&read, crate::analysis::test_access(&crate::engine_ids::MSSQL)).unwrap();
+    let report =
+        explain_database_captured(&read, crate::analysis::test_access(&culprit_portable_roster::engine_ids::MSSQL))
+            .unwrap();
     assert_eq!(report.population, PerformanceCounterPopulation::SelectedDatabase);
     assert_eq!(report.source_state, Some(SourceState::Partial));
     assert_eq!(report.native_observations, Some(1));
@@ -187,7 +191,7 @@ fn sharing_withdraws_the_indivisible_original_with_a_typed_selected_gap_and_no_s
     assert_eq!(
         marker,
         &RecordedPerformanceCounters::Unavailable {
-            reason: crate::message!("view.performance_counters.sharing_withheld"),
+            reason: culprit_model::message!("view.performance_counters.sharing_withheld"),
         }
     );
     assert_eq!(
@@ -227,10 +231,11 @@ fn sharing_withdraws_the_indivisible_original_with_a_typed_selected_gap_and_no_s
 #[test]
 fn unavailable_marker_roundtrips_without_acquiring_original_identity_or_shared_scope() {
     let recorded = RecordedPerformanceCounters::Unavailable {
-        reason: crate::message!("view.performance_counters.sharing_withheld"),
+        reason: culprit_model::message!("view.performance_counters.sharing_withheld"),
     };
     let decoded = serde_json::from_slice(&serde_json::to_vec(&recorded).unwrap()).unwrap();
-    let report = explain_recorded(&decoded, crate::analysis::test_access(&crate::engine_ids::MSSQL)).unwrap();
+    let report =
+        explain_recorded(&decoded, crate::analysis::test_access(&culprit_portable_roster::engine_ids::MSSQL)).unwrap();
     assert_eq!(report.population, PerformanceCounterPopulation::SelectedDatabase);
     assert_eq!(report.source_state, Some(SourceState::Unavailable));
     assert_eq!(report.native_counter_rows, None);

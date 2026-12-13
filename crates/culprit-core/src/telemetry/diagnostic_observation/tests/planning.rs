@@ -52,7 +52,10 @@ fn a_restored_partial_positive_reconstructs_the_original_question_without_mutati
     assert_eq!(focus.participant().original, baseline.2[0].1);
     assert!(focus.matches_parent(&baseline.0, &baseline.2[0].1, &baseline.2[0].0));
     assert!(episode.matches_page_wait_focus(&focus));
-    assert_eq!(baseline.0.observation.activity().unwrap().coverage.state, crate::SourceState::Partial);
+    assert_eq!(
+        baseline.0.observation.activity().unwrap().coverage.state,
+        culprit_model::coverage::SourceState::Partial
+    );
     assert_eq!(checkpoint, observed.checkpoint, "planning does not advance lifecycle, analysis or revision");
 }
 
@@ -163,7 +166,7 @@ fn another_source_population_scope_or_epoch_cannot_borrow_a_retained_question() 
             }
             "target" => {
                 other.0.target = DatabaseIdentity::server(
-                    crate::engine_ids::MSSQL,
+                    culprit_portable_roster::engine_ids::MSSQL,
                     "app",
                     "fixture.invalid",
                     1433,

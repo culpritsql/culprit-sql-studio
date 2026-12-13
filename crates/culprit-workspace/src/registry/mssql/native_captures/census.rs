@@ -1,12 +1,18 @@
 //! Read the instance census through Workspace and retain the original native session identities.
+
+use culprit_mssql::activity::session_context::MssqlIdleSessionConnection;
+
 use super::{Captured, OwnedCaptures, shutdown_state};
 use crate::registry::mssql::MssqlBinding;
-use culprit_core::{Result, TelemetryProvider, telemetry::*};
+use culprit_core::{TelemetryProvider, telemetry::*};
+use culprit_model::error::Result;
+use culprit_model::{ActivityScopeBasis, error_detail::CollectionStop};
 use culprit_mssql::row::invalid_data;
 use culprit_mssql_provider::native_test_support::{
     CensusInstance, INSTANCE_DISCOVERY_QUERIES, IdleClients, IdleIdentity, OwnedSourceFixture, discover_instance,
     finish_case, receipt_directory, save_cost_receipt, until_cancelled,
 };
+use culprit_protocol::{CollectionBudget, CollectionSubject, CollectionTarget, SourceShutdown};
 use culprit_read::cancellation::CollectionCancellation;
 use futures_util::FutureExt;
 use serde_json::json;
@@ -87,7 +93,7 @@ async fn run(directory: &Path, cancellation: &CollectionCancellation) -> Result<
         validate_original(&captured, &native, clients.identities())?;
         Box::pin(captures.verify_retained(&captured)).await?;
         save_original(directory, &captured, &native)?;
-        Ok::<(), culprit_core::Error>(())
+        Ok::<(), culprit_model::error::Error>(())
     }))
     .catch_unwind()
     .await;
@@ -128,7 +134,8 @@ async fn refuse_stricter_caller(
     let budget = CollectionBudget { max_queries: STRICT_QUERY_LIMIT, ..Default::default() };
     let request =
         CollectionRequest { subject: subject.clone(), selection: CollectionSelection::plain_activity(), budget };
-    let mut source = MssqlBinding(fixture.provider()).telemetry_source(&request)?;
+    let mut source =
+        MssqlBinding(fixture.provider()).telemetry_source(culprit_core::TelemetryRequest::Ordinary(&request))?;
     let outcome = AssertUnwindSafe(until_cancelled(cancellation, Box::pin(source.describe()))).catch_unwind().await;
     let queries = source.query_count();
     let completion = source.finish().await;
@@ -201,7 +208,8 @@ fn validate_original(captured: &Captured, native: &CensusInstance, identities: &
             }
         }
         let report = culprit_core::analysis::session_census::explain_frame(frame)?;
-        if report.recent_clients.coverage != culprit_core::RecentClientPopulationCoverage::CompleteOriginalCensus
+        if report.recent_clients.coverage
+            != culprit_protocol::reports::session_census_report::RecentClientPopulationCoverage::CompleteOriginalCensus
             || report.recent_clients.groups.grouped_sessions < identities.len() as u32
         {
             return Err(invalid_data());

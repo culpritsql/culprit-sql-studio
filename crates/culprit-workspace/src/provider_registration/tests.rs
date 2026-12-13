@@ -1,8 +1,11 @@
 use super::*;
 use crate::{NewConnection, Workspace};
+use culprit_core::telemetry::*;
+use culprit_model::error::{Error, Result};
+use culprit_model::{AuthKind, EngineId, error::ErrorCode};
 #[cfg(test)]
-use culprit_core::engine_ids;
-use culprit_core::{AuthKind, EngineId, ErrorCode, telemetry::*};
+use culprit_portable_roster::engine_ids;
+use culprit_protocol::CollectionBudget;
 use std::sync::{
     Arc,
     atomic::{AtomicUsize, Ordering},
@@ -38,7 +41,8 @@ fn registration(
 }
 fn saved(workspace: &Workspace, engine: EngineId) {
     workspace
-        .add_connection(NewConnection {
+        .connections()
+        .add(NewConnection {
             name: "metadata".into(),
             input: "postgres://reader@fixture.invalid/shop".into(),
             auth: Some(AuthKind::NONE),
@@ -62,10 +66,10 @@ fn runtime_registration_and_replacement_never_inherit_builtin_catalogs_for_any_e
             .with_provider(engine.clone(), registration(engine.clone(), calls.clone(), vec![declared.clone()]).unwrap())
             .unwrap();
         saved(&workspace, engine.clone());
-        let mut listed = workspace.telemetry_recipes("metadata").unwrap();
+        let mut listed = workspace.connections().telemetry_recipes("metadata").unwrap();
         assert_eq!(listed, vec![declared.clone()]);
         listed[0].id = "caller-modified".into();
-        assert_eq!(workspace.telemetry_recipes("metadata").unwrap(), vec![declared]);
+        assert_eq!(workspace.connections().telemetry_recipes("metadata").unwrap(), vec![declared]);
         let duplicate = workspace
             .with_provider(engine.clone(), registration(engine.clone(), calls.clone(), Vec::new()).unwrap())
             .err()
@@ -78,7 +82,7 @@ fn runtime_registration_and_replacement_never_inherit_builtin_catalogs_for_any_e
             .unwrap();
         saved(&empty_workspace, engine.clone());
         assert!(
-            empty_workspace.telemetry_recipes("metadata").unwrap().is_empty(),
+            empty_workspace.connections().telemetry_recipes("metadata").unwrap().is_empty(),
             "{engine:?}: empty registration is undeclared, not built-in fallback"
         );
         assert_eq!(calls.load(Ordering::SeqCst), 0);
@@ -98,9 +102,9 @@ async fn metadata_and_native_construction_select_the_same_bound_registration() {
             )
             .unwrap();
     saved(&workspace, engine_ids::POSTGRES);
-    assert_eq!(workspace.telemetry_recipes("metadata").unwrap()[0].id, "external.first");
+    assert_eq!(workspace.connections().telemetry_recipes("metadata").unwrap()[0].id, "external.first");
     assert_eq!((first.load(Ordering::SeqCst), second.load(Ordering::SeqCst)), (0, 0));
-    let error = workspace.connection_service().provider("metadata").await.err().unwrap();
+    let error = workspace.connections().provider("metadata").await.err().unwrap();
     assert_eq!(error.message, "selected provider factory reached");
     assert_eq!((first.load(Ordering::SeqCst), second.load(Ordering::SeqCst)), (1, 0));
 
@@ -123,43 +127,47 @@ fn invalid_catalogs_and_missing_routes_fail_without_native_factory_calls() {
     for recipes in [vec![invalid], vec![recipe("external.duplicate"), recipe("external.duplicate")]] {
         let error = registration(engine_ids::POSTGRES, calls.clone(), recipes).err().unwrap();
         assert_eq!(error.code, ErrorCode::InvalidInput);
-        assert_eq!(error.message, culprit_core::t!("engine.registry.invalid_recipes"));
+        assert_eq!(error.message, culprit_model::t!("engine.registry.invalid_recipes"));
     }
     let directory = tempfile::tempdir().unwrap();
     let workspace =
         Workspace::open_in(directory.path(), std::sync::Arc::new(culprit_portable_roster::builtin_roster()))
             .with_provider(engine_ids::POSTGRES, registration(engine_ids::POSTGRES, calls.clone(), vec![]).unwrap())
             .unwrap();
-    assert_eq!(workspace.telemetry_recipes("missing").unwrap_err().code, ErrorCode::NotFound);
+    assert_eq!(workspace.connections().telemetry_recipes("missing").unwrap_err().code, ErrorCode::NotFound);
     assert_eq!(calls.load(Ordering::SeqCst), 0);
 }
 
 #[tokio::test]
 async fn a_registration_cannot_open_another_owner_in_its_slot() {
-    struct WrongOwner(culprit_core::Engine);
+    struct WrongOwner(culprit_model::Engine);
 
     #[async_trait::async_trait]
     impl Provider for WrongOwner {
-        fn engine(&self) -> culprit_core::Engine {
+        fn engine(&self) -> culprit_model::Engine {
             self.0
         }
-        async fn probe(&self) -> Result<culprit_core::ServerInfo> {
+        async fn probe(&self) -> Result<culprit_model::ServerInfo> {
             panic!("foreign provider was opened")
         }
         async fn acquire(
             &self,
             _: &str,
-            _: &culprit_core::SnapshotOptions,
+            _: &culprit_model::snapshot_options::SnapshotOptions,
         ) -> Result<culprit_core::SnapshotAcquisition> {
             panic!("foreign provider was opened")
         }
-        async fn explain(&self, _: &str, _: culprit_core::ExplainMode) -> Result<culprit_core::Plan> {
+        async fn explain(
+            &self,
+            _: &str,
+            _: culprit_model::interactive::ExplainMode,
+        ) -> Result<culprit_portable_roster::BuiltinPlan> {
             panic!("foreign provider was opened")
         }
         async fn live(&self) -> Result<culprit_core::LiveState> {
             panic!("foreign provider was opened")
         }
-        async fn run(&self, _: &str, _: usize) -> Result<culprit_core::ResultSet> {
+        async fn run(&self, _: &str, _: usize) -> Result<culprit_model::interactive::ResultSet> {
             panic!("foreign provider was opened")
         }
     }
@@ -177,11 +185,11 @@ async fn a_registration_cannot_open_another_owner_in_its_slot() {
     let workspace = Workspace::open_in(tmp.path(), roster).with_provider(engine_ids::POSTGRES, registration).unwrap();
     saved(&workspace, engine_ids::POSTGRES);
     let error = workspace
-        .connection_service()
+        .connections()
         .observed_provider_in("metadata", workspace.roster())
         .await
         .err()
         .expect("owner mismatch");
-    assert_eq!(error.message, culprit_core::t!("collection.invalid_source"));
+    assert_eq!(error.message, culprit_model::t!("collection.invalid_source"));
     assert!(!workspace.collection_admission_status().await.unwrap().source_quiescence_required);
 }

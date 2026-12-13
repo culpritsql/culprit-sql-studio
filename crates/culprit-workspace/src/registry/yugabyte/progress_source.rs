@@ -1,11 +1,13 @@
 use super::focus_fixture::{self as test_support, Reader as NativeReader};
-use culprit_core::telemetry::YsqlMaintenanceProgressObservation;
 use culprit_core::{
     read_adapter::{BoundFrozenReader, FrozenSource, bind_yugabyte_progress},
     telemetry::*,
 };
+use culprit_model::error_detail::CollectionStop;
 use culprit_protocol::request_work::FocusedRequestRead;
+use culprit_protocol::{CollectionBudget, CollectionSubject, SourceShutdown, TelemetryStream};
 use culprit_read::ClientReadMetrics;
+use culprit_yugabyte_knowledge::maintenance_progress::YsqlMaintenanceProgressObservation;
 use culprit_yugabyte_provider::{ProgressReader, progress_budget as bounded_budget};
 fn frozen(
     io: NativeReader,

@@ -1,12 +1,16 @@
 use crate::analysis::plan_presentation::PlanInput;
-use crate::dialect::GrammarProfile;
-use crate::{CheckPlans, QueryStat, SnapshotDraft as Snapshot};
-pub use culprit_model::sql::main_statement;
+use crate::{QueryStat, SnapshotDraft as Snapshot};
+use culprit_model::dialect::grammar::GrammarProfile;
+use culprit_model::engine_access::CheckPlans;
 
-// bridge(core-cut): removed by the Core re-export sweep
-pub use culprit_check_kit::statement_handle::{
-    Handle, first_verb, mentions_word, names_table, write_target_in, write_targets_with, writes_table_in,
-};
+use culprit_check_kit::statement_handle::{Handle, TableTarget};
+
+pub(crate) fn table_target(snapshot: &Snapshot, schema: &str, table: &str) -> TableTarget {
+    let mut candidates = snapshot.tables.iter().filter(|row| row.name.eq_ignore_ascii_case(table));
+    let unambiguous =
+        candidates.next().is_some_and(|row| row.schema.eq_ignore_ascii_case(schema)) && candidates.next().is_none();
+    TableTarget::new(&snapshot.server.database, schema, table, unambiguous)
+}
 
 /// Like the saved table relation lookup, with excluded plans following its text branch.
 pub(crate) fn check_queries_touching<'a, 'g, 'p>(
@@ -16,12 +20,10 @@ pub(crate) fn check_queries_touching<'a, 'g, 'p>(
     grammar: &'g GrammarProfile,
     plans: Option<CheckPlans<'p>>,
 ) -> impl Iterator<Item = (&'a QueryStat, Option<PlanInput<'a>>)> + use<'a, 'g, 'p> {
-    let qualified = format!("{schema}.{table}").to_ascii_lowercase();
-    let table = table.to_ascii_lowercase();
+    let target = table_target(snapshot, schema, table);
     snapshot.queries().iter().filter_map(move |q| {
         let plan = check_query_plan(q, plans);
-        culprit_check_kit::statement_handle::touches_table(q, plan.map(PlanInput::wire), &qualified, &table, grammar)
-            .then_some((q, plan))
+        target.touched_by(q, plan.map(PlanInput::wire), grammar).then_some((q, plan))
     })
 }
 
@@ -79,15 +81,25 @@ pub fn is_monitoring_text(text: &str) -> bool {
 }
 
 /// The application's queries in the snapshot, without monitoring and catalog statements.
-pub fn app_queries_in(snapshot: &Snapshot, engine: crate::EngineAccess) -> impl Iterator<Item = &QueryStat> {
+pub fn app_queries_in(
+    snapshot: &Snapshot,
+    engine: culprit_model::engine_access::EngineAccess,
+) -> impl Iterator<Item = &QueryStat> {
     app_queries_with_profile(snapshot, engine.profile())
 }
 
 pub(crate) fn app_queries_with_profile<'a>(
     snapshot: &'a Snapshot,
-    profile: &crate::Profile,
+    profile: &culprit_model::Profile,
 ) -> impl Iterator<Item = &'a QueryStat> {
-    culprit_check_kit::statement_handle::app_queries_with_profile(snapshot.queries(), profile, is_monitoring_text)
+    indexed_app_queries(snapshot, profile).map(|(_, query)| query)
+}
+
+pub(crate) fn indexed_app_queries<'a>(
+    snapshot: &'a Snapshot,
+    profile: &culprit_model::Profile,
+) -> impl Iterator<Item = (usize, &'a QueryStat)> {
+    culprit_check_kit::statement_handle::indexed_app_queries(snapshot.queries(), profile, is_monitoring_text)
 }
 
 /// "a read from Orders", "an UPDATE of Users" — a short handle for a query in titles.

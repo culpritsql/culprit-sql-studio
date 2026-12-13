@@ -1,16 +1,14 @@
 //! Page-target explanations reference observed waiters and metadata. They never assert transient latch ownership.
+use culprit_model::i18n::ReportText;
+use culprit_model::{
+    i18n::{Message, MessageValue},
+    message,
+};
 use std::collections::BTreeSet;
 
 use culprit_model::{
-    ActivityKey, ActivityScopeBasis, Error, NativeIdentity, Result, SourceOutcome, SourceState, format, i18n, key,
-    locate_error,
-    plan::{ActivityClient, DefinitionPayload},
-    t,
-    wait_resources::{ObservedWaitResource, WaitResourceKind},
+    Error, Result, SourceOutcome, SourceState, format, key, locate_error, t, wait_resources::WaitResourceKind,
 };
-use culprit_protocol::{DiagnosticEvidenceRef, NativeReadContext, activity::ActivityWaitOwner};
-use serde::{Deserialize, Serialize};
-use ts_rs::TS;
 
 use super::{
     MAX_PAGE_WAIT_OBSERVATIONS, MappedPageTarget, MssqlPageTaskWait, PageIndexOperationRelation, PageIndexOperations,
@@ -26,173 +24,42 @@ pub mod writers;
 
 use leaf_position::LeafPosition;
 
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
-#[serde(rename_all = "kebab-case")]
-#[ts(export)]
-#[derive(culprit_model::EngineOwners)]
-#[engine_owners(api = culprit_model)]
-pub enum PageWaitBlockingIssue {
-    FrameUnavailable,
-    NativeScopeUnqualified,
-    ParallelTaskUnresolved,
-    WaitOwnerUnavailable,
-    OwnerGenerationUnavailable,
-    OwnerContextUnavailable,
-    SelfReference,
-    MultipleOwnerContexts,
-    ContextsLimited,
-    ReadIncomplete,
-    NativePopulationPartial,
-}
+pub use culprit_mssql_portable::reports::page_waits::{PageWaitBlockingIssue, PageWaitTaskReference};
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[ts(export)]
-#[derive(culprit_model::EngineOwners)]
-#[engine_owners(api = culprit_model)]
-pub struct PageWaitActivityReference {
-    pub activity: ActivityKey,
-    pub statement: Option<NativeIdentity>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub evidence: Option<DiagnosticEvidenceRef>,
-}
+pub type PageWaitActivityReference =
+    culprit_mssql_portable::reports::page_waits::PageWaitActivityReference<culprit_protocol::DiagnosticEvidenceRef>;
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[ts(export)]
-#[derive(culprit_model::EngineOwners)]
-#[engine_owners(api = culprit_model)]
-pub struct PageWaitBlockingBasis {
-    pub source: String,
-    pub context: NativeReadContext,
-    pub native_epoch: Option<String>,
-    pub observed_at: String,
-    pub source_state: SourceState,
-    pub read_complete: bool,
-    pub waiter: PageWaitActivityReference,
-}
+pub type PageWaitBlockingBasis = culprit_mssql_portable::reports::page_waits::PageWaitBlockingBasis<
+    culprit_protocol::DiagnosticEvidenceRef,
+    culprit_protocol::NativeReadContext,
+>;
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[ts(export)]
-#[derive(culprit_model::EngineOwners)]
-#[engine_owners(api = culprit_model)]
-pub struct PageWaitBlockingContext {
-    pub reference: PageWaitActivityReference,
-    pub scope: ActivityScopeBasis,
-    pub state: String,
-    pub command: Option<String>,
-}
+pub type PageWaitBlockingContext =
+    culprit_mssql_portable::reports::page_waits::PageWaitBlockingContext<culprit_protocol::DiagnosticEvidenceRef>;
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[ts(export)]
-#[derive(culprit_model::EngineOwners)]
-#[engine_owners(api = culprit_model)]
-pub struct PageWaitBlockingParticipation {
-    pub basis: Option<PageWaitBlockingBasis>,
-    /// The original engine verdict, including untracked owners and missing generations; no pointer interpretation.
-    pub reported_owners: Vec<ActivityWaitOwner>,
-    pub contexts: Vec<PageWaitBlockingContext>,
-    /// Number of positively matched captured contexts, including those withheld by the all-or-none bound.
-    pub context_count: u32,
-    pub issues: Vec<PageWaitBlockingIssue>,
-}
+pub type PageWaitBlockingParticipation = culprit_mssql_portable::reports::page_waits::PageWaitBlockingParticipation<
+    culprit_protocol::DiagnosticEvidenceRef,
+    culprit_protocol::NativeReadContext,
+    culprit_protocol::activity::ActivityWaitOwner,
+>;
 
-impl PageWaitBlockingParticipation {
-    /// Earlier coordinator blockers do not identify owners of a later native task wait.
-    pub fn task_unresolved() -> Self {
-        Self { issues: vec![PageWaitBlockingIssue::ParallelTaskUnresolved], ..Self::unavailable() }
-    }
+pub type PageWaitReport = culprit_mssql_portable::reports::page_waits::PageWaitReport<
+    culprit_protocol::DiagnosticEvidenceRef,
+    culprit_protocol::NativeReadContext,
+    culprit_protocol::activity::ActivityWaitOwner,
+>;
 
-    pub fn unavailable() -> Self {
-        Self {
-            basis: None,
-            reported_owners: vec![],
-            contexts: vec![],
-            context_count: 0,
-            issues: vec![PageWaitBlockingIssue::FrameUnavailable],
-        }
-    }
+pub type PageWaitRecordedIncident =
+    culprit_mssql_portable::reports::page_waits::PageWaitRecordedIncident<culprit_protocol::DiagnosticEvidenceRef>;
 
-    /// Secondary immutable rows only; the original waiter already has its own admitted parent receipt.
-    pub fn references(&self) -> impl Iterator<Item = &DiagnosticEvidenceRef> {
-        self.contexts.iter().filter_map(|context| context.reference.evidence.as_ref())
-    }
-}
+pub type PageWaitRecordedRequest =
+    culprit_mssql_portable::reports::page_waits::PageWaitRecordedRequest<culprit_protocol::DiagnosticEvidenceRef>;
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
-#[ts(export)]
-#[derive(culprit_model::EngineOwners)]
-#[engine_owners(api = culprit_model, fixed = crate::ID)]
-pub struct PageWaitReport {
-    pub source_state: Option<SourceState>,
-    pub source_reason: Option<String>,
-    pub title: String,
-    pub summary: String,
-    /// Authenticated original waiter context, independent of a later changed or missing request/page lookup.
-    /// This records an incident; it establishes no current statement, physical target or latch ownership.
-    pub recorded_incident: Option<PageWaitRecordedIncident>,
-    pub limitations: Vec<String>,
-    pub entries: Vec<PageWaitExplanation>,
-}
-
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
-#[ts(export)]
-#[derive(culprit_model::EngineOwners)]
-#[engine_owners(api = culprit_model)]
-pub struct PageWaitRecordedIncident {
-    pub original: DiagnosticEvidenceRef,
-    pub observed_at: String,
-    pub request: ActivityKey,
-    pub resource: ObservedWaitResource,
-    pub sql: DefinitionPayload,
-    pub client: Option<ActivityClient>,
-}
-
-/// Earlier authenticated request context. Its clock describes Activity, not the later task wait.
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
-#[ts(export)]
-#[derive(culprit_model::EngineOwners)]
-#[engine_owners(api = culprit_model)]
-pub struct PageWaitRecordedRequest {
-    pub original: DiagnosticEvidenceRef,
-    pub observed_at: String,
-    pub request: ActivityKey,
-    pub sql: DefinitionPayload,
-    pub client: Option<ActivityClient>,
-}
-
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
-#[ts(export)]
-#[derive(culprit_model::EngineOwners)]
-#[engine_owners(api = culprit_model)]
-pub struct PageWaitExplanation {
-    pub observation_key: String,
-    /// Small exact references also locate the bare native row in a scan without implementing proof hashing in UI.
-    pub request_key: ActivityKey,
-    /// A capture-local task reference distinguishes parallel waiters sharing a request and page. It does not
-    /// establish a task generation, latch owner or continuity between independently observed task slots.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub task: Option<PageWaitTaskReference>,
-    pub resource: ObservedWaitResource,
-    /// Recorded earlier request SQL; it grants no current statement, task continuity or latch ownership.
-    pub recorded_request: Option<PageWaitRecordedRequest>,
-    /// Historical engine-reported blocking-session context from the authenticated original Activity frame.
-    /// This never identifies the request that acquired a latch, a present owner or a page-writing cause.
-    pub blocking: PageWaitBlockingParticipation,
-    pub title: String,
-    pub explanation: String,
-    pub investigation: String,
-    pub verify: String,
-}
-
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[ts(export)]
-#[derive(culprit_model::EngineOwners)]
-#[engine_owners(api = culprit_model)]
-pub struct PageWaitTaskReference {
-    pub task_address: String,
-    pub execution_context_id: u32,
-}
+pub type PageWaitExplanation = culprit_mssql_portable::reports::page_waits::PageWaitExplanation<
+    culprit_protocol::DiagnosticEvidenceRef,
+    culprit_protocol::NativeReadContext,
+    culprit_protocol::activity::ActivityWaitOwner,
+>;
 
 impl From<&MssqlPageTaskWait> for PageWaitTaskReference {
     fn from(task: &MssqlPageTaskWait) -> Self {
@@ -333,20 +200,20 @@ fn validate<'a, Request: PageWaitRequest>(
         .collect()
 }
 
-fn limitations(source: Option<&SourceOutcome>, has_index_points: bool) -> Vec<String> {
+fn limitations(source: Option<&SourceOutcome>, has_index_points: bool) -> Vec<ReportText> {
     let mut limits = vec![
-        t!("view.page_waits.limit.ownership"),
-        t!("view.page_waits.limit.bounds"),
-        t!("view.page_waits.limit.clock"),
+        ReportText::from(message!("view.page_waits.limit.ownership")),
+        ReportText::from(message!("view.page_waits.limit.bounds")),
+        ReportText::from(message!("view.page_waits.limit.clock")),
     ];
     if has_index_points {
-        limits.push(t!("view.page_waits.limit.index_counters"));
+        limits.push(ReportText::from(message!("view.page_waits.limit.index_counters")));
     }
     match source.map(|source| source.state) {
-        None => limits.push(t!("view.page_waits.limit.source_unknown")),
-        Some(SourceState::Partial) => limits.push(t!("view.page_waits.limit.source_partial")),
+        None => limits.push(ReportText::from(message!("view.page_waits.limit.source_unknown"))),
+        Some(SourceState::Partial) => limits.push(ReportText::from(message!("view.page_waits.limit.source_partial"))),
         Some(SourceState::Unavailable | SourceState::NotApplicable) => {
-            limits.push(t!("view.page_waits.limit.source_unavailable"))
+            limits.push(ReportText::from(message!("view.page_waits.limit.source_unavailable")))
         }
         Some(SourceState::Collected | SourceState::Empty) => {}
     }
@@ -360,41 +227,49 @@ fn render<Request: PageWaitRequest>(
 ) -> PageWaitExplanation {
     let observation = case.observation;
     let (title, base) = match (case.wait, observation.task_wait.is_some()) {
-        (WaitKind::Memory, false) => (t!("view.page_waits.memory.title"), t!("view.page_waits.memory.explanation")),
-        (WaitKind::Memory, true) => (t!("view.page_waits.memory.title"), t!("view.page_waits.task.memory")),
-        (WaitKind::Io, false) => (t!("view.page_waits.io.title"), t!("view.page_waits.io.explanation")),
-        (WaitKind::Io, true) => (t!("view.page_waits.io.title"), t!("view.page_waits.task.io")),
+        (WaitKind::Memory, false) => {
+            (message!("view.page_waits.memory.title"), message!("view.page_waits.memory.explanation"))
+        }
+        (WaitKind::Memory, true) => (message!("view.page_waits.memory.title"), message!("view.page_waits.task.memory")),
+        (WaitKind::Io, false) => (message!("view.page_waits.io.title"), message!("view.page_waits.io.explanation")),
+        (WaitKind::Io, true) => (message!("view.page_waits.io.title"), message!("view.page_waits.task.io")),
     };
     let mut details = vec![base];
     if let Some(task) = &observation.task_wait {
-        details
-            .push(t!("view.page_waits.task.context", context = format::digits(task.execution_context_id.to_string())));
+        details.push(message!(
+            "view.page_waits.task.context",
+            context = MessageValue::Digits(task.execution_context_id.to_string())
+        ));
     }
     if let Some(target) = &observation.target {
-        details.push(i18n::t(kind_message(target.kind), &[]));
+        details.push(Message::catalog(kind_message(target.kind), &[]));
         if let Investigation::MemoryLeaf(position) = case.investigation {
             let message = match position {
                 LeafPosition::End => key!("view.page_waits.leaf.end"),
                 LeafPosition::Followed => key!("view.page_waits.leaf.followed"),
             };
-            details.push(i18n::t(message, &[]));
+            details.push(Message::catalog(message, &[]));
         }
         if target.identity_basis == PageTargetIdentityBasis::LocalTempdbPrimaryFileEpoch {
-            details.push(t!("view.page_waits.target.primary_file_epoch"));
+            details.push(message!("view.page_waits.target.primary_file_epoch"));
         }
         if let Some(object) = &target.object {
             details.push(if let Some(index) = &object.index_name {
-                t!(
+                message!(
                     "view.page_waits.target.index",
                     schema = object.schema.as_str(),
                     object = object.name.as_str(),
                     index = index.as_str()
                 )
             } else {
-                t!("view.page_waits.target.object", schema = object.schema.as_str(), object = object.name.as_str())
+                message!(
+                    "view.page_waits.target.object",
+                    schema = object.schema.as_str(),
+                    object = object.name.as_str()
+                )
             });
             if matches!(case.investigation, Investigation::TempdbSystemCatalog) {
-                details.push(t!(
+                details.push(message!(
                     "view.page_waits.tempdb_catalog.detail",
                     schema = object.schema.as_str(),
                     object = object.name.as_str()
@@ -402,14 +277,17 @@ fn render<Request: PageWaitRequest>(
             }
         }
     } else {
-        details.push(i18n::t(unresolved_message(observation.resolution), &[]));
+        details.push(Message::catalog(unresolved_message(observation.resolution), &[]));
     }
-    details.push(i18n::t(recheck_message(observation.after_check.as_ref().or(observation.before_check.as_ref())), &[]));
+    details.push(Message::catalog(
+        recheck_message(observation.after_check.as_ref().or(observation.before_check.as_ref())),
+        &[],
+    ));
     if let Some(point) = &case.index {
         render_index_point(&mut details, point, case.wait);
     }
     render_blocking(&blocking, &mut details);
-    let investigation = i18n::t(investigation_message(case.investigation), &[]);
+    let investigation = Message::catalog(investigation_message(case.investigation), &[]);
     PageWaitExplanation {
         observation_key: case.key,
         request_key: observation.request.key().clone(),
@@ -417,28 +295,31 @@ fn render<Request: PageWaitRequest>(
         resource: observation.resource.clone(),
         recorded_request,
         blocking,
-        title,
-        explanation: details.join(" "),
-        investigation,
+        title: title.render(),
+        explanation: Message::paragraph(details).into(),
+        investigation: investigation.into(),
         verify: match case.investigation {
-            Investigation::TempdbSystemCatalog => t!("view.page_waits.verify.tempdb_catalog"),
+            Investigation::TempdbSystemCatalog => message!("view.page_waits.verify.tempdb_catalog"),
             Investigation::MemoryTarget(
                 PageWaitTargetKind::Pfs | PageWaitTargetKind::Gam | PageWaitTargetKind::Sgam | PageWaitTargetKind::Iam,
-            ) => t!("view.page_waits.verify.allocation"),
-            _ => t!("view.page_waits.verify"),
-        },
+            ) => message!("view.page_waits.verify.allocation"),
+            _ => message!("view.page_waits.verify"),
+        }
+        .into(),
     }
 }
 
-fn render_blocking(blocking: &PageWaitBlockingParticipation, details: &mut Vec<String>) {
-    if !blocking.contexts.is_empty() {
-        details.push(t!(
+fn render_blocking(blocking: &PageWaitBlockingParticipation, details: &mut Vec<Message>) {
+    if !blocking.contexts.is_empty()
+        && let Some(basis) = &blocking.basis
+    {
+        details.push(message!(
             "view.page_waits.blocking.observed",
             n = blocking.contexts.len(),
-            count = format::digits(blocking.contexts.len().to_string()),
-            at = blocking.basis.as_ref().map(|basis| basis.observed_at.as_str()).unwrap_or_default()
+            count = MessageValue::Digits(blocking.contexts.len().to_string()),
+            at = MessageValue::Timestamp(basis.observed_at.clone())
         ));
-        details.push(t!("view.page_waits.blocking.historical"));
+        details.push(message!("view.page_waits.blocking.historical"));
     }
     for issue in &blocking.issues {
         let message = match issue {
@@ -456,7 +337,7 @@ fn render_blocking(blocking: &PageWaitBlockingParticipation, details: &mut Vec<S
             PageWaitBlockingIssue::ReadIncomplete => key!("view.page_waits.blocking.read_incomplete"),
             PageWaitBlockingIssue::NativePopulationPartial => key!("view.page_waits.blocking.population_partial"),
         };
-        details.push(i18n::t(message, &[]));
+        details.push(Message::catalog(message, &[]));
     }
 }
 
@@ -478,45 +359,47 @@ fn index_point(point: &PageIndexOperations, wait: WaitKind) -> IndexPoint<'_> {
     }
 }
 
-fn render_index_point(details: &mut Vec<String>, point: &IndexPoint<'_>, wait: WaitKind) {
+fn render_index_point(details: &mut Vec<Message>, point: &IndexPoint<'_>, wait: WaitKind) {
     let relation = match point {
         IndexPoint::Measured { waits, milliseconds, relation } => {
             let message = match wait {
                 WaitKind::Memory => key!("view.page_waits.index.memory"),
                 WaitKind::Io => key!("view.page_waits.index.io"),
             };
-            details.push(i18n::t(
+            details.push(Message::catalog(
                 message,
                 &[
-                    ("waits", format::digits((*waits).to_owned()).into()),
-                    ("milliseconds", format::digits((*milliseconds).to_owned()).into()),
+                    ("waits", MessageValue::Digits((*waits).to_owned())),
+                    ("milliseconds", MessageValue::Digits((*milliseconds).to_owned())),
                 ],
             ));
             Some(*relation)
         }
         IndexPoint::Unknown { relation } => {
             details.push(match wait {
-                WaitKind::Memory => t!("view.page_waits.index.memory_unknown"),
-                WaitKind::Io => t!("view.page_waits.index.io_unknown"),
+                WaitKind::Memory => message!("view.page_waits.index.memory_unknown"),
+                WaitKind::Io => message!("view.page_waits.index.io_unknown"),
             });
             Some(*relation)
         }
         IndexPoint::Missing => {
-            details.push(t!("view.page_waits.index.missing"));
+            details.push(message!("view.page_waits.index.missing"));
             None
         }
         IndexPoint::Denied => {
-            details.push(t!("view.page_waits.index.denied"));
+            details.push(message!("view.page_waits.index.denied"));
             None
         }
         IndexPoint::Unavailable => {
-            details.push(t!("view.page_waits.index.unavailable"));
+            details.push(message!("view.page_waits.index.unavailable"));
             None
         }
     };
     match relation {
-        Some(PageIndexOperationRelation::ChangedTarget) => details.push(t!("view.page_waits.index.changed")),
-        Some(PageIndexOperationRelation::UnverifiedTarget) => details.push(t!("view.page_waits.index.unverified")),
+        Some(PageIndexOperationRelation::ChangedTarget) => details.push(message!("view.page_waits.index.changed")),
+        Some(PageIndexOperationRelation::UnverifiedTarget) => {
+            details.push(message!("view.page_waits.index.unverified"))
+        }
         Some(PageIndexOperationRelation::CheckedTarget) | None => {}
     }
 }
@@ -594,8 +477,14 @@ mod tests {
     use super::super::PageWaitAddress;
     use super::*;
     use crate::activity::MssqlActivityPoint;
-    use culprit_model::{NativeActivityIdentity, SourceId};
-    use culprit_protocol::activity::{ActivityBlockingStatus, ActivityCounters, ActivityWait, UnknownWaitOwner};
+    use culprit_model::{
+        ActivityKey, ActivityScopeBasis, NativeActivityIdentity, NativeIdentity, SourceId,
+        plan::{ActivityClient, DefinitionPayload},
+        wait_resources::ObservedWaitResource,
+    };
+    use culprit_protocol::activity::{
+        ActivityBlockingStatus, ActivityCounters, ActivityWait, ActivityWaitOwner, UnknownWaitOwner,
+    };
 
     #[test]
     fn unresolved_scope_permissions_and_reuse_preserve_original_waiter_without_a_current_target() {
@@ -693,7 +582,9 @@ mod tests {
             .unwrap();
             assert_eq!(report.entries[0].observation_key, row.key().unwrap());
             assert_eq!(report.entries[0].request_key, row.request.key);
-            assert!(report.entries[0].explanation.contains(&i18n::t(unresolved_message(resolution), &[])));
+            assert!(
+                report.entries[0].explanation.contains(&culprit_model::i18n::t(unresolved_message(resolution), &[]))
+            );
             assert!(!report.entries[0].explanation.contains("app.orders"));
             assert_eq!(report.entries[0].investigation, t!("view.page_waits.investigation.unresolved"));
         }

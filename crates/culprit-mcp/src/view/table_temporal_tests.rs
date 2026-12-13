@@ -1,7 +1,7 @@
 use super::*;
-use culprit_core::evidence::test_support::TableTemporalCase;
-use culprit_core::evidence::test_support::table_temporal_evidence;
 use culprit_core::telemetry::*;
+use culprit_workspace::fixture_admission::cases::TableTemporalCase;
+use culprit_workspace::fixture_admission::recorded::table_temporal_evidence;
 fn scan(case: TableTemporalCase) -> Report {
     let mut report: Report = serde_json::from_str(include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
@@ -16,10 +16,8 @@ fn scan(case: TableTemporalCase) -> Report {
     else {
         panic!()
     };
-    report.snapshot.tables[0].mssql = Some(culprit_core::MssqlTableExt {
-        temporal_configuration: Some(native.temporal_configuration.clone()),
-        ..Default::default()
-    });
+    report.snapshot.tables[0].mssql = None;
+    report.snapshot.tables[0].mssql_mut().temporal_configuration = Some(native.temporal_configuration.clone());
     report
 }
 #[test]
@@ -32,8 +30,12 @@ fn selected_table_exposes_only_its_canonical_configuration_and_keeps_native_null
     ] {
         let mut report = scan(case);
         let name = format!("{}.{}", report.snapshot.tables[0].schema, report.snapshot.tables[0].name);
-        let expected =
-            culprit_workspace::explain_table_temporal(&report.snapshot, &report.snapshot.tables[0]).unwrap().unwrap();
+        let expected = culprit_core::analysis::table_catalog::temporal_for_tables(
+            &report.snapshot,
+            std::slice::from_ref(&report.snapshot.tables[0]),
+        )
+        .unwrap()
+        .unwrap();
         let output = super::table(&report, &name).unwrap();
         assert_eq!(output["temporal_configuration"]["fields"], json!(expected.entries[0].fields));
         assert_eq!(output["temporal_configuration"]["qualification"], expected.qualification);
@@ -42,11 +44,11 @@ fn selected_table_exposes_only_its_canonical_configuration_and_keeps_native_null
             .snapshot
             .sources
             .iter_mut()
-            .find(|source| source.source == culprit_core::source_id::TABLES)
+            .find(|source| source.source == culprit_model::coverage::sources::TABLES)
             .unwrap()
-            .state = culprit_core::SourceState::Partial;
+            .state = culprit_model::coverage::SourceState::Partial;
         assert_eq!(super::table(&report, &name).unwrap()["temporal_configuration"]["source_state"], "partial");
-        report.snapshot.server.engine = culprit_core::engine_ids::POSTGRES;
+        report.snapshot.server.engine = culprit_portable_roster::engine_ids::POSTGRES;
         assert!(super::table(&report, &name).is_err());
     }
 }
@@ -58,8 +60,13 @@ fn unavailable_source_and_invalid_retention_cannot_become_a_healthy_or_synthetic
         Some(7);
     assert!(super::table(&report, &name).is_err());
     report = scan(TableTemporalCase::SystemVersioned);
-    report.snapshot.sources.iter_mut().find(|source| source.source == culprit_core::source_id::TABLES).unwrap().state =
-        culprit_core::SourceState::Unavailable;
+    report
+        .snapshot
+        .sources
+        .iter_mut()
+        .find(|source| source.source == culprit_model::coverage::sources::TABLES)
+        .unwrap()
+        .state = culprit_model::coverage::SourceState::Unavailable;
     assert!(super::table(&report, &name).is_err());
     report = scan(TableTemporalCase::SystemVersioned);
     let mut other = report.snapshot.tables[0].clone();
@@ -75,12 +82,16 @@ fn table_temporal_withholds_engine_source_reason_on_stats_and_keeps_it_on_query(
     const CANARY: &str = "CANARY_SQL_SERVER_TEMPORAL_REASON_7741";
     let mut report = scan(TableTemporalCase::SystemVersioned);
     let name = format!("{}.{}", report.snapshot.tables[0].schema, report.snapshot.tables[0].name);
-    let source =
-        report.snapshot.sources.iter_mut().find(|source| source.source == culprit_core::source_id::TABLES).unwrap();
-    source.state = culprit_core::SourceState::Partial;
-    source.reason = Some(culprit_core::LocalizedText::raw(CANARY));
+    let source = report
+        .snapshot
+        .sources
+        .iter_mut()
+        .find(|source| source.source == culprit_model::coverage::sources::TABLES)
+        .unwrap();
+    source.state = culprit_model::coverage::SourceState::Partial;
+    source.reason = Some(culprit_model::LocalizedText::raw(CANARY));
 
-    let owner = culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap();
+    let owner = culprit_portable_roster::builtin_roster().require(&culprit_portable_roster::engine_ids::MSSQL).unwrap();
     let masker = IdentityMasker::unstamped();
     let granted =
         super::table_at_publication(&report, &name, owner, super::test_policy(owner, AgentAccess::Query), &masker)

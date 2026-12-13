@@ -4,9 +4,10 @@ use super::{
     DiagnosticInvestigationIntent, DiagnosticReport, DiagnosticSignal, NativeReadContext, Result, SourceObservation,
 };
 use crate::telemetry::{
-    ActivityFrameEvidence, CollectionSelection, DeliveryProblem, FocusedRecipeKind, MssqlDiagnosticFocus,
-    MssqlFocusedRecipeKind, RecipeSelector,
+    ActivityFrameEvidence, CollectionSelection, FocusedRecipeKind, MssqlDiagnosticFocus, RecipeSelector,
 };
+use culprit_model::error_detail::DeliveryProblem;
+use culprit_mssql_portable::capture::MssqlFocusedRecipeKind;
 use culprit_protocol::{PageInvestigation, PagePrerequisite};
 mod participants;
 pub use participants::ReportActivityEvidence;
@@ -78,7 +79,7 @@ impl ActivityFrameEvidence<'_> {
             && self.native().database_writable.is_some()
             && self.native().scope == culprit_model::MeasurementScope::Database
             && source.target.database().is_some()
-            && source.target.engine() == crate::engine_ids::MSSQL
+            && source.target.engine() == culprit_portable_roster::engine_ids::MSSQL
             && source.source == crate::source_id::SESSIONS
     }
 }
@@ -100,7 +101,7 @@ impl ActivityRequestFocus {
                 row.reference.is_some_and(|reference| intent.focus.matches_parent(source, row.observation, reference))
             })
         {
-            return Err(crate::locate_error!(
+            return Err(culprit_model::locate_error!(
                 DeliveryProblem::Integrity.error(),
                 "delivery.diagnostic_mssql.population.original_frame_matches"
             ));

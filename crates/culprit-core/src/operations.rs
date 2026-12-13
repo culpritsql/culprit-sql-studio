@@ -1,6 +1,7 @@
 //! Read-only operational evidence. Each counter keeps its own scope/reset, and a comparison is made only between
 //! matching sources in scans of the same database. Missing measurements never become zero.
-use crate::{FileKind, FileScope, SnapshotDraft as Snapshot};
+use crate::SnapshotDraft as Snapshot;
+use culprit_model::{FileKind, resources::FileScope};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -8,7 +9,7 @@ use ts_rs::TS;
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub enum IndexUsageScope {
     /// Every member serving reads throughout the recorded counter period contributed qualified usage counters.
     AllReadMembers,
@@ -18,16 +19,9 @@ pub enum IndexUsageScope {
     ConnectedMember,
 }
 
-pub use culprit_mssql::memory_failures::MemoryFailureSnapshot;
-
-pub use culprit_yugabyte_knowledge::{
-    docdb::TerminationReason,
-    evidence::{MemoryLimit, NodeResource, NodeResources, ProcessMemory, QueryTermination, TerminationHistory},
-};
-
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub struct LoggedFailure {
     pub query_id: String,
     /// Normalized SQL only, never the failed values or the application's error message.
@@ -38,11 +32,9 @@ pub struct LoggedFailure {
     pub last_at: Option<String>,
 }
 
-pub use culprit_model::workload::RequestEvidence;
-
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub struct SpaceUsage {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -63,7 +55,7 @@ pub struct SpaceUsage {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub struct SpacePart {
     pub name: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -72,16 +64,11 @@ pub struct SpacePart {
     pub bytes: f64,
 }
 
-pub use culprit_model::measurement::CounterReading;
-pub use culprit_model::resources::{OperationalCounter, OperationalCounterKind};
-
-pub use culprit_postgres_knowledge::maintenance::FreezeAge;
-
-pub use culprit_model::resources::{LowSequenceHeadroom, SequenceCapacity};
+use culprit_model::measurement::CounterReading;
 
 #[cfg(test)]
 mod tests {
-    use super::SequenceCapacity;
+    use culprit_model::resources::SequenceCapacity;
 
     #[test]
     fn decimal38_and_descending_steps_keep_their_exact_remaining_range() {
@@ -102,10 +89,6 @@ mod tests {
     }
 }
 
-pub use culprit_sqlite_knowledge::file::SqliteFileHealth;
-
-pub use culprit_mysql_knowledge::galera::ClusterHealth;
-
 /// Whether retained scan history can supply a baseline for any recorded counter.
 pub fn has_baseline_inputs(snapshot: &Snapshot) -> bool {
     snapshot.indexes.iter().any(|index| index.contention.is_some())
@@ -121,19 +104,19 @@ pub fn compare(previous: &Snapshot, current: &mut Snapshot) {
     compare_for_owner(previous, current, owner.clone());
 }
 
-pub fn compare_in(previous: &Snapshot, current: &mut Snapshot, engine: crate::ResolvedEngine) {
+pub fn compare_in(previous: &Snapshot, current: &mut Snapshot, engine: culprit_model::ResolvedEngine) {
     compare_for_owner(previous, current, engine.id());
 }
 
-fn compare_for_owner(previous: &Snapshot, current: &mut Snapshot, id: crate::EngineId) {
+fn compare_for_owner(previous: &Snapshot, current: &mut Snapshot, id: culprit_model::EngineId) {
     if !previous.same_database(current)
-        || crate::format::epoch_seconds(&previous.taken_at)
-            .zip(crate::format::epoch_seconds(&current.taken_at))
+        || culprit_model::format::epoch_seconds(&previous.taken_at)
+            .zip(culprit_model::format::epoch_seconds(&current.taken_at))
             .is_none_or(|(a, b)| a >= b)
     {
         return;
     }
-    let reference = crate::ScanReference::from(previous);
+    let reference = culprit_model::identity::ScanReference::from(previous);
     for counter in current.counters_mut() {
         counter.before = previous
             .counters()

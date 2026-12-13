@@ -1,15 +1,16 @@
 //! An explicit task question uses its original page receipt and independently qualified ORIGINAL Activity.
 //! It does not create a coordinator wait, update an incident or acquire any current database information.
+
 use super::{
     ActivityScopeBasis, CollectionDescription, DiagnosticAnalysisIssue, DiagnosticEvidenceRef, DiagnosticFocus,
     DiagnosticFocusPlan, PageWaitObservation, Result, invalid, verify_page_reference,
 };
-use crate::WaitResourceKind;
 use crate::telemetry::MssqlDiagnosticFocus;
-use crate::telemetry::{
-    ActivityFrameEvidence, ActivityRequestFocus, PageTaskHolderFocus, PageWaitResolution, SourceObservation,
-};
+use crate::telemetry::{ActivityFrameEvidence, ActivityRequestFocus, PageTaskHolderFocus, SourceObservation};
 use culprit_model::ObservationBounds;
+use culprit_model::wait_resources::WaitResourceKind;
+use culprit_mssql::request_work::page_waits::MappedPageIdentity;
+use culprit_mssql::request_work::page_waits::PageWaitResolution;
 use culprit_protocol::SourcePartition;
 
 pub fn plan_page_task_holder_focus(
@@ -69,7 +70,7 @@ pub fn plan_page_task_holder_focus(
     } = &page_source.observation
         && (*activity != parent.capture_ref() || frame.source().captured_range()?.scope_id != activity.source_scope_id)
     {
-        return Err(crate::locate_error!(invalid()));
+        return Err(culprit_model::locate_error!(invalid()));
     }
     if page.statement_identity.is_none() {
         return Ok(DiagnosticFocusPlan::Unavailable(DiagnosticAnalysisIssue::MissingNativeIdentity));
@@ -77,7 +78,7 @@ pub fn plan_page_task_holder_focus(
     if original.observation.scope != ActivityScopeBasis::RequestDatabase
         || page.statement_identity.as_ref() != Some(statement)
     {
-        return Err(crate::locate_error!(invalid()));
+        return Err(culprit_model::locate_error!(invalid()));
     }
     let focus = PageTaskHolderFocus {
         participant: ActivityRequestFocus {
@@ -92,13 +93,13 @@ pub fn plan_page_task_holder_focus(
             statement_identity: statement.clone(),
         },
         page: reference.clone(),
-        address: page.observed_address.ok_or_else(|| crate::locate_error!(invalid()))?,
+        address: page.observed_address.ok_or_else(|| culprit_model::locate_error!(invalid()))?,
         task: task.clone(),
-        target: page.target.clone().ok_or_else(|| crate::locate_error!(invalid()))?,
+        target: page.target.clone().ok_or_else(|| culprit_model::locate_error!(invalid()))?,
         original_observed_until: page.observed_until.clone(),
     };
     if !focus.matches_page(page_source, page, reference) || !focus.matches_activity_frame(frame) {
-        return Err(crate::locate_error!(invalid()));
+        return Err(culprit_model::locate_error!(invalid()));
     }
     Ok(DiagnosticFocusPlan::Ready(Box::new(DiagnosticFocus::Mssql(MssqlDiagnosticFocus::PageTaskHolders {
         focus: Box::new(focus),

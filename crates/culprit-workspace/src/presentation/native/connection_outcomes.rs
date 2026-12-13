@@ -1,5 +1,6 @@
 use super::{SourceQualification, Summary, render_summary};
-use culprit_core::{ConnectionOutcomeReport, format, t};
+use culprit_model::{format, t};
+use culprit_protocol::reports::connection_outcome_report::ConnectionOutcomeReport;
 
 const ENTRY_LIMIT: usize = 8;
 
@@ -37,7 +38,7 @@ pub fn connection_outcomes(report: &ConnectionOutcomeReport) -> String {
                     let value = metric.display_value.clone().unwrap_or_else(|| {
                         t!(
                             "view.connection_outcomes.cli.missing",
-                            state = culprit_core::wire_name(&metric.availability)
+                            state = culprit_model::wire_name(&metric.availability)
                         )
                     });
                     text.push('\n');

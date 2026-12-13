@@ -1,7 +1,9 @@
 use super::*;
 use crate::commands::{activity::read_live, editor::run_read_or_statement, reports::scan_report};
-use culprit_core::error::{DatabaseCode, DatabaseFailure};
-use culprit_core::{AuthKind, ErrorCode, ProviderAcquisitionReport};
+use culprit_core::ProviderAcquisitionReport;
+use culprit_model::error::{DatabaseCode, DatabaseFailure};
+use culprit_model::{AuthKind, error::ErrorCode};
+use culprit_model::{error::Error, reports::provider_acquisition::ProbeOutcome};
 use culprit_workspace::{NewConnection, ProviderConstructionPolicy, ProviderRegistration, Workspace};
 use serde_json::Value;
 use std::{path::Path, sync::Arc};
@@ -41,9 +43,9 @@ async fn desktop_read_and_failed_scan_release_native_detail_only_on_the_wire() {
     std::fs::create_dir(&directory).unwrap();
     let workspace = Workspace::open_in(&directory, std::sync::Arc::new(culprit_portable_roster::builtin_roster()))
         .with_provider(
-            culprit_core::engine_ids::POSTGRES,
+            culprit_portable_roster::engine_ids::POSTGRES,
             ProviderRegistration::new(
-                culprit_core::engine_ids::POSTGRES,
+                culprit_portable_roster::engine_ids::POSTGRES,
                 Arc::new(|_, _| Err(database_failure())),
                 ProviderConstructionPolicy::DeferredNativeWork,
                 Vec::new(),
@@ -52,7 +54,8 @@ async fn desktop_read_and_failed_scan_release_native_detail_only_on_the_wire() {
         )
         .unwrap();
     workspace
-        .add_connection(NewConnection {
+        .connections()
+        .add(NewConnection {
             name: "shop".into(),
             input: "postgres://reader@example.invalid/shop".into(),
             auth: Some(AuthKind::NONE),
@@ -70,7 +73,7 @@ async fn desktop_read_and_failed_scan_release_native_detail_only_on_the_wire() {
     assert_eq!(wire["kind"], "failed");
     assert_eq!(wire["error"], public);
     assert!(wire.get("acquisition").is_some());
-    assert_eq!(wire["recovery_route"]["connection_id"], workspace.connection_id("shop").unwrap());
+    assert_eq!(wire["recovery_route"]["connection_id"], workspace.connections().id("shop").unwrap());
     assert_eq!(wire["recovery_route"]["name"], "shop");
     assert!(wire["recovery_route"]["revision"].as_str().is_some_and(|revision| !revision.is_empty()));
     for asked_for in [None, Some(false)] {
@@ -88,7 +91,7 @@ async fn desktop_read_and_failed_scan_release_native_detail_only_on_the_wire() {
     }
     let live = read_live(&workspace, "shop", Some(true)).await.err().unwrap();
     assert_eq!(check_wire_detail(tauri::ipc::InvokeError::from(live).0), public);
-    assert!(workspace.latest_report("shop", None).unwrap().is_none());
+    assert!(workspace.reports().latest("shop", Default::default()).unwrap().is_none());
     assert_disk_excludes_detail(&directory);
     drop(workspace);
     std::fs::remove_dir_all(directory).unwrap();
@@ -96,7 +99,7 @@ async fn desktop_read_and_failed_scan_release_native_detail_only_on_the_wire() {
 
 #[tokio::test]
 async fn desktop_fenced_rescan_explains_the_original_target_after_an_in_place_edit() {
-    use culprit_core::telemetry::CollectionStop;
+    use culprit_model::error_detail::CollectionStop;
     use culprit_workspace::{CurrentRecoveryTarget, RecoveryLabel, ScanRecoveryRoute, store::Store};
     use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -113,9 +116,9 @@ async fn desktop_fenced_rescan_explains_the_original_target_after_an_in_place_ed
     let calls = factories.clone();
     let ws = Workspace::open_in(&directory, Arc::new(culprit_portable_roster::builtin_roster()))
         .with_provider(
-            culprit_core::engine_ids::POSTGRES,
+            culprit_portable_roster::engine_ids::POSTGRES,
             ProviderRegistration::new(
-                culprit_core::engine_ids::POSTGRES,
+                culprit_portable_roster::engine_ids::POSTGRES,
                 Arc::new(move |_, _| {
                     if calls.fetch_add(1, Ordering::SeqCst) == 0 {
                         return Err(CollectionStop::CancellationUnconfirmed.error());
@@ -128,13 +131,14 @@ async fn desktop_fenced_rescan_explains_the_original_target_after_an_in_place_ed
             .unwrap(),
         )
         .unwrap();
-    ws.add_connection(NewConnection {
-        name: "shop".into(),
-        input: "postgres://reader@original.fixture.invalid:5432/shop".into(),
-        auth: Some(AuthKind::NONE),
-        ..Default::default()
-    })
-    .unwrap();
+    ws.connections()
+        .add(NewConnection {
+            name: "shop".into(),
+            input: "postgres://reader@original.fixture.invalid:5432/shop".into(),
+            auth: Some(AuthKind::NONE),
+            ..Default::default()
+        })
+        .unwrap();
     let original_wire = scan_wire(&ws, None).await;
     assert_eq!(original_wire["kind"], "native-work-unconfirmed");
     let first: ScanRecoveryRoute = serde_json::from_value(original_wire["recovery_route"].clone()).unwrap();

@@ -1,10 +1,14 @@
 use crate::{
-    Result,
     read_adapter::{BoundFrozenReader, FrozenObservation, FrozenSource},
     telemetry::*,
 };
+use culprit_model::error::Result;
+use culprit_model::{error_detail::CollectionStop, time::SourceContinuity};
+use culprit_mssql::operations::full_text_populations::MSSQL_FULL_TEXT_POPULATIONS_SOURCE;
 use culprit_mssql::operations::full_text_populations::{FullTextPopulationFrame, FullTextPopulationOrigin};
 use culprit_mssql::row::invalid_data;
+use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_mssql_portable::reports::full_text::MssqlFullTextPopulationTarget;
 
 pub fn full_text_target(request: &CollectionRequest) -> Result<&MssqlFullTextPopulationTarget> {
     let super::MssqlFact::FullTextPopulationsSelection(target) =

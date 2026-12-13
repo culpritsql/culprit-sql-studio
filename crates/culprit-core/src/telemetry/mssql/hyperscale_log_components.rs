@@ -1,12 +1,13 @@
 //! Native component reports are separate limits, rates and unapplied-log distances, never throughput or cause.
+#[cfg(test)]
+export_bindings!(HyperscaleLogComponentRead,);
+
 use super::{CollectionDescription, NativeReadContext, Result, SnapshotDataset};
-use crate::Error;
-use crate::telemetry::MssqlDataset;
 use crate::telemetry::TelemetryCollection;
+use culprit_model::error::Error;
+use culprit_mssql::resources::hyperscale_log_components::HyperscaleLogComponent;
 use culprit_mssql::resources::hyperscale_log_components::{ComponentPoint, ComponentRead};
-pub use culprit_mssql::resources::hyperscale_log_components::{
-    HYPERSCALE_LOG_COMPONENTS_SOURCE, HyperscaleLogComponent, MAX_HYPERSCALE_LOG_COMPONENT_ROWS,
-};
+use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::CollectionStop;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -19,7 +20,6 @@ pub(crate) fn component_fits_source(point: &HyperscaleLogComponent, source: &Col
 
 /// Preserve the original logical namespace and its independently declared execution context once.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
-#[ts(export)]
 pub struct HyperscaleLogComponentRead {
     pub description: Box<CollectionDescription>,
     pub observations: Vec<crate::Observation>,
@@ -32,7 +32,7 @@ impl HyperscaleLogComponentRead {
         read_complete: bool,
     ) -> Result<Self> {
         let read = Self { description: Box::new(source.clone()), observations, read_complete };
-        read.is_valid().then_some(read).ok_or_else(|| crate::locate_error!(invalid()))
+        read.is_valid().then_some(read).ok_or_else(|| culprit_model::locate_error!(invalid()))
     }
     pub fn context(&self) -> Result<NativeReadContext> {
         self.description.snapshot_read_context()
@@ -56,8 +56,8 @@ pub(crate) fn component_read<'a>(
         .observation
         .snapshot()
         .filter(|header| header.dataset == SnapshotDataset::Mssql(MssqlDataset::HyperscaleLogComponents))
-        .ok_or_else(|| crate::locate_error!(invalid()))?;
-    let [coverage] = header.sources.as_slice() else { return Err(crate::locate_error!(invalid())) };
+        .ok_or_else(|| culprit_model::locate_error!(invalid()))?;
+    let [coverage] = header.sources.as_slice() else { return Err(culprit_model::locate_error!(invalid())) };
     let points = observations
         .into_iter()
         .map(|row| {
@@ -65,10 +65,10 @@ pub(crate) fn component_read<'a>(
                 crate::facts::MssqlFact::HyperscaleLogComponent(point),
             )) = &row.body
             else {
-                return Err(crate::locate_error!(invalid()));
+                return Err(culprit_model::locate_error!(invalid()));
             };
             if !row.is_valid() || row.source != coverage.source {
-                return Err(crate::locate_error!(invalid()));
+                return Err(culprit_model::locate_error!(invalid()));
             }
             Ok(ComponentPoint { key: &row.key, component: point })
         })

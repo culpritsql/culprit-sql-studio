@@ -2,6 +2,7 @@
 
 use culprit_check_kit::request_work::counter_metrics;
 use culprit_model::{Counter, Metric, key, t};
+use culprit_model::{i18n::ReportText, message};
 use family_knowledge::maintenance_command::MaintenanceCommand;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -243,36 +244,36 @@ pub fn limitations<'a>(rows: impl Iterator<Item = &'a PostgresMaintenanceWork> +
     }
 }
 
-pub fn explain_wait(phase: PostgresIndexWaitPhase) -> (String, String, String) {
+pub fn explain_wait(phase: PostgresIndexWaitPhase) -> (ReportText, ReportText, ReportText) {
     let (explanation, investigation) = match phase {
         PostgresIndexWaitPhase::WritersBeforeBuild => (
-            t!("view.maintenance_progress.wait.writers_before_build"),
-            t!("view.maintenance_progress.wait.investigate_writers"),
+            ReportText::from(message!("view.maintenance_progress.wait.writers_before_build")),
+            ReportText::from(message!("view.maintenance_progress.wait.investigate_writers")),
         ),
         PostgresIndexWaitPhase::WritersBeforeValidation => (
-            t!("view.maintenance_progress.wait.writers_before_validation"),
-            t!("view.maintenance_progress.wait.investigate_writers"),
+            ReportText::from(message!("view.maintenance_progress.wait.writers_before_validation")),
+            ReportText::from(message!("view.maintenance_progress.wait.investigate_writers")),
         ),
         PostgresIndexWaitPhase::OldSnapshots => (
-            t!("view.maintenance_progress.wait.old_snapshots"),
-            t!("view.maintenance_progress.wait.investigate_snapshots"),
+            ReportText::from(message!("view.maintenance_progress.wait.old_snapshots")),
+            ReportText::from(message!("view.maintenance_progress.wait.investigate_snapshots")),
         ),
         PostgresIndexWaitPhase::ReadersBeforeMarkingDead => (
-            t!("view.maintenance_progress.wait.readers_before_marking_dead"),
-            t!("view.maintenance_progress.wait.investigate_readers"),
+            ReportText::from(message!("view.maintenance_progress.wait.readers_before_marking_dead")),
+            ReportText::from(message!("view.maintenance_progress.wait.investigate_readers")),
         ),
         PostgresIndexWaitPhase::ReadersBeforeDropping => (
-            t!("view.maintenance_progress.wait.readers_before_dropping"),
-            t!("view.maintenance_progress.wait.investigate_readers"),
+            ReportText::from(message!("view.maintenance_progress.wait.readers_before_dropping")),
+            ReportText::from(message!("view.maintenance_progress.wait.investigate_readers")),
         ),
     };
-    (explanation, investigation, t!("view.maintenance_progress.wait.verify"))
+    (explanation, investigation, ReportText::from(message!("view.maintenance_progress.wait.verify")))
 }
 
-pub fn explain_work(work: &PostgresMaintenanceWork) -> (String, Vec<Metric>) {
+pub fn explain_work(work: &PostgresMaintenanceWork) -> (ReportText, Vec<Metric>) {
     match work {
         PostgresMaintenanceWork::IndexBuild { progress: p } => (
-            t!("view.maintenance_progress.entry.postgres"),
+            ReportText::from(message!("view.maintenance_progress.entry.postgres")),
             counter_metrics([
                 (key!("view.maintenance_progress.metric.blocks_done"), &p.blocks_done),
                 (key!("view.maintenance_progress.metric.blocks_total"), &p.blocks_total),
@@ -284,7 +285,7 @@ pub fn explain_work(work: &PostgresMaintenanceWork) -> (String, Vec<Metric>) {
             ]),
         ),
         PostgresMaintenanceWork::Vacuum { progress: p } => (
-            t!("view.maintenance_progress.entry.vacuum"),
+            ReportText::from(message!("view.maintenance_progress.entry.vacuum")),
             counter_metrics([
                 (key!("view.maintenance_progress.metric.heap_blocks_total"), &p.heap_blks_total),
                 (key!("view.maintenance_progress.metric.heap_blocks_scanned"), &p.heap_blks_scanned),
@@ -301,7 +302,7 @@ pub fn explain_work(work: &PostgresMaintenanceWork) -> (String, Vec<Metric>) {
             ]),
         ),
         PostgresMaintenanceWork::Analyze { progress: p } => (
-            t!("view.maintenance_progress.entry.analyze"),
+            ReportText::from(message!("view.maintenance_progress.entry.analyze")),
             counter_metrics([
                 (key!("view.maintenance_progress.metric.sample_blocks_total"), &p.sample_blks_total),
                 (key!("view.maintenance_progress.metric.sample_blocks_scanned"), &p.sample_blks_scanned),
@@ -314,7 +315,7 @@ pub fn explain_work(work: &PostgresMaintenanceWork) -> (String, Vec<Metric>) {
             ]),
         ),
         PostgresMaintenanceWork::Cluster { progress: p } => (
-            t!("view.maintenance_progress.entry.cluster"),
+            ReportText::from(message!("view.maintenance_progress.entry.cluster")),
             counter_metrics([
                 (key!("view.maintenance_progress.metric.heap_tuples_scanned"), &p.heap_tuples_scanned),
                 (key!("view.maintenance_progress.metric.heap_tuples_written"), &p.heap_tuples_written),

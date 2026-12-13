@@ -1,10 +1,14 @@
 //! Saved analysis and derived report views. Replay binds the selected report to saved metadata
 //! and optional redaction keys. It never opens a provider.
 
-use crate::{ReportSummary, analysis, export, redaction_ingress::RedactionIngress, reports, store::Paths, trends};
-use culprit_core::{
-    Check, CheckEngines, CheckPlans, Drift, EngineAccess, EngineRefusal, Error, Report, ResolvedReport,
-    ResolvedSnapshot, Result, Roster, SnapshotDraft as Snapshot, t,
+use crate::{ReportSummary, analysis, export, redaction_ingress::RedactionIngress, reports, store::Paths};
+use culprit_core::analysis::DigestView;
+use culprit_core::{Check, CheckEngines, Drift, Report, ResolvedReport, ResolvedSnapshot, SnapshotDraft as Snapshot};
+use culprit_model::{
+    EngineRefusal, Roster,
+    engine_access::{CheckPlans, EngineAccess},
+    error::{Error, Result},
+    t,
 };
 use std::sync::Arc;
 
@@ -20,17 +24,34 @@ pub struct LocalSavedReport<'a> {
 }
 
 impl LocalSavedReport<'_> {
+    /// Derive only from this admitted route. A later alias lookup must never
+    /// choose the key used to publish an earlier read.
+    pub fn identity_masker(&self) -> Result<IdentityMasker<'static>> {
+        self.require_current()?;
+        let masker = self.workspace.identity_masker_for_route(&self.route)?;
+        self.require_current()?;
+        Ok(masker)
+    }
+
+    pub async fn changes(&self, request: &crate::changes::ChangeRequest) -> Result<culprit_core::Changes> {
+        self.workspace.timeline().changes_on(&self.route, request).await
+    }
+
+    pub async fn query_progress(&self, session: &str, with_plan: bool) -> Result<culprit_core::QueryProgress> {
+        self.workspace.execution().query_progress_on(self.route.clone(), session, with_plan).await
+    }
+
     pub fn report(&self) -> Result<Option<Report>> {
-        let connections = self.workspace.connection_service();
+        let connections = self.workspace.connections();
         connections.require_current_route(&self.route)?;
-        let result = self.workspace.report_service().report_on(&self.route, None, None, None);
+        let result = self.workspace.reports().report_on(&self.route, None, None, None);
         connections.require_current_route(&self.route)?;
         result
     }
 
     pub fn require_current(&self) -> Result<()> {
-        self.workspace.connection_service().require_current_route(&self.route).map_err(|error| {
-            if error.detail == Some(culprit_core::ErrorDetail::SessionActionChanged) {
+        self.workspace.connections().require_current_route(&self.route).map_err(|error| {
+            if error.detail == Some(culprit_model::error::ErrorDetail::SessionActionChanged) {
                 crate::store::connection_not_found(&self.route.name)
             } else {
                 error
@@ -40,29 +61,23 @@ impl LocalSavedReport<'_> {
 
     pub async fn scan(
         &mut self,
-        options: &culprit_core::SnapshotOptions,
+        options: &culprit_model::snapshot_options::SnapshotOptions,
         observation: culprit_core::ProviderOperationObservation,
     ) -> Result<culprit_core::ProviderCall<Box<Report>>> {
         let (call, successor) =
             self.workspace.scan_observation_and_route(&self.route, options, None, None, observation).await?;
         self.route = successor;
-        Ok(call?.map(|reports| reports.requested))
+        call.map(crate::provider_reads::requested_call)
     }
 
-    pub async fn dashboard(&self, window_minutes: Option<u32>, live: bool) -> Result<culprit_core::Dashboard> {
-        self.workspace.execution_service().dashboard_on(&self.route, window_minutes, live).await
-    }
-
-    pub fn index_advice(&self) -> Result<culprit_core::IndexAdvice> {
-        let report = self.report()?.ok_or_else(|| no_saved_report(&self.route.name))?;
-        let admitted = resolve_report(&report, self.workspace.roster())?;
-        crate::index_advice_in(&admitted)
+    pub async fn dashboard(&self, window_minutes: Option<u32>, live: bool) -> Result<crate::PreparedDashboard> {
+        self.workspace.execution().dashboard_on(&self.route, window_minutes, live).await
     }
 
     pub fn select<T>(&self, select: impl FnOnce(ReportSelection<'_>) -> Result<T>) -> Result<Option<(Report, T)>> {
-        let connections = self.workspace.connection_service();
+        let connections = self.workspace.connections();
         connections.require_current_route(&self.route)?;
-        let result = self.workspace.report_service().select_from_route(&self.route, None, None, select);
+        let result = self.workspace.reports().select_from_route(&self.route, None, None, select);
         connections.require_current_route(&self.route)?;
         result
     }
@@ -75,7 +90,7 @@ impl crate::Workspace {
 
     /// Capture an exact saved alias before deciding whether the input is a local report file.
     pub fn local_saved_report(&self, alias: &str) -> Result<Option<LocalSavedReport<'_>>> {
-        let route = self.connection_service().optional_saved_route(alias)?;
+        let route = self.connections().optional_saved_route(alias)?;
         Ok(route.map(|route| LocalSavedReport { workspace: self, route }))
     }
 }
@@ -83,7 +98,7 @@ impl crate::Workspace {
 const ROUTE_REPORT_DENIED: &str = "workspace.report.route_denied";
 
 pub(crate) fn report_route_denied(name: &str) -> Error {
-    culprit_core::locate_error!(crate::store::connection_not_found(name), "workspace.report.route_denied")
+    culprit_model::locate_error!(crate::store::connection_not_found(name), "workspace.report.route_denied")
 }
 
 impl crate::agent::AgentRead<'_> {
@@ -103,23 +118,16 @@ impl<'a> ReportSelection<'a> {
 
     /// Trusted local callers may use either the original ID or the one a redacted export printed.
     pub fn finding_index(&self, id: &str) -> Option<usize> {
-        let masker = crate::presentation::mask::IdentityMasker::from_snapshot(&self.0.snapshot);
-        self.finding_index_with_masker(id, true, masker)
+        self.select_finding(id, true)
     }
 
-    /// Select the finding whose published id is `id`. Publication is always redacted, so a raw database id does not match.
+    /// Select only the ID that publication of this replay would issue.
     pub fn finding_index_as_published(&self, id: &str) -> Option<usize> {
-        let masker = crate::presentation::mask::IdentityMasker::from_snapshot(&self.0.snapshot);
-        self.finding_index_with_masker(id, false, masker)
+        self.select_finding(id, false)
     }
 
-    pub fn finding_index_with_masker(
-        &self,
-        id: &str,
-        allows_original: bool,
-        masker: crate::presentation::mask::IdentityMasker<'_>,
-    ) -> Option<usize> {
-        let masker = masker.with_findings(&self.0.findings);
+    fn select_finding(&self, id: &str, allows_original: bool) -> Option<usize> {
+        let masker = IdentityMasker::for_report(self.0);
         crate::presentation::mask::unique_finding_match(&self.0.findings, id, allows_original, &masker)
             .map(|(index, _)| index)
     }
@@ -130,10 +138,64 @@ impl<'a> ReportSelection<'a> {
     }
 }
 
+/// Select the saved scan for one workload population and window.
+/// A missing population selects the ordinary scan, independently of native population scans.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct ReportOptions<'a> {
+    pub window_minutes: Option<u32>,
+    pub population: Option<&'a culprit_model::identity::NativeIdentity>,
+}
+
+impl ReportOptions<'_> {
+    pub fn window(window_minutes: Option<u32>) -> Self {
+        Self { window_minutes, population: None }
+    }
+
+    fn latest_path(self, directory: &std::path::Path) -> Result<Option<std::path::PathBuf>> {
+        let window = crate::window::validate_optional_minutes(self.window_minutes)?;
+        reports::latest_selected_summary(directory, window, self.population)?
+            .map(|summary| reports::report_path(directory, &summary.id))
+            .transpose()
+    }
+}
+
+/// A displayed scan is an exact selection. A newer report must never replace it.
+#[derive(Clone, Copy, Debug)]
+pub enum ReportTarget<'a> {
+    Latest(ReportOptions<'a>),
+    Exact(&'a str),
+}
+
+impl<'a> ReportTarget<'a> {
+    pub fn displayed(report_id: Option<&'a str>, window_minutes: Option<u32>) -> Self {
+        match report_id {
+            Some(id) => Self::Exact(id),
+            None => Self::Latest(ReportOptions::window(window_minutes)),
+        }
+    }
+}
+
+impl Default for ReportTarget<'_> {
+    fn default() -> Self {
+        Self::Latest(ReportOptions::default())
+    }
+}
+
+/// A digest compares an explicit file or the latest saved connection report with an optional baseline.
+#[derive(Clone, Copy, Debug)]
+pub struct DigestOptions<'a> {
+    pub name: Option<&'a str>,
+    pub report: Option<&'a std::path::Path>,
+    pub since: Option<&'a std::path::Path>,
+    pub top: usize,
+    pub top_queries: usize,
+}
+
 pub struct Reports<'a> {
+    pub(crate) blocking: crate::BlockingPool,
     pub(crate) paths: &'a Paths,
     pub(crate) store: &'a crate::store::Store,
-    pub(crate) roster: &'a Arc<culprit_core::Roster>,
+    pub(crate) roster: &'a Arc<culprit_model::Roster>,
     pub(crate) checks: &'a [Arc<dyn Check>],
     pub(crate) secrets: Option<&'a Arc<dyn crate::secrets::SecretStore>>,
 }
@@ -145,12 +207,8 @@ struct RouteReportInput {
 }
 
 impl Reports<'_> {
-    /// Legacy timeline resolver. Named report readers use `try_reports_dir`.
-    pub(crate) fn reports_dir(&self, name: &str) -> std::path::PathBuf {
-        self.try_reports_dir(name).unwrap_or_else(|_| self.paths.removed_reports_dir().join(".unresolved"))
-    }
-
-    pub(crate) fn try_reports_dir(&self, name: &str) -> Result<std::path::PathBuf> {
+    /// Resolve a saved connection's immutable directory or the directory for an independent replay.
+    pub fn directory(&self, name: &str) -> Result<std::path::PathBuf> {
         self.try_reports_target(name).map(|(dir, _)| dir)
     }
 
@@ -178,29 +236,32 @@ impl Reports<'_> {
         Ok(self.paths.reports_dir(name))
     }
 
-    /// Derive fresh stamps for this saved route, including reports written before stamps were
-    /// connection-scoped. Detached evidence and a missing workspace key grant no token authority.
+    /// Reissue stamps only for a verified owner. A missing key on an owned report
+    /// is an error, never a request to reinterpret the report as a detached file.
     fn bind_saved_input(
         &self,
         input: &mut analysis::Input,
         owner: Option<&crate::store::StoredConnection>,
-        secrets: Option<&dyn crate::secrets::SecretStore>,
-    ) {
-        let ingress = owner
-            .zip(secrets)
-            .and_then(|(row, store)| RedactionIngress::for_connection(&self.paths.config, store, row).ok());
-        input.bind_saved_owner(ingress);
+    ) -> Result<()> {
+        let ingress = match owner {
+            Some(row) => {
+                let store = self.secrets.ok_or(crate::redaction_ingress::RedactionKeyUnavailable)?;
+                Some(RedactionIngress::for_connection(&self.paths.config, store.as_ref(), row)?)
+            }
+            None => None,
+        };
+        input.bind_redaction(ingress.map(Arc::new));
+        Ok(())
     }
 
     fn analyze_saved_file(
         &self,
         path: &std::path::Path,
         row: Option<&crate::store::StoredConnection>,
-        secrets: Option<&dyn crate::secrets::SecretStore>,
     ) -> Result<Report> {
         let (mut input, owned) = reports::load_saved_input_in(path, row, Some(self.roster))?;
         input.validate_retained_binding()?;
-        self.bind_saved_input(&mut input, row.filter(|_| owned), secrets);
+        self.bind_saved_input(&mut input, row.filter(|_| owned))?;
         self.replay_route_input(path, input)
     }
 
@@ -212,15 +273,24 @@ impl Reports<'_> {
         let checks = self.checks.to_vec();
         let roster = self.roster.clone();
         let secrets = self.secrets.cloned();
-        crate::run_blocking(move || {
-            let store = crate::store::Store::new(&paths);
-            read(Reports { paths: &paths, store: &store, roster: &roster, checks: &checks, secrets: secrets.as_ref() })
-        })
-        .await
+        let blocking = self.blocking.clone();
+        self.blocking
+            .run(move || {
+                let store = crate::store::Store::new(&paths);
+                read(Reports {
+                    blocking,
+                    paths: &paths,
+                    store: &store,
+                    roster: &roster,
+                    checks: &checks,
+                    secrets: secrets.as_ref(),
+                })
+            })
+            .await
     }
 
     /// Re-run the checks on a snapshot or report file, so improved checks apply to old scans and shared snapshots.
-    pub(crate) fn analyze_file(&self, path: &std::path::Path) -> Result<Report> {
+    pub fn analyze_file(&self, path: &std::path::Path) -> Result<Report> {
         analyze_file_in(path, self.roster, self.checks)
     }
 
@@ -229,54 +299,11 @@ impl Reports<'_> {
         Ok((EngineAccess::admitted(engine), CheckEngines::Admitted(self.roster).plans()))
     }
 
-    /// A saved scan with its checks run again, so a fix to a check reaches the scans saved before it: what a person
-    /// reads is what a scan taken now would say about the same data.
-    /// The newest saved report, or the newest one scanned with a window of `window_minutes` when given, read the way a
-    /// scan taken now would read the same data ([`crate::Workspace::analyze_file`]).
-    pub fn latest_report(&self, name: &str, window_minutes: Option<u32>) -> Result<Option<Report>> {
-        self.latest_report_with_secrets(name, window_minutes, self.secrets.map(|store| store.as_ref()))
-    }
-
-    pub(crate) fn latest_report_with_secrets(
-        &self,
-        name: &str,
-        window_minutes: Option<u32>,
-        secrets: Option<&dyn crate::secrets::SecretStore>,
-    ) -> Result<Option<Report>> {
+    /// Re-run the current checks on the latest saved scan for this selection.
+    pub fn latest(&self, name: &str, options: ReportOptions<'_>) -> Result<Option<Report>> {
         let (directory, row) = self.try_reports_target(name)?;
-        self.latest_saved_in(&directory, row.as_ref(), secrets, window_minutes, None)
-    }
-
-    pub(crate) fn latest_population_report(
-        &self,
-        name: &str,
-        window_minutes: Option<u32>,
-        population: Option<&culprit_core::telemetry::NativeIdentity>,
-    ) -> Result<Option<Report>> {
-        let (directory, row) = self.try_reports_target(name)?;
-        self.latest_saved_in(
-            &directory,
-            row.as_ref(),
-            self.secrets.map(|store| store.as_ref()),
-            window_minutes,
-            population,
-        )
-    }
-
-    fn latest_saved_in(
-        &self,
-        directory: &std::path::Path,
-        row: Option<&crate::store::StoredConnection>,
-        secrets: Option<&dyn crate::secrets::SecretStore>,
-        window_minutes: Option<u32>,
-        population: Option<&culprit_core::telemetry::NativeIdentity>,
-    ) -> Result<Option<Report>> {
-        let window_minutes = crate::window::validate_optional_minutes(window_minutes)?;
-        let Some(summary) = reports::latest_selected_summary(directory, window_minutes, population)? else {
-            return Ok(None);
-        };
-        let path = reports::report_path(directory, &summary.id)?;
-        self.analyze_saved_file(&path, row, secrets).map(Some)
+        let Some(path) = options.latest_path(&directory)? else { return Ok(None) };
+        self.analyze_saved_file(&path, row.as_ref()).map(Some)
     }
 
     pub(crate) fn report_on(
@@ -284,7 +311,7 @@ impl Reports<'_> {
         route: &crate::connection::SavedRoute,
         report_id: Option<&str>,
         window: Option<u32>,
-        population: Option<&culprit_core::telemetry::NativeIdentity>,
+        population: Option<&culprit_model::identity::NativeIdentity>,
     ) -> Result<Option<Report>> {
         let Some(RouteReportInput { path, input, .. }) =
             self.route_report_input(route, report_id, window, population, reports::ReplayPurpose::Analyze)?
@@ -299,7 +326,7 @@ impl Reports<'_> {
         route: &crate::connection::SavedRoute,
         report_id: Option<&str>,
         window: Option<u32>,
-        population: Option<&culprit_core::telemetry::NativeIdentity>,
+        population: Option<&culprit_model::identity::NativeIdentity>,
         purpose: reports::ReplayPurpose,
     ) -> Result<Option<RouteReportInput>> {
         let window = crate::window::validate_optional_minutes(window)?;
@@ -317,7 +344,7 @@ impl Reports<'_> {
         };
         let path = report_path_at(&directory, &route.name, selected, Some(route))?;
         let (mut input, collected, owned) = reports::load_route_input(&path, selected, route, self.roster, purpose)?;
-        self.bind_saved_input(&mut input, owned.then_some(&route.stored), self.secrets.map(|store| store.as_ref()));
+        self.bind_saved_input(&mut input, owned.then_some(&route.stored))?;
         if report_id.is_none()
             && (window.is_some_and(|window| {
                 input.snapshot.options.as_ref().map(|options| options.window_in_minutes()) != Some(window)
@@ -344,21 +371,19 @@ impl Reports<'_> {
         analysis::admitted(input, self.checks, self.roster, engine)
     }
 
-    pub(crate) fn select_from_latest<T>(
+    /// Select an item before processing any retained evidence unrelated to it.
+    pub fn select_from_latest<T>(
         &self,
         name: &str,
-        window_minutes: Option<u32>,
+        options: ReportOptions<'_>,
         select: impl FnOnce(ReportSelection<'_>) -> Result<T>,
     ) -> Result<Option<(Report, T)>> {
         let (directory, row) = self.try_reports_target(name)?;
-        let window_minutes = crate::window::validate_optional_minutes(window_minutes)?;
-        let Some(summary) = reports::latest_selected_summary(&directory, window_minutes, None)? else {
-            return Ok(None);
-        };
-        self.select_from_saved_file(&reports::report_path(&directory, &summary.id)?, row.as_ref(), select).map(Some)
+        let Some(path) = options.latest_path(&directory)? else { return Ok(None) };
+        self.select_from_saved_file(&path, row.as_ref(), select).map(Some)
     }
 
-    pub(crate) fn select_from_file<T>(
+    pub fn select_from_file<T>(
         &self,
         path: &std::path::Path,
         select: impl FnOnce(ReportSelection<'_>) -> Result<T>,
@@ -375,7 +400,7 @@ impl Reports<'_> {
         select: impl FnOnce(ReportSelection<'_>) -> Result<T>,
     ) -> Result<(Report, T)> {
         let (mut input, owned) = reports::load_saved_selection_input(path, row, self.roster)?;
-        self.bind_saved_input(&mut input, row.filter(|_| owned), self.secrets.map(|store| store.as_ref()));
+        self.bind_saved_input(&mut input, row.filter(|_| owned))?;
         self.select_from_input(path, input, select)
     }
 
@@ -415,7 +440,7 @@ impl Reports<'_> {
         Ok((report, selected))
     }
 
-    pub(crate) fn select_from_report_at<T>(
+    pub fn select_at<T>(
         &self,
         name: &str,
         report_id: &str,
@@ -462,7 +487,7 @@ impl Reports<'_> {
     }
 
     /// The newest saved snapshot for `name`, without re-parsing execution plans or re-running the check pipeline.
-    pub(crate) fn latest_snapshot(&self, name: &str) -> Result<Option<culprit_core::SnapshotDraft>> {
+    pub fn latest_snapshot(&self, name: &str) -> Result<Option<culprit_core::SnapshotDraft>> {
         let (dir, row) = self.try_reports_target(name)?;
         let Some(summary) = reports::latest_summary(&dir, None) else { return Ok(None) };
         let path = reports::report_path(&dir, &summary.id)?;
@@ -472,49 +497,27 @@ impl Reports<'_> {
         Ok(Some(snapshot))
     }
 
-    pub(crate) fn report_history(&self, name: &str) -> Result<Vec<ReportSummary>> {
-        reports::list(&self.try_reports_dir(name)?)
+    pub fn history(&self, name: &str) -> Result<Vec<ReportSummary>> {
+        reports::list(&self.directory(name)?)
     }
 
-    /// The digest of a scan: `report` (a report or snapshot file) or the connection's latest saved scan, compared with
-    /// `since` (a file) or the saved scan before it. Both are re-checked with the current checks, so a finding means
-    /// the same thing on each side. `top` caps each list; `top_queries` is how many of the heaviest queries it lists.
-    pub(crate) fn digest(
-        &self,
-        name: Option<&str>,
-        report: Option<&std::path::Path>,
-        since: Option<&std::path::Path>,
-        top: usize,
-        top_queries: usize,
-    ) -> Result<culprit_core::Digest> {
-        self.digest_with_owner(name, report, since, top, top_queries).map(|(digest, _)| digest)
+    /// Re-run the checks for both inputs before comparing findings and queries.
+    pub fn digest(&self, options: DigestOptions<'_>) -> Result<culprit_core::Digest> {
+        self.digest_with_owner(options).map(|(digest, _)| digest)
     }
 
-    /// The public digest contains copyable SQL strings. Only the current scan owns its advice,
-    /// even when the previous scan or an embedded plan was produced by a different engine.
-    pub fn digest_json(
-        &self,
-        name: Option<&str>,
-        report: Option<&std::path::Path>,
-        since: Option<&std::path::Path>,
-        top: usize,
-        top_queries: usize,
-    ) -> Result<serde_json::Value> {
-        let (digest, owner) = self.digest_with_owner(name, report, since, top, top_queries)?;
+    /// The current scan owns all copyable advice in a public digest, including mixed-engine comparisons.
+    pub fn digest_json(&self, options: DigestOptions<'_>) -> Result<serde_json::Value> {
+        let (digest, owner) = self.digest_with_owner(options)?;
         culprit_model::present_json_for_engine(&digest, owner, self.roster, culprit_model::AdviceDisclosure::Redacted)
     }
 
     fn digest_with_owner(
         &self,
-        name: Option<&str>,
-        report: Option<&std::path::Path>,
-        since: Option<&std::path::Path>,
-        top: usize,
-        top_queries: usize,
-    ) -> Result<(culprit_core::Digest, culprit_core::ResolvedEngine)> {
-        // A digest is posted where the database's data must not go: every report it reads is checked again from its
-        // redacted snapshot, so titles, headlines and details can only quote SQL the lexer has already redacted.
-        let recheck = |(input, engine)| analysis::shared_in(input, self.checks, self.roster, engine);
+        options: DigestOptions<'_>,
+    ) -> Result<(culprit_core::Digest, culprit_model::ResolvedEngine)> {
+        let DigestOptions { name, report, since, top, top_queries } = options;
+        let analyze = |(input, engine)| analysis::digest_source(input, self.checks, self.roster, engine);
         // Offline replay is limited to explicit files. It detaches all incoming
         // tokens and never acquires the identity of a saved connection.
         if self.secrets.is_none() && report.is_none() && name.is_some() {
@@ -608,65 +611,61 @@ impl Reports<'_> {
                     RedactionIngress::for_detached_digest(&self.paths.config, store, source)
                 }
             })
-            .transpose()?;
+            .transpose()?
+            .map(Arc::new);
 
-        current.bind_redaction_tokens(ingress.as_ref());
         if let Some((input, _)) = &mut previous_rebased {
-            input.bind_redaction_tokens(ingress.as_ref());
+            input.bind_redaction(ingress.clone());
         }
-        let masker = ingress.map(IdentityMasker::keyed);
-        let finish = |report: &Report, digest, previous: Option<&Report>| {
-            with_details_in(report, digest, self.roster, current_engine, masker.as_ref(), previous)
-                .map(|digest| (digest, current_engine))
-        };
-        if let Some(mut previous) = previous_digest {
-            // A digest has no per-index native owner/reset proof and must not borrow a saved scan's baseline.
+        current.bind_redaction(ingress);
+        let previous = previous_rebased.map(analyze).transpose()?;
+        if previous_digest.is_some() {
+            // An imported digest has no native proof for a per-index baseline.
             current.snapshot.escalations_before = None;
-            let current = recheck((current, current_engine))?;
-            digest_publication::resolve_prior_ids(&mut previous, &current, masker.as_ref())?;
-            let mut digest =
-                culprit_core::analysis::digest_since_in(&current, &previous, top, top_queries, engine, plans)?;
-            digest_baseline::publish_fixed(&mut digest, self.roster);
-            return finish(&current, digest, None);
-        }
-        let previous = previous_rebased.map(recheck).transpose()?;
-        if let Some(previous) = &previous {
-            // `previous` has been through the redaction: its location only equals this scan's redacted one.
-            current.validate_retained_baselines()?;
-            let snapshot =
-                ResolvedSnapshot::open_prioritizing_plan_owners(&current.snapshot, self.roster, current_engine)?;
-            let mut redacted = culprit_core::redact::redact_snapshot_in(&snapshot)?;
+        } else if let Some(previous) = &previous {
             if unbased || since.is_some() {
-                redacted.escalations_before = previous
+                current.snapshot.escalations_before = previous
                     .snapshot
-                    .report_comparison(&redacted)
+                    .report_comparison(&current.snapshot)
                     .allows_comparison()
-                    .then(|| culprit_core::EscalationBaseline::from_scan(&previous.snapshot, &redacted))
+                    .then(|| culprit_core::EscalationBaseline::from_scan(&previous.snapshot, &current.snapshot))
                     .flatten();
             }
-            if redacted.evictions_before.is_none() {
-                redacted.evictions_before =
-                    culprit_core::CountBaseline::from_setting(&previous.snapshot, &redacted, trends::EVICTIONS_SETTING);
+            if current.snapshot.evictions_before.is_none() {
+                current.snapshot.evictions_before =
+                    culprit_core::analysis::history::eviction_comparison(&previous.snapshot, &current.snapshot);
             }
-            let current = analysis::admitted_shared(current, redacted, self.checks, self.roster, current_engine)?;
-            let digest = culprit_core::analysis::digest_in(&current, Some(previous), top, top_queries, engine, plans)?;
-            return finish(&current, digest, Some(previous));
         }
-        let current = recheck((current, current_engine))?;
-        let digest = culprit_core::analysis::digest_in(&current, None, top, top_queries, engine, plans)?;
-        finish(&current, digest, None)
+        let current = analyze((current, current_engine))?;
+        let source = resolve_report(&current, self.roster)?;
+        let view = digest_view(&source)?;
+        let digest = if let Some(mut baseline) = previous_digest {
+            digest_publication::resolve_prior_ids(&mut baseline, &current, view.snapshot())?;
+            let mut digest = view.since(&baseline, top, top_queries, engine, plans)?;
+            digest_baseline::publish_fixed(&mut digest, self.roster);
+            digest
+        } else {
+            let previous =
+                previous.as_ref().map(|report| digest_view(&resolve_report(report, self.roster)?)).transpose()?;
+            view.digest(previous.as_ref(), top, top_queries, engine, plans)?
+        };
+        let digest = with_details_in(&source, &view, digest, previous.as_ref())?;
+        Ok((digest, current_engine))
     }
 
-    /// The index advisor's plan for a connection, from its latest saved report re-checked with the current checks (so
-    /// advice from an older report still links to today's findings).
-    pub fn index_advice(&self, name: &str) -> Result<culprit_core::IndexAdvice> {
-        let report = self.latest_report(name, None)?.ok_or_else(|| no_saved_report(name))?;
+    /// Run the advisor against the selected saved scan. Exact display selections include query previews.
+    pub fn index_advice(&self, name: &str, target: ReportTarget<'_>) -> Result<culprit_core::IndexAdvice> {
+        let report = self.selected(name, target)?.ok_or_else(|| no_saved_report(name))?;
         let (engine, plans) = self.view_scope(&report)?;
-        culprit_core::analysis::index_advice_in(&report, engine, plans)
+        let mut advice = culprit_core::analysis::index_advice_in(&report, engine, plans)?;
+        if matches!(target, ReportTarget::Exact(_)) {
+            crate::presentation::disclosure::advice_query_previews(&mut advice, engine.grammar(), |text| text.into());
+        }
+        Ok(advice)
     }
 
     /// The index advisor's plan for a report already in hand (a saved file, a fixture).
-    pub(crate) fn index_advice_for_in(&self, report: Report) -> Result<culprit_core::IndexAdvice> {
+    pub fn index_advice_for_report(&self, report: Report) -> Result<culprit_core::IndexAdvice> {
         resolve_report(&report, self.roster)?;
         let input: analysis::Input = report.into();
         let engine = self.roster.require(&input.snapshot.server.engine)?;
@@ -675,35 +674,24 @@ impl Reports<'_> {
         culprit_core::analysis::index_advice_in(&report, engine, plans)
     }
 
-    /// Advice for the exact scan displayed by a client, including its workload window. Never falls back to a
-    /// different scan; ids must belong to this connection's report directory.
-    pub(crate) fn index_advice_at(&self, name: &str, report_id: &str) -> Result<culprit_core::IndexAdvice> {
-        let report = self.report_at(name, report_id)?;
-        let (engine, plans) = self.view_scope(&report)?;
-        let mut advice = culprit_core::analysis::index_advice_in(&report, engine, plans)?;
-        crate::presentation::disclosure::advice_query_previews(&mut advice, engine.grammar(), |text| text.into());
-        Ok(advice)
-    }
-
-    pub fn report_at(&self, name: &str, report_id: &str) -> Result<Report> {
-        self.report_at_with_secrets(name, report_id, self.secrets.map(|store| store.as_ref()))
-    }
-
-    pub(crate) fn report_at_with_secrets(
-        &self,
-        name: &str,
-        report_id: &str,
-        secrets: Option<&dyn crate::secrets::SecretStore>,
-    ) -> Result<Report> {
+    /// Open exactly this connection's saved scan or return the selection error.
+    pub fn at(&self, name: &str, report_id: &str) -> Result<Report> {
         let (directory, row) = self.try_reports_target(name)?;
         let path = report_path_at(&directory, name, report_id, None)?;
-        self.analyze_saved_file(&path, row.as_ref(), secrets)
+        self.analyze_saved_file(&path, row.as_ref())
+    }
+
+    fn selected(&self, name: &str, target: ReportTarget<'_>) -> Result<Option<Report>> {
+        match target {
+            ReportTarget::Latest(options) => self.latest(name, options),
+            ReportTarget::Exact(id) => self.at(name, id).map(Some),
+        }
     }
 
     /// What differs between the latest scans of two connections: tables, columns, indexes, settings, version.
-    pub(crate) fn drift(&self, a: &str, b: &str) -> Result<Drift> {
+    pub fn drift(&self, a: &str, b: &str) -> Result<Drift> {
         let load = |name: &str| -> Result<Report> {
-            let mut report = self.latest_report(name, None)?.ok_or_else(|| no_saved_report(name))?;
+            let mut report = self.latest(name, ReportOptions::default())?.ok_or_else(|| no_saved_report(name))?;
             report.snapshot.connection = name.to_string();
             Ok(report)
         };
@@ -727,26 +715,12 @@ impl Reports<'_> {
         Ok(report)
     }
 
-    /// Where the latest scan's database time went, by wait category, with the queries behind each. `None` when the scan
-    /// recorded no waits (PostgreSQL without track_io_timing, logins that can't read wait statistics).
-    pub(crate) fn waits(&self, name: &str, window_minutes: Option<u32>) -> Result<Option<culprit_core::WaitsReport>> {
-        self.waits_for(name, window_minutes, None)
-    }
-
-    /// Where the displayed scan's database time went (`report_id` when given, otherwise `latest_report` for `window_minutes`).
-    pub(crate) fn waits_for(
-        &self,
-        name: &str,
-        window_minutes: Option<u32>,
-        report_id: Option<&str>,
-    ) -> Result<Option<culprit_core::WaitsReport>> {
-        let report = match report_id {
-            Some(id) => self.report_at(name, id)?,
-            None => self.latest_report(name, window_minutes)?.ok_or_else(|| {
-                Error::not_found(t!("engine.reporting.no_report_yet", name = name))
-                    .with_hint(t!("engine.reporting.no_report_yet_hint"))
-            })?,
-        };
+    /// Wait categories and their queries. A selected report can have no recorded waits.
+    pub fn waits(&self, name: &str, target: ReportTarget<'_>) -> Result<Option<culprit_model::waits::WaitsReport>> {
+        let report = self.selected(name, target)?.ok_or_else(|| {
+            Error::not_found(t!("engine.reporting.no_report_yet", name = name))
+                .with_hint(t!("engine.reporting.no_report_yet_hint"))
+        })?;
         let (engine, _) = self.view_scope(&report)?;
         Ok(culprit_core::analysis::waits::explain_in(&report.snapshot, engine))
     }
@@ -799,31 +773,31 @@ fn rebase_input(
     path: &std::path::Path,
     input: analysis::Input,
     roster: &Roster,
-) -> Result<(analysis::Input, culprit_core::ResolvedEngine)> {
+) -> Result<(analysis::Input, culprit_model::ResolvedEngine)> {
     let engine = resolve_snapshot(&input.snapshot, roster)?.engine();
-    Ok((rebase_admitted_input(path, input, roster, engine), engine))
+    Ok((rebase_admitted_input(path, input, roster, engine)?, engine))
 }
 
 fn rebase_digest_input(
     path: &std::path::Path,
     input: analysis::Input,
     roster: &Roster,
-) -> Result<(analysis::Input, culprit_core::ResolvedEngine)> {
+) -> Result<(analysis::Input, culprit_model::ResolvedEngine)> {
     let engine = roster.require(&input.snapshot.server.engine)?;
     ResolvedSnapshot::open_prioritizing_plan_owners(&input.snapshot, roster, engine)?;
-    Ok((rebase_admitted_input(path, input, roster, engine), engine))
+    Ok((rebase_admitted_input(path, input, roster, engine)?, engine))
 }
 
 fn rebase_admitted_input(
     path: &std::path::Path,
     mut input: analysis::Input,
     roster: &Roster,
-    engine: culprit_core::ResolvedEngine,
-) -> analysis::Input {
+    engine: culprit_model::ResolvedEngine,
+) -> Result<analysis::Input> {
     if let Some(dir) = path.parent() {
-        reports::rebase_on_scans_in(dir, &mut input.snapshot, roster, engine);
+        reports::rebase_on_scans_in(dir, &mut input.snapshot, roster, engine)?;
     }
-    input
+    Ok(input)
 }
 
 fn admission_error(refusal: EngineRefusal) -> Error {
@@ -840,7 +814,7 @@ pub fn resolve_report<'a>(report: &'a Report, roster: &'a Roster) -> Result<Reso
     ResolvedReport::resolve(report, roster).map_err(admission_error)
 }
 
-pub(crate) fn scope(engine: culprit_core::ResolvedEngine, roster: &Roster) -> (EngineAccess, CheckPlans<'_>) {
+pub(crate) fn scope(engine: culprit_model::ResolvedEngine, roster: &Roster) -> (EngineAccess, CheckPlans<'_>) {
     (EngineAccess::admitted(engine), CheckEngines::Admitted(roster).plans())
 }
 
@@ -849,26 +823,23 @@ pub(crate) fn no_saved_report(name: &str) -> Error {
     Error::not_found(t!("engine.no_saved_report", name = name)).with_hint(t!("engine.scan_first", name = name))
 }
 
-/// Each top finding in full, for a consumer that posts the details (a thread per finding). `report` is checked from a
-/// redacted snapshot (see [`Reports::digest`]).
+/// Preserve private join keys through comparison and issue the public selectors
+/// only after the advisory rows, top queries and finding details have been joined.
+pub(crate) fn digest_view<'a>(source: &ResolvedReport<'a>) -> Result<DigestView<'a>> {
+    DigestView::for_publication(source, crate::presentation::disclosure::project_advice_messages)
+}
+
+/// Render the selected original findings with the same disclosure policy as an export.
 fn with_details_in(
-    report: &Report,
+    source: &ResolvedReport<'_>,
+    view: &DigestView<'_>,
     mut digest: culprit_core::Digest,
-    roster: &Roster,
-    engine: culprit_core::ResolvedEngine,
-    masker: Option<&IdentityMasker<'_>>,
     previous: Option<&Report>,
 ) -> Result<culprit_core::Digest> {
-    let snapshot = ResolvedSnapshot::open(&report.snapshot, roster, engine)?;
     for item in &mut digest.top {
-        item.detail = report
-            .findings
-            .iter()
-            .find(|f| f.id == item.id.as_str())
-            .map(|finding| export::finding_detail_shared_in(report, finding, &snapshot))
-            .transpose()?;
+        item.detail = Some(export::finding_detail_shared_in(view, &item.id, source.snapshot())?);
     }
-    digest_publication::project(&mut digest, report, engine, masker, previous)?;
+    digest_publication::project(&mut digest, source.wire(), source.snapshot().engine(), previous)?;
     Ok(digest)
 }
 

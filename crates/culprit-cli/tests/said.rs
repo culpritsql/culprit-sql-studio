@@ -5,6 +5,7 @@
 //! with `CULPRIT_PIN_RECORD=1`. Nothing here connects to a database.
 
 use super::workspace::{Home, cli, home};
+use culprit_workspace::reports::fixtures::ReportFixture;
 use std::path::{Path, PathBuf};
 use std::process::{Output, Stdio};
 
@@ -180,7 +181,7 @@ fn json_connection_warnings_stay_in_the_right_document() {
     assert!(success.status.success());
     assert!(success.stderr.is_empty());
     let body: serde_json::Value = serde_json::from_slice(&success.stdout).unwrap();
-    assert_eq!(body["warnings"], serde_json::json!([culprit_core::t!("cli.password_in_url_warning")]));
+    assert_eq!(body["warnings"], serde_json::json!([culprit_model::t!("cli.password_in_url_warning")]));
     assert_eq!(body["connection"]["host"], "db.invalid");
     assert!(body["provider_acquisition"].is_null());
     assert!(!String::from_utf8_lossy(&success.stdout).contains("example-password"));
@@ -197,15 +198,15 @@ fn json_connection_warnings_stay_in_the_right_document() {
     assert_eq!(markdown.status.code(), Some(1));
     assert!(markdown.stdout.is_empty());
     let markdown_stderr = String::from_utf8_lossy(&markdown.stderr);
-    assert!(markdown_stderr.contains(&culprit_core::t!("cli.no_markdown")));
-    assert!(!markdown_stderr.contains(&culprit_core::t!("cli.password_in_url_warning")));
+    assert!(markdown_stderr.contains(&culprit_model::t!("cli.no_markdown")));
+    assert!(!markdown_stderr.contains(&culprit_model::t!("cli.password_in_url_warning")));
     assert!(!markdown_stderr.contains("example-password"));
 
     let removed = execute(&h, &["--format", "json", "conn", "rm", "shop"], None);
     assert!(removed.status.success());
     assert!(removed.stderr.is_empty());
     let body: serde_json::Value = serde_json::from_slice(&removed.stdout).unwrap();
-    assert_eq!(body, serde_json::json!({"ok": true, "message": culprit_core::t!("cli.removed", name = "shop")}));
+    assert_eq!(body, serde_json::json!({"ok": true, "message": culprit_model::t!("cli.removed", name = "shop")}));
 }
 
 #[test]
@@ -213,7 +214,7 @@ fn unsupported_formats_refuse_conn_add_before_password_warning() {
     let h = home("unsupported-format-conn-add");
     let url = "postgres://reader:example-password@db.invalid/shop";
     for (fmt, expected_msg) in
-        [("md", culprit_core::t!("cli.no_markdown")), ("sarif", culprit_core::t!("cli.no_sarif"))]
+        [("md", culprit_model::t!("cli.no_markdown")), ("sarif", culprit_model::t!("cli.no_sarif"))]
     {
         let output = execute(&h, &["--format", fmt, "conn", "add", "shop", "--no-test", "--url", url], None);
         assert_eq!(output.status.code(), Some(1), "{fmt}");
@@ -221,7 +222,7 @@ fn unsupported_formats_refuse_conn_add_before_password_warning() {
         let stderr = String::from_utf8_lossy(&output.stderr);
         assert!(stderr.contains(&expected_msg), "{fmt}: stderr missing expected refusal: {stderr}");
         assert!(
-            !stderr.contains(&culprit_core::t!("cli.password_in_url_warning")),
+            !stderr.contains(&culprit_model::t!("cli.password_in_url_warning")),
             "{fmt}: unsupported format must not emit password warning before target establishment: {stderr}"
         );
         assert!(!stderr.contains("example-password"), "{fmt}: stderr leaked password: {stderr}");
@@ -254,7 +255,7 @@ fn sqlite_add_rejects_credentials_without_echoing_or_saving_the_input() {
     assert_eq!(result.status.code(), Some(1));
     assert!(result.stdout.is_empty());
     let body: serde_json::Value = serde_json::from_slice(&result.stderr).unwrap();
-    assert_eq!(body["error"]["message"], culprit_core::t!("engine.connstr.sqlite_path"));
+    assert_eq!(body["error"]["message"], culprit_model::t!("engine.connstr.sqlite_path"));
     assert!(!String::from_utf8_lossy(&result.stderr).contains("example-password"));
     assert_eq!(std::fs::read(&file).unwrap(), before);
 }
@@ -420,12 +421,12 @@ fn snapshot_with_sessions_issue(directory: &Path, also_docdb: bool) -> PathBuf {
     snapshot.notes.clear();
     snapshot.record_unavailable_evidence(
         culprit_core::source_id::SESSIONS,
-        culprit_core::message!("view.connection_outcomes.invalid"),
+        culprit_model::message!("view.connection_outcomes.invalid"),
     );
     if also_docdb {
         snapshot.record_unavailable_evidence(
             culprit_core::source_id::DOCDB_ACTIVITY_HISTORY,
-            culprit_core::i18n::Message::Text { text: "Independent native activity source gap.".into() },
+            culprit_model::i18n::Message::Text { text: "Independent native activity source gap.".into() },
         );
     }
     let path = directory.join("snapshot-with-withheld-session-evidence.json");
@@ -439,7 +440,7 @@ fn waits_file_text_keeps_a_withheld_sessions_source_visible_without_a_raw_carrie
     let path = snapshot_with_sessions_issue(&h.0, false);
     let output = run(&h, &["--format", "text", "waits", "--file", path.to_str().unwrap()], None);
     assert!(!output.contains("[exit"), "{output}");
-    assert!(output.contains(&culprit_core::t!("view.connection_outcomes.invalid")), "{output}");
+    assert!(output.contains(&culprit_model::t!("view.connection_outcomes.invalid")), "{output}");
     assert!(!output.contains("9007199254740993"));
     assert!(!output.contains("Retained outcome rows: 0"));
 }
@@ -453,8 +454,8 @@ fn waits_file_json_keeps_both_sessions_and_existing_native_source_gaps_without_f
     let (_, body) = output.split_once('\n').unwrap();
     let body: serde_json::Value = serde_json::from_str(body).unwrap();
     let notes = body["notes"].as_array().unwrap();
-    assert!(notes.contains(&serde_json::json!(culprit_core::t!("view.connection_outcomes.invalid"))));
-    assert!(notes.contains(&serde_json::json!(culprit_core::t!("core.redact.collection_omitted"))));
+    assert!(notes.contains(&serde_json::json!(culprit_model::t!("view.connection_outcomes.invalid"))));
+    assert!(notes.contains(&serde_json::json!(culprit_model::t!("core.redact.collection_omitted"))));
     assert!(!body.to_string().contains("Independent native activity source gap."));
     assert!(body["pressure"].is_null());
     assert!(body.get("connection_outcomes").is_none());
@@ -464,7 +465,7 @@ fn waits_file_json_keeps_both_sessions_and_existing_native_source_gaps_without_f
 #[test]
 fn saved_waits_file_keeps_measured_waits_and_unavailable_jobs() {
     let h = home("waits-unavailable-jobs");
-    let report = culprit_core::evidence::test_support::saved_waits_with_unavailable_jobs();
+    let report = culprit_workspace::fixture_admission::recorded::saved_waits_with_unavailable_jobs();
     let path = h.0.join("saved-waits.report.json");
     std::fs::write(&path, serde_json::to_vec(&report).unwrap()).unwrap();
 
@@ -476,16 +477,18 @@ fn saved_waits_file_keeps_measured_waits_and_unavailable_jobs() {
     assert!(wait["wait_ms"].as_f64().unwrap() > 0.0);
     let jobs = &reply["job_section"];
     assert_eq!(jobs["header"]["status"], "unavailable");
-    assert_eq!(jobs["header"]["unavailable_reasons"][0]["message"]["text"], culprit_core::t!("view.jobs.invalid"));
+    assert_eq!(jobs["header"]["unavailable_reasons"][0]["message"]["text"], culprit_model::t!("view.jobs.invalid"));
     assert!(jobs["header"]["observed_rows"].is_null());
     assert_eq!(jobs["rows"], serde_json::json!([]));
 }
 
 #[tokio::test]
 async fn cli_and_mcp_publish_the_same_saved_sections_from_the_original() {
-    use culprit_core::evidence::test_support::{MssqlAgentJobsCase, mssql_agent_jobs_evidence};
+    use culprit_core::Report;
     use culprit_core::telemetry::TelemetryRecord;
-    use culprit_core::{AuthKind, Report, engine_ids};
+    use culprit_model::AuthKind;
+    use culprit_portable_roster::engine_ids;
+    use culprit_workspace::fixture_admission::{cases::MssqlAgentJobsCase, recorded::mssql_agent_jobs_evidence};
     use culprit_workspace::{AgentAccess, NewConnection, Workspace, reports};
     use serde_json::{Value, json};
     use std::sync::Arc;
@@ -494,14 +497,15 @@ async fn cli_and_mcp_publish_the_same_saved_sections_from_the_original() {
     let roster = Arc::new(culprit_portable_roster::builtin_roster());
     let ws = Arc::new(Workspace::open_in(&h.0, roster));
     let name = "saved-waits";
-    ws.add_connection(NewConnection {
-        name: name.into(),
-        input: "Server=agent.example,14333;Database=culprit_demo".into(),
-        engine: Some(engine_ids::MSSQL),
-        auth: Some(AuthKind::PASSWORD),
-        ..Default::default()
-    })
-    .unwrap();
+    ws.connections()
+        .add(NewConnection {
+            name: name.into(),
+            input: "Server=agent.example,14333;Database=culprit_demo".into(),
+            engine: Some(engine_ids::MSSQL),
+            auth: Some(AuthKind::PASSWORD),
+            ..Default::default()
+        })
+        .unwrap();
     ws.set_agent_access(name, AgentAccess::Stats).unwrap();
     let mut snapshot: culprit_core::SnapshotDraft =
         serde_json::from_str(include_str!("../../../fixtures/mssql-demo.json")).unwrap();
@@ -509,14 +513,14 @@ async fn cli_and_mcp_publish_the_same_saved_sections_from_the_original() {
     snapshot.identity = None;
     snapshot.record_unavailable_evidence(
         culprit_core::source_id::SUSPECT_PAGES,
-        culprit_core::message!("view.suspect_pages.invalid"),
+        culprit_model::message!("view.suspect_pages.invalid"),
     );
     if let Some(pressure) = &mut snapshot.pressure {
         pressure.native.connection_outcomes = None;
     }
     snapshot.record_unavailable_evidence(
         culprit_core::source_id::SESSIONS,
-        culprit_core::message!("view.connection_outcomes.invalid"),
+        culprit_model::message!("view.connection_outcomes.invalid"),
     );
     let (source, records) = mssql_agent_jobs_evidence(MssqlAgentJobsCase::Failed);
     let observations = records
@@ -550,7 +554,7 @@ async fn cli_and_mcp_publish_the_same_saved_sections_from_the_original() {
     let mcp: Value = serde_json::from_str(&reply.content[0].as_text().unwrap().text).unwrap();
     assert_ne!(reply.is_error, Some(true), "{mcp}");
 
-    assert_eq!(cli["connection_outcomes_unavailable"], culprit_core::t!("view.connection_outcomes.invalid"));
+    assert_eq!(cli["connection_outcomes_unavailable"], culprit_model::t!("view.connection_outcomes.invalid"));
     assert_eq!(mcp["connection_outcomes_unavailable"], cli["connection_outcomes_unavailable"]);
     assert!(cli.get("connection_outcomes").is_none());
     assert!(mcp.get("connection_outcomes").is_none());
@@ -561,7 +565,7 @@ async fn cli_and_mcp_publish_the_same_saved_sections_from_the_original() {
     assert!(history["header"]["observed_rows"].is_null());
     assert_eq!(
         history["header"]["unavailable_reasons"][0]["message"]["text"],
-        culprit_core::t!("view.suspect_pages.invalid")
+        culprit_model::t!("view.suspect_pages.invalid")
     );
     let jobs = &cli["job_section"];
     assert_eq!(jobs["header"]["provenance"]["taken_at"], source.observation.snapshot().unwrap().observed_until);
@@ -602,24 +606,26 @@ async fn cli_and_mcp_publish_the_same_saved_sections_from_the_original() {
 
 #[tokio::test]
 async fn cli_and_mcp_publish_the_same_bounded_cluster_wait_evidence() {
-    use culprit_core::{
-        AuthKind, NodeResource, NodeResources, SnapshotDraft, TerminationHistory, WaitStat, engine_ids, facts::yugabyte,
-    };
+    use culprit_core::{SnapshotDraft, WaitStat, facts::yugabyte};
+    use culprit_model::AuthKind;
+    use culprit_portable_roster::engine_ids;
     use culprit_workspace::{AgentAccess, NewConnection, Workspace, reports};
+    use culprit_yugabyte_portable::reports::{NodeResource, NodeResources, TerminationHistory};
     use serde_json::{Value, json};
     use std::sync::Arc;
 
     let h = home("waits-cluster-evidence");
     let ws = Arc::new(Workspace::open_in(&h.0, Arc::new(culprit_portable_roster::builtin_roster())));
     let name = "saved-cluster";
-    ws.add_connection(NewConnection {
-        name: name.into(),
-        input: "postgres://reader@cluster.example:5433/yugabyte".into(),
-        engine: Some(engine_ids::YUGABYTE),
-        auth: Some(AuthKind::NONE),
-        ..Default::default()
-    })
-    .unwrap();
+    ws.connections()
+        .add(NewConnection {
+            name: name.into(),
+            input: "postgres://reader@cluster.example:5433/yugabyte".into(),
+            engine: Some(engine_ids::YUGABYTE),
+            auth: Some(AuthKind::NONE),
+            ..Default::default()
+        })
+        .unwrap();
     ws.set_agent_access(name, AgentAccess::Stats).unwrap();
     let mut snapshot: SnapshotDraft =
         serde_json::from_str(include_str!("../../../fixtures/yugabyte-demo.json")).unwrap();
@@ -641,7 +647,7 @@ async fn cli_and_mcp_publish_the_same_bounded_cluster_wait_evidence() {
     yugabyte::set_node_resources(
         &mut snapshot,
         Some(NodeResources {
-            source: culprit_core::LocalizedText::raw("Native cluster measurements"),
+            source: culprit_model::LocalizedText::raw("Native cluster measurements"),
             observed_from: "2026-10-01T10:00:00.001Z".into(),
             observed_until: "2026-10-01T10:00:01.999Z".into(),
             nodes_expected: Some(13),
@@ -667,12 +673,12 @@ async fn cli_and_mcp_publish_the_same_bounded_cluster_wait_evidence() {
         yugabyte::set_termination_history(
             &mut snapshot,
             available.then(|| TerminationHistory {
-                source: culprit_core::LocalizedText::raw("Native termination buffer"),
+                source: culprit_model::LocalizedText::raw("Native termination buffer"),
                 requested_start: "2026-09-30T10:00:00Z".into(),
                 requested_end: "2026-10-01T10:00:00Z".into(),
-                scope: culprit_core::CounterScope::Node,
+                scope: culprit_model::workload::CounterScope::Node,
                 nodes: vec![],
-                visibility: culprit_core::LocalizedText::raw("Login scope"),
+                visibility: culprit_model::LocalizedText::raw("Login scope"),
                 partial: false,
                 notes: vec![],
                 events: vec![],
@@ -682,7 +688,7 @@ async fn cli_and_mcp_publish_the_same_bounded_cluster_wait_evidence() {
         if !available {
             snapshot.record_unavailable_evidence(
                 culprit_core::source_id::DOCDB_TERMINATIONS,
-                culprit_core::i18n::Message::Text { text: "Native termination history unavailable.".into() },
+                culprit_model::i18n::Message::Text { text: "Native termination history unavailable.".into() },
             );
         }
         let report = culprit_core::analysis::analyze_admitted(snapshot.clone(), &[], ws.roster(), owner).unwrap();
@@ -731,12 +737,12 @@ async fn cli_and_mcp_publish_the_same_bounded_cluster_wait_evidence() {
             assert!(text.contains(cli["terminations"]["requested_end"].as_str().unwrap()));
             assert!(cli.get("terminations_unavailable").is_none());
         } else {
-            assert_eq!(cli["terminations_unavailable"], culprit_core::t!("core.redact.collection_omitted"));
+            assert_eq!(cli["terminations_unavailable"], culprit_model::t!("core.redact.collection_omitted"));
             assert!(text.contains(cli["terminations_unavailable"].as_str().unwrap()));
             assert!(cli.get("terminations").is_none());
         }
         // The private owner keeps the originals after both projections.
-        let saved = ws.report_at(name, &report.snapshot.id).unwrap();
+        let saved = ws.reports().at(name, &report.snapshot.id).unwrap();
         let original = yugabyte::node_resources(&saved.snapshot).unwrap();
         let private_node = format!("{:032x}", 12);
         assert_eq!(original.nodes[12].node, private_node);
@@ -767,9 +773,11 @@ async fn cli_and_mcp_publish_the_same_bounded_cluster_wait_evidence() {
 
 #[tokio::test]
 async fn cli_and_mcp_publish_the_same_native_statement_counters_and_denied_source() {
-    use culprit_core::evidence::test_support::statement_outcome_evidence_cases;
+    use culprit_core::SnapshotDraft;
     use culprit_core::telemetry::{StatementCounterSnapshot, TelemetryRecord};
-    use culprit_core::{AuthKind, ErrorCode, SnapshotDraft, engine_ids};
+    use culprit_model::{AuthKind, error::ErrorCode};
+    use culprit_portable_roster::engine_ids;
+    use culprit_workspace::fixture_admission::recorded::statement_outcome_original;
     use culprit_workspace::{AgentAccess, NewConnection, Workspace, reports};
     use serde_json::{Value, json};
     use std::sync::Arc;
@@ -777,20 +785,21 @@ async fn cli_and_mcp_publish_the_same_native_statement_counters_and_denied_sourc
     let home = home("waits-shared-statement-counters");
     let ws = Arc::new(Workspace::open_in(&home.0, Arc::new(culprit_portable_roster::builtin_roster())));
     let name = "saved-statement-counters";
-    ws.add_connection(NewConnection {
-        name: name.into(),
-        input: "mysql://reader@fixture.invalid:3306/app".into(),
-        engine: Some(engine_ids::MYSQL),
-        auth: Some(AuthKind::NONE),
-        ..Default::default()
-    })
-    .unwrap();
+    ws.connections()
+        .add(NewConnection {
+            name: name.into(),
+            input: "mysql://reader@fixture.invalid:3306/app".into(),
+            engine: Some(engine_ids::MYSQL),
+            auth: Some(AuthKind::NONE),
+            ..Default::default()
+        })
+        .unwrap();
     let mut snapshot: SnapshotDraft = serde_json::from_str(include_str!("../../../fixtures/mysql-demo.json")).unwrap();
     snapshot.identity = None;
     snapshot.server.database = "app".into();
     snapshot.workload = None;
     snapshot.observations.clear();
-    let (source, records) = statement_outcome_evidence_cases().into_iter().next().unwrap();
+    let (source, records) = statement_outcome_original();
     let rows = records
         .into_iter()
         .map(|record| {
@@ -840,9 +849,15 @@ async fn cli_and_mcp_publish_the_same_native_statement_counters_and_denied_sourc
 
 #[tokio::test]
 async fn cli_and_mcp_publish_query_fragments_with_original_windows_and_no_native_receipt() {
-    use culprit_core::evidence::test_support::{query_runtime_fragment_evidence, query_wait_fragment_evidence};
+    use culprit_core::SnapshotDraft;
     use culprit_core::telemetry::*;
-    use culprit_core::{AuthKind, SnapshotDraft, engine_ids};
+    use culprit_model::AuthKind;
+    use culprit_model::{CaptureIdentity, CaptureRevision, plan::digest};
+    use culprit_portable_roster::engine_ids;
+    use culprit_protocol::{ReferenceCoverage, TelemetryStream};
+    use culprit_workspace::fixture_admission::recorded::{
+        query_wait_fragment_evidence, runtime_fragment_with_missing_mean,
+    };
     use culprit_workspace::{AgentAccess, NewConnection, Workspace, reports};
     use serde_json::{Value, json};
     use std::sync::Arc;
@@ -895,18 +910,19 @@ async fn cli_and_mcp_publish_query_fragments_with_original_windows_and_no_native
     let h = home("waits-query-fragments");
     let ws = Arc::new(Workspace::open_in(&h.0, Arc::new(culprit_portable_roster::builtin_roster())));
     let name = "saved-fragments";
-    ws.add_connection(NewConnection {
-        name: name.into(),
-        input: "Server=source.example,14333;Database=culprit_demo".into(),
-        engine: Some(engine_ids::MSSQL),
-        auth: Some(AuthKind::PASSWORD),
-        ..Default::default()
-    })
-    .unwrap();
+    ws.connections()
+        .add(NewConnection {
+            name: name.into(),
+            input: "Server=source.example,14333;Database=culprit_demo".into(),
+            engine: Some(engine_ids::MSSQL),
+            auth: Some(AuthKind::PASSWORD),
+            ..Default::default()
+        })
+        .unwrap();
     ws.set_agent_access(name, AgentAccess::Stats).unwrap();
     let mut snapshot: SnapshotDraft = serde_json::from_str(include_str!("../../../fixtures/mssql-demo.json")).unwrap();
     snapshot.identity = None;
-    let (source, rows) = query_runtime_fragment_evidence(true);
+    let (source, rows) = runtime_fragment_with_missing_mean();
     let runtime_window = source.query_history().unwrap().interval.clone();
     let runtime = read(source, rows, TelemetryStream::QueryRuntime);
     culprit_core::facts::mssql::set_runtime_fragments(
@@ -956,9 +972,9 @@ async fn cli_and_mcp_publish_query_fragments_with_original_windows_and_no_native
         assert!(!section.to_string().contains("fixture-outbox"));
     }
     assert!(cli["runtime_fragments"].to_string().contains("9007199254740993"));
-    let wait = culprit_core::t!(
+    let wait = culprit_model::t!(
         "view.query_wait_fragments.quantity",
-        value = culprit_core::format::digits("9007199254740993".into()),
+        value = culprit_model::format::digits("9007199254740993".into()),
         unit = "µs"
     );
     assert_eq!(cli["query_wait_fragments"]["entries"][0]["metrics"][0]["text"], wait);

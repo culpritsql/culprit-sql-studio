@@ -2,6 +2,7 @@
 //! batching over identical rows -> real `PostgresProvider` shared `Operational` captures -> canonical reopen
 //! -> `commit_pipeline` & Gold `CulpritIncidentsV1`, proving materially reduced shared WAL sync work without
 //! charging server-wide WAL counters to a selected query.
+
 use super::*;
 use crate::collector::{
     analytical::test_support::native_capture::{Captured, OwnedCaptures},
@@ -14,9 +15,23 @@ use culprit_core::TelemetryProvider;
 use culprit_core::evidence::NativeProjection;
 use culprit_core::{
     CommitPipelineCounterKind, CommitPipelineIntervalMechanism, CommitPipelineIntervalScope, CommitPipelineStage,
-    MeasurementScope, limits::OperationGuard,
 };
+use culprit_model::{
+    ActivityKey, ActivityScopeBasis, NativeActivityIdentity,
+    coverage::StateSourceCoverage,
+    derived_diagnosis::{DerivedAttributionStatus, DerivedDisplayContext},
+    error::Result,
+    identity::SharedResourceKind,
+    plan::DefinitionPayload,
+    t,
+    time::SourceContinuity,
+};
+use culprit_model::{MeasurementScope, limits::OperationGuard};
 use culprit_postgres_provider::native_test_support::{self as owned, COMMIT_INTERVENTION_ROWS, CommitPipelineFixture};
+use culprit_protocol::{
+    ActivityBlockingStatus, ActivityCondition, ActivityPopulation, ActivitySnapshotDescription, CollectionBudget,
+    CollectionStatus, CollectionSubject, activity::ActivityCounters, collector_fleet::ActivityPolicy,
+};
 use culprit_read::cancellation::CollectionCancellation;
 use serde_json::json;
 use std::time::Duration;
@@ -32,7 +47,7 @@ impl SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for Factory {
     }
 
     async fn open(&self, request: &CollectionRequest) -> Result<Box<dyn TelemetrySource>> {
-        self.0.telemetry_source(request)
+        self.0.telemetry_source(culprit_core::TelemetryRequest::Ordinary(request))
     }
 }
 
@@ -151,7 +166,10 @@ async fn owned_batched_commits_materially_reduce_same_reset_shared_wal_sync_work
         assert_eq!(inc.affected_queries.len(), 1, "{label}");
         assert!(inc.culprit_queries.is_empty() && inc.candidate_queries.is_empty(), "{label}");
         assert_eq!(inc.attribution_status, DerivedAttributionStatus::Unestablished, "{label}");
-        assert!(inc.entry.reasons.contains(&t!("view.commit_pipeline.interval.limit.shared")), "{label}");
+        assert!(
+            inc.entry.reasons.iter().any(|reason| reason == &t!("view.commit_pipeline.interval.limit.shared")),
+            "{label}"
+        );
     }
     assert!(
         report_a.intervals.iter().any(|iv| iv.mechanisms.contains(&CommitPipelineIntervalMechanism::LocalSyncWork))
@@ -181,7 +199,7 @@ async fn owned_batched_commits_materially_reduce_same_reset_shared_wal_sync_work
 }
 
 async fn capture_shared(
-    spec: &culprit_core::ConnectionSpec,
+    spec: &culprit_protocol::connection::ConnectionSpec,
     captures: &mut OwnedCaptures,
     request: CollectionRequest,
     cancellation: &CollectionCancellation,
@@ -224,9 +242,9 @@ async fn evaluate_arm(
     let pid = "4242";
     let backend_gen = "2026-01-01T00:00:01Z";
     let query_gen = "2026-01-01T00:00:02Z";
-    let mut actor = test_support::activity_observation(DefinitionPayload::sql_with_grammar(
+    let mut actor = crate::capture_fixtures::activity::activity_observation(DefinitionPayload::sql_with_grammar(
         "INSERT INTO events(id, payload) VALUES (1, 'redacted')",
-        crate::fixture_admission::fixture_engine(culprit_core::engine_ids::POSTGRES).grammar(),
+        crate::fixture_admission::fixture_engine(culprit_portable_roster::engine_ids::POSTGRES).grammar(),
     ));
     actor.key = ActivityKey {
         session: NativeActivityIdentity { id: pid.into(), generation: backend_gen.into() },
@@ -234,7 +252,7 @@ async fn evaluate_arm(
         transaction: None,
     };
     actor.statement_identity =
-        Some(culprit_core::engines::postgres_activity_statement_identity(pid, backend_gen, query_gen));
+        Some(culprit_postgres_knowledge::family::activity::statement_identity(pid, backend_gen, query_gen));
     actor.state = "active".into();
     actor.scope = ActivityScopeBasis::SessionDatabase;
     actor.database = probe_source.target.database().map(|db| db.database.clone());
@@ -298,7 +316,7 @@ async fn evaluate_arm(
     let report = culprit_core::analysis::commit_pipeline::explain_in(
         &inputs,
         &first_ref,
-        culprit_core::EngineAccess::admitted(owner),
+        culprit_model::engine_access::EngineAccess::admitted(owner),
     )
     .unwrap();
     let gold = ChecksSynthesizer::new_in(

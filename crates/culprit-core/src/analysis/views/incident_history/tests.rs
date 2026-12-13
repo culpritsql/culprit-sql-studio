@@ -1,10 +1,15 @@
 use super::{
-    ActivityCondition, ActivityKey, ActivityPolicy, ActivityPopulation, CaptureIdentity, CaptureRevision,
-    DIAGNOSTICS_SOURCE, DeliveryProblem, DiagnosticAnalysisIssue, DiagnosticAnalysisStatus, DiagnosticEpisode,
-    DiagnosticEvidenceRef, DiagnosticLifecycle, DiagnosticPopulation, DiagnosticRecoveryProof, DiagnosticRevision,
+    DIAGNOSTICS_SOURCE, DiagnosticEpisode, DiagnosticPopulation, DiagnosticRecoveryProof, DiagnosticRevision,
     DiagnosticScope, DiagnosticSignal, HistoryRevision, IncidentHistoryProvenance, IncidentHistoryReport,
-    MAX_INCIDENT_HISTORY_REVISIONS, NativeActivityIdentity, NativeRecordIdentity, REPRESENTATION_VERSION, Result,
-    SourcePartition, SourceState, TelemetryStream, batch_id, digest, explain, issue_message, t,
+    MAX_INCIDENT_HISTORY_REVISIONS, Result, SourceState, explain, issue_message, t,
+};
+use culprit_model::{
+    ActivityKey, CaptureIdentity, CaptureRevision, NativeActivityIdentity, error_detail::DeliveryProblem, plan::digest,
+};
+use culprit_protocol::{
+    ActivityCondition, ActivityPopulation, DiagnosticAnalysisStatus, DiagnosticEvidenceRef, DiagnosticLifecycle,
+    NativeRecordIdentity, REPRESENTATION_VERSION, SourcePartition, TelemetryStream, batch_id,
+    collector_fleet::{ActivityPolicy, DiagnosticAnalysisIssue},
 };
 pub(super) fn first() -> DiagnosticRevision {
     let reference = DiagnosticEvidenceRef {
@@ -33,14 +38,20 @@ pub(super) fn first() -> DiagnosticRevision {
     let NativeRecordIdentity::Activity(key) = &reference.native_key else { unreachable!() };
     let episode = DiagnosticEpisode::start(
         DiagnosticScope {
-            target: crate::DatabaseIdentity::server(crate::engine_ids::MSSQL, "private-db", "private-host", 1433, None)
-                .into(),
+            target: culprit_model::identity::DatabaseIdentity::server(
+                culprit_portable_roster::engine_ids::MSSQL,
+                "private-db",
+                "private-host",
+                1433,
+                None,
+            )
+            .into(),
             partition: SourcePartition::Target,
             source: "activity".into(),
             population: DiagnosticPopulation::Activity {
                 population: ActivityPopulation::ActiveRequestsOpenTransactionsAndBlockers,
             },
-            measurement_scope: crate::MeasurementScope::Database,
+            measurement_scope: culprit_model::MeasurementScope::Database,
             native_epoch: Some("native-process".into()),
         },
         DiagnosticSignal::Activity {
@@ -89,7 +100,7 @@ fn resolved_lifecycle_keeps_unresolved_analysis_original_clocks_and_references_w
     assert!(
         last.evidence.iter().all(|evidence| evidence.availability == t!("view.incident_history.evidence.unverified"))
     );
-    assert!(last.reasons.contains(&issue_message(&DiagnosticAnalysisIssue::EvidenceUnavailable)));
+    assert!(last.reasons.contains(&issue_message(&DiagnosticAnalysisIssue::EvidenceUnavailable).into()));
     let json = serde_json::to_string(&report).unwrap();
     assert!(!json.contains("private-host"));
     assert!(!json.contains("private-db"));
@@ -102,7 +113,9 @@ fn an_imported_prefix_never_becomes_authenticated_complete_controller_state_and_
     assert_eq!(report.source_state, None);
     assert!(!report.selected_read_complete);
     assert!(!report.entries[0].predecessor_selected);
-    assert!(report.entries[0].reasons.contains(&t!("view.incident_history.limit.predecessor")));
+    assert!(
+        report.entries[0].reasons.iter().any(|text| text.as_str() == t!("view.incident_history.limit.predecessor"))
+    );
     assert!(report.limitations.contains(&t!("view.incident_history.limit.partial")));
 }
 #[test]
@@ -115,7 +128,7 @@ fn repeats_are_idempotent_and_same_revision_contradictions_beyond_the_display_ce
     let mut rows = vec![first.clone(); MAX_INCIDENT_HISTORY_REVISIONS + 1];
     rows.push(changed);
     let error = imported(&rows, true).unwrap_err();
-    assert_eq!(error.detail, Some(crate::ErrorDetail::Delivery(DeliveryProblem::Conflict)));
+    assert_eq!(error.detail, Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Conflict)));
 }
 #[test]
 fn authenticated_revision_receipts_must_match_original_kind_identity_and_source() {
@@ -163,7 +176,7 @@ fn invalid_revision_or_excess_distinct_history_refuses_instead_of_choosing_or_tr
     }
     assert_eq!(
         imported(&rows, true).unwrap_err().detail,
-        Some(crate::ErrorDetail::Delivery(DeliveryProblem::Capacity))
+        Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Capacity))
     );
 }
 
@@ -172,7 +185,7 @@ fn original_permission_refusal_and_missing_prior_attempt_are_preserved_without_s
     let mut row = first();
     row.episode.analysis = DiagnosticAnalysisStatus::Unresolved;
     row.episode.issue = Some(DiagnosticAnalysisIssue::SourceUnavailable {
-        code: Some(crate::ErrorCode::PermissionDenied),
+        code: Some(culprit_model::error::ErrorCode::PermissionDenied),
         stopped: None,
     });
     row.episode.investigation_event = Some(digest(b"prior owner event"));
@@ -182,8 +195,15 @@ fn original_permission_refusal_and_missing_prior_attempt_are_preserved_without_s
     assert!(row.is_valid());
     let report = imported(&[row.clone()], true).unwrap();
     assert_eq!(report.entries[0].issue, row.episode.issue);
-    assert!(report.entries[0].reasons.contains(&t!("view.incident_history.issue", reason = "denied")));
-    assert!(report.entries[0].reasons.contains(&t!("view.incident_history.limit.prior_attempt")));
+    assert!(
+        report.entries[0]
+            .reasons
+            .iter()
+            .any(|text| text.as_str() == t!("view.incident_history.issue", reason = "denied"))
+    );
+    assert!(
+        report.entries[0].reasons.iter().any(|text| text.as_str() == t!("view.incident_history.limit.prior_attempt"))
+    );
     assert_eq!(report.entries[0].followup_recipe, None);
     assert_eq!(report.source_state, None);
 }
@@ -217,6 +237,6 @@ fn conflicting_original_receipts_for_the_same_revision_refuse_instead_of_selecti
     ];
     assert_eq!(
         explain(&rows, IncidentHistoryProvenance::AuthenticatedCapture, true).unwrap_err().detail,
-        Some(crate::ErrorDetail::Delivery(DeliveryProblem::Conflict))
+        Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Conflict))
     );
 }

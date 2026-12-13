@@ -1,5 +1,17 @@
 //! Attach the admitted recipe and capture custody to the driver's native results.
 
+use culprit_model::{
+    coverage::StateSourceCoverage,
+    error_detail::CollectionStop,
+    identity::{FocusedRequestBinding, FocusedRequestMembership, SharedResourceKind},
+    time::SourceContinuity,
+};
+use culprit_protocol::{
+    ActivityBlockingStatus, ActivityPopulation, ActivitySnapshotDescription, CollectionSubject, NativeReadContext,
+    SourceShutdown,
+    activity::{ActivityCounters, RequestResourceCounters},
+};
+
 use std::sync::Arc;
 
 use super::ClickHouseBinding;
@@ -11,7 +23,7 @@ use culprit_clickhouse_provider::{
 };
 use culprit_core::{
     Observation, TelemetryProvider,
-    facts::{ClickhouseFact, EngineFact, clickhouse::check_operational_capture},
+    facts::clickhouse::{check_operational_capture, investigation_focus, operational_observation},
     read_adapter::{FrozenObservation, FrozenSource, ObservationReader},
     telemetry::*,
 };
@@ -22,23 +34,32 @@ const SOURCE: &str = CURRENT_REQUEST_WORK.source();
 
 #[async_trait::async_trait]
 impl TelemetryProvider for ClickHouseBinding {
-    fn telemetry_source_for_safety(
+    fn telemetry_source(
         &self,
-        request: &CollectionRequest,
-        profile: &SourceProfileAdmission,
-    ) -> Result<Box<dyn TelemetrySource>> {
-        if !profile.matches_request(request)
-            || !telemetry_recipes().iter().any(|recipe| recipe.accepts(request) && profile.matches_recipe(recipe))
-        {
-            return Err(CollectionStop::SourceChanged.error());
+        input: culprit_core::TelemetryRequest<'_>,
+    ) -> Result<Box<dyn culprit_core::telemetry::TelemetrySource>> {
+        use culprit_core::TelemetryRequest;
+        match input {
+            TelemetryRequest::Ordinary(request) => self.capture(request, None),
+            TelemetryRequest::Profiled { profile, .. } if profile.qualification().is_some() => {
+                Err(culprit_model::error::Error::new(
+                    culprit_model::error::ErrorCode::Unsupported,
+                    culprit_model::t!("collection.unsupported"),
+                ))
+            }
+            TelemetryRequest::Profiled { request, profile } => {
+                if !profile.matches_request(request)
+                    || !telemetry_recipes()
+                        .iter()
+                        .any(|recipe| recipe.accepts(request) && profile.matches_recipe(recipe))
+                {
+                    return Err(CollectionStop::SourceChanged.error());
+                }
+                let profile = profile.clone();
+                let approval: ReadApproval = Arc::new(move || profile.approval_is_active());
+                self.capture(request, Some(approval))
+            }
         }
-        let profile = profile.clone();
-        let approval: ReadApproval = Arc::new(move || profile.approval_is_active());
-        self.capture(request, Some(approval))
-    }
-
-    fn telemetry_source(&self, request: &CollectionRequest) -> Result<Box<dyn TelemetrySource>> {
-        self.capture(request, None)
     }
 
     async fn telemetry_resources(&self, request: &ResourceDiscoveryRequest) -> Result<Vec<CollectionResource>> {
@@ -101,22 +122,6 @@ fn activity_focus(selection: &CollectionSelection) -> Option<&ActivityRequestFoc
     }
 }
 
-fn investigation_focus(selection: &CollectionSelection) -> Option<&ClickHouseInvestigation> {
-    match selection {
-        CollectionSelection::Snapshot {
-            dataset: SnapshotDataset::Operational,
-            source: None,
-            focus: None,
-            target: Some(target),
-            partition: None,
-        } => match target.as_ref() {
-            EngineFact::Clickhouse(ClickhouseFact::ClickHouseInvestigationScope { focus }) => Some(focus.as_ref()),
-            _ => None,
-        },
-        _ => None,
-    }
-}
-
 struct Reader {
     native: CaptureReader,
     owner: ResolvedEngine,
@@ -166,13 +171,7 @@ fn operational(
         records: records.len() as u32,
         sources: captured.sources,
     };
-    let observation = match focus {
-        Some(focus) => SourceObservation::engine_snapshot(
-            snapshot,
-            ClickhouseFact::ClickHouseInvestigationScope { focus: Box::new(focus.clone()) },
-        ),
-        None => SourceObservation::plain_snapshot(snapshot),
-    };
+    let observation = operational_observation(snapshot, focus);
     let description = CollectionDescription {
         partition: captured.partition,
         target: captured.target,

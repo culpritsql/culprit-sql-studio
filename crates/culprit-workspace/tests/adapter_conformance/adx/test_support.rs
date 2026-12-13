@@ -1,13 +1,7 @@
 use async_trait::async_trait;
 use culprit_core::evidence::NativeRange;
-pub(crate) use culprit_core::evidence::test_support::Blobs;
-pub(crate) use culprit_core::evidence::test_support::Fault;
-pub(crate) use culprit_core::evidence::test_support::Recovery;
-pub(crate) use culprit_core::evidence::test_support::cumulative_queries;
-pub(crate) use culprit_core::evidence::test_support::fixture;
-pub(crate) use culprit_core::evidence::test_support::interval_queries;
-pub(crate) use culprit_core::evidence::test_support::waits;
-use culprit_core::{Result, telemetry::DeliveryProblem};
+use culprit_evidence::analytical::test_support::Blobs;
+use culprit_model::{error::Result, error_detail::DeliveryProblem};
 use culprit_store_adx::{
     client::{QueryRequest, QueryTransport},
     response::QueryTable,

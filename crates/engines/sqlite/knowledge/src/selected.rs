@@ -2,10 +2,10 @@
 use std::collections::BTreeMap;
 
 use culprit_model::{
-    Counter, DatabaseIdentity, Digest, MeasurementScope, NativeIdentity, Result, StateSourceCoverage, UtcInstant,
+    Counter, DatabaseIdentity, MeasurementScope, NativeIdentity, Result, StateSourceCoverage, UtcInstant,
     catalog::{CatalogExpression, NativeCatalogCounters, NativeCatalogDefinition},
     native_counters::{CounterNature, CounterUnit, NativeCounterSample, NativeCounterSet},
-    plan::{DefinitionPayload, PayloadUnavailable, digest},
+    plan::digest,
 };
 use culprit_protocol::{
     CapturedRead, CapturedReadFields, CollectionBudget, CollectionDescriptionFields, CollectionStop, ObservationFrame,
@@ -245,10 +245,7 @@ fn definition(
         identity: NativeIdentity::new(id).qualified("schema", "main"),
         object_type: kind.into(),
         properties: properties(row, fields),
-        definition: ddl.map(|raw| CatalogExpression {
-            native_sha256: Some(Digest::sha256(raw.as_bytes())),
-            payload: DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected },
-        }),
+        definition: ddl.map(CatalogExpression::version_only),
         predicate: None,
     }
 }
@@ -568,6 +565,10 @@ fn sequences(reader: &mut impl Session, out: &mut Vec<SelectedRow>) -> Result<Op
 mod tests {
     use super::*;
     use culprit_model::native_counters::MeasurementValue;
+    use culprit_model::{
+        Digest,
+        plan::{DefinitionPayload, PayloadUnavailable},
+    };
 
     fn retained<'a>(name: &'a str, value: &'a str, nature: RetainedSettingNature) -> RetainedSetting<'a> {
         RetainedSetting {

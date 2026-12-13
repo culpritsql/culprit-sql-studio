@@ -28,6 +28,10 @@ use culprit_model::{
 };
 #[cfg(feature = "native-profile")]
 use culprit_model::{Result, SignalScope, WaitScope};
+use culprit_model::{
+    i18n::{Message, MessageValue},
+    message,
+};
 
 use crate::{ID, Mysql};
 
@@ -269,8 +273,8 @@ static PLAN: PlanProfile = PlanProfile {
     redact_database_qualifiers: false,
     preserve_subplan_references: false,
     redact_function_to_two_parts: false,
-    redact_parameter_type_schema: false,
-    redact_xml_plan: false,
+    redact_parameter_type: None,
+    xml_plan_redaction: None,
     plan_operators: crate::plan::redaction::OPERATORS,
     plan_text_labels: crate::plan::redaction::TEXT_LABELS,
     plan_text_measures: crate::plan::redaction::TEXT_MEASURES,
@@ -494,7 +498,7 @@ static REPORTING: ReportingProfile = ReportingProfile {
         args: &[],
     },
     reader_lock_rcsi_advice: None,
-    blocking_head_kind: classify_mysql_head_state,
+    session_activity: classify_mysql_session,
     blocking_lock_kind: classify_mysql_lock,
     is_lock_wait_type: culprit_model::profile::blocking_codes::no_wait_match,
     is_reader_lock_wait: culprit_model::profile::blocking_codes::no_wait_match,
@@ -815,15 +819,15 @@ fn mutating_function(_: &str) -> bool {
     false
 }
 
-fn classify_mysql_head_state(state: &str, has_transaction_ms: bool) -> u8 {
-    use culprit_model::profile::blocking_codes::{HEAD_IDLE, HEAD_IDLE_IN_TRANSACTION, HEAD_RUNNING};
+fn classify_mysql_session(state: &str, has_transaction_ms: bool) -> culprit_model::profile::SessionActivity {
+    use culprit_model::profile::SessionActivity;
     let lower = state.to_ascii_lowercase();
     if lower.contains("idle in transaction") || (matches!(lower.as_str(), "idle" | "sleep") && has_transaction_ms) {
-        HEAD_IDLE_IN_TRANSACTION
+        SessionActivity::IdleInTransaction
     } else if matches!(lower.as_str(), "idle" | "sleep") {
-        HEAD_IDLE
+        SessionActivity::Idle
     } else {
-        HEAD_RUNNING
+        SessionActivity::Running
     }
 }
 
@@ -1113,16 +1117,11 @@ fn added_index(tokens: &[Token<'_>]) -> Result<Option<MaintenanceKind>> {
     Ok(Some(MaintenanceKind::IndexCreate))
 }
 
-fn non_sargable_advice(input: culprit_model::NonSargableAdviceInput<'_>) -> String {
+fn non_sargable_advice(input: culprit_model::NonSargableAdviceInput<'_>) -> Message {
     if is_mariadb_plan(&MARIADB_PRODUCT, input.flavor, input.server_version) {
-        culprit_model::t!(
-            "insight.non_sargable.fix.mariadb",
-            column = input.column,
-            table = input.table,
-            function = input.function
-        )
+        message!("insight.non_sargable.fix.mariadb", column = input.column, function = input.function)
     } else {
-        culprit_model::t!(
+        message!(
             "insight.non_sargable.fix.mysql",
             column = input.column,
             table = input.table,
@@ -1131,8 +1130,8 @@ fn non_sargable_advice(input: culprit_model::NonSargableAdviceInput<'_>) -> Stri
     }
 }
 
-fn leading_wildcard_wording(_: &str, _: &str) -> String {
-    culprit_model::t!("insight.leading_wildcard.fix.mysql")
+fn leading_wildcard_wording(_: bool, _: &str) -> Message {
+    message!("insight.leading_wildcard.fix.mysql")
 }
 
 static QUERY_WORK: culprit_model::PlanQueryWork = culprit_model::PlanQueryWork {
@@ -1164,18 +1163,18 @@ fn not_in_subquery(node: &culprit_model::plan::PlanNode) -> Option<Vec<&culprit_
     (per_row && node.facts().anti_join != Some(true)).then(|| node.children.iter().collect())
 }
 
-fn statistics_advice(input: culprit_model::StatisticsAdviceInput<'_>) -> (String, Option<culprit_model::AdviceSql>) {
+fn statistics_advice(input: culprit_model::StatisticsAdviceInput<'_>) -> (Message, Option<culprit_model::AdviceSql>) {
     let table = input.table_label();
     let mariadb = is_mariadb_plan(&MARIADB_PRODUCT, input.flavor, input.server_version);
     let histograms = input.server_version.is_none_or(|version| culprit_model::version_at_least(version, [8, 0, 0]));
     if input.columns.is_empty() || (!mariadb && !histograms) {
-        return (culprit_model::t!("insight.misestimate.fix.refresh", table = &table), input.refresh());
+        return (message!("insight.misestimate.fix.refresh", table = &table), input.refresh());
     }
-    let columns = culprit_model::format::list(&input.column_labels());
+    let columns = MessageValue::list(&input.column_labels());
     let fix = if mariadb {
-        culprit_model::t!("insight.misestimate.fix.mariadb_columns", table = &table, columns = columns)
+        message!("insight.misestimate.fix.mariadb_columns", table = &table, columns = columns)
     } else {
-        culprit_model::t!("insight.misestimate.fix.mysql_columns", table = &table, columns = columns)
+        message!("insight.misestimate.fix.mysql_columns", table = &table, columns = columns)
     };
     let sql = input.target.map(|target| {
         use crate::advice_fragments as sql;

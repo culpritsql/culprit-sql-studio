@@ -1,14 +1,17 @@
 //! Exact native recovery blocking identifies a session role; the observed SQL remains a separate candidate.
 use super::{Explanation, OriginalProjection, Result, TelemetryRecord, invalid, resolve};
-use crate::DerivedCausalRoleKind;
 use crate::evidence::NativeProjection;
 use crate::retained_synthesis::checks_synthesis::queries;
-use crate::telemetry::{
-    ActivityWaitOwner, DefinitionPayload, FocusedRequestMembership, PayloadUnavailable,
-    ReadableSecondaryRecoveryAnswer, RecoveryReaderRole,
-};
-use crate::{DerivedCausalRole, DerivedIncidentQuery, DerivedQueryIdentity};
+use crate::telemetry::{ReadableSecondaryRecoveryAnswer, RecoveryReaderRole};
+use crate::{DerivedIncidentQuery, DerivedQueryIdentity};
+use culprit_model::derived_diagnosis::DerivedCausalRole;
+use culprit_model::derived_diagnosis::DerivedCausalRoleKind;
 use culprit_model::locate_error;
+use culprit_model::{
+    identity::FocusedRequestMembership,
+    plan::{DefinitionPayload, PayloadUnavailable},
+};
+use culprit_protocol::ActivityWaitOwner;
 pub fn append(
     originals: &[&dyn OriginalProjection<NativeProjection>],
     answer: &ReadableSecondaryRecoveryAnswer,
@@ -34,13 +37,11 @@ pub fn append(
         })
         .transpose()?;
     let report = culprit_core::analysis::readable_secondary_recovery::explain(answer, point.map(|(obs, _, _)| obs))?;
-    explanation.mechanism = Some(report.summary);
-    explanation.action = Some(report.investigation);
-    explanation.verify = Some(report.verify);
+    explanation.mechanism = Some(report.summary.into_message());
+    explanation.action = Some(report.investigation.into_message());
+    explanation.verify = Some(report.verify.into_message());
     for limitation in report.limitations {
-        if !explanation.limitations.contains(&limitation) {
-            explanation.limitations.push(limitation);
-        }
+        explanation.add_limitation(limitation.into_message());
     }
     if let (Some((_, membership, focus_original)), Some(reference)) = (point, &answer.observation) {
         for reader in report.readers {

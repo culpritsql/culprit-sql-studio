@@ -1,7 +1,12 @@
-use culprit_core::engines::ids;
+use culprit_model::{
+    PlanRuleId, Severity,
+    plan::{NodeKind, PlanNode},
+};
+use culprit_portable_roster::BuiltinPlan as Plan;
+use culprit_portable_roster::engine_ids as ids;
 
 use super::*;
-use culprit_core::plan_facts::PlanTemporaryTableUse;
+use culprit_model::plan::facts::PlanTemporaryTableUse;
 
 fn temporary(use_: PlanTemporaryTableUse, filesort: Option<bool>) -> PlanNode {
     let mut input = node(3, "Native input", NodeKind::Scan);
@@ -172,5 +177,5 @@ fn native_flags_survive_roundtrip_and_are_independent_of_display_properties() {
     assert_eq!(serde_json::to_value(explanations(&restored)).unwrap(), expected);
     let mut malformed = serde_json::to_value(restored.root.facts()).unwrap();
     malformed["temporary_table"] = serde_json::json!("invented-native-purpose");
-    assert!(serde_json::from_value::<culprit_core::PlanNodeFacts>(malformed).is_err());
+    assert!(serde_json::from_value::<culprit_model::plan::facts::PlanNodeFacts>(malformed).is_err());
 }

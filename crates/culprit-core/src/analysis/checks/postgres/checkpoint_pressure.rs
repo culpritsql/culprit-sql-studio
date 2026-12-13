@@ -17,7 +17,7 @@ pub fn checkpoint_pressure_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
         id: CheckId::parse(ID).expect("declared check ID"),
         title: t!("check.checkpoint_pressure.info.title"),
         category: Category::Configuration,
-        engines: vec![crate::engine_ids::POSTGRES],
+        engines: vec![culprit_portable_roster::engine_ids::POSTGRES],
         requires: vec![],
         description: t!("check.checkpoint_pressure.info.description"),
     })
@@ -27,13 +27,13 @@ check!(
     CheckpointPressureCheck: checkpoint_pressure_info,
     kit = run,
     evidence = &[Evidence::Pressure {
-        signal: Some(crate::signal_id::CHECKPOINTS_REQUESTED),
+        signal: Some(culprit_model::resources::signal_id::CHECKPOINTS_REQUESTED),
         timed_files: false,
         complete: true
     }],
 );
 
-fn run(source: crate::ResolvedSnapshot<'_>, scan: &Scan<'_>) -> crate::Result<Vec<Finding>> {
+fn run(source: crate::ResolvedSnapshot<'_>, scan: &Scan<'_>) -> culprit_model::error::Result<Vec<Finding>> {
     Ok(culprit_checks::analyze(scan, source.roster(), &[&*CHECKPOINT_DIAGNOSIS])?
         .into_iter()
         .map(Finding::from)

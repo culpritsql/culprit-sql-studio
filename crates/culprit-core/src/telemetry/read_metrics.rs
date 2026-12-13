@@ -1,18 +1,16 @@
 //! Client-observed collection work. Native CPU and I/O costs remain separate database measurements.
-use super::{
-    CollectionDescription, DefinitionPayload, DeliveryProblem, Deserialize, ReadConnectionWork, Result, Serialize, TS,
-};
+#[cfg(test)]
+export_bindings!(ReadWorkMetrics, ReadWorkSummary,);
+
+use super::{CollectionDescription, Deserialize, Result, Serialize, TS};
+use culprit_model::{error_detail::DeliveryProblem, plan::DefinitionPayload};
+use culprit_protocol::ReadConnectionWork;
 use culprit_protocol::ReadQueryMetrics;
 mod mssql;
 mod pre_dispatch;
-pub use mssql::{
-    MssqlQualificationReadWork, MssqlSessionReadInterval, MssqlSessionReadPoint, MssqlSessionReadWork,
-    NativeReadOwnerBinding, NativeReadSettlement, NativeReadWorkIssue, NativeReadWorkState,
-    NativeSessionIntervalSummary, NativeSessionReadSummary, NativeSessionReadWork, ReadPhaseAccounting,
-};
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
+use culprit_mssql::resources::session_read::NativeSessionReadSummary;
+pub use mssql::{MssqlQualificationReadWork, MssqlSessionReadWork, NativeSessionReadWork, ReadPhaseAccounting};
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, culprit_model::EngineOwners)]
 pub struct ReadWorkMetrics {
     /// Capture-route self-observation only; no current database identity or full connectivity population.
     #[serde(deserialize_with = "required_connection_work")]
@@ -28,8 +26,7 @@ pub struct ReadWorkMetrics {
 /// previews never cross this boundary; exact client counters and an opaque native-proof reference do.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub struct ReadWorkSummary {
     #[serde(deserialize_with = "required_summary_field")]
     pub connection_work: Option<Box<ReadConnectionWork>>,

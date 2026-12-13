@@ -1,16 +1,17 @@
 //! Exact native counter inputs remain informational and independently scoped, without inferred rates or owners.
-use crate::{Metric, SourceState, telemetry::*};
-// bridge(core-cut): removed by the Core re-export sweep
-pub use culprit_mssql::resources::performance::report::{
-    PerformanceCounterAvailability, PerformanceCounterEntry, PerformanceCounterPopulation,
-};
+
+use culprit_model::coverage::StateSourceCoverage;
+use culprit_model::{Metric, coverage::SourceState};
+use culprit_mssql::resources::performance::report::PerformanceCounterEntry;
+use culprit_mssql_portable::reports::performance::PerformanceCounterPopulation;
+use culprit_protocol::ObservationReadContext;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
-#[engine_owners(fixed = crate::engines::mssql::ID)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(fixed = culprit_mssql_portable::ID)]
 pub struct PerformanceCounterReport {
     pub population: PerformanceCounterPopulation,
     /// Exact original native population labels; never populated for shared _Total rows.
@@ -36,5 +37,5 @@ pub struct PerformanceCounterReport {
     pub limitations: Vec<String>,
     pub entries: Vec<PerformanceCounterEntry>,
     /// The existing shared fraction policy interprets only source-declared same-read pairs.
-    pub ratios: Option<Box<crate::CounterRatioReport>>,
+    pub ratios: Option<Box<culprit_mssql_portable::reports::performance::CounterRatioReport>>,
 }

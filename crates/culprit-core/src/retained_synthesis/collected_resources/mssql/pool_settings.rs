@@ -14,7 +14,7 @@ pub fn pool_settings(capture: &EvidenceCapture) -> Result<CollectedPoolSettingsA
             read_complete: capture.is_read_complete(),
         })?;
     Ok(CollectedPoolSettingsAnalysis {
-        context: crate::retained_synthesis::collected_context::from_capture(capture),
+        context: culprit_evidence::original_projection::context::from_capture(capture),
         report: Box::new(report),
     })
 }

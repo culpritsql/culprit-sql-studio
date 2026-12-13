@@ -2,17 +2,13 @@
 #[cfg(test)]
 use std::time::Duration;
 
-pub use culprit_model::limits::{
-    MAX_RESULT_BYTES, MAX_RESULT_ROWS, OBSERVE_TIMEOUT, OperationGuard, OperationHandle, PREVIEW_TIMEOUT,
-    QUERY_TIMEOUT, ResultBudget, row_bytes, text_bytes, timeout_error,
-};
-
 #[cfg(test)]
 mod tests {
-    use super::{
-        Duration, MAX_RESULT_BYTES, MAX_RESULT_ROWS, OperationGuard, QUERY_TIMEOUT, ResultBudget, row_bytes, text_bytes,
+    use super::Duration;
+    use culprit_model::error::ErrorCode;
+    use culprit_model::limits::{
+        MAX_RESULT_BYTES, MAX_RESULT_ROWS, OperationGuard, QUERY_TIMEOUT, ResultBudget, row_bytes, text_bytes,
     };
-    use crate::ErrorCode;
 
     #[test]
     fn native_work_observes_caller_drop_and_expired_deadlines() {

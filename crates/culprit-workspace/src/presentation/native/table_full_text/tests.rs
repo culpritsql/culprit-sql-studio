@@ -1,12 +1,12 @@
 use super::*;
-use culprit_core::evidence::test_support::TableFullTextCase;
-use culprit_core::evidence::test_support::table_full_text_evidence;
+use crate::capture_fixtures::table_full_text::TableFullTextCase;
+use crate::capture_fixtures::table_full_text::table_full_text_evidence;
 use culprit_core::telemetry::*;
-fn report(case: TableFullTextCase) -> culprit_core::TableFullTextReport {
+fn report(case: TableFullTextCase) -> culprit_mssql_portable::reports::catalog::TableFullTextReport {
     let (description, records) = table_full_text_evidence(case);
     let coverage = &description.observation.snapshot().unwrap().sources[0];
-    let source = culprit_core::SourceOutcome {
-        source: culprit_core::coverage::SourceId::parse(&coverage.source).expect("a valid source identifier"),
+    let source = culprit_model::coverage::SourceOutcome {
+        source: culprit_model::SourceId::parse(&coverage.source).expect("a valid source identifier"),
         state: coverage.state,
         reason: None,
     };

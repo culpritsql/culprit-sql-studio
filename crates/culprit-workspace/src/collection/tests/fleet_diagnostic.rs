@@ -5,10 +5,19 @@ use crate::collector::{
 };
 use crate::{NewConnection, ProviderConstructionPolicy, ProviderRegistration, Workspace};
 use async_trait::async_trait;
-use culprit_core::engine_ids;
-use culprit_core::{
-    AuthKind, ExplainMode, LiveState, Plan, Provider, Result, ResultSet, ServerInfo, SnapshotOptions,
-    TelemetryProvider, telemetry::*,
+use culprit_core::{LiveState, Provider, TelemetryProvider, telemetry::*};
+use culprit_model::error_detail::CollectionStop;
+use culprit_model::{
+    AuthKind, ServerInfo,
+    error::Result,
+    interactive::{ExplainMode, ResultSet},
+    snapshot_options::SnapshotOptions,
+};
+use culprit_portable_roster::BuiltinPlan as Plan;
+use culprit_portable_roster::engine_ids;
+use culprit_protocol::{
+    CollectionBudget, CollectionStatus, CollectionSubject, OutboxCaptureState, OutboxLimits, SourceShutdown,
+    TelemetryStream,
 };
 use culprit_read::cancellation::CollectionCancellation;
 use std::sync::Arc;
@@ -16,8 +25,9 @@ use std::sync::Arc;
 struct CursorProvider;
 
 impl TelemetryProvider for CursorProvider {
-    fn telemetry_source(&self, _: &CollectionRequest) -> Result<Box<dyn TelemetrySource>> {
-        let (description, records) = culprit_core::evidence::test_support::statement_work_evidence_cases().remove(0);
+    fn telemetry_source(&self, input: culprit_core::TelemetryRequest<'_>) -> Result<Box<dyn TelemetrySource>> {
+        input.require_ordinary()?;
+        let (description, records) = crate::capture_fixtures::statement_work::statement_work_evidence_cases().remove(0);
         Ok(Box::new(InvalidCursorSource { description, records }))
     }
 }
@@ -27,7 +37,7 @@ impl Provider for CursorProvider {
     fn as_telemetry(&self) -> Option<&dyn TelemetryProvider> {
         Some(self)
     }
-    fn engine(&self) -> culprit_core::ResolvedEngine {
+    fn engine(&self) -> culprit_model::ResolvedEngine {
         culprit_portable_roster::builtin_roster().require(&(engine_ids::MYSQL)).unwrap()
     }
     async fn probe(&self) -> Result<ServerInfo> {
@@ -89,7 +99,8 @@ async fn workspace_fleet_reports_the_rule_from_an_incomplete_native_capture() {
     .with_provider(engine_ids::MYSQL, provider)
     .unwrap();
     workspace
-        .add_connection(NewConnection {
+        .connections()
+        .add(NewConnection {
             name: "fixture".into(),
             input: "mysql://reader@fixture.invalid:3306/db".into(),
             engine: Some(engine_ids::MYSQL),

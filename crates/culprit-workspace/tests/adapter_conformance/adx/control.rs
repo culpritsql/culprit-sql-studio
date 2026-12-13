@@ -1,6 +1,8 @@
-use crate::adapter_conformance::adx::test_support::{Blobs, Queries, Recovery, Reply, returned};
-use culprit_core::telemetry::digest;
+use crate::adapter_conformance::adx::test_support::{Queries, Reply, returned};
+use crate::capture_fixtures::Recovery;
+use culprit_evidence::analytical::test_support::Blobs;
 use culprit_evidence::delivery::recovery::reopen;
+use culprit_model::plan::digest;
 use culprit_store_adx::catalog::SchemaCatalog;
 use culprit_workspace::collector::delivery::sink::TelemetrySink;
 use culprit_workspace::collector::delivery::sink::VerificationBudget;
@@ -14,7 +16,7 @@ use std::{collections::VecDeque, sync::Mutex};
 async fn data_readback_precedes_completion_and_publication_waits_for_exact_control_visibility() {
     let temp = tempfile::tempdir().unwrap();
     let catalog = SchemaCatalog::new().unwrap();
-    let recovery = Arc::new(Recovery::new("adx:test", catalog.digest()));
+    let recovery = Arc::new(crate::adapter_conformance::sample_recovery("adx:test", catalog.digest()));
     let range = reopen(recovery.as_ref(), &recovery.manifest.range_id).await.unwrap();
     let blobs = Arc::new(Blobs::default());
     let query = Arc::new(Queries { replies: Mutex::new(VecDeque::new()), requests: Mutex::new(vec![]) });
@@ -77,10 +79,10 @@ async fn data_readback_precedes_completion_and_publication_waits_for_exact_contr
 async fn an_empty_successful_capture_has_explicit_coverage_and_no_empty_data_blob() {
     let temp = tempfile::tempdir().unwrap();
     let catalog = SchemaCatalog::new().unwrap();
-    let mut recovery = Recovery::new("adx:test", catalog.digest());
+    let mut recovery = crate::adapter_conformance::sample_recovery("adx:test", catalog.digest());
     // The source description still declares the requested native sample interval and observed retention.
     // A successful empty batch must remain different from an unavailable source or a failed read.
-    recovery.make_empty();
+    clear_samples(&mut recovery);
     let recovery = Arc::new(recovery);
     let range = reopen(recovery.as_ref(), &recovery.manifest.range_id).await.unwrap();
     let blobs = Arc::new(Blobs::default());
@@ -114,8 +116,8 @@ async fn an_empty_successful_capture_has_explicit_coverage_and_no_empty_data_blo
 
 #[tokio::test]
 async fn shared_resource_publication_retains_coverage_but_keeps_native_identity_in_private_recovery() {
-    use culprit_core::evidence::test_support::shared_resource;
-    use culprit_core::telemetry::SharedResourceKind;
+    use crate::common::collector::shared_resource;
+    use culprit_model::identity::SharedResourceKind;
     for kind in
         [SharedResourceKind::Instance, SharedResourceKind::Pool, SharedResourceKind::Cluster, SharedResourceKind::Node]
     {
@@ -123,7 +125,7 @@ async fn shared_resource_publication_retains_coverage_but_keeps_native_identity_
         let catalog = SchemaCatalog::new().unwrap();
         let (source, record) = shared_resource(kind, "private-namespace-canary");
         let mut recovery = Recovery::capture("adx:test", catalog.digest(), source, vec![record], 2);
-        recovery.make_empty();
+        clear_samples(&mut recovery);
         let recovery = Arc::new(recovery);
         let range = reopen(recovery.as_ref(), &recovery.manifest.range_id).await.unwrap();
         let blobs = Arc::new(Blobs::default());
@@ -162,7 +164,7 @@ async fn shared_resource_publication_retains_coverage_but_keeps_native_identity_
 fn destination_and_schema_identity_are_checked_before_opening_scratch_or_dispatching_anything() {
     let temp = tempfile::tempdir().unwrap();
     let catalog = SchemaCatalog::new().unwrap();
-    let recovery = Arc::new(Recovery::new("adx:test", catalog.digest()));
+    let recovery = Arc::new(crate::adapter_conformance::sample_recovery("adx:test", catalog.digest()));
     let blobs = Arc::new(Blobs::default());
     let query = Arc::new(Queries { replies: Mutex::new(VecDeque::new()), requests: Mutex::new(vec![]) });
     let contract = culprit_evidence::delivery::contract::Contract::new(
@@ -186,4 +188,16 @@ fn destination_and_schema_identity_are_checked_before_opening_scratch_or_dispatc
     assert!(!scratch.exists());
     assert!(blobs.objects.lock().unwrap().is_empty());
     assert!(query.requests.lock().unwrap().is_empty());
+}
+
+fn clear_samples(recovery: &mut Recovery) {
+    use culprit_core::telemetry::SourceObservation;
+    use culprit_protocol::SampleHistoryHeader;
+    let SourceObservation::SampleHistory { header: SampleHistoryHeader::Retained(history), .. } =
+        &mut recovery.manifest.source.observation
+    else {
+        panic!("expected retained sample history")
+    };
+    history.expected_samples = 0;
+    recovery.clear_batches();
 }

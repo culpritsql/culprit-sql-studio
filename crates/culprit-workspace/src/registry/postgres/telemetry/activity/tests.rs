@@ -1,6 +1,16 @@
 use super::*;
 use culprit_core::read_adapter::FrozenObservation;
+use culprit_model::{
+    ActivityScopeBasis, CaptureIdentity,
+    error::{Error, ErrorCode, Result},
+    error_detail::CollectionStop,
+    plan::{DefinitionPayload, PayloadUnavailable},
+};
 use culprit_postgres_provider::native_test_support::inspection as activity;
+use culprit_protocol::{
+    ActivityBlockingStatus, ActivityCondition, ActivityPopulation, CollectionBudget, CollectionSubject,
+    NativeReadContext, SourcePartition, collector_fleet::ActivityPolicy,
+};
 async fn capture<R: QueryRead>(
     io: &mut R,
     host: &str,
@@ -195,7 +205,10 @@ async fn a_native_lock_point_at_forty_seconds_needs_neither_an_owner_walk_nor_an
     assert!(row.wait.as_ref().unwrap().elapsed_ms.is_none());
     assert!(row.wait.as_ref().unwrap().owners.is_empty());
     assert_eq!(row.blocking_status, ActivityBlockingStatus::Unknown);
-    assert!(!row.conditions(&ActivityPolicy::default()).contains(&ActivityCondition::Blocked));
+    assert!(
+        !row.conditions_for_engine(&ActivityPolicy::default(), &culprit_portable_roster::engine_ids::POSTGRES)
+            .contains(&ActivityCondition::Blocked)
+    );
     assert_eq!(reader.calls.len(), 5);
     assert!(reader.calls.iter().all(|(sql, _)| !sql.contains("pg_blocking_pids")
         && !sql.contains("pg_locks")
@@ -243,7 +256,7 @@ async fn hidden_or_disabled_rows_cannot_become_fabricated_idle_sessions_or_compl
         assert_eq!(capture.records.len(), 1);
         assert_eq!(native.native_rows, 2);
         assert_eq!(native.coverage.error_code, Some(ErrorCode::PermissionDenied));
-        assert_eq!(native.coverage.state, culprit_core::SourceState::Partial);
+        assert_eq!(native.coverage.state, culprit_model::coverage::SourceState::Partial);
         assert!(!native.coverage.complete_scope);
         let TelemetryRecord::Activity(visible) = &capture.records[0] else { panic!() };
         assert_eq!(visible.waiting_on_lock, Some(true), "hidden peers cannot erase the visible native positive");
@@ -318,7 +331,7 @@ async fn hidden_activity_retains_independent_native_owner_without_claiming_compl
     let capture = capture(&mut reader, "fixture.invalid", 5432, &request(500)).await.unwrap();
     let native = capture.description.observation.activity().unwrap();
     assert_eq!(native.database_writable, Some(true));
-    assert_eq!(native.coverage.state, culprit_core::SourceState::Partial);
+    assert_eq!(native.coverage.state, culprit_model::coverage::SourceState::Partial);
     assert_eq!(native.coverage.error_code, Some(ErrorCode::PermissionDenied));
     assert!(!native.coverage.complete_scope);
     assert!(capture.description.activity_read_context().unwrap().has_qualified_local_owner());
@@ -368,7 +381,7 @@ async fn promotion_or_recovery_role_flip_on_same_process_retires_all_provisional
 async fn denied_or_unavailable_initial_native_identity_stays_partial_after_a_later_success() {
     let roster = culprit_postgres_provider::native_test_support::inspection::roster();
     for initial in [
-        Err(Error::new(ErrorCode::PermissionDenied, culprit_core::t!("collection.invalid_source"))),
+        Err(Error::new(ErrorCode::PermissionDenied, culprit_model::t!("collection.invalid_source"))),
         Ok(vec![member(None, "2020-01-01T06:00:00.050000Z")]),
         Ok(vec![member(Some("not-a-native-address"), "2020-01-01T06:00:00.050000Z")]),
     ] {
@@ -379,7 +392,7 @@ async fn denied_or_unavailable_initial_native_identity_stays_partial_after_a_lat
         let context = captured.description.activity_read_context().unwrap();
         assert!(!context.has_qualified_local_owner());
         assert!(matches!(context.partition, SourcePartition::InstanceLocal { member: None, epoch: Some(_) }));
-        assert_eq!(frame.coverage.state, culprit_core::SourceState::Partial);
+        assert_eq!(frame.coverage.state, culprit_model::coverage::SourceState::Partial);
         assert_eq!(frame.coverage.stopped, Some(CollectionStop::SourceUnavailable));
         assert!(!frame.coverage.complete_scope);
         assert_eq!(captured.records.len(), 1, "the accessible native lock point remains useful context");
@@ -401,7 +414,7 @@ async fn changed_or_lost_final_member_and_reversed_native_clocks_withhold_all_pr
         (4, Ok(vec![member(Some("192.0.2.9"), "2020-01-01T06:00:00.250000Z")]), CollectionStop::SourceChanged),
         (
             4,
-            Err(Error::new(ErrorCode::PermissionDenied, culprit_core::t!("collection.invalid_source"))),
+            Err(Error::new(ErrorCode::PermissionDenied, culprit_model::t!("collection.invalid_source"))),
             CollectionStop::SourceChanged,
         ),
         (4, Ok(vec![member(Some("192.0.2.8"), "2020-01-01T05:59:59Z")]), CollectionStop::SourceChanged),
@@ -425,7 +438,7 @@ async fn lost_final_statistics_visibility_retains_the_owner_and_positive_rows_wi
     let frame = captured.description.observation.activity().unwrap();
     assert!(captured.description.activity_read_context().unwrap().has_qualified_local_owner());
     assert_eq!(frame.coverage.error_code, Some(ErrorCode::PermissionDenied));
-    assert_eq!(frame.coverage.state, culprit_core::SourceState::Partial);
+    assert_eq!(frame.coverage.state, culprit_model::coverage::SourceState::Partial);
     assert!(!frame.coverage.complete_scope);
     assert_eq!(captured.records.len(), 1);
 }
@@ -463,7 +476,10 @@ async fn native_parallel_internal_or_unknown_backend_types_remain_original_parti
         assert!(!context.is_client_backend());
         let mut reader = reader(vec![point], true);
         let failure = capture(&mut reader, "fixture.invalid", 5432, &request(500)).await.err().unwrap();
-        assert_eq!(failure.detail, Some(culprit_core::ErrorDetail::CollectionStopped(CollectionStop::SourceChanged)));
+        assert_eq!(
+            failure.detail,
+            Some(culprit_model::error::ErrorDetail::CollectionStopped(CollectionStop::SourceChanged))
+        );
         assert_eq!(reader.calls.len(), 3, "a client-only selection cannot publish contradicting native kinds");
     }
 }
@@ -496,7 +512,10 @@ async fn client_only_selected_database_frame_refuses_foreign_or_unknown_native_b
         assert_eq!(native.scope, ActivityScopeBasis::OtherDatabase);
         let mut reader = reader(vec![row], true);
         let error = capture(&mut reader, "fixture.invalid", 5432, &request(500)).await.err().unwrap();
-        assert_eq!(error.detail, Some(culprit_core::ErrorDetail::CollectionStopped(CollectionStop::SourceChanged)));
+        assert_eq!(
+            error.detail,
+            Some(culprit_model::error::ErrorDetail::CollectionStopped(CollectionStop::SourceChanged))
+        );
         assert_eq!(reader.calls.len(), 3);
     }
 }

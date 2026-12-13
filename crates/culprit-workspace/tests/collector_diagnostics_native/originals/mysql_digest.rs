@@ -1,8 +1,11 @@
 use super::*;
-use culprit_core::evidence::test_support::MYSQL_DIGEST_FIXTURE_BIRTH as BIRTH;
-use culprit_core::evidence::test_support::MYSQL_DIGEST_FIXTURE_ID as DIGEST;
-use culprit_core::evidence::test_support::mysql_digest_sample;
+use crate::capture_fixtures::mysql_digest::MYSQL_DIGEST_FIXTURE_BIRTH as BIRTH;
+use crate::capture_fixtures::mysql_digest::MYSQL_DIGEST_FIXTURE_ID as DIGEST;
+use crate::capture_fixtures::mysql_digest::mysql_digest_sample;
 use culprit_model::MeasurementScope;
+use culprit_model::coverage::StateSourceCoverage;
+use culprit_mysql_knowledge::digest_history::MYSQL_DIGEST_SOURCE;
+use culprit_protocol::SourcePartition;
 
 fn digest_frame(second: u32, calls: u64, elapsed_ms: u64, tables: u64, birth: &str) -> Frame {
     let (source, records) = mysql_digest_sample(second, calls, elapsed_ms, tables, birth);
@@ -32,8 +35,8 @@ async fn two_windows_open_one_regression_and_offline_replay_authenticates_all_th
             assert!(revision.inputs.contains(&point.reference));
         }
         assert_eq!(change.digest.query_id, DIGEST);
-        assert!(change.title().contains("40 ms"));
-        assert!(change.recorded_details().iter().any(|detail| detail.contains("24 disk temporary tables")));
+        assert!(change.title().render().contains("40 ms"));
+        assert!(change.recorded_details().iter().any(|detail| detail.render().contains("24 disk temporary tables")));
         assert_eq!(revision.episode.scope.measurement_scope, MeasurementScope::Database);
     }
 }

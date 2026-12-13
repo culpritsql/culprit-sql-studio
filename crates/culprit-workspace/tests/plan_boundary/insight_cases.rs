@@ -1,5 +1,6 @@
 use crate::fixture_admission::granted_advice;
-use culprit_core::analysis::plan_catalog::CatalogColumn;
+use culprit_checks::plan_catalog::CatalogColumn;
+use culprit_model::i18n::ReportText;
 use culprit_plans::insights::CHANGED_SINCE_CAPTURE;
 mod compilation;
 mod conversions;
@@ -102,17 +103,17 @@ fn names_in_scripts_cannot_break_out_of_their_quotes() {
 
 use super::fixture::mark_parallel_settings;
 use super::insight_items;
+use culprit_checks::plan_catalog::{CatalogIndex, CatalogTable, apply_index_methods};
 use culprit_core::analysis::plan_catalog::{
-    CatalogIndex, CatalogTable, apply_changed_columns, apply_index_methods, apply_possible_keys, mark_query_in,
-    statistics_maintenance_note,
+    apply_changed_columns, apply_possible_keys, mark_query_in, statistics_maintenance_note,
 };
-use culprit_core::sql::clean_identifier;
-use culprit_core::{
-    EngineId, NodeKind, Plan, PlanKind, PlanNode, PlanWarning, PortablePlanRule, Severity,
-    engines::{PlanView, ids},
-    format, t,
-};
+use culprit_core::engines::PlanView;
 use culprit_model::plan::{InsightDraft as Draft, fixed_filtered_guess};
+use culprit_model::sql::lexer::clean_identifier;
+use culprit_model::{
+    EngineId, PortablePlanRule, Severity, format,
+    plan::{NodeKind, PlanKind, PlanNode, PlanWarning},
+};
 use culprit_model::{PlanRuleId, Properties};
 use culprit_mssql_portable::plan::{MssqlPlanRule, convert_operands};
 use culprit_plans::insights::{
@@ -121,6 +122,7 @@ use culprit_plans::insights::{
     converts_column, coverage_note_in, mismatch_fix, stale_index_statistics_detail, stale_index_statistics_in,
     whole_read_matters_in,
 };
+use culprit_portable_roster::{BuiltinPlan as Plan, engine_ids as ids};
 
 #[test]
 fn the_admitted_owner_decides_whether_advice_can_target_a_physical_partition() {
@@ -205,7 +207,7 @@ fn misestimate_remedies_use_the_admitted_owners_and_qualified_targets() {
     assert_eq!(
         advice(ids::POSTGRES, "shop.orders", filters, None),
         (
-            "Analyze orders, and tell PostgreSQL the filtered columns are related with extended statistics.".into(),
+            ReportText::display_only("Analyze orders, and tell PostgreSQL the filtered columns are related with extended statistics."),
             Some("ANALYZE shop.orders;\nCREATE STATISTICS orders_customer_id_status_stats (dependencies, mcv) ON customer_id, status FROM shop.orders;\nANALYZE shop.orders;".into()),
         ),
     );
@@ -430,7 +432,7 @@ fn node(id: u32, op: &str, kind: NodeKind) -> PlanNode {
 
 fn plan(engine: EngineId, mut root: PlanNode) -> Plan {
     crate::plan_boundary::fixture::set_names(&mut root);
-    let mut p = Plan::new(culprit_core::PortablePlan {
+    let mut p = Plan::new(culprit_model::plan::PortablePlan {
         facts: Default::default(),
         view: None,
         engine,
@@ -663,8 +665,8 @@ fn a_plan_captured_before_the_column_changed_type_has_no_mismatch() {
     // A scan of 200K rows: enough work for the mismatch to matter.
     scan.rows_read = Some(200_000.0);
     let mut p = plan(ids::MSSQL, scan);
-    p.facts_mut().conversions = vec![culprit_core::PlanConversion {
-        issue: culprit_core::PlanConversionIssue::SeekPlan,
+    p.facts_mut().conversions = vec![culprit_model::plan::facts::PlanConversion {
+        issue: culprit_model::plan::facts::PlanConversionIssue::SeekPlan,
         expression: "CONVERT_IMPLICIT(nvarchar(64),[db].[shop].[jobs].[name],0)=[@p1]".into(),
     }];
     let column = |data_type| CatalogColumn { schema: "shop", table: "jobs", name: "name", data_type };
@@ -1069,7 +1071,8 @@ fn index_advice_from_a_scan_needs_a_scan_that_an_index_would_shrink() {
 fn sqlite_says_when_it_builds_an_index_itself() {
     let mut auto = node(7, "Automatic Index", NodeKind::Other);
     auto.object = Some("visits".into());
-    auto.facts_mut().automatic_index = culprit_core::PlanAutomaticIndex::from_description("visits(event_id)");
+    auto.facts_mut().automatic_index =
+        culprit_model::plan::facts::PlanAutomaticIndex::from_description("visits(event_id)");
     let p = plan(ids::SQLITE, auto);
     let found: Vec<PlanInsight> =
         insight_items(&p).into_iter().filter(|i| i.rule == PlanRuleId::from_static("automatic-index")).collect();
@@ -1840,8 +1843,8 @@ fn a_plan_level_conversion_warning_does_not_rewrite_the_engines_catalog() {
         seek.object = Some(object.into());
         let mut p = plan(ids::MSSQL, seek);
         // The warning is on QueryPlan; no operator predicate contains this expression.
-        p.facts_mut().conversions = vec![culprit_core::PlanConversion {
-            issue: culprit_core::PlanConversionIssue::CardinalityEstimate,
+        p.facts_mut().conversions = vec![culprit_model::plan::facts::PlanConversion {
+            issue: culprit_model::plan::facts::PlanConversionIssue::CardinalityEstimate,
             expression: "CONVERT_IMPLICIT(int,[aty].[value],0)".into(),
         }];
         p
@@ -2262,14 +2265,14 @@ fn a_cheap_plan_states_no_share() {
         index_hint: None,
         nodes: vec![1],
         title: String::new(),
-        detail: String::new(),
-        fix: String::new(),
-        fix_message: None,
+        detail: ReportText::display_only(String::new()),
+        fix: ReportText::display_only(String::new()),
         fix_sql: None,
-        verify: String::new(),
+        verify: ReportText::display_only(String::new()),
     };
     let share = |plan: &Plan| {
-        let evidence = culprit_core::PlanInsights { scan_context: None, items: vec![insight.clone()], note: None };
+        let evidence =
+            culprit_model::plan::PlanInsights { scan_context: None, items: vec![insight.clone()], note: None };
         let bound = associated_insights(crate::plan_boundary::portable_input(plan), evidence);
         bound.stated_share(&bound.insights().items[0])
     };
@@ -2391,7 +2394,7 @@ fn said_words() -> String {
     let roster = culprit_portable_roster::builtin_roster();
     for (rule, engines, line) in RULES {
         let owners = engines.iter().map(|id| roster.require(id).unwrap()).collect::<Vec<_>>();
-        let _ = writeln!(out, "rule {rule} {owners:?}: {}", culprit_core::i18n::t(line, &[]));
+        let _ = writeln!(out, "rule {rule} {owners:?}: {}", culprit_model::i18n::t(line, &[]));
     }
     let mut notes: Vec<(&str, Plan)> = Vec::new();
     let mut generic = noted(ids::POSTGRES, false);
@@ -2489,7 +2492,8 @@ fn rarely_said() -> Vec<(&'static str, Plan)> {
     ] {
         let mut n = node(1, "SCAN orders", NodeKind::Scan);
         n.object = Some("orders".into());
-        n.facts_mut().automatic_index = Some(culprit_core::PlanAutomaticIndex { table: "orders".into(), columns });
+        n.facts_mut().automatic_index =
+            Some(culprit_model::plan::facts::PlanAutomaticIndex { table: "orders".into(), columns });
         let mut p = plan(ids::SQLITE, n);
         crate::plan_boundary::fixture::edit(&mut p, |p| {
             p.statement = Some(statement.into());
@@ -3172,53 +3176,53 @@ fn executable_index_advice_quotes_components_and_requires_a_proved_schema() {
 }
 
 // Independent expected rule owners and catalogue references from the previous listing.
-static RULES: &[(&str, &[EngineId], culprit_core::i18n::CatalogKey<'static>)] = &[
-    ("deep-pagination", ALL, culprit_core::catalog_key!("insight.deep_pagination.rule")),
-    ("partition-filtering", &[ids::POSTGRES], culprit_core::catalog_key!("insight.partition_filtering.rule")),
-    ("cross-table-or", ALL, culprit_core::catalog_key!("insight.cross_table_or.rule")),
-    ("key-lookups", &[ids::MSSQL], culprit_core::catalog_key!("insight.key_lookups.rule")),
-    ("scan-filter", ALL, culprit_core::catalog_key!("insight.scan_filter.rule")),
-    ("missing-index-hint", &[ids::MSSQL], culprit_core::catalog_key!("insight.missing_index_hint.rule")),
-    ("implicit-conversion", &[ids::MSSQL], culprit_core::catalog_key!("insight.implicit_conversion.rule")),
-    ("non-sargable", ALL, culprit_core::catalog_key!("insight.non_sargable.rule")),
-    ("leading-wildcard", ALL, culprit_core::catalog_key!("insight.leading_wildcard.rule")),
-    ("not-in", ALL, culprit_core::catalog_key!("insight.not_in.rule")),
-    ("scalar-udf", &[ids::MSSQL], culprit_core::catalog_key!("insight.scalar_udf.rule")),
-    ("parallelism-blocked", &[ids::MSSQL], culprit_core::catalog_key!("insight.parallelism_blocked.rule")),
-    ("parallel-skew", &[ids::MSSQL, ids::POSTGRES], culprit_core::catalog_key!("insight.parallel_skew.rule")),
-    ("eager-spool", &[ids::MSSQL], culprit_core::catalog_key!("insight.eager_spool.rule")),
-    ("automatic-index", &[ids::SQLITE], culprit_core::catalog_key!("insight.automatic_index.rule")),
-    ("spill", ALL, culprit_core::catalog_key!("insight.spill.rule")),
-    ("memory-grant", &[ids::MSSQL], culprit_core::catalog_key!("insight.memory_grant.rule")),
-    ("memory-grant-feedback", &[ids::MSSQL], culprit_core::catalog_key!("insight.memory_grant_feedback.rule")),
-    ("misestimate", ALL, culprit_core::catalog_key!("insight.misestimate.rule")),
-    ("relational-input-access", ALL, culprit_core::catalog_key!("insight.relational_input_access.rule")),
-    ("parameter-context", ALL, culprit_core::catalog_key!("insight.parameter_context.rule")),
-    ("nested-loops", ALL, culprit_core::catalog_key!("insight.nested_loops.rule")),
-    ("big-sort", ALL, culprit_core::catalog_key!("insight.big_sort.rule")),
-    ("no-join-predicate", ALL, culprit_core::catalog_key!("insight.no_join_predicate.rule")),
-    ("missing-statistics", &[ids::MSSQL], culprit_core::catalog_key!("insight.missing_statistics.rule")),
-    ("optimizer-timeout", &[ids::MSSQL], culprit_core::catalog_key!("insight.optimizer_timeout.rule")),
-    ("legacy-ce", &[ids::MSSQL], culprit_core::catalog_key!("insight.legacy_ce.rule")),
+static RULES: &[(&str, &[EngineId], culprit_model::i18n::CatalogKey<'static>)] = &[
+    ("deep-pagination", ALL, culprit_model::catalog_key!("insight.deep_pagination.rule")),
+    ("partition-filtering", &[ids::POSTGRES], culprit_model::catalog_key!("insight.partition_filtering.rule")),
+    ("cross-table-or", ALL, culprit_model::catalog_key!("insight.cross_table_or.rule")),
+    ("key-lookups", &[ids::MSSQL], culprit_model::catalog_key!("insight.key_lookups.rule")),
+    ("scan-filter", ALL, culprit_model::catalog_key!("insight.scan_filter.rule")),
+    ("missing-index-hint", &[ids::MSSQL], culprit_model::catalog_key!("insight.missing_index_hint.rule")),
+    ("implicit-conversion", &[ids::MSSQL], culprit_model::catalog_key!("insight.implicit_conversion.rule")),
+    ("non-sargable", ALL, culprit_model::catalog_key!("insight.non_sargable.rule")),
+    ("leading-wildcard", ALL, culprit_model::catalog_key!("insight.leading_wildcard.rule")),
+    ("not-in", ALL, culprit_model::catalog_key!("insight.not_in.rule")),
+    ("scalar-udf", &[ids::MSSQL], culprit_model::catalog_key!("insight.scalar_udf.rule")),
+    ("parallelism-blocked", &[ids::MSSQL], culprit_model::catalog_key!("insight.parallelism_blocked.rule")),
+    ("parallel-skew", &[ids::MSSQL, ids::POSTGRES], culprit_model::catalog_key!("insight.parallel_skew.rule")),
+    ("eager-spool", &[ids::MSSQL], culprit_model::catalog_key!("insight.eager_spool.rule")),
+    ("automatic-index", &[ids::SQLITE], culprit_model::catalog_key!("insight.automatic_index.rule")),
+    ("spill", ALL, culprit_model::catalog_key!("insight.spill.rule")),
+    ("memory-grant", &[ids::MSSQL], culprit_model::catalog_key!("insight.memory_grant.rule")),
+    ("memory-grant-feedback", &[ids::MSSQL], culprit_model::catalog_key!("insight.memory_grant_feedback.rule")),
+    ("misestimate", ALL, culprit_model::catalog_key!("insight.misestimate.rule")),
+    ("relational-input-access", ALL, culprit_model::catalog_key!("insight.relational_input_access.rule")),
+    ("parameter-context", ALL, culprit_model::catalog_key!("insight.parameter_context.rule")),
+    ("nested-loops", ALL, culprit_model::catalog_key!("insight.nested_loops.rule")),
+    ("big-sort", ALL, culprit_model::catalog_key!("insight.big_sort.rule")),
+    ("no-join-predicate", ALL, culprit_model::catalog_key!("insight.no_join_predicate.rule")),
+    ("missing-statistics", &[ids::MSSQL], culprit_model::catalog_key!("insight.missing_statistics.rule")),
+    ("optimizer-timeout", &[ids::MSSQL], culprit_model::catalog_key!("insight.optimizer_timeout.rule")),
+    ("legacy-ce", &[ids::MSSQL], culprit_model::catalog_key!("insight.legacy_ce.rule")),
     (
         "slow-compile",
         &[ids::MSSQL, ids::POSTGRES, ids::YUGABYTE],
-        culprit_core::catalog_key!("insight.slow_compile.rule"),
+        culprit_model::catalog_key!("insight.slow_compile.rule"),
     ),
-    ("many-to-many", &[ids::MSSQL], culprit_core::catalog_key!("insight.many_to_many.rule")),
-    ("remote-query", &[ids::MSSQL], culprit_core::catalog_key!("insight.remote_query.rule")),
-    ("heap-fetches", &[ids::POSTGRES], culprit_core::catalog_key!("insight.heap_fetches.rule")),
-    ("lossy-bitmap", &[ids::POSTGRES], culprit_core::catalog_key!("insight.lossy_bitmap.rule")),
-    ("workers-short", &[ids::POSTGRES], culprit_core::catalog_key!("insight.workers_short.rule")),
-    ("jit", &[ids::POSTGRES], culprit_core::catalog_key!("insight.jit.rule")),
+    ("many-to-many", &[ids::MSSQL], culprit_model::catalog_key!("insight.many_to_many.rule")),
+    ("remote-query", &[ids::MSSQL], culprit_model::catalog_key!("insight.remote_query.rule")),
+    ("heap-fetches", &[ids::POSTGRES], culprit_model::catalog_key!("insight.heap_fetches.rule")),
+    ("lossy-bitmap", &[ids::POSTGRES], culprit_model::catalog_key!("insight.lossy_bitmap.rule")),
+    ("workers-short", &[ids::POSTGRES], culprit_model::catalog_key!("insight.workers_short.rule")),
+    ("jit", &[ids::POSTGRES], culprit_model::catalog_key!("insight.jit.rule")),
     (
         "correlated-subquery",
         &[ids::POSTGRES, ids::YUGABYTE, ids::MYSQL],
-        culprit_core::catalog_key!("insight.correlated_subquery.rule"),
+        culprit_model::catalog_key!("insight.correlated_subquery.rule"),
     ),
-    ("join-buffer", &[ids::MYSQL], culprit_core::catalog_key!("insight.join_buffer.rule")),
-    ("temp-table-sort", &[ids::MYSQL], culprit_core::catalog_key!("insight.temp_table_sort.rule")),
-    ("index-ignored", &[ids::MYSQL], culprit_core::catalog_key!("insight.index_ignored.rule")),
+    ("join-buffer", &[ids::MYSQL], culprit_model::catalog_key!("insight.join_buffer.rule")),
+    ("temp-table-sort", &[ids::MYSQL], culprit_model::catalog_key!("insight.temp_table_sort.rule")),
+    ("index-ignored", &[ids::MYSQL], culprit_model::catalog_key!("insight.index_ignored.rule")),
 ];
 
 static ALL: &[EngineId] = &[ids::MSSQL, ids::POSTGRES, ids::YUGABYTE, ids::MYSQL];
@@ -3291,7 +3295,7 @@ fn scan_advice_sql(owner: EngineId, target: &str, predicate: &str) -> Option<Str
         .and_then(|item| granted_advice(source.engine_id(), item.fix_sql.as_ref()))
 }
 
-fn registered_insights(plan: &Plan) -> culprit_core::PlanInsights {
+fn registered_insights(plan: &Plan) -> culprit_model::plan::PlanInsights {
     let input =
         culprit_core::analysis::plan_presentation::PlanInput::from_view(crate::fixture_admission::admit_plan(plan));
     culprit_core::analysis::plan_presentation::insights_in(input).unwrap()

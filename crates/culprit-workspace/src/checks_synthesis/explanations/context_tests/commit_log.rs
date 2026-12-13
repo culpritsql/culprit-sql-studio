@@ -1,12 +1,27 @@
 use super::*;
+use crate::capture_fixtures::commit_pipeline::{CommitPipelineCase as Case, commit_pipeline_fixture};
 use culprit_core::evidence::EvidenceCapture;
 use culprit_core::evidence::NativeProjection;
 use culprit_core::telemetry::StorageRead;
 use culprit_core::{
     CommitPipelineCounterKind, CommitPipelineFact, CommitPipelineIncrease, CommitPipelineReport, CommitPipelineStage,
-    ResetMarker,
 };
-use test_support::{CommitPipelineCase as Case, commit_pipeline_fixture};
+use culprit_model::plan::digest;
+use culprit_model::time::ResetMarker;
+use culprit_model::{
+    MeasurementScope,
+    coverage::{SourceState, StateSourceCoverage},
+    derived_diagnosis::DerivedAttributionStatus,
+    key,
+    plan::{DefinitionPayload, PayloadUnavailable},
+    t,
+    time::ObservationBounds,
+};
+use culprit_mssql::resources::log_rates::CONFIGURED_LOG_RATES_SOURCE;
+use culprit_protocol::{
+    ActivityCondition, ActivityWaitClass, CollectionTarget, DiagnosticLifecycle, LocalResourceReadScope,
+    NativeSourceReadScope, collector_fleet::ActivityPolicy,
+};
 
 async fn captures(case: Case, sequence: u64) -> Vec<EvidenceCapture> {
     let mut captures = Vec::new();
@@ -24,7 +39,7 @@ fn explain(captures: &[EvidenceCapture]) -> CommitPipelineReport {
     culprit_core::analysis::commit_pipeline::explain_in(
         &inputs,
         &originals[0].reference(0).unwrap(),
-        culprit_core::EngineAccess::admitted(owner),
+        culprit_model::engine_access::EngineAccess::admitted(owner),
     )
     .unwrap()
 }
@@ -256,7 +271,7 @@ async fn missing_body_and_altered_exact_row_reference_cannot_supply_complete_con
     let reference = originals[0].reference(0).unwrap();
     inputs[2].read_complete = false;
     let owner = crate::fixture_admission::fixture_engine(originals[0].source().target.engine());
-    let access = culprit_core::EngineAccess::admitted(owner);
+    let access = culprit_model::engine_access::EngineAccess::admitted(owner);
     let report = culprit_core::analysis::commit_pipeline::explain_in(&inputs, &reference, access).unwrap();
     assert_eq!(transaction_count(&report), 0);
     assert_eq!(allocation_count(&report), 1);
@@ -414,16 +429,17 @@ async fn all_commit_pipeline_hops_downstream_context_and_instant_init_growth_bou
 
         // Attach same-owner FileIo (log stall), ConfiguredLogRateLimits, and HyperscaleLogComponent context captures
         // to prove downstream context enriches reasons without turning correlated points into culprit queries.
-        let (mut io_src, mut io_rows) = test_support::file_io_evidence_cases().remove(0);
+        let (mut io_src, mut io_rows) = crate::capture_fixtures::file_io::file_io_evidence_cases().remove(0);
         io_src.target = primary_target.clone();
         io_src.partition = primary_partition.clone();
-        io_rows.retain(|r| matches!(r, TelemetryRecord::Operational(op) if matches!(&op.body, culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FileIo(f))) if f.kind == culprit_core::FileKind::Log)));
+        io_rows.retain(|r| matches!(r, TelemetryRecord::Operational(op) if matches!(&op.body, culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FileIo(f))) if f.kind == culprit_model::FileKind::Log)));
         if let SourceObservation::Snapshot { snapshot: hdr, header: None, scope: None } = &mut io_src.observation {
             hdr.records = io_rows.len() as u32;
             hdr.sources[0] = StateSourceCoverage::collected(hdr.sources[0].source.clone(), io_rows.len() as u32);
         }
 
-        let (mut rate_src, mut rate_rows) = test_support::configured_log_rate_evidence_cases().remove(0);
+        let (mut rate_src, mut rate_rows) =
+            crate::capture_fixtures::configured_log_rates::configured_log_rate_evidence_cases().remove(0);
         rate_src.target = primary_target.clone();
         rate_src.partition = primary_partition.clone();
         rate_rows.retain(|r| matches!(r, TelemetryRecord::Operational(op) if matches!(&op.body, culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::ConfiguredLogRateLimits(_))))));
@@ -443,7 +459,8 @@ async fn all_commit_pipeline_hops_downstream_context_and_instant_init_growth_bou
                 vec![StateSourceCoverage::observed(CONFIGURED_LOG_RATES_SOURCE.into(), rate_rows.len() as u32, false)];
         }
 
-        let (mut hs_src, mut hs_rows) = test_support::hyperscale_log_component_evidence_cases().remove(0);
+        let (mut hs_src, mut hs_rows) =
+            crate::capture_fixtures::hyperscale_log_components::hyperscale_log_component_evidence_cases().remove(0);
         hs_src.target = primary_target;
         hs_src.partition = primary_partition;
         for rec in &mut hs_rows {
@@ -457,9 +474,18 @@ async fn all_commit_pipeline_hops_downstream_context_and_instant_init_growth_bou
             }
         }
 
-        fixture.originals.push(test_support::CommitPipelineOriginalFixture { source: io_src, records: io_rows });
-        fixture.originals.push(test_support::CommitPipelineOriginalFixture { source: rate_src, records: rate_rows });
-        fixture.originals.push(test_support::CommitPipelineOriginalFixture { source: hs_src, records: hs_rows });
+        fixture.originals.push(crate::capture_fixtures::commit_pipeline::CommitPipelineOriginalFixture {
+            source: io_src,
+            records: io_rows,
+        });
+        fixture.originals.push(crate::capture_fixtures::commit_pipeline::CommitPipelineOriginalFixture {
+            source: rate_src,
+            records: rate_rows,
+        });
+        fixture.originals.push(crate::capture_fixtures::commit_pipeline::CommitPipelineOriginalFixture {
+            source: hs_src,
+            records: hs_rows,
+        });
 
         let seq_base = 1_190_000 + (idx as u64) * 20;
         let mut caps = Vec::new();
@@ -476,15 +502,15 @@ async fn all_commit_pipeline_hops_downstream_context_and_instant_init_growth_bou
         let [inc] = out.incidents.as_slice() else { panic!() };
         assert!(inc.culprit_queries.is_empty(), "{native_wait}");
         assert!(
-            inc.mechanism.as_deref().unwrap().contains(&culprit_core::i18n::t(expected_mech_key, &[])),
+            inc.mechanism.as_deref().unwrap().contains(&culprit_model::i18n::t(expected_mech_key, &[])),
             "{native_wait}"
         );
-        assert!(inc.developer_action.contains(&culprit_core::i18n::t(expected_action_key, &[])), "{native_wait}");
-        assert!(inc.entry.reasons.contains(&t!("view.commit_pipeline.limit.io")));
-        assert!(inc.entry.reasons.contains(&t!("view.commit_pipeline.limit.configuration")));
-        assert!(inc.entry.reasons.contains(&t!("view.commit_pipeline.context.hyperscale")));
+        assert!(inc.developer_action.contains(&culprit_model::i18n::t(expected_action_key, &[])), "{native_wait}");
+        assert!(inc.entry.reasons.iter().any(|text| text.as_str() == t!("view.commit_pipeline.limit.io")));
+        assert!(inc.entry.reasons.iter().any(|text| text.as_str() == t!("view.commit_pipeline.limit.configuration")));
+        assert!(inc.entry.reasons.iter().any(|text| text.as_str() == t!("view.commit_pipeline.context.hyperscale")));
         // Instant log initialization boundary: <= 64 MiB growth (131,072 bytes here) never diagnoses a zero-init freeze.
-        assert!(inc.entry.reasons.contains(&t!("view.commit_pipeline.limit.growth")));
+        assert!(inc.entry.reasons.iter().any(|text| text.as_str() == t!("view.commit_pipeline.limit.growth")));
         assert!(!inc.mechanism.as_deref().unwrap().to_ascii_lowercase().contains("zero-init"));
     }
 
@@ -546,10 +572,10 @@ async fn all_commit_pipeline_hops_downstream_context_and_instant_init_growth_bou
         let [inc] = out.incidents.as_slice() else { panic!() };
         assert!(inc.culprit_queries.is_empty(), "{native_wait}");
         assert!(
-            inc.mechanism.as_deref().unwrap().contains(&culprit_core::i18n::t(expected_mech_key, &[])),
+            inc.mechanism.as_deref().unwrap().contains(&culprit_model::i18n::t(expected_mech_key, &[])),
             "{native_wait}"
         );
-        assert!(inc.developer_action.contains(&culprit_core::i18n::t(expected_action_key, &[])), "{native_wait}");
+        assert!(inc.developer_action.contains(&culprit_model::i18n::t(expected_action_key, &[])), "{native_wait}");
     }
 }
 

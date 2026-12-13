@@ -1,62 +1,61 @@
 mod qualification;
 use crate::output::{Format, Out};
-use clap::{Args, Subcommand, ValueEnum};
-use culprit_core::{
-    Result,
-    telemetry::{CollectionBudget, CollectionRequest, CollectionStatus},
-};
+use clap::{Args, Subcommand};
+use culprit_core::telemetry::CollectionRequest;
+use culprit_model::{error::Result, identity::SharedResourceKind};
+use culprit_protocol::{CollectionBudget, CollectionStatus};
 use culprit_read::cancellation::CollectionCancellation;
 use culprit_workspace::Workspace;
 use std::path::PathBuf;
 
 #[derive(Subcommand)]
 pub(crate) enum CollectCommand {
-    #[command(subcommand,about=culprit_core::t!("recipe_qualification.cli.about"))]
+    #[command(subcommand,about=culprit_model::t!("recipe_qualification.cli.about"))]
     Qualification(qualification::QualificationCommand),
-    #[command(subcommand,about=culprit_core::t!("evidence.cli.about"))]
+    #[command(subcommand,about=culprit_model::t!("evidence.cli.about"))]
     Evidence(crate::evidence_cmd::EvidenceCommand),
-    #[command(about=culprit_core::t!("collection.cli.collections"))]
+    #[command(about=culprit_model::t!("collection.cli.collections"))]
     Collections { connection: String },
-    #[command(about=culprit_core::t!("collection.cli.resources"))]
+    #[command(about=culprit_model::t!("collection.cli.resources"))]
     Resources(ResourcesArgs),
-    #[command(about=culprit_core::t!("delivery.cli.schema"))]
+    #[command(about=culprit_model::t!("delivery.cli.schema"))]
     Schema(SchemaArgs),
-    #[command(about=culprit_core::t!("query_helpers.cli.about"))]
+    #[command(about=culprit_model::t!("query_helpers.cli.about"))]
     Queries(crate::query_assets_cmd::QueryAssetsArgs),
-    #[command(subcommand,about=culprit_core::t!("service.cli.about"))]
+    #[command(subcommand,about=culprit_model::t!("service.cli.about"))]
     Service(crate::service_cmd::ServiceCommand),
-    #[command(subcommand,about=culprit_core::t!("notify.cli.about"))]
+    #[command(subcommand,about=culprit_model::t!("notify.cli.about"))]
     Notify(crate::notify_cmd::NotifyCommand),
-    #[command(about=culprit_core::t!("onboarding.cli.about"))]
+    #[command(about=culprit_model::t!("onboarding.cli.about"))]
     SyncInventory(Box<crate::sync_inventory_cmd::SyncInventoryArgs>),
-    #[command(about=culprit_core::t!("collection.cli.once"))]
+    #[command(about=culprit_model::t!("collection.cli.once"))]
     Once(OnceArgs),
-    #[command(subcommand,about=culprit_core::t!("outbox.cli.about"))]
+    #[command(subcommand,about=culprit_model::t!("outbox.cli.about"))]
     Outbox(crate::outbox_cmd::OutboxCommand),
-    #[command(subcommand,about=culprit_core::t!("collection.admission.about"))]
+    #[command(subcommand,about=culprit_model::t!("collection.admission.about"))]
     Admission(crate::admission_cmd::AdmissionCommand),
-    #[command(about=culprit_core::t!("activity.cli.about"))]
+    #[command(about=culprit_model::t!("activity.cli.about"))]
     Activity(crate::activity_cmd::ActivityArgs),
-    #[command(about=culprit_core::t!("fleet.cli.about"))]
+    #[command(about=culprit_model::t!("fleet.cli.about"))]
     Fleet(crate::fleet_cmd::FleetArgs),
 }
 
 #[derive(Args)]
 pub(crate) struct OnceArgs {
     connection: String,
-    #[arg(long,value_name="FILE",help=culprit_core::t!("collection.cli.resource"))]
+    #[arg(long,value_name="FILE",help=culprit_model::t!("collection.cli.resource"))]
     resource: Option<PathBuf>,
-    #[arg(long, value_name="COLLECTION", help=culprit_core::t!("collection.cli.collection"))]
+    #[arg(long, value_name="COLLECTION", help=culprit_model::t!("collection.cli.collection"))]
     collection: Option<String>,
-    #[arg(long,value_name="FILE",conflicts_with_all=["collection","from","until"],help=culprit_core::t!("collection.cli.selection"))]
+    #[arg(long,value_name="FILE",conflicts_with_all=["collection","from","until"],help=culprit_model::t!("collection.cli.selection"))]
     selection: Option<PathBuf>,
-    #[arg(long,requires="until",required_unless_present_any=["collection","selection"],required_if_eq_any=[("collection","query-history"),("collection","resource-history"),("collection","deadlock-history")],help=culprit_core::t!("collection.cli.from"))]
+    #[arg(long,requires="until",required_unless_present_any=["collection","selection"],required_if_eq_any=[("collection","query-history"),("collection","resource-history"),("collection","deadlock-history")],help=culprit_model::t!("collection.cli.from"))]
     from: Option<String>,
-    #[arg(long,requires="from",required_unless_present_any=["collection","selection"],required_if_eq_any=[("collection","query-history"),("collection","resource-history"),("collection","deadlock-history")],help=culprit_core::t!("collection.cli.until"))]
+    #[arg(long,requires="from",required_unless_present_any=["collection","selection"],required_if_eq_any=[("collection","query-history"),("collection","resource-history"),("collection","deadlock-history")],help=culprit_model::t!("collection.cli.until"))]
     until: Option<String>,
-    #[arg(long,required_unless_present="outbox",conflicts_with="outbox",help=culprit_core::t!("collection.cli.output"))]
+    #[arg(long,required_unless_present="outbox",conflicts_with="outbox",help=culprit_model::t!("collection.cli.output"))]
     output: Option<PathBuf>,
-    #[arg(long,help=culprit_core::t!("outbox.cli.destination"))]
+    #[arg(long,help=culprit_model::t!("outbox.cli.destination"))]
     outbox: Option<PathBuf>,
     #[command(flatten)]
     budget: BudgetArgs,
@@ -64,30 +63,20 @@ pub(crate) struct OnceArgs {
     identity: AzureIdentityArgs,
 }
 
-#[derive(Clone, Copy, ValueEnum)]
-enum ResourceKindChoice {
-    Instance,
-    Pool,
-    Cluster,
-    Node,
-}
-
-impl From<ResourceKindChoice> for culprit_core::telemetry::SharedResourceKind {
-    fn from(value: ResourceKindChoice) -> Self {
-        match value {
-            ResourceKindChoice::Instance => Self::Instance,
-            ResourceKindChoice::Pool => Self::Pool,
-            ResourceKindChoice::Cluster => Self::Cluster,
-            ResourceKindChoice::Node => Self::Node,
-        }
-    }
+fn resource_kinds() -> impl clap::builder::TypedValueParser<Value = SharedResourceKind> {
+    crate::arguments::choices([
+        ("instance", SharedResourceKind::Instance),
+        ("pool", SharedResourceKind::Pool),
+        ("cluster", SharedResourceKind::Cluster),
+        ("node", SharedResourceKind::Node),
+    ])
 }
 
 #[derive(Args)]
 pub(crate) struct ResourcesArgs {
     connection: String,
-    #[arg(long,value_enum,help=culprit_core::t!("collection.cli.resource_kind"))]
-    kind: ResourceKindChoice,
+    #[arg(long, value_parser = resource_kinds(), help = culprit_model::t!("collection.cli.resource_kind"))]
+    kind: SharedResourceKind,
     #[command(flatten)]
     budget: BudgetArgs,
     #[command(flatten)]
@@ -95,25 +84,26 @@ pub(crate) struct ResourcesArgs {
 }
 
 impl ResourcesArgs {
-    async fn run(self, out: &Out, roster: std::sync::Arc<culprit_core::Roster>) -> Result<u8> {
+    async fn run(self, out: &Out, roster: std::sync::Arc<culprit_model::Roster>) -> Result<u8> {
         let request =
-            culprit_core::telemetry::ResourceDiscoveryRequest { kind: self.kind.into(), budget: self.budget.budget() };
+            culprit_core::telemetry::ResourceDiscoveryRequest { kind: self.kind, budget: self.budget.budget() };
         request.budget.validate()?;
         let workspace = self.identity.configure(Workspace::open(roster)?)?;
         let resources = workspace.discover_resources(&self.connection, &request).await?;
         out.value(
             &serde_json::to_value(resources)
-                .map_err(|_| culprit_core::Error::internal(culprit_core::t!("collection.manifest_failed")))?,
+                .map_err(|_| culprit_model::error::Error::internal(culprit_model::t!("collection.manifest_failed")))?,
         );
         Ok(0)
     }
 }
 
-fn requested_subject(path: Option<&std::path::Path>) -> Result<culprit_core::telemetry::CollectionSubject> {
-    use culprit_core::telemetry::{CollectionSubject, SharedResourceIdentity};
+fn requested_subject(path: Option<&std::path::Path>) -> Result<culprit_protocol::CollectionSubject> {
+    use culprit_model::identity::SharedResourceIdentity;
+    use culprit_protocol::CollectionSubject;
     const MAX_RESOURCE_IDENTITY_BYTES: u64 = 64 * 1024;
     let Some(path) = path else { return Ok(CollectionSubject::Database) };
-    let invalid = || culprit_core::Error::invalid(culprit_core::t!("collection.invalid_subject"));
+    let invalid = || culprit_model::error::Error::invalid(culprit_model::t!("collection.invalid_subject"));
     let resource: SharedResourceIdentity = native_json(path, MAX_RESOURCE_IDENTITY_BYTES, invalid)?;
     let subject = CollectionSubject::Shared { resource };
     subject.validate()?;
@@ -123,14 +113,14 @@ fn requested_subject(path: Option<&std::path::Path>) -> Result<culprit_core::tel
 fn requested_selection(path: &std::path::Path) -> Result<culprit_core::telemetry::CollectionSelection> {
     const MAX_SELECTION_BYTES: u64 = 1024 * 1024;
     native_json(path, MAX_SELECTION_BYTES, || {
-        culprit_core::Error::invalid(culprit_core::t!("collection.invalid_selection"))
+        culprit_model::error::Error::invalid(culprit_model::t!("collection.invalid_selection"))
     })
 }
 
 fn native_json<T: serde::de::DeserializeOwned>(
     path: &std::path::Path,
     max_bytes: u64,
-    invalid: impl Fn() -> culprit_core::Error,
+    invalid: impl Fn() -> culprit_model::error::Error,
 ) -> Result<T> {
     let bytes = culprit_admission::durable_fs::read_regular_bounded(path, max_bytes).map_err(|_| invalid())?;
     serde_json::from_slice(&bytes).map_err(|_| invalid())
@@ -138,7 +128,7 @@ fn native_json<T: serde::de::DeserializeOwned>(
 
 #[derive(Args)]
 pub(crate) struct AzureIdentityArgs {
-    #[arg(long,value_name="FILE",help=culprit_core::t!("collection.cli.azure_identity"))]
+    #[arg(long,value_name="FILE",help=culprit_model::t!("collection.cli.azure_identity"))]
     azure_identity: Option<PathBuf>,
 }
 impl AzureIdentityArgs {
@@ -152,25 +142,25 @@ impl AzureIdentityArgs {
 
 #[derive(Args)]
 pub(crate) struct BudgetArgs {
-    #[arg(long,default_value_t=CollectionBudget::default().page_rows,help=culprit_core::t!("collection.cli.page_rows"))]
+    #[arg(long,default_value_t=CollectionBudget::default().page_rows,help=culprit_model::t!("collection.cli.page_rows"))]
     page_rows: u32,
-    #[arg(long,default_value_t=CollectionBudget::default().page_bytes,help=culprit_core::t!("collection.cli.page_bytes"))]
+    #[arg(long,default_value_t=CollectionBudget::default().page_bytes,help=culprit_model::t!("collection.cli.page_bytes"))]
     page_bytes: u32,
-    #[arg(long,default_value_t=CollectionBudget::default().total_bytes,help=culprit_core::t!("collection.cli.max_bytes"))]
+    #[arg(long,default_value_t=CollectionBudget::default().total_bytes,help=culprit_model::t!("collection.cli.max_bytes"))]
     max_bytes: u32,
-    #[arg(long,default_value_t=CollectionBudget::default().max_sql_bytes,help=culprit_core::t!("collection.cli.max_sql_bytes"))]
+    #[arg(long,default_value_t=CollectionBudget::default().max_sql_bytes,help=culprit_model::t!("collection.cli.max_sql_bytes"))]
     max_sql_bytes: u32,
-    #[arg(long,default_value_t=CollectionBudget::default().max_plan_bytes,help=culprit_core::t!("collection.cli.max_plan_bytes"))]
+    #[arg(long,default_value_t=CollectionBudget::default().max_plan_bytes,help=culprit_model::t!("collection.cli.max_plan_bytes"))]
     max_plan_bytes: u32,
-    #[arg(long,default_value_t=CollectionBudget::default().max_pages,help=culprit_core::t!("collection.cli.max_pages"))]
+    #[arg(long,default_value_t=CollectionBudget::default().max_pages,help=culprit_model::t!("collection.cli.max_pages"))]
     max_pages: u32,
-    #[arg(long,default_value_t=CollectionBudget::default().max_queries,help=culprit_core::t!("collection.cli.max_queries"))]
+    #[arg(long,default_value_t=CollectionBudget::default().max_queries,help=culprit_model::t!("collection.cli.max_queries"))]
     max_queries: u32,
-    #[arg(long,default_value_t=CollectionBudget::default().statement_timeout_ms,help=culprit_core::t!("collection.cli.statement_timeout"))]
+    #[arg(long,default_value_t=CollectionBudget::default().statement_timeout_ms,help=culprit_model::t!("collection.cli.statement_timeout"))]
     statement_timeout_ms: u32,
-    #[arg(long,default_value_t=CollectionBudget::default().total_timeout_ms,help=culprit_core::t!("collection.cli.timeout"))]
+    #[arg(long,default_value_t=CollectionBudget::default().total_timeout_ms,help=culprit_model::t!("collection.cli.timeout"))]
     timeout_ms: u32,
-    #[arg(long,default_value_t=CollectionBudget::default().max_snapshot_rows,help=culprit_core::t!("activity.cli.max_rows"))]
+    #[arg(long,default_value_t=CollectionBudget::default().max_snapshot_rows,help=culprit_model::t!("activity.cli.max_rows"))]
     max_snapshot_rows: u32,
 }
 impl BudgetArgs {
@@ -191,19 +181,19 @@ impl BudgetArgs {
 }
 #[derive(Args)]
 pub(crate) struct ActivityTuning {
-    #[arg(long,default_value_t=culprit_core::telemetry::ActivityPolicy::default().blocked_after_ms/1000,help=culprit_core::t!("activity.cli.blocked"))]
+    #[arg(long,default_value_t=culprit_protocol::collector_fleet::ActivityPolicy::default().blocked_after_ms/1000,help=culprit_model::t!("activity.cli.blocked"))]
     blocked_seconds: u32,
-    #[arg(long,default_value_t=culprit_core::telemetry::ActivityPolicy::default().running_after_ms/1000,help=culprit_core::t!("activity.cli.running"))]
+    #[arg(long,default_value_t=culprit_protocol::collector_fleet::ActivityPolicy::default().running_after_ms/1000,help=culprit_model::t!("activity.cli.running"))]
     running_seconds: u32,
 }
 impl ActivityTuning {
-    pub(crate) fn policy(&self) -> Result<culprit_core::telemetry::ActivityPolicy> {
+    pub(crate) fn policy(&self) -> Result<culprit_protocol::collector_fleet::ActivityPolicy> {
         let milliseconds = |seconds: u32| {
             seconds
                 .checked_mul(1000)
-                .ok_or_else(|| culprit_core::Error::invalid(culprit_core::t!("collection.invalid_budget")))
+                .ok_or_else(|| culprit_model::error::Error::invalid(culprit_model::t!("collection.invalid_budget")))
         };
-        let policy = culprit_core::telemetry::ActivityPolicy {
+        let policy = culprit_protocol::collector_fleet::ActivityPolicy {
             blocked_after_ms: milliseconds(self.blocked_seconds)?,
             running_after_ms: milliseconds(self.running_seconds)?,
         };
@@ -220,7 +210,8 @@ impl OnceArgs {
         } else {
             match self.collection.as_deref().unwrap_or("query-history") {
                 name @ ("query-history" | "resource-history" | "deadlock-history") => {
-                    let invalid = || culprit_core::Error::invalid(culprit_core::t!("collection.invalid_interval"));
+                    let invalid =
+                        || culprit_model::error::Error::invalid(culprit_model::t!("collection.invalid_interval"));
                     let from = self.from.clone().ok_or_else(invalid)?;
                     let until = self.until.clone().ok_or_else(invalid)?;
                     match name {
@@ -231,13 +222,15 @@ impl OnceArgs {
                 }
                 "activity" => {
                     if self.from.is_some() || self.until.is_some() {
-                        return Err(culprit_core::Error::invalid(culprit_core::t!("activity.cli.no_window")));
+                        return Err(culprit_model::error::Error::invalid(culprit_model::t!("activity.cli.no_window")));
                     }
                     CollectionSelection::plain_activity()
                 }
                 name => {
                     if self.from.is_some() || self.until.is_some() {
-                        return Err(culprit_core::Error::invalid(culprit_core::t!("collection.snapshot_no_window")));
+                        return Err(culprit_model::error::Error::invalid(culprit_model::t!(
+                            "collection.snapshot_no_window"
+                        )));
                     }
                     SnapshotNames::from_recipes(recipes)?.resolve(name)?
                 }
@@ -259,13 +252,13 @@ use collections::SnapshotNames;
 pub(crate) fn run(
     command: CollectCommand,
     out: &Out,
-    roster: std::sync::Arc<culprit_core::Roster>,
+    roster: std::sync::Arc<culprit_model::Roster>,
 ) -> crate::CommandTask<'_> {
     match command {
         CollectCommand::Qualification(command) => crate::command_task(|| qualification::run(command, out, roster)),
         CollectCommand::Evidence(command) => crate::command_task(|| crate::evidence_cmd::run(command, out, roster)),
         CollectCommand::Collections { connection } => crate::command_task(|| async move {
-            let recipes = Workspace::open(roster)?.telemetry_recipes(&connection)?;
+            let recipes = Workspace::open(roster)?.connections().telemetry_recipes(&connection)?;
             out.value(&serde_json::json!(collections::names(&recipes)?));
             Ok(0)
         }),
@@ -296,15 +289,15 @@ pub(crate) fn run(
         }
     }
 }
-async fn once(args: OnceArgs, out: &Out, roster: std::sync::Arc<culprit_core::Roster>) -> Result<u8> {
+async fn once(args: OnceArgs, out: &Out, roster: std::sync::Arc<culprit_model::Roster>) -> Result<u8> {
     let ws = args.identity.configure(Workspace::open(roster)?)?;
-    let request = args.request(&ws.telemetry_recipes(&args.connection)?)?;
+    let request = args.request(&ws.connections().telemetry_recipes(&args.connection)?)?;
     let cancellation = CollectionCancellation::default();
     let directory = args
         .output
         .as_deref()
         .or(args.outbox.as_deref())
-        .ok_or_else(|| culprit_core::Error::invalid(culprit_core::t!("outbox.cli.destination")))?;
+        .ok_or_else(|| culprit_model::error::Error::invalid(culprit_model::t!("outbox.cli.destination")))?;
     let mut outbox = args
         .outbox
         .as_deref()
@@ -321,14 +314,14 @@ async fn once(args: OnceArgs, out: &Out, roster: std::sync::Arc<culprit_core::Ro
     if out.format() == Format::Json {
         out.value(
             &serde_json::to_value(&result)
-                .map_err(|_| culprit_core::Error::internal(culprit_core::t!("collection.manifest_failed")))?,
+                .map_err(|_| culprit_model::error::Error::internal(culprit_model::t!("collection.manifest_failed")))?,
         );
     } else if complete {
-        out.done(&culprit_core::t!("collection.cli.complete", directory = directory.display().to_string()));
+        out.done(&culprit_model::t!("collection.cli.complete", directory = directory.display().to_string()));
     } else {
         println!(
             "{}",
-            culprit_core::t!(
+            culprit_model::t!(
                 "collection.cli.incomplete",
                 manifest = if args.outbox.is_some() {
                     directory.join("captures").join(&result.capture.observation_id).join("manifest.json")
@@ -347,9 +340,9 @@ pub(crate) struct SchemaArgs {
     #[arg(long,
         value_parser = clap::builder::PossibleValuesParser::new(culprit_workspace::collector_service::installed_store_kinds()),
         default_value = culprit_workspace::collector_service::installed_store_kinds().next(),
-        help = culprit_core::t!("delivery.cli.store"))]
+        help = culprit_model::t!("delivery.cli.store"))]
     store: String,
-    #[arg(long, requires="store", help=culprit_core::t!("delivery.cli.replicated"))]
+    #[arg(long, requires="store", help=culprit_model::t!("delivery.cli.replicated"))]
     replicated: bool,
 }
 pub(crate) fn schema(args: SchemaArgs, out: &Out) -> Result<u8> {
@@ -362,7 +355,7 @@ pub(crate) fn schema(args: SchemaArgs, out: &Out) -> Result<u8> {
         std::io::stdout()
             .lock()
             .write_all(script.as_bytes())
-            .map_err(|_| culprit_core::Error::internal(culprit_core::t!("activity.cli.output_failed")))?;
+            .map_err(|_| culprit_model::error::Error::internal(culprit_model::t!("activity.cli.output_failed")))?;
     }
     Ok(0)
 }
@@ -380,286 +373,7 @@ fn test_recipes() -> &'static [culprit_core::telemetry::RecipeDescriptor] {
 }
 
 #[cfg(test)]
-mod tests {
-    use culprit_core::telemetry::{MssqlDataset, MysqlDataset};
-    #[test]
-    fn an_explicit_selection_file_never_falls_back_to_default_history_or_echoes_its_contents() {
-        use clap::Parser;
-        use culprit_core::telemetry::CollectionSelection;
-        let directory = std::env::temp_dir().join(format!("culprit-native-selection-{}", std::process::id()));
-        std::fs::create_dir_all(&directory).unwrap();
-        let path = directory.join("selection.json");
-        std::fs::write(&path, serde_json::to_vec(&CollectionSelection::plain_activity()).unwrap()).unwrap();
-        let base =
-            ["culprit", "collect", "once", "fixture", "--output", "capture", "--selection", path.to_str().unwrap()];
-        let cli = crate::Cli::try_parse_from(base).unwrap();
-        let crate::Command::Collect(super::CollectCommand::Once(args)) = cli.command else { panic!() };
-        assert!(matches!(
-            args.request(test_recipes()).unwrap().selection,
-            CollectionSelection::Activity { focus: None }
-        ));
-        assert!(crate::Cli::try_parse_from(base.into_iter().chain(["--collection", "activity"])).is_err());
-        assert!(
-            crate::Cli::try_parse_from(base.into_iter().chain([
-                "--from",
-                "2020-01-01T00:00:00Z",
-                "--until",
-                "2020-01-01T01:00:00Z",
-            ]))
-            .is_err()
-        );
-        for invalid in [vec![b'x'; 1024 * 1024 + 1], b"{\"secret-selection-canary\":\"never-echo-this\"}".to_vec()] {
-            std::fs::write(&path, invalid).unwrap();
-            let error = args.request(test_recipes()).unwrap_err();
-            assert!(!error.to_string().contains("secret-selection-canary"));
-            assert!(!error.to_string().contains("never-echo-this"));
-        }
-        std::fs::remove_dir_all(directory).unwrap();
-    }
-
-    #[test]
-    fn resource_discovery_and_capture_require_explicit_bounded_native_identity() {
-        use clap::Parser;
-        use culprit_core::telemetry::*;
-        assert!(crate::Cli::try_parse_from(["culprit", "collect", "resources", "fixture"]).is_err());
-        let cli = crate::Cli::try_parse_from(["culprit", "collect", "resources", "fixture", "--kind", "pool"]).unwrap();
-        let crate::Command::Collect(super::CollectCommand::Resources(args)) = cli.command else { panic!() };
-        assert!(matches!(args.kind, super::ResourceKindChoice::Pool));
-        assert_eq!(super::requested_subject(None).unwrap(), CollectionSubject::Database);
-        let directory = std::env::temp_dir().join(format!("culprit-resource-identity-{}", std::process::id()));
-        std::fs::create_dir_all(&directory).unwrap();
-        let path = directory.join("resource.json");
-        let identity = SharedResourceIdentity {
-            engine: culprit_core::engine_ids::MSSQL,
-            kind: SharedResourceKind::Pool,
-            namespace: NativeIdentity::new("fixture-server"),
-            native: NativeIdentity::new("fixture-pool"),
-        };
-        std::fs::write(&path, serde_json::to_vec(&identity).unwrap()).unwrap();
-        assert_eq!(super::requested_subject(Some(&path)).unwrap(), CollectionSubject::Shared { resource: identity });
-        let args = [
-            "culprit",
-            "collect",
-            "once",
-            "fixture",
-            "--collection",
-            "resource-history",
-            "--from",
-            "2020-01-01T00:00:00Z",
-            "--until",
-            "2020-01-01T00:01:00Z",
-            "--output",
-            "capture",
-            "--resource",
-        ];
-        let cli = crate::Cli::try_parse_from(args.into_iter().chain([path.to_str().unwrap()])).unwrap();
-        let crate::Command::Collect(super::CollectCommand::Once(args)) = cli.command else { panic!() };
-        assert!(matches!(args.request(test_recipes()).unwrap().subject, CollectionSubject::Shared { .. }));
-        for invalid in [vec![b'x'; 64 * 1024 + 1], b"{\"secret-canary\":\"must-not-appear-in-errors\"}".to_vec()] {
-            std::fs::write(&path, invalid).unwrap();
-            let error = super::requested_subject(Some(&path)).unwrap_err();
-            assert!(!error.to_string().contains("secret-canary"));
-            assert!(!error.to_string().contains("must-not-appear"));
-        }
-        std::fs::remove_dir_all(directory).unwrap();
-    }
-    #[test]
-    fn point_collections_choose_their_dataset_and_reject_historical_windows() {
-        use clap::Parser;
-        use culprit_core::telemetry::{SnapshotDataset, TelemetryCollection};
-        for (name, dataset) in [
-            ("statement-counters", SnapshotDataset::StatementCounters),
-            ("runtime-distributions", SnapshotDataset::Mysql(MysqlDataset::RuntimeDistributions)),
-            ("statement-definitions", SnapshotDataset::StatementDefinitions),
-            ("sequences", SnapshotDataset::Sequences),
-            ("cleanup", SnapshotDataset::Cleanup),
-            ("cdc", SnapshotDataset::Mssql(MssqlDataset::Cdc)),
-            ("change-feed", SnapshotDataset::Mssql(MssqlDataset::ChangeFeed)),
-            ("operational", SnapshotDataset::Operational),
-            ("wait-counters", SnapshotDataset::Mssql(MssqlDataset::WaitCounters)),
-            ("replication", SnapshotDataset::Replication),
-            ("settings", SnapshotDataset::Settings),
-            ("resource-pool-settings", SnapshotDataset::Settings),
-            ("plan-cache-summary", SnapshotDataset::Mssql(MssqlDataset::PlanCacheSummary)),
-            ("tuning", SnapshotDataset::Mssql(MssqlDataset::Tuning)),
-            ("statement-grants", SnapshotDataset::Mssql(MssqlDataset::StatementGrants)),
-            ("current-request-memory", SnapshotDataset::Mssql(MssqlDataset::CurrentRequestMemory)),
-            ("session-memory", SnapshotDataset::Mysql(MysqlDataset::SessionMemory)),
-            ("page-wait-targets", SnapshotDataset::Mssql(MssqlDataset::PageWaitTargets)),
-            ("task-space", SnapshotDataset::Mssql(MssqlDataset::TaskSpace)),
-            ("memory-failures", SnapshotDataset::Mssql(MssqlDataset::MemoryFailures)),
-            ("native-failures", SnapshotDataset::NativeFailures),
-            ("index-operations", SnapshotDataset::Mssql(MssqlDataset::IndexOperations)),
-            ("tables", SnapshotDataset::Tables),
-            ("foreign-keys", SnapshotDataset::ForeignKeys),
-            ("columns", SnapshotDataset::Columns),
-            ("statistics", SnapshotDataset::Statistics),
-            ("indexes", SnapshotDataset::Indexes),
-            ("check-constraints", SnapshotDataset::CheckConstraints),
-            ("missing-indexes", SnapshotDataset::Mssql(MssqlDataset::MissingIndexes)),
-            ("query-compilation", SnapshotDataset::Mssql(MssqlDataset::QueryCompilation)),
-            ("cached-runtime", SnapshotDataset::Mssql(MssqlDataset::CachedRuntime)),
-            ("objects", SnapshotDataset::Objects),
-            ("triggers", SnapshotDataset::Triggers),
-            ("partitions", SnapshotDataset::Partitions),
-            ("cached-definitions", SnapshotDataset::Mssql(MssqlDataset::CachedDefinitions)),
-            ("retained-plans", SnapshotDataset::RetainedPlans),
-        ] {
-            let base = ["culprit", "collect", "once", "pilot", "--collection", name, "--output", "capture"];
-            let cli = crate::Cli::try_parse_from(base).unwrap();
-            let crate::Command::Collect(super::CollectCommand::Once(args)) = cli.command else { panic!("once") };
-            assert_eq!(args.request(test_recipes()).unwrap().collection(), TelemetryCollection::Snapshot(dataset));
-            if name == "resource-pool-settings" {
-                assert_eq!(
-                    args.request(test_recipes()).unwrap().selection,
-                    culprit_core::facts::mssql::resource_pool_settings_selection()
-                );
-            }
-            let cli = crate::Cli::try_parse_from(base.into_iter().chain([
-                "--from",
-                "2020-01-01T00:00:00Z",
-                "--until",
-                "2020-01-01T01:00:00Z",
-            ]))
-            .unwrap();
-            let crate::Command::Collect(super::CollectCommand::Once(args)) = cli.command else { panic!("once") };
-            assert!(args.request(test_recipes()).is_err());
-        }
-    }
-    #[test]
-    fn unattended_identity_configuration_applies_to_both_collection_entry_points() {
-        use clap::Parser;
-        for arguments in [
-            vec!["once", "pilot", "--collection", "activity", "--output", "capture"],
-            vec!["activity", "pilot", "--outbox", "outbox"],
-        ] {
-            let parsed = crate::Cli::try_parse_from(
-                ["culprit", "collect"].into_iter().chain(arguments).chain(["--azure-identity", "identity.json"]),
-            )
-            .unwrap();
-            let identity = match parsed.command {
-                crate::Command::Collect(super::CollectCommand::Once(args)) => args.identity,
-                crate::Command::Collect(super::CollectCommand::Activity(args)) => args.identity,
-                _ => panic!("collection entry point"),
-            };
-            assert_eq!(identity.azure_identity.as_deref(), Some(std::path::Path::new("identity.json")));
-        }
-    }
-    use super::*;
-    use clap::Parser;
-
-    #[test]
-    fn resource_history_uses_the_shared_collector_with_its_own_stream_set() {
-        let cli = crate::Cli::try_parse_from([
-            "culprit",
-            "collect",
-            "once",
-            "pilot",
-            "--collection",
-            "resource-history",
-            "--from",
-            "2020-01-01T06:00:00Z",
-            "--until",
-            "2020-01-01T06:01:00Z",
-            "--outbox",
-            "outbox",
-        ])
-        .unwrap();
-        let crate::Command::Collect(CollectCommand::Once(args)) = cli.command else { panic!("wrong command") };
-        assert_eq!(
-            args.request(test_recipes()).unwrap().collection(),
-            culprit_core::telemetry::TelemetryCollection::ResourceHistory
-        );
-        assert_eq!(
-            args.request(test_recipes()).unwrap().collection().streams(),
-            &[culprit_core::telemetry::TelemetryStream::ResourceSamples]
-        );
-    }
-
-    #[test]
-    fn collection_requires_an_explicit_interval_and_destination() {
-        assert!(crate::Cli::try_parse_from(["culprit", "collect", "once", "pilot"]).is_err());
-        let cli = crate::Cli::try_parse_from([
-            "culprit",
-            "collect",
-            "once",
-            "pilot",
-            "--from",
-            "2020-01-01T06:00:00Z",
-            "--until",
-            "2020-01-01T07:00:00Z",
-            "--output",
-            "observation",
-        ])
-        .unwrap();
-        let crate::Command::Collect(CollectCommand::Once(args)) = cli.command else { panic!("wrong command") };
-        assert!(args.request(test_recipes()).unwrap().validate().is_ok());
-        assert_eq!(args.request(test_recipes()).unwrap().budget, CollectionBudget::default());
-    }
-
-    #[test]
-    fn safety_acknowledgement_requires_an_explicit_quiescence_assertion() {
-        let arguments = ["culprit", "collect", "admission", "acknowledge", "0123456789abcdef0123456789abcdef"];
-        assert!(crate::Cli::try_parse_from(arguments).is_err());
-        assert!(crate::Cli::try_parse_from(arguments.into_iter().chain(["--source-quiescent"])).is_ok());
-        assert!(crate::Cli::try_parse_from(["culprit", "collect", "admission", "status", "--json"]).is_ok());
-    }
-
-    #[test]
-    fn a_capture_chooses_exactly_one_directory_or_outbox() {
-        let base = [
-            "culprit",
-            "collect",
-            "once",
-            "pilot",
-            "--from",
-            "2020-01-01T06:00:00Z",
-            "--until",
-            "2020-01-01T07:00:00Z",
-        ];
-        assert!(crate::Cli::try_parse_from(base).is_err());
-        assert!(crate::Cli::try_parse_from(base.into_iter().chain(["--outbox", "journal"])).is_ok());
-        assert!(
-            crate::Cli::try_parse_from(base.into_iter().chain(["--outbox", "journal", "--output", "export"])).is_err()
-        );
-        assert!(
-            crate::Cli::try_parse_from(["culprit", "collect", "outbox", "acknowledge", "journal", "capture"]).is_err()
-        );
-        assert!(
-            crate::Cli::try_parse_from([
-                "culprit",
-                "collect",
-                "outbox",
-                "acknowledge",
-                "journal",
-                "capture",
-                "--source-quiescent"
-            ])
-            .is_ok()
-        );
-    }
-    #[test]
-    fn activity_is_an_instantaneous_read_and_rejects_historical_windows() {
-        let base = ["culprit", "collect", "once", "pilot", "--collection", "activity", "--outbox", "journal"];
-        let cli = crate::Cli::try_parse_from(base).unwrap();
-        let crate::Command::Collect(CollectCommand::Once(args)) = cli.command else { panic!("wrong command") };
-        assert_eq!(
-            args.request(test_recipes()).unwrap().collection(),
-            culprit_core::telemetry::TelemetryCollection::Activity
-        );
-        assert!(crate::Cli::try_parse_from(base.into_iter().chain(["--blocked-seconds", "30"])).is_err());
-        let cli = crate::Cli::try_parse_from(base.into_iter().chain([
-            "--from",
-            "2020-01-01T00:00:00Z",
-            "--until",
-            "2020-01-02T00:00:00Z",
-        ]))
-        .unwrap();
-        let crate::Command::Collect(CollectCommand::Once(args)) = cli.command else { panic!("wrong command") };
-        assert!(args.request(test_recipes()).is_err());
-        assert!(crate::Cli::try_parse_from(["culprit", "collect", "once", "pilot", "--outbox", "journal"]).is_err());
-    }
-}
+mod tests;
 
 #[cfg(test)]
 mod group_replication_tests;

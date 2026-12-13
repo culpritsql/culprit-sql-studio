@@ -1,9 +1,11 @@
 //! Public control provenance retains recovery pointers without duplicating private questions or source authority.
+
 use crate::telemetry::*;
 use culprit_model::Result;
 use culprit_model::error_detail::DeliveryProblem;
 use culprit_model::locate_error;
 use culprit_model::plan::digest;
+use culprit_protocol::{CollectionBudget, DiagnosticCaptureRef, DiagnosticEvidenceRef};
 use serde::Serialize;
 use serde_json::{Value, json};
 

@@ -1,8 +1,10 @@
 use super::*;
+use crate::capture_fixtures::table_memory::TableMemoryCase;
+use crate::capture_fixtures::table_memory::table_memory_evidence;
 use culprit_core::Report;
-use culprit_core::evidence::test_support::TableMemoryCase;
-use culprit_core::evidence::test_support::table_memory_evidence;
-use culprit_core::reports::mssql::TableMemoryReport;
+use culprit_model::{coverage::SourceState, identity::DatabaseLocation};
+use culprit_mssql::operations::table_memory::TableMemoryReport;
+use culprit_protocol::{CollectionTarget, SourcePartition, SourceShutdown};
 use culprit_workspace::LocalSnapshotAnalysis;
 async fn analyze(captured: &Captured) -> LocalSnapshotAnalysis {
     let result = captured
@@ -23,7 +25,7 @@ fn assert_original(report: &Report, source: &CollectionDescription) {
     assert_eq!(&read.description, source);
     assert_eq!(reports(report)[0].original.as_ref().unwrap().context, read.context().unwrap());
     assert_eq!(reports(report)[0].source.state, source.observation.snapshot().unwrap().sources[0].state);
-    assert!(reports(report)[0].limitations.contains(&culprit_core::t!("view.table_memory.limit.historical")));
+    assert!(reports(report)[0].limitations.contains(&culprit_model::t!("view.table_memory.limit.historical")));
     assert_eq!(
         culprit_core::facts::mssql::table_memory(report.evidence.as_ref().unwrap().collected.as_ref().unwrap()),
         culprit_core::facts::mssql::table_memory(&report.snapshot)
@@ -65,7 +67,7 @@ async fn selected_table_memory_attaches_after_native_shutdown_and_replays_withou
         let expected = serde_json::to_value(result.requested.sections.table_memory()).unwrap();
         let id = result.requested.snapshot.id.clone();
         drop(captured);
-        let replay = workspace.report_at("shop", &id).unwrap();
+        let replay = workspace.reports().at("shop", &id).unwrap();
         assert_original(&replay, &source);
         assert_eq!(serde_json::to_value(replay.sections.table_memory()).unwrap(), expected);
         assert_eq!(
@@ -172,7 +174,8 @@ async fn wrong_saved_connection_cancelled_original_or_unconfirmed_scan_never_pub
             .await
         } else {
             workspace
-                .add_connection_in(crate::observed::fixture_reader("foreign", &captured.source().target.engine()))
+                .connections()
+                .add(crate::observed::fixture_reader("foreign", &captured.source().target.engine()))
                 .unwrap();
             let original = captured.read(ScanAttachment::TABLE_MEMORY).await;
             attach(
@@ -186,7 +189,7 @@ async fn wrong_saved_connection_cancelled_original_or_unconfirmed_scan_never_pub
         assert!(result.is_err(), "{cause}");
         assert_eq!(state.factories.load(Ordering::SeqCst), usize::from(cause == "unconfirmed"));
         assert_eq!(state.active.load(Ordering::SeqCst), 0);
-        assert!(workspace.report_history("shop").unwrap().is_empty());
+        assert!(workspace.reports().history("shop").unwrap().is_empty());
     }
 }
 #[tokio::test]
@@ -197,7 +200,7 @@ async fn sharing_reanalysis_keeps_each_unavailable_original_status_without_nativ
     let original = captured.read(ScanAttachment::TABLE_MEMORY).await;
     let report = attach(&workspace, "shop", ScanAttachment::TABLE_MEMORY, original).await.unwrap();
     let roster = workspace.roster();
-    let owner = roster.require(&culprit_core::engine_ids::MSSQL).unwrap();
+    let owner = roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap();
     let shared = culprit_core::redact::redact_snapshot_in(
         &culprit_core::ResolvedSnapshot::open(&report.snapshot, roster, owner).unwrap(),
     )

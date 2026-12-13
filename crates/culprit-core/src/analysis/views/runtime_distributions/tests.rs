@@ -1,8 +1,11 @@
 use super::{MeasurementScope, SourceOutcome, SourceState, explain};
-use crate::{
-    DistributionPopulation, ResetMarker, RuntimeDistribution, RuntimeDistributionOrigin, RuntimeDuration,
-    RuntimeHistogramBucket, RuntimeQuantile,
-    telemetry::{NativeIdentity, StatementRuntimeDistribution},
+use culprit_model::{
+    identity::NativeIdentity,
+    time::ResetMarker,
+    workload::{
+        DistributionPopulation, RuntimeDistribution, RuntimeDistributionOrigin, RuntimeDuration,
+        RuntimeHistogramBucket, RuntimeQuantile, StatementRuntimeDistribution,
+    },
 };
 
 fn row(source: &str, histogram: bool) -> crate::Observation {

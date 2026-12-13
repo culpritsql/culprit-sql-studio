@@ -1,5 +1,7 @@
 //! Exercise receipt-based diagnostics against the actual file recovery store.
+
 use super::*;
+use culprit_model::{CaptureIdentity, plan::digest};
 use culprit_workspace::collector::delivery::{
     diagnostic_recovery::load_diagnostic_checkpoint,
     file_store::{FileOwnership, FileRecoveryStore},

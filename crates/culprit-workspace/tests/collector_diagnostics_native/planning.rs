@@ -1,4 +1,9 @@
 use super::*;
+use culprit_model::identity::SharedResourceKind;
+use culprit_protocol::{
+    CollectionBudget, CollectionSubject, DiagnosticAnalysisStatus, DiagnosticLifecycle,
+    collector_fleet::{ActivityPolicy, DiagnosticAnalysisIssue},
+};
 use culprit_read::cancellation::CollectionCancellation;
 mod page_tasks;
 mod writers;
@@ -9,7 +14,7 @@ fn recipe() -> RecipeDescriptor {
         version: 1,
         purpose: RecipePurpose::Investigation,
         selector: RecipeSelector::Focused(FocusedRecipeKind::Mssql(
-            culprit_core::telemetry::MssqlFocusedRecipeKind::PageWait,
+            culprit_mssql_portable::capture::MssqlFocusedRecipeKind::PageWait,
         )),
         subjects: vec![RecipeSubject::Database],
         budget: CollectionBudget::default(),
@@ -159,7 +164,7 @@ async fn equivalent_catalog_permutations_replay_the_same_step_but_changed_envelo
             .find(|recipe| {
                 recipe.selector
                     == RecipeSelector::Focused(FocusedRecipeKind::Mssql(
-                        culprit_core::telemetry::MssqlFocusedRecipeKind::PageWait,
+                        culprit_mssql_portable::capture::MssqlFocusedRecipeKind::PageWait,
                     ))
             })
             .unwrap();

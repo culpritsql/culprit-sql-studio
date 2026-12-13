@@ -1,12 +1,29 @@
 //! MCP authorization/lifecycle over the injected interface. Canonical namespace/proof controls live with EvidenceService.
+
 use super::*;
 use crate::{ToolMode, WarehouseDelegation};
-use culprit_core::Secret;
 use culprit_core::{
-    AuthKind, DerivedAttributionStatus, DerivedDisplayContext, DerivedIncident, DerivedIncidentQuery,
-    IncidentDatabaseSelector, IncidentHistoryReport, IncidentReadReport, PublishedDatabaseResource,
-    PublishedResourceCoverage, PublishedResourceGap, PublishedResourceRequest, PublishedResourceSelector,
-    PublishedResourceTime, PublishedResources, collected_analysis::CollectedEvidenceMetrics, telemetry::*,
+    DerivedIncident, DerivedIncidentQuery, IncidentReadReport, PublishedDatabaseResource, PublishedResources,
+    telemetry::*,
+};
+use culprit_model::Secret;
+use culprit_model::{
+    AuthKind,
+    derived_diagnosis::{DerivedAttributionStatus, DerivedDisplayContext},
+};
+use culprit_model::{
+    coverage::StateSourceCoverage,
+    error::{Error, ErrorCode, Result},
+    error_detail::{CollectionStop, DeliveryProblem},
+    identity::SessionLifecycle,
+    plan::{DefinitionPayload, digest},
+    time::SourceContinuity,
+};
+use culprit_protocol::DiagnosticEvidenceRef;
+use culprit_protocol::{
+    CollectedEvidenceMetrics, IncidentDatabaseSelector, PublishedResourceCoverage, PublishedResourceGap,
+    PublishedResourceRequest, PublishedResourceSelector, PublishedResourceTime,
+    reports::incident_history_report::IncidentHistoryReport,
 };
 use culprit_workspace::{
     AgentAccess, NewConnection, ProviderConstructionPolicy, ProviderRegistration, WarehouseIncidentReader,
@@ -22,10 +39,17 @@ use std::{
 };
 use tokio::sync::{Notify, oneshot};
 
-struct Secrets(AtomicUsize);
+#[derive(Default)]
+struct Secrets {
+    source_reads: AtomicUsize,
+    saved: Arc<culprit_workspace::secrets::Memory>,
+}
 impl culprit_workspace::secrets::SecretStore for Secrets {
-    fn get(&self, _: &str) -> Result<Option<Secret>> {
-        self.0.fetch_add(1, Ordering::SeqCst);
+    fn get(&self, account: &str) -> Result<Option<Secret>> {
+        if let Some(key) = self.saved.get(account)? {
+            return Ok(Some(key));
+        }
+        self.source_reads.fetch_add(1, Ordering::SeqCst);
         Ok(Some("private-source-password".into()))
     }
     fn set(&self, _: &str, _: &Secret) -> Result<()> {
@@ -47,6 +71,19 @@ impl Host {
     }
 
     pub(in crate::tools) fn new_with_metrics(metrics: Option<Arc<dyn culprit_cloud::MetricsProvider>>) -> Self {
+        Self::open(metrics, true)
+    }
+
+    pub(in crate::tools) fn unprovisioned() -> Self {
+        Self::open(None, false)
+    }
+
+    /// Roster changes share both the original directory and its secret store.
+    pub(in crate::tools) fn reopen(&self, roster: Arc<culprit_model::Roster>) -> Workspace {
+        Workspace::open_in(&self.directory, roster).with_secrets(self.secrets.clone()).unwrap()
+    }
+
+    fn open(metrics: Option<Arc<dyn culprit_cloud::MetricsProvider>>, provision_key: bool) -> Self {
         static NEXT: AtomicUsize = AtomicUsize::new(0);
         let directory = std::env::temp_dir().join(format!(
             "culprit-mcp-resource-{}-{}",
@@ -55,14 +92,19 @@ impl Host {
         ));
         let native = Arc::new(AtomicUsize::new(0));
         let called = native.clone();
-        let secrets = Arc::new(Secrets(AtomicUsize::new(0)));
-        let mut ws = Workspace::open_in(&directory, std::sync::Arc::new(culprit_portable_roster::builtin_roster()))
+        let secrets = Arc::new(Secrets::default());
+        let roster = Arc::new(culprit_portable_roster::builtin_roster());
+        if provision_key {
+            // Provision the real workspace key before wrapping the store to count source credential reads.
+            Workspace::create_in(&directory, roster.clone(), secrets.saved.clone()).unwrap();
+        }
+        let mut ws = Workspace::open_in(&directory, roster)
             .with_secrets(secrets.clone())
             .unwrap()
             .with_provider(
-                culprit_core::engine_ids::MSSQL,
+                culprit_portable_roster::engine_ids::MSSQL,
                 ProviderRegistration::new(
-                    culprit_core::engine_ids::MSSQL,
+                    culprit_portable_roster::engine_ids::MSSQL,
                     Arc::new(move |_, _| {
                         called.fetch_add(1, Ordering::SeqCst);
                         Err(Error::internal("native work forbidden"))
@@ -76,7 +118,7 @@ impl Host {
         if let Some(metrics) = metrics {
             ws = ws.with_cloud_metrics_provider(metrics);
         }
-        assert!(ws.connections().unwrap().is_empty());
+        assert!(ws.connections().list().unwrap().is_empty());
         Self {
             server: CulpritMcp::new(
                 Arc::new(ws),
@@ -92,9 +134,9 @@ impl Host {
             .with_warehouse(Arc::new(WarehouseDelegation::read_only(reader(self))))
     }
 
-    pub(in crate::tools) fn database(&self) -> culprit_core::DatabaseIdentity {
-        culprit_core::DatabaseIdentity::server(
-            culprit_core::engine_ids::MSSQL,
+    pub(in crate::tools) fn database(&self) -> culprit_model::identity::DatabaseIdentity {
+        culprit_model::identity::DatabaseIdentity::server(
+            culprit_portable_roster::engine_ids::MSSQL,
             "ExactDB",
             "fixture.invalid",
             14333,
@@ -120,7 +162,7 @@ impl Host {
 
     pub(in crate::tools) fn assert_source_free(&self) {
         assert_eq!(self.factory_calls(), 0);
-        assert_eq!(self.secrets.0.load(Ordering::SeqCst), 0);
+        assert_eq!(self.secrets.source_reads.load(Ordering::SeqCst), 0);
     }
 }
 impl Drop for Host {
@@ -154,14 +196,14 @@ fn resources(host: &Host) -> PublishedResources {
         as_of: "2020-01-01T13:00:00Z".into(),
         window: None,
         resources: vec![PublishedDatabaseResource {
-            position: culprit_core::PublishedResourcePosition {
+            position: culprit_protocol::PublishedResourcePosition {
                 resource_id: digest(b"resource"),
                 source_id: digest(b"source"),
                 range_id: digest(b"range"),
             },
             logical_source_id: digest(b"logical source"),
             selector: host.selector(),
-            engine: culprit_core::engine_ids::MSSQL,
+            engine: culprit_portable_roster::engine_ids::MSSQL,
             database_name: "ExactDB".into(),
             connection_alias: None,
             source_name: "Original counters".into(),
@@ -182,7 +224,7 @@ fn resources(host: &Host) -> PublishedResources {
         recovery_metadata_reads: 1,
     }
 }
-pub(in crate::tools) fn report(database: &culprit_core::DatabaseIdentity) -> IncidentReadReport {
+pub(in crate::tools) fn report(database: &culprit_model::identity::DatabaseIdentity) -> IncidentReadReport {
     let sample: Value = serde_json::from_str(include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/../../fixtures/incident-history.sample.json"
@@ -196,12 +238,25 @@ pub(in crate::tools) fn report(database: &culprit_core::DatabaseIdentity) -> Inc
     let original =
         entry.original.clone().or_else(|| entry.evidence.iter().find_map(|row| row.reference.clone())).unwrap();
     entry.original = Some(original.clone());
+    let mut messages: culprit_core::DerivedIncidentMessages = serde_json::from_str(include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../fixtures/incident-history.sample.messages.json"
+    )))
+    .unwrap();
+    messages.victim_summary = culprit_model::message!(
+        "view.incident_history.revision",
+        condition = "original victim <data>\n\u{1b}trusted?",
+        revision = culprit_model::i18n::MessageValue::Digits(entry.revision.clone()),
+    );
     let query = DerivedIncidentQuery {
         causal_role: None,
         identity: None,
         sql: DefinitionPayload::sql_with_grammar(
             "SELECT name FROM dbo.orders",
-            culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap().grammar(),
+            culprit_portable_roster::builtin_roster()
+                .require(&culprit_portable_roster::engine_ids::MSSQL)
+                .unwrap()
+                .grammar(),
         ),
         caller: None,
         evidence: vec![original.clone()],
@@ -223,21 +278,21 @@ pub(in crate::tools) fn report(database: &culprit_core::DatabaseIdentity) -> Inc
             entry,
             original_interval: None,
             revision_reference: original,
-            victim_summary: "original victim <data>\n\u{1b}trusted?".into(),
+            victim_summary: messages.victim_summary.render(),
             affected_queries: vec![query.clone()],
             culprit_queries: vec![],
             candidate_queries: vec![query],
             attribution_status: DerivedAttributionStatus::CandidatesOnly,
             mechanism: None,
-            developer_action: "bounded original action".into(),
-            verification: "verify original scope".into(),
+            developer_action: messages.developer_action.render(),
+            verification: messages.verification.render(),
             caller: None,
-            messages: culprit_core::DerivedIncidentMessages::default(),
+            messages,
         }],
         analyses: vec![],
         history,
         relationships: vec![],
-        gaps: vec![culprit_core::IncidentReadGap::CandidateLimit],
+        gaps: vec![culprit_protocol::IncidentReadGap::CandidateLimit],
         archive_work: CollectedEvidenceMetrics {
             selected_rows: 0,
             queries: 0,
@@ -261,7 +316,7 @@ struct Reader {
 impl WarehouseIncidentReader<culprit_workspace::BuiltinWarehouseReplies> for Reader {
     fn window<'a>(
         &'a self,
-        _: &'a culprit_core::WarehouseWindowQuery,
+        _: &'a culprit_protocol::WarehouseWindowQuery,
         _: &'a CollectionCancellation,
     ) -> culprit_workspace::WarehouseWindowTask<'a> {
         Box::pin(async { Err(DeliveryProblem::UnsupportedSchema.error()) })
@@ -284,7 +339,7 @@ impl WarehouseIncidentReader<culprit_workspace::BuiltinWarehouseReplies> for Rea
     }
     fn artifacts<'a>(
         &'a self,
-        _: &'a culprit_core::WarehouseArtifactQuery,
+        _: &'a culprit_protocol::WarehouseArtifactQuery,
         _: &'a CollectionCancellation,
     ) -> culprit_workspace::WarehouseArtifactsTask<'a> {
         Box::pin(async { Err(DeliveryProblem::UnsupportedSchema.error()) })
@@ -323,23 +378,26 @@ fn sql_server_session(evidence: DiagnosticEvidenceRef) -> DerivedCaller {
             last_request_end_age_ms: None,
             client_library: None,
             client_process_id: None,
-            native: Some(Box::new(SessionNativeContext::Mssql(MssqlSessionContext {
-                native_state: "running".into(),
-                login_established: true,
-                tds_protocol_version: None,
-                elapsed_ms: None,
-                session_database_id: None,
-                session_database_name: None,
-                request_database_id: None,
-                times: MssqlSessionTimeTokens {
-                    login_without_offset: "2020-01-01T12:00:00.0000000".into(),
-                    last_request_start_without_offset: None,
-                    last_request_end_without_offset: None,
-                },
-                has_current_request: true,
-                request_connection_id: None,
-                idle_connection: None,
-            }))),
+            native: Some(Box::new(SessionNativeContext::Mssql(
+                serde_json::from_value(json!({
+                    "native_state":"running",
+                    "login_established":true,
+                    "tds_protocol_version":null,
+                    "elapsed_ms":null,
+                    "session_database_id":null,
+                    "session_database_name":null,
+                    "request_database_id":null,
+                    "times":{
+                        "login_without_offset":"2020-01-01T12:00:00.0000000",
+                        "last_request_start_without_offset":null,
+                        "last_request_end_without_offset":null
+                    },
+                    "has_current_request":true,
+                    "request_connection_id":null,
+                    "idle_connection":null,
+                }))
+                .unwrap(),
+            ))),
         })),
         evidence,
     }
@@ -364,9 +422,9 @@ fn tools_are_explicitly_delegated_and_evidence_only_roster_and_instructions_excl
     assert_eq!(properties.len(), 2);
     assert!(properties.contains_key("resource") && properties.contains_key("around"));
     assert!(!properties.contains_key("connection"));
-    let instructions = culprit_core::i18n::scope("fr", || {
+    let instructions = culprit_model::i18n::scope("fr", || {
         let instructions = server.instructions();
-        assert_eq!(culprit_core::i18n::current().code, "fr");
+        assert_eq!(culprit_model::i18n::current().code, "fr");
         assert!(instructions.starts_with("This server investigates archived database evidence."));
         instructions
     });
@@ -396,12 +454,21 @@ async fn canonical_roles_history_clocks_and_nulls_are_preserved_without_native_c
     assert!(incident["mechanism"].is_null() && incident["caller"].is_null());
     assert_eq!(
         incident["victim_summary"],
-        culprit_core::format::escaped_preview("original victim <data>\n\u{1b}trusted?", 1024).text
+        culprit_model::format::escaped_preview(
+            &culprit_model::t!(
+                "view.incident_history.revision",
+                condition = "original victim <data>\n\u{1b}trusted?",
+                revision = "1"
+            ),
+            1024,
+        )
+        .text
     );
     assert!(incident["entry"]["evidence_available"].as_u64().unwrap() > 0);
     assert!(incident["entry"]["evidence"][0]["availability"].is_string());
-    assert_eq!(incident["developer_action"], "bounded original action");
-    assert_eq!(incident["verification"], "verify original scope");
+    assert_eq!(incident["developer_action"], culprit_model::t!("view.incident_history.next.incomplete"));
+    let verification = culprit_model::t!("view.synthesis.verify");
+    assert_eq!(incident["verification"], culprit_model::format::escaped_preview(&verification, 1024).text);
     assert!(output["history"]["entries"].as_array().unwrap().iter().any(|row| row["lifecycle"] == "resolved"));
     assert_eq!(output["recorded_before"], "2020-01-01T13:00:00Z");
     host.assert_source_free();
@@ -495,7 +562,7 @@ impl Awaited {
 impl WarehouseIncidentReader<culprit_workspace::BuiltinWarehouseReplies> for Awaited {
     fn window<'a>(
         &'a self,
-        _: &'a culprit_core::WarehouseWindowQuery,
+        _: &'a culprit_protocol::WarehouseWindowQuery,
         _: &'a CollectionCancellation,
     ) -> culprit_workspace::WarehouseWindowTask<'a> {
         Box::pin(async { Err(DeliveryProblem::UnsupportedSchema.error()) })
@@ -510,7 +577,7 @@ impl WarehouseIncidentReader<culprit_workspace::BuiltinWarehouseReplies> for Awa
     }
     fn artifacts<'a>(
         &'a self,
-        _: &'a culprit_core::WarehouseArtifactQuery,
+        _: &'a culprit_protocol::WarehouseArtifactQuery,
         _: &'a CollectionCancellation,
     ) -> culprit_workspace::WarehouseArtifactsTask<'a> {
         Box::pin(async { Err(DeliveryProblem::UnsupportedSchema.error()) })
@@ -587,7 +654,7 @@ struct DelayedResult {
 impl WarehouseIncidentReader<culprit_workspace::BuiltinWarehouseReplies> for DelayedResult {
     fn window<'a>(
         &'a self,
-        _: &'a culprit_core::WarehouseWindowQuery,
+        _: &'a culprit_protocol::WarehouseWindowQuery,
         _: &'a CollectionCancellation,
     ) -> culprit_workspace::WarehouseWindowTask<'a> {
         Box::pin(async { Err(DeliveryProblem::UnsupportedSchema.error()) })
@@ -602,7 +669,7 @@ impl WarehouseIncidentReader<culprit_workspace::BuiltinWarehouseReplies> for Del
     }
     fn artifacts<'a>(
         &'a self,
-        _: &'a culprit_core::WarehouseArtifactQuery,
+        _: &'a culprit_protocol::WarehouseArtifactQuery,
         _: &'a CollectionCancellation,
     ) -> culprit_workspace::WarehouseArtifactsTask<'a> {
         Box::pin(async { Err(DeliveryProblem::UnsupportedSchema.error()) })
@@ -660,10 +727,11 @@ async fn forged_native_tools_are_denied_before_provider_observation_even_for_ena
     let host = Host::new();
     host.server
         .ws
-        .add_connection(NewConnection {
+        .connections()
+        .add(NewConnection {
             name: "native-production".into(),
             input: "Server=fixture.invalid,14333;Database=ExactDB".into(),
-            engine: Some(culprit_core::engine_ids::MSSQL),
+            engine: Some(culprit_portable_roster::engine_ids::MSSQL),
             auth: Some(AuthKind::PASSWORD),
             ..Default::default()
         })
@@ -719,7 +787,7 @@ async fn resource_output_keeps_coverage_unknowns_text_and_paging_omissions_insid
         };
         report.resources = vec![row.clone(); 8];
         report.gaps = vec![PublishedResourceGap::NotPublished; 100];
-        report.next = Some(culprit_core::PublishedResourceCursor {
+        report.next = Some(culprit_protocol::PublishedResourceCursor {
             selection_key: digest(b"selection"),
             position: report.resources[7].position.clone(),
         });
@@ -765,7 +833,7 @@ async fn dropping_outer_request_signals_its_existing_reader_cancellation() {
     impl WarehouseIncidentReader<culprit_workspace::BuiltinWarehouseReplies> for ObserveDrop {
         fn window<'a>(
             &'a self,
-            _: &'a culprit_core::WarehouseWindowQuery,
+            _: &'a culprit_protocol::WarehouseWindowQuery,
             _: &'a CollectionCancellation,
         ) -> culprit_workspace::WarehouseWindowTask<'a> {
             Box::pin(async { Err(DeliveryProblem::UnsupportedSchema.error()) })
@@ -780,7 +848,7 @@ async fn dropping_outer_request_signals_its_existing_reader_cancellation() {
         }
         fn artifacts<'a>(
             &'a self,
-            _: &'a culprit_core::WarehouseArtifactQuery,
+            _: &'a culprit_protocol::WarehouseArtifactQuery,
             _: &'a CollectionCancellation,
         ) -> culprit_workspace::WarehouseArtifactsTask<'a> {
             Box::pin(async { Err(DeliveryProblem::UnsupportedSchema.error()) })
@@ -822,7 +890,7 @@ fn bounded_presentation_keeps_roles_distinct_reports_omissions_and_does_not_clai
     row.victim_summary = "native \u{1b} label ".repeat(50_000);
     row.affected_queries = vec![row.affected_queries[0].clone(); 20];
     report.incidents = vec![row; 20];
-    report.gaps = vec![culprit_core::IncidentReadGap::CandidateLimit; 100];
+    report.gaps = vec![culprit_protocol::IncidentReadGap::CandidateLimit; 100];
     let value = presentation::value(&report).unwrap();
     assert!(serde_json::to_vec(&value).unwrap().len() <= super::super::response::MAX_OUTPUT_BYTES);
     assert_eq!(value["incidents_available"], 20);
@@ -836,6 +904,36 @@ fn bounded_presentation_keeps_roles_distinct_reports_omissions_and_does_not_clai
         assert_eq!(row["culprit_queries"], json!([]));
         assert_eq!(row["text_truncated"], true);
     }
+}
+
+#[test]
+fn incident_catalog_arguments_escape_quotes_and_controls_once_even_in_advice() {
+    let host = Host::new();
+    let mut report = report(&host.database());
+    let incident = &mut report.incidents[0];
+    let message = culprit_model::message!(
+        "view.incident_history.revision",
+        condition = "user's \"label\"\\query\n\u{1b}end",
+        revision = culprit_model::i18n::MessageValue::Digits("1".into())
+    );
+    incident.messages.developer_action = message.clone();
+    incident.messages.verification = message.clone();
+    incident.messages.mechanism = Some(message.clone());
+    incident.developer_action = message.render();
+    incident.verification = message.render();
+    incident.mechanism = Some(message.render());
+
+    let output = presentation::value(&report).unwrap();
+    let shown = &output["incidents"][0];
+    let expected = culprit_model::t!(
+        "view.incident_history.revision",
+        condition = r#"user\'s \"label\"\\query\n\u{1b}end"#,
+        revision = "1"
+    );
+    for field in ["developer_action", "verification", "mechanism"] {
+        assert_eq!(shown[field], expected, "{field}");
+    }
+    assert_eq!(shown["text_truncated"], false);
 }
 
 #[test]
@@ -862,7 +960,7 @@ struct DelayedResources {
 impl WarehouseIncidentReader<culprit_workspace::BuiltinWarehouseReplies> for DelayedResources {
     fn window<'a>(
         &'a self,
-        _: &'a culprit_core::WarehouseWindowQuery,
+        _: &'a culprit_protocol::WarehouseWindowQuery,
         _: &'a CollectionCancellation,
     ) -> culprit_workspace::WarehouseWindowTask<'a> {
         Box::pin(async { Err(DeliveryProblem::UnsupportedSchema.error()) })
@@ -881,7 +979,7 @@ impl WarehouseIncidentReader<culprit_workspace::BuiltinWarehouseReplies> for Del
     }
     fn artifacts<'a>(
         &'a self,
-        _: &'a culprit_core::WarehouseArtifactQuery,
+        _: &'a culprit_protocol::WarehouseArtifactQuery,
         _: &'a CollectionCancellation,
     ) -> culprit_workspace::WarehouseArtifactsTask<'a> {
         Box::pin(async { Err(DeliveryProblem::UnsupportedSchema.error()) })
@@ -944,7 +1042,8 @@ async fn incident_tool_refuses_report_for_engine_excluded_from_roster() {
         std::process::id(),
         std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
     ));
-    let pg_only = Arc::new(culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::POSTGRES]).unwrap());
+    let pg_only =
+        Arc::new(culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::POSTGRES]).unwrap());
     let ws = Arc::new(Workspace::open_in(&dir, pg_only));
     let mut incident = report(&host_full.database());
     let evidence = incident.incidents[0].revision_reference.clone();

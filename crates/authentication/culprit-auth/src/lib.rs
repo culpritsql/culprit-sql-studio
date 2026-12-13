@@ -147,7 +147,7 @@ pub fn command_failure_status(status: std::process::ExitStatus) -> culprit_model
     match status.code() {
         Some(code) => culprit_model::message!(
             "engine.credentials.command_exit",
-            code = culprit_model::format::digits(code.to_string())
+            code = culprit_model::i18n::MessageValue::Digits(code.to_string())
         ),
         None => culprit_model::message!("engine.credentials.command_terminated"),
     }

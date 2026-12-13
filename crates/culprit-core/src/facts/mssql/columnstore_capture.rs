@@ -1,10 +1,14 @@
 use crate::{
-    Result,
     read_adapter::{BoundFrozenReader, FrozenObservation, FrozenSource},
     telemetry::*,
 };
+use culprit_model::error::Result;
+use culprit_model::{error_detail::CollectionStop, time::SourceContinuity};
 use culprit_mssql::columnstore_rowgroups::ColumnstoreFrame;
+use culprit_mssql::columnstore_rowgroups::SOURCE as MSSQL_COLUMNSTORE_ROWGROUPS_SOURCE;
 use culprit_mssql::row::invalid_data;
+use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_mssql_portable::reports::columnstore::MssqlColumnstoreTarget;
 
 pub fn columnstore_target(request: &CollectionRequest) -> Result<&MssqlColumnstoreTarget> {
     let super::MssqlFact::ColumnstoreRowgroupsSelection(target) =

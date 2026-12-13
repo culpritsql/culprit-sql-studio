@@ -1,5 +1,10 @@
 use super::*;
 use crate::collector::fleet::FleetCaptureOutcome;
+use culprit_model::{CaptureIdentity, error_detail::CollectionStop};
+use culprit_protocol::{
+    CollectionBudget, CollectionStatus, CollectionSubject, EXPORT_FORMAT_VERSION, ReferenceCoverage, SourceWorkState,
+    collector_fleet::{IntervalDiscoveryPage, IntervalDiscoveryRequest},
+};
 use culprit_read::cancellation::CollectionCancellation;
 use std::sync::atomic::AtomicU32;
 

@@ -3,19 +3,37 @@
 //! bad estimates vs legitimate volume, concurrent modest reservations + workload-group governance,
 //! PVS/ADR retention vs tempdb data/log capacity vs XTP metadata memory vs shared PFS/GAM/SGAM,
 //! missing task generations, request reuse, and recovery before enrichment.
+
+use culprit_mssql::request_work::{memory::ExecutionGrantState, task_space::TaskRequestState};
+
 use super::*;
+use crate::capture_fixtures::{
+    cleanup::{CleanupCase, cleanup_evidence},
+    page_waits::shared_page_wait_evidence_cases,
+    request_memory::{
+        maintenance_memory_evidence_cases, request_memory_evidence_cases, reservation_demand_evidence_cases,
+    },
+    storage::{StorageCase, storage_evidence},
+    tempdb_metadata_memory::{TempdbMetadataMemoryCase, tempdb_metadata_memory_evidence},
+    temporary_resources::{temporary_resource_basis, temporary_resource_result},
+};
 use culprit_core::evidence::EvidenceCapture;
 use culprit_core::evidence::NativeProjection;
-use culprit_core::telemetry::MssqlQuestion;
-use culprit_core::{
-    SourceOutcome, SourceState, TaskAllocationActivity, collected_analysis::EvidenceGapReason, source_id,
-};
+use culprit_core::source_id;
 use culprit_evidence::original_projection::OriginalProjection;
-use test_support::{
-    CleanupCase, StorageCase, TempdbMetadataMemoryCase, cleanup_evidence, maintenance_memory_evidence_cases,
-    request_memory_evidence_cases, reservation_demand_evidence_cases, shared_page_wait_evidence_cases,
-    storage_evidence, tempdb_metadata_memory_evidence, temporary_resource_basis, temporary_resource_result,
+use culprit_model::coverage::{SourceOutcome, SourceState};
+use culprit_model::plan::digest;
+use culprit_model::{
+    coverage::StateSourceCoverage,
+    derived_diagnosis::DerivedAttributionStatus,
+    plan::{DefinitionPayload, PayloadUnavailable},
+    t,
+    time::SourceContinuity,
 };
+use culprit_mssql_portable::capture::MssqlQuestion;
+use culprit_mssql_portable::reports::task_space::TaskAllocationActivity;
+use culprit_protocol::EvidenceGapReason;
+use culprit_protocol::{DiagnosticEvidenceRef, SourcePartition, SourceReadHeader};
 
 fn reference(capture: &EvidenceCapture, position: usize) -> DiagnosticEvidenceRef {
     capture.verified_original().unwrap().reference(position).unwrap()
@@ -108,7 +126,7 @@ async fn synthesize_tempdb_followup(case: TaskFollowupCase, seq: u64) -> Derived
                 task.internal_deallocated_pages = Some("0".into());
                 task.request.as_mut().unwrap().statement = DefinitionPayload::sql_with_grammar(
                     "SELECT customer_id, SUM(total) FROM dbo.orders GROUP BY customer_id ORDER BY SUM(total) DESC",
-                    crate::fixture_admission::fixture_engine(culprit_core::engine_ids::MSSQL).grammar(),
+                    crate::fixture_admission::fixture_engine(culprit_portable_roster::engine_ids::MSSQL).grammar(),
                 );
             }
             TaskFollowupCase::UserTempObjectsLaterWaitfor => {
@@ -119,7 +137,7 @@ async fn synthesize_tempdb_followup(case: TaskFollowupCase, seq: u64) -> Derived
                 // Current SQL is a later WAITFOR DELAY statement in the batch after earlier #temp allocation.
                 task.request.as_mut().unwrap().statement = DefinitionPayload::sql_with_grammar(
                     "WAITFOR DELAY '00:00:10'",
-                    crate::fixture_admission::fixture_engine(culprit_core::engine_ids::MSSQL).grammar(),
+                    crate::fixture_admission::fixture_engine(culprit_portable_roster::engine_ids::MSSQL).grammar(),
                 );
             }
             TaskFollowupCase::MixedAllocations => {
@@ -289,7 +307,7 @@ async fn internal_sort_hash_user_temp_later_waitfor_and_unchecked_task_generatio
     assert!(text.contains("WAITFOR"));
     assert!(wf_inc.mechanism.as_deref().unwrap().contains(&t!("view.task_space.activity.user")));
     assert!(wf_inc.mechanism.as_deref().unwrap().contains(&t!("view.task_space.context.checked")));
-    assert!(wf_inc.entry.reasons.contains(&t!("view.task_space.limit.context")));
+    assert!(wf_inc.entry.reasons.iter().any(|text| text.as_str() == t!("view.task_space.limit.context")));
 
     let mixed = synthesize_tempdb_followup(TaskFollowupCase::MixedAllocations, 8_910_020).await;
     let [mx_inc] = mixed.incidents.as_slice() else { panic!() };
@@ -328,7 +346,7 @@ async fn internal_sort_hash_user_temp_later_waitfor_and_unchecked_task_generatio
         assert!(incident.culprit_queries.is_empty() && incident.candidate_queries.is_empty(), "{case:?}");
         assert_eq!(incident.attribution_status, DerivedAttributionStatus::Unestablished, "{case:?}");
         assert!(incident.mechanism.as_deref().unwrap().contains(&expected_text), "{case:?}");
-        assert!(incident.entry.reasons.contains(&expected_limit), "{case:?}");
+        assert!(incident.entry.reasons.iter().any(|text| text.as_str() == expected_limit), "{case:?}");
     }
 }
 
@@ -362,20 +380,28 @@ async fn concurrent_modest_reservations_workload_group_tempdb_governance_and_mai
         let explanation = explanations::mssql::request_memory(
             &orig,
             waiter_pos,
-            roster.require(&culprit_core::engine_ids::MSSQL).unwrap(),
+            roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap(),
             &roster,
         )
         .unwrap();
         if idx == 0 {
             assert_eq!(explanation.candidates.len(), 1);
             assert!(
-                explanation.action.as_deref().unwrap().contains(&t!("view.request_memory.demand.larger_investigation"))
+                explanation
+                    .action
+                    .as_ref()
+                    .map(|message| message.render())
+                    .as_deref()
+                    .unwrap()
+                    .contains(&t!("view.request_memory.demand.larger_investigation"))
             );
         } else {
             assert_eq!(explanation.candidates.len(), 3, "all three concurrent modest consumers remain candidates");
             assert!(
                 explanation
                     .action
+                    .as_ref()
+                    .map(|message| message.render())
                     .as_deref()
                     .unwrap()
                     .contains(&t!("view.request_memory.demand.several_investigation"))
@@ -416,11 +442,27 @@ async fn concurrent_modest_reservations_workload_group_tempdb_governance_and_mai
         })
         .unwrap();
     let roster = culprit_portable_roster::builtin_roster();
-    let owner = roster.require(&culprit_core::engine_ids::MSSQL).unwrap();
+    let owner = roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap();
     let gov_exp = explanations::mssql::request_memory(&gov_orig, gov_waiter, owner, &roster).unwrap();
-    assert!(gov_exp.mechanism.as_deref().unwrap().contains(&t!("view.request_memory.tempdb.violations", count = "3")));
-    assert!(gov_exp.action.as_deref().unwrap().contains(&t!("view.request_memory.tempdb.investigation")));
-    assert!(gov_exp.limitations.contains(&t!("view.request_memory.tempdb.limit")));
+    assert!(
+        gov_exp
+            .mechanism
+            .as_ref()
+            .map(|message| message.render())
+            .as_deref()
+            .unwrap()
+            .contains(&t!("view.request_memory.tempdb.violations", count = "3"))
+    );
+    assert!(
+        gov_exp
+            .action
+            .as_ref()
+            .map(|message| message.render())
+            .as_deref()
+            .unwrap()
+            .contains(&t!("view.request_memory.tempdb.investigation"))
+    );
+    assert!(gov_exp.limitations.contains(&culprit_model::message!("view.request_memory.tempdb.limit")));
 
     // Maintenance index rebuild reservation vs application waiter stays distinct.
     let (maint_source, maint_rows) = maintenance_memory_evidence_cases().remove(0);
@@ -507,7 +549,7 @@ async fn tempdb_data_vs_log_xtp_metadata_memory_adr_pvs_and_shared_allocation_ma
     let pvs_entry =
         pvs.report.entries.iter().find(|e| e.reference.source == source_id::PERSISTENT_VERSION_STORE).unwrap();
     assert!(pvs_entry.explanation.contains(&t!("view.cleanup.pvs.off_row")));
-    assert!(pvs.report.limitations.contains(&t!("view.cleanup.limit.ownership")));
+    assert!(pvs.report.limitations.iter().any(|text| text.as_str() == t!("view.cleanup.limit.ownership")));
 
     // Shared tempdb PFS/GAM/SGAM page waits keep the waiting request in its application database without last-leaf advice.
     let (shared_source, shared_rows) = shared_page_wait_evidence_cases().remove(0);
@@ -521,7 +563,8 @@ async fn tempdb_data_vs_log_xtp_metadata_memory_adr_pvs_and_shared_allocation_ma
     )
     .await;
     let shared_orig = shared_cap.verified_original().unwrap();
-    let page_exp = explanations::original_observation(&shared_orig, 0).unwrap();
+    let page_exp =
+        explanations::original_observation_in(&shared_orig, 0, crate::fixture_admission::fixture_roster()).unwrap();
     assert!(page_exp.culprits.is_empty());
     let page_view =
         crate::collected_resources::page_waits_in(&shared_cap, None, &culprit_portable_roster::builtin_roster())
@@ -581,7 +624,7 @@ async fn tempdb_data_vs_log_xtp_metadata_memory_adr_pvs_and_shared_allocation_ma
     assert!(bad_rules.contains("spill") && bad_rules.contains("misestimate"));
     assert!(legit_rules.contains("spill") && !legit_rules.contains("misestimate"));
     let _ = SourceOutcome {
-        source: culprit_core::coverage::SourceId::parse(source_id::TASK_SPACE).expect("a valid source identifier"),
+        source: culprit_model::SourceId::parse(source_id::TASK_SPACE).expect("a valid source identifier"),
         state: SourceState::Collected,
         reason: None,
     };

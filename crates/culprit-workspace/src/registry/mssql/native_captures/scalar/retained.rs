@@ -1,5 +1,12 @@
 //! Match one native plan incarnation and refuse any substitute payload or runtime evidence.
+
+use culprit_mssql::plan_cache::runtime::CachedStatementContext;
+
+use culprit_mssql_portable::reports::statements::CachedStatementIdentity;
+
 use super::*;
+use culprit_model::Severity;
+use culprit_portable_roster::BuiltinPlan as Plan;
 mod source_parameters;
 
 pub(super) struct Original {
@@ -7,7 +14,7 @@ pub(super) struct Original {
     pub(super) capture: Captured,
     pub(super) position: usize,
     statement: CachedStatementIdentity,
-    original_parameter_context: Box<culprit_core::plan_facts::PlanParameterContext>,
+    original_parameter_context: Box<culprit_model::plan::facts::PlanParameterContext>,
     original_lookup_insights: Vec<culprit_plans::insights::PlanInsight>,
     cancellation: CollectionCancellation,
 }
@@ -159,7 +166,7 @@ fn explain(capture: &Captured, position: usize, statement: &CachedStatementIdent
     };
     assert_eq!(definition.context.identity.key().unwrap(), statement.key().unwrap());
     if definition.parameter_context_proof.is_none() {
-        culprit_core::evidence::test_support::scalar_plan_diagnostics::report(source, definition);
+        crate::capture_fixtures::scalar_plan_diagnostics::report(source, definition);
     }
     assert!(definition.parameter_context_proof.is_some());
     let plan = culprit_core::analysis::mssql_plan_capture::parse_retained_definition(definition, source).unwrap();

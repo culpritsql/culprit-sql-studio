@@ -1,7 +1,10 @@
 //! Bind catalog configuration observations to the owner's pure configuration interpreter.
+
 use super::table_catalog::MssqlCatalogEvidence;
-use crate::{IndexConfigurationReport, SnapshotDraft as Snapshot, SourceOutcome, source_id, telemetry::*};
+use crate::{IndexConfigurationReport, SnapshotDraft as Snapshot, telemetry::*};
+use culprit_model::coverage::SourceOutcome;
 use culprit_model::{Result, locate_error};
+use culprit_mssql::catalog::indexes::MssqlIndexConfiguration;
 use culprit_mssql::catalog::indexes::configuration_report::{
     self as owner, IndexConfigurationPresentation, invalid, unavailable_presentation,
 };
@@ -36,7 +39,7 @@ pub fn explain_snapshot(snapshot: &Snapshot, dataset: SnapshotDataset) -> Result
     if configurations.is_empty() {
         return Ok(None);
     }
-    if snapshot.server.engine != crate::engine_ids::MSSQL
+    if snapshot.server.engine != culprit_portable_roster::engine_ids::MSSQL
         || !super::source_coverage::consistent_source(source, configurations.iter().map(|_| expected_source))
     {
         return Err(locate_error!(invalid()));
@@ -71,7 +74,7 @@ fn selected(
 ) -> Result<IndexConfigurationReport> {
     let source_id = source_name(dataset)?;
     let source = snapshot.sources.iter().find(|source| source.source == source_id);
-    if snapshot.server.engine != crate::engine_ids::MSSQL
+    if snapshot.server.engine != culprit_portable_roster::engine_ids::MSSQL
         || !super::source_coverage::consistent_source(source, [source_id])
     {
         return Err(locate_error!(invalid()));
@@ -130,7 +133,7 @@ pub fn explain_recorded(original: &RecordedOperationalRead) -> Result<IndexConfi
     }
 }
 
-pub fn unavailable(reason: &crate::i18n::Message) -> IndexConfigurationReport {
+pub fn unavailable(reason: &culprit_model::i18n::Message) -> IndexConfigurationReport {
     into_report(None, unavailable_presentation(reason))
 }
 
@@ -167,8 +170,8 @@ fn into_report(
 
 fn source_name(dataset: SnapshotDataset) -> Result<&'static str> {
     match dataset {
-        SnapshotDataset::Tables => Ok(source_id::TABLES),
-        SnapshotDataset::Indexes => Ok(source_id::INDEXES),
+        SnapshotDataset::Tables => Ok(culprit_model::coverage::sources::TABLES),
+        SnapshotDataset::Indexes => Ok(culprit_model::coverage::sources::INDEXES),
         _ => Err(locate_error!(invalid())),
     }
 }

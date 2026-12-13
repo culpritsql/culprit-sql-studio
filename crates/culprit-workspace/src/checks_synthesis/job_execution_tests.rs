@@ -1,10 +1,25 @@
 //! Existing canonical corpus/proof owners exercise job interpretation without a live provider or a second decoder.
+
+use culprit_postgres_knowledge::timescale::jobs::evidence::TIMESCALE_JOB_RUNS_SOURCE;
+
 use super::*;
 use crate::collected_evidence::RetainedEvidenceFixture as Fixture;
 use culprit_core::SnapshotDraft;
 use culprit_core::evidence::EvidenceCapture;
-use culprit_core::evidence::test_support;
-use culprit_core::evidence::test_support::JobExecutionCase as Case;
+use culprit_model::plan::digest;
+use culprit_model::{
+    ActivityScopeBasis, JobExecutionLabelOrigin, JobExecutionStatus,
+    coverage::SourceState,
+    derived_diagnosis::{DerivedAttributionStatus, DerivedDisplayContext, DerivedOutputCoverage},
+    events::EventKind,
+    plan::ActivityClient,
+    reports::jobs::JobExecutionPlacement,
+};
+use culprit_protocol::{
+    ActivityWaitOwner, NativeRecordIdentity, TelemetryStream, derived_diagnosis::DerivedChangeEvaluation,
+};
+
+use crate::capture_fixtures::job_executions::JobExecutionCase as Case;
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_mssql::agent_jobs::ReportedMssqlAgentStep;
 fn policy() -> ChecksSynthesizer {
@@ -19,7 +34,7 @@ fn display() -> DerivedDisplayContext {
     DerivedDisplayContext { connection_alias: "Explicit job alias".into(), environment: None, database_name: None }
 }
 async fn read_case(case: Case) -> EvidenceCapture {
-    let (source, records) = test_support::job_execution_evidence(case);
+    let (source, records) = crate::capture_fixtures::job_executions::job_execution_evidence(case);
     let fixture = Fixture::with_collector_bounds_and_sequence(
         source,
         records,
@@ -138,7 +153,9 @@ async fn duplicate_run_identity_is_withheld_before_display_cap_and_errors_only_n
     let report = culprit_core::analysis::jobs::explain_bounded(
         &read,
         1,
-        culprit_core::EngineAccess::admitted(roster.require(&original.source().target.engine()).unwrap()),
+        culprit_model::engine_access::EngineAccess::admitted(
+            roster.require(&original.source().target.engine()).unwrap(),
+        ),
         &roster,
     )
     .unwrap();
@@ -180,9 +197,9 @@ async fn denied_zero_and_partial_native_scope_keep_a_job_assessment_and_original
 #[tokio::test]
 async fn utc_and_unplaced_job_originals_seal_gold_with_zero_native_work_through_the_existing_writer() {
     use crate::collector::{analytical::test_support::LocalCaptureFixture, synthesis::SynthesisRequest};
-    use culprit_core::limits::OperationGuard;
+    use culprit_model::limits::OperationGuard;
     for case in [Case::TimescaleFailed, Case::AgentSummaryAndRetries] {
-        let (source, rows) = test_support::job_execution_evidence(case);
+        let (source, rows) = crate::capture_fixtures::job_executions::job_execution_evidence(case);
         let mut fixture = Box::pin(LocalCaptureFixture::snapshot(source, rows)).await;
         let primary = fixture.original_reference();
         let guard = OperationGuard::new(std::time::Duration::from_secs(10)).unwrap();
@@ -229,7 +246,7 @@ async fn saved_scan_timeline_requires_the_same_original_namespace_and_preserves_
     assert_eq!(expected.len(), 1);
     let id = snapshot.server.engine.clone();
     let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&id)).unwrap();
-    let access = culprit_core::EngineAccess::admitted(roster.require(&id).unwrap());
+    let access = culprit_model::engine_access::EngineAccess::admitted(roster.require(&id).unwrap());
     let actual = culprit_core::analysis::history_diff::diff_in(None, &snapshot, vec![], access);
     assert!(actual.iter().any(|event| event == &expected[0]));
     let mut foreign = snapshot.clone();
@@ -249,7 +266,7 @@ async fn saved_scan_timeline_requires_the_same_original_namespace_and_preserves_
             .unwrap()
             .unwrap()
             .limitations
-            .contains(&culprit_core::t!("view.observations.limit.namespace"))
+            .contains(&culprit_model::t!("view.observations.limit.namespace"))
     );
     assert_eq!(serde_json::to_value(unknown.jobs_fact()).unwrap(), original_scope);
     let shared = read_case(Case::AgentSummaryAndRetries).await;
@@ -260,7 +277,7 @@ async fn saved_scan_timeline_requires_the_same_original_namespace_and_preserves_
 
 #[tokio::test]
 async fn missing_retained_history_body_does_not_become_zero_jobs_or_complete_native_history() {
-    let (source, records) = test_support::job_execution_evidence(Case::TimescaleFailed);
+    let (source, records) = crate::capture_fixtures::job_executions::job_execution_evidence(Case::TimescaleFailed);
     let index = records
         .iter()
         .position(|row| {
@@ -355,7 +372,8 @@ async fn source_qualified_agent_active_windows_publish_bounded_utc_changes_and_w
 #[tokio::test]
 async fn sql_agent_tsql_step_caller_correlates_blocking_query_without_blaming_unrelated_concurrent_job_or_agent_session_id()
  {
-    let (source, mut records) = test_support::blocking_evidence(test_support::BlockingCase::Matched);
+    let (source, mut records) =
+        crate::capture_fixtures::blocking::blocking_evidence(crate::capture_fixtures::blocking::BlockingCase::Matched);
     for record in &mut records {
         if let TelemetryRecord::Activity(point) = record
             && point.key.session.id == "43"
@@ -372,7 +390,7 @@ async fn sql_agent_tsql_step_caller_correlates_blocking_query_without_blaming_un
     let blocking_fixture = Fixture::new(source, records).await;
     let blocking_capture = blocking_fixture.read_families(&[EvidenceFamily::ActivityObservations]).await;
     let original = blocking_capture.verified_original().unwrap();
-    let explanation = explanations::blocking(&original).unwrap();
+    let explanation = explanations::blocking_in(&original, crate::fixture_admission::fixture_roster()).unwrap();
     assert_eq!(explanation.attribution_status(), DerivedAttributionStatus::Established);
     assert_eq!(explanation.culprits.len(), 1);
     let culprit = &explanation.culprits[0];

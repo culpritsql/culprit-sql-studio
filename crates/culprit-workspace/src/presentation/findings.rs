@@ -1,8 +1,9 @@
 //! Keep the admitted finding order and mask fields before a client formats them.
 
-use culprit_core::{
-    CatalogObjectRef, Category, Finding, FindingFacts, Fix, Impact, Metric, QueryRef, Report, Severity, Subject,
-    SubjectKind,
+use culprit_core::{Finding, FindingFacts, Report};
+use culprit_model::{
+    Fix, Metric, Severity,
+    finding::{CatalogObjectRef, Category, Impact, QueryRef, Subject, SubjectKind},
 };
 use culprit_model::{SensitiveKind, disclosure::SqlDisclosure};
 
@@ -22,7 +23,7 @@ pub enum FixSql {
     Unproven,
 }
 
-pub fn project(finding: &mut Finding, policy: SqlDisclosure, fix_sql: FixSql) -> culprit_core::Result<()> {
+pub fn project(finding: &mut Finding, policy: SqlDisclosure, fix_sql: FixSql) -> culprit_model::error::Result<()> {
     project_with(finding, policy, fix_sql, &IdentityMasker::unstamped())
 }
 
@@ -31,7 +32,7 @@ pub fn project_with(
     policy: SqlDisclosure,
     fix_sql: FixSql,
     masker: &IdentityMasker<'_>,
-) -> culprit_core::Result<()> {
+) -> culprit_model::error::Result<()> {
     let projected_id = mask_finding_id(finding, policy, masker);
     let Finding { base } = finding;
     let culprit_model::finding::Finding {
@@ -254,18 +255,19 @@ fn mask_catalog_ref(reference: &mut CatalogObjectRef, masker: &IdentityMasker<'_
 mod tests {
     use super::{FixSql, project_with};
     use crate::presentation::mask::IdentityMasker;
-    use culprit_core::{
-        Actionability, Category, Confidence, Finding, FindingFacts, Fix, Impact, Metric, Severity, Subject,
-        SubjectKind, Unit, VerificationBasis,
-    };
+    use culprit_core::{Finding, FindingFacts};
     use culprit_model::disclosure::SqlDisclosure;
     use culprit_model::i18n::{Message, MessageValue};
     use culprit_model::{CheckId, FindingId};
+    use culprit_model::{
+        Fix, Metric, Severity, Unit,
+        finding::{Actionability, Category, Confidence, Impact, Subject, SubjectKind, VerificationBasis},
+    };
 
     #[test]
     fn tampered_orphaned_recorded_messages_are_cleared_on_projection_r44b_h9() {
         let roster = culprit_portable_roster::builtin_roster();
-        let engine = roster.require(&culprit_core::engine_ids::POSTGRES).unwrap();
+        let engine = roster.require(&culprit_portable_roster::engine_ids::POSTGRES).unwrap();
         let policy = SqlDisclosure::redacted(engine);
         let masker = IdentityMasker::unstamped();
 
@@ -358,7 +360,7 @@ mod tests {
         use culprit_model::LocalizedText;
 
         let roster = culprit_portable_roster::builtin_roster();
-        let engine = roster.require(&culprit_core::engine_ids::POSTGRES).unwrap();
+        let engine = roster.require(&culprit_portable_roster::engine_ids::POSTGRES).unwrap();
         let policy = SqlDisclosure::redacted(engine);
         let masker = IdentityMasker::unstamped();
 

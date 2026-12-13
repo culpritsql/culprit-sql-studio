@@ -1,8 +1,15 @@
 //! Authenticated warehouse handles feed the unchanged pure owner; second points never replace first actor context.
+
+use culprit_postgres_knowledge::transaction_metadata::TransactionMetadataWait;
+
 use super::*;
+use crate::capture_fixtures::transaction_metadata::continuation::{
+    TransactionMetadataContinuationCase as Continued, TransactionMetadataObservation as Observation,
+};
 use culprit_core::evidence::EvidenceCapture;
-use culprit_core::telemetry::PostgresQuestion;
-use test_support::{TransactionMetadataContinuationCase as Continued, TransactionMetadataObservation as Observation};
+use culprit_model::{coverage::StateSourceCoverage, derived_diagnosis::DerivedAttributionStatus};
+use culprit_postgres_portable::capture::PostgresQuestion;
+use culprit_protocol::{DiagnosticLifecycle, collector_fleet::ActivityPolicy, derived_diagnosis::MAX_DERIVED_QUERIES};
 struct Captures {
     basis: EvidenceCapture,
     first: EvidenceCapture,
@@ -23,8 +30,11 @@ async fn captures(case: Continued, sequence: u64) -> Captures {
     } else {
         TransactionMetadataWait::Subtransaction
     };
-    let next =
-        test_support::transaction_metadata_original_at(mechanism, "2020-01-01T12:01:10Z", "2020-01-01T12:01:11Z");
+    let next = crate::capture_fixtures::transaction_metadata::transaction_metadata_original_at(
+        mechanism,
+        "2020-01-01T12:01:10Z",
+        "2020-01-01T12:01:11Z",
+    );
     let fresh = retained(next.source, vec![next.original.record], sequence + 2).await;
     let native = fresh.verified_original().unwrap();
     let reference = native.reference(0).unwrap();
@@ -58,7 +68,12 @@ async fn captures(case: Continued, sequence: u64) -> Captures {
         SourceReadExecutionScope::from_context(focus.question, &fresh.source().activity_read_context().unwrap())
             .unwrap();
     let (source, records) =
-        test_support::transaction_metadata_continuation_result(&focus, &execution, case, Observation::Continued);
+        crate::capture_fixtures::transaction_metadata::continuation::transaction_metadata_continuation_result(
+            &focus,
+            &execution,
+            case,
+            Observation::Continued,
+        );
     let second = retained(source, records, sequence + 3).await;
     let current = second.verified_original().unwrap();
     let references =

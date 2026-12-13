@@ -18,6 +18,7 @@ use crate::{
 };
 
 mod decode;
+pub use decode::with_schema;
 mod render;
 pub use render::{ColumnstoreRowgroupEntry, ColumnstoreRowgroupReport, explain};
 mod sql;
@@ -77,21 +78,14 @@ impl ColumnstoreTarget {
     }
 }
 
-/// Native catalog selection within the explicitly chosen database route. The source must revalidate it;
-/// this value alone authenticates neither an earlier capture nor a physical rowgroup generation.
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-#[derive(culprit_model::EngineOwners)]
-#[engine_owners(api = culprit_model, fixed = ID)]
-pub struct MssqlColumnstoreTarget {
-    pub table: MssqlObjectIdentity,
-    pub index_id: u32,
-    pub table_modified_without_offset: String,
-    #[serde(deserialize_with = "Option::deserialize")]
-    pub partition_number: Option<u32>,
+pub use culprit_mssql_portable::reports::columnstore::MssqlColumnstoreTarget;
+pub trait ColumnstoreSelection: Sized {
+    fn is_valid(&self) -> bool;
+    fn key(&self) -> Result<String>;
 }
-impl MssqlColumnstoreTarget {
-    pub fn is_valid(&self) -> bool {
+
+impl ColumnstoreSelection for MssqlColumnstoreTarget {
+    fn is_valid(&self) -> bool {
         self.table.is_valid()
             && self.table.database_id <= i32::MAX as u32
             && self.table.object_id <= i32::MAX as u32
@@ -99,7 +93,7 @@ impl MssqlColumnstoreTarget {
             && native_clock(&self.table_modified_without_offset)
             && self.partition_number.is_none_or(|partition| (1..=i32::MAX as u32).contains(&partition))
     }
-    pub fn key(&self) -> Result<String> {
+    fn key(&self) -> Result<String> {
         if !self.is_valid() {
             return invalid();
         }
@@ -339,7 +333,7 @@ impl ColumnstoreWitness {
         row: ColumnstoreRowgroup,
         target: &MssqlColumnstoreTarget,
     ) -> Result<MssqlColumnstoreRowgroup> {
-        if self.target.target != target.with_schema(self.target.target.schema.clone())? {
+        if self.target.target != decode::with_schema(target, self.target.target.schema.clone())? {
             return changed();
         }
         let end = UtcInstant::parse(&self.owner.observed_until)?;

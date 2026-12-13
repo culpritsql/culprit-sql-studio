@@ -1,14 +1,15 @@
 //! SQL Server focused diagnostic follow-up transitions (page waits, compiler admission, page writers, task holders).
 use super::{DiagnosticCheckpoint, DiagnosticFocusUpdate, DiagnosticRevision, ReferencedObservation, invalid};
-use crate::Result;
 use crate::telemetry::{
-    ActivityWaitFocusResult, CollectionDescription, DIAGNOSTIC_CONTROLLER_VERSION, DiagnosticAnalysisIssue,
-    DiagnosticAnalysisStatus, DiagnosticEpisode, DiagnosticExecutionBinding, DiagnosticInvestigationIntent,
-    DiagnosticLifecycle, DiagnosticRecoveryProof, DiagnosticReport, FocusSourceState, PageWaitObservation,
-    PageWaitRequestState, PageWaitResolution, SourceObservation, TelemetryRecord, supports_page_wait_writers,
+    ActivityWaitFocusResult, CollectionDescription, DIAGNOSTIC_CONTROLLER_VERSION, DiagnosticEpisode,
+    DiagnosticExecutionBinding, DiagnosticInvestigationIntent, DiagnosticRecoveryProof, DiagnosticReport,
+    FocusSourceState, PageWaitObservation, SourceObservation, TelemetryRecord, supports_page_wait_writers,
 };
 use culprit_model::ObservationBounds;
+use culprit_model::error::Result;
+use culprit_mssql::request_work::page_waits::{PageWaitRequestState, PageWaitResolution};
 use culprit_protocol::DiagnosticCaptureRef;
+use culprit_protocol::{DiagnosticAnalysisStatus, DiagnosticLifecycle, collector_fleet::DiagnosticAnalysisIssue};
 
 pub(super) mod analysis;
 pub(crate) use analysis::MssqlFocusFact;
@@ -45,7 +46,7 @@ pub fn analyze_diagnostic_focus_with_intent(
     if !intent.matches_result_source(source)
         || previous.target.telemetry_id()? != intent.focus.target().telemetry_id()?
     {
-        return Err(crate::locate_error!(invalid()));
+        return Err(culprit_model::locate_error!(invalid()));
     }
     analyze_focus(source, input, rows, previous, analyzed_at, Some(intent))
 }
@@ -64,7 +65,7 @@ fn analyze_focus(
         scope: Some(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::FocusedPageWaitScope { result })),
     } = &source.observation
     else {
-        return Err(crate::locate_error!(invalid()));
+        return Err(culprit_model::locate_error!(invalid()));
     };
     if !source.observation.covers_request()
         || !input.is_valid()
@@ -75,11 +76,11 @@ fn analyze_focus(
         || rows.len() > 1
         || rows.len() != snapshot.records as usize
     {
-        return Err(crate::locate_error!(invalid()));
+        return Err(culprit_model::locate_error!(invalid()));
     }
     for row in rows {
         if row.reference.capture_ref() != *input || !result.accepts_observation(row.observation) {
-            return Err(crate::locate_error!(invalid()));
+            return Err(culprit_model::locate_error!(invalid()));
         }
         row.reference.validate_canonical_record(
             source,
@@ -115,7 +116,7 @@ fn analyze_focus(
                 }
                 revision.id = revision.expected_id()?;
                 if !revision.is_valid() {
-                    return Err(crate::locate_error!(invalid()));
+                    return Err(culprit_model::locate_error!(invalid()));
                 }
                 next = revision.episode.clone();
                 revisions.push(revision);
@@ -132,7 +133,7 @@ fn analyze_focus(
         episodes,
     };
     if !checkpoint.is_valid() {
-        return Err(crate::locate_error!(invalid()));
+        return Err(culprit_model::locate_error!(invalid()));
     }
     Ok(DiagnosticFocusUpdate { revisions, checkpoint })
 }

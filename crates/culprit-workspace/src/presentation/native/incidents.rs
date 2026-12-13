@@ -1,6 +1,8 @@
 //! Human output reads the same closed derived fields as JSON; it never promotes a victim or candidate.
+
 use super::*;
 use culprit_core::{DerivedCaller, DerivedIncidentQuery, IncidentReadReport};
+use culprit_model::t;
 
 pub fn incidents(report: &IncidentReadReport) -> String {
     let mut output = incident_history(&report.history);
@@ -62,8 +64,8 @@ fn append(output: &mut String, line: String) {
 }
 fn query_text(query: &DerivedIncidentQuery) -> String {
     match &query.sql {
-        culprit_core::telemetry::DefinitionPayload::Available { text, .. } => statement::sql_excerpt(text),
-        culprit_core::telemetry::DefinitionPayload::Unavailable { .. } => statement::sql(Some(&query.sql)),
+        culprit_model::plan::DefinitionPayload::Available { text, .. } => statement::sql_excerpt(text),
+        culprit_model::plan::DefinitionPayload::Unavailable { .. } => statement::sql(Some(&query.sql)),
     }
 }
 
@@ -100,13 +102,20 @@ fn append_caller(output: &mut String, caller: Option<&DerivedCaller>) {
     );
 }
 fn preview(text: &str) -> String {
-    culprit_core::format::escaped_preview(text, OBSERVATION_DETAIL_CHARS).text
+    culprit_model::format::escaped_preview(text, OBSERVATION_DETAIL_CHARS).text
 }
 
 #[cfg(test)]
 mod tests {
+    use culprit_model::{
+        ActivityKey, CaptureIdentity, NativeActivityIdentity,
+        identity::SharedResourceKind,
+        plan::{ActivityClient, DefinitionPayload, PayloadUnavailable, digest},
+        t,
+    };
+    use culprit_protocol::{DiagnosticEvidenceRef, NativeRecordIdentity, TelemetryStream, batch_id};
+
     use super::*;
-    use culprit_core::telemetry::*;
     #[test]
     fn shared_member_query_labels_are_bounded_escaped_and_never_replaced_by_an_incident_database() {
         let mut query = DerivedIncidentQuery {

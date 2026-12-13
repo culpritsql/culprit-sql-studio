@@ -1,23 +1,31 @@
 use super::{
     ActivityKey, CollectionDescription, CurrentRequestWorkProfile, CurrentRequestWorkSnapshot, FocusedRequestResult,
-    MysqlCurrentRequestWork, MysqlCurrentRequestWorkObservation, MysqlStageEvent, MysqlStageObservation,
-    MysqlStageUnavailable, NativeIdentity, SnapshotDataset, StateSnapshotDescription, StateSourceCoverage,
-    bind_mysql_request_work, mysql_request_work_fits_source,
+    NativeIdentity, SnapshotDataset, StateSnapshotDescription, StateSourceCoverage, bind_mysql_request_work,
+    mysql_request_work_fits_source,
 };
-use crate::DatabaseIdentity;
 use crate::telemetry::{
-    ActivityPopulation, ActivityRequestFocus, ActivitySnapshotDescription, CollectionRequest, CollectionSelection,
-    CounterUnit, ExportedRecord, FocusedRequestBinding, FocusedRequestMembership, NativeCounterSample,
-    REDACTION_VERSION, SnapshotSelectionFocus, SourceObservation, TelemetryRecord, digest,
+    ActivityRequestFocus, CollectionRequest, CollectionSelection, ExportedRecord, SnapshotSelectionFocus,
+    SourceObservation, TelemetryRecord,
 };
-use crate::telemetry::{ActivityScopeBasis, DefinitionPayload};
+use culprit_model::identity::DatabaseIdentity;
+use culprit_model::{ActivityScopeBasis, plan::DefinitionPayload};
 use culprit_model::{CaptureIdentity, CaptureRevision, NativeActivityIdentity, SourceContinuity};
+use culprit_model::{
+    identity::{FocusedRequestBinding, FocusedRequestMembership},
+    native_counters::{CounterUnit, NativeCounterSample},
+    plan::{REDACTION_VERSION, digest},
+};
+use culprit_mysql_knowledge::request_work::{
+    MysqlCurrentRequestWork, MysqlCurrentRequestWorkObservation, MysqlStageEvent, MysqlStageObservation,
+    MysqlStageUnavailable,
+};
+use culprit_protocol::{ActivityPopulation, ActivitySnapshotDescription};
 use culprit_protocol::{CollectionBudget, CollectionSubject, DiagnosticEvidenceRef, SourcePartition};
 pub(in crate::telemetry) mod mssql;
 
 #[test]
 fn empty_clickhouse_request_work_requires_its_declared_source_on_replay() {
-    let (mut source, _) = crate::evidence::test_support::clickhouse_current_request_work_evidence();
+    let mut source = crate::test_support::captures::clickhouse_source();
     let (profile, mut header, mut result) = {
         let (profile, header, result) = source.observation.current_request_work_result().unwrap();
         (profile, header.clone(), result.clone())
@@ -47,7 +55,7 @@ fn empty_clickhouse_request_work_requires_its_declared_source_on_replay() {
 }
 
 fn mysql_point() -> MysqlCurrentRequestWorkObservation {
-    let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MYSQL]).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MYSQL]).unwrap();
     let session = NativeActivityIdentity { id: "42".into(), generation: "73".into() };
     let request = NativeActivityIdentity { id: "91".into(), generation: "0".into() };
     let statement_identity =
@@ -58,9 +66,9 @@ fn mysql_point() -> MysqlCurrentRequestWorkObservation {
         database: "sample".into(),
         scope: ActivityScopeBasis::RequestDatabase,
         statement_identity,
-        statement: crate::telemetry::DefinitionPayload::sql_with_grammar(
+        statement: culprit_model::plan::DefinitionPayload::sql_with_grammar(
             "SELECT value FROM sample.items",
-            crate::test_support::engine(&roster, &crate::engine_ids::MYSQL).grammar(),
+            crate::test_support::engine(&roster, &culprit_portable_roster::engine_ids::MYSQL).grammar(),
         ),
         work: Box::new(MysqlCurrentRequestWork {
             thread_id: "73".into(),
@@ -114,9 +122,11 @@ fn edit_mysql_row(input: &mut CurrentRequestWorkSnapshot, f: impl FnOnce(&mut My
 
 fn snapshot() -> CurrentRequestWorkSnapshot {
     let mut context = super::super::native_read_context::tests::read_context();
-    context.target = DatabaseIdentity::server(crate::engine_ids::MYSQL, "sample", "owned.invalid", 3306, None).into();
+    context.target =
+        DatabaseIdentity::server(culprit_portable_roster::engine_ids::MYSQL, "sample", "owned.invalid", 3306, None)
+            .into();
     let SourcePartition::InstanceLocal { member: Some(member), .. } = &mut context.partition else { panic!() };
-    member.engine = crate::engine_ids::MYSQL;
+    member.engine = culprit_portable_roster::engine_ids::MYSQL;
     CurrentRequestWorkSnapshot {
         profile: CurrentRequestWorkProfile::MysqlStatementEvent,
         source: "mysql-current-request-work".into(),
@@ -186,7 +196,7 @@ pub(in crate::telemetry) fn focus(
             observed_from: "2020-01-01T12:00:00Z".into(),
             observed_until: "2020-01-01T12:00:00Z".into(),
             at: "2020-01-01T12:00:00Z".into(),
-            scope: crate::MeasurementScope::Database,
+            scope: culprit_model::MeasurementScope::Database,
             population: ActivityPopulation::DefaultDatabaseConnections,
             native_rows: 1,
             observations: 1,
@@ -246,9 +256,10 @@ fn a_valid_native_point_requires_its_owner_database_and_acquisition_clock() {
 
     let mut foreign = read.context.clone();
     foreign.target =
-        DatabaseIdentity::server(crate::engine_ids::POSTGRES, "sample", "owned.invalid", 5432, None).into();
+        DatabaseIdentity::server(culprit_portable_roster::engine_ids::POSTGRES, "sample", "owned.invalid", 5432, None)
+            .into();
     let SourcePartition::InstanceLocal { member: Some(member), .. } = &mut foreign.partition else { panic!() };
-    member.engine = crate::engine_ids::POSTGRES;
+    member.engine = culprit_portable_roster::engine_ids::POSTGRES;
     assert!(foreign.is_valid());
     assert!(!read.result.matches_work(&foreign, point));
 
@@ -444,7 +455,7 @@ fn current_work_export_reports_source_admission_fact_kind_and_owner_separately()
             "fixture",
             1,
             CounterUnit::Count,
-            crate::MeasurementScope::Database,
+            culprit_model::MeasurementScope::Database,
             "database",
             "test metric",
         )),

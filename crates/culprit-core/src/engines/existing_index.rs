@@ -1,4 +1,5 @@
-use crate::{Fix, IndexStat, ResolvedServer, ServerInfo, format, t};
+use crate::IndexStat;
+use culprit_model::{Fix, ResolvedServer, ServerInfo, format, t};
 
 pub enum ExistingIndexAdvice {
     /// Advice for the existing index, with a runnable statement when the engine permits one.

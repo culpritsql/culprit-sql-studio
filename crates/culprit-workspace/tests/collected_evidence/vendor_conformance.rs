@@ -1,9 +1,13 @@
 //! Private conformance export from the existing typed corpus through original recovery and shared projection.
 //! No provider opens, SQL, source qualification, replacement model definitions or runtime registry.
-use culprit_core::engine_ids;
+
+use culprit_mssql::resources::performance::PerformanceCounterInstances;
+
 use culprit_core::evidence::Envelope;
 use culprit_core::evidence::RecoveryRecords;
-use culprit_core::evidence::test_support as corpus;
+use culprit_model::plan::digest;
+use culprit_portable_roster::engine_ids;
+
 use culprit_core::telemetry::*;
 use culprit_evidence::analytical::catalog::LogicalCatalog;
 use serde_json::{Value, json};
@@ -12,7 +16,7 @@ use std::{fs::OpenOptions, io::Write, path::PathBuf};
 struct Case {
     family: &'static str,
     name: String,
-    recovery: corpus::Recovery,
+    recovery: crate::capture_fixtures::Recovery,
 }
 
 #[tokio::test]
@@ -27,14 +31,15 @@ async fn export_vendor_field_conformance_from_canonical_original_evidence() {
         // establish coverage for a Microsoft field, whose verifier also checks the original engine.
         let family = if source.target.engine() == engine_ids::MSSQL { family } else { "foreign-source-controls" };
         let original = rows.clone();
-        let recovery = corpus::Recovery::capture("field-conformance", catalog.digest(), source, rows, sequence);
+        let recovery =
+            crate::capture_fixtures::Recovery::capture("field-conformance", catalog.digest(), source, rows, sequence);
         cases.push(export_case(Case { family, name, recovery }, Some(&original), &catalog).await);
     }
     // Existing interval fixtures already own their original query source, counter meanings and receipts.
     for (name, recovery) in [
-        ("interval", corpus::interval_queries("field-conformance", catalog.digest())),
-        ("cumulative", corpus::cumulative_queries("field-conformance", catalog.digest())),
-        ("wait-exact", corpus::waits("field-conformance", catalog.digest(), 10_000, false, true)),
+        ("interval", crate::common::collector::interval_queries("field-conformance", catalog.digest())),
+        ("cumulative", crate::common::collector::cumulative_queries("field-conformance", catalog.digest())),
+        ("wait-exact", crate::common::waits("field-conformance", catalog.digest(), 10_000, false, true)),
     ] {
         cases.push(
             export_case(
@@ -84,7 +89,7 @@ async fn export_vendor_field_conformance_from_canonical_original_evidence() {
         "source_catalog_sha256":digest(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"),"/../engines/mssql/provider/src/sources.rs"))),
         "recipe_catalog_sha256":digest(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"),"/src/registry/mssql/recipes.rs"))),
         "schema_digest":catalog.digest(), "schemas":schemas, "sources":sources,
-        "recipes":culprit_workspace::registry::registration(culprit_core::engine_ids::MSSQL).unwrap().telemetry_recipes().to_vec(),
+        "recipes":culprit_workspace::registry::registration(culprit_portable_roster::engine_ids::MSSQL).unwrap().telemetry_recipes().to_vec(),
         "performance_counter_profile":{"native_object":profile.native_object, "selection":profile.selection, "fields":counters,"database_field_ids":profile.database_field_ids},
         "field_context_export_version":1,"field_context_contracts":field_context_contracts(),
         "database_property_contract_export_version":1,"database_property_contracts":database_property_contracts(),
@@ -164,76 +169,78 @@ async fn export_case(case: Case, expected: Option<&[TelemetryRecord]>, catalog: 
 
 fn inputs() -> Vec<(&'static str, String, CollectionDescription, Vec<TelemetryRecord>)> {
     let mut cases = Vec::new();
-    for case in corpus::DatabasePropertiesCase::ALL {
-        let (s, r) = corpus::database_properties_evidence(case);
+    for case in crate::capture_fixtures::database_properties::DatabasePropertiesCase::ALL {
+        let (s, r) = crate::capture_fixtures::database_properties::database_properties_evidence(case);
         cases.push(("database-properties", format!("{case:?}"), s, r));
     }
-    for case in corpus::SuspectPageHistoryCase::ALL {
-        let (source, rows) = corpus::suspect_page_history_evidence(case);
+    for case in crate::capture_fixtures::suspect_pages::SuspectPageHistoryCase::ALL {
+        let (source, rows) = crate::capture_fixtures::suspect_pages::suspect_page_history_evidence(case);
         cases.push(("suspect-page-history", format!("{case:?}"), source, rows));
     }
-    for case in corpus::BackupHistoryCase::ALL {
-        let (s, r) = corpus::backup_history_evidence(case);
+    for case in crate::capture_fixtures::backup_history::BackupHistoryCase::ALL {
+        let (s, r) = crate::capture_fixtures::backup_history::backup_history_evidence(case);
         cases.push(("backup-history", format!("{case:?}"), s, r));
     }
-    for case in corpus::ChangeFeedCase::ALL {
-        let (source, rows) = corpus::change_feed_evidence(case);
+    for case in crate::capture_fixtures::change_feed::ChangeFeedCase::ALL {
+        let (source, rows) = crate::capture_fixtures::change_feed::change_feed_evidence(case);
         cases.push(("change-feed", format!("{case:?}"), source, rows));
     }
-    for case in corpus::CdcCase::ALL {
-        let (s, r) = corpus::cdc_evidence(case);
+    for case in crate::capture_fixtures::cdc::CdcCase::ALL {
+        let (s, r) = crate::capture_fixtures::cdc::cdc_evidence(case);
         cases.push(("cdc", format!("{case:?}"), s, r));
     }
-    for case in corpus::MemoryClerkCase::ALL {
-        let (s, r) = corpus::memory_clerk_evidence(case);
+    for case in crate::capture_fixtures::memory_clerks::MemoryClerkCase::ALL {
+        let (s, r) = crate::capture_fixtures::memory_clerks::memory_clerk_evidence(case);
         cases.push(("memory-clerks", format!("{case:?}"), s, r));
     }
-    for case in corpus::PerformanceCounterCase::ALL {
-        let (s, r) = corpus::performance_counter_evidence(case);
+    for case in crate::capture_fixtures::performance_counters::PerformanceCounterCase::ALL {
+        let (s, r) = crate::capture_fixtures::performance_counters::performance_counter_evidence(case);
         cases.push(("performance-counters", format!("{case:?}"), s, r));
     }
-    for case in corpus::DatabasePerformanceCounterCase::ALL {
-        let (s, r) = corpus::database_performance_counter_evidence(case);
+    for case in crate::capture_fixtures::performance_counters::database::DatabasePerformanceCounterCase::ALL {
+        let (s, r) =
+            crate::capture_fixtures::performance_counters::database::database_performance_counter_evidence(case);
         cases.push(("database-performance-counters", format!("{case:?}"), s, r));
     }
-    for case in corpus::InstanceResourceCase::ALL {
-        let (s, r) = corpus::instance_resource_evidence(case);
+    for case in crate::capture_fixtures::instance_resources::InstanceResourceCase::ALL {
+        let (s, r) = crate::capture_fixtures::instance_resources::instance_resource_evidence(case);
         cases.push(("instance-resources", format!("{case:?}"), s, r));
     }
-    for case in corpus::SchedulerCase::ALL {
-        let (s, r) = corpus::instance_resource_scheduler_evidence(case);
+    for case in crate::capture_fixtures::instance_resources::schedulers::SchedulerCase::ALL {
+        let (s, r) =
+            crate::capture_fixtures::instance_resources::schedulers::instance_resource_scheduler_evidence(case);
         cases.push(("schedulers", format!("{case:?}"), s, r));
     }
-    for case in corpus::WaitCounterCase::ALL {
-        let (s, r) = corpus::wait_counter_evidence(case);
+    for case in crate::capture_fixtures::wait_counters::WaitCounterCase::ALL {
+        let (s, r) = crate::capture_fixtures::wait_counters::wait_counter_evidence(case);
         cases.push(("wait-counters", format!("{case:?}"), s, r));
     }
-    for case in corpus::SessionCensusCase::ALL {
-        let (s, r) = corpus::session_census_evidence(case);
+    for case in crate::capture_fixtures::session_census::SessionCensusCase::ALL {
+        let (s, r) = crate::capture_fixtures::session_census::session_census_evidence(case);
         cases.push(("session-census", format!("{case:?}"), s, r));
     }
-    for case in corpus::StorageCase::ALL {
-        let (s, r) = corpus::storage_evidence(case);
+    for case in crate::capture_fixtures::storage::StorageCase::ALL {
+        let (s, r) = crate::capture_fixtures::storage::storage_evidence(case);
         cases.push(("storage", format!("{case:?}"), s, r));
     }
-    for case in corpus::TableFullTextCase::ALL {
-        let (s, r) = corpus::table_full_text_evidence(case);
+    for case in crate::capture_fixtures::table_full_text::TableFullTextCase::ALL {
+        let (s, r) = crate::capture_fixtures::table_full_text::table_full_text_evidence(case);
         cases.push(("table-catalog", format!("{case:?}"), s, r));
     }
-    for (case, source, records) in corpus::tuning_evidence_cases() {
+    for (case, source, records) in crate::capture_fixtures::tuning::tuning_evidence_cases() {
         cases.push(("tuning", format!("{case:?}"), source, records));
     }
-    for case in corpus::MssqlAgentJobsCase::ALL {
-        let (s, r) = corpus::mssql_agent_jobs_evidence(*case);
+    for case in crate::capture_fixtures::mssql_agent_jobs::MssqlAgentJobsCase::ALL {
+        let (s, r) = crate::capture_fixtures::mssql_agent_jobs::mssql_agent_jobs_evidence(*case);
         cases.push(("agent-jobs", format!("{case:?}"), s, r));
     }
     for (family, values) in [
-        ("activity", corpus::activity_evidence_cases()),
-        ("file-io", corpus::file_io_evidence_cases()),
-        ("columnstore-index-catalog", corpus::columnstore_configuration_evidence_cases()),
-        ("replication", corpus::replication_evidence_cases()),
-        ("resource-role", corpus::resource_role_evidence_cases()),
-        ("query-waits", corpus::query_wait_evidence_cases()),
+        ("activity", crate::capture_fixtures::activity::activity_evidence_cases()),
+        ("file-io", crate::capture_fixtures::file_io::file_io_evidence_cases()),
+        ("columnstore-index-catalog", crate::capture_fixtures::columnstore::columnstore_configuration_evidence_cases()),
+        ("replication", crate::capture_fixtures::replication::replication_evidence_cases()),
+        ("resource-role", crate::capture_fixtures::resource_io::resource_role_evidence_cases()),
+        ("query-waits", crate::capture_fixtures::queries::query_wait_evidence_cases()),
     ] {
         for (index, (source, records)) in values.into_iter().enumerate() {
             if source.target.engine() == engine_ids::MSSQL {
@@ -241,32 +248,40 @@ fn inputs() -> Vec<(&'static str, String, CollectionDescription, Vec<TelemetryRe
             }
         }
     }
-    for (family, (source, records)) in
-        [("oom", corpus::memory_failure_evidence()), ("query-runtime", corpus::boxed_query_history_evidence())]
-    {
+    for (family, (source, records)) in [
+        ("oom", crate::capture_fixtures::observations::memory_failure_evidence()),
+        ("query-runtime", crate::common::boxed_query_history::boxed_query_history_evidence()),
+    ] {
         cases.push((family, "original".into(), source, records));
     }
-    let (source, record) = corpus::pool_history();
+    let (source, record) = crate::common::collector::pool_history();
     cases.push(("pool-resource-history", "original".into(), source, vec![record]));
-    for case in corpus::CollectorConnectionCase::ALL {
-        let (s, r) = corpus::collector_connection_evidence(case);
+    for case in crate::capture_fixtures::collector_connections::CollectorConnectionCase::ALL {
+        let (s, r) = crate::capture_fixtures::collector_connections::collector_connection_evidence(case);
         cases.push(("collector-connections", format!("{case:?}"), s, r));
     }
-    for case in corpus::ManagedInstanceResourceCase::ALL {
-        let (s, r) = corpus::managed_instance_resource_case(case);
+    for case in crate::capture_fixtures::managed_instance_resources::ManagedInstanceResourceCase::ALL {
+        let (s, r) = crate::capture_fixtures::managed_instance_resources::managed_instance_resource_case(case);
         cases.push(("managed-instance-resources", format!("{case:?}"), s, r));
     }
-    for (index, (s, r)) in
-        corpus::mssql_schema_catalog_evidence(corpus::MssqlSchemaCatalogCase::Exact).into_iter().enumerate()
+    for (index, (s, r)) in crate::capture_fixtures::mssql_schema_catalogs::mssql_schema_catalog_evidence(
+        crate::capture_fixtures::mssql_schema_catalogs::MssqlSchemaCatalogCase::Exact,
+    )
+    .into_iter()
+    .enumerate()
     {
         cases.push(("schema-catalog", format!("Exact-{index}"), s, r));
     }
-    for case in corpus::RecentClientCase::ALL {
-        let (s, r) = corpus::recent_client_evidence(case);
+    for case in crate::capture_fixtures::session_census::recent::RecentClientCase::ALL {
+        let (s, r) = crate::capture_fixtures::session_census::recent::recent_client_evidence(case);
         cases.push(("recent-clients", case.name().into(), s, r));
     }
     for (index, (s, r)) in
-        corpus::process_cpu_interval_evidence(corpus::ProcessCpuIntervalCase::Exact).into_iter().enumerate()
+        crate::capture_fixtures::instance_resources::process_cpu_profile::process_cpu_interval_evidence(
+            crate::capture_fixtures::instance_resources::process_cpu_profile::ProcessCpuIntervalCase::Exact,
+        )
+        .into_iter()
+        .enumerate()
     {
         cases.push(("process-cpu", format!("Exact-{index}"), s, r));
     }
@@ -330,8 +345,10 @@ fn field_context(family: &str, source: &CollectionDescription, records: &[Teleme
                 coverage,
                 &rows,
                 true,
-                culprit_core::EngineAccess::admitted(
-                    culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap(),
+                culprit_model::engine_access::EngineAccess::admitted(
+                    culprit_portable_roster::builtin_roster()
+                        .require(&culprit_portable_roster::engine_ids::MSSQL)
+                        .unwrap(),
                 ),
             )
             .unwrap();
@@ -371,7 +388,7 @@ fn database_property_contracts() -> Vec<Value> {
         json!({"path":"crates/engines/mssql/provider/src/database_properties.rs","sha256":digest(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"),"/../engines/mssql/provider/src/database_properties.rs")))}),
         json!({"path":"crates/culprit-core/src/telemetry/mssql/database_properties.rs","sha256":digest(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"),"/../culprit-core/src/telemetry/mssql/database_properties.rs")))}),
         json!({"path":"crates/engines/mssql/knowledge/src/catalog/database_properties/report.rs","sha256":digest(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"),"/../engines/mssql/knowledge/src/catalog/database_properties/report.rs")))}),
-        json!({"path":"crates/culprit-core/src/evidence/test_support/database_properties.rs","sha256":digest(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"),"/../culprit-core/src/evidence/test_support/database_properties.rs")))}),
+        json!({"path":"crates/culprit-workspace/tests/common/capture_fixtures/database_properties.rs","sha256":digest(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"),"/tests/common/capture_fixtures/database_properties.rs")))}),
         json!({"path":"fixtures/database-properties.native.json","sha256":digest(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"),"/../../fixtures/database-properties.native.json")))}),
         json!({"path":"crates/culprit-core/src/telemetry/publication/prepared/mssql.rs","sha256":digest(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"),"/../culprit-core/src/telemetry/publication/prepared/mssql.rs")))}),
     ].into_iter().collect()
@@ -391,7 +408,7 @@ fn suspect_page_contracts() -> Vec<Value> {
         json!({"path":"crates/culprit-core/src/analysis/views/mssql/suspect_pages.rs","sha256":digest(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"),"/../culprit-core/src/analysis/views/mssql/suspect_pages.rs")))}),
         json!({"path":"crates/engines/mssql/knowledge/src/suspect_pages/section.rs","sha256":digest(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"),"/../engines/mssql/knowledge/src/suspect_pages/section.rs")))}),
         json!({"path":"crates/engines/mssql/knowledge/src/suspect_pages.rs","sha256":digest(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"),"/../engines/mssql/knowledge/src/suspect_pages.rs")))}),
-        json!({"path":"crates/culprit-core/src/evidence/test_support/suspect_pages.rs","sha256":digest(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"),"/../culprit-core/src/evidence/test_support/suspect_pages.rs")))}),
+        json!({"path":"crates/culprit-workspace/tests/common/capture_fixtures/suspect_pages.rs","sha256":digest(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"),"/tests/common/capture_fixtures/suspect_pages.rs")))}),
     ]
 }
 
@@ -402,7 +419,7 @@ fn scheduler_contracts() -> Vec<Value> {
         json!({"path":"crates/engines/mssql/provider/src/schedulers/fields.rs","sha256":digest(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"),"/../engines/mssql/provider/src/schedulers/fields.rs")))}),
         json!({"path":"crates/culprit-core/src/analysis/views/mssql/instance_resources/schedulers.rs","sha256":digest(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"),"/../culprit-core/src/analysis/views/mssql/instance_resources/schedulers.rs")))}),
         json!({"path":"crates/culprit-core/src/retained_synthesis/collected_resources/mssql/instance_resources.rs","sha256":digest(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"),"/../culprit-core/src/retained_synthesis/collected_resources/mssql/instance_resources.rs")))}),
-        json!({"path":"crates/culprit-core/src/evidence/test_support/instance_resources/schedulers.rs","sha256":digest(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"),"/../culprit-core/src/evidence/test_support/instance_resources/schedulers.rs")))}),
+        json!({"path":"crates/culprit-workspace/tests/common/capture_fixtures/instance_resources/schedulers.rs","sha256":digest(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"),"/tests/common/capture_fixtures/instance_resources/schedulers.rs")))}),
     ]
 }
 

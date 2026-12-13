@@ -1,10 +1,8 @@
 //! Bind catalog and independently observed replica properties to the selected original database.
 use super::{CollectionDescription, Result, SnapshotDataset};
-use crate::Error;
-pub use culprit_mssql::catalog::database_properties::{
-    DATABASE_PROPERTIES_SOURCE, DatabasePropertiesObservation, DatabasePropertiesRead, DatabasePropertyCode,
-    DatabasePropertyCodeKind, DatabasePropertyState, MssqlDatabaseReplicaRole, MssqlDatabaseReplicaRoleSource,
-    MssqlDatabaseReplicaRoleUnavailable,
+use culprit_model::error::Error;
+use culprit_mssql::catalog::database_properties::{
+    DATABASE_PROPERTIES_SOURCE, DatabasePropertiesObservation, DatabasePropertiesRead,
 };
 use culprit_protocol::CollectionStop;
 use culprit_protocol::ObservationReadContext;
@@ -27,33 +25,33 @@ pub fn database_properties_read(
     rows: Vec<crate::Observation>,
     read_complete: bool,
 ) -> Result<DatabasePropertiesRead> {
-    let header = source.observation.snapshot().ok_or_else(|| crate::locate_error!(invalid()))?;
+    let header = source.observation.snapshot().ok_or_else(|| culprit_model::locate_error!(invalid()))?;
     if header.dataset != SnapshotDataset::Operational {
-        return Err(crate::locate_error!(invalid()));
+        return Err(culprit_model::locate_error!(invalid()));
     }
     let coverage = header
         .sources
         .iter()
         .find(|row| row.source == DATABASE_PROPERTIES_SOURCE)
-        .ok_or_else(|| crate::locate_error!(invalid()))?
+        .ok_or_else(|| culprit_model::locate_error!(invalid()))?
         .clone();
     let mut observation = None;
     for row in rows.into_iter().filter(|row| row.source == DATABASE_PROPERTIES_SOURCE) {
         if !row.is_valid() || observation.is_some() {
-            return Err(crate::locate_error!(invalid()));
+            return Err(culprit_model::locate_error!(invalid()));
         }
         let crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
             crate::facts::MssqlFact::DatabaseProperties(point),
         )) = row.body
         else {
-            return Err(crate::locate_error!(invalid()));
+            return Err(culprit_model::locate_error!(invalid()));
         };
         observation = Some(point);
     }
     let context = ObservationReadContext::Native { context: Box::new(source.snapshot_read_context()?) };
     let read =
         DatabasePropertiesRead { target: source.target.clone(), context, source: coverage, observation, read_complete };
-    read.is_valid().then_some(read).ok_or_else(|| crate::locate_error!(invalid()))
+    read.is_valid().then_some(read).ok_or_else(|| culprit_model::locate_error!(invalid()))
 }
 
 fn invalid() -> Error {

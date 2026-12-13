@@ -1,11 +1,14 @@
 use super::fixture::Fixture;
-use culprit_core::evidence::test_support::ReplicationCase;
-use culprit_core::evidence::test_support::assert_replication_capture;
-use culprit_core::evidence::test_support::replication_evidence;
-use culprit_core::evidence::test_support::replication_evidence_cases;
-use culprit_core::{ReplicationCondition, SourceState, telemetry::*};
+use crate::capture_fixtures::replication::ReplicationCase;
+use crate::capture_fixtures::replication::assert_replication_capture;
+use crate::capture_fixtures::replication::replication_evidence;
+use crate::capture_fixtures::replication::replication_evidence_cases;
+use culprit_check_kit::replication::ReplicationCondition;
+use culprit_core::telemetry::*;
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_evidence::analytical::evidence::EvidenceGapReason;
+use culprit_model::coverage::SourceState;
+use culprit_protocol::TelemetryStream;
 use culprit_workspace::collected_resources;
 
 const FAMILY: &[EvidenceFamily] = &[EvidenceFamily::ReplicationSamples];
@@ -194,8 +197,8 @@ async fn hyperscale_original_topology_stays_database_scoped_and_missing_archive_
             assert_eq!(field("local_database_id"), point.local_database_id.map(|id| id.to_string()));
             assert_eq!(field("parent_replica_id"), point.parent_replica_id);
             assert_eq!(field("role_code"), point.replica_role.map(|role| role.to_string()));
-            assert_eq!(entry.investigation, culprit_core::t!("view.replication.mssql.hyperscale.investigate"));
-            assert_eq!(entry.verify, culprit_core::t!("view.replication.mssql.hyperscale.verify"));
+            assert_eq!(entry.investigation, culprit_model::t!("view.replication.mssql.hyperscale.investigate"));
+            assert_eq!(entry.verify, culprit_model::t!("view.replication.mssql.hyperscale.verify"));
             assert!(entry.conditions.is_empty() && entry.session.is_none());
         }
         if !records.is_empty() {
@@ -241,7 +244,7 @@ async fn azure_local_state_replays_nullable_identity_wide_progress_and_missing_o
             };
             let entry =
                 analysis.report.entries.iter().find(|entry| entry.reference.observation_key == row.fact.key()).unwrap();
-            assert_eq!(entry.title, culprit_core::t!("view.replication.mssql.azure_local.title"));
+            assert_eq!(entry.title, culprit_model::t!("view.replication.mssql.azure_local.title"));
             let field = |key: &str| {
                 entry
                     .fields
@@ -257,7 +260,7 @@ async fn azure_local_state_replays_nullable_identity_wide_progress_and_missing_o
             assert_eq!(field("redo_queue_kb"), point.progress.redo_queue_kb);
             assert_eq!(field("recovery_lsn"), point.progress.recovery_lsn);
             assert_eq!(field("last_commit_without_offset"), point.progress.last_commit_without_offset);
-            assert_eq!(entry.investigation, culprit_core::t!("view.replication.mssql.azure_local.investigate"));
+            assert_eq!(entry.investigation, culprit_model::t!("view.replication.mssql.azure_local.investigate"));
         }
         if records.len() == 1 {
             fixture.remove_first_row(TelemetryStream::ReplicationSamples);

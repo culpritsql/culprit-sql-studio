@@ -3,7 +3,10 @@
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 
-use culprit_core::{Error, Result, t};
+use culprit_model::{
+    error::{Error, Result},
+    t,
+};
 use culprit_process::{AWS_CLI_ENV, AZURE_CLI_ENV, BASE_ENV, Command, SSH_ENV, command_with_env_sets};
 
 #[derive(Clone, Copy)]

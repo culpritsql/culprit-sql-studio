@@ -1,6 +1,14 @@
 use super::{MemoryParticipantsReport, RequestMemoryEvidence, Result, SourceOutcome};
-use crate::{SourceState, telemetry::*};
+use crate::telemetry::*;
+use culprit_model::coverage::SourceState;
 use culprit_model::{MeasurementScope, t};
+use culprit_model::{
+    identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
+    plan::{DefinitionPayload, PayloadUnavailable},
+};
+use culprit_mssql::request_work::memory::{ExecutionGrantQueue, ExecutionGrantState, RequestGrantAssociation};
+use culprit_mssql_portable::reports::admission::GrantStatementRelationship;
+use culprit_protocol::{NativeReadContext, SourcePartition};
 use serde_json::json;
 mod admission;
 mod maintenance;
@@ -28,10 +36,10 @@ pub(crate) fn associated(row: &mut ExecutionGrantObservation) {
     row.request_association = RequestGrantAssociation::GenerationChecked;
     row.statement_relationship = GrantStatementRelationship::ObservedCurrentStatement;
     row.scope = Some(MeasurementScope::Database);
-    let engine_id = crate::engine_ids::MSSQL;
+    let engine_id = culprit_portable_roster::engine_ids::MSSQL;
     let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
     let owner = roster.require(&engine_id).unwrap();
-    let statement = crate::telemetry::DefinitionPayload::sql_with_grammar(
+    let statement = culprit_model::plan::DefinitionPayload::sql_with_grammar(
         "SELECT payload FROM dbo.orders WHERE customer_id=9264",
         owner.grammar(),
     );
@@ -47,10 +55,17 @@ pub(crate) fn associated(row: &mut ExecutionGrantObservation) {
 
 pub(crate) fn context() -> NativeReadContext {
     NativeReadContext {
-        target: crate::DatabaseIdentity::server(crate::engine_ids::MSSQL, "db", "fixture.invalid", 1433, None).into(),
+        target: culprit_model::identity::DatabaseIdentity::server(
+            culprit_portable_roster::engine_ids::MSSQL,
+            "db",
+            "fixture.invalid",
+            1433,
+            None,
+        )
+        .into(),
         partition: SourcePartition::InstanceLocal {
             member: Some(SharedResourceIdentity {
-                engine: crate::engine_ids::MSSQL,
+                engine: culprit_portable_roster::engine_ids::MSSQL,
                 kind: SharedResourceKind::Node,
                 namespace: NativeIdentity::new("synthetic-logical-db"),
                 native: NativeIdentity::new("synthetic-native-member"),
@@ -69,13 +84,13 @@ fn explain_read(
     super::explain_in(
         RequestMemoryEvidence { context: &context(), observations: rows },
         source,
-        crate::analysis::test_access(&crate::engine_ids::MSSQL),
+        crate::analysis::test_access(&culprit_portable_roster::engine_ids::MSSQL),
     )
 }
 
 fn coverage(state: SourceState) -> SourceOutcome {
     SourceOutcome {
-        source: crate::coverage::SourceId::parse("current request memory").expect("a valid source identifier"),
+        source: culprit_model::SourceId::parse("current request memory").expect("a valid source identifier"),
         state,
         reason: None,
     }
@@ -98,7 +113,7 @@ fn waiting_and_reserved_participants_keep_exact_native_values_without_a_waste_or
     assert!(report.entries[0].explanation.contains("9007199254740993 ms"));
     assert!(report.entries[1].explanation.contains("0 KiB"));
     assert!(report.entries[1].explanation.contains(&t!("view.request_memory.granted.explanation")));
-    assert!(report.limitations.contains(&t!("view.request_memory.limit.unowned")));
+    assert!(report.limitations.iter().any(|text| text.as_str() == t!("view.request_memory.limit.unowned")));
     let json = serde_json::to_string(&report).unwrap();
     assert!(!json.contains("SELECT payload"), "the explanation references one original native row");
     assert!(!json.contains("9264"));
@@ -117,15 +132,15 @@ fn missing_changed_and_unqualified_requests_remain_distinct_from_observed_curren
         let mut row = observation("unowned", ExecutionGrantState::Granted);
         row.request_association = association;
         let report = explain_read(&[&row], None).unwrap();
-        assert!(report.entries[0].explanation.contains(&crate::i18n::t(message, &[])));
-        assert!(report.limitations.contains(&t!("view.request_memory.limit.unowned")));
+        assert!(report.entries[0].explanation.contains(&culprit_model::i18n::t(message, &[])));
+        assert!(report.limitations.iter().any(|text| text.as_str() == t!("view.request_memory.limit.unowned")));
         assert_eq!(row.scope, None);
     }
     let mut row = observation("observed", ExecutionGrantState::Granted);
     associated(&mut row);
     let report = explain_read(&[&row], None).unwrap();
     assert!(report.entries[0].explanation.contains(&t!("view.request_memory.request.observed_statement")));
-    assert!(!report.limitations.contains(&t!("view.request_memory.limit.unowned")));
+    assert!(!report.limitations.iter().any(|text| text.as_str() == t!("view.request_memory.limit.unowned")));
     row.statement_relationship = GrantStatementRelationship::Unresolved;
     row.request.as_mut().unwrap().statement = DefinitionPayload::Unavailable { reason: PayloadUnavailable::Restricted };
     let report = explain_read(&[&row], None).unwrap();
@@ -140,10 +155,10 @@ fn empty_partial_unavailable_and_unknown_source_do_not_claim_healthy_history() {
         assert_eq!(report.source_state, Some(state));
         assert!(report.entries.is_empty());
         assert_eq!(report.summary, t!("view.request_memory.summary.empty"));
-        assert!(report.limitations.contains(&t!("view.request_memory.limit.observation")));
+        assert!(report.limitations.iter().any(|text| text.as_str() == t!("view.request_memory.limit.observation")));
     }
     let report = explain_read(&[], None).unwrap();
-    assert!(report.limitations.contains(&t!("view.memory_participants.limit.source_unknown")));
+    assert!(report.limitations.iter().any(|text| text.as_str() == t!("view.memory_participants.limit.source_unknown")));
 }
 
 #[test]
@@ -222,7 +237,7 @@ fn verified_resources_retain_one_exact_roster_without_turning_reservations_into_
             .grant_admission
             .is_none()
     );
-    assert!(explained.limitations.contains(&t!("view.request_memory.limit.population")));
+    assert!(explained.limitations.iter().any(|text| text.as_str() == t!("view.request_memory.limit.population")));
     assert!(!serde_json::to_string(&explained).unwrap().contains("18446744073709551615"));
 }
 
@@ -244,7 +259,7 @@ fn missing_owner_resource_or_request_proof_keeps_native_positives_but_cannot_lin
         let explained = super::explain_in(
             RequestMemoryEvidence { context: &native, observations: &rows },
             None,
-            crate::analysis::test_access(&crate::engine_ids::MSSQL),
+            crate::analysis::test_access(&culprit_portable_roster::engine_ids::MSSQL),
         )
         .unwrap();
         assert!(explained.admission_resources.is_empty(), "{missing}");
@@ -272,7 +287,7 @@ fn admission_context_rejects_cross_database_cross_point_or_nonlocal_reads() {
             super::explain_in(
                 RequestMemoryEvidence { context: &native, observations: &rows },
                 None,
-                crate::analysis::test_access(&crate::engine_ids::MSSQL)
+                crate::analysis::test_access(&culprit_portable_roster::engine_ids::MSSQL)
             )
             .is_err(),
             "{mutation}"
@@ -291,7 +306,7 @@ fn all_native_candidate_states_remain_distinct_and_do_not_compare_queue_position
         row.queue.next_candidate = next;
         row.queue.position = Some("0".into());
         let explained = explain_read(&[&row], None).unwrap();
-        assert!(explained.entries[0].explanation.contains(&crate::i18n::t(message, &[])));
+        assert!(explained.entries[0].explanation.contains(&culprit_model::i18n::t(message, &[])));
         assert!(explained.entries[0].explanation.contains(&t!("view.request_memory.queue.position", position = "0")));
     }
 }

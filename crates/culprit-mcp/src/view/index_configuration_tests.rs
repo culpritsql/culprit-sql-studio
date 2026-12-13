@@ -1,7 +1,9 @@
 use super::*;
-use culprit_core::evidence::test_support::IndexConfigurationCase;
-use culprit_core::evidence::test_support::index_configuration_evidence;
-use culprit_core::{SourceState, telemetry::*};
+use culprit_core::telemetry::*;
+use culprit_model::coverage::SourceState;
+use culprit_workspace::fixture_admission::cases::IndexConfigurationCase;
+use culprit_workspace::fixture_admission::recorded::index_configuration_evidence;
+use culprit_workspace::reports::fixtures::ReportFixture;
 fn scan(case: IndexConfigurationCase) -> Report {
     let mut report: Report = serde_json::from_str(include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
@@ -18,8 +20,8 @@ fn scan(case: IndexConfigurationCase) -> Report {
             index.schema = native.parent_schema.clone();
             index.table = native.parent_name.clone();
             index.name = native.name.clone();
-            index.mssql =
-                Some(culprit_core::MssqlIndexExt { configuration: native.configuration.clone(), columnstore: None });
+            index.mssql = None;
+            index.mssql_mut().configuration = native.configuration.clone();
             report.snapshot.tables[0].schema = native.parent_schema.clone();
             report.snapshot.tables[0].name = native.parent_name.clone();
             report.snapshot.tables[0].mssql = None;
@@ -31,10 +33,8 @@ fn scan(case: IndexConfigurationCase) -> Report {
             report.snapshot.tables[0].schema = native.schema.clone();
             report.snapshot.tables[0].name = native.name.clone();
             report.snapshot.tables[0].is_heap = Some(true);
-            report.snapshot.tables[0].mssql = Some(culprit_core::MssqlTableExt {
-                heap_configuration: native.heap_configuration.clone(),
-                ..Default::default()
-            });
+            report.snapshot.tables[0].mssql = None;
+            report.snapshot.tables[0].mssql_mut().heap_configuration = native.heap_configuration.clone();
             report.snapshot.indexes.clear();
         }
         _ => panic!(),
@@ -51,21 +51,24 @@ fn selected_index_and_heap_share_canonical_values_without_borrowing_saved_prose(
         IndexConfigurationCase::Heap,
     ] {
         let mut report = scan(case);
-        report.set_index_configuration(Vec::new());
+        report.put_native_fixture(culprit_core::NativeDetail::IndexConfiguration(Vec::new()));
         let selected = &report.snapshot.tables[0];
         let name = format!("{}.{}", selected.schema, selected.name);
         let output = super::table(&report, &name).unwrap();
         let (actual, expected) = if case == IndexConfigurationCase::Heap {
             (
                 &output["heap_configuration"],
-                culprit_workspace::explain_heap_configuration(&report.snapshot, selected).unwrap().unwrap(),
+                culprit_core::analysis::index_configuration::explain_heap(&report.snapshot, selected).unwrap().unwrap(),
             )
         } else {
             (
                 &output["indexes"][0]["persisted_configuration"],
-                culprit_workspace::explain_index_configuration(&report.snapshot, &report.snapshot.indexes[0])
-                    .unwrap()
-                    .unwrap(),
+                culprit_core::analysis::index_configuration::explain_index(
+                    &report.snapshot,
+                    &report.snapshot.indexes[0],
+                )
+                .unwrap()
+                .unwrap(),
             )
         };
         assert_eq!(actual["entries"][0]["partitions"], json!(expected.entries[0].partitions));
@@ -85,11 +88,11 @@ fn selected_configuration_cannot_promote_unavailable_foreign_or_changed_native_p
                     .snapshot
                     .sources
                     .iter_mut()
-                    .find(|source| source.source == culprit_core::source_id::INDEXES)
+                    .find(|source| source.source == culprit_model::coverage::sources::INDEXES)
                     .unwrap()
                     .state = SourceState::Unavailable
             }
-            "engine" => report.snapshot.server.engine = culprit_core::engine_ids::POSTGRES,
+            "engine" => report.snapshot.server.engine = culprit_portable_roster::engine_ids::POSTGRES,
             _ => {
                 report.snapshot.indexes[0].mssql_mut().configuration.as_mut().unwrap().parent_name = "Different".into()
             }

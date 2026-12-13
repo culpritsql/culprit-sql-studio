@@ -1,12 +1,27 @@
 use super::{
-    CleanupEvidence, CleanupHorizon, CleanupReport, CounterUnit, MssqlCleanupHorizon, MssqlCleanupTransaction,
-    MssqlPersistentVersionStore, NativeActivityIdentity, NativeCounterSample, NativeIdentity, RetentionCoverage,
-    RetentionHorizon, RetentionObservation, RetentionSnapshot, RetentionSourceCoverage, SourceOutcome, SourceState,
-    explain, native_reference, native_source_is_consistent, t,
+    CleanupEvidence, CleanupReport, SourceOutcome, SourceState, explain, native_reference, native_source_is_consistent,
+    t,
+};
+use culprit_model::{
+    NativeActivityIdentity,
+    identity::NativeIdentity,
+    native_counters::{CounterUnit, NativeCounterSample},
+};
+use culprit_mssql::operations::{
+    persistent_versions::MssqlPersistentVersionStore,
+    transactions::{MssqlCleanupHorizon, MssqlCleanupTransaction},
+};
+use culprit_postgres_knowledge::retention::{
+    CleanupHorizon, RetentionCoverage, RetentionHorizon, RetentionObservation, RetentionSnapshot,
+    RetentionSourceCoverage,
 };
 mod pvs_investigation;
-use crate::{CleanupHolder, CleanupMechanism, TransactionActivity, telemetry::PayloadUnavailable};
 use culprit_model::MeasurementScope;
+use culprit_model::{
+    cleanup_report::CleanupMechanism,
+    plan::PayloadUnavailable,
+    resources::{CleanupHolder, TransactionActivity},
+};
 
 fn source(name: &str, state: SourceState) -> SourceOutcome {
     SourceOutcome { source: culprit_model::SourceId::parse(name).unwrap(), state, reason: None }
@@ -112,7 +127,7 @@ fn native_zero_and_unavailable_optional_fields_remain_distinct_without_invented_
         !unknown.entries[0].metrics.iter().any(|metric| metric.key == "pvs_off_row_page_skipped_oldest_active_xdesid")
     );
     assert_eq!(unknown.entries[0].mechanisms, zero.entries[0].mechanisms);
-    assert!(unknown.limitations.contains(&t!("view.cleanup.limit.native_clocks")));
+    assert!(unknown.limitations.iter().any(|text| text.as_str() == t!("view.cleanup.limit.native_clocks")));
 }
 
 fn transaction(confirmed: bool) -> MssqlCleanupTransaction {
@@ -190,7 +205,7 @@ fn matching_transaction_numbers_in_independent_native_reads_never_authorize_a_qu
         [CleanupMechanism::ConfirmedDatabaseTransaction, CleanupMechanism::UnattributedVersioning]
     );
     assert!(horizon.metrics.iter().any(|metric| metric.text.as_deref() == Some("1234567890123456789012345")));
-    assert!(report.limitations.contains(&t!("view.cleanup.limit.independent_reads")));
+    assert!(report.limitations.iter().any(|text| text.as_str() == t!("view.cleanup.limit.independent_reads")));
     assert!(horizon.reference.identity.is_none());
 }
 
@@ -258,7 +273,7 @@ fn independently_qualified_retention_boundaries_preserve_all_ties_and_unknown_or
     population.holders[1].horizons[0].transactions_behind = None;
     let report = explain(CleanupEvidence { retention: Some(&population), native: &[] }, &[]).unwrap();
     assert!(!report.boundaries.iter().find(|boundary| boundary.horizon == CleanupHorizon::Data).unwrap().complete);
-    assert!(report.limitations.contains(&t!("view.cleanup.limit.order_unknown")));
+    assert!(report.limitations.iter().any(|text| text.as_str() == t!("view.cleanup.limit.order_unknown")));
     assert!(report.entries.iter().all(|entry| entry.mechanisms == [CleanupMechanism::ReplicationSlotHorizon]));
     assert!(report.entries[0].explanation.contains(&t!("view.cleanup.retainer.unresolved_session")));
 }
@@ -283,7 +298,7 @@ fn missing_or_partial_retention_metadata_preserves_positive_holders_without_comp
     );
     assert_eq!(missing.entries.len(), 2);
     assert!(missing.boundaries.is_empty());
-    assert!(missing.limitations.contains(&t!("view.cleanup.limit.coverage_unknown")));
+    assert!(missing.limitations.iter().any(|text| text.as_str() == t!("view.cleanup.limit.coverage_unknown")));
     rows.push(crate::Observation::engine_sample(
         RetentionCoverage::SOURCE,
         population.coverage.key().unwrap(),
@@ -451,7 +466,7 @@ fn unattributed_versioning_cannot_borrow_database_qualification_from_a_matching_
     assert_eq!(entry.mechanisms, [CleanupMechanism::UnattributedVersioning]);
     assert_eq!(entry.explanation, t!("view.cleanup.transaction.unattributed"));
     assert_eq!(entry.investigation, t!("view.cleanup.transaction.investigate"));
-    assert!(report.limitations.contains(&t!("view.cleanup.limit.independent_reads")));
+    assert!(report.limitations.iter().any(|text| text.as_str() == t!("view.cleanup.limit.independent_reads")));
 }
 
 #[test]
@@ -493,11 +508,12 @@ fn positive_native_transaction_context_survives_partial_or_unknown_coverage_with
         assert!(report.entries[0].explanation.contains(&t!("view.cleanup.transaction.context.snapshot_logged")));
         assert_eq!(report.entries[0].reference, native_reference(&row));
         assert!(report.boundaries.is_empty());
-        assert!(report.limitations.contains(&if sources.is_empty() {
-            t!("view.cleanup.limit.source_unknown")
-        } else {
-            t!("view.cleanup.limit.source_partial")
-        }));
+        assert!(report.limitations.iter().any(|text| text.as_str()
+            == if sources.is_empty() {
+                t!("view.cleanup.limit.source_unknown")
+            } else {
+                t!("view.cleanup.limit.source_partial")
+            }));
         let encoded = serde_json::to_value(&report).unwrap();
         assert!(encoded.get("severity").is_none());
         assert!(encoded["entries"][0].get("owner").is_none());

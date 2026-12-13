@@ -1,7 +1,17 @@
-use culprit_core::engine_ids;
-use culprit_core::telemetry::MssqlDataset;
 use culprit_core::telemetry::*;
+use culprit_model::{
+    CaptureIdentity, coverage::StateSourceCoverage, identity::NativeIdentity, plan::DefinitionPayload,
+    time::SourceContinuity,
+};
 use culprit_model::{ErrorDetail, Result};
+use culprit_mssql::request_work::page_waits::{PageWaitRelation, PageWaitRequestState};
+use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_portable_roster::engine_ids;
+use culprit_protocol::{
+    CollectionBudget, CollectionStatus, CollectionSubject, CollectionTarget, DiagnosticAnalysisStatus,
+    DiagnosticLifecycle, OutboxLimits, SourceShutdown,
+    collector_fleet::{ActivityPolicy, DiagnosticAnalysisIssue, MIN_ACTIVITY_POLL_SECONDS},
+};
 use culprit_read::cancellation::CollectionCancellation;
 use culprit_workspace::collector::diagnostics::test_support::*;
 use culprit_workspace::collector::diagnostics::{DiagnosticPolicies, analyze_pending};
@@ -13,11 +23,11 @@ mod planning;
 mod recovery;
 mod task_holders;
 mod transition;
+use crate::capture_fixtures::activity::activity_evidence_cases;
+use crate::capture_fixtures::activity::activity_observation;
 use culprit_admission::SourceGate;
-use culprit_core::evidence::test_support::activity_evidence_cases;
-use culprit_core::evidence::test_support::activity_observation;
 use culprit_core::read_adapter::{FrozenObservation, FrozenSource, ObservationReader};
-use culprit_core::{ObservedWaitResource, WaitResourceKind};
+use culprit_model::wait_resources::{ObservedWaitResource, WaitResourceKind};
 use culprit_workspace::collector::capture::SourceFactory;
 use culprit_workspace::collector::capture::collect;
 use std::{
@@ -282,7 +292,7 @@ impl Harness {
         let focus = ActivityWaitFocus {
             participant: ActivityRequestFocus {
                 database_writable: None,
-                partition: culprit_core::telemetry::SourcePartition::Target,
+                partition: culprit_protocol::SourcePartition::Target,
                 parent: row.reference.clone(),
                 target: input.source.target.clone(),
                 source: input.source.source.clone(),
@@ -371,7 +381,7 @@ fn missing(focus: ActivityWaitFocus, second: u32) -> Frame {
     let source = "focused-native-pages".to_owned();
     Frame {
         source: CollectionDescription {
-            partition: culprit_core::telemetry::SourcePartition::Target,
+            partition: culprit_protocol::SourcePartition::Target,
             target: focus.participant().target.clone(),
             source: source.clone(),
             continuity: SourceContinuity::Unverified,

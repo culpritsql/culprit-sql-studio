@@ -2,10 +2,8 @@
 use culprit_model::{DatabaseLocation, Result, SnapshotBase, waits::ActivityHistory};
 use culprit_protocol::CollectionStop;
 
-use crate::{
-    catalog_scan::DocdbStorage,
-    evidence::{NodeResources, TerminationHistory},
-};
+use crate::catalog_scan::DocdbStorage;
+use culprit_yugabyte_portable::reports::{NodeResources, TerminationHistory};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum IndexPopulation {

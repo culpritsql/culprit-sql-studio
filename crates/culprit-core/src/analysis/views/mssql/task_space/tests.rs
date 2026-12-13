@@ -1,6 +1,14 @@
 use super::{SourceOutcome, TaskSpaceObservation, explain};
-use crate::{SourceState, TaskAllocationActivity, TaskSpaceExplanation, telemetry::*};
+use crate::telemetry::*;
+use culprit_model::coverage::SourceState;
+use culprit_model::plan::{DefinitionPayload, PayloadUnavailable};
 use culprit_model::t;
+use culprit_mssql::request_work::{
+    memory::ExecutionGrantState,
+    task_space::{TaskRequestCheck, TaskRequestState},
+};
+use culprit_mssql_portable::reports::task_space::TaskSpaceIdentity;
+use culprit_mssql_portable::reports::task_space::{TaskAllocationActivity, TaskSpaceExplanation};
 mod request_context;
 
 fn observation() -> TaskSpaceObservation {
@@ -23,7 +31,7 @@ fn observation() -> TaskSpaceObservation {
 }
 fn source(state: SourceState) -> SourceOutcome {
     SourceOutcome {
-        source: crate::coverage::SourceId::parse("native-task-space").expect("a valid source identifier"),
+        source: culprit_model::SourceId::parse("native-task-space").expect("a valid source identifier"),
         state,
         reason: None,
     }
@@ -32,9 +40,12 @@ fn source(state: SourceState) -> SourceOutcome {
 #[test]
 fn task_explanation_references_original_rows_without_net_footprint_timing_or_allocator_claims() {
     let row = observation();
-    let report =
-        explain(&[&row], Some(&source(SourceState::Partial)), crate::analysis::test_access(&crate::engine_ids::MSSQL))
-            .unwrap();
+    let report = explain(
+        &[&row],
+        Some(&source(SourceState::Partial)),
+        crate::analysis::test_access(&culprit_portable_roster::engine_ids::MSSQL),
+    )
+    .unwrap();
     assert_eq!(report.entries[0].task, row.task);
     assert_eq!(report.entries[0].observation_key, row.key().unwrap());
     assert_eq!(report.entries[0].activity, TaskAllocationActivity::Mixed);
@@ -58,10 +69,14 @@ fn measured_zero() -> TaskSpaceObservation {
 }
 
 fn entry(row: &TaskSpaceObservation) -> TaskSpaceExplanation {
-    explain(&[row], Some(&source(SourceState::Partial)), crate::analysis::test_access(&crate::engine_ids::MSSQL))
-        .unwrap()
-        .entries
-        .remove(0)
+    explain(
+        &[row],
+        Some(&source(SourceState::Partial)),
+        crate::analysis::test_access(&culprit_portable_roster::engine_ids::MSSQL),
+    )
+    .unwrap()
+    .entries
+    .remove(0)
 }
 
 #[test]
@@ -109,19 +124,25 @@ fn measured_zero_missing_and_positive_partial_counters_never_invent_a_healthy_or
     assert_eq!(zero.activity, TaskAllocationActivity::NoRecordedActivity);
     assert!(zero.explanation.starts_with(&t!("view.task_space.activity.zero")));
     row.internal_deallocated_pages = None;
-    let partial =
-        explain(&[&row], Some(&source(SourceState::Partial)), crate::analysis::test_access(&crate::engine_ids::MSSQL))
-            .unwrap();
+    let partial = explain(
+        &[&row],
+        Some(&source(SourceState::Partial)),
+        crate::analysis::test_access(&culprit_portable_roster::engine_ids::MSSQL),
+    )
+    .unwrap();
     assert_eq!(partial.entries[0].activity, TaskAllocationActivity::Unknown);
     assert_eq!(partial.source_state, Some(SourceState::Partial));
-    assert!(partial.limitations.contains(&t!("view.task_space.limit.incomplete_counters")));
+    assert!(partial.limitations.iter().any(|text| text.as_str() == t!("view.task_space.limit.incomplete_counters")));
 
     row.user_allocated_pages = Some("1".into());
-    let positive =
-        explain(&[&row], Some(&source(SourceState::Partial)), crate::analysis::test_access(&crate::engine_ids::MSSQL))
-            .unwrap();
+    let positive = explain(
+        &[&row],
+        Some(&source(SourceState::Partial)),
+        crate::analysis::test_access(&culprit_portable_roster::engine_ids::MSSQL),
+    )
+    .unwrap();
     assert_eq!(positive.entries[0].activity, TaskAllocationActivity::UserObjects);
-    assert!(positive.limitations.contains(&t!("view.task_space.limit.incomplete_counters")));
+    assert!(positive.limitations.iter().any(|text| text.as_str() == t!("view.task_space.limit.incomplete_counters")));
     row.user_allocated_pages = None;
     row.user_deallocated_pages = None;
     row.internal_allocated_pages = None;
@@ -133,10 +154,10 @@ fn checked_context(row: &mut TaskSpaceObservation) {
     crate::analysis::views::request_memory::tests::associated(&mut grant);
     let mut request = grant.request.unwrap();
     request.statement = {
-        let engine_id = crate::engine_ids::MSSQL;
+        let engine_id = culprit_portable_roster::engine_ids::MSSQL;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
         let owner = roster.require(&engine_id).unwrap();
-        crate::telemetry::DefinitionPayload::sql_with_grammar(
+        culprit_model::plan::DefinitionPayload::sql_with_grammar(
             "SELECT unrelated_context FROM dbo.orders",
             owner.grammar(),
         )
@@ -164,10 +185,10 @@ fn checked_or_changed_current_sql_never_selects_the_allocating_mechanism_or_a_ma
     );
 
     row.request.as_mut().unwrap().statement = {
-        let engine_id = crate::engine_ids::MSSQL;
+        let engine_id = culprit_portable_roster::engine_ids::MSSQL;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
         let owner = roster.require(&engine_id).unwrap();
-        crate::telemetry::DefinitionPayload::sql_with_grammar(
+        culprit_model::plan::DefinitionPayload::sql_with_grammar(
             "ALTER INDEX ix_orders ON dbo.orders REBUILD",
             owner.grammar(),
         )
@@ -201,7 +222,7 @@ fn reused_task_tuple_cannot_borrow_request_generation_or_become_two_independent_
         explain(
             &[&first, &reused],
             Some(&source(SourceState::Partial)),
-            crate::analysis::test_access(&crate::engine_ids::MSSQL)
+            crate::analysis::test_access(&culprit_portable_roster::engine_ids::MSSQL)
         )
         .is_err()
     );
@@ -209,20 +230,31 @@ fn reused_task_tuple_cannot_borrow_request_generation_or_become_two_independent_
 
 #[test]
 fn empty_unknown_and_unavailable_reads_remain_distinct_from_absent_tempdb_work() {
-    let empty =
-        explain(&[], Some(&source(SourceState::Empty)), crate::analysis::test_access(&crate::engine_ids::MSSQL))
-            .unwrap();
+    let empty = explain(
+        &[],
+        Some(&source(SourceState::Empty)),
+        crate::analysis::test_access(&culprit_portable_roster::engine_ids::MSSQL),
+    )
+    .unwrap();
     assert!(empty.summary.contains("bounded read"));
-    let unavailable =
-        explain(&[], Some(&source(SourceState::Unavailable)), crate::analysis::test_access(&crate::engine_ids::MSSQL))
-            .unwrap();
+    let unavailable = explain(
+        &[],
+        Some(&source(SourceState::Unavailable)),
+        crate::analysis::test_access(&culprit_portable_roster::engine_ids::MSSQL),
+    )
+    .unwrap();
     assert_eq!(unavailable.source_state, Some(SourceState::Unavailable));
     assert!(unavailable.limitations.iter().any(|text| text.contains("does not establish absent")));
-    let unknown = explain(&[], None, crate::analysis::test_access(&crate::engine_ids::MSSQL)).unwrap();
+    let unknown =
+        explain(&[], None, crate::analysis::test_access(&culprit_portable_roster::engine_ids::MSSQL)).unwrap();
     assert!(unknown.limitations.iter().any(|text| text.contains("coverage was not established")));
     assert!(
-        explain(&[], Some(&source(SourceState::Collected)), crate::analysis::test_access(&crate::engine_ids::MSSQL))
-            .is_err()
+        explain(
+            &[],
+            Some(&source(SourceState::Collected)),
+            crate::analysis::test_access(&culprit_portable_roster::engine_ids::MSSQL)
+        )
+        .is_err()
     );
 }
 
@@ -233,7 +265,7 @@ fn duplicate_identity_conflicting_source_or_invalid_native_counter_is_rejected()
         explain(
             &[&row, &row],
             Some(&source(SourceState::Partial)),
-            crate::analysis::test_access(&crate::engine_ids::MSSQL)
+            crate::analysis::test_access(&culprit_portable_roster::engine_ids::MSSQL)
         )
         .is_err()
     );
@@ -241,7 +273,7 @@ fn duplicate_identity_conflicting_source_or_invalid_native_counter_is_rejected()
         explain(
             &[&row],
             Some(&source(SourceState::Unavailable)),
-            crate::analysis::test_access(&crate::engine_ids::MSSQL)
+            crate::analysis::test_access(&culprit_portable_roster::engine_ids::MSSQL)
         )
         .is_err()
     );
@@ -251,7 +283,7 @@ fn duplicate_identity_conflicting_source_or_invalid_native_counter_is_rejected()
         explain(
             &[&wrong],
             Some(&source(SourceState::Collected)),
-            crate::analysis::test_access(&crate::engine_ids::MSSQL)
+            crate::analysis::test_access(&culprit_portable_roster::engine_ids::MSSQL)
         )
         .is_err()
     );
@@ -262,7 +294,7 @@ fn duplicate_identity_conflicting_source_or_invalid_native_counter_is_rejected()
             explain(
                 &[&wrong],
                 Some(&source(SourceState::Partial)),
-                crate::analysis::test_access(&crate::engine_ids::MSSQL)
+                crate::analysis::test_access(&culprit_portable_roster::engine_ids::MSSQL)
             )
             .is_err()
         );

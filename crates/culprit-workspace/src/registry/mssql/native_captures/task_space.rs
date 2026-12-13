@@ -1,7 +1,12 @@
 //! Compare the raw nonce-owned allocation with the same live task read through the installed registry.
+
+use culprit_mssql_portable::capture::MssqlDataset;
+
 use super::*;
+use culprit_model::{identity::SharedResourceKind, plan::DefinitionPayload};
 use culprit_mssql::request_work::task_space::TaskRequestContext;
 use culprit_mssql_provider::native_test_support::with_task_space_fixture;
+use culprit_protocol::{CollectionBudget, CollectionSubject, SourcePartition, SourceShutdown, TelemetryStream};
 
 #[tokio::test]
 #[ignore = "requires an owned nonce-labelled loopback SQL Server and the smoke-provider environment"]
@@ -19,7 +24,7 @@ async fn native_task_allocations_keep_checked_current_context_without_allocator_
         budget: recipe.budget.intersection(&CollectionBudget::default()),
     };
     assert_eq!(request.budget.max_queries, native_queries + 1);
-    let mut source = provider.telemetry_source(&request).unwrap();
+    let mut source = provider.telemetry_source(culprit_core::TelemetryRequest::Ordinary(&request)).unwrap();
     let created_queries = source.query_count();
     let captured = async {
         let description = source.describe().await?;
@@ -38,7 +43,7 @@ async fn native_task_allocations_keep_checked_current_context_without_allocator_
             }
         }
         let completed = source.finish().await?;
-        Ok::<_, culprit_core::Error>((description, rows, completed))
+        Ok::<_, culprit_model::error::Error>((description, rows, completed))
     }
     .await;
     let queries = source.query_count();

@@ -1,5 +1,7 @@
 use super::*;
-use culprit_core::{Report, telemetry::*};
+use culprit_core::Report;
+use culprit_mssql::catalog::tables::{MssqlFullTextIndex, MssqlTableFullText};
+use culprit_mssql_portable::reports::catalog::{MssqlCatalogAvailability, TableFullTextReport};
 fn report(state: MssqlTableFullText) -> TableFullTextReport {
     let mut scan: Report = serde_json::from_str(include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
@@ -8,7 +10,12 @@ fn report(state: MssqlTableFullText) -> TableFullTextReport {
     .unwrap();
     let table = &mut scan.snapshot.tables[0];
     table.mssql_mut().full_text = Some(state);
-    let mut result = crate::explain_table_full_text(&scan.snapshot, &scan.snapshot.tables[0]).unwrap().unwrap();
+    let mut result = culprit_core::analysis::table_catalog::full_text_for_tables(
+        &scan.snapshot,
+        std::slice::from_ref(&scan.snapshot.tables[0]),
+    )
+    .unwrap()
+    .unwrap();
     result.entries[0].observation_key = Some("PRIVATE-ORIGINAL-ROW-RECEIPT".into());
     result.native_rows = Some(1);
     result.read_complete = Some(true);
@@ -58,7 +65,7 @@ fn compact_catalog_output_retains_canonical_unknowns_and_caps_entries_without_pr
             .as_array()
             .unwrap()
             .iter()
-            .all(|metric| metric["text"] == culprit_core::t!("view.database_properties.unknown"))
+            .all(|metric| metric["text"] == culprit_model::t!("view.database_properties.unknown"))
     );
     assert!(output["entries"][0]["qualification"].as_str().is_some_and(|text| !text.is_empty()));
 }

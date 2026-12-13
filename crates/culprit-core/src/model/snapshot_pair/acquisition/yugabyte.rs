@@ -5,11 +5,12 @@ use culprit_yugabyte_knowledge::scan::{IndexPopulation, ScanFacts, YugabyteAcqui
 use super::{Acquisition, SnapshotAcquisition, require_source_ownership};
 use crate::model::{scan_request::RecordedScanRequest, snapshot_pair::workload_rows};
 use crate::{
-    IndexNative, Observation, ObservationBody, Result, Snapshot, SnapshotNative, SnapshotOptions, TableNative,
-    engine_ids,
-    facts::{EngineFact, YugabyteFact},
+    IndexNative, Observation, ObservationBody, Snapshot, SnapshotNative, TableNative, facts::EngineFact,
     operations::IndexUsageScope,
 };
+use culprit_model::{error::Result, snapshot_options::SnapshotOptions};
+use culprit_portable_roster::engine_ids;
+use culprit_yugabyte_knowledge::evidence::YugabyteFact;
 
 impl SnapshotAcquisition {
     pub fn from_yugabyte(input: YugabyteAcquisition, options: &SnapshotOptions) -> Result<Self> {
@@ -73,9 +74,10 @@ impl YugabytePending {
             IndexPopulation::ObservedMembers => Some(IndexUsageScope::ObservedMembers),
         };
         if let Some(scope) = usage_scope {
-            native
-                .observations
-                .push(Observation::database(crate::source_id::INDEXES, ObservationBody::IndexUsageScope(scope)));
+            native.observations.push(Observation::database(
+                culprit_model::coverage::sources::INDEXES,
+                ObservationBody::IndexUsageScope(scope),
+            ));
         }
         let scan_facts = [
             node_resources.map(|data| YugabyteFact::NodeResources(Box::new(data))),
@@ -204,7 +206,7 @@ mod tests {
         for (plan, expected) in
             [(selected.plan.as_ref().unwrap(), 0.0), (retained.captured_plan.as_ref().unwrap(), 7.0)]
         {
-            let Some(crate::AnyNativePlan::Yugabyte(facts)) = plan.native() else {
+            let Some(culprit_portable_roster::AnyNativePlan::Yugabyte(facts)) = plan.native() else {
                 panic!("missing DocDB measurements")
             };
             assert_eq!(facts.nodes[&plan.root.id].read_requests, Some(expected));

@@ -4,21 +4,14 @@ use crate::telemetry::{
     ActivityRequestFocus, CurrentRequestWorkProfile, SnapshotCaptureHeader, SourceObservation, SourceReadQuestion,
     focused_request_original_scope_matches,
 };
-use crate::telemetry::{MssqlDataset, MssqlQuestion};
+use culprit_model::i18n::ReportText;
 use culprit_model::{ActivityKey, NativeIdentity};
+use culprit_mssql_portable::capture::{MssqlDataset, MssqlQuestion};
 use culprit_protocol::DiagnosticEvidenceRef;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-pub use culprit_mssql::request_work::execution_profile::{
-    CurrentExecutionProfileEvidence, ExecutionInputRows, ExecutionInputRowsUnavailable, ExecutionProfileAvailability,
-    ExecutionProfileNodeEvidence, ExecutionProfileThreadEvidence, ExecutionTaskContext, ExecutionTaskWaitKind,
-    ExecutionThreadRange, MAX_EXECUTION_PROFILE_PREDICATE_BYTES, MAX_EXECUTION_PROFILE_ROWS,
-    MAX_PRESENTED_EXECUTION_NODES, MssqlExecutionOperator, MssqlExecutionOperators, MssqlExecutionOperatorsUnavailable,
-    MssqlExecutionProfiles, MssqlExecutionProfilesUnavailable, MssqlExecutionRelationalInputs,
-    MssqlOperatorThreadCounters, MssqlOperatorThreadProfile, MssqlParallelExchangeWait, MssqlSelectedWorkerPoint,
-    OutputRowsSoFar, ParallelOperatorContext, ParallelOperatorContextGap, ParallelOperatorObservation,
-};
+use culprit_mssql::request_work::execution_profile::{CurrentExecutionProfileEvidence, ParallelOperatorContext};
 pub type MssqlCurrentExecutionProfilePoint =
     culprit_mssql::request_work::execution_profile::MssqlCurrentExecutionProfilePoint<ActivityRequestFocus>;
 
@@ -42,7 +35,7 @@ impl culprit_mssql::request_work::execution_profile::ExecutionFocus for Activity
 }
 
 impl culprit_mssql::request_work::execution_profile::ExecutionFocusRedaction for ActivityRequestFocus {
-    fn redact_original(&mut self, grammar: &crate::dialect::GrammarProfile) {
+    fn redact_original(&mut self, grammar: &culprit_model::dialect::grammar::GrammarProfile) {
         self.original.redact_for_grammar(grammar);
     }
 }
@@ -74,15 +67,15 @@ pub fn execution_profile_fits_source(
 #[ts(export)]
 pub struct CurrentExecutionProfileReport {
     pub context: NativeReadContext,
-    pub source_state: crate::SourceState,
+    pub source_state: culprit_model::coverage::SourceState,
     pub evidence: CurrentExecutionProfileEvidence,
     /// Exact operator work and independently checked task state; never an exclusive active-operator verdict.
     pub parallel_context: ParallelOperatorContext,
     pub summary: String,
     pub mechanisms: Vec<String>,
-    pub investigation: String,
-    pub verify: String,
-    pub limitations: Vec<String>,
+    pub investigation: ReportText,
+    pub verify: ReportText,
+    pub limitations: Vec<ReportText>,
 }
 
 #[cfg(test)]

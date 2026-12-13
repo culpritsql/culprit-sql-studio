@@ -1,7 +1,7 @@
 use super::{
     FileIo, FileKind, IoAccounting, Report, Severity, TileStatus, coherent_latency, severity_status, storage, t,
 };
-use crate::{FileIoContext, FileScope, FileWriteOperation};
+use culprit_model::resources::{FileIoContext, FileScope, FileWriteOperation};
 
 fn file(name: &str, kind: FileKind) -> FileIo {
     FileIo {
@@ -27,10 +27,10 @@ fn file(name: &str, kind: FileKind) -> FileIo {
 }
 
 fn report(files: Vec<FileIo>) -> Report {
-    let mut snapshot = crate::analysis::waits::snapshot_with(crate::engine_ids::MSSQL);
+    let mut snapshot = crate::analysis::waits::snapshot_with(culprit_portable_roster::engine_ids::MSSQL);
     snapshot.server.database = "shop".into();
-    snapshot.bind_identity(crate::DatabaseIdentity::server(
-        crate::engine_ids::MSSQL,
+    snapshot.bind_identity(culprit_model::identity::DatabaseIdentity::server(
+        culprit_portable_roster::engine_ids::MSSQL,
         "shop",
         "fixture.invalid",
         1433,
@@ -55,6 +55,10 @@ fn detached_storage_rows_show_timings_without_matching_findings_by_label() {
     let mut bound = detached.clone();
     bound.name_token = Some(culprit_model::RedactionToken::parse(&format!("redacted-{}", "a".repeat(64))).unwrap());
     let mut report = report(vec![detached.clone(), detached.clone(), bound.clone()]);
+    report.snapshot.redaction_stamps = Some(culprit_model::resources::StorageIdentities::fixture_stamps(
+        &report.snapshot.server.database,
+        &report.snapshot.pressure.as_ref().unwrap().files,
+    ));
     let mut finding =
         finding("slow-storage", "fixture", Category::Configuration, subject(SubjectKind::Database, "shop"));
     finding.facts.signal_slot = Some(culprit_model::finding::DashboardSignalSlot::SlowStorage);
@@ -62,8 +66,8 @@ fn detached_storage_rows_show_timings_without_matching_findings_by_label() {
     finding.facts.storage_files = vec![detached.reference(), bound.reference()];
     report.findings.push(finding);
 
-    let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MSSQL]).unwrap();
-    let profile = roster.require(&crate::engine_ids::MSSQL).unwrap().spec();
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
+    let profile = roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap().spec();
     let tile = storage(&report, profile);
     let [first, second, bound] = tile.items.as_slice() else { panic!("expected three measured files") };
     assert_ne!(first.id, second.id);
@@ -79,7 +83,7 @@ fn coherent_physical_read_and_log_populations_keep_their_native_operation_labels
     let mut log = file("log", FileKind::Log);
     log.write_operation = Some(FileWriteOperation::Flush);
     let tile = storage(&report(vec![data, log]), {
-        let engine_id = crate::engine_ids::MSSQL;
+        let engine_id = culprit_portable_roster::engine_ids::MSSQL;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
         let owner = roster.require(&engine_id).unwrap();
         owner.spec()
@@ -106,7 +110,7 @@ fn unlike_replica_accounting_reset_scope_and_file_kind_do_not_form_one_dashboard
         }
         assert!(coherent_latency(&[first.clone(), second.clone()], false).is_none(), "{changed}");
         let tile = storage(&report(vec![first.clone(), second]), {
-            let engine_id = crate::engine_ids::MSSQL;
+            let engine_id = culprit_portable_roster::engine_ids::MSSQL;
             let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
             let owner = roster.require(&engine_id).unwrap();
             owner.spec()
@@ -124,7 +128,7 @@ fn one_log_flush_does_not_relabel_other_log_writes_as_flushes() {
     let mut second = file("log-b", FileKind::Log);
     second.write_operation = Some(FileWriteOperation::Flush);
     let tile = storage(&report(vec![first, second]), {
-        let engine_id = crate::engine_ids::MSSQL;
+        let engine_id = culprit_portable_roster::engine_ids::MSSQL;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
         let owner = roster.require(&engine_id).unwrap();
         owner.spec()
@@ -150,7 +154,7 @@ fn non_storage_timings_are_visible_with_native_accounting_and_without_disk_speed
         let mut row = file("native", kind);
         row.context = FileIoContext { read, write, replica_id: Some("native-replica".into()) };
         let tile = storage(&report(vec![row]), {
-            let engine_id = crate::engine_ids::MSSQL;
+            let engine_id = culprit_portable_roster::engine_ids::MSSQL;
             let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
             let owner = roster.require(&engine_id).unwrap();
             owner.spec()
@@ -178,7 +182,7 @@ fn coherent_quiet_log_files_use_native_total_time_and_zero_operation_rows_do_not
     idle.writes = 0.0;
     idle.write_ms = None;
     let tile = storage(&report(vec![first, second, idle]), {
-        let engine_id = crate::engine_ids::MSSQL;
+        let engine_id = culprit_portable_roster::engine_ids::MSSQL;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
         let owner = roster.require(&engine_id).unwrap();
         owner.spec()
@@ -194,18 +198,18 @@ fn governance_and_file_gauges_keep_the_dashboard_summary_concise_and_native_acco
     use culprit_model::resources::{FileSize, FileSizeLimit};
     let native = file("native-data", FileKind::Data);
     let before = storage(&report(vec![native.clone()]), {
-        let engine_id = crate::engine_ids::MSSQL;
+        let engine_id = culprit_portable_roster::engine_ids::MSSQL;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
         let owner = roster.require(&engine_id).unwrap();
         owner.spec()
     });
     let mut with_context = native;
-    with_context.queued_read_ms = Some(crate::Counter::new(9007199254740993));
-    with_context.queued_write_ms = Some(crate::Counter::new(0));
-    with_context.logical_size = Some(FileSize::Bytes { bytes: crate::Counter::new(0) });
+    with_context.queued_read_ms = Some(culprit_model::Counter::new(9007199254740993));
+    with_context.queued_write_ms = Some(culprit_model::Counter::new(0));
+    with_context.logical_size = Some(FileSize::Bytes { bytes: culprit_model::Counter::new(0) });
     with_context.maximum_size = Some(FileSizeLimit::Unlimited);
     let after = storage(&report(vec![with_context.clone()]), {
-        let engine_id = crate::engine_ids::MSSQL;
+        let engine_id = culprit_portable_roster::engine_ids::MSSQL;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
         let owner = roster.require(&engine_id).unwrap();
         owner.spec()
@@ -216,14 +220,14 @@ fn governance_and_file_gauges_keep_the_dashboard_summary_concise_and_native_acco
     assert_eq!(after.status, before.status);
     assert_eq!(after.detail, before.detail, "independent file facts belong in the file's expanded details");
     let details = with_context.recorded_details();
-    assert!(details.iter().any(|detail| detail.contains(&crate::format::digits("9007199254740993".into()))));
+    assert!(details.iter().any(|detail| detail.contains(&culprit_model::format::digits("9007199254740993".into()))));
     assert!(details.iter().any(|detail| detail.contains("0 ms")));
     assert!(details.iter().any(|detail| detail.contains("0 bytes")));
     assert!(details.iter().any(|detail| detail.contains("storage, database and platform limits")));
     with_context.context.read = IoAccounting::PageServerResponse;
     with_context.context.write = IoAccounting::Simulated;
     let remote = storage(&report(vec![with_context]), {
-        let engine_id = crate::engine_ids::MSSQL;
+        let engine_id = culprit_portable_roster::engine_ids::MSSQL;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
         let owner = roster.require(&engine_id).unwrap();
         owner.spec()
@@ -235,9 +239,12 @@ fn governance_and_file_gauges_keep_the_dashboard_summary_concise_and_native_acco
 
 #[test]
 fn the_previous_io_fixture_is_refused_when_the_snapshot_keeps_its_old_database_identity() {
-    let mut snapshot = crate::analysis::waits::snapshot_with(crate::engine_ids::MSSQL);
+    let mut snapshot = crate::analysis::waits::snapshot_with(culprit_portable_roster::engine_ids::MSSQL);
     snapshot.server.database = "shop".into();
     snapshot.pressure.get_or_insert_default().files = vec![file("data", FileKind::Data)];
-    let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MSSQL]).unwrap();
-    assert_eq!(crate::ResolvedSnapshot::resolve(&snapshot, &roster).err(), Some(crate::EngineRefusal::InvalidSource),);
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
+    assert_eq!(
+        crate::ResolvedSnapshot::resolve(&snapshot, &roster).err(),
+        Some(culprit_model::EngineRefusal::InvalidSource),
+    );
 }

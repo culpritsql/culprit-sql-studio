@@ -1,11 +1,17 @@
 //! Render controlled native replication facts with the same pure view used by scans and archived analysis.
-use culprit_core::evidence::test_support::ReplicationCase;
-use culprit_core::evidence::test_support::replication_evidence;
+
+use culprit_workspace::fixture_admission;
+#[path = "../tests/common/capture_fixtures/mod.rs"]
+pub mod capture_fixtures;
+
+use crate::capture_fixtures::replication::ReplicationCase;
+use crate::capture_fixtures::replication::replication_evidence;
 use culprit_core::{ReplicationReport, telemetry::*};
+use culprit_model::{coverage::StateSourceCoverage, error_detail::DeliveryProblem};
 use std::{collections::BTreeMap, path::PathBuf};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    culprit_core::i18n::scope("en", generate)
+    culprit_model::i18n::scope("en", generate)
 }
 
 fn generate() -> Result<(), Box<dyn std::error::Error>> {
@@ -47,7 +53,7 @@ fn generate() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
-fn snapshot(case: ReplicationCase) -> culprit_core::Result<ReplicationSnapshot> {
+fn snapshot(case: ReplicationCase) -> culprit_model::error::Result<ReplicationSnapshot> {
     let (source, records) = replication_evidence(case);
     let rows = records
         .into_iter()
@@ -55,11 +61,11 @@ fn snapshot(case: ReplicationCase) -> culprit_core::Result<ReplicationSnapshot> 
             let TelemetryRecord::Replication(row) = record else { return Err(DeliveryProblem::Integrity.error()) };
             Ok(row)
         })
-        .collect::<culprit_core::Result<Vec<_>>>()?;
+        .collect::<culprit_model::error::Result<Vec<_>>>()?;
     ReplicationSnapshot::from_source(&source, rows)
 }
 
-fn limited() -> culprit_core::Result<ReplicationReport> {
+fn limited() -> culprit_model::error::Result<ReplicationReport> {
     // Two UI pages exercise presentation limits without repeating hundreds of fully rendered field tables.
     const SAMPLE_DETAIL_LIMIT: usize = 16;
     let mut snapshot = snapshot(ReplicationCase::PostgresSlots)?;

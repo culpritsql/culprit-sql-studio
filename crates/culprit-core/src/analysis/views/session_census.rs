@@ -1,6 +1,13 @@
 //! One original native census remains informational: sessions, requests and connections are distinct populations.
-use crate::{SessionCensusEntry, SessionCensusField, SessionCensusReport, SourceOutcome, SourceState, telemetry::*};
+
+use culprit_mssql::activity::session_context::MssqlIdleSessionConnection;
+
+use crate::telemetry::*;
+use culprit_model::coverage::{SourceOutcome, SourceState};
+use culprit_model::{ActivityKey, identity::SessionLifecycle};
 use culprit_model::{Result, format, t};
+use culprit_protocol::reports::session_census_report::{SessionCensusEntry, SessionCensusField, SessionCensusReport};
+use culprit_protocol::{ActivityPopulation, ActivityWaitOwner, activity::ActivityCounters};
 use std::collections::BTreeSet;
 mod client_groups;
 
@@ -71,7 +78,7 @@ pub fn explain_frame(frame: &ActivityFrameEvidence<'_>) -> Result<SessionCensusR
             } else {
                 native.coverage.stopped.map(|stop| stop.error().message)
             })
-            .map(crate::LocalizedText::raw),
+            .map(culprit_model::LocalizedText::raw),
         }],
         native_rows: native.native_rows,
         observed_rows: rows.len() as u32,

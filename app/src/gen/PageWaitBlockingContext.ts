@@ -2,4 +2,4 @@
 import type { ActivityScopeBasis } from "./ActivityScopeBasis";
 import type { PageWaitActivityReference } from "./PageWaitActivityReference";
 
-export type PageWaitBlockingContext = { reference: PageWaitActivityReference, scope: ActivityScopeBasis, state: string, command: string | null, };
+export type PageWaitBlockingContext<EvidenceRef> = { reference: PageWaitActivityReference<EvidenceRef>, scope: ActivityScopeBasis, state: string, command: string | null, };

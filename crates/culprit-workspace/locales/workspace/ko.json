@@ -14,7 +14,8 @@
       "engine.import.skipped.unsupported_engine_auth": "b359e79fefb0e083b913cde161b860f77f3a58cfac3aadaf9753c488c97a0989",
       "engine.registry.duplicate_provider": "5ff92422527cc3478acf528c160f453f6d41773a058b88e3d4e19b2e7cf1b259",
       "engine.reports.snapshot_format": "57189a696d3a50ba34cd282f3eea93c919cb01148e7a18d3553a3a6b2124edb8",
-      "engine.ssh.target_refused": "d8632867be928447a8f3c0a9cf2d29379d684fe81f74b21cf45079944c277ece"
+      "engine.ssh.target_refused": "d8632867be928447a8f3c0a9cf2d29379d684fe81f74b21cf45079944c277ece",
+      "engine.workspace.wait_sample_duration": "ae9d842a5b0893747252839af6e94f7fc3231fde0c2d42a4c782abaf98f847dd"
     }
   },
   "engine.agent.capture_requires_query": "이 캡처 분석에는 쿼리 수준 액세스가 필요합니다.",
@@ -30,5 +31,6 @@
   "engine.import.skipped.unsupported_engine_auth": "'{name}' 건너뜀: 이 엔진은 '{auth}' 인증을 지원하지 않습니다.",
   "engine.registry.duplicate_provider": "이 엔진에는 이미 공급자가 등록되어 있습니다.",
   "engine.reports.snapshot_format": "이 스냅숏은 형식 {found}을 사용하며 이 버전의 Culprit은 형식 {expected}을 읽습니다",
-  "engine.ssh.target_refused": "승인되지 않은 대상으로의 SSH 터널 전달을 거부했습니다"
+  "engine.ssh.target_refused": "승인되지 않은 대상으로의 SSH 터널 전달을 거부했습니다",
+  "engine.workspace.wait_sample_duration": "대기 샘플링 시간을 {min}초에서 {max}초 사이로 지정하세요."
 }

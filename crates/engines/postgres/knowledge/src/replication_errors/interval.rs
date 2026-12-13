@@ -1,7 +1,11 @@
 //! A PostgreSQL error reading and pure interval calculations over two source reads.
+use culprit_model::{
+    i18n::{Message, MessageValue},
+    message,
+};
 use std::collections::BTreeMap;
 
-use culprit_model::{Counter, ObservationBounds, format, ids::valid_evidence_key, t, valid_digest};
+use culprit_model::{Counter, ObservationBounds, ids::valid_evidence_key, valid_digest};
 use culprit_protocol::{CounterEndpoint, DiagnosticEvidenceRef};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -43,11 +47,11 @@ impl PostgresErrorInterval {
         increase(self.error, &self.member, &self.subject, &self.reset_at, &self.before, &self.after)
     }
 
-    pub fn title(&self) -> String {
+    pub fn title(&self) -> Message {
         title(self.error, &self.subject, self.increase())
     }
 
-    pub fn guidance(&self) -> String {
+    pub fn guidance(&self) -> Message {
         guidance(self.error, &self.before.observed_at, &self.after.observed_at)
     }
 
@@ -55,7 +59,7 @@ impl PostgresErrorInterval {
         subscription_conflict_changes(&self.before, &self.after)
     }
 
-    pub fn conflict_details(&self) -> Vec<String> {
+    pub fn conflict_details(&self) -> Vec<Message> {
         conflict_details(&self.before, &self.after)
     }
 }
@@ -81,17 +85,17 @@ pub fn increase(
     after.endpoint().increase_from(&before.endpoint(), error.native_source())
 }
 
-pub fn title(error: PostgresReplicationError, subject: &str, count: Option<u64>) -> String {
-    let Some(count) = count else { return String::new() };
-    let formatted = format::digits(count.to_string());
+pub fn title(error: PostgresReplicationError, subject: &str, count: Option<u64>) -> Message {
+    let Some(count) = count else { return Message::paragraph(Vec::new()) };
+    let formatted = MessageValue::Digits(count.to_string());
     match error {
         PostgresReplicationError::Apply => {
-            t!("incident.pg_subscription.apply", n = count, count = formatted, name = subject)
+            message!("incident.pg_subscription.apply", n = count, count = formatted, name = subject)
         }
         PostgresReplicationError::InitialSync => {
-            t!("incident.pg_subscription.sync", n = count, count = formatted, name = subject)
+            message!("incident.pg_subscription.sync", n = count, count = formatted, name = subject)
         }
-        PostgresReplicationError::Recovery { conflict } => t!(
+        PostgresReplicationError::Recovery { conflict } => message!(
             "incident.pg_recovery.cancellations",
             n = count,
             count = formatted,
@@ -101,13 +105,21 @@ pub fn title(error: PostgresReplicationError, subject: &str, count: Option<u64>)
     }
 }
 
-pub fn guidance(error: PostgresReplicationError, before_at: &str, after_at: &str) -> String {
+pub fn guidance(error: PostgresReplicationError, before_at: &str, after_at: &str) -> Message {
     match error {
         PostgresReplicationError::Apply | PostgresReplicationError::InitialSync => {
-            t!("incident.pg_subscription.verify", from = before_at, until = after_at)
+            message!(
+                "incident.pg_subscription.verify",
+                from = MessageValue::Timestamp(before_at.to_owned()),
+                until = MessageValue::Timestamp(after_at.to_owned())
+            )
         }
         PostgresReplicationError::Recovery { .. } => {
-            t!("incident.pg_recovery.verify", from = before_at, until = after_at)
+            message!(
+                "incident.pg_recovery.verify",
+                from = MessageValue::Timestamp(before_at.to_owned()),
+                until = MessageValue::Timestamp(after_at.to_owned())
+            )
         }
     }
 }
@@ -123,12 +135,12 @@ pub fn subscription_conflict_changes<'a>(
     })
 }
 
-pub fn conflict_details(before: &PostgresErrorReading, after: &PostgresErrorReading) -> Vec<String> {
+pub fn conflict_details(before: &PostgresErrorReading, after: &PostgresErrorReading) -> Vec<Message> {
     subscription_conflict_changes(before, after)
         .map(|(kind, delta)| {
-            t!(
+            message!(
                 "incident.pg_subscription.concurrent_conflicts",
-                count = format::digits(delta.to_string()),
+                count = MessageValue::Digits(delta.to_string()),
                 n = delta,
                 detail = kind.description()
             )
@@ -262,9 +274,10 @@ mod tests {
         let count =
             increase(PostgresReplicationError::Apply, &member, "orders_sub", "2026-01-01T00:00:00Z", &before, &after);
         assert_eq!(count, Some(3));
-        assert!(!title(PostgresReplicationError::Apply, "orders_sub", count).is_empty());
+        assert!(!title(PostgresReplicationError::Apply, "orders_sub", count).render().is_empty());
         assert!(
             guidance(PostgresReplicationError::Apply, &before.observed_at, &after.observed_at)
+                .render()
                 .contains("2026-01-01T01:00:00Z")
         );
         assert_eq!(

@@ -1,12 +1,23 @@
 use super::{
-    ActivityRequestFocus, ActivitySessionContext, ActivityWaitFocus, CaptureIdentity, CaptureRevision,
-    DefinitionPayload, DiagnosticEvidenceRef, MssqlPageWriteAccess, MssqlPageWritePlanProof, NativeIdentity,
-    NativeReadContext, NativeRecordIdentity, PageWaitRequestState, PageWaitWriterCandidate, PageWaitWriterFocus,
-    PageWaitWriterObservation, PageWaitWriterRequest, PageWriteOperation, PageWriterRelation, PageWriterTargetState,
-    PayloadUnavailable, REPRESENTATION_VERSION, SessionLifecycle, SharedResourceIdentity, SharedResourceKind,
-    SourcePartition, SourceState, TelemetryStream, WaitResourceKind, batch_id, digest, observation, source, t,
+    ActivityRequestFocus, ActivitySessionContext, ActivityWaitFocus, PageWaitWriterCandidate, PageWaitWriterFocus,
+    PageWaitWriterObservation, PageWaitWriterRequest, SourceState, WaitResourceKind, observation, source, t,
 };
 use crate::analysis::views::mssql::page_waits::explain_writers;
+use culprit_model::{
+    CaptureIdentity, CaptureRevision,
+    identity::{NativeIdentity, SessionLifecycle, SharedResourceIdentity, SharedResourceKind},
+    plan::{DefinitionPayload, PayloadUnavailable, digest},
+};
+use culprit_mssql::request_work::page_waits::{
+    PageWaitRequestState,
+    writers::{
+        MssqlPageWriteAccess, MssqlPageWritePlanProof, PageWriteOperation, PageWriterRelation, PageWriterTargetState,
+    },
+};
+use culprit_protocol::{
+    DiagnosticEvidenceRef, NativeReadContext, NativeRecordIdentity, REPRESENTATION_VERSION, SourcePartition,
+    TelemetryStream, batch_id,
+};
 mod insert_hotspot;
 
 fn reference(key: NativeRecordIdentity, stream: TelemetryStream, ordinal: u32) -> DiagnosticEvidenceRef {
@@ -44,7 +55,7 @@ pub(super) fn fixture() -> (PageWaitWriterFocus, NativeReadContext, PageWaitWrit
         .qualified("index_id", "1");
     let partition = SourcePartition::InstanceLocal {
         member: Some(SharedResourceIdentity {
-            engine: crate::engine_ids::MSSQL,
+            engine: culprit_portable_roster::engine_ids::MSSQL,
             kind: SharedResourceKind::Instance,
             namespace: NativeIdentity::new("native-machine"),
             native: NativeIdentity::new("native-member"),
@@ -57,7 +68,14 @@ pub(super) fn fixture() -> (PageWaitWriterFocus, NativeReadContext, PageWaitWrit
             TelemetryStream::ActivityObservations,
             0,
         ),
-        target: crate::DatabaseIdentity::server(crate::engine_ids::MSSQL, "shop", "fixture.invalid", 1433, None).into(),
+        target: culprit_model::identity::DatabaseIdentity::server(
+            culprit_portable_roster::engine_ids::MSSQL,
+            "shop",
+            "fixture.invalid",
+            1433,
+            None,
+        )
+        .into(),
         partition: partition.clone(),
         database_writable: Some(true),
         source: crate::source_id::SESSIONS.into(),
@@ -71,10 +89,10 @@ pub(super) fn fixture() -> (PageWaitWriterFocus, NativeReadContext, PageWaitWrit
     request.wait = None;
     request.command = Some("INSERT".into());
     request.statement = {
-        let engine_id = crate::engine_ids::MSSQL;
+        let engine_id = culprit_portable_roster::engine_ids::MSSQL;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
         let owner = roster.require(&engine_id).unwrap();
-        crate::telemetry::DefinitionPayload::sql_with_grammar(
+        culprit_model::plan::DefinitionPayload::sql_with_grammar(
             "INSERT INTO app.orders(payload) VALUES ('private-writer-value')",
             owner.grammar(),
         )
@@ -112,7 +130,7 @@ pub(super) fn fixture() -> (PageWaitWriterFocus, NativeReadContext, PageWaitWrit
         request: Some(request),
         plan_identity: Some(NativeIdentity::new("selected-plan")),
         plan: {
-            let engine_id = crate::engine_ids::MSSQL;
+            let engine_id = culprit_portable_roster::engine_ids::MSSQL;
             let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
             let owner = roster.require(&engine_id).unwrap();
             crate::telemetry::plan_in("<ShowPlanXML/>", owner.plan_policy())
@@ -166,10 +184,10 @@ fn add_candidate(
     request.key = original.key.clone();
     request.statement_identity = Some(original.statement_identity.clone());
     request.statement = {
-        let engine_id = crate::engine_ids::MSSQL;
+        let engine_id = culprit_portable_roster::engine_ids::MSSQL;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
         let owner = roster.require(&engine_id).unwrap();
-        crate::telemetry::DefinitionPayload::sql_with_grammar(sql, owner.grammar())
+        culprit_model::plan::DefinitionPayload::sql_with_grammar(sql, owner.grammar())
     };
     request.client.as_mut().unwrap().application = Some(format!("application-{session}-{request_id}"));
     if relation == PageWriterRelation::TargetObjectWrite {
@@ -208,7 +226,7 @@ fn target_writing_plan_is_actionable_context_without_latch_owner_or_cost_attribu
         &context,
         Some(&row),
         Some(&source(SourceState::Partial)),
-        crate::analysis::test_access(&crate::engine_ids::MSSQL).resolved(),
+        crate::analysis::test_access(&culprit_portable_roster::engine_ids::MSSQL).resolved(),
     )
     .unwrap();
     assert_eq!(report.entries[0].relation, PageWriterRelation::TargetObjectWrite);
@@ -225,7 +243,7 @@ fn target_writing_plan_is_actionable_context_without_latch_owner_or_cost_attribu
         t!("view.page_writers.limit.ownership"),
         t!("view.page_writers.limit.execution"),
     ] {
-        assert!(report.limitations.contains(&limitation));
+        assert!(report.limitations.iter().any(|text| text.as_str() == limitation));
     }
     let public = serde_json::to_string(&report).unwrap();
     assert!(public.contains("INSERT INTO"), "the guarded query pattern is visible");
@@ -243,7 +261,7 @@ fn archived_missing_row_retains_question_and_partial_coverage_without_a_native_z
         &context,
         None,
         Some(&source(SourceState::Collected)),
-        crate::analysis::test_access(&crate::engine_ids::MSSQL).resolved(),
+        crate::analysis::test_access(&culprit_portable_roster::engine_ids::MSSQL).resolved(),
     )
     .unwrap();
     assert!(report.entries.is_empty());
@@ -252,7 +270,7 @@ fn archived_missing_row_retains_question_and_partial_coverage_without_a_native_z
     assert_eq!(report.original_page, focus.page);
     assert_eq!(report.original_target, focus.target);
     assert_eq!(report.summary, t!("view.page_writers.summary.unavailable"));
-    assert!(report.limitations.contains(&t!("view.page_writers.limit.read")));
+    assert!(report.limitations.iter().any(|text| text.as_str() == t!("view.page_writers.limit.read")));
 }
 
 #[test]
@@ -266,20 +284,20 @@ fn unavailable_plan_or_contemporary_maintenance_does_not_become_a_proven_writer(
     let request = candidate.request.as_mut().unwrap();
     request.command = Some("ALTER INDEX".into());
     {
-        let engine_id = crate::engine_ids::MSSQL;
+        let engine_id = culprit_portable_roster::engine_ids::MSSQL;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
         let owner = roster.require(&engine_id).unwrap();
         let raw = "ALTER INDEX ix_orders ON app.orders REBUILD";
-        request.statement = crate::telemetry::DefinitionPayload::sql_with_grammar(raw, owner.grammar());
+        request.statement = culprit_model::plan::DefinitionPayload::sql_with_grammar(raw, owner.grammar());
         request.statement_maintenance =
-            Some(crate::maintenance::StatementMaintenance::classify_for_grammar(raw, owner.grammar()));
+            Some(culprit_model::StatementMaintenance::classify_for_grammar(raw, owner.grammar()));
     }
     let report = explain_writers(
         &focus,
         &context,
         Some(&row),
         Some(&source(SourceState::Partial)),
-        crate::analysis::test_access(&crate::engine_ids::MSSQL).resolved(),
+        crate::analysis::test_access(&culprit_portable_roster::engine_ids::MSSQL).resolved(),
     )
     .unwrap();
     assert_eq!(report.entries[0].relation, PageWriterRelation::Unavailable);
@@ -299,7 +317,7 @@ fn wrong_source_changed_request_and_injected_payload_are_rejected() {
             &context,
             Some(&row),
             Some(&wrong),
-            crate::analysis::test_access(&crate::engine_ids::MSSQL).resolved()
+            crate::analysis::test_access(&culprit_portable_roster::engine_ids::MSSQL).resolved()
         )
         .is_err()
     );
@@ -311,13 +329,13 @@ fn wrong_source_changed_request_and_injected_payload_are_rejected() {
             &context,
             Some(&changed),
             Some(&source(SourceState::Partial)),
-            crate::analysis::test_access(&crate::engine_ids::MSSQL).resolved()
+            crate::analysis::test_access(&culprit_portable_roster::engine_ids::MSSQL).resolved()
         )
         .is_err()
     );
     let mut changed = row;
     changed.candidates[0].plan = {
-        let engine_id = crate::engine_ids::MSSQL;
+        let engine_id = culprit_portable_roster::engine_ids::MSSQL;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
         let owner = roster.require(&engine_id).unwrap();
         crate::telemetry::plan_in("<different/>", owner.plan_policy())
@@ -328,7 +346,7 @@ fn wrong_source_changed_request_and_injected_payload_are_rejected() {
             &context,
             Some(&changed),
             Some(&source(SourceState::Partial)),
-            crate::analysis::test_access(&crate::engine_ids::MSSQL).resolved()
+            crate::analysis::test_access(&culprit_portable_roster::engine_ids::MSSQL).resolved()
         )
         .is_err()
     );
@@ -359,7 +377,7 @@ fn distinct_write_patterns_and_an_unrelated_reader_keep_their_own_qualified_quer
         &context,
         Some(&row),
         Some(&source(SourceState::Partial)),
-        crate::analysis::test_access(&crate::engine_ids::MSSQL).resolved(),
+        crate::analysis::test_access(&culprit_portable_roster::engine_ids::MSSQL).resolved(),
     )
     .unwrap();
     assert_eq!(report.entries.len(), 3);
@@ -381,7 +399,7 @@ fn distinct_write_patterns_and_an_unrelated_reader_keep_their_own_qualified_quer
     assert!(report.entries[2].accesses.is_empty());
     assert_eq!(report.entries[2].explanation, t!("view.page_writers.relation.read_only"));
     assert_eq!(report.entries[2].investigation, t!("view.page_writers.investigate.other"));
-    assert!(report.limitations.contains(&t!("view.page_writers.limit.ownership")));
+    assert!(report.limitations.iter().any(|text| text.as_str() == t!("view.page_writers.limit.ownership")));
     let public = serde_json::to_string(&report).unwrap();
     for value in ["private-second-write", "9264", "2718", "ShowPlanXML"] {
         assert!(!public.contains(value), "{value}");
@@ -408,7 +426,7 @@ fn a_negative_mars_peer_withdraws_query_and_operator_links_for_only_its_exact_se
             &context,
             Some(&row),
             Some(&source(SourceState::Partial)),
-            crate::analysis::test_access(&crate::engine_ids::MSSQL).resolved(),
+            crate::analysis::test_access(&culprit_portable_roster::engine_ids::MSSQL).resolved(),
         )
         .unwrap();
         assert!(report.entries[1].sql.is_none());
@@ -446,12 +464,12 @@ fn missing_requests_and_native_sql_unavailability_remain_distinct_for_partial_ca
             &context,
             Some(&row),
             Some(&source(SourceState::Partial)),
-            crate::analysis::test_access(&crate::engine_ids::MSSQL).resolved(),
+            crate::analysis::test_access(&culprit_portable_roster::engine_ids::MSSQL).resolved(),
         )
         .unwrap();
         assert_eq!(report.entries[0].sql, Some(DefinitionPayload::Unavailable { reason }));
         assert!(report.entries[0].client.is_some());
-        assert!(report.limitations.contains(&t!("view.page_writers.limit.partial")));
+        assert!(report.limitations.iter().any(|text| text.as_str() == t!("view.page_writers.limit.partial")));
         row.candidates[0].request_state = PageWaitRequestState::Missing;
         row.candidates[0].request = None;
         let missing = explain_writers(
@@ -459,7 +477,7 @@ fn missing_requests_and_native_sql_unavailability_remain_distinct_for_partial_ca
             &context,
             Some(&row),
             Some(&source(SourceState::Partial)),
-            crate::analysis::test_access(&crate::engine_ids::MSSQL).resolved(),
+            crate::analysis::test_access(&culprit_portable_roster::engine_ids::MSSQL).resolved(),
         )
         .unwrap();
         assert!(missing.entries[0].sql.is_none() && missing.entries[0].client.is_none());
@@ -491,7 +509,7 @@ fn changed_page_mapping_keeps_the_original_target_without_attaching_current_writ
             &context,
             Some(&reused),
             Some(&source(SourceState::Partial)),
-            crate::analysis::test_access(&crate::engine_ids::MSSQL).resolved()
+            crate::analysis::test_access(&culprit_portable_roster::engine_ids::MSSQL).resolved()
         )
         .is_err()
     );
@@ -504,7 +522,7 @@ fn changed_page_mapping_keeps_the_original_target_without_attaching_current_writ
         &context,
         Some(&row),
         Some(&source(SourceState::Partial)),
-        crate::analysis::test_access(&crate::engine_ids::MSSQL).resolved(),
+        crate::analysis::test_access(&culprit_portable_roster::engine_ids::MSSQL).resolved(),
     )
     .unwrap();
     assert_eq!(report.original_target, focus.target);
@@ -520,7 +538,7 @@ fn guarded_sql_is_redacted_for_presentation_without_rewriting_its_native_proof()
     let (focus, context, mut row) = fixture();
     let text = "INSERT INTO app.orders(payload) VALUES ('private-unredacted-writer-value')";
     let candidate = &mut row.candidates[0];
-    let owner = crate::analysis::test_access(&crate::engine_ids::MSSQL).resolved();
+    let owner = crate::analysis::test_access(&culprit_portable_roster::engine_ids::MSSQL).resolved();
     let canonical_statement = DefinitionPayload::sql_with_grammar(text, owner.grammar());
     let mut supplied = canonical_statement.clone();
     crate::analysis::views::mssql::restore_raw_statement(&mut supplied, text);

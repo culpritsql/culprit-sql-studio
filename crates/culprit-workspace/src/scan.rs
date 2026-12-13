@@ -1,8 +1,6 @@
 //! One scan's collection, history enrichment and persistence. This service needs a report directory and checks,
 //! never connection configuration or secrets. Workspace resolves the provider and handles rejected credentials.
 
-#[cfg(test)]
-use culprit_core::engine_ids;
 use std::{
     path::{Path, PathBuf},
     sync::Arc,
@@ -10,13 +8,20 @@ use std::{
 };
 
 use culprit_core::{
-    Check, CollectorNote, ErrorCode, PopulationAcquisition, PopulationSnapshots, Provider, Report, Result,
-    RuntimePopulationCatalog, SnapshotDraft as Snapshot, SnapshotOptIn, SnapshotOptions,
+    Check, PopulationAcquisition, PopulationSnapshots, Provider, Report, SnapshotDraft as Snapshot, SnapshotOptIn,
+};
+use culprit_model::{
+    CollectorNote,
+    error::{ErrorCode, Result},
+    snapshot_options::SnapshotOptions,
+    workload::RuntimePopulationCatalog,
 };
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use crate::{analysis, history, query_log, reports, trends};
+use crate::{analysis, history, query_log, reports};
+use culprit_checks::views::history_diff::HISTORY_DAYS;
+use culprit_core::analysis::history::{Preparation, PreparedHistory};
 
 #[cfg(feature = "collector")]
 mod completed_capture;
@@ -36,10 +41,11 @@ pub(crate) struct QueryLog<'a> {
 }
 
 pub(crate) struct Scan<'a> {
+    blocking: &'a crate::BlockingPool,
     dir: PathBuf,
     checks: &'a [Arc<dyn Check>],
-    roster: &'a Arc<culprit_core::Roster>,
-    engine: culprit_core::ResolvedEngine,
+    roster: &'a Arc<culprit_model::Roster>,
+    engine: culprit_model::ResolvedEngine,
     started: Instant,
     taken_at: chrono::DateTime<chrono::Utc>,
 }
@@ -55,21 +61,22 @@ pub struct PopulationReports {
 }
 
 struct SharedEvidence {
-    deadlocks: Option<culprit_core::DeadlockReport>,
+    deadlocks: Option<culprit_model::deadlock::DeadlockReport>,
     notes: Vec<CollectorNote>,
     recorded: Vec<culprit_core::ChangeEvent>,
-    collection: culprit_core::CollectionProvenance,
+    collection: culprit_model::analysis_provenance::CollectionProvenance,
 }
 
 impl<'a> Scan<'a> {
     /// Start the clock before authentication, as the public scan operation always has.
     pub fn begin(
+        blocking: &'a crate::BlockingPool,
         dir: PathBuf,
         checks: &'a [Arc<dyn Check>],
-        roster: &'a Arc<culprit_core::Roster>,
-        engine: culprit_core::ResolvedEngine,
+        roster: &'a Arc<culprit_model::Roster>,
+        engine: culprit_model::ResolvedEngine,
     ) -> Self {
-        Self { dir, checks, roster, engine, started: Instant::now(), taken_at: chrono::Utc::now() }
+        Self { blocking, dir, checks, roster, engine, started: Instant::now(), taken_at: chrono::Utc::now() }
     }
 
     /// Finish native enrichment and return only facts. Analysis and persistence receive no provider.
@@ -99,31 +106,34 @@ impl<'a> Scan<'a> {
             .chain(populations.iter())
             .map(|snapshot| snapshot.options.as_ref().and_then(|options| options.workload_population.clone()))
             .collect::<Vec<_>>();
-        let previous = crate::run_blocking(move || {
-            selectors
-                .iter()
-                .map(|population| reports::latest_selected_summary(&summary_dir, None, population.as_ref()))
-                .collect::<Result<Vec<_>>>()
-        })
-        .await?;
+        let previous = self
+            .blocking
+            .run(move || {
+                selectors
+                    .iter()
+                    .map(|population| reports::latest_selected_summary(&summary_dir, None, population.as_ref()))
+                    .collect::<Result<Vec<_>>>()
+            })
+            .await?;
         let since = previous
             .iter()
             .map(|previous| previous.as_ref().map(|summary| summary.taken_at.clone()))
             .collect::<Option<Vec<_>>>()
             .and_then(|times| times.into_iter().min())
-            .unwrap_or_else(|| (self.taken_at - chrono::Duration::days(trends::HISTORY_DAYS as i64)).to_rfc3339());
+            .unwrap_or_else(|| (self.taken_at - chrono::Duration::days(HISTORY_DAYS as i64)).to_rfc3339());
         // Deadlocks over the scan's window, a day at least: graphs where the engine keeps them, Postgres's counter.
         // Neither fails the scan.
         let deadlock_hours = (f64::from(options.window_in_minutes()) / 60.0).clamp(24.0, 24.0 * 30.0);
         authorize()?;
         let (deadlocks, recorded) = tokio::join!(
             crate::operation::within(
-                culprit_core::limits::OBSERVE_TIMEOUT,
-                provider.deadlocks_in(deadlock_hours, culprit_core::EngineAccess::admitted(self.engine))
+                culprit_model::limits::OBSERVE_TIMEOUT,
+                provider
+                    .deadlocks_in(deadlock_hours, culprit_model::engine_access::EngineAccess::admitted(self.engine))
             ),
             crate::operation::within(
-                culprit_core::limits::OBSERVE_TIMEOUT,
-                provider.recorded_changes_in(&since, culprit_core::EngineAccess::admitted(self.engine))
+                culprit_model::limits::OBSERVE_TIMEOUT,
+                provider.recorded_changes_in(&since, culprit_model::engine_access::EngineAccess::admitted(self.engine))
             )
         );
         let mut auxiliary_notes = Vec::new();
@@ -136,7 +146,7 @@ impl<'a> Scan<'a> {
             Err(e) => {
                 auxiliary_notes.push(CollectorNote {
                     collector: "deadlocks".into(),
-                    message: culprit_core::LocalizedText::raw(e.message),
+                    message: culprit_model::LocalizedText::raw(e.message),
                     table: None,
                 });
                 None
@@ -152,7 +162,7 @@ impl<'a> Scan<'a> {
             Err(e) => {
                 auxiliary_notes.push(CollectorNote {
                     collector: "changes".into(),
-                    message: culprit_core::LocalizedText::raw(e.message),
+                    message: culprit_model::LocalizedText::raw(e.message),
                     table: None,
                 });
                 Vec::new()
@@ -162,7 +172,7 @@ impl<'a> Scan<'a> {
             deadlocks,
             notes: auxiliary_notes,
             recorded,
-            collection: culprit_core::CollectionProvenance {
+            collection: culprit_model::analysis_provenance::CollectionProvenance {
                 collector: provider.collector_version(),
                 started_at: requested.taken_at.clone(),
                 completed_at: Some(chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true)),
@@ -177,11 +187,11 @@ impl<'a> Scan<'a> {
                 let selected = snapshot
                     .options
                     .clone()
-                    .ok_or_else(|| culprit_core::telemetry::CollectionStop::InvalidPage.error())?;
+                    .ok_or_else(|| culprit_model::error_detail::CollectionStop::InvalidPage.error())?;
                 self.prepare(snapshot, name, &selected, &evidence, previous)
             })
             .collect::<Result<Vec<_>>>()?;
-        Ok(CollectedPopulationScan { requested, populations, catalog })
+        Ok(CollectedPopulationScan { blocking: self.blocking.clone(), requested, populations, catalog })
     }
 
     fn stamp(&self, snapshot: &mut Snapshot, name: &str) -> Result<()> {
@@ -225,6 +235,7 @@ impl<'a> Scan<'a> {
 
 /// The native owner has completed before any of these independent inputs can be analyzed or persisted.
 pub(crate) struct CollectedPopulationScan {
+    blocking: crate::BlockingPool,
     requested: CollectedScan,
     populations: Vec<CollectedScan>,
     catalog: Option<RuntimePopulationCatalog>,
@@ -236,7 +247,7 @@ impl CollectedPopulationScan {
         summary: culprit_core::ProviderAcquisitionSummary,
     ) -> Result<()> {
         if !summary.is_valid() {
-            return Err(culprit_core::telemetry::DeliveryProblem::Integrity.error());
+            return Err(culprit_model::error_detail::DeliveryProblem::Integrity.error());
         }
         self.requested.snapshot.set_provider_acquisition(Some(Box::new(
             culprit_core::RecordedProviderAcquisition::Available { summary: Box::new(summary.clone()) },
@@ -254,7 +265,7 @@ impl CollectedPopulationScan {
         evidence.attach(&mut self.requested.snapshot)
     }
 
-    pub(crate) fn attach_cloud_posture(&mut self, result: Result<culprit_core::PostureSnapshot>) {
+    pub(crate) fn attach_cloud_posture(&mut self, result: Result<culprit_model::posture::PostureSnapshot>) {
         apply_cloud_posture(&mut self.requested.snapshot, &result);
         for population in &mut self.populations {
             apply_cloud_posture(&mut population.snapshot, &result);
@@ -269,29 +280,33 @@ impl CollectedPopulationScan {
         secrets: Arc<dyn crate::secrets::SecretStore>,
     ) -> Result<PopulationReports> {
         crate::RequestOperation::expect_reports(1 + self.populations.len());
-        crate::run_blocking(move || {
-            let ingress =
-                crate::redaction_ingress::RedactionIngress::for_connection(&config, secrets.as_ref(), &route.stored)?;
-            let requested = self.requested.prepare(&ingress)?;
-            let mut populations = Vec::with_capacity(self.populations.len());
-            for population in self.populations {
-                let prepared = population.prepare(&ingress);
-                let failed = prepared.is_err();
-                populations.push(prepared);
-                if failed {
-                    break;
+        self.blocking
+            .run(move || {
+                let ingress = crate::redaction_ingress::RedactionIngress::for_connection(
+                    &config,
+                    secrets.as_ref(),
+                    &route.stored,
+                )?;
+                let requested = self.requested.prepare(&ingress)?;
+                let mut populations = Vec::with_capacity(self.populations.len());
+                for population in self.populations {
+                    let prepared = population.prepare(&ingress);
+                    let failed = prepared.is_err();
+                    populations.push(prepared);
+                    if failed {
+                        break;
+                    }
                 }
-            }
-            let _lock = routes.lock_current(&route)?;
-            let requested = requested.publish(&route.stored)?;
-            // A later population's preparation can fail after earlier reports are ready.
-            let populations = populations
-                .into_iter()
-                .map(|prepared| prepared.and_then(|prepared| prepared.publish(&route.stored)))
-                .collect::<Result<Vec<_>>>()?;
-            Ok(PopulationReports { requested, populations, catalog: self.catalog })
-        })
-        .await
+                let _lock = routes.lock_current(&route)?;
+                let requested = requested.publish(&route.stored)?;
+                // A later population's preparation can fail after earlier reports are ready.
+                let populations = populations
+                    .into_iter()
+                    .map(|prepared| prepared.and_then(|prepared| prepared.publish(&route.stored)))
+                    .collect::<Result<Vec<_>>>()?;
+                Ok(PopulationReports { requested, populations, catalog: self.catalog })
+            })
+            .await
     }
 }
 
@@ -300,27 +315,32 @@ impl CollectedPopulationScan {
 fn record_unreported_optional_sources_in(
     snapshot: &mut Snapshot,
     options: &SnapshotOptions,
-    engine: culprit_core::ResolvedEngine,
+    engine: culprit_model::ResolvedEngine,
 ) {
-    use culprit_core::{SourceOutcome, SourceState};
+    use culprit_model::coverage::{SourceOutcome, SourceState};
     for opt_in in SnapshotOptIn::requested(options) {
         if opt_in.is_assessed_in(snapshot, engine) {
             continue;
         }
         let source = opt_in.fallback_source();
-        let reason = culprit_core::message!("provider.optional_source.unreported");
+        let reason = culprit_model::message!("provider.optional_source.unreported");
         snapshot.notes.push(CollectorNote::recorded(source, reason.clone()));
         let source = culprit_model::SourceId::parse(source).expect("optional source ID is registered");
         snapshot.sources.push(SourceOutcome {
             source,
             state: SourceState::Unavailable,
-            reason: Some(culprit_core::LocalizedText::new(reason)),
+            reason: Some(culprit_model::LocalizedText::new(reason)),
         });
     }
 }
 
-fn apply_cloud_posture(snapshot: &mut Snapshot, result: &Result<culprit_core::PostureSnapshot>) {
-    use culprit_core::{LocalizedText, POSTURE_SOURCE, SourceOutcome, SourceState, t};
+fn apply_cloud_posture(snapshot: &mut Snapshot, result: &Result<culprit_model::posture::PostureSnapshot>) {
+    use culprit_model::{
+        LocalizedText,
+        coverage::{SourceOutcome, SourceState},
+        posture::POSTURE_SOURCE,
+        t,
+    };
     match result {
         Ok(cloud_posture) => {
             if cloud_posture.has_any_observation() {
@@ -330,8 +350,7 @@ fn apply_cloud_posture(snapshot: &mut Snapshot, result: &Result<culprit_core::Po
                     existing.reason = None;
                 } else {
                     snapshot.sources.push(SourceOutcome {
-                        source: culprit_core::coverage::SourceId::parse(POSTURE_SOURCE)
-                            .expect("a valid source identifier"),
+                        source: culprit_model::SourceId::parse(POSTURE_SOURCE).expect("a valid source identifier"),
                         state: SourceState::Collected,
                         reason: None,
                     });
@@ -359,7 +378,7 @@ fn apply_cloud_posture(snapshot: &mut Snapshot, result: &Result<culprit_core::Po
                 }
             } else if !snapshot.sources.iter().any(|s| s.source == POSTURE_SOURCE) {
                 snapshot.sources.push(SourceOutcome {
-                    source: culprit_core::coverage::SourceId::parse(POSTURE_SOURCE).expect("a valid source identifier"),
+                    source: culprit_model::SourceId::parse(POSTURE_SOURCE).expect("a valid source identifier"),
                     state: SourceState::Unavailable,
                     reason: Some(LocalizedText::raw(note)),
                 });
@@ -372,63 +391,37 @@ fn apply_cloud_posture(snapshot: &mut Snapshot, result: &Result<culprit_core::Po
 pub(crate) struct CollectedScan {
     dir: PathBuf,
     checks: Vec<Arc<dyn Check>>,
-    roster: Arc<culprit_core::Roster>,
-    engine: culprit_core::ResolvedEngine,
+    roster: Arc<culprit_model::Roster>,
+    engine: culprit_model::ResolvedEngine,
     snapshot: Snapshot,
     recorded: Vec<culprit_core::ChangeEvent>,
     previous: Option<reports::ReportSummary>,
-    collection: culprit_core::CollectionProvenance,
+    collection: culprit_model::analysis_provenance::CollectionProvenance,
 }
 impl CollectedScan {
     fn prepare(self, ingress: &crate::redaction_ingress::RedactionIngress) -> Result<PreparedScan> {
         let Self { dir, checks, roster, engine, mut snapshot, recorded, previous, collection } = self;
         culprit_core::ResolvedSnapshot::open(&snapshot, &roster, engine)?;
-        // The settled original and its receipts keep the bytes authenticated by the reader.
+        // An admitted provider supplies observations. Only Workspace may supply identity stamps.
+        crate::redaction_ingress::detach_snapshot(&mut snapshot);
         let collected = snapshot.clone();
-        crate::redaction_ingress::stamp_snapshot_with(&mut snapshot, ingress);
         let checked = culprit_core::Snapshot::try_from(snapshot)?;
         let mut snapshot = checked.into_draft()?;
         let recorded_evidence = recorded.clone();
         let previous = previous
             .filter(|p| p.id != snapshot.id)
             .and_then(|p| reports::load_snapshot_for_history(&reports::report_path(&dir, &p.id).ok()?, &roster).ok());
-        // A replica's usage counters are its own reads: set them aside before anything compares or judges them.
-        history::set_aside_replica_usage_in(&mut snapshot, engine);
-        let same_database = previous.as_ref().filter(|p| history::same_database(p, &snapshot));
-        trends::WorkloadPreparation::Scan { previous: same_database }
-            .apply(&mut snapshot, |at| reports::counters_history(&dir, at, &roster));
-        // This scan's changes come before the checks: an index the scans saw appear this week isn't unused yet, nor
-        // one whose usage counters started over.
-        let changes = culprit_core::analysis::history_diff::diff_in(
-            previous.as_ref(),
-            &snapshot,
-            recorded,
-            culprit_core::EngineAccess::admitted(engine),
-        );
-        let mut age_inputs = history::date_new_indexes_admitted(&dir, &mut snapshot, &changes, engine, &roster)?;
-        // Lock escalations, index contention and operational counters are counted since startup with no time for each:
-        // compare against the earliest compatible scan covering the selected window.
-        reports::apply_counter_baselines_in(&dir, &mut snapshot, previous.as_ref(), engine, &roster);
-        reports::apply_compilation_baseline(&dir, &mut snapshot, previous.as_ref(), &roster);
-        // pg_stat_statements' evictions are counted since its last reset: the oldest of Culprit's scans a day or more
-        // back tells the rate they go at now, else the previous scan's count tells new ones.
-        snapshot.evictions_before = reports::evictions_baseline(&dir, &snapshot, &roster).or_else(|| {
-            previous
-                .as_ref()
-                .filter(|p| history::same_database(p, &snapshot))
-                .and_then(|p| culprit_core::CountBaseline::from_setting(p, &snapshot, trends::EVICTIONS_SETTING))
-        });
-        // How big each table was a day or more ago tells how fast it grows.
-        snapshot.sizes_before = history::growth_baseline(&dir, &snapshot, &roster);
-        // Refresh stamps after history baselines and age references are attached so every baseline carries
-        // tokens from the same saved connection key.
-        crate::redaction_ingress::stamp_snapshot_with(&mut snapshot, ingress);
-        for reference in &mut age_inputs {
-            crate::redaction_ingress::stamp_baseline_with(reference, ingress);
-        }
+        let PreparedHistory { changes, mut age_inputs } = Preparation::Scan { previous: previous.as_ref(), recorded }
+            .apply(
+            &mut snapshot,
+            engine,
+            &reports::SavedHistory::new(&dir, &roster),
+        )?;
+        // History contributions are complete. One scoped issuance covers the entire analysis input.
+        crate::redaction_ingress::stamp_input(&mut snapshot, &mut age_inputs, ingress);
         let input = analysis::Input::collected(snapshot, collected, collection, recorded_evidence, age_inputs);
         let mut report = Box::new(analysis::admitted(input, &checks, &roster, engine)?);
-        crate::redaction_ingress::stamp_finding_ids(&mut report, ingress);
+        crate::redaction_ingress::stamp_report_ids(&mut report, ingress);
         Ok(PreparedScan { dir, report, previous, changes })
     }
 }
@@ -450,9 +443,13 @@ impl PreparedScan {
 
 #[cfg(test)]
 mod tests {
+    use culprit_model::snapshot_options::SnapshotOptions;
+    use culprit_portable_roster::engine_ids;
+
     use super::*;
 
-    use culprit_core::{EngineId, EngineRefusal, ResolvedSnapshot};
+    use culprit_core::ResolvedSnapshot;
+    use culprit_model::{EngineId, EngineRefusal};
 
     fn recorded(engine: EngineId) -> Snapshot {
         let wire = match engine.as_str() {
@@ -478,7 +475,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_later_population_preparation_error_keeps_the_committed_report_prefix() {
-        use culprit_core::{AuthKind, ComponentVersion, DatabaseIdentity};
+        use culprit_model::{AuthKind, ComponentVersion, identity::DatabaseIdentity};
         let home = tempfile::tempdir().unwrap();
         let roster = Arc::new(culprit_portable_roster::builtin_subset(&[engine_ids::POSTGRES]).unwrap());
         let workspace = crate::Workspace::create_in(
@@ -488,14 +485,15 @@ mod tests {
         )
         .unwrap();
         workspace
-            .add_connection_in(crate::NewConnection {
+            .connections()
+            .add(crate::NewConnection {
                 name: "orders".into(),
                 input: "postgres://reader@fixture.example.test/orders".into(),
                 auth: Some(AuthKind::NONE),
                 ..Default::default()
             })
             .unwrap();
-        let route = workspace.connection_service().saved_route("orders").unwrap();
+        let route = workspace.connections().saved_route("orders").unwrap();
         let dir = workspace.paths().reports_dir(&route.stored.id);
         let prepare = |snapshot: Snapshot| CollectedScan {
             dir: dir.clone(),
@@ -504,7 +502,7 @@ mod tests {
             engine: roster.require(&engine_ids::POSTGRES).unwrap(),
             recorded: Vec::new(),
             previous: None,
-            collection: culprit_core::CollectionProvenance {
+            collection: culprit_model::analysis_provenance::CollectionProvenance {
                 collector: ComponentVersion::unknown("fixture"),
                 started_at: snapshot.taken_at.clone(),
                 completed_at: None,
@@ -518,6 +516,7 @@ mod tests {
         rejected.identity =
             Some(DatabaseIdentity::server(engine_ids::MYSQL, "orders", "fixture.example.test", 3306, None));
         let scan = CollectedPopulationScan {
+            blocking: Default::default(),
             requested: prepare(requested),
             populations: vec![prepare(rejected)],
             catalog: None,
@@ -525,7 +524,7 @@ mod tests {
 
         assert!(
             scan.finish(
-                workspace.connection_service().durable_routes(),
+                workspace.connections().durable_routes(),
                 route,
                 workspace.paths.config.clone(),
                 workspace.secrets.clone(),
@@ -568,7 +567,7 @@ mod tests {
         assert_empty_collector_backstop(engine);
     }
 
-    fn assert_empty_collector_backstop(engine: culprit_core::EngineId) {
+    fn assert_empty_collector_backstop(engine: culprit_model::EngineId) {
         let mut snapshot = recorded(engine.clone());
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine)).unwrap();
         let owner = roster.require(&engine).unwrap();
@@ -589,14 +588,14 @@ mod tests {
         };
         record_unreported_optional_sources_in(&mut snapshot, &options, owner);
 
-        let reason = culprit_core::LocalizedText::new(culprit_core::message!("provider.optional_source.unreported"));
+        let reason = culprit_model::LocalizedText::new(culprit_model::message!("provider.optional_source.unreported"));
         assert_eq!(snapshot.sources.len(), SnapshotOptIn::ALL.len());
         assert_eq!(snapshot.notes.len(), SnapshotOptIn::ALL.len());
         for &opt_in in SnapshotOptIn::ALL {
             let source = opt_in.fallback_source();
             let outcomes = snapshot.sources.iter().filter(|outcome| outcome.source == source).collect::<Vec<_>>();
             assert_eq!(outcomes.len(), 1);
-            assert_eq!(outcomes[0].state, culprit_core::SourceState::Unavailable);
+            assert_eq!(outcomes[0].state, culprit_model::coverage::SourceState::Unavailable);
             assert_eq!(outcomes[0].reason.as_ref(), Some(&reason));
             assert_eq!(
                 snapshot.notes.iter().filter(|note| note.collector == source && note.message == reason).count(),
@@ -619,12 +618,12 @@ mod tests {
             assert_eq!(snapshot.notes.len(), original_notes + 1);
             let source = &snapshot.sources[original_sources];
             assert_eq!(source.source, culprit_core::source_id::SHARED_RESOURCE_DETAILS);
-            assert_eq!(source.state, culprit_core::SourceState::Unavailable);
-            let reason = culprit_core::message!("provider.optional_source.unreported");
-            assert_eq!(source.reason, Some(culprit_core::LocalizedText::new(reason.clone())));
+            assert_eq!(source.state, culprit_model::coverage::SourceState::Unavailable);
+            let reason = culprit_model::message!("provider.optional_source.unreported");
+            assert_eq!(source.reason, Some(culprit_model::LocalizedText::new(reason.clone())));
             let note = &snapshot.notes[original_notes];
             assert_eq!(note.collector, source.source.as_str());
-            assert_eq!(note.message, culprit_core::LocalizedText::new(reason));
+            assert_eq!(note.message, culprit_model::LocalizedText::new(reason));
         }
     }
 
@@ -656,8 +655,8 @@ mod tests {
             culprit_core::source_id::NATIVE_FAILURES,
         ] {
             let outcome = snapshot.sources.iter().find(|outcome| outcome.source == source).unwrap();
-            assert_eq!(outcome.state, culprit_core::SourceState::Unavailable);
-            assert!(outcome.reason.as_ref().and_then(culprit_core::LocalizedText::source).unwrap().is_translatable());
+            assert_eq!(outcome.state, culprit_model::coverage::SourceState::Unavailable);
+            assert!(outcome.reason.as_ref().and_then(culprit_model::LocalizedText::source).unwrap().is_translatable());
             assert!(
                 snapshot.notes.iter().any(|note| note.collector == source && note.message.source().is_some()),
                 "human CLI output must also disclose the unqualified source"
@@ -671,10 +670,8 @@ mod tests {
 
     #[test]
     fn job_native_failure_assessments_do_not_invent_a_log_gap_or_hide_an_explicit_log_source_failure() {
-        use culprit_core::{
-            SourceOutcome, SourceState,
-            telemetry::{TIMESCALE_JOB_RUNS_SOURCE, TIMESCALE_JOBS_SOURCE},
-        };
+        use culprit_model::coverage::{SourceOutcome, SourceState};
+        use culprit_postgres_knowledge::timescale::jobs::evidence::{TIMESCALE_JOB_RUNS_SOURCE, TIMESCALE_JOBS_SOURCE};
         let options = SnapshotOptions { collect_native_failures: true, ..Default::default() };
         for state in
             [SourceState::Collected, SourceState::Partial, SourceState::Unavailable, SourceState::NotApplicable]
@@ -684,19 +681,19 @@ mod tests {
             let owner = roster.require(&engine_ids::POSTGRES).unwrap();
             for source in [TIMESCALE_JOBS_SOURCE, TIMESCALE_JOB_RUNS_SOURCE] {
                 snapshot.sources.push(SourceOutcome {
-                    source: culprit_core::coverage::SourceId::parse(source).expect("a valid source identifier"),
+                    source: culprit_model::SourceId::parse(source).expect("a valid source identifier"),
                     state,
-                    reason: Some(culprit_core::LocalizedText::raw("provider job assessment")),
+                    reason: Some(culprit_model::LocalizedText::raw("provider job assessment")),
                 });
             }
             let original = snapshot.sources.clone();
             record_unreported_optional_sources_in(&mut snapshot, &options, owner);
             assert_eq!(snapshot.sources, original, "an assessed category cannot gain an unreported log placeholder");
             let explicit = SourceOutcome {
-                source: culprit_core::coverage::SourceId::parse(culprit_core::source_id::NATIVE_FAILURES)
+                source: culprit_model::SourceId::parse(culprit_core::source_id::NATIVE_FAILURES)
                     .expect("a valid source identifier"),
                 state: SourceState::Unavailable,
-                reason: Some(culprit_core::LocalizedText::raw("explicit retained-log source failure")),
+                reason: Some(culprit_model::LocalizedText::raw("explicit retained-log source failure")),
             };
             snapshot.sources.push(explicit.clone());
             record_unreported_optional_sources_in(&mut snapshot, &options, owner);
@@ -714,12 +711,13 @@ mod tests {
     #[test]
     fn a_single_native_outcome_accounts_for_the_opt_in_without_its_sibling_sources() {
         use culprit_core::{
-            SnapshotOptIn, SourceOutcome, SourceState,
+            SnapshotOptIn,
             source_id::{MEMORY_CLERKS, SCHEDULERS, SHARED_MEMORY_ALLOCATIONS},
-            telemetry::{
-                INSTANCE_RESOURCES_SOURCE, MYSQL_SCHEDULED_EVENTS_SOURCE, TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE,
-            },
         };
+        use culprit_model::coverage::{SourceOutcome, SourceState};
+        use culprit_mssql::resources::instance::INSTANCE_RESOURCES_SOURCE;
+        use culprit_mysql_knowledge::jobs::SOURCE as MYSQL_SCHEDULED_EVENTS_SOURCE;
+        use culprit_postgres_knowledge::timescale::jobs::evidence::TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE;
         let cases = [
             (engine_ids::POSTGRES, SnapshotOptIn::SharedResources, SHARED_MEMORY_ALLOCATIONS),
             (engine_ids::MSSQL, SnapshotOptIn::SharedResources, MEMORY_CLERKS),
@@ -735,9 +733,9 @@ mod tests {
             snapshot.observations.clear();
             snapshot.pressure = None;
             snapshot.sources = vec![SourceOutcome {
-                source: culprit_core::coverage::SourceId::parse(source).expect("a valid source identifier"),
+                source: culprit_model::SourceId::parse(source).expect("a valid source identifier"),
                 state: SourceState::Unavailable,
-                reason: Some(culprit_core::LocalizedText::raw("provider-owned qualification")),
+                reason: Some(culprit_model::LocalizedText::raw("provider-owned qualification")),
             }];
             let original_sources = snapshot.sources.clone();
             let original_notes = snapshot.notes.len();
@@ -754,17 +752,18 @@ mod tests {
 
     #[test]
     fn optional_diagnostic_qualification_preserves_provider_outcomes_and_custom_native_sources() {
-        use culprit_core::{SourceOutcome, SourceState, telemetry::MysqlErrorLogSnapshot};
+        use culprit_model::coverage::{SourceOutcome, SourceState};
+        use culprit_mysql_knowledge::native_failures::error_log::MysqlErrorLogSnapshot;
         let options = SnapshotOptions { collect_native_failures: true, ..Default::default() };
         for state in [SourceState::Partial, SourceState::Unavailable, SourceState::NotApplicable, SourceState::Empty] {
             let mut snapshot = recorded(engine_ids::POSTGRES);
             let roster = culprit_portable_roster::builtin_subset(&[engine_ids::POSTGRES]).unwrap();
             let owner = roster.require(&engine_ids::POSTGRES).unwrap();
             snapshot.sources.push(SourceOutcome {
-                source: culprit_core::coverage::SourceId::parse(culprit_core::source_id::NATIVE_FAILURES)
+                source: culprit_model::SourceId::parse(culprit_core::source_id::NATIVE_FAILURES)
                     .expect("a valid source identifier"),
                 state,
-                reason: Some(culprit_core::LocalizedText::raw("provider-owned qualification")),
+                reason: Some(culprit_model::LocalizedText::raw("provider-owned qualification")),
             });
             let original = snapshot.sources.clone();
             record_unreported_optional_sources_in(&mut snapshot, &options, owner);
@@ -791,12 +790,13 @@ mod tests {
 
     #[test]
     fn an_unrelated_source_spelling_cannot_qualify_a_missing_native_observation() {
-        use culprit_core::{SourceOutcome, SourceState, source_id};
+        use culprit_core::source_id;
+        use culprit_model::coverage::{SourceOutcome, SourceState};
         let mut snapshot = recorded(engine_ids::POSTGRES);
         let roster = culprit_portable_roster::builtin_subset(&[engine_ids::POSTGRES]).unwrap();
         let owner = roster.require(&engine_ids::POSTGRES).unwrap();
         let unrelated = SourceOutcome {
-            source: culprit_core::coverage::SourceId::parse("SESSION_MEMORY").expect("a valid source identifier"),
+            source: culprit_model::SourceId::parse("SESSION_MEMORY").expect("a valid source identifier"),
             state: SourceState::Collected,
             reason: None,
         };
@@ -806,7 +806,7 @@ mod tests {
         assert!(snapshot.sources.contains(&unrelated));
         let native = snapshot.sources.iter().find(|outcome| outcome.source == source_id::SESSION_MEMORY).unwrap();
         assert_eq!(native.state, SourceState::Unavailable);
-        assert!(native.reason.as_ref().and_then(culprit_core::LocalizedText::source).is_some());
+        assert!(native.reason.as_ref().and_then(culprit_model::LocalizedText::source).is_some());
     }
 
     #[test]
@@ -817,12 +817,16 @@ mod tests {
             crate::Workspace::open_in(root.path(), std::sync::Arc::new(culprit_portable_roster::builtin_roster()));
         let options = SnapshotOptions::default();
         let scan = workspace.scan("unused", &options, culprit_core::ProviderOperationObservation::unobserved());
-        let with_log =
-            workspace.scan_with_log("unused", &options, None, culprit_core::ProviderOperationObservation::unobserved());
+        let with_log = workspace.scan(
+            "unused",
+            crate::ScanRequest { options: &options, query_log: Some(root.path()) },
+            culprit_core::ProviderOperationObservation::unobserved(),
+        );
         let populations =
             workspace.scan_populations("unused", &options, culprit_core::ProviderOperationObservation::unobserved());
-        let verify = workspace.verify("unused", &[]);
-        let verify_at = workspace.verify_at("unused", "report", &[]);
+        let verify = workspace.verify("unused", Default::default());
+        let verify_at =
+            workspace.verify("unused", crate::VerifyOptions { report_id: Some("report"), ..Default::default() });
         for bytes in [
             std::mem::size_of_val(&scan),
             std::mem::size_of_val(&with_log),

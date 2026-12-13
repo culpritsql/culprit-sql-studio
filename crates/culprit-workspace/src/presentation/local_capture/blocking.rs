@@ -1,13 +1,16 @@
 //! Only a closed two-capture owner may present a retained closure as bound to its original participant.
-use crate::presentation::mask::{IdentityMasker, mask_activity_key};
+
+use crate::presentation::mask::{IdentityMasker, mask_activity_key, project_report_text};
 use crate::{LocalActivityRead, LocalBlockingAnalysis};
-use culprit_core::Result;
 use culprit_core::{
     MetadataQueueReport,
     blocking::{BlockNode, BlockingChain, LockWait, MetadataQueueResource},
     telemetry::*,
 };
+use culprit_model::error::Result;
 use culprit_model::{SensitiveKind, disclosure::SqlDisclosure};
+use culprit_model::{error_detail::DeliveryProblem, plan::digest};
+use culprit_protocol::{ActivityWaitOwner, BlockingObservation};
 use serde_json::{Value, json};
 
 use super::ENTRY_LIMIT;
@@ -49,22 +52,14 @@ pub(super) fn captured_with(
         Some(policy) => policy.opaque(&report.title).to_owned(),
         None => report.title.clone(),
     };
-    let summary_text = match redacted {
-        Some(policy) => policy.opaque(&report.summary).to_owned(),
-        None => report.summary.clone(),
+    let project = |value: &culprit_model::i18n::ReportText| match redacted {
+        Some(policy) => project_report_text(value, policy, masker),
+        None => value.clone(),
     };
-    let limitations = match redacted {
-        Some(policy) => report.limitations.iter().map(|line| policy.opaque(line).to_owned()).collect::<Vec<_>>(),
-        None => report.limitations.clone(),
-    };
-    let investigation = match redacted {
-        Some(policy) => policy.opaque(&report.investigation).to_owned(),
-        None => report.investigation.clone(),
-    };
-    let verify = match redacted {
-        Some(policy) => policy.opaque(&report.verify).to_owned(),
-        None => report.verify.clone(),
-    };
+    let summary_text = project(&report.summary);
+    let limitations = report.limitations.iter().map(project).collect::<Vec<_>>();
+    let investigation = project(&report.investigation);
+    let verify = project(&report.verify);
     let source_reason = match redacted {
         Some(policy) => report.source_reason.as_deref().map(|reason| policy.opaque(reason).to_owned()),
         None => report.source_reason.clone(),
@@ -136,7 +131,7 @@ fn redacted_metadata_queue(report: &MetadataQueueReport, policy: SqlDisclosure, 
         .candidates
         .iter()
         .map(|candidate| {
-            let mask_actor = |actor: &culprit_core::blocking::MetadataQueueCandidateActor| {
+            let mask_actor = |actor: &culprit_model::blocking::MetadataQueueCandidateActor| {
                 json!({
                     "actor": mask_activity_key(&actor.actor, policy, masker),
                     "modes": actor.modes,
@@ -213,10 +208,10 @@ fn redacted_metadata_queue(report: &MetadataQueueReport, policy: SqlDisclosure, 
         .map(|explanation| {
             json!({
                 "key": masker.mask(SensitiveKind::NativeIdentity, &explanation.key),
-                "victim_summary": policy.opaque(&explanation.victim_summary),
-                "mechanism": policy.opaque(&explanation.mechanism),
-                "investigation": policy.opaque(&explanation.investigation),
-                "verify": policy.opaque(&explanation.verify),
+                "victim_summary": project_report_text(&explanation.victim_summary, policy, masker),
+                "mechanism": project_report_text(&explanation.mechanism, policy, masker),
+                "investigation": project_report_text(&explanation.investigation, policy, masker),
+                "verify": project_report_text(&explanation.verify, policy, masker),
             })
         })
         .collect::<Vec<_>>();
@@ -229,7 +224,7 @@ fn redacted_metadata_queue(report: &MetadataQueueReport, policy: SqlDisclosure, 
         },
         "summary": policy.opaque(&report.summary),
         "explanations": explanations,
-        "limitations": report.limitations.iter().map(|line| policy.opaque(line)).collect::<Vec<_>>(),
+        "limitations": report.limitations.iter().map(|line| project_report_text(line, policy, masker)).collect::<Vec<_>>(),
     })
 }
 

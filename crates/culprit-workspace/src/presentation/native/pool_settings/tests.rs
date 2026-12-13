@@ -1,32 +1,36 @@
 use super::*;
 use crate::presentation::waits::wire::pool_settings::value as public_json;
+use crate::reports::fixtures::ReportFixture;
 use culprit_model::disclosure::{QueryAccess, SqlDisclosure};
+use culprit_model::t;
 
 struct GrantedAccess;
 impl QueryAccess for GrantedAccess {
-    fn allows_original_sql(&self, _: &culprit_core::EngineId) -> bool {
+    fn allows_original_sql(&self, _: &culprit_model::EngineId) -> bool {
         true
     }
 }
 
 fn granted_policy() -> SqlDisclosure {
-    let engine = culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap();
+    let engine =
+        culprit_portable_roster::builtin_roster().require(&culprit_portable_roster::engine_ids::MSSQL).unwrap();
     SqlDisclosure::at_publication(engine, &GrantedAccess)
 }
 
 fn redacted_policy() -> SqlDisclosure {
-    let engine = culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap();
+    let engine =
+        culprit_portable_roster::builtin_roster().require(&culprit_portable_roster::engine_ids::MSSQL).unwrap();
     SqlDisclosure::redacted(engine)
 }
+use crate::capture_fixtures::pool_settings::PoolSettingsCase;
+use crate::capture_fixtures::pool_settings::pool_settings_evidence;
 use crate::collector::analytical::test_support::LocalCaptureFixture;
 use crate::collector::outbox::CompletedCaptureBudget;
 use crate::{
     LocalCaptureAnalysisKind, LocalCaptureReader, LocalCaptureRequest, LocalCapturedAnalysis, LocalPoolSettings,
     OutboxCaptureReader,
 };
-use culprit_core::evidence::test_support::PoolSettingsCase;
-use culprit_core::evidence::test_support::pool_settings_evidence;
-use culprit_core::limits::OperationGuard;
+use culprit_model::limits::OperationGuard;
 async fn original(case: PoolSettingsCase) -> Box<LocalPoolSettings> {
     let (source, rows) = pool_settings_evidence(case);
     let fixture = LocalCaptureFixture::snapshot(source, rows).await;
@@ -60,7 +64,7 @@ async fn original(case: PoolSettingsCase) -> Box<LocalPoolSettings> {
 async fn markdown_scan_includes_the_pool_settings_and_their_qualifications() {
     let pool = original(PoolSettingsCase::Exact).await.report().clone();
     crate::presentation::native::assert_markdown_scan_section(pool_settings(&pool), "```", |scan| {
-        scan.set_pool_settings(Some(Box::new(pool)));
+        scan.put_native_fixture(culprit_core::NativeDetail::PoolSettings(Box::new(pool)));
     });
 }
 
@@ -135,7 +139,7 @@ async fn captured_pool_settings_keys_field_references_on_stats_and_keeps_digest_
     use culprit_model::SensitiveKind;
 
     let analysis = original(PoolSettingsCase::Exact).await;
-    let ingress = RedactionIngress::from_test_secret(&culprit_core::Secret::from("42".repeat(32))).unwrap();
+    let ingress = RedactionIngress::from_test_secret(&culprit_model::Secret::from("42".repeat(32))).unwrap();
     let masker = IdentityMasker::keyed(ingress);
 
     let on_query = captured_with(&analysis, Some(granted_policy()), &masker).unwrap();

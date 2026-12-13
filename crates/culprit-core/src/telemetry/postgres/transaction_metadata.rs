@@ -1,19 +1,13 @@
 //! Original native transaction metadata keeps cache state, shared counters and retention sources independent.
-use crate::telemetry::PostgresQuestion;
 use crate::telemetry::{
-    ActivityObservation, CollectionDescription, PostgresDataset, SessionNativeContext, SnapshotCaptureHeader,
-    SnapshotDataset, SourceObservation, SourceReadQuestion,
+    ActivityObservation, CollectionDescription, SessionNativeContext, SnapshotCaptureHeader, SnapshotDataset,
+    SourceObservation, SourceReadQuestion,
 };
 use culprit_model::ActivityScopeBasis;
-pub use culprit_postgres_knowledge::transaction_metadata::report::TransactionMetadataReport;
 use culprit_postgres_knowledge::transaction_metadata::{ActorWitness, TransactionActor};
+use culprit_postgres_portable::capture::PostgresDataset;
+use culprit_postgres_portable::capture::PostgresQuestion;
 use culprit_protocol::SourcePartition;
-
-pub use culprit_postgres_knowledge::retention::MAX_TRANSACTION_METADATA_RETAINERS;
-pub use culprit_postgres_knowledge::transaction_metadata::{
-    MAX_TRANSACTION_METADATA_BACKENDS, POSTGRES_TRANSACTION_METADATA_SOURCE, PostgresSlruChange, PostgresSlruChangeGap,
-    PostgresSlruCounterChange, PostgresSlruCounters, PostgresSlruKind, TransactionMetadataWait,
-};
 
 pub type PostgresSubtransactionCache =
     culprit_postgres_knowledge::transaction_metadata::PostgresSubtransactionCache<ActivityObservation>;
@@ -59,18 +53,9 @@ pub fn transaction_metadata_fits_source(point: &PostgresTransactionMetadata, sou
         && execution.target == source.target
         && source.partition == SourcePartition::Target
         && point.matches_execution(execution)
-        && snapshot
-            .coverage_state()
-            .is_ok_and(|state| state != crate::SourceState::Collected || point.observation_is_complete())
-}
-
-pub(crate) fn redact_transaction_metadata(
-    point: &mut PostgresTransactionMetadata,
-    grammar: &crate::dialect::GrammarProfile,
-) {
-    for row in &mut point.caches {
-        row.actor.redact_for_grammar(grammar);
-    }
+        && snapshot.coverage_state().is_ok_and(|state| {
+            state != culprit_model::coverage::SourceState::Collected || point.observation_is_complete()
+        })
 }
 
 #[cfg(test)]

@@ -5,9 +5,9 @@ use crate::{
     collected_resource_analysis::CollectedSuspectPageHistoryAnalysis,
     local_capture_analysis::{MssqlCaptureAnalysis, MssqlSnapshotReport},
     retained_synthesis::{collected_evidence::native_operations::project_selected_report, remap_integrity},
-    telemetry::MssqlDataset,
 };
 use culprit_model::locate_error;
+use culprit_mssql_portable::capture::MssqlDataset;
 
 pub fn suspect_pages(capture: &EvidenceCapture) -> Result<CollectedSuspectPageHistoryAnalysis> {
     let read = references::operational_read(capture, SnapshotDataset::Mssql(MssqlDataset::SuspectPages))?;
@@ -18,7 +18,7 @@ pub fn suspect_pages(capture: &EvidenceCapture) -> Result<CollectedSuspectPageHi
         return Err(locate_error!(invalid()));
     };
     Ok(CollectedSuspectPageHistoryAnalysis {
-        context: crate::retained_synthesis::collected_context::from_capture(capture),
+        context: culprit_evidence::original_projection::context::from_capture(capture),
         report,
     })
 }

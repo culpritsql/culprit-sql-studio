@@ -1,5 +1,15 @@
-use crate::{MeasurementScope, SnapshotDraft as Snapshot, SourceOutcome, SourceState, telemetry::*};
+use crate::SnapshotDraft as Snapshot;
+use culprit_model::{
+    MeasurementScope,
+    coverage::{SourceOutcome, SourceState},
+};
+use culprit_model::{
+    identity::NativeIdentity,
+    native_counters::{CounterUnit, NativeCounterSample, NativeCounterSet},
+    plan::digest,
+};
 use culprit_mssql::resources::MSSQL_MEMORY_CLERK_OBJECT as MEMORY_CLERK_NATIVE_OBJECT;
+use culprit_mssql::resources::processor::MssqlProcessCpuPoint;
 use std::collections::BTreeMap;
 
 #[test]
@@ -66,7 +76,7 @@ fn other() -> NativeCounterSet {
 fn snapshot(points: Vec<NativeCounterSet>) -> Snapshot {
     let mut snapshot: Snapshot = serde_json::from_str(include_str!("../../../../../fixtures/mssql-demo.json")).unwrap();
     snapshot.sources = vec![SourceOutcome {
-        source: crate::coverage::SourceId::parse(crate::source_id::MEMORY_CLERKS).expect("a valid source identifier"),
+        source: culprit_model::SourceId::parse(crate::source_id::MEMORY_CLERKS).expect("a valid source identifier"),
         state: SourceState::Collected,
         reason: None,
     }];
@@ -102,14 +112,14 @@ fn clerk_withholding_keeps_unrelated_exact_counters_and_a_repeatable_family_gap(
     let source = shared.sources.iter().find(|source| source.source == crate::source_id::MEMORY_CLERKS).unwrap();
     assert_eq!(source.state, SourceState::Unavailable);
     assert_eq!(
-        source.reason.as_ref().and_then(crate::LocalizedText::source).cloned(),
-        Some(crate::message!("collected.memory_clerks.sharing_withheld"))
+        source.reason.as_ref().and_then(culprit_model::LocalizedText::source).cloned(),
+        Some(culprit_model::message!("collected.memory_clerks.sharing_withheld"))
     );
     let again = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &shared)).unwrap();
     let source_again = again.sources.iter().find(|source| source.source == crate::source_id::MEMORY_CLERKS).unwrap();
     assert_eq!(
-        source_again.reason.as_ref().and_then(crate::LocalizedText::source).cloned(),
-        source.reason.as_ref().and_then(crate::LocalizedText::source).cloned()
+        source_again.reason.as_ref().and_then(culprit_model::LocalizedText::source).cloned(),
+        source.reason.as_ref().and_then(culprit_model::LocalizedText::source).cloned()
     );
     assert_eq!(source_again.state, SourceState::Unavailable);
     assert_eq!(

@@ -1,4 +1,6 @@
 //! Bind Query Store archive receipts and workload plans to the owner's pure page-server-reads interpreter.
+
+use culprit_mssql::query_store::page_server_reads::PageServerProperty;
 use std::collections::BTreeSet;
 
 use super::query_store_definitions::{
@@ -6,22 +8,19 @@ use super::query_store_definitions::{
     runtime_query_identity,
 };
 use crate::{
-    SourceOutcome, Workload,
+    Workload,
     page_server_read_report::*,
-    telemetry::{
-        CapturedReadRef, CapturedRecordReference, CollectionDescription, CollectionTarget, PageServerReadAvailability,
-        ReferenceCoverage, RuntimeMeasurement, SourcePartition, TelemetryRecord,
-    },
+    telemetry::{CapturedReadRef, CapturedRecordReference, CollectionDescription, RuntimeMeasurement, TelemetryRecord},
 };
+use culprit_model::coverage::SourceOutcome;
 use culprit_model::{Result, locate_error};
+use culprit_mssql::query_store::page_server_reads::PageServerReadAvailability;
 use culprit_mssql::query_store::page_server_reads::report::{
     self as owner, ArchiveEntryInput, ArchiveRenderInput, MAX_DETAIL_ENTRIES, MAX_RETAINED_ROWS,
     PageServerReadEntryData, PageServerReadEntryIdentityData, PageServerReadReportData, StatementBindingInput,
     WorkloadPlanInput, invalid,
 };
-
-// bridge(core-cut): removed by the Core re-export sweep
-pub use owner::explain_request;
+use culprit_protocol::{CollectionTarget, ReferenceCoverage, SourcePartition};
 
 mod snapshot;
 pub use snapshot::explain_snapshot;
@@ -50,7 +49,7 @@ pub fn explain_archive(input: PageServerReadEvidence<'_>) -> Result<PageServerRe
         || source.partition != SourcePartition::Target
         || source.query_history().is_none_or(|history| !history.is_valid())
         || read.streams.len() != 1
-        || read.captured_rows(crate::telemetry::TelemetryStream::QueryRuntime) != Some(selected_rows)
+        || read.captured_rows(culprit_protocol::TelemetryStream::QueryRuntime) != Some(selected_rows)
         || !reference_coverage.is_valid()
         || rows.len() > MAX_RETAINED_ROWS
         || rows.len() > selected_rows as usize

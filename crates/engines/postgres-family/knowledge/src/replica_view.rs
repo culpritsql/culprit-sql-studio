@@ -4,6 +4,7 @@ use culprit_check_kit::replication::{
     Details, NativeSample, ReplicationCondition, ReplicationField, ReplicationFieldGroup, counter, measurement, native,
     property,
 };
+use culprit_model::message;
 use culprit_model::{MeasurementScope, t};
 
 #[derive(Clone, Copy)]
@@ -71,7 +72,7 @@ fn sender(sample: &NativeSample) -> Details {
     let mut result = Details::new(
         sample.scope,
         t!("view.replication.postgres.sender.title"),
-        t!("view.replication.postgres.sender.explanation"),
+        message!("view.replication.postgres.sender.explanation"),
     );
     result.fields = vec![
         field(sample, "name", t!("view.replication.postgres.name")),
@@ -113,7 +114,7 @@ fn standby(sample: &NativeSample) -> Details {
     let mut result = Details::new(
         sample.scope,
         t!("view.replication.postgres.standby.title"),
-        t!("view.replication.postgres.standby.explanation"),
+        message!("view.replication.postgres.standby.explanation"),
     );
     result.fields = vec![
         field(sample, "receiver", t!("view.replication.postgres.receiver_state")),
@@ -166,9 +167,9 @@ fn slot(sample: &NativeSample) -> Details {
         sample.scope,
         t!("view.replication.postgres.slot.title"),
         if synced {
-            t!("view.replication.postgres.slot.synced_explanation")
+            message!("view.replication.postgres.slot.synced_explanation")
         } else {
-            t!("view.replication.postgres.slot.explanation")
+            message!("view.replication.postgres.slot.explanation")
         },
     );
     result.fields = vec![

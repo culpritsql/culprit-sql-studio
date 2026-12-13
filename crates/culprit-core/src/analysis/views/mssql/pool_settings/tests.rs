@@ -1,10 +1,22 @@
 use super::{PoolSettingsEvidence, PoolSettingsReport, explain, explain_captured};
-use crate::{SnapshotDraft as Snapshot, SourceState, telemetry::*};
+use crate::{SnapshotDraft as Snapshot, telemetry::*};
+use culprit_model::coverage::SourceState;
+use culprit_model::{
+    CaptureIdentity, CaptureRevision,
+    coverage::StateSourceCoverage,
+    identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
+    time::SourceContinuity,
+};
 use culprit_model::{MeasurementScope, Result, format, t};
+use culprit_mssql::resources::pool::settings::{
+    MSSQL_POOL_SETTING_NAMES, MSSQL_POOL_SETTINGS_NAMESPACE, MSSQL_POOL_SETTINGS_SOURCE, MssqlPoolSettingsMembership,
+    MssqlPoolSettingsPoint, mssql_pool_setting_unit,
+};
+use culprit_protocol::{CollectionTarget, DiagnosticCaptureRef, SourcePartition, TelemetryStream};
 fn evidence() -> (CollectionDescription, Vec<SettingObservation>) {
     let source = CollectionDescription {
         target: CollectionTarget::Shared(SharedResourceIdentity {
-            engine: crate::engine_ids::MSSQL,
+            engine: culprit_portable_roster::engine_ids::MSSQL,
             kind: SharedResourceKind::Pool,
             namespace: NativeIdentity::new("recorded-server").qualified("kind", "azure-sql-logical-server"),
             native: NativeIdentity::new("recorded-pool"),
@@ -29,7 +41,7 @@ fn evidence() -> (CollectionDescription, Vec<SettingObservation>) {
                         database
                     },
                     elastic_pool: Some(SharedResourceIdentity {
-                        engine: crate::engine_ids::MSSQL,
+                        engine: culprit_portable_roster::engine_ids::MSSQL,
                         kind: SharedResourceKind::Pool,
                         namespace: NativeIdentity::new("recorded-server").qualified("kind", "azure-sql-logical-server"),
                         native: NativeIdentity::new("recorded-pool"),
@@ -143,7 +155,7 @@ fn foreign_engine_missing_header_database_scopes_and_unknown_column_substitutes_
         match mutation {
             "engine" => {
                 let CollectionTarget::Shared(target) = &mut source.target else { panic!() };
-                target.engine = crate::engine_ids::POSTGRES;
+                target.engine = culprit_portable_roster::engine_ids::POSTGRES;
             }
             "header" => {
                 source.observation = SourceObservation::plain_snapshot(source.observation.snapshot().unwrap().clone());
@@ -195,8 +207,14 @@ fn original_receipts_reject_tampering_and_sharing_withdraws_membership_without_a
     assert!(serialized.contains("d0e01675-5323-4923-9c60-13eb0f9f7abc"));
 }
 
-fn member_database(server: &str) -> crate::DatabaseIdentity {
-    crate::DatabaseIdentity::server(crate::engine_ids::MSSQL, "recorded-member", server, 1433, None)
+fn member_database(server: &str) -> culprit_model::identity::DatabaseIdentity {
+    culprit_model::identity::DatabaseIdentity::server(
+        culprit_portable_roster::engine_ids::MSSQL,
+        "recorded-member",
+        server,
+        1433,
+        None,
+    )
 }
 
 #[test]
@@ -243,12 +261,12 @@ fn missing_elastic_metadata_preserves_settings_and_words_unknown_membership_inst
         panic!()
     };
     membership.elastic_pool = None;
-    membership.elastic_pool_error = Some(crate::ErrorCode::PermissionDenied);
+    membership.elastic_pool_error = Some(culprit_model::error::ErrorCode::PermissionDenied);
     source.target = membership.database.clone().into();
     let report = report(&source, &rows, true).unwrap();
     assert_eq!(report.source_state, SourceState::Collected);
     assert_eq!(report.fields.len(), 6);
-    assert_eq!(report.elastic_pool_error, Some(crate::ErrorCode::PermissionDenied));
+    assert_eq!(report.elastic_pool_error, Some(culprit_model::error::ErrorCode::PermissionDenied));
     assert_eq!(report.summary, t!("view.pool_settings.summary.membership_unavailable"));
     assert_ne!(report.summary, t!("view.pool_settings.summary.unpooled"));
 }

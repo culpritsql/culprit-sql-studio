@@ -287,10 +287,9 @@ pub fn project_insights(insights: &mut crate::plan::PlanInsights, policy: SqlDis
     insights.note = insights.note.as_deref().map(|text| policy.opaque(text).into());
     for item in &mut insights.items {
         item.title = policy.opaque(&item.title).into();
-        item.detail = policy.opaque(&item.detail).into();
-        item.fix = policy.opaque(&item.fix).into();
-        item.verify = policy.opaque(&item.verify).into();
-        item.fix_message = None;
+        item.detail = crate::i18n::ReportText::display_only(policy.opaque(&item.detail));
+        item.fix = crate::i18n::ReportText::display_only(policy.opaque(&item.fix));
+        item.verify = crate::i18n::ReportText::display_only(policy.opaque(&item.verify));
         item.fix_sql = item.fix_sql.as_ref().map(|sql| policy.redact_advice(sql)).transpose()?;
         if let Some(hint) = &mut item.index_hint {
             crate::plan::sanitize_plan_index_hint(hint, policy.plan);
@@ -301,7 +300,7 @@ pub fn project_insights(insights: &mut crate::plan::PlanInsights, policy: SqlDis
 
 fn project_plan_node(node: &mut crate::plan::PlanNode, policy: SqlDisclosure) {
     node.redact_names(policy.grammar, policy.plan);
-    node.op = format!("{:?}", node.kind);
+    node.op = node.kind.public_operator().to_owned();
     node.detail = node.detail.as_deref().map(|text| policy.opaque(text).into());
     node.predicate = node.predicate.as_deref().map(|sql| policy.expression(sql).into_owned());
     node.seek_predicate = node.seek_predicate.as_deref().map(|sql| policy.expression(sql).into_owned());

@@ -1,9 +1,16 @@
 //! Actual controller/scheduler/Outbox ownership with controlled native facts; no test approves native source cost.
+
+use culprit_mssql::source_read::temporary::{TemporaryResourceContribution, TemporaryResourceMechanism};
+
 use super::*;
+use crate::capture_fixtures::temporary_resources::temporary_resource_basis;
+use crate::capture_fixtures::temporary_resources::temporary_resource_result;
 use crate::collector::fleet::investigations::tests::support::capture_frame;
-use culprit_core::evidence::test_support::temporary_resource_basis;
-use culprit_core::evidence::test_support::temporary_resource_result;
-use culprit_core::telemetry::MssqlQuestion;
+use culprit_model::error_detail::CollectionStop;
+use culprit_mssql_portable::capture::MssqlQuestion;
+use culprit_protocol::{
+    CollectionStatus, DiagnosticCaptureRef, DiagnosticLifecycle, collector_fleet::DiagnosticAnalysisIssue,
+};
 use culprit_read::cancellation::CollectionCancellation;
 
 pub(in crate::collector::fleet::investigations) fn frame(

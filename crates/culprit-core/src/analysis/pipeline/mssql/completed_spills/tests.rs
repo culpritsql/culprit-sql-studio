@@ -1,5 +1,8 @@
+use crate::SnapshotDraft as Snapshot;
 use crate::analysis::completed_spills::tests::fixture;
-use crate::{SnapshotDraft as Snapshot, SourceState, telemetry::*};
+use culprit_model::coverage::SourceState;
+use culprit_mssql::plan_capture::cache::CACHED_RUNTIME_READ_SOURCE;
+use culprit_protocol::CollectionTarget;
 
 fn snapshot() -> Snapshot {
     let mut snapshot: Snapshot =
@@ -57,11 +60,11 @@ fn known_foreign_namespaces_are_withheld_while_unknown_scan_identity_remains_exp
         let read = crate::facts::mssql::cached_runtime_mut(&mut snapshot).unwrap();
         let CollectionTarget::Database(database) = &mut read.description.target else { panic!() };
         match change {
-            "engine" => database.engine = crate::engine_ids::POSTGRES,
+            "engine" => database.engine = culprit_portable_roster::engine_ids::POSTGRES,
             "database" => database.database = "another-database".into(),
             "endpoint" => {
                 database.incarnation = None;
-                database.location = crate::DatabaseLocation::Server {
+                database.location = culprit_model::identity::DatabaseLocation::Server {
                     host: "foreign-cache.invalid".into(),
                     port: 1433,
                     instance: None,
@@ -86,7 +89,7 @@ fn known_foreign_namespaces_are_withheld_while_unknown_scan_identity_remains_exp
     let mut snapshot = snapshot();
     snapshot.identity = None;
     let explained = crate::analysis::completed_spills::explain_snapshot(&snapshot).unwrap().unwrap();
-    assert!(explained.limitations.contains(&crate::t!("view.observations.limit.namespace")));
+    assert!(explained.limitations.contains(&culprit_model::t!("view.observations.limit.namespace")));
     assert_eq!(explained.entries.len(), 1);
 }
 

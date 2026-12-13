@@ -5,28 +5,31 @@ use super::{
 #[cfg(test)]
 use super::{ProviderIncident, TelemetryRecord};
 use crate::telemetry::valid_key;
-#[cfg(test)]
-use crate::telemetry::{
-    AvailabilityReplicaSample, DiagnosticOriginalCondition, MSSQL_REPLICATION_STATE_SOURCE,
-    MssqlReplicaDatabaseProgress, SnapshotDataset, SourceObservation, StateSnapshotDescription,
-};
 use crate::telemetry::{ReplicationFact, ReplicationObservation};
 #[cfg(test)]
 use culprit_model::{
     NativeIdentity, SharedResourceIdentity, SharedResourceKind, SourceContinuity, StateSourceCoverage,
 };
+use culprit_model::{i18n::Message, message};
 use culprit_mssql::replication::samples::{AVAILABILITY_STATE_SOURCE, AvailabilityMovement};
 #[cfg(test)]
 use culprit_protocol::SourcePartition;
 use culprit_protocol::TelemetryStream;
+#[cfg(test)]
+use {
+    crate::telemetry::{DiagnosticOriginalCondition, SnapshotDataset, SourceObservation, StateSnapshotDescription},
+    culprit_mssql::replication::{
+        MSSQL_REPLICATION_STATE_SOURCE,
+        samples::{AvailabilityReplicaSample, MssqlReplicaDatabaseProgress},
+    },
+};
 mod gtids;
-pub use culprit_mysql_knowledge::incidents::MysqlPurgedGtids;
 pub use gtids::mysql_purged_gtids_from_observation;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 #[engine_owners(owner = Self::admission_owner)]
 pub enum ReplicationIncident {
     SlotLost { slot: String, reason: Option<String> },
@@ -35,7 +38,7 @@ pub enum ReplicationIncident {
 }
 
 impl ReplicationIncident {
-    fn admission_owner(&self) -> Option<crate::EngineId> {
+    fn admission_owner(&self) -> Option<culprit_model::EngineId> {
         match self {
             Self::SlotLost { .. } => Some(crate::engines::admission_ids::POSTGRES),
             Self::ChannelStopped { .. } => Some(crate::engines::admission_ids::MYSQL),
@@ -122,12 +125,12 @@ impl ReplicationIncident {
             }
         }
     }
-    pub(super) fn title(&self) -> String {
+    pub(super) fn title(&self) -> Message {
         match self {
             Self::SlotLost { slot, reason: Some(reason) } => {
-                crate::t!("incident.native.slot.reason", slot = slot, reason = reason)
+                message!("incident.native.slot.reason", slot = slot, reason = reason)
             }
-            Self::SlotLost { slot, .. } => crate::t!("incident.native.slot.lost", slot = slot),
+            Self::SlotLost { slot, .. } => message!("incident.native.slot.lost", slot = slot),
             Self::ChannelStopped { channel, receiver, applier } => {
                 culprit_mysql_knowledge::incidents::channel_failure_title(channel, *receiver, *applier)
             }
@@ -136,9 +139,9 @@ impl ReplicationIncident {
             }
         }
     }
-    pub(super) fn guidance(&self) -> String {
+    pub(super) fn guidance(&self) -> Message {
         match self {
-            Self::SlotLost { .. } => crate::t!("incident.native.slot.next"),
+            Self::SlotLost { .. } => message!("incident.native.slot.next"),
             Self::ChannelStopped { receiver, applier, .. } => {
                 culprit_mysql_knowledge::incidents::channel_failure_guidance(*receiver, *applier)
             }
@@ -161,11 +164,17 @@ mod tests {
     fn availability_incidents_and_recovery_use_the_same_local_movement_verdict() {
         let scope = ProviderIncidentSource::AvailabilityGroups;
         let source = CollectionDescription {
-            target: crate::DatabaseIdentity::server(crate::engine_ids::MSSQL, "app", "fixture.invalid", 1433, None)
-                .into(),
+            target: culprit_model::identity::DatabaseIdentity::server(
+                culprit_portable_roster::engine_ids::MSSQL,
+                "app",
+                "fixture.invalid",
+                1433,
+                None,
+            )
+            .into(),
             partition: SourcePartition::InstanceLocal {
                 member: Some(SharedResourceIdentity {
-                    engine: crate::engine_ids::MSSQL,
+                    engine: culprit_portable_roster::engine_ids::MSSQL,
                     kind: SharedResourceKind::Instance,
                     namespace: NativeIdentity::new("instance"),
                     native: NativeIdentity::new("member"),

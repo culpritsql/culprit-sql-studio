@@ -1,4 +1,6 @@
 use super::*;
+use culprit_model::ActivityScopeBasis;
+use culprit_protocol::activity::BlockingClosureStatus;
 
 use culprit_postgres_knowledge::family::activity::{query_for_version, query_layout};
 
@@ -8,8 +10,12 @@ fn selected_evidence(frame: &ActivityFrame) -> culprit_core::telemetry::Activity
         .into_iter()
         .map(culprit_core::telemetry::family_activity::bind_locked_point)
         .collect::<Vec<_>>();
-    culprit_core::telemetry::ActivityEvidence::select(&rows, &culprit_core::telemetry::ActivityPolicy::default())
-        .unwrap()
+    culprit_core::telemetry::ActivityEvidence::select_for_engine(
+        &rows,
+        &culprit_protocol::collector_fleet::ActivityPolicy::default(),
+        &culprit_portable_roster::engine_ids::POSTGRES,
+    )
+    .unwrap()
 }
 
 use culprit_postgres_provider::native_test_support::blocking_rows::*;
@@ -214,7 +220,7 @@ async fn missing_recycled_or_replaced_owner_context_never_inherits_the_original_
         .unwrap();
         assert_eq!(blocking.waiting, 1);
         assert_eq!(blocking.chains[0].head, "20");
-        assert_eq!(blocking.chains[0].head_kind, culprit_core::HeadKind::Unknown);
+        assert_eq!(blocking.chains[0].head_kind, culprit_protocol::blocking::HeadKind::Unknown);
         assert!(blocking.chains[0].head_ms.is_none());
         assert!(!blocking.chains[0].headline.contains("DELETE"));
         assert_eq!(

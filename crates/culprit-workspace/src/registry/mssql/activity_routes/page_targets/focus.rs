@@ -1,4 +1,7 @@
 //! Composed focus admission and bound page-wait snapshot redaction through `MssqlBinding`.
+
+use culprit_mssql_portable::capture::MssqlDataset;
+
 use super::{capture_page_waits, wait_focus_from};
 use crate::registry::mssql::MssqlBinding;
 use culprit_core::{
@@ -6,7 +9,9 @@ use culprit_core::{
     facts::{EngineFact, MssqlFact},
     telemetry::*,
 };
+use culprit_model::identity::NativeIdentity;
 use culprit_mssql_provider::native_test_support::scripted::{self, page_targets as native};
+use culprit_protocol::{CollectionBudget, CollectionSubject, SourceShutdown, TelemetryStream};
 
 #[tokio::test]
 async fn bound_coordinator_and_task_page_wait_snapshots_redact_private_sql_literals() {
@@ -47,7 +52,7 @@ async fn foreign_source_or_non_native_statement_token_is_rejected_by_binding_bef
             budget: CollectionBudget::default(),
         };
         let (provider, trace) = scripted::provider("fixture.invalid", 1433, Some(7), vec![]).unwrap();
-        let opened = MssqlBinding(provider).telemetry_source(&request);
+        let opened = MssqlBinding(provider).telemetry_source(culprit_core::TelemetryRequest::Ordinary(&request));
         match opened {
             Err(_) => {}
             Ok(mut source) => {
@@ -75,7 +80,8 @@ async fn focused_wait_capture_binds_original_focus_scope_through_installed_bindi
     };
     let (provider, _) =
         scripted::provider("fixture.invalid", 1433, Some(7), native::coordinator_replies(vec![row])).unwrap();
-    let mut source = MssqlBinding(provider).telemetry_source(&request).unwrap();
+    let mut source =
+        MssqlBinding(provider).telemetry_source(culprit_core::TelemetryRequest::Ordinary(&request)).unwrap();
     let described = source.describe().await.unwrap();
     let SourceObservation::Snapshot {
         scope: Some(EngineFact::Mssql(MssqlFact::FocusedPageWaitScope { result })), ..

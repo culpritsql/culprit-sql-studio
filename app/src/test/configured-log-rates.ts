@@ -1,4 +1,4 @@
-import type { ConfiguredLogRateReport } from "../gen/ConfiguredLogRateReport";
+import type { ConfiguredLogRateReport } from "../views/mssql/reports";
 import type { Report } from "../gen/Report";
 import { t } from "../lib/i18n";
 import { partial } from "./fixtures";

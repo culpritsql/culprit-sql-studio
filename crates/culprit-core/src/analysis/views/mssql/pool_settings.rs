@@ -1,10 +1,8 @@
 //! Bind original six-field pool Settings observations to the owner's pure interpreter.
-use crate::{PoolSettingsReport, telemetry::*};
+use crate::telemetry::*;
 use culprit_model::{Result, locate_error};
+use culprit_mssql::resources::pool::settings::report::PoolSettingsReport;
 use culprit_mssql::resources::pool::settings::report::{self as owner, PoolSettingInput};
-
-// bridge(core-cut): removed by the Core re-export sweep
-pub use owner::unavailable;
 
 pub struct PoolSettingsEvidence<'a> {
     pub source: &'a CollectionDescription,

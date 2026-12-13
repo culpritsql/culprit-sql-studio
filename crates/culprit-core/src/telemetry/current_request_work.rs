@@ -1,25 +1,22 @@
 //! One native request's work retains event identity, scope and stage parentage, not spill time or a root cause.
+#[cfg(test)]
+export_bindings!(CurrentRequestWorkSnapshot,);
+
 use super::{
-    ActivityKey, CollectionDescription, Deserialize, FocusedRequestResult, MAX_FOCUSED_REQUEST_OBSERVATIONS,
-    NativeIdentity, NativeReadContext, Serialize, SnapshotDataset, StateSnapshotDescription, StateSourceCoverage, TS,
+    CollectionDescription, Deserialize, FocusedRequestResult, Serialize, SnapshotDataset, StateSnapshotDescription, TS,
     focused_request_coverage_fits_context,
 };
-use crate::EngineId;
 use crate::telemetry::valid_key;
+use culprit_model::EngineId;
+use culprit_model::{ActivityKey, coverage::StateSourceCoverage, identity::NativeIdentity};
 use culprit_protocol::request_work::RequestWorkEvidence;
+use culprit_protocol::{MAX_FOCUSED_REQUEST_OBSERVATIONS, NativeReadContext};
 
 mod mssql;
 mod mysql;
 mod native;
-pub use mssql::{
-    MAX_CURRENT_REQUEST_WORK_PLAN_BYTES, MssqlCurrentPlanUnavailable, MssqlCurrentRequestPlan, MssqlCurrentRequestWork,
-    MssqlCurrentRequestWorkObservation, mssql_request_statement_identity, mssql_request_work_fits_source,
-    mssql_request_work_observation,
-};
-pub use mysql::{
-    MysqlCurrentRequestWork, MysqlCurrentRequestWorkObservation, MysqlStageEvent, MysqlStageObservation,
-    MysqlStageUnavailable, bind_mysql_request_work, mysql_request_work_fits_source,
-};
+pub use mssql::{mssql_request_work_fits_source, mssql_request_work_observation};
+pub use mysql::{bind_mysql_request_work, mysql_request_work_fits_source};
 mod postgres;
 pub use native::CurrentRequestWorkProfile;
 pub use postgres::bind_postgres_copy;
@@ -40,8 +37,7 @@ pub(crate) fn request_work_fits_source(
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub struct CurrentRequestWorkSnapshot {
     pub profile: CurrentRequestWorkProfile,
     pub source: String,
@@ -78,7 +74,7 @@ impl CurrentRequestWorkSnapshot {
             && self.observations.iter().all(|row| {
                 row.is_valid()
                     && row.source == self.source
-                    && row.scope == crate::MeasurementScope::Database
+                    && row.scope == culprit_model::MeasurementScope::Database
                     && row.body.engine_fact().is_some_and(|fact| {
                         fact.matches_current_request_work_snapshot(self.profile, &self.context, &self.result)
                     })

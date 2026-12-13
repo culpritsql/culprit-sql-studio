@@ -1,8 +1,19 @@
 //! The actual shared Operational acquisition shape reaches a normal saved report through the existing owners.
+
+use culprit_mssql::resources::memory_clerks::memory_clerk_candidate;
+
 use super::*;
+use crate::capture_fixtures::memory_clerks::MemoryClerkCase;
+use crate::capture_fixtures::memory_clerks::memory_clerk_evidence;
 use culprit_core::Report;
-use culprit_core::evidence::test_support::MemoryClerkCase;
-use culprit_core::evidence::test_support::memory_clerk_evidence;
+use culprit_model::{
+    coverage::{SourceState, StateSourceCoverage},
+    error_detail::{CollectionStop, DeliveryProblem},
+    identity::SharedResourceKind,
+    plan::digest,
+};
+use culprit_portable_roster::engine_ids;
+use culprit_protocol::{CollectionTarget, ObservationReadContext, SourcePartition, SourceShutdown};
 use culprit_workspace::LocalMemoryClerks;
 
 async fn capture(partial: bool) -> Captured {
@@ -56,7 +67,7 @@ fn assert_original(report: &Report, source: &CollectionDescription) {
     assert_eq!(view.observed_rows, 2);
     assert_eq!(view.read_complete, Some(true));
     assert_eq!(view.context.as_ref().and_then(ObservationReadContext::native), Some(&context));
-    assert!(view.entries.iter().all(|entry| entry.scope == culprit_core::MeasurementScope::Server));
+    assert!(view.entries.iter().all(|entry| entry.scope == culprit_model::MeasurementScope::Server));
     assert_eq!(
         view.entries[0].fields.iter().find(|field| field.key == "pages_kb").unwrap().value.as_deref(),
         Some("9007199254740993")
@@ -101,7 +112,7 @@ async fn shared_clerk_originals_attach_after_shutdown_save_and_reanalyze_without
     );
     let id = reports.requested.snapshot.id.clone();
     drop(captured);
-    let reopened = workspace.report_at("shop", &id).unwrap();
+    let reopened = workspace.reports().at("shop", &id).unwrap();
     assert_original(&reopened, &source);
     assert_eq!(state.factories.load(Ordering::SeqCst), 1, "offline reread constructs no provider");
 }
@@ -141,7 +152,7 @@ async fn original_journal_connection_is_checked_before_a_scan_provider_is_constr
         .is_err()
     );
     assert_eq!(state.factories.load(Ordering::SeqCst), 0);
-    assert!(workspace.report_history("shop").unwrap().is_empty());
+    assert!(workspace.reports().history("shop").unwrap().is_empty());
 }
 
 async fn assert_retired_original_refused(
@@ -153,7 +164,7 @@ async fn assert_retired_original_refused(
     // Admission must reject all three entry points before constructing the native provider.
     let attachment = ScanAttachment::MEMORY_CLERKS;
     let error = attach(workspace, "shop", attachment, held).await.unwrap_err();
-    assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::InvalidContract)));
+    assert_eq!(error.detail, Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::InvalidContract)));
 
     let reader = OutboxLocalCaptureReader::delivery(
         captured.outbox.delivery(),
@@ -162,7 +173,7 @@ async fn assert_retired_original_refused(
     )
     .unwrap();
     let route = workspace.capture_local_scan("shop", attachment).unwrap();
-    let guard = culprit_core::limits::OperationGuard::new(reader.timeout()).unwrap();
+    let guard = culprit_model::limits::OperationGuard::new(reader.timeout()).unwrap();
     let request = route.request(&captured.manifest.capture.observation_id, guard.handle());
     assert!(reader.analyze(request).await.is_err());
 
@@ -175,7 +186,7 @@ async fn assert_retired_original_refused(
     assert!(scan.is_err());
     assert_eq!(state.factories.load(Ordering::SeqCst), 0);
     assert_eq!(state.acquisitions.load(Ordering::SeqCst), 0);
-    assert!(workspace.report_history("shop").unwrap().is_empty());
+    assert!(workspace.reports().history("shop").unwrap().is_empty());
 }
 
 #[tokio::test]
@@ -183,10 +194,10 @@ async fn a_same_name_same_engine_replacement_cannot_attach_the_previous_rows_ori
     let captured = capture(false).await;
     let (_home, workspace, state) = captured.workspace(snapshots(), SourceShutdown::Quiescent);
     let held = captured.read(ScanAttachment::MEMORY_CLERKS).await;
-    let removed = workspace.remove_connection("shop").unwrap();
+    let removed = workspace.connections().remove("shop").unwrap();
     assert!(removed.warning.is_none());
     removed.report_retirement.unwrap();
-    workspace.add_connection_in(crate::observed::fixture_reader("shop", &engine_ids::MSSQL)).unwrap();
+    workspace.connections().add(crate::observed::fixture_reader("shop", &engine_ids::MSSQL)).unwrap();
     let route = workspace.capture_local_scan("shop", ScanAttachment::MEMORY_CLERKS).unwrap();
     assert_ne!(route.saved_id(), held.saved_id());
     assert_retired_original_refused(&workspace, &state, &captured, held).await;
@@ -197,7 +208,7 @@ async fn editing_the_saved_generation_rejects_both_held_and_new_lookups_before_a
     let captured = capture(false).await;
     let (_home, workspace, state) = captured.workspace(snapshots(), SourceShutdown::Quiescent);
     let held = captured.read(ScanAttachment::MEMORY_CLERKS).await;
-    workspace.set_environment("shop", culprit_core::Environment::Production).unwrap();
+    workspace.connections().set_environment("shop", culprit_model::Environment::Production).unwrap();
     let current = culprit_workspace::store::Store::new(workspace.paths()).get("shop").unwrap();
     assert_eq!(current.id, held.saved_id());
     assert_ne!(current.generation, captured.route.generation);
@@ -266,10 +277,14 @@ async fn existing_captured_or_live_clerk_evidence_is_not_overwritten_or_merged()
         })
         .await
         .unwrap_err();
-        assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Conflict)), "{existing}");
+        assert_eq!(
+            error.detail,
+            Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Conflict)),
+            "{existing}"
+        );
         assert_eq!(state.active.load(Ordering::SeqCst), 0);
         assert!(state.analyzed.lock().unwrap().is_empty());
-        assert!(workspace.report_history("shop").unwrap().is_empty());
+        assert!(workspace.reports().history("shop").unwrap().is_empty());
     }
 }
 
@@ -301,7 +316,7 @@ async fn corrupt_cancelled_or_oversized_clerk_reads_refuse_before_native_work() 
             "{refusal}"
         );
         assert_eq!(state.factories.load(Ordering::SeqCst), 0, "{refusal}");
-        assert!(workspace.report_history("shop").unwrap().is_empty());
+        assert!(workspace.reports().history("shop").unwrap().is_empty());
     }
 }
 
@@ -324,7 +339,7 @@ async fn unconfirmed_native_shutdown_cannot_publish_independent_clerk_input() {
     assert_eq!(CollectionStop::from_error(&error), CollectionStop::CancellationUnconfirmed);
     assert_eq!(state.active.load(Ordering::SeqCst), 0);
     assert!(state.analyzed.lock().unwrap().is_empty());
-    assert!(workspace.report_history("shop").unwrap().is_empty());
+    assert!(workspace.reports().history("shop").unwrap().is_empty());
 }
 
 struct WrongAnalysis(Mutex<Option<LocalCapturedAnalysis>>);
@@ -346,7 +361,7 @@ async fn the_workspace_facade_rejects_a_different_family_returned_by_an_injected
     let reader = WrongAnalysis(Mutex::new(Some(LocalCapturedAnalysis::Mssql(
         culprit_workspace::MssqlCapturedAnalysis::MemoryClerks(original),
     ))));
-    let guard = culprit_core::limits::OperationGuard::new(std::time::Duration::from_secs(5)).unwrap();
+    let guard = culprit_model::limits::OperationGuard::new(std::time::Duration::from_secs(5)).unwrap();
     let route = culprit_workspace::store::Store::new(workspace.paths()).get("shop").unwrap();
     let error = workspace
         .analyze_local_capture(
@@ -363,6 +378,6 @@ async fn the_workspace_facade_rejects_a_different_family_returned_by_an_injected
         )
         .await
         .unwrap_err();
-    assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::InvalidContract)));
+    assert_eq!(error.detail, Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::InvalidContract)));
     assert_eq!(state.factories.load(Ordering::SeqCst), 0);
 }

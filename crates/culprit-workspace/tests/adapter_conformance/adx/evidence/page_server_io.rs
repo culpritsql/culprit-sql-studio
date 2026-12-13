@@ -1,8 +1,14 @@
 use super::*;
+use crate::capture_fixtures::object_definitions::page_server_io::{PageServerIoCase as Case, page_server_io_evidence};
 use culprit_core::evidence::EvidenceCapture;
 use culprit_core::evidence::NativeRange;
+use culprit_model::{
+    error_detail::DeliveryProblem,
+    plan::{DefinitionPayload, digest},
+};
+use culprit_mssql::plan_cache::definitions::MssqlRetainedPlanDefinition;
+use culprit_protocol::TelemetryStream;
 use std::sync::atomic::Ordering;
-use test_support::{PageServerIoCase as Case, page_server_io_evidence};
 
 const FAMILY: &[EvidenceFamily] = &[EvidenceFamily::ObjectDefinitions];
 
@@ -17,7 +23,7 @@ async fn page_server_native_xml_replays_original_scope_identity_and_unknowns_aft
         assert_eq!(fixture.recovery.object_reads.load(Ordering::SeqCst), opens, "{case:?}");
         assert_eq!(preview.source(), &source);
         if matches!(case, Case::SourceUnavailable | Case::PayloadUnavailable) {
-            test_support::assert_object_definition_capture(&preview, &source, &records);
+            crate::capture_fixtures::object_definitions::assert_object_definition_capture(&preview, &source, &records);
             assert_eq!(preview.metrics().recovery_objects, 0);
             continue;
         }
@@ -27,7 +33,7 @@ async fn page_server_native_xml_replays_original_scope_identity_and_unknowns_aft
         *fixture.recovery.fault.lock().unwrap() = Fault::None;
         fixture.reply_families(FAMILY, 1);
         let capture = read(&fixture, true).await.unwrap();
-        test_support::assert_object_definition_capture(&capture, &source, &records);
+        crate::capture_fixtures::object_definitions::assert_object_definition_capture(&capture, &source, &records);
         assert_eq!(capture.metrics().recovery_objects, 1);
         assert_eq!(fixture.recovery.object_reads.load(Ordering::SeqCst) - opens, 1);
         assert_eq!(capture.capture_manifest_sha256(), fixture.range.manifest().capture_manifest_sha256);
@@ -79,7 +85,7 @@ async fn page_server_statement_scope_and_native_body_tampering_fail_before_recov
         let error = read(&fixture, true).await.unwrap_err();
         assert_eq!(
             error.detail,
-            Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Integrity)),
+            Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Integrity)),
             "{column}{pointer}"
         );
         assert_eq!(fixture.recovery.object_reads.load(Ordering::SeqCst), opens);
@@ -117,7 +123,7 @@ fn retained(record: &TelemetryRecord) -> &MssqlRetainedPlanDefinition {
     native
 }
 
-async fn read(fixture: &Fixture, recovery: bool) -> culprit_core::Result<EvidenceCapture> {
+async fn read(fixture: &Fixture, recovery: bool) -> culprit_model::error::Result<EvidenceCapture> {
     fixture
         .reader()
         .read_capture(

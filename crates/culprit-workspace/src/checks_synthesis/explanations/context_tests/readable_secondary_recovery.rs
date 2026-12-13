@@ -1,9 +1,14 @@
 use super::*;
-use culprit_core::evidence::test_support::ReadableSecondaryCase as Case;
-use culprit_core::evidence::test_support::readable_secondary_answer;
-use culprit_core::evidence::test_support::readable_secondary_original;
-use culprit_core::evidence::test_support::readable_secondary_result;
+use crate::capture_fixtures::readable_secondary_recovery::ReadableSecondaryCase as Case;
+use crate::capture_fixtures::readable_secondary_recovery::readable_secondary_answer;
+use crate::capture_fixtures::readable_secondary_recovery::readable_secondary_original;
+use crate::capture_fixtures::readable_secondary_recovery::readable_secondary_result;
 use culprit_evidence::analytical::evidence::EvidenceGapReason;
+use culprit_model::{
+    coverage::StateSourceCoverage, derived_diagnosis::DerivedAttributionStatus, identity::NativeIdentity, t,
+};
+use culprit_postgres_knowledge::secondary_recovery::{PostgresRecoveryConflictKind, RecoveryConflictChange};
+use culprit_protocol::{ActivityCondition, DiagnosticLifecycle, SourcePartition, collector_fleet::ActivityPolicy};
 
 async fn scenario(case: Case, sequence: u64) -> (EvidenceCapture, EvidenceCapture, DiagnosticEpisode) {
     let input = readable_secondary_original(case.engine());
@@ -152,7 +157,7 @@ fn exact_reset_counter_windows_keep_zero_large_values_and_every_comparability_ga
 #[tokio::test]
 async fn public_projection_withholds_native_authority_and_only_paid_exact_eof_recovery_restores_it() {
     for (index, case) in [Case::PostgresRelation, Case::MssqlRedo].into_iter().enumerate() {
-        let (source, records) = culprit_core::evidence::test_support::readable_secondary_evidence(case);
+        let (source, records) = crate::capture_fixtures::readable_secondary_recovery::readable_secondary_evidence(case);
         let fixture = Fixture::with_sequence(source, records, 952_000 + index as u64 * 10).await;
         let projection = fixture.read_families(&[EvidenceFamily::OperationalSamples]).await;
         assert!(!projection.is_read_complete());
@@ -283,6 +288,6 @@ async fn long_running_secondary_load_without_startup_or_redo_wait_keeps_current_
         assert!(incident.culprit_queries.is_empty());
         assert_eq!(incident.attribution_status, DerivedAttributionStatus::CandidatesOnly);
         assert_eq!(incident.candidate_queries.len(), 1);
-        assert!(incident.entry.reasons.contains(&t!("view.secondary_recovery.limit.owner")));
+        assert!(incident.entry.reasons.iter().any(|text| text.as_str() == t!("view.secondary_recovery.limit.owner")));
     }
 }

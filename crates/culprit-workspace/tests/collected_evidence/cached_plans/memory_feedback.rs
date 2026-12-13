@@ -1,9 +1,14 @@
 use super::*;
-use culprit_core::evidence::test_support::MemoryFeedbackCase;
-use culprit_core::evidence::test_support::memory_feedback_evidence;
-use culprit_core::plan_facts::{
+use crate::capture_fixtures::object_definitions::memory_feedback::MemoryFeedbackCase;
+use crate::capture_fixtures::object_definitions::memory_feedback::memory_feedback_evidence;
+use culprit_model::plan::facts::{
     PlanMemoryGrantFeedback, PlanMemoryGrantFeedbackIssue as Issue, PlanMemoryGrantFeedbackState as State,
 };
+use culprit_model::{
+    coverage::SourceState,
+    plan::{PayloadUnavailable, PlanKind},
+};
+use culprit_protocol::TelemetryStream;
 
 const FAMILY: &[EvidenceFamily] = &[EvidenceFamily::ObjectDefinitions];
 
@@ -17,7 +22,8 @@ async fn retained_feedback_preview_is_an_explicit_gap_until_exact_native_payload
     assert!(preview.records().is_empty());
     assert_eq!(preview.gaps()[0].reason, EvidenceGapReason::DetailInRecovery);
     assert_eq!(fixture.recovery_object_reads(), opens);
-    let unavailable = collected_resources::cached_plans(&preview).unwrap();
+    let unavailable =
+        collected_resources::cached_plans_in(&preview, crate::fixture_admission::fixture_roster()).unwrap();
     assert!(unavailable.report.entries.is_empty());
     assert_eq!(unavailable.report.sources[0].state, SourceState::Partial);
     assert_eq!(unavailable.context.source, source);
@@ -25,7 +31,7 @@ async fn retained_feedback_preview_is_an_explicit_gap_until_exact_native_payload
     let bytes = fixture.range.manifest().batches[0].bytes;
     let capture =
         fixture.read_families_with_recovery(FAMILY, RecoveryPayloadBudget { max_objects: 1, max_bytes: bytes }).await;
-    let result = collected_resources::cached_plans(&capture).unwrap();
+    let result = collected_resources::cached_plans_in(&capture, crate::fixture_admission::fixture_roster()).unwrap();
     assert_eq!(fixture.recovery_object_reads() - opens, 1);
     assert_eq!(capture.metrics().recovery_bytes, bytes);
     assert_eq!(capture.metrics().recovery_objects, 1);
@@ -62,7 +68,7 @@ async fn native_feedback_states_and_exact_prior_grant_replay_through_the_same_se
         assert!(native.module_parameters.is_none());
         let direct = culprit_core::analysis::mssql_plan_capture::parse_retained_definition(native, &source).unwrap();
         let direct_insights = {
-            let plan: &culprit_core::Plan = &direct;
+            let plan: &culprit_portable_roster::BuiltinPlan = &direct;
             let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&plan.engine)).unwrap();
             let view = culprit_core::engines::PlanView::resolve(plan, &roster).unwrap();
             culprit_core::analysis::plan_presentation::insights_in(
@@ -73,7 +79,8 @@ async fn native_feedback_states_and_exact_prior_grant_replay_through_the_same_se
         };
         let fixture = Fixture::new(source.clone(), records.clone()).await;
         let capture = fixture.read_families_with_recovery(FAMILY, RecoveryPayloadBudget::default()).await;
-        let result = collected_resources::cached_plans(&capture).unwrap();
+        let result =
+            collected_resources::cached_plans_in(&capture, crate::fixture_admission::fixture_roster()).unwrap();
         let [entry] = result.report.entries.as_slice() else { panic!("one selected statement") };
         let plan = entry.plan.as_ref().unwrap();
         assert_eq!(entry.identity, Some(CachedPlanIdentity::Mssql(native.context.identity.clone())), "{case:?}");
@@ -109,7 +116,7 @@ async fn native_feedback_states_and_exact_prior_grant_replay_through_the_same_se
             expected.map(|item| (&item.nodes, item.severity, item.impact))
         );
         if let Some(insight) = observed {
-            assert_eq!(insight.severity, culprit_core::Severity::Low);
+            assert_eq!(insight.severity, culprit_model::Severity::Low);
             assert_eq!(insight.impact, 0.0);
             assert!(insight.fix_sql.is_none());
         }
@@ -147,7 +154,8 @@ async fn missing_warehouse_feedback_and_native_unavailable_payloads_never_become
         let fixture = Fixture::new(source.clone(), records).await;
         let opens = fixture.recovery_object_reads();
         let capture = fixture.read_families(FAMILY).await;
-        let result = collected_resources::cached_plans(&capture).unwrap();
+        let result =
+            collected_resources::cached_plans_in(&capture, crate::fixture_admission::fixture_roster()).unwrap();
         assert_eq!(fixture.recovery_object_reads(), opens);
         assert!(result.context.read_gaps.is_empty());
         assert_eq!(result.context.source, source);
@@ -170,7 +178,7 @@ async fn missing_warehouse_feedback_and_native_unavailable_payloads_never_become
     fixture.remove_first_row(TelemetryStream::ObjectDefinitions);
     let opens = fixture.recovery_object_reads();
     let capture = fixture.read_families_with_recovery(FAMILY, RecoveryPayloadBudget::default()).await;
-    let result = collected_resources::cached_plans(&capture).unwrap();
+    let result = collected_resources::cached_plans_in(&capture, crate::fixture_admission::fixture_roster()).unwrap();
     assert_eq!(fixture.recovery_object_reads(), opens, "raw objects cannot replace missing warehouse membership");
     assert!(result.report.entries.is_empty());
     assert_eq!(result.report.sources[0].state, SourceState::Partial);

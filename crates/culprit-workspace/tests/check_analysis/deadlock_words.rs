@@ -2,8 +2,10 @@
 //! from locales/en.json.
 
 use crate::check_analysis::pins::{fixture, info, pin, pin_text, run};
-use culprit_core::{
-    Deadlock, DeadlockProcess, DeadlockReport, DeadlockResource, EngineId, LockHolder, SnapshotDraft as Snapshot,
+use culprit_core::SnapshotDraft as Snapshot;
+use culprit_model::{
+    EngineId,
+    deadlock::{Deadlock, DeadlockProcess, DeadlockReport, DeadlockResource, LockHolder},
 };
 
 fn process(id: &str, victim: bool, statement: &str) -> DeadlockProcess {
@@ -50,10 +52,10 @@ fn key_lookup(at: Option<&str>) -> Deadlock {
         ],
     );
     {
-        let engine_id = culprit_core::engine_ids::MSSQL;
+        let engine_id = culprit_portable_roster::engine_ids::MSSQL;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
         let owner = roster.require(&engine_id).unwrap();
-        culprit_core::deadlock::classify_in(owner.spec(), &mut d)
+        culprit_model::deadlock::classify_in(owner.spec(), &mut d)
     };
     d
 }
@@ -76,14 +78,14 @@ fn cycle(engine: EngineId, at: Option<&str>, tables: &[Option<&str>], processes:
     {
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine)).unwrap();
         let owner = roster.require(&engine).unwrap();
-        culprit_core::deadlock::classify_in(owner.spec(), &mut d)
+        culprit_model::deadlock::classify_in(owner.spec(), &mut d)
     };
     d
 }
 
 fn with(mut s: Snapshot, deadlocks: Vec<Deadlock>, since_hours: f64, note: Option<&str>) -> Snapshot {
     s.deadlocks = Some(DeadlockReport {
-        scope: Some(culprit_core::MeasurementScope::Database),
+        scope: Some(culprit_model::MeasurementScope::Database),
         deadlocks,
         source: "system_health event files".into(),
         since_hours,
@@ -124,7 +126,7 @@ verify: Live › Deadlocks shows the graph of each one, with both statements."#,
 
     // Once in three days, across two tables; the victim known only by its login.
     let mut d = cycle(
-        culprit_core::engine_ids::MSSQL,
+        culprit_portable_roster::engine_ids::MSSQL,
         Some("2026-10-10T09:30:00Z"),
         &[Some("shop.orders"), Some("shop.customers")],
         2,
@@ -151,23 +153,24 @@ verify: Live › Deadlocks shows the graph of each one, with both statements."#,
 
     // Three transactions over three tables, four over rows of no named table; victims by session alone, or unnamed.
     let three = cycle(
-        culprit_core::engine_ids::MSSQL,
+        culprit_portable_roster::engine_ids::MSSQL,
         Some("2026-10-11T10:00:00Z"),
         &[Some("shop.orders"), Some("shop.customers"), Some("shop.products")],
         3,
     );
-    let mut four = cycle(culprit_core::engine_ids::MSSQL, Some("2026-10-11T11:00:00Z"), &[None], 4);
+    let mut four = cycle(culprit_portable_roster::engine_ids::MSSQL, Some("2026-10-11T11:00:00Z"), &[None], 4);
     for p in &mut four.processes {
         p.application = None;
     }
-    let mut unnamed = cycle(culprit_core::engine_ids::MSSQL, Some("2026-10-11T11:30:00Z"), &[Some("shop.payments")], 2);
+    let mut unnamed =
+        cycle(culprit_portable_roster::engine_ids::MSSQL, Some("2026-10-11T11:30:00Z"), &[Some("shop.payments")], 2);
     for p in &mut unnamed.processes {
         (p.session, p.application) = (None, None);
     }
     // Two of the same pattern whose statements differ: two transactions, not two queries.
     let tables = [Some("shop.invoices"), Some("shop.payments")];
-    let first = cycle(culprit_core::engine_ids::MSSQL, Some("2026-10-11T08:00:00Z"), &tables, 2);
-    let mut second = cycle(culprit_core::engine_ids::MSSQL, Some("2026-10-11T09:00:00Z"), &tables, 2);
+    let first = cycle(culprit_portable_roster::engine_ids::MSSQL, Some("2026-10-11T08:00:00Z"), &tables, 2);
+    let mut second = cycle(culprit_portable_roster::engine_ids::MSSQL, Some("2026-10-11T09:00:00Z"), &tables, 2);
     for p in &mut second.processes {
         p.statement = p.statement.as_ref().map(|s| format!("{s} AND v > 0"));
     }
@@ -246,7 +249,8 @@ caveat: When it happened is unknown, so it may be from long ago: InnoDB keeps it
 fn innodb_says_its_latest_deadlock_is_a_floor() {
     let mysql = fixture("mysql-demo.json");
     let table = format!("{}.orders", mysql.server.database);
-    let mut d = cycle(culprit_core::engine_ids::MYSQL, Some("2026-10-11T08:00:00Z"), &[Some(table.as_str())], 2);
+    let mut d =
+        cycle(culprit_portable_roster::engine_ids::MYSQL, Some("2026-10-11T08:00:00Z"), &[Some(table.as_str())], 2);
     for p in &mut d.processes {
         p.database = None;
     }
@@ -296,7 +300,7 @@ fn postgres_counts_deadlocks_it_does_not_keep() {
     let mut s = fixture("postgres-demo.json");
     let note = "PostgreSQL counts deadlocks but keeps no graph of them: the server log has each one.";
     s.deadlocks = Some(DeadlockReport {
-        scope: Some(culprit_core::MeasurementScope::Database),
+        scope: Some(culprit_model::MeasurementScope::Database),
         counted: Some(400.0),
         counted_since: Some("2026-10-01T00:00:00Z".into()),
         since_hours: 24.0,
@@ -315,7 +319,7 @@ fix: Find "deadlock detected" in the server log and paste those lines into Live 
 verify: Re-scan later: the counter stops growing."#,
     );
     s.deadlocks = Some(DeadlockReport {
-        scope: Some(culprit_core::MeasurementScope::Database),
+        scope: Some(culprit_model::MeasurementScope::Database),
         counted: Some(1.0),
         since_hours: 24.0,
         ..Default::default()

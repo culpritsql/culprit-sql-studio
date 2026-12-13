@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
-use crate::{CleanupHolder, Finding, FindingFacts, QueryStat, SnapshotDraft as Snapshot};
+use crate::{Finding, FindingFacts, QueryStat, SnapshotDraft as Snapshot};
 #[cfg(test)]
 use culprit_checks::refine::longest_return;
 use culprit_checks::refine::{
@@ -12,10 +12,11 @@ use culprit_checks::refine::{
 };
 #[cfg(test)]
 use culprit_model::finding::{FindingCause, SubjectKind};
+use culprit_model::resources::CleanupHolder;
 use culprit_model::resources::CleanupHorizon;
 
 use crate::analysis::pipeline::Refine;
-use crate::analysis::{signals, support};
+use crate::analysis::support;
 
 #[cfg(test)]
 use culprit_model::Severity;
@@ -109,7 +110,7 @@ impl RefineTable for crate::TableStat {
 
 pub(super) type CoreRefineSnapshot<'a> = RefineSnapshot<
     'a,
-    crate::Plan,
+    culprit_portable_roster::BuiltinPlan,
     crate::signals::QueryCosts,
     crate::PlanVariant,
     crate::WaitStat,
@@ -178,14 +179,14 @@ pub(super) fn core_inputs(snapshot: &Snapshot) -> RefinementInputs {
 
 pub(super) fn with_context<R>(
     snapshot: &Snapshot,
-    profile: &'static crate::Profile,
-    engine: Option<crate::EngineAccess>,
-    plans: Option<crate::CheckPlans<'_>>,
+    profile: &'static culprit_model::Profile,
+    engine: Option<culprit_model::engine_access::EngineAccess>,
+    plans: Option<culprit_model::engine_access::CheckPlans<'_>>,
     f: impl FnOnce(
         &RefineContext<
             '_,
             Finding,
-            crate::Plan,
+            culprit_portable_roster::BuiltinPlan,
             crate::signals::QueryCosts,
             crate::PlanVariant,
             crate::WaitStat,
@@ -214,7 +215,7 @@ pub(super) fn with_context<R>(
         plans,
         inputs: &inputs,
         host: RefineHost {
-            dead_explains_bloat: signals::DEAD_EXPLAINS_BLOAT,
+            dead_explains_bloat: culprit_postgres_knowledge::table_bloat::DEAD_EXPLAINS_BLOAT,
             is_monitoring_text: support::is_monitoring_text,
             statement_handle: support::statement_handle_of,
             rebuild_plan_insights: Some(&rebuild),
@@ -240,9 +241,9 @@ impl Refine for PolicyRule {
         &self,
         s: &Snapshot,
         findings: &mut Vec<Finding>,
-        engine: crate::EngineAccess,
+        engine: culprit_model::engine_access::EngineAccess,
         engines: crate::CheckEngines<'_>,
-    ) -> Vec<crate::RefinementDecision> {
+    ) -> Vec<culprit_model::refinement::RefinementDecision> {
         with_context(s, engine.profile(), Some(engine), Some(engines.plans()), |cx| self.0.apply(cx, findings))
     }
 }
@@ -257,13 +258,13 @@ trait RefineFixture: Refine {
         &self,
         snapshot: &Snapshot,
         findings: &mut Vec<Finding>,
-    ) -> Vec<crate::RefinementDecision> {
+    ) -> Vec<culprit_model::refinement::RefinementDecision> {
         let roster = culprit_portable_roster::builtin_roster();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         self.refine_traced_in(
             snapshot,
             findings,
-            crate::EngineAccess::admitted(owner),
+            culprit_model::engine_access::EngineAccess::admitted(owner),
             crate::CheckEngines::Admitted(&roster),
         )
     }
@@ -297,8 +298,8 @@ fn query_quiet(snapshot: &Snapshot, q: &QueryStat) -> Option<(f64, String)> {
 pub(crate) fn query_successor_in<'a>(
     snapshot: &'a Snapshot,
     q: &QueryStat,
-    profile: &crate::Profile,
-    plans: Option<crate::CheckPlans<'_>>,
+    profile: &culprit_model::Profile,
+    plans: Option<culprit_model::engine_access::CheckPlans<'_>>,
 ) -> Option<&'a QueryStat> {
     culprit_checks::refine::query_successor_in(
         &core_snapshot(snapshot, None),
@@ -429,7 +430,7 @@ mod tests {
         // A native-looking recommendation without matching population evidence cannot explain these runs.
         let mut force = about("tuning-advice", "opaque-force", &ids[..1], a);
         force.facts.recommended_plan =
-            Some(crate::FindingPlanRecommendation { plan: "42".into(), cpu_saved_share: None });
+            Some(culprit_model::finding::FindingPlanRecommendation { plan: "42".into(), cpu_saved_share: None });
         assert_eq!(left(force).len(), 2);
     }
 
@@ -447,7 +448,7 @@ mod tests {
         assert!(report.findings.iter().any(|finding| finding.id.as_str() == format!("big-result:{id}")));
         let observed =
             report.findings.iter().find(|finding| finding.id.as_str() == format!("temp-spill:{id}")).unwrap();
-        assert_eq!(observed.actionability, crate::Actionability::Information);
+        assert_eq!(observed.actionability, culprit_model::finding::Actionability::Information);
         assert_eq!(observed.facts.cause, None);
         assert!(observed.impact.db_time_share.is_none());
         assert!(observed.fix.as_ref().unwrap().sql.is_none());
@@ -461,12 +462,12 @@ mod tests {
         query.temporary_work = None;
         let plan = query.plan.as_mut().unwrap();
         crate::analysis::plan_fixture::edit(plan, |plan| {
-            plan.kind = crate::PlanKind::Actual;
+            plan.kind = culprit_model::plan::PlanKind::Actual;
             plan.insights = None;
-            plan.root.kind = crate::NodeKind::Join;
+            plan.root.kind = culprit_model::plan::NodeKind::Join;
             plan.root.op = "Hash Join".into();
             plan.root.children.clear();
-            plan.root.warnings = vec![crate::PlanWarning::Spill];
+            plan.root.warnings = vec![culprit_model::plan::PlanWarning::Spill];
             plan.root.facts = Default::default();
             plan.root.facts.hash_batches = Some(8);
             plan.root.facts.disk_usage_kb = Some(65_536.0);
@@ -510,7 +511,7 @@ mod tests {
         scan.queries[0].plan_node = Some(2);
         scan.summary = "One query plans to read every row of shop.orders.".into();
         let mut regression = about("plan-regression", "8", &["8"], 0.12);
-        let change = crate::FindingPlanChange { from: "8".into(), to: "47".into() };
+        let change = culprit_model::finding::FindingPlanChange { from: "8".into(), to: "47".into() };
         let observed = "Query Store saw this query run with plan 8 at 9.5 ms on average until Oct 11, 10:44 UTC, and with plan 47 at 32 ms since Oct 11, 10:46 UTC (93 runs).";
         regression.facts.plan_change = Some(change.clone());
         regression.facts.plan_timeline = Some(culprit_model::finding::PlanTimelineWording {
@@ -520,7 +521,7 @@ mod tests {
             named_query: observed.replace("this query", "query 8"),
         });
         regression.summary = format!("{observed} The plan choice changed, typically after a statistics update.");
-        regression.metrics.push(crate::Metric::new("Fast plan", 9.5, crate::Unit::Ms));
+        regression.metrics.push(culprit_model::Metric::new("Fast plan", 9.5, culprit_model::Unit::Ms));
         let mut findings = vec![regression.clone(), scan.clone()];
         queries::Rule(queries::Policy::ScanRegression).refine_fixture(&s, &mut findings);
         assert_eq!(findings.len(), 1, "{:?}", findings.iter().map(|f| &f.id).collect::<Vec<_>>());

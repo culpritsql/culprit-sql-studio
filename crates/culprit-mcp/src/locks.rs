@@ -2,7 +2,8 @@
 
 use std::collections::BTreeMap;
 
-use culprit_core::{BlockNode, DeadlockReport, LiveState, ResolvedEngine};
+use culprit_core::{BlockNode, LiveState};
+use culprit_model::{ResolvedEngine, deadlock::DeadlockReport};
 use culprit_model::{SensitiveKind, disclosure::SqlDisclosure, plan::deadlock::disclosure as graph};
 use culprit_workspace::presentation::{
     disclosure::sanitize_relation_identifier,
@@ -70,7 +71,7 @@ pub fn blocking(live: &LiveState, policy: SqlDisclosure, masker: &IdentityMasker
     });
     if live.blocking.is_none() {
         response["summary"] = json!(if incomplete {
-            culprit_core::t!("cli.blocking.incomplete")
+            culprit_model::t!("cli.blocking.incomplete")
         } else {
             "Nothing is blocked.".to_string()
         });
@@ -88,9 +89,9 @@ pub fn deadlocks(
     policy: SqlDisclosure,
     masker: &IdentityMasker<'_>,
     known_findings: Option<&BTreeMap<String, String>>,
-) -> culprit_core::Result<Value> {
+) -> culprit_model::error::Result<Value> {
     if policy.owner() != &engine.id() {
-        return Err(culprit_core::Error::invalid(culprit_core::t!("collection.invalid_source")));
+        return Err(culprit_model::error::Error::invalid(culprit_model::t!("collection.invalid_source")));
     }
     let database_scope = report.has_database_scope();
     let counted_since =
@@ -111,7 +112,7 @@ pub fn deadlocks(
         .deadlocks
         .iter()
         .take(20)
-        .map(|d| -> culprit_core::Result<Value> {
+        .map(|d| -> culprit_model::error::Result<Value> {
             let fixes = d.present_fixes(policy.advice_presentation())?;
             Ok(json!({
                 "id": masker.mask_if(policy, SensitiveKind::NativeIdentity, &d.id),
@@ -150,7 +151,7 @@ pub fn deadlocks(
                 })).collect::<Vec<_>>(),
             }))
         })
-        .collect::<culprit_core::Result<Vec<_>>>()?;
+        .collect::<culprit_model::error::Result<Vec<_>>>()?;
     Ok(json!({
         "source": graph_field(&report.source, policy, graph::source),
         "scope": report.scope,
@@ -163,7 +164,7 @@ pub fn deadlocks(
             "counted": report.counted,
             "counted_since": counted_since,
         },
-        "database_scope_note": (!database_scope).then(|| culprit_core::t!("evidence.deadlocks.database_scope")),
+        "database_scope_note": (!database_scope).then(|| culprit_model::t!("evidence.deadlocks.database_scope")),
         "note": report.note.as_deref().map(|note| {
             if policy.allows_original() { note }
             else { graph::collection_note(note, engine.spec().plan).unwrap_or_else(|| policy.opaque(note)) }
@@ -174,10 +175,12 @@ pub fn deadlocks(
 
 #[cfg(test)]
 mod tests {
+    use culprit_model::{ResolvedEngine, deadlock::DeadlockReport};
+
     use super::*;
 
     fn test_engine() -> ResolvedEngine {
-        culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::POSTGRES).unwrap()
+        culprit_portable_roster::builtin_roster().require(&culprit_portable_roster::engine_ids::POSTGRES).unwrap()
     }
 
     fn test_policy() -> SqlDisclosure {
@@ -187,7 +190,7 @@ mod tests {
     fn granted_policy() -> SqlDisclosure {
         struct Granted;
         impl culprit_model::disclosure::QueryAccess for Granted {
-            fn allows_original_sql(&self, _: &culprit_core::EngineId) -> bool {
+            fn allows_original_sql(&self, _: &culprit_model::EngineId) -> bool {
                 true
             }
         }
@@ -208,11 +211,12 @@ mod tests {
 
     #[test]
     fn invalid_or_misowned_advice_refuses_the_whole_deadlock_response() {
-        use culprit_core::deadlock::{Deadlock, DeadlockFix, classify_in};
+        use culprit_model::deadlock::{Deadlock, DeadlockFix, classify_in};
         use culprit_model::{AdviceIdentifierQuote, AdviceSql};
 
         let engine = test_engine();
-        let other = culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap();
+        let other =
+            culprit_portable_roster::builtin_roster().require(&culprit_portable_roster::engine_ids::MSSQL).unwrap();
         let masker = IdentityMasker::unstamped();
         let graph = |owner: Option<ResolvedEngine>, name: &str| {
             let mut d = Deadlock::new("pasted", None, vec![], vec![]);
@@ -253,7 +257,7 @@ mod tests {
 
     #[test]
     fn shared_and_unresolved_deadlock_history_never_becomes_a_database_count() {
-        use culprit_core::{Deadlock, MeasurementScope};
+        use culprit_model::{MeasurementScope, deadlock::Deadlock};
 
         let engine = test_engine();
         let masker = IdentityMasker::unstamped();
@@ -297,13 +301,14 @@ mod tests {
 
     #[test]
     fn stats_keeps_a_static_deadlock_collection_sentence_and_drops_a_parser_appendix() {
-        let sentence = culprit_core::t!("provider.mssql.deadlocks.configured_file_unavailable");
+        let sentence = culprit_model::t!("provider.mssql.deadlocks.configured_file_unavailable");
         let report = DeadlockReport {
             note: Some(format!("{sentence}\n<marker-plan>")),
             source: "system_health event files".into(),
             ..Default::default()
         };
-        let engine = culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap();
+        let engine =
+            culprit_portable_roster::builtin_roster().require(&culprit_portable_roster::engine_ids::MSSQL).unwrap();
         let response =
             deadlocks(&report, engine, SqlDisclosure::redacted(engine), &IdentityMasker::unstamped(), None).unwrap();
         assert_eq!(response["note"], sentence);
@@ -313,12 +318,12 @@ mod tests {
     #[test]
     fn a_deadlock_collection_sentence_stays_only_for_the_engine_that_owns_it() {
         let roster = culprit_portable_roster::builtin_roster();
-        let mssql = roster.require(&culprit_core::engine_ids::MSSQL).unwrap();
-        let postgres = roster.require(&culprit_core::engine_ids::POSTGRES).unwrap();
+        let mssql = roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap();
+        let postgres = roster.require(&culprit_portable_roster::engine_ids::POSTGRES).unwrap();
         for sentence in [
-            culprit_core::t!("provider.mssql.deadlocks.configured_file_unavailable"),
-            culprit_core::t!("provider.mssql.deadlocks.configured_file_recent"),
-            culprit_core::t!("provider.mssql.deadlocks.database_session_recent"),
+            culprit_model::t!("provider.mssql.deadlocks.configured_file_unavailable"),
+            culprit_model::t!("provider.mssql.deadlocks.configured_file_recent"),
+            culprit_model::t!("provider.mssql.deadlocks.database_session_recent"),
         ] {
             let report = DeadlockReport {
                 note: Some(format!("{sentence}\n<marker-plan>")),
@@ -340,7 +345,7 @@ mod tests {
     #[test]
     fn database_deadlock_counter_keeps_its_native_total_without_inventing_graphs() {
         let report = DeadlockReport {
-            scope: Some(culprit_core::MeasurementScope::Database),
+            scope: Some(culprit_model::MeasurementScope::Database),
             counted: Some(72.0),
             counted_since: Some("2026-11-01T00:00:00Z".into()),
             ..Default::default()
@@ -368,13 +373,13 @@ mod tests {
             blocking: None,
         }
     }
-    fn session(id: &str, blocked_by: Option<&str>) -> culprit_core::Session {
+    fn session(id: &str, blocked_by: Option<&str>) -> culprit_protocol::Session {
         serde_json::from_value(json!({"id":id,"state":"waiting","blocked_by":blocked_by,"waiting_on_lock":true}))
             .unwrap()
     }
     #[test]
     fn complete_empty_observation_is_distinct_from_missing_permissions() {
-        culprit_core::i18n::scope("en", || {
+        culprit_model::i18n::scope("en", || {
             let mut live = live();
             let masker = IdentityMasker::unstamped();
             let known = blocking(&live, granted_policy(), &masker);
@@ -403,7 +408,10 @@ mod tests {
         live.sessions = vec![session("51", Some("52")), session("52", None)];
         live.notes.push("Other lock owners are not visible.".into());
         live.blocking = culprit_core::blocking::analyze_in(
-            culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap().spec(),
+            culprit_portable_roster::builtin_roster()
+                .require(&culprit_portable_roster::engine_ids::MSSQL)
+                .unwrap()
+                .spec(),
             &live.sessions,
             &[],
             &[],
@@ -423,7 +431,10 @@ mod tests {
         owner.application = Some("original-program".into());
         live.sessions = vec![owner, session("10", Some("20"))];
         live.blocking = culprit_core::blocking::analyze_in(
-            culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::POSTGRES).unwrap().spec(),
+            culprit_portable_roster::builtin_roster()
+                .require(&culprit_portable_roster::engine_ids::POSTGRES)
+                .unwrap()
+                .spec(),
             &live.sessions,
             &[],
             &[],
@@ -450,7 +461,10 @@ mod tests {
         waiter.sql = Some("SELECT qualified_waiter".into());
         live.sessions = vec![session("30", None), middle, waiter];
         live.blocking = culprit_core::blocking::analyze_in(
-            culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::POSTGRES).unwrap().spec(),
+            culprit_portable_roster::builtin_roster()
+                .require(&culprit_portable_roster::engine_ids::POSTGRES)
+                .unwrap()
+                .spec(),
             &live.sessions,
             &[],
             &["20".into()],
@@ -473,22 +487,25 @@ mod tests {
 
     #[test]
     fn deadlocks_strips_database_qualifier_from_index_and_withholds_unknown_source_isolation_kind_and_mode_on_stats() {
-        use culprit_core::{Deadlock, DeadlockProcess, DeadlockResource, LockHolder, MeasurementScope};
+        use culprit_model::{
+            MeasurementScope,
+            deadlock::{Deadlock, DeadlockProcess, DeadlockResource, LockHolder},
+        };
 
         let roster = culprit_portable_roster::builtin_roster();
         let masker = IdentityMasker::unstamped();
         struct Granted;
         impl culprit_model::disclosure::QueryAccess for Granted {
-            fn allows_original_sql(&self, _: &culprit_core::EngineId) -> bool {
+            fn allows_original_sql(&self, _: &culprit_model::EngineId) -> bool {
                 true
             }
         }
 
         // 1. R44b-H5: 3-part MSSQL/PG and 2-part MySQL index qualifiers must keep only the leaf index name.
         for (engine_id, raw_index) in [
-            (culprit_core::engine_ids::MSSQL, "secret_prod_db.dbo.ix_orders"),
-            (culprit_core::engine_ids::POSTGRES, "secret_prod_db.public.ix_orders"),
-            (culprit_core::engine_ids::MYSQL, "secret_prod_db.ix_orders"),
+            (culprit_portable_roster::engine_ids::MSSQL, "secret_prod_db.dbo.ix_orders"),
+            (culprit_portable_roster::engine_ids::POSTGRES, "secret_prod_db.public.ix_orders"),
+            (culprit_portable_roster::engine_ids::MYSQL, "secret_prod_db.ix_orders"),
         ] {
             let engine = roster.require(&engine_id).unwrap();
             let policy = SqlDisclosure::redacted(engine);
@@ -522,7 +539,7 @@ mod tests {
         }
 
         // 2. R44b-M2: unknown source/isolation/kind/mode are withheld on Stats while closed known engine tokens survive.
-        let engine = roster.require(&culprit_core::engine_ids::MSSQL).unwrap();
+        let engine = roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap();
         let redacted_policy = SqlDisclosure::redacted(engine);
         let granted = SqlDisclosure::at_publication(engine, &Granted);
         let hostile = DeadlockReport {
@@ -614,10 +631,13 @@ mod tests {
 
     #[test]
     fn deadlocks_sanitizers_return_canonical_static_tokens_without_raw_whitespace_or_separators() {
-        use culprit_core::{Deadlock, DeadlockProcess, DeadlockResource, LockHolder, MeasurementScope};
+        use culprit_model::{
+            MeasurementScope,
+            deadlock::{Deadlock, DeadlockProcess, DeadlockResource, LockHolder},
+        };
 
         let roster = culprit_portable_roster::builtin_roster();
-        let engine = roster.require(&culprit_core::engine_ids::MSSQL).unwrap();
+        let engine = roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap();
         let redacted = SqlDisclosure::redacted(engine);
         let masker = IdentityMasker::unstamped();
 

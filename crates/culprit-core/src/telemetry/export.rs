@@ -1,17 +1,18 @@
 //! Normalize exported rows and enforce the source's admission rules.
 use super::{
-    ActivityCaptureHeader, ActivityObservation, CollectionDescription, DefinitionPayload, DiagnosticCheckpointPart,
-    FocusedSnapshotHeader, IncidentDatabaseSelector, NativePlanIdentityExt, NativeQueryIdentityExt,
-    ObjectDefinitionFact, Observation, ObservationBody, PagedCaptureHeader, PagedSnapshotDescription, Result,
-    SnapshotCaptureHeader, SnapshotDataset, SourceObservation, StateSnapshotDescription, TelemetryRecord,
-    TelemetryStream, canonical_time, invalid_page, require_rule, unscoped_operational_row_fits,
+    ActivityCaptureHeader, ActivityObservation, CollectionDescription, DiagnosticCheckpointPart, FocusedSnapshotHeader,
+    NativePlanIdentityExt, NativeQueryIdentityExt, ObjectDefinitionFact, Observation, ObservationBody,
+    PagedCaptureHeader, PagedSnapshotDescription, Result, SnapshotCaptureHeader, SnapshotDataset, SourceObservation,
+    StateSnapshotDescription, TelemetryRecord, invalid_page, require_rule, unscoped_operational_row_fits,
 };
-use crate::locate_error;
 use crate::telemetry::RuntimeMeasurementExt;
 use crate::telemetry::WaitCounterBinding;
+use culprit_model::locate_error;
+use culprit_model::{plan::DefinitionPayload, time::canonical_time};
+use culprit_protocol::{IncidentDatabaseSelector, TelemetryStream};
 
 impl TelemetryRecord {
-    pub(super) fn for_export(&self, source: &CollectionDescription, profile: &crate::Profile) -> Result<Self> {
+    pub(super) fn for_export(&self, source: &CollectionDescription, profile: &culprit_model::Profile) -> Result<Self> {
         require_rule(source.observation.collection().streams().contains(&self.stream()), || {
             locate_error!(invalid_page(), "telemetry.export.stream_allowed")
         })?;
@@ -25,7 +26,7 @@ impl TelemetryRecord {
         Ok(record)
     }
 
-    fn normalize_for_source(&mut self, source: &CollectionDescription, profile: &crate::Profile) -> Result<()> {
+    fn normalize_for_source(&mut self, source: &CollectionDescription, profile: &culprit_model::Profile) -> Result<()> {
         let grammar = profile.grammar();
         match self {
             Self::QueryDefinition(row) => {
@@ -139,7 +140,7 @@ impl TelemetryRecord {
                 })?;
             }
             Self::DerivedIncident(row) => {
-                row.redact_for_grammar(grammar);
+                row.redact_for_grammar(grammar)?;
                 let SourceObservation::DerivedDiagnosis(header) = &source.observation else {
                     return Err(locate_error!(
                         invalid_page(),

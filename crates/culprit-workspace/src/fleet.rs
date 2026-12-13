@@ -1,11 +1,17 @@
 //! Background execution is an adapter over the existing workspace lifecycle, never a second provider stack.
+
 use crate::Workspace;
 use crate::collector::fleet::FleetBackend;
 use crate::collector::fleet::FleetCaptureOutcome;
 use crate::collector::fleet::FleetSourceAdmission;
 use crate::collector::outbox::Outbox;
 use culprit_core::telemetry::BuiltinCaptureFiles;
-use culprit_core::{Error, Result, telemetry::*};
+use culprit_core::telemetry::*;
+use culprit_model::error::{Error, Result};
+use culprit_protocol::{
+    SourceWorkState,
+    collector_fleet::{IntervalDiscoveryPage, IntervalDiscoveryRequest},
+};
 use culprit_read::cancellation::CollectionCancellation;
 
 impl Workspace {
@@ -14,7 +20,7 @@ impl Workspace {
     pub(crate) fn validate_target_route(&self, connection: &str) -> Result<crate::store::StoredConnection> {
         let stored = self.store.get(connection)?;
         let engine = self.roster.require(&stored.engine)?;
-        let connections = self.connection_service();
+        let connections = self.connections();
         connections.registration_in(engine)?;
         connections.validate_supported_auth(engine, &stored.auth)?;
         Ok(stored)
@@ -24,20 +30,20 @@ impl Workspace {
 #[async_trait::async_trait]
 impl FleetBackend<BuiltinCaptureFiles> for Workspace {
     fn route_revision(&self, connection: &str) -> Result<Option<String>> {
-        self.connection_service().route_revision(connection).map(Some)
+        self.connections().route_revision(connection).map(Some)
     }
     fn telemetry_recipes(&self, connection: &str) -> Result<Vec<RecipeDescriptor>> {
-        Workspace::telemetry_recipes(self, connection)
+        self.connections().telemetry_recipes(connection)
     }
-    fn qualification_component(&self, connection: &str) -> Result<Option<culprit_core::ComponentVersion>> {
-        self.telemetry_qualification_component(connection)
+    fn qualification_component(&self, connection: &str) -> Result<Option<culprit_model::ComponentVersion>> {
+        self.connections().qualification_component(connection)
     }
     fn verify_builtin_safety(
         &self,
         connection: &str,
         policy: &culprit_core::telemetry::BuiltinRecipeSafety,
     ) -> Result<bool> {
-        self.connection_service().verify_builtin_safety(connection, policy)
+        self.connections().verify_builtin_safety(connection, policy)
     }
     fn verify_cost(
         &self,
@@ -46,7 +52,7 @@ impl FleetBackend<BuiltinCaptureFiles> for Workspace {
         source: &CollectionDescription,
         record: &ExportedRecord,
     ) -> Result<bool> {
-        self.verify_telemetry_cost(connection, receipt, source, record)
+        self.connections().verify_telemetry_cost(connection, receipt, source, record)
     }
     fn validate_target(&self, connection: &str) -> Result<()> {
         let stored = self.validate_target_route(connection)?;
@@ -56,7 +62,7 @@ impl FleetBackend<BuiltinCaptureFiles> for Workspace {
             _ => self.tokens_for(connection).is_some_and(|provider| provider.auth_kind() == stored.auth),
         };
         if !unattended {
-            return Err(Error::invalid(culprit_core::t!("fleet.unattended_auth")));
+            return Err(Error::invalid(culprit_model::t!("fleet.unattended_auth")));
         }
         Ok(())
     }

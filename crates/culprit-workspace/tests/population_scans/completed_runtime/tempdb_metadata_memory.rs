@@ -1,8 +1,15 @@
 //! One opaque local read attaches only after the scan owner settles; no native tempdb query is added.
+
 use super::*;
+use crate::capture_fixtures::tempdb_metadata_memory::TempdbMetadataMemoryCase;
+use crate::capture_fixtures::tempdb_metadata_memory::tempdb_metadata_memory_evidence;
 use culprit_core::Report;
-use culprit_core::evidence::test_support::TempdbMetadataMemoryCase;
-use culprit_core::evidence::test_support::tempdb_metadata_memory_evidence;
+use culprit_model::{
+    coverage::SourceState,
+    error_detail::{CollectionStop, DeliveryProblem},
+    identity::SharedResourceKind,
+};
+use culprit_protocol::{CollectionTarget, SourcePartition, SourceShutdown};
 
 fn assert_original(report: &Report, source: &CollectionDescription) {
     let read = culprit_core::facts::mssql::tempdb_metadata_memory(&report.snapshot).unwrap();
@@ -58,7 +65,7 @@ async fn original_metadata_scope_survives_unknown_current_identity_save_and_offl
         assert_eq!(state.acquisitions.load(Ordering::SeqCst), 1);
         let id = report.snapshot.id.clone();
         drop(captured);
-        assert_original(&workspace.report_at("shop", &id).unwrap(), &source);
+        assert_original(&workspace.reports().at("shop", &id).unwrap(), &source);
         assert_eq!(state.factories.load(Ordering::SeqCst), 1, "saved replay opens no provider or local capture");
     }
 }
@@ -70,17 +77,17 @@ async fn wrong_connection_or_selected_report_kind_refuses_before_any_native_scan
     let (_home, workspace, state) = captured.workspace(snapshots(), SourceShutdown::Quiescent);
     let original = captured.read(ScanAttachment::TEMPDB_METADATA_MEMORY).await;
     assert_mssql_capture_cannot_move(&workspace, ScanAttachment::TEMPDB_METADATA_MEMORY, original).await;
-    let (source, rows) = culprit_core::evidence::test_support::performance_counter_evidence(
-        culprit_core::evidence::test_support::PerformanceCounterCase::Exact,
+    let (source, rows) = crate::capture_fixtures::performance_counters::performance_counter_evidence(
+        crate::capture_fixtures::performance_counters::PerformanceCounterCase::Exact,
     );
     let wrong = captured.next(source, rows).await;
     let original = wrong.read(ScanAttachment::DATABASE_PERFORMANCE_COUNTERS).await;
     assert_eq!(
         attach(&workspace, "shop", ScanAttachment::TEMPDB_METADATA_MEMORY, original).await.unwrap_err().detail,
-        Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::InvalidContract))
+        Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::InvalidContract))
     );
     assert_eq!(state.factories.load(Ordering::SeqCst), 0);
-    assert!(workspace.report_history("shop").unwrap().is_empty());
+    assert!(workspace.reports().history("shop").unwrap().is_empty());
 }
 
 #[tokio::test]
@@ -110,13 +117,13 @@ async fn conflicting_original_or_unconfirmed_scan_shutdown_cannot_publish_metada
         let original = captured.read(ScanAttachment::TEMPDB_METADATA_MEMORY).await;
         let error = attach(&workspace, "shop", ScanAttachment::TEMPDB_METADATA_MEMORY, original).await.unwrap_err();
         if conflict {
-            assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Conflict)));
+            assert_eq!(error.detail, Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Conflict)));
         } else {
             assert_eq!(CollectionStop::from_error(&error), CollectionStop::CancellationUnconfirmed);
         }
         assert_eq!(state.active.load(Ordering::SeqCst), 0);
         assert!(state.analyzed.lock().unwrap().is_empty());
-        assert!(workspace.report_history("shop").unwrap().is_empty());
+        assert!(workspace.reports().history("shop").unwrap().is_empty());
     }
 }
 
@@ -128,7 +135,7 @@ async fn sharing_withholds_indivisible_original_receipts_and_preserves_a_repeata
     let original = captured.read(ScanAttachment::TEMPDB_METADATA_MEMORY).await;
     let report = attach(&workspace, "shop", ScanAttachment::TEMPDB_METADATA_MEMORY, original).await.unwrap();
     let roster = workspace.roster();
-    let owner = roster.require(&culprit_core::engine_ids::MSSQL).unwrap();
+    let owner = roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap();
     let shared = culprit_core::redact::redact_snapshot_in(
         &culprit_core::ResolvedSnapshot::open(&report.snapshot, roster, owner).unwrap(),
     )
@@ -139,8 +146,8 @@ async fn sharing_withholds_indivisible_original_receipts_and_preserves_a_repeata
         shared.sources.iter().find(|source| source.source == culprit_core::source_id::TEMPDB_METADATA_MEMORY).unwrap();
     assert_eq!(source.state, SourceState::Unavailable);
     assert_eq!(
-        source.reason.as_ref().and_then(culprit_core::LocalizedText::source).cloned(),
-        Some(culprit_core::message!("view.tempdb_metadata_memory.sharing_withheld"))
+        source.reason.as_ref().and_then(culprit_model::LocalizedText::source).cloned(),
+        Some(culprit_model::message!("view.tempdb_metadata_memory.sharing_withheld"))
     );
     assert!(
         culprit_core::analysis::analyze_admitted(shared.clone(), &[], roster, owner)
@@ -161,9 +168,9 @@ async fn sharing_withholds_indivisible_original_receipts_and_preserves_a_repeata
             .unwrap()
             .reason
             .as_ref()
-            .and_then(culprit_core::LocalizedText::source)
+            .and_then(culprit_model::LocalizedText::source)
             .cloned(),
-        source.reason.as_ref().and_then(culprit_core::LocalizedText::source).cloned()
+        source.reason.as_ref().and_then(culprit_model::LocalizedText::source).cloned()
     );
     let text = serde_json::to_string(&shared).unwrap();
     for private in ["native-instance-a", "native-instance-namespace", "native_consumer_id", "CapturedOperationalRead"] {

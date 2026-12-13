@@ -1,14 +1,16 @@
 //! Actual sealed original captures drive synthetic admission tests; no fixture qualifies production native cost.
+
 use super::{
     runtime::Runtime,
     support::{Frame, Harness, capture_frame},
 };
+use crate::capture_fixtures::page_task_holders::PageTaskHolderCase;
+use crate::capture_fixtures::page_task_holders::page_task_holder_fixture;
 use crate::collector::diagnostics::DiagnosticPolicies;
 use crate::collector::diagnostics::drain_pending;
 use crate::collector::fleet::scheduler::Outcome;
-use culprit_core::evidence::test_support::PageTaskHolderCase;
-use culprit_core::evidence::test_support::page_task_holder_fixture;
 use culprit_core::telemetry::*;
+use culprit_protocol::{CollectionSubject, DiagnosticLifecycle, collector_fleet::ActivityPolicy};
 use culprit_read::cancellation::CollectionCancellation;
 
 pub(in crate::collector::fleet::investigations) fn focused_frame(focus: &PageTaskHolderFocus) -> Frame {
@@ -78,7 +80,7 @@ pub(in crate::collector::fleet::investigations) async fn paired_harness() -> Har
     let recipe = &mut harness.backend.recipe;
     recipe.id = "fixture.task-holders".into();
     recipe.selector = RecipeSelector::Focused(FocusedRecipeKind::Mssql(
-        culprit_core::telemetry::MssqlFocusedRecipeKind::PageTaskHolders,
+        culprit_mssql_portable::capture::MssqlFocusedRecipeKind::PageTaskHolders,
     ));
     let RecipeAdmission::Measured(receipt) = &mut recipe.admission else { panic!() };
     receipt.recipe_id = recipe.id.clone();

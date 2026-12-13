@@ -1,9 +1,29 @@
 //! PostgreSQL and TimescaleDB native facts (`PostgresFact`).
 
+use culprit_postgres_knowledge::{
+    maintenance_progress::PostgresMaintenanceProgressObservation, retention::RetentionObservation,
+    timescale::jobs::evidence::TIMESCALE_JOBS_SOURCE,
+};
+
+use culprit_postgres_knowledge::native_failures::log::{PostgresLogFailureObservation, PostgresLogFailuresSnapshot};
+
+use culprit_postgres_portable::capture::PostgresDataset;
+
+use culprit_model::{
+    error_detail::CollectionStop,
+    identity::{BlockingRequestState, FocusedRequestBinding, FocusedRequestMembership},
+    native_counters::NativeCounterSet,
+    plan::{ActivityClient, DefinitionPayload},
+    replication::NativeReplicationSample,
+    time::ObservationBounds,
+};
+use culprit_protocol::{ActivitySnapshotDescription, DefinitionContentKind, DefinitionReference, NativeReadContext};
+
 use crate::facts::EngineFact;
-use crate::operations::FreezeAge;
 use crate::telemetry::*;
-use crate::{MeasurementScope, Observation, ObservationBody, SnapshotDraft as Snapshot, source_id};
+use crate::{Observation, ObservationBody, SnapshotDraft as Snapshot};
+use culprit_model::MeasurementScope;
+use culprit_postgres_knowledge::maintenance::FreezeAge;
 use culprit_postgres_knowledge::request_work::copy::PostgresCopyWorkObservation;
 
 /// Compose the owner's native tags with the host's checked activity and receipt carriers.
@@ -37,8 +57,8 @@ impl From<RetentionObservation> for EngineFact {
 
 /// Connects the owner's facts to host captures, receipts, and public report envelopes.
 pub(super) trait PostgresRecords {
-    fn project_observation(&self, source: &SourceObservation) -> crate::Result<serde_json::Value>;
-    fn prepare_publication(&self, row: &mut serde_json::Value) -> crate::Result<()>;
+    fn project_observation(&self, source: &SourceObservation) -> culprit_model::error::Result<serde_json::Value>;
+    fn prepare_publication(&self, row: &mut serde_json::Value) -> culprit_model::error::Result<()>;
     fn failure_context(&self) -> Option<(u32, DefinitionPayload, Option<ActivityClient>)>;
 
     fn accepts_scoped_operational_row(
@@ -46,10 +66,10 @@ pub(super) trait PostgresRecords {
         _source: &CollectionDescription,
         snapshot: &StateSnapshotDescription,
         row: &Observation,
-    ) -> crate::Result<Option<bool>>;
+    ) -> culprit_model::error::Result<Option<bool>>;
     fn captured_question(&self) -> Option<crate::telemetry::SourceReadQuestion>;
     fn cleanup_observation(&self) -> Option<crate::facts::CleanupObservation<'_>>;
-    fn current_request_statement(&self) -> Option<&crate::telemetry::DefinitionPayload>;
+    fn current_request_statement(&self) -> Option<&culprit_model::plan::DefinitionPayload>;
     fn definition_fields<'a>(&'a self, prefix: &str) -> Vec<DefinitionReference<'a>>;
     fn fits_current_request_work_source(&self, source: &CollectionDescription) -> bool;
     fn fits_maintenance_progress_source(&self, source: &CollectionDescription) -> bool;
@@ -76,7 +96,7 @@ pub(super) trait PostgresRecords {
         source: &CollectionDescription,
         observations: Vec<Observation>,
         read_complete: bool,
-    ) -> crate::Result<PostgresFact>;
+    ) -> culprit_model::error::Result<PostgresFact>;
     fn maintenance_point(&self) -> Option<&PostgresMaintenanceProgressObservation>;
     fn maintenance_progress_entry(&self) -> culprit_model::Result<crate::MaintenanceProgressEntry>;
     fn matches_current_request_work_snapshot(
@@ -102,16 +122,9 @@ pub(super) trait PostgresRecords {
         &'a self,
         source: &CollectionDescription,
     ) -> Option<(FocusedRequestMembership, &'a ActivityObservation)>;
-    fn redact_for_sharing(
-        &mut self,
-        obs_source: &mut crate::SourceId,
-        lookup: &culprit_model::StampLookup<'_>,
-    ) -> crate::redact::FactShareDisposition;
-    fn redact_maintenance_statement(&mut self, redact_fn: &dyn Fn(&mut NativeIdentity));
-    fn maintenance_statement(&self) -> Option<&NativeIdentity>;
-    fn visit_sensitive(&self, visit: &mut dyn FnMut(culprit_model::SensitiveKind, &str));
-    fn redact_sample(&mut self, grammar: &crate::dialect::GrammarProfile);
-    fn request_work_entry(&self) -> culprit_model::Result<crate::CurrentRequestWorkEntry>;
+    fn request_work_entry(
+        &self,
+    ) -> culprit_model::Result<culprit_protocol::reports::current_request_work_report::CurrentRequestWorkEntry>;
     fn scope_database_writable(&self) -> Option<bool>;
     fn scope_partition_is_consistent(
         &self,
@@ -126,15 +139,14 @@ pub(super) trait PostgresRecords {
     fn singleton_envelope(&self) -> Option<(&str, MeasurementScope)>;
     fn snapshot_collection(&self, snapshot: &StateSnapshotDescription) -> TelemetryCollection;
     fn snapshot_scope_covers_request(&self, snapshot: &StateSnapshotDescription) -> bool;
-    fn withdraw_for_sharing(&mut self) -> crate::redact::FactShareDisposition;
 }
 
 impl PostgresRecords for PostgresFact {
-    fn project_observation(&self, source: &SourceObservation) -> crate::Result<serde_json::Value> {
+    fn project_observation(&self, source: &SourceObservation) -> culprit_model::error::Result<serde_json::Value> {
         crate::telemetry::publication::project_postgres_observation(self, source)
     }
 
-    fn prepare_publication(&self, row: &mut serde_json::Value) -> crate::Result<()> {
+    fn prepare_publication(&self, row: &mut serde_json::Value) -> culprit_model::error::Result<()> {
         crate::telemetry::publication::prepare_postgres_publication(self, row)
     }
 
@@ -150,7 +162,7 @@ impl PostgresRecords for PostgresFact {
         _source: &CollectionDescription,
         snapshot: &StateSnapshotDescription,
         row: &Observation,
-    ) -> crate::Result<Option<bool>> {
+    ) -> culprit_model::error::Result<Option<bool>> {
         match self {
             PostgresFact::TimescaleJobsScope { metadata } => {
                 Ok(Some(timescale_metadata_accepts(metadata, snapshot, row)))
@@ -176,7 +188,7 @@ impl PostgresRecords for PostgresFact {
         }
     }
 
-    fn current_request_statement(&self) -> Option<&crate::telemetry::DefinitionPayload> {
+    fn current_request_statement(&self) -> Option<&culprit_model::plan::DefinitionPayload> {
         if let PostgresFact::CurrentRequestWork(point) = self { Some(&point.statement) } else { None }
     }
 
@@ -301,7 +313,7 @@ impl PostgresRecords for PostgresFact {
         source: &CollectionDescription,
         observations: Vec<Observation>,
         read_complete: bool,
-    ) -> crate::Result<PostgresFact> {
+    ) -> culprit_model::error::Result<PostgresFact> {
         match self {
             PostgresFact::TimescaleJobsScope { .. } => {
                 let snapshot = timescale_jobs_from_source(source, observations)?;
@@ -448,52 +460,9 @@ impl PostgresRecords for PostgresFact {
         }
     }
 
-    fn redact_for_sharing(
-        &mut self,
-        obs_source: &mut crate::SourceId,
-        lookup: &culprit_model::StampLookup<'_>,
-    ) -> crate::redact::FactShareDisposition {
-        crate::redact::postgres::redact_for_sharing(self, obs_source, lookup)
-    }
-
-    fn redact_maintenance_statement(&mut self, redact_fn: &dyn Fn(&mut NativeIdentity)) {
-        if let PostgresFact::MaintenanceProgress(point) = self
-            && let Some(statement) = &mut point.statement
-        {
-            redact_fn(statement);
-        }
-    }
-
-    fn maintenance_statement(&self) -> Option<&NativeIdentity> {
-        match self {
-            PostgresFact::MaintenanceProgress(point) => point.statement.as_ref(),
-            _ => None,
-        }
-    }
-
-    fn visit_sensitive(&self, visit: &mut dyn FnMut(culprit_model::SensitiveKind, &str)) {
-        match self {
-            PostgresFact::TimescaleJobs { snapshot, .. } => {
-                crate::redact::postgres::jobs::visit_timescale_jobs(snapshot, visit);
-            }
-            PostgresFact::LogFailures(evidence) => {
-                culprit_postgres_knowledge::redact::visit_log_failures(evidence, visit);
-            }
-            _ => {}
-        }
-    }
-
-    fn redact_sample(&mut self, grammar: &crate::dialect::GrammarProfile) {
-        match self {
-            PostgresFact::PostgresLog(obs) => obs.redact(),
-            PostgresFact::PostgresTransactionMetadata(obs) => redact_transaction_metadata(obs, grammar),
-            PostgresFact::ReadableSecondaryRecovery(point) => redact_postgres_recovery(point, grammar),
-            PostgresFact::CurrentRequestWork(obs) => obs.redact(),
-            _ => {}
-        }
-    }
-
-    fn request_work_entry(&self) -> culprit_model::Result<crate::CurrentRequestWorkEntry> {
+    fn request_work_entry(
+        &self,
+    ) -> culprit_model::Result<culprit_protocol::reports::current_request_work_report::CurrentRequestWorkEntry> {
         use crate::analysis::current_request_work::build_entry;
         use culprit_model::{Error, locate_error, t};
         use culprit_postgres_knowledge::request_work as copy;
@@ -560,7 +529,9 @@ impl PostgresRecords for PostgresFact {
 
     fn singleton_envelope(&self) -> Option<(&str, MeasurementScope)> {
         match self {
-            PostgresFact::SettingsRead(_) => Some((source_id::SETTINGS, MeasurementScope::Database)),
+            PostgresFact::SettingsRead(_) => {
+                Some((culprit_model::coverage::sources::SETTINGS, MeasurementScope::Database))
+            }
             PostgresFact::TimescaleJobs { .. } => Some((TIMESCALE_JOBS_SOURCE, MeasurementScope::Database)),
             PostgresFact::LogFailures(v) => Some((v.source.as_str(), MeasurementScope::Server)),
             PostgresFact::MaintenanceProgressRead(v) => Some((v.source.as_str(), MeasurementScope::Database)),
@@ -581,13 +552,9 @@ impl PostgresRecords for PostgresFact {
             _ => false,
         }
     }
-
-    fn withdraw_for_sharing(&mut self) -> crate::redact::FactShareDisposition {
-        crate::redact::postgres::withdraw_for_sharing(self)
-    }
 }
 
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(test)]
 fn set_singleton(
     snapshot: &mut Snapshot,
     source: &str,
@@ -610,7 +577,7 @@ fn set_singleton(
 impl From<PostgresSettingsRead> for Observation {
     fn from(read: PostgresSettingsRead) -> Self {
         Observation::database(
-            source_id::SETTINGS,
+            culprit_model::coverage::sources::SETTINGS,
             ObservationBody::Engine(PostgresFact::SettingsRead(Box::new(read)).into()),
         )
     }
@@ -623,7 +590,7 @@ pub fn settings_read(snapshot: &Snapshot) -> Option<&PostgresSettingsRead> {
     })
 }
 
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(test)]
 pub fn settings_read_mut(snapshot: &mut Snapshot) -> Option<&mut PostgresSettingsRead> {
     snapshot.observations.iter_mut().find_map(|obs| match &mut obs.body {
         ObservationBody::Engine(EngineFact::Postgres(PostgresFact::SettingsRead(v))) => Some(v.as_mut()),
@@ -631,11 +598,11 @@ pub fn settings_read_mut(snapshot: &mut Snapshot) -> Option<&mut PostgresSetting
     })
 }
 
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(test)]
 pub fn set_settings_read(snapshot: &mut Snapshot, value: Option<Box<PostgresSettingsRead>>) {
     set_singleton(
         snapshot,
-        source_id::SETTINGS,
+        culprit_model::coverage::sources::SETTINGS,
         MeasurementScope::Database,
         |f| matches!(f, PostgresFact::SettingsRead(_)),
         value.map(PostgresFact::SettingsRead),
@@ -649,15 +616,15 @@ pub fn multixacts(snapshot: &Snapshot) -> impl Iterator<Item = &FreezeAge> {
     })
 }
 
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(test)]
 pub fn push_multixact(snapshot: &mut Snapshot, age: FreezeAge) {
     snapshot.observations.push(Observation::database(
-        source_id::MULTIXACTS,
+        crate::source_id::MULTIXACTS,
         ObservationBody::Engine(EngineFact::Postgres(PostgresFact::MultixactFreezeAge(age))),
     ));
 }
 
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(test)]
 pub fn set_multixacts(snapshot: &mut Snapshot, ages: Vec<FreezeAge>) {
     snapshot.observations.retain(|obs| {
         !matches!(&obs.body, ObservationBody::Engine(EngineFact::Postgres(PostgresFact::MultixactFreezeAge(_))))
@@ -676,7 +643,7 @@ pub fn timescale_jobs(snapshot: &Snapshot) -> Option<(&TimescaleJobsSnapshot, bo
     })
 }
 
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(test)]
 pub fn set_timescale_jobs(snapshot: &mut Snapshot, value: Option<(Box<TimescaleJobsSnapshot>, bool)>) {
     set_singleton(
         snapshot,
@@ -701,7 +668,7 @@ pub fn maintenance_progress_read(snapshot: &Snapshot) -> Option<&MaintenanceProg
     })
 }
 
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(test)]
 pub fn set_maintenance_progress_read(snapshot: &mut Snapshot, value: Option<MaintenanceProgressSnapshot>) {
     let source = value.as_ref().map_or("maintenance_progress", |v| v.source.as_str()).to_owned();
     set_singleton(
@@ -744,8 +711,8 @@ impl SourceObservation {
     }
 }
 
-impl From<crate::telemetry::PostgresQuestion> for EngineFact {
-    fn from(question: crate::telemetry::PostgresQuestion) -> Self {
+impl From<culprit_postgres_portable::capture::PostgresQuestion> for EngineFact {
+    fn from(question: culprit_postgres_portable::capture::PostgresQuestion) -> Self {
         PostgresFact::SourceQuestion(question).into()
     }
 }
@@ -772,12 +739,12 @@ impl From<PostgresLogFailuresSnapshot> for EngineFact {
 /// Attach a plan finalized by its native owner to the host report.
 pub fn bind_plan(
     plan: culprit_model::plan::PlanWire<culprit_postgres_portable::plan::OwnerFacts>,
-) -> crate::Result<crate::Plan> {
+) -> culprit_model::error::Result<culprit_portable_roster::BuiltinPlan> {
     if plan.engine_id() != &culprit_postgres_portable::ID {
         return Err(culprit_model::EngineRefusal::InvalidSource.into());
     }
     let (portable, _) = plan.into_parts();
-    crate::Plan::new(portable)
+    culprit_portable_roster::BuiltinPlan::new(portable)
 }
 
 mod progress;
@@ -788,12 +755,12 @@ pub fn bind_settings_read(
     read: culprit_postgres_knowledge::settings::cohort::PostgresSettingsRead<
         culprit_postgres_knowledge::family::settings::SettingRow,
     >,
-) -> crate::Result<crate::telemetry::PostgresSettingsRead> {
+) -> culprit_model::error::Result<crate::telemetry::PostgresSettingsRead> {
     let observations = read
         .observations
         .into_iter()
         .map(|row| crate::telemetry::SettingObservation::from_family_setting(row, None))
-        .collect::<crate::Result<_>>()?;
+        .collect::<culprit_model::error::Result<_>>()?;
     Ok(crate::telemetry::PostgresSettingsRead {
         settings_context: read.settings_context,
         observations,
@@ -812,7 +779,7 @@ pub fn bind_replication_point(
 }
 pub fn bind_replication_read(
     read: culprit_postgres_knowledge::replication::ReplicationRead,
-) -> crate::Result<crate::telemetry::ReplicationSnapshot> {
+) -> culprit_model::error::Result<crate::telemetry::ReplicationSnapshot> {
     let snapshot = crate::telemetry::ReplicationSnapshot {
         context: read.context.into(),
         sources: read.sources,
@@ -839,7 +806,7 @@ pub fn bind_database_outcomes(
 pub fn bind_timescale_job_read(
     read: culprit_postgres_knowledge::timescale::jobs::acquisition::JobRead,
     byte_limit: usize,
-) -> crate::Result<crate::telemetry::TimescaleJobsSnapshot> {
+) -> culprit_model::error::Result<crate::telemetry::TimescaleJobsSnapshot> {
     use culprit_model::plan::{JsonSizeError, json_size};
     use culprit_postgres_knowledge::timescale::jobs::{
         acquisition::JobValue,

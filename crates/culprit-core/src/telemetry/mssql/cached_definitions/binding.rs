@@ -1,10 +1,10 @@
 //! Shared immutable native-definition content bindings; row receipts remain the authority.
 use super::super::{CollectionDescription, Result, SnapshotDataset};
-use crate::telemetry::MssqlQuestion;
 use crate::telemetry::{
     PagedCaptureHeader, SnapshotCaptureHeader, SourceObservation, SourceReadExecutionScope, SourceReadQuestion,
     TelemetryCollection,
 };
+use culprit_mssql_portable::capture::MssqlQuestion;
 use culprit_protocol::{CollectionStop, SourcePartition};
 
 pub(in crate::telemetry) fn definition_scope(source: &CollectionDescription, domain: &str) -> Result<String> {
@@ -17,18 +17,18 @@ pub(in crate::telemetry) fn definition_scope(source: &CollectionDescription, dom
             )
             .is_err()
         {
-            return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
+            return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
         }
         &execution.partition
     } else {
         &source.partition
     };
-    if source.target.engine() != crate::engine_ids::MSSQL
+    if source.target.engine() != culprit_portable_roster::engine_ids::MSSQL
         || source.target.database().is_none()
         || !partition.is_qualified()
         || !matches!(partition, SourcePartition::InstanceLocal { .. })
     {
-        return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
+        return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
     }
     source.scoped_id(domain, &())
 }

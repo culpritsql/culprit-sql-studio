@@ -1,10 +1,25 @@
 //! Synthetic native rows pass through the real capture, Outbox, scan and report owners; no database is contacted.
+
 use super::*;
+use crate::capture_fixtures::cached_runtime::cached_runtime_evidence_cases;
 use culprit_admission::SourceGate;
-use culprit_core::engine_ids;
-use culprit_core::evidence::test_support::cached_runtime_evidence_cases;
-use culprit_core::telemetry::MssqlDataset;
-use culprit_core::{CompletedSpillState, DatabaseLocation, SourceState, telemetry::*};
+use culprit_core::telemetry::*;
+use culprit_model::{coverage::SourceState, identity::DatabaseLocation};
+use culprit_model::{
+    coverage::StateSourceCoverage,
+    error::Result,
+    error_detail::{CollectionStop, DeliveryProblem},
+    identity::NativeIdentity,
+    plan::digest,
+    snapshot_options::SnapshotOptions,
+};
+use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_mssql_portable::reports::statements::CompletedSpillState;
+use culprit_portable_roster::engine_ids;
+use culprit_protocol::{
+    CollectionBudget, CollectionStatus, CollectionSubject, CollectionTarget, DiagnosticEvidenceRef, SourceShutdown,
+    TelemetryRange, TelemetryStream, collector_fleet::DiagnosticAttemptReceipt,
+};
 use culprit_read::cancellation::CollectionCancellation;
 use culprit_workspace::collector::capture;
 use culprit_workspace::collector::capture::SourceFactory;
@@ -49,15 +64,15 @@ async fn assert_mssql_capture_cannot_move(
     original: LocalCaptureById,
 ) {
     let other = "another-connection";
-    workspace.add_connection_in(crate::observed::fixture_reader(other, &engine_ids::MSSQL)).unwrap();
+    workspace.connections().add(crate::observed::fixture_reader(other, &engine_ids::MSSQL)).unwrap();
     let error = attach(workspace, other, attachment, original).await.unwrap_err();
-    assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::InvalidContract)));
-    assert!(workspace.report_history(other).unwrap().is_empty());
+    assert_eq!(error.detail, Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::InvalidContract)));
+    assert!(workspace.reports().history(other).unwrap().is_empty());
 }
 
 #[derive(Clone)]
 struct CapturedRows {
-    roster: Arc<culprit_core::Roster>,
+    roster: Arc<culprit_model::Roster>,
     source: CollectionDescription,
     records: Vec<TelemetryRecord>,
 }
@@ -102,12 +117,12 @@ struct Issuer {
 }
 
 impl Issuer {
-    fn new(connection: &str, engine: &culprit_core::EngineId) -> Arc<Self> {
+    fn new(connection: &str, engine: &culprit_model::EngineId) -> Arc<Self> {
         let home = tempfile::tempdir().unwrap();
         let roster = Arc::new(culprit_portable_roster::builtin_roster());
         let secrets = Arc::new(culprit_workspace::secrets::Memory::default());
         let workspace = Workspace::create_in(home.path().join("workspace"), roster, secrets.clone()).unwrap();
-        workspace.add_connection_in(crate::observed::fixture_reader(connection, engine)).unwrap();
+        workspace.connections().add(crate::observed::fixture_reader(connection, engine)).unwrap();
         Arc::new(Self { home, workspace, secrets })
     }
 }
@@ -115,7 +130,7 @@ impl Issuer {
 struct Captured {
     _home: tempfile::TempDir,
     issuer: Arc<Issuer>,
-    roster: Arc<culprit_core::Roster>,
+    roster: Arc<culprit_model::Roster>,
     connection: String,
     route: culprit_workspace::store::StoredConnection,
     outbox: Outbox,
@@ -251,7 +266,7 @@ impl Captured {
             self.roster.clone(),
         )
         .unwrap();
-        let guard = culprit_core::limits::OperationGuard::new(reader.timeout()).unwrap();
+        let guard = culprit_model::limits::OperationGuard::new(reader.timeout()).unwrap();
         reader.analyze(route.request(&self.manifest.capture.observation_id, guard.handle())).await.unwrap()
     }
 
@@ -262,7 +277,7 @@ impl Captured {
             self.roster.clone(),
         )
         .unwrap();
-        let guard = culprit_core::limits::OperationGuard::new(std::time::Duration::from_secs(5)).unwrap();
+        let guard = culprit_model::limits::OperationGuard::new(std::time::Duration::from_secs(5)).unwrap();
         self.issuer
             .workspace
             .analyze_local_capture(
@@ -352,12 +367,21 @@ async fn a_ready_original_capture_is_authenticated_before_one_normal_scan_and_su
     assert_eq!(state.events.load(Ordering::SeqCst), 1);
     assert_eq!(state.active.load(Ordering::SeqCst), 0);
     assert_eq!(state.analyzed.lock().unwrap().len(), 3, "existing owner checks run only after provider drop");
-    let reopened = workspace.report_at("shop", &report.snapshot.id).unwrap();
+    let reopened = workspace.reports().at("shop", &report.snapshot.id).unwrap();
     assert_captured(&reopened, &captured);
     assert_eq!(state.acquisitions.load(Ordering::SeqCst), 1, "replay opens no source");
     for population in ["1", "7"] {
-        let selected =
-            workspace.latest_population_report("shop", None, Some(&NativeIdentity::new(population))).unwrap().unwrap();
+        let selected = workspace
+            .reports()
+            .latest(
+                "shop",
+                culprit_workspace::ReportOptions {
+                    window_minutes: None,
+                    population: Some(&NativeIdentity::new(population)),
+                },
+            )
+            .unwrap()
+            .unwrap();
         assert!(culprit_core::facts::mssql::cached_runtime(&selected.snapshot).is_none());
         assert!(selected.sections.completed_spills().is_none());
     }
@@ -459,17 +483,17 @@ async fn unknown_or_conflicting_native_database_authority_refuses_attachment_bef
         .await
         .unwrap_err();
         if matches!(change, "engine" | "identity-database") {
-            let expected = culprit_core::Error::invalid(culprit_core::t!("collection.invalid_source"));
+            let expected = culprit_model::error::Error::invalid(culprit_model::t!("collection.invalid_source"));
             assert_eq!(error.code, expected.code, "{change}");
             assert_eq!(error.message, expected.message, "{change}");
         } else {
             assert_eq!(
                 error.detail,
-                Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::InvalidContract)),
+                Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::InvalidContract)),
                 "{change}"
             );
         }
-        assert!(workspace.report_history("shop").unwrap().is_empty(), "{change}");
+        assert!(workspace.reports().history("shop").unwrap().is_empty(), "{change}");
         assert_eq!(state.active.load(Ordering::SeqCst), 0, "the original scan owner is settled before refusal");
     }
 }
@@ -505,8 +529,8 @@ async fn an_existing_requested_read_is_never_overwritten_even_by_the_same_authen
     })
     .await
     .unwrap_err();
-    assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Conflict)));
-    assert!(workspace.report_history("shop").unwrap().is_empty());
+    assert_eq!(error.detail, Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Conflict)));
+    assert!(workspace.reports().history("shop").unwrap().is_empty());
     assert_eq!(state.active.load(Ordering::SeqCst), 0);
 }
 
@@ -561,7 +585,7 @@ async fn cancellation_tampering_and_local_byte_refusal_cannot_construct_a_scan_p
         assert_eq!(state.active.load(Ordering::SeqCst), 0, "{refusal}");
         assert_eq!(state.factories.load(Ordering::SeqCst), 0, "{refusal}");
         assert_eq!(state.acquisitions.load(Ordering::SeqCst), 0, "{refusal}");
-        assert!(workspace.report_history("shop").unwrap().is_empty());
+        assert!(workspace.reports().history("shop").unwrap().is_empty());
     }
 }
 
@@ -584,7 +608,7 @@ async fn unconfirmed_scan_shutdown_withholds_the_attached_original_and_all_repor
     assert_eq!(CollectionStop::from_error(&error), CollectionStop::CancellationUnconfirmed);
     assert_eq!(state.active.load(Ordering::SeqCst), 0);
     assert!(state.analyzed.lock().unwrap().is_empty());
-    assert!(workspace.report_history("shop").unwrap().is_empty());
+    assert!(workspace.reports().history("shop").unwrap().is_empty());
     assert!(workspace.collection_admission_status().await.unwrap().source_quiescence_required);
 }
 
@@ -615,7 +639,7 @@ async fn dropping_a_native_scan_future_preserves_existing_ownership_debt_and_nev
     }
     assert_eq!(state.active.load(Ordering::SeqCst), 0);
     assert!(state.analyzed.lock().unwrap().is_empty());
-    assert!(workspace.report_history("shop").unwrap().is_empty());
+    assert!(workspace.reports().history("shop").unwrap().is_empty());
     assert!(
         workspace.collection_admission_status().await.unwrap().source_quiescence_required,
         "dropping a scan is not proof of native shutdown"
@@ -639,11 +663,14 @@ async fn ordinary_scans_do_not_read_or_attach_existing_local_captures() {
 
 #[tokio::test]
 async fn captured_evidence_rejects_unadmitted_or_mismatched_engine_before_opening_provider() {
-    use culprit_core::evidence::test_support::{
-        FullTextPopulationCase, GaleraCase, GroupReplicationCase, MemoryClerkCase, TableMemoryCase,
-        TempdbMetadataMemoryCase, full_text_population_evidence, galera_evidence, group_replication_evidence,
-        hyperscale_log_component_evidence_cases, memory_clerk_evidence, table_memory_evidence,
-        tempdb_metadata_memory_evidence,
+    use crate::capture_fixtures::{
+        full_text_populations::{FullTextPopulationCase, full_text_population_evidence},
+        galera::{GaleraCase, galera_evidence},
+        group_replication::{GroupReplicationCase, group_replication_evidence},
+        hyperscale_log_components::hyperscale_log_component_evidence_cases,
+        memory_clerks::{MemoryClerkCase, memory_clerk_evidence},
+        table_memory::{TableMemoryCase, table_memory_evidence},
+        tempdb_metadata_memory::{TempdbMetadataMemoryCase, tempdb_metadata_memory_evidence},
     };
     use culprit_workspace::collector::analytical::test_support::{LocalCaptureFixture, SourceAcquisitionCase};
 

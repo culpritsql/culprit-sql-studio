@@ -1,8 +1,12 @@
 //! Open the production SQL Server binding on a fixture's already-owned connection pool.
+
 use super::MssqlBinding;
 use crate::collector::capture::{CaptureAdmission, SourceFactory};
-use culprit_core::{Result, TelemetryProvider, telemetry::*};
+use culprit_core::{TelemetryProvider, telemetry::*};
+use culprit_model::error::Result;
+use culprit_model::error_detail::CollectionStop;
 use culprit_mssql_provider::native_test_support::SourceEndpoint;
+use culprit_protocol::{CollectionBudget, CollectionSubject};
 use std::sync::Arc;
 
 pub(crate) struct FixtureSource(MssqlBinding);
@@ -13,7 +17,7 @@ impl FixtureSource {
     }
 
     pub(crate) fn open(&self, request: &CollectionRequest) -> Result<Box<dyn TelemetrySource>> {
-        self.0.telemetry_source(request)
+        self.0.telemetry_source(culprit_core::TelemetryRequest::Ordinary(request))
     }
 }
 

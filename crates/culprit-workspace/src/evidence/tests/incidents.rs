@@ -1,9 +1,29 @@
 //! Genuine canonical stage/commit/projection proofs feed the actual database/time service. No native source runs.
+
 use super::{super::IncidentRequest, lifecycle::fixture::Fixture};
-use crate::collected_resources::references;
 use culprit_core::evidence::CommittedRange;
-use culprit_core::evidence::test_support;
-use culprit_core::{telemetry::*, *};
+use culprit_model::plan::digest;
+use culprit_model::{
+    ComponentVersion,
+    analysis_provenance::AnalysisOrigin,
+    coverage::StateSourceCoverage,
+    derived_diagnosis::{
+        DerivedAttributionStatus, DerivedDiagnosisCounts, DerivedDisplayContext, DerivedInputRole,
+        DerivedOutputCoverage, DerivedOutputCoverageSet, DerivedOutputGap,
+    },
+    error::ErrorDetail,
+    error_detail::{CollectionStop, DeliveryProblem},
+    time::SourceContinuity,
+};
+use culprit_protocol::{
+    ActivityCondition, CollectionTarget, DiagnosticAnalysisStatus, DiagnosticCaptureRef, DiagnosticEvidenceRef,
+    DiagnosticLifecycle, IncidentDatabaseSelector, IncidentEvidenceAvailability, IncidentReadGap, NativeRecordIdentity,
+    PublishedResourceSelector, SourcePartition, TelemetryStream,
+    collector_fleet::{ActivityPolicy, DiagnosticAnalysisIssue},
+    derived_diagnosis::{DERIVED_DIAGNOSIS_SOURCE, DerivedDiagnosisDescription, DerivedInputReference},
+};
+
+use culprit_core::telemetry::*;
 use culprit_evidence::analytical::evidence::*;
 use culprit_read::cancellation::CollectionCancellation;
 use std::sync::atomic::Ordering;
@@ -16,7 +36,7 @@ pub(super) struct Scenario {
     empty: DiagnosticCaptureRef,
 }
 pub(super) async fn scenario() -> Scenario {
-    let (source, rows) = test_support::activity_evidence_cases().remove(0);
+    let (source, rows) = crate::capture_fixtures::activity::activity_evidence_cases().remove(0);
     let fixture = Fixture::capture(source.clone(), rows).await;
     let cancellation = CollectionCancellation::default();
     let mut session = fixture.service.session(IncidentRequest::default_budget(), &cancellation).unwrap();
@@ -27,7 +47,7 @@ pub(super) async fn scenario() -> Scenario {
         .iter()
         .find(|row| matches!(&row.row().record,TelemetryRecord::Activity(row) if row.key.request.is_some()))
         .unwrap();
-    let original = references::from_record(&baseline, actor).unwrap();
+    let original = culprit_evidence::original_projection::references::from_record(&baseline, actor).unwrap();
     let NativeRecordIdentity::Activity(key) = &original.native_key else { panic!() };
     let episode = DiagnosticEpisode::start(
         DiagnosticScope::from_source(&source).unwrap(),
@@ -127,16 +147,22 @@ pub(super) async fn scenario() -> Scenario {
             entry: entry.clone(),
             original_interval: None,
             revision_reference: entry.original.clone().unwrap(),
-            victim_summary: entry.title.clone(),
+            victim_summary: entry.title.to_string(),
             affected_queries: vec![],
             culprit_queries: vec![],
             candidate_queries: vec![],
             attribution_status: DerivedAttributionStatus::Unestablished,
             mechanism: None,
-            developer_action: entry.next_step.clone(),
-            verification: entry.next_step.clone(),
+            developer_action: entry.next_step.to_string(),
+            verification: entry.next_step.to_string(),
             caller: None,
-            messages: culprit_core::DerivedIncidentMessages::default(),
+            messages: culprit_core::DerivedIncidentMessages::for_entry(
+                entry,
+                None,
+                None,
+                None,
+                entry.next_step.message(),
+            ),
         })
         .collect::<Vec<_>>();
     let derived = DerivedDiagnosis { description: description.clone(), incidents, findings: vec![], changes: vec![] };

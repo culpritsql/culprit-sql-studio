@@ -1,7 +1,9 @@
 //! Compiler admission follow-ups name one affected native request, never a pool member or memory owner.
-use crate::telemetry::{ActivityRequestFocus, ActivityWaitClass, FocusSourceState, MAX_FOCUSED_COMPILER_GATEWAYS};
+use crate::telemetry::{ActivityRequestFocus, FocusSourceState};
 use culprit_model::ObservationBounds;
 use culprit_model::{ActivityScopeBasis, NativeIdentity};
+use culprit_mssql::request_work::compiler::MAX_FOCUSED_COMPILER_GATEWAYS;
+use culprit_protocol::ActivityWaitClass;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use ts_rs::TS;
@@ -9,7 +11,7 @@ use ts_rs::TS;
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub enum CompilationAdmissionMembership {
     Observed,
     /// The original statement is not currently verified as waiting. This does not clear the original episode.
@@ -20,7 +22,7 @@ pub enum CompilationAdmissionMembership {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub struct ActivityCompilationAdmissionFocusResult {
     pub focus: ActivityRequestFocus,
     pub observed_from: String,

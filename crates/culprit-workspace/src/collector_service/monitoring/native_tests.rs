@@ -1,9 +1,18 @@
 //! Real source-owned admission through normal enrollment, the fleet controller and the sealed Outbox.
+
 use super::*;
 use crate::collector::{fleet::FleetJournal, outbox::DiagnosticInput};
 use crate::{NewConnection, secrets::Memory};
-use culprit_core::{AuthKind, Environment};
+use culprit_model::{AuthKind, Environment};
+use culprit_model::{
+    identity::{BlockingRequestState, FocusedRequestBinding, FocusedRequestMembership},
+    plan::DefinitionPayload,
+};
 use culprit_postgres_provider::native_test_support::{self as owned, AutomaticCase, MaintenanceFixture, case};
+use culprit_protocol::{
+    ActivityWaitOwner, CollectionBudget, CollectionStatus, CollectionSubject, DiagnosticLifecycle,
+    FleetCollectionEvent, OutboxLimits, collector_fleet::MonitoringPolicy,
+};
 use std::{future::Future, pin::Pin, sync::Arc, time::Duration};
 
 const NATIVE_CONNECTION: &str = "owned-builtin-pg";
@@ -30,7 +39,7 @@ fn configured(fixture: &MaintenanceFixture, directory: &Path) -> (CollectorConfi
     configured_spec(&fixture.specification, "CULPRIT_PREVIEW_PG_PASSWORD", directory)
 }
 fn configured_spec(
-    source: &culprit_core::ConnectionSpec,
+    source: &culprit_protocol::connection::ConnectionSpec,
     password_env: &str,
     directory: &Path,
 ) -> (CollectorConfig, Workspace, Enrollment) {
@@ -66,7 +75,7 @@ fn configured_spec(
 }
 
 fn configured_workspace(
-    source: &culprit_core::ConnectionSpec,
+    source: &culprit_protocol::connection::ConnectionSpec,
     password_env: &str,
     directory: &Path,
     connection: &str,
@@ -84,14 +93,16 @@ fn configured_workspace(
             .with_secrets(Arc::new(Memory::default()))
             .unwrap();
     workspace
-        .add_connection(NewConnection {
+        .connections()
+        .add(NewConnection {
             name: connection.into(),
             input: format!(
                 "postgres://postgres@127.0.0.1:{}/{}?sslmode=disable",
                 source.port.unwrap(),
                 source.database.as_ref().unwrap()
-            ),
-            engine: Some(culprit_core::engine_ids::POSTGRES),
+            )
+            .into(),
+            engine: Some(culprit_portable_roster::engine_ids::POSTGRES),
             environment: Environment::Local,
             auth: Some(AuthKind::PASSWORD),
             password_env: Some(password_env.into()),
@@ -254,7 +265,7 @@ async fn prove(fixture: &mut MaintenanceFixture, recover_at_default_cadence: boo
     let stored_incidents = synthesis.drain(&mut outbox, &mut archive, &fixture.cancellation).await.unwrap();
     let expected_revision = history.references.last().unwrap();
     let incident = stored_incidents.iter().find(|incident| incident.revision_reference == *expected_revision).unwrap();
-    let expected_phase = culprit_core::t!("view.maintenance_progress.wait.writers_before_build");
+    let expected_phase = culprit_model::t!("view.maintenance_progress.wait.writers_before_build");
     assert!(incident.mechanism.as_deref().is_some_and(|mechanism| mechanism.contains(&expected_phase)));
     synthesis::verify_incident(incident, &history.latest, expected_revision, &victim, &owner, focused_capture);
     assert_eq!(

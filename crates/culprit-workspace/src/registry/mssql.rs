@@ -22,22 +22,31 @@ mod scripted;
 mod telemetry_routes;
 use culprit_core::facts::mssql::bind_reader_work as bind_source_metrics;
 use culprit_core::{
-    ChangeEvent, DeadlockReport, EngineAccess, ExplainMode, LiveState, LockWait, Plan, PopulationAcquisition, Provider,
-    QueryProgress, ResolvedEngine, Result, ResultSet, ServerInfo, ServerStatement, SessionAction, SessionActionOutcome,
-    SessionActionTarget, SnapshotAcquisition, SnapshotOptions, TelemetryProvider, WaitSample,
-    changes::{Period, PeriodData},
+    ChangeEvent, LiveState, LockWait, PopulationAcquisition, Provider, QueryProgress, ServerStatement,
+    SnapshotAcquisition, TelemetryProvider, WaitSample,
     facts::mssql::bind_plan,
     telemetry::{
-        CollectionRequest, FocusedRecipeKind, RecipeSelector, RetainedActualPlan, RetainedActualPlanRequest,
-        SourceProfileAdmission, TelemetryCollection, TelemetrySource,
+        CollectionRequest, FocusedRecipeKind, RecipeSelector, RetainedActualPlan, SourceProfileAdmission,
+        TelemetryCollection, TelemetrySource,
     },
 };
 use culprit_core::{ProviderReadContext, ProviderReadGap};
 use culprit_model::{ComponentVersion, DatabaseIdentity, NativeIdentity};
+use culprit_model::{
+    ResolvedEngine, ServerInfo, SessionAction,
+    changes::{Period, PeriodData},
+    deadlock::DeadlockReport,
+    engine_access::EngineAccess,
+    error::Result,
+    interactive::{ExplainMode, ResultSet},
+    snapshot_options::SnapshotOptions,
+};
 use culprit_mssql_provider::ReaderWork;
 use culprit_mssql_provider::{MssqlProvider, component_version};
+use culprit_portable_roster::BuiltinPlan as Plan;
 use culprit_protocol::SourceShutdown;
 use culprit_protocol::connection::ConnectionSpec;
+use culprit_protocol::{RetainedActualPlanRequest, SessionActionOutcome, SessionActionTarget};
 use culprit_read::{ReaderObservation, ReaderObserver};
 use std::sync::Arc;
 
@@ -64,11 +73,11 @@ impl MssqlBinding {
     pub(super) fn new(spec: &ConnectionSpec, context: ProviderReadContext) -> Result<Self> {
         let owner = match context.admitted_engine() {
             Some(owner) => {
-                EngineAccess::admitted(owner).require_owner(culprit_core::engine_ids::MSSQL)?;
+                EngineAccess::admitted(owner).require_owner(culprit_portable_roster::engine_ids::MSSQL)?;
                 culprit_core::ResolvedConnection::open(spec, owner)?;
                 owner
             }
-            None => culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL)?,
+            None => culprit_portable_roster::builtin_roster().require(&culprit_portable_roster::engine_ids::MSSQL)?,
         };
         let observer = context
             .is_observed()
@@ -525,16 +534,8 @@ impl Provider for MssqlBinding {
     }
 }
 
-#[async_trait::async_trait]
-impl TelemetryProvider for MssqlBinding {
-    async fn telemetry_resources(
-        &self,
-        request: &culprit_core::telemetry::ResourceDiscoveryRequest,
-    ) -> Result<Vec<culprit_core::telemetry::CollectionResource>> {
-        let resource = self.0.discover_resource(request.kind, &request.budget).await?;
-        culprit_core::facts::mssql::bind_resource_discovery(request, resource, recipes::collections_for)
-    }
-    fn telemetry_source(
+impl MssqlBinding {
+    fn ordinary_source(
         &self,
         request: &culprit_core::telemetry::CollectionRequest,
     ) -> Result<Box<dyn culprit_core::telemetry::TelemetrySource>> {
@@ -711,7 +712,7 @@ impl TelemetryProvider for MssqlBinding {
             }
         }
     }
-    fn telemetry_source_for_safety(
+    fn builtin_source(
         &self,
         request: &culprit_core::telemetry::CollectionRequest,
         profile: &culprit_core::telemetry::SourceProfileAdmission,
@@ -720,12 +721,12 @@ impl TelemetryProvider for MssqlBinding {
         match profile.selector() {
             RecipeSelector::Collection(TelemetryCollection::Snapshot(
                 culprit_core::telemetry::SnapshotDataset::Mssql(
-                    culprit_core::telemetry::MssqlDataset::QueryCompilation,
+                    culprit_mssql_portable::capture::MssqlDataset::QueryCompilation,
                 ),
             )) => self.logical_source(culprit_mssql_provider::LogicalRead::QueryCompilation, request, Some(profile)),
             RecipeSelector::Collection(TelemetryCollection::Snapshot(
                 culprit_core::telemetry::SnapshotDataset::Mssql(
-                    culprit_core::telemetry::MssqlDataset::HyperscaleLogComponents,
+                    culprit_mssql_portable::capture::MssqlDataset::HyperscaleLogComponents,
                 ),
             )) => self.logical_source(
                 culprit_mssql_provider::LogicalRead::HyperscaleLogComponents,
@@ -751,7 +752,7 @@ impl TelemetryProvider for MssqlBinding {
             )) => self.readable_secondary_source(request, Some(profile)),
             RecipeSelector::Collection(TelemetryCollection::Snapshot(
                 culprit_core::telemetry::SnapshotDataset::Mssql(
-                    culprit_core::telemetry::MssqlDataset::CurrentExecutionProfile,
+                    culprit_mssql_portable::capture::MssqlDataset::CurrentExecutionProfile,
                 ),
             )) => self.execution_profile_source(request, Some(profile)),
             RecipeSelector::Focused(FocusedRecipeKind::CurrentRequestWork) => {
@@ -760,38 +761,40 @@ impl TelemetryProvider for MssqlBinding {
             selector
                 if selector
                     == culprit_core::telemetry::SourceReadQuestion::Mssql(
-                        culprit_core::telemetry::MssqlQuestion::WorkerStarvation,
+                        culprit_mssql_portable::capture::MssqlQuestion::WorkerStarvation,
                     )
                     .selector() =>
             {
                 self.worker_source(request, Some(profile))
             }
             RecipeSelector::Focused(FocusedRecipeKind::Mssql(
-                culprit_core::telemetry::MssqlFocusedRecipeKind::CompilationAdmission,
+                culprit_mssql_portable::capture::MssqlFocusedRecipeKind::CompilationAdmission,
             )) => self.compiler_source(request, Some(profile)),
             RecipeSelector::Focused(FocusedRecipeKind::Mssql(
-                culprit_core::telemetry::MssqlFocusedRecipeKind::RequestMemory,
+                culprit_mssql_portable::capture::MssqlFocusedRecipeKind::RequestMemory,
             ))
             | RecipeSelector::Collection(TelemetryCollection::Snapshot(
                 culprit_core::telemetry::SnapshotDataset::Mssql(
-                    culprit_core::telemetry::MssqlDataset::CurrentRequestMemory,
+                    culprit_mssql_portable::capture::MssqlDataset::CurrentRequestMemory,
                 ),
             )) => self.request_memory_source(request, Some(profile)),
             RecipeSelector::Collection(TelemetryCollection::Snapshot(
-                culprit_core::telemetry::SnapshotDataset::Mssql(culprit_core::telemetry::MssqlDataset::TaskSpace),
+                culprit_core::telemetry::SnapshotDataset::Mssql(
+                    culprit_mssql_portable::capture::MssqlDataset::TaskSpace,
+                ),
             )) => self.task_space_source(request, Some(profile)),
             RecipeSelector::Focused(FocusedRecipeKind::Mssql(
-                culprit_core::telemetry::MssqlFocusedRecipeKind::PageWaitWriters,
+                culprit_mssql_portable::capture::MssqlFocusedRecipeKind::PageWaitWriters,
             )) => self.page_writers_source(request, Some(profile)),
             RecipeSelector::Focused(FocusedRecipeKind::Mssql(
-                culprit_core::telemetry::MssqlFocusedRecipeKind::PageTaskHolders,
+                culprit_mssql_portable::capture::MssqlFocusedRecipeKind::PageTaskHolders,
             )) => self.page_holders_source(request, Some(profile)),
             RecipeSelector::Focused(FocusedRecipeKind::Mssql(
-                culprit_core::telemetry::MssqlFocusedRecipeKind::PageWaitTasks
-                | culprit_core::telemetry::MssqlFocusedRecipeKind::PageWait,
+                culprit_mssql_portable::capture::MssqlFocusedRecipeKind::PageWaitTasks
+                | culprit_mssql_portable::capture::MssqlFocusedRecipeKind::PageWait,
             )) => self.page_population_source(request, Some(profile)),
             RecipeSelector::Focused(FocusedRecipeKind::Mssql(
-                culprit_core::telemetry::MssqlFocusedRecipeKind::CacheEntryMemory,
+                culprit_mssql_portable::capture::MssqlFocusedRecipeKind::CacheEntryMemory,
             )) => self.cache_entry_source(request, Some(profile)),
             _ => {
                 let policy =
@@ -803,8 +806,8 @@ impl TelemetryProvider for MssqlBinding {
                     RecipeSelector::Collection(TelemetryCollection::Snapshot(
                         culprit_core::telemetry::SnapshotDataset::Operational
                         | culprit_core::telemetry::SnapshotDataset::Mssql(
-                            culprit_core::telemetry::MssqlDataset::MemoryFailures
-                            | culprit_core::telemetry::MssqlDataset::WaitCounters,
+                            culprit_mssql_portable::capture::MssqlDataset::MemoryFailures
+                            | culprit_mssql_portable::capture::MssqlDataset::WaitCounters,
                         ),
                     )) => recipes::profile_source(self, request, profile),
                     _ => Err(culprit_protocol::CollectionStop::InvalidPage.error()),
@@ -812,12 +815,29 @@ impl TelemetryProvider for MssqlBinding {
             }
         }
     }
-    fn telemetry_source_for_profile(
+}
+
+#[async_trait::async_trait]
+impl TelemetryProvider for MssqlBinding {
+    async fn telemetry_resources(
         &self,
-        request: &culprit_core::telemetry::CollectionRequest,
-        profile: &culprit_core::telemetry::SourceProfileAdmission,
+        request: &culprit_core::telemetry::ResourceDiscoveryRequest,
+    ) -> Result<Vec<culprit_core::telemetry::CollectionResource>> {
+        let resource = self.0.discover_resource(request.kind, &request.budget).await?;
+        culprit_core::facts::mssql::bind_resource_discovery(request, resource, recipes::collections_for)
+    }
+    fn telemetry_source(
+        &self,
+        input: culprit_core::TelemetryRequest<'_>,
     ) -> Result<Box<dyn culprit_core::telemetry::TelemetrySource>> {
-        recipes::profile_source(self, request, profile)
+        use culprit_core::TelemetryRequest;
+        match input {
+            TelemetryRequest::Ordinary(request) => self.ordinary_source(request),
+            TelemetryRequest::Profiled { request, profile } if profile.qualification().is_some() => {
+                recipes::profile_source(self, request, profile)
+            }
+            TelemetryRequest::Profiled { request, profile } => self.builtin_source(request, profile),
+        }
     }
     async fn telemetry_intervals(
         &self,
@@ -829,6 +849,8 @@ impl TelemetryProvider for MssqlBinding {
 
 #[cfg(test)]
 mod tests {
+    use culprit_protocol::SourceShutdown;
+
     use super::*;
     use culprit_core::{
         ProviderReadCoverage, ProviderReadDisposition, ProviderReadKind, ProviderReadObservation,
@@ -861,8 +883,8 @@ mod tests {
         };
         let event = culprit_core::facts::mssql::bind_catalog_change(change);
         assert_eq!(event.id, "code:dbo.orderaudit:2020-02-02T15:00:00Z");
-        assert_eq!(event.source, culprit_core::EventSource::Database);
-        assert_eq!(event.action, Some(culprit_core::EventAction::Changed));
+        assert_eq!(event.source, culprit_model::events::EventSource::Database);
+        assert_eq!(event.action, Some(culprit_model::events::EventAction::Changed));
         assert_eq!(event.table.as_deref(), Some("sales.Orders"));
         assert_eq!(event.object.as_deref(), Some("dbo.OrderAudit"));
         assert_eq!(event.title.text(), "Trigger OrderAudit on sales.Orders was altered");
@@ -870,7 +892,8 @@ mod tests {
 
     #[test]
     fn separate_setup_and_source_checkpoints_follow_the_original_reader_settlement() {
-        let engine = culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap();
+        let engine =
+            culprit_portable_roster::builtin_roster().require(&culprit_portable_roster::engine_ids::MSSQL).unwrap();
         for (measured, disposition) in [
             (true, ProviderReaderDisposition::Quiescent),
             (false, ProviderReaderDisposition::Quiescent),

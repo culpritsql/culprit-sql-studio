@@ -1,7 +1,7 @@
 use super::*;
 use crate::commands::localization::{AppLanguage, set_language};
-use culprit_core::ErrorCode;
-use culprit_workspace::{Workspace, run_blocking};
+use culprit_model::error::ErrorCode;
+use culprit_workspace::Workspace;
 use std::future::Future;
 use std::pin::pin;
 use std::sync::{Arc, mpsc};
@@ -14,10 +14,10 @@ mod progress_reply;
 
 #[tokio::test]
 async fn desktop_progress_checks_native_plan_ownership_before_publication() {
-    use culprit_core::{EngineRefusal, Error};
+    use culprit_model::{EngineRefusal, error::Error};
 
     for (narrow, roster) in [
-        (true, culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::POSTGRES]).unwrap()),
+        (true, culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::POSTGRES]).unwrap()),
         (false, culprit_portable_roster::builtin_roster()),
     ] {
         let directory = std::env::temp_dir().join(format!("culprit-desktop-progress-{}-{narrow}", std::process::id()));
@@ -66,12 +66,12 @@ async fn queued_plan_commands_keep_their_language_boundaries() {
     })
     .unwrap();
 
-    // Fill the shared pool with real work and wait for both workers to confirm they own a permit.
+    // Fill this workspace’s pool with real work and wait for both workers to confirm they own a permit.
     let mut blockers = Vec::new();
     for _ in 0..2 {
         let (release, wait) = mpsc::channel();
         let (started, ready) = tokio::sync::oneshot::channel();
-        let worker = tokio::spawn(run_blocking(move || {
+        let worker = tokio::spawn(ws().blocking().run(move || {
             started.send(()).unwrap();
             wait.recv_timeout(Duration::from_secs(10)).unwrap();
             Ok(())

@@ -1,4 +1,5 @@
 //! Only an explicitly installed Outbox owner can supply fresh local originals to the optional host capability.
+
 use super::*;
 use crate::collected_resources::{page_server_reads::original_rows, references::analysis_reference};
 use crate::collector::outbox::{
@@ -10,6 +11,12 @@ use culprit_core::analysis::{
     query_store_definitions::{QueryStoreDefinitionEvidence, QueryStoreDefinitionRecord},
 };
 use culprit_core::telemetry::*;
+use culprit_model::{
+    error::Result,
+    error_detail::{CollectionStop, DeliveryProblem},
+    limits::OperationHandle,
+};
+use culprit_protocol::TelemetryStream;
 use std::{path::PathBuf, sync::Arc};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 mod blocking;
@@ -28,7 +35,7 @@ pub struct OutboxCaptureReader {
     source: LocalOutbox,
     budget: CompletedCaptureBudget,
     readers: Arc<Semaphore>,
-    roster: Arc<culprit_core::Roster>,
+    roster: Arc<culprit_model::Roster>,
     #[cfg(test)]
     projection_boundary: Option<ProjectionBoundary>,
 }
@@ -40,7 +47,7 @@ impl OutboxLocalCaptureReader {
     pub fn directory(
         directory: PathBuf,
         budget: CompletedCaptureBudget,
-        roster: Arc<culprit_core::Roster>,
+        roster: Arc<culprit_model::Roster>,
     ) -> Result<Self> {
         OutboxCaptureReader::directory(directory, budget, roster).map(Self)
     }
@@ -48,7 +55,7 @@ impl OutboxLocalCaptureReader {
     pub fn delivery(
         delivery: OutboxDelivery,
         budget: CompletedCaptureBudget,
-        roster: Arc<culprit_core::Roster>,
+        roster: Arc<culprit_model::Roster>,
     ) -> Result<Self> {
         OutboxCaptureReader::delivery(delivery, budget, roster).map(Self)
     }
@@ -83,8 +90,8 @@ impl LocalCaptureIdReader for OutboxLocalCaptureReader {
 }
 
 struct AdmittedCaptureRoute {
-    roster: Arc<culprit_core::Roster>,
-    owner: culprit_core::ResolvedEngine,
+    roster: Arc<culprit_model::Roster>,
+    owner: culprit_model::ResolvedEngine,
 }
 
 /// Last async ownership releases the directory lock before its share of the reader permit.
@@ -98,7 +105,7 @@ impl OutboxCaptureReader {
     pub fn directory(
         directory: PathBuf,
         budget: CompletedCaptureBudget,
-        roster: Arc<culprit_core::Roster>,
+        roster: Arc<culprit_model::Roster>,
     ) -> Result<Self> {
         if directory.as_os_str().is_empty() {
             return Err(DeliveryProblem::InvalidContract.error());
@@ -110,12 +117,12 @@ impl OutboxCaptureReader {
     pub fn delivery(
         delivery: OutboxDelivery,
         budget: CompletedCaptureBudget,
-        roster: Arc<culprit_core::Roster>,
+        roster: Arc<culprit_model::Roster>,
     ) -> Result<Self> {
         Self::new(LocalOutbox::Delivery(delivery), budget, roster)
     }
 
-    fn new(source: LocalOutbox, budget: CompletedCaptureBudget, roster: Arc<culprit_core::Roster>) -> Result<Self> {
+    fn new(source: LocalOutbox, budget: CompletedCaptureBudget, roster: Arc<culprit_model::Roster>) -> Result<Self> {
         Ok(Self {
             source,
             budget: budget.validate()?,
@@ -131,7 +138,7 @@ impl OutboxCaptureReader {
         lookup: CaptureLookup<'_>,
         label: &str,
         analysis: LocalCaptureAnalysisKind,
-        operation: culprit_core::limits::OperationHandle,
+        operation: culprit_model::limits::OperationHandle,
         admitted_route: Option<AdmittedCaptureRoute>,
     ) -> Result<LocalCapturedAnalysis> {
         check(&operation)?;
@@ -163,14 +170,14 @@ impl OutboxCaptureReader {
                     let directory = directory.clone();
                     let worker_operation = operation.clone();
                     let roster = self.roster.clone();
-                    let language = culprit_core::i18n::current();
+                    let language = culprit_model::i18n::current();
                     // The permit stays with started blocking work, including if its RPC caller is dropped.
                     let (outbox, permit) = tokio::task::spawn_blocking(move || {
-                        culprit_core::i18n::scope(&language.code, || {
+                        culprit_model::i18n::scope(&language.code, || {
                             check(&worker_operation)?;
                             let outbox = Outbox::open(roster, &directory)?;
                             check(&worker_operation)?;
-                            Ok::<_, culprit_core::Error>((outbox, permit))
+                            Ok::<_, culprit_model::error::Error>((outbox, permit))
                         })
                     })
                     .await
@@ -205,7 +212,7 @@ impl OutboxCaptureReader {
         lookup: CaptureLookup<'_>,
         label: &str,
         analysis: LocalCaptureAnalysisKind,
-        operation: culprit_core::limits::OperationHandle,
+        operation: culprit_model::limits::OperationHandle,
         permit: Arc<OwnedSemaphorePermit>,
         admitted_route: Option<AdmittedCaptureRoute>,
     ) -> Result<LocalCapturedAnalysis> {
@@ -481,10 +488,10 @@ fn check(operation: &OperationHandle) -> Result<()> {
     }
     Ok(())
 }
-fn stopped(operation: &OperationHandle) -> culprit_core::Error {
+fn stopped(operation: &OperationHandle) -> culprit_model::error::Error {
     if operation.is_cancelled() { CollectionStop::Cancelled.error() } else { CollectionStop::TimedOut.error() }
 }
-fn invalid() -> culprit_core::Error {
+fn invalid() -> culprit_model::error::Error {
     DeliveryProblem::Integrity.error()
 }
 
@@ -547,8 +554,8 @@ mod mssql;
 fn explain_snapshot(
     capture: CompletedSnapshot,
     kind: LocalCaptureAnalysisKind,
-    owner: culprit_core::ResolvedEngine,
-    roster: &culprit_core::Roster,
+    owner: culprit_model::ResolvedEngine,
+    roster: &culprit_model::Roster,
 ) -> Result<LocalCapturedAnalysis> {
     match kind {
         LocalCaptureAnalysisKind::Mssql(native) => mssql::snapshot(capture, native, owner, roster),
@@ -589,8 +596,8 @@ fn operational_original(capture: CompletedSnapshot) -> Result<LocalOperationalCa
 fn snapshot_report(
     kind: LocalCaptureAnalysisKind,
     original: LocalOperationalCapture,
-    owner: culprit_core::ResolvedEngine,
-    roster: &culprit_core::Roster,
+    owner: culprit_model::ResolvedEngine,
+    roster: &culprit_model::Roster,
 ) -> Result<LocalCapturedAnalysis> {
     let report = culprit_core::retained_synthesis::operational_reports::explain_in(
         kind,

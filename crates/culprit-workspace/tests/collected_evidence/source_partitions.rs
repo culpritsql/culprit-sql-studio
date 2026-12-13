@@ -1,11 +1,13 @@
 use super::fixture::Fixture;
-use culprit_core::evidence::test_support::assert_operational_capture;
-use culprit_core::evidence::test_support::replica_activity_evidence_cases;
-use culprit_core::evidence::test_support::replica_workload_evidence_cases;
-use culprit_core::evidence::test_support::replicated_history_evidence_cases;
-use culprit_core::telemetry::MssqlDataset;
-use culprit_core::{CompletedSpillStatementBinding, telemetry::*};
+use crate::capture_fixtures::assert_operational_capture;
+use crate::capture_fixtures::source_partitions::replica_activity_evidence_cases;
+use crate::capture_fixtures::source_partitions::replica_workload_evidence_cases;
+use crate::capture_fixtures::source_partitions::replicated_history_evidence_cases;
+use culprit_core::telemetry::*;
 use culprit_evidence::analytical::evidence::EvidenceFamily;
+use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_mssql_portable::reports::statements::CompletedSpillStatementBinding;
+use culprit_protocol::{SourcePartition, TelemetryStream};
 use culprit_workspace::collected_resources;
 
 fn family(records: &[TelemetryRecord]) -> EvidenceFamily {
@@ -48,7 +50,8 @@ async fn readable_member_workload_replays_exact_local_populations_through_existi
             );
             analysis.context
         } else {
-            let analysis = collected_resources::cached_plans(&capture).unwrap();
+            let analysis =
+                collected_resources::cached_plans_in(&capture, crate::fixture_admission::fixture_roster()).unwrap();
             assert_eq!(analysis.report.entries.len(), records.len());
             #[cfg(feature = "mssql")]
             assert!(analysis.report.entries.iter().all(|entry| entry.plan.is_some()));
@@ -107,7 +110,7 @@ async fn role_reset_and_unknown_member_qualifications_survive_while_shared_histo
             assert_eq!(source.captured_range().unwrap().scope_id, cases[0].0.captured_range().unwrap().scope_id);
         }
         if !source.is_partition_qualified() {
-            assert_eq!(analysis.report.source_state, culprit_core::SourceState::Partial);
+            assert_eq!(analysis.report.source_state, culprit_model::coverage::SourceState::Partial);
             assert!(!source.observation.activity().unwrap().coverage.complete_scope);
         }
     }

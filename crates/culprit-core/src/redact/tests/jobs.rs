@@ -1,15 +1,41 @@
 //! Sharing validates the original typed roster before any masking or replacement key can make it look admissible.
+
+use culprit_postgres_knowledge::timescale::jobs::evidence::{
+    TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE, TIMESCALE_JOB_RUNS_SOURCE, TIMESCALE_JOBS_SOURCE,
+    TimescaleContinuousAggregate, TimescaleJobLastRun, TimescaleJobProcedure, TimescaleJobProcedureOrigin,
+    TimescaleJobRun, TimescaleJobRunVisibility, TimescaleJobRunWindow, TimescaleJobState, TimescaleJobStatistics,
+    TimescaleJobTimestamp, TimescaleJobViewCapability, TimescaleJobViewKind, TimescaleJobViewState,
+    TimescaleJobsMetadata, TimescaleRelationLabel, TimescaleReportedJobProcedure, TimescaleReportedJobState,
+};
+
 use crate::SnapshotDraft;
-fn redact_jobs(read: Box<TimescaleJobsSnapshot>) -> crate::Result<Box<TimescaleJobsSnapshot>> {
-    let stamps = crate::redact::visit::test_stamps::stamps_for(|record| {
-        crate::redact::postgres::jobs::visit_timescale_jobs(&read, record);
-    });
-    crate::redact::postgres::jobs::redact_timescale(read, false, &stamps.lookup())
+use culprit_model::{
+    coverage::StateSourceCoverage,
+    error_detail::CollectionStop,
+    identity::NativeIdentity,
+    native_counters::{CounterUnit, NativeCounterSample, NativeCounterSet},
+    plan::digest,
+    time::SourceContinuity,
+};
+use culprit_protocol::SourcePartition;
+fn redact_jobs(mut read: Box<TimescaleJobsSnapshot>) -> culprit_model::error::Result<Box<TimescaleJobsSnapshot>> {
+    let stamps = crate::redact::visit::test_stamps::stamps_for(|record| read.visit_sensitive(record));
+    read.redact_for_sharing(false, &stamps.lookup())?;
+    Ok(read)
 }
-fn redact_shared_jobs(read: Box<TimescaleJobsSnapshot>) -> crate::Result<Box<TimescaleJobsSnapshot>> {
-    crate::redact::postgres::jobs::redact_timescale(read, false, &culprit_model::StampLookup::shared())
+fn redact_shared_jobs(
+    mut read: Box<TimescaleJobsSnapshot>,
+) -> culprit_model::error::Result<Box<TimescaleJobsSnapshot>> {
+    read.redact_for_sharing(false, &culprit_model::StampLookup::shared())?;
+    Ok(read)
 }
-use crate::{DatabaseIdentity, ErrorDetail, MeasurementScope, SourceOutcome, SourceState, telemetry::*};
+use crate::telemetry::*;
+use culprit_model::{
+    MeasurementScope,
+    coverage::{SourceOutcome, SourceState},
+    error::ErrorDetail,
+    identity::DatabaseIdentity,
+};
 
 const PRIVATE: &str = "JOBS-REDACTION-PRIVATE";
 const FROM: &str = "2026-11-16T10:00:00.123456Z";
@@ -149,7 +175,7 @@ fn read() -> Box<TimescaleJobsSnapshot> {
     ];
     let source = CollectionDescription {
         target: DatabaseIdentity::server(
-            crate::engine_ids::POSTGRES,
+            culprit_portable_roster::engine_ids::POSTGRES,
             "public-jobs-db",
             "JOBS-REDACTION-PRIVATE-host.invalid",
             5432,
@@ -189,9 +215,9 @@ fn snapshot(read: Box<TimescaleJobsSnapshot>) -> SnapshotDraft {
         .sources
         .retain(|source| source.source != TIMESCALE_JOBS_SOURCE && source.source != TIMESCALE_JOB_RUNS_SOURCE);
     snapshot.sources.push(SourceOutcome {
-        source: crate::coverage::SourceId::parse(TIMESCALE_JOBS_SOURCE).expect("a valid source identifier"),
+        source: culprit_model::SourceId::parse(TIMESCALE_JOBS_SOURCE).expect("a valid source identifier"),
         state: SourceState::Collected,
-        reason: Some(crate::LocalizedText::raw("JOBS-REDACTION-PRIVATE-prior-source-detail")),
+        reason: Some(culprit_model::LocalizedText::raw("JOBS-REDACTION-PRIVATE-prior-source-detail")),
     });
     snapshot
 }
@@ -205,15 +231,15 @@ fn assert_unavailable(snapshot: &SnapshotDraft) -> SourceOutcome {
     let marker = markers[0];
     assert_eq!(marker.state, SourceState::Unavailable);
     assert_eq!(
-        marker.reason.as_ref().and_then(crate::LocalizedText::source).cloned(),
-        Some(crate::message!("view.jobs.invalid"))
+        marker.reason.as_ref().and_then(culprit_model::LocalizedText::source).cloned(),
+        Some(culprit_model::message!("view.jobs.invalid"))
     );
     assert_eq!(
         snapshot
             .notes
             .iter()
             .filter(|note| note.collector == TIMESCALE_JOBS_SOURCE
-                && note.message.source().cloned() == Some(crate::message!("view.jobs.invalid")))
+                && note.message.source().cloned() == Some(culprit_model::message!("view.jobs.invalid")))
             .count(),
         1
     );

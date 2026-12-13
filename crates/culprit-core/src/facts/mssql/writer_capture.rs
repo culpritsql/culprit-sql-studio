@@ -1,15 +1,21 @@
 //! Keep the sealed candidate roster and canonical size checks with the host's writer question.
+
+use culprit_mssql_portable::capture::MssqlDataset;
+
 use super::{MssqlFact, bind_activity_point, page_wait_lookup};
 use crate::{
-    Observation, Result,
+    Observation,
     read_adapter::{BoundFrozenReader, FrozenObservation, FrozenSource},
     telemetry::*,
 };
+use culprit_model::error::Result;
+use culprit_model::{coverage::StateSourceCoverage, error_detail::CollectionStop, time::SourceContinuity};
 use culprit_mssql::request_work::page_waits::writers::{
     NativeWriterObservation, WRITER_ENVELOPE_BYTES, WriterLookup, WriterRead, WriterRequest,
 };
+use culprit_protocol::CollectionBudget;
 
-fn invalid() -> crate::Error {
+fn invalid() -> culprit_model::error::Error {
     CollectionStop::InvalidPage.error()
 }
 

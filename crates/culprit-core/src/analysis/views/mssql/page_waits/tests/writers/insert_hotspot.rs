@@ -5,6 +5,7 @@ use super::{
 };
 use crate::analysis::views::mssql::page_waits::tests::index_operations;
 use culprit_model::t;
+use culprit_mssql::request_work::page_waits::MappedPageIdentity;
 use culprit_mssql::request_work::page_waits::{PageIndexOperationRelation, PageIndexOperations, PageWaitTargetKind};
 
 fn end_of_leaf() -> (PageWaitWriterFocus, NativeReadContext, PageWaitWriterObservation) {
@@ -32,7 +33,7 @@ fn report(
         context,
         Some(row),
         Some(&source(SourceState::Partial)),
-        crate::analysis::test_access(&crate::engine_ids::MSSQL).resolved(),
+        crate::analysis::test_access(&culprit_portable_roster::engine_ids::MSSQL).resolved(),
     )
     .unwrap()
 }
@@ -84,9 +85,9 @@ fn recorded_end_leaf_and_bound_insert_plan_explain_a_candidate_with_query_contex
     assert_eq!(entry.investigation, t!("view.page_writers.insert_hotspot.investigate"));
     assert_eq!(entry.verify, t!("view.page_writers.insert_hotspot.verify"));
     assert_eq!(report.original_target, focus.target);
-    assert!(report.limitations.contains(&t!("view.page_writers.limit.execution")));
-    assert!(report.limitations.contains(&t!("view.page_writers.limit.ownership")));
-    assert!(report.limitations.contains(&t!("view.page_writers.limit.partial")));
+    assert!(report.limitations.iter().any(|text| text.as_str() == t!("view.page_writers.limit.execution")));
+    assert!(report.limitations.iter().any(|text| text.as_str() == t!("view.page_writers.limit.ownership")));
+    assert!(report.limitations.iter().any(|text| text.as_str() == t!("view.page_writers.limit.partial")));
     let encoded = serde_json::to_string(&report).unwrap();
     assert!(encoded.contains("INSERT INTO app.orders"));
     for private in ["private-writer-value", "<ShowPlanXML", "\"binding\""] {
@@ -119,7 +120,7 @@ fn source_visibility_and_checked_index_incarnation_are_required_without_treating
         &context,
         Some(&row),
         None,
-        crate::analysis::test_access(&crate::engine_ids::MSSQL).resolved(),
+        crate::analysis::test_access(&culprit_portable_roster::engine_ids::MSSQL).resolved(),
     )
     .unwrap();
     assert!(!has_candidate(&unknown_source));
@@ -237,7 +238,7 @@ fn lost_current_mapping_never_promotes_historical_end_links_to_a_current_insert_
         &context,
         None,
         Some(&source(SourceState::Collected)),
-        crate::analysis::test_access(&crate::engine_ids::MSSQL).resolved(),
+        crate::analysis::test_access(&culprit_portable_roster::engine_ids::MSSQL).resolved(),
     )
     .unwrap();
     assert!(!has_candidate(&missing));
@@ -289,7 +290,7 @@ fn allocation_columnstore_unknown_and_io_targets_are_refused_by_the_existing_wri
                 &context,
                 Some(&row),
                 Some(&source(SourceState::Partial)),
-                crate::analysis::test_access(&crate::engine_ids::MSSQL).resolved()
+                crate::analysis::test_access(&culprit_portable_roster::engine_ids::MSSQL).resolved()
             )
             .is_err()
         );
@@ -313,7 +314,7 @@ fn allocation_columnstore_unknown_and_io_targets_are_refused_by_the_existing_wri
                 &context,
                 Some(&row),
                 Some(&source(SourceState::Partial)),
-                crate::analysis::test_access(&crate::engine_ids::MSSQL).resolved()
+                crate::analysis::test_access(&culprit_portable_roster::engine_ids::MSSQL).resolved()
             )
             .is_err()
         );
@@ -330,7 +331,7 @@ fn allocation_columnstore_unknown_and_io_targets_are_refused_by_the_existing_wri
             &context,
             Some(&row),
             Some(&source(SourceState::Partial)),
-            crate::analysis::test_access(&crate::engine_ids::MSSQL).resolved()
+            crate::analysis::test_access(&culprit_portable_roster::engine_ids::MSSQL).resolved()
         )
         .is_err()
     );

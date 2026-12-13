@@ -1,6 +1,12 @@
 //! Admission decisions append revisions through the existing offline CAS owner, without replaying a baseline.
+
 use super::*;
 use culprit_model::locate_error;
+use culprit_model::{
+    error_detail::{CollectionStop, DeliveryProblem},
+    plan::digest,
+};
+use culprit_protocol::{DiagnosticAnalysisStatus, DiagnosticEvidenceRef, collector_fleet::DiagnosticAnalysisIssue};
 
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) async fn set_analysis(

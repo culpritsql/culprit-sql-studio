@@ -1,14 +1,24 @@
 use super::{bind_cached_row, decode_cached_module, decode_retained_module, insights_for, test_source};
 use culprit_core::{
-    ErrorDetail, Plan, PlanKind,
     analysis::mssql_plan_capture::{parse_cached_definition, parse_retained_definition},
-    plan_facts::{RelationalInput, RelationalInputKind as Kind, RelationalInputProvenance as Provenance},
-    t,
     telemetry::*,
 };
+use culprit_model::{
+    error::ErrorDetail,
+    plan::{
+        PlanKind,
+        facts::{RelationalInput, RelationalInputKind as Kind, RelationalInputProvenance as Provenance},
+    },
+    t,
+};
+use culprit_model::{error_detail::DeliveryProblem, plan::DefinitionPayload};
+use culprit_mssql::plan_cache::definitions::MssqlRelationalInputBinding;
 use culprit_mssql::row::Val;
+use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_provider::native_test_support::scripted::cache as native;
 use culprit_plans::insights::PlanInsight;
+use culprit_portable_roster::BuiltinPlan as Plan;
+use culprit_protocol::SourcePartition;
 
 const SQL: &str = "SELECT r.id FROM @Rows r JOIN dbo.Items i ON r.id=i.id";
 const DERIVED_SQL: &str = "SELECT d.id FROM (SELECT * FROM @Rows AS r) AS d JOIN dbo.Items AS i ON d.id=i.id";

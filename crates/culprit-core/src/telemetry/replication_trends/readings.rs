@@ -32,7 +32,7 @@ impl ReplicationReadings {
         for (row, record) in records.into_iter().enumerate() {
             for sample in ReplicationGaugeSample::from_record(source, record) {
                 if !sample.binding.is_valid() {
-                    return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
+                    return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
                 }
                 let key = ReplicationGaugeKey {
                     binding_digest: sample.binding.key()?,
@@ -41,7 +41,7 @@ impl ReplicationReadings {
                 };
                 let reading = ReplicationGaugeReading { row, value: sample.value, subject: sample.subject };
                 if readings.insert(key, reading).is_some() {
-                    return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
+                    return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
                 }
             }
         }
@@ -90,7 +90,10 @@ pub fn replication_scope_complete(source: &CollectionDescription) -> bool {
                 coverage.complete_scope
                     && coverage.error_code.is_none()
                     && coverage.stopped.is_none()
-                    && matches!(coverage.state, crate::SourceState::Collected | crate::SourceState::Empty)
+                    && matches!(
+                        coverage.state,
+                        culprit_model::coverage::SourceState::Collected | culprit_model::coverage::SourceState::Empty
+                    )
             })
     })
 }

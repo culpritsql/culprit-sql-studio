@@ -1,6 +1,17 @@
 //! Real PG18 physical recovery, normal default enrollment, selected source and canonical Gold publication.
+
+use culprit_postgres_knowledge::secondary_recovery::{PostgresRecoveryConflictKind, RecoveryConflictChange};
+
 use super::*;
+use culprit_model::{
+    derived_diagnosis::DerivedCausalRoleKind,
+    error_detail::CollectionStop,
+    identity::{BlockingRequestState, FocusedRequestBinding, FocusedRequestMembership},
+};
 use culprit_postgres_provider::native_test_support::ReadableSecondaryFixture;
+use culprit_protocol::{
+    CollectionStatus, CollectionSubject, FleetCollectionEvent, OutboxLimits, SourceShutdown, TelemetryStream,
+};
 
 const QUESTION: SourceReadQuestion = SourceReadQuestion::ReadableSecondaryRecovery;
 #[tokio::test]
@@ -127,17 +138,19 @@ async fn prove(fixture: &mut ReadableSecondaryFixture) {
     let original=baseline.rows.iter().find(|row| matches!(&row.row.record,TelemetryRecord::Activity(actor) if actor.key.session == fixture.reader_identity)).unwrap();
     let TelemetryRecord::Activity(victim) = &original.row.record else { panic!() };
     assert!(victim.elapsed_ms.as_deref().unwrap().parse::<u64>().unwrap() >= 60_000);
-    let point = selected
+    let (observation, point) = selected
         .rows
         .iter()
         .find_map(|row| match &row.row.record {
-            TelemetryRecord::Operational(culprit_core::Observation {
-                body:
-                    culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
-                        culprit_core::facts::PostgresFact::ReadableSecondaryRecovery(point),
-                    )),
-                ..
-            }) => Some(point.as_ref()),
+            TelemetryRecord::Operational(
+                observation @ culprit_core::Observation {
+                    body:
+                        culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
+                            culprit_core::facts::PostgresFact::ReadableSecondaryRecovery(point),
+                        )),
+                    ..
+                },
+            ) => Some((observation, point.as_ref())),
             _ => None,
         })
         .unwrap();
@@ -150,7 +163,7 @@ async fn prove(fixture: &mut ReadableSecondaryFixture) {
     assert_eq!(point.membership, FocusedRequestMembership::Observed);
     assert_eq!(point.request_end, BlockingRequestState::SameStatement);
     let snapshot = selected.source.observation.snapshot().unwrap();
-    assert_eq!(snapshot.coverage_state().unwrap(), culprit_core::SourceState::Partial);
+    assert_eq!(snapshot.coverage_state().unwrap(), culprit_model::coverage::SourceState::Partial);
     let readers = point.native_blocking_readers();
 
     if oracle {
@@ -159,7 +172,6 @@ async fn prove(fixture: &mut ReadableSecondaryFixture) {
     for reader in &readers {
         assert!(oracle);
         assert_eq!(reader.session, fixture.reader_identity);
-        assert_eq!(reader.role, RecoveryReaderRole::GrantedRelationHolder);
     }
     let manifest = Box::new(outbox.verify(&focused_capture.observation_id).await.unwrap());
     let intent = manifest.investigation.as_ref().unwrap().intent_for_source(&selected.source).unwrap();
@@ -221,7 +233,18 @@ async fn prove(fixture: &mut ReadableSecondaryFixture) {
     let stored = Box::pin(synthesis.drain(&mut outbox, &mut archive, &fixture.cancellation)).await.unwrap();
     let incident =
         stored.iter().find(|incident| incident.revision_reference == *history.references.last().unwrap()).unwrap();
-    verify_gold(incident, victim, &readers);
+    let culprit_core::telemetry::SourceReadAnswer::ReadableSecondaryRecovery(answer) = answer.as_ref() else {
+        panic!("the captured point must answer the recovery investigation")
+    };
+    let report = culprit_core::analysis::readable_secondary_recovery::explain(answer, Some(observation)).unwrap();
+    assert_eq!(report.readers.len(), readers.len());
+    for (published, native) in report.readers.iter().zip(&readers) {
+        assert_eq!(published.session, native.session);
+        assert_eq!(published.observed_from, native.observed_from);
+        assert_eq!(published.observed_until, native.observed_until);
+        assert_eq!(published.role, RecoveryReaderRole::GrantedRelationHolder);
+    }
+    verify_gold(incident, victim, &report.readers);
     // The source's own adjacent endpoints stay honest even when this capture happens to observe zero.
     let (Some(before), Some(_)) = (point.before.as_deref(), point.after.as_deref()) else { panic!() };
     Box::pin(fixture.await_native_conflict()).await;
@@ -339,7 +362,8 @@ async fn short_caller_source(fixture: &ReadableSecondaryFixture, request: &Colle
     let mut strict = request.clone();
     strict.budget.max_queries = 8;
     let provider = crate::registry::provider(&fixture.specification).unwrap();
-    let mut source = provider.telemetry().unwrap().telemetry_source(&strict).unwrap();
+    let mut source =
+        provider.telemetry().unwrap().telemetry_source(culprit_core::TelemetryRequest::Ordinary(&strict)).unwrap();
     let error = source.describe().await.unwrap_err();
     assert_eq!(CollectionStop::from_error(&error), CollectionStop::QueryLimit);
     let queries = source.query_count();
@@ -359,7 +383,8 @@ async fn ended_source(
 ) -> (PostgresReadableSecondaryRecoveryPoint, ReadWorkMetrics, u32) {
     owned::case::require_active(&fixture.cancellation).unwrap();
     let provider = crate::registry::provider(&fixture.specification).unwrap();
-    let mut source = provider.telemetry().unwrap().telemetry_source(request).unwrap();
+    let mut source =
+        provider.telemetry().unwrap().telemetry_source(culprit_core::TelemetryRequest::Ordinary(request)).unwrap();
     let result = async {
         let description = source.describe().await?;
         let CollectionRead::Page { records, next_cursor: None } =
@@ -381,7 +406,7 @@ async fn ended_source(
         };
         assert!(culprit_core::telemetry::postgres_recovery_fits_source(point, &description));
         assert_eq!(source.finish().await?, SourceCompletion::Verified);
-        Ok::<_, culprit_core::Error>(point.as_ref().clone())
+        Ok::<_, culprit_model::error::Error>(point.as_ref().clone())
     }
     .await;
     assert_eq!(source.close().await, SourceShutdown::Quiescent);

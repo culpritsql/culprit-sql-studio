@@ -1,21 +1,24 @@
 use super::{cpu_profile_header_is_valid, cpu_profile_observation_fits};
-use crate::telemetry::MssqlDataset;
-use crate::telemetry::{
-    CollectionDescription, CounterNature, CounterUnit, MeasurementValue, NativeCounterSample, NativeCounterSet,
-    SnapshotDataset, SourceObservation, StateSnapshotDescription, digest,
-};
-use crate::{MeasurementScope, ResetMarker, source_id};
+use crate::source_id;
+use crate::telemetry::{CollectionDescription, SnapshotDataset, SourceObservation, StateSnapshotDescription};
+use culprit_model::{MeasurementScope, time::ResetMarker};
 use culprit_model::{
     NativeIdentity, SharedResourceIdentity, SharedResourceKind, SourceContinuity, StateSourceCoverage,
+};
+use culprit_model::{
+    native_counters::{CounterNature, CounterUnit, NativeCounterSample, NativeCounterSet},
+    plan::digest,
+    runtime_measurement::MeasurementValue,
 };
 use culprit_mssql::resources::processor::{
     MSSQL_CPU_HISTORY_KIND, MSSQL_CPU_HISTORY_OBJECT, MSSQL_CPU_HISTORY_SOURCE, MSSQL_CPU_POOL_KIND,
     MSSQL_CPU_POOL_OBJECT, MSSQL_CPU_POOLS_SOURCE, MSSQL_CPU_PROFILE_SOURCE, MssqlCpuHistoryPoint, MssqlCpuPoolPoint,
 };
+use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::{CollectionTarget, NativeReadContext, SourcePartition, canonical_time};
 fn context() -> NativeReadContext {
     let member = SharedResourceIdentity {
-        engine: crate::engine_ids::MSSQL,
+        engine: culprit_portable_roster::engine_ids::MSSQL,
         kind: SharedResourceKind::Instance,
         namespace: NativeIdentity::new("native-machine"),
         native: NativeIdentity::new("native-instance"),
@@ -96,7 +99,7 @@ fn description() -> CollectionDescription {
             sources: vec![
                 StateSourceCoverage::unavailable(
                     source_id::PROCESSOR_TOPOLOGY.into(),
-                    crate::ErrorCode::PermissionDenied,
+                    culprit_model::error::ErrorCode::PermissionDenied,
                     None,
                 ),
                 StateSourceCoverage::collected(MSSQL_CPU_POOLS_SOURCE.into(), 1),
@@ -187,9 +190,9 @@ fn only_three_declared_cpu_populations_and_exact_instance_scope_accept_original_
     assert!(cpu_profile_observation_fits(&row, &source));
     let mut wrong = source.clone();
     let CollectionTarget::Shared(target) = &mut wrong.target else { panic!() };
-    target.engine = crate::engine_ids::POSTGRES;
+    target.engine = culprit_portable_roster::engine_ids::POSTGRES;
     let SourcePartition::InstanceLocal { member: Some(member), .. } = &mut wrong.partition else { panic!() };
-    member.engine = crate::engine_ids::POSTGRES;
+    member.engine = culprit_portable_roster::engine_ids::POSTGRES;
     assert!(!cpu_profile_header_is_valid(&wrong));
     assert!(!cpu_profile_observation_fits(&row, &wrong));
     let mut unknown = source.clone();

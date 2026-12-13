@@ -1,10 +1,15 @@
 //! Attach native backup history to its registered SQL Server snapshot and validate the resulting header.
+
+use culprit_mssql_portable::capture::MssqlDataset;
+
 use super::{EngineFact, MssqlFact};
 use crate::{
-    Observation, Result,
+    Observation,
     read_adapter::{BoundFrozenReader, FrozenObservation, FrozenSource},
     telemetry::*,
 };
+use culprit_model::error::Result;
+use culprit_model::{error_detail::CollectionStop, time::SourceContinuity};
 use culprit_mssql::backup_history::{BackupHistoryFrame, SOURCE};
 
 pub fn bind_backup_history(frame: BackupHistoryFrame) -> Result<FrozenObservation> {

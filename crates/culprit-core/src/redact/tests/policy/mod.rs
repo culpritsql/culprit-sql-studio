@@ -1,12 +1,12 @@
 //! Failing-first redaction policy v2 corpus (rounds 38 & 39) and deterministic property tests.
 
-use crate::dialect::GrammarProfile;
-use crate::redact::{
+use culprit_model::EngineId;
+use culprit_model::dialect::grammar::GrammarProfile;
+use culprit_model::sql::{MAX_REDACT_INPUT_BYTES, MAX_REDACT_PAREN_DEPTH, MAX_REDACT_TOKENS};
+use culprit_model::sql::{
     ProseSource, RedactLimit, redact_expression_checked, redact_expression_for_grammar, redact_prose_checked,
     redact_prose_for_grammar, redact_sql_checked, redact_sql_for_grammar,
 };
-use culprit_model::EngineId;
-use culprit_model::sql::{MAX_REDACT_INPUT_BYTES, MAX_REDACT_PAREN_DEPTH, MAX_REDACT_TOKENS};
 
 mod n1;
 mod n2;
@@ -26,12 +26,12 @@ mod sources;
 
 pub(super) fn all_engines() -> [EngineId; 6] {
     [
-        crate::engine_ids::POSTGRES,
-        crate::engine_ids::YUGABYTE,
-        crate::engine_ids::MYSQL,
-        crate::engine_ids::MSSQL,
-        crate::engine_ids::SQLITE,
-        crate::engine_ids::CLICKHOUSE,
+        culprit_portable_roster::engine_ids::POSTGRES,
+        culprit_portable_roster::engine_ids::YUGABYTE,
+        culprit_portable_roster::engine_ids::MYSQL,
+        culprit_portable_roster::engine_ids::MSSQL,
+        culprit_portable_roster::engine_ids::SQLITE,
+        culprit_portable_roster::engine_ids::CLICKHOUSE,
     ]
 }
 
@@ -135,11 +135,13 @@ fn property_statement_redactor_hides_canaries_is_idempotent_and_enforces_limits(
             format!("SELECT * FROM OPENQUERY('{canary}_srv', 'SELECT 1')"),
             format!("SELECT * FROM dblink('{canary}_srv', 'SELECT 1')"),
         ];
-        if engine == crate::engine_ids::CLICKHOUSE {
+        if engine == culprit_portable_roster::engine_ids::CLICKHOUSE {
             statement_forms.push(format!("SELECT * FROM remote({canary}_cluster, {canary}_db, orders)"));
-        } else if engine == crate::engine_ids::MSSQL {
+        } else if engine == culprit_portable_roster::engine_ids::MSSQL {
             statement_forms.push(format!("SELECT * FROM OPENQUERY({canary}_srv, 'SELECT 1')"));
-        } else if engine == crate::engine_ids::POSTGRES || engine == crate::engine_ids::YUGABYTE {
+        } else if engine == culprit_portable_roster::engine_ids::POSTGRES
+            || engine == culprit_portable_roster::engine_ids::YUGABYTE
+        {
             statement_forms.push(format!("SELECT * FROM dblink({canary}_srv, 'SELECT 1')"));
         }
         for _ in 0..120 {
@@ -202,11 +204,13 @@ fn property_expression_redactor_hides_canaries_is_idempotent_and_enforces_limits
             format!("remote('{canary}_cl', '{canary}_db', 't')"),
             format!("dblink('{canary}_srv', 'SELECT 1')"),
         ];
-        if engine == crate::engine_ids::MSSQL {
+        if engine == culprit_portable_roster::engine_ids::MSSQL {
             fragments.push(format!("OPENQUERY({canary}_srv, 'SELECT 1')"));
-        } else if engine == crate::engine_ids::CLICKHOUSE {
+        } else if engine == culprit_portable_roster::engine_ids::CLICKHOUSE {
             fragments.push(format!("remote({canary}_cl, {canary}_db, t)"));
-        } else if engine == crate::engine_ids::POSTGRES || engine == crate::engine_ids::YUGABYTE {
+        } else if engine == culprit_portable_roster::engine_ids::POSTGRES
+            || engine == culprit_portable_roster::engine_ids::YUGABYTE
+        {
             fragments.push(format!("dblink({canary}_srv, 'SELECT 1')"));
         }
         for _ in 0..120 {

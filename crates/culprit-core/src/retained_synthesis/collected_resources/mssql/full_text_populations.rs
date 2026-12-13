@@ -1,7 +1,7 @@
 //! Exact authenticated original rows, interpreted once without another database read or implicit recovery.
 use super::super::{CapturedState, EvidenceCapture, Result, SnapshotDataset};
 use crate::collected_resource_analysis::CollectedFullTextPopulationAnalysis;
-use crate::telemetry::MssqlDataset;
+use culprit_mssql_portable::capture::MssqlDataset;
 
 pub fn full_text_populations(capture: &EvidenceCapture) -> Result<CollectedFullTextPopulationAnalysis> {
     let input = CapturedState::new(capture, SnapshotDataset::Mssql(MssqlDataset::FullTextPopulations))?;
@@ -12,7 +12,7 @@ pub fn full_text_populations(capture: &EvidenceCapture) -> Result<CollectedFullT
         capture.is_read_complete(),
     )?;
     Ok(CollectedFullTextPopulationAnalysis {
-        context: crate::retained_synthesis::collected_context::from_capture(capture),
+        context: culprit_evidence::original_projection::context::from_capture(capture),
         report: Box::new(report),
     })
 }

@@ -4,7 +4,7 @@ use crate::collector::fleet::{
     investigations::routes::{PlanningPosition, PlanningQuestionCursor},
     storage::CaptureStorage,
 };
-use culprit_core::telemetry::MssqlQuestion;
+use culprit_mssql_portable::capture::MssqlQuestion;
 
 async fn remember_after(runtime: &Runtime, before: &DiagnosticEpisode, selector: RecipeSelector) -> PlanningPosition {
     let page = runtime.fixture.outbox.diagnostic_checkpoints(DIAGNOSTIC_CONTROLLER_VERSION, None, 1).await.unwrap();

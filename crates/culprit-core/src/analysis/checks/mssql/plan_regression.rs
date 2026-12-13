@@ -1,6 +1,15 @@
 //! Bind the owner diagnosis to resolved plan and workload evidence without moving Core's report union.
+
 use crate::analysis::checks::queries::*;
-use crate::analysis::evidence::{QueryMeasure, Requirement as Evidence};
+use crate::analysis::evidence::Requirement as Evidence;
+use culprit_check_kit::evidence::requirements::QueryMeasure;
+use culprit_check_kit::{evidence::severity_for_recent_time, settings::parse_epoch_seconds};
+use culprit_model::{
+    Capability,
+    finding::{Category, CheckInfo},
+    plan::NodeKind,
+    t,
+};
 use culprit_mssql::workload_advice::plan_regression::{self as owner, Measurement, PlanRegression};
 
 pub fn plan_regression_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
@@ -9,7 +18,7 @@ pub fn plan_regression_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
         id: culprit_model::CheckId::parse("plan-regression").expect("declared check ID"),
         title: t!("check.plan_regression.info.title"),
         category: Category::Queries,
-        engines: vec![crate::engine_ids::MSSQL],
+        engines: vec![culprit_portable_roster::engine_ids::MSSQL],
         requires: vec![Capability::IntervalHistory],
         description: t!("check.plan_regression.info.description"),
     }
@@ -21,17 +30,23 @@ check!(
     evidence = &[Evidence::Query(QueryMeasure::PlanVariants)],
 );
 
-pub(crate) fn bind<'s>(source: crate::ResolvedSnapshot<'s>, base: &'s crate::SnapshotBase) -> PlanRegression<'s> {
+pub(crate) fn bind<'s>(
+    source: crate::ResolvedSnapshot<'s>,
+    base: &'s culprit_model::SnapshotBase,
+) -> PlanRegression<'s> {
     let snapshot = source.wire();
-    let access = crate::EngineAccess::admitted(source.engine());
+    let access = culprit_model::engine_access::EngineAccess::admitted(source.engine());
     let plans = crate::CheckEngines::Admitted(source.roster()).plans();
     let measurements =
         app_queries_in(snapshot, access).filter_map(|query| measurement(snapshot, query, plans)).collect();
     PlanRegression::bind(base, measurements)
 }
 
-fn run(source: crate::ResolvedSnapshot<'_>, scan: &culprit_check_kit::Scan<'_>) -> crate::Result<Vec<Finding>> {
-    if source.engine().id() != crate::engine_ids::MSSQL {
+fn run(
+    source: crate::ResolvedSnapshot<'_>,
+    scan: &culprit_check_kit::Scan<'_>,
+) -> culprit_model::error::Result<Vec<Finding>> {
+    if source.engine().id() != culprit_portable_roster::engine_ids::MSSQL {
         return Ok(Vec::new());
     }
     let diagnosis = bind(source, scan.base());
@@ -79,7 +94,7 @@ fn portable_plan(plan: &PlanVariant) -> owner::Plan<'_> {
 fn measurement<'s>(
     snapshot: &'s Snapshot,
     query: &'s QueryStat,
-    plans: crate::CheckPlans<'_>,
+    plans: culprit_model::engine_access::CheckPlans<'_>,
 ) -> Option<Measurement<'s>> {
     let workload = snapshot.workload.as_ref()?;
     let (best, latest) = replaced_plan(query)?;
@@ -111,7 +126,11 @@ fn measurement<'s>(
 /// A table the statement's plan reads that the catalog no longer has (dropped or renamed since), by its name as the
 /// plan writes it. `None` when the scan read no tables at all (the catalog wasn't readable), for temporary tables and
 /// table variables, and for a name the plan doesn't qualify with its schema.
-fn table_gone(snapshot: &Snapshot, q: &QueryStat, plans: Option<crate::CheckPlans<'_>>) -> Option<String> {
+fn table_gone(
+    snapshot: &Snapshot,
+    q: &QueryStat,
+    plans: Option<culprit_model::engine_access::CheckPlans<'_>>,
+) -> Option<String> {
     if snapshot.tables.is_empty() {
         return None;
     }
@@ -133,11 +152,12 @@ fn table_gone(snapshot: &Snapshot, q: &QueryStat, plans: Option<crate::CheckPlan
 
 #[cfg(test)]
 mod tests {
-    use super::{bind, replaced_plan, run, t};
+    use super::{bind, replaced_plan, run};
     use crate::SnapshotDraft as Snapshot;
+    use culprit_model::t;
 
     fn plan_regression_timeline(snapshot: &Snapshot) -> culprit_model::finding::PlanTimelineWording {
-        let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MSSQL]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
         let resolved = crate::ResolvedSnapshot::resolve(snapshot, &roster).unwrap();
         let inputs = crate::analysis::portable::ScanInputs::new(resolved).unwrap();
         let contributions = inputs.contributions(&culprit_check_kit::Contributions::default()).unwrap();
@@ -202,7 +222,7 @@ mod tests {
         assert!(f.summary.contains(&this), "{}", f.summary);
         let named = wording.named_query;
         assert_eq!(named, this.replacen("this query", "query 8", 1));
-        let french = crate::i18n::scope("fr", || plan_regression_timeline(&report.snapshot)).named_query;
+        let french = culprit_model::i18n::scope("fr", || plan_regression_timeline(&report.snapshot)).named_query;
         assert!(french.starts_with("Query Store a vu la requête 8 s’exécuter avec le plan 8"), "{french}");
     }
     #[test]
@@ -211,8 +231,10 @@ mod tests {
         use crate::analysis::portable::ScanInputs;
         use crate::retained_synthesis::report_parts::{ReportInput, ReportPartsBuilder};
         use crate::synthesis_report::RetainedReportParts;
-        use crate::{FindingRole, FixActionKind, QueryStoreScope, TuningAdvice, TuningRecommendation};
         use culprit_check_kit::Contributions;
+        use culprit_model::finding::{FindingRole, FixActionKind};
+        use culprit_mssql::workload_advice::{TuningAdvice, TuningRecommendation};
+        use culprit_mssql_portable::reports::tuning::QueryStoreScope;
 
         let mut snapshot = replaced();
         let recommendation = TuningRecommendation {
@@ -226,7 +248,7 @@ mod tests {
         };
         snapshot.tuning = Some(TuningAdvice {
             plan_scope: QueryStoreScope::Local,
-            automatic_tuning: vec![crate::AutomaticTuningOption {
+            automatic_tuning: vec![culprit_mssql::workload_advice::AutomaticTuningOption {
                 name: "FORCE_LAST_GOOD_PLAN".into(),
                 desired: "ON".into(),
                 actual: "ON".into(),
@@ -235,7 +257,7 @@ mod tests {
             recommendations: vec![recommendation.clone(), recommendation],
             ..Default::default()
         });
-        let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MSSQL]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
         let engine = roster.require(&snapshot.server.engine).unwrap();
         let engines = crate::CheckEngines::Admitted(&roster);
         let kit_ids =

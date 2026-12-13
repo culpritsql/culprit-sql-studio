@@ -1,6 +1,9 @@
 //! Supplied XML and base64 XEL payloads are data: no file path, saved database, source read or warehouse authority is acquired.
+
 use super::*;
-use culprit_core::{NativeLogFormat, NativeLogLimits, limits::OperationHandle, telemetry::DeliveryProblem};
+use culprit_core::NativeLogFormat;
+use culprit_model::error::{Error, Result};
+use culprit_model::{error_detail::DeliveryProblem, limits::OperationHandle, plan::NativeLogLimits};
 use culprit_workspace::native_logs::formats::{EVENT_XEL, EVENT_XML};
 
 pub(crate) const NATIVE_EVENTS_TOOL: &str = "analyze_event_xml";
@@ -21,25 +24,25 @@ pub(super) struct EventXelArgs {
 }
 
 pub(super) fn definition() -> Tool {
-    culprit_core::i18n::scope("en", || {
+    culprit_model::i18n::scope("en", || {
         Tool::new(
             super::ToolId::NativeEvents.name(),
-            format!("{}{DATA_NOTE}", culprit_core::t!("native_events.mcp.description")),
+            format!("{}{DATA_NOTE}", culprit_model::t!("native_events.mcp.description")),
             super::ToolId::NativeEvents.input_schema(),
         )
-        .with_title(culprit_core::t!("native_events.mcp.title"))
+        .with_title(culprit_model::t!("native_events.mcp.title"))
         .with_annotations(ToolAnnotations::new().read_only(true).destructive(false).open_world(false))
     })
 }
 
 pub(super) fn xel_definition() -> Tool {
-    culprit_core::i18n::scope("en", || {
+    culprit_model::i18n::scope("en", || {
         Tool::new(
             super::ToolId::NativeEventsXel.name(),
-            format!("{}{DATA_NOTE}", culprit_core::t!("native_events.mcp_xel.description")),
+            format!("{}{DATA_NOTE}", culprit_model::t!("native_events.mcp_xel.description")),
             super::ToolId::NativeEventsXel.input_schema(),
         )
-        .with_title(culprit_core::t!("native_events.mcp_xel.title"))
+        .with_title(culprit_model::t!("native_events.mcp_xel.title"))
         .with_annotations(ToolAnnotations::new().read_only(true).destructive(false).open_world(false))
     })
 }
@@ -88,13 +91,15 @@ impl CulpritMcp {
         let operation = operation.ok_or_else(|| DeliveryProblem::InvalidContract.error())?;
         check_local_operation(&operation)?;
         let after = operation.clone();
-        let language = culprit_core::i18n::current();
-        let analysis = culprit_workspace::run_blocking(move || {
-            culprit_core::i18n::scope(&language.code, || {
-                culprit_workspace::native_logs::analyze_bytes_with(&bytes, format, limits, &operation)
+        let language = culprit_model::i18n::current();
+        let analysis = self
+            .blocking
+            .run(move || {
+                culprit_model::i18n::scope(&language.code, || {
+                    culprit_workspace::native_logs::analyze_bytes_with(&bytes, format, limits, &operation)
+                })
             })
-        })
-        .await?;
+            .await?;
         check_local_operation(&after)?;
         let (analysis, target) = culprit_workspace::native_logs::prepare_presentation(
             analysis,

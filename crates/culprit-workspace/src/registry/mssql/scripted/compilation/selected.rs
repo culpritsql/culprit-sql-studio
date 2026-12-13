@@ -1,7 +1,26 @@
 //! The actual streamed owner consumes controlled protocol rows; no durable parent/native cost is qualified.
+
+use culprit_mssql::source_read::query_compilation::{
+    QueryCompilationAnswer, QueryCompilationGap, QueryCompilationSelection,
+};
+
+use culprit_mssql_portable::capture::MssqlDataset;
+
 use super::*;
+use culprit_model::{
+    CaptureIdentity, CaptureRevision,
+    error_detail::CollectionStop,
+    identity::{NativeIdentity, NativePlanIdentity},
+    plan::digest,
+    runtime_measurement::{NativeDefinitionReference, NativeMeasurementKey, StatementReferences},
+    time::{SourceContinuity, TelemetryInterval},
+};
 use culprit_mssql::query_store::compilation::Compilation;
 use culprit_mssql::sql_parameter::SqlParameter as Parameter;
+use culprit_protocol::{
+    DiagnosticCaptureRef, DiagnosticEvidenceRef, NativeReadContext, QueryHistoryDescription,
+    QueryHistoryPopulationBinding, SourcePartition, SourceShutdown, TelemetryStream,
+};
 use culprit_read::ReadBatch;
 
 struct OriginalQuery {
@@ -168,7 +187,7 @@ async fn original_query_reuses_selected_template_encoder_decoder_and_eight_read_
     assert_eq!(observation.row_ordinal, 0, "position in this genuinely selected source stream");
     assert_eq!(counters.compilations, "9007199254740993");
     assert_eq!(counters.average_duration_us, 1500.5);
-    assert_eq!(counters.reset, culprit_core::ResetMarker::Unknown);
+    assert_eq!(counters.reset, culprit_model::time::ResetMarker::Unknown);
     assert_eq!(answer.unresolved, QueryCompilationGap::ALL);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
     assert_eq!(trace.close_count(), 1);
@@ -241,7 +260,11 @@ async fn empty_and_recycled_incarnations_keep_explicit_answer_gaps_without_fallb
         );
         assert_eq!(
             answer.source_state,
-            if changed { culprit_core::SourceState::Collected } else { culprit_core::SourceState::Empty }
+            if changed {
+                culprit_model::coverage::SourceState::Collected
+            } else {
+                culprit_model::coverage::SourceState::Empty
+            }
         );
         assert_eq!(answer.unresolved, QueryCompilationGap::ALL);
         assert_eq!(source.query_count(), 8);

@@ -1,8 +1,8 @@
 //! Reported task holders are point relationships, independently of planned writers and measured contribution.
-use culprit_model::{ActivityKey, Error, NativeIdentity, SourceOutcome, SourceState, plan::DefinitionPayload, t};
+use culprit_model::i18n::ReportText;
+use culprit_model::{Error, SourceOutcome, SourceState, t};
+use culprit_model::{i18n::Message, message};
 use culprit_protocol::DiagnosticEvidenceRef;
-use serde::{Deserialize, Serialize};
-use ts_rs::TS;
 
 pub fn invalid() -> Error {
     Error::invalid(t!("view.page_holders.invalid"))
@@ -10,54 +10,17 @@ pub fn invalid() -> Error {
 
 use super::super::{
     PageWaitRelation, PageWaitRequestState,
-    holders::{
-        MssqlPageTaskHolderPoint, MssqlPageTaskIdentity, PageTaskHolderObservation, PageTaskHolderRelation,
-        PageTaskHolderTargetCheck,
-    },
+    holders::{MssqlPageTaskHolderPoint, PageTaskHolderObservation, PageTaskHolderRelation},
     writers::PageWriterTargetState,
 };
 use crate::request_work::participant::RequestObservation;
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug)]
-#[ts(export)]
-pub struct PageTaskHolderReport {
-    pub source_state: Option<SourceState>,
-    pub source_reason: Option<String>,
-    pub original_page: DiagnosticEvidenceRef,
-    pub focus_key: String,
-    pub target_state: Option<PageWriterTargetState>,
-    pub final_target: Option<Box<PageTaskHolderTargetCheck>>,
-    pub title: String,
-    pub summary: String,
-    pub limitations: Vec<String>,
-    pub entries: Vec<PageTaskHolderExplanation>,
-}
+pub type PageTaskHolderReport = culprit_mssql_portable::reports::page_holders::PageTaskHolderReport<
+    culprit_protocol::DiagnosticEvidenceRef,
+    culprit_protocol::NativeReadContext,
+>;
 
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
-#[serde(rename_all = "kebab-case")]
-#[ts(export)]
-pub enum PageTaskHolderBound {
-    Before,
-    After,
-}
-
-#[derive(Serialize, Deserialize, TS, Clone, Debug)]
-#[ts(export)]
-pub struct PageTaskHolderExplanation {
-    pub bound: PageTaskHolderBound,
-    pub observed_at: String,
-    pub request_state: PageWaitRequestState,
-    pub wait_state: PageWaitRelation,
-    pub relation: PageTaskHolderRelation,
-    pub task: Option<MssqlPageTaskIdentity>,
-    pub request: Option<ActivityKey>,
-    pub statement_identity: Option<NativeIdentity>,
-    pub statement: Option<DefinitionPayload>,
-    pub title: String,
-    pub explanation: String,
-    pub investigation: String,
-    pub verify: String,
-}
+pub use culprit_mssql_portable::reports::page_holders::{PageTaskHolderBound, PageTaskHolderExplanation};
 
 pub fn render_report<Request: RequestObservation>(
     original_page: DiagnosticEvidenceRef,
@@ -66,19 +29,19 @@ pub fn render_report<Request: RequestObservation>(
     source: Option<&SourceOutcome>,
 ) -> PageTaskHolderReport {
     let mut limitations = vec![
-        t!("view.page_holders.limit.point"),
-        t!("view.page_holders.limit.contribution"),
-        t!("view.page_holders.limit.population"),
-        t!("view.page_holders.limit.task"),
+        ReportText::from(message!("view.page_holders.limit.point")),
+        ReportText::from(message!("view.page_holders.limit.contribution")),
+        ReportText::from(message!("view.page_holders.limit.population")),
+        ReportText::from(message!("view.page_holders.limit.task")),
     ];
     if observation.is_none() {
-        limitations.push(t!("view.page_holders.limit.read"));
+        limitations.push(ReportText::from(message!("view.page_holders.limit.read")));
     }
     if source.is_none() {
-        limitations.push(t!("view.page_holders.limit.source"));
+        limitations.push(ReportText::from(message!("view.page_holders.limit.source")));
     }
     if source.is_some_and(|source| source.state == SourceState::Partial) {
-        limitations.push(t!("view.page_holders.limit.partial"));
+        limitations.push(ReportText::from(message!("view.page_holders.limit.partial")));
     }
     let entries = observation.map_or_else(Vec::new, |row| {
         vec![render(PageTaskHolderBound::Before, &row.before), render(PageTaskHolderBound::After, &row.after)]
@@ -96,33 +59,34 @@ pub fn render_report<Request: RequestObservation>(
         focus_key,
         target_state: observation.map(|row| row.target_state),
         final_target: observation.and_then(|row| row.final_target.clone()),
-        title: t!("view.page_holders.title"),
-        summary: observation.map_or_else(|| t!("view.page_holders.summary.unavailable"), summary),
+        title: ReportText::from(message!("view.page_holders.title")),
+        summary: observation
+            .map_or_else(|| ReportText::from(message!("view.page_holders.summary.unavailable")), summary),
         limitations,
         entries,
     }
 }
 
-fn summary<Request: RequestObservation>(row: &PageTaskHolderObservation<Request>) -> String {
+fn summary<Request: RequestObservation>(row: &PageTaskHolderObservation<Request>) -> ReportText {
     if row.target_state != PageWriterTargetState::CurrentMapped {
         return match row.target_state {
-            PageWriterTargetState::NoLongerObserved => t!("view.page_holders.summary.gone"),
-            PageWriterTargetState::ChangedTarget => t!("view.page_holders.summary.changed"),
+            PageWriterTargetState::NoLongerObserved => ReportText::from(message!("view.page_holders.summary.gone")),
+            PageWriterTargetState::ChangedTarget => ReportText::from(message!("view.page_holders.summary.changed")),
             PageWriterTargetState::Unavailable if row.page.is_some() || row.after_task.is_some() => {
-                t!("view.page_holders.summary.mapping_unavailable")
+                ReportText::from(message!("view.page_holders.summary.mapping_unavailable"))
             }
-            _ => t!("view.page_holders.summary.unavailable"),
+            _ => ReportText::from(message!("view.page_holders.summary.unavailable")),
         };
     }
     match (&row.before.holder.request, &row.after.holder.request) {
         (Some(before), Some(after))
             if before.key() == after.key() && before.statement_identity() == after.statement_identity() =>
         {
-            t!("view.page_holders.summary.same")
+            ReportText::from(message!("view.page_holders.summary.same"))
         }
-        (Some(_), Some(_)) => t!("view.page_holders.summary.different"),
-        (Some(_), None) | (None, Some(_)) => t!("view.page_holders.summary.one"),
-        _ => t!("view.page_holders.summary.unresolved"),
+        (Some(_), Some(_)) => ReportText::from(message!("view.page_holders.summary.different")),
+        (Some(_), None) | (None, Some(_)) => ReportText::from(message!("view.page_holders.summary.one")),
+        _ => ReportText::from(message!("view.page_holders.summary.unresolved")),
     }
 }
 
@@ -131,14 +95,14 @@ fn render<Request: RequestObservation>(
     point: &MssqlPageTaskHolderPoint<Request>,
 ) -> PageTaskHolderExplanation {
     let (explanation, investigation) = if point.request != PageWaitRequestState::SameStatement {
-        (t!("view.page_holders.request.changed"), t!("view.page_holders.investigate.changed"))
+        (message!("view.page_holders.request.changed"), message!("view.page_holders.investigate.changed"))
     } else if point.wait != PageWaitRelation::OriginalObserved {
-        (t!("view.page_holders.wait.changed"), t!("view.page_holders.investigate.changed"))
+        (message!("view.page_holders.wait.changed"), message!("view.page_holders.investigate.changed"))
     } else {
         relation(point.holder.relation)
     };
     let explanation = if point.holder.request.as_ref().is_some_and(|request| !request.has_statement()) {
-        format!("{explanation} {}", t!("view.page_holders.sql.unavailable"))
+        Message::paragraph(vec![explanation, message!("view.page_holders.sql.unavailable")])
     } else {
         explanation
     };
@@ -153,33 +117,34 @@ fn render<Request: RequestObservation>(
         statement_identity: point.holder.request.as_ref().and_then(|request| request.statement_identity().cloned()),
         statement: point.holder.request.as_ref().map(|request| request.statement().clone()),
         title: match bound {
-            PageTaskHolderBound::Before => t!("view.page_holders.entry.before"),
-            PageTaskHolderBound::After => t!("view.page_holders.entry.after"),
-        },
-        explanation,
-        investigation,
-        verify: t!("view.page_holders.verify"),
+            PageTaskHolderBound::Before => message!("view.page_holders.entry.before"),
+            PageTaskHolderBound::After => message!("view.page_holders.entry.after"),
+        }
+        .into(),
+        explanation: explanation.into(),
+        investigation: investigation.into(),
+        verify: message!("view.page_holders.verify").into(),
     }
 }
 
-fn relation(relation: PageTaskHolderRelation) -> (String, String) {
+fn relation(relation: PageTaskHolderRelation) -> (Message, Message) {
     let explanation = match relation {
-        PageTaskHolderRelation::QualifiedRequest => t!("view.page_holders.relation.request"),
-        PageTaskHolderRelation::TaskOnly => t!("view.page_holders.relation.task"),
-        PageTaskHolderRelation::NotReported => t!("view.page_holders.relation.not_reported"),
-        PageTaskHolderRelation::Sentinel => t!("view.page_holders.relation.sentinel"),
-        PageTaskHolderRelation::OtherDatabase => t!("view.page_holders.relation.other_database"),
-        PageTaskHolderRelation::Changed => t!("view.page_holders.relation.changed"),
-        PageTaskHolderRelation::Ambiguous => t!("view.page_holders.relation.ambiguous"),
-        PageTaskHolderRelation::SelfReference => t!("view.page_holders.relation.self"),
-        PageTaskHolderRelation::Unavailable => t!("view.page_holders.relation.unavailable"),
+        PageTaskHolderRelation::QualifiedRequest => message!("view.page_holders.relation.request"),
+        PageTaskHolderRelation::TaskOnly => message!("view.page_holders.relation.task"),
+        PageTaskHolderRelation::NotReported => message!("view.page_holders.relation.not_reported"),
+        PageTaskHolderRelation::Sentinel => message!("view.page_holders.relation.sentinel"),
+        PageTaskHolderRelation::OtherDatabase => message!("view.page_holders.relation.other_database"),
+        PageTaskHolderRelation::Changed => message!("view.page_holders.relation.changed"),
+        PageTaskHolderRelation::Ambiguous => message!("view.page_holders.relation.ambiguous"),
+        PageTaskHolderRelation::SelfReference => message!("view.page_holders.relation.self"),
+        PageTaskHolderRelation::Unavailable => message!("view.page_holders.relation.unavailable"),
     };
     let investigation = match relation {
-        PageTaskHolderRelation::QualifiedRequest => t!("view.page_holders.investigate.request"),
+        PageTaskHolderRelation::QualifiedRequest => message!("view.page_holders.investigate.request"),
         PageTaskHolderRelation::Changed | PageTaskHolderRelation::SelfReference => {
-            t!("view.page_holders.investigate.changed")
+            message!("view.page_holders.investigate.changed")
         }
-        _ => t!("view.page_holders.investigate.unresolved"),
+        _ => message!("view.page_holders.investigate.unresolved"),
     };
     (explanation, investigation)
 }

@@ -5,8 +5,9 @@ use super::{
     DiagnosticInvestigationIntent, DiagnosticReport, DiagnosticRevision, PageWaitRequestState, ReferencedObservation,
     Result, SourceObservation, TelemetryRecord, invalid,
 };
-use crate::telemetry::{
-    PageTaskHolderFocus, PageTaskHolderObservation, PageTaskHolderRelation, PageWaitRelation, PageWriterTargetState,
+use crate::telemetry::{PageTaskHolderFocus, PageTaskHolderObservation};
+use culprit_mssql::request_work::page_waits::{
+    PageWaitRelation, holders::PageTaskHolderRelation, writers::PageWriterTargetState,
 };
 
 pub type DiagnosticPageTaskHolderRow<'a> = ReferencedObservation<'a, crate::Observation>;
@@ -25,7 +26,7 @@ pub fn analyze_diagnostic_page_task_holders(
         scope: Some(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::PageTaskHoldersScope { focus, .. })),
     } = &source.observation
     else {
-        return Err(crate::locate_error!(invalid()));
+        return Err(culprit_model::locate_error!(invalid()));
     };
     let context = source.snapshot_read_context()?;
     if !source.observation.covers_request()
@@ -38,20 +39,20 @@ pub fn analyze_diagnostic_page_task_holders(
         || rows.len() != 1
         || intent.is_some_and(|intent| !intent.matches_result_source(source))
     {
-        return Err(crate::locate_error!(invalid()));
+        return Err(culprit_model::locate_error!(invalid()));
     }
     let row = &rows[0];
     let crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::PageTaskHolders(
         point,
     ))) = &row.observation.body
     else {
-        return Err(crate::locate_error!(invalid()));
+        return Err(culprit_model::locate_error!(invalid()));
     };
     if row.reference.row_ordinal != 0
         || !focus.accepts_observation(&context, point)
         || row.reference.capture_ref() != *input
     {
-        return Err(crate::locate_error!(invalid()));
+        return Err(culprit_model::locate_error!(invalid()));
     }
     row.reference.validate_canonical_record(source, &TelemetryRecord::Operational(row.observation.clone()))?;
     let mut revisions = Vec::new();
@@ -79,7 +80,7 @@ pub fn analyze_diagnostic_page_task_holders(
         episodes,
     };
     if !checkpoint.is_valid() {
-        return Err(crate::locate_error!(invalid()));
+        return Err(culprit_model::locate_error!(invalid()));
     }
     Ok(DiagnosticFocusUpdate { revisions, checkpoint })
 }

@@ -1,8 +1,9 @@
 //! One saved-original replay policy, preserving distinct CDC and change-feed pure reports.
 use crate::{
-    Result, SnapshotDraft as Snapshot,
+    SnapshotDraft as Snapshot,
     telemetry::{RecordedOperationalRead, cdc_from_capture, change_feed_from_capture},
 };
+use culprit_model::error::Result;
 use culprit_mssql::operations::{
     cdc::{self, CdcReport},
     change_capture::MssqlChangeCaptureFamily,
@@ -37,21 +38,21 @@ fn recorded<R>(
     snapshot: &Snapshot,
     family: MssqlChangeCaptureFamily,
     interpret: fn(&RecordedOperationalRead) -> Result<R>,
-    unavailable: fn(&crate::i18n::Message) -> R,
+    unavailable: fn(&culprit_model::i18n::Message) -> R,
 ) -> Option<Vec<R>> {
     super::recorded_operational::explain(
         crate::facts::mssql::change_capture_originals(snapshot, family),
         interpret,
         unavailable,
-        crate::message!("view.change_capture.history.invalid"),
+        culprit_model::message!("view.change_capture.history.invalid"),
         overflow,
     )
 }
-fn overflow(shown: usize, total: usize) -> crate::i18n::Message {
-    crate::message!(
+fn overflow(shown: usize, total: usize) -> culprit_model::i18n::Message {
+    culprit_model::message!(
         "view.change_capture.history.limited",
-        shown = crate::format::digits(shown.to_string()),
-        total = crate::format::digits(total.to_string())
+        shown = culprit_model::i18n::MessageValue::Digits(shown.to_string()),
+        total = culprit_model::i18n::MessageValue::Digits(total.to_string())
     )
 }
 #[cfg(test)]

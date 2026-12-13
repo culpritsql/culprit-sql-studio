@@ -145,7 +145,7 @@ impl NativeWarning for MissingStatistics {
             f.summary = t!("check.plan_warnings.summary.statistics");
             f.fix = Some(match insight {
                 Some(i) => {
-                    f.summary = i.detail.clone();
+                    f.summary = i.detail.to_string();
                     if let Some(stale) = stale {
                         f.title = t!(
                             "check.plan_warnings.title.statistics_on",
@@ -159,7 +159,7 @@ impl NativeWarning for MissingStatistics {
                             );
                         }
                     }
-                    Fix { summary: i.fix.clone(), sql: i.fix_sql.clone().map(Into::into), cost: None }
+                    Fix { summary: i.fix.to_string(), sql: i.fix_sql.clone().map(Into::into), cost: None }
                 }
                 None => Fix { summary: t!("check.plan_warnings.fix.statistics"), sql: None, cost: None },
             });

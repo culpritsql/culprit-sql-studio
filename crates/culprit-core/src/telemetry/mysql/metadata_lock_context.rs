@@ -1,9 +1,11 @@
 //! A selected ticket cohort admits native candidates without inventing blocking reachability.
-use crate::blocking::{MysqlMetadataLockPoint, NativeLockEvidence};
+use crate::blocking::NativeLockEvidence;
 use crate::telemetry::{
-    ActivityBlockingFocusResult, ActivityEvidence, ActivityFrameEvidence, ActivityObservation,
-    ActivitySnapshotDescription, CollectionDescription, FocusedRequestMembership,
+    ActivityBlockingFocusResult, ActivityEvidence, ActivityFrameEvidence, ActivityObservation, CollectionDescription,
 };
+use culprit_model::identity::FocusedRequestMembership;
+use culprit_mysql_knowledge::metadata_locks::MysqlMetadataLockPoint;
+use culprit_protocol::ActivitySnapshotDescription;
 use std::collections::BTreeSet;
 
 pub type MetadataLockContextDescription =
@@ -30,7 +32,7 @@ impl MetadataLockContextReceipt for MetadataLockContextDescription {
     fn is_valid_source(&self, source: &CollectionDescription, snapshot: &ActivitySnapshotDescription) -> bool {
         self.is_valid_header(snapshot)
             && self.request.is_valid_source(source, snapshot)
-            && source.target.engine() == crate::engine_ids::MYSQL
+            && source.target.engine() == culprit_portable_roster::engine_ids::MYSQL
     }
     fn accepts_row(&self, row: &ActivityObservation) -> bool {
         self.request.accepts_row(row) && self.cohort.contains(&row.key)

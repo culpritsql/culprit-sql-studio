@@ -1,7 +1,9 @@
 use super::*;
+use crate::capture_fixtures::queries::query_wait_fragment_evidence;
 use crate::presentation::query_history::Fragment;
-use culprit_core::evidence::test_support::query_wait_fragment_evidence;
 use culprit_core::telemetry::*;
+use culprit_model::{CaptureIdentity, CaptureRevision, plan::digest};
+use culprit_protocol::{ReferenceCoverage, TelemetryStream};
 fn report() -> QueryWaitFragmentReport {
     let (source, records) = query_wait_fragment_evidence();
     let capture = CaptureIdentity {
@@ -67,7 +69,7 @@ fn native_labels_are_bounded_escaped_and_unavailable_history_is_not_zero_measure
     assert!(!text.contains('\u{1b}'));
     assert!(!text.contains("native\nlabel"));
     assert!(text.contains(&statement::preview(report.entries[0].category_description.as_deref().unwrap())));
-    let unavailable = culprit_core::analysis::query_wait_fragments::unavailable(&culprit_core::message!(
+    let unavailable = culprit_core::analysis::query_wait_fragments::unavailable(&culprit_model::message!(
         "view.query_wait_fragments.sharing_withheld"
     ));
     let text = query_wait_fragments(&unavailable);

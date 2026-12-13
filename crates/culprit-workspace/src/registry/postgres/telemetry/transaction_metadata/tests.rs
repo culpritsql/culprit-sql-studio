@@ -1,12 +1,26 @@
 use super::*;
 use crate::registry::postgres::fixtures::{self as fixture, AT, BACKEND};
-use culprit_core::engine_ids;
-use culprit_core::telemetry::PostgresDataset;
-use culprit_core::telemetry::PostgresQuestion;
+use culprit_model::{
+    ActivityKey, CaptureIdentity, CaptureRevision,
+    coverage::StateSourceCoverage,
+    error::Result,
+    error_detail::CollectionStop,
+    identity::{BlockingRequestState, NativeIdentity},
+    plan::digest,
+    time::{SourceContinuity, canonical_time},
+};
 use culprit_pgwire_host::QueryRead;
+use culprit_portable_roster::engine_ids;
+use culprit_postgres_knowledge::{retention::RetentionCoverage, transaction_metadata::TransactionMetadataWait};
+use culprit_postgres_portable::capture::PostgresDataset;
+use culprit_postgres_portable::capture::PostgresQuestion;
 use culprit_postgres_provider::native_test_support::cache_rows::cache_row_at;
 use culprit_postgres_provider::native_test_support::inspection::{
     self as native_activity, Context, transaction::observe_point,
+};
+use culprit_protocol::{
+    ActivityPopulation, ActivitySnapshotDescription, CollectionBudget, CollectionSubject, DiagnosticEvidenceRef,
+    SourcePartition, SourceShutdown, TelemetryStream,
 };
 use std::sync::{
     Arc,
@@ -109,7 +123,7 @@ async fn original_at(at: &str) -> (CollectionDescription, ActivityObservation) {
             observed_from: context.observed_from.clone(),
             observed_until: context.observed_until.clone(),
             at: at.into(),
-            scope: culprit_core::MeasurementScope::Database,
+            scope: culprit_model::MeasurementScope::Database,
             population: ActivityPopulation::ClientBackends,
             native_rows: 1,
             observations: 1,
@@ -470,7 +484,7 @@ async fn continuation_uses_the_same_native_reader_query_envelope_and_completed_o
     assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
     assert_eq!(source.query_count(), 9);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
-    let driver = PostgresProvider::new(&culprit_core::ConnectionSpec {
+    let driver = PostgresProvider::new(&culprit_protocol::connection::ConnectionSpec {
         engine: Some(engine_ids::POSTGRES),
         host: "fixture.invalid".into(),
         port: Some(9),
@@ -491,7 +505,7 @@ async fn continuation_refuses_older_native_clock_and_stale_wait_without_reading_
     let request = continuation_request().await;
     let mut old = frozen(scripted(), &request);
     let error = old.describe().await.unwrap_err();
-    assert_eq!(error.detail, Some(culprit_core::ErrorDetail::CollectionStopped(CollectionStop::SourceChanged)));
+    assert_eq!(error.detail, Some(culprit_model::error::ErrorDetail::CollectionStopped(CollectionStop::SourceChanged)));
     assert_eq!(old.query_count(), 2);
     assert_eq!(old.close().await, SourceShutdown::Quiescent);
     let mut io = scripted_at(SECOND_AT);
@@ -548,7 +562,7 @@ async fn continuation_preserves_caller_query_limit_first_error_and_unconfirmed_s
     let mut source = frozen(io, &request);
     assert_eq!(
         source.describe().await.unwrap_err().detail,
-        Some(culprit_core::ErrorDetail::CollectionStopped(CollectionStop::CancellationUnconfirmed))
+        Some(culprit_model::error::ErrorDetail::CollectionStopped(CollectionStop::CancellationUnconfirmed))
     );
     assert_eq!(source.query_count(), 5);
     assert!(source.finish().await.is_err());

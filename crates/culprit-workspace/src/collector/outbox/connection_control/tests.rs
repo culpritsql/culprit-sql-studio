@@ -1,8 +1,19 @@
 use super::*;
 use crate::collector::capture::{self, SourceFactory};
 use culprit_admission::SourceGate;
-use culprit_core::engine_ids;
+use culprit_model::{
+    CaptureIdentity,
+    error_detail::{CollectionStop, DeliveryProblem, OutboxProblem},
+    plan::digest,
+};
+use culprit_mssql::resources::session_read::{NativeReadSettlement, NativeReadWorkIssue};
+use culprit_portable_roster::engine_ids;
+use culprit_protocol::{
+    CollectionStatus, CollectorConnectionOutcome, OutboxCaptureState, OutboxLimits, ReadConnectionOutcome,
+    ReadConnectionStage, ReadConnectionUse, SourceShutdown, SourceWorkState, TelemetryStream,
+};
 use culprit_read::cancellation::CollectionCancellation;
+use culprit_read::{ReadConnectionRecorder, ReadMetricsRecorder};
 use std::sync::{
     Arc,
     atomic::{AtomicU32, Ordering},

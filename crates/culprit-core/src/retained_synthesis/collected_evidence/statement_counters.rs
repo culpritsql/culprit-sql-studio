@@ -1,16 +1,20 @@
 //! Guarded PostgreSQL statement-counter points join same-owner SQL definitions by exact native entry identity.
 //! Counter-only captures and unqualified scopes remain explicitly limited without inventing intervals or origins.
+
 use super::{
-    AnalysisOrigin, AnalysisPolicy, CollectedAnalysisLimit, CollectedAnalysisLimitation, Result, RetainedAccess,
-    Roster, catalogs, finish_retained_report, invalid,
+    AnalysisOrigin, AnalysisPolicy, Result, RetainedAccess, Roster, catalogs, finish_retained_report, invalid,
 };
 use crate::evidence::NativeProjection;
-use crate::{WorkloadNative, locate_error, telemetry::*};
+use crate::{WorkloadNative, telemetry::*};
 use culprit_evidence::original_projection::OriginalProjection;
+use culprit_model::derived_diagnosis::{CollectedAnalysisLimit, CollectedAnalysisLimitation};
+use culprit_model::locate_error;
+use culprit_model::{identity::NativeQueryIdentity, plan::DefinitionPayload};
 use culprit_postgres_knowledge::synthesis::statement_counters::{
     Companion, CompanionSelection, CounterPoint, CounterRow, Definition, Definitions, Population, QueryEvidence,
     StatementWindows, project_population,
 };
+use culprit_protocol::{CollectionTarget, DiagnosticEvidenceRef, NativeReadContext, StatementQueryMetrics};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub enum StatementCounterOutcome {
@@ -32,16 +36,6 @@ pub struct StatementFindingEvidence {
     pub inputs: Vec<DiagnosticEvidenceRef>,
 }
 
-#[cfg(any(test, feature = "test-support"))]
-pub fn analyze_statement_counters(
-    primary: &dyn OriginalProjection<NativeProjection>,
-    originals: &[&dyn OriginalProjection<NativeProjection>],
-    pipeline: &dyn crate::retained_synthesis::report_parts::ReportPartsBuilder,
-    catalogs: &catalogs::CatalogContext,
-) -> Result<StatementCounterOutcome> {
-    analyze_statement_counters_in(primary, originals, pipeline, catalogs, &culprit_portable_roster::builtin_roster())
-}
-
 pub fn analyze_statement_counters_in(
     primary: &dyn OriginalProjection<NativeProjection>,
     originals: &[&dyn OriginalProjection<NativeProjection>],
@@ -58,7 +52,7 @@ pub fn analyze_statement_counters_in(
     culprit_core::analysis::statement_work::explain_in(
         &primary_snapshot,
         primary.is_read_complete(),
-        crate::EngineAccess::admitted(engine.owner()),
+        culprit_model::engine_access::EngineAccess::admitted(engine.owner()),
     )?;
     let counter_only = counter_only_limitations(&primary_snapshot, primary.is_read_complete())?;
 
@@ -88,7 +82,7 @@ pub fn analyze_statement_counters_in(
     let policy = AnalysisPolicy {
         analysis_key: &analysis_key,
         pipeline,
-        origin: crate::AnalysisOrigin::RetainedInput,
+        origin: culprit_model::analysis_provenance::AnalysisOrigin::RetainedInput,
         catalogs,
     };
     let mut snapshot = super::snapshot(primary, database.clone(), workload, partial, &policy, engine)?;

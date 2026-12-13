@@ -2,7 +2,9 @@
 use crate::SnapshotDraft as Snapshot;
 use culprit_mysql_knowledge::replication_reports::galera as owner;
 
-pub(crate) fn explain(snapshot: &mut Snapshot) -> Option<Vec<crate::GaleraReport>> {
+pub(crate) fn explain(
+    snapshot: &mut Snapshot,
+) -> Option<Vec<culprit_mysql_knowledge::replication_reports::galera::GaleraReport>> {
     super::recorded_operational::explain(
         &crate::facts::mysql::galera(snapshot),
         crate::analysis::galera::explain_recorded,

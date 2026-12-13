@@ -1,11 +1,14 @@
-use crate::Plan;
+use culprit_portable_roster::BuiltinPlan as Plan;
 use serde_json::{Value, json};
 
-use super::{
-    AnyNativePlan, BuiltinPlanExt, MssqlPlanFacts, PlanIndexHint, PlanRelationKind, PlanRelationName, SqlIdent,
-    YugabytePlanFacts, plan_fixture,
-};
-use crate::{EngineId, Error, Roster, engine_ids as ids, signals::DocdbMetrics};
+use super::plan_fixture;
+use culprit_model::{EngineId, Roster, error::Error};
+use culprit_model::{PlanRelationKind, PlanRelationName, SqlIdent, plan::PlanIndexHint};
+use culprit_mssql_portable::plan::MssqlPlanFacts;
+use culprit_portable_roster::engine_ids as ids;
+use culprit_portable_roster::{AnyNativePlan, BuiltinPlanExt};
+use culprit_yugabyte_portable::plan::DocdbMetrics;
+use culprit_yugabyte_portable::plan::YugabytePlanFacts;
 
 fn owner_roster(id: &EngineId) -> Roster {
     culprit_portable_roster::builtin_subset(std::slice::from_ref(id)).unwrap()
@@ -145,7 +148,7 @@ fn typed_names_and_native_counters_survive_redaction_and_reopen() {
         include: Vec::new(),
         impact_pct: 4.0,
     });
-    let io = crate::PlanPageServerIo {
+    let io = culprit_mssql_portable::plan::page_server_io::PlanPageServerIo {
         threads_observed: 1,
         reads: Some(u64::MAX.to_string()),
         read_aheads: Some("0".into()),

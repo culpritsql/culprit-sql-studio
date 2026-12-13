@@ -1,5 +1,8 @@
 //! Genuine owned native TVP -> production selected reader -> unchanged local canonical originals -> shared Gold.
 //! The answer is manually recorded; no cost receipt, automatic controller admission or harmful-reuse claim exists.
+
+use culprit_mssql::request_work::execution_profile::{ExecutionInputRows, ExecutionProfileAvailability};
+
 use super::*;
 use crate::collector::{
     analytical::test_support::native_capture::{Captured, OwnedCaptures},
@@ -8,10 +11,22 @@ use crate::collector::{
 };
 use crate::registry::mssql::fixture_source::{FixtureSource, capture_request};
 use culprit_core::evidence::NativeProjection;
-use culprit_core::telemetry::MssqlQuestion;
-use culprit_core::{limits::OperationGuard, plan_facts::RelationalInputKind};
 use culprit_evidence::original_projection::OriginalProjection;
+use culprit_model::{
+    ActivityScopeBasis, NativeActivityIdentity,
+    derived_diagnosis::DerivedAttributionStatus,
+    error::Result,
+    error_detail::{CollectionStop, DeliveryProblem},
+    identity::{FocusedRequestBinding, FocusedRequestMembership},
+    t,
+};
+use culprit_model::{limits::OperationGuard, plan::facts::RelationalInputKind};
+use culprit_mssql_portable::capture::MssqlQuestion;
 use culprit_mssql_provider::native_test_support::{self, APPLICATION, INPUT_ROWS, SerialInputFixture, SourceEndpoint};
+use culprit_protocol::{
+    ActivityCondition, CollectionSubject, CollectionTarget, DiagnosticAnalysisStatus, DiagnosticLifecycle,
+    collector_fleet::ActivityPolicy,
+};
 use culprit_read::cancellation::CollectionCancellation;
 use serde_json::json;
 use std::{
@@ -420,9 +435,9 @@ fn verify_gold(
     };
     let report = culprit_core::analysis::current_execution_profile::explain(answer, point)?;
     if report.mechanisms.iter().any(|line| !incident.mechanism.as_ref().unwrap().contains(line))
-        || !incident.developer_action.contains(&report.investigation)
-        || !incident.verification.contains(&report.verify)
-        || !incident.entry.reasons.contains(&t!("view.execution_profile.input.causality"))
+        || !incident.developer_action.contains(report.investigation.as_str())
+        || !incident.verification.contains(report.verify.as_str())
+        || !incident.entry.reasons.iter().any(|reason| reason == &t!("view.execution_profile.input.causality"))
     {
         return Err(invalid());
     }
@@ -448,7 +463,7 @@ fn verify_ended_gold(result: &DerivedDiagnosis, positive: &Captured) -> Result<(
 fn require_active(cancellation: &CollectionCancellation) -> Result<()> {
     if cancellation.is_cancelled() { Err(CollectionStop::Cancelled.error()) } else { Ok(()) }
 }
-fn invalid() -> culprit_core::Error {
+fn invalid() -> culprit_model::error::Error {
     DeliveryProblem::Integrity.error()
 }
 #[test]

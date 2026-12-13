@@ -1,12 +1,17 @@
 //! One admitted point capture owns its native source coverage and read qualification.
 use super::{
-    CollectionTarget, DeliveryProblem, EvidenceCapture, EvidenceFamily, ObjectDefinitionRecord, ObservationBounds,
-    ReplicationObservation, Result, SettingObservation, SharedResourceIdentity, SharedResourceKind, SnapshotDataset,
-    SourceOutcome, StateSnapshotDescription, StateSourceCoverage, TelemetryRecord, TuningObservation,
-    WaitCounterObservation, invalid,
+    DeliveryProblem, EvidenceCapture, EvidenceFamily, ObjectDefinitionRecord, ReplicationObservation, Result,
+    SettingObservation, SnapshotDataset, SourceOutcome, StateSnapshotDescription, TelemetryRecord, TuningObservation,
+    invalid,
 };
 use crate::telemetry::WaitCounterBinding;
 use culprit_model::locate_error;
+use culprit_model::{
+    coverage::StateSourceCoverage,
+    identity::{SharedResourceIdentity, SharedResourceKind},
+    time::ObservationBounds,
+};
+use culprit_protocol::{CollectionTarget, wait_semantics::WaitCounterObservation};
 
 pub(super) struct CapturedState<'a> {
     capture: &'a EvidenceCapture,
@@ -46,7 +51,7 @@ impl<'a> CapturedState<'a> {
         Ok(resource)
     }
 
-    pub fn database(&self) -> Result<&'a crate::DatabaseIdentity> {
+    pub fn database(&self) -> Result<&'a culprit_model::identity::DatabaseIdentity> {
         self.capture.source().target.database().ok_or_else(|| DeliveryProblem::UnsupportedSchema.error())
     }
 
@@ -168,7 +173,7 @@ impl<'a> CapturedState<'a> {
     }
 }
 
-pub use culprit_model::coverage::read_outcome;
+use culprit_model::coverage::read_outcome;
 
 fn native_state(
     capture: &EvidenceCapture,

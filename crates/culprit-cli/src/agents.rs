@@ -4,8 +4,11 @@ use std::io::Write;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use clap::{Args, Subcommand, ValueEnum};
-use culprit_core::{Error, Result};
+use clap::{Args, Subcommand};
+use culprit_model::{
+    Environment,
+    error::{Error, Result},
+};
 use culprit_workspace::{AgentAccess, AuditOutcome, Workspace};
 use serde_json::json;
 
@@ -20,11 +23,11 @@ pub mod triage_cmd;
 #[derive(Args)]
 pub struct McpArgs {
     /// Expose only this native connection (repeatable); unavailable with --warehouse-evidence.
-    #[arg(long = "connection", value_name = "NAME", help=culprit_core::t!("mcp.warehouse.native_connections"))]
+    #[arg(long = "connection", value_name = "NAME", help=culprit_model::t!("mcp.warehouse.native_connections"))]
     pub connections: Vec<String>,
-    #[arg(long, value_name = "DIRECTORY", help=culprit_core::t!("mcp.local_capture.outbox"))]
+    #[arg(long, value_name = "DIRECTORY", help=culprit_model::t!("mcp.local_capture.outbox"))]
     pub evidence_outbox: Option<PathBuf>,
-    #[arg(long, value_name = "FILE", conflicts_with = "connections", help=culprit_core::t!("mcp.incident.warehouse_config"))]
+    #[arg(long, value_name = "FILE", conflicts_with = "connections", help=culprit_model::t!("mcp.incident.warehouse_config"))]
     pub warehouse_evidence: Option<PathBuf>,
 }
 
@@ -40,7 +43,7 @@ pub enum AgentCommand {
     /// Teach the coding agents in a repository to use Culprit: an AGENTS.md section, a Claude Code skill and an
     /// `.mcp.json` entry. Safe to re-run; writes no findings, host names or secrets.
     Init(InitArgs),
-    #[command(about = culprit_core::t!("agent.triage.about"))]
+    #[command(about = culprit_model::t!("agent.triage.about"))]
     TriageWarehouse(triage_cmd::TriageWarehouseArgs),
 }
 
@@ -70,11 +73,11 @@ pub struct SetArgs {
     pub no_ssh: bool,
     /// What coding agents may do through `culprit mcp`: off (hidden), stats (findings, statistics, schema, estimated
     /// plans; the default), query (also read-only statements, each approved in the desktop app).
-    #[arg(long, value_enum)]
-    pub agent: Option<AgentArg>,
+    #[arg(long, value_parser = agent_permissions())]
+    pub agent: Option<AgentAccess>,
     /// The connection's environment. Production refuses session kills and asks before anything that changes data.
-    #[arg(long, value_enum)]
-    pub env: Option<EnvironmentArg>,
+    #[arg(long, value_parser = crate::arguments::environments())]
+    pub env: Option<Environment>,
     /// For a database that keeps no statement history (SQLite): the log the application's framework writes, read on
     /// every scan. Rails, Django, Entity Framework Core, Phoenix/Ecto, or JSON lines.
     #[arg(long, value_name = "FILE", conflicts_with = "no_query_log")]
@@ -84,46 +87,16 @@ pub struct SetArgs {
     pub no_query_log: bool,
 }
 
-#[derive(Clone, Copy, ValueEnum)]
-pub enum EnvironmentArg {
-    Production,
-    Staging,
-    Development,
-    Local,
-}
-
-impl From<EnvironmentArg> for culprit_core::Environment {
-    fn from(e: EnvironmentArg) -> culprit_core::Environment {
-        match e {
-            EnvironmentArg::Production => culprit_core::Environment::Production,
-            EnvironmentArg::Staging => culprit_core::Environment::Staging,
-            EnvironmentArg::Development => culprit_core::Environment::Development,
-            EnvironmentArg::Local => culprit_core::Environment::Local,
-        }
-    }
-}
-
-#[derive(Clone, Copy, ValueEnum)]
-pub enum AgentArg {
-    Off,
-    Stats,
-    Query,
-}
-
-impl From<AgentArg> for AgentAccess {
-    fn from(a: AgentArg) -> AgentAccess {
-        match a {
-            AgentArg::Off => AgentAccess::Off,
-            AgentArg::Stats => AgentAccess::Stats,
-            AgentArg::Query => AgentAccess::Query,
-        }
-    }
+fn agent_permissions() -> impl clap::builder::TypedValueParser<Value = AgentAccess> {
+    crate::arguments::choices(
+        [AgentAccess::Off, AgentAccess::Stats, AgentAccess::Query].map(|value| (value.label(), value)),
+    )
 }
 
 fn check_saved_names(ws: &Workspace, names: &[String]) -> Result<()> {
-    let store = culprit_workspace::store::Store::new(ws.paths());
+    let connections = ws.connections();
     for name in names {
-        store.get(name)?;
+        connections.id(name)?;
     }
     Ok(())
 }
@@ -137,7 +110,7 @@ pub async fn mcp(ws: Workspace, args: McpArgs) -> Result<u8> {
 pub(crate) fn mcp_server(ws: Workspace, args: McpArgs) -> Result<culprit_mcp::CulpritMcp> {
     let tool_mode = if args.warehouse_evidence.is_some() {
         if !args.connections.is_empty() {
-            return Err(Error::invalid(culprit_core::t!("mcp.warehouse.native_selection")));
+            return Err(Error::invalid(culprit_model::t!("mcp.warehouse.native_selection")));
         }
         culprit_mcp::ToolMode::EvidenceOnly
     } else {
@@ -165,30 +138,30 @@ pub(crate) fn mcp_server(ws: Workspace, args: McpArgs) -> Result<culprit_mcp::Cu
 
 pub fn set(ws: &Workspace, args: SetArgs, out: &Out) -> Result<u8> {
     if args.no_ssh || args.ssh.ssh.is_some() {
-        let info = ws.set_ssh_in(&args.name, if args.no_ssh { None } else { args.ssh.config() })?;
+        let info = ws.connections().set_ssh(&args.name, if args.no_ssh { None } else { args.ssh.config() })?;
         out.done(&match info.ssh {
-            Some(ssh) => culprit_core::t!("cli.set.ssh", name = &info.name, destination = &ssh.destination),
-            None => culprit_core::t!("cli.set.no_ssh", name = &info.name),
+            Some(ssh) => culprit_model::t!("cli.set.ssh", name = &info.name, destination = &ssh.destination),
+            None => culprit_model::t!("cli.set.no_ssh", name = &info.name),
         });
     }
     if let Some(env) = args.env {
-        let info = ws.set_environment(&args.name, env.into())?;
+        let info = ws.connections().set_environment(&args.name, env)?;
         let environment = crate::output::environment_word(info.environment);
-        out.done(&culprit_core::t!("cli.set.environment", name = &info.name, environment = environment));
+        out.done(&culprit_model::t!("cli.set.environment", name = &info.name, environment = environment));
     }
     if args.query_log.is_some() || args.no_query_log {
-        let info = ws.set_query_log(&args.name, args.query_log.as_deref())?;
+        let info = ws.connections().set_query_log(&args.name, args.query_log.as_deref())?;
         out.done(&match &info.query_log {
-            Some(path) => culprit_core::t!("cli.set.query_log", name = &info.name, log = path),
-            None => culprit_core::t!("cli.set.no_query_log", name = &info.name),
+            Some(path) => culprit_model::t!("cli.set.query_log", name = &info.name, log = path),
+            None => culprit_model::t!("cli.set.no_query_log", name = &info.name),
         });
     }
     let Some(agent) = args.agent else { return Ok(0) };
-    let info = ws.set_agent_access(&args.name, agent.into())?;
+    let info = ws.set_agent_access(&args.name, agent)?;
     let message = match info.agent_access {
-        AgentAccess::Off => culprit_core::t!("cli.set.agent_off", name = &info.name),
-        AgentAccess::Stats => culprit_core::t!("cli.set.agent_stats", name = &info.name),
-        AgentAccess::Query => culprit_core::t!("cli.set.agent_query", name = &info.name),
+        AgentAccess::Off => culprit_model::t!("cli.set.agent_off", name = &info.name),
+        AgentAccess::Stats => culprit_model::t!("cli.set.agent_stats", name = &info.name),
+        AgentAccess::Query => culprit_model::t!("cli.set.agent_query", name = &info.name),
     };
     out.done(&message);
     Ok(0)
@@ -201,15 +174,15 @@ pub fn audit(ws: &Workspace, args: AuditArgs, out: &Out) -> Result<u8> {
         return Ok(0);
     }
     if entries.is_empty() {
-        println!("{} {}", culprit_core::t!("cli.audit.none"), culprit_core::t!("cli.audit.how"));
+        println!("{} {}", culprit_model::t!("cli.audit.none"), culprit_model::t!("cli.audit.how"));
         return Ok(0);
     }
     let mut stdout = std::io::stdout().lock();
     for e in entries {
         let outcome = match e.outcome {
-            AuditOutcome::Ok => culprit_core::t!("cli.audit.ok"),
-            AuditOutcome::Error => culprit_core::t!("cli.audit.error"),
-            AuditOutcome::Denied => culprit_core::t!("cli.audit.denied"),
+            AuditOutcome::Ok => culprit_model::t!("cli.audit.ok"),
+            AuditOutcome::Error => culprit_model::t!("cli.audit.error"),
+            AuditOutcome::Denied => culprit_model::t!("cli.audit.denied"),
         };
         let sql = e.sql.as_deref().map(|s| s.split_whitespace().collect::<Vec<_>>().join(" ")).unwrap_or_default();
         let detail = if sql.is_empty() { e.message.unwrap_or_default() } else { sql };
@@ -221,7 +194,7 @@ pub fn audit(ws: &Workspace, args: AuditArgs, out: &Out) -> Result<u8> {
             e.tool,
             e.connection.unwrap_or_default(),
             outcome,
-            culprit_core::format::duration(e.duration_ms),
+            culprit_model::format::duration(e.duration_ms),
             detail.chars().take(100).collect::<String>()
         );
         for index in e.with_indexes.iter().flatten() {
@@ -235,8 +208,10 @@ pub async fn agent(ws: &Workspace, command: AgentCommand, out: &Out) -> Result<u
     match command {
         AgentCommand::Init(args) => {
             check_saved_names(ws, &args.connections)?;
-            let dir =
-                args.dir.canonicalize().map_err(|e| Error::file(culprit_core::ErrorCode::NotFound, &args.dir, &e))?;
+            let dir = args
+                .dir
+                .canonicalize()
+                .map_err(|e| Error::file(culprit_model::error::ErrorCode::NotFound, &args.dir, &e))?;
             let report =
                 culprit_mcp::init(&culprit_mcp::InitOptions { dir, connections: args.connections, mcp: !args.no_mcp })?;
             if out.format() == Format::Json {
@@ -247,7 +222,7 @@ pub async fn agent(ws: &Workspace, command: AgentCommand, out: &Out) -> Result<u
                 println!("{:<9} {}", f.action, f.path);
             }
             if !args.no_mcp {
-                println!("\n{} {}", culprit_core::t!("cli.agent.claude_code"), culprit_core::t!("cli.agent.others"));
+                println!("\n{} {}", culprit_model::t!("cli.agent.claude_code"), culprit_model::t!("cli.agent.others"));
             }
             Ok(0)
         }

@@ -1,13 +1,20 @@
 //! The native PSP fixture supplies its exact measured populations and two selected cache incarnations.
 //! Workspace owns Check Kit composition, canonical files, and reopening after the native actor is retired.
 
+use culprit_mssql::plan_cache::definitions::MssqlRetainedPlanDefinition;
+
+use culprit_model::{error::Result, limits::OperationGuard, plan::DefinitionPayload};
+use culprit_portable_roster::BuiltinPlan as Plan;
+use culprit_protocol::DiagnosticEvidenceRef;
+
 use super::*;
 use crate::collector::analytical::test_support::{
     fixture_capture_route,
     native_capture::{Captured, OwnedCaptures},
 };
-use culprit_core::{Environment, ServerInfo, SnapshotDraft as Snapshot, coverage::CoverageExt as _};
+use culprit_core::{SnapshotDraft as Snapshot, coverage::CoverageExt as _};
 use culprit_model::error_detail::OutboxProblem;
+use culprit_model::{Environment, ServerInfo};
 use culprit_mssql_provider::{
     MssqlProvider,
     native_test_support::{PspAcceptanceHost, PspPopulations, PspVariant, run_psp_acceptance},
@@ -22,7 +29,7 @@ struct SelectedVariant {
     position: usize,
     reference: DiagnosticEvidenceRef,
     variant: PspVariant,
-    parameters: culprit_core::plan_facts::PlanParameterContext,
+    parameters: culprit_model::plan::facts::PlanParameterContext,
 }
 
 struct RetainedVariants {
@@ -45,16 +52,16 @@ impl PspAcceptanceHost for Host {
         snapshot.waits = waits.into_iter().map(Into::into).collect();
         coverage.append_to(&mut snapshot);
 
-        let roster = culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::MSSQL]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
         let engines = culprit_core::check::CheckEngines::Admitted(&roster);
-        let owner = roster.require(&culprit_core::engine_ids::MSSQL).unwrap();
+        let owner = roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap();
         let check = culprit_core::analysis::all()
             .into_iter()
             .find(|check| check.info_in(engines).id == "parameter-sensitive")
             .unwrap();
         assert!(
             check
-                .run_in(&snapshot, culprit_core::EngineAccess::admitted(owner), engines.plans())
+                .run_in(&snapshot, culprit_model::engine_access::EngineAccess::admitted(owner), engines.plans())
                 .unwrap()
                 .iter()
                 .all(|finding| finding.queries.iter().all(|query| !children.contains(&query.id))),
@@ -160,7 +167,7 @@ impl RetainedVariants {
                         let insights = culprit_core::analysis::plan_presentation::insights_in(input)?;
                         assert!(insights.items.iter().filter(|item| item.rule.as_str() == "parameter-context").all(
                             |item| {
-                                item.severity == culprit_core::Severity::Low
+                                item.severity == culprit_model::Severity::Low
                                     && item.impact == 0.0
                                     && item.fix_sql.is_none()
                             }
@@ -272,6 +279,6 @@ fn snapshot(server: ServerInfo, workload: culprit_mssql::scan_workload::Workload
     let mut fields = pair.base().fields().clone();
     let mut native = pair.native().clone();
     fields.workload = native.record_mssql_workload(Some(workload)).unwrap();
-    let base = culprit_core::SnapshotBase::assemble(fields, Default::default()).unwrap();
+    let base = culprit_model::SnapshotBase::assemble(fields, Default::default()).unwrap();
     Box::new(culprit_core::Snapshot::from_parts(base, native).unwrap().into_draft().unwrap())
 }

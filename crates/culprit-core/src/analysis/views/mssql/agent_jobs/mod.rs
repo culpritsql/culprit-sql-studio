@@ -1,11 +1,15 @@
 use crate::analysis::views::jobs::executions::{JobsReadDescriptor, reference};
 use crate::analysis::views::jobs::{invalid, outcome};
 use crate::{
-    JobAcquisitionReference, JobEntry, JobEntryKind, JobExecution, JobExecutionDiagnostics, JobExecutionIdentity,
-    JobExecutionLabel, JobExecutionLabelOrigin, JobExecutionPlacement, JobExecutionProjection, JobExecutionStatus,
-    JobExecutionTime, JobsReport, MAX_JOB_EXECUTION_ENTRIES, telemetry::*,
+    JobEntry, JobEntryKind, JobExecution, JobExecutionDiagnostics, JobExecutionIdentity, JobExecutionProjection,
+    JobExecutionTime, JobsReport, telemetry::*,
+};
+use culprit_model::{
+    JobExecutionLabel, JobExecutionLabelOrigin, JobExecutionStatus,
+    reports::jobs::{JobAcquisitionReference, JobExecutionPlacement, MAX_JOB_EXECUTION_ENTRIES},
 };
 use culprit_model::{Result, locate_error};
+use culprit_mssql::agent_jobs::{JOBS as MSSQL_AGENT_JOBS_SOURCE, MssqlAgentObject};
 use std::collections::BTreeMap;
 
 pub(crate) mod agent;
@@ -41,8 +45,8 @@ impl crate::analysis::views::jobs::NativeSchedule for MssqlAgentJobsSnapshot {
         read_complete: bool,
         maximum: usize,
         executions: JobExecutionProjection,
-        _engine: crate::EngineAccess,
-        _roster: &crate::Roster,
+        _engine: culprit_model::engine_access::EngineAccess,
+        _roster: &culprit_model::Roster,
     ) -> Result<JobsReport> {
         agent::explain(self, read_complete, maximum, executions)
     }

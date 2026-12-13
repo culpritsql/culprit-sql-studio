@@ -1,6 +1,6 @@
 //! Bind the owner's configuration reading to the common Settings envelope.
 use super::{NativeSettingsFormat, SettingDefaultSource, SettingNature, SettingObservation};
-use crate::{MeasurementScope, Setting};
+use culprit_model::{MeasurementScope, catalog::Setting};
 use culprit_mysql_knowledge::{
     reads::Flavor,
     settings::{self, DefaultProvenance, GlobalVariableFields, GlobalVariableReading},

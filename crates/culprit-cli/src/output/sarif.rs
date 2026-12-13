@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 
-use culprit_core::{Drift, DriftKind, DriftPresence, Finding, Severity};
+use culprit_core::{Drift, DriftKind, DriftPresence, Finding};
+use culprit_model::Severity;
 use serde_json::{Value, json};
 
 pub(crate) fn findings_sarif(
@@ -8,7 +9,7 @@ pub(crate) fn findings_sarif(
     findings: &[&Finding],
     sql_text: Option<&str>,
     file_uri: Option<&str>,
-) -> culprit_core::Result<Value> {
+) -> culprit_model::error::Result<Value> {
     let owned: Vec<Finding> = findings.iter().map(|f| (*f).clone()).collect();
     let batch = [(file_uri, sql_text, owned.as_slice())];
     findings_sarif_batches(target, &batch)
@@ -17,7 +18,7 @@ pub(crate) fn findings_sarif(
 pub(crate) fn findings_sarif_batches(
     target: culprit_model::AdvicePresentation,
     batches: &[(Option<&str>, Option<&str>, &[Finding])],
-) -> culprit_core::Result<Value> {
+) -> culprit_model::error::Result<Value> {
     let diagnostics = batches.iter().flat_map(|(file_uri, sql_text, findings)| {
         let uri = file_uri.unwrap_or(if sql_text.is_some() { "migration.sql" } else { "database" });
         findings.iter().map(move |finding| Diagnostic {
@@ -40,7 +41,7 @@ pub(super) struct Diagnostic<'a> {
 pub(super) fn diagnostics_sarif<'a>(
     target: culprit_model::AdvicePresentation,
     diagnostics: impl IntoIterator<Item = Diagnostic<'a>>,
-) -> culprit_core::Result<Value> {
+) -> culprit_model::error::Result<Value> {
     let mut rules_by_id: BTreeMap<String, Value> = BTreeMap::new();
     let mut results = Vec::new();
     for Diagnostic { finding: f, rule_id, uri, start_line } in diagnostics {
@@ -54,7 +55,7 @@ pub(super) fn diagnostics_sarif<'a>(
 
         let mut text = format!("{}\n\n{}", f.title, f.summary);
         if let Some(fix) = &f.fix {
-            text.push_str(&format!("\n\n{} {}", culprit_core::t!("cli.fix"), fix.summary));
+            text.push_str(&format!("\n\n{} {}", culprit_model::t!("cli.fix"), fix.summary));
             if let Some(sql) = &fix.sql {
                 let sql = target.present_suggested(sql)?;
                 text.push_str(&format!("\n```sql\n{sql}\n```"));
@@ -78,7 +79,10 @@ pub(super) fn diagnostics_sarif<'a>(
     Ok(sarif_envelope(rules_by_id.into_values().collect(), results))
 }
 
-pub(crate) fn drift_sarif(drift: &Drift, policy: culprit_model::AdvicePresentation) -> culprit_core::Result<Value> {
+pub(crate) fn drift_sarif(
+    drift: &Drift,
+    policy: culprit_model::AdvicePresentation,
+) -> culprit_model::error::Result<Value> {
     let mut rules_by_id: BTreeMap<String, Value> = BTreeMap::new();
     let mut results = Vec::with_capacity(drift.items.len());
     let uri = format!("{}-vs-{}", drift.a.connection, drift.b.connection);
@@ -99,7 +103,7 @@ pub(crate) fn drift_sarif(drift: &Drift, policy: culprit_model::AdvicePresentati
         rules_by_id.entry(rule_id.clone()).or_insert_with(|| {
             json!({
                 "id": rule_id,
-                "shortDescription": { "text": culprit_core::t!("cli.sarif.drift", kind = kind_slug) },
+                "shortDescription": { "text": culprit_model::t!("cli.sarif.drift", kind = kind_slug) },
                 "defaultConfiguration": { "level": level }
             })
         });
@@ -107,7 +111,10 @@ pub(crate) fn drift_sarif(drift: &Drift, policy: culprit_model::AdvicePresentati
         let mut text = item.title.clone();
         if let (Some(sql), Some(target)) = (&item.sql, &item.sql_for) {
             let sql = policy.present_suggested(sql)?;
-            text.push_str(&format!("\n\n{}\n```sql\n{sql}\n```", culprit_core::t!("cli.sarif.align", target = target)));
+            text.push_str(&format!(
+                "\n\n{}\n```sql\n{sql}\n```",
+                culprit_model::t!("cli.sarif.align", target = target)
+            ));
         }
         results.push(json!({
             "ruleId": rule_id,

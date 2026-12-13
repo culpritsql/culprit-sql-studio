@@ -3,8 +3,13 @@
 use std::path::PathBuf;
 
 use clap::Args;
-use culprit_core::{BlockNode, Deadlock, DeadlockReport, Error, LiveState, Result, format, t};
+use culprit_core::{BlockNode, LiveState};
 use culprit_model::disclosure::SqlDisclosure;
+use culprit_model::{
+    deadlock::{Deadlock, DeadlockReport},
+    error::{Error, Result},
+    format, t,
+};
 use culprit_workspace::{Workspace, presentation::statement::bounded_template};
 use serde_json::{Value, json};
 
@@ -28,23 +33,24 @@ pub fn parse_since(text: &str) -> Result<f64> {
 
     let hidden = culprit_model::REDACTED_PLACEHOLDER;
     culprit_workspace::window::parse_since_hours(text).map_err(|error| match error {
-        SinceParseError::Unreadable(_) => {
+        SinceParseError::Unreadable => {
             Error::invalid(t!("cli.since.unreadable", text = hidden)).with_hint(t!("cli.since.hint"))
         }
-        SinceParseError::UnknownUnit(_) => {
+        SinceParseError::UnknownUnit => {
             Error::invalid(t!("cli.since.unit", unit = hidden)).with_hint(t!("cli.since.hint"))
         }
         SinceParseError::NotPositive => Error::invalid(t!("cli.since.positive")),
-        SinceParseError::TooLong(_) => {
+        SinceParseError::TooLong => {
             Error::invalid(t!("model.window_input.too_long", text = hidden)).with_hint(t!("cli.since.hint"))
         }
     })
 }
 
 pub async fn blocking(ws: &Workspace, connection: &str, out: &Out) -> Result<u8> {
-    let live = ws.live(connection).await?;
+    let prepared = ws.execution().live(connection).await?;
+    let live = prepared.view();
     if out.format() == Format::Json {
-        out.value(&blocking_json(&live));
+        out.value(&blocking_json(live));
         return Ok(0);
     }
     let Some(blocking) = live.blocking.as_ref().filter(|b| !b.chains.is_empty()) else {
@@ -55,11 +61,11 @@ pub async fn blocking(ws: &Workspace, connection: &str, out: &Out) -> Result<u8>
             }
             return Ok(0);
         }
-        let active = live.sessions.iter().filter(|s| s.state != "idle").count();
+        let active = prepared.active_session_count();
         println!("{}", t!("cli.blocking.none", n = active, count = active.to_string()));
         return Ok(0);
     };
-    let policy = SqlDisclosure::redacted(ws.roster().require(&ws.connection(connection)?.engine)?);
+    let policy = SqlDisclosure::redacted(prepared.engine());
     for chain in &blocking.chains {
         println!("{}", out.bold(&chain.headline));
         print_node(&chain.tree, out, policy, 0);
@@ -98,8 +104,7 @@ fn node_line(node: &BlockNode, out: &Out, policy: SqlDisclosure, depth: usize) -
             format!("{user}{host}{app}")
         })
         .unwrap_or_default();
-    let maintenance =
-        s.and_then(|s| s.maintenance).map(culprit_core::maintenance::MaintenanceKind::label).unwrap_or_default();
+    let maintenance = s.and_then(|s| s.maintenance).map(culprit_model::MaintenanceKind::label).unwrap_or_default();
     let sql = single_line(s.and_then(|s| s.sql.as_deref()), policy, BLOCKING_SQL_CHARS);
     let detail = [state, lock, who, maintenance].into_iter().filter(|p| !p.is_empty()).collect::<Vec<_>>().join(" · ");
     format!("{prefix}{}  {}  {}", out.bold(&node.session), detail, out.dim(&sql))
@@ -132,8 +137,8 @@ pub async fn deadlocks(ws: &Workspace, args: DeadlocksArgs, out: &Out) -> Result
             )
         }
         (None, Some(connection)) => {
-            let report = ws.deadlocks(connection, parse_since(&args.since)?).await?;
-            let engine = ws.roster().require(&ws.connection(connection)?.engine)?;
+            let report = ws.execution().deadlocks(connection, parse_since(&args.since)?).await?;
+            let engine = ws.roster().require(&ws.connections().get(connection)?.engine)?;
             (report, SqlDisclosure::redacted(engine))
         }
         (None, None) => return Err(Error::invalid(t!("cli.deadlocks.name_one"))),
@@ -214,7 +219,7 @@ fn print_deadlock(
     d: &Deadlock,
     out: &Out,
     policy: SqlDisclosure,
-    fixes: Vec<(&culprit_core::deadlock::DeadlockFix, Option<String>)>,
+    fixes: Vec<(&culprit_model::deadlock::DeadlockFix, Option<String>)>,
 ) {
     let when = d.at.as_deref().map(|t| format!("{} ", t.replace('T', " ").trim_end_matches('Z'))).unwrap_or_default();
     println!("{}{}", out.dim(&when), out.bold(&d.headline));
@@ -247,10 +252,16 @@ fn print_deadlock(
 
 #[cfg(test)]
 mod tests {
+    use culprit_model::{
+        deadlock::{Deadlock, DeadlockReport},
+        t,
+    };
+
     use super::*;
 
     fn test_policy() -> SqlDisclosure {
-        let engine = culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::POSTGRES).unwrap();
+        let engine =
+            culprit_portable_roster::builtin_roster().require(&culprit_portable_roster::engine_ids::POSTGRES).unwrap();
         SqlDisclosure::redacted(engine)
     }
 
@@ -265,7 +276,7 @@ mod tests {
 
     #[test]
     fn shared_and_unknown_summaries_count_returned_graphs_without_claiming_database_absence() {
-        for scope in [None, Some(culprit_core::MeasurementScope::Server)] {
+        for scope in [None, Some(culprit_model::MeasurementScope::Server)] {
             let mut report = DeadlockReport {
                 scope,
                 source: "pg_stat_database".into(),
@@ -283,7 +294,7 @@ mod tests {
     #[test]
     fn a_native_database_counter_without_graphs_is_not_reported_as_no_deadlocks() {
         let mut report = DeadlockReport {
-            scope: Some(culprit_core::MeasurementScope::Database),
+            scope: Some(culprit_model::MeasurementScope::Database),
             counted: Some(72.0),
             since_hours: 24.0,
             ..Default::default()
@@ -296,12 +307,15 @@ mod tests {
     }
 
     fn blocking_live(unqualified: &[String]) -> LiveState {
-        let sessions: Vec<culprit_core::Session> = serde_json::from_value(json!([
+        let sessions: Vec<culprit_protocol::Session> = serde_json::from_value(json!([
             {"id":"20","state":"active","sql":"SELECT original_head","application":"original-owner-program","user":"original-owner-login","host":"original-owner-host"},
             {"id":"10","state":"active","blocked_by":"20","waiting_on_lock":true,"sql":"SELECT waiting_request","wait_ms":5000.0}
         ])).unwrap();
         let blocking = culprit_core::blocking::analyze_in(
-            culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::POSTGRES).unwrap().spec(),
+            culprit_portable_roster::builtin_roster()
+                .require(&culprit_portable_roster::engine_ids::POSTGRES)
+                .unwrap()
+                .spec(),
             &sessions,
             &[],
             unqualified,

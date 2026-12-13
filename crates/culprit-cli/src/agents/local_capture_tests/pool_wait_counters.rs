@@ -1,6 +1,6 @@
 use super::*;
-use culprit_core::evidence::test_support::PoolWaitCounterCase;
-use culprit_core::evidence::test_support::pool_wait_counter_evidence;
+use culprit_workspace::fixture_admission::cases::PoolWaitCounterCase;
+use culprit_workspace::fixture_admission::recorded::pool_wait_counter_evidence;
 #[tokio::test]
 async fn actual_mcp_startup_pool_wait_analysis_uses_original_references_and_never_constructs_native_sources() {
     for case in PoolWaitCounterCase::ALL {
@@ -42,7 +42,7 @@ async fn actual_mcp_startup_pool_wait_analysis_uses_original_references_and_neve
                 | PoolWaitCounterCase::Denied
         ) {
             assert_eq!(report["sources"][0]["state"], "unavailable");
-            assert_ne!(report["summary"], culprit_core::t!("view.wait_counters.summary.empty"));
+            assert_ne!(report["summary"], culprit_model::t!("view.wait_counters.summary.empty"));
         }
         for private in [
             "qualifiers",

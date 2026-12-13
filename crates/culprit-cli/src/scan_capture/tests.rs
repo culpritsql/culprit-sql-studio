@@ -1,17 +1,21 @@
 //! This is a local ownership/integration proof over controlled native-shaped facts, not native cost qualification.
+
+use culprit_model::{error::Result, error_detail::DeliveryProblem, limits::OperationGuard};
 mod change_capture;
 mod hyperscale_log_components;
 mod numa_nodes;
 mod tempdb_metadata_memory;
 use super::*;
 use clap::Parser;
-use culprit_core::evidence::test_support::MemoryClerkCase;
-use culprit_core::evidence::test_support::memory_clerk_evidence;
-use culprit_core::{
-    AuthKind, ExplainMode, LiveState, Plan, Provider, ServerInfo, SnapshotDraft as Snapshot, SnapshotOptions,
-    telemetry::{CollectionStop, SourceShutdown},
+use culprit_core::{LiveState, Provider, SnapshotDraft as Snapshot};
+use culprit_model::{
+    AuthKind, ServerInfo, error_detail::CollectionStop, interactive::ExplainMode, snapshot_options::SnapshotOptions,
 };
+use culprit_portable_roster::BuiltinPlan as Plan;
+use culprit_protocol::SourceShutdown;
 use culprit_workspace::collector::analytical::test_support::LocalCaptureFixture;
+use culprit_workspace::fixture_admission::cases::MemoryClerkCase;
+use culprit_workspace::fixture_admission::recorded::memory_clerk_evidence;
 use culprit_workspace::{LocalCaptureIdTask, LocalCapturedAnalysis, NewConnection, ProviderRegistration};
 use std::sync::{
     Arc, Mutex,
@@ -50,7 +54,7 @@ fn attaching_originals_requires_both_explicit_flags_and_preserves_independent_sc
     .unwrap();
     assert_eq!(parsed.captured.evidence_outbox, Some(PathBuf::from("outbox")));
     assert_eq!(parsed.captured.memory_clerks_capture.as_deref(), Some("observation"));
-    assert_eq!(parsed.snapshot_options().window_minutes, 360);
+    assert_eq!(parsed.snapshot_options().window_in_minutes(), 360);
     assert_eq!(parsed.snapshot_options().top_queries, 12);
     assert_eq!(parsed.snapshot_options().plans, 3);
     assert_eq!(parsed.query_log, Some(PathBuf::from("framework.jsonl")));
@@ -77,8 +81,8 @@ impl Drop for PendingSnapshot {
 struct ScanProvider(Arc<AtomicUsize>, Option<Arc<PendingScan>>, Option<&'static str>);
 #[async_trait::async_trait]
 impl Provider for ScanProvider {
-    fn engine(&self) -> culprit_core::ResolvedEngine {
-        culprit_portable_roster::builtin_roster().require(&(culprit_core::engine_ids::MSSQL)).unwrap()
+    fn engine(&self) -> culprit_model::ResolvedEngine {
+        culprit_portable_roster::builtin_roster().require(&(culprit_portable_roster::engine_ids::MSSQL)).unwrap()
     }
     fn source_shutdown(&self) -> SourceShutdown {
         SourceShutdown::Quiescent
@@ -110,7 +114,7 @@ impl Provider for ScanProvider {
     async fn live(&self) -> Result<LiveState> {
         panic!("no activity acquisition")
     }
-    async fn run(&self, _: &str, _: usize) -> Result<culprit_core::ResultSet> {
+    async fn run(&self, _: &str, _: usize) -> Result<culprit_model::interactive::ResultSet> {
         panic!("no application execution")
     }
 }
@@ -140,9 +144,9 @@ fn workspace_with_incarnation(
     )
     .unwrap()
     .with_provider(
-        culprit_core::engine_ids::MSSQL,
+        culprit_portable_roster::engine_ids::MSSQL,
         ProviderRegistration::new(
-            culprit_core::engine_ids::MSSQL,
+            culprit_portable_roster::engine_ids::MSSQL,
             Arc::new(move |_, _context| {
                 if let Some(pending) = &pending {
                     pending.factories.fetch_add(1, Ordering::SeqCst);
@@ -156,10 +160,11 @@ fn workspace_with_incarnation(
     )
     .unwrap();
     workspace
-        .add_connection(NewConnection {
+        .connections()
+        .add(NewConnection {
             name: "local-evidence".into(),
             input: "Server=fixture.invalid;Database=fixture".into(),
-            engine: Some(culprit_core::engine_ids::MSSQL),
+            engine: Some(culprit_portable_roster::engine_ids::MSSQL),
             auth: Some(AuthKind::PASSWORD),
             ..Default::default()
         })
@@ -187,7 +192,7 @@ async fn actual_cli_scan_attachment_saves_original_shared_capture_for_offline_de
     .unwrap();
     let report = observed_scan(&workspace, &parsed).await.unwrap();
     assert_eq!(calls.load(Ordering::SeqCst), 1);
-    assert_eq!(report.snapshot.options.as_ref().unwrap().window_minutes, 360);
+    assert_eq!(report.snapshot.options.as_ref().unwrap().window_in_minutes(), 360);
     assert_eq!(report.snapshot.options.as_ref().unwrap().plans, 0);
     let original = culprit_core::facts::mssql::memory_clerks(&report.snapshot).unwrap();
     assert_eq!(original.description, source);
@@ -204,15 +209,15 @@ async fn actual_cli_scan_attachment_saves_original_shared_capture_for_offline_de
             .as_deref(),
         Some("9007199254740993")
     );
-    let path = workspace.connection_reports_dir("local-evidence").join(format!("{}.json", report.snapshot.id));
+    let path = workspace.reports().directory("local-evidence").unwrap().join(format!("{}.json", report.snapshot.id));
     let no_source = Workspace::open_in(
         fixture.directory.parent().unwrap().join("offline-workspace"),
         std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
     )
     .with_provider(
-        culprit_core::engine_ids::MSSQL,
+        culprit_portable_roster::engine_ids::MSSQL,
         ProviderRegistration::new(
-            culprit_core::engine_ids::MSSQL,
+            culprit_portable_roster::engine_ids::MSSQL,
             Arc::new(|_, _context| panic!("saved report reanalysis must not construct a provider")),
             culprit_workspace::ProviderConstructionPolicy::DeferredNativeWork,
             vec![],
@@ -220,7 +225,7 @@ async fn actual_cli_scan_attachment_saves_original_shared_capture_for_offline_de
         .unwrap(),
     )
     .unwrap();
-    let reopened = no_source.analyze_file(&path).unwrap();
+    let reopened = no_source.reports().analyze_file(&path).unwrap();
     assert_eq!(culprit_core::facts::mssql::memory_clerks(&reopened.snapshot), Some(original));
     assert_eq!(
         serde_json::to_value(reopened.sections.memory_clerks()).unwrap(),
@@ -247,7 +252,7 @@ async fn a_corrupt_local_capture_refuses_the_cli_action_before_the_normal_scan()
     .unwrap();
     assert!(observed_scan(&workspace, &parsed).await.is_err());
     assert_eq!(calls.load(Ordering::SeqCst), 0);
-    assert!(workspace.report_history("local-evidence").unwrap().is_empty());
+    assert!(workspace.reports().history("local-evidence").unwrap().is_empty());
 }
 
 struct AwaitedReader {
@@ -343,7 +348,7 @@ async fn simultaneous_local_success_and_cancellation_cannot_enter_the_scan_facto
     .unwrap_err();
     assert_eq!(CollectionStop::from_error(&error), CollectionStop::Cancelled);
     assert_eq!(pending.factories.load(Ordering::SeqCst), 0);
-    assert!(workspace.report_history("local-evidence").unwrap().is_empty());
+    assert!(workspace.reports().history("local-evidence").unwrap().is_empty());
 }
 
 #[tokio::test]
@@ -443,7 +448,7 @@ async fn one_signal_owner_retires_the_same_pending_scan_and_keeps_durable_native
         .is_err()
     );
     assert_eq!(pending.factories.load(Ordering::SeqCst), 1, "retirement must not authorize replacement native work");
-    assert!(workspace.report_history("local-evidence").unwrap().is_empty());
+    assert!(workspace.reports().history("local-evidence").unwrap().is_empty());
 }
 
 #[tokio::test]
@@ -467,7 +472,7 @@ async fn a_signal_delivery_error_does_not_replace_the_original_unconfirmed_reade
             cancellation.cancelled().await;
             Err::<(), _>(CollectionStop::CancellationUnconfirmed.error())
         },
-        async { Err(culprit_core::Error::internal("controlled signal delivery failure")) },
+        async { Err(culprit_model::error::Error::internal("controlled signal delivery failure")) },
     )
     .await
     .unwrap_err();
@@ -513,10 +518,10 @@ async fn attaching_a_local_original_never_scans_a_replacement_alias() {
         fn analyze<'a>(&'a self, request: LocalCaptureByIdRequest<'a>) -> LocalCaptureIdTask<'a> {
             Box::pin(async move {
                 let selected = self.reader.analyze(request).await?;
-                self.workspace.replace_connection_in(NewConnection {
+                self.workspace.connections().replace(NewConnection {
                     name: "local-evidence".into(),
                     input: "mssql://reader@replacement.example.test/orders".into(),
-                    engine: Some(culprit_core::engine_ids::MSSQL),
+                    engine: Some(culprit_portable_roster::engine_ids::MSSQL),
                     auth: Some(AuthKind::PASSWORD),
                     ..Default::default()
                 })?;
@@ -548,7 +553,7 @@ async fn attaching_a_local_original_never_scans_a_replacement_alias() {
     .await;
     assert!(result.is_err());
     assert_eq!(starts.load(Ordering::SeqCst), 0);
-    assert!(workspace.report_history("local-evidence").unwrap().is_empty());
+    assert!(workspace.reports().history("local-evidence").unwrap().is_empty());
 }
 
 #[tokio::test]
@@ -557,7 +562,7 @@ async fn a_renamed_saved_id_keeps_historical_access_but_requires_a_new_capture_f
     let calls = Arc::new(AtomicUsize::new(0));
     let (_home, workspace) = workspace(calls.clone(), None);
     let fixture = snapshot_on(&workspace, source, rows).await;
-    workspace.rename_connection("local-evidence", "renamed").unwrap();
+    workspace.connections().rename("local-evidence", "renamed").unwrap();
     let mut renamed = args(&[]).unwrap();
     renamed.connection = "renamed".into();
     let reader = OutboxLocalCaptureReader::delivery(
@@ -581,7 +586,7 @@ async fn a_renamed_saved_id_keeps_historical_access_but_requires_a_new_capture_f
     let error = observe(&workspace, async |operation| route.attach(&options, None, historical, operation).await)
         .await
         .unwrap_err();
-    assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::InvalidContract)));
+    assert_eq!(error.detail, Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::InvalidContract)));
 
     let result = observed_captured_scan(
         &workspace,
@@ -593,7 +598,7 @@ async fn a_renamed_saved_id_keeps_historical_access_but_requires_a_new_capture_f
     .await;
     assert!(result.is_err());
     assert_eq!(calls.load(Ordering::SeqCst), 0);
-    assert!(workspace.report_history("renamed").unwrap().is_empty());
+    assert!(workspace.reports().history("renamed").unwrap().is_empty());
 }
 
 #[tokio::test]
@@ -604,10 +609,11 @@ async fn a_local_original_cannot_be_attached_under_another_saved_id() {
     let (_home, workspace) = workspace(starts.clone(), Some(pending.clone()));
     let fixture = snapshot_on(&workspace, source, rows).await;
     workspace
-        .add_connection_in(NewConnection {
+        .connections()
+        .add(NewConnection {
             name: "other".into(),
             input: "Server=fixture.invalid;Database=fixture".into(),
-            engine: Some(culprit_core::engine_ids::MSSQL),
+            engine: Some(culprit_portable_roster::engine_ids::MSSQL),
             auth: Some(AuthKind::PASSWORD),
             ..Default::default()
         })
@@ -621,7 +627,7 @@ async fn a_local_original_cannot_be_attached_under_another_saved_id() {
         _ = pending.started.notified() => panic!("a foreign original reached a native scan"),
         result = tokio::time::timeout(std::time::Duration::from_secs(60), attached) => result.unwrap().unwrap_err(),
     };
-    assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::InvalidContract)));
+    assert_eq!(error.detail, Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::InvalidContract)));
     assert_eq!(starts.load(Ordering::SeqCst), 0);
     assert_eq!(pending.factories.load(Ordering::SeqCst), 0);
 }
@@ -642,7 +648,7 @@ async fn an_original_for_another_section_cannot_reach_the_same_saved_routes_scan
         _ = pending.started.notified() => panic!("a different attachment reached the scan"),
         result = attached => result.unwrap_err(),
     };
-    assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::InvalidContract)));
+    assert_eq!(error.detail, Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::InvalidContract)));
     assert_eq!(starts.load(Ordering::SeqCst), 0);
     assert_eq!(pending.factories.load(Ordering::SeqCst), 0);
 }

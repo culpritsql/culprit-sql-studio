@@ -1,16 +1,24 @@
 use super::{
-    ActivityKey, ActivityScopeBasis, CurrentRequestWorkEntry, CurrentRequestWorkProfile, CurrentRequestWorkSnapshot,
-    DefinitionPayload, FocusedRequestBinding, FocusedRequestMembership, FocusedRequestResult, MysqlCurrentRequestWork,
-    MysqlCurrentRequestWorkObservation, MysqlStageEvent, MysqlStageObservation, MysqlStageUnavailable,
-    NativeActivityIdentity, NativeIdentity, NativeReadContext, PayloadUnavailable, SharedResourceIdentity,
-    SharedResourceKind, SourcePartition, StateSourceCoverage, bind_mysql_request_work, explain, t,
+    CurrentRequestWorkEntry, CurrentRequestWorkProfile, CurrentRequestWorkSnapshot, FocusedRequestResult,
+    bind_mysql_request_work, explain, t,
 };
-use crate::format;
+use culprit_model::format;
+use culprit_model::{
+    ActivityKey, ActivityScopeBasis, NativeActivityIdentity,
+    coverage::StateSourceCoverage,
+    identity::{
+        FocusedRequestBinding, FocusedRequestMembership, NativeIdentity, SharedResourceIdentity, SharedResourceKind,
+    },
+    plan::{DefinitionPayload, PayloadUnavailable},
+};
+use culprit_mysql_knowledge::request_work::{
+    MysqlCurrentRequestWork, MysqlCurrentRequestWorkObservation, MysqlStageEvent, MysqlStageObservation,
+    MysqlStageUnavailable,
+};
+use culprit_protocol::{NativeReadContext, SourcePartition};
 mod mssql;
-use crate::{
-    SourceState,
-    facts::{EngineFact, MysqlFact},
-};
+use crate::facts::{EngineFact, MysqlFact};
+use culprit_model::coverage::SourceState;
 use culprit_model::{DatabaseIdentity, ErrorCode, Metric, Unit};
 
 fn mysql_obs(row: &crate::Observation) -> &MysqlCurrentRequestWorkObservation {
@@ -48,10 +56,10 @@ fn snapshot() -> CurrentRequestWorkSnapshot {
         scope: ActivityScopeBasis::RequestDatabase,
         statement_identity,
         statement: {
-            let engine_id = crate::engine_ids::MYSQL;
+            let engine_id = culprit_portable_roster::engine_ids::MYSQL;
             let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
             let owner = roster.require(&engine_id).unwrap();
-            crate::telemetry::DefinitionPayload::sql_with_grammar(
+            culprit_model::plan::DefinitionPayload::sql_with_grammar(
                 "SELECT id FROM orders WHERE id=9264",
                 owner.grammar(),
             )
@@ -85,10 +93,17 @@ fn snapshot() -> CurrentRequestWorkSnapshot {
         profile: CurrentRequestWorkProfile::MysqlStatementEvent,
         source: "mysql-current-request-work".into(),
         context: NativeReadContext {
-            target: DatabaseIdentity::server(crate::engine_ids::MYSQL, "shop", "fixture.invalid", 3306, None).into(),
+            target: DatabaseIdentity::server(
+                culprit_portable_roster::engine_ids::MYSQL,
+                "shop",
+                "fixture.invalid",
+                3306,
+                None,
+            )
+            .into(),
             partition: SourcePartition::InstanceLocal {
                 member: Some(SharedResourceIdentity {
-                    engine: crate::engine_ids::MYSQL,
+                    engine: culprit_portable_roster::engine_ids::MYSQL,
                     kind: SharedResourceKind::Instance,
                     namespace: NativeIdentity::new("native-instance-namespace"),
                     native: NativeIdentity::new("native-instance"),
@@ -134,7 +149,7 @@ fn native_event_counters_and_stage_estimates_remain_exact_without_a_percent_or_m
     assert_eq!(entry.actor, expected.actor);
     assert_eq!(entry.statement_identity, expected.statement_identity);
     assert_eq!(entry.statement, expected.statement);
-    assert!(report.limitations.contains(&t!("view.current_request_work.limit.stage")));
+    assert!(report.limitations.iter().any(|text| text.as_str() == t!("view.current_request_work.limit.stage")));
     assert!(entry.explanation.contains(&t!("view.current_request_work.stage.untimed")));
     let json = serde_json::to_value(&report).unwrap();
     for field in ["native", "percent", "spill_bytes", "spill_ms", "memory_limit", "cause", "completed_at"] {
@@ -219,7 +234,7 @@ fn missing_rows_preserve_original_native_membership_and_counts_without_a_fake_ze
     assert_eq!(report.membership, FocusedRequestMembership::Observed);
     assert_eq!(report.summary, t!("view.current_request_work.summary.read_gap"));
     assert!(report.entries.is_empty());
-    assert!(report.limitations.contains(&t!("view.current_request_work.limit.read")));
+    assert!(report.limitations.iter().any(|text| text.as_str() == t!("view.current_request_work.limit.read")));
     assert!(explain(&input, true).is_err());
     input.coverage = StateSourceCoverage::observed(input.source.clone(), 0, false);
     input.result.membership = FocusedRequestMembership::NotObserved;
@@ -247,7 +262,7 @@ fn schema_context_zero_examined_and_unavailable_sql_keep_their_limits() {
         t!("view.current_request_work.limit.rows_examined"),
         t!("view.current_request_work.limit.statement"),
     ] {
-        assert!(report.limitations.contains(&message));
+        assert!(report.limitations.iter().any(|text| text.as_str() == message));
     }
     assert!(matches!(
         report.entries[0].statement,
@@ -282,7 +297,7 @@ fn unknown_native_member_keeps_positive_partial_work_without_cross_read_authorit
     let report = explain(&input, true).unwrap();
     assert_eq!(report.entries.len(), 1);
     assert_eq!(report.source_state, SourceState::Partial);
-    assert!(report.limitations.contains(&t!("view.current_request_work.limit.current_scope")));
+    assert!(report.limitations.iter().any(|text| text.as_str() == t!("view.current_request_work.limit.current_scope")));
 }
 
 #[test]
@@ -305,7 +320,7 @@ fn zero_stage_timer_and_unavailable_work_units_do_not_become_an_untimed_or_compl
     assert!(metric(entry, "view.current_request_work.metric.stage_work_completed").is_none());
     assert!(metric(entry, "view.current_request_work.metric.stage_work_estimated").is_none());
     assert!(!entry.explanation.contains(&t!("view.current_request_work.stage.untimed")));
-    assert!(report.limitations.contains(&t!("view.current_request_work.limit.stage")));
+    assert!(report.limitations.iter().any(|text| text.as_str() == t!("view.current_request_work.limit.stage")));
 }
 
 mod postgres;

@@ -1,8 +1,12 @@
 //! Reopen sealed SQL Server pool state over the native-shaped script. The fixture establishes no native cost qualification.
+
 use super::scripted;
 use crate::collector::outbox::{CompletedCaptureBudget, Outbox};
-use culprit_core::{SourceState, TelemetryProvider, telemetry::*};
+use culprit_core::{TelemetryProvider, telemetry::*};
+use culprit_model::coverage::SourceState;
+use culprit_model::error_detail::{CollectionStop, OutboxProblem};
 use culprit_mssql_provider::native_test_support::pool_operational_fixture;
+use culprit_protocol::{CollectionStatus, SourceShutdown};
 use culprit_read::cancellation::CollectionCancellation;
 
 const SAVED_ID: &str = "pool-anchor";
@@ -15,7 +19,8 @@ async fn capture_source(total: u32, shutdown: SourceShutdown) -> (tempfile::Temp
         selection: CollectionSelection::plain_snapshot(SnapshotDataset::Operational),
         budget,
     };
-    let source = super::MssqlBinding(native).telemetry_source(&request).unwrap();
+    let source =
+        super::MssqlBinding(native).telemetry_source(culprit_core::TelemetryRequest::Ordinary(&request)).unwrap();
     let (directory, outbox, manifest, _) = scripted::capture(SAVED_ID, request, source).await;
     (directory, outbox, manifest)
 }
@@ -67,10 +72,15 @@ async fn one_pool_original_reopens_to_eof_and_feeds_existing_scan_views_without_
         coverage,
         &rows,
         true,
-        culprit_core::EngineAccess::admitted(roster.require(&culprit_core::engine_ids::MSSQL).unwrap()),
+        culprit_model::engine_access::EngineAccess::admitted(
+            roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap(),
+        ),
     )
     .unwrap();
-    assert_eq!(counters.population, culprit_core::PerformanceCounterPopulation::SharedPool);
+    assert_eq!(
+        counters.population,
+        culprit_mssql_portable::reports::performance::PerformanceCounterPopulation::SharedPool
+    );
     assert!(!counters.entries.is_empty());
     let schedulers = culprit_core::analysis::instance_resources::explain_captured(&original).unwrap();
     assert_eq!(schedulers.schedulers.unwrap().entries.len(), 1);
@@ -147,11 +157,12 @@ async fn unconfirmed_native_shutdown_keeps_failed_bytes_sealed_and_never_publish
         .await
         .err()
         .unwrap();
-    assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Outbox(OutboxProblem::SourceUnconfirmed)));
+    assert_eq!(error.detail, Some(culprit_model::error::ErrorDetail::Outbox(OutboxProblem::SourceUnconfirmed)));
 }
 
 fn empty_scan() -> culprit_core::SnapshotDraft {
-    use culprit_core::{Environment, SNAPSHOT_FORMAT, ServerInfo, SnapshotDraft as Snapshot};
+    use culprit_core::{SNAPSHOT_FORMAT, SnapshotDraft as Snapshot};
+    use culprit_model::{Environment, ServerInfo};
     Snapshot {
         observations: Vec::new(),
         suspect_pages: None,
@@ -162,7 +173,7 @@ fn empty_scan() -> culprit_core::SnapshotDraft {
         taken_at: "2020-01-01T07:00:00Z".into(),
         duration_ms: 0.0,
         server: ServerInfo {
-            engine: culprit_core::engine_ids::MSSQL,
+            engine: culprit_portable_roster::engine_ids::MSSQL,
             product: "scripted".into(),
             version: "16".into(),
             edition: None,

@@ -1,5 +1,8 @@
 use super::*;
+use culprit_model::{error::Result, identity::SharedResourceKind};
+use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_provider::native_test_support::OwnedSourceFixture;
+use culprit_protocol::{CollectionBudget, CollectionSubject, SourcePartition, SourceShutdown, TelemetryStream};
 #[tokio::test]
 #[ignore = "requires the nonce-owned loopback SQL Server fixture; read-only source lifecycle, not cost qualification"]
 async fn production_memory_source_accepts_the_native_boxed_owner_and_finishes_its_original_capture() {
@@ -16,7 +19,9 @@ async fn production_memory_source_accepts_the_native_boxed_owner_and_finishes_it
             ..Default::default()
         },
     };
-    let mut source = MssqlBinding(fixture.provider()).telemetry_source(&requested).unwrap();
+    let mut source = MssqlBinding(fixture.provider())
+        .telemetry_source(culprit_core::TelemetryRequest::Ordinary(&requested))
+        .unwrap();
     let before = source.query_count();
     let captured: Result<_> = async {
         let description = source.describe().await?;

@@ -1,8 +1,10 @@
 use super::*;
 use culprit_core::telemetry::*;
+use culprit_model::{CaptureIdentity, CaptureRevision, plan::digest, t};
+use culprit_protocol::{DefinitionCoverage, ReferenceCoverage, TelemetryStream};
 
 fn report(missing_body: bool) -> PageServerReadReport {
-    let mut case = culprit_core::evidence::test_support::page_server_read_evidence_cases()
+    let mut case = crate::capture_fixtures::page_server_reads::page_server_read_evidence_cases()
         .into_iter()
         .find(|case| case.name == "native_fragment")
         .unwrap();

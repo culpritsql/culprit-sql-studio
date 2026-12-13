@@ -1,6 +1,20 @@
 use super::super::*;
 use super::fixtures::*;
-use culprit_core::telemetry::CounterUnit;
+use culprit_model::native_counters::CounterUnit;
+use culprit_model::{
+    MeasurementScope,
+    coverage::SourceState,
+    engine_access::EngineAccess,
+    error::{Error, ErrorCode},
+    error_detail::CollectionStop,
+    resources::FileScope,
+    time::{ResetMarker, SourceContinuity},
+};
+use culprit_mssql::resources::space::StoragePopulation;
+use culprit_portable_roster::engine_ids;
+use culprit_protocol::{
+    CollectionBudget, CollectionSubject, CollectionTarget, SourcePartition, SourceShutdown, TelemetryStream,
+};
 
 fn operational_request() -> CollectionRequest {
     CollectionRequest {
@@ -357,7 +371,7 @@ async fn pool_operational_composes_pool_read_performance_and_resource_views() {
         selection: CollectionSelection::plain_snapshot(SnapshotDataset::Operational),
         budget,
     };
-    let mut source = MssqlBinding(driver).telemetry_source(&request).unwrap();
+    let mut source = MssqlBinding(driver).telemetry_source(culprit_core::TelemetryRequest::Ordinary(&request)).unwrap();
     let original = source.describe().await.unwrap();
     let rows = drain_stream(source.as_mut(), TelemetryStream::OperationalSamples).await;
     assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
@@ -387,7 +401,10 @@ async fn pool_operational_composes_pool_read_performance_and_resource_views() {
         EngineAccess::admitted(owner),
     )
     .unwrap();
-    assert_eq!(report.population, culprit_core::PerformanceCounterPopulation::SharedPool);
+    assert_eq!(
+        report.population,
+        culprit_mssql_portable::reports::performance::PerformanceCounterPopulation::SharedPool
+    );
     let resources = culprit_core::analysis::instance_resources::explain_source(&original, &observations, true).unwrap();
     assert_eq!(resources.schedulers.unwrap().entries.len(), 1);
     assert!(resources.groups.is_empty());
@@ -410,7 +427,8 @@ async fn pool_operational_composes_pool_read_performance_and_resource_views() {
         selection: CollectionSelection::plain_snapshot(SnapshotDataset::Operational),
         budget,
     };
-    let mut tight = MssqlBinding(driver).telemetry_source(&tight_req).unwrap();
+    let mut tight =
+        MssqlBinding(driver).telemetry_source(culprit_core::TelemetryRequest::Ordinary(&tight_req)).unwrap();
     tight.describe().await.unwrap();
     drain_stream(tight.as_mut(), TelemetryStream::OperationalSamples).await;
     assert_eq!(CollectionStop::from_error(&tight.finish().await.unwrap_err()), CollectionStop::QueryLimit);

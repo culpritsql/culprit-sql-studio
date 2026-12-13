@@ -1,10 +1,12 @@
 //! Actual CLI intake -> sealed local original -> normal scan -> source-free saved replay for both families.
+
 use super::*;
-use culprit_core::evidence::test_support::CdcCase;
-use culprit_core::evidence::test_support::ChangeFeedCase;
-use culprit_core::evidence::test_support::cdc_evidence;
-use culprit_core::evidence::test_support::change_feed_evidence;
-use culprit_core::telemetry::MssqlChangeCaptureFamily;
+use culprit_model::{error::Result, error_detail::CollectionStop};
+use culprit_mssql_portable::capture::MssqlChangeCaptureFamily;
+use culprit_workspace::fixture_admission::cases::CdcCase;
+use culprit_workspace::fixture_admission::cases::ChangeFeedCase;
+use culprit_workspace::fixture_admission::recorded::cdc_evidence;
+use culprit_workspace::fixture_admission::recorded::change_feed_evidence;
 #[test]
 fn each_native_history_requires_one_explicit_original_and_an_outbox_without_enabling_acquisition() {
     for flag in ["--cdc-capture", "--change-feed-capture"] {
@@ -60,15 +62,16 @@ async fn both_cli_histories_retain_original_scope_sources_and_clocks_through_off
         assert_eq!(read.origin.capture.capture, fixture.manifest.capture);
         assert_eq!(view[0]["context"]["observed_from"], source.observation.snapshot().unwrap().observed_from);
         assert_eq!(view[0]["sources"].as_array().unwrap().len(), 3);
-        let path = workspace.connection_reports_dir("local-evidence").join(format!("{}.json", report.snapshot.id));
+        let path =
+            workspace.reports().directory("local-evidence").unwrap().join(format!("{}.json", report.snapshot.id));
         let offline = Workspace::open_in(
             fixture.directory.parent().unwrap().join("offline"),
             std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
         )
         .with_provider(
-            culprit_core::engine_ids::MSSQL,
+            culprit_portable_roster::engine_ids::MSSQL,
             ProviderRegistration::new(
-                culprit_core::engine_ids::MSSQL,
+                culprit_portable_roster::engine_ids::MSSQL,
                 Arc::new(|_, _context| panic!("saved replay opens no native provider")),
                 culprit_workspace::ProviderConstructionPolicy::DeferredNativeWork,
                 vec![],
@@ -76,7 +79,7 @@ async fn both_cli_histories_retain_original_scope_sources_and_clocks_through_off
             .unwrap(),
         )
         .unwrap();
-        let saved = offline.analyze_file(&path).unwrap();
+        let saved = offline.reports().analyze_file(&path).unwrap();
         let reopened = if flag == "--cdc-capture" {
             serde_json::to_value(saved.sections.cdc()).unwrap()
         } else {
@@ -86,7 +89,7 @@ async fn both_cli_histories_retain_original_scope_sources_and_clocks_through_off
         assert_eq!(calls.load(Ordering::SeqCst), 1);
         let mut compact = serde_json::json!({});
         let policy = culprit_model::disclosure::SqlDisclosure::redacted(
-            culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap(),
+            culprit_portable_roster::builtin_roster().require(&culprit_portable_roster::engine_ids::MSSQL).unwrap(),
         );
         culprit_workspace::presentation::waits::wire::write_prepared(&mut compact, &report.sections, policy);
         let key = if flag == "--cdc-capture" { "cdc" } else { "change_feed" };
@@ -128,7 +131,7 @@ async fn cancelled_history_intake_never_enters_the_normal_scan_factory() {
         .unwrap_err();
         assert_eq!(CollectionStop::from_error(&error), CollectionStop::Cancelled);
         assert_eq!(calls.load(Ordering::SeqCst), 0);
-        assert!(workspace.report_history("local-evidence").unwrap().is_empty());
+        assert!(workspace.reports().history("local-evidence").unwrap().is_empty());
     }
 }
 

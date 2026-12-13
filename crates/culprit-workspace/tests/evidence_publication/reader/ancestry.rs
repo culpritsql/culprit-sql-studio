@@ -1,12 +1,12 @@
 use super::*;
-use culprit_core::{DiagnosticAncestryRole, DiagnosticAncestryTarget};
+use culprit_protocol::{DiagnosticAncestryRole, DiagnosticAncestryTarget};
 #[test]
 fn shared_canonical_history_uses_one_walk_for_temporary_answers_recovery_and_investigation_execution_owners() {
-    let mut cases = test_support::IncidentHistoryCase::ALL
+    let mut cases = crate::capture_fixtures::incident_history::IncidentHistoryCase::ALL
         .iter()
-        .map(|case| test_support::incident_history_evidence(*case))
+        .map(|case| crate::capture_fixtures::incident_history::incident_history_evidence(*case))
         .collect::<Vec<_>>();
-    cases.push(test_support::shared_investigation_evidence());
+    cases.push(crate::capture_fixtures::investigations::shared::shared_investigation_evidence());
     let mut answer = false;
     let mut result = false;
     let mut recovery = false;

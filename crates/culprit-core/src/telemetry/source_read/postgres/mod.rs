@@ -3,12 +3,11 @@ use super::{
     SourceReadPrerequisite, SourceReadQuestion,
 };
 use crate::telemetry::{DiagnosticEpisode, DiagnosticSignal};
-pub use culprit_postgres_knowledge::source_question::PostgresQuestion;
+use culprit_postgres_portable::capture::PostgresQuestion;
 
 mod transaction_metadata;
 mod transaction_metadata_continuation;
 
-pub use transaction_metadata::TransactionMetadataAnswer;
 pub use transaction_metadata_continuation::TransactionMetadataContinuation;
 
 mod answers;

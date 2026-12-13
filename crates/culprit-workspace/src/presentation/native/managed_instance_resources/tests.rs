@@ -1,11 +1,14 @@
 use super::*;
+use crate::capture_fixtures::managed_instance_resources::ManagedInstanceResourceCase;
+use crate::capture_fixtures::managed_instance_resources::managed_instance_resource_case;
 use crate::presentation::waits::wire::managed_instance_resources::value as public_json;
-use culprit_core::evidence::test_support::ManagedInstanceResourceCase;
-use culprit_core::evidence::test_support::managed_instance_resource_case;
+use crate::reports::fixtures::ReportFixture;
 use culprit_model::disclosure::SqlDisclosure;
+use culprit_mssql_portable::reports::managed_instance::ManagedInstanceResourceReport;
 
 fn granted_policy() -> SqlDisclosure {
-    let engine = culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap();
+    let engine =
+        culprit_portable_roster::builtin_roster().require(&culprit_portable_roster::engine_ids::MSSQL).unwrap();
     crate::presentation::waits::wire::granted_policy_for(engine)
 }
 fn report(case: ManagedInstanceResourceCase) -> ManagedInstanceResourceReport {
@@ -33,7 +36,7 @@ fn markdown_scan_fences_the_instance_intervals_and_native_labels() {
     let mut history = report(ManagedInstanceResourceCase::Complete);
     history.intervals[0].fields[0].label = "memory ``` limit".into();
     crate::presentation::native::assert_markdown_scan_section(managed_instance_resources(&history), "````", |scan| {
-        scan.set_managed_instance_resources(Some(Box::new(history)));
+        scan.put_native_fixture(culprit_core::NativeDetail::ManagedInstanceResources(Box::new(history)));
     });
 }
 
@@ -83,8 +86,9 @@ fn terminal_native_labels_and_compact_intervals_are_bounded_escaped_and_leave_or
     assert!(output.contains("\\n"));
     assert!(!output.contains('�'));
     assert_eq!(serde_json::to_value(&report).unwrap(), original);
-    let unavailable =
-        ManagedInstanceResourceReport::unavailable(&culprit_core::message!("view.mi_resources.sharing_withheld"));
+    let unavailable = culprit_mssql::resources::managed_instance::report::unavailable(&culprit_model::message!(
+        "view.mi_resources.sharing_withheld"
+    ));
     let value = public_json(&unavailable, granted_policy());
     assert!(value["native_rows"].is_null());
     assert!(value["recorded_rows"].is_null());

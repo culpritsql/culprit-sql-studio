@@ -1,10 +1,14 @@
 //! Saved Settings keep their original stream and use the common immutable snapshot receipt owner.
-use super::{MSSQL_POOL_SETTING_NAMES, MssqlPoolSettingsMembership, mssql_pool_settings_membership};
-use crate::Error;
-use crate::Result;
+#[cfg(test)]
+export_bindings!(CapturedPoolSettingsRead, RecordedPoolSettingsRead,);
+
+use super::mssql_pool_settings_membership;
 use crate::telemetry::{
     CapturedSnapshotOrigin, CapturedSnapshotPosition, CollectionDescription, SettingObservation, TelemetryRecord,
 };
+use culprit_model::error::Error;
+use culprit_model::error::Result;
+use culprit_mssql::resources::pool::settings::{MSSQL_POOL_SETTING_NAMES, MssqlPoolSettingsMembership};
 use culprit_protocol::{CollectionStop, DiagnosticCaptureRef, DiagnosticEvidenceRef};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -14,28 +18,27 @@ pub fn validate_mssql_pool_settings_read<'a>(
     rows: &[&SettingObservation],
     read_complete: bool,
 ) -> Result<&'a MssqlPoolSettingsMembership> {
-    let membership = mssql_pool_settings_membership(source)?.ok_or_else(|| crate::locate_error!(invalid()))?;
+    let membership = mssql_pool_settings_membership(source)?.ok_or_else(|| culprit_model::locate_error!(invalid()))?;
     if !source.partition_is_consistent()
         || !source.observation.covers_request()
         || rows.len() > MSSQL_POOL_SETTING_NAMES.len()
     {
-        return Err(crate::locate_error!(invalid()));
+        return Err(culprit_model::locate_error!(invalid()));
     }
-    let native = source.observation.snapshot().ok_or_else(|| crate::locate_error!(invalid()))?;
+    let native = source.observation.snapshot().ok_or_else(|| culprit_model::locate_error!(invalid()))?;
     let mut names = std::collections::BTreeSet::new();
     if rows.iter().any(|row| !row.fits_source(source) || !names.insert(row.name.as_str()))
         || rows.len() > native.records as usize
         || read_complete && rows.len() != native.records as usize
     {
-        return Err(crate::locate_error!(invalid()));
+        return Err(culprit_model::locate_error!(invalid()));
     }
     Ok(membership)
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub struct CapturedPoolSettingsRead {
     pub origin: CapturedSnapshotOrigin,
     pub description: CollectionDescription,
@@ -53,7 +56,7 @@ impl CapturedPoolSettingsRead {
     ) -> Result<Self> {
         let origin = CapturedSnapshotOrigin::captured(&description, capture, positions)?;
         let read = Self { origin, description, observations, read_complete };
-        read.is_valid().then_some(read).ok_or_else(|| crate::locate_error!(invalid()))
+        read.is_valid().then_some(read).ok_or_else(|| culprit_model::locate_error!(invalid()))
     }
     pub fn is_valid(&self) -> bool {
         validate_mssql_pool_settings_read(
@@ -66,7 +69,7 @@ impl CapturedPoolSettingsRead {
     }
     pub fn captured_references(&self) -> Result<Vec<DiagnosticEvidenceRef>> {
         if !self.is_valid() {
-            return Err(crate::locate_error!(invalid()));
+            return Err(culprit_model::locate_error!(invalid()));
         }
         self.origin.references(&self.description, self.records(), self.read_complete)
     }
@@ -78,11 +81,10 @@ impl CapturedPoolSettingsRead {
 /// One explicitly selected original, or its withdrawal. The original remains independently retained in Outbox.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub enum RecordedPoolSettingsRead {
     Captured { read: Box<CapturedPoolSettingsRead> },
-    Unavailable { reason: crate::i18n::Message },
+    Unavailable { reason: culprit_model::i18n::Message },
 }
 
 fn invalid() -> Error {

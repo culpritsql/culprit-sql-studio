@@ -1,6 +1,9 @@
 //! The shared report owns original-frame admission; this transport presents only its recorded context.
-use culprit_core::telemetry::{ActivityClient, ActivityKey, DefinitionPayload};
-use culprit_core::{PageWaitExplanation, PageWaitRecordedIncident, PageWaitRecordedRequest};
+use crate::reports::mssql::{PageWaitExplanation, PageWaitRecordedIncident, PageWaitRecordedRequest};
+use culprit_model::{
+    ActivityKey,
+    plan::{ActivityClient, DefinitionPayload},
+};
 use culprit_model::{SensitiveKind, disclosure::SqlDisclosure};
 use serde_json::{Value, json};
 
@@ -20,7 +23,7 @@ pub(super) fn recorded_incident(
         policy,
         masker,
     );
-    context["qualification"] = json!(culprit_core::t!("view.page_waits.recorded.qualification"));
+    context["qualification"] = json!(culprit_model::t!("view.page_waits.recorded.qualification"));
     let mut resource = incident.resource.clone();
     resource.native = mask_native_identity(&resource.native, SensitiveKind::NativeIdentity, policy, masker);
     context["resource"] = json!(resource);
@@ -61,7 +64,7 @@ pub(super) fn entry(entry: &PageWaitExplanation, policy: SqlDisclosure, masker: 
 fn recorded_request(request: &PageWaitRecordedRequest, policy: SqlDisclosure, masker: &IdentityMasker<'_>) -> Value {
     let mut context =
         recorded_context(&request.observed_at, &request.request, &request.sql, request.client.as_ref(), policy, masker);
-    context["qualification"] = json!(culprit_core::t!("view.page_waits.recorded_request.qualification"));
+    context["qualification"] = json!(culprit_model::t!("view.page_waits.recorded_request.qualification"));
     context
 }
 

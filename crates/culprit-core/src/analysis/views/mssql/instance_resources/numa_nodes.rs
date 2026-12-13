@@ -1,5 +1,6 @@
 //! Bind NUMA-node observation rows to the owner's pure population interpreter.
-use super::{CollectionDescription, CollectionStop, Result, numa_node_header_is_valid};
+use super::{CollectionDescription, Result, numa_node_header_is_valid};
+use culprit_model::error_detail::CollectionStop;
 use culprit_model::locate_error;
 use culprit_mssql::resources::instance::report::{InstanceResourceReport, numa_nodes as owner};
 

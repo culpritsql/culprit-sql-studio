@@ -1,14 +1,13 @@
 //! Compact transport of one shared explanation; captured history and live scan plan statistics remain separate.
 use super::reference;
 use culprit_core::{
-    Report, Result, SourceState,
-    i18n::Message,
-    page_server_read_report::{
-        CollectedPageServerReadsAnalysis, PageServerReadEntry, PageServerReadExplanation, PageServerReadReport,
-    },
-    telemetry::{CapturedReadRef, DeliveryProblem},
+    Report,
+    page_server_read_report::{CollectedPageServerReadsAnalysis, PageServerReadEntry, PageServerReadReport},
+    telemetry::CapturedReadRef,
 };
 use culprit_model::disclosure::SqlDisclosure;
+use culprit_model::{coverage::SourceState, error::Result, error_detail::DeliveryProblem, i18n::Message};
+use culprit_mssql_portable::reports::page_reads::PageServerReadExplanation;
 use serde_json::{Value, json};
 
 const ENTRY_LIMIT: usize = 5;
@@ -33,7 +32,7 @@ impl Origin<'_> {
 }
 
 pub(super) fn attach(response: &mut Value, report: &Report, policy: SqlDisclosure) -> Result<()> {
-    let view = match crate::explain_page_server_reads(&report.snapshot) {
+    let view = match culprit_core::analysis::page_server_reads::explain_snapshot(&report.snapshot) {
         Ok(Some(view)) => view,
         _ => {
             unavailable(response, report);
@@ -139,7 +138,7 @@ fn point(origin: &Origin<'_>, entry: &PageServerReadEntry, policy: Option<SqlDis
     Ok(value)
 }
 
-fn invalid() -> culprit_core::Error {
+fn invalid() -> culprit_model::error::Error {
     DeliveryProblem::Integrity.error()
 }
 
@@ -149,12 +148,12 @@ fn unavailable(response: &mut Value, report: &Report) {
     });
     let marker = report.snapshot.sources.iter().any(|source| {
         source.source == culprit_core::source_id::QUERY_STORE
-            && matches!(source.reason.as_ref().and_then(culprit_core::LocalizedText::source), Some(Message::Catalog { key, arguments })
+            && matches!(source.reason.as_ref().and_then(culprit_model::LocalizedText::source), Some(Message::Catalog { key, arguments })
                 if key == "view.page_server_reads.invalid" && arguments.is_empty())
     });
     if raw || marker || report.sections.page_server_reads().is_some() {
         response["page_server_reads_unavailable"] = json!({
-            "reason": culprit_core::t!("view.page_server_reads.invalid"), "read_complete": false, "raw_evidence_present": raw,
+            "reason": culprit_model::t!("view.page_server_reads.invalid"), "read_complete": false, "raw_evidence_present": raw,
         });
     }
 }

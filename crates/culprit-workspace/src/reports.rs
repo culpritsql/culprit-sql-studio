@@ -1,25 +1,33 @@
 //! Reports on disk, one JSON file per scan: `<data>/reports/<connection>/<snapshot id>.json`, plus
 //! `<snapshot id>.counters.json` with the running totals that trends for cumulative sources are built from.
 
-#[cfg(test)]
-use culprit_core::engine_ids;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use culprit_core::{
-    EngineId, EngineOwners, EngineRefusal, Error, MINUTES_PER_DAY, Report, Result, Roster, window_label,
+use culprit_core::Report;
+use culprit_model::{
+    EngineId, EngineOwners, EngineRefusal, Roster,
+    error::{Error, Result},
+    window::window_label,
 };
 
 use crate::private_fs;
-use crate::trends::{self, Counters};
+use culprit_checks::{history::trends::Counters, views::history_diff::HISTORY_DAYS};
+use culprit_core::analysis::history::{Preparation, recorded_counters};
+use culprit_model::period::epoch;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
+#[cfg(test)]
 mod compilation;
+mod history;
 mod storage;
-pub(crate) use compilation::apply as apply_compilation_baseline;
+pub use history::SavedHistory;
 
 mod display;
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub mod fixtures;
 pub use display::{DisplayReport, display};
 
 /// Check the actual client wire, including tag selection and the absence of stale flat fields.
@@ -51,7 +59,7 @@ pub struct ReportSummary {
     /// Exact requested source population. Automatic source selection remains in the default cache namespace.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
-    pub workload_population: Option<culprit_core::telemetry::NativeIdentity>,
+    pub workload_population: Option<culprit_model::identity::NativeIdentity>,
     /// The server as the scan saw it ("MariaDB 11.8.9"), so a list of connections can tell MariaDB from MySQL.
     pub product: Option<String>,
     /// Why the scan has no query history ("Query Store is OFF on this database."); `None` when it has one.
@@ -60,13 +68,13 @@ pub struct ReportSummary {
     pub takeaway: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
-    pub headline_message: Option<culprit_core::i18n::Message>,
+    pub headline_message: Option<culprit_model::i18n::Message>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
-    pub takeaway_message: Option<culprit_core::i18n::Message>,
+    pub takeaway_message: Option<culprit_model::i18n::Message>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
-    pub no_workload_message: Option<culprit_core::i18n::Message>,
+    pub no_workload_message: Option<culprit_model::i18n::Message>,
 }
 
 impl ReportSummary {
@@ -108,7 +116,7 @@ fn summary_path(dir: &Path, window_minutes: Option<u32>) -> PathBuf {
 fn selected_summary_path(
     dir: &Path,
     window_minutes: Option<u32>,
-    population: Option<&culprit_core::telemetry::NativeIdentity>,
+    population: Option<&culprit_model::identity::NativeIdentity>,
 ) -> Result<PathBuf> {
     let Some(population) = population else { return Ok(summary_path(dir, window_minutes)) };
     let key = population_key(population)?;
@@ -117,12 +125,12 @@ fn selected_summary_path(
 }
 
 /// The complete source-owned identity determines filenames; native IDs are never interpolated into paths.
-pub(crate) fn population_key(population: &culprit_core::telemetry::NativeIdentity) -> Result<String> {
+pub(crate) fn population_key(population: &culprit_model::identity::NativeIdentity) -> Result<String> {
     if !population.is_valid() {
-        return Err(culprit_core::telemetry::CollectionStop::InvalidPage.error());
+        return Err(culprit_model::error_detail::CollectionStop::InvalidPage.error());
     }
     let encoded = serde_json::to_vec(population).map_err(|error| Error::internal(error.to_string()))?;
-    Ok(culprit_core::telemetry::digest(&encoded))
+    Ok(culprit_model::plan::digest(&encoded))
 }
 
 fn summary_of(report: &Report) -> ReportSummary {
@@ -146,12 +154,12 @@ fn summary_of(report: &Report) -> ReportSummary {
 pub(crate) fn report_route(row: &crate::store::StoredConnection) -> Result<String> {
     let identity = (&row.id, &row.engine, &row.host, row.port, &row.database, &row.user, &row.ssh);
     let bytes = serde_json::to_vec(&identity).map_err(|error| Error::internal(error.to_string()))?;
-    Ok(culprit_core::telemetry::digest(&bytes))
+    Ok(culprit_model::plan::digest(&bytes))
 }
 
 /// Trusted embeddings can publish an already-collected report to a named saved source.
 pub fn save_for_connection(workspace: &crate::Workspace, name: &str, report: &Report) -> Result<()> {
-    let connections = workspace.connection_service();
+    let connections = workspace.connections();
     let route = connections.saved_route(name)?;
     let routes = connections.durable_routes();
     let _current = routes.lock_current(&route)?;
@@ -160,7 +168,7 @@ pub fn save_for_connection(workspace: &crate::Workspace, name: &str, report: &Re
 
 pub(crate) fn save_owned(dir: &Path, report: &Report, row: &crate::store::StoredConnection) -> Result<()> {
     if report.snapshot.server.engine != row.engine {
-        return Err(culprit_core::EngineRefusal::InvalidSource.into());
+        return Err(culprit_model::EngineRefusal::InvalidSource.into());
     }
     save_report(dir, report, Some(report_route(row)?))
 }
@@ -183,7 +191,7 @@ fn save_report(dir: &Path, report: &Report, route: Option<String>) -> Result<()>
     crate::RequestOperation::begin_commit()?;
     // The report and its private route provenance commit in the same rename.
     crate::RequestOperation::record_result(write_atomic(&path, &json), crate::EffectReceipt::PartialReport)?;
-    if let Some(counters) = Counters::of(report) {
+    if let Some(counters) = recorded_counters(&report.snapshot) {
         let json = serde_json::to_vec(&counters).map_err(|e| Error::internal(e.to_string()))?;
         write_atomic(&path.with_extension("counters.json"), &json)?;
     }
@@ -227,8 +235,8 @@ fn read_file(path: &Path) -> std::io::Result<Vec<u8>> {
 pub(crate) fn read_report_bytes(path: &Path) -> Result<Vec<u8>> {
     read_file(path).map_err(|error| {
         let code = match error.kind() {
-            std::io::ErrorKind::NotFound => culprit_core::ErrorCode::NotFound,
-            _ => culprit_core::ErrorCode::InvalidInput,
+            std::io::ErrorKind::NotFound => culprit_model::error::ErrorCode::NotFound,
+            _ => culprit_model::error::ErrorCode::InvalidInput,
         };
         Error::file(code, path, &error)
     })
@@ -310,12 +318,12 @@ pub(crate) fn try_report_ids(dir: &Path) -> Result<Vec<String>> {
     Ok(ids)
 }
 
-/// Running totals of every saved scan in the last [`trends::HISTORY_DAYS`] days, oldest first, from their counters files.
+/// Running totals of every saved scan in the last [`HISTORY_DAYS`] days, oldest first, from their counters files.
 pub fn counters_history(dir: &Path, now: &str, roster: &Roster) -> Vec<Counters> {
     let Ok(entries) = fs::read_dir(dir) else {
         return Vec::new();
     };
-    let oldest = trends::epoch(now).map(|t| t - trends::HISTORY_DAYS * 86_400.0).unwrap_or(f64::MIN);
+    let oldest = epoch(now).map(|t| t - HISTORY_DAYS * 86_400.0).unwrap_or(f64::MIN);
     let mut paths: Vec<PathBuf> = entries.filter_map(|e| e.ok()).map(|e| e.path()).collect();
     paths.sort();
     let mut out = Vec::new();
@@ -329,7 +337,7 @@ pub fn counters_history(dir: &Path, now: &str, roster: &Roster) -> Vec<Counters>
             out.push(c);
         }
     }
-    out.retain(|c| trends::epoch(&c.taken_at).is_some_and(|t| t >= oldest));
+    out.retain(|c| epoch(&c.taken_at).is_some_and(|t| t >= oldest));
     out.sort_by(|a, b| a.taken_at.cmp(&b.taken_at));
     out
 }
@@ -341,19 +349,7 @@ pub fn rebase_on_scans_for_roster(
     roster: &Roster,
 ) -> Result<()> {
     let owner = culprit_core::ResolvedSnapshot::resolve(snapshot, roster)?.engine();
-    rebase_on_scans_in(dir, snapshot, roster, owner);
-    Ok(())
-}
-
-pub(crate) fn rebase_on_scans_in(
-    dir: &Path,
-    snapshot: &mut culprit_core::SnapshotDraft,
-    roster: &Roster,
-    engine: culprit_core::ResolvedEngine,
-) {
-    rebase_on_scans_with(dir, snapshot, roster, |before, current| {
-        culprit_core::operations::compare_in(before, current, engine);
-    });
+    rebase_on_scans_in(dir, snapshot, roster, owner)
 }
 
 #[cfg(test)]
@@ -361,218 +357,16 @@ thread_local! {
     pub(crate) static REPLAY_REBASES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-fn rebase_on_scans_with(
+pub(crate) fn rebase_on_scans_in(
     dir: &Path,
     snapshot: &mut culprit_core::SnapshotDraft,
     roster: &Roster,
-    compare: impl FnOnce(&culprit_core::SnapshotDraft, &mut culprit_core::SnapshotDraft),
-) {
+    engine: culprit_model::ResolvedEngine,
+) -> Result<()> {
     #[cfg(test)]
     REPLAY_REBASES.with(|count| count.set(count.get() + 1));
-    compilation::apply(dir, snapshot, None, roster);
-    if let Some(baseline) = evictions_baseline(dir, snapshot, roster) {
-        snapshot.evictions_before = Some(baseline);
-    }
-    apply_counter_baselines_with(dir, snapshot, None, roster, compare);
-    rebuild_timeline(dir, snapshot, roster);
-}
-
-/// Compare lock escalations, index lock contention and operational counters against saved scans in `dir`.
-/// For any selected workload window (1h, 6h, 24h, 7d, 30d or custom), walks backward through compatible scans of the
-/// same native counter generations inside that window so a scan taken a minute or a few hours ago does not hide
-/// escalations or waits that happened earlier in the window. Writes nothing.
-#[cfg(test)]
-fn apply_counter_baselines(
-    dir: &Path,
-    snapshot: &mut culprit_core::SnapshotDraft,
-    immediate: Option<&culprit_core::SnapshotDraft>,
-) {
-    apply_counter_baselines_with(
-        dir,
-        snapshot,
-        immediate,
-        crate::fixture_admission::fixture_roster(),
-        culprit_core::operations::compare,
-    );
-}
-
-pub(crate) fn apply_counter_baselines_in(
-    dir: &Path,
-    snapshot: &mut culprit_core::SnapshotDraft,
-    immediate: Option<&culprit_core::SnapshotDraft>,
-    engine: culprit_core::ResolvedEngine,
-    roster: &Roster,
-) {
-    apply_counter_baselines_with(dir, snapshot, immediate, roster, |before, current| {
-        culprit_core::operations::compare_in(before, current, engine);
-    });
-}
-
-fn apply_counter_baselines_with(
-    dir: &Path,
-    snapshot: &mut culprit_core::SnapshotDraft,
-    immediate: Option<&culprit_core::SnapshotDraft>,
-    roster: &Roster,
-    compare: impl FnOnce(&culprit_core::SnapshotDraft, &mut culprit_core::SnapshotDraft),
-) {
-    if !culprit_core::operations::has_baseline_inputs(snapshot) {
-        return;
-    }
-    let now = trends::epoch(&snapshot.taken_at);
-    let window_secs = f64::from(snapshot.options.as_ref().map_or(MINUTES_PER_DAY, |o| o.window_in_minutes())) * 60.0;
-    let min_cover_secs = window_secs * 0.8;
-    let max_age_secs = window_secs * 1.25;
-    let lookback_secs = (trends::HISTORY_DAYS * 86_400.0).max(max_age_secs);
-
-    let immediate_candidate = immediate
-        .filter(|p| {
-            p.id != snapshot.id
-                && crate::history::same_database(p, snapshot)
-                && trends::epoch(&p.taken_at).zip(now).is_some_and(|(at, now)| at <= now)
-        })
-        .cloned();
-    let immediate_id = immediate_candidate.as_ref().map(|c| c.id.clone());
-
-    let disk_ids = report_ids(dir)
-        .into_iter()
-        .rev()
-        .filter(|id| {
-            *id != snapshot.id && id_epoch(id).zip(now).is_some_and(|(at, now)| at < now && at >= now - lookback_secs)
-        })
-        .take(200)
-        .collect::<Vec<_>>();
-
-    let current_ref = &*snapshot;
-    let disk_candidates = disk_ids.into_iter().filter_map(move |id| {
-        if immediate_id.as_deref() == Some(id.as_str()) {
-            return None;
-        }
-        let previous = load_counter_baseline_snapshot(&report_path(dir, &id).ok()?).ok()?;
-        admit_history(&previous, roster).ok()?;
-        if !crate::history::same_database(&previous, current_ref)
-            || trends::epoch(&previous.taken_at).zip(now).is_none_or(|(at, now)| at >= now)
-        {
-            return None;
-        }
-        Some(previous)
-    });
-
-    let mut first_candidate: Option<culprit_core::SnapshotDraft> = None;
-    let mut chosen: Option<culprit_core::SnapshotDraft> = None;
-    let mut zero_escalation_cover: Option<culprit_core::SnapshotDraft> = None;
-    let mut zero_contention_cover: Option<culprit_core::SnapshotDraft> = None;
-
-    for candidate in immediate_candidate.into_iter().chain(disk_candidates) {
-        if first_candidate.is_none() {
-            first_candidate = Some(candidate.clone());
-        }
-        let has_baseline = culprit_core::EscalationBaseline::from_scan(&candidate, current_ref).is_some()
-            || culprit_core::ContentionBaseline::from_scan(&candidate, current_ref).is_some();
-        if chosen.is_none() {
-            // Missing native owner/reset proof in the closest matching scan cannot be bypassed by an older one.
-            if !has_baseline {
-                if let Some(first) = &first_candidate {
-                    compare(first, snapshot);
-                }
-                snapshot.escalations_before = None;
-                snapshot.contention_before = None;
-                return;
-            }
-            chosen = Some(candidate);
-            continue;
-        }
-        if !has_baseline {
-            break;
-        }
-        let age_secs = trends::epoch(&candidate.taken_at).zip(now).map(|(at, now)| now - at);
-        if age_secs.is_some_and(|age| age <= max_age_secs) {
-            chosen = Some(candidate);
-            continue;
-        }
-        // When the oldest scan inside the window covers only a fraction of it (for example, a scan 1 minute ago before
-        // selecting 1h or 6h), an older scan with the same native owner/generations and unchanged per-index counters
-        // can extend that proof. Table sums alone cannot establish it.
-        let chosen_age =
-            chosen.as_ref().and_then(|c| trends::epoch(&c.taken_at).zip(now)).map(|(at, now)| now - at).unwrap_or(0.0);
-        if chosen_age < min_cover_secs {
-            if culprit_core::EscalationBaseline::from_scan(&candidate, current_ref).is_some_and(|baseline| {
-                current_ref
-                    .indexes
-                    .iter()
-                    .filter(|index| index.contention.is_some())
-                    .all(|index| baseline.since(current_ref, &index.schema, &index.table) == Some(0.0))
-            }) {
-                zero_escalation_cover = Some(candidate.clone());
-            }
-            if culprit_core::ContentionBaseline::from_scan(&candidate, current_ref).is_some_and(|b| {
-                current_ref
-                    .indexes
-                    .iter()
-                    .filter(|i| i.contention.is_some())
-                    .all(|i| b.since(i).is_some_and(|d| d.waits == 0.0 && d.wait_ms == 0.0))
-            }) {
-                zero_contention_cover = Some(candidate);
-            }
-        }
-        break;
-    }
-
-    // Operational counters keep their own source/reset contract. Missing index-counter authority must not erase
-    // their independent comparison with the closest saved scan.
-    if let Some(first) = &first_candidate {
-        compare(first, snapshot);
-    }
-
-    if let Some(previous) = chosen.as_ref() {
-        snapshot.escalations_before =
-            culprit_core::EscalationBaseline::from_scan(zero_escalation_cover.as_ref().unwrap_or(previous), snapshot);
-        snapshot.contention_before =
-            culprit_core::ContentionBaseline::from_scan(zero_contention_cover.as_ref().unwrap_or(previous), snapshot);
-    }
-}
-
-/// A saved scan's timeline from Culprit's scans built again from the counters the scans before it saved beside it in
-/// `dir`, with this version's reading of each step (`trends::from_scans`): a step a saved scan misread (a statement
-/// that outran the whole database, everything since a reset in one bucket) reads as the counters say, and a step they
-/// can't account for in full stays marked so. The saved timeline stays where no earlier counters are kept, and only
-/// counters files already saved are read: nothing is written.
-pub fn rebuild_timeline(dir: &Path, snapshot: &mut culprit_core::SnapshotDraft, roster: &Roster) {
-    trends::WorkloadPreparation::Replay.apply(snapshot, |taken_at| {
-        let Some(now) = trends::epoch(taken_at) else { return vec![] };
-        let oldest = now - trends::HISTORY_DAYS * 86_400.0;
-        report_ids(dir)
-            .into_iter()
-            .filter(|id| id_epoch(id).is_some_and(|at| at >= oldest - 1.0 && at < now))
-            .filter_map(|id| read_counters(dir, &id, roster))
-            .collect()
-    });
-}
-
-/// [`trends::evictions_baseline`] over the scans saved in `dir` (the last [`trends::HISTORY_DAYS`] days, a day or more
-/// before `snapshot`), oldest first, stopping at the first the count continues: the oldest. Writes nothing.
-pub fn evictions_baseline(
-    dir: &Path,
-    snapshot: &culprit_core::SnapshotDraft,
-    roster: &Roster,
-) -> Option<culprit_core::CountBaseline> {
-    trends::evictions(snapshot)?;
-    let at = trends::epoch(&snapshot.taken_at)?;
-    let newest = at - culprit_core::PER_DAY_MIN_HOURS * 3600.0;
-    let oldest = at - trends::HISTORY_DAYS * 86_400.0;
-    let mut history = Vec::new();
-    for id in report_ids(dir) {
-        // Ids are UTC timestamps to the millisecond, so a scan within a second of the cut is read and judged by its own.
-        if id_epoch(&id).is_none_or(|t| t < oldest - 1.0 || t > newest + 1.0) {
-            continue;
-        }
-        // A report without a counters file has none to give.
-        let Some(counters) = read_counters(dir, &id, roster) else { continue };
-        history.push(counters);
-        if let Some(baseline) = trends::evictions_baseline(&history, snapshot) {
-            return Some(baseline);
-        }
-    }
-    None
+    Preparation::Replay.apply(snapshot, engine, &SavedHistory::new(dir, roster))?;
+    Ok(())
 }
 
 fn read_counters(dir: &Path, id: &str, roster: &Roster) -> Option<Counters> {
@@ -594,7 +388,7 @@ pub fn latest_summary(dir: &Path, window_minutes: Option<u32>) -> Option<ReportS
 pub(crate) fn latest_selected_summary(
     dir: &Path,
     window_minutes: Option<u32>,
-    population: Option<&culprit_core::telemetry::NativeIdentity>,
+    population: Option<&culprit_model::identity::NativeIdentity>,
 ) -> Result<Option<ReportSummary>> {
     Ok(read_summary(&selected_summary_path(dir, window_minutes, population)?)
         .filter(|summary| summary.workload_population.as_ref() == population))
@@ -606,12 +400,12 @@ pub(crate) fn latest_plan_summary(directory: &Path) -> Result<Option<ReportSumma
     let bytes = match read_file(&path) {
         Ok(bytes) => bytes,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(error) => return Err(Error::file(culprit_core::ErrorCode::InvalidInput, &path, &error)),
+        Err(error) => return Err(Error::file(culprit_model::error::ErrorCode::InvalidInput, &path, &error)),
     };
     let summary: ReportSummary =
         serde_json::from_slice(&bytes).map_err(|error| malformed_report(&path, &bytes, &error))?;
     if summary.format != culprit_core::SNAPSHOT_FORMAT || !valid_report_id(&summary.id) {
-        return Err(culprit_core::EngineRefusal::InvalidSource.into());
+        return Err(culprit_model::EngineRefusal::InvalidSource.into());
     }
     Ok(Some(summary))
 }
@@ -640,8 +434,8 @@ pub fn load(path: &Path) -> Result<Report> {
     storage::decode(&bytes).map_err(|e| {
         // `latest.json` is the one-line summary of the newest scan, not the scan itself.
         if serde_json::from_slice::<ReportSummary>(&bytes).is_ok() {
-            return invalid_file(culprit_core::message!("engine.reports.summary", file = path.display().to_string()))
-                .with_hint(culprit_core::message!("engine.reports.summary_hint"));
+            return invalid_file(culprit_model::message!("engine.reports.summary", file = path.display().to_string()))
+                .with_hint(culprit_model::message!("engine.reports.summary_hint"));
         }
         not_a_report(path, e)
     })
@@ -659,11 +453,11 @@ struct CounterBaselineSnapshot {
     #[serde(default)]
     connection: String,
     #[serde(default)]
-    environment: culprit_core::Environment,
+    environment: culprit_model::Environment,
     taken_at: String,
     #[serde(default)]
-    identity: Option<culprit_core::DatabaseIdentity>,
-    server: culprit_core::ServerInfo,
+    identity: Option<culprit_model::identity::DatabaseIdentity>,
+    server: culprit_model::ServerInfo,
     #[serde(default)]
     indexes: Vec<culprit_core::IndexStat>,
     #[serde(default)]
@@ -722,7 +516,7 @@ struct WrappedCounterBaselineSnapshot {
     snapshot: CounterBaselineSnapshot,
 }
 
-/// Lightweight reader for `apply_counter_baselines`: deserializes only database identity, index contention/escalation
+/// Lightweight reader for `apply_operations`: deserializes only database identity, index contention/escalation
 /// counters, and operational counters, skipping workloads, execution plans, catalog tables, findings, and `_culprit_store`.
 fn load_counter_baseline_snapshot(path: &Path) -> Result<culprit_core::SnapshotDraft> {
     let bytes = read_report_bytes(path)?;
@@ -855,26 +649,26 @@ fn read_history_json<'de, W: Deserialize<'de>, T>(
     Err(not_a_snapshot(path, culprit_plans::json_parse_message(&error, Some(bytes))))
 }
 
-fn snapshot_version_message(format: u32) -> culprit_core::i18n::Message {
-    culprit_core::message!("engine.reports.snapshot_format", found = format, expected = culprit_core::SNAPSHOT_FORMAT)
+fn snapshot_version_message(format: u32) -> culprit_model::i18n::Message {
+    culprit_model::message!("engine.reports.snapshot_format", found = format, expected = culprit_core::SNAPSHOT_FORMAT)
 }
 
-fn snapshot_format_problem(format: u32) -> Option<culprit_core::i18n::Message> {
+fn snapshot_format_problem(format: u32) -> Option<culprit_model::i18n::Message> {
     (format != culprit_core::SNAPSHOT_FORMAT).then(|| snapshot_version_message(format))
 }
 
-fn invalid_file(message: culprit_core::i18n::Message) -> Error {
-    use culprit_core::error::{FailureClass, IoFailure};
+fn invalid_file(message: culprit_model::i18n::Message) -> Error {
+    use culprit_model::error::{FailureClass, IoFailure};
 
     Error::invalid(message).with_class(FailureClass::Io { kind: IoFailure::Corrupt, code: None })
 }
 
-fn not_a_report(path: &Path, why: culprit_core::i18n::Message) -> Error {
-    invalid_file(culprit_core::message!("engine.reports.not_a_report", file = path.display().to_string(), why = why))
+fn not_a_report(path: &Path, why: culprit_model::i18n::Message) -> Error {
+    invalid_file(culprit_model::message!("engine.reports.not_a_report", file = path.display().to_string(), why = why))
 }
 
-fn not_a_snapshot(path: &Path, why: culprit_core::i18n::Message) -> Error {
-    invalid_file(culprit_core::message!("engine.reports.not_a_snapshot", file = path.display().to_string(), why = why))
+fn not_a_snapshot(path: &Path, why: culprit_model::i18n::Message) -> Error {
+    invalid_file(culprit_model::message!("engine.reports.not_a_snapshot", file = path.display().to_string(), why = why))
 }
 
 pub(crate) fn malformed_report(path: &Path, bytes: &[u8], error: &serde_json::Error) -> Error {
@@ -1024,7 +818,7 @@ pub(crate) fn load_route_input(
         check_report_owner(owner.as_ref(), Some(&route.stored), || crate::reporting::report_route_denied(&route.name))?;
     let (input, collected) = decode_replay_input(path, value, Some(roster), purpose)?;
     if input.snapshot.id != selected_id || !input.snapshot.identity_names_this_database() {
-        return Err(culprit_core::EngineRefusal::InvalidSource.into());
+        return Err(culprit_model::EngineRefusal::InvalidSource.into());
     }
     input.validate_retained_binding()?;
     Ok((input, collected, owned))
@@ -1038,10 +832,8 @@ fn check_report_owner(
     denied: impl FnOnce() -> Error,
 ) -> Result<bool> {
     let (Some(owner), Some(row)) = (owner, row) else { return Ok(false) };
-    let owner = owner
-        .as_str()
-        .filter(|value| culprit_core::telemetry::valid_digest(value))
-        .ok_or(EngineRefusal::InvalidSource)?;
+    let owner =
+        owner.as_str().filter(|value| culprit_model::valid_digest(value)).ok_or(EngineRefusal::InvalidSource)?;
     if owner != report_route(row)? {
         return Err(denied());
     }
@@ -1125,6 +917,8 @@ pub fn list(dir: &Path) -> Result<Vec<ReportSummary>> {
 
 #[cfg(test)]
 mod tests {
+    use culprit_model::window::MINUTES_PER_DAY;
+    use culprit_portable_roster::engine_ids;
 
     #[cfg(unix)]
     #[test]
@@ -1139,7 +933,7 @@ mod tests {
         fs::remove_file(&report).unwrap();
         fs::File::create(&report).unwrap().set_len(MAX_REPORT_BYTES + 1).unwrap();
         let error = read_report_bytes(&report).unwrap_err();
-        assert_eq!(error.code, culprit_core::ErrorCode::InvalidInput);
+        assert_eq!(error.code, culprit_model::error::ErrorCode::InvalidInput);
         assert!(!serde_json::to_string(&error).unwrap().contains("CANARY_REPORT_3a5e"));
     }
 
@@ -1165,7 +959,7 @@ mod tests {
         let replay_error = load_analysis_input(&path).err().unwrap();
         let snapshot_error = load_snapshot(&path).unwrap_err();
         let history_error = load_snapshot_and_recorded_changes(&path).unwrap_err();
-        let category = culprit_core::message!("plans.parse.data");
+        let category = culprit_model::message!("plans.parse.data");
         let report_failure = not_a_report(&path, category.clone());
         assert_eq!(report_error.message, report_failure.message);
         assert_eq!(replay_error.message, report_failure.message);
@@ -1175,7 +969,7 @@ mod tests {
         assert!(position.is_data() && position.line() > 0 && position.column() > 0);
         let wrapped_failure = not_a_snapshot(
             &path,
-            culprit_core::message!(
+            culprit_model::message!(
                 "plans.parse.position",
                 category = category.clone(),
                 line = position.line(),
@@ -1195,8 +989,8 @@ mod tests {
         let syntax = load_snapshot(&path).unwrap_err();
         assert!(syntax.message.contains("invalid syntax at line 2, column "), "{syntax}");
         for error in [report_error, replay_error, snapshot_error, history_error, bare, syntax] {
-            assert_eq!(error.code, culprit_core::ErrorCode::InvalidInput);
-            let published = culprit_core::error::mcp_operation_error(Err(&error));
+            assert_eq!(error.code, culprit_model::error::ErrorCode::InvalidInput);
+            let published = culprit_model::error::mcp_operation_error(Err(&error));
             assert_eq!(published["class"], "io.corrupt");
             assert!(!published.to_string().contains(path.file_name().unwrap().to_str().unwrap()));
             assert!(!format!("{error:?}").contains("reader-plan-marker"), "{error:?}");
@@ -1235,7 +1029,7 @@ mod tests {
         let _ = fs::remove_file(path);
     }
 
-    use culprit_core::SnapshotOptions;
+    use culprit_model::snapshot_options::SnapshotOptions;
 
     use super::*;
 
@@ -1243,7 +1037,7 @@ mod tests {
     fn plan_sample_provenance_is_saved_as_a_fact_and_worded_when_read() {
         let roster = culprit_portable_roster::builtin_subset(&[engine_ids::MYSQL]).unwrap();
         let engine = roster.require(&engine_ids::MYSQL).unwrap();
-        use culprit_core::{PlanSampleSource, i18n::scope};
+        use culprit_model::{i18n::scope, plan::facts::PlanSampleSource};
         let dir = std::env::temp_dir().join(format!("culprit-sample-language-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         let mut snapshot: culprit_core::SnapshotDraft =
@@ -1271,14 +1065,14 @@ mod tests {
     fn saved_source_labels_render_for_the_reader_and_keep_counter_identity() {
         let roster = culprit_portable_roster::builtin_subset(&[engine_ids::YUGABYTE]).unwrap();
         let engine = roster.require(&engine_ids::YUGABYTE).unwrap();
-        use culprit_core::i18n::scope;
+        use culprit_model::i18n::scope;
         let dir = std::env::temp_dir().join(format!("culprit-source-language-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         let mut snapshot: culprit_core::SnapshotDraft =
             serde_json::from_str(include_str!("../../../fixtures/yugabyte-demo.json")).unwrap();
         let workload = snapshot.workload.as_mut().unwrap();
         let source = workload.source.clone();
-        let message = culprit_core::message!(
+        let message = culprit_model::message!(
             "model.workload.source.ysql",
             scope = "node",
             node = "native-node",
@@ -1286,7 +1080,7 @@ mod tests {
             role = "42"
         );
         workload.set_source_label(message.clone());
-        let history_source = culprit_core::message!(
+        let history_source = culprit_model::message!(
             "model.observation.source.ysql",
             relation = "yb_pg_stat_plans",
             scope = "node",
@@ -1294,20 +1088,20 @@ mod tests {
             limited = "no",
             role = ""
         );
-        let initial_history_note = culprit_core::message!("provider.yugabyte.plan_history.note");
-        let partial_history_note = culprit_core::message!("provider.yugabyte.plan_history.partial");
+        let initial_history_note = culprit_model::message!("provider.yugabyte.plan_history.note");
+        let partial_history_note = culprit_model::message!("provider.yugabyte.plan_history.partial");
         let history_note =
-            culprit_core::i18n::Message::paragraph(vec![initial_history_note.clone(), partial_history_note.clone()]);
+            culprit_model::i18n::Message::paragraph(vec![initial_history_note.clone(), partial_history_note.clone()]);
         let query_id = workload.queries[0].id.clone();
         workload.queries[0].plan_history = Some(culprit_core::PlanHistory {
-            source: culprit_core::LocalizedText::new(history_source.clone()),
-            note: culprit_core::LocalizedText::new(initial_history_note),
-            kind: culprit_core::PlanHistoryKind::Cache,
+            source: culprit_model::LocalizedText::new(history_source.clone()),
+            note: culprit_model::LocalizedText::new(initial_history_note),
+            kind: culprit_model::workload::PlanHistoryKind::Cache,
             captured_plan_id: None,
             captured_plan: None,
         });
         workload.queries[0].plan_history.as_mut().unwrap().append_note(partial_history_note);
-        let activity_source = culprit_core::message!(
+        let activity_source = culprit_model::message!(
             "model.observation.source.ysql",
             relation = "yb_active_session_history",
             scope = "node",
@@ -1315,10 +1109,10 @@ mod tests {
             limited = "yes",
             role = "42"
         );
-        let weights = culprit_core::message!("provider.yugabyte.activity.weights");
-        let visibility = culprit_core::message!("provider.yugabyte.terminations.role_visibility", role = "42");
-        let resources_source = culprit_core::message!("provider.yugabyte.resources.source");
-        let tracker_name = culprit_core::message!("provider.yugabyte.resources.root_tracker");
+        let weights = culprit_model::message!("provider.yugabyte.activity.weights");
+        let visibility = culprit_model::message!("provider.yugabyte.terminations.role_visibility", role = "42");
+        let resources_source = culprit_model::message!("provider.yugabyte.resources.source");
+        let tracker_name = culprit_model::message!("provider.yugabyte.resources.root_tracker");
         let activity = culprit_core::facts::yugabyte::activity_history_mut(&mut snapshot).unwrap();
         activity.period.source.set(activity_source.clone());
         activity.period.notes = vec!["raw native context".into(), weights.clone().into(), "raw trailing note".into()];
@@ -1359,7 +1153,7 @@ mod tests {
                 assert_eq!(workload.source, source);
                 assert_eq!(workload.source_name(), message.render());
                 assert_eq!(
-                    workload.source_label.as_ref().map(culprit_core::LocalizedText::text),
+                    workload.source_label.as_ref().map(culprit_model::LocalizedText::text),
                     Some(message.render().as_str())
                 );
                 let history =
@@ -1369,7 +1163,7 @@ mod tests {
                 let activity = culprit_core::facts::yugabyte::activity_history(&restored).unwrap();
                 assert_eq!(activity.period.source.text(), activity_source.render());
                 assert_eq!(
-                    activity.period.notes.iter().map(culprit_core::LocalizedText::text).collect::<Vec<_>>(),
+                    activity.period.notes.iter().map(culprit_model::LocalizedText::text).collect::<Vec<_>>(),
                     vec!["raw native context", weights.render().as_str(), "raw trailing note"]
                 );
                 assert_eq!(
@@ -1388,7 +1182,7 @@ mod tests {
     fn compact_summaries_render_nested_cost_and_period_arguments_for_the_reader() {
         let roster = culprit_portable_roster::builtin_subset(&[engine_ids::MSSQL]).unwrap();
         let engine = roster.require(&engine_ids::MSSQL).unwrap();
-        use culprit_core::i18n::scope;
+        use culprit_model::i18n::scope;
         let dir = std::env::temp_dir().join(format!("culprit-summary-language-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         let snapshot: culprit_core::SnapshotDraft =
@@ -1412,7 +1206,7 @@ mod tests {
         // The count has its own card field; a count-only headline has no invented takeaway.
         let mut count_only = french.clone();
         count_only.summary.headline_message =
-            Some(culprit_core::message!("summary.headline.opportunities", n = 1, count = "1"));
+            Some(culprit_model::message!("summary.headline.opportunities", n = 1, count = "1"));
         count_only.summary.takeaway = None;
         count_only.summary.takeaway_message = None;
         let mut summary = summary_of(&count_only).for_storage();
@@ -1425,7 +1219,7 @@ mod tests {
     fn saved_capability_reasons_and_actions_follow_the_reader_while_sql_stays_exact() {
         let roster = culprit_portable_roster::builtin_subset(&[engine_ids::POSTGRES]).unwrap();
         let engine = roster.require(&engine_ids::POSTGRES).unwrap();
-        use culprit_core::i18n::scope;
+        use culprit_model::i18n::scope;
         let dir = std::env::temp_dir().join(format!("culprit-capability-language-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         let mut snapshot: culprit_core::SnapshotDraft =
@@ -1437,14 +1231,14 @@ mod tests {
         let sql = fragment.as_str();
         scope("fr", || {
             snapshot.server.missing.push(
-                culprit_core::MissingCapability::new(
-                    culprit_core::Capability::StatementStats,
-                    culprit_core::message!("provider.postgres.capability.statements.not_installed"),
+                culprit_model::MissingCapability::new(
+                    culprit_model::Capability::StatementStats,
+                    culprit_model::message!("provider.postgres.capability.statements.not_installed"),
                 )
-                .with_fix(culprit_core::message!("provider.postgres.capability.statements.create", sql = sql))
+                .with_fix(culprit_model::message!("provider.postgres.capability.statements.create", sql = sql))
                 .with_action(
                     culprit_model::AdviceSql::from_fragment(fragment),
-                    Some(culprit_core::message!("provider.postgres.capability.statements.preloaded")),
+                    Some(culprit_model::message!("provider.postgres.capability.statements.preloaded")),
                 ),
             );
             save(&dir, &culprit_core::analysis::analyze_admitted(snapshot.clone(), &[], &roster, engine).unwrap())
@@ -1455,20 +1249,20 @@ mod tests {
                 let summary = latest_summary(&dir, None).unwrap();
                 assert_eq!(
                     summary.no_workload,
-                    Some(culprit_core::t!("provider.postgres.capability.statements.not_installed"))
+                    Some(culprit_model::t!("provider.postgres.capability.statements.not_installed"))
                 );
                 let restored = load_snapshot(&dir.join(format!("{}.json", snapshot.id))).unwrap();
                 let missing = restored.missing_workload().unwrap();
                 assert_eq!(missing.reason.text(), summary.no_workload.unwrap());
                 assert_eq!(
-                    missing.fix.as_ref().map(culprit_core::LocalizedText::text),
-                    Some(culprit_core::t!("provider.postgres.capability.statements.create", sql = sql).as_str())
+                    missing.fix.as_ref().map(culprit_model::LocalizedText::text),
+                    Some(culprit_model::t!("provider.postgres.capability.statements.create", sql = sql).as_str())
                 );
                 let action = missing.action.as_ref().unwrap();
                 assert_eq!(action.sql, culprit_model::AdviceSql::from_fragment(fragment));
                 assert_eq!(
-                    action.detail.as_ref().map(culprit_core::LocalizedText::text),
-                    Some(culprit_core::t!("provider.postgres.capability.statements.preloaded").as_str())
+                    action.detail.as_ref().map(culprit_model::LocalizedText::text),
+                    Some(culprit_model::t!("provider.postgres.capability.statements.preloaded").as_str())
                 );
             });
         }
@@ -1480,7 +1274,7 @@ mod tests {
         let mut report: Report = serde_json::from_str(&fs::read_to_string(path).expect("fixture")).expect("report");
         report.snapshot.id = id.into();
         if let Some(at) = id_epoch(id) {
-            report.snapshot.taken_at = culprit_core::format::iso_from_epoch(at);
+            report.snapshot.taken_at = culprit_model::format::iso_from_epoch(at);
         }
         report.snapshot.options = Some(SnapshotOptions::default().with_window_minutes(window_minutes).unwrap());
         report
@@ -1488,7 +1282,7 @@ mod tests {
 
     #[test]
     fn requested_populations_own_separate_latest_reports() {
-        use culprit_core::telemetry::NativeIdentity;
+        use culprit_model::identity::NativeIdentity;
         let dir = std::env::temp_dir().join(format!("culprit-population-cache-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         let default = fixture_report("20261101T100000.000Z", 60);
@@ -1517,7 +1311,7 @@ mod tests {
 
     #[test]
     fn selected_latest_pointers_keep_millisecond_order_when_scans_finish_out_of_order() {
-        use culprit_core::telemetry::NativeIdentity;
+        use culprit_model::identity::NativeIdentity;
         let root = tempfile::tempdir().unwrap();
         let population = NativeIdentity::new("17").qualified("native-context", "exact");
         let suffix = population_key(&population).unwrap();
@@ -1638,16 +1432,16 @@ mod tests {
             "[connections.sample]\nengine = 'postgres'\nhost = 'fixture.invalid'\nenvironment = 'local'\n",
         )
         .unwrap();
-        let service = workspace.report_service();
+        let service = crate::Reports { secrets: None, ..workspace.reports() };
         let report = fixture_report("20261021T100000.000Z", 60);
-        save(&service.try_reports_dir("sample").unwrap(), &report).unwrap();
-        assert!(service.latest_report_with_secrets("sample", None, None).is_err());
-        assert!(service.report_at_with_secrets("sample", &report.snapshot.id, None).is_err());
+        save(&service.directory("sample").unwrap(), &report).unwrap();
+        assert!(service.latest("sample", crate::ReportOptions::default()).is_err());
+        assert!(service.at("sample", &report.snapshot.id).is_err());
         assert!(service.latest_snapshot("sample").is_err());
         let reached = std::cell::Cell::new(false);
         assert!(
             service
-                .select_from_latest("sample", None, |_| {
+                .select_from_latest("sample", Default::default(), |_| {
                     reached.set(true);
                     Ok(())
                 })
@@ -1673,13 +1467,15 @@ mod tests {
         let roster = culprit_portable_roster::builtin_subset(&[engine_ids::MSSQL]).unwrap();
         let engine = roster.require(&engine_ids::MSSQL).unwrap();
         use culprit_core::telemetry::*;
+        use culprit_model::{coverage::StateSourceCoverage, error_detail::CollectionStop};
+        use culprit_protocol::ObservationReadContext;
         use std::time::SystemTime;
         let mut snapshot = fixture_report("20261021T100000.000Z", 60).snapshot;
         snapshot.pressure.get_or_insert_default().native.replication = Some(Box::new(ReplicationSnapshot {
             context: ObservationReadContext::collector(SystemTime::UNIX_EPOCH, SystemTime::UNIX_EPOCH).unwrap().into(),
             sources: vec![StateSourceCoverage::unavailable(
                 "replication-channels".into(),
-                culprit_core::ErrorCode::PermissionDenied,
+                culprit_model::error::ErrorCode::PermissionDenied,
                 Some(CollectionStop::SourceUnavailable),
             )],
             observations: vec![],
@@ -1687,7 +1483,7 @@ mod tests {
         let report = culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, engine).unwrap();
         let explanation = report.sections.replication().expect("native source unavailability remains visible");
         assert!(explanation.entries.is_empty());
-        assert_eq!(explanation.sources[0].state, culprit_core::SourceState::Unavailable);
+        assert_eq!(explanation.sources[0].state, culprit_model::coverage::SourceState::Unavailable);
         let client = serde_json::to_value(display(&report)).unwrap();
         assert_eq!(
             *crate::reports::displayed_detail(&client, "shared", "replication").unwrap(),
@@ -1704,18 +1500,19 @@ mod tests {
             let mut r = fixture_report(id, 60);
             r.snapshot.taken_at = at.into();
             r.snapshot.server.started_at = Some("2026-10-01T00:00:00Z".into());
-            r.snapshot.indexes[0].contention = Some(culprit_core::IndexContention {
-                source_owner: Some(culprit_core::telemetry::SharedResourceIdentity {
-                    engine: engine_ids::MSSQL,
-                    kind: culprit_core::telemetry::SharedResourceKind::Node,
-                    namespace: culprit_core::telemetry::NativeIdentity::new("controlled-native-cluster"),
-                    native: culprit_core::telemetry::NativeIdentity::new("controlled-native-member"),
-                }),
-                reset: culprit_core::ResetMarker::Generation("controlled-native-index-generation".into()),
-                row_lock_waits: 1.0,
-                row_lock_wait_ms: 13_000.0,
-                ..Default::default()
-            });
+            r.snapshot.indexes[0].contention =
+                Some(culprit_mssql::catalog::index_operations::contention::IndexContention {
+                    source_owner: Some(culprit_model::identity::SharedResourceIdentity {
+                        engine: engine_ids::MSSQL,
+                        kind: culprit_model::identity::SharedResourceKind::Node,
+                        namespace: culprit_model::identity::NativeIdentity::new("controlled-native-cluster"),
+                        native: culprit_model::identity::NativeIdentity::new("controlled-native-member"),
+                    }),
+                    reset: culprit_model::time::ResetMarker::Generation("controlled-native-index-generation".into()),
+                    row_lock_waits: 1.0,
+                    row_lock_wait_ms: 13_000.0,
+                    ..Default::default()
+                });
             r
         };
         let old = make("20261018T100000", "2026-10-18T10:00:00Z");
@@ -1740,15 +1537,15 @@ mod tests {
         let mut current = make("20261018T120000", "2026-10-18T12:00:00Z").snapshot;
         let roster = culprit_portable_roster::builtin_subset(&[engine_ids::MSSQL]).unwrap();
         let owner = roster.require(&engine_ids::MSSQL).unwrap();
-        rebase_on_scans_in(&dir, &mut current, &roster, owner);
+        rebase_on_scans_in(&dir, &mut current, &roster, owner).unwrap();
         assert_eq!(current.contention_before.as_ref().unwrap().taken_at, old.snapshot.taken_at);
         assert_eq!(current.contention_before.as_ref().unwrap().since(&current.indexes[0]).unwrap().waits, 0.0);
         assert_eq!(contents(), original);
         // A matching probe uptime cannot let the nearest point's unknown counter generation borrow an older one.
         let mut unknown = make("20261018T113000", "2026-10-18T11:30:00Z");
-        unknown.snapshot.indexes[0].contention.as_mut().unwrap().reset = culprit_core::ResetMarker::Unknown;
+        unknown.snapshot.indexes[0].contention.as_mut().unwrap().reset = culprit_model::time::ResetMarker::Unknown;
         save(&dir, &unknown).unwrap();
-        rebase_on_scans_in(&dir, &mut current, &roster, owner);
+        rebase_on_scans_in(&dir, &mut current, &roster, owner).unwrap();
         assert!(current.contention_before.is_none());
         fs::remove_dir_all(dir).unwrap();
     }
@@ -1807,8 +1604,8 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
         let mut report = fixture_report("20261018T100000", 60);
         let event = culprit_core::ChangeEvent::new(
-            culprit_core::EventKind::Setting,
-            culprit_core::EventSource::Database,
+            culprit_model::events::EventKind::Setting,
+            culprit_model::events::EventSource::Database,
             "work_mem",
             "2026-10-18T09:30:00Z",
             "Setting work_mem changed",
@@ -1854,17 +1651,17 @@ mod tests {
 
         let mut prev = fixture_report("20261018T090000.000Z", 60);
         prev.snapshot.taken_at = "2026-10-18T09:00:00Z".into();
-        prev.snapshot.bind_identity(culprit_core::DatabaseIdentity::server(
+        prev.snapshot.bind_identity(culprit_model::identity::DatabaseIdentity::server(
             prev.snapshot.server.engine.clone(),
             &prev.snapshot.server.database.clone(),
             "stream.invalid",
             5432,
             None,
         ));
-        prev.snapshot.set_counters(vec![culprit_core::operations::OperationalCounter {
-            kind: culprit_core::operations::OperationalCounterKind::StandbyConflicts,
+        prev.snapshot.set_counters(vec![culprit_model::resources::OperationalCounter {
+            kind: culprit_model::resources::OperationalCounterKind::StandbyConflicts,
             subject: "standby".into(),
-            scope: culprit_core::FileScope::Database,
+            scope: culprit_model::resources::FileScope::Database,
             count: 10.0,
             since: Some("2026-10-01T00:00:00Z".into()),
             last_event_at: None,
@@ -1872,7 +1669,7 @@ mod tests {
         }]);
         save(&dir, &prev).unwrap();
 
-        // Corrupt workload and tables in the saved candidate: `load_snapshot` fails, while `apply_counter_baselines`
+        // Corrupt workload and tables in the saved candidate: `load_snapshot` fails, while `apply_operations`
         // skips them via `CounterBaselineSnapshot`.
         let prev_path = dir.join("20261018T090000.000Z.json");
         let mut prev_json: serde_json::Value = serde_json::from_slice(&fs::read(&prev_path).unwrap()).unwrap();
@@ -1890,7 +1687,13 @@ mod tests {
         current.id = "20261018T100000.000Z".into();
         current.taken_at = "2026-10-18T10:00:00Z".into();
         current.counters_mut().next().unwrap().count = 25.0;
-        apply_counter_baselines(&dir, &mut current, None);
+        let owner = crate::fixture_admission::fixture_engine(&current.server.engine);
+        culprit_core::analysis::history::apply_operations(
+            &SavedHistory::new(&dir, crate::fixture_admission::fixture_roster()),
+            &mut current,
+            None,
+            owner,
+        );
         assert_eq!(current.counters_mut().next().unwrap().before.as_ref().map(|b| b.count), Some(10.0));
 
         fs::remove_dir_all(dir).unwrap();
@@ -1905,3 +1708,5 @@ fn export_types() {
         <ReportSummary as ts_rs::TS>::export(&config).unwrap();
     }
 }
+
+pub(crate) mod mssql;

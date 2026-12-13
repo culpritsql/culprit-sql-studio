@@ -8,8 +8,8 @@ mod workers;
 use super::super::mssql::{task_space_report, task_space_request};
 use super::{Explanation, MssqlAnswer, OriginalProjection, Result, Roster, TelemetryRecord, invalid, resolve};
 use crate::retained_synthesis::retained_access::RetainedAccess;
-use crate::telemetry::TemporaryResourceAnswer;
 use culprit_model::locate_error;
+use culprit_mssql::source_read::temporary::TemporaryResourceAnswer;
 
 fn temporary(
     originals: &[&dyn OriginalProjection<NativeProjection>],
@@ -56,9 +56,7 @@ fn temporary(
         explanation.action = native.action;
     }
     for limitation in report.limitations {
-        if !explanation.limitations.contains(&limitation) {
-            explanation.limitations.push(limitation);
-        }
+        explanation.add_limitation(limitation.into_message());
     }
     Ok(())
 }

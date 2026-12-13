@@ -16,7 +16,7 @@ pub fn fixture(name: &str) -> Snapshot {
 /// Set a setting the way a scan records it, in place of any of that name.
 pub fn set(s: &mut Snapshot, name: &str, value: &str) {
     s.settings.retain(|x| !x.name.eq_ignore_ascii_case(name));
-    s.settings.push(culprit_core::Setting {
+    s.settings.push(culprit_model::catalog::Setting {
         name: name.into(),
         value: value.into(),
         default_value: None,
@@ -30,7 +30,7 @@ pub fn run(check: &str, s: &Snapshot) -> Vec<Finding> {
         let snapshot: &culprit_core::SnapshotDraft = s;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
-        culprit_core::analysis::all().into_iter().find(|c| { let roster = culprit_portable_roster::builtin_roster(); c.info_in(culprit_core::CheckEngines::Admitted(&roster)) }.id == check).expect("a built-in check").run_in(snapshot, culprit_core::EngineAccess::admitted(owner), culprit_core::CheckEngines::Admitted(&roster).plans()).unwrap()
+        culprit_core::analysis::all().into_iter().find(|c| { let roster = culprit_portable_roster::builtin_roster(); c.info_in(culprit_core::CheckEngines::Admitted(&roster)) }.id == check).expect("a built-in check").run_in(snapshot, culprit_model::engine_access::EngineAccess::admitted(owner), culprit_core::CheckEngines::Admitted(&roster).plans()).unwrap()
     }
 }
 

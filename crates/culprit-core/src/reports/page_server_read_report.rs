@@ -1,23 +1,33 @@
 //! Explanations retain the original runtime/plan identity. Remote read statistics establish no current owner.
+#[cfg(test)]
+export_bindings!(
+    PageServerReadEntryIdentity,
+    PageServerReadEntry,
+    PageServerReadReport,
+    CollectedPageServerReadsAnalysis,
+);
+
 use crate::{
-    SourceState,
     collected_analysis::CollectedEvidenceContext,
-    query_store_statement_report::{QueryStoreDefinitionRead, QueryStoreStatementExplanation},
-    telemetry::{
-        CapturedReadRef, CapturedRecordReference, NativeIdentity, NativeMeasurementKey, NativePlanIdentity,
-        PageServerReadAvailability, ReferenceCoverage,
-    },
+    telemetry::{CapturedReadRef, CapturedRecordReference},
 };
+use culprit_model::{
+    coverage::SourceState,
+    identity::{NativeIdentity, NativePlanIdentity},
+    runtime_measurement::NativeMeasurementKey,
+};
+use culprit_mssql::query_store::page_server_reads::PageServerReadAvailability;
+use culprit_mssql::query_store::statement_report::QueryStoreStatementExplanation;
+use culprit_mssql_portable::reports::compilation::QueryStoreDefinitionRead;
+use culprit_protocol::ReferenceCoverage;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-// bridge(core-cut): removed by the Core re-export sweep
-pub use culprit_mssql::query_store::page_server_reads::report::PageServerReadExplanation;
+use culprit_mssql::query_store::page_server_reads::report::PageServerReadExplanation;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub enum PageServerReadEntryIdentity {
     RuntimeFragment {
         reference: Box<CapturedRecordReference>,
@@ -33,9 +43,7 @@ pub enum PageServerReadEntryIdentity {
     },
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, culprit_model::EngineOwners)]
 pub struct PageServerReadEntry {
     pub identity: PageServerReadEntryIdentity,
     pub executions: String,
@@ -46,9 +54,7 @@ pub struct PageServerReadEntry {
     pub statement: Option<Box<QueryStoreStatementExplanation>>,
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, culprit_model::EngineOwners)]
 pub struct PageServerReadReport {
     pub source: String,
     /// Original source capability, distinct from whether any selected execution rows exist.
@@ -78,7 +84,6 @@ pub struct PageServerReadReport {
 }
 
 #[derive(Serialize, TS, Clone, Debug)]
-#[ts(export)]
 pub struct CollectedPageServerReadsAnalysis {
     pub context: CollectedEvidenceContext,
     /// Original definition source, complete native rows, receipts, gaps and archive acquisition bounds.

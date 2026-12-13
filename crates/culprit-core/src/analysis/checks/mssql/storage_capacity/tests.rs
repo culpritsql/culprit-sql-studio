@@ -1,6 +1,10 @@
 use super::{Finding, StorageCapacityCheck, t};
-use crate::{FileKind, FileScope, SnapshotDraft as Snapshot, operations::SpaceUsage};
+use crate::{SnapshotDraft as Snapshot, operations::SpaceUsage};
+use culprit_model::coverage::StateSourceCoverage;
+use culprit_model::{FileKind, resources::FileScope};
 use culprit_mssql::pressure_checks::storage_capacity::{CAPACITY_ATTENTION_PERCENT, CAPACITY_WARNING_PERCENT};
+use culprit_mssql::resources::space::{OperationalSpace, StoragePopulation};
+use culprit_protocol::ObservationReadContext;
 
 fn findings(snapshot: &Snapshot) -> Vec<Finding> {
     crate::analysis::checks::test_kit_run(&StorageCapacityCheck, snapshot)
@@ -19,7 +23,13 @@ fn snapshot(total: u64, used: u64) -> Snapshot {
         serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/mssql-demo.json")))
             .unwrap();
     snapshot.server.database = "sample".into();
-    let identity = crate::DatabaseIdentity::server(crate::engine_ids::MSSQL, "sample", "fixture.invalid", 1433, None);
+    let identity = culprit_model::identity::DatabaseIdentity::server(
+        culprit_portable_roster::engine_ids::MSSQL,
+        "sample",
+        "fixture.invalid",
+        1433,
+        None,
+    );
     snapshot.bind_identity(identity.clone());
     snapshot.sources.clear();
     snapshot.observations.clear();
@@ -110,7 +120,8 @@ fn missing_foreign_or_conflicting_originals_are_explicit_gaps_and_cannot_reuse_c
         assert!(!report.findings.iter().any(|finding| finding.check == "storage-capacity"), "{change}");
         assert!(
             report.snapshot.sources.iter().any(|source| {
-                source.source == crate::source_id::FILE_CAPACITY && source.state == crate::SourceState::Unavailable
+                source.source == crate::source_id::FILE_CAPACITY
+                    && source.state == culprit_model::coverage::SourceState::Unavailable
             }),
             "{change}"
         );
@@ -124,6 +135,9 @@ fn the_previous_storage_fixture_is_refused_when_the_snapshot_keeps_its_old_datab
         serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/mssql-demo.json")))
             .unwrap();
     snapshot.identity = original.identity;
-    let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MSSQL]).unwrap();
-    assert_eq!(crate::ResolvedSnapshot::resolve(&snapshot, &roster).err(), Some(crate::EngineRefusal::InvalidSource),);
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
+    assert_eq!(
+        crate::ResolvedSnapshot::resolve(&snapshot, &roster).err(),
+        Some(culprit_model::EngineRefusal::InvalidSource),
+    );
 }

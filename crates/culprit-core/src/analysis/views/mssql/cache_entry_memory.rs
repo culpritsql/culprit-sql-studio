@@ -1,7 +1,9 @@
 //! Bind whole-entry plan-cache memory observations to the owner's pure interpreter.
-use crate::{CacheEntryMemoryReport, SourceOutcome, telemetry::NativeReadContext};
+use culprit_model::coverage::SourceOutcome;
 use culprit_model::{Result, locate_error};
 use culprit_mssql::plan_cache::memory::report::{self as owner, CacheEntryMemoryInput, CacheEntryMemoryRow};
+use culprit_mssql_portable::reports::cache_memory::CacheEntryMemoryReport;
+use culprit_protocol::NativeReadContext;
 
 pub struct CacheEntryMemoryEvidence<'a> {
     pub context: &'a NativeReadContext,

@@ -1,13 +1,15 @@
 use super::{
-    BTreeMap, CapturedOperationalRead, CleanupHolder, CounterUnit, MeasurementScope, MssqlDataset, OpenTransaction,
-    OriginalProjection, PlanCacheUse, Pressure, Result, RetainedAccess, SnapshotDataset, SourcePartition, StorageRead,
-    TelemetryRecord, TransactionActivity, WaitClass, WaitCounterSnapshot, WaitStat, invalid, record_posture_collected,
-    set_source_state, source_id,
+    BTreeMap, CapturedOperationalRead, CleanupHolder, MeasurementScope, OpenTransaction, OriginalProjection,
+    PlanCacheUse, Pressure, Result, RetainedAccess, SnapshotDataset, StorageRead, TelemetryRecord, TransactionActivity,
+    WaitCounterSnapshot, WaitStat, invalid, record_posture_collected, set_source_state, source_id,
 };
 use crate::SnapshotDraft as Snapshot;
 use crate::evidence::NativeProjection;
-use crate::telemetry::MSSQL_BACKUP_HISTORY_SOURCE;
 use culprit_model::locate_error;
+use culprit_model::{native_counters::CounterUnit, waits::WaitClass};
+use culprit_mssql::backup_history::SOURCE as MSSQL_BACKUP_HISTORY_SOURCE;
+use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_protocol::SourcePartition;
 
 pub(super) fn populate_backup_history(
     original: &dyn OriginalProjection<NativeProjection>,
@@ -25,7 +27,7 @@ pub(super) fn populate_backup_history(
         read_complete: original.is_read_complete(),
     })?;
     set_source_state(snapshot, MSSQL_BACKUP_HISTORY_SOURCE, report.source_state, original.is_read_complete());
-    if let Some(days) = report.last_full_backup_days() {
+    if let Some(days) = culprit_mssql::backup_history::last_full_backup_days(&report) {
         snapshot.posture_or_insert_default().last_full_backup_days = Some(days);
         record_posture_collected(snapshot);
     }
@@ -138,7 +140,7 @@ impl StorageRead {
 
 impl CapturedOperationalRead {
     pub(super) fn apply_retained_cleanup(&self, snapshot: &mut Snapshot) {
-        if snapshot.server.engine != crate::engine_ids::MSSQL {
+        if snapshot.server.engine != culprit_portable_roster::engine_ids::MSSQL {
             return;
         }
         let version_store_bytes = self.observations.iter().find_map(|row| match &row.body {

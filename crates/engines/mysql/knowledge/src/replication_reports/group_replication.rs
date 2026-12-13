@@ -9,6 +9,7 @@ use culprit_model::{
     LocalizedText, MeasurementScope, Result, SourceOutcome, SourceState, StateSourceCoverage, format, key,
     locate_error, t,
 };
+use culprit_model::{i18n::ReportText, message};
 use culprit_protocol::CollectionStop;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -148,9 +149,9 @@ fn entry(
     let member = member.map(|(_, member)| member);
     let stats = stats.map(|(_, stats)| stats);
     let explanation = match member.map(|member| member.state.as_str()) {
-        Some("ERROR") => t!("view.group_replication.member_error"),
-        Some("UNREACHABLE") => t!("view.group_replication.member_unreachable"),
-        Some("RECOVERING") => t!("view.group_replication.member_recovering"),
+        Some("ERROR") => ReportText::from(message!("view.group_replication.member_error")),
+        Some("UNREACHABLE") => ReportText::from(message!("view.group_replication.member_unreachable")),
+        Some("RECOVERING") => ReportText::from(message!("view.group_replication.member_recovering")),
         _ if stats.is_some_and(|stats| {
             [&stats.certification_queue, &stats.applier_queue]
                 .into_iter()
@@ -158,9 +159,9 @@ fn entry(
                 .any(|value| value.parse::<u64>().is_ok_and(|value| value > 0))
         }) =>
         {
-            t!("view.group_replication.queued")
+            ReportText::from(message!("view.group_replication.queued"))
         }
-        _ => t!("view.group_replication.member_context"),
+        _ => ReportText::from(message!("view.group_replication.member_context")),
     };
     Ok(ReplicationEntry {
         reference: row.reference(),
@@ -280,8 +281,8 @@ pub fn invalid_original() -> culprit_model::i18n::Message {
 pub fn presentation_limited(shown: usize, total: usize) -> culprit_model::i18n::Message {
     culprit_model::message!(
         "view.group_replication.presentation_limited",
-        shown = format::digits(shown.to_string()),
-        total = format::digits(total.to_string())
+        shown = culprit_model::i18n::MessageValue::Digits(shown.to_string()),
+        total = culprit_model::i18n::MessageValue::Digits(total.to_string())
     )
 }
 

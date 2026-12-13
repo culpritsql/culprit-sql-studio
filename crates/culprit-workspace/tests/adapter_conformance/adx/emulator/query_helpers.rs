@@ -1,4 +1,5 @@
 use culprit_core::evidence::CommittedRange;
+use culprit_protocol::{DiagnosticLifecycle, TelemetryStream};
 pub(crate) mod census;
 mod deployment;
 mod eligibility;
@@ -6,9 +7,9 @@ mod heads;
 mod matrix;
 mod status;
 use super::*;
-use culprit_core::evidence::test_support;
+
 use culprit_evidence::analytical::query_helpers::{QueryHelperBinding, QueryHelperPolicy};
-fn binding(range: &CommittedRange, analyzer: culprit_core::ComponentVersion, rules: String) -> QueryHelperBinding {
+fn binding(range: &CommittedRange, analyzer: culprit_model::ComponentVersion, rules: String) -> QueryHelperBinding {
     QueryHelperBinding::new(
         QueryHelperPolicy {
             name: "FriendlySmoke".into(),
@@ -50,7 +51,7 @@ async fn assert_first_unavailable(emulator: &Emulator, label: &str, asof: &str) 
 }
 pub(super) async fn run(emulator: &Arc<Emulator>, catalog: &SchemaCatalog) {
     deployment::assert_compiled_template();
-    let (source, output) = test_support::derived_diagnosis_output(false, false);
+    let (source, output) = crate::capture_fixtures::derived_diagnoses::derived_diagnosis_output(false, false);
     assert_eq!(output.incidents[0].entry.revision, "1");
     assert_eq!(output.incidents[0].entry.lifecycle, DiagnosticLifecycle::Active);
     let label = serde_json::to_string(&output.description.display.connection_alias).unwrap();
@@ -258,10 +259,10 @@ pub(super) async fn run(emulator: &Arc<Emulator>, catalog: &SchemaCatalog) {
     );
     // A later unique active revision must not hide disagreement about the retained first observation.
     for (sequence, case) in [
-        (6_102, test_support::FirstObservationCase::LaterActive),
-        (6_103, test_support::FirstObservationCase::ConflictingClock),
+        (6_102, crate::capture_fixtures::derived_diagnoses::FirstObservationCase::LaterActive),
+        (6_103, crate::capture_fixtures::derived_diagnoses::FirstObservationCase::ConflictingClock),
     ] {
-        let (source, output) = test_support::first_observation_evidence(false, case);
+        let (source, output) = crate::capture_fixtures::derived_diagnoses::first_observation_evidence(false, case);
         let scenario = Scenario::new(
             Recovery::capture("adx:test", catalog.digest(), source, output.into_records().collect(), sequence),
             emulator.clone(),
@@ -287,7 +288,7 @@ pub(super) async fn run(emulator: &Arc<Emulator>, catalog: &SchemaCatalog) {
     );
     assert_first_unavailable(emulator, &label, &after).await;
     census::assert_published_counts(emulator, &after).await;
-    let (resolved_source, resolved) = test_support::unresolved_derived_diagnosis_output();
+    let (resolved_source, resolved) = crate::capture_fixtures::derived_diagnoses::unresolved_derived_diagnosis_output();
     assert_eq!(resolved.incidents[0].entry.lifecycle, DiagnosticLifecycle::Resolved);
     assert_eq!(resolved.incidents[0].entry.episode_id, output.incidents[0].entry.episode_id);
     let resolved = Scenario::new(
@@ -358,11 +359,11 @@ pub(super) async fn run(emulator: &Arc<Emulator>, catalog: &SchemaCatalog) {
     assert!(state.iter().any(|row| row[0] == "incomplete-output"));
     let mut reference_label = None;
     for (sequence, case) in [
-        (6_105, test_support::FirstObservationCase::LaterActive),
-        (6_106, test_support::FirstObservationCase::Original),
-        (6_107, test_support::FirstObservationCase::ConflictingReference),
+        (6_105, crate::capture_fixtures::derived_diagnoses::FirstObservationCase::LaterActive),
+        (6_106, crate::capture_fixtures::derived_diagnoses::FirstObservationCase::Original),
+        (6_107, crate::capture_fixtures::derived_diagnoses::FirstObservationCase::ConflictingReference),
     ] {
-        let (source, output) = test_support::first_observation_evidence(true, case);
+        let (source, output) = crate::capture_fixtures::derived_diagnoses::first_observation_evidence(true, case);
         reference_label = Some(serde_json::to_string(&output.description.display.connection_alias).unwrap());
         let scenario = Scenario::new(
             Recovery::capture("adx:test", catalog.digest(), source, output.into_records().collect(), sequence),
@@ -375,11 +376,11 @@ pub(super) async fn run(emulator: &Arc<Emulator>, catalog: &SchemaCatalog) {
         let call =
             format!("FriendlySmokeNewIncidents({selected},datetime({from}),datetime({until}),datetime({after}))");
         match case {
-            test_support::FirstObservationCase::LaterActive => {
+            crate::capture_fixtures::derived_diagnoses::FirstObservationCase::LaterActive => {
                 assert_eq!(count(emulator, &call).await, 0, "a retained later head cannot invent revision1");
                 assert_first_unavailable(emulator, selected, &after).await;
             }
-            test_support::FirstObservationCase::Original => {
+            crate::capture_fixtures::derived_diagnoses::FirstObservationCase::Original => {
                 assert_eq!(
                     count(emulator, &call).await,
                     1,
@@ -404,7 +405,8 @@ pub(super) async fn run(emulator: &Arc<Emulator>, catalog: &SchemaCatalog) {
     );
     assert_first_unavailable(emulator, &reference_label, &after).await;
     census::assert_published_counts(emulator, &after).await;
-    let (ambiguous_source, ambiguous_output) = test_support::derived_diagnosis_output(true, false);
+    let (ambiguous_source, ambiguous_output) =
+        crate::capture_fixtures::derived_diagnoses::derived_diagnosis_output(true, false);
     assert_eq!(ambiguous_output.description.display.connection_alias, output.description.display.connection_alias);
     let ambiguous = Scenario::new(
         Recovery::capture(

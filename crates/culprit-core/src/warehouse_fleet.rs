@@ -1,20 +1,16 @@
 //! Source-free estate triage over authenticated archive publications and derived diagnoses.
 #[cfg(test)]
 use culprit_protocol::PublishedResourceSelector;
-pub use culprit_protocol::{
-    DEFAULT_WAREHOUSE_FLEET_MAX_AGE_SECONDS, MAX_WAREHOUSE_FLEET_AGE_SECONDS, MAX_WAREHOUSE_FLEET_PAGE_ROWS,
-    WarehouseCollectorTarget, WarehouseFleetCursor, WarehouseFleetFilter, WarehouseFleetFreshness, WarehouseFleetGap,
-    WarehouseFleetReport, WarehouseFleetRequest, WarehouseFleetRow, WarehouseFleetRowTelemetry,
-    WarehouseFleetSharedGroup, WarehouseFleetSort, WarehouseFleetSummary,
-};
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        DEFAULT_WAREHOUSE_FLEET_MAX_AGE_SECONDS, MAX_WAREHOUSE_FLEET_PAGE_ROWS, PublishedResourceSelector,
-        WarehouseFleetCursor, WarehouseFleetFreshness, WarehouseFleetRequest, WarehouseFleetRow,
+    use super::PublishedResourceSelector;
+    use culprit_model::identity::DatabaseIdentity;
+    use culprit_protocol::IncidentDatabaseSelector;
+    use culprit_protocol::{
+        DEFAULT_WAREHOUSE_FLEET_MAX_AGE_SECONDS, MAX_WAREHOUSE_FLEET_PAGE_ROWS, WarehouseFleetCursor,
+        WarehouseFleetFreshness, WarehouseFleetRequest, WarehouseFleetRow,
     };
-    use crate::{DatabaseIdentity, IncidentDatabaseSelector};
 
     #[test]
     fn fleet_request_validates_bounds_digests_and_filter_labels() {
@@ -45,7 +41,7 @@ mod tests {
     #[test]
     fn fleet_row_attention_tracks_incidents_high_findings_regressions_and_freshness() {
         let database = IncidentDatabaseSelector::from_route(&DatabaseIdentity::server(
-            crate::engine_ids::MSSQL,
+            culprit_portable_roster::engine_ids::MSSQL,
             "orders",
             "sql.example.internal",
             1433,
@@ -55,7 +51,7 @@ mod tests {
         let mut row = WarehouseFleetRow {
             resource_id: "a".repeat(64),
             selector: PublishedResourceSelector { namespace_id: "b".repeat(64), database },
-            engine: crate::engine_ids::MSSQL,
+            engine: culprit_portable_roster::engine_ids::MSSQL,
             database_name: "orders".into(),
             connection_alias: Some("orders-prod".into()),
             environment: Some("production".into()),

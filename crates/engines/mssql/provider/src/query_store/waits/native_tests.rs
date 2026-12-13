@@ -170,7 +170,7 @@ async fn native_query_store_wait_ids_semantics_and_scan_totals_agree_without_his
         let folded = fold(&observed);
         assert!(folded.values.iter().any(|wait|wait.category==Some(WaitClass::Lock)&&wait.wait_ms.is_some_and(|ms| ms > 0.0)));
         assert_eq!(reader.verify_window().await.unwrap(), super::super::window_sql::WindowVerification::Unchanged);
-        let scan = crate::workload::from_query_store(&mut reader,&SnapshotOptions{window_minutes:60,plans:0,..Default::default()}).await.unwrap();
+        let scan = crate::workload::from_query_store(&mut reader,&SnapshotOptions { plans:0,..Default::default() }.with_window_minutes(60).unwrap()).await.unwrap();
         let scan_query = scan.workload.queries.iter().find(|row|row.id==query.id).unwrap();
         assert!(scan_query.observed_wait_ms(WaitClass::Lock).is_some_and(|total|total>0.0));
         assert!(scan_query.measured_wait_ms(WaitClass::Network).is_none(),"current ON does not qualify missing historical waits");
@@ -184,7 +184,7 @@ async fn native_query_store_wait_ids_semantics_and_scan_totals_agree_without_his
         assert_eq!(reader.verify_window().await.unwrap(),super::super::window_sql::WindowVerification::WaitCaptureChanged,"mode changes cannot verify the frozen description");
         assert_eq!(reader.close().await,SourceShutdown::Quiescent);
         let mut disabled = Reader::open(pool.clone());
-        let scan = crate::workload::from_query_store(&mut disabled,&SnapshotOptions{window_minutes:60,plans:0,..Default::default()}).await.unwrap();
+        let scan = crate::workload::from_query_store(&mut disabled,&SnapshotOptions { plans:0,..Default::default() }.with_window_minutes(60).unwrap()).await.unwrap();
         assert_eq!(disabled.window(60).await.unwrap().capture,WaitCaptureState::Disabled);
         let scan_query = scan.workload.queries.iter().find(|row|row.id==query.id).unwrap();
         assert!(scan_query.observed_wait_ms(WaitClass::Lock).is_some_and(|total|total>0.0),"disabling capture does not erase observed historical waits");

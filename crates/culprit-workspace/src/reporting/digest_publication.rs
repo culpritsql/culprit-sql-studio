@@ -2,11 +2,16 @@
 //! Keep raw keys through grouping, advisor linkage, and detail lookup. Translate once at publication.
 
 use crate::presentation::{
-    disclosure::project_advice_relation,
+    disclosure::digest_advice,
     mask::{IdentityMasker, mask_finding_id_for_redaction, unique_finding_match},
 };
-use culprit_core::{Digest, DigestFinding, Error, Report, ResolvedEngine, Result, t};
-use culprit_model::{REDACTED_PLACEHOLDER, SuggestedSql, disclosure::SqlDisclosure};
+use culprit_core::{Digest, DigestFinding, Report};
+use culprit_model::disclosure::SqlDisclosure;
+use culprit_model::{
+    ResolvedEngine,
+    error::{Error, Result},
+    t,
+};
 use std::collections::{BTreeMap, BTreeSet};
 
 fn invalid() -> Error {
@@ -18,21 +23,30 @@ fn invalid() -> Error {
 pub(super) fn resolve_prior_ids(
     previous: &mut Digest,
     report: &Report,
-    keyed: Option<&IdentityMasker<'_>>,
+    published: &culprit_core::SnapshotDraft,
 ) -> Result<()> {
-    let Some(masker) = keyed else {
+    if report.snapshot.redaction_stamps.is_none() {
         previous.identity = None;
         return Ok(());
-    };
-    if !previous.comparison(&report.snapshot).allows_comparison() {
+    }
+    if !previous.comparison(published).allows_comparison() {
         return Ok(());
+    }
+    // Resolve only within the named check. Submitted selectors can compare with
+    // issued stamps but cannot cause a new stamp to be computed.
+    let masker = IdentityMasker::for_report(report);
+    let mut by_check = BTreeMap::<_, Vec<_>>::new();
+    let mut originals = BTreeSet::new();
+    for finding in &report.findings {
+        by_check.entry(finding.check.as_str()).or_default().push(finding);
+        originals.insert(finding.id.as_str());
     }
     let mut resolved = BTreeSet::new();
     for row in &mut previous.findings {
-        let eligible = report.findings.iter().filter(|f| f.check.as_str() == row.check);
-        if let Some((_, current)) = unique_finding_match(eligible, &row.id, false, masker) {
+        let eligible = by_check.get(row.check.as_str()).into_iter().flatten().copied();
+        if let Some((_, current)) = unique_finding_match(eligible, &row.id, false, &masker) {
             row.id = current.id.to_string();
-        } else if report.findings.iter().any(|f| f.id == row.id.as_str()) {
+        } else if originals.contains(row.id.as_str()) {
             // A submitted raw subject or mismatched check must never join a current finding.
             return Err(invalid());
         }
@@ -46,20 +60,13 @@ pub(super) fn resolve_prior_ids(
 struct PublicIds<'a>(BTreeMap<&'a str, String>);
 
 impl<'a> PublicIds<'a> {
-    fn for_report(report: &'a Report, keyed: Option<&IdentityMasker<'_>>) -> Self {
-        let local;
-        let masker = match keyed {
-            Some(masker) => masker,
-            None => {
-                local = IdentityMasker::unstamped().with_findings(&report.findings);
-                &local
-            }
-        };
+    fn for_report(report: &'a Report) -> Self {
+        let masker = IdentityMasker::for_report(report);
         Self(
             report
                 .findings
                 .iter()
-                .map(|finding| (finding.id.as_str(), mask_finding_id_for_redaction(finding, masker)))
+                .map(|finding| (finding.id.as_str(), mask_finding_id_for_redaction(finding, &masker)))
                 .collect(),
         )
     }
@@ -73,23 +80,8 @@ impl<'a> PublicIds<'a> {
         rows.iter_mut().try_for_each(|row| self.publish_id(&mut row.id))
     }
 
-    fn advice(
-        &self,
-        table: &mut String,
-        finding: &mut Option<String>,
-        sql: &mut Option<SuggestedSql>,
-        policy: SqlDisclosure,
-    ) -> Result<()> {
+    fn link(&self, finding: &mut Option<String>) {
         *finding = finding.as_deref().and_then(|id| self.0.get(id)).cloned();
-        *sql = sql.as_ref().map(|sql| policy.redact_suggested(sql)).transpose()?;
-        *table = if let Some((schema, name)) = table.split_once('.') {
-            let (mut schema, mut name) = (schema.to_owned(), name.to_owned());
-            project_advice_relation(&mut schema, &mut name, policy);
-            format!("{schema}.{name}")
-        } else {
-            policy.object_name(table).unwrap_or_else(|| REDACTED_PLACEHOLDER.into())
-        };
-        Ok(())
     }
 }
 
@@ -97,10 +89,9 @@ pub(super) fn project(
     digest: &mut Digest,
     report: &Report,
     owner: ResolvedEngine,
-    keyed: Option<&IdentityMasker<'_>>,
     previous: Option<&Report>,
 ) -> Result<()> {
-    let ids = PublicIds::for_report(report, keyed);
+    let ids = PublicIds::for_report(report);
     ids.rows(&mut digest.findings)?;
     ids.rows(&mut digest.top)?;
     if let Some(changes) = &mut digest.since {
@@ -109,7 +100,7 @@ pub(super) fn project(
         ids.rows(&mut changes.again)?;
         // Fixed rows from an imported digest use local check labels in digest_baseline.
         if let Some(previous) = previous {
-            PublicIds::for_report(previous, keyed).rows(&mut changes.fixed)?;
+            PublicIds::for_report(previous).rows(&mut changes.fixed)?;
         }
     }
     for query in &mut digest.top_queries {
@@ -118,12 +109,12 @@ pub(super) fn project(
         }
     }
     if let Some(advice) = &mut digest.index_advice {
-        let policy = SqlDisclosure::redacted(owner);
+        digest_advice(advice, SqlDisclosure::redacted(owner))?;
         for create in &mut advice.create {
-            ids.advice(&mut create.table, &mut create.finding, &mut create.sql, policy)?;
+            ids.link(&mut create.finding);
         }
         for drop in &mut advice.drop {
-            ids.advice(&mut drop.table, &mut drop.finding, &mut drop.sql, policy)?;
+            ids.link(&mut drop.finding);
         }
     }
     Ok(())

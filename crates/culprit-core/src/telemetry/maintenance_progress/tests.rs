@@ -1,18 +1,26 @@
 use super::{
-    ActivityKey, CollectionDescription, FocusedRequestResult, MaintenanceCommand, MaintenanceProgressSnapshot,
-    NativeIdentity, PostgresAnalyzeProgress, PostgresClusterProgress, PostgresIndexBuildProgress,
-    PostgresMaintenanceProgressObservation, PostgresMaintenanceWork, PostgresVacuumProgress, SnapshotDataset,
-    StateSnapshotDescription, StateSourceCoverage, YsqlIndexBuildProgress, YsqlMaintenanceProgressObservation,
-    bind_postgres_maintenance, bind_yugabyte_maintenance,
+    ActivityKey, CollectionDescription, FocusedRequestResult, MaintenanceProgressSnapshot, NativeIdentity,
+    SnapshotDataset, StateSnapshotDescription, StateSourceCoverage, bind_postgres_maintenance,
+    bind_yugabyte_maintenance,
 };
-use crate::telemetry::{
-    ActivityPopulation, ActivityRequestFocus, ActivitySnapshotDescription, DefinitionPayload, ExportedRecord,
-    FocusedRequestBinding, FocusedRequestMembership, REDACTION_VERSION, SourceObservation, digest,
-};
+use crate::telemetry::{ActivityRequestFocus, ExportedRecord, SourceObservation};
 use culprit_model::{
     ActivityScopeBasis, CaptureIdentity, CaptureRevision, NativeActivityIdentity, SharedResourceKind, SourceContinuity,
 };
+use culprit_model::{
+    identity::{FocusedRequestBinding, FocusedRequestMembership},
+    plan::{DefinitionPayload, REDACTION_VERSION, digest},
+};
+use culprit_postgres_knowledge::{
+    family::maintenance_command::MaintenanceCommand,
+    maintenance_progress::{
+        PostgresAnalyzeProgress, PostgresClusterProgress, PostgresIndexBuildProgress,
+        PostgresMaintenanceProgressObservation, PostgresMaintenanceWork, PostgresVacuumProgress,
+    },
+};
+use culprit_protocol::{ActivityPopulation, ActivitySnapshotDescription};
 use culprit_protocol::{CollectionTarget, DiagnosticEvidenceRef, SourcePartition};
+use culprit_yugabyte_knowledge::maintenance_progress::{YsqlIndexBuildProgress, YsqlMaintenanceProgressObservation};
 
 mod waits;
 
@@ -69,10 +77,16 @@ fn base_pg_point() -> PostgresMaintenanceProgressObservation {
 
 fn snapshot() -> MaintenanceProgressSnapshot {
     let mut context = super::super::native_read_context::tests::read_context();
-    context.target =
-        crate::DatabaseIdentity::server(crate::engine_ids::POSTGRES, "sample", "owned.invalid", 5432, None).into();
+    context.target = culprit_model::identity::DatabaseIdentity::server(
+        culprit_portable_roster::engine_ids::POSTGRES,
+        "sample",
+        "owned.invalid",
+        5432,
+        None,
+    )
+    .into();
     let SourcePartition::InstanceLocal { member: Some(member), .. } = &mut context.partition else { unreachable!() };
-    member.engine = crate::engine_ids::POSTGRES;
+    member.engine = culprit_portable_roster::engine_ids::POSTGRES;
     MaintenanceProgressSnapshot {
         source: "pg_stat_progress_create_index".into(),
         context,
@@ -198,7 +212,7 @@ fn focus(snapshot: &MaintenanceProgressSnapshot) -> ActivityRequestFocus {
             observed_from: "2020-01-01T11:59:59Z".into(),
             observed_until: "2020-01-01T12:00:00Z".into(),
             at: "2020-01-01T11:59:59.5Z".into(),
-            scope: crate::MeasurementScope::Database,
+            scope: culprit_model::MeasurementScope::Database,
             population: ActivityPopulation::ClientBackends,
             native_rows: 1,
             observations: 1,
@@ -321,8 +335,11 @@ fn disappearance_and_unavailable_progress_never_become_a_completion_verdict() {
     snapshot.result.membership = FocusedRequestMembership::Observed;
     assert!(!snapshot.is_valid());
     snapshot.result.membership = FocusedRequestMembership::Unavailable;
-    snapshot.coverage =
-        StateSourceCoverage::unavailable(snapshot.source.clone(), crate::ErrorCode::PermissionDenied, None);
+    snapshot.coverage = StateSourceCoverage::unavailable(
+        snapshot.source.clone(),
+        culprit_model::error::ErrorCode::PermissionDenied,
+        None,
+    );
     assert!(snapshot.is_valid());
     assert!(!serde_json::to_string(&snapshot).unwrap().contains("completed"));
 }
@@ -347,12 +364,18 @@ fn ysql_backfill_estimates_are_distinct_from_postgresql_phase_heap_work() {
     };
     snapshot.observations = vec![bind_yugabyte_maintenance(ysql, snapshot.source.clone()).unwrap()];
     assert!(!snapshot.is_valid());
-    snapshot.context.target =
-        crate::DatabaseIdentity::server(crate::engine_ids::YUGABYTE, "sample", "owned.invalid", 5433, None).into();
+    snapshot.context.target = culprit_model::identity::DatabaseIdentity::server(
+        culprit_portable_roster::engine_ids::YUGABYTE,
+        "sample",
+        "owned.invalid",
+        5433,
+        None,
+    )
+    .into();
     let SourcePartition::InstanceLocal { member: Some(member), .. } = &mut snapshot.context.partition else {
         unreachable!()
     };
-    member.engine = crate::engine_ids::YUGABYTE;
+    member.engine = culprit_portable_roster::engine_ids::YUGABYTE;
     member.kind = SharedResourceKind::Node;
     snapshot.context.database_writable = None;
     snapshot.result.database_writable = None;
@@ -408,8 +431,14 @@ fn unverified_original_scope_never_bypasses_a_known_target_member_or_role_confli
     point.result.focus.as_mut().unwrap().database_writable = Some(false);
     assert!(!point.is_valid());
     point.result.focus.as_mut().unwrap().database_writable = Some(true);
-    point.result.focus.as_mut().unwrap().target =
-        crate::DatabaseIdentity::server(crate::engine_ids::POSTGRES, "other", "owned.invalid", 5432, None).into();
+    point.result.focus.as_mut().unwrap().target = culprit_model::identity::DatabaseIdentity::server(
+        culprit_portable_roster::engine_ids::POSTGRES,
+        "other",
+        "owned.invalid",
+        5432,
+        None,
+    )
+    .into();
     assert!(!point.is_valid());
     point.result.focus = None;
     point.result.binding = FocusedRequestBinding::Independent;

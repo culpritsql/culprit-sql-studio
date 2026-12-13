@@ -1,16 +1,22 @@
 //! SQL Server counts lock escalations over metadata-cache lifetime and keeps no time for each. Scans compare
 //! observed increases require earlier per-index native ownership/reset proof. Digests retain raw context, not that proof.
 
-use culprit_core::engine_ids;
+use culprit_portable_roster::engine_ids;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use async_trait::async_trait;
-use culprit_core::{
-    AuthKind, DatabaseIdentity, DatabaseLocation, Digest, Error, ExplainMode, IndexContention, LiveState, Plan,
-    Provider, Report, Result, ResultSet, ServerInfo, Severity, SnapshotDraft as Snapshot, SnapshotOptions,
+use culprit_core::{Digest, LiveState, Provider, Report, SnapshotDraft as Snapshot};
+use culprit_model::{
+    AuthKind, ServerInfo, Severity,
+    error::{Error, Result},
+    identity::{DatabaseIdentity, DatabaseLocation},
+    interactive::{ExplainMode, ResultSet},
+    snapshot_options::SnapshotOptions,
 };
+use culprit_mssql::catalog::index_operations::contention::IndexContention;
+use culprit_portable_roster::BuiltinPlan as Plan;
 use culprit_workspace::{NewConnection, Workspace};
 
 const ID: &str = "lock-escalations:shop.orders";
@@ -21,13 +27,13 @@ fn temp_home(tag: &str) -> PathBuf {
     dir
 }
 
-fn provisioned_workspace(dir: PathBuf, roster: Arc<culprit_core::Roster>) -> Workspace {
+fn provisioned_workspace(dir: PathBuf, roster: Arc<culprit_model::Roster>) -> Workspace {
     Workspace::create_in(dir, roster, Arc::new(culprit_workspace::secrets::Memory::default())).unwrap()
 }
 
 /// A controlled single-index native population built on the demo; ordinary native fixture points stay unchanged.
 fn demo(escalations: u32) -> Snapshot {
-    use culprit_core::telemetry::{NativeIdentity, SharedResourceIdentity, SharedResourceKind};
+    use culprit_model::identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind};
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/mssql-demo.json");
     let mut s: Snapshot = serde_json::from_slice(&std::fs::read(path).expect("fixture")).expect("snapshot");
     let mut orders =
@@ -39,7 +45,7 @@ fn demo(escalations: u32) -> Snapshot {
             namespace: NativeIdentity::new("controlled-native-cluster"),
             native: NativeIdentity::new("controlled-native-member"),
         }),
-        reset: culprit_core::ResetMarker::Generation("controlled-native-index-generation".into()),
+        reset: culprit_model::time::ResetMarker::Generation("controlled-native-index-generation".into()),
         lock_escalations: f64::from(escalations),
         ..Default::default()
     });
@@ -55,7 +61,7 @@ struct Replay(Arc<AtomicU32>);
 
 #[async_trait]
 impl Provider for Replay {
-    fn engine(&self) -> culprit_core::ResolvedEngine {
+    fn engine(&self) -> culprit_model::ResolvedEngine {
         culprit_portable_roster::builtin_roster().require(&(engine_ids::MSSQL)).unwrap()
     }
 
@@ -107,7 +113,7 @@ fn assert_raw_escalation_context(digest: &Digest, count: u32) {
     assert_eq!(finding.count, Some(f64::from(count)));
     assert_eq!(finding.count_since, None);
     assert_eq!(finding.severity, Severity::Low);
-    assert_eq!(finding.actionability, culprit_core::Actionability::Information);
+    assert_eq!(finding.actionability, culprit_model::finding::Actionability::Information);
     assert!(digest.top.iter().all(|row| row.id != finding.id));
     assert!(digest.since.as_ref().is_none_or(|since| since.again.iter().all(|row| row.id != finding.id)));
 }
@@ -129,13 +135,14 @@ async fn each_scan_compares_escalations_with_the_scan_before() {
             .unwrap(),
         )
         .unwrap();
-    ws.add_connection(NewConnection {
-        name: "shop".into(),
-        input: "mssql://reader@replay.invalid:1433/culprit_demo".into(),
-        auth: Some(AuthKind::PASSWORD),
-        ..Default::default()
-    })
-    .expect("save connection");
+    ws.connections()
+        .add(NewConnection {
+            name: "shop".into(),
+            input: "mssql://reader@replay.invalid:1433/culprit_demo".into(),
+            auth: Some(AuthKind::PASSWORD),
+            ..Default::default()
+        })
+        .expect("save connection");
     let scan = || async {
         crate::observed::run(&ws, culprit_core::ProviderReadKind::Scan, async |operation| {
             ws.scan("shop", &SnapshotOptions::default(), operation).await
@@ -148,7 +155,7 @@ async fn each_scan_compares_escalations_with_the_scan_before() {
     let first = scan().await;
     assert!(first.snapshot.escalations_before.is_none());
     assert_eq!(escalation(&first).severity, Severity::Low);
-    assert_eq!(escalation(&first).actionability, culprit_core::Actionability::Information);
+    assert_eq!(escalation(&first).actionability, culprit_model::finding::Actionability::Information);
     assert!(escalation(&first).title.contains("2 times since its indexes were loaded"), "{}", escalation(&first).title);
 
     // A second scan 5ms later does not cover the 7d window, so zero delta over 5ms does not silence the finding.
@@ -156,7 +163,7 @@ async fn each_scan_compares_escalations_with_the_scan_before() {
     let second = scan().await;
     assert_eq!(second.snapshot.escalations_before.as_ref().map(|b| &b.taken_at), Some(&first.snapshot.taken_at));
     assert_eq!(escalation(&second).severity, Severity::Low);
-    assert_eq!(escalation(&second).actionability, culprit_core::Actionability::Information);
+    assert_eq!(escalation(&second).actionability, culprit_model::finding::Actionability::Information);
     assert!(!escalation(&second).title.contains(", no observed increase since "), "{}", escalation(&second).title);
 
     // One more since the earlier scan.
@@ -186,7 +193,16 @@ fn a_scheduled_digest_keeps_raw_escalations_without_reconstructing_native_counte
         write(name, serde_json::to_vec(&s).unwrap())
     };
     let started = "2026-10-11T12:13:03Z";
-    let first = ws.digest(None, Some(&report("a.json", "2026-10-12T06:00:00Z", 2, started)), None, 10, 5).unwrap();
+    let first = ws
+        .reports()
+        .digest(culprit_workspace::DigestOptions {
+            name: None,
+            report: Some(&report("a.json", "2026-10-12T06:00:00Z", 2, started)),
+            since: None,
+            top: 10,
+            top_queries: 5,
+        })
+        .unwrap();
     assert_eq!(first.server_started_at.as_deref(), Some(started));
     let first_path = write("first.json", serde_json::to_vec(&first).unwrap());
     for (name, at, count, probe_started) in [
@@ -194,12 +210,21 @@ fn a_scheduled_digest_keeps_raw_escalations_without_reconstructing_native_counte
         ("increased", "2026-10-12T18:00:00Z", 5, started),
         ("probe-restarted", "2026-10-13T06:00:00Z", 1, "2026-10-13T01:00:00Z"),
     ] {
-        let current = ws.digest(None, Some(&report(name, at, count, probe_started)), Some(&first_path), 10, 5).unwrap();
+        let current = ws
+            .reports()
+            .digest(culprit_workspace::DigestOptions {
+                name: None,
+                report: Some(&report(name, at, count, probe_started)),
+                since: Some(&first_path),
+                top: 10,
+                top_queries: 5,
+            })
+            .unwrap();
         let context = digest_escalation(&current);
         assert_eq!(context.id, digest_escalation(&first).id, "{name}");
         assert_eq!(context.count, Some(f64::from(count)), "{name}");
         assert_eq!(context.severity, Severity::Low, "{name}");
-        assert_eq!(context.actionability, culprit_core::Actionability::Information, "{name}");
+        assert_eq!(context.actionability, culprit_model::finding::Actionability::Information, "{name}");
         assert!(!context.title.contains("no observed increase"), "{name}");
         assert!(!context.title.contains("since Oct 12"), "{name}");
         assert!(current.since.as_ref().unwrap().again.iter().all(|row| row.id != context.id), "{name}");
@@ -238,10 +263,10 @@ fn selecting_any_timespan_window_after_a_recent_scan_keeps_escalations_in_that_w
         selected.options = Some(SnapshotOptions::default().with_window_minutes(window_minutes).unwrap());
         let path = reports_dir.join(format!("selected-{window_minutes}.json"));
         std::fs::write(&path, serde_json::to_vec(&selected).unwrap()).unwrap();
-        let loaded = ws.analyze_file(&path).unwrap();
+        let loaded = ws.reports().analyze_file(&path).unwrap();
         let f = escalation(&loaded);
         assert_eq!(f.severity, Severity::Low, "window {window_minutes}m");
-        assert_eq!(f.actionability, culprit_core::Actionability::Information, "window {window_minutes}m");
+        assert_eq!(f.actionability, culprit_model::finding::Actionability::Information, "window {window_minutes}m");
         assert!(!f.title.contains(", no observed increase since "), "window {window_minutes}m: {}", f.title);
         let _ = std::fs::remove_file(&path);
     }
@@ -266,12 +291,12 @@ fn selecting_any_timespan_window_after_a_recent_scan_keeps_escalations_in_that_w
         selected.options = Some(SnapshotOptions::default().with_window_minutes(window_minutes).unwrap());
         let path = reports_dir.join(format!("selected-10h-{window_minutes}.json"));
         std::fs::write(&path, serde_json::to_vec(&selected).unwrap()).unwrap();
-        let loaded = ws.analyze_file(&path).unwrap();
+        let loaded = ws.reports().analyze_file(&path).unwrap();
         let f = escalation(&loaded);
         let expected = if window_minutes <= 360 {
-            culprit_core::Actionability::History
+            culprit_model::finding::Actionability::History
         } else {
-            culprit_core::Actionability::Information
+            culprit_model::finding::Actionability::Information
         };
         assert_eq!(f.actionability, expected, "window {window_minutes}m: {}", f.title);
         let _ = std::fs::remove_file(&path);
@@ -296,10 +321,10 @@ fn selecting_any_timespan_window_after_a_recent_scan_keeps_escalations_in_that_w
         selected.options = Some(SnapshotOptions::default().with_window_minutes(window_minutes).unwrap());
         let path = reports_dir.join(format!("selected-12h-{window_minutes}.json"));
         std::fs::write(&path, serde_json::to_vec(&selected).unwrap()).unwrap();
-        let loaded = ws.analyze_file(&path).unwrap();
+        let loaded = ws.reports().analyze_file(&path).unwrap();
         let f = escalation(&loaded);
         assert_eq!(f.severity, Severity::High, "window {window_minutes}m");
-        assert_eq!(f.actionability, culprit_core::Actionability::NeedsAttention, "window {window_minutes}m");
+        assert_eq!(f.actionability, culprit_model::finding::Actionability::NeedsAttention, "window {window_minutes}m");
         assert!(f.title.contains("6 times since Oct 22, 18:00 UTC"), "window {window_minutes}m: {}", f.title);
         let _ = std::fs::remove_file(&path);
     }
@@ -330,7 +355,16 @@ fn daily_ci_digest_compares_workload_windows_without_inventing_escalation_counte
     day1_snap.workload.as_mut().unwrap().window_end = Some("2026-10-22T06:00:00Z".into());
     day1_snap.bind_identity(day1_snap.database_identity());
     let day1_snap_path = write("day1-snap.json", serde_json::to_vec(&day1_snap).unwrap());
-    let day1_digest = ws.digest(None, Some(&day1_snap_path), None, 10, 5).unwrap();
+    let day1_digest = ws
+        .reports()
+        .digest(culprit_workspace::DigestOptions {
+            name: None,
+            report: Some(&day1_snap_path),
+            since: None,
+            top: 10,
+            top_queries: 5,
+        })
+        .unwrap();
     let day1_digest_path = write("day1-digest.json", serde_json::to_vec(&day1_digest).unwrap());
 
     // Day 2: 7d requested, Query Store now has 48h of history ("the last 2 days"), and 4 more escalations occurred.
@@ -343,7 +377,16 @@ fn daily_ci_digest_compares_workload_windows_without_inventing_escalation_counte
     day2_snap.workload.as_mut().unwrap().window_end = Some("2026-10-23T06:01:00Z".into());
     day2_snap.bind_identity(day2_snap.database_identity());
     let day2_snap_path = write("day2-snap.json", serde_json::to_vec(&day2_snap).unwrap());
-    let day2_digest = ws.digest(None, Some(&day2_snap_path), Some(&day1_digest_path), 10, 5).unwrap();
+    let day2_digest = ws
+        .reports()
+        .digest(culprit_workspace::DigestOptions {
+            name: None,
+            report: Some(&day2_snap_path),
+            since: Some(&day1_digest_path),
+            top: 10,
+            top_queries: 5,
+        })
+        .unwrap();
     assert!(day2_digest.since.is_some(), "growing Query Store window (24h -> 48h) must allow digest comparison");
     assert_raw_escalation_context(&day2_digest, 6);
 
@@ -352,7 +395,16 @@ fn daily_ci_digest_compares_workload_windows_without_inventing_escalation_counte
     day1_24h.options = Some(SnapshotOptions::default().with_window_minutes(24 * 60).unwrap());
     day1_24h.bind_identity(day1_24h.database_identity());
     let day1_24h_path = write("day1-24h.json", serde_json::to_vec(&day1_24h).unwrap());
-    let day1_24h_digest = ws.digest(None, Some(&day1_24h_path), None, 10, 5).unwrap();
+    let day1_24h_digest = ws
+        .reports()
+        .digest(culprit_workspace::DigestOptions {
+            name: None,
+            report: Some(&day1_24h_path),
+            since: None,
+            top: 10,
+            top_queries: 5,
+        })
+        .unwrap();
     let day1_24h_digest_path = write("day1-24h-digest.json", serde_json::to_vec(&day1_24h_digest).unwrap());
 
     let mut day2_24h = day2_snap.clone();
@@ -363,7 +415,16 @@ fn daily_ci_digest_compares_workload_windows_without_inventing_escalation_counte
     day2_24h.workload.as_mut().unwrap().window_end = Some("2026-10-23T06:05:00Z".into());
     day2_24h.bind_identity(day2_24h.database_identity());
     let day2_24h_path = write("day2-24h.json", serde_json::to_vec(&day2_24h).unwrap());
-    let day2_24h_digest = ws.digest(None, Some(&day2_24h_path), Some(&day1_24h_digest_path), 10, 5).unwrap();
+    let day2_24h_digest = ws
+        .reports()
+        .digest(culprit_workspace::DigestOptions {
+            name: None,
+            report: Some(&day2_24h_path),
+            since: Some(&day1_24h_digest_path),
+            top: 10,
+            top_queries: 5,
+        })
+        .unwrap();
     assert!(day2_24h_digest.since.is_some());
     assert_raw_escalation_context(&day2_24h_digest, 6);
 
@@ -406,19 +467,46 @@ fn a_redacted_digest_identity_never_supplies_the_missing_per_index_counter_proof
         write(name, serde_json::to_vec(&server_scan(taken_at, escalations)).unwrap())
     };
 
-    let first = ws.digest(None, Some(&scan("a.json", "2026-10-21T06:00:00Z", 2)), None, 10, 5).unwrap();
+    let first = ws
+        .reports()
+        .digest(culprit_workspace::DigestOptions {
+            name: None,
+            report: Some(&scan("a.json", "2026-10-21T06:00:00Z", 2)),
+            since: None,
+            top: 10,
+            top_queries: 5,
+        })
+        .unwrap();
     let kept = first.identity.as_ref().expect("the digest's identity");
     assert!(matches!(&kept.location, DatabaseLocation::Server { host, .. } if host.starts_with("redacted-")));
     let first_path = write("first.json", serde_json::to_vec(&first).unwrap());
 
     // Equal raw totals do not establish that this interval was quiet.
-    let same = ws.digest(None, Some(&scan("b.json", "2026-10-22T06:00:00Z", 2)), Some(&first_path), 10, 5).unwrap();
+    let same = ws
+        .reports()
+        .digest(culprit_workspace::DigestOptions {
+            name: None,
+            report: Some(&scan("b.json", "2026-10-22T06:00:00Z", 2)),
+            since: Some(&first_path),
+            top: 10,
+            top_queries: 5,
+        })
+        .unwrap();
     assert_raw_escalation_context(&same, 2);
     assert!(!digest_escalation(&same).title.contains("no observed increase"));
     let same_path = write("same.json", serde_json::to_vec(&same).unwrap());
 
     // A larger total also cannot establish how many events belong to this interval or member.
-    let grew = ws.digest(None, Some(&scan("c.json", "2026-10-23T06:00:00Z", 5)), Some(&same_path), 10, 5).unwrap();
+    let grew = ws
+        .reports()
+        .digest(culprit_workspace::DigestOptions {
+            name: None,
+            report: Some(&scan("c.json", "2026-10-23T06:00:00Z", 5)),
+            since: Some(&same_path),
+            top: 10,
+            top_queries: 5,
+        })
+        .unwrap();
     assert_raw_escalation_context(&grew, 5);
     let _ = std::fs::remove_dir_all(home);
 }
@@ -438,14 +526,41 @@ fn a_weekend_digest_does_not_assign_undated_counter_totals_to_the_weekend() {
         write(name, serde_json::to_vec(&server_scan(taken_at, escalations)).unwrap())
     };
 
-    let friday = ws.digest(None, Some(&scan("fri.json", "2026-10-23T06:00:00Z", 2)), None, 10, 5).unwrap();
+    let friday = ws
+        .reports()
+        .digest(culprit_workspace::DigestOptions {
+            name: None,
+            report: Some(&scan("fri.json", "2026-10-23T06:00:00Z", 2)),
+            since: None,
+            top: 10,
+            top_queries: 5,
+        })
+        .unwrap();
     let friday_path = write("friday.json", serde_json::to_vec(&friday).unwrap());
 
     // A 72-hour interval changes neither the missing native proof nor the original positive counter point.
-    let grew = ws.digest(None, Some(&scan("mon.json", "2026-10-26T06:00:00Z", 5)), Some(&friday_path), 10, 5).unwrap();
+    let grew = ws
+        .reports()
+        .digest(culprit_workspace::DigestOptions {
+            name: None,
+            report: Some(&scan("mon.json", "2026-10-26T06:00:00Z", 5)),
+            since: Some(&friday_path),
+            top: 10,
+            top_queries: 5,
+        })
+        .unwrap();
     assert_raw_escalation_context(&grew, 5);
 
-    let same = ws.digest(None, Some(&scan("mon2.json", "2026-10-26T06:00:00Z", 2)), Some(&friday_path), 10, 5).unwrap();
+    let same = ws
+        .reports()
+        .digest(culprit_workspace::DigestOptions {
+            name: None,
+            report: Some(&scan("mon2.json", "2026-10-26T06:00:00Z", 2)),
+            since: Some(&friday_path),
+            top: 10,
+            top_queries: 5,
+        })
+        .unwrap();
     assert_raw_escalation_context(&same, 2);
     let _ = std::fs::remove_dir_all(home);
 }
@@ -463,7 +578,16 @@ fn a_digest_since_a_report_of_a_real_server_compares_escalations_with_it() {
     };
     let before = scan("a.json", "2026-10-21T06:00:00Z", 2);
     let now = scan("b.json", "2026-10-22T06:00:00Z", 5);
-    let digest = ws.digest(None, Some(&now), Some(&before), 10, 5).unwrap();
+    let digest = ws
+        .reports()
+        .digest(culprit_workspace::DigestOptions {
+            name: None,
+            report: Some(&now),
+            since: Some(&before),
+            top: 10,
+            top_queries: 5,
+        })
+        .unwrap();
     let finding = digest_escalation(&digest);
     assert_eq!(finding.severity, Severity::High);
     assert!(finding.title.contains("3 times since Oct 21, 06:00 UTC"), "{}", finding.title);

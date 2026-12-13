@@ -1,21 +1,20 @@
 //! Stored sections are a closed union. A missing section and a section
 //! whose source observed no rows are different observations.
+#[cfg(test)]
+export_bindings!(SectionSet, ReportSection,);
+
 use crate::SnapshotDraft;
 use culprit_model::{GenericSection, JobEntryRow, JobsSection, Result, SectionHeader, SectionProvenance, UtcInstant};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 mod coverage;
-#[cfg(any(test, feature = "test-support"))]
-mod fixtures;
 
-#[derive(Clone, Debug, Default, Serialize, Deserialize, TS, crate::EngineOwners)]
-#[ts(export)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize, TS, culprit_model::EngineOwners)]
 pub struct SectionSet(Vec<ReportSection>);
 
-#[derive(Clone, Debug, Serialize, Deserialize, TS, crate::EngineOwners)]
+#[derive(Clone, Debug, Serialize, Deserialize, TS, culprit_model::EngineOwners)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
-#[ts(export)]
 pub enum ReportSection {
     Generic(Box<GenericSection>),
     Jobs(Box<JobsSection<JobEntryRow>>),
@@ -62,7 +61,8 @@ impl ReportSection {
 }
 
 impl SnapshotDraft {
-    pub(crate) fn section_origin(&self) -> Result<SectionProvenance> {
+    /// Common provenance for sections contributed to this scan.
+    pub fn section_origin(&self) -> Result<SectionProvenance> {
         Ok(SectionProvenance {
             engine: self.server.engine.clone(),
             scan_id: Some(self.id.clone()),
@@ -119,7 +119,8 @@ impl SectionSet {
         self.insert(ReportSection::Generic(Box::new(value)))
     }
 
-    pub(crate) fn insert(&mut self, section: ReportSection) -> Result<()> {
+    /// Admit a contribution only if its declaration, coverage and identifier agree.
+    pub fn insert(&mut self, section: ReportSection) -> Result<()> {
         if !section.matches_declaration() || self.iter().any(|existing| existing.declared_id() == section.declared_id())
         {
             return Err(culprit_model::EngineRefusal::InvalidSource.into());
@@ -140,7 +141,7 @@ impl SectionSet {
                 && origin.taken_at.as_str() == snapshot.taken_at
                 && origin.database == snapshot.identity
                 && (header.id != culprit_mssql::suspect_pages::SOURCE
-                    || snapshot.server.engine == crate::engine_ids::MSSQL)
+                    || snapshot.server.engine == culprit_portable_roster::engine_ids::MSSQL)
         })
     }
 }
@@ -168,7 +169,7 @@ macro_rules! detail_accessor {
 
 macro_rules! details {
     ($family:ident, $detail:ident { $( $name:ident => $kind:ident($container:ident<$body:ty>), )+ }) => {
-        #[derive(Clone, Debug, Serialize, Deserialize, TS, crate::EngineOwners)]
+        #[derive(Clone, Debug, Serialize, Deserialize, TS, culprit_model::EngineOwners)]
         #[serde(tag = "kind", content = "body", rename_all = "snake_case", deny_unknown_fields)]
         #[ts(export)]
         pub enum $detail {
@@ -211,15 +212,15 @@ details! {
     Shared, SharedDetail {
         source_acquisitions => SourceAcquisitions(Vec<crate::HistoricalSourceOverhead>),
         provider_acquisition => ProviderAcquisition(Box<crate::ProviderAcquisitionReport>),
-        wait_counters => WaitCounters(Box<crate::WaitCounterReport>),
-        counter_ratios => CounterRatios(Box<crate::CounterRatioReport>),
+        wait_counters => WaitCounters(Box<culprit_protocol::reports::wait_counter_report::WaitCounterReport>),
+        counter_ratios => CounterRatios(Box<culprit_mssql_portable::reports::performance::CounterRatioReport>),
         statement_work => StatementWork(Box<crate::StatementWorkReport>),
         native_failures => NativeFailures(Box<crate::retained_failure_report::RetainedFailureReport>),
         maintenance_progress => MaintenanceProgress(Box<crate::MaintenanceProgressReport>),
         replication => Replication(Box<crate::ReplicationReport>),
-        connection_outcomes => ConnectionOutcomes(Box<crate::ConnectionOutcomeReport>),
-        configured_log_rates => ConfiguredLogRates(Box<crate::ConfiguredLogRateReport>),
-        cleanup => Cleanup(Box<crate::CleanupReport>),
+        connection_outcomes => ConnectionOutcomes(Box<culprit_protocol::reports::connection_outcome_report::ConnectionOutcomeReport>),
+        configured_log_rates => ConfiguredLogRates(Box<culprit_mssql::configured_log_rates::ConfiguredLogRateReport>),
+        cleanup => Cleanup(Box<culprit_model::cleanup_report::CleanupReport>),
         job_history => JobHistory(Box<crate::JobsReport>),
     }
 }
@@ -227,35 +228,35 @@ details! {
 details! {
     Native, NativeDetail {
         index_configuration => IndexConfiguration(Vec<crate::IndexConfigurationReport>),
-        indexed_views => IndexedViews(Vec<crate::IndexedViewsReport>),
-        numa_nodes => NumaNodes(Vec<crate::InstanceResourceReport>),
+        indexed_views => IndexedViews(Vec<culprit_mssql::catalog::indexes::indexed_views_report::IndexedViewsReport>),
+        numa_nodes => NumaNodes(Vec<culprit_mssql::resources::instance::report::InstanceResourceReport>),
         runtime_fragments => RuntimeFragments(Box<crate::query_runtime_report::QueryRuntimeFragmentReport>),
         query_wait_fragments => QueryWaitFragments(Box<crate::query_wait_report::QueryWaitFragmentReport>),
-        table_full_text => TableFullText(Box<crate::TableFullTextReport>),
-        table_temporal => TableTemporal(Box<crate::TableTemporalReport>),
-        instance_resources => InstanceResources(Box<crate::InstanceResourceReport>),
-        storage => Storage(Box<crate::StorageReport>),
+        table_full_text => TableFullText(Box<culprit_mssql_portable::reports::catalog::TableFullTextReport>),
+        table_temporal => TableTemporal(Box<culprit_mssql_portable::reports::catalog::TableTemporalReport>),
+        instance_resources => InstanceResources(Box<culprit_mssql::resources::instance::report::InstanceResourceReport>),
+        storage => Storage(Box<culprit_mssql::resources::space::report::StorageReport>),
         performance_counters => PerformanceCounters(Vec<crate::PerformanceCounterReport>),
-        memory_clerks => MemoryClerks(Box<crate::MemoryClerkReport>),
-        tempdb_metadata_memory => TempdbMetadataMemory(Box<crate::TempdbMetadataMemoryReport>),
+        memory_clerks => MemoryClerks(Box<culprit_mssql::resources::memory_clerks::report::MemoryClerkReport>),
+        tempdb_metadata_memory => TempdbMetadataMemory(Box<culprit_mssql::resources::tempdb_metadata_memory::report::TempdbMetadataMemoryReport>),
         table_memory => TableMemory(Vec<culprit_mssql::operations::table_memory::TableMemoryReport>),
-        group_replication => GroupReplication(Vec<crate::GroupReplicationReport>),
-        galera => Galera(Vec<crate::GaleraReport>),
+        group_replication => GroupReplication(Vec<culprit_mysql_knowledge::replication_reports::group_replication::GroupReplicationReport>),
+        galera => Galera(Vec<culprit_mysql_knowledge::replication_reports::galera::GaleraReport>),
         full_text_populations => FullTextPopulations(Vec<culprit_mssql::operations::full_text_populations::FullTextPopulationReport>),
         database_properties => DatabaseProperties(Box<culprit_mssql::catalog::database_properties::DatabasePropertiesReport>),
-        pool_settings => PoolSettings(Box<crate::PoolSettingsReport>),
-        managed_instance_resources => ManagedInstanceResources(Box<crate::ManagedInstanceResourceReport>),
-        completed_spills => CompletedSpills(Box<crate::CompletedSpillReport>),
+        pool_settings => PoolSettings(Box<culprit_mssql::resources::pool::settings::report::PoolSettingsReport>),
+        managed_instance_resources => ManagedInstanceResources(Box<culprit_mssql_portable::reports::managed_instance::ManagedInstanceResourceReport>),
+        completed_spills => CompletedSpills(Box<culprit_mssql::plan_cache::runtime::spills_report::CompletedSpillReport>),
         page_server_reads => PageServerReads(Box<crate::page_server_read_report::PageServerReadReport>),
         memory_failures => MemoryFailures(Box<crate::retained_failure_report::RetainedFailureReport>),
         request_memory => RequestMemory(Box<crate::MemoryParticipantsReport>),
         session_memory => SessionMemory(Box<crate::MemoryParticipantsReport>),
-        page_waits => PageWaits(Box<crate::PageWaitReport>),
-        task_space => TaskSpace(Box<crate::TaskSpaceReport>),
-        query_compilation => QueryCompilation(Box<crate::CompilationReport>),
-        compiler_admission => CompilerAdmission(Box<crate::CompilerAdmissionReport>),
-        hyperscale_log_components => HyperscaleLogComponents(Box<crate::HyperscaleLogComponentReport>),
-        cdc => Cdc(Vec<crate::reports::mssql::CdcReport>),
-        change_feed => ChangeFeed(Vec<crate::reports::mssql::ChangeFeedReport>),
+        page_waits => PageWaits(Box<culprit_mssql::request_work::page_waits::report::PageWaitReport>),
+        task_space => TaskSpace(Box<culprit_mssql_portable::reports::task_space::TaskSpaceReport>),
+        query_compilation => QueryCompilation(Box<culprit_mssql::query_store::compilation::report::CompilationReport>),
+        compiler_admission => CompilerAdmission(Box<culprit_mssql_portable::reports::admission::CompilerAdmissionReport>),
+        hyperscale_log_components => HyperscaleLogComponents(Box<culprit_mssql::resources::hyperscale_log_components::HyperscaleLogComponentReport>),
+        cdc => Cdc(Vec<culprit_mssql::operations::cdc::CdcReport>),
+        change_feed => ChangeFeed(Vec<culprit_mssql::operations::change_feed::ChangeFeedReport>),
     }
 }

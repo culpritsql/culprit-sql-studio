@@ -273,8 +273,8 @@ fn a_counter_says_its_share_apart_from_the_lock_waits_measured() {
         },
     ];
     // This synthetic source explicitly qualifies the entire lock class. A native positive by itself is a subtotal.
-    q.waits_coverage = Some(culprit_core::QueryWaitCoverage {
-        classes: vec![culprit_core::telemetry::WaitClass::Lock],
+    q.waits_coverage = Some(culprit_model::waits::QueryWaitCoverage {
+        classes: vec![culprit_model::waits::WaitClass::Lock],
         complete: true,
     });
     let mut partial = s.clone();
@@ -320,8 +320,10 @@ fn a_counter_says_its_share_apart_from_the_lock_waits_measured() {
         wait_ms: Some(179.0),
         tasks: None,
     }];
-    q.waits_coverage =
-        Some(culprit_core::QueryWaitCoverage { classes: vec![culprit_core::telemetry::WaitClass::Io], complete: true });
+    q.waits_coverage = Some(culprit_model::waits::QueryWaitCoverage {
+        classes: vec![culprit_model::waits::WaitClass::Io],
+        complete: true,
+    });
     let unqualified = chatty_write(s.clone(), "7", counter, None);
     assert!(!unqualified.summary.contains("lock waits"), "{}", unqualified.summary);
     // Only declared lock-class completeness establishes the missing lock row as measured zero.
@@ -336,7 +338,7 @@ fn a_counter_says_its_share_apart_from_the_lock_waits_measured() {
         .as_mut()
         .unwrap()
         .classes
-        .push(culprit_core::telemetry::WaitClass::Lock);
+        .push(culprit_model::waits::WaitClass::Lock);
     let f = chatty_write(s, "7", counter, None);
     assert!(f.summary.ends_with("Query Store recorded 0 ms of lock waits out of its 3.9 s."), "{}", f.summary);
     // No waits kept for the statement: only its share.
@@ -372,7 +374,7 @@ fn said(
     (q.rows, q.rows_affected, q.plan) = (Some(rows), changed, None);
     tweak(q);
     workload.total_executions = workload.queries.iter().map(|q| q.executions).sum();
-    let found = if s.server.engine == culprit_core::engine_ids::SQLITE {
+    let found = if s.server.engine == culprit_portable_roster::engine_ids::SQLITE {
         super::run_with_additional_support("chatty-query", &s, |support| &mut support.chatty_query)
     } else {
         super::run("chatty-query", &s)
@@ -389,7 +391,7 @@ fn said(
 // scans measured apart from the totals. Its messages come from locales/en.json.
 #[test]
 fn chatty_statements_say_what_their_round_trips_do_in_english() {
-    use culprit_core::format::{epoch_seconds, iso_from_epoch};
+    use culprit_model::format::{epoch_seconds, iso_from_epoch};
     assert_eq!(
         crate::check_analysis::info("chatty-query"),
         "Chatty queries\n\
@@ -405,7 +407,7 @@ fn chatty_statements_say_what_their_round_trips_do_in_english() {
     };
     let counter = "UPDATE `shop` . `counters` SET `n` = LAST_INSERT_ID ( `n` + ? ) WHERE `name` = ?";
     let locked = |q: &mut culprit_core::QueryStat| {
-        q.spread = Some(culprit_core::Spread { lock_ms: Some(12.0), ..Default::default() });
+        q.spread = Some(culprit_model::workload::Spread { lock_ms: Some(12.0), ..Default::default() });
     };
     assert_eq!(
         [
@@ -623,8 +625,8 @@ fn chatty_statements_say_what_their_round_trips_do_in_english() {
         let end = epoch_seconds(w.window_end.as_deref().unwrap()).unwrap();
         let at = |hours: f64| iso_from_epoch(end - hours * 3600.0);
         (w.window_start, w.window_hours) = (Some(at(960.0)), Some(960.0));
-        w.timeline = Some(culprit_core::Timeline {
-            source: culprit_core::TimelineSource::Scans,
+        w.timeline = Some(culprit_model::workload::Timeline {
+            source: culprit_model::workload::TimelineSource::Scans,
             starts: vec![at(36.0), at(24.0), at(12.0)],
             end: iso_from_epoch(end),
             time_ms: vec![Some(10_000.0); 3],
@@ -640,7 +642,10 @@ fn chatty_statements_say_what_their_round_trips_do_in_english() {
             q.text = text.into();
         }
         q.first_seen = Some(at(960.0));
-        q.trend = Some(culprit_core::QueryTrend { time_ms: vec![Some(400.0); 3], executions: vec![Some(20_000.0); 3] });
+        q.trend = Some(culprit_model::workload::QueryTrend {
+            time_ms: vec![Some(400.0); 3],
+            executions: vec![Some(20_000.0); 3],
+        });
         w.total_executions = w.queries.iter().map(|q| q.executions).sum();
         let found = crate::check_analysis::run("chatty-query", &scanned);
         found

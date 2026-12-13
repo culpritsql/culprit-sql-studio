@@ -1,14 +1,13 @@
 use super::{CollectionDescription, SnapshotDataset, source};
-use crate::ResetMarker;
-use crate::telemetry::MSSQL_POOL_OPERATIONAL_SOURCES;
-use crate::telemetry::{
-    ExportedRecord, OperationalSpace, SourceObservation, StoragePopulation, StorageRead, TelemetryRecord,
-};
-use crate::telemetry::{
-    MSSQL_POOL_OPERATIONAL_SOURCE, MssqlPoolNativeAuthority, MssqlPoolNativeMember, MssqlPoolNativeScope,
-    MssqlPoolOperationalRead, pool_accepts_operational,
-};
+use crate::telemetry::{ExportedRecord, SourceObservation, StorageRead, TelemetryRecord};
+use crate::telemetry::{MssqlPoolOperationalRead, pool_accepts_operational};
+use culprit_model::time::ResetMarker;
 use culprit_model::{CaptureIdentity, StateSourceCoverage};
+use culprit_mssql::resources::pool::MSSQL_POOL_OPERATIONAL_SOURCES;
+use culprit_mssql::resources::pool::{
+    MSSQL_POOL_OPERATIONAL_SOURCE, MssqlPoolNativeAuthority, MssqlPoolNativeMember, MssqlPoolNativeScope,
+};
+use culprit_mssql::resources::space::{OperationalSpace, StoragePopulation};
 fn native_source() -> CollectionDescription {
     let mut original = source();
     original.source = MSSQL_POOL_OPERATIONAL_SOURCE.into();
@@ -35,7 +34,9 @@ fn native_source() -> CollectionDescription {
     snapshot.records = 0;
     snapshot.sources = MSSQL_POOL_OPERATIONAL_SOURCES
         .iter()
-        .map(|source| StateSourceCoverage::unavailable((*source).into(), crate::ErrorCode::Unsupported, None))
+        .map(|source| {
+            StateSourceCoverage::unavailable((*source).into(), culprit_model::error::ErrorCode::Unsupported, None)
+        })
         .collect();
     assert!(original.partition_is_consistent());
     original
@@ -151,8 +152,8 @@ fn tempdb_row() -> crate::Observation {
         crate::source_id::TEMP_CAPACITY,
         "shared-tempdb",
         crate::ObservationBody::OperationalSpace(OperationalSpace {
-            kind: crate::FileKind::Temp,
-            scope: crate::FileScope::Server,
+            kind: culprit_model::FileKind::Temp,
+            scope: culprit_model::resources::FileScope::Server,
             population: StoragePopulation::SharedTempdbDataFiles,
             observed_at: "2026-11-21T00:00:01Z".into(),
             database: None,
@@ -189,8 +190,9 @@ fn pool_file_original_requires_observed_member_id_name_and_unknown_reset() {
     snapshot.records = 1;
     *snapshot.sources.iter_mut().find(|source| source.source == crate::source_id::FILE_LATENCY).unwrap() =
         StateSourceCoverage::collected(crate::source_id::FILE_LATENCY.into(), 1);
-    let (_, mut records) = crate::evidence::test_support::file_io_evidence_cases().remove(0);
-    let TelemetryRecord::Operational(mut row) = records.remove(0) else { panic!() };
+    let TelemetryRecord::Operational(mut row) = crate::test_support::captures::file_io_row() else {
+        panic!("expected an operational file I/O row")
+    };
     let crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::FileIo(file))) =
         &mut row.body
     else {
@@ -305,12 +307,12 @@ fn a_selected_database_label_different_population_or_missing_pool_authority_cann
             0 => space.database = Some("anchor".into()),
             1 => space.native_name = Some("anchor".into()),
             2 => {
-                space.kind = crate::FileKind::Log;
+                space.kind = culprit_model::FileKind::Log;
                 space.population = StoragePopulation::SharedTempdbTransactionLog;
             }
             3 => {
-                space.kind = crate::FileKind::Data;
-                space.scope = crate::FileScope::Database;
+                space.kind = culprit_model::FileKind::Data;
+                space.scope = culprit_model::resources::FileScope::Database;
                 space.population = StoragePopulation::WritableOnlineDataFilegroups;
             }
             4 => row.source = crate::source_id::LOG_CAPACITY.into(),

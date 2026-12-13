@@ -1,7 +1,9 @@
 //! Reconcile historical native groups before a new original observation can enroll a follow-up.
+
 use super::*;
 use crate::collector::delivery::diagnostic_recovery::authenticate_original_capture;
 use culprit_evidence::delivery::originals::MAX_ORIGINAL_HISTORY_LOOKUP_GROUPS;
+use culprit_model::error_detail::{CollectionStop, DeliveryProblem};
 use culprit_model::locate_error;
 use culprit_read::cancellation::CollectionCancellation;
 

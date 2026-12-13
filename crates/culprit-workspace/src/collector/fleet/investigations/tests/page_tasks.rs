@@ -1,17 +1,26 @@
 //! Existing scheduler/Outbox owners run sealed synthetic native facts. These are not native cost approvals.
+
+use culprit_mssql::request_work::mssql_request_statement_identity;
+
 use super::{
     runtime::Runtime,
     support::{Frame, Harness, capture_frame},
 };
+use crate::capture_fixtures::page_task_holders::PageTaskHolderCase;
+use crate::capture_fixtures::page_task_holders::page_task_holder_fixture;
 use crate::collector::diagnostics::analyze_pending;
 use crate::collector::fleet::journal::FocusedStage;
 use crate::collector::fleet::scheduler::Outcome;
 use crate::collector::outbox::DiagnosticInputState;
 use crate::collector::outbox::DiagnosticUpdate;
 use crate::collector::outbox::Outbox;
-use culprit_core::evidence::test_support::PageTaskHolderCase;
-use culprit_core::evidence::test_support::page_task_holder_fixture;
 use culprit_core::telemetry::*;
+use culprit_model::{error_detail::CollectionStop, plan::digest};
+use culprit_protocol::{
+    ActivityCondition, CollectionStatus, DiagnosticAnalysisStatus, DiagnosticCaptureRef, DiagnosticLifecycle,
+    NativeReadContext, batch_id,
+    collector_fleet::{ActivityPolicy, DiagnosticAnalysisIssue},
+};
 use culprit_read::cancellation::CollectionCancellation;
 use std::sync::atomic::Ordering;
 mod recovery;
@@ -46,12 +55,12 @@ async fn fixture(long_running: bool, siblings: bool) -> Harness {
 fn configure_recipe(fixture: &mut Harness) {
     fixture.backend.recipe.id = "fixture.paired-page-tasks".into();
     fixture.backend.recipe.selector = RecipeSelector::Focused(FocusedRecipeKind::Mssql(
-        culprit_core::telemetry::MssqlFocusedRecipeKind::PageWaitTasks,
+        culprit_mssql_portable::capture::MssqlFocusedRecipeKind::PageWaitTasks,
     ));
     let RecipeAdmission::Measured(cost) = &mut fixture.backend.recipe.admission else { panic!() };
     cost.recipe_id = fixture.backend.recipe.id.clone();
     cost.selector = RecipeSelector::Focused(FocusedRecipeKind::Mssql(
-        culprit_core::telemetry::MssqlFocusedRecipeKind::PageWaitTasks,
+        culprit_mssql_portable::capture::MssqlFocusedRecipeKind::PageWaitTasks,
     ));
     assert!(fixture.backend.recipe.is_valid(), "mock accounting is never production qualification");
 }

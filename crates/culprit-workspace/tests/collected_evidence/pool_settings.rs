@@ -1,8 +1,9 @@
 use super::fixture::Fixture;
 use super::*;
-use culprit_core::evidence::test_support::PoolSettingsCase;
-use culprit_core::evidence::test_support::pool_settings_evidence;
+use crate::capture_fixtures::pool_settings::PoolSettingsCase;
+use crate::capture_fixtures::pool_settings::pool_settings_evidence;
 use culprit_evidence::analytical::evidence::EvidenceFamily;
+use culprit_protocol::{CollectionTarget, TelemetryStream};
 use culprit_workspace::collected_resources;
 const FAMILY: &[EvidenceFamily] = &[EvidenceFamily::SettingObservations];
 #[tokio::test]
@@ -49,7 +50,7 @@ async fn recorded_pool_settings_reuse_original_projection_scope_clocks_nulls_and
         }
         if matches!(case, PoolSettingsCase::Denied | PoolSettingsCase::MissingLayout) {
             assert!(analysis.report.fields.is_empty());
-            assert_eq!(analysis.report.source_state, culprit_core::SourceState::Unavailable);
+            assert_eq!(analysis.report.source_state, culprit_model::coverage::SourceState::Unavailable);
         }
         let value = serde_json::to_string(&analysis.report).unwrap();
         if matches!(source.target, CollectionTarget::Shared(_)) {
@@ -68,15 +69,15 @@ async fn absent_archive_row_keeps_original_pool_population_and_current_point_wit
     assert_eq!(report.native_rows, 6);
     assert_eq!(report.observed_rows, 5);
     assert!(!report.read_complete);
-    assert_eq!(report.source_state, culprit_core::SourceState::Partial);
+    assert_eq!(report.source_state, culprit_model::coverage::SourceState::Partial);
     assert!(!report.fields.iter().any(|field| field.key == "min_cpu"));
     assert_eq!(report.observed_at.as_deref(), Some("2026-11-01T00:00:02Z"));
     assert_eq!(capture.source(), &source);
 }
 #[tokio::test]
 async fn unrelated_operational_capture_cannot_supply_a_pool_settings_header_or_body() {
-    let (source, rows) = culprit_core::evidence::test_support::database_properties_evidence(
-        culprit_core::evidence::test_support::DatabasePropertiesCase::Exact,
+    let (source, rows) = crate::capture_fixtures::database_properties::database_properties_evidence(
+        crate::capture_fixtures::database_properties::DatabasePropertiesCase::Exact,
     );
     let fixture = Fixture::new(source, rows).await;
     let capture = fixture.read_families(&[EvidenceFamily::OperationalSamples]).await;

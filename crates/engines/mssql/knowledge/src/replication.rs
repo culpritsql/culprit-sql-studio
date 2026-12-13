@@ -1,4 +1,5 @@
 //! SQL Server native replica inventories and recovery gates.
+use culprit_model::{i18n::Message, message};
 pub mod hyperscale;
 pub mod recovery;
 mod report;
@@ -250,15 +251,15 @@ pub fn geo_conditions(state: Option<u8>) -> Vec<culprit_check_kit::replication::
     if state == Some(4) { vec![ReplicationCondition::MovementSuspended] } else { Vec::new() }
 }
 
-pub fn movement_suspended_title(replica: &str, reason: Option<&str>) -> String {
+pub fn movement_suspended_title(replica: &str, reason: Option<&str>) -> Message {
     match reason {
-        Some(reason) => culprit_model::t!("incident.native.ag.reason", replica = replica, reason = reason),
-        None => culprit_model::t!("incident.native.ag.suspended", replica = replica),
+        Some(reason) => message!("incident.native.ag.reason", replica = replica, reason = reason),
+        None => message!("incident.native.ag.suspended", replica = replica),
     }
 }
 
-pub fn movement_suspended_guidance() -> String {
-    culprit_model::t!("incident.native.ag.next")
+pub fn movement_suspended_guidance() -> Message {
+    message!("incident.native.ag.next")
 }
 
 #[cfg(test)]

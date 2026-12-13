@@ -1,12 +1,17 @@
 use super::{
-    CollectionDescription, CollectionTarget, MAX_MSSQL_CONFIGURATION_PARTITIONS, MssqlCatalogAvailability,
-    MssqlCatalogEvidence, MssqlIndexConfiguration, MssqlIndexParentKind, MssqlIndexSnapshot, MssqlIndexUsage,
-    SnapshotDataset, SourceContinuity, SourceObservation, SourceOutcome, SourcePartition, StateSnapshotDescription,
-    StateSourceCoverage, explain, explain_snapshot, source_id,
+    CollectionDescription, MssqlCatalogEvidence, SnapshotDataset, SourceObservation, SourceOutcome,
+    StateSnapshotDescription, explain, explain_snapshot,
 };
-use crate::{SnapshotDraft as Snapshot, SourceState, t};
+use crate::SnapshotDraft as Snapshot;
 use culprit_model::DatabaseIdentity;
+use culprit_model::{coverage::SourceState, t};
+use culprit_model::{coverage::StateSourceCoverage, time::SourceContinuity};
 use culprit_mssql::catalog::indexes::configuration_report::{MAX_PARTITIONS, entry};
+use culprit_mssql::catalog::indexes::{
+    MAX_MSSQL_CONFIGURATION_PARTITIONS, MssqlIndexConfiguration, MssqlIndexSnapshot,
+};
+use culprit_mssql_portable::reports::catalog::{MssqlCatalogAvailability, MssqlIndexParentKind, MssqlIndexUsage};
+use culprit_protocol::{CollectionTarget, SourcePartition};
 use serde_json::json;
 fn configuration() -> MssqlIndexConfiguration {
     serde_json::from_value(json!({
@@ -49,12 +54,12 @@ fn row(configuration: MssqlIndexConfiguration) -> crate::Observation {
     let fact = crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlIndex(
         Box::new(index),
     )));
-    crate::Observation::sample(source_id::INDEXES, key, fact)
+    crate::Observation::sample(culprit_model::coverage::sources::INDEXES, key, fact)
 }
 fn source(count: u32) -> CollectionDescription {
     CollectionDescription {
         target: DatabaseIdentity::server(
-            crate::engine_ids::MSSQL,
+            culprit_portable_roster::engine_ids::MSSQL,
             "original-database",
             "original-route.invalid",
             1433,
@@ -69,13 +74,14 @@ fn source(count: u32) -> CollectionDescription {
             observed_from: "2026-11-11T12:00:00.000000000Z".into(),
             observed_until: "2026-11-11T12:00:01.000000000Z".into(),
             records: count,
-            sources: vec![StateSourceCoverage::collected(source_id::INDEXES.into(), count)],
+            sources: vec![StateSourceCoverage::collected(culprit_model::coverage::sources::INDEXES.into(), count)],
         }),
     }
 }
 fn outcome(state: SourceState) -> SourceOutcome {
     SourceOutcome {
-        source: crate::coverage::SourceId::parse(source_id::INDEXES).expect("a valid source identifier"),
+        source: culprit_model::SourceId::parse(culprit_model::coverage::sources::INDEXES)
+            .expect("a valid source identifier"),
         state,
         reason: None,
     }
@@ -89,7 +95,10 @@ fn current() -> Snapshot {
     index.schema = "dbo".into();
     index.table = "Orders".into();
     index.name = "ix_orders".into();
-    index.mssql = Some(crate::MssqlIndexExt { configuration: Some(Box::new(configuration())), columnstore: None });
+    index.mssql = Some(culprit_mssql::catalog::projection::MssqlIndexExt {
+        configuration: Some(Box::new(configuration())),
+        columnstore: None,
+    });
     let mut heap = configuration();
     heap.index_id = 0;
     heap.type_code = 0;
@@ -104,8 +113,11 @@ fn current() -> Snapshot {
     table.name = "Orders".into();
     table.is_heap = Some(true);
     table.mssql_mut().heap_configuration = Some(Box::new(heap));
-    snapshot.sources.retain(|source| ![source_id::TABLES, source_id::INDEXES].contains(&source.source.as_str()));
-    for source in [source_id::TABLES, source_id::INDEXES] {
+    snapshot.sources.retain(|source| {
+        ![culprit_model::coverage::sources::TABLES, culprit_model::coverage::sources::INDEXES]
+            .contains(&source.source.as_str())
+    });
+    for source in [culprit_model::coverage::sources::TABLES, culprit_model::coverage::sources::INDEXES] {
         snapshot.sources.push(SourceOutcome {
             source: culprit_model::SourceId::parse(source).unwrap(),
             state: SourceState::Collected,
@@ -124,8 +136,12 @@ fn current_families_keep_independent_scope_and_no_configuration_finding() {
     assert!(indexes.context.is_none() && heaps.context.is_none());
     assert!(indexes.native_rows.is_none());
     let mut changed = input.clone();
-    changed.sources.iter_mut().find(|source| source.source == source_id::TABLES).unwrap().state =
-        SourceState::Unavailable;
+    changed
+        .sources
+        .iter_mut()
+        .find(|source| source.source == culprit_model::coverage::sources::TABLES)
+        .unwrap()
+        .state = SourceState::Unavailable;
     assert!(explain_snapshot(&changed, SnapshotDataset::Tables).is_err());
     assert!(explain_snapshot(&changed, SnapshotDataset::Indexes).unwrap().is_some());
     let mut without = input.clone();
@@ -212,9 +228,9 @@ fn original_scope_count_and_native_generation_admission_precede_any_configuratio
             }
             "engine" => {
                 let CollectionTarget::Database(database) = &mut changed_source.target else { panic!() };
-                database.engine = crate::engine_ids::POSTGRES;
+                database.engine = culprit_portable_roster::engine_ids::POSTGRES;
             }
-            "source" => changed.source = source_id::TABLES.into(),
+            "source" => changed.source = culprit_model::coverage::sources::TABLES.into(),
             "generation" => {
                 let crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
                     crate::facts::MssqlFact::MssqlIndex(index),

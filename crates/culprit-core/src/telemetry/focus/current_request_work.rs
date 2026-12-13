@@ -3,9 +3,8 @@ use super::{
     ActivityObservation, ActivityRequestFocus, CollectionDescription, CollectionStop, DiagnosticEvidenceRef,
     DiagnosticFocus, DiagnosticFocusPlan, Result,
 };
-use crate::telemetry::{
-    ActivityCondition, CurrentRequestWorkProfile, DiagnosticAnalysisIssue, DiagnosticEpisode, DiagnosticSignal,
-};
+use crate::telemetry::{CurrentRequestWorkProfile, DiagnosticEpisode, DiagnosticSignal};
+use culprit_protocol::{ActivityCondition, collector_fleet::DiagnosticAnalysisIssue};
 
 impl ActivityRequestFocus {
     pub fn is_current_request_work_focus(&self) -> bool {
@@ -40,7 +39,7 @@ impl DiagnosticEpisode {
             return Ok(DiagnosticFocusPlan::Unavailable(DiagnosticAnalysisIssue::MissingNativeIdentity));
         }
         if !self.matches_current_request_work_focus(&focus) {
-            return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
+            return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
         }
         Ok(DiagnosticFocusPlan::Ready(Box::new(DiagnosticFocus::CurrentRequestWork { focus: Box::new(focus) })))
     }

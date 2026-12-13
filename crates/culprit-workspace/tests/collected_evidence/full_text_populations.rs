@@ -1,9 +1,11 @@
 use super::fixture::Fixture;
-use culprit_core::evidence::test_support::FullTextPopulationCase;
-use culprit_core::evidence::test_support::assert_operational_capture;
-use culprit_core::evidence::test_support::full_text_population_evidence;
+use crate::capture_fixtures::assert_operational_capture;
+use crate::capture_fixtures::full_text_populations::FullTextPopulationCase;
+use crate::capture_fixtures::full_text_populations::full_text_population_evidence;
 use culprit_core::telemetry::*;
 use culprit_evidence::analytical::evidence::EvidenceFamily;
+use culprit_model::CaptureIdentity;
+use culprit_protocol::SourcePartition;
 
 #[tokio::test]
 async fn selected_runtime_populations_replay_the_same_original_rows_and_gaps_without_recovery_or_current_metadata() {

@@ -1,10 +1,17 @@
 use super::*;
-use culprit_core::SourceState;
+use crate::capture_fixtures::blocking::BlockingCase;
+use crate::capture_fixtures::blocking::blocking_evidence;
+use crate::capture_fixtures::blocking::blocking_evidence_cases;
+use culprit_model::coverage::SourceState;
+use culprit_model::{
+    error::{ErrorDetail, Result},
+    error_detail::DeliveryProblem,
+    identity::{BlockingRequestState, FocusedRequestBinding, FocusedRequestMembership},
+    limits::OperationGuard,
+};
 #[cfg(test)]
-use culprit_core::engine_ids;
-use culprit_core::evidence::test_support::BlockingCase;
-use culprit_core::evidence::test_support::blocking_evidence;
-use culprit_core::evidence::test_support::blocking_evidence_cases;
+use culprit_portable_roster::engine_ids;
+use culprit_protocol::{NativeRecordIdentity, SourcePartition, SourceShutdown};
 
 async fn analyze(reader: &OutboxCaptureReader, id: &str) -> Result<LocalBlockingAnalysis> {
     let guard = OperationGuard::new(reader.timeout()).unwrap();
@@ -91,7 +98,7 @@ async fn unavailable_owner_context_and_native_request_end_remain_explicit_after_
         match case {
             BlockingCase::IdleOwner => {
                 let chain = &report.blocking.as_ref().unwrap().chains[0];
-                assert_eq!(chain.head_kind, culprit_core::blocking::HeadKind::IdleInTransaction);
+                assert_eq!(chain.head_kind, culprit_protocol::blocking::HeadKind::IdleInTransaction);
                 assert!(
                     chain.tree.context.as_ref().unwrap().sql.is_none(),
                     "previous SQL cannot identify the idle transaction owner"
@@ -146,10 +153,10 @@ async fn cold_reads_retain_the_exact_original_capture_and_refuse_an_ordinary_act
 #[tokio::test]
 async fn selected_ticket_context_reopens_the_exact_original_and_keeps_candidates_across_cold_local_reads() {
     for case in [
-        culprit_core::evidence::test_support::MetadataLockContextCase::Mysql,
-        culprit_core::evidence::test_support::MetadataLockContextCase::Mariadb,
+        crate::capture_fixtures::mysql_metadata_context::MetadataLockContextCase::Mysql,
+        crate::capture_fixtures::mysql_metadata_context::MetadataLockContextCase::Mariadb,
     ] {
-        let (source, rows) = culprit_core::evidence::test_support::metadata_lock_context_evidence(case);
+        let (source, rows) = crate::capture_fixtures::mysql_metadata_context::metadata_lock_context_evidence(case);
         let mut fixture = LocalCaptureFixture::activity(source, rows).await;
         let reader = OutboxCaptureReader::delivery(
             fixture.outbox.as_ref().unwrap().delivery(),
@@ -212,7 +219,7 @@ async fn scoped_blocking_checks_the_frame_owner_against_the_saved_engine() {
         if accepted {
             assert!(matches!(result, Ok(LocalCapturedAnalysis::Blocking(_))));
         } else {
-            assert_eq!(result.unwrap_err().message, culprit_core::t!("collection.invalid_source"));
+            assert_eq!(result.unwrap_err().message, culprit_model::t!("collection.invalid_source"));
         }
     }
 }
@@ -271,14 +278,15 @@ async fn excluded_blocking_owner_is_rejected_before_a_corrupt_body_is_read() {
     let home = tempfile::tempdir().unwrap();
     let full = crate::Workspace::open_in(home.path(), Arc::new(culprit_portable_roster::builtin_roster()));
     let name = "blocked";
-    full.add_connection_in(crate::NewConnection {
-        name: name.into(),
-        input: "postgres://reader@fixture.example.test/orders".into(),
-        engine: Some(engine.clone()),
-        auth: Some(culprit_core::AuthKind::NONE),
-        ..Default::default()
-    })
-    .unwrap();
+    full.connections()
+        .add(crate::NewConnection {
+            name: name.into(),
+            input: "postgres://reader@fixture.example.test/orders".into(),
+            engine: Some(engine.clone()),
+            auth: Some(culprit_model::AuthKind::NONE),
+            ..Default::default()
+        })
+        .unwrap();
     let admitted = full.agent_read(name).unwrap();
     let route = admitted.local_capture_route();
     let fixture = LocalCaptureFixture::with_shutdown_on(

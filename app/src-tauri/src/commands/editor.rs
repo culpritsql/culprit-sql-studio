@@ -3,7 +3,7 @@ use super::localization::AppLang;
 use super::operation_error::{DesktopError, DesktopResult};
 use super::workspace::{LocalizedWorkspace, Ws, blocking_workspace};
 use crate::requests;
-use culprit_core::{Result, ResultSet};
+use culprit_model::{error::Result, interactive::ResultSet};
 use tauri::State;
 
 mod script;
@@ -39,7 +39,7 @@ pub(super) fn ask_about_run(
     name: &str,
     statements: &[String],
 ) -> Result<Option<String>> {
-    ws.prepare_run_approval(name, statements)
+    ws.execution().prepare_run_approval(name, statements)
 }
 
 #[tauri::command]
@@ -68,7 +68,10 @@ pub(super) async fn run_read_or_statement(
     approval: Option<&str>,
     asked_for: Option<bool>,
 ) -> DesktopResult<(ResultSet, Option<String>)> {
-    ws.run_editor_statement(name, sql, limit.min(10_000), approval).await.map_err(DesktopError::for_call(asked_for))
+    ws.execution()
+        .run_editor_statement(name, sql, limit.min(10_000), approval)
+        .await
+        .map_err(DesktopError::for_call(asked_for))
 }
 #[tauri::command]
 pub(crate) fn begin_preview(
@@ -89,12 +92,12 @@ pub(crate) async fn preview_table(
     requests: State<'_, PreviewRequests>,
     request_id: String,
     name: String,
-    options: culprit_core::TablePreviewOptions,
+    options: culprit_model::sql::TablePreviewOptions,
     asked_for: Option<bool>,
-) -> DesktopResult<culprit_core::TablePreview> {
+) -> DesktopResult<culprit_model::sql::TablePreview> {
     let LocalizedWorkspace { ws, language } = context;
     language
-        .run_async(requests.0.run(window.label(), &request_id, ws.preview_table(&name, &options)))
+        .run_async(requests.0.run(window.label(), &request_id, ws.execution().preview_table(&name, &options)))
         .await
         .map_err(DesktopError::for_call(asked_for))
 }
@@ -103,7 +106,7 @@ pub(crate) async fn preview_table(
 pub(crate) async fn prepare_editor_sql(
     ws: Ws<'_>,
     lang: AppLang<'_>,
-    engine: culprit_core::EngineId,
+    engine: culprit_model::EngineId,
     sql: String,
 ) -> Result<script::PreparedEditorSql> {
     blocking_workspace(ws.inner().clone(), lang.current(), move |ws| {
@@ -117,23 +120,23 @@ pub(crate) async fn prepare_editor_sql(
 pub(crate) fn render_preview_sql(
     ws: Ws<'_>,
     lang: AppLang<'_>,
-    engine: culprit_core::EngineId,
-    options: culprit_core::TablePreviewOptions,
+    engine: culprit_model::EngineId,
+    options: culprit_model::sql::TablePreviewOptions,
 ) -> Result<String> {
     lang.current().run(|| render_preview_in(ws.roster(), &engine, &options))
 }
 
 fn render_preview_in(
-    roster: &culprit_core::Roster,
-    engine: &culprit_core::EngineId,
-    options: &culprit_core::TablePreviewOptions,
+    roster: &culprit_model::Roster,
+    engine: &culprit_model::EngineId,
+    options: &culprit_model::sql::TablePreviewOptions,
 ) -> Result<String> {
-    culprit_core::sql::table_preview_sql_for_grammar(roster.require(engine)?.grammar(), options)
+    culprit_model::sql::table_preview_sql_for_grammar(roster.require(engine)?.grammar(), options)
 }
 
 /// Every check Culprit can run, so the app can say what it looked at and found fine.
 #[tauri::command]
-pub(crate) fn checks(ws: Ws<'_>, lang: AppLang<'_>) -> Vec<culprit_core::CheckInfo> {
+pub(crate) fn checks(ws: Ws<'_>, lang: AppLang<'_>) -> Vec<culprit_model::finding::CheckInfo> {
     lang.current().run(|| ws.checks())
 }
 /// What a statement does, for the question asked before it changes data on production. Pure; no connection.
@@ -141,10 +144,10 @@ pub(crate) fn checks(ws: Ws<'_>, lang: AppLang<'_>) -> Vec<culprit_core::CheckIn
 pub(crate) fn check_statement(
     ws: Ws<'_>,
     lang: AppLang<'_>,
-    engine: culprit_core::EngineId,
+    engine: culprit_model::EngineId,
     sql: String,
-) -> Result<culprit_core::sql::StatementCheck> {
-    lang.current().run(|| Ok(culprit_core::sql::check_for_grammar(&sql, ws.roster().require(&engine)?)))
+) -> Result<culprit_model::sql::StatementCheck> {
+    lang.current().run(|| Ok(culprit_model::sql::check_for_grammar(&sql, ws.roster().require(&engine)?)))
 }
 /// Lint migration or DDL SQL offline against the connection's latest saved snapshot (no database access).
 #[tauri::command]
@@ -155,7 +158,7 @@ pub(crate) async fn lint_sql(
     sql: String,
 ) -> Result<culprit_model::PresentedJson> {
     blocking_workspace(ws.inner().clone(), lang.current(), move |ws| {
-        let Some((owner, findings)) = ws.lint_sql_with_owner(&name, &sql)? else {
+        let Some((owner, findings)) = ws.lint_sql(&name, &sql)? else {
             return super::presentation::granted(ws.roster(), &[] as &[culprit_core::Finding]);
         };
         ws.roster().admit_value(&findings)?;
@@ -170,11 +173,11 @@ pub(crate) async fn catalog(
     lang: AppLang<'_>,
     name: String,
 ) -> Result<culprit_workspace::catalog::Catalog> {
-    lang.current().run_async(ws.catalog(&name)).await
+    lang.current().run_async(ws.execution().catalog(&name)).await
 }
 #[tauri::command]
 pub(crate) async fn saved_queries(ws: Ws<'_>, lang: AppLang<'_>) -> Result<Vec<culprit_workspace::saved::SavedQuery>> {
-    blocking_workspace(ws.inner().clone(), lang.current(), move |ws| ws.saved_queries()).await
+    blocking_workspace(ws.inner().clone(), lang.current(), move |ws| ws.queries().list()).await
 }
 #[tauri::command]
 pub(crate) async fn save_query(
@@ -182,15 +185,15 @@ pub(crate) async fn save_query(
     lang: AppLang<'_>,
     query: culprit_workspace::saved::SaveQuery,
 ) -> Result<culprit_workspace::saved::SavedQuery> {
-    blocking_workspace(ws.inner().clone(), lang.current(), move |ws| ws.save_query(query)).await
+    blocking_workspace(ws.inner().clone(), lang.current(), move |ws| ws.queries().put(query)).await
 }
 #[tauri::command]
 pub(crate) async fn delete_saved_query(ws: Ws<'_>, lang: AppLang<'_>, name: String) -> Result<()> {
-    blocking_workspace(ws.inner().clone(), lang.current(), move |ws| ws.delete_saved_query(&name)).await
+    blocking_workspace(ws.inner().clone(), lang.current(), move |ws| ws.queries().delete(&name)).await
 }
 #[tauri::command]
 pub(crate) async fn saved_query_ran(ws: Ws<'_>, lang: AppLang<'_>, name: String) -> Result<()> {
-    blocking_workspace(ws.inner().clone(), lang.current(), move |ws| ws.saved_query_ran(&name)).await
+    blocking_workspace(ws.inner().clone(), lang.current(), move |ws| ws.queries().touch(&name)).await
 }
 impl PreviewRequests {
     pub(crate) fn close(&self, window: &str) {

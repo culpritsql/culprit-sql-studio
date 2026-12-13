@@ -1,46 +1,16 @@
 //! SQL Server's informational interpretation of recorded database properties.
 use super::{DatabasePropertiesObservation, DatabasePropertiesRead, DatabasePropertyCode, DatabasePropertyState};
-use culprit_model::{Engine, EngineRefusal, Result, SourceState, StateSourceCoverage, format, locate_error, t};
-use culprit_protocol::{CollectionStop, CollectionTarget, ObservationReadContext};
-use serde::{Deserialize, Serialize};
-use ts_rs::TS;
+use culprit_model::{Engine, EngineRefusal, Result, SourceState, format, locate_error, t};
+use culprit_protocol::CollectionStop;
 
 mod origin;
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug, culprit_model::EngineOwners)]
-#[engine_owners(api = culprit_model)]
-pub struct DatabasePropertyField {
-    pub key: String,
-    pub label: String,
-    pub value: Option<String>,
-    pub native_code: Option<String>,
-    pub native_description: Option<String>,
-}
+pub use culprit_mssql_portable::reports::catalog::DatabasePropertyField;
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug, culprit_model::EngineOwners)]
-#[engine_owners(api = culprit_model, fixed = crate::ID)]
-pub struct DatabasePropertiesReport {
-    pub target: Option<CollectionTarget>,
-    pub context: Option<ObservationReadContext>,
-    pub native_source: Option<StateSourceCoverage>,
-    pub source_state: Option<SourceState>,
-    pub read_complete: Option<bool>,
-    pub observation_key: Option<String>,
-    pub observed_at: Option<String>,
-    pub native_database_id: Option<String>,
-    pub title: String,
-    pub summary: String,
-    pub limitations: Vec<String>,
-    pub fields: Vec<DatabasePropertyField>,
-}
-
-impl DatabasePropertiesReport {
-    pub const MAX_ORIGIN_FIELDS: usize = origin::FIELD_KEYS.len();
-
-    pub fn origin_fields(&self) -> impl Iterator<Item = &DatabasePropertyField> {
-        self.fields.iter().filter(|field| origin::FIELD_KEYS.contains(&field.key.as_str()))
-    }
-}
+pub type DatabasePropertiesReport = culprit_mssql_portable::reports::catalog::DatabasePropertiesReport<
+    culprit_protocol::CollectionTarget,
+    culprit_protocol::ObservationReadContext,
+>;
 
 pub fn explain(read: &DatabasePropertiesRead, engine: Engine) -> Result<DatabasePropertiesReport> {
     if !read.is_valid() {

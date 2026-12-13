@@ -1,21 +1,18 @@
 //! Session metadata is context. Its lifetimes, client claims and connection tokens do not identify a request owner.
-use super::{ActivityKey, Deserialize, Serialize, TS};
+use super::{Deserialize, Serialize, TS};
+use culprit_model::ActivityKey;
 
-pub use culprit_mssql::activity::session_context::{
-    MssqlIdleSessionConnection, MssqlSessionContext, MssqlSessionTimeTokens,
-};
+use culprit_mssql::activity::session_context::MssqlSessionContext;
 mod postgres;
-pub use culprit_mysql_knowledge::session_context::MysqlSessionContext;
+use culprit_mysql_knowledge::session_context::MysqlSessionContext;
 pub use postgres::PostgresSessionContext;
-
-pub use culprit_model::identity::SessionLifecycle;
 
 pub type ActivitySessionContext = culprit_protocol::activity::ActivitySessionContext<SessionNativeContext>;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "kind", content = "data", rename_all = "kebab-case")]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub enum SessionNativeContext {
     Mssql(MssqlSessionContext),
     Postgres(PostgresSessionContext),
@@ -23,11 +20,27 @@ pub enum SessionNativeContext {
 }
 
 impl SessionNativeContext {
-    pub(crate) fn fits_engine(&self, engine: &crate::EngineId) -> bool {
+    pub(crate) fn visit_sensitive(&self, visit: &mut dyn FnMut(culprit_model::SensitiveKind, &str)) {
         match self {
-            Self::Mssql(_) => *engine == crate::engine_ids::MSSQL,
+            Self::Mssql(native) => native.visit_sensitive(visit),
+            Self::Postgres(native) => native.visit_sensitive(visit),
+            Self::Mysql(native) => native.visit_sensitive(visit),
+        }
+    }
+
+    pub(crate) fn redact_for_sharing(&mut self, lookup: &culprit_model::StampLookup<'_>) {
+        match self {
+            Self::Mssql(native) => native.redact_for_sharing(lookup),
+            Self::Postgres(native) => native.redact_for_sharing(lookup),
+            Self::Mysql(native) => native.redact_for_sharing(lookup),
+        }
+    }
+
+    pub(crate) fn fits_engine(&self, engine: &culprit_model::EngineId) -> bool {
+        match self {
+            Self::Mssql(_) => *engine == culprit_portable_roster::engine_ids::MSSQL,
             Self::Postgres(_) => crate::engines::admission_ids::pg_format_owner(engine),
-            Self::Mysql(_) => *engine == crate::engine_ids::MYSQL,
+            Self::Mysql(_) => *engine == culprit_portable_roster::engine_ids::MYSQL,
         }
     }
 }

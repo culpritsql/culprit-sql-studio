@@ -1,9 +1,11 @@
 //! Controlled native facts exercise the real queue and admission owner, never source-cost qualification.
+
 use super::*;
-use culprit_core::evidence::test_support::OutputGrantCase;
-use culprit_core::evidence::test_support::output_grant_original;
-use culprit_core::evidence::test_support::output_grant_result;
-use culprit_core::telemetry::MssqlQuestion;
+use crate::capture_fixtures::output_grant::OutputGrantCase;
+use crate::capture_fixtures::output_grant::output_grant_original;
+use crate::capture_fixtures::output_grant::output_grant_result;
+use culprit_mssql_portable::capture::MssqlQuestion;
+use culprit_protocol::{CollectionStatus, collector_fleet::DiagnosticAnalysisIssue};
 
 async fn fixture(qualified: bool) -> Harness {
     let original = output_grant_original();

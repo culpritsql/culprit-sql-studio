@@ -1,6 +1,7 @@
 //! Display the pure view's admitted current request; a raw task row never lends SQL to this renderer.
 use super::{SourceQualification, Summary, native_work_summary, request_labels, statement};
-use culprit_core::{TaskSpaceReport, t};
+use culprit_model::t;
+use culprit_mssql_portable::reports::task_space::TaskSpaceReport;
 
 pub fn task_space(report: &TaskSpaceReport) -> String {
     native_work_summary(
@@ -11,7 +12,7 @@ pub fn task_space(report: &TaskSpaceReport) -> String {
             limitations: &report.limitations,
         },
         report.entries.iter().map(|entry| {
-            let mut fields = vec![entry.explanation.clone()];
+            let mut fields = vec![entry.explanation.to_string()];
             if let Some(request) = &entry.current_request {
                 fields.push(t!("view.task_space.current_request.title"));
                 fields.push(t!(
@@ -25,8 +26,8 @@ pub fn task_space(report: &TaskSpaceReport) -> String {
                     fields.push(request_labels::client(request.client.as_ref()));
                 }
             }
-            fields.push(entry.investigation.clone());
-            fields.push(entry.verify.clone());
+            fields.push(entry.investigation.to_string());
+            fields.push(entry.verify.to_string());
             (entry.title.as_str(), fields)
         }),
     )

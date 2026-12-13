@@ -1,22 +1,21 @@
 //! YugabyteDB: PostgreSQL's SQL grammar over DocDB's distributed LSM storage.
 use super::{
-    ExistingIndexAdvice, ExistingIndexChange, MissingWaitEvidence, NativeEngineSpec, OperationalDashboard,
-    SettingChange, key, t,
+    ExistingIndexAdvice, ExistingIndexChange, MissingWaitEvidence, NativeEngineSpec, OperationalDashboard, key, t,
 };
 use crate::retained_synthesis::collected_evidence::catalogs;
+use culprit_model::SettingChange;
 
 use culprit_yugabyte_portable as portable;
-pub use portable::session_target;
 
 pub(super) struct Yugabyte;
 
 const ARCHIVE_PLACEHOLDERS: &[&str] = crate::source_id::archive_sources![
-    crate::source_id::TABLES,
-    crate::source_id::INDEXES,
-    crate::source_id::COLUMNS,
-    crate::source_id::FOREIGN_KEYS,
+    culprit_model::coverage::sources::TABLES,
+    culprit_model::coverage::sources::INDEXES,
+    culprit_model::coverage::sources::COLUMNS,
+    culprit_model::coverage::sources::FOREIGN_KEYS,
     crate::source_id::SIZES,
-    crate::source_id::TABLE_STORAGE,
+    culprit_model::coverage::sources::TABLE_STORAGE,
     crate::source_id::CONSTRAINTS,
     crate::source_id::DOCDB_EPOCHS,
     crate::source_id::DOCDB_INDEX_USAGE,
@@ -24,9 +23,9 @@ const ARCHIVE_PLACEHOLDERS: &[&str] = crate::source_id::archive_sources![
     crate::source_id::DOCDB_ACTIVITY_HISTORY,
     crate::source_id::DOCDB_TERMINATIONS,
     crate::source_id::DOCDB_NODE_RESOURCES,
-    crate::source_id::WORKLOAD,
-    crate::source_id::QUERY_COSTS,
-    crate::source_id::SETTINGS,
+    culprit_model::coverage::sources::WORKLOAD,
+    culprit_model::coverage::sources::QUERY_COSTS,
+    culprit_model::coverage::sources::SETTINGS,
 ];
 
 pub(crate) static ANALYSIS_POLICY: culprit_check_kit::engine_policy::EngineAnalysisPolicy =
@@ -34,12 +33,19 @@ pub(crate) static ANALYSIS_POLICY: culprit_check_kit::engine_policy::EngineAnaly
         id: &portable::ID,
         plan: &culprit_check_kit::engine_policy::PlanAnalysisPolicy::DEFAULT,
         brief_rules: &portable::BRIEF_RULES,
-        non_config_settings: &["datfrozenxid_age", "pg_stat_statements.dealloc"],
+        non_config_settings: &["datfrozenxid_age", culprit_postgres_knowledge::statements::EVICTIONS_SETTING],
         short_plan_rule_labels: culprit_yugabyte_knowledge::family::plan_labels::SHORT_PLAN_RULE_LABELS,
-        connection_detail_signals: &[crate::signal_id::SESSION_LENGTH, crate::signal_id::SESSIONS_ABANDONED],
+        connection_detail_signals: &[
+            culprit_model::resources::signal_id::SESSION_LENGTH,
+            culprit_model::resources::signal_id::SESSIONS_ABANDONED,
+        ],
     };
 
 impl NativeEngineSpec for Yugabyte {
+    fn statement_evictions_setting(&self) -> Option<&'static str> {
+        Some(culprit_postgres_knowledge::statements::EVICTIONS_SETTING)
+    }
+
     fn sql_lint_contribution(&self) -> &'static culprit_check_kit::sql_lint::SqlLintContribution {
         &culprit_yugabyte_knowledge::sql_lint::CONTRIBUTION
     }
@@ -81,7 +87,7 @@ impl NativeEngineSpec for Yugabyte {
             && culprit_yugabyte_knowledge::settings::READ.names().any(|key| key == name)
     }
 
-    fn record_profile(&self) -> Option<&'static super::Profile> {
+    fn record_profile(&self) -> Option<&'static culprit_model::Profile> {
         Some(&culprit_yugabyte_portable::PROFILE)
     }
 
@@ -120,7 +126,7 @@ impl NativeEngineSpec for Yugabyte {
         }
     }
 
-    fn native_wait_class(&self, native_type: &str) -> Option<crate::telemetry::WaitClass> {
+    fn native_wait_class(&self, native_type: &str) -> Option<culprit_model::waits::WaitClass> {
         culprit_yugabyte_knowledge::family::activity::wait_class(self.native_wait_mechanism(native_type), native_type)
     }
 
@@ -130,20 +136,20 @@ impl NativeEngineSpec for Yugabyte {
 
     fn statement_counter_member(
         &self,
-        identity: &crate::telemetry::NativeQueryIdentity,
-    ) -> Option<crate::telemetry::SharedResourceIdentity> {
+        identity: &culprit_model::identity::NativeQueryIdentity,
+    ) -> Option<culprit_model::identity::SharedResourceIdentity> {
         culprit_yugabyte_knowledge::statements::counter_member(identity)
     }
 
     fn statement_retries(
         &self,
         source: &str,
-        sample: &crate::telemetry::StatementCounterSample,
-    ) -> Option<crate::statement_work_report::StatementRetryCounts> {
-        use crate::telemetry::{RuntimeMetricKey, RuntimeMetricUnit};
+        sample: &culprit_protocol::StatementCounterSample,
+    ) -> Option<culprit_yugabyte_portable::reports::StatementRetryCounts> {
+        use culprit_model::runtime_measurement::{RuntimeMetricKey, RuntimeMetricUnit};
         if !sample.is_valid()
             || source != culprit_yugabyte_knowledge::statements::SOURCE
-            || sample.scope != crate::MeasurementScope::Node
+            || sample.scope != culprit_model::MeasurementScope::Node
             || sample.member.as_ref()? != &self.statement_counter_member(&sample.identity)?
         {
             return None;
@@ -155,7 +161,7 @@ impl NativeEngineSpec for Yugabyte {
             })?;
             point.total.integer().map(|value| value.to_string())
         };
-        crate::statement_work_report::StatementRetryCounts::recorded(
+        culprit_yugabyte_portable::reports::StatementRetryCounts::recorded(
             count("ysql.total_retries"),
             count("ysql.conflict_retries"),
             count("ysql.read_restart_retries"),
@@ -165,10 +171,13 @@ impl NativeEngineSpec for Yugabyte {
     fn query_retries(
         &self,
         query: &crate::QueryStat,
-    ) -> Option<(crate::telemetry::SharedResourceIdentity, crate::statement_work_report::StatementRetryCounts)> {
+    ) -> Option<(
+        culprit_model::identity::SharedResourceIdentity,
+        culprit_yugabyte_portable::reports::StatementRetryCounts,
+    )> {
         let (_, member, counts) = qualified_query_retries(query)?;
         let text = |value: Option<culprit_model::Counter>| value.map(|count| count.get().to_string());
-        let counts = crate::statement_work_report::StatementRetryCounts::recorded(
+        let counts = culprit_yugabyte_portable::reports::StatementRetryCounts::recorded(
             text(counts.total),
             text(counts.conflicts),
             text(counts.read_restarts),
@@ -179,8 +188,8 @@ impl NativeEngineSpec for Yugabyte {
     fn prepared_owner_checks<'a>(
         &self,
         source: crate::ResolvedSnapshot<'a>,
-        base: &'a crate::SnapshotBase,
-    ) -> crate::Result<Vec<Box<dyn culprit_check_kit::Check + 'a>>> {
+        base: &'a culprit_model::SnapshotBase,
+    ) -> culprit_model::error::Result<Vec<Box<dyn culprit_check_kit::Check + 'a>>> {
         Ok(vec![Box::new(retry_diagnosis(source, base))])
     }
 
@@ -194,7 +203,7 @@ impl NativeEngineSpec for Yugabyte {
     fn wait_report_notes(
         &self,
         _snapshot: &crate::SnapshotDraft,
-        _scope: crate::WaitScope,
+        _scope: culprit_model::waits::WaitScope,
         _io_timing_change: Option<&SettingChange>,
     ) -> Vec<String> {
         vec![t!("view.waits.note.yugabyte")]
@@ -225,19 +234,23 @@ impl NativeEngineSpec for Yugabyte {
         }
     }
 
-    fn table_ddl_leading_note(&self, table: &crate::TableStat) -> Option<crate::i18n::Message> {
-        table.storage.as_ref().and_then(|s| s.docdb.as_ref()).map(|_| crate::message!("ui.schema_model.logical_ysql"))
+    fn table_ddl_leading_note(&self, table: &crate::TableStat) -> Option<culprit_model::i18n::Message> {
+        table
+            .storage
+            .as_ref()
+            .and_then(|s| s.docdb.as_ref())
+            .map(|_| culprit_model::message!("ui.schema_model.logical_ysql"))
     }
 }
 
 fn ysql_native_keys(index: &crate::IndexStat, out: &mut culprit_model::AdviceSqlBuilder) {
     use culprit_model::AdviceIdentifierQuote::Strict;
     let bare_column = |column: &str| {
-        crate::model::strip_direction(column)
+        culprit_model::dialect::grammar::strip_direction(column)
             .trim_end_matches(|c: char| c.is_ascii_whitespace())
             .strip_suffix(" ASC")
-            .or_else(|| crate::model::strip_direction(column).strip_suffix(" asc"))
-            .unwrap_or_else(|| crate::model::strip_direction(column))
+            .or_else(|| culprit_model::dialect::grammar::strip_direction(column).strip_suffix(" asc"))
+            .unwrap_or_else(|| culprit_model::dialect::grammar::strip_direction(column))
             .replace(['[', ']', '"', '`'], "")
             .to_ascii_lowercase()
     };
@@ -275,8 +288,8 @@ fn ysql_native_keys(index: &crate::IndexStat, out: &mut culprit_model::AdviceSql
 fn qualified_query_retries(
     query: &crate::QueryStat,
 ) -> Option<(
-    &crate::telemetry::NativeQueryIdentity,
-    crate::telemetry::SharedResourceIdentity,
+    &culprit_model::identity::NativeQueryIdentity,
+    culprit_model::identity::SharedResourceIdentity,
     culprit_yugabyte_knowledge::retries::RetryCounts,
 )> {
     let identity = query.native_identity.as_ref()?;
@@ -295,7 +308,7 @@ fn qualified_query_retries(
 
 pub(crate) fn retry_diagnosis(
     source: crate::ResolvedSnapshot<'_>,
-    base: &crate::SnapshotBase,
+    base: &culprit_model::SnapshotBase,
 ) -> culprit_yugabyte_knowledge::retry_check::InternalRetriesDiagnosis {
     use culprit_check_kit::Contributed;
     use culprit_yugabyte_knowledge::retry_check::{InternalRetriesDiagnosis, RetryReading};
@@ -315,13 +328,14 @@ pub(crate) fn retry_diagnosis(
 
 #[cfg(test)]
 mod tests {
-    use super::session_target;
-    use crate::NewIndex;
+    use culprit_model::dialect::grammar::NewIndex;
+    use culprit_yugabyte_portable::session_target;
 
     #[test]
     fn session_identity_validation_keeps_native_scope_and_rejects_malformed_targets() {
         let roster = culprit_portable_roster::builtin_roster();
-        let yugabyte_profile = crate::test_support::engine(&roster, &crate::engine_ids::YUGABYTE).spec();
+        let yugabyte_profile =
+            crate::test_support::engine(&roster, &culprit_portable_roster::engine_ids::YUGABYTE).spec();
         let node = "3d2d9e10-555b-4ae2-a683-a8402505e416";
         for started in ["2026-10-23T21:00:00.123456Z", "2026-10-23T21:00:00+03:00", "2026-10-23 21:00:00.123456+00"] {
             let id = format!("{node}/42/{started}");
@@ -330,7 +344,11 @@ mod tests {
             assert_eq!(parsed, node.replace('-', ""));
             assert_eq!(pid, 42);
             assert_eq!(at, started);
-            for other in [crate::engine_ids::POSTGRES, crate::engine_ids::MSSQL, crate::engine_ids::MYSQL] {
+            for other in [
+                culprit_portable_roster::engine_ids::POSTGRES,
+                culprit_portable_roster::engine_ids::MSSQL,
+                culprit_portable_roster::engine_ids::MYSQL,
+            ] {
                 assert!(crate::test_support::engine(&roster, &other).spec().validate_session_id(&id).is_err());
                 assert!(crate::test_support::engine(&roster, &other).spec().validate_session_id("42").is_ok());
             }
@@ -362,7 +380,7 @@ mod tests {
                 keys: &keys,
                 include: &[],
                 filter: None,
-                online: crate::Online::Unknown,
+                online: culprit_model::dialect::grammar::Online::Unknown,
             })
             .unwrap();
         assert!(sql.contains("(created_at ASC, id DESC)"));

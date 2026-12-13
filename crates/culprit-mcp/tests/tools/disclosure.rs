@@ -1,4 +1,12 @@
 use super::*;
+use culprit_model::{
+    AuthKind, ServerInfo,
+    error::Result,
+    interactive::{ExplainMode, ResultSet},
+    snapshot_options::SnapshotOptions,
+};
+use culprit_portable_roster::BuiltinPlan as Plan;
+use culprit_workspace::reports::fixtures::ReportFixture;
 use std::sync::{Mutex, mpsc};
 
 const CONNECTION: &str = "replay-demo";
@@ -11,13 +19,14 @@ const FIX_CONNECTION: &str = "local-orders";
 const UNBOUND_FIX_SQL: &str = "SELECT $label$fixture_literal$label$";
 
 #[derive(Clone, Copy, PartialEq)]
-enum LivePause {
+enum ReadPause {
+    Replay,
     Provider,
     Shutdown,
 }
 
 struct ReadGate {
-    live_pause: LivePause,
+    pause_at: ReadPause,
     started: mpsc::Sender<()>,
     resume: Mutex<mpsc::Receiver<()>>,
 }
@@ -36,7 +45,7 @@ struct LiveReplay {
 
 #[async_trait]
 impl Provider for LiveReplay {
-    fn engine(&self) -> culprit_core::ResolvedEngine {
+    fn engine(&self) -> culprit_model::ResolvedEngine {
         self.inner.engine()
     }
     async fn probe(&self) -> Result<ServerInfo> {
@@ -54,15 +63,15 @@ impl Provider for LiveReplay {
     async fn stored_plan(&self, _: &str, _: &str) -> Result<Option<Plan>> {
         Ok(None)
     }
-    fn source_shutdown(&self) -> culprit_core::telemetry::SourceShutdown {
+    fn source_shutdown(&self) -> culprit_protocol::SourceShutdown {
         // Live has already validated the native route. Finalization still precedes MCP publication.
-        if let Some(gate) = self.gate.as_ref().filter(|gate| gate.live_pause == LivePause::Shutdown) {
+        if let Some(gate) = self.gate.as_ref().filter(|gate| gate.pause_at == ReadPause::Shutdown) {
             gate.pause();
         }
         self.inner.source_shutdown()
     }
     async fn live(&self) -> Result<LiveState> {
-        if let Some(gate) = self.gate.as_ref().filter(|gate| gate.live_pause == LivePause::Provider) {
+        if let Some(gate) = self.gate.as_ref().filter(|gate| gate.pause_at == ReadPause::Provider) {
             gate.pause();
         }
         let mut live = self.inner.live().await?;
@@ -94,9 +103,13 @@ fn disclosure_fixture_with_plan(tag: &str, gate: Option<Arc<ReadGate>>, edit: im
     edit(query.plan.as_mut().unwrap());
     let saved = Arc::new(saved);
     let replay = saved.clone();
+    let replay_gate = gate.as_ref().filter(|gate| gate.pause_at == ReadPause::Replay).cloned();
     let factory: culprit_workspace::ProviderFactory =
         Arc::new(move |_, _| Ok(Box::new(LiveReplay { inner: Replay { report: replay.clone() }, gate: gate.clone() })));
-    let f = fixture_with_factory(tag, Some(factory));
+    let f = fixture_configured(tag, Some(factory), |ws| match replay_gate {
+        Some(gate) => ws.with_check(gate),
+        None => ws,
+    });
     reports::save_for_connection(&f.ws, CONNECTION, &saved).unwrap();
     f
 }
@@ -109,7 +122,7 @@ async fn success(server: &CulpritMcp, tool: &str, args: Value) -> Value {
 
 // SHA-256 of the entire canonical JSON response for this replay, including typed session maintenance.
 fn assert_base_response(response: &Value, expected: &str) {
-    assert_eq!(culprit_core::telemetry::digest(response.to_string().as_bytes()), expected, "{response}");
+    assert_eq!(culprit_model::plan::digest(response.to_string().as_bytes()), expected, "{response}");
 }
 
 fn assert_no_literals(response: &Value) {
@@ -118,21 +131,28 @@ fn assert_no_literals(response: &Value) {
     }
 }
 
-struct UnboundFix;
+#[derive(Default)]
+struct UnboundFix {
+    runs: std::sync::atomic::AtomicUsize,
+}
 
 impl UnboundFix {
-    fn check_id() -> culprit_core::CheckId {
-        culprit_core::CheckId::parse("test.unbound-fix").unwrap()
+    fn runs(&self) -> usize {
+        self.runs.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    fn check_id() -> culprit_model::CheckId {
+        culprit_model::CheckId::parse("test.unbound-fix").unwrap()
     }
 }
 
 impl culprit_core::Check for UnboundFix {
-    fn info_in(&self, _: culprit_core::CheckEngines<'_>) -> culprit_core::CheckInfo {
-        culprit_core::CheckInfo {
+    fn info_in(&self, _: culprit_core::CheckEngines<'_>) -> culprit_model::finding::CheckInfo {
+        culprit_model::finding::CheckInfo {
             id: Self::check_id(),
             title: "Test fix".into(),
-            category: culprit_core::Category::Configuration,
-            engines: vec![culprit_core::engine_ids::SQLITE],
+            category: culprit_model::finding::Category::Configuration,
+            engines: vec![culprit_portable_roster::engine_ids::SQLITE],
             requires: vec![],
             description: String::new(),
         }
@@ -141,24 +161,28 @@ impl culprit_core::Check for UnboundFix {
     fn run_in(
         &self,
         _: &culprit_core::SnapshotDraft,
-        _: culprit_core::EngineAccess,
-        _: culprit_core::CheckPlans<'_>,
+        _: culprit_model::engine_access::EngineAccess,
+        _: culprit_model::engine_access::CheckPlans<'_>,
     ) -> Vec<culprit_core::Finding> {
+        self.runs.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         let check = Self::check_id();
         let finding = culprit_model::finding::Finding {
-            id: culprit_core::FindingId::new(&check, "orders").unwrap(),
+            id: culprit_model::FindingId::new(&check, "orders").unwrap(),
             check,
-            category: culprit_core::Category::Configuration,
-            severity: culprit_core::Severity::Low,
+            category: culprit_model::finding::Category::Configuration,
+            severity: culprit_model::Severity::Low,
             actionability: Default::default(),
-            confidence: culprit_core::Confidence::Medium,
+            confidence: culprit_model::finding::Confidence::Medium,
             title: "Test fix".into(),
             summary: "Review the statement".into(),
-            subject: culprit_core::Subject { kind: culprit_core::SubjectKind::Database, name: "orders".into() },
+            subject: culprit_model::finding::Subject {
+                kind: culprit_model::finding::SubjectKind::Database,
+                name: "orders".into(),
+            },
             impact: Default::default(),
             metrics: vec![],
             queries: vec![],
-            fix: Some(culprit_core::Fix {
+            fix: Some(culprit_model::Fix {
                 summary: "Review the statement".into(),
                 sql: Some(culprit_model::SuggestedSql::user_statement(UNBOUND_FIX_SQL)),
                 cost: None,
@@ -187,27 +211,29 @@ fn expected_plugin_finding_id(
     format!("finding:{token}")
 }
 
-fn unbound_fix_fixture(tag: &str) -> (Fixture, culprit_core::Finding) {
-    let f = fixture_configured(tag, None, |ws| ws.with_check(Arc::new(UnboundFix)));
-    f.ws.add_connection(NewConnection {
-        name: FIX_CONNECTION.into(),
-        input: "orders.db".into(),
-        engine: Some(culprit_core::engine_ids::SQLITE),
-        auth: Some(AuthKind::NONE),
-        ..Default::default()
-    })
-    .unwrap();
+fn unbound_fix_fixture(tag: &str) -> (Fixture, culprit_core::Finding, Arc<UnboundFix>) {
+    let check = Arc::new(UnboundFix::default());
+    let f = fixture_configured(tag, None, |ws| ws.with_check(check.clone()));
+    f.ws.connections()
+        .add(NewConnection {
+            name: FIX_CONNECTION.into(),
+            input: "orders.db".into(),
+            engine: Some(culprit_portable_roster::engine_ids::SQLITE),
+            auth: Some(AuthKind::NONE),
+            ..Default::default()
+        })
+        .unwrap();
     let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/sqlite-demo.json");
-    let report = f.ws.analyze_file(&fixture).unwrap();
+    let report = f.ws.reports().analyze_file(&fixture).unwrap();
     reports::save_for_connection(&f.ws, FIX_CONNECTION, &report).unwrap();
     let finding = report.findings.into_iter().find(|f| f.check == "test.unbound-fix").unwrap();
     assert_eq!(finding.fix.as_ref().unwrap().sql, Some(culprit_model::SuggestedSql::user_statement(UNBOUND_FIX_SQL)));
-    (f, finding)
+    (f, finding, check)
 }
 
 #[tokio::test]
 async fn finding_list_detail_and_export_disclose_fix_sql_by_current_grant() {
-    let (f, finding) = unbound_fix_fixture("unbound-fix");
+    let (f, finding, _) = unbound_fix_fixture("unbound-fix");
     let server = server(&f, Options::default());
     let id = finding.id.as_str();
     let list_args = json!({"connection": FIX_CONNECTION, "limit": 100});
@@ -242,7 +268,8 @@ async fn finding_list_detail_and_export_disclose_fix_sql_by_current_grant() {
     }
     let stats_list = success(&server, "findings", list_args).await;
     assert!(!stats_list.to_string().contains("orders"), "redacted findings list leaked table name: {stats_list}");
-    let tokenized_id = expected_plugin_finding_id(&f.ws.agent_read(FIX_CONNECTION).unwrap().identity_masker(), id);
+    let tokenized_id =
+        expected_plugin_finding_id(&f.ws.agent_read(FIX_CONNECTION).unwrap().identity_masker().unwrap(), id);
     let stats_entry = stats_list["findings"]
         .as_array()
         .unwrap()
@@ -276,27 +303,60 @@ async fn finding_list_detail_and_export_disclose_fix_sql_by_current_grant() {
     assert!(!markdown.contains("```sql"));
     assert!(markdown.contains(&tokenized_id) && markdown.contains("low · Optional improvement"));
     assert!(original_markdown.contains(id) && original_markdown.contains("Optional improvement · low impact"));
-    let saved = reports::latest(&f.ws.connection_reports_dir(FIX_CONNECTION), None).unwrap().unwrap();
+    let saved = reports::latest(&f.ws.reports().directory(FIX_CONNECTION).unwrap(), None).unwrap().unwrap();
     assert_eq!(saved.findings.iter().find(|entry| entry.id == finding.id), Some(&finding));
 }
 
 #[tokio::test]
+async fn copied_report_cannot_issue_or_resolve_the_saved_owners_finding_links() {
+    let (f, finding, _) = unbound_fix_fixture("detached-finding-links");
+    f.ws.set_agent_access(FIX_CONNECTION, AgentAccess::Stats).unwrap();
+    let server = server(&f, Options::default());
+    let owner = f.ws.agent_read(FIX_CONNECTION).unwrap();
+    let public_id = expected_plugin_finding_id(&owner.identity_masker().unwrap(), finding.id.as_str());
+    let args = json!({"connection": FIX_CONNECTION, "id": &public_id});
+    let owned = success(&server, "finding", args.clone()).await;
+    assert_eq!(owned["id"], public_id);
+
+    // Keep the content and file location identical. The copy has no saved-route provenance.
+    let directory = f.ws.reports().directory(FIX_CONNECTION).unwrap();
+    let saved = reports::latest(&directory, None).unwrap().unwrap();
+    reports::save(&directory, &saved).unwrap();
+    let list = success(&server, "findings", json!({"connection": FIX_CONNECTION, "limit": 100})).await;
+    let detached_id = format!("finding:{}", culprit_model::REDACTED_PLACEHOLDER);
+    assert!(list["findings"].as_array().unwrap().iter().any(|entry| entry["id"] == detached_id));
+    assert!(!list.to_string().contains(&public_id));
+    let (failed, error) = call(&server, "finding", args).await;
+    assert!(failed, "{error}");
+    let detail = success(&server, "finding", json!({"connection": FIX_CONNECTION, "id": &detached_id})).await;
+    assert_eq!(detail["id"], detached_id);
+    let export =
+        success(&server, "export_finding", json!({"connection": FIX_CONNECTION, "finding_id": &detached_id})).await;
+    assert!(export["markdown"].as_str().unwrap().contains(&detached_id));
+    assert!(!export.to_string().contains(&public_id));
+}
+
+#[tokio::test]
 async fn dashboard_statistics_withholds_the_same_finding_fix_on_stats() {
-    let (f, finding) = unbound_fix_fixture("unbound-dashboard-fix");
+    let (f, finding, check) = unbound_fix_fixture("unbound-dashboard-fix");
     let server = server(&f, Options::default());
     let args = json!({"connection": FIX_CONNECTION, "live": false});
 
     f.ws.set_agent_access(FIX_CONNECTION, AgentAccess::Query).unwrap();
+    let runs = check.runs();
     let full = success(&server, "dashboard", args.clone()).await;
+    assert_eq!(check.runs(), runs + 1, "one replay selects the full dashboard");
     f.ws.set_agent_access(FIX_CONNECTION, AgentAccess::Stats).unwrap();
+    let runs = check.runs();
     let stats = success(&server, "dashboard", args).await;
+    assert_eq!(check.runs(), runs + 1, "redaction must use the same selected findings");
     let findings = |reply: &Value| {
         reply["tiles"].as_array().unwrap().iter().find(|tile| tile["key"] == "findings").unwrap().clone()
     };
     let public = findings(&stats);
     assert_eq!(public["metrics"], findings(&full)["metrics"]);
     let high = public["metrics"].as_array().unwrap().iter().find(|metric| metric["key"] == "high").unwrap();
-    assert_eq!(high["label"], culprit_core::t!("view.dashboard.findings.metric.high"));
+    assert_eq!(high["label"], culprit_model::t!("view.dashboard.findings.metric.high"));
     assert_eq!(high["text"], high["value"].as_f64().unwrap().to_string());
     let pair = format!("{} {}", high["label"].as_str().unwrap(), high["text"].as_str().unwrap());
     assert!(public["takeaway"].as_str().unwrap().contains(&pair));
@@ -308,7 +368,7 @@ async fn dashboard_statistics_withholds_the_same_finding_fix_on_stats() {
     assert_eq!(full["items"][0]["finding_id"], finding.id.as_str());
     assert_eq!(full["fix_sql"], UNBOUND_FIX_SQL);
     let tokenized_id = stats["items"][0]["finding_id"].as_str().unwrap();
-    let masker = f.ws.agent_read(FIX_CONNECTION).unwrap().identity_masker();
+    let masker = f.ws.agent_read(FIX_CONNECTION).unwrap().identity_masker().unwrap();
     assert_eq!(tokenized_id, expected_plugin_finding_id(&masker, finding.id.as_str()));
     assert_ne!(tokenized_id, finding.id.as_str());
     assert_eq!(stats["items"][0]["status"], full["items"][0]["status"]);
@@ -323,16 +383,17 @@ async fn dashboard_statistics_withholds_the_same_finding_fix_on_stats() {
 async fn lint_withholds_both_fix_sql_fields_on_stats() {
     let f = fixture("lint-fix-disclosure");
     let name = "lint-orders";
-    f.ws.add_connection(NewConnection {
-        name: name.into(),
-        input: "postgresql://localhost/demo".into(),
-        engine: Some(culprit_core::engine_ids::POSTGRES),
-        auth: Some(AuthKind::NONE),
-        ..Default::default()
-    })
-    .unwrap();
+    f.ws.connections()
+        .add(NewConnection {
+            name: name.into(),
+            input: "postgresql://localhost/demo".into(),
+            engine: Some(culprit_portable_roster::engine_ids::POSTGRES),
+            auth: Some(AuthKind::NONE),
+            ..Default::default()
+        })
+        .unwrap();
     let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/postgres-demo.json");
-    let report = f.ws.analyze_file(&fixture).unwrap();
+    let report = f.ws.reports().analyze_file(&fixture).unwrap();
     reports::save_for_connection(&f.ws, name, &report).unwrap();
     let sql = "CREATE INDEX /* fixture_literal */ idx_review ON public.orders (id);";
     let args = json!({"connection": name, "sql": sql});
@@ -364,7 +425,7 @@ async fn lint_withholds_both_fix_sql_fields_on_stats() {
     f.ws.set_agent_access(name, AgentAccess::Stats).unwrap();
     let stats = success(&s, "lint_sql", args).await;
     assert!(!stats["findings"].to_string().contains("public.orders"), "redacted lint_sql leaked object name: {stats}");
-    let masker = f.ws.agent_read(name).unwrap().identity_masker();
+    let masker = f.ws.agent_read(name).unwrap().identity_masker().unwrap();
     let orders_token = masker.mask(culprit_model::SensitiveKind::NativeIdentity, "public.orders");
     assert!(
         !stats.to_string().contains(&orders_token),
@@ -396,7 +457,7 @@ async fn no_workload_note_is_masked_on_stats_and_disclosed_on_query() {
         .snapshot
         .server
         .missing
-        .push(culprit_core::MissingCapability::new(culprit_core::Capability::IntervalHistory, CANARY));
+        .push(culprit_model::MissingCapability::new(culprit_model::Capability::IntervalHistory, CANARY));
     saved.summary.no_workload = saved.snapshot.no_workload_reason();
     saved.summary.no_workload_message = saved.snapshot.no_workload_message();
     assert_eq!(saved.summary.no_workload.as_deref(), Some(CANARY));
@@ -442,7 +503,7 @@ async fn query_discloses_only_the_permitted_statement_and_compiled_values() {
     let mut original = success(&s, "query", args.clone()).await;
     assert_base_response(&original, "e7c9687de1db0ae7fe438854c80fd6f2588af6f71506d800c8a7cc94ae22e2b6");
     let mut exact = args.clone();
-    exact["report_id"] = json!(f.ws.report_history(CONNECTION).unwrap()[0].id);
+    exact["report_id"] = json!(f.ws.reports().history(CONNECTION).unwrap()[0].id);
     assert_eq!(success(&s, "query", exact).await, original);
     let row = &mut original["query"];
     assert_eq!(row["text"], SQL);
@@ -463,6 +524,7 @@ async fn query_discloses_only_the_permitted_statement_and_compiled_values() {
         f.ws.agent_read(CONNECTION)
             .unwrap()
             .identity_masker()
+            .unwrap()
             .mask(culprit_model::SensitiveKind::DatabaseName, "culprit_demo");
     original["scan"]["database"] = json!(masked_db);
     if original["scan"]["headline"] != "" {
@@ -523,7 +585,7 @@ async fn the_plans_for_a_saved_query_keep_the_original_insights_nodes_and_recomm
 async fn retained_plan_tools_preserve_the_acquisition_note_and_withheld_sql() {
     let f = disclosure_fixture_with_plan("retained-plan-advice", None, |plan| {
         plan.edit_portable(|plan| {
-            use culprit_core::{PlanIndexHint, PlanRelationName, SqlIdent};
+            use culprit_model::{PlanRelationName, SqlIdent, plan::PlanIndexHint};
             plan.index_hints.push(PlanIndexHint {
                 target: Some(PlanRelationName {
                     catalog: None,
@@ -538,7 +600,7 @@ async fn retained_plan_tools_preserve_the_acquisition_note_and_withheld_sql() {
             Ok(())
         })
         .unwrap();
-        plan.facts_mut().recorded_execution = Some(culprit_core::changes::Period {
+        plan.facts_mut().recorded_execution = Some(culprit_model::changes::Period {
             start: "2026-11-22T12:00:00Z".into(),
             end: "2026-11-22T12:01:00Z".into(),
         });
@@ -625,7 +687,7 @@ async fn live_and_blocking_disclose_only_the_permitted_session_and_tree_sql() {
     let f = disclosure_fixture("live-disclosure", None);
     let s = server(&f, Options::default());
     let args = json!({"connection":CONNECTION});
-    let masker = f.ws.agent_read(CONNECTION).unwrap().identity_masker();
+    let masker = f.ws.agent_read(CONNECTION).unwrap().identity_masker().unwrap();
     let mut stats_live = Value::Null;
     let mut stats_blocking = Value::Null;
     for (tool, digest) in [
@@ -664,12 +726,12 @@ async fn live_and_blocking_disclose_only_the_permitted_session_and_tree_sql() {
 
 // A saved query has no provider await. Pause inside its normal report recheck instead.
 impl culprit_core::Check for ReadGate {
-    fn info_in(&self, _engines: culprit_core::CheckEngines<'_>) -> culprit_core::CheckInfo {
-        culprit_core::CheckInfo {
-            id: culprit_core::CheckId::parse("paused-report-read").expect("declared check ID"),
+    fn info_in(&self, _engines: culprit_core::CheckEngines<'_>) -> culprit_model::finding::CheckInfo {
+        culprit_model::finding::CheckInfo {
+            id: culprit_model::CheckId::parse("paused-report-read").expect("declared check ID"),
             title: "Paused report read".into(),
-            category: culprit_core::Category::Configuration,
-            engines: vec![culprit_core::engine_ids::MSSQL],
+            category: culprit_model::finding::Category::Configuration,
+            engines: vec![culprit_portable_roster::engine_ids::MSSQL],
             requires: vec![],
             description: String::new(),
         }
@@ -678,8 +740,8 @@ impl culprit_core::Check for ReadGate {
     fn run_in(
         &self,
         _: &culprit_core::SnapshotDraft,
-        _engine: culprit_core::EngineAccess,
-        _plans: culprit_core::CheckPlans<'_>,
+        _engine: culprit_model::engine_access::EngineAccess,
+        _plans: culprit_model::engine_access::CheckPlans<'_>,
     ) -> Vec<culprit_core::Finding> {
         self.pause();
         vec![]
@@ -697,7 +759,7 @@ async fn paused_read(
         tool,
         tag,
         options,
-        LivePause::Shutdown,
+        ReadPause::Shutdown,
         |ws| {
             ws.set_agent_access(CONNECTION, initial).unwrap();
         },
@@ -712,23 +774,23 @@ async fn gated_read(
     tool: &str,
     tag: &str,
     options: Options,
-    live_pause: LivePause,
+    pause_at: ReadPause,
     setup: impl FnOnce(&Workspace),
     edit: impl FnOnce(&Workspace) + Send + 'static,
 ) -> ((bool, Value), bool) {
     let (started, reached) = mpsc::channel();
     let (resume, receiver) = mpsc::channel();
-    let gate = Arc::new(ReadGate { live_pause, started, resume: Mutex::new(receiver) });
+    let pause_at = if tool == "query" { ReadPause::Replay } else { pause_at };
+    let gate = Arc::new(ReadGate { pause_at, started, resume: Mutex::new(receiver) });
     let f = disclosure_fixture(&format!("{tag}-{tool}"), Some(gate.clone()));
-    let (s, args) = if tool == "query" {
-        let workspace = Workspace::open_in(&f.dir, std::sync::Arc::new(culprit_portable_roster::builtin_roster()))
-            .with_check(gate.clone());
-        (CulpritMcp::new(Arc::new(workspace), options), json!({"connection":CONNECTION,"query_id":QUERY_ID}))
+    let s = server(&f, options);
+    let args = if tool == "query" {
+        json!({"connection":CONNECTION,"query_id":QUERY_ID})
     } else {
-        (server(&f, options), json!({"connection":CONNECTION}))
+        json!({"connection":CONNECTION})
     };
     setup(&f.ws);
-    let writer = Workspace::open_in(&f.dir, std::sync::Arc::new(culprit_portable_roster::builtin_roster()));
+    let writer = f.reopen(std::sync::Arc::new(culprit_portable_roster::builtin_roster()));
     let change = std::thread::spawn(move || match reached.recv_timeout(Duration::from_secs(10)) {
         Ok(()) => {
             edit(&writer);
@@ -764,12 +826,12 @@ async fn editing_the_grant_hides_in_flight_reads_of_the_same_connection() {
 
 async fn assert_alias_reassignment(tool: &str) {
     let (error, value) = paused_read(tool, "reassigned", AgentAccess::Stats, Options::default(), |ws| {
-        let original_id = ws.connection_id(CONNECTION).unwrap();
-        ws.rename_connection(CONNECTION, "original-source").unwrap();
-        ws.rename_connection("replay-hidden", CONNECTION).unwrap();
+        let original_id = ws.connections().id(CONNECTION).unwrap();
+        ws.connections().rename(CONNECTION, "original-source").unwrap();
+        ws.connections().rename("replay-hidden", CONNECTION).unwrap();
         ws.set_agent_access(CONNECTION, AgentAccess::Query).unwrap();
-        assert_ne!(ws.connection_id(CONNECTION).unwrap(), original_id);
-        assert_eq!(ws.connection_id("original-source").unwrap(), original_id);
+        assert_ne!(ws.connections().id(CONNECTION).unwrap(), original_id);
+        assert_eq!(ws.connections().id("original-source").unwrap(), original_id);
     })
     .await;
     assert_no_literals(&value);
@@ -797,8 +859,8 @@ async fn blocking_alias_reassignment_hides_the_reply() {
 async fn removing_the_original_connection_hides_all_three_in_flight_responses() {
     for tool in ["query", "live", "blocking"] {
         let (error, value) = paused_read(tool, "removed", AgentAccess::Query, Options::default(), |ws| {
-            ws.remove_connection(CONNECTION).unwrap().report_retirement.unwrap();
-            ws.rename_connection("replay-hidden", CONNECTION).unwrap();
+            ws.connections().remove(CONNECTION).unwrap().report_retirement.unwrap();
+            ws.connections().rename("replay-hidden", CONNECTION).unwrap();
             ws.set_agent_access(CONNECTION, AgentAccess::Query).unwrap();
         })
         .await;
@@ -813,8 +875,8 @@ async fn renaming_the_original_outside_the_allowlist_hides_its_in_flight_respons
     for tool in ["query", "live", "blocking"] {
         let options = Options { connections: vec![CONNECTION.into()], ..Default::default() };
         let (error, value) = paused_read(tool, "allowlisted", AgentAccess::Query, options, |ws| {
-            ws.rename_connection(CONNECTION, "outside").unwrap();
-            ws.rename_connection("replay-hidden", CONNECTION).unwrap();
+            ws.connections().rename(CONNECTION, "outside").unwrap();
+            ws.connections().rename("replay-hidden", CONNECTION).unwrap();
             ws.set_agent_access(CONNECTION, AgentAccess::Query).unwrap();
         })
         .await;
@@ -831,13 +893,13 @@ async fn identity_ambiguity_refuses_before_reading_any_source() {
             tool,
             "duplicate-id",
             Options::default(),
-            LivePause::Shutdown,
+            ReadPause::Shutdown,
             |ws| {
                 ws.set_agent_access("replay-hidden", AgentAccess::Query).unwrap();
                 let path = ws.paths().connections_file();
                 let text = std::fs::read_to_string(&path).unwrap();
-                let other = format!("id = {:?}", ws.connection_id("replay-hidden").unwrap());
-                let duplicate = format!("id = {:?}", ws.connection_id(CONNECTION).unwrap());
+                let other = format!("id = {:?}", ws.connections().id("replay-hidden").unwrap());
+                let duplicate = format!("id = {:?}", ws.connections().id(CONNECTION).unwrap());
                 assert_eq!(text.matches(&other).count(), 1);
                 // Bypass the checked store API to reproduce a malformed file on disk.
                 std::fs::write(path, text.replacen(&other, &duplicate, 1)).unwrap();
@@ -849,7 +911,7 @@ async fn identity_ambiguity_refuses_before_reading_any_source() {
         assert!(error, "{tool}");
         assert_eq!(
             value["error"],
-            json!(culprit_core::Error::internal(culprit_core::t!("mcp.error.store_unavailable")))
+            json!(culprit_model::error::Error::internal(culprit_model::t!("mcp.error.store_unavailable")))
         );
         assert_no_literals(&value);
     }
@@ -864,12 +926,12 @@ async fn identity_refusals_hide_whether_the_old_alias_was_reassigned_during_live
                 tool,
                 "moved-during-read",
                 Options::default(),
-                LivePause::Provider,
+                ReadPause::Provider,
                 |_| {},
                 move |ws| {
-                    ws.rename_connection(CONNECTION, "original-source").unwrap();
+                    ws.connections().rename(CONNECTION, "original-source").unwrap();
                     if occupied {
-                        ws.rename_connection("replay-hidden", CONNECTION).unwrap();
+                        ws.connections().rename("replay-hidden", CONNECTION).unwrap();
                     }
                 },
             )
@@ -892,8 +954,9 @@ const MASKED_HYPOTHETICAL_INDEXES: [&str; 2] = [
 
 #[tokio::test]
 async fn audit_keeps_hypothetical_statements_and_primary_sql_for_approved_and_denied_calls() {
-    let denied: culprit_workspace::ProviderFactory =
-        Arc::new(|_, _| Err(culprit_core::Error::new(culprit_core::ErrorCode::PermissionDenied, "replay denied")));
+    let denied: culprit_workspace::ProviderFactory = Arc::new(|_, _| {
+        Err(culprit_model::error::Error::new(culprit_model::error::ErrorCode::PermissionDenied, "replay denied"))
+    });
     for (tag, factory, outcome) in
         [("index-allowed", None, AuditOutcome::Ok), ("index-denied", Some(denied), AuditOutcome::Denied)]
     {
@@ -1016,7 +1079,7 @@ async fn verify_never_signs_unknown_caller_ids_on_stats() {
     assert_eq!(findings[0]["id"], real_id);
     assert_eq!(findings[0]["status"], "still-present");
 
-    let masker = f.ws.agent_read(CONNECTION).unwrap().identity_masker();
+    let masker = f.ws.agent_read(CONNECTION).unwrap().identity_masker().unwrap();
     let orders_token = masker.mask(culprit_model::SensitiveKind::NativeIdentity, "public.orders");
     let customers_token = masker.mask(culprit_model::SensitiveKind::NativeIdentity, "public.customers");
     let raw_reply = body.to_string();
@@ -1186,10 +1249,10 @@ impl culprit_cloud::MetricsProvider for SweepCloudMetrics {
     async fn resolve(&self, _: &culprit_cloud::CloudConnection) -> Result<Value> {
         Ok(Value::Null)
     }
-    async fn read(&self, _: &Value, start: f64, end: f64) -> Result<culprit_core::CloudSignals> {
+    async fn read(&self, _: &Value, start: f64, end: f64) -> Result<culprit_model::cloud::CloudSignals> {
         let iso = |t: f64| chrono::DateTime::from_timestamp(t as i64, 0).unwrap().to_rfc3339();
-        Ok(culprit_core::CloudSignals {
-            provider: culprit_core::cloud::CloudProvider::Azure,
+        Ok(culprit_model::cloud::CloudSignals {
+            provider: culprit_model::cloud::CloudProvider::Azure,
             service: "azure-sql".into(),
             resource: self.resource.clone(),
             tier: self.tier.clone(),
@@ -1206,28 +1269,37 @@ impl culprit_cloud::MetricsProvider for SweepCloudMetrics {
 }
 
 struct SweepWarehouse {
-    selector: culprit_core::PublishedResourceSelector,
+    selector: culprit_protocol::PublishedResourceSelector,
     resources: culprit_core::PublishedResources,
     incident: culprit_core::IncidentReadReport,
-    fleet: culprit_core::WarehouseFleetReport,
-    ref_a: culprit_core::telemetry::DiagnosticEvidenceRef,
-    ref_b: culprit_core::telemetry::DiagnosticEvidenceRef,
+    fleet: culprit_protocol::WarehouseFleetReport,
+    ref_a: culprit_protocol::DiagnosticEvidenceRef,
+    ref_b: culprit_protocol::DiagnosticEvidenceRef,
     plan_a: Plan,
     plan_b: Plan,
 }
 
 impl SweepWarehouse {
     fn new(plan_canary: &str) -> Self {
-        use culprit_core::collected_analysis::CollectedEvidenceMetrics;
-        use culprit_core::telemetry::{
-            DefinitionPayload, SnapshotDataset, SourceContinuity, StateSourceCoverage, TelemetryCollection, digest,
-        };
+        use culprit_core::telemetry::{SnapshotDataset, TelemetryCollection};
         use culprit_core::{
-            DerivedAttributionStatus, DerivedDisplayContext, DerivedIncident, DerivedIncidentQuery,
-            IncidentDatabaseSelector, IncidentHistoryReport, IncidentReadGap, IncidentReadReport, NodeKind,
-            PublishedDatabaseResource, PublishedResourceCoverage, PublishedResourceGap, PublishedResourcePosition,
-            PublishedResourceTime, PublishedResources, WarehouseFleetFreshness, WarehouseFleetReport,
+            DerivedIncident, DerivedIncidentQuery, IncidentReadReport, PublishedDatabaseResource, PublishedResources,
+        };
+        use culprit_model::{
+            coverage::StateSourceCoverage,
+            plan::{DefinitionPayload, digest},
+            time::SourceContinuity,
+        };
+        use culprit_model::{
+            derived_diagnosis::{DerivedAttributionStatus, DerivedDisplayContext},
+            plan::NodeKind,
+        };
+        use culprit_protocol::CollectedEvidenceMetrics;
+        use culprit_protocol::{
+            IncidentDatabaseSelector, IncidentReadGap, PublishedResourceCoverage, PublishedResourceGap,
+            PublishedResourcePosition, PublishedResourceTime, WarehouseFleetFreshness, WarehouseFleetReport,
             WarehouseFleetRequest, WarehouseFleetRow, WarehouseFleetSummary,
+            reports::incident_history_report::IncidentHistoryReport,
         };
         let zero_work = || CollectedEvidenceMetrics {
             selected_rows: 0,
@@ -1239,14 +1311,14 @@ impl SweepWarehouse {
             recovery_objects: 0,
             recovery_bytes: 0,
         };
-        let db = culprit_core::DatabaseIdentity::server(
-            culprit_core::engine_ids::MSSQL,
+        let db = culprit_model::identity::DatabaseIdentity::server(
+            culprit_portable_roster::engine_ids::MSSQL,
             "ExactDB",
             "fixture.invalid",
             14333,
             None,
         );
-        let selector = culprit_core::PublishedResourceSelector {
+        let selector = culprit_protocol::PublishedResourceSelector {
             namespace_id: digest(b"sweep controlled archive namespace"),
             database: IncidentDatabaseSelector::from_route(&db).unwrap(),
         };
@@ -1261,7 +1333,7 @@ impl SweepWarehouse {
                 },
                 logical_source_id: digest(b"sweep-logical-source"),
                 selector: selector.clone(),
-                engine: culprit_core::engine_ids::MSSQL,
+                engine: culprit_portable_roster::engine_ids::MSSQL,
                 database_name: "ExactDB".into(),
                 connection_alias: None,
                 source_name: "Original counters".into(),
@@ -1295,8 +1367,10 @@ impl SweepWarehouse {
         entry.original = Some(ref_a.clone());
         let mut ref_b = ref_a.clone();
         ref_b.manifest_sha256 = "b".repeat(64);
-        let mssql_grammar =
-            culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap().grammar();
+        let mssql_grammar = culprit_portable_roster::builtin_roster()
+            .require(&culprit_portable_roster::engine_ids::MSSQL)
+            .unwrap()
+            .grammar();
         let query = DerivedIncidentQuery {
             causal_role: None,
             identity: None,
@@ -1304,6 +1378,11 @@ impl SweepWarehouse {
             caller: None,
             evidence: vec![ref_a.clone()],
         };
+        let messages: culprit_core::DerivedIncidentMessages = serde_json::from_str(include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../fixtures/incident-history.sample.messages.json"
+        )))
+        .unwrap();
         let incident = IncidentReadReport {
             database: selector.database.clone(),
             from: "2020-01-01T11:55:00Z".into(),
@@ -1321,16 +1400,16 @@ impl SweepWarehouse {
                 entry,
                 original_interval: None,
                 revision_reference: ref_a.clone(),
-                victim_summary: "bounded incident victim".into(),
+                victim_summary: messages.victim_summary.render(),
                 affected_queries: vec![query.clone()],
                 culprit_queries: vec![],
                 candidate_queries: vec![query],
                 attribution_status: DerivedAttributionStatus::CandidatesOnly,
                 mechanism: None,
-                developer_action: "bounded original action".into(),
-                verification: "verify original scope".into(),
+                developer_action: messages.developer_action.render(),
+                verification: messages.verification.render(),
                 caller: None,
-                messages: Default::default(),
+                messages,
             }],
             analyses: vec![],
             history,
@@ -1352,7 +1431,7 @@ impl SweepWarehouse {
             rows: vec![WarehouseFleetRow {
                 resource_id: digest(b"sweep-fleet-r1"),
                 selector: selector.clone(),
-                engine: culprit_core::engine_ids::MSSQL,
+                engine: culprit_portable_roster::engine_ids::MSSQL,
                 database_name: "ExactDB".into(),
                 connection_alias: Some("orders-prod".into()),
                 environment: Some("production".into()),
@@ -1416,7 +1495,7 @@ impl SweepWarehouse {
 impl culprit_workspace::WarehouseFleetReader for SweepWarehouse {
     fn fleet<'a>(
         &'a self,
-        request: &'a culprit_core::WarehouseFleetRequest,
+        request: &'a culprit_protocol::WarehouseFleetRequest,
         _: &'a culprit_read::cancellation::CollectionCancellation,
     ) -> culprit_workspace::WarehouseFleetTask<'a> {
         let mut out = self.fleet.clone();
@@ -1428,7 +1507,7 @@ impl culprit_workspace::WarehouseFleetReader for SweepWarehouse {
 impl culprit_workspace::WarehouseIncidentReader<culprit_workspace::BuiltinWarehouseReplies> for SweepWarehouse {
     fn resources<'a>(
         &'a self,
-        _: &'a culprit_core::PublishedResourceRequest,
+        _: &'a culprit_protocol::PublishedResourceRequest,
         _: &'a culprit_read::cancellation::CollectionCancellation,
     ) -> culprit_workspace::WarehouseResourcesTask<'a> {
         let out = self.resources.clone();
@@ -1436,7 +1515,7 @@ impl culprit_workspace::WarehouseIncidentReader<culprit_workspace::BuiltinWareho
     }
     fn window<'a>(
         &'a self,
-        query: &'a culprit_core::WarehouseWindowQuery,
+        query: &'a culprit_protocol::WarehouseWindowQuery,
         _: &'a culprit_read::cancellation::CollectionCancellation,
     ) -> culprit_workspace::WarehouseWindowTask<'a> {
         let out = culprit_core::WarehouseWindowReport {
@@ -1448,16 +1527,16 @@ impl culprit_workspace::WarehouseIncidentReader<culprit_workspace::BuiltinWareho
             incidents: self.incident.clone(),
             incident_limitations: vec![],
             published: vec![],
-            gaps: vec![culprit_core::WarehouseWindowGap::MorePublishedAnalyses],
+            gaps: vec![culprit_protocol::WarehouseWindowGap::MorePublishedAnalyses],
             archive_work: self.incident.archive_work.clone(),
-            qualifications: vec![culprit_core::t!("window.reader.more")],
+            qualifications: vec![culprit_model::t!("window.reader.more")],
             telemetry: None,
         };
         Box::pin(async move { Ok(out) })
     }
     fn incident<'a>(
         &'a self,
-        _: &'a culprit_core::PublishedResourceSelector,
+        _: &'a culprit_protocol::PublishedResourceSelector,
         _: &'a str,
         _: &'a culprit_read::cancellation::CollectionCancellation,
     ) -> culprit_workspace::WarehouseIncidentTask<'a> {
@@ -1466,14 +1545,16 @@ impl culprit_workspace::WarehouseIncidentReader<culprit_workspace::BuiltinWareho
     }
     fn artifacts<'a>(
         &'a self,
-        query: &'a culprit_core::WarehouseArtifactQuery,
+        query: &'a culprit_protocol::WarehouseArtifactQuery,
         _: &'a culprit_read::cancellation::CollectionCancellation,
     ) -> culprit_workspace::WarehouseArtifactsTask<'a> {
-        use culprit_core::telemetry::{DefinitionContentKind, DefinitionPayload, REDACTION_VERSION, digest};
+        use culprit_model::plan::{DefinitionPayload, REDACTION_VERSION, digest};
+        use culprit_protocol::DefinitionContentKind;
         const SHOWPLAN: &str = "<ShowPlanXML/>";
-        use culprit_core::{
-            WarehouseArtifactGap, WarehouseArtifactRecord, WarehouseArtifactReport, WarehouseArtifactScope,
-            WarehouseArtifactText, WarehouseArtifactTextRead, WarehouseDefinitionArtifact, WindowNativeClock,
+        use culprit_core::{WarehouseArtifactRecord, WarehouseArtifactReport, WarehouseDefinitionArtifact};
+        use culprit_protocol::{
+            WarehouseArtifactGap, WarehouseArtifactScope, WarehouseArtifactText, WarehouseArtifactTextRead,
+            WindowNativeClock,
         };
         let out = match query.text {
             WarehouseArtifactTextRead::Complete => {
@@ -1484,7 +1565,7 @@ impl culprit_workspace::WarehouseIncidentReader<culprit_workspace::BuiltinWareho
                     query: query.clone(),
                     records: vec![WarehouseArtifactRecord {
                         reference: requested,
-                        engine: culprit_core::engine_ids::MSSQL,
+                        engine: culprit_portable_roster::engine_ids::MSSQL,
                         scope: WarehouseArtifactScope::Database {
                             database: self.selector.database.clone(),
                             label: "ExactDB".into(),
@@ -1515,7 +1596,7 @@ impl culprit_workspace::WarehouseIncidentReader<culprit_workspace::BuiltinWareho
                     query: query.clone(),
                     records: vec![WarehouseArtifactRecord {
                         reference: requested,
-                        engine: culprit_core::engine_ids::MSSQL,
+                        engine: culprit_portable_roster::engine_ids::MSSQL,
                         scope: WarehouseArtifactScope::Database {
                             database: self.selector.database.clone(),
                             label: "ExactDB".into(),
@@ -1542,7 +1623,7 @@ impl culprit_workspace::WarehouseIncidentReader<culprit_workspace::BuiltinWareho
                         linked_from: vec![],
                     }],
                     gaps: vec![],
-                    qualifications: vec![culprit_core::t!("artifact.reader.partial")],
+                    qualifications: vec![culprit_model::t!("artifact.reader.partial")],
                     archive_work: self.incident.archive_work.clone(),
                 }
             }
@@ -1552,7 +1633,7 @@ impl culprit_workspace::WarehouseIncidentReader<culprit_workspace::BuiltinWareho
                 gaps: vec![WarehouseArtifactGap::NoDefinitionPayload {
                     reference: Box::new(query.references[0].clone()),
                 }],
-                qualifications: vec![culprit_core::t!("artifact.reader.partial")],
+                qualifications: vec![culprit_model::t!("artifact.reader.partial")],
                 archive_work: self.incident.archive_work.clone(),
             },
         };
@@ -1571,18 +1652,22 @@ async fn sweep_mssql_local_capture(
     culprit_workspace::collector::analytical::test_support::LocalCaptureFixture,
     Arc<dyn culprit_workspace::LocalCaptureReader>,
 ) {
-    use culprit_core::evidence::test_support::{MssqlMetadataQueueCase, mssql_metadata_queue_evidence};
-    use culprit_core::telemetry::{ActivityClient, DefinitionPayload, SourceShutdown, TelemetryRecord};
+    use culprit_core::telemetry::TelemetryRecord;
+    use culprit_model::plan::{ActivityClient, DefinitionPayload};
+    use culprit_protocol::SourceShutdown;
     use culprit_workspace::OutboxCaptureReader;
     use culprit_workspace::collector::{
         analytical::test_support::LocalCaptureFixture,
         outbox::{CaptureRoute, CompletedCaptureBudget},
     };
+    use culprit_workspace::fixture_admission::{
+        cases::MssqlMetadataQueueCase, recorded::mssql_metadata_queue_evidence,
+    };
 
     let (mut source, mut rows) = mssql_metadata_queue_evidence(MssqlMetadataQueueCase::RunningHolder);
     // A request-database actor has to name the capture's database. Retarget the source and the focus
     // together so the planted name still exports, then put client and statement canaries on gate and holder.
-    if let culprit_core::telemetry::CollectionTarget::Database(identity) = &mut source.target {
+    if let culprit_protocol::CollectionTarget::Database(identity) = &mut source.target {
         identity.database = database_canary.to_owned();
     }
     if let culprit_core::telemetry::SourceObservation::Activity {
@@ -1590,7 +1675,7 @@ async fn sweep_mssql_local_capture(
         ..
     } = &mut source.observation
     {
-        if let culprit_core::telemetry::CollectionTarget::Database(identity) = &mut result.focus.target {
+        if let culprit_protocol::CollectionTarget::Database(identity) = &mut result.focus.target {
             identity.database = database_canary.to_owned();
         }
         result.focus.original.database = Some(database_canary.to_owned());
@@ -1615,7 +1700,7 @@ async fn sweep_mssql_local_capture(
     let capture_fixture = LocalCaptureFixture::with_shutdown_on(source, rows, SourceShutdown::Quiescent, route).await;
     assert_eq!(
         capture_fixture.manifest.status,
-        culprit_core::telemetry::CollectionStatus::Complete,
+        culprit_protocol::CollectionStatus::Complete,
         "planted blocking capture must be a finished original: integrity={}, queries={:?}, plans={:?}, unavailable={}",
         capture_fixture.manifest.references.integrity_complete,
         capture_fixture.manifest.references.queries,
@@ -1651,16 +1736,17 @@ async fn every_mcp_tool_on_stats_never_computes_workspace_token_from_caller_inpu
     let f = fixture_configured("mcp-tool-no-caller-token-sweep", Some(factory), |ws| {
         ws.with_cloud_metrics_provider(cloud.clone())
     });
-    f.ws.add_connection(NewConnection {
-        name: PG_CONN.into(),
-        input: "postgresql://localhost/demo".into(),
-        engine: Some(culprit_core::engine_ids::POSTGRES),
-        auth: Some(AuthKind::NONE),
-        ..Default::default()
-    })
-    .unwrap();
+    f.ws.connections()
+        .add(NewConnection {
+            name: PG_CONN.into(),
+            input: "postgresql://localhost/demo".into(),
+            engine: Some(culprit_portable_roster::engine_ids::POSTGRES),
+            auth: Some(AuthKind::NONE),
+            ..Default::default()
+        })
+        .unwrap();
     let pg_fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/postgres-demo.json");
-    let pg_report = f.ws.analyze_file(&pg_fixture).unwrap();
+    let pg_report = f.ws.reports().analyze_file(&pg_fixture).unwrap();
     reports::save_for_connection(&f.ws, PG_CONN, &pg_report).unwrap();
     f.ws.set_agent_access(CONNECTION, AgentAccess::Stats).unwrap();
     f.ws.set_agent_access(PG_CONN, AgentAccess::Stats).unwrap();
@@ -1673,8 +1759,8 @@ async fn every_mcp_tool_on_stats_never_computes_workspace_token_from_caller_inpu
         Arc::new(culprit_mcp::WarehouseDelegation::read_only(warehouse.clone()).with_fleet(warehouse.clone()));
     let s = server(&f, Options::default()).with_local_captures(capture_reader).with_warehouse(delegation);
 
-    let masker = f.ws.agent_read(CONNECTION).unwrap().identity_masker();
-    let pg_masker = f.ws.agent_read(PG_CONN).unwrap().identity_masker();
+    let masker = f.ws.agent_read(CONNECTION).unwrap().identity_masker().unwrap();
+    let pg_masker = f.ws.agent_read(PG_CONN).unwrap().identity_masker().unwrap();
     let candidates = [
         CANARY.to_owned(),
         format!("public.{CANARY}"),
@@ -1823,12 +1909,12 @@ async fn every_mcp_tool_on_stats_never_computes_workspace_token_from_caller_inpu
 struct TypedSubjectVerifyCheck;
 
 impl culprit_core::Check for TypedSubjectVerifyCheck {
-    fn info_in(&self, _: culprit_core::CheckEngines<'_>) -> culprit_core::CheckInfo {
-        culprit_core::CheckInfo {
-            id: culprit_core::CheckId::parse("test.typed-subject").unwrap(),
+    fn info_in(&self, _: culprit_core::CheckEngines<'_>) -> culprit_model::finding::CheckInfo {
+        culprit_model::finding::CheckInfo {
+            id: culprit_model::CheckId::parse("test.typed-subject").unwrap(),
             title: "Typed subject test".into(),
-            category: culprit_core::Category::Configuration,
-            engines: vec![culprit_core::engine_ids::MSSQL],
+            category: culprit_model::finding::Category::Configuration,
+            engines: vec![culprit_portable_roster::engine_ids::MSSQL],
             requires: vec![],
             description: String::new(),
         }
@@ -1837,21 +1923,21 @@ impl culprit_core::Check for TypedSubjectVerifyCheck {
     fn run_in(
         &self,
         _: &culprit_core::SnapshotDraft,
-        _: culprit_core::EngineAccess,
-        _: culprit_core::CheckPlans<'_>,
+        _: culprit_model::engine_access::EngineAccess,
+        _: culprit_model::engine_access::CheckPlans<'_>,
     ) -> Vec<culprit_core::Finding> {
-        let check = culprit_core::CheckId::parse("test.typed-subject").unwrap();
-        let make = |id: &str, kind: culprit_core::SubjectKind, name: &str| {
+        let check = culprit_model::CheckId::parse("test.typed-subject").unwrap();
+        let make = |id: &str, kind: culprit_model::finding::SubjectKind, name: &str| {
             culprit_core::Finding::from(culprit_model::finding::Finding {
-                id: culprit_core::FindingId::parse(id).unwrap(),
+                id: culprit_model::FindingId::parse(id).unwrap(),
                 check: check.clone(),
-                category: culprit_core::Category::Configuration,
-                severity: culprit_core::Severity::Low,
+                category: culprit_model::finding::Category::Configuration,
+                severity: culprit_model::Severity::Low,
                 actionability: Default::default(),
-                confidence: culprit_core::Confidence::Medium,
+                confidence: culprit_model::finding::Confidence::Medium,
                 title: "Typed subject finding".into(),
                 summary: "Review subject masking".into(),
-                subject: culprit_core::Subject { kind, name: name.into() },
+                subject: culprit_model::finding::Subject { kind, name: name.into() },
                 impact: Default::default(),
                 metrics: vec![],
                 queries: vec![],
@@ -1867,10 +1953,10 @@ impl culprit_core::Check for TypedSubjectVerifyCheck {
         vec![
             make(
                 "config:dbo.secret_table_heuristic_trap",
-                culprit_core::SubjectKind::Table,
+                culprit_model::finding::SubjectKind::Table,
                 "dbo.secret_table_heuristic_trap",
             ),
-            make("test.typed-subject:bucket-alpha", culprit_core::SubjectKind::Query, "bucket-alpha"),
+            make("test.typed-subject:bucket-alpha", culprit_model::finding::SubjectKind::Query, "bucket-alpha"),
         ]
     }
 }
@@ -1879,13 +1965,13 @@ impl culprit_core::Check for TypedSubjectVerifyCheck {
 async fn verify_masks_finding_ids_by_typed_subject_not_check_name_heuristic() {
     let f = fixture_configured("verify-typed-subject", None, |ws| ws.with_check(Arc::new(TypedSubjectVerifyCheck)));
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/mssql-demo.report.json");
-    let analyzed = f.ws.analyze_file(&path).unwrap();
+    let analyzed = f.ws.reports().analyze_file(&path).unwrap();
     reports::save_for_connection(&f.ws, CONNECTION, &analyzed).unwrap();
     f.ws.set_agent_access(CONNECTION, AgentAccess::Stats).unwrap();
 
     let s = server(&f, Options::default());
     let body = success(&s, "verify", json!({ "connection": CONNECTION })).await;
-    let masker = f.ws.agent_read(CONNECTION).unwrap().identity_masker();
+    let masker = f.ws.agent_read(CONNECTION).unwrap().identity_masker().unwrap();
     let expected_table_id = format!(
         "config:{}",
         masker.mask(culprit_model::SensitiveKind::NativeIdentity, "dbo.secret_table_heuristic_trap")
@@ -1922,7 +2008,7 @@ fn deadlock_advice_sql(body: &Value) -> &str {
 
 #[async_trait]
 impl Provider for CanarySweepProvider {
-    fn engine(&self) -> culprit_core::ResolvedEngine {
+    fn engine(&self) -> culprit_model::ResolvedEngine {
         self.inner.engine()
     }
     async fn probe(&self) -> Result<ServerInfo> {
@@ -1947,24 +2033,26 @@ impl Provider for CanarySweepProvider {
     }
     async fn last_actual_plan(
         &self,
-        request: &culprit_core::telemetry::RetainedActualPlanRequest,
+        request: &culprit_protocol::RetainedActualPlanRequest,
     ) -> Result<culprit_core::telemetry::RetainedActualPlan> {
-        use culprit_core::telemetry::{
-            CachedStatementContext, CachedStatementIdentity, CollectionTarget, NativeIdentity, NativeQueryIdentity,
-            NativeReadContext, RetainedActualPlan, RetainedPlanProvenance, SharedResourceIdentity, SharedResourceKind,
-            SourcePartition, StatementOrigin,
+        use culprit_core::telemetry::RetainedActualPlan;
+        use culprit_model::{
+            identity::{NativeIdentity, NativeQueryIdentity, SharedResourceIdentity, SharedResourceKind},
+            workload::StatementOrigin,
         };
+        use culprit_mssql_portable::reports::statements::CachedStatementIdentity;
+        use culprit_protocol::{CollectionTarget, NativeReadContext, SourcePartition};
         request.validate()?;
         let mut plan =
             self.inner.report.snapshot.workload.as_ref().unwrap().queries.iter().find_map(|q| q.plan.clone()).unwrap();
         plan.edit_portable(|plan_fields| {
-            plan_fields.kind = culprit_core::PlanKind::Actual;
+            plan_fields.kind = culprit_model::plan::PlanKind::Actual;
             plan_fields.root.predicate = Some("[shop].[orders].[login] = 'canary_secret_login_9214'".into());
             Ok(())
         })?;
         let target = request.expected_target.clone().unwrap_or_else(|| {
-            let mut db = culprit_core::DatabaseIdentity::server(
-                culprit_core::engine_ids::MSSQL,
+            let mut db = culprit_model::identity::DatabaseIdentity::server(
+                culprit_portable_roster::engine_ids::MSSQL,
                 "canary_secret_database_8471",
                 "canary_secret_host_6352.internal",
                 1433,
@@ -1983,46 +2071,49 @@ impl Provider for CanarySweepProvider {
             ]
             .into(),
         });
-        let provenance = RetainedPlanProvenance {
-            read: NativeReadContext {
-                target,
-                partition: SourcePartition::InstanceLocal {
-                    member: Some(SharedResourceIdentity {
-                        engine: culprit_core::engine_ids::MSSQL,
-                        kind: SharedResourceKind::Instance,
-                        namespace: NativeIdentity::new("owned-sweep-machine"),
-                        native: NativeIdentity::new("owned-sweep-instance"),
-                    }),
-                    epoch: Some("owned-sweep-process-epoch".into()),
-                },
-                observed_from: "2026-10-10T00:00:00Z".into(),
-                observed_until: "2026-10-10T00:00:01Z".into(),
-                database_writable: Some(true),
+        let read = NativeReadContext {
+            target,
+            partition: SourcePartition::InstanceLocal {
+                member: Some(SharedResourceIdentity {
+                    engine: culprit_portable_roster::engine_ids::MSSQL,
+                    kind: SharedResourceKind::Instance,
+                    namespace: NativeIdentity::new("owned-sweep-machine"),
+                    native: NativeIdentity::new("owned-sweep-instance"),
+                }),
+                epoch: Some("owned-sweep-process-epoch".into()),
             },
-            statement: CachedStatementContext {
-                identity: CachedStatementIdentity {
-                    plan_handle: "0x0102".into(),
-                    sql_handle: "0x0304".into(),
-                    statement_start_bytes: 0,
-                    statement_end_bytes: -1,
-                    created_without_offset: "2026-10-09T06:00:00.003".into(),
-                    plan_generation: "1".into(),
-                },
-                database_id: 7,
-                query_hash: None,
-                origin: StatementOrigin::Application,
-                monitoring_template_id: None,
-                source_text_bytes: None,
-                source_text_complete: false,
-            },
-            query: Some(query),
-            native_plan: request.expected_plan.clone(),
+            observed_from: "2026-10-10T00:00:00Z".into(),
+            observed_until: "2026-10-10T00:00:01Z".into(),
+            database_writable: Some(true),
         };
+        let identity = CachedStatementIdentity {
+            plan_handle: "0x0102".into(),
+            sql_handle: "0x0304".into(),
+            statement_start_bytes: 0,
+            statement_end_bytes: -1,
+            created_without_offset: "2026-10-09T06:00:00.003".into(),
+            plan_generation: "1".into(),
+        };
+        let provenance = serde_json::from_value(json!({
+            "read":read,
+            "statement":{
+                "identity":identity,
+                "database_id":7,
+                "query_hash":null,
+                "origin":StatementOrigin::Application,
+                "monitoring_template_id":null,
+                "source_text_bytes":null,
+                "source_text_complete":false
+            },
+            "query":query,
+            "native_plan":request.expected_plan,
+        }))
+        .expect("valid retained plan provenance");
         Ok(RetainedActualPlan { plan, provenance })
     }
     async fn wait_sample(&self, seconds: u32) -> Result<culprit_core::WaitSample> {
         Ok(culprit_core::WaitSample {
-            engine: culprit_core::engine_ids::MSSQL,
+            engine: culprit_portable_roster::engine_ids::MSSQL,
             taken_at: "2026-10-11T12:00:00Z".into(),
             seconds: f64::from(seconds),
             method: "CANARY_ENGINE_ERR_WAIT_METHOD_canary_secret_host_6352.internal".into(),
@@ -2034,14 +2125,14 @@ impl Provider for CanarySweepProvider {
                 wait_ms: Some(20.0),
                 tasks: Some(1.0),
             }],
-            signals: vec![culprit_core::Signal {
+            signals: vec![culprit_model::resources::Signal {
                 key: "cpu".into(),
                 label: "CANARY_ENGINE_ERR_SIGNAL_canary_secret_app_5109".into(),
                 value: 42.0,
-                unit: culprit_core::SignalUnit::Percent,
-                scope: culprit_core::SignalScope::Sampled,
+                unit: culprit_model::resources::SignalUnit::Percent,
+                scope: culprit_model::waits::SignalScope::Sampled,
                 healthy: Some("CANARY_ENGINE_ERR_HEALTHY_canary_secret_database_8471".into()),
-                status: culprit_core::SignalStatus::Good,
+                status: culprit_model::resources::SignalStatus::Good,
                 measurement_scope: None,
                 label_message: culprit_model::i18n::Message::from("CANARY_ENGINE_ERR_SIGNAL_canary_secret_app_5109"),
             }],
@@ -2079,10 +2170,11 @@ impl Provider for CanarySweepProvider {
     async fn deadlocks_in(
         &self,
         since_hours: f64,
-        engine: culprit_core::EngineAccess,
-    ) -> Result<culprit_core::DeadlockReport> {
-        use culprit_core::{
-            Deadlock, DeadlockFix, DeadlockProcess, DeadlockReport, DeadlockResource, LockHolder, MeasurementScope,
+        engine: culprit_model::engine_access::EngineAccess,
+    ) -> Result<culprit_model::deadlock::DeadlockReport> {
+        use culprit_model::{
+            MeasurementScope,
+            deadlock::{Deadlock, DeadlockFix, DeadlockProcess, DeadlockReport, DeadlockResource, LockHolder},
         };
         // Preserve the unrecorded provider story and its literal-bearing statement as separate leak controls.
         let mut raw = Deadlock::new(
@@ -2162,7 +2254,7 @@ impl Provider for CanarySweepProvider {
         // planted key survives presentation and Stats can prove it is masked.
         let mut progress = culprit_core::QueryProgress::unobserved(
             session,
-            culprit_core::engine_ids::MSSQL,
+            culprit_portable_roster::engine_ids::MSSQL,
             "2026-10-11T12:00:00Z".into(),
         );
         progress.running = Some(true);
@@ -2174,13 +2266,13 @@ impl Provider for CanarySweepProvider {
     }
     async fn period_stats(
         &self,
-        baseline: &culprit_core::changes::Period,
-        recent: &culprit_core::changes::Period,
-        _population: Option<&culprit_core::telemetry::NativeIdentity>,
-    ) -> Result<Option<culprit_core::changes::PeriodData>> {
-        use culprit_core::changes::{PeriodData, PeriodStats, QueryPeriods};
+        baseline: &culprit_model::changes::Period,
+        recent: &culprit_model::changes::Period,
+        _population: Option<&culprit_model::identity::NativeIdentity>,
+    ) -> Result<Option<culprit_model::changes::PeriodData>> {
+        use culprit_model::changes::{PeriodData, PeriodStats, QueryPeriods};
         Ok(Some(PeriodData {
-            source: culprit_core::TimelineSource::IntervalHistory,
+            source: culprit_model::workload::TimelineSource::IntervalHistory,
             population: None,
             baseline: baseline.clone(),
             recent: recent.clone(),
@@ -2202,13 +2294,13 @@ impl Provider for CanarySweepProvider {
     async fn recorded_changes_in(
         &self,
         _since: &str,
-        _engine: culprit_core::EngineAccess,
+        _engine: culprit_model::engine_access::EngineAccess,
     ) -> Result<Vec<culprit_core::events::ChangeEvent>> {
         let recent_at =
             (chrono::Utc::now() - chrono::Duration::minutes(30)).to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
         let mut ev = culprit_core::events::ChangeEvent::new(
-            culprit_core::EventKind::Mark,
-            culprit_core::EventSource::Mark,
+            culprit_model::events::EventKind::Mark,
+            culprit_model::events::EventSource::Mark,
             "canary_secret_app_5109",
             &recent_at,
             "Deploy by canary_secret_login_9214",
@@ -2224,12 +2316,12 @@ impl Provider for CanarySweepProvider {
 struct CanaryFindingCheck;
 
 impl culprit_core::Check for CanaryFindingCheck {
-    fn info_in(&self, _: culprit_core::CheckEngines<'_>) -> culprit_core::CheckInfo {
-        culprit_core::CheckInfo {
-            id: culprit_core::CheckId::parse("test.canary-table").unwrap(),
+    fn info_in(&self, _: culprit_core::CheckEngines<'_>) -> culprit_model::finding::CheckInfo {
+        culprit_model::finding::CheckInfo {
+            id: culprit_model::CheckId::parse("test.canary-table").unwrap(),
             title: "Canary table finding".into(),
-            category: culprit_core::Category::Indexes,
-            engines: vec![culprit_core::engine_ids::MSSQL],
+            category: culprit_model::finding::Category::Indexes,
+            engines: vec![culprit_portable_roster::engine_ids::MSSQL],
             requires: vec![],
             description: String::new(),
         }
@@ -2237,33 +2329,33 @@ impl culprit_core::Check for CanaryFindingCheck {
     fn evidence_in(
         &self,
         _: &culprit_core::SnapshotDraft,
-        _: culprit_core::EngineAccess,
-    ) -> culprit_core::CheckEvidence {
-        culprit_core::CheckEvidence::Available
+        _: culprit_model::engine_access::EngineAccess,
+    ) -> culprit_model::check_evidence::CheckEvidence {
+        culprit_model::check_evidence::CheckEvidence::Available
     }
 
     fn run_in(
         &self,
         _: &culprit_core::SnapshotDraft,
-        _: culprit_core::EngineAccess,
-        _: culprit_core::CheckPlans<'_>,
+        _: culprit_model::engine_access::EngineAccess,
+        _: culprit_model::engine_access::CheckPlans<'_>,
     ) -> Vec<culprit_core::Finding> {
-        let check = culprit_core::CheckId::parse("test.canary-table").unwrap();
+        let check = culprit_model::CheckId::parse("test.canary-table").unwrap();
         let facts = culprit_model::finding::FindingFacts {
             index_advice: Some(culprit_model::finding::IndexAdviceRole::Add),
             ..Default::default()
         };
         vec![culprit_core::Finding::from(culprit_model::finding::Finding {
-            id: culprit_core::FindingId::new(&check, "shop.canary_secret_table_7731").unwrap(),
+            id: culprit_model::FindingId::new(&check, "shop.canary_secret_table_7731").unwrap(),
             check,
-            category: culprit_core::Category::Indexes,
-            severity: culprit_core::Severity::High,
+            category: culprit_model::finding::Category::Indexes,
+            severity: culprit_model::Severity::High,
             actionability: Default::default(),
-            confidence: culprit_core::Confidence::High,
+            confidence: culprit_model::finding::Confidence::High,
             title: "Missing index on shop.canary_secret_table_7731".into(),
             summary: "Reads scan shop.canary_secret_table_7731".into(),
-            subject: culprit_core::Subject {
-                kind: culprit_core::SubjectKind::Table,
+            subject: culprit_model::finding::Subject {
+                kind: culprit_model::finding::SubjectKind::Table,
                 name: "shop.canary_secret_table_7731".into(),
             },
             impact: Default::default(),
@@ -2302,8 +2394,8 @@ async fn every_mcp_tool_on_stats_masks_planted_canaries_across_all_identities() 
     base.snapshot.server.database = DATABASE_CANARY.into();
     base.snapshot.server.version = format!("16.0.4295.3 ({HOST_CANARY})");
     let mut identity = base.snapshot.identity.clone().unwrap_or_else(|| {
-        culprit_core::DatabaseIdentity::server(
-            culprit_core::engine_ids::MSSQL,
+        culprit_model::identity::DatabaseIdentity::server(
+            culprit_portable_roster::engine_ids::MSSQL,
             DATABASE_CANARY,
             HOST_CANARY,
             1433,
@@ -2321,7 +2413,7 @@ async fn every_mcp_tool_on_stats_masks_planted_canaries_across_all_identities() 
         workload.set_source_label(format!("CANARY_ENGINE_ERR_COVERAGE_{DATABASE_CANARY}"));
         let q0 = workload.queries.iter_mut().find(|q| q.id == QUERY_ID).expect("fixture has QUERY_ID");
         q0.text = SQL.into();
-        q0.native_identity = Some(culprit_core::telemetry::NativeQueryIdentity {
+        q0.native_identity = Some(culprit_model::identity::NativeQueryIdentity {
             query_id: "7001".into(),
             qualifiers: [
                 ("context_settings_id".into(), "5".into()),
@@ -2355,21 +2447,22 @@ async fn every_mcp_tool_on_stats_masks_planted_canaries_across_all_identities() 
         file.database = Some(DATABASE_CANARY.into());
     }
     if let Some(source) =
-        base.snapshot.sources.iter_mut().find(|source| source.source == culprit_core::source_id::TABLES)
+        base.snapshot.sources.iter_mut().find(|source| source.source == culprit_model::coverage::sources::TABLES)
     {
-        source.state = culprit_core::SourceState::Partial;
-        source.reason = Some(culprit_core::LocalizedText::raw("CANARY_ENGINE_ERR_TABLES_SOURCE_3319"));
+        source.state = culprit_model::coverage::SourceState::Partial;
+        source.reason = Some(culprit_model::LocalizedText::raw("CANARY_ENGINE_ERR_TABLES_SOURCE_3319"));
     }
-    base.snapshot.tables[0].mssql_mut().full_text = Some(culprit_core::telemetry::MssqlTableFullText {
-        availability: culprit_core::telemetry::MssqlCatalogAvailability::Available,
-        index: Some(culprit_core::telemetry::MssqlFullTextIndex {
-            unique_index_id: Some(1),
-            catalog_id: Some(2),
-            enabled: Some(true),
-            change_tracking: Some(culprit_core::telemetry::MssqlFullTextChangeTracking::Automatic),
-            last_crawl_completed: Some(true),
-        }),
-    });
+    base.snapshot.tables[0].mssql_mut().full_text = serde_json::from_value(json!({
+        "availability":culprit_mssql_portable::reports::catalog::MssqlCatalogAvailability::Available,
+        "index":{
+            "unique_index_id":1,
+            "catalog_id":2,
+            "enabled":true,
+            "change_tracking":"automatic",
+            "last_crawl_completed":true
+        }
+    }))
+    .expect("valid native full-text configuration");
     let table_name = base.snapshot.tables[0].qualified();
     let replay_report = Arc::new(base.clone());
     let factory: culprit_workspace::ProviderFactory =
@@ -2384,36 +2477,39 @@ async fn every_mcp_tool_on_stats_masks_planted_canaries_across_all_identities() 
         ws.with_check(Arc::new(CanaryFindingCheck)).with_cloud_metrics_provider(cloud.clone())
     });
     for (alias, db) in [(CANARY_CONN, DATABASE_CANARY), (CANARY_STAGING, DATABASE_CANARY)] {
-        f.ws.add_connection(NewConnection {
-            name: alias.into(),
-            input: format!("Server={HOST_CANARY},1433;Database={db}").into(),
-            engine: Some(culprit_core::engine_ids::MSSQL),
-            auth: Some(AuthKind::PASSWORD),
-            ..Default::default()
-        })
-        .unwrap();
+        f.ws.connections()
+            .add(NewConnection {
+                name: alias.into(),
+                input: format!("Server={HOST_CANARY},1433;Database={db}").into(),
+                engine: Some(culprit_portable_roster::engine_ids::MSSQL),
+                auth: Some(AuthKind::PASSWORD),
+                ..Default::default()
+            })
+            .unwrap();
         f.ws.set_agent_access(alias, AgentAccess::Query).unwrap();
     }
     let mut analyzed = culprit_core::analysis::analyze_admitted(
         base.snapshot.clone(),
         &[Arc::new(CanaryFindingCheck) as Arc<dyn culprit_core::Check>],
         f.ws.roster(),
-        f.ws.roster().require(&culprit_core::engine_ids::MSSQL).unwrap(),
+        f.ws.roster().require(&culprit_portable_roster::engine_ids::MSSQL).unwrap(),
     )
     .unwrap();
     let mut complete_catalog_snap = base.snapshot.clone();
     complete_catalog_snap.id = "custom_scan_canary_complete_catalog_8472".into();
-    if let Some(source) =
-        complete_catalog_snap.sources.iter_mut().find(|source| source.source == culprit_core::source_id::TABLES)
+    if let Some(source) = complete_catalog_snap
+        .sources
+        .iter_mut()
+        .find(|source| source.source == culprit_model::coverage::sources::TABLES)
     {
-        source.state = culprit_core::SourceState::Collected;
+        source.state = culprit_model::coverage::SourceState::Collected;
         source.reason = None;
     }
     let mut analyzed_complete_catalog = culprit_core::analysis::analyze_admitted(
         complete_catalog_snap,
         &[Arc::new(CanaryFindingCheck) as Arc<dyn culprit_core::Check>],
         f.ws.roster(),
-        f.ws.roster().require(&culprit_core::engine_ids::MSSQL).unwrap(),
+        f.ws.roster().require(&culprit_portable_roster::engine_ids::MSSQL).unwrap(),
     )
     .unwrap();
     let mut staging_snap = base.snapshot.clone();
@@ -2422,7 +2518,7 @@ async fn every_mcp_tool_on_stats_masks_planted_canaries_across_all_identities() 
         staging_snap,
         &[],
         f.ws.roster(),
-        f.ws.roster().require(&culprit_core::engine_ids::MSSQL).unwrap(),
+        f.ws.roster().require(&culprit_portable_roster::engine_ids::MSSQL).unwrap(),
     )
     .unwrap();
     let mut next_analyzed_ts = chrono::Utc::now() + chrono::Duration::seconds(2);
@@ -2433,7 +2529,7 @@ async fn every_mcp_tool_on_stats_masks_planted_canaries_across_all_identities() 
         analyzed.rebind_section_provenance();
         reports::save_for_connection(&f.ws, CANARY_CONN, analyzed).unwrap();
         assert_eq!(
-            f.ws.latest_report(CANARY_CONN, None).unwrap().unwrap().snapshot.id,
+            f.ws.reports().latest(CANARY_CONN, Default::default()).unwrap().unwrap().snapshot.id,
             analyzed.snapshot.id,
             "re-saved analyzed report must replace latest.json"
         );
@@ -2445,7 +2541,8 @@ async fn every_mcp_tool_on_stats_masks_planted_canaries_across_all_identities() 
     // Seed a recent canary mark before calling `events` / `what_changed` (R44a-H7).
     let recent_mark_at =
         (chrono::Utc::now() - chrono::Duration::minutes(20)).to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
-    f.ws.mark(CANARY_CONN, &format!("Deploy {LOGIN_CANARY} on {DATABASE_CANARY}"), Some(&recent_mark_at), LOGIN_CANARY)
+    f.ws.timeline()
+        .mark(CANARY_CONN, &format!("Deploy {LOGIN_CANARY} on {DATABASE_CANARY}"), Some(&recent_mark_at), LOGIN_CANARY)
         .unwrap();
 
     let (capture_fixture, capture_reader) =
@@ -2458,9 +2555,9 @@ async fn every_mcp_tool_on_stats_masks_planted_canaries_across_all_identities() 
         Arc::new(culprit_mcp::WarehouseDelegation::read_only(warehouse.clone()).with_fleet(warehouse.clone()));
     let s = server(&f, Options::default()).with_local_captures(capture_reader).with_warehouse(delegation.clone());
 
-    let masker = f.ws.agent_read(CANARY_CONN).unwrap().identity_masker();
+    let masker = f.ws.agent_read(CANARY_CONN).unwrap().identity_masker().unwrap();
     let expected_db_token = masker.mask(culprit_model::SensitiveKind::DatabaseName, DATABASE_CANARY);
-    let staging_masker = f.ws.agent_read(CANARY_STAGING).unwrap().identity_masker();
+    let staging_masker = f.ws.agent_read(CANARY_STAGING).unwrap().identity_masker().unwrap();
     let expected_staging_db_token = staging_masker.mask(culprit_model::SensitiveKind::DatabaseName, DATABASE_CANARY);
     assert_ne!(expected_db_token, expected_staging_db_token, "different routes must not correlate");
     let expected_session_token = masker.mask(culprit_model::SensitiveKind::SessionId, SESSION_CANARY);
@@ -2919,7 +3016,7 @@ async fn dashboard_on_stats_fails_closed_when_saved_report_is_corrupt() {
     }
     #[async_trait]
     impl Provider for CorruptDuringLive {
-        fn engine(&self) -> culprit_core::ResolvedEngine {
+        fn engine(&self) -> culprit_model::ResolvedEngine {
             self.inner.engine()
         }
         async fn probe(&self) -> Result<ServerInfo> {
@@ -2938,7 +3035,7 @@ async fn dashboard_on_stats_fails_closed_when_saved_report_is_corrupt() {
             self.inner.stored_plan(query_id, plan_id).await
         }
         async fn live(&self) -> Result<LiveState> {
-            // Corrupt the saved report after `dashboard_on` read it, so the follow-up `source.report` fails.
+            // Corrupt only after the dashboard has admitted its source for this request.
             std::fs::write(&self.report_path, b"{corrupt json").unwrap();
             self.inner.live().await
         }
@@ -2953,13 +3050,32 @@ async fn dashboard_on_stats_fails_closed_when_saved_report_is_corrupt() {
     });
     let f = fixture_with_factory("dashboard-corrupt-report", Some(factory));
     f.ws.set_agent_access(CONNECTION, AgentAccess::Stats).unwrap();
-    let dir = f.ws.connection_reports_dir(CONNECTION);
-    let report_id = f.ws.report_history(CONNECTION).unwrap()[0].id.clone();
-    *path_slot.lock().unwrap() = Some(dir.join(format!("{report_id}.json")));
+    let dir = f.ws.reports().directory(CONNECTION).unwrap();
+    let report_id = f.ws.reports().history(CONNECTION).unwrap()[0].id.clone();
+    let path = dir.join(format!("{report_id}.json"));
+    *path_slot.lock().unwrap() = Some(path.clone());
 
     let s = server(&f, Options::default());
-    let (failed, body) = call(&s, "dashboard", json!({ "connection": CONNECTION, "live": true })).await;
-    assert!(failed, "dashboard on Stats must not swallow saved-report read errors: {body}");
+    let args = |live: bool| json!({"connection": CONNECTION, "live": live});
+    let saved = success(&s, "dashboard", args(false)).await;
+    let observed = success(&s, "dashboard", args(true)).await;
+    assert_eq!(std::fs::read(path).unwrap(), b"{corrupt json", "the live read must exercise the mutation");
+    assert_eq!(observed["report_id"], saved["report_id"]);
+    assert_eq!(observed["database"], saved["database"]);
+    let findings = |value: &Value| {
+        value["tiles"].as_array().unwrap().iter().find(|tile| tile["key"] == "findings").unwrap().clone()
+    };
+    let selected = findings(&saved);
+    assert!(selected["items"].as_array().unwrap().iter().any(|item| item["finding_id"].is_string()));
+    assert_eq!(findings(&observed), selected, "refresh must publish the original finding links");
+
+    // A later request must read the damaged saved input and fail before using live data.
+    for live in [false, true] {
+        let (failed, body) = call(&s, "dashboard", args(live)).await;
+        assert!(failed, "dashboard on Stats must not swallow saved-report read errors: {body}");
+        assert_eq!(body["error"]["code"], "invalid_input", "{body}");
+        assert!(body.get("tiles").is_none());
+    }
 }
 
 #[tokio::test]
@@ -2972,7 +3088,7 @@ async fn what_changed_refuses_workload_population_on_stats_before_any_read() {
     }
     #[async_trait]
     impl Provider for CountingChangesProvider {
-        fn engine(&self) -> culprit_core::ResolvedEngine {
+        fn engine(&self) -> culprit_model::ResolvedEngine {
             self.inner.engine()
         }
         async fn probe(&self) -> Result<ServerInfo> {
@@ -2995,10 +3111,10 @@ async fn what_changed_refuses_workload_population_on_stats_before_any_read() {
         }
         async fn period_stats(
             &self,
-            _baseline: &culprit_core::Period,
-            _recent: &culprit_core::Period,
-            _population: Option<&culprit_core::telemetry::NativeIdentity>,
-        ) -> Result<Option<culprit_core::changes::PeriodData>> {
+            _baseline: &culprit_model::changes::Period,
+            _recent: &culprit_model::changes::Period,
+            _population: Option<&culprit_model::identity::NativeIdentity>,
+        ) -> Result<Option<culprit_model::changes::PeriodData>> {
             self.period_calls.fetch_add(1, Ordering::SeqCst);
             Ok(None)
         }
@@ -3039,7 +3155,7 @@ async fn query_progress_requires_session_token_on_stats_and_refuses_raw_identica
     }
     #[async_trait]
     impl Provider for CountingProgressProvider {
-        fn engine(&self) -> culprit_core::ResolvedEngine {
+        fn engine(&self) -> culprit_model::ResolvedEngine {
             self.inner.engine()
         }
         async fn probe(&self) -> Result<ServerInfo> {
@@ -3097,7 +3213,7 @@ async fn query_progress_requires_session_token_on_stats_and_refuses_raw_identica
     });
     let f = fixture_with_factory("progress-token-oracle", Some(factory));
     f.ws.set_agent_access(CONNECTION, AgentAccess::Stats).unwrap();
-    let masker = f.ws.agent_read(CONNECTION).unwrap().identity_masker();
+    let masker = f.ws.agent_read(CONNECTION).unwrap().identity_masker().unwrap();
     let valid_token = masker.mask(culprit_model::SensitiveKind::SessionId, "42");
     let absent_token = masker.mask(culprit_model::SensitiveKind::SessionId, "9999");
     let s = server(&f, Options::default());
@@ -3134,7 +3250,7 @@ async fn query_progress_requires_session_token_on_stats_and_refuses_raw_identica
 #[tokio::test]
 async fn lint_sql_on_stats_ignores_masked_snapshot_canaries_and_matches_query_schema_findings() {
     let roster = culprit_portable_roster::builtin_roster();
-    let pg = roster.require(&culprit_core::engine_ids::POSTGRES).unwrap();
+    let pg = roster.require(&culprit_portable_roster::engine_ids::POSTGRES).unwrap();
 
     let make_host = |tag: &str, plant_canaries: bool| {
         let mut snap: culprit_core::SnapshotDraft =
@@ -3150,19 +3266,20 @@ async fn lint_sql_on_stats_ignores_masked_snapshot_canaries_and_matches_query_sc
             }
             if let Some(q) = snap.workload.as_mut().and_then(|w| w.queries.first_mut()) {
                 q.text =
-                    "SELECT id FROM canary_lint_db_qualifier.public.orders WHERE note = 'canary_lint_literal_secret'"
+                    "SELECT id FROM canary_lint_db_qualifier.public.orders WHERE note = 'canary_lint_literal_secret' /* canary_lint_comment_secret */"
                         .into();
             }
         }
         let analyzed = culprit_core::analysis::analyze_admitted(snap, &[], &roster, pg).unwrap();
         let f = fixture_with_factory(tag, None);
-        f.ws.add_connection(NewConnection {
-            name: "pg-lint".into(),
-            input: "postgres://reader@localhost/shop".into(),
-            engine: Some(culprit_core::engine_ids::POSTGRES),
-            ..Default::default()
-        })
-        .unwrap();
+        f.ws.connections()
+            .add(NewConnection {
+                name: "pg-lint".into(),
+                input: "postgres://reader@localhost/shop".into(),
+                engine: Some(culprit_portable_roster::engine_ids::POSTGRES),
+                ..Default::default()
+            })
+            .unwrap();
         f.ws.set_agent_access("pg-lint", AgentAccess::Stats).unwrap();
         culprit_workspace::reports::save_for_connection(&f.ws, "pg-lint", &analyzed).unwrap();
         f
@@ -3173,26 +3290,32 @@ async fn lint_sql_on_stats_ignores_masked_snapshot_canaries_and_matches_query_sc
     let s_clean = server(&clean, Options::default());
     let s_canary = server(&canary, Options::default());
 
-    // Probing a column named after the planted 3-part DB qualifier must NOT change lint output on Stats.
-    let probe_sql = "ALTER TABLE public.orders DROP COLUMN canary_lint_db_qualifier;";
-    let (clean_failed, clean_probe) =
-        call(&s_clean, "lint_sql", json!({ "connection": "pg-lint", "sql": probe_sql })).await;
-    let (canary_failed, canary_probe) =
-        call(&s_canary, "lint_sql", json!({ "connection": "pg-lint", "sql": probe_sql })).await;
-    assert_eq!(clean_failed, canary_failed, "lint_sql error status changed when masked canary was planted");
-    assert_eq!(
-        clean_probe["findings"], canary_probe["findings"],
-        "lint_sql findings on Stats must not depend on masked snapshot properties"
-    );
-    assert_eq!(
-        clean_probe["error"], canary_probe["error"],
-        "lint_sql error text on Stats must not depend on masked snapshot properties"
-    );
-    let serialized = canary_probe.to_string();
-    for secret in
-        ["canary_lint_db_secret", "canary_lint_host_secret", "canary_lint_default_secret", "canary_lint_literal_secret"]
-    {
-        assert!(!serialized.contains(secret), "lint_sql on Stats leaked `{secret}`: {serialized}");
+    // Qualifiers, literal values and comments never establish a column reference.
+    for name in ["canary_lint_db_qualifier", "canary_lint_literal_secret", "canary_lint_comment_secret"] {
+        let probe_sql = format!("ALTER TABLE public.orders DROP COLUMN {name};");
+        let (clean_failed, clean_probe) =
+            call(&s_clean, "lint_sql", json!({ "connection": "pg-lint", "sql": probe_sql })).await;
+        let (canary_failed, canary_probe) =
+            call(&s_canary, "lint_sql", json!({ "connection": "pg-lint", "sql": probe_sql })).await;
+        assert_eq!(clean_failed, canary_failed, "lint_sql error status changed when masked canary was planted");
+        assert_eq!(
+            clean_probe["findings"], canary_probe["findings"],
+            "lint_sql findings on Stats must not depend on masked snapshot properties"
+        );
+        assert_eq!(
+            clean_probe["error"], canary_probe["error"],
+            "lint_sql error text on Stats must not depend on masked snapshot properties"
+        );
+        let serialized = canary_probe.to_string();
+        for secret in [
+            "canary_lint_db_secret",
+            "canary_lint_host_secret",
+            "canary_lint_default_secret",
+            "canary_lint_literal_secret",
+            "canary_lint_comment_secret",
+        ] {
+            assert!(!serialized.contains(secret), "lint_sql on Stats leaked `{secret}`: {serialized}");
+        }
     }
 
     // Ordinary schema/table/column/index lint findings match between Stats and Query on the demo snapshot.
@@ -3234,10 +3357,13 @@ async fn lint_sql_on_stats_ignores_masked_snapshot_canaries_and_matches_query_sc
 
 #[tokio::test]
 async fn server_banner_and_dashboard_deadlock_id_are_sanitized_on_stats() {
-    use culprit_core::{Deadlock, DeadlockProcess, DeadlockReport, DeadlockResource, LockHolder, MeasurementScope};
+    use culprit_model::{
+        MeasurementScope,
+        deadlock::{Deadlock, DeadlockProcess, DeadlockReport, DeadlockResource, LockHolder},
+    };
 
     let roster = culprit_portable_roster::builtin_roster();
-    let pg = roster.require(&culprit_core::engine_ids::POSTGRES).unwrap();
+    let pg = roster.require(&culprit_portable_roster::engine_ids::POSTGRES).unwrap();
     let mut snap: culprit_core::SnapshotDraft =
         serde_json::from_str(include_str!("../../../../fixtures/postgres-demo.json")).unwrap();
     let raw_product = "PostgreSQL on prod-billing-01.corp.internal";
@@ -3245,7 +3371,7 @@ async fn server_banner_and_dashboard_deadlock_id_are_sanitized_on_stats() {
     let raw_deadlock_id = "deadlock:prod_billing_db:42";
     let raw_replica = "private_replica_6612";
     snap.pressure.get_or_insert_with(Default::default).replicas =
-        vec![culprit_core::Replica::new(raw_replica, culprit_core::ReplicaRole::Slot)];
+        vec![culprit_model::resources::Replica::new(raw_replica, culprit_model::resources::ReplicaRole::Slot)];
     snap.server.product = raw_product.into();
     snap.server.version = raw_version.into();
     let mut dl = Deadlock::new(
@@ -3274,18 +3400,19 @@ async fn server_banner_and_dashboard_deadlock_id_are_sanitized_on_stats() {
     let query_id = analyzed.snapshot.workload.as_ref().unwrap().queries[0].id.clone();
 
     let f = fixture_with_factory("banner-deadlock-stats", None);
-    f.ws.add_connection(NewConnection {
-        name: "pg-banner".into(),
-        input: "postgres://reader@localhost/demo".into(),
-        engine: Some(culprit_core::engine_ids::POSTGRES),
-        ..Default::default()
-    })
-    .unwrap();
+    f.ws.connections()
+        .add(NewConnection {
+            name: "pg-banner".into(),
+            input: "postgres://reader@localhost/demo".into(),
+            engine: Some(culprit_portable_roster::engine_ids::POSTGRES),
+            ..Default::default()
+        })
+        .unwrap();
     culprit_workspace::reports::save_for_connection(&f.ws, "pg-banner", &analyzed).unwrap();
     f.ws.set_agent_access("pg-banner", AgentAccess::Stats).unwrap();
 
     let s = server(&f, Options::default());
-    let masker = f.ws.agent_read("pg-banner").unwrap().identity_masker();
+    let masker = f.ws.agent_read("pg-banner").unwrap().identity_masker().unwrap();
     let expected_dl_token = masker.mask(culprit_model::SensitiveKind::NativeIdentity, raw_deadlock_id);
 
     for (tool, args) in [
@@ -3346,12 +3473,12 @@ async fn verify_covers_all_subject_kinds_statuses_and_masks_before_after_impact_
     struct AllSubjectVerifyCheck;
 
     impl culprit_core::Check for AllSubjectVerifyCheck {
-        fn info_in(&self, _: culprit_core::CheckEngines<'_>) -> culprit_core::CheckInfo {
-            culprit_core::CheckInfo {
-                id: culprit_core::CheckId::parse("test.all-subjects").unwrap(),
+        fn info_in(&self, _: culprit_core::CheckEngines<'_>) -> culprit_model::finding::CheckInfo {
+            culprit_model::finding::CheckInfo {
+                id: culprit_model::CheckId::parse("test.all-subjects").unwrap(),
                 title: "All subjects verify test".into(),
-                category: culprit_core::Category::Configuration,
-                engines: vec![culprit_core::engine_ids::MSSQL],
+                category: culprit_model::finding::Category::Configuration,
+                engines: vec![culprit_portable_roster::engine_ids::MSSQL],
                 requires: vec![],
                 description: String::new(),
             }
@@ -3360,29 +3487,29 @@ async fn verify_covers_all_subject_kinds_statuses_and_masks_before_after_impact_
         fn evidence_in(
             &self,
             _: &culprit_core::SnapshotDraft,
-            _: culprit_core::EngineAccess,
-        ) -> culprit_core::CheckEvidence {
-            culprit_core::CheckEvidence::Available
+            _: culprit_model::engine_access::EngineAccess,
+        ) -> culprit_model::check_evidence::CheckEvidence {
+            culprit_model::check_evidence::CheckEvidence::Available
         }
 
         fn run_in(
             &self,
             snapshot: &culprit_core::SnapshotDraft,
-            _: culprit_core::EngineAccess,
-            _: culprit_core::CheckPlans<'_>,
+            _: culprit_model::engine_access::EngineAccess,
+            _: culprit_model::engine_access::CheckPlans<'_>,
         ) -> Vec<culprit_core::Finding> {
-            let check = culprit_core::CheckId::parse("test.all-subjects").unwrap();
-            let make = |id: &str, kind: culprit_core::SubjectKind, name: &str, impact_label: &str| {
+            let check = culprit_model::CheckId::parse("test.all-subjects").unwrap();
+            let make = |id: &str, kind: culprit_model::finding::SubjectKind, name: &str, impact_label: &str| {
                 culprit_core::Finding::from(culprit_model::finding::Finding {
-                    id: culprit_core::FindingId::parse(id).unwrap(),
+                    id: culprit_model::FindingId::parse(id).unwrap(),
                     check: check.clone(),
-                    category: culprit_core::Category::Configuration,
-                    severity: culprit_core::Severity::Medium,
+                    category: culprit_model::finding::Category::Configuration,
+                    severity: culprit_model::Severity::Medium,
                     actionability: Default::default(),
-                    confidence: culprit_core::Confidence::High,
+                    confidence: culprit_model::finding::Confidence::High,
                     title: format!("Title for {name}"),
                     summary: format!("Summary for {name}"),
-                    subject: culprit_core::Subject { kind, name: name.into() },
+                    subject: culprit_model::finding::Subject { kind, name: name.into() },
                     impact: culprit_model::finding::Impact { label: impact_label.into(), ..Default::default() },
                     metrics: vec![],
                     queries: vec![],
@@ -3400,31 +3527,31 @@ async fn verify_covers_all_subject_kinds_statuses_and_masks_before_after_impact_
                 vec![
                     make(
                         "missing-index:dbo.secret_tbl_still",
-                        culprit_core::SubjectKind::Table,
+                        culprit_model::finding::SubjectKind::Table,
                         "dbo.secret_tbl_still",
                         "CANARY_IMPACT_BEFORE_TABLE",
                     ),
                     make(
                         "unused-index:dbo.secret_idx_fixed",
-                        culprit_core::SubjectKind::Index,
+                        culprit_model::finding::SubjectKind::Index,
                         "dbo.secret_idx_fixed",
                         "CANARY_IMPACT_BEFORE_INDEX",
                     ),
                     make(
                         "replication-slot:billing_slot",
-                        culprit_core::SubjectKind::Database,
+                        culprit_model::finding::SubjectKind::Database,
                         "billing_slot",
                         "CANARY_IMPACT_BEFORE_DB",
                     ),
                     make(
                         "heavy-query:q_still_1",
-                        culprit_core::SubjectKind::Query,
+                        culprit_model::finding::SubjectKind::Query,
                         "q_still_1",
                         "CANARY_IMPACT_BEFORE_QUERY",
                     ),
                     make(
                         "config:work_mem",
-                        culprit_core::SubjectKind::Setting,
+                        culprit_model::finding::SubjectKind::Setting,
                         "work_mem",
                         "CANARY_IMPACT_BEFORE_SETTING",
                     ),
@@ -3433,31 +3560,31 @@ async fn verify_covers_all_subject_kinds_statuses_and_masks_before_after_impact_
                 vec![
                     make(
                         "missing-index:dbo.secret_tbl_still",
-                        culprit_core::SubjectKind::Table,
+                        culprit_model::finding::SubjectKind::Table,
                         "dbo.secret_tbl_still",
                         "CANARY_IMPACT_AFTER_TABLE",
                     ),
                     make(
                         "replication-slot:billing_slot",
-                        culprit_core::SubjectKind::Database,
+                        culprit_model::finding::SubjectKind::Database,
                         "billing_slot",
                         "CANARY_IMPACT_AFTER_DB",
                     ),
                     make(
                         "heavy-query:q_still_1",
-                        culprit_core::SubjectKind::Query,
+                        culprit_model::finding::SubjectKind::Query,
                         "q_still_1",
                         "CANARY_IMPACT_AFTER_QUERY",
                     ),
                     make(
                         "config:work_mem",
-                        culprit_core::SubjectKind::Setting,
+                        culprit_model::finding::SubjectKind::Setting,
                         "work_mem",
                         "CANARY_IMPACT_AFTER_SETTING",
                     ),
                     make(
                         "duplicate-index:dbo.secret_idx_new",
-                        culprit_core::SubjectKind::Index,
+                        culprit_model::finding::SubjectKind::Index,
                         "dbo.secret_idx_new",
                         "CANARY_IMPACT_NEW_INDEX",
                     ),
@@ -3469,7 +3596,7 @@ async fn verify_covers_all_subject_kinds_statuses_and_masks_before_after_impact_
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/mssql-demo.report.json");
     let make_phase = |tag: &str| {
         let f = fixture_configured(tag, None, |ws| ws.with_check(Arc::new(AllSubjectVerifyCheck)));
-        let mut before_report = f.ws.analyze_file(&path).unwrap();
+        let mut before_report = f.ws.reports().analyze_file(&path).unwrap();
         before_report.snapshot.server.edition = Some(BEFORE_PHASE.into());
         if let Some(evidence) = before_report.evidence.as_mut() {
             evidence.input.server.edition = Some(BEFORE_PHASE.into());
@@ -3479,7 +3606,8 @@ async fn verify_covers_all_subject_kinds_statuses_and_masks_before_after_impact_
         }
         reports::save_for_connection(&f.ws, CONNECTION, &before_report).unwrap();
         assert!(
-            f.ws.latest_report(CONNECTION, None)
+            f.ws.reports()
+                .latest(CONNECTION, Default::default())
                 .unwrap()
                 .unwrap()
                 .findings
@@ -3535,7 +3663,7 @@ async fn verify_covers_all_subject_kinds_statuses_and_masks_before_after_impact_
         assert!(!stats_json.contains(secret), "verify on Stats leaked `{secret}`: {stats_body}");
     }
 
-    let masker = f_stats.ws.agent_read(CONNECTION).unwrap().identity_masker();
+    let masker = f_stats.ws.agent_read(CONNECTION).unwrap().identity_masker().unwrap();
     let expected_table =
         format!("missing-index:{}", masker.mask(culprit_model::SensitiveKind::NativeIdentity, "dbo.secret_tbl_still"));
     let expected_index_fixed =

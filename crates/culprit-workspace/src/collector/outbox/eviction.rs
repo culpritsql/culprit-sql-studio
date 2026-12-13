@@ -1,9 +1,12 @@
 //! Archive eviction and operator discard have independent durable intents. Neither clears source debt.
+
 use super::*;
 use crate::collector::failure::{io_failure, io_failure_at};
 use culprit_collector::delivery::evidence::PreparedRange;
 use culprit_core::evidence::CommittedRange;
+use culprit_model::error_detail::{DeliveryProblem, OutboxProblem};
 use culprit_model::locate_error;
+use culprit_protocol::{OutboxCaptureState, SourceWorkState};
 
 impl Files {
     pub(super) fn discard_incomplete(&mut self, id: &str) -> Result<()> {

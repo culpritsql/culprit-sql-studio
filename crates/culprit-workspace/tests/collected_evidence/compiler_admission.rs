@@ -1,9 +1,12 @@
 //! Authenticated compiler context shares scan interpretation without manufacturing a workload or holder join.
+
 use super::fixture::Fixture;
-use culprit_core::evidence::test_support::compiler_admission_evidence;
-use culprit_core::{SnapshotDraft as Snapshot, SourceOutcome, SourceState, telemetry::*};
+use crate::capture_fixtures::investigations::compiler_admission::compiler_admission_evidence;
+use culprit_core::{SnapshotDraft as Snapshot, telemetry::*};
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_evidence::analytical::evidence::EvidenceGapReason;
+use culprit_model::coverage::{SourceOutcome, SourceState};
+use culprit_protocol::TelemetryStream;
 use culprit_workspace::collected_resources;
 
 fn native(source: &mut CollectionDescription) -> &mut StateSnapshotDescription {
@@ -46,14 +49,14 @@ async fn authenticated_compiler_context_reuses_scan_explanation_and_keeps_exact_
     );
     scan.sources.retain(|source| source.source.as_str() != coverage.source);
     scan.sources.push(SourceOutcome {
-        source: culprit_core::coverage::SourceId::parse(&coverage.source).expect("a valid source identifier"),
+        source: culprit_model::SourceId::parse(&coverage.source).expect("a valid source identifier"),
         state: coverage.state,
         reason: None,
     });
     let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&database.engine)).unwrap();
     assert_eq!(
         culprit_core::ResolvedSnapshot::resolve(&scan, &roster).err(),
-        Some(culprit_core::EngineRefusal::InvalidSource)
+        Some(culprit_model::EngineRefusal::InvalidSource)
     );
     let owner = roster.require(&database.engine).unwrap();
     scan.bind_identity(database);
@@ -141,7 +144,7 @@ async fn native_partial_empty_and_unavailable_outcomes_stay_distinct_from_a_comp
         native.sources[0].state = state;
         native.sources[0].complete_scope = state == SourceState::Empty;
         native.sources[0].error_code =
-            (state == SourceState::Unavailable).then_some(culprit_core::ErrorCode::PermissionDenied);
+            (state == SourceState::Unavailable).then_some(culprit_model::error::ErrorCode::PermissionDenied);
         let fixture = Fixture::new(source, records).await;
         let capture = fixture.read_families(&[EvidenceFamily::OperationalSamples]).await;
         let result = collected_resources::compiler_admission(&capture).unwrap();

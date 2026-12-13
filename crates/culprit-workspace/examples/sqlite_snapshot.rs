@@ -4,15 +4,19 @@
 //!
 //! Other provider calls, for poking at a file by hand: `-- <path> probe`, `-- <path> explain <sql>`, `-- <path> run <sql>`.
 
-use culprit_core::{ConnectionSpec, ExplainMode, SnapshotOptions};
+use culprit_model::{interactive::ExplainMode, snapshot_options::SnapshotOptions};
+use culprit_protocol::connection::ConnectionSpec;
 use culprit_workspace::registry;
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut args = std::env::args().skip(1);
     let path = args.next().ok_or("usage: snapshot <path> [probe | explain <sql> | run <sql>]")?;
-    let spec =
-        ConnectionSpec { engine: Some(culprit_core::engine_ids::SQLITE), database: Some(path), ..Default::default() };
+    let spec = ConnectionSpec {
+        engine: Some(culprit_portable_roster::engine_ids::SQLITE),
+        database: Some(path),
+        ..Default::default()
+    };
     let provider = registry::provider(&spec)?;
     let command = args.next();
     let rest = args.collect::<Vec<_>>().join(" ");

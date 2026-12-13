@@ -1,6 +1,9 @@
 //! Authenticate staged diagnostic evidence before publishing any original heads.
+
 use super::*;
 use culprit_core::evidence::{NativeRange, RangeManifest};
+use culprit_model::{error_detail::DeliveryProblem, locate_error, plan::digest};
+use culprit_protocol::{CollectionTarget, DiagnosticCaptureRef, MAX_DIAGNOSTIC_EPISODES, TelemetryStream};
 
 use culprit_core::telemetry::ObservationReferences;
 
@@ -13,10 +16,7 @@ pub(in crate::collector::delivery) async fn validate_staged(
         return Ok(vec![]);
     };
     let rows = read_rows(store, manifest, None).await?;
-    let mut references = ObservationReferences::default();
-    for row in &rows {
-        references.record(&row.record);
-    }
+    let references = rows.iter().map(|row| &row.record).collect::<ObservationReferences>();
     let checkpoint = validate_checkpoint(&references, description, &manifest.source)?;
     let mut validation = StagedDiagnostics::new(store, manifest);
     validation.authenticate_investigations(&references).await?;

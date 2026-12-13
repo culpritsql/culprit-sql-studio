@@ -1,15 +1,22 @@
 //! Nonce-owned event catalog acceptance. No scheduler setting change or event execution; no run-outcome proof.
+
+use culprit_mysql_knowledge::jobs::{MysqlEventCatalogLayout, MysqlEventStatus};
+
 use super::{
     channel_replication::required,
     retained::{self as capture, Factory},
 };
 use crate::collector::outbox::Outbox;
 use culprit_admission::SourceGate;
-use culprit_core::{ConnectionSpec, Result, SourceState, telemetry::*};
+use culprit_core::telemetry::*;
+use culprit_model::error_detail::CollectionStop;
+use culprit_model::{coverage::SourceState, error::Result};
 use culprit_mysql_knowledge::jobs::event_budget;
 use culprit_mysql_provider::native_test_support::scheduled_events::{
     self as fixture, NativeEvent, ScheduledEventControl,
 };
+use culprit_protocol::connection::ConnectionSpec;
+use culprit_protocol::{CollectionBudget, CollectionStatus, CollectionSubject, OutboxLimits, SourceShutdown};
 use culprit_read::cancellation::CollectionCancellation;
 use std::time::Duration;
 use tokio::time::Instant;
@@ -211,7 +218,7 @@ fn assert_limited(original: &original::Original) {
     assert!(captured.records.is_empty(), "another account's event must not become visible or a healthy zero");
     match original.error {
         Some(code) => {
-            assert_eq!(code, culprit_core::ErrorCode::PermissionDenied);
+            assert_eq!(code, culprit_model::error::ErrorCode::PermissionDenied);
             assert_eq!(captured.manifest.status, CollectionStatus::Incomplete(CollectionStop::SourceUnavailable));
             assert!(captured.manifest.description.is_none());
         }
@@ -226,7 +233,7 @@ fn assert_limited(original: &original::Original) {
                     assert_eq!(read.sources[0].error_code, None);
                 }
                 SourceState::Unavailable => {
-                    assert_eq!(read.sources[0].error_code, Some(culprit_core::ErrorCode::PermissionDenied));
+                    assert_eq!(read.sources[0].error_code, Some(culprit_model::error::ErrorCode::PermissionDenied));
                 }
                 _ => panic!("missing EVENT visibility cannot certify an empty or complete population"),
             }

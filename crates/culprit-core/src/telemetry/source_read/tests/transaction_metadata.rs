@@ -7,11 +7,11 @@ use super::{
 };
 use crate::telemetry::DiagnosticFocusPlan;
 use crate::telemetry::transaction_metadata::tests::{cache, slru};
-use crate::telemetry::{
-    BlockingRequestState, MAX_TRANSACTION_METADATA_OBSERVATIONS, PostgresAnswer, PostgresPrerequisite,
-    SourceReadAnswer, TransactionMetadataAnswer, TransactionMetadataWait,
-};
-use crate::telemetry::{MssqlQuestion, PostgresQuestion};
+use crate::telemetry::{MAX_TRANSACTION_METADATA_OBSERVATIONS, PostgresAnswer, PostgresPrerequisite, SourceReadAnswer};
+use culprit_model::identity::BlockingRequestState;
+use culprit_mssql_portable::capture::MssqlQuestion;
+use culprit_postgres_knowledge::transaction_metadata::{TransactionMetadataAnswer, TransactionMetadataWait};
+use culprit_postgres_portable::capture::PostgresQuestion;
 mod fixture;
 use fixture::*;
 
@@ -31,7 +31,7 @@ fn the_single_transaction_metadata_receipt_keeps_its_source_ordinal_and_nullable
     empty.observation = None;
     empty.request_end = None;
     empty.overflowed_backends.clear();
-    empty.source_state = crate::SourceState::Empty;
+    empty.source_state = culprit_model::coverage::SourceState::Empty;
     let empty = serde_json::from_slice::<TransactionMetadataAnswer>(&serde_json::to_vec(&empty).unwrap()).unwrap();
     assert!(empty.is_valid());
     let mut another_row = answer.clone();
@@ -75,7 +75,7 @@ fn a_second_exact_observation_preserves_initial_answer_and_stage_identity_across
     };
     for reference in [episode.first.clone(), focus.basis.as_ref().clone(), continuation.previous.clone()] {
         assert!(revision.inputs.contains(&reference));
-        assert!(revision.referenced_evidence().unwrap().iter().any(|link| matches!(link.target, crate::diagnostic_ancestry::DiagnosticAncestryTarget::Record(value) if value == &reference)));
+        assert!(revision.referenced_evidence().unwrap().iter().any(|link| matches!(link.target, culprit_protocol::DiagnosticAncestryTarget::Record(value) if value == &reference)));
     }
     assert!(matches!(restored.plan_source_read_focus(&focus, &source, &row).unwrap(), DiagnosticFocusPlan::Ready(_)));
     assert!(restored.enroll_source_read(focus.clone()).unwrap().source_reads == restored.source_reads);
@@ -226,7 +226,9 @@ fn prior_point_authentication_cannot_be_replaced_by_another_canonical_source_or_
         [(&continuation.previous, point), (&continuation.previous, point)]
     ));
     let mut wrong = trial.point_source.clone();
-    wrong.target = DatabaseIdentity::server(crate::engine_ids::POSTGRES, "other", "fixture.invalid", 5432, None).into();
+    wrong.target =
+        DatabaseIdentity::server(culprit_portable_roster::engine_ids::POSTGRES, "other", "fixture.invalid", 5432, None)
+            .into();
     assert!(!focus.matches_prerequisite_input(&source, &row, &wrong, [(&continuation.previous, point)]));
 }
 

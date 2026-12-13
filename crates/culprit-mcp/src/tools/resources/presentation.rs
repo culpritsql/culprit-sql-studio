@@ -1,5 +1,14 @@
 //! Presentation preserves the canonical resource selector and independent clocks; it derives no health or identity.
+
 use culprit_core::{telemetry::*, *};
+use culprit_model::{
+    coverage::{SourceState, StateSourceCoverage},
+    error::{ErrorCode, Result},
+    error_detail::{CollectionStop, DeliveryProblem},
+    format, t,
+    time::{ObservationBounds, SourceContinuity},
+};
+use culprit_protocol::{PublishedResourceCoverage, PublishedResourceSelector, PublishedResourceTime};
 use serde::Serialize;
 use serde_json::Value;
 
@@ -27,7 +36,7 @@ pub(super) fn value(report: &PublishedResources) -> Result<Value> {
 #[derive(Serialize)]
 struct Resource<'a> {
     selector: &'a PublishedResourceSelector,
-    engine: &'a culprit_core::EngineId,
+    engine: &'a culprit_model::EngineId,
     database_name: String,
     connection_alias: Option<String>,
     source_name: String,

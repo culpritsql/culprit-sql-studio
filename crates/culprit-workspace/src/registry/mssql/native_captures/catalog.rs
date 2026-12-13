@@ -1,10 +1,15 @@
 //! Read every installed catalog dataset and reopen its sealed original under the same owner.
+
+use culprit_mssql_portable::capture::MssqlDataset;
+
 use super::OwnedCaptures;
-use culprit_core::{Result, telemetry::*};
+use culprit_core::telemetry::*;
+use culprit_model::error::Result;
 use culprit_mssql_provider::native_test_support::{
     FullTextFixture, OwnedSourceFixture, TableRetentionLayout, finish_case, receipt_directory, require_active,
     save_cost_receipt,
 };
+use culprit_protocol::CollectionStatus;
 use culprit_read::cancellation::CollectionCancellation;
 use futures_util::FutureExt;
 use std::{collections::BTreeMap, panic::AssertUnwindSafe, time::Duration};
@@ -127,7 +132,7 @@ async fn owned_tables_binding_round_trips_live_ordinary_and_temporal_telemetry_r
             infinite[&current_name].temporal_configuration.history_retention_period_unit_desc.as_deref(),
             Some("INFINITE")
         );
-        Ok::<(), culprit_core::Error>(())
+        Ok::<(), culprit_model::error::Error>(())
     })
     .catch_unwind()
     .await;

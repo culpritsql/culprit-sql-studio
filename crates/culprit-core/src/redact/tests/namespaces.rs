@@ -1,6 +1,6 @@
 use super::{SnapshotDraft, redact_snapshot_in, stamp_snapshot_for_test};
 use crate::facts::clickhouse;
-use crate::telemetry::ClickHouseObservation;
+use culprit_clickhouse_knowledge::evidence::ClickHouseObservation;
 
 fn shared(input: &SnapshotDraft) -> SnapshotDraft {
     let roster = culprit_portable_roster::builtin_roster();
@@ -15,7 +15,7 @@ fn catalog_database_qualifiers_use_one_owner_across_keys_and_histograms() {
     assert_eq!(&input.foreign_keys[0].schema, database);
     assert_eq!(&input.foreign_keys[0].ref_schema, database);
     let column = &input.columns[0];
-    input.histograms = Some(vec![crate::signals::ColumnHistogram {
+    input.histograms = Some(vec![culprit_model::catalog::ColumnHistogram {
         schema: database.clone(),
         table: column.table.clone(),
         column: column.name.clone(),
@@ -101,7 +101,7 @@ fn clickhouse_snapshot_preserves_failure_table_joins_without_raw_database_names(
 fn shared_configuration_retains_measurements_and_declared_states_without_private_values() {
     let mut snapshot: SnapshotDraft =
         serde_json::from_str(include_str!("../../../../../fixtures/mysql-demo.json")).unwrap();
-    let setting = |name: &str, value: &str, default: &str| crate::Setting {
+    let setting = |name: &str, value: &str, default: &str| culprit_model::catalog::Setting {
         name: name.into(),
         value: value.into(),
         default_value: Some(default.into()),
@@ -138,7 +138,7 @@ fn shared_settings_require_a_native_name_and_scope_before_accepting_a_measuremen
     ];
     for (fixture, scope, name) in fixtures {
         let mut input: SnapshotDraft = serde_json::from_str(fixture).unwrap();
-        let setting = |name: &str, scope: &str, value: &str| crate::Setting {
+        let setting = |name: &str, scope: &str, value: &str| culprit_model::catalog::Setting {
             name: name.into(),
             value: value.into(),
             default_value: None,
@@ -168,7 +168,7 @@ fn a_shared_snapshot_preserves_the_native_replica_marker() {
         (include_str!("../../../../../fixtures/postgres-demo.json"), "server", "standby"),
     ] {
         let mut input: SnapshotDraft = serde_json::from_str(fixture).unwrap();
-        input.settings = vec![crate::Setting {
+        input.settings = vec![culprit_model::catalog::Setting {
             name: crate::REPLICA_SETTING.into(),
             value: role.into(),
             default_value: None,

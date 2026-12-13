@@ -1,13 +1,17 @@
-use culprit_core::engines::ids;
+use culprit_portable_roster::engine_ids as ids;
 
-use culprit_core::{Error, ErrorCode, Plan, PlanKind};
+use culprit_model::{
+    error::{Error, ErrorCode},
+    plan::PlanKind,
+};
+use culprit_portable_roster::BuiltinPlan as Plan;
 use culprit_workspace::plan_io;
 
 fn scope() -> culprit_core::analysis::plan_presentation::PlanScope<'static> {
     plan_io::scope(crate::fixture_admission::fixture_roster())
 }
 
-fn parse_deadlocks(text: &str) -> culprit_core::Result<Vec<culprit_core::Deadlock>> {
+fn parse_deadlocks(text: &str) -> culprit_model::error::Result<Vec<culprit_model::deadlock::Deadlock>> {
     plan_io::deadlocks(text, crate::fixture_admission::fixture_roster())
 }
 

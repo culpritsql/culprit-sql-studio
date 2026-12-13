@@ -12,9 +12,20 @@ use crate::collector::fleet::investigations::tests::support::Harness;
 use crate::collector::fleet::investigations::tests::support::capture_frame;
 use crate::collector::fleet::scheduler::Outcome;
 use crate::collector::fleet::scheduler::Work;
-use culprit_core::telemetry::MssqlDataset;
 use culprit_evidence::delivery::contract::Contract;
 use culprit_evidence::delivery::recovery::RecoveryRead as _;
+use culprit_model::{
+    coverage::StateSourceCoverage,
+    error_detail::{DeliveryProblem, OutboxProblem},
+    plan::digest,
+    time::SourceContinuity,
+};
+use culprit_mssql::request_work::page_waits::{PageWaitRelation, PageWaitRequestState};
+use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_protocol::{
+    DiagnosticAnalysisStatus, DiagnosticLifecycle, OutboxLimits, SourceWorkState,
+    collector_fleet::DiagnosticAnalysisIssue,
+};
 use culprit_read::cancellation::CollectionCancellation;
 
 async fn scheduler(harness: &Harness) -> Scheduler {
@@ -364,7 +375,7 @@ async fn an_interrupted_receipt_inventory_walk_never_turns_an_unvisited_head_int
 
 #[test]
 fn numerically_equal_cost_accounting_cannot_replace_the_original_immutable_intent_lineage() {
-    let mut intent = culprit_core::evidence::test_support::investigation_fixture().intent;
+    let mut intent = crate::capture_fixtures::investigations::investigation_fixture().intent;
     intent.qualification.measured_mut().unwrap().read_metrics.templates[0].client_elapsed_ms = 0.0;
     let mut changed = intent.clone();
     changed.qualification.measured_mut().unwrap().read_metrics.templates[0].client_elapsed_ms = -0.0;
@@ -379,7 +390,7 @@ fn numerically_equal_cost_accounting_cannot_replace_the_original_immutable_inten
         wait: PageWaitRelation::Unqualified,
     };
     let source = CollectionDescription {
-        partition: culprit_core::telemetry::SourcePartition::Target,
+        partition: culprit_protocol::SourcePartition::Target,
         target: intent.focus.target().clone(),
         source: "focused-page-state".into(),
         continuity: SourceContinuity::Unverified,

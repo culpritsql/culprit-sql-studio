@@ -1,12 +1,14 @@
 use super::*;
 use super::{self as progress, test_support::*};
-use culprit_core::{
-    Error, SourceState,
-    telemetry::{
-        ActivityRequestFocus, CollectionBudget, CurrentRequestWorkSnapshot, FocusedRequestBinding,
-        FocusedRequestMembership, SourceObservation,
-    },
+use culprit_core::telemetry::{ActivityRequestFocus, CurrentRequestWorkSnapshot, SourceObservation};
+use culprit_model::{ActivityScopeBasis, error_detail::CollectionStop, plan::DefinitionPayload};
+use culprit_model::{
+    coverage::SourceState,
+    error::Error,
+    identity::{FocusedRequestBinding, FocusedRequestMembership},
 };
+use culprit_postgres_knowledge::request_work::{PostgresCopyProgress, copy::PostgresCopyWorkObservation};
+use culprit_protocol::CollectionBudget;
 
 async fn capture(io: &mut Reader, focus: &ActivityRequestFocus) -> Result<CurrentRequestWorkSnapshot> {
     match progress::capture(

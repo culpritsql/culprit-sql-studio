@@ -158,10 +158,7 @@ impl EvidenceReader {
             }
         }
         let catalog = self.admit(range)?;
-        if families.is_empty()
-            || families.len() > EvidenceFamily::ALL.len()
-            || families.iter().enumerate().any(|(index, family)| families[..index].contains(family))
-        {
+        if !EvidenceFamily::valid_selection(families) {
             return Err(locate_error!(DeliveryProblem::InvalidContract.error()));
         }
         let rows = range

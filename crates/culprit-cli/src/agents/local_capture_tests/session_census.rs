@@ -1,7 +1,7 @@
 use super::*;
-use culprit_core::evidence::test_support::SessionCensusCase;
-use culprit_core::evidence::test_support::session_census_evidence;
 use culprit_workspace::LocalCaptureAnalysisKind;
+use culprit_workspace::fixture_admission::cases::SessionCensusCase;
+use culprit_workspace::fixture_admission::recorded::session_census_evidence;
 
 #[tokio::test]
 async fn actual_startup_mcp_route_reanalyzes_one_original_census_with_exact_values_and_no_native_or_private_authority()
@@ -18,14 +18,17 @@ async fn actual_startup_mcp_route_reanalyzes_one_original_census_with_exact_valu
         drop(fixture.outbox.take());
         let calls = Arc::new(AtomicUsize::new(0));
         let server = server(&fixture, calls.clone());
-        let (error, value) = culprit_core::i18n::scope_async(
+        let (error, value) = culprit_model::i18n::scope_async(
             "fr",
             analyze(&server, &fixture.manifest.capture.observation_id, LocalCaptureAnalysisKind::SessionCensus),
         )
         .await;
         assert!(!error, "{case:?}: {value}");
         let report = &value["session_census"];
-        assert_eq!(report["title"], culprit_core::i18n::scope("en", || culprit_core::t!("view.session_census.title")));
+        assert_eq!(
+            report["title"],
+            culprit_model::i18n::scope("en", || culprit_model::t!("view.session_census.title"))
+        );
         assert_eq!(report["native_read_bounds"], json!({"from":native.observed_from,"until":native.observed_until}));
         assert_eq!(
             report["logical_database"],
@@ -180,8 +183,8 @@ async fn compact_census_keeps_original_counts_when_entry_display_is_bounded() {
 
 #[tokio::test]
 async fn recent_client_mcp_projection_reuses_one_local_canonical_read_without_source_work_or_false_population_counts() {
-    use culprit_core::evidence::test_support::RecentClientCase;
-    use culprit_core::evidence::test_support::recent_client_evidence;
+    use culprit_workspace::fixture_admission::cases::RecentClientCase;
+    use culprit_workspace::fixture_admission::recorded::recent_client_evidence;
     for case in RecentClientCase::ALL {
         let (source, rows) = recent_client_evidence(case);
         let mut fixture = LocalCaptureFixture::activity(source, rows).await;
@@ -217,8 +220,8 @@ async fn recent_client_mcp_projection_reuses_one_local_canonical_read_without_so
 
 #[tokio::test]
 async fn recent_client_group_omission_counts_use_the_existing_response_cap_without_loading_or_querying_again() {
-    use culprit_core::evidence::test_support::RecentClientCase;
-    use culprit_core::evidence::test_support::recent_client_evidence;
+    use culprit_workspace::fixture_admission::cases::RecentClientCase;
+    use culprit_workspace::fixture_admission::recorded::recent_client_evidence;
     let (mut source, rows) = recent_client_evidence(RecentClientCase::IdlePool);
     let TelemetryRecord::Activity(first) = &rows[0] else { unreachable!() };
     let records = (0..8)
@@ -231,10 +234,10 @@ async fn recent_client_group_omission_counts_use_the_existing_response_cap_witho
             else {
                 unreachable!()
             };
-            let Some(MssqlIdleSessionConnection::Observed { connection_id, .. }) = &mut native.idle_connection else {
-                unreachable!()
-            };
-            *connection_id = format!("37dd5a75-5bb6-4487-89a7-{index:012}");
+            let mut connection = json!(native.idle_connection);
+            assert_eq!(connection["state"], "observed");
+            connection["connection_id"] = json!(format!("37dd5a75-5bb6-4487-89a7-{index:012}"));
+            native.idle_connection = serde_json::from_value(connection).unwrap();
             TelemetryRecord::from(row)
         })
         .collect::<Vec<_>>();

@@ -1,5 +1,13 @@
 use super::*;
-use culprit_core::{SourceState, TaskAllocationActivity, TaskSpaceReport, telemetry::*};
+use crate::reports::fixtures::ReportFixture;
+use culprit_model::coverage::SourceState;
+use culprit_model::i18n::ReportText;
+use culprit_model::{
+    ActivityKey, NativeActivityIdentity,
+    plan::{ActivityClient, DefinitionPayload, PayloadUnavailable},
+};
+use culprit_mssql_portable::reports::task_space::{TaskAllocationActivity, TaskSpaceReport};
+use culprit_mssql_portable::reports::task_space::{TaskSpaceCurrentRequest, TaskSpaceExplanation, TaskSpaceIdentity};
 
 fn current(statement: DefinitionPayload) -> TaskSpaceCurrentRequest {
     TaskSpaceCurrentRequest {
@@ -20,20 +28,22 @@ fn explanation(current_request: Option<TaskSpaceCurrentRequest>) -> TaskSpaceExp
         task: TaskSpaceIdentity { session_id: "42".into(), request_id: "0".into(), execution_context_id: "1".into() },
         activity: TaskAllocationActivity::InternalObjects,
         current_request,
-        title: "Native task".into(),
-        explanation: "Allocation counters remain separate.".into(),
-        investigation: "Inspect original evidence.".into(),
-        verify: "Measure the tested change.".into(),
+        title: ReportText::display_only("Native task"),
+        explanation: ReportText::display_only("Allocation counters remain separate."),
+        investigation: ReportText::display_only("Inspect original evidence."),
+        verify: ReportText::display_only("Measure the tested change."),
     }
 }
 
 fn granted_policy() -> SqlDisclosure {
-    let engine = culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap();
+    let engine =
+        culprit_portable_roster::builtin_roster().require(&culprit_portable_roster::engine_ids::MSSQL).unwrap();
     super::super::granted_policy_for(engine)
 }
 
 fn redacted_policy() -> SqlDisclosure {
-    let engine = culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap();
+    let engine =
+        culprit_portable_roster::builtin_roster().require(&culprit_portable_roster::engine_ids::MSSQL).unwrap();
     SqlDisclosure::redacted(engine)
 }
 
@@ -56,7 +66,7 @@ fn compact_current_request_keeps_its_interval_and_bounded_redacted_sql_without_p
     assert_eq!(current["statement"]["preview"], format!("{prefix} [order"));
     assert_eq!(current["statement"]["preview"].as_str().unwrap().chars().count(), 512);
     assert_eq!(current["statement"]["preview_truncated"], true);
-    assert_eq!(current["qualification"], culprit_core::t!("view.task_space.current_request.qualification"));
+    assert_eq!(current["qualification"], culprit_model::t!("view.task_space.current_request.qualification"));
     for field in ["text", "sha256", "redaction_version"] {
         assert!(current["statement"].get(field).is_none());
     }
@@ -120,24 +130,24 @@ fn regular_waits_uses_the_same_projection_and_its_existing_entry_limit() {
         "/../../fixtures/mssql-demo.report.json"
     )))
     .unwrap();
-    report.set_task_space(Some(TaskSpaceReport {
+    report.put_native_fixture(culprit_core::NativeDetail::TaskSpace(Box::new(TaskSpaceReport {
         source_state: Some(SourceState::Partial),
         source_reason: None,
-        title: "Native tasks".into(),
-        summary: "Bounded observations".into(),
+        title: ReportText::display_only("Native tasks"),
+        summary: ReportText::display_only("Bounded observations"),
         limitations: vec![],
         entries: (0..super::super::PARTICIPANT_ENTRIES + 1)
             .map(|_| {
                 explanation(Some(current(DefinitionPayload::sql_with_grammar(
                     "SELECT canonical_task_context WHERE id=9264",
                     culprit_portable_roster::builtin_roster()
-                        .require(&culprit_core::engine_ids::MSSQL)
+                        .require(&culprit_portable_roster::engine_ids::MSSQL)
                         .unwrap()
                         .grammar(),
                 ))))
             })
             .collect(),
-    }));
+    })));
     let value = crate::presentation::waits::wire::render_granted_fixture_report(&report).unwrap()["task_space"].clone();
     assert_eq!(value["entries_retained"], super::super::PARTICIPANT_ENTRIES + 1);
     assert_eq!(value["entries"].as_array().unwrap().len(), super::super::PARTICIPANT_ENTRIES);

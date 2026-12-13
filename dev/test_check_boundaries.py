@@ -1435,6 +1435,63 @@ class ArchitectureCeilingTests(unittest.TestCase):
         return next(sites for name, owner, _, sites in BOUNDARIES.architecture_ceilings(self.root)
                     if owner == scope and name == rule)
 
+    def test_only_workspace_ingress_mints_keyed_labels_and_receipts(self):
+        self.write("crates/culprit-workspace/src/redaction_ingress.rs", r'''
+            use sha2::Sha256;
+            const DOMAIN: &[u8] = b"culprit:redaction:token\0";
+            let token = format!("redacted-{}", mac);
+            let mut labels = RedactionStamps::from_entries(entries);
+            labels.extend_derived(derived);
+        ''')
+        self.write("crates/culprit-model/src/redaction_token.rs", r'''
+            const TOKEN_PREFIX: &str = "redacted-";
+            fn parse() { RedactionToken::try_from(wire); }
+        ''')
+        self.write("crates/culprit-core/src/retained.rs", r'''
+            use culprit_model::{SensitiveKind, redaction_token::{RedactionStamps as Receipts}};
+            let mut labels = Receipts::from_entries(entries);
+            labels.extend_derived(derived);
+            let domain = br"culprit:redaction:token";
+            let prefix = concat!("re", "dac", "ted-{}");
+            let account = "workspace-red\x61ction:{}";
+            let _key: RedactionIngress = key;
+            let value = ingress.stamp_kind(SensitiveKind::FilePath, name);
+        ''')
+        sites = self.measured("workspace", "redaction outside ingress")
+        self.assertEqual(len(sites), 7, sites)
+        self.assertTrue(all("retained.rs" in site for site in sites))
+
+    def test_production_redaction_consumes_stamps_without_hashing(self):
+        self.write("crates/culprit-core/src/redact/native.rs", r'''
+            use sha2::{Sha256 as Hasher, Digest};
+            use culprit_model::plan::digest as key;
+            #[cfg(test)]
+            mod tests {
+                let labels = RedactionStamps::from_entries(entries);
+                let fake = format!("redacted-{}", digest(name));
+            }
+        ''')
+        self.write("crates/culprit-plans/src/redact.rs", r'''
+            // let old = digest(label);
+            let legacy = "Sha256::digest(ignored)";
+            let seen = stamps.mask(SensitiveKind::FilePath, label);
+            let key = culprit_model::plan::digest(label.as_bytes());
+        ''')
+        self.write("crates/culprit-model/src/fingerprint.rs", "let sql_key = digest(sql);")
+        self.write("crates/culprit-protocol/src/receipt.rs", '''
+            let original = culprit_model::plan::digest(&payload);
+            let key = Sha256::digest(path.as_bytes());
+        ''')
+        self.write("crates/engines/acme/knowledge/Cargo.toml", '[package]\nname = "owner"\n')
+        self.write("crates/engines/acme/knowledge/src/lib.rs", "use sha2 as fingerprint;")
+        self.write("crates/culprit-workspace/src/presentation/mask.rs", '''
+            let offered = ingress.stamp_kind(kind, raw);
+            let parsed = RedactionToken::try_from(raw);
+        ''')
+        sites = self.measured("workspace", "redaction outside ingress")
+        self.assertEqual(len(sites), 6, sites)
+        self.assertTrue(all("without hashing labels" in site for site in sites))
+
     def test_core_namespace_counts_nested_groups_and_test_sources(self):
         self.write("crates/culprit-core/src/retained.rs", r'''
             // pub use unrelated::*;
@@ -2056,15 +2113,55 @@ class ArchitectureCeilingTests(unittest.TestCase):
             BOUNDARIES.verify_ceilings(self.root)
         bridge_file.unlink()
 
-    def test_front_door_window_boundary_requires_workspace_window_module(self):
-        self.write(
+    def write_window_owners(self):
+        for relative in (
+            "crates/culprit-model/src/window.rs",
+            "crates/culprit-model/src/snapshot_options.rs",
             "crates/culprit-workspace/src/window.rs",
-            "pub struct WindowMinutes(u32);\n"
-            "pub fn resolve_window() {}\n"
-            "pub fn parse_since_hours() {}\n"
-            "pub fn validate_since_hours() {}\n"
-            "pub fn validate_wait_sample_seconds() {}\n",
-        )
+            "crates/culprit-workspace/src/execution.rs",
+            "crates/culprit-workspace/src/agent.rs",
+        ):
+            self.write(relative, (BOUNDARIES.ROOT / relative).read_text())
+
+    def test_window_ingress_checks_constructor_decode_and_agent_limits(self):
+        self.write_window_owners()
+        model = "crates/culprit-model/src/window.rs"
+        options = "crates/culprit-model/src/snapshot_options.rs"
+        workspace = "crates/culprit-workspace/src/window.rs"
+        agent = "crates/culprit-workspace/src/agent.rs"
+        execution = "crates/culprit-workspace/src/execution.rs"
+        BOUNDARIES.verify_bounded_window_owners(self.root, BOUNDARIES.RustSources(self.root, strict=True))
+        for path, before, after, reason in (
+            (model, "struct WindowMinutes(u32)", "struct WindowMinutes(pub u32)", "private numeric field"),
+            (model, "Self::from_minutes(raw)", "Ok(Self(raw))", "wire minutes"),
+            (model, "i128::from(MAX_WINDOW_MINUTES)", "i128::MAX", "window bounds must check MAX_WINDOW_MINUTES"),
+            (model, "Self::bounded(value, &label)", "Ok(Self(value as u32))", "checked must share"),
+            (options, "pub window_minutes: WindowMinutes", "pub window_minutes: u32", "must store bounded"),
+            (options, "WindowMinutes::checked(minutes)?", "WindowMinutes::WEEK", "snapshot builder"),
+            (workspace, "use culprit_model::window::WindowMinutes;", "pub struct WindowMinutes(u32);",
+             "WindowMinutes belongs to culprit-model"),
+            (workspace, "pub fn parse_since_hours", "fn local_since_hours", "missing bounded window entry"),
+            (workspace, "Self::bounded(seconds, MAX_AGENT_WAIT_SAMPLE_SECONDS)",
+             "Self::bounded(seconds, MAX_WAIT_SAMPLE_SECONDS)", "must enforce MAX_AGENT_WAIT_SAMPLE_SECONDS"),
+            (agent, "WaitSampleDuration::agent(seconds)", "WaitSampleDuration::local(seconds)", "use the agent limit"),
+            (execution, "WaitSampleDuration::local(seconds)", "WaitSampleDuration::agent(seconds)", "use the local limit"),
+        ):
+            with self.subTest(path=path, mutation=before):
+                file = self.root / path
+                original = file.read_text()
+                self.assertIn(before, original)
+                try:
+                    file.write_text(original.replace(before, after, 1))
+                    with self.assertRaisesRegex(RuntimeError, reason):
+                        BOUNDARIES.verify_bounded_window_owners(self.root, BOUNDARIES.RustSources(self.root, strict=True))
+                finally:
+                    file.write_text(original)
+        (self.root / model).unlink()
+        with self.assertRaisesRegex(RuntimeError, "missing crates/culprit-model/src/window.rs"):
+            BOUNDARIES.verify_bounded_window_owners(self.root, BOUNDARIES.RustSources(self.root, strict=True))
+
+    def test_front_door_window_boundary_requires_workspace_window_module(self):
+        self.write_window_owners()
         self.write("crates/culprit-cli/Cargo.toml", '[package]\nname = "culprit-cli"\n')
         cli = self.write(
             "crates/culprit-cli/src/main.rs",
@@ -2088,12 +2185,27 @@ class ArchitectureCeilingTests(unittest.TestCase):
             ),
             (
                 "raw window arithmetic",
-                "pub fn f(window_days: u32) -> u32 { let _ = culprit_workspace::window::WindowMinutes::clamped_days(window_days.max(1)); 1 }\n",
+                "pub fn f(window_days: u32) -> u32 { let _ = culprit_model::window::WindowMinutes::from_days(window_days.max(1)); 1 }\n",
+                r"front door performs raw window arithmetic",
+            ),
+            (
+                "direct redacted parser",
+                "pub fn f(s: &str) { let _ = culprit_model::window::parse_window_redacted(s); }\n",
+                r"front door bypasses culprit_workspace::window via parse_window_redacted",
+            ),
+            (
+                "checked conversion still bypasses the common range",
+                "pub fn f(window_days: u32) -> Option<u32> { window_days.checked_mul(1440) }\n",
+                r"front door performs raw window arithmetic",
+            ),
+            (
+                "raw day conversion",
+                "pub fn f(window_days: u32) -> u32 { 1440 * window_days }\n",
                 r"front door performs raw window arithmetic",
             ),
             (
                 "raw seconds clamp",
-                "pub fn f(seconds: u32) -> u32 { let _ = culprit_workspace::window::validate_wait_sample_seconds; seconds.clamp(1, 60) }\n",
+                "pub fn f(seconds: u32) -> u32 { let _ = culprit_workspace::window::WaitSampleDuration::local; seconds.clamp(1, 60) }\n",
                 r"front door performs raw window arithmetic",
             ),
             (
@@ -2646,7 +2758,8 @@ class ArchitectureCeilingTests(unittest.TestCase):
             }
             pub type AllowsRedirectTarget = fn(&str, &str, u16, &[(&str, &str)]) -> bool;
             pub struct PlanProfile { callback: fn(TypeParameters) -> Option<CheckSupport>, redirect: AllowsRedirectTarget }
-            pub struct ReportingProfile {}
+            pub struct ReportingProfile { activity: fn(&str, bool) -> SessionActivity }
+            pub enum SessionActivity { Idle, Running }
             pub struct ServerPolicyInput<'a> { name: &'a str }
             pub type TypeParameters = Option<(u32, Option<u32>)>;
             pub struct CheckSupport { detail: Choice }
@@ -2666,6 +2779,7 @@ class ArchitectureCeilingTests(unittest.TestCase):
             ("fn(&str, &str, u16,", "fn(crate::Snapshot, &str, u16,", "profile type graph reaches crate::Snapshot"),
             ("Option<CheckSupport> { None }",
              "([u8; { 2 }], Option<crate::Snapshot>) { ([0; 2], None) }", "Profile::check:.*Snapshot"),
+            ("-> SessionActivity", "-> crate::Snapshot", "ReportingProfile:.*Snapshot"),
             ("detail: Choice", "detail: crate::Snapshot", "profile type graph reaches crate::Snapshot"),
             ("detail: Choice", "detail: Missing", "unresolved spec result type Missing"),
             ("pub reporting: ReportingProfile", "pub reporting: ServerInfo", "Profile:.*ServerInfo"),
@@ -2968,7 +3082,7 @@ class ArchitectureCeilingTests(unittest.TestCase):
     def test_fact_facade_requires_the_enum_from_its_own_knowledge_package(self):
         facade = self.write(
             "crates/culprit-core/src/facts/clickhouse.rs",
-            "pub use culprit_clickhouse_knowledge::evidence::ClickhouseFact;",
+            "use culprit_clickhouse_knowledge::evidence::ClickhouseFact;",
         )
         knowledge = "crates/engines/clickhouse/knowledge/"
         self.write(knowledge + "Cargo.toml", '[package]\nname = "culprit-clickhouse-knowledge"')
@@ -2981,16 +3095,18 @@ class ArchitectureCeilingTests(unittest.TestCase):
 
         verify()
         for invalid in (
-            "pub use other_knowledge::evidence::ClickhouseFact;",
+            "use other_knowledge::evidence::ClickhouseFact;",
+            "pub use culprit_clickhouse_knowledge::evidence::ClickhouseFact;",
+            "pub enum ClickhouseFact { Local }",
             facade.read_text() + "\npub enum ClickhouseFact {}",
         ):
             with self.subTest(invalid=invalid):
                 facade.write_text(invalid)
-                with self.assertRaisesRegex(RuntimeError, "must define exactly one pub enum"):
+                with self.assertRaisesRegex(RuntimeError, "must bind ClickhouseFact to its Knowledge declaration"):
                     verify()
-        facade.write_text("pub use culprit_clickhouse_knowledge::evidence::ClickhouseFact;")
+        facade.write_text("use culprit_clickhouse_knowledge::evidence::ClickhouseFact;")
         typed_fact.write_text("pub type ClickhouseFact = String;")
-        with self.assertRaisesRegex(RuntimeError, "must define exactly one pub enum"):
+        with self.assertRaisesRegex(RuntimeError, "must bind ClickhouseFact to its Knowledge declaration"):
             verify()
         typed_fact.write_text("#[serde(untagged)]\npub enum ClickhouseFact { Sample }")
         with self.assertRaisesRegex(RuntimeError, r"serde\(untagged\) forbidden"):
@@ -3007,11 +3123,11 @@ class ArchitectureCeilingTests(unittest.TestCase):
         native = self.write(knowledge + "src/facts.rs", "pub enum PostgresFact<Actor> { Sample(Actor) }")
         BOUNDARIES.verify_engine_fact_catalogs(self.root, BOUNDARIES.RustSources(self.root))
         native.write_text("pub type PostgresFact<Actor> = Actor;")
-        with self.assertRaisesRegex(RuntimeError, "must define exactly one pub enum"):
+        with self.assertRaisesRegex(RuntimeError, "must bind PostgresFact to its Knowledge declaration"):
             BOUNDARIES.verify_engine_fact_catalogs(self.root, BOUNDARIES.RustSources(self.root))
         native.write_text("pub enum PostgresFact<Actor> { Sample(Actor) }")
         facade.write_text("pub type PostgresFact = culprit_other_knowledge::facts::PostgresFact<Actor>;")
-        with self.assertRaisesRegex(RuntimeError, "must define exactly one pub enum"):
+        with self.assertRaisesRegex(RuntimeError, "must bind PostgresFact to its Knowledge declaration"):
             BOUNDARIES.verify_engine_fact_catalogs(self.root, BOUNDARIES.RustSources(self.root))
 
     def test_foundation_protocol_refuses_an_engine_variant(self):
@@ -3595,7 +3711,7 @@ class NativeSpecBoundaryTests(unittest.TestCase):
             self.native,
             "match engine {",
             "let id = engine.id(); native_spec_for_id(&id) } "
-            "pub(crate) fn native_spec_for_id(id: &crate::EngineId) -> &'static dyn NativeEngineSpec { "
+            "pub(crate) fn native_spec_for_id(id: &culprit_model::EngineId) -> &'static dyn NativeEngineSpec { "
             "match id {",
         )
         BOUNDARIES.verify_native_spec_boundary(self.root)
@@ -5010,6 +5126,9 @@ class SemanticBoundaryTests(unittest.TestCase):
         host = "crates/culprit-workspace/src/registry/mssql.rs"
         projection = "crates/culprit-core/src/facts/mssql/current_work_capture.rs"
         self.assert_frozen_dataset_route("CurrentRequestWork", (
+            (host, "TelemetryRequest::Ordinary(request)", "TelemetryRequest::Other(request)"),
+            (host, "self.ordinary_source(request)", "self.unregistered_source(request)"),
+            (host, "self.ordinary_source(request)", "self.ordinary_source(other)"),
             ("crates/culprit-workspace/src/registry/mssql/recipes.rs", "Constructor::Frozen(MssqlFrozenKind::CurrentRequestWork)",
              "Constructor::Frozen(MssqlFrozenKind::Other)"),
             (host, "self.current_work_source(&request", "self.other_source(&request"),

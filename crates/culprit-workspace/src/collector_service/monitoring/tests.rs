@@ -4,10 +4,24 @@ use crate::collector::analytical::test_support::QualificationFixtureCase;
 use crate::collector::fleet::FleetJournal;
 use crate::collector::outbox::{NativeQualificationSource, Outbox};
 use crate::{NewConnection, ProviderConstructionPolicy, ProviderRegistration};
-use culprit_core::engine_ids;
-use culprit_core::telemetry::MssqlDataset;
-use culprit_core::{
-    AuthKind, ExplainMode, LiveState, Plan, Provider, RecipeQualificationState, ResultSet, ServerInfo, SnapshotOptions,
+use culprit_core::{LiveState, Provider, RecipeQualificationState};
+use culprit_model::{
+    AuthKind, ServerInfo,
+    interactive::{ExplainMode, ResultSet},
+    snapshot_options::SnapshotOptions,
+};
+use culprit_model::{
+    error::Result,
+    error_detail::CollectionStop,
+    identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
+};
+use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_portable_roster::BuiltinPlan as Plan;
+use culprit_portable_roster::engine_ids;
+use culprit_protocol::{
+    CollectionBudget, CollectionSubject, FleetCollectionEvent, FleetSummary, MonitoringGapReason, NativeReadContext,
+    SourcePartition, SourceShutdown, TelemetryStream,
+    collector_fleet::{MIN_ACTIVITY_POLL_SECONDS, MonitoringPolicy},
 };
 use std::sync::{
     Mutex,
@@ -42,11 +56,22 @@ fn native_state(fixture: &QualificationFixture) -> Arc<NativeState> {
 }
 struct NativeProvider {
     fixture: QualificationFixture,
+    native: Arc<NativeState>,
 }
 impl culprit_core::TelemetryProvider for NativeProvider {
-    fn telemetry_source(&self, request: &CollectionRequest) -> Result<Box<dyn TelemetrySource>> {
-        assert!(self.fixture.source.matches_request(request).is_ok());
-        Ok(self.fixture.telemetry_source())
+    fn telemetry_source(&self, input: culprit_core::TelemetryRequest<'_>) -> Result<Box<dyn TelemetrySource>> {
+        let open = |request: &CollectionRequest| {
+            assert!(self.fixture.source.matches_request(request).is_ok());
+            self.fixture.telemetry_source()
+        };
+        match input {
+            culprit_core::TelemetryRequest::Ordinary(request) => Ok(open(request)),
+            culprit_core::TelemetryRequest::Profiled { request, profile } => Ok(Box::new(ProfileRead {
+                source: open(request),
+                profile: profile.clone(),
+                native: self.native.clone(),
+            })),
+        }
     }
 }
 #[async_trait::async_trait]
@@ -54,7 +79,7 @@ impl Provider for NativeProvider {
     fn as_telemetry(&self) -> Option<&dyn culprit_core::TelemetryProvider> {
         Some(self)
     }
-    fn engine(&self) -> culprit_core::ResolvedEngine {
+    fn engine(&self) -> culprit_model::ResolvedEngine {
         culprit_portable_roster::builtin_roster().require(&(engine_ids::MSSQL)).unwrap()
     }
     async fn probe(&self) -> Result<ServerInfo> {
@@ -133,7 +158,7 @@ fn registration(
         engine_ids::MSSQL,
         Arc::new(move |_, _context| {
             calls.factories.fetch_add(1, Ordering::SeqCst);
-            Ok(Box::new(NativeProvider { fixture: ordinary.clone() }))
+            Ok(Box::new(NativeProvider { fixture: ordinary.clone(), native: calls.clone() }))
         }),
         ProviderConstructionPolicy::DeferredNativeWork,
         vec![fixture.recipe.clone()],
@@ -152,18 +177,7 @@ fn registration(
         )
         .unwrap();
     if profile_intake {
-        registration = registration
-            .with_profile_source(
-                vec![fixture.recipe.selector.clone()],
-                Arc::new(move |provider, request, profile| {
-                    Ok(Box::new(ProfileRead {
-                        source: provider.telemetry()?.telemetry_source(request)?,
-                        profile: profile.clone(),
-                        native: native.clone(),
-                    }))
-                }),
-            )
-            .unwrap();
+        registration = registration.with_profile_selectors(vec![fixture.recipe.selector.clone()]).unwrap();
     }
     registration
 }
@@ -302,14 +316,15 @@ async fn a_measured_catalog_copy_without_the_original_issued_binding_cannot_enro
         Outbox::create(crate::capture_fixture_roster(), &root.path().join("outbox"), Default::default()).unwrap();
     qualify(&workspace, &mut outbox, &fixture, "fixture").await;
     let mut copied = fixture.clone();
-    copied.recipe = workspace.telemetry_recipes("fixture").unwrap().remove(0);
+    copied.recipe = workspace.connections().telemetry_recipes("fixture").unwrap().remove(0);
     let other_root = tempfile::tempdir().unwrap();
     config.workspace = other_root.path().join("workspace");
     let other = Workspace::open_in(&config.workspace, Arc::new(culprit_portable_roster::builtin_roster()))
         .with_provider(engine_ids::MSSQL, registration(&copied, native.clone(), true))
         .unwrap();
     other
-        .add_connection(NewConnection {
+        .connections()
+        .add(NewConnection {
             name: "fixture".into(),
             input: "mssql://reader@fixture.invalid/sample".into(),
             auth: Some(AuthKind::PASSWORD),
@@ -358,7 +373,8 @@ async fn the_same_proved_native_member_cannot_spend_independent_configured_admis
     let fixture = QualificationFixture::baseline(QualificationFixtureCase::Approve);
     let (mut config, _, workspace, native) = setup(root.path(), &fixture, true);
     workspace
-        .add_connection(NewConnection {
+        .connections()
+        .add(NewConnection {
             name: "peer".into(),
             input: "mssql://reader@fixture.invalid/sample".into(),
             auth: Some(AuthKind::PASSWORD),
@@ -511,10 +527,10 @@ async fn revocation_between_source_calls_withholds_new_work_but_keeps_the_origin
     let profile = plan.profiles.values().next().unwrap();
     let request = fixture.request();
     let registration = workspace
-        .connection_service()
+        .connections()
         .profile_registration_in("fixture", &request, profile, &culprit_portable_roster::builtin_roster())
         .unwrap();
-    let provider = NativeProvider { fixture: fixture.clone() };
+    let provider = NativeProvider { fixture: fixture.clone(), native: native.clone() };
     let mut source = registration.profile_source(&provider, &request, profile).unwrap();
     source.describe().await.unwrap();
     assert_eq!(native.source_queries.load(Ordering::SeqCst), 1);
@@ -549,7 +565,7 @@ async fn caller_created_liveness_cannot_resurrect_an_approval_after_its_original
     .unwrap();
     workspace.revoke_recipe_qualification("fixture", &fixture.recipe.id, &outbox.delivery()).await.unwrap();
     assert!(counterfeit.approval_is_active());
-    assert!(workspace.connection_service().bound_profile("fixture", &fixture.request(), &counterfeit).is_err());
+    assert!(workspace.connections().bound_profile("fixture", &fixture.request(), &counterfeit).is_err());
     assert_eq!(native.factories.load(Ordering::SeqCst), 0);
     assert_eq!(native.source_queries.load(Ordering::SeqCst), 0);
 }
@@ -564,24 +580,10 @@ fn standard_native_intake_cannot_be_declared_for_an_eager_or_unverified_factory_
         vec![fixture.recipe.clone()],
     )
     .unwrap();
-    assert!(
-        unverified
-            .with_profile_source(
-                vec![fixture.recipe.selector.clone()],
-                Arc::new(|provider, request, _| provider.telemetry()?.telemetry_source(request))
-            )
-            .is_err()
-    );
+    assert!(unverified.with_profile_selectors(vec![fixture.recipe.selector.clone()]).is_err());
     let native = native_state(&fixture);
     let declared = registration(&fixture, native.clone(), false);
-    assert!(
-        declared
-            .with_profile_source(
-                vec![RecipeSelector::Collection(TelemetryCollection::Activity)],
-                Arc::new(|provider, request, _| provider.telemetry()?.telemetry_source(request))
-            )
-            .is_err()
-    );
+    assert!(declared.with_profile_selectors(vec![RecipeSelector::Collection(TelemetryCollection::Activity)]).is_err());
     assert_eq!(native.factories.load(Ordering::SeqCst), 0);
 }
 
@@ -654,10 +656,7 @@ fn builtin_pg_workspace(root: &Path) -> (CollectorConfig, Workspace, Arc<AtomicU
         Arc::new(crate::registry::postgres::verify_builtin_safety),
     )
     .unwrap()
-    .with_profile_source(
-        vec![RecipeSelector::Collection(TelemetryCollection::Activity)],
-        Arc::new(|provider, request, profile| provider.telemetry()?.telemetry_source_for_profile(request, profile)),
-    )
+    .with_profile_selectors(vec![RecipeSelector::Collection(TelemetryCollection::Activity)])
     .unwrap();
     let runtime = CollectorRuntime::empty(std::sync::Arc::new(culprit_portable_roster::builtin_roster()))
         .with_provider(engine_ids::POSTGRES, registration)
@@ -735,6 +734,7 @@ fn automatic_activity_preserves_its_six_queries_and_the_exact_distinct_followup_
             .unwrap();
         assert_eq!(retained, caller, "capture the caller choice once, including all independent dimensions");
         let blocking = workspace
+            .connections()
             .telemetry_recipes("fixture")
             .unwrap()
             .into_iter()
@@ -791,7 +791,7 @@ fn standard_builtin_mssql_enrollment_needs_no_operator_receipt_and_never_constru
             panic!("metadata-only enrollment cannot open a provider")
         }),
         ProviderConstructionPolicy::DeferredNativeWork,
-        crate::registry::registration(culprit_core::engine_ids::MSSQL).unwrap().telemetry_recipes().to_vec(),
+        crate::registry::registration(culprit_portable_roster::engine_ids::MSSQL).unwrap().telemetry_recipes().to_vec(),
     )
     .unwrap()
     .with_builtin_safety(
@@ -799,10 +799,7 @@ fn standard_builtin_mssql_enrollment_needs_no_operator_receipt_and_never_constru
         Arc::new(crate::registry::mssql::builtin_safety::verify),
     )
     .unwrap()
-    .with_profile_source(
-        crate::registry::mssql::recipes::profile_selectors(),
-        Arc::new(|provider, request, profile| provider.telemetry()?.telemetry_source_for_profile(request, profile)),
-    )
+    .with_profile_selectors(crate::registry::mssql::recipes::profile_selectors())
     .unwrap();
     let runtime = CollectorRuntime::empty(std::sync::Arc::new(culprit_portable_roster::builtin_roster()))
         .with_provider(engine_ids::MSSQL, registration)
@@ -896,10 +893,7 @@ fn standard_builtin_pg_profile_selectors_enroll_activity_settings_and_text_disab
         Arc::new(crate::registry::postgres::verify_builtin_safety),
     )
     .unwrap()
-    .with_profile_source(
-        crate::registry::postgres::recipes::profile_selectors(),
-        Arc::new(|provider, request, profile| provider.telemetry()?.telemetry_source_for_profile(request, profile)),
-    )
+    .with_profile_selectors(crate::registry::postgres::recipes::profile_selectors())
     .unwrap();
     let runtime = CollectorRuntime::empty(std::sync::Arc::new(culprit_portable_roster::builtin_roster()))
         .with_provider(engine_ids::POSTGRES, registration)

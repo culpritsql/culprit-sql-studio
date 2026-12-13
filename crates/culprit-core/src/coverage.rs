@@ -4,26 +4,26 @@
 //! account with a [`Coverage`], so "what this login can see" means the same thing on every engine and checks that need
 //! a missing capability are listed as locked instead of running on missing data.
 
+use culprit_model::SourceId;
+use culprit_model::coverage::{CollectorNote, Coverage, SourceOutcome, SourceState};
 #[cfg(test)]
-use crate::error::Error;
-pub use culprit_model::SourceId;
-pub use culprit_model::coverage::{CollectorNote, Coverage, Source, SourceOutcome, SourceState, same_source};
+use culprit_model::error::Error;
 
 /// Canonical built-in source identifiers shared between engine collectors and check evidence contracts.
 /// External providers may still record custom source names.
 pub mod source_id {
-    pub use culprit_model::coverage::sources::{
+    use culprit_model::coverage::sources::{
         CATALOG, COLUMNS, DEADLOCKS, FOREIGN_KEYS, HISTOGRAMS, INDEXES, QUERY_COSTS, QUERY_ERRORS, QUERY_WAITS,
         SETTINGS, STATISTICS, TABLE_STORAGE, TABLES, WORKLOAD,
     };
-    pub use culprit_protocol::READABLE_SECONDARY_RECOVERY_SOURCE as READABLE_SECONDARY_RECOVERY;
+    use culprit_protocol::READABLE_SECONDARY_RECOVERY_SOURCE as READABLE_SECONDARY_RECOVERY;
     pub const SIZES: &str = "sizes";
     pub const CONSTRAINTS: &str = "constraints";
     pub const CHECK_CONSTRAINTS: &str = "check_constraints";
     pub const OBJECTS: &str = "objects";
     pub const TRIGGERS: &str = "triggers";
     pub const PARTITIONS: &str = "partitions";
-    pub use culprit_mssql::plan_capture::cache::RETAINED_PLANS_SOURCE as RETAINED_PLANS;
+    use culprit_mssql::plan_capture::cache::RETAINED_PLANS_SOURCE as RETAINED_PLANS;
     pub const TIMESCALE_HYPERTABLES: &str = "timescale-hypertables";
     pub const TIMESCALE_CHUNKS: &str = "timescale-chunks";
     pub const TIMESCALE_INDEXES: &str = "timescale-indexes";
@@ -165,36 +165,42 @@ pub mod source_id {
             ("COMPILATION_GATEWAYS", COMPILATION_GATEWAYS),
             ("OPEN_TRANSACTIONS", OPEN_TRANSACTIONS),
             ("PERSISTENT_VERSION_STORE", PERSISTENT_VERSION_STORE),
-            ("STATEMENT_RUNTIME_CACHE", crate::telemetry::CACHED_RUNTIME_READ_SOURCE),
+            ("STATEMENT_RUNTIME_CACHE", culprit_mssql::plan_capture::cache::CACHED_RUNTIME_READ_SOURCE),
             ("INSTANCE_RESOURCES", INSTANCE_RESOURCES),
-            ("DATABASE_PROPERTIES", crate::telemetry::DATABASE_PROPERTIES_SOURCE),
-            ("HYPERSCALE_LOG_COMPONENTS", crate::telemetry::HYPERSCALE_LOG_COMPONENTS_SOURCE),
-            ("CONFIGURED_LOG_RATES", crate::telemetry::CONFIGURED_LOG_RATES_SOURCE),
-            ("MSSQL_CPU_NODES", crate::telemetry::MSSQL_CPU_NODES_SOURCE),
-            ("MSSQL_MEMORY_NODES", crate::telemetry::MSSQL_MEMORY_NODES_SOURCE),
+            ("DATABASE_PROPERTIES", culprit_mssql::catalog::database_properties::DATABASE_PROPERTIES_SOURCE),
+            (
+                "HYPERSCALE_LOG_COMPONENTS",
+                culprit_mssql::resources::hyperscale_log_components::HYPERSCALE_LOG_COMPONENTS_SOURCE,
+            ),
+            ("CONFIGURED_LOG_RATES", culprit_mssql::resources::log_rates::CONFIGURED_LOG_RATES_SOURCE),
+            ("MSSQL_CPU_NODES", culprit_mssql::resources::numa_nodes::MSSQL_CPU_NODES_SOURCE),
+            ("MSSQL_MEMORY_NODES", culprit_mssql::resources::numa_nodes::MSSQL_MEMORY_NODES_SOURCE),
             ("MSSQL_AGENT_JOBS", MSSQL_AGENT_JOBS),
             ("MSSQL_AGENT_STEPS", MSSQL_AGENT_STEPS),
             ("MSSQL_AGENT_HISTORY", MSSQL_AGENT_HISTORY),
             ("MSSQL_AGENT_CONTEXT", MSSQL_AGENT_CONTEXT),
-            ("MYSQL_SCHEDULED_EVENTS", crate::telemetry::MYSQL_SCHEDULED_EVENTS_SOURCE),
-            ("TIMESCALE_JOBS", crate::telemetry::TIMESCALE_JOBS_SOURCE),
-            ("TIMESCALE_JOB_RUNS", crate::telemetry::TIMESCALE_JOB_RUNS_SOURCE),
-            ("TIMESCALE_CONTINUOUS_AGGREGATES", crate::telemetry::TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE),
-            ("MSSQL_CDC_STATUS", crate::telemetry::MSSQL_CDC_STATUS_SOURCE),
-            ("MSSQL_CDC_SCANS", crate::telemetry::MSSQL_CDC_SCANS_SOURCE),
-            ("MSSQL_CDC_ERRORS", crate::telemetry::MSSQL_CDC_ERRORS_SOURCE),
-            ("MSSQL_CHANGE_FEED_STATUS", crate::telemetry::MSSQL_CHANGE_FEED_STATUS_SOURCE),
-            ("MSSQL_CHANGE_FEED_SCANS", crate::telemetry::MSSQL_CHANGE_FEED_SCANS_SOURCE),
-            ("MSSQL_CHANGE_FEED_ERRORS", crate::telemetry::MSSQL_CHANGE_FEED_ERRORS_SOURCE),
+            ("MYSQL_SCHEDULED_EVENTS", culprit_mysql_knowledge::jobs::SOURCE),
+            ("TIMESCALE_JOBS", culprit_postgres_knowledge::timescale::jobs::evidence::TIMESCALE_JOBS_SOURCE),
+            ("TIMESCALE_JOB_RUNS", culprit_postgres_knowledge::timescale::jobs::evidence::TIMESCALE_JOB_RUNS_SOURCE),
+            (
+                "TIMESCALE_CONTINUOUS_AGGREGATES",
+                culprit_postgres_knowledge::timescale::jobs::evidence::TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE,
+            ),
+            ("MSSQL_CDC_STATUS", culprit_mssql::operations::cdc::MSSQL_CDC_STATUS_SOURCE),
+            ("MSSQL_CDC_SCANS", culprit_mssql::operations::cdc::MSSQL_CDC_SCANS_SOURCE),
+            ("MSSQL_CDC_ERRORS", culprit_mssql::operations::cdc::MSSQL_CDC_ERRORS_SOURCE),
+            ("MSSQL_CHANGE_FEED_STATUS", culprit_mssql::operations::change_feed::MSSQL_CHANGE_FEED_STATUS_SOURCE),
+            ("MSSQL_CHANGE_FEED_SCANS", culprit_mssql::operations::change_feed::MSSQL_CHANGE_FEED_SCANS_SOURCE),
+            ("MSSQL_CHANGE_FEED_ERRORS", culprit_mssql::operations::change_feed::MSSQL_CHANGE_FEED_ERRORS_SOURCE),
             ("QUERY_STORE", QUERY_STORE),
-            ("MSSQL_CPU_POOLS", crate::telemetry::MSSQL_CPU_POOLS_SOURCE),
-            ("MSSQL_CPU_HISTORY", crate::telemetry::MSSQL_CPU_HISTORY_SOURCE),
-            ("MARIADB_GALERA", crate::telemetry::MARIADB_GALERA_SOURCE),
+            ("MSSQL_CPU_POOLS", culprit_mssql::resources::processor::MSSQL_CPU_POOLS_SOURCE),
+            ("MSSQL_CPU_HISTORY", culprit_mssql::resources::processor::MSSQL_CPU_HISTORY_SOURCE),
+            ("MARIADB_GALERA", culprit_mysql_knowledge::galera::MARIADB_GALERA_SOURCE),
             ("CLICKHOUSE_TIMELINE", CLICKHOUSE_TIMELINE),
             ("CLICKHOUSE_LIVE", CLICKHOUSE_LIVE),
             ("CLICKHOUSE_VIEW_EVENTS", CLICKHOUSE_VIEW_EVENTS),
             ("CLICKHOUSE_WORKER_EXECUTIONS", CLICKHOUSE_WORKER_EXECUTIONS),
-            ("CLICKHOUSE_EXECUTION_PRESSURE", crate::telemetry::CLICKHOUSE_PRESSURE_SOURCE),
+            ("CLICKHOUSE_EXECUTION_PRESSURE", culprit_clickhouse_knowledge::evidence::CLICKHOUSE_PRESSURE_SOURCE),
             ("CLICKHOUSE_DISTRIBUTED_REGRESSIONS", CLICKHOUSE_DISTRIBUTED_REGRESSIONS),
             ("CLICKHOUSE_FAILURES", CLICKHOUSE_FAILURES),
             ("CLICKHOUSE_PARTS", CLICKHOUSE_PARTS),
@@ -205,11 +211,11 @@ pub mod source_id {
             ("CLICKHOUSE_DISTRIBUTION_QUEUE", CLICKHOUSE_DISTRIBUTION_QUEUE),
             ("CLICKHOUSE_EXECUTION", CLICKHOUSE_EXECUTION),
             ("CLICKHOUSE_QUERY_METRICS", CLICKHOUSE_QUERY_METRICS),
-            ("CLICKHOUSE_PLAN_COMPARISON", crate::telemetry::CLICKHOUSE_PLAN_COMPARISON_SOURCE),
-            ("CLICKHOUSE_PART_RETENTION", crate::telemetry::CLICKHOUSE_PART_RETENTION_SOURCE),
+            ("CLICKHOUSE_PLAN_COMPARISON", culprit_clickhouse_knowledge::evidence::CLICKHOUSE_PLAN_COMPARISON_SOURCE),
+            ("CLICKHOUSE_PART_RETENTION", culprit_clickhouse_knowledge::evidence::CLICKHOUSE_PART_RETENTION_SOURCE),
             ("CLICKHOUSE_PART_HISTORY", CLICKHOUSE_PART_HISTORY),
             ("CLICKHOUSE_ASYNC_INSERTS", CLICKHOUSE_ASYNC_INSERTS),
-            ("CLICKHOUSE_WORKER_POOL_WINDOW", crate::telemetry::CLICKHOUSE_WORKER_POOL_SOURCE),
+            ("CLICKHOUSE_WORKER_POOL_WINDOW", culprit_clickhouse_knowledge::evidence::CLICKHOUSE_WORKER_POOL_SOURCE),
             ("CLICKHOUSE_NODE_MINUTES", CLICKHOUSE_NODE_MINUTES),
             ("CLICKHOUSE_ACTIVITY_MINUTES", CLICKHOUSE_ACTIVITY_MINUTES),
             ("CLICKHOUSE_DISK_SPACE", CLICKHOUSE_DISK_SPACE),
@@ -236,11 +242,11 @@ pub mod source_id {
         TIMESCALE_HYPERTABLES,
         TIMESCALE_CHUNKS,
         TIMESCALE_INDEXES,
-        crate::telemetry::TIMESCALE_JOBS_SOURCE,
-        crate::telemetry::TIMESCALE_JOB_RUNS_SOURCE,
-        crate::telemetry::TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE,
-        crate::telemetry::MYSQL_SCHEDULED_EVENTS_SOURCE,
-        crate::telemetry::MYSQL_GROUP_REPLICATION_SOURCE,
+        culprit_postgres_knowledge::timescale::jobs::evidence::TIMESCALE_JOBS_SOURCE,
+        culprit_postgres_knowledge::timescale::jobs::evidence::TIMESCALE_JOB_RUNS_SOURCE,
+        culprit_postgres_knowledge::timescale::jobs::evidence::TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE,
+        culprit_mysql_knowledge::jobs::SOURCE,
+        culprit_mysql_knowledge::group_replication::MYSQL_GROUP_REPLICATION_SOURCE,
         MSSQL_AGENT_JOBS,
         MSSQL_AGENT_STEPS,
         MSSQL_AGENT_HISTORY,
@@ -249,19 +255,19 @@ pub mod source_id {
         TABLE_MEMORY,
         COLUMNSTORE_ROWGROUPS,
         FULL_TEXT_POPULATIONS,
-        crate::telemetry::MSSQL_CHANGE_FEED_STATUS_SOURCE,
+        culprit_mssql::operations::change_feed::MSSQL_CHANGE_FEED_STATUS_SOURCE,
         CHANGE_FEED_SCANS,
         CHANGE_FEED_ERRORS,
         CDC_STATUS,
         CDC_SCANS,
         CDC_ERRORS,
         crate::telemetry::MSSQL_MANAGED_INSTANCE_RESOURCES_SOURCE,
-        crate::telemetry::MSSQL_CPU_NODES_SOURCE,
-        crate::telemetry::MSSQL_MEMORY_NODES_SOURCE,
-        crate::telemetry::MSSQL_POOL_SETTINGS_SOURCE,
+        culprit_mssql::resources::numa_nodes::MSSQL_CPU_NODES_SOURCE,
+        culprit_mssql::resources::numa_nodes::MSSQL_MEMORY_NODES_SOURCE,
+        culprit_mssql::resources::pool::settings::MSSQL_POOL_SETTINGS_SOURCE,
         INSTANCE_RESOURCES,
-        crate::telemetry::MSSQL_CPU_POOLS_SOURCE,
-        crate::telemetry::MSSQL_CPU_HISTORY_SOURCE,
+        culprit_mssql::resources::processor::MSSQL_CPU_POOLS_SOURCE,
+        culprit_mssql::resources::processor::MSSQL_CPU_HISTORY_SOURCE,
         DOCDB_EPOCHS,
         DOCDB_INDEX_USAGE,
         DOCDB_PLAN_HISTORY,
@@ -277,7 +283,7 @@ pub mod source_id {
         QUERY_COMPILATION,
         CONFIGURED_LOG_RATES,
         HYPERSCALE_LOG_COMPONENTS,
-        crate::telemetry::DATABASE_PROPERTIES_SOURCE,
+        culprit_mssql::catalog::database_properties::DATABASE_PROPERTIES_SOURCE,
         QUERY_ERRORS,
         QUERY_FAMILIES,
         PLAN_CACHE_USE,
@@ -355,17 +361,17 @@ pub mod source_id {
         CLUSTER_HEALTH,
         WAL_FILE,
         DEADLOCKS,
-        crate::POSTURE_SOURCE,
-        crate::telemetry::CACHED_RUNTIME_READ_SOURCE,
+        culprit_model::posture::POSTURE_SOURCE,
+        culprit_mssql::plan_capture::cache::CACHED_RUNTIME_READ_SOURCE,
         MSSQL_AVAILABILITY_GROUP_STATE,
         MSSQL_GEO_REPLICATION_LINKS,
-        crate::telemetry::MARIADB_GALERA_SOURCE,
+        culprit_mysql_knowledge::galera::MARIADB_GALERA_SOURCE,
         CLICKHOUSE_TIMELINE,
         CLICKHOUSE_QUERY_FAMILIES,
         CLICKHOUSE_LIVE,
         CLICKHOUSE_VIEW_EVENTS,
         CLICKHOUSE_WORKER_EXECUTIONS,
-        crate::telemetry::CLICKHOUSE_PRESSURE_SOURCE,
+        culprit_clickhouse_knowledge::evidence::CLICKHOUSE_PRESSURE_SOURCE,
         CLICKHOUSE_DISTRIBUTED_REGRESSIONS,
         CLICKHOUSE_FAILURES,
         CLICKHOUSE_PARTS,
@@ -376,11 +382,11 @@ pub mod source_id {
         CLICKHOUSE_DISTRIBUTION_QUEUE,
         CLICKHOUSE_EXECUTION,
         CLICKHOUSE_QUERY_METRICS,
-        crate::telemetry::CLICKHOUSE_PLAN_COMPARISON_SOURCE,
-        crate::telemetry::CLICKHOUSE_PART_RETENTION_SOURCE,
+        culprit_clickhouse_knowledge::evidence::CLICKHOUSE_PLAN_COMPARISON_SOURCE,
+        culprit_clickhouse_knowledge::evidence::CLICKHOUSE_PART_RETENTION_SOURCE,
         CLICKHOUSE_PART_HISTORY,
         CLICKHOUSE_ASYNC_INSERTS,
-        crate::telemetry::CLICKHOUSE_WORKER_POOL_SOURCE,
+        culprit_clickhouse_knowledge::evidence::CLICKHOUSE_WORKER_POOL_SOURCE,
         CLICKHOUSE_NODE_MINUTES,
         CLICKHOUSE_ACTIVITY_MINUTES,
         CLICKHOUSE_DISK_SPACE,
@@ -445,7 +451,7 @@ pub mod source_id {
 
 impl crate::SnapshotDraft {
     /// Withheld or uninterpretable evidence remains an explicit gap rather than an empty successful read.
-    pub fn record_unavailable_evidence(&mut self, source_id: &str, message: crate::i18n::Message) {
+    pub fn record_unavailable_evidence(&mut self, source_id: &str, message: culprit_model::i18n::Message) {
         if let Ok(source) = SourceId::parse(source_id) {
             let outcome =
                 SourceOutcome { source, state: SourceState::Unavailable, reason: Some(message.clone().into()) };
@@ -486,7 +492,7 @@ impl crate::SnapshotDraft {
                 .population_catalog
                 .as_ref()
                 .filter(|catalog| catalog.is_valid() && !catalog.has_complete_membership())
-                .map(|_| crate::t!("pipeline.note.runtime_population_observed"))
+                .map(|_| culprit_model::t!("pipeline.note.runtime_population_observed"))
         })
     }
 
@@ -499,8 +505,9 @@ impl crate::SnapshotDraft {
 
 #[cfg(test)]
 mod tests {
-    use super::{Coverage, CoverageExt, Error, Source, SourceState, source_id};
-    use crate::Capability;
+    use super::{CoverageExt, Error, source_id};
+    use culprit_model::Capability;
+    use culprit_model::coverage::{Coverage, Source, SourceState};
 
     #[test]
     fn unimplemented_requested_shared_details_stay_unavailable_without_withdrawing_other_evidence() {
@@ -516,8 +523,8 @@ mod tests {
                 outcomes[0]
                     .reason
                     .as_ref()
-                    .and_then(crate::LocalizedText::source)
-                    .is_some_and(crate::i18n::Message::is_translatable)
+                    .and_then(culprit_model::LocalizedText::source)
+                    .is_some_and(culprit_model::i18n::Message::is_translatable)
             );
             let (have, missing, notes) = coverage.finish();
             assert!(have.contains(&Capability::TableStats));
@@ -529,7 +536,7 @@ mod tests {
     #[test]
     fn unavailable_request_memory_does_not_withdraw_other_capabilities_or_claim_empty_measurements() {
         let mut coverage = Coverage::with(vec![Capability::TableStats], vec![]);
-        coverage.request_memory_unavailable_in(crate::engine_ids::POSTGRES.as_ref());
+        coverage.request_memory_unavailable_in(culprit_portable_roster::engine_ids::POSTGRES.as_ref());
         let outcomes = coverage.outcomes();
         assert_eq!(outcomes.len(), 1);
         assert_eq!(outcomes[0].source, source_id::CURRENT_REQUEST_MEMORY);
@@ -538,8 +545,8 @@ mod tests {
             outcomes[0]
                 .reason
                 .as_ref()
-                .and_then(crate::LocalizedText::source)
-                .is_some_and(crate::i18n::Message::is_translatable)
+                .and_then(culprit_model::LocalizedText::source)
+                .is_some_and(culprit_model::i18n::Message::is_translatable)
         );
         let (have, missing, notes) = coverage.finish();
         assert_eq!(have, [Capability::TableStats]);

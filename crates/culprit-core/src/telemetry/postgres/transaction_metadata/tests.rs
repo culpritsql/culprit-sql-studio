@@ -1,8 +1,8 @@
-use super::{PostgresSlruCounters, PostgresSlruKind, PostgresSubtransactionCache};
-use crate::telemetry::{
-    ActivitySessionContext, DefinitionPayload, PayloadUnavailable, PostgresSessionContext, SessionNativeContext,
-};
+use super::PostgresSubtransactionCache;
+use crate::telemetry::{ActivitySessionContext, PostgresSessionContext, SessionNativeContext};
+use culprit_model::plan::{DefinitionPayload, PayloadUnavailable};
 use culprit_model::{ActivityScopeBasis, NativeActivityIdentity};
+use culprit_postgres_knowledge::transaction_metadata::{PostgresSlruCounters, PostgresSlruKind};
 pub(in crate::telemetry) fn cache(count: Option<u32>, overflow: Option<bool>) -> PostgresSubtransactionCache {
     let mut actor = crate::telemetry::activity::tests::request("42");
     actor.key.session.generation = "2020-01-01T10:00:00.000000Z".into();

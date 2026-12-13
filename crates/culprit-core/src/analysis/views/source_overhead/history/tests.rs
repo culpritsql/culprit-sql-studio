@@ -2,6 +2,8 @@ use super::{
     HistoricalSourceOverhead, MAX_RECORDED_SOURCE_ACQUISITIONS, RecordedSourceAcquisition, Snapshot, explain, message,
 };
 use crate::{CapturedSourceAcquisition, SourceAcquisitionSeal, SourceOverheadCaptureSummary, telemetry::*};
+use culprit_model::{CaptureIdentity, CaptureRevision, error_detail::CollectionStop, plan::digest};
+use culprit_protocol::CollectionStatus;
 fn snapshot() -> Snapshot {
     serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/mssql-demo.json"))).unwrap()
 }
@@ -48,9 +50,9 @@ fn failed_route_history_keeps_original_clocks_unknown_identity_and_cost_qualific
     assert_eq!(report.evidence.engine, None);
     assert_eq!(report.evidence.source_queries, Some(7));
     assert_eq!(report.evidence.started_at, "2020-01-01T00:00:00Z");
-    assert!(report.limitations.contains(&crate::t!("view.source_overhead.limit.historical")));
-    assert!(report.limitations.contains(&crate::t!("view.source_overhead.limit.incomplete")));
-    assert!(report.limitations.contains(&crate::t!("view.source_overhead.limit.native")));
+    assert!(report.limitations.contains(&culprit_model::t!("view.source_overhead.limit.historical")));
+    assert!(report.limitations.contains(&culprit_model::t!("view.source_overhead.limit.incomplete")));
+    assert!(report.limitations.contains(&culprit_model::t!("view.source_overhead.limit.native")));
     assert!(report.native_interval.is_none());
     assert_eq!(snapshot.source_acquisitions_vec(), original);
 }
@@ -68,7 +70,7 @@ fn tampered_or_provisional_saved_metadata_cannot_become_available_or_borrow_a_pe
         let reports = explain(&snapshot);
         assert!(
             matches!(reports.as_slice(),[HistoricalSourceOverhead::Unavailable{reason}]
-            if reason==&crate::t!("view.source_overhead.invalid_saved")),
+            if reason==&culprit_model::t!("view.source_overhead.invalid_saved")),
             "{cause}"
         );
     }
@@ -111,7 +113,7 @@ fn sharing_withdraws_each_indivisible_input_and_reanalysis_keeps_no_hash_body_or
     assert!(matches!(shared.source_acquisitions_vec().as_slice(), [RecordedSourceAcquisition::Unavailable { .. }]));
     let report = explain(&shared);
     assert!(matches!(report.as_slice(),[HistoricalSourceOverhead::Unavailable{reason}]
-        if reason==&crate::t!("view.source_overhead.sharing_withheld")));
+        if reason==&culprit_model::t!("view.source_overhead.sharing_withheld")));
     let encoded = serde_json::to_string(&report).unwrap();
     assert!(!encoded.contains(&digest));
     assert!(!encoded.contains("2020-01-01"));

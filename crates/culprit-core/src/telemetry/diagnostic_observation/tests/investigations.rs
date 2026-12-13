@@ -5,17 +5,19 @@ use super::{
     PageWaitRelation, PageWaitRequestState, PayloadUnavailable, SnapshotDataset, SourceContinuity, SourceObservation,
     SourcePartition, StateSnapshotDescription, StateSourceCoverage, TelemetryRecord, actor, digest, frame, observe,
 };
-use crate::ComponentVersion;
-use crate::telemetry::MssqlDataset;
 use crate::telemetry::{ActivityWaitFocus, ActivityWaitFocusResult};
 use crate::telemetry::{
-    BuiltinRecipeSafety, CollectionManifest, CollectionRequest, CollectionSelection, CounterUnit,
-    DiagnosticInvestigationIntent, DiagnosticInvestigationLineage, DiagnosticScope, FocusedRecipeKind,
-    MssqlSessionReadWork, NativeCounterSample, NativeCounterSet, NativeReadSettlement, NativeReadWorkIssue,
-    ReadQueryMetrics, ReadWorkMetrics, RecipeAdmission, RecipeCostReceipt, RecipeCostScope, RecipeDescriptor,
-    RecipeExecutionAdmission, RecipePurpose, RecipeSelector, RecipeSubject, SnapshotSelectionFocus,
+    BuiltinRecipeSafety, CollectionManifest, CollectionRequest, CollectionSelection, DiagnosticInvestigationIntent,
+    DiagnosticInvestigationLineage, DiagnosticScope, FocusedRecipeKind, MssqlSessionReadWork, ReadWorkMetrics,
+    RecipeAdmission, RecipeCostReceipt, RecipeCostScope, RecipeDescriptor, RecipeExecutionAdmission, RecipePurpose,
+    RecipeSelector, RecipeSubject, SnapshotSelectionFocus,
 };
+use culprit_model::ComponentVersion;
+use culprit_model::native_counters::{CounterUnit, NativeCounterSample, NativeCounterSet};
 use culprit_model::{SharedResourceIdentity, SharedResourceKind};
+use culprit_mssql::resources::session_read::{NativeReadSettlement, NativeReadWorkIssue};
+use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_protocol::ReadQueryMetrics;
 use culprit_protocol::{
     CollectedFile, CollectionBudget, CollectionStatus, CollectionStop, CollectionSubject, EXPORT_FORMAT_VERSION,
     ReferenceCoverage, TelemetryStream, batch_id,
@@ -60,7 +62,7 @@ fn scenario() -> Scenario {
     // These are source-owned fixture facts. Core validates their relations/accounting; only the selected source's
     // verifier can authenticate this artifact and decide whether its native work qualifies the recipe.
     let cost_source = CollectionDescription {
-        partition: crate::telemetry::SourcePartition::Target,
+        partition: culprit_protocol::SourcePartition::Target,
         target: baseline.0.target.clone(),
         source: "fixture-native-cost".into(),
         continuity: SourceContinuity::Unverified,
@@ -112,7 +114,9 @@ fn scenario() -> Scenario {
     let component = ComponentVersion::package("fixture-native-reader", "1.0.0", Some("native-reader-build-42"));
     let receipt = RecipeCostReceipt {
         purpose: RecipePurpose::Investigation,
-        selector: RecipeSelector::Focused(FocusedRecipeKind::Mssql(crate::telemetry::MssqlFocusedRecipeKind::PageWait)),
+        selector: RecipeSelector::Focused(FocusedRecipeKind::Mssql(
+            culprit_mssql_portable::capture::MssqlFocusedRecipeKind::PageWait,
+        )),
         recipe_id: "fixture.page-wait-focus".into(),
         recipe_version: 1,
         scope: episode.scope.clone().into(),
@@ -150,7 +154,9 @@ fn scenario() -> Scenario {
         id: receipt.recipe_id.clone(),
         version: receipt.recipe_version,
         purpose: RecipePurpose::Investigation,
-        selector: RecipeSelector::Focused(FocusedRecipeKind::Mssql(crate::telemetry::MssqlFocusedRecipeKind::PageWait)),
+        selector: RecipeSelector::Focused(FocusedRecipeKind::Mssql(
+            culprit_mssql_portable::capture::MssqlFocusedRecipeKind::PageWait,
+        )),
         subjects: vec![RecipeSubject::Database],
         budget: CollectionBudget::default(),
         admission: RecipeAdmission::Measured(Box::new(receipt)),
@@ -441,7 +447,7 @@ fn completed_result(scenario: &Scenario) -> ActivityWaitFocusResult {
 fn result_source(result: ActivityWaitFocusResult) -> CollectionDescription {
     let source = "native-page-targets".to_owned();
     CollectionDescription {
-        partition: crate::telemetry::SourcePartition::Target,
+        partition: culprit_protocol::SourcePartition::Target,
         target: result.focus.participant().target.clone(),
         source: source.clone(),
         continuity: SourceContinuity::Unverified,
@@ -640,7 +646,7 @@ fn initial_owner_metadata_rejects_wrong_selection_subject_or_a_contradictory_nat
             "subject" => {
                 manifest.request.subject = CollectionSubject::Shared {
                     resource: SharedResourceIdentity {
-                        engine: crate::engine_ids::MSSQL,
+                        engine: culprit_portable_roster::engine_ids::MSSQL,
                         kind: SharedResourceKind::Instance,
                         namespace: NativeIdentity::new("server"),
                         native: NativeIdentity::new("instance"),
@@ -689,13 +695,15 @@ fn activity_scope(receipt: &mut RecipeCostReceipt) -> &mut DiagnosticScope {
 fn task_holder_cost_receipts_share_the_existing_scoped_identity_and_settled_accounting_requirements() {
     let mut case = scenario();
     case.recipe.id = "fixture.page-task-holder-cost".into();
-    case.recipe.selector =
-        RecipeSelector::Focused(FocusedRecipeKind::Mssql(crate::telemetry::MssqlFocusedRecipeKind::PageTaskHolders));
+    case.recipe.selector = RecipeSelector::Focused(FocusedRecipeKind::Mssql(
+        culprit_mssql_portable::capture::MssqlFocusedRecipeKind::PageTaskHolders,
+    ));
     let id = case.recipe.id.clone();
     let receipt = case.receipt();
     receipt.recipe_id = id;
-    receipt.selector =
-        RecipeSelector::Focused(FocusedRecipeKind::Mssql(crate::telemetry::MssqlFocusedRecipeKind::PageTaskHolders));
+    receipt.selector = RecipeSelector::Focused(FocusedRecipeKind::Mssql(
+        culprit_mssql_portable::capture::MssqlFocusedRecipeKind::PageTaskHolders,
+    ));
     assert!(receipt.is_valid(), "bounded structural evidence alone never grants native admission");
     assert!(case.recipe.is_valid());
     let RecipeAdmission::Measured(receipt) = &case.recipe.admission else { panic!() };
@@ -711,8 +719,9 @@ fn task_holder_cost_receipts_share_the_existing_scoped_identity_and_settled_acco
         assert!(!invalid.is_valid(), "{defect}");
     }
     let mut unsupported = (**receipt).clone();
-    unsupported.selector =
-        RecipeSelector::Focused(FocusedRecipeKind::Mssql(crate::telemetry::MssqlFocusedRecipeKind::CacheEntryMemory));
+    unsupported.selector = RecipeSelector::Focused(FocusedRecipeKind::Mssql(
+        culprit_mssql_portable::capture::MssqlFocusedRecipeKind::CacheEntryMemory,
+    ));
     assert!(!unsupported.is_valid(), "a cache lookup has no incident-triggered focused-intent cost contract");
 }
 

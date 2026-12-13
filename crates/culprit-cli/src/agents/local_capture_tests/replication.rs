@@ -1,7 +1,7 @@
 use super::*;
-use culprit_core::evidence::test_support::ReplicationCase;
-use culprit_core::evidence::test_support::replication_evidence;
 use culprit_workspace::LocalCaptureAnalysisKind;
+use culprit_workspace::fixture_admission::cases::ReplicationCase;
+use culprit_workspace::fixture_admission::recorded::replication_evidence;
 #[tokio::test]
 async fn actual_local_replication_mcp_keeps_original_role_topology_and_caveats_without_source_or_native_proof() {
     for case in [
@@ -46,7 +46,7 @@ async fn actual_local_replication_mcp_keeps_original_role_topology_and_caveats_w
         for (entry, expected) in view["entries"].as_array().unwrap().iter().zip(&expected.entries) {
             assert_eq!(entry["reference"].as_str().unwrap().len(), 64);
             assert_eq!(entry["title"], expected.title);
-            assert_eq!(entry["explanation"], expected.explanation);
+            assert_eq!(entry["explanation"], expected.explanation.as_str());
             assert_eq!(entry["investigation"], expected.investigation);
             assert_eq!(entry["verify"], expected.verify);
             assert_eq!(entry["conditions"], json!(expected.conditions));
@@ -54,12 +54,12 @@ async fn actual_local_replication_mcp_keeps_original_role_topology_and_caveats_w
             assert_eq!(entry["groups"], json!(expected.groups));
         }
         for source in &native.sources {
-            let key = if source.source == MSSQL_AZURE_REPLICA_STATE_SOURCE {
+            let key = if source.source == "azure-local-database-replica-state" {
                 "view.replication.mssql.azure_local.limit"
             } else {
                 "view.replication.mssql.hyperscale.limit"
             };
-            assert!(view["limitations"].as_array().unwrap().contains(&json!(culprit_core::i18n::t(key, &[]))));
+            assert!(view["limitations"].as_array().unwrap().contains(&json!(culprit_model::i18n::t(key, &[]))));
         }
         for key in ["manifest_sha256", "source_scope_id", "payload_sha256", "qualifiers", "original-native-process"] {
             assert!(!value.to_string().contains(key), "{key}");

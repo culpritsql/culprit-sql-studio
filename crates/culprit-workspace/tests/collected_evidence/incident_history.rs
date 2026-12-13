@@ -1,8 +1,10 @@
 use super::*;
-use culprit_core::evidence::test_support::IncidentHistoryCase;
-use culprit_core::evidence::test_support::incident_history_evidence;
-use culprit_core::{IncidentHistoryProvenance, SourceState};
+use crate::capture_fixtures::incident_history::IncidentHistoryCase;
+use crate::capture_fixtures::incident_history::incident_history_evidence;
 use culprit_evidence::analytical::evidence::EvidenceFamily;
+use culprit_model::coverage::SourceState;
+use culprit_protocol::reports::incident_history_report::IncidentHistoryProvenance;
+use culprit_protocol::{DiagnosticAnalysisStatus, TelemetryStream};
 #[tokio::test]
 async fn canonical_sdk_replays_selected_ongoing_uncertain_resolved_and_prefix_revisions_without_source_work() {
     for case in IncidentHistoryCase::ALL {
@@ -38,12 +40,12 @@ async fn missing_historical_rows_stay_partial_and_cannot_recover_current_control
     assert_eq!(analysis.report.source_state, Some(SourceState::Partial));
     assert!(!analysis.report.selected_read_complete);
     assert!(!analysis.report.entries[0].predecessor_selected);
-    assert!(analysis.report.limitations.contains(&culprit_core::t!("view.incident_history.limit.selection")));
+    assert!(analysis.report.limitations.contains(&culprit_model::t!("view.incident_history.limit.selection")));
 }
 
 #[tokio::test]
 async fn an_authenticated_original_attempt_retains_its_recipe_outcome_and_native_settlement_as_history_only() {
-    let (source, rows) = culprit_core::evidence::test_support::shared_investigation_evidence();
+    let (source, rows) = crate::capture_fixtures::investigations::shared::shared_investigation_evidence();
     let fixture = Fixture::new(source, rows).await;
     let original = fixture
         .read_families_with_recovery(
@@ -56,17 +58,14 @@ async fn an_authenticated_original_attempt_retains_its_recipe_outcome_and_native
     let entry = &analysis.report.entries[0];
     assert!(entry.followup_recipe.is_some());
     assert!(entry.followup_recipe_version.is_some());
-    assert!(entry.reasons.contains(&culprit_core::t!(
-        "view.incident_history.investigation",
-        outcome = "admitted",
-        settlement = "not-started"
-    )));
-    assert!(analysis.report.limitations.contains(&culprit_core::t!("view.incident_history.limit.actions")));
+    assert!(entry.reasons.iter().any(|text| text.as_str()
+        == culprit_model::t!("view.incident_history.investigation", outcome = "admitted", settlement = "not-started")));
+    assert!(analysis.report.limitations.contains(&culprit_model::t!("view.incident_history.limit.actions")));
 }
 
 #[tokio::test]
 async fn shared_targets_and_distinct_native_epochs_keep_original_scope_without_database_relabeling() {
-    for (source, rows) in culprit_core::evidence::test_support::diagnostic_evidence_cases() {
+    for (source, rows) in crate::capture_fixtures::diagnostics::diagnostic_evidence_cases() {
         let fixture = Fixture::new(source.clone(), rows).await;
         let original = fixture.read_families(&[EvidenceFamily::OperationalSamples]).await;
         let analysis = culprit_workspace::collected_resources::incident_history(&original).unwrap();
@@ -75,7 +74,7 @@ async fn shared_targets_and_distinct_native_epochs_keep_original_scope_without_d
             assert_eq!(entry.target_scope, source.target.measurement_scope());
         }
         if source.target.database().is_none() {
-            assert!(analysis.report.entries.iter().all(|entry| entry.scope == culprit_core::MeasurementScope::Server));
+            assert!(analysis.report.entries.iter().all(|entry| entry.scope == culprit_model::MeasurementScope::Server));
         }
         if analysis.report.entries.len() == 2 {
             assert_ne!(analysis.report.entries[0].scope_id, analysis.report.entries[1].scope_id);
@@ -86,9 +85,9 @@ async fn shared_targets_and_distinct_native_epochs_keep_original_scope_without_d
 #[tokio::test]
 async fn automatic_query_compilation_answer_replays_original_incarnations_gaps_and_partiality_without_native_rebinding()
 {
-    use culprit_core::evidence::test_support::QueryCompilationFollowupCase;
-    use culprit_core::evidence::test_support::assert_query_compilation_followup_capture;
-    use culprit_core::evidence::test_support::query_compilation_followup_evidence;
+    use crate::capture_fixtures::query_compilation_followup::QueryCompilationFollowupCase;
+    use crate::capture_fixtures::query_compilation_followup::assert_query_compilation_followup_capture;
+    use crate::capture_fixtures::query_compilation_followup::query_compilation_followup_evidence;
     for case in QueryCompilationFollowupCase::ALL {
         let (source, records) = query_compilation_followup_evidence(*case);
         let fixture = Fixture::new(source.clone(), records.clone()).await;
@@ -102,9 +101,24 @@ async fn automatic_query_compilation_answer_replays_original_incarnations_gaps_a
         let report = culprit_workspace::collected_resources::incident_history(&capture).unwrap().report;
         assert_eq!(report.entries.len(), 1);
         let entry = &report.entries[0];
-        assert!(entry.reasons.contains(&culprit_core::t!("view.incident_history.compilation.independent")));
-        assert!(entry.reasons.contains(&culprit_core::t!("view.incident_history.compilation.gap.work")));
-        assert!(entry.reasons.contains(&culprit_core::t!("view.incident_history.compilation.gap.waits")));
+        assert!(
+            entry
+                .reasons
+                .iter()
+                .any(|text| text.as_str() == culprit_model::t!("view.incident_history.compilation.independent"))
+        );
+        assert!(
+            entry
+                .reasons
+                .iter()
+                .any(|text| text.as_str() == culprit_model::t!("view.incident_history.compilation.gap.work"))
+        );
+        assert!(
+            entry
+                .reasons
+                .iter()
+                .any(|text| text.as_str() == culprit_model::t!("view.incident_history.compilation.gap.waits"))
+        );
         assert_eq!(entry.analysis, DiagnosticAnalysisStatus::Unresolved);
     }
 }

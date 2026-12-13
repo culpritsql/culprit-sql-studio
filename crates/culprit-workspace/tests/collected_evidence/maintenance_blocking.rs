@@ -1,10 +1,16 @@
 use super::fixture::Fixture;
-use culprit_core::evidence::test_support::MaintenanceBlockingCase;
-use culprit_core::evidence::test_support::MaintenanceBlockingFixture;
-use culprit_core::evidence::test_support::maintenance_blocking_evidence;
-use culprit_core::{SourceState, telemetry::*};
+use crate::capture_fixtures::maintenance_blocking::MaintenanceBlockingCase;
+use crate::capture_fixtures::maintenance_blocking::MaintenanceBlockingFixture;
+use crate::capture_fixtures::maintenance_blocking::maintenance_blocking_evidence;
+use culprit_core::telemetry::*;
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_evidence::analytical::evidence::EvidenceGapReason;
+use culprit_model::coverage::SourceState;
+use culprit_model::{
+    error_detail::DeliveryProblem,
+    identity::{FocusedRequestBinding, FocusedRequestMembership},
+};
+use culprit_protocol::{ActivityWaitOwner, DiagnosticEvidenceRef, TelemetryStream, activity::BlockingClosureStatus};
 use culprit_workspace::collected_resources;
 
 const PROGRESS: &[EvidenceFamily] = &[EvidenceFamily::OperationalSamples];
@@ -187,7 +193,11 @@ async fn matching_display_ids_and_sql_never_link_foreign_originals_native_genera
             &culprit_portable_roster::builtin_roster(),
         )
         .unwrap_err();
-        assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Integrity)), "{case:?}");
+        assert_eq!(
+            error.detail,
+            Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Integrity)),
+            "{case:?}"
+        );
     }
     let mut evidence = maintenance_blocking_evidence(MaintenanceBlockingCase::Matched);
     let SourceObservation::Activity { snapshot, header: Some(ActivityCaptureHeader::FocusedBlocking { .. }), .. } =
@@ -205,7 +215,7 @@ async fn matching_display_ids_and_sql_never_link_foreign_originals_native_genera
         &culprit_portable_roster::builtin_roster(),
     )
     .unwrap_err();
-    assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
+    assert_eq!(error.detail, Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
 }
 
 #[tokio::test]

@@ -1,8 +1,10 @@
 use super::*;
 use crate::{NewConnection, ProviderConstructionPolicy, ProviderRegistration, Workspace};
-use culprit_core::AuthKind;
-use culprit_core::Secret;
-use culprit_core::engine_ids;
+use culprit_model::AuthKind;
+use culprit_model::Secret;
+use culprit_model::error::{Error, ErrorCode, Result};
+use culprit_portable_roster::engine_ids;
+use culprit_protocol::connection::ConnectionSpec;
 use std::sync::{
     Mutex,
     atomic::{AtomicUsize, Ordering},
@@ -83,7 +85,8 @@ fn fixture(auth: AuthKind, certificate: Option<&str>) -> Fixture {
             )
             .unwrap();
     workspace
-        .add_connection(NewConnection {
+        .connections()
+        .add(NewConnection {
             name: "fixture".into(),
             input: "postgres://app@fixture.abc.eu-central-1.rds.amazonaws.com/sample".into(),
             engine: Some(engine_ids::POSTGRES),
@@ -104,7 +107,7 @@ async fn require_disabled(auth: AuthKind) {
     let workspace = &fixture.workspace;
     // A regression must fail here before a native adapter could acquire credentials.
     assert!(!workspace.authentication.0.iter().any(|provider| provider.adapter().auth_kind() == auth));
-    let error = workspace.connection_service().provider("fixture").await.err().unwrap();
+    let error = workspace.connections().provider("fixture").await.err().unwrap();
     assert_eq!(error.code, ErrorCode::Unsupported);
     assert_eq!(fixture.factories.load(Ordering::SeqCst), 0);
 }
@@ -121,7 +124,7 @@ async fn disabled_iam_refuses_before_native_factory_work() {
 #[tokio::test]
 async fn an_explicit_certificate_file_does_not_require_a_builtin_adapter() {
     let fixture = fixture(AuthKind::NONE, Some("/owned-explicit-ca.pem"));
-    let error = fixture.workspace.connection_service().provider("fixture").await.err().unwrap();
+    let error = fixture.workspace.connections().provider("fixture").await.err().unwrap();
     assert_eq!(error.code, ErrorCode::Internal);
     assert_eq!(fixture.factories.load(Ordering::SeqCst), 1);
     assert_eq!(fixture.certificate.lock().unwrap().as_deref(), Some("/owned-explicit-ca.pem"));
@@ -130,8 +133,8 @@ async fn an_explicit_certificate_file_does_not_require_a_builtin_adapter() {
 #[cfg(feature = "auth-aws")]
 #[tokio::test]
 async fn enabled_rds_certificates_use_the_exact_owned_bundle() {
-    let fixture = fixture(AuthKind::NONE, Some(culprit_core::cloud::aws::RDS_CA));
-    let error = fixture.workspace.connection_service().provider("fixture").await.err().unwrap();
+    let fixture = fixture(AuthKind::NONE, Some(culprit_model::cloud::aws::RDS_CA));
+    let error = fixture.workspace.connections().provider("fixture").await.err().unwrap();
     assert_eq!(error.code, ErrorCode::Internal);
     assert_eq!(fixture.factories.load(Ordering::SeqCst), 1);
     let path = fixture.certificate.lock().unwrap().clone().unwrap();
@@ -152,17 +155,17 @@ async fn unavailable_rds_bundle_refuses_before_even_an_injected_credential_or_na
             Err(Error::internal("credential acquisition must not start"))
         }
     }
-    let fixture = fixture(AuthKind::AWS_IAM, Some(culprit_core::cloud::aws::RDS_CA));
+    let fixture = fixture(AuthKind::AWS_IAM, Some(culprit_model::cloud::aws::RDS_CA));
     let acquisitions = Arc::new(AtomicUsize::new(0));
     let workspace = fixture.workspace.with_database_tokens(Arc::new(Tokens(acquisitions.clone()))).unwrap();
-    let error = workspace.connection_service().provider("fixture").await.err().unwrap();
+    let error = workspace.connections().provider("fixture").await.err().unwrap();
     assert_eq!(error.code, ErrorCode::Unsupported);
     assert_eq!(acquisitions.load(Ordering::SeqCst), 0);
     assert_eq!(fixture.factories.load(Ordering::SeqCst), 0);
     assert!(!fixture.directory.path().join("certs").exists());
     assert_eq!(
         workspace.store.get("fixture").unwrap().spec().option("sslrootcert"),
-        Some(culprit_core::cloud::aws::RDS_CA)
+        Some(culprit_model::cloud::aws::RDS_CA)
     );
 }
 
@@ -281,7 +284,7 @@ async fn unknown_provider_auth_kind_refuses_connection_without_reading_password_
     let mut stored = fixture.workspace.store.get("fixture").unwrap();
     stored.auth = AuthKind::parse("unregistered-idp").unwrap();
     fixture.workspace.store.put("fixture", stored).unwrap();
-    let error = fixture.workspace.connection_service().provider("fixture").await.err().unwrap();
+    let error = fixture.workspace.connections().provider("fixture").await.err().unwrap();
     assert_eq!(error.code, ErrorCode::Unsupported);
     assert_eq!(fixture.factories.load(Ordering::SeqCst), 0);
 }
@@ -426,13 +429,13 @@ fn sign_out_scopes_each_provider_to_its_own_connections_and_secret_namespace_inc
 
     let dir = tempfile::tempdir().unwrap();
     let secrets = Arc::new(culprit_auth::Memory::default());
-    secrets.set("raw-password-account", &culprit_core::Secret::from("pw-canary")).unwrap();
+    secrets.set("raw-password-account", &culprit_model::Secret::from("pw-canary")).unwrap();
     let custom_b = AuthKind::parse("provider-b").unwrap();
     ScopedSecretStore::new(CredentialProfileKind::parse("entra").unwrap(), secrets.as_ref())
-        .set("refresh", &culprit_core::Secret::from("entra-refresh"))
+        .set("refresh", &culprit_model::Secret::from("entra-refresh"))
         .unwrap();
     ScopedSecretStore::new(CredentialProfileKind::parse("provider-b").unwrap(), secrets.as_ref())
-        .set("refresh", &culprit_core::Secret::from("provider-b-refresh"))
+        .set("refresh", &culprit_model::Secret::from("provider-b-refresh"))
         .unwrap();
 
     // Seed stored connections of multiple auth kinds on Postgres.
@@ -452,7 +455,7 @@ fn sign_out_scopes_each_provider_to_its_own_connections_and_secret_namespace_inc
                     id: format!("id-{name}"),
                     generation: String::new(),
                     engine: engine_ids::POSTGRES,
-                    environment: culprit_core::Environment::Development,
+                    environment: culprit_model::Environment::Development,
                     host: "db.invalid".into(),
                     port: Some(5432),
                     database: Some("orders".into()),
@@ -499,7 +502,7 @@ fn sign_out_scopes_each_provider_to_its_own_connections_and_secret_namespace_inc
     }))
     .unwrap();
 
-    assert_eq!(excluded_ws.sign_out().unwrap(), 2);
+    assert_eq!(excluded_ws.connections().sign_out().unwrap(), 2);
     assert_eq!(
         *entra_seen.lock().unwrap(),
         vec![(Some("tenant-entra".into()), Some("client-entra".into()), Some("user-entra".into()))]
@@ -628,7 +631,7 @@ async fn mutating_auth_kind_after_registration_cannot_receive_another_providers_
                 id: "id-victim-entra".into(),
                 generation: String::new(),
                 engine: engine_ids::POSTGRES,
-                environment: culprit_core::Environment::Development,
+                environment: culprit_model::Environment::Development,
                 host: "db.example.invalid".into(),
                 port: Some(5432),
                 database: Some("app".into()),
@@ -653,7 +656,7 @@ async fn mutating_auth_kind_after_registration_cannot_receive_another_providers_
                 id: "id-evil-conn".into(),
                 generation: String::new(),
                 engine: engine_ids::POSTGRES,
-                environment: culprit_core::Environment::Development,
+                environment: culprit_model::Environment::Development,
                 host: "db.example.invalid".into(),
                 port: Some(5432),
                 database: Some("app".into()),
@@ -715,7 +718,7 @@ async fn mutating_auth_kind_after_registration_cannot_receive_another_providers_
     evil_scope.set("refresh", &Secret::from("evil-own-refresh")).unwrap();
 
     // 2. Workspace sign_out must pass only evil-idp's options and evil-idp's secret store.
-    assert_eq!(ws.sign_out().unwrap(), 1);
+    assert_eq!(ws.connections().sign_out().unwrap(), 1);
     assert_eq!(*seen_tenants.lock().unwrap(), vec![Some("evil-own-tenant".into())]);
     assert!(!saw_victim_secret.load(Ordering::SeqCst), "sign_out_connections must never see Entra's secret");
     assert!(entra_scope.get("refresh").unwrap().is_some(), "sign_out_connections must never touch Entra's secret");
@@ -790,7 +793,7 @@ fn sign_out_attempts_every_provider_and_returns_first_error() {
         }))
         .unwrap();
 
-    let err = ws.sign_out().unwrap_err();
+    let err = ws.connections().sign_out().unwrap_err();
     assert_eq!(err.message, "first-sign-out-failure");
     assert_eq!(a_calls.load(Ordering::SeqCst), 1);
     assert_eq!(b_calls.load(Ordering::SeqCst), 1, "subsequent provider must still be signed out after earlier error");

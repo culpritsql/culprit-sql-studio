@@ -2,8 +2,13 @@
 //! advisor used to say something the database contradicts, and checks what is said now.
 
 use culprit_core::{
-    CandidateSource, CleanupKind, Confidence, ConstraintIssue, ConstraintKind, Finding, IndexStat, MissingIndex,
-    NodeKind, PlanNode, QueryStat, Report, Severity, SnapshotDraft as Snapshot, TableStorage,
+    CandidateSource, CleanupKind, Finding, IndexStat, QueryStat, Report, SnapshotDraft as Snapshot, TableStorage,
+};
+use culprit_model::{
+    Severity,
+    catalog::{ConstraintIssue, ConstraintKind, MissingIndex},
+    finding::Confidence,
+    plan::{NodeKind, PlanNode},
 };
 
 fn snapshot(name: &str) -> Snapshot {
@@ -112,7 +117,7 @@ fn widening_a_unique_index_keeps_it_unique_with_its_keys_and_includes() {
         let owner = roster.require(&report.snapshot.server.engine).unwrap();
         culprit_core::analysis::index_advice_in(
             report,
-            culprit_core::EngineAccess::admitted(owner),
+            culprit_model::engine_access::EngineAccess::admitted(owner),
             culprit_core::CheckEngines::Admitted(&roster).plans(),
         )
         .unwrap()
@@ -203,7 +208,7 @@ fn a_disabled_index_with_the_keys_is_brought_back() {
         let owner = roster.require(&report.snapshot.server.engine).unwrap();
         culprit_core::analysis::index_advice_in(
             report,
-            culprit_core::EngineAccess::admitted(owner),
+            culprit_model::engine_access::EngineAccess::admitted(owner),
             culprit_core::CheckEngines::Admitted(&roster).plans(),
         )
         .unwrap()
@@ -252,7 +257,7 @@ fn a_scan_past_an_invalid_index_rebuilds_it() {
         let owner = roster.require(&report.snapshot.server.engine).unwrap();
         culprit_core::analysis::index_advice_in(
             report,
-            culprit_core::EngineAccess::admitted(owner),
+            culprit_model::engine_access::EngineAccess::admitted(owner),
             culprit_core::CheckEngines::Admitted(&roster).plans(),
         )
         .unwrap()
@@ -323,7 +328,7 @@ fn the_advisor_adds_one_index_for_a_scan_and_the_request_that_serves_it() {
         let owner = roster.require(&report.snapshot.server.engine).unwrap();
         culprit_core::analysis::index_advice_in(
             report,
-            culprit_core::EngineAccess::admitted(owner),
+            culprit_model::engine_access::EngineAccess::admitted(owner),
             culprit_core::CheckEngines::Admitted(&roster).plans(),
         )
         .unwrap()
@@ -352,7 +357,7 @@ fn the_advisor_adds_one_index_for_a_scan_and_the_request_that_serves_it() {
         let owner = roster.require(&report.snapshot.server.engine).unwrap();
         culprit_core::analysis::index_advice_in(
             report,
-            culprit_core::EngineAccess::admitted(owner),
+            culprit_model::engine_access::EngineAccess::admitted(owner),
             culprit_core::CheckEngines::Admitted(&roster).plans(),
         )
         .unwrap()
@@ -389,7 +394,7 @@ fn the_advisor_adds_no_index_for_a_scan_a_rewrite_fixes() {
         let owner = roster.require(&report.snapshot.server.engine).unwrap();
         culprit_core::analysis::index_advice_in(
             report,
-            culprit_core::EngineAccess::admitted(owner),
+            culprit_model::engine_access::EngineAccess::admitted(owner),
             culprit_core::CheckEngines::Admitted(&roster).plans(),
         )
         .unwrap()
@@ -532,7 +537,7 @@ fn a_filter_with_or_gets_no_index_on_one_branch() {
             let owner = roster.require(&report.snapshot.server.engine).unwrap();
             culprit_core::analysis::index_advice_in(
                 report,
-                culprit_core::EngineAccess::admitted(owner),
+                culprit_model::engine_access::EngineAccess::admitted(owner),
                 culprit_core::CheckEngines::Admitted(&roster).plans(),
             )
             .unwrap()
@@ -587,7 +592,7 @@ fn hot_updates_are_not_index_upkeep() {
             let owner = roster.require(&report.snapshot.server.engine).unwrap();
             culprit_core::analysis::index_advice_in(
                 report,
-                culprit_core::EngineAccess::admitted(owner),
+                culprit_model::engine_access::EngineAccess::admitted(owner),
                 culprit_core::CheckEngines::Admitted(&roster).plans(),
             )
             .unwrap()
@@ -794,7 +799,7 @@ fn a_request_last_made_before_the_window_is_history() {
         culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };
     let f = finding(&report, "missing-index:shop.order_items(order_id)").expect("the request");
-    assert_eq!(f.actionability, culprit_core::Actionability::History);
+    assert_eq!(f.actionability, culprit_model::finding::Actionability::History);
     assert!(!f.inactive, "an old request does not prove that its associated statements stopped");
     assert_eq!(f.severity, Severity::Low);
     assert!(f.caveats[0].starts_with("SQL Server's optimizer last asked for this index on Aug 1"), "{}", f.caveats[0]);
@@ -806,7 +811,7 @@ fn a_request_last_made_before_the_window_is_history() {
             let owner = roster.require(&report.snapshot.server.engine).unwrap();
             culprit_core::analysis::index_advice_in(
                 report,
-                culprit_core::EngineAccess::admitted(owner),
+                culprit_model::engine_access::EngineAccess::admitted(owner),
                 culprit_core::CheckEngines::Admitted(&roster).plans(),
             )
             .unwrap()
@@ -855,7 +860,7 @@ fn a_request_last_made_before_the_window_is_history() {
     let f = finding(&report, "missing-index:shop.order_items(order_id)").expect("the request");
     assert!(!f.inactive, "{:?}", f.caveats);
     assert!(f.title.contains("previously requested an index"), "{}", f.title);
-    assert_eq!(f.actionability, culprit_core::Actionability::Information);
+    assert_eq!(f.actionability, culprit_model::finding::Actionability::Information);
     assert!(f.fix.as_ref().is_some_and(|x| x.sql.is_none()), "{:?}", f.fix);
     let said = f.summary.clone() + " " + &f.caveats.join(" ");
     assert!(
@@ -873,7 +878,7 @@ fn a_request_last_made_before_the_window_is_history() {
         culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };
     let f = finding(&report, "missing-index:shop.order_items(order_id)").expect("the request");
-    assert_eq!(f.actionability, culprit_core::Actionability::History);
+    assert_eq!(f.actionability, culprit_model::finding::Actionability::History);
     assert!(!f.inactive, "an old request does not prove that its associated statements stopped");
     assert!(f.caveats[0].contains("days before this scan's data ends"), "{}", f.caveats[0]);
 }
@@ -969,7 +974,7 @@ fn a_disabled_foreign_key_needs_no_index() {
             let owner = roster.require(&report.snapshot.server.engine).unwrap();
             culprit_core::analysis::index_advice_in(
                 report,
-                culprit_core::EngineAccess::admitted(owner),
+                culprit_model::engine_access::EngineAccess::admitted(owner),
                 culprit_core::CheckEngines::Admitted(&roster).plans(),
             )
             .unwrap()
@@ -1002,7 +1007,7 @@ fn a_foreign_key_whose_parent_never_deletes_is_low() {
         let owner = roster.require(&report.snapshot.server.engine).unwrap();
         culprit_core::analysis::index_advice_in(
             report,
-            culprit_core::EngineAccess::admitted(owner),
+            culprit_model::engine_access::EngineAccess::admitted(owner),
             culprit_core::CheckEngines::Admitted(&roster).plans(),
         )
         .unwrap()
@@ -1059,7 +1064,7 @@ fn a_secondary_index_is_not_redundant_to_the_clustered_primary_key() {
             let owner = roster.require(&report.snapshot.server.engine).unwrap();
             culprit_core::analysis::index_advice_in(
                 report,
-                culprit_core::EngineAccess::admitted(owner),
+                culprit_model::engine_access::EngineAccess::admitted(owner),
                 culprit_core::CheckEngines::Admitted(&roster).plans(),
             )
             .unwrap()
@@ -1214,7 +1219,7 @@ fn sampled_limits_do_not_turn_returned_rows_into_filter_evidence() {
     let mut actual = plant(&text("?"), 5.0, Some("50")).snapshot;
     let q = actual.workload.as_mut().unwrap().queries.iter_mut().find(|q| q.id == "c7b5ac9bb4bcecfe").unwrap();
     let plan = q.plan.as_mut().unwrap();
-    crate::check_analysis::plan_fixture::edit(plan, |plan| plan.kind = culprit_core::PlanKind::Actual);
+    crate::check_analysis::plan_fixture::edit(plan, |plan| plan.kind = culprit_model::plan::PlanKind::Actual);
     crate::check_analysis::plan_fixture::edit(plan, |fixture| {
         let node = &mut fixture.root;
         let scan = if node.object.is_some() { node } else { &mut node.children[0] };
@@ -1292,7 +1297,7 @@ fn a_join_whose_plan_never_reads_the_child_by_the_key_is_not_the_foreign_keys() 
         let scan = edit_scan(&mut q, |node| node.clone()).expect("its scan");
         let node = |id, op: &str, kind: NodeKind, object: Option<&str>, predicate: Option<&str>, children| PlanNode {
             id,
-            names: culprit_core::PlanNodeNames {
+            names: culprit_model::PlanNodeNames {
                 relation: object.and_then(crate::plan_fixture::relation),
                 ..Default::default()
             },
@@ -1334,7 +1339,7 @@ fn a_join_whose_plan_never_reads_the_child_by_the_key_is_not_the_foreign_keys() 
             let owner = roster.require(&report.snapshot.server.engine).unwrap();
             culprit_core::analysis::index_advice_in(
                 report,
-                culprit_core::EngineAccess::admitted(owner),
+                culprit_model::engine_access::EngineAccess::admitted(owner),
                 culprit_core::CheckEngines::Admitted(&roster).plans(),
             )
             .unwrap()

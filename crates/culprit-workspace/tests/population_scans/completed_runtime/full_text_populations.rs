@@ -1,6 +1,8 @@
 use super::*;
-use culprit_core::evidence::test_support::FullTextPopulationCase;
-use culprit_core::evidence::test_support::full_text_population_evidence;
+use crate::capture_fixtures::full_text_populations::FullTextPopulationCase;
+use crate::capture_fixtures::full_text_populations::full_text_population_evidence;
+use culprit_model::{coverage::SourceState, plan::digest};
+use culprit_protocol::SourceShutdown;
 use culprit_workspace::LocalSnapshotAnalysis;
 async fn analyze_original(captured: &Captured) -> LocalSnapshotAnalysis {
     let result = captured
@@ -54,7 +56,7 @@ async fn completed_full_text_original_attaches_only_after_scan_shutdown_and_repl
         let expected = serde_json::to_value(result.requested.sections.full_text_populations()).unwrap();
         let id = result.requested.snapshot.id.clone();
         drop(captured);
-        let replay = workspace.report_at("shop", &id).unwrap();
+        let replay = workspace.reports().at("shop", &id).unwrap();
         assert_eq!(serde_json::to_value(replay.sections.full_text_populations()).unwrap(), expected);
         assert_eq!(
             *culprit_workspace::reports::displayed_detail(
@@ -80,7 +82,7 @@ async fn imported_exact_repeats_and_late_same_identity_conflicts_follow_the_sing
     culprit_core::facts::mssql::set_full_text_populations(&mut snapshot, vec![original.clone(), original.clone()]);
     let restored = serde_json::from_slice(&serde_json::to_vec(&snapshot).unwrap()).unwrap();
     let roster = workspace.roster();
-    let owner = roster.require(&culprit_core::engine_ids::MSSQL).unwrap();
+    let owner = roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap();
     let replay = culprit_core::analysis::analyze_admitted(restored, &[], roster, owner).unwrap();
     assert_eq!(replay.sections.full_text_populations().unwrap().len(), 1);
     assert_eq!(
@@ -92,7 +94,7 @@ async fn imported_exact_repeats_and_late_same_identity_conflicts_follow_the_sing
     contradictory.origin.capture.manifest_sha256 = digest(b"different-original-manifest");
     assert!(contradictory.is_valid(), "untrusted saved structural validity is not collection consistency");
     let marker = RecordedOperationalRead::Unavailable {
-        reason: culprit_core::message!("view.full_text_populations.sharing_withheld"),
+        reason: culprit_model::message!("view.full_text_populations.sharing_withheld"),
     };
     let mut populations = vec![original];
     populations.extend(std::iter::repeat_n(marker, MAX_RECORDED_OPERATIONAL_READS + 1));
@@ -124,7 +126,8 @@ async fn sharing_and_wrong_connection_keep_explicit_original_withdrawal_without_
     let captured = Captured::from_source("shop", source, rows).await;
     let (_home, workspace, state) = captured.workspace(snapshots(), SourceShutdown::Quiescent);
     workspace
-        .add_connection_in(crate::observed::fixture_reader("other-connection", &captured.source().target.engine()))
+        .connections()
+        .add(crate::observed::fixture_reader("other-connection", &captured.source().target.engine()))
         .unwrap();
     let original = captured.read(ScanAttachment::FULL_TEXT_POPULATIONS).await;
     assert!(attach(&workspace, "other-connection", ScanAttachment::FULL_TEXT_POPULATIONS, original).await.is_err());
@@ -132,7 +135,7 @@ async fn sharing_and_wrong_connection_keep_explicit_original_withdrawal_without_
     let original = captured.read(ScanAttachment::FULL_TEXT_POPULATIONS).await;
     let report = attach(&workspace, "shop", ScanAttachment::FULL_TEXT_POPULATIONS, original).await.unwrap();
     let roster = workspace.roster();
-    let owner = roster.require(&culprit_core::engine_ids::MSSQL).unwrap();
+    let owner = roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap();
     let shared = culprit_core::redact::redact_snapshot_in(
         &culprit_core::ResolvedSnapshot::open(&report.snapshot, roster, owner).unwrap(),
     )

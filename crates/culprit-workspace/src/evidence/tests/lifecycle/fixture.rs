@@ -1,18 +1,17 @@
 use super::*;
+use crate::capture_fixtures::Recovery;
 use crate::collector::analytical::encoding::BatchEncoder;
 use crate::collector::delivery::object_store::ObjectRecoveryStore;
 use crate::collector::delivery::recovery::RecoveryStore;
 use crate::evidence::EvidenceRecoveryProvider;
 use async_trait::async_trait;
 use culprit_auth::CredentialResolver;
-use culprit_core::PublishedResourcePosition;
 use culprit_core::evidence::CommittedRange;
-use culprit_core::evidence::test_support::JsonProjection;
-use culprit_core::evidence::test_support::Recovery;
 use culprit_evidence::analytical::catalog::PhysicalCatalog;
 use culprit_evidence::analytical::publication;
 use culprit_evidence::analytical::read_store::AnalyticalReadPage;
 use culprit_evidence::analytical::read_store::AnalyticalReadStore;
+use culprit_evidence::analytical::test_support::JsonProjection;
 use culprit_evidence::analytical::{ProjectionCatalog, RowProjection};
 use culprit_evidence::delivery::object_store::transport::ObjectReadTransport;
 use culprit_evidence::delivery::object_store::transport::*;
@@ -20,6 +19,9 @@ use culprit_evidence::delivery::recovery::PayloadObject;
 use culprit_evidence::delivery::recovery::RangeProof;
 use culprit_evidence::delivery::recovery::reopen;
 use culprit_evidence::delivery::{mutations::RecoveryWrite as _, recovery::RecoveryRead as _};
+use culprit_model::error::Result;
+use culprit_protocol::PublishedResourcePosition;
+use culprit_protocol::TelemetryStream;
 use serde_json::{Map, Value};
 use std::{
     collections::{BTreeMap, VecDeque},
@@ -264,7 +266,10 @@ impl AnalyticalReadStore for Store {
     async fn publication_rows(&self, range: &dyn RangeProof, _: usize) -> Result<AnalyticalReadPage> {
         self.requests.fetch_add(1, Ordering::SeqCst);
         if self.denied.load(Ordering::SeqCst) {
-            return Err(culprit_core::Error::new(culprit_core::ErrorCode::PermissionDenied, "owned fixture denied"));
+            return Err(culprit_model::error::Error::new(
+                culprit_model::error::ErrorCode::PermissionDenied,
+                "owned fixture denied",
+            ));
         }
         let rows = self
             .additional_publications
@@ -337,7 +342,7 @@ pub(in crate::evidence::tests) struct Fixture {
 }
 impl Fixture {
     pub(in crate::evidence::tests) async fn new() -> Self {
-        let (source, records) = culprit_core::evidence::test_support::memory_failure_evidence();
+        let (source, records) = crate::capture_fixtures::observations::memory_failure_evidence();
         Self::capture(source, records).await
     }
     pub(in crate::evidence::tests) async fn capture(
@@ -376,7 +381,7 @@ impl Fixture {
         let profiles = Arc::new(super::super::profiles::Profiles::default());
         let runtime = EvidenceRuntime::empty(
             std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
-            culprit_core::warehouse_projection::replay::BuiltinWarehouseReplay::default(),
+            crate::evidence::BuiltinWarehouseReplay::default(),
         )
         .with_credentials(profiles.clone())
         .with_recovery_provider(Arc::new(Archive(objects.clone())))

@@ -1,19 +1,23 @@
 use super::*;
+use crate::capture_fixtures::instance_resources::InstanceResourceCase;
+use crate::capture_fixtures::instance_resources::instance_resource_evidence;
 use crate::presentation::waits::wire::instance_resources::value as public_json;
-use culprit_core::evidence::test_support::InstanceResourceCase;
-use culprit_core::evidence::test_support::instance_resource_evidence;
-use culprit_core::{SourceState, telemetry::*};
+use crate::reports::mssql::InstanceResourceReport;
+use culprit_core::telemetry::*;
+use culprit_model::coverage::SourceState;
 use culprit_model::disclosure::SqlDisclosure;
+use culprit_model::t;
 
 fn granted_policy() -> SqlDisclosure {
-    let engine = culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap();
+    let engine =
+        culprit_portable_roster::builtin_roster().require(&culprit_portable_roster::engine_ids::MSSQL).unwrap();
     crate::presentation::waits::wire::granted_policy_for(engine)
 }
 
 #[test]
 fn processor_cpu_text_uses_the_canonical_point_with_exact_totals_and_independent_native_clock() {
-    use culprit_core::evidence::test_support::ProcessCpuCase;
-    use culprit_core::evidence::test_support::instance_resource_cpu_evidence;
+    use crate::capture_fixtures::instance_resources::ProcessCpuCase;
+    use crate::capture_fixtures::instance_resources::instance_resource_cpu_evidence;
     for case in ProcessCpuCase::ALL {
         let (source, rows) = instance_resource_cpu_evidence(case);
         let rows = rows
@@ -33,7 +37,7 @@ fn processor_cpu_text_uses_the_canonical_point_with_exact_totals_and_independent
             assert!(text.contains("2020-01-01T12:00:00.5Z"));
         }
         if case == ProcessCpuCase::Exact {
-            assert!(text.contains(&culprit_core::format::digits("9007199254740993".into())));
+            assert!(text.contains(&culprit_model::format::digits("9007199254740993".into())));
         }
         if case == ProcessCpuCase::Null {
             assert!(text.contains(&t!("view.database_properties.unknown")));
@@ -51,7 +55,7 @@ fn instance_report(case: InstanceResourceCase) -> InstanceResourceReport {
         })
         .collect::<Vec<_>>();
     let read = culprit_core::telemetry::instance_resource_read(&source, &observations, true).unwrap();
-    culprit_core::analysis::instance_resources::explain(&read).unwrap()
+    culprit_mssql::resources::instance::report::explain(&read).unwrap()
 }
 
 #[test]
@@ -104,8 +108,8 @@ fn resource_summaries_keep_source_gaps_with_one_bounded_general_qualification() 
 
 #[test]
 fn scheduler_text_retains_each_native_field_exact_values_nullable_states_and_original_source_qualification() {
-    use culprit_core::evidence::test_support::SchedulerCase;
-    use culprit_core::evidence::test_support::instance_resource_scheduler_evidence;
+    use crate::capture_fixtures::instance_resources::schedulers::SchedulerCase;
+    use crate::capture_fixtures::instance_resources::schedulers::instance_resource_scheduler_evidence;
     for case in SchedulerCase::ALL {
         let (source, rows) = instance_resource_scheduler_evidence(case);
         let rows = rows
@@ -142,8 +146,8 @@ fn scheduler_text_retains_each_native_field_exact_values_nullable_states_and_ori
 
 #[test]
 fn scheduler_text_bounds_and_escapes_each_native_field_without_hiding_later_queue_values() {
-    use culprit_core::evidence::test_support::SchedulerCase;
-    use culprit_core::evidence::test_support::instance_resource_scheduler_evidence;
+    use crate::capture_fixtures::instance_resources::schedulers::SchedulerCase;
+    use crate::capture_fixtures::instance_resources::schedulers::instance_resource_scheduler_evidence;
     let (source, rows) = instance_resource_scheduler_evidence(SchedulerCase::Limited);
     let rows = rows
         .into_iter()
@@ -168,8 +172,8 @@ fn scheduler_text_bounds_and_escapes_each_native_field_without_hiding_later_queu
 
 #[test]
 fn modern_scheduler_cli_never_words_raw_spinlock_zero_or_positive_as_measured_activity() {
-    use culprit_core::evidence::test_support::SchedulerCase;
-    use culprit_core::evidence::test_support::instance_resource_scheduler_evidence;
+    use crate::capture_fixtures::instance_resources::schedulers::SchedulerCase;
+    use crate::capture_fixtures::instance_resources::schedulers::instance_resource_scheduler_evidence;
     for case in [SchedulerCase::Exact, SchedulerCase::SpinlockRawPositive] {
         let (source, rows) = instance_resource_scheduler_evidence(case);
         let rows = rows
@@ -193,8 +197,8 @@ fn modern_scheduler_cli_never_words_raw_spinlock_zero_or_positive_as_measured_ac
 
 #[test]
 fn numa_cli_keeps_both_original_populations_exact_values_and_separate_null_or_unavailable_fields() {
-    use culprit_core::evidence::test_support::NumaNodeCase;
-    use culprit_core::evidence::test_support::numa_node_evidence;
+    use crate::capture_fixtures::numa_nodes::NumaNodeCase;
+    use crate::capture_fixtures::numa_nodes::numa_node_evidence;
     for case in NumaNodeCase::ALL {
         let (source, rows) = numa_node_evidence(case);
         let rows = rows
@@ -227,8 +231,8 @@ fn numa_cli_keeps_both_original_populations_exact_values_and_separate_null_or_un
 }
 #[test]
 fn numa_cli_bounds_each_field_and_entry_without_hiding_the_other_native_population() {
-    use culprit_core::evidence::test_support::NumaNodeCase;
-    use culprit_core::evidence::test_support::numa_node_evidence;
+    use crate::capture_fixtures::numa_nodes::NumaNodeCase;
+    use crate::capture_fixtures::numa_nodes::numa_node_evidence;
     let (source, rows) = numa_node_evidence(NumaNodeCase::Limited);
     let rows = rows
         .into_iter()
@@ -258,8 +262,8 @@ fn numa_cli_bounds_each_field_and_entry_without_hiding_the_other_native_populati
 
 #[test]
 fn boxed_cpu_cli_keeps_original_pool_totals_interval_denominator_and_unknown_idle_qualifications() {
-    use culprit_core::evidence::test_support::ProcessCpuIntervalCase;
-    use culprit_core::evidence::test_support::process_cpu_interval_originals;
+    use crate::capture_fixtures::instance_resources::process_cpu_profile::ProcessCpuIntervalCase;
+    use crate::capture_fixtures::instance_resources::process_cpu_profile::process_cpu_interval_originals;
     for case in ProcessCpuIntervalCase::ALL {
         let [first, second] = process_cpu_interval_originals(case);
         let mut report = culprit_core::analysis::instance_resources::explain_captured(&second).unwrap();
@@ -278,8 +282,8 @@ fn boxed_cpu_cli_keeps_original_pool_totals_interval_denominator_and_unknown_idl
 }
 #[test]
 fn boxed_cpu_cli_bounds_each_original_population_field_without_control_characters_or_late_field_loss() {
-    let [_, second] = culprit_core::evidence::test_support::process_cpu_interval_originals(
-        culprit_core::evidence::test_support::ProcessCpuIntervalCase::Exact,
+    let [_, second] = crate::capture_fixtures::instance_resources::process_cpu_profile::process_cpu_interval_originals(
+        crate::capture_fixtures::instance_resources::process_cpu_profile::ProcessCpuIntervalCase::Exact,
     );
     let mut report = culprit_core::analysis::instance_resources::explain_captured(&second).unwrap();
     let cpu = report.process_cpu.as_mut().unwrap();
@@ -295,8 +299,8 @@ fn boxed_cpu_cli_bounds_each_original_population_field_without_control_character
 
 #[test]
 fn same_record_other_process_cpu_and_both_raw_inputs_fit_the_existing_eight_field_cli_budget() {
-    use culprit_core::evidence::test_support::ProcessCpuIntervalCase;
-    use culprit_core::evidence::test_support::process_cpu_interval_originals;
+    use crate::capture_fixtures::instance_resources::process_cpu_profile::ProcessCpuIntervalCase;
+    use crate::capture_fixtures::instance_resources::process_cpu_profile::process_cpu_interval_originals;
     for case in ProcessCpuIntervalCase::ALL {
         let [_, original] = process_cpu_interval_originals(case);
         let report = culprit_core::analysis::instance_resources::explain_captured(&original).unwrap();

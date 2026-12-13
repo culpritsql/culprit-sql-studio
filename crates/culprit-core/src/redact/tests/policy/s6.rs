@@ -1,7 +1,7 @@
 //! Rule S6 failing-first corpus: per-statement state reset at `;` / `GO` and T-SQL implicit boundaries.
 
 use super::{all_engines, assert_sql_clean, grammar_of};
-use crate::redact::redact_sql_for_grammar;
+use culprit_model::sql::redact_sql_for_grammar;
 
 #[test]
 fn s6_resets_state_at_semicolon_across_all_engines() {
@@ -16,7 +16,7 @@ fn s6_resets_state_at_semicolon_across_all_engines() {
 
     assert_eq!(
         assert_sql_clean(
-            &crate::engine_ids::CLICKHOUSE,
+            &culprit_portable_roster::engine_ids::CLICKHOUSE,
             "SELECT (1; INSERT INTO t FORMAT TabSeparated\nSECRET_ROW",
             &["SECRET_ROW", "TabSeparated"],
         ),
@@ -26,7 +26,7 @@ fn s6_resets_state_at_semicolon_across_all_engines() {
 
 #[test]
 fn s6_tsql_cut_statements_never_break_out_and_implicit_boundaries_respect_exceptions() {
-    let mssql = crate::engine_ids::MSSQL;
+    let mssql = culprit_portable_roster::engine_ids::MSSQL;
     let grammar = grammar_of(&mssql);
 
     // Cut statements must NEVER resume template emission until `;` or `GO`.

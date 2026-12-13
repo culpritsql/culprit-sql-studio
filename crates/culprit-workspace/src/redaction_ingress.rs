@@ -8,10 +8,15 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use culprit_core::{BaselineReference, Error, ErrorCode, Secret, SnapshotDraft};
+use culprit_core::SnapshotDraft;
 #[cfg(test)]
 use culprit_model::SensitiveValue;
 use culprit_model::{RedactionStamps, RedactionToken, SensitiveKind, redaction_token::constant_time_eq};
+use culprit_model::{
+    Secret,
+    error::{Error, ErrorCode},
+    identity::BaselineReference,
+};
 use ring::rand::{SecureRandom, SystemRandom};
 use sha2::{Digest, Sha256};
 
@@ -39,7 +44,7 @@ type KeyResult<T> = Result<T, RedactionKeyUnavailable>;
 
 impl From<RedactionKeyUnavailable> for Error {
     fn from(_: RedactionKeyUnavailable) -> Self {
-        Self::new(ErrorCode::PermissionDenied, culprit_core::t!("engine.secrets.redaction_key_unavailable"))
+        Self::new(ErrorCode::PermissionDenied, culprit_model::message!("engine.secrets.redaction_key_unavailable"))
     }
 }
 
@@ -48,78 +53,98 @@ pub(crate) fn stamp_snapshot(
     snapshot: &mut SnapshotDraft,
     config: &Path,
     store: &dyn SecretStore,
-) -> culprit_core::Result<()> {
+) -> culprit_model::error::Result<()> {
     let ingress = RedactionIngress::for_detached_digest(config, store, config)?;
     stamp_snapshot_with(snapshot, &ingress);
     Ok(())
 }
 
-/// Stamp every sensitive identity in `snapshot` using an already-scoped `RedactionIngress`.
+#[cfg(test)]
 pub(crate) fn stamp_snapshot_with(snapshot: &mut SnapshotDraft, ingress: &RedactionIngress) {
-    if snapshot.redaction_stamps.as_ref().is_some_and(RedactionStamps::is_already_shared) {
-        return;
-    }
+    stamp_input(snapshot, &mut [], ingress);
+}
+
+/// Stamp the complete prepared input once. Provider labels and retained baselines can share
+/// the same identity, but each wire value keeps only the entries it needs when detached.
+pub(crate) fn stamp_input(
+    snapshot: &mut SnapshotDraft,
+    retained: &mut [BaselineReference],
+    ingress: &RedactionIngress,
+) {
+    stamp_labels(snapshot, retained, |kind, raw| ingress.stamp_kind(kind, raw));
+}
+
+fn stamp_labels(
+    snapshot: &mut SnapshotDraft,
+    retained: &mut [BaselineReference],
+    mut issue: impl FnMut(SensitiveKind, &str) -> RedactionToken,
+) {
     let mut entries = BTreeMap::new();
     culprit_core::redact::visit_snapshot_sensitive(snapshot, &mut |kind, raw| {
-        entries.entry((kind, raw.to_owned())).or_insert_with(|| ingress.stamp_kind(kind, raw));
+        entries.entry((kind, raw.to_owned())).or_insert_with(|| issue(kind, raw));
     });
+    let stamps = RedactionStamps::from_entries(entries);
+    let issued = stamps.lookup();
     if let Some(pressure) = &mut snapshot.pressure {
         for file in &mut pressure.files {
-            let token = entries
-                .entry((SensitiveKind::FilePath, file.name.clone()))
-                .or_insert_with(|| ingress.stamp_kind(SensitiveKind::FilePath, &file.name))
-                .clone();
-            file.name_token = Some(token);
+            file.name_token = issued.token(SensitiveKind::FilePath, &file.name).cloned();
         }
     }
+    let path_token = |name: &str| {
+        if name.contains(['/', '\\']) { issued.token(SensitiveKind::FilePath, name).cloned() } else { None }
+    };
     for space in snapshot.spaces_mut() {
-        if space.name.contains(['/', '\\']) {
-            let token = entries
-                .entry((SensitiveKind::FilePath, space.name.clone()))
-                .or_insert_with(|| ingress.stamp_kind(SensitiveKind::FilePath, &space.name))
-                .clone();
-            space.name_token = Some(token);
-        }
+        space.name_token = path_token(&space.name);
         for part in &mut space.parts {
-            if part.name.contains(['/', '\\']) {
-                let token = entries
-                    .entry((SensitiveKind::FilePath, part.name.clone()))
-                    .or_insert_with(|| ingress.stamp_kind(SensitiveKind::FilePath, &part.name))
-                    .clone();
-                part.name_token = Some(token);
+            part.name_token = path_token(&part.name);
+        }
+    }
+
+    // Workload and index-age references can outlive the snapshot. Each carries its own
+    // subset. Labels unique to retained history stay out of the current snapshot.
+    let workload = snapshot.workload.iter_mut().flat_map(|workload| &mut workload.history_inputs);
+    let mut history = BTreeMap::new();
+    for reference in workload.chain(retained) {
+        let mut subset = BTreeMap::new();
+        culprit_model::redact::visit_baseline_sensitive(reference, &mut |kind, raw| {
+            let key = (kind, raw.to_owned());
+            let token = issued
+                .token(kind, raw)
+                .cloned()
+                .unwrap_or_else(|| history.entry(key.clone()).or_insert_with(|| issue(kind, raw)).clone());
+            subset.insert(key, token);
+        });
+        reference.redaction_stamps = Some(RedactionStamps::from_entries(subset));
+    }
+    snapshot.redaction_stamps = Some(stamps);
+}
+
+/// Only the completed analysis can introduce new finding and job links. Caller-supplied
+/// selectors are never added. Source labels already stamped at intake keep their tokens.
+pub(crate) fn stamp_report_ids(report: &mut culprit_core::Report, ingress: &RedactionIngress) {
+    let Some(stamps) = report.snapshot.redaction_stamps.as_mut() else { return };
+    if stamps.is_already_shared() {
+        return;
+    }
+    let issued = stamps.lookup();
+    let mut derived = BTreeMap::new();
+    let mut record = |kind, raw: &str| {
+        if !raw.is_empty() && issued.token(kind, raw).is_none() {
+            derived.entry((kind, raw.to_owned())).or_insert_with(|| ingress.stamp_kind(kind, raw));
+        }
+    };
+    for (_, raw) in report.findings.iter().filter_map(crate::presentation::mask::finding_mask_input) {
+        record(SensitiveKind::NativeIdentity, raw);
+    }
+    if let Some(jobs) = report.sections.jobs() {
+        for row in &jobs.rows {
+            record(SensitiveKind::ObservationId, &row.observation_key);
+            if let Some(job) = &row.job_id {
+                record(SensitiveKind::NativeIdentity, job);
             }
         }
     }
-    if let Some(workload) = &mut snapshot.workload {
-        for reference in &mut workload.history_inputs {
-            stamp_baseline_with(reference, ingress);
-        }
-    }
-    snapshot.redaction_stamps = Some(RedactionStamps::from_entries(entries));
-}
-
-/// Only checked findings may supply the subject of a public finding ID. A selector
-/// submitted by a caller must never enter this collection.
-pub(crate) fn stamp_finding_ids(report: &mut culprit_core::Report, ingress: &RedactionIngress) {
-    let Some(stamps) = report.snapshot.redaction_stamps.as_mut() else { return };
-    let mut derived = BTreeMap::new();
-    for (_, raw) in report.findings.iter().filter_map(crate::presentation::mask::finding_mask_input) {
-        let kind = SensitiveKind::NativeIdentity;
-        derived.entry((kind, raw.to_owned())).or_insert_with(|| ingress.stamp_kind(kind, raw));
-    }
     stamps.extend_derived(derived);
-}
-
-/// Stamp every sensitive identity in `reference` using an already-scoped `RedactionIngress`.
-pub(crate) fn stamp_baseline_with(reference: &mut BaselineReference, ingress: &RedactionIngress) {
-    if reference.redaction_stamps.as_ref().is_some_and(RedactionStamps::is_already_shared) {
-        return;
-    }
-    let mut entries = BTreeMap::new();
-    culprit_model::redact::visit_baseline_sensitive(reference, &mut |kind, raw| {
-        entries.entry((kind, raw.to_owned())).or_insert_with(|| ingress.stamp_kind(kind, raw));
-    });
-    reference.redaction_stamps = Some(RedactionStamps::from_entries(entries));
 }
 
 pub(crate) fn detach_snapshot(snapshot: &mut SnapshotDraft) {
@@ -324,12 +349,58 @@ fn hex(bytes: &[u8]) -> String {
 
 #[cfg(test)]
 mod tests {
+    use culprit_model::{Secret, error::ErrorCode, identity::BaselineReference};
+
     use super::*;
     use crate::secrets::Memory;
 
     fn workspace_path(root: &Path, label: &str) -> Paths {
         let config = root.join(label);
         Paths { data: config.clone(), config }
+    }
+
+    #[test]
+    fn one_issuance_covers_snapshot_workload_and_retained_baselines_without_grafting_history() {
+        let ingress = RedactionIngress::from_secret(&Secret::new("7".repeat(64))).unwrap();
+        let mut snapshot: SnapshotDraft =
+            serde_json::from_str(include_str!("../../../fixtures/postgres-demo.json")).unwrap();
+        let database = snapshot.server.database.clone();
+        let mut previous = culprit_model::identity::ScanReference::from(&snapshot);
+        previous.id = Some("previous-scan".into());
+        let baseline = BaselineReference {
+            purpose: culprit_model::identity::BaselinePurpose::WorkloadTrend,
+            scan: previous,
+            measurement: snapshot.identified_measurement(),
+            redaction_stamps: Some(RedactionStamps::shared()),
+        };
+        snapshot.workload.as_mut().unwrap().history_inputs.push(baseline.clone());
+        let mut age = baseline;
+        age.purpose = culprit_model::identity::BaselinePurpose::IndexAge;
+        age.scan.id = Some("age-only".into());
+        let mut retained = [age.clone(), age];
+        let mut issued = std::collections::BTreeSet::new();
+        stamp_labels(&mut snapshot, &mut retained, |kind, raw| {
+            assert!(issued.insert((kind, raw.to_owned())), "issued a second token for a {kind:?} label");
+            ingress.stamp_kind(kind, raw)
+        });
+        let stamps = snapshot.redaction_stamps.as_ref().unwrap();
+        assert_eq!(stamps.len() + 1, issued.len());
+        let current = stamps.lookup();
+        assert!(current.token(SensitiveKind::ScanId, "age-only").is_none());
+        let database_token = current.token(SensitiveKind::DatabaseName, &database).unwrap();
+        let workload = snapshot.workload.as_ref().unwrap().history_inputs.last().unwrap();
+        for reference in retained.iter().chain([workload]) {
+            let lookup = reference.redaction_stamps.as_ref().unwrap().lookup();
+            assert!(!lookup.is_already_shared());
+            assert_eq!(lookup.token(SensitiveKind::DatabaseName, &database), Some(database_token));
+            assert!(lookup.token(SensitiveKind::ScanId, reference.scan.id.as_deref().unwrap()).is_some());
+        }
+        let mut published = retained[0].clone();
+        culprit_model::redact::redact_baseline(&mut published);
+        let once = published.clone();
+        culprit_model::redact::redact_baseline(&mut published);
+        assert_eq!(published, once);
+        assert_eq!(published.scan.database.as_ref().unwrap().database, database_token.as_str());
     }
 
     #[test]
@@ -508,28 +579,28 @@ mod tests {
 
     #[test]
     fn redacted_snapshot_and_report_contain_zero_cleartext_identities_and_zero_key_bytes() {
-        use culprit_core::engine_ids;
+        use culprit_portable_roster::engine_ids;
         let key_hex = "a9b8c7d6e5f40312a9b8c7d6e5f40312a9b8c7d6e5f40312a9b8c7d6e5f40312";
         let ingress = RedactionIngress::from_secret(&Secret::new(key_hex.to_owned())).unwrap();
         let other_ingress = RedactionIngress::from_secret(&Secret::new("f".repeat(64))).unwrap();
 
         let mut snapshot: SnapshotDraft =
             serde_json::from_str(include_str!("../../../fixtures/mssql-demo.json")).unwrap();
-        snapshot.identity = Some(culprit_core::DatabaseIdentity {
+        snapshot.identity = Some(culprit_model::identity::DatabaseIdentity {
             engine: engine_ids::MSSQL,
             database: snapshot.server.database.clone(),
-            location: culprit_core::DatabaseLocation::Server {
+            location: culprit_model::identity::DatabaseLocation::Server {
                 host: "canary-host.private.invalid".into(),
                 port: 14333,
                 instance: Some("CANARY_INSTANCE_01".into()),
             },
             incarnation: Some("canary-incarnation-991".into()),
         });
-        snapshot.pressure.get_or_insert_default().files.push(culprit_core::signals::FileIo {
-            context: culprit_core::FileIoContext::STORAGE,
+        snapshot.pressure.get_or_insert_default().files.push(culprit_model::resources::FileIo {
+            context: culprit_model::resources::FileIoContext::STORAGE,
             name: "/canary/private-mount/orders.mdf".into(),
             name_token: None,
-            kind: culprit_core::FileKind::Data,
+            kind: culprit_model::FileKind::Data,
             database: Some(snapshot.server.database.clone()),
             reads: 100.0,
             read_ms: Some(250.0),
@@ -537,7 +608,7 @@ mod tests {
             writes: 0.0,
             write_ms: Some(0.0),
             write_bytes: Some(0.0),
-            scope: Some(culprit_core::FileScope::Database),
+            scope: Some(culprit_model::resources::FileScope::Database),
             stats_reset: None,
             queued_read_ms: None,
             queued_write_ms: None,
@@ -545,9 +616,9 @@ mod tests {
             maximum_size: None,
             write_operation: None,
         });
-        let mut replica = culprit_core::signals::Replica::new(
+        let mut replica = culprit_model::resources::Replica::new(
             "canary-replica-east.invalid",
-            culprit_core::signals::ReplicaRole::Replica,
+            culprit_model::resources::ReplicaRole::Replica,
         );
         replica.state = Some("SYNCHRONIZED".into());
         replica.lag_seconds = Some(0.5);
@@ -562,9 +633,9 @@ mod tests {
 
         let roster = culprit_portable_roster::builtin_subset(&[engine_ids::MSSQL]).unwrap();
         let owner = roster.require(&engine_ids::MSSQL).unwrap();
-        let shared_a = crate::analysis::shared_in(snapshot.into(), &[], &roster, owner).unwrap();
-        let shared_b = crate::analysis::shared_in(same_workspace_second.into(), &[], &roster, owner).unwrap();
-        let shared_other = crate::analysis::shared_in(other_workspace.into(), &[], &roster, owner).unwrap();
+        let shared_a = shared_from_input(snapshot.into(), &[], &roster, owner).unwrap();
+        let shared_b = shared_from_input(same_workspace_second.into(), &[], &roster, owner).unwrap();
+        let shared_other = shared_from_input(other_workspace.into(), &[], &roster, owner).unwrap();
 
         // Same workspace key produces identical tokens across scans.
         assert_eq!(shared_a.snapshot.identity, shared_b.snapshot.identity);
@@ -607,9 +678,19 @@ mod tests {
         );
     }
 
+    fn shared_from_input(
+        input: crate::analysis::Input,
+        extra: &[std::sync::Arc<dyn culprit_core::Check>],
+        roster: &culprit_model::Roster,
+        owner: culprit_model::ResolvedEngine,
+    ) -> culprit_model::error::Result<culprit_core::Report> {
+        let report = crate::analysis::digest_source(input, extra, roster, owner)?;
+        crate::presentation::disclosure::report(&crate::resolve_report(&report, roster)?)
+    }
+
     #[test]
     fn nested_plan_redaction_stays_fail_closed_under_keyed_ingress() {
-        use culprit_core::engine_ids;
+        use culprit_portable_roster::engine_ids;
         let ingress = RedactionIngress::from_secret(&Secret::new("3".repeat(64))).unwrap();
         let mut snapshot: SnapshotDraft =
             serde_json::from_str(include_str!("../../../fixtures/mssql-demo.json")).unwrap();
@@ -624,14 +705,14 @@ mod tests {
         // An excluded plan owner still fails closed even after workspace stamping.
         let mssql_only = culprit_portable_roster::builtin_subset(&[engine_ids::MSSQL]).unwrap();
         let owner = mssql_only.require(&engine_ids::MSSQL).unwrap();
-        let err = crate::analysis::shared_in(snapshot.clone().into(), &[], &mssql_only, owner).unwrap_err();
+        let err = shared_from_input(snapshot.clone().into(), &[], &mssql_only, owner).unwrap_err();
         assert_eq!(err.code, ErrorCode::InvalidInput);
         assert_eq!(err.hint.as_deref(), Some("postgres"));
 
         // With both owners admitted, nested plan literals and statement text are redacted.
         let both = culprit_portable_roster::builtin_subset(&[engine_ids::MSSQL, engine_ids::POSTGRES]).unwrap();
         let owner = both.require(&engine_ids::MSSQL).unwrap();
-        let shared = crate::analysis::shared_in(snapshot.into(), &[], &both, owner).unwrap();
+        let shared = shared_from_input(snapshot.into(), &[], &both, owner).unwrap();
         let wire = serde_json::to_string(&shared).unwrap();
         assert!(!wire.contains("secret-val"));
     }

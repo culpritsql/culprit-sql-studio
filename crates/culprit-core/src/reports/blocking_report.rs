@@ -1,13 +1,19 @@
 //! A focused native closure explains its own current frame separately from its original incident binding.
-use crate::{Blocking, MaintenanceReport, SourceState, telemetry::*};
-// bridge(core-cut): removed by the Core re-export sweep
-pub use culprit_model::reports::blocking_explanations::{MetadataQueueExplanation, OutputBlockingExplanation};
+
+use crate::{Blocking, MaintenanceReport};
+use culprit_model::coverage::SourceState;
+use culprit_model::i18n::ReportText;
+use culprit_model::identity::{BlockingRequestState, FocusedRequestBinding, FocusedRequestMembership};
+use culprit_model::reports::blocking_explanations::{MetadataQueueExplanation, OutputBlockingExplanation};
+use culprit_protocol::{
+    BlockingObservation, DiagnosticEvidenceRef, NativeReadContext, activity::BlockingClosureDescription,
+};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub struct BlockingReport {
     pub source: String,
     pub context: NativeReadContext,
@@ -31,30 +37,30 @@ pub struct BlockingReport {
     pub metadata_queue: MetadataQueueReport,
     pub output_retention: OutputBlockingReport,
     pub title: String,
-    pub summary: String,
-    pub limitations: Vec<String>,
-    pub investigation: String,
-    pub verify: String,
+    pub summary: ReportText,
+    pub limitations: Vec<ReportText>,
+    pub investigation: ReportText,
+    pub verify: ReportText,
 }
 
 /// The native proof and its wording remain separate from the general blocking graph and from current action authority.
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub struct MetadataQueueReport {
     pub evidence: crate::blocking::MetadataQueueEvidence,
     pub summary: String,
     pub explanations: Vec<MetadataQueueExplanation>,
-    pub limitations: Vec<String>,
+    pub limitations: Vec<ReportText>,
 }
 
 /// Same-point native blocking/output explanation, separate from resource modes, acquiring SQL and current actions.
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub struct OutputBlockingReport {
     pub evidence: crate::blocking::OutputBlockingEvidence,
     pub summary: String,
     pub explanations: Vec<OutputBlockingExplanation>,
-    pub limitations: Vec<String>,
+    pub limitations: Vec<ReportText>,
 }

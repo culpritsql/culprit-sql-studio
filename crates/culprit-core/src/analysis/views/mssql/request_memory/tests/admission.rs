@@ -1,10 +1,17 @@
 use super::{
-    ActivitySessionContext, CollectionStop, DefinitionPayload, ExecutionGrantObservation,
-    ExecutionGrantResourceObservation, ExecutionGrantState, GrantStatementRelationship, MemoryParticipantsReport,
-    NativeIdentity, NativeReadContext, PayloadUnavailable, RequestGrantAssociation, RequestMemoryEvidence, Result,
-    SessionLifecycle, SharedResourceKind, SourceOutcome, SourcePartition, SourceState, associated, context, coverage,
-    observation, t,
+    ActivitySessionContext, ExecutionGrantObservation, MemoryParticipantsReport, RequestMemoryEvidence, Result,
+    SourceOutcome, SourceState, associated, context, coverage, observation, t,
 };
+use culprit_model::{
+    error_detail::CollectionStop,
+    identity::{NativeIdentity, SessionLifecycle, SharedResourceKind},
+    plan::{DefinitionPayload, PayloadUnavailable},
+};
+use culprit_mssql::request_work::memory::{
+    ExecutionGrantResourceObservation, ExecutionGrantState, RequestGrantAssociation,
+};
+use culprit_mssql_portable::reports::admission::GrantStatementRelationship;
+use culprit_protocol::{NativeReadContext, SourcePartition};
 
 fn waiter(available: Option<&str>) -> ExecutionGrantObservation {
     let mut row = observation("waiter", ExecutionGrantState::Waiting);
@@ -40,7 +47,7 @@ fn explain_resource_read(
     super::super::explain_in(
         RequestMemoryEvidence { context: &admission_context(), observations: rows },
         source,
-        crate::analysis::test_access(&crate::engine_ids::MSSQL),
+        crate::analysis::test_access(&culprit_portable_roster::engine_ids::MSSQL),
     )
 }
 
@@ -96,7 +103,7 @@ fn native_bounds_are_compared_as_exact_integers_beyond_binary64_and_without_capa
         required = "9007199254740993",
         requested = "9007199254740994"
     )));
-    assert!(report.limitations.contains(&t!("view.request_memory.limit.population")));
+    assert!(report.limitations.iter().any(|text| text.as_str() == t!("view.request_memory.limit.population")));
     row.resource_observation.as_mut().unwrap().available_kibibytes = Some("9007199254740993".into());
     let report = explain_resource_read(&[&row], None).unwrap();
     assert!(report.entries[0].explanation.contains(&t!(
@@ -159,7 +166,7 @@ fn partial_or_unknown_populations_keep_a_positive_resource_condition_and_withhol
         let report = explain_resource_read(&[&row], source.as_ref()).unwrap();
         assert!(report.entries[0].explanation.contains(&t!("view.request_memory.resource.limit")));
         assert_eq!(report.entries[0].qualified_request.as_ref(), row.request.as_ref().map(|request| &request.key));
-        assert!(report.limitations.contains(&t!("view.request_memory.limit.population")));
+        assert!(report.limitations.iter().any(|text| text.as_str() == t!("view.request_memory.limit.population")));
         let encoded = serde_json::to_string(&report).unwrap();
         assert!(!encoded.contains("SELECT payload") && !encoded.contains("9264"));
     }
@@ -186,7 +193,7 @@ fn resource_values_cannot_repair_missing_owner_statement_or_request_authority() 
         let report = super::super::explain_in(
             RequestMemoryEvidence { context: &native, observations: &rows },
             None,
-            crate::analysis::test_access(&crate::engine_ids::MSSQL),
+            crate::analysis::test_access(&culprit_portable_roster::engine_ids::MSSQL),
         )
         .unwrap();
         assert!(!report.entries[0].explanation.contains(&t!("view.request_memory.resource.limit")), "{missing}");
@@ -221,7 +228,7 @@ fn negative_mars_peers_withdraw_the_relation_only_for_their_observed_session_gen
             recycled.request.as_mut().unwrap().key.session.id = row.request.as_ref().unwrap().key.session.id.clone();
             assert_eq!(
                 explain_resource_read(&[&recycled, &row], None).unwrap_err().detail,
-                Some(crate::ErrorDetail::CollectionStopped(CollectionStop::SourceChanged)),
+                Some(culprit_model::error::ErrorDetail::CollectionStopped(CollectionStop::SourceChanged)),
                 "two generations of the same native session cannot coexist in one frame"
             );
         }
@@ -265,11 +272,11 @@ fn tenant_node_scope_and_zero_identifiers_do_not_upgrade_a_shared_resource_obser
     let report = super::super::explain_in(
         RequestMemoryEvidence { context: &native, observations: &rows },
         None,
-        crate::analysis::test_access(&crate::engine_ids::MSSQL),
+        crate::analysis::test_access(&culprit_portable_roster::engine_ids::MSSQL),
     )
     .unwrap();
     assert!(report.entries[0].qualified_request.is_some(), "original request context is preserved");
     assert!(!report.entries[0].explanation.contains(&t!("view.request_memory.resource.limit")));
-    assert!(report.limitations.contains(&t!("view.request_memory.resource.unqualified")));
+    assert!(report.limitations.iter().any(|text| text.as_str() == t!("view.request_memory.resource.unqualified")));
     assert!(row.resource_observation.is_some(), "raw values cannot acquire stronger ownership");
 }

@@ -2,7 +2,8 @@
 use super::{ClientSession, t};
 use crate::analysis::views::session_census::client_groups::sum;
 use crate::analysis::views::session_census::{field, number};
-use crate::telemetry::{ActivityObservation, MssqlIdleSessionConnection, SessionNativeContext};
+use crate::telemetry::{ActivityObservation, SessionNativeContext};
+use culprit_mssql::activity::session_context::MssqlIdleSessionConnection;
 use std::collections::BTreeSet;
 
 #[derive(PartialEq, Eq)]
@@ -33,7 +34,9 @@ impl<'a> SessionContext<'a> {
     }
 }
 
-pub(in super::super) fn fields(sessions: &[&ClientSession<'_>]) -> Vec<crate::SessionCensusField> {
+pub(in super::super) fn fields(
+    sessions: &[&ClientSession<'_>],
+) -> Vec<culprit_protocol::reports::session_census_report::SessionCensusField> {
     let physical_reads = sum(sessions, |session| session.recent.as_ref()?.physical_reads);
     let clients = sessions.iter().filter_map(|session| session.recent.as_ref()).collect::<Vec<_>>();
     let logins = clients.iter().filter_map(|context| context.login).collect::<BTreeSet<_>>();

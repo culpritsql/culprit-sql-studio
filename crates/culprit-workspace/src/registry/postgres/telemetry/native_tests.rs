@@ -1,10 +1,26 @@
 //! Full capture uses the common controller and files, not a provider-specific export path.
+
+use culprit_postgres_knowledge::retention::{
+    CleanupHorizon, RetentionCoverage, RetentionSnapshot, RetentionSourceCoverage,
+};
+
 use super::*;
 use crate::collector::capture::SourceFactory;
 use crate::collector::capture::collect_once;
 use culprit_admission::SourceGate;
-use culprit_core::ConnectionSpec;
 use culprit_core::TelemetryProvider;
+use culprit_model::{
+    error::{ErrorCode, Result},
+    error_detail::CollectionStop,
+    identity::{NativeIdentity, SharedResourceKind},
+    plan::{DefinitionPayload, PayloadUnavailable},
+    runtime_measurement::RuntimeMetricKey,
+};
+use culprit_protocol::connection::ConnectionSpec;
+use culprit_protocol::{
+    ActivityBlockingStatus, ActivityPopulation, CollectionBudget, CollectionStatus, CollectionSubject,
+    CollectionTarget, SourceShutdown,
+};
 use culprit_read::cancellation::CollectionCancellation;
 
 mod caller_context;
@@ -36,7 +52,7 @@ impl SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for Factory {
     }
 
     async fn open(&self, request: &CollectionRequest) -> Result<Box<dyn TelemetrySource>> {
-        self.0.telemetry_source(request)
+        self.0.telemetry_source(culprit_core::TelemetryRequest::Ordinary(request))
     }
 }
 
@@ -85,8 +101,8 @@ async fn native_instance_discovery_and_capture_share_identity_across_database_ro
     for record in records {
         let TelemetryRecord::Operational(sample) = record.record else { panic!() };
         let culprit_core::ObservationBody::CounterSet(counters) = sample.body else { panic!() };
-        assert_eq!(counters.scope, culprit_core::MeasurementScope::Server);
-        assert!(counters.counters.iter().all(|counter| counter.scope == culprit_core::MeasurementScope::Server));
+        assert_eq!(counters.scope, culprit_model::MeasurementScope::Server);
+        assert!(counters.counters.iter().all(|counter| counter.scope == culprit_model::MeasurementScope::Server));
         assert!(!counters.identity.qualifiers.contains_key("dbid"));
         assert!(
             !["pg_stat_database", "pg_database", "pg_stat_database_conflicts", "pg_stat_subscription_stats"]
@@ -141,7 +157,7 @@ async fn native_instance_discovery_and_capture_share_identity_across_database_ro
         .iter()
         .find(|source| source.source == culprit_postgres_knowledge::scan::SHARED_MEMORY_ALLOCATIONS)
         .unwrap();
-    assert_eq!(memory.state, culprit_core::SourceState::Unavailable);
+    assert_eq!(memory.state, culprit_model::coverage::SourceState::Unavailable);
     assert_eq!(memory.error_code, Some(ErrorCode::PermissionDenied));
     assert_eq!(memory.records, 0);
     assert!(
@@ -252,7 +268,7 @@ async fn native_streamed_statements_definitions_and_health_pass_through_common_c
             &SourceGate::default(),
             &Factory(crate::registry::postgres::PostgresBinding::new(&spec()).unwrap()),
             CollectionRequest {
-                subject: culprit_core::telemetry::CollectionSubject::Database,
+                subject: culprit_protocol::CollectionSubject::Database,
                 selection: CollectionSelection::plain_snapshot(dataset),
                 budget: CollectionBudget {
                     page_rows: 2,
@@ -323,11 +339,11 @@ async fn native_streamed_statements_definitions_and_health_pass_through_common_c
                     culprit_core::ObservationBody::CounterSet(set) => {
                         assert!(!set.counters.is_empty());
                         if dataset == SnapshotDataset::Operational {
-                            assert_eq!(set.scope, culprit_core::MeasurementScope::Database);
+                            assert_eq!(set.scope, culprit_model::MeasurementScope::Database);
                             assert!(
                                 set.counters
                                     .iter()
-                                    .all(|counter| counter.scope == culprit_core::MeasurementScope::Database)
+                                    .all(|counter| counter.scope == culprit_model::MeasurementScope::Database)
                             );
                             assert!(set.identity.qualifiers.contains_key("dbid"));
                         }
@@ -345,7 +361,7 @@ async fn native_streamed_statements_definitions_and_health_pass_through_common_c
                         panic!("native PG replication");
                     };
                     assert!(sample.is_valid());
-                    assert_eq!(sample.measurements.scope, culprit_core::MeasurementScope::Server);
+                    assert_eq!(sample.measurements.scope, culprit_model::MeasurementScope::Server);
                     assert_eq!(
                         sample.measurements.properties.get("name").map(String::as_str),
                         Some("culprit_native_slot")
@@ -359,7 +375,7 @@ async fn native_streamed_statements_definitions_and_health_pass_through_common_c
                     assert_eq!(row.source, "pg_settings");
                     assert!(row.is_valid());
                     if row.name == "work_mem" {
-                        assert_eq!(row.scope, culprit_core::MeasurementScope::Session);
+                        assert_eq!(row.scope, culprit_model::MeasurementScope::Session);
                         assert_eq!(row.native_source.as_deref(), Some("session"));
                         assert!(
                             row.value.is_none(),
@@ -399,7 +415,7 @@ async fn native_streamed_statements_definitions_and_health_pass_through_common_c
             .sources
             .iter()
             .filter(|source| source.source != RetentionCoverage::SOURCE)
-            .all(|source| source.state == culprit_core::SourceState::Empty && source.complete_scope)
+            .all(|source| source.state == culprit_model::coverage::SourceState::Empty && source.complete_scope)
     );
     let records = std::fs::read_to_string(empty_output.join(&empty.files[0].file))
         .unwrap()
@@ -428,7 +444,7 @@ async fn native_streamed_statements_definitions_and_health_pass_through_common_c
     assert!(restored.is_horizon_complete(CleanupHorizon::Catalog));
     assert!(!restored.is_horizon_complete(CleanupHorizon::SharedCatalog));
     let unsupported = CollectionRequest {
-        subject: culprit_core::telemetry::CollectionSubject::Database,
+        subject: culprit_protocol::CollectionSubject::Database,
         selection: CollectionSelection::QueryHistory {
             from: "2020-01-01T00:00:00Z".into(),
             until: "2020-01-01T01:00:00Z".into(),
@@ -436,7 +452,7 @@ async fn native_streamed_statements_definitions_and_health_pass_through_common_c
         budget: CollectionBudget::default(),
     };
     assert!(
-        provider.telemetry_source(&unsupported).is_err(),
+        provider.telemetry_source(culprit_core::TelemetryRequest::Ordinary(&unsupported)).is_err(),
         "cumulative counters cannot impersonate native intervals"
     );
 }
@@ -488,7 +504,7 @@ async fn native_activity_persists_waiting_and_idle_metadata_before_optional_live
         tokio::time::sleep(std::time::Duration::from_millis(20)).await;
     }
     let request = CollectionRequest {
-        subject: culprit_core::telemetry::CollectionSubject::Database,
+        subject: culprit_protocol::CollectionSubject::Database,
         selection: CollectionSelection::plain_activity(),
         budget: CollectionBudget { page_rows: 1, ..Default::default() },
     };
@@ -589,7 +605,7 @@ async fn native_temporary_work_matches_scan_and_capture_without_executing_applic
     let workload = culprit_postgres_provider::native_test_support::inspection::statement_workload(
         &mut &admin,
         &probe,
-        &culprit_core::SnapshotOptions { plans: 0, top_queries: 100, ..Default::default() },
+        &culprit_model::snapshot_options::SnapshotOptions { plans: 0, top_queries: 100, ..Default::default() },
     )
     .await
     .unwrap()
@@ -663,8 +679,8 @@ async fn native_temporary_work_matches_scan_and_capture_without_executing_applic
     }
     let captured = captured.expect("the existing native capture retains the same statement resource facts");
     assert_eq!(captured.temporary_work("pg_stat_statements").unwrap(), vec![work.clone()]);
-    assert_eq!(captured.scope, culprit_core::MeasurementScope::Database);
-    assert!(matches!(captured.reset, culprit_core::ResetMarker::At(_)));
+    assert_eq!(captured.scope, culprit_model::MeasurementScope::Database);
+    assert!(matches!(captured.reset, culprit_model::time::ResetMarker::At(_)));
     assert!(captured.identity.qualifiers.contains_key("userid"));
     assert!(captured.identity.qualifiers.contains_key("toplevel"));
     assert!(captured.identity.qualifiers.contains_key("stats_since"));

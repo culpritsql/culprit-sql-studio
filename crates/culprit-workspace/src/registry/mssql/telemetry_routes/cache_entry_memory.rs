@@ -1,7 +1,12 @@
 //! Composed SQL Server cache-entry-memory tests driven through the installed SQL Server binding.
+
+use culprit_mssql_portable::capture::MssqlDataset;
+
 use super::*;
 use culprit_core::facts::{EngineFact, MssqlFact};
+use culprit_model::{coverage::SourceState, error_detail::CollectionStop};
 use culprit_mssql::plan_cache::memory::CacheEntryMemoryFocus;
+use culprit_protocol::{CollectionBudget, CollectionSubject, SourceShutdown, TelemetryStream};
 use culprit_read::ReadBatch;
 
 const AT: &str = "2020-01-01T06:00:00Z";
@@ -207,17 +212,18 @@ fn request(focus: CacheEntryMemoryFocus) -> CollectionRequest {
 async fn explicit_valid_construction_is_lazy_and_absent_selectors_never_open_or_read() {
     let mut requested = request(focus().await);
     let (driver, _) = scripted::provider("fixture.invalid", 1433, None, vec![]).unwrap();
-    let mut source = MssqlBinding(driver).telemetry_source(&requested).unwrap();
+    let mut source =
+        MssqlBinding(driver).telemetry_source(culprit_core::TelemetryRequest::Ordinary(&requested)).unwrap();
     assert_eq!(source.query_count(), 0);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
     let CollectionSelection::Snapshot { target: Some(target), .. } = &mut requested.selection else { panic!() };
     let EngineFact::Mssql(MssqlFact::CacheEntryMemorySelection(focus)) = target.as_mut() else { panic!() };
     focus.statements.clear();
     let (driver, _) = scripted::provider("fixture.invalid", 1433, None, vec![]).unwrap();
-    assert!(MssqlBinding(driver).telemetry_source(&requested).is_err());
+    assert!(MssqlBinding(driver).telemetry_source(culprit_core::TelemetryRequest::Ordinary(&requested)).is_err());
     requested.selection = CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::CacheEntryMemory));
     let (driver, _) = scripted::provider("fixture.invalid", 1433, None, vec![]).unwrap();
-    assert!(MssqlBinding(driver).telemetry_source(&requested).is_err());
+    assert!(MssqlBinding(driver).telemetry_source(culprit_core::TelemetryRequest::Ordinary(&requested)).is_err());
 }
 
 #[tokio::test]

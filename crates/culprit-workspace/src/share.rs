@@ -2,16 +2,29 @@
 //! reports, plans and comparisons, and check whether fixes worked.
 
 use crate::plan_io;
-#[cfg(test)]
-use culprit_core::engine_ids;
 use culprit_core::engines::PlanView;
-use culprit_core::{Error, Plan, Result, SnapshotOptions, Verification, compare_reports, t};
+use culprit_core::{Verification, compare_reports};
+use culprit_model::{
+    error::{Error, Result},
+    snapshot_options::SnapshotOptions,
+    t,
+};
 use culprit_plans::PlanReadError;
 use culprit_plans::{CompareCatalog, CompareCatalogs, PlanDiff};
+use culprit_portable_roster::BuiltinPlan as Plan;
 
 use crate::Workspace;
 use crate::connection::SavedRoute;
-use crate::export::{self, ExportFile, ExportFormat, ExportOptions};
+use crate::export;
+use culprit_model::plan::export::{ExportFile, ExportFormat, ExportOptions};
+
+/// Reproduce the selected scan's native population and workload window.
+/// An empty finding list verifies every finding in that scan.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct VerifyOptions<'a> {
+    pub report_id: Option<&'a str>,
+    pub finding_ids: &'a [String],
+}
 
 /// Select the stored operand. The associated wire plan can check selection drift and supply redacted presentation.
 #[derive(Clone, Debug, serde::Deserialize)]
@@ -74,14 +87,14 @@ impl Workspace {
         query_id: &str,
         plan_id: Option<&str>,
     ) -> Result<SelectedPlanComparison> {
-        let execution = self.execution_service();
+        let execution = self.execution();
         let route = execution.connections.saved_route(connection)?;
         execution.connections.require_current_route(&route)?;
         let captured = route.clone();
         let report = execution.reports.background(move |reports| reports.latest_comparison_report(&captured)).await?;
         let selected = execution.select_query_plan_on(&route, report.as_ref(), query_id, plan_id).await?;
         let operand = if selected.from_report {
-            let report = report.ok_or(culprit_core::EngineRefusal::InvalidSource)?;
+            let report = report.ok_or(culprit_model::EngineRefusal::InvalidSource)?;
             let source = PlanComparisonSource {
                 connection: connection.into(),
                 report_id: report.snapshot.id.clone(),
@@ -104,7 +117,7 @@ impl Workspace {
         preserve_operands: bool,
         render: impl FnOnce([PlanView<'_>; 2], CompareCatalogs<'_>) -> Result<T>,
     ) -> Result<T> {
-        let connections = self.connection_service();
+        let connections = self.connections();
         let a_route =
             sources[0].map(|source| connections.optional_saved_route(&source.connection)).transpose()?.flatten();
         let same_alias = sources[0].zip(sources[1]).is_some_and(|(a, b)| a.connection == b.connection);
@@ -114,7 +127,7 @@ impl Workspace {
             sources[1].map(|source| connections.optional_saved_route(&source.connection)).transpose()?.flatten()
         };
         let load = |source: &PlanComparisonSource, route: Option<&SavedRoute>| {
-            self.report_service().comparison_snapshot(&source.connection, &source.report_id, route, Some(source))
+            self.reports().comparison_snapshot(&source.connection, &source.report_id, route, Some(source))
         };
         let mut first = sources[0].map(|source| load(source, a_route.as_ref())).transpose()?;
         let same_report =
@@ -157,7 +170,7 @@ impl Workspace {
         source: Option<(&PlanComparisonSource, &'a culprit_core::SnapshotDraft)>,
     ) -> Result<(PlanView<'a>, Option<CompareCatalog<'a>>)> {
         let Some((source, snapshot)) = source else { return Ok((supplied, None)) };
-        let invalid = || Error::from(culprit_core::EngineRefusal::InvalidSource);
+        let invalid = || Error::from(culprit_model::EngineRefusal::InvalidSource);
         let stored = required_comparison_plan(snapshot, source)?;
         let (stored, catalog) = self.admit_comparison_catalog(stored, snapshot)?;
         // Check consistency of the request. The stored selection, rather than equal plan contents,
@@ -296,120 +309,61 @@ impl Workspace {
     }
 
     fn require_comparison_routes(&self, operands: &[ComparisonOperand<'_>; 2]) -> Result<()> {
-        let connections = self.connection_service();
+        let connections = self.connections();
         for route in operands.iter().filter_map(ComparisonOperand::route) {
             connections.require_current_route(route)?;
         }
         Ok(())
     }
 
-    /// A finding from the latest scan as Markdown (for a PR) or a self-contained HTML page.
-    pub fn export_finding(
-        &self,
-        name: &str,
-        id: &str,
-        format: ExportFormat,
-        options: &ExportOptions,
-    ) -> Result<ExportFile> {
-        let (report, index) = self
-            .select_from_latest(name, None, |report| finding_index(report, name, id))?
-            .ok_or_else(|| not_scanned(name))?;
-        finding_export(&report, self.roster(), index, format, options)
-    }
-
-    /// Export from the exact report displayed by a client. Stable finding IDs do not select a population or window.
-    pub fn export_finding_at(
-        &self,
-        name: &str,
-        report_id: &str,
-        id: &str,
-        format: ExportFormat,
-        options: &ExportOptions,
-    ) -> Result<ExportFile> {
-        let (report, index) = self.select_from_report_at(name, report_id, |report| finding_index(report, name, id))?;
-        finding_export(&report, self.roster(), index, format, options)
-    }
-
-    /// Every finding of the latest scan.
-    pub fn export_report(&self, name: &str, format: ExportFormat, options: &ExportOptions) -> Result<ExportFile> {
-        let report = self.latest_report(name, None)?.ok_or_else(|| not_scanned(name))?;
-        let report = crate::resolve_report(&report, self.roster())?;
-        Ok(match format {
-            ExportFormat::Html => ExportFile {
-                name: "culprit-report.html".into(),
-                contents: export::report_html_in(&report, options)?,
-                format,
-            },
-            _ => ExportFile {
-                name: "culprit-report.md".into(),
-                contents: export::report_markdown_in(&report, options)?,
-                format: ExportFormat::Markdown,
-            },
-        })
-    }
-
-    /// A plan of a query from the latest scan, with the original plan text when the engine keeps it (Query Store).
+    /// Export the plan with the workload and native context of the selected saved scan.
     pub async fn export_query_plan(
         &self,
         name: &str,
-        query_id: &str,
-        plan_id: Option<&str>,
+        request: crate::QueryPlanRequest<'_>,
         format: ExportFormat,
         options: &ExportOptions,
     ) -> Result<ExportFile> {
-        self.export_selected_query_plan(name, query_id, plan_id, None, format, options).await
-    }
-
-    /// Export the plan selected from this exact report, including its native query/plan and workload context.
-    pub async fn export_query_plan_at(
-        &self,
-        name: &str,
-        report_id: &str,
-        query_id: &str,
-        plan_id: Option<&str>,
-        format: ExportFormat,
-        options: &ExportOptions,
-    ) -> Result<ExportFile> {
-        self.export_selected_query_plan(name, query_id, plan_id, Some(report_id), format, options).await
-    }
-
-    async fn export_selected_query_plan(
-        &self,
-        name: &str,
-        query_id: &str,
-        plan_id: Option<&str>,
-        report_id: Option<&str>,
-        format: ExportFormat,
-        options: &ExportOptions,
-    ) -> Result<ExportFile> {
-        let (plan, policy) = self.execution_service().query_plan_at_in(name, query_id, plan_id, report_id).await?;
-        let view = PlanView::open(&plan, policy)?;
-        let title = match plan_id {
-            Some(id) => t!("engine.share.plan_of_query_id", plan = id, query = query_id),
-            None => t!("engine.share.plan_of_query", query = query_id),
+        let plan = self.execution().query_plan(name, request).await?;
+        let title = match request.plan_id {
+            Some(id) => t!("engine.share.plan_of_query_id", plan = id, query = request.query_id),
+            None => t!("engine.share.plan_of_query", query = request.query_id),
         };
-        self.export_plan_in(view, &title, format, options)
+        self.export_plan_in(plan.view(), &title, format, options)
     }
 
-    /// Re-scan `name` with the same window as its latest scan and compare, finding by finding. `ids` empty checks every
-    /// finding the earlier scan had.
-    pub async fn verify(&self, name: &str, ids: &[String]) -> Result<Verification> {
-        let route = self.verification_route(name, None)?;
-        Box::pin(self.verify_on(&route, ids, true)).await?.0.map(|verified| verified.verification)
+    /// Re-scan and compare the selected saved report. An exact selection never falls back to the latest report.
+    pub async fn verify(&self, name: &str, options: VerifyOptions<'_>) -> Result<Verification> {
+        let (verified, _) = self.verify_for_owner(name, options).await?;
+        Ok(verified.verification)
     }
 
-    /// Re-scan and compare the exact saved report's native population and window, without a default-report fallback.
-    pub async fn verify_at(&self, name: &str, report_id: &str, ids: &[String]) -> Result<Verification> {
-        let route = self.verification_route(name, Some(report_id))?;
-        Box::pin(self.verify_observation_on(&route, Some(report_id), ids, true))
-            .await?
-            .0
-            .map(|verified| verified.verification)
+    /// Keep the identifiers issued by the selected scans, including findings that are now fixed.
+    pub async fn verify_redacted(&self, name: &str, options: VerifyOptions<'_>) -> Result<Verification> {
+        let (mut verified, route) = self.verify_for_owner(name, options).await?;
+        let masker = self.identity_masker_for_route(&route)?;
+        crate::presentation::disclosure::redact_verification(
+            &mut verified.verification,
+            Some(&verified.identities),
+            &masker,
+        );
+        self.connections().require_current_route(&route)?;
+        Ok(verified.verification)
+    }
+
+    async fn verify_for_owner(
+        &self,
+        name: &str,
+        options: VerifyOptions<'_>,
+    ) -> Result<(crate::agent::AgentVerification, SavedRoute)> {
+        let route = self.verification_route(name, options.report_id)?;
+        let (verified, successor) = Box::pin(self.verify_on(&route, options, true)).await?;
+        Ok((verified?, successor))
     }
 
     fn verification_route(&self, name: &str, report_id: Option<&str>) -> Result<crate::connection::SavedRoute> {
-        self.connection_service().saved_route(name).map_err(|error| {
-            if error.code == culprit_core::ErrorCode::NotFound {
+        self.connections().saved_route(name).map_err(|error| {
+            if error.code == culprit_model::error::ErrorCode::NotFound {
                 report_id.map_or_else(|| verify_unscanned(name), |id| crate::reporting::no_saved_report_id(name, id))
             } else {
                 error
@@ -420,31 +374,24 @@ impl Workspace {
     pub(crate) async fn verify_on(
         &self,
         route: &crate::connection::SavedRoute,
-        ids: &[String],
+        options: VerifyOptions<'_>,
         allows_original: bool,
     ) -> Result<(Result<crate::agent::AgentVerification>, crate::connection::SavedRoute)> {
-        Box::pin(self.verify_observation_on(route, None, ids, allows_original)).await
-    }
-
-    async fn verify_observation_on(
-        &self,
-        route: &crate::connection::SavedRoute,
-        report_id: Option<&str>,
-        ids: &[String],
-        allows_original: bool,
-    ) -> Result<(Result<crate::agent::AgentVerification>, crate::connection::SavedRoute)> {
-        let connections = self.connection_service();
+        let VerifyOptions { report_id, finding_ids: ids } = options;
+        let connections = self.connections();
         connections.require_current_route(route)?;
         let name = route.name.as_str();
         let selection = route.clone();
         let report_id = report_id.map(str::to_owned);
         let before = self
-            .report_service()
+            .reports()
             .background(move |reports| {
                 Ok(reports.report_on(&selection, report_id.as_deref(), None, None)?.map(Box::new))
             })
             .await?
             .ok_or_else(|| verify_unscanned(name))?;
+        // A detached baseline needs no key, but taking the fresh scan does.
+        self.identity_masker_for_route(route)?;
         let mut options = before.snapshot.options.clone().unwrap_or_else(SnapshotOptions::default);
         if let Some(population) = before.snapshot.workload.as_ref().and_then(|workload| workload.population.clone()) {
             options.workload_population = Some(population);
@@ -464,37 +411,22 @@ impl Workspace {
         };
         let verification = match observation.finish_call(result).into_result() {
             Ok(after) => {
-                let findings = before.findings.iter().chain(&after.requested.findings);
-                let masker = self.identity_masker_for_route(route).with_findings(findings.clone());
-                let masked_finding_ids: std::collections::BTreeMap<String, String> = findings
-                    .clone()
-                    .map(|finding| {
-                        (
-                            finding.id.to_string(),
-                            crate::presentation::mask::mask_finding_id_for_redaction(finding, &masker),
-                        )
+                let targets = ids.to_vec();
+                self.blocking()
+                    .run(move || {
+                        let (identities, resolved_ids) =
+                            crate::presentation::disclosure::VerificationIdentities::resolve(
+                                &before,
+                                &after.requested,
+                                &targets,
+                                allows_original,
+                            );
+                        Ok(crate::agent::AgentVerification {
+                            verification: compare_reports(&before, &after.requested, &resolved_ids),
+                            identities,
+                        })
                     })
-                    .collect();
-                let resolved_ids: Vec<String> = ids
-                    .iter()
-                    .map(|requested| {
-                        crate::presentation::mask::unique_finding_match(
-                            findings.clone(),
-                            requested,
-                            allows_original,
-                            &masker,
-                        )
-                        .map(|(_, finding)| finding.id.to_string())
-                        .unwrap_or_else(|| if allows_original { requested.clone() } else { "[unknown]".to_owned() })
-                    })
-                    .collect();
-                crate::run_blocking(move || {
-                    Ok(crate::agent::AgentVerification {
-                        verification: compare_reports(before.as_ref(), after.requested.as_ref(), &resolved_ids),
-                        masked_finding_ids,
-                    })
-                })
-                .await
+                    .await
             }
             Err(error) => Err(error),
         };
@@ -517,7 +449,7 @@ pub(crate) fn finding_index(report: crate::ReportSelection<'_>, name: &str, id: 
 
 pub(crate) fn finding_export(
     report: &culprit_core::Report,
-    roster: &culprit_core::Roster,
+    roster: &culprit_model::Roster,
     index: usize,
     format: ExportFormat,
     options: &ExportOptions,
@@ -561,7 +493,7 @@ pub(crate) fn comparison_query_missing(source: &PlanComparisonSource) -> Error {
 pub(crate) fn comparison_plan_missing(source: &PlanComparisonSource) -> Error {
     match &source.plan_id {
         Some(id) => Error::not_found(t!("engine.execution.no_stored_plan", plan = id, query = &source.query_id)),
-        None => culprit_core::EngineRefusal::InvalidSource.into(),
+        None => culprit_model::EngineRefusal::InvalidSource.into(),
     }
 }
 
@@ -605,8 +537,53 @@ fn same_comparison_body(a: &Plan, b: &Plan) -> bool {
     original(a).zip(original(b)).is_some_and(|(a, b)| a == b)
 }
 
+impl crate::Reports<'_> {
+    /// Select a stable finding ID within the requested scan before admitting any unused evidence.
+    pub fn export_finding(
+        &self,
+        name: &str,
+        target: crate::ReportTarget<'_>,
+        id: &str,
+        format: ExportFormat,
+        options: &ExportOptions,
+    ) -> Result<ExportFile> {
+        let select = |report: crate::ReportSelection<'_>| finding_index(report, name, id);
+        let (report, index) = match target {
+            crate::ReportTarget::Latest(selection) => {
+                self.select_from_latest(name, selection, select)?.ok_or_else(|| not_scanned(name))?
+            }
+            crate::ReportTarget::Exact(report_id) => self.select_at(name, report_id, select)?,
+        };
+        finding_export(&report, self.roster, index, format, options)
+    }
+
+    /// Every finding of the latest scan.
+    pub fn export_report(&self, name: &str, format: ExportFormat, options: &ExportOptions) -> Result<ExportFile> {
+        let report = self.latest(name, crate::ReportOptions::default())?.ok_or_else(|| not_scanned(name))?;
+        let report = crate::resolve_report(&report, self.roster)?;
+        Ok(match format {
+            ExportFormat::Html => ExportFile {
+                name: "culprit-report.html".into(),
+                contents: export::report_html_in(&report, options)?,
+                format,
+            },
+            _ => ExportFile {
+                name: "culprit-report.md".into(),
+                contents: export::report_markdown_in(&report, options)?,
+                format: ExportFormat::Markdown,
+            },
+        })
+    }
+}
+
 #[cfg(test)]
 mod context_tests {
+    use culprit_model::{
+        error::Error,
+        plan::export::{ExportFormat, ExportOptions},
+    };
+    use culprit_portable_roster::{BuiltinPlan as Plan, engine_ids};
+
     use super::*;
 
     #[test]
@@ -646,7 +623,7 @@ mod context_tests {
             serde_json::from_str(include_str!("../../../fixtures/mssql-demo.report.json")).unwrap();
         let connection = &report.snapshot.connection;
         crate::reports::save(&workspace.paths().reports_dir(connection), &report).unwrap();
-        let expected: Error = culprit_core::EngineRefusal::UnknownEngine { tag: "mssql".into() }.into();
+        let expected: Error = culprit_model::EngineRefusal::UnknownEngine { tag: "mssql".into() }.into();
 
         let plan = comparison_plan();
         let view = workspace.plan_view(&plan).unwrap();
@@ -670,7 +647,7 @@ mod context_tests {
                     [Some(&absent), None],
                 )
                 .unwrap_err();
-            assert_eq!(error.code, culprit_core::ErrorCode::NotFound);
+            assert_eq!(error.code, culprit_model::error::ErrorCode::NotFound);
             assert!(error.message.contains("missing-query"));
             let absent = PlanComparisonSource { plan_id: Some("missing-plan".into()), ..source.clone() };
             let error = workspace
@@ -682,23 +659,23 @@ mod context_tests {
                     [Some(&absent), None],
                 )
                 .unwrap_err();
-            assert_eq!(error.code, culprit_core::ErrorCode::NotFound);
+            assert_eq!(error.code, culprit_model::error::ErrorCode::NotFound);
             assert!(error.message.contains("missing-plan"));
         }
         let missing = PlanComparisonSource { report_id: "missing".into(), ..source };
         let error = workspace.diff_plans_in(view, "Before", view, "After", [Some(&missing), None]).unwrap_err();
-        assert_eq!(error.code, culprit_core::ErrorCode::NotFound);
+        assert_eq!(error.code, culprit_model::error::ErrorCode::NotFound);
     }
 
     #[test]
     fn comparison_statistics_are_attached_only_to_the_selected_side() {
-        culprit_core::i18n::scope("en", || {
+        culprit_model::i18n::scope("en", || {
             let dir = tempfile::tempdir().unwrap();
             let workspace =
                 Workspace::open_in(dir.path(), std::sync::Arc::new(culprit_portable_roster::builtin_roster()));
             let mut report: culprit_core::Report =
                 serde_json::from_str(include_str!("../../../fixtures/pg-demo.report.json")).unwrap();
-            report.snapshot.statistics = vec![culprit_core::model::StatisticsInfo {
+            report.snapshot.statistics = vec![culprit_model::catalog::StatisticsInfo {
                 schema: "public".into(),
                 table: "orders".into(),
                 name: "orders_status_idx".into(),
@@ -729,10 +706,8 @@ mod context_tests {
             let bad_before = workspace.plan_view(&unrelated).unwrap();
             let valid = workspace.plan_view(&before).unwrap();
             assert!(workspace.diff_plans_in(bad_before, "Before", valid, "After", [Some(&source), None]).is_err());
-            let snapshot = workspace
-                .report_service()
-                .comparison_snapshot(&source.connection, &source.report_id, None, None)
-                .unwrap();
+            let snapshot =
+                workspace.reports().comparison_snapshot(&source.connection, &source.report_id, None, None).unwrap();
             let acquired = required_comparison_plan(&snapshot, &source).unwrap();
             // The report writer omits the derived plan view. Every retained field is still present.
             let mut retained = before.clone();
@@ -771,7 +746,7 @@ mod context_tests {
 
     #[test]
     fn comparison_keeps_an_exact_report_after_alias_replacement() {
-        culprit_core::i18n::scope("en", || {
+        culprit_model::i18n::scope("en", || {
             let dir = tempfile::tempdir().unwrap();
             let workspace =
                 Workspace::open_in(dir.path(), std::sync::Arc::new(culprit_portable_roster::builtin_roster()));
@@ -779,7 +754,7 @@ mod context_tests {
                 serde_json::from_str(include_str!("../../../fixtures/pg-demo.report.json")).unwrap();
             let a = comparison_plan();
             let b = a.clone();
-            first.snapshot.statistics = vec![culprit_core::model::StatisticsInfo {
+            first.snapshot.statistics = vec![culprit_model::catalog::StatisticsInfo {
                 schema: "public".into(),
                 table: "orders".into(),
                 name: "orders_stats".into(),
@@ -830,15 +805,13 @@ mod context_tests {
                 }
             }
 
-            let snapshot = workspace
-                .report_service()
-                .comparison_snapshot(&source_a.connection, &source_a.report_id, None, None)
-                .unwrap();
+            let snapshot =
+                workspace.reports().comparison_snapshot(&source_a.connection, &source_a.report_id, None, None).unwrap();
             let checked = crate::resolve_snapshot(&snapshot, workspace.roster()).unwrap();
             let plan = comparison_row(&snapshot, &source_a).unwrap().plan.as_ref().unwrap();
             let recorded = workspace.plan_view(plan).unwrap();
             let catalog = culprit_core::analysis::plan_catalog::compare_catalog_in(recorded, checked).unwrap();
-            let expected: Error = culprit_core::EngineRefusal::InvalidSource.into();
+            let expected: Error = culprit_model::EngineRefusal::InvalidSource.into();
             let refusal = crate::plan_io::compare(
                 (recorded.wire(), "Before"),
                 (b_view.wire(), "After"),
@@ -852,7 +825,7 @@ mod context_tests {
 
     #[test]
     fn replacing_a_report_cannot_share_catalogs_across_acquired_revisions() {
-        culprit_core::i18n::scope("en", || {
+        culprit_model::i18n::scope("en", || {
             let directory = tempfile::tempdir().unwrap();
             let workspace =
                 Workspace::open_in(directory.path(), std::sync::Arc::new(culprit_portable_roster::builtin_roster()));
@@ -872,16 +845,17 @@ mod context_tests {
             let ids = [rows[0].id.clone(), rows[1].id.clone()];
             let connection = report.snapshot.connection.clone();
             workspace
-                .add_connection(crate::NewConnection {
+                .connections()
+                .add(crate::NewConnection {
                     name: connection.clone(),
                     input: "postgres://reader@reports.invalid/demo".into(),
-                    auth: Some(culprit_core::AuthKind::NONE),
+                    auth: Some(culprit_model::AuthKind::NONE),
                     ..Default::default()
                 })
                 .unwrap();
-            let route = workspace.connection_service().saved_route(&connection).unwrap();
+            let route = workspace.connections().saved_route(&connection).unwrap();
             let saved = workspace.paths().reports_dir(&route.stored.id);
-            report.snapshot.statistics = vec![culprit_core::model::StatisticsInfo {
+            report.snapshot.statistics = vec![culprit_model::catalog::StatisticsInfo {
                 schema: "public".into(),
                 table: "orders".into(),
                 name: "orders_stats".into(),
@@ -900,7 +874,7 @@ mod context_tests {
                     plan_id: None,
                 };
                 let snapshot = workspace
-                    .report_service()
+                    .reports()
                     .comparison_snapshot(&connection, &source.report_id, Some(&route), None)
                     .unwrap();
                 SelectedPlanComparison {
@@ -947,14 +921,15 @@ mod context_tests {
         let workspace =
             Workspace::open_in(directory.path(), std::sync::Arc::new(culprit_portable_roster::builtin_roster()));
         workspace
-            .add_connection(crate::NewConnection {
+            .connections()
+            .add(crate::NewConnection {
                 name: "saved".into(),
                 input: "postgres://reader@reports.invalid/demo".into(),
-                auth: Some(culprit_core::AuthKind::NONE),
+                auth: Some(culprit_model::AuthKind::NONE),
                 ..Default::default()
             })
             .unwrap();
-        let route = workspace.connection_service().saved_route("saved").unwrap();
+        let route = workspace.connections().saved_route("saved").unwrap();
         let mut report: culprit_core::Report =
             serde_json::from_str(include_str!("../../../fixtures/pg-demo.report.json")).unwrap();
         let mut foreign: culprit_core::Report =
@@ -968,8 +943,8 @@ mod context_tests {
             crate::reports::save(&workspace.paths().reports_dir(stored_id), report).unwrap();
         };
         save(&mut foreign, &route.stored.id);
-        let error = workspace.report_service().latest_comparison_report(&route).err().unwrap();
-        let expected: Error = culprit_core::EngineRefusal::InvalidSource.into();
+        let error = workspace.reports().latest_comparison_report(&route).err().unwrap();
+        let expected: Error = culprit_model::EngineRefusal::InvalidSource.into();
         assert_eq!(error.message, expected.message);
 
         save(&mut report, &route.stored.id);
@@ -979,24 +954,24 @@ mod context_tests {
         save(&mut report, &replacement.id);
         let writer = crate::store::Store::new(workspace.paths());
         crate::reporting::comparison_read_test::replace_once(move || writer.put("saved", replacement).unwrap());
-        let selected = workspace.report_service().latest_comparison_report(&route).unwrap().unwrap();
+        let selected = workspace.reports().latest_comparison_report(&route).unwrap().unwrap();
         assert_eq!(selected.snapshot.id, report.snapshot.id);
         assert_ne!(selected.snapshot.server.database, "replacement");
         let operand = SelectedPlanComparison { route, operand: SelectedOperand::Provider(Box::new(plan.clone())) };
         let pair = [ComparisonOperand::Selected(&operand), ComparisonOperand::Submitted(&plan)];
         let error = workspace.diff_comparison_operands(pair, ["Before", "After"]).unwrap_err();
-        assert_eq!(error.message, culprit_core::SessionActionTarget::changed().message);
+        assert_eq!(error.message, culprit_protocol::SessionActionTarget::changed().message);
     }
 
     #[test]
     fn redacted_comparison_keeps_both_parent_documents_without_catalog_wording() {
-        culprit_core::i18n::scope("en", || {
+        culprit_model::i18n::scope("en", || {
             let dir = tempfile::tempdir().unwrap();
             let workspace =
                 Workspace::open_in(dir.path(), std::sync::Arc::new(culprit_portable_roster::builtin_roster()));
             let mut report: culprit_core::Report =
                 serde_json::from_str(include_str!("../../../fixtures/pg-demo.report.json")).unwrap();
-            report.snapshot.statistics = vec![culprit_core::model::StatisticsInfo {
+            report.snapshot.statistics = vec![culprit_model::catalog::StatisticsInfo {
                 schema: "public".into(),
                 table: "orders".into(),
                 name: "orders_stats".into(),
@@ -1058,7 +1033,7 @@ mod context_tests {
                         )?;
                         assert!(!expected.contents.contains("Statistics on orders are stale"));
                         assert_eq!(actual.contents.as_bytes(), expected.contents.as_bytes(), "{format:?}");
-                        assert_eq!(culprit_core::telemetry::digest(actual.contents.as_bytes()), parent_digest);
+                        assert_eq!(culprit_model::plan::digest(actual.contents.as_bytes()), parent_digest);
                     }
                     Ok(())
                 })
@@ -1075,7 +1050,7 @@ mod context_tests {
 
     #[test]
     fn redacted_native_comparison_keeps_the_submitted_plan_without_original_text() {
-        culprit_core::i18n::scope("en", || {
+        culprit_model::i18n::scope("en", || {
             let directory = tempfile::tempdir().unwrap();
             let workspace =
                 Workspace::open_in(directory.path(), std::sync::Arc::new(culprit_portable_roster::builtin_roster()));
@@ -1128,11 +1103,7 @@ mod context_tests {
                             assert!(file.contents.contains("….[shop].[orders].[customer_id]"));
                             assert!(!file.contents.contains("culprit_demo"));
                         }
-                        assert_eq!(
-                            culprit_core::telemetry::digest(file.contents.as_bytes()),
-                            parent_digest,
-                            "{format:?}"
-                        );
+                        assert_eq!(culprit_model::plan::digest(file.contents.as_bytes()), parent_digest, "{format:?}");
                     }
                     Ok(())
                 })
@@ -1169,9 +1140,9 @@ mod context_tests {
         std::fs::write(&path, serde_json::to_vec(&value).unwrap()).unwrap();
         assert!(crate::reports::load(&path).is_err());
         assert!(crate::reports::load_analysis_input(&path).is_err());
-        assert!(workspace.latest_report(&report.snapshot.connection, None).is_err());
+        assert!(workspace.reports().latest(&report.snapshot.connection, Default::default()).is_err());
         let snapshot = workspace
-            .report_service()
+            .reports()
             .comparison_snapshot(&report.snapshot.connection, &report.snapshot.id, None, None)
             .unwrap();
         assert_eq!(snapshot.taken_at, report.snapshot.taken_at);
@@ -1179,13 +1150,11 @@ mod context_tests {
             serde_json::to_value(snapshot.statistics).unwrap(),
             serde_json::to_value(&report.snapshot.statistics).unwrap()
         );
-        assert!(
-            workspace.report_service().comparison_snapshot(&report.snapshot.connection, "missing", None, None).is_err()
-        );
+        assert!(workspace.reports().comparison_snapshot(&report.snapshot.connection, "missing", None, None).is_err());
         std::fs::write(&path, "not a report").unwrap();
         assert!(
             workspace
-                .report_service()
+                .reports()
                 .comparison_snapshot(&report.snapshot.connection, &report.snapshot.id, None, None)
                 .is_err()
         );
@@ -1195,6 +1164,8 @@ mod context_tests {
 
 #[cfg(test)]
 mod finding_export_tests {
+    use culprit_model::plan::export::{ExportFormat, ExportOptions};
+
     use super::*;
 
     #[test]

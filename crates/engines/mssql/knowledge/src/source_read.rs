@@ -1,10 +1,11 @@
 //! SQL Server source-question declaration and shared worker authority.
+use culprit_model::{i18n::Message, message};
 pub mod logical;
 pub mod query_compilation;
 pub mod temporary;
 use crate::dataset::MssqlDataset;
 use culprit_model::{
-    EngineId, OwnerVisitor, OwnerWalkResult, Result, SharedResourceIdentity, SharedResourceKind, locate_error, t,
+    EngineId, OwnerVisitor, OwnerWalkResult, Result, SharedResourceIdentity, SharedResourceKind, locate_error,
     waits::{WaitClass, WaitMechanism},
 };
 use culprit_protocol::{CollectionStop, CollectionTarget, NativeReadContext, SourcePartition};
@@ -13,18 +14,7 @@ use ts_rs::TS;
 
 pub const WORKER_QUEUE_SOURCE: &str = crate::read_sources::activity::WORKER_QUEUE.id;
 
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
-#[serde(rename_all = "kebab-case")]
-#[engine_owners(api = culprit_model, fixed = crate::ID)]
-pub enum MssqlQuestion {
-    CompilationHistory,
-    HyperscaleLogComponents,
-    TemporarySpaceContributors,
-    WorkerStarvation,
-    RelationalInputContext,
-    CurrentExecutionProfile,
-    OutputGrantRetention,
-}
+pub use culprit_mssql_portable::capture::MssqlQuestion;
 
 pub enum Authority {
     Logical,
@@ -43,91 +33,85 @@ pub struct QuestionDefinition {
     pub dataset: QuestionDataset,
     pub source: Option<&'static str>,
     pub needs_live_episode: bool,
-    pub prompt: Option<fn() -> String>,
+    pub prompt: Option<fn() -> Message>,
 }
 
-impl MssqlQuestion {
-    pub const ALL: &'static [Self] = &[
-        Self::CompilationHistory,
-        Self::HyperscaleLogComponents,
-        Self::TemporarySpaceContributors,
-        Self::WorkerStarvation,
-        Self::RelationalInputContext,
-        Self::CurrentExecutionProfile,
-        Self::OutputGrantRetention,
-    ];
+pub const fn definition(question: MssqlQuestion) -> QuestionDefinition {
+    use self::Authority::{Local, LocalOrShared, Logical};
+    use self::QuestionDataset::{Native, RetainedPlans};
 
-    pub const fn definition(self) -> QuestionDefinition {
-        use self::Authority::{Local, LocalOrShared, Logical};
-        use self::QuestionDataset::{Native, RetainedPlans};
+    let (order, authority, dataset, source, needs_live_episode, prompt): (_, _, _, _, _, Option<fn() -> Message>) =
+        match question {
+            MssqlQuestion::CompilationHistory => {
+                (0, Logical, Native(MssqlDataset::QueryCompilation), None, false, None)
+            }
+            MssqlQuestion::HyperscaleLogComponents => {
+                (1, Logical, Native(MssqlDataset::HyperscaleLogComponents), None, false, None)
+            }
+            MssqlQuestion::TemporarySpaceContributors => (
+                2,
+                Local,
+                Native(MssqlDataset::TaskSpace),
+                None,
+                true,
+                Some(|| message!("view.tempdb_question.question")),
+            ),
+            MssqlQuestion::WorkerStarvation => (
+                5,
+                LocalOrShared,
+                Native(MssqlDataset::WorkerStarvation),
+                Some(WORKER_QUEUE_SOURCE),
+                true,
+                Some(|| message!("view.worker_starvation.question")),
+            ),
+            MssqlQuestion::RelationalInputContext => {
+                (6, Local, RetainedPlans, None, false, Some(|| message!("view.relational_input_question.question")))
+            }
+            MssqlQuestion::CurrentExecutionProfile => (
+                7,
+                Local,
+                Native(MssqlDataset::CurrentExecutionProfile),
+                None,
+                true,
+                Some(|| message!("view.execution_profile.question")),
+            ),
+            MssqlQuestion::OutputGrantRetention => {
+                (8, Local, Native(MssqlDataset::CurrentRequestMemory), None, true, None)
+            }
+        };
+    QuestionDefinition { order, authority, dataset, source, needs_live_episode, prompt }
+}
 
-        let (order, authority, dataset, source, needs_live_episode, prompt): (_, _, _, _, _, Option<fn() -> String>) =
-            match self {
-                Self::CompilationHistory => (0, Logical, Native(MssqlDataset::QueryCompilation), None, false, None),
-                Self::HyperscaleLogComponents => {
-                    (1, Logical, Native(MssqlDataset::HyperscaleLogComponents), None, false, None)
-                }
-                Self::TemporarySpaceContributors => (
-                    2,
-                    Local,
-                    Native(MssqlDataset::TaskSpace),
-                    None,
-                    true,
-                    Some(|| t!("view.tempdb_question.question")),
-                ),
-                Self::WorkerStarvation => (
-                    5,
-                    LocalOrShared,
-                    Native(MssqlDataset::WorkerStarvation),
-                    Some(WORKER_QUEUE_SOURCE),
-                    true,
-                    Some(|| t!("view.worker_starvation.question")),
-                ),
-                Self::RelationalInputContext => {
-                    (6, Local, RetainedPlans, None, false, Some(|| t!("view.relational_input_question.question")))
-                }
-                Self::CurrentExecutionProfile => (
-                    7,
-                    Local,
-                    Native(MssqlDataset::CurrentExecutionProfile),
-                    None,
-                    true,
-                    Some(|| t!("view.execution_profile.question")),
-                ),
-                Self::OutputGrantRetention => (8, Local, Native(MssqlDataset::CurrentRequestMemory), None, true, None),
-            };
-        QuestionDefinition { order, authority, dataset, source, needs_live_episode, prompt }
+pub fn requires_native_row(question: MssqlQuestion) -> bool {
+    match question {
+        MssqlQuestion::CurrentExecutionProfile
+        | MssqlQuestion::OutputGrantRetention
+        | MssqlQuestion::WorkerStarvation => true,
+        MssqlQuestion::CompilationHistory
+        | MssqlQuestion::HyperscaleLogComponents
+        | MssqlQuestion::TemporarySpaceContributors
+        | MssqlQuestion::RelationalInputContext => false,
     }
+}
 
-    pub fn requires_native_row(self) -> bool {
-        match self {
-            Self::CurrentExecutionProfile | Self::OutputGrantRetention | Self::WorkerStarvation => true,
-            Self::CompilationHistory
-            | Self::HyperscaleLogComponents
-            | Self::TemporarySpaceContributors
-            | Self::RelationalInputContext => false,
-        }
+pub fn history_reuse(question: MssqlQuestion) -> Option<(Message, [Message; 2])> {
+    (question == MssqlQuestion::CurrentExecutionProfile).then(crate::incident_history::reused_execution_profile)
+}
+
+/// Only these observations nominate a waiting follow-up before a read has been enrolled.
+pub fn from_observed_wait(class: WaitClass, mechanism: Option<WaitMechanism>) -> Option<MssqlQuestion> {
+    match (class, mechanism) {
+        (WaitClass::Workers, None) => Some(MssqlQuestion::WorkerStarvation),
+        (WaitClass::Network, Some(WaitMechanism::ClientResultOutput)) => Some(MssqlQuestion::OutputGrantRetention),
+        _ => None,
     }
+}
 
-    pub fn history_reuse(self) -> Option<(String, [String; 2])> {
-        (self == Self::CurrentExecutionProfile).then(crate::incident_history::reused_execution_profile)
-    }
-
-    /// Only these observations nominate a waiting follow-up before a read has been enrolled.
-    pub fn from_observed_wait(class: WaitClass, mechanism: Option<WaitMechanism>) -> Option<Self> {
-        match (class, mechanism) {
-            (WaitClass::Workers, None) => Some(Self::WorkerStarvation),
-            (WaitClass::Network, Some(WaitMechanism::ClientResultOutput)) => Some(Self::OutputGrantRetention),
-            _ => None,
-        }
-    }
-
-    /// A transient read may also capture the same inputs as its retained sibling.
-    pub fn admit_before(self) -> Option<Self> {
-        match self {
-            Self::CurrentExecutionProfile => Some(Self::RelationalInputContext),
-            _ => None,
-        }
+/// A transient read may also capture the same inputs as its retained sibling.
+pub fn admit_before(question: MssqlQuestion) -> Option<MssqlQuestion> {
+    match question {
+        MssqlQuestion::CurrentExecutionProfile => Some(MssqlQuestion::RelationalInputContext),
+        _ => None,
     }
 }
 
@@ -207,18 +191,18 @@ mod tests {
 
     #[test]
     fn worker_question_and_log_component_question_keep_distinct_native_populations() {
-        let worker = MssqlQuestion::WorkerStarvation.definition();
+        let worker = definition(MssqlQuestion::WorkerStarvation);
         assert!(matches!(worker.authority, Authority::LocalOrShared));
         assert!(matches!(worker.dataset, QuestionDataset::Native(MssqlDataset::WorkerStarvation)));
         assert_eq!(worker.source, Some(WORKER_QUEUE_SOURCE));
         assert!(worker.needs_live_episode);
-        assert!(MssqlQuestion::WorkerStarvation.requires_native_row());
+        assert!(requires_native_row(MssqlQuestion::WorkerStarvation));
 
-        let components = MssqlQuestion::HyperscaleLogComponents.definition();
+        let components = definition(MssqlQuestion::HyperscaleLogComponents);
         assert!(matches!(components.authority, Authority::Logical));
         assert!(matches!(components.dataset, QuestionDataset::Native(MssqlDataset::HyperscaleLogComponents)));
         assert!(!components.needs_live_episode);
-        assert!(!MssqlQuestion::HyperscaleLogComponents.requires_native_row());
+        assert!(!requires_native_row(MssqlQuestion::HyperscaleLogComponents));
     }
 
     #[test]
@@ -227,19 +211,19 @@ mod tests {
             (WaitClass::Workers, None, MssqlQuestion::WorkerStarvation),
             (WaitClass::Network, Some(WaitMechanism::ClientResultOutput), MssqlQuestion::OutputGrantRetention),
         ] {
-            let question = MssqlQuestion::from_observed_wait(class, mechanism).unwrap();
+            let question = from_observed_wait(class, mechanism).unwrap();
             assert_eq!(question, expected);
-            assert!(question.definition().needs_live_episode);
+            assert!(definition(question).needs_live_episode);
         }
-        assert_eq!(MssqlQuestion::from_observed_wait(WaitClass::Network, None), None);
-        assert_eq!(MssqlQuestion::from_observed_wait(WaitClass::Memory, None), None);
+        assert_eq!(from_observed_wait(WaitClass::Network, None), None);
+        assert_eq!(from_observed_wait(WaitClass::Memory, None), None);
     }
 
     #[test]
     fn only_the_current_profile_has_precedence_over_the_retained_input_read() {
         for &question in MssqlQuestion::ALL {
             assert_eq!(
-                question.admit_before(),
+                admit_before(question),
                 (question == MssqlQuestion::CurrentExecutionProfile).then_some(MssqlQuestion::RelationalInputContext)
             );
         }

@@ -1,7 +1,11 @@
 //! Word the shared native evidence; no source access, runtime substitution or harmful-reuse verdict.
-use super::{CurrentExecutionProfileEvidence, ExecutionInputRows, ExecutionInputRowsUnavailable, digits, format, t};
-use crate::i18n::Message;
-use crate::plan_facts::RelationalInputKind;
+use super::digits;
+use culprit_model::i18n::Message;
+use culprit_model::plan::facts::RelationalInputKind;
+use culprit_model::{i18n::MessageValue, message};
+use culprit_mssql::request_work::execution_profile::{
+    CurrentExecutionProfileEvidence, ExecutionInputRows, ExecutionInputRowsUnavailable,
+};
 
 pub(super) fn mechanism_messages(evidence: &CurrentExecutionProfileEvidence) -> Vec<Message> {
     let mut lines = Vec::new();
@@ -11,20 +15,24 @@ pub(super) fn mechanism_messages(evidence: &CurrentExecutionProfileEvidence) -> 
             let kind = match input.qualified_kind() {
                 RelationalInputKind::TableValuedParameter => "tvp",
                 RelationalInputKind::LocalTableVariable => "local",
-                _ => "unknown",
+                _ => "other",
             };
-            lines.push(crate::message!("view.execution_profile.input.kind", node = digits(node.node_id), kind = kind));
+            lines.push(culprit_model::message!(
+                "view.execution_profile.input.kind",
+                node = digits(node.node_id),
+                kind = MessageValue::keyword(kind)
+            ));
             if let ExecutionInputRows::SerialScan { returned, estimated } = comparison {
-                lines.push(crate::message!(
+                lines.push(culprit_model::message!(
                     "view.execution_profile.input.output",
                     node = digits(node.node_id),
                     rows = digits(returned),
                     estimate = digits(estimated),
-                    comparison = if comparison.exceeds_estimate() { "above" } else { "within" }
+                    comparison = MessageValue::keyword(if comparison.exceeds_estimate() { "above" } else { "other" })
                 ));
             }
             if let Some(output) = &node.output_so_far {
-                lines.push(crate::message!(
+                lines.push(culprit_model::message!(
                     "view.execution_profile.input.output_so_far",
                     node = digits(node.node_id),
                     rows = digits(&output.returned),
@@ -39,7 +47,7 @@ pub(super) fn mechanism_messages(evidence: &CurrentExecutionProfileEvidence) -> 
             .and_then(|value| value.parse::<i64>().ok())
             .is_some_and(|value| value > 0)
         {
-            lines.push(crate::message!(
+            lines.push(culprit_model::message!(
                 "view.execution_profile.input.spill",
                 node = digits(node.node_id),
                 threads = digits(node.spill_write_pages.interpreted),
@@ -53,12 +61,14 @@ pub(super) fn mechanism_messages(evidence: &CurrentExecutionProfileEvidence) -> 
 pub(super) fn has_input(evidence: &CurrentExecutionProfileEvidence) -> bool {
     evidence.nodes.iter().any(|node| node.input_rows.is_some())
 }
-pub(super) fn limitations(evidence: &CurrentExecutionProfileEvidence) -> Vec<String> {
+pub(super) fn limitations(evidence: &CurrentExecutionProfileEvidence) -> Vec<Message> {
     if !has_input(evidence) {
         return vec![];
     }
-    let mut lines =
-        vec![t!("view.execution_profile.input.causality"), t!("view.execution_profile.input.comparison_missing")];
+    let mut lines = vec![
+        message!("view.execution_profile.input.causality"),
+        message!("view.execution_profile.input.comparison_missing"),
+    ];
     for node in &evidence.nodes {
         if let Some(ExecutionInputRows::Unavailable { reason }) = &node.input_rows {
             let reason = match reason {
@@ -67,12 +77,12 @@ pub(super) fn limitations(evidence: &CurrentExecutionProfileEvidence) -> Vec<Str
                 ExecutionInputRowsUnavailable::ParallelOrMultipleThreads => "parallel",
                 ExecutionInputRowsUnavailable::RepeatedOrUnknownScans => "repeated",
                 ExecutionInputRowsUnavailable::NativeTicksUnavailable => "ticks",
-                ExecutionInputRowsUnavailable::OutputCountsUnavailable => "counts",
+                ExecutionInputRowsUnavailable::OutputCountsUnavailable => "other",
             };
-            lines.push(t!(
+            lines.push(message!(
                 "view.execution_profile.input.denominator",
-                node = format::digits(node.node_id.to_string()),
-                reason = reason
+                node = MessageValue::Digits(node.node_id.to_string()),
+                reason = MessageValue::keyword(reason)
             ));
         }
     }

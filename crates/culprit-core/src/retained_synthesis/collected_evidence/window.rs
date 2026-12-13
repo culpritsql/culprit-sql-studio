@@ -1,18 +1,26 @@
 //! Whole compatible native intervals become one real workload through the existing preparation/rules owner.
 //! Incompatible/unknown generations, overlapping intervals and ambiguous revisions never become one total.
+
 use super::{
-    AnalysisPolicy, CollectedQueryPopulation, DeliveryProblem, EvidenceCapture, JsonSizeError, PreparedPopulation,
-    Result, RetainedAccess, Roster, catalogs, finish_population, invalid, output_size_error, populations,
-    prepare_population, validation,
+    AnalysisPolicy, DeliveryProblem, EvidenceCapture, JsonSizeError, PreparedPopulation, Result, RetainedAccess,
+    Roster, catalogs, finish_population, invalid, output_size_error, populations, prepare_population, validation,
 };
 use crate::evidence::NativeProjection;
 use crate::{
     Changes, CollectedComparisonGap, CollectedQueryWindowAnalysis, CollectedWindowComparison, CollectedWindowGap,
     CollectedWindowInput, CollectedWindowSection, CollectedWindowSupersession, MAX_COLLECTED_WINDOW_INPUT_BYTES,
-    MAX_COLLECTED_WINDOW_INPUTS, MAX_COLLECTED_WINDOW_ROWS, PlanVariant, PublishedResourceWindow, QueryStat,
-    TimelineSource, locate_error, telemetry::*,
+    MAX_COLLECTED_WINDOW_ROWS, PlanVariant, QueryStat, telemetry::*,
 };
 use culprit_evidence::original_projection::OriginalProjection;
+use culprit_model::derived_diagnosis::CollectedQueryPopulation;
+use culprit_model::{
+    derived_diagnosis::{DerivedCatalogProvenance, DerivedCatalogTime, DerivedInputRole},
+    plan::digest,
+    time::canonical_time,
+};
+use culprit_model::{locate_error, workload::TimelineSource};
+use culprit_protocol::{MAX_COLLECTED_WINDOW_INPUTS, PublishedResourceWindow};
+use culprit_protocol::{MAX_DERIVED_OUTPUT_BYTES, TelemetryStream, derived_diagnosis::DerivedInputReference};
 use std::{collections::BTreeMap, sync::Arc};
 mod comparison;
 mod merge;
@@ -21,35 +29,7 @@ const WINDOW_RULES_VERSION: &str = "native-window-2";
 
 /// No source or archive I/O. The caller authenticates every capture using its one cumulative EvidenceSession.
 /// This entry point never constructs a native capture/header or repairs a missing native identity.
-#[cfg(any(test, feature = "test-support"))]
-pub fn analyze_window(
-    captures: &[&EvidenceCapture],
-    window: &PublishedResourceWindow,
-) -> Result<CollectedQueryWindowAnalysis> {
-    analyze_window_with(captures, window, &culprit_core::analysis::Pipeline::builtin(), &|| Ok(()))
-}
-
-#[cfg(any(test, feature = "test-support"))]
-pub fn analyze_window_with(
-    captures: &[&EvidenceCapture],
-    window: &PublishedResourceWindow,
-    pipeline: &dyn crate::retained_synthesis::report_parts::ReportPartsBuilder,
-    check: &dyn Fn() -> Result<()>,
-) -> Result<CollectedQueryWindowAnalysis> {
-    analyze_window_impl(captures, window, pipeline, &culprit_portable_roster::builtin_roster(), check)
-}
-
 pub fn analyze_window_with_in(
-    captures: &[&EvidenceCapture],
-    window: &PublishedResourceWindow,
-    pipeline: &dyn crate::retained_synthesis::report_parts::ReportPartsBuilder,
-    roster: &Roster,
-    check: &dyn Fn() -> Result<()>,
-) -> Result<CollectedQueryWindowAnalysis> {
-    analyze_window_impl(captures, window, pipeline, roster, check)
-}
-
-fn analyze_window_impl(
     captures: &[&EvidenceCapture],
     window: &PublishedResourceWindow,
     pipeline: &dyn crate::retained_synthesis::report_parts::ReportPartsBuilder,
@@ -170,7 +150,7 @@ pub fn analyze_originals(
         output.gaps.push(CollectedWindowGap::NoNativeIntervals);
     }
     check()?;
-    crate::serialization::json_size(&output, MAX_DERIVED_OUTPUT_BYTES).map_err(output_size_error)?;
+    culprit_model::plan::json_size(&output, MAX_DERIVED_OUTPUT_BYTES).map_err(output_size_error)?;
     Ok(output)
 }
 struct Part<'a> {
@@ -217,7 +197,7 @@ fn section(
     let policy = AnalysisPolicy {
         analysis_key: &analysis_key,
         pipeline,
-        origin: crate::AnalysisOrigin::ArchivedTelemetry,
+        origin: culprit_model::analysis_provenance::AnalysisOrigin::ArchivedTelemetry,
         catalogs: catalog.as_ref(),
     };
     let database = validation::capture(original)?;
@@ -280,7 +260,7 @@ fn uncovered(
 mod tests;
 
 fn admit_input(value: &impl serde::Serialize, remaining: &mut usize) -> Result<()> {
-    let bytes = crate::serialization::json_size(value, *remaining).map_err(|error| match error {
+    let bytes = culprit_model::plan::json_size(value, *remaining).map_err(|error| match error {
         JsonSizeError::LimitExceeded => DeliveryProblem::Capacity.error(),
         JsonSizeError::Serialization => locate_error!(DeliveryProblem::Integrity.error()),
     })?;

@@ -1,8 +1,15 @@
 use super::super::*;
 use super::fixtures::*;
-use culprit_core::{SnapshotAcquisition, SnapshotOptions};
+use culprit_core::SnapshotAcquisition;
+use culprit_model::snapshot_options::SnapshotOptions;
+use culprit_model::{
+    CaptureIdentity, CaptureRevision, coverage::SourceState, error::ErrorCode, error_detail::CollectionStop,
+    plan::digest,
+};
 use culprit_mssql::suspect_pages;
+use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_provider::native_test_support::suspect_pages_scan;
+use culprit_protocol::{CollectionBudget, CollectionSubject, DiagnosticEvidenceRef, SourceShutdown, TelemetryStream};
 
 fn request() -> CollectionRequest {
     CollectionRequest {

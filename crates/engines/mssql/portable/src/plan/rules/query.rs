@@ -1,5 +1,9 @@
 use super::predicates::MismatchAdvice;
 use super::*;
+use culprit_model::{
+    i18n::{Message, MessageValue},
+    message,
+};
 
 pub(super) fn implicit_conversion(cx: &Cx) -> Vec<Draft> {
     let Some(evidence) = conversion_evidence(cx.plan, cx.policy) else { return Vec::new() };
@@ -24,56 +28,57 @@ pub(super) fn implicit_conversion(cx: &Cx) -> Vec<Draft> {
     if blocks_seek {
         d.floor = Severity::Medium;
         d.title = t!("insight.implicit_conversion.title.blocks_seek", named = named, column = &col);
-        d.detail = t!(
+        d.detail = message!(
             "insight.implicit_conversion.detail.blocks_seek",
-            named = named,
+            named = MessageValue::keyword(named),
             column = &col,
-            typed = typed,
+            typed = MessageValue::keyword(typed),
             target = &to,
             expression = &expression
         );
     } else if let Some(title) = effect.warning_title(&col) {
         d.cap = Severity::Low;
         d.title = title;
-        d.detail = format!(
-            "{} {}",
-            advice.summary().unwrap_or_else(|| t!(
-                "insight.implicit_conversion.detail.warning",
-                column = &col,
-                target = &to,
-                expression = &expression
-            )),
-            effect.consequence().expect("a neutral native warning retains its qualified consequence")
-        );
+        d.detail = Message::paragraph(vec![
+            advice.summary_message().unwrap_or_else(|| {
+                message!(
+                    "insight.implicit_conversion.detail.warning",
+                    column = &col,
+                    target = &to,
+                    expression = &expression
+                )
+            }),
+            effect.consequence_message().expect("a neutral native warning retains its qualified consequence"),
+        ]);
     } else if effect == ConversionEffect::Estimates {
         d.cap = Severity::Low;
         d.title = t!("insight.implicit_conversion.title.estimates", named = named, column = &col);
-        d.detail = t!(
+        d.detail = message!(
             "insight.implicit_conversion.detail.estimates",
-            named = named,
+            named = MessageValue::keyword(named),
             column = &col,
-            typed = typed,
+            typed = MessageValue::keyword(typed),
             target = &to,
             expression = &expression
         );
     } else {
         d.cap = Severity::Low;
         d.title = t!("insight.implicit_conversion.title.per_row", named = named, column = &col);
-        d.detail = t!(
+        d.detail = message!(
             "insight.implicit_conversion.detail.per_row",
-            named = named,
+            named = MessageValue::keyword(named),
             column = &col,
-            typed = typed,
+            typed = MessageValue::keyword(typed),
             target = &to,
             expression = &expression
         );
     }
-    d.fix = advice.fix(column.as_deref(), target.as_deref());
-    d.verify = advice.verification().unwrap_or_else(|| {
+    d.fix = advice.fix_message(column.as_deref(), target.as_deref());
+    d.verify = advice.verification_message().unwrap_or_else(|| {
         if blocks_seek {
-            t!("insight.implicit_conversion.verify_seek")
+            message!("insight.implicit_conversion.verify_seek")
         } else {
-            t!("insight.implicit_conversion.verify", named = named, column = &col)
+            message!("insight.implicit_conversion.verify", named = MessageValue::keyword(named), column = &col)
         }
     });
     vec![d]
@@ -105,24 +110,23 @@ pub(super) fn scalar_udf(cx: &Cx) -> Vec<Draft> {
         } else {
             t!("insight.scalar_udf.title.per_row", names = &names, n = calls, calls = format::count(calls))
         };
-        d.detail = [
+        d.detail = Message::paragraph(vec![
             if blocks_parallel {
-                t!("insight.scalar_udf.detail.per_row_serial")
+                message!("insight.scalar_udf.detail.per_row_serial")
             } else {
-                t!("insight.scalar_udf.detail.per_row")
+                message!("insight.scalar_udf.detail.per_row")
             },
             match measured {
-                Some((ms, share)) => t!(
+                Some((ms, share)) => message!(
                     "insight.scalar_udf.detail.measured",
-                    time = format::duration(ms),
-                    share = format::percent(share)
+                    time = MessageValue::Duration(ms),
+                    share = MessageValue::Percent(share)
                 ),
-                None => t!("insight.scalar_udf.detail.unmeasured"),
+                None => message!("insight.scalar_udf.detail.unmeasured"),
             },
-        ]
-        .join(" ");
-        d.fix = t!("insight.scalar_udf.fix");
-        d.verify = t!("insight.scalar_udf.verify");
+        ]);
+        d.fix = message!("insight.scalar_udf.fix");
+        d.verify = message!("insight.scalar_udf.verify");
         out.push(d);
     }
     if out.is_empty() && blocks_parallel {
@@ -131,9 +135,9 @@ pub(super) fn scalar_udf(cx: &Cx) -> Vec<Draft> {
         d.subtree = true;
         d.floor = Severity::Medium;
         d.title = t!("insight.scalar_udf.serial.title");
-        d.detail = t!("insight.scalar_udf.serial.detail");
-        d.fix = t!("insight.scalar_udf.serial.fix");
-        d.verify = t!("insight.scalar_udf.serial.verify");
+        d.detail = message!("insight.scalar_udf.serial.detail");
+        d.fix = message!("insight.scalar_udf.serial.fix");
+        d.verify = message!("insight.scalar_udf.serial.verify");
         out.push(d);
     }
     out
@@ -153,21 +157,21 @@ pub(super) fn optimizer_limits(cx: &Cx) -> Vec<Draft> {
         let (title, detail, fix) = match limit {
             OptimizationLimit::SearchBudget => (
                 t!("insight.optimizer_timeout.title"),
-                t!("insight.optimizer_timeout.detail.search_budget"),
-                t!("insight.optimizer_timeout.fix.search_budget"),
+                message!("insight.optimizer_timeout.detail.search_budget"),
+                message!("insight.optimizer_timeout.fix.search_budget"),
             ),
             OptimizationLimit::CompilerMemory => (
                 t!("insight.optimizer_timeout.title_memory"),
-                t!("insight.optimizer_timeout.detail.compiler_memory"),
-                t!("insight.optimizer_timeout.fix.compiler_memory"),
+                message!("insight.optimizer_timeout.detail.compiler_memory"),
+                message!("insight.optimizer_timeout.fix.compiler_memory"),
             ),
         };
         d.title = title;
         let mut context = vec![detail];
         context.extend(optimizer_compilation_context(facts));
-        d.detail = context.join(" ");
+        d.detail = Message::paragraph(context);
         d.fix = fix;
-        d.verify = t!("insight.optimizer_timeout.verify");
+        d.verify = message!("insight.optimizer_timeout.verify");
         out.push(d);
     }
     if cx.plan.facts().cardinality_estimator == Some(70) {
@@ -176,26 +180,26 @@ pub(super) fn optimizer_limits(cx: &Cx) -> Vec<Draft> {
         d.subtree = true;
         d.cap = Severity::Low;
         d.title = t!("insight.legacy_ce.title");
-        d.detail = t!("insight.legacy_ce.detail");
-        d.fix = t!("insight.legacy_ce.fix");
-        d.verify = t!("insight.legacy_ce.verify");
+        d.detail = message!("insight.legacy_ce.detail");
+        d.fix = message!("insight.legacy_ce.fix");
+        d.verify = message!("insight.legacy_ce.verify");
         out.push(d);
     }
     out
 }
 
-fn optimizer_compilation_context(facts: &PlanFacts) -> Vec<String> {
+fn optimizer_compilation_context(facts: &PlanFacts) -> Vec<Message> {
     let mut context = Vec::new();
     if let Some(elapsed) = facts.compile_ms.and_then(culprit_model::plan_facts::nonnegative) {
-        context.push(t!("insight.optimizer_timeout.context.elapsed", elapsed = format::duration(elapsed)));
+        context.push(message!("insight.optimizer_timeout.context.elapsed", elapsed = MessageValue::Duration(elapsed)));
     }
     if let Some(cpu) = facts.compile_cpu_ms.and_then(culprit_model::plan_facts::nonnegative) {
-        context.push(t!("insight.optimizer_timeout.context.cpu", cpu = format::duration(cpu)));
+        context.push(message!("insight.optimizer_timeout.context.cpu", cpu = MessageValue::Duration(cpu)));
     }
     if let Some(memory) = facts.compile_memory_kb.and_then(culprit_model::plan_facts::nonnegative) {
-        context.push(t!(
+        context.push(message!(
             "insight.optimizer_timeout.context.memory",
-            memory = t!("common.bytes.kib", n = format::digits(memory.to_string()))
+            memory = message!("common.bytes.kib", n = MessageValue::Digits(memory.to_string()))
         ));
     }
     context
@@ -215,15 +219,15 @@ pub(super) fn remote_query(cx: &Cx) -> Vec<Draft> {
                 let rows = n.children.first().map_or_else(|| rows_out(n), rows_out);
                 d.title =
                     t!("insight.remote_query.writes.title", n = plural_n(rows), count = rows_text(rows), op = &n.op);
-                d.detail = t!("insight.remote_query.writes.detail");
-                d.fix = t!("insight.remote_query.writes.fix");
-                d.verify = t!("insight.remote_query.writes.verify");
+                d.detail = message!("insight.remote_query.writes.detail");
+                d.fix = message!("insight.remote_query.writes.fix");
+                d.verify = message!("insight.remote_query.writes.verify");
             } else {
                 let rows = rows_out(n);
                 d.title = t!("insight.remote_query.reads.title", n = plural_n(rows), count = rows_text(rows));
-                d.detail = t!("insight.remote_query.reads.detail");
-                d.fix = t!("insight.remote_query.reads.fix");
-                d.verify = t!("insight.remote_query.reads.verify");
+                d.detail = message!("insight.remote_query.reads.detail");
+                d.fix = message!("insight.remote_query.reads.fix");
+                d.verify = message!("insight.remote_query.reads.verify");
             }
             d
         })
@@ -310,36 +314,35 @@ pub(super) fn parallelism_blocked(cx: &Cx) -> Vec<Draft> {
         _ => t!("insight.parallelism_blocked.title.reported", reason = reason),
     };
     // The plan's estimated cost and the thresholds, as whole numbers.
-    let whole = |v: f64| format::digits(format!("{v:.0}"));
+    let whole = |v: f64| MessageValue::Digits(format!("{v:.0}"));
     d.detail = match threshold {
-        Some(t) if t <= DEFAULT_THRESHOLD => t!(
+        Some(t) if t <= DEFAULT_THRESHOLD => message!(
             "insight.parallelism_blocked.detail.default_threshold",
             cost = whole(cost),
             threshold = whole(t),
             common = whole(COMMON_THRESHOLD)
         ),
-        Some(t) => t!("insight.parallelism_blocked.detail.threshold", cost = whole(cost), threshold = whole(t)),
-        None => [
-            t!("insight.parallelism_blocked.detail.cost", cost = whole(cost)),
+        Some(t) => message!("insight.parallelism_blocked.detail.threshold", cost = whole(cost), threshold = whole(t)),
+        None => Message::paragraph(vec![
+            message!("insight.parallelism_blocked.detail.cost", cost = whole(cost)),
             if cost >= COMMON_THRESHOLD {
-                t!("insight.parallelism_blocked.detail.unknown_threshold_passed")
+                message!("insight.parallelism_blocked.detail.unknown_threshold_passed")
             } else {
-                t!("insight.parallelism_blocked.detail.unknown_threshold")
+                message!("insight.parallelism_blocked.detail.unknown_threshold")
             },
-        ]
-        .join(" "),
+        ]),
     };
     d.fix = match reason {
         "MaxDOPSetToOne" => match maxdop {
-            Maxdop::Hint => t!("insight.parallelism_blocked.fix.maxdop_hint"),
-            Maxdop::Database => t!("insight.parallelism_blocked.fix.maxdop_database"),
-            Maxdop::Server => t!("insight.parallelism_blocked.fix.maxdop_server"),
-            Maxdop::Elsewhere => t!("insight.parallelism_blocked.fix.maxdop_elsewhere"),
-            Maxdop::Unknown => t!("insight.parallelism_blocked.fix.maxdop_unknown"),
+            Maxdop::Hint => message!("insight.parallelism_blocked.fix.maxdop_hint"),
+            Maxdop::Database => message!("insight.parallelism_blocked.fix.maxdop_database"),
+            Maxdop::Server => message!("insight.parallelism_blocked.fix.maxdop_server"),
+            Maxdop::Elsewhere => message!("insight.parallelism_blocked.fix.maxdop_elsewhere"),
+            Maxdop::Unknown => message!("insight.parallelism_blocked.fix.maxdop_unknown"),
         },
-        _ => t!("insight.parallelism_blocked.fix.other"),
+        _ => message!("insight.parallelism_blocked.fix.other"),
     };
-    d.verify = t!("insight.parallelism_blocked.verify");
+    d.verify = message!("insight.parallelism_blocked.verify");
     vec![d]
 }
 

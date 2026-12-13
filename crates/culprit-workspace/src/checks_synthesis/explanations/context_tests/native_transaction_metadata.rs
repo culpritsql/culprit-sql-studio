@@ -13,6 +13,11 @@
 //!    same-reset `PostgresProvider` `TransactionMetadata` points bracket real MultiXact creation -> Gold surfaces
 //!    `PostgresSlruChange::Observed` on `multixact_offset` / `multixact_member` with `view.transaction_metadata.multixact.{mechanism,action}`
 //!    and zero culprits, then resolves cleanly after actor retirement (`records == 0`).
+
+use culprit_postgres_knowledge::transaction_metadata::{
+    PostgresSlruChange, PostgresSlruKind, TransactionMetadataWait, report::TransactionMetadataReport,
+};
+
 use super::*;
 use crate::collector::{
     analytical::test_support::native_capture::{Captured, OwnedCaptures},
@@ -21,9 +26,14 @@ use crate::collector::{
 use crate::registry::postgres::PostgresBinding;
 use culprit_core::TelemetryProvider;
 use culprit_core::evidence::EvidenceCapture;
-use culprit_core::telemetry::PostgresQuestion;
+use culprit_model::{coverage::StateSourceCoverage, derived_diagnosis::DerivedAttributionStatus, error::Result, t};
+use culprit_postgres_portable::capture::PostgresQuestion;
 use culprit_postgres_provider::native_test_support::{
     self as owned, MULTIXACT_ROWS, TXMETA_OVERFLOW_APP, TXMETA_RETAINER_APP, TransactionMetadataInterventionFixture,
+};
+use culprit_protocol::{
+    CollectionBudget, CollectionStatus, CollectionSubject, DiagnosticLifecycle, SourceReadHeader, SourceShutdown,
+    TelemetryStream, collector_fleet::ActivityPolicy,
 };
 use culprit_read::cancellation::CollectionCancellation;
 use serde_json::json;
@@ -39,7 +49,7 @@ impl SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for Factory {
     }
 
     async fn open(&self, request: &CollectionRequest) -> Result<Box<dyn TelemetrySource>> {
-        self.0.telemetry_source(request)
+        self.0.telemetry_source(culprit_core::TelemetryRequest::Ordinary(request))
     }
 }
 
@@ -371,7 +381,7 @@ async fn prove(fixture: &mut TransactionMetadataInterventionFixture) {
 }
 
 async fn capture_activity(
-    spec: &culprit_core::ConnectionSpec,
+    spec: &culprit_protocol::connection::ConnectionSpec,
     captures: &mut OwnedCaptures,
     request: CollectionRequest,
     cancellation: &CollectionCancellation,
@@ -391,7 +401,7 @@ async fn capture_activity(
 }
 
 async fn read_transaction_metadata_source(
-    spec: &culprit_core::ConnectionSpec,
+    spec: &culprit_protocol::connection::ConnectionSpec,
     focus: &SourceReadFocus,
     execution: &SourceReadExecutionScope,
 ) -> (CollectionDescription, Vec<TelemetryRecord>, u32) {
@@ -404,7 +414,7 @@ async fn read_transaction_metadata_source(
         },
         budget: CollectionBudget::default(),
     };
-    let mut source = provider.telemetry_source(&request).unwrap();
+    let mut source = provider.telemetry_source(culprit_core::TelemetryRequest::Ordinary(&request)).unwrap();
     let description = source.describe().await.unwrap();
     let CollectionRead::Page { records, next_cursor: None } =
         source.read_page(TelemetryStream::OperationalSamples, None).await.unwrap()

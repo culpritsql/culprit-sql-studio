@@ -1,13 +1,20 @@
 //! Collector-owned outcomes of existing configured-route attempts. These are never native availability samples.
-pub use culprit_protocol::CollectorConnectionOutcome;
+use culprit_protocol::CollectorConnectionOutcome;
 
-use super::{
-    CaptureIdentity, CollectionDescription, CollectionStatus, CollectionStop, CollectionTarget, Deserialize,
-    DiagnosticAttemptReceipt, ObservationBounds, OutboxCaptureState, ReadConnectionOutcome, ReadConnectionPhase,
-    ReadConnectionStage, ReadConnectionUse, ReadConnectionWork, Result, Serialize, SourceContinuity, SourceObservation,
-    SourcePartition, SourceWorkState, TS, canonical_time, digest, valid_digest,
+use super::{CollectionDescription, Deserialize, Result, Serialize, SourceObservation, TS};
+use culprit_model::error::ErrorCode;
+use culprit_model::{
+    CaptureIdentity,
+    error_detail::CollectionStop,
+    plan::digest,
+    time::{ObservationBounds, SourceContinuity, canonical_time},
+    valid_digest,
 };
-use crate::ErrorCode;
+use culprit_protocol::{
+    CollectionStatus, CollectionTarget, OutboxCaptureState, ReadConnectionOutcome, ReadConnectionPhase,
+    ReadConnectionStage, ReadConnectionUse, ReadConnectionWork, SourcePartition, SourceWorkState,
+    collector_fleet::DiagnosticAttemptReceipt,
+};
 
 pub const COLLECTOR_CONNECTION_SOURCE: &str = "collector-connection-control";
 pub const MAX_CONNECTION_CONTROL_BYTES: usize = 64 * 1024;
@@ -15,7 +22,7 @@ pub const MAX_CONNECTION_CONTROL_BYTES: usize = 64 * 1024;
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub enum CollectorCaptureOutcome {
     /// The API returned a manifest; its original status is retained independently.
     Returned,
@@ -30,7 +37,7 @@ pub enum CollectorCaptureOutcome {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub struct CollectorConnectionNativeLink {
     pub resource_id: String,
     pub source_scope_id: String,
@@ -60,7 +67,7 @@ impl CollectorConnectionNativeLink {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub struct CollectorConnectionDescription {
     pub attempt: CaptureIdentity,
     /// Hash of the exact frozen collector control row, not a native source/body receipt.
@@ -88,7 +95,7 @@ impl CollectorConnectionDescription {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub enum CollectorConnectionOriginalEvidence {
     NoNativeEvidence,
     MayContainNativeEvidence,
@@ -98,7 +105,7 @@ pub enum CollectorConnectionOriginalEvidence {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub struct CollectorConnectionObservation {
     /// Original allocated attempt. A missing digest explicitly means no terminal native manifest was sealed.
     pub original: DiagnosticAttemptReceipt,
@@ -147,9 +154,9 @@ impl CollectorConnectionObservation {
     }
     pub fn snapshot_sha256(&self) -> Result<String> {
         if !self.is_valid() {
-            return Err(crate::locate_error!(invalid()));
+            return Err(culprit_model::locate_error!(invalid()));
         }
-        Ok(digest(&serde_json::to_vec(self).map_err(|_| crate::locate_error!(invalid()))?))
+        Ok(digest(&serde_json::to_vec(self).map_err(|_| culprit_model::locate_error!(invalid()))?))
     }
     pub fn fits_source(&self, source: &CollectionDescription) -> bool {
         matches!(&source.observation, SourceObservation::CollectorConnection(header)
@@ -198,7 +205,7 @@ impl CollectorConnectionObservation {
             })
     }
 }
-fn invalid() -> crate::Error {
+fn invalid() -> culprit_model::error::Error {
     CollectionStop::InvalidPage.error()
 }
 

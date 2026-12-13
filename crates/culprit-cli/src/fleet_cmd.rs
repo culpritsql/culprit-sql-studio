@@ -3,7 +3,10 @@ use crate::{
     output::{Format, Out},
 };
 use clap::Args;
-use culprit_core::{Error, Result, telemetry::*};
+use culprit_core::telemetry::*;
+use culprit_model::error::{Error, Result};
+use culprit_model::error_detail::CollectionStop;
+use culprit_protocol::{CollectionStatus, FleetCollectionEvent, FleetWork};
 use culprit_read::cancellation::CollectionCancellation;
 use culprit_workspace::Workspace;
 use culprit_workspace::collector::fleet::FleetJournal;
@@ -17,21 +20,21 @@ use std::{
 const MAX_INVENTORY_BYTES: u64 = 16 * 1024 * 1024;
 #[derive(Args)]
 pub(crate) struct FleetArgs {
-    #[arg(long,help=culprit_core::t!("fleet.cli.inventory"))]
+    #[arg(long,help=culprit_model::t!("fleet.cli.inventory"))]
     inventory: PathBuf,
-    #[arg(long,help=culprit_core::t!("fleet.cli.shard"))]
+    #[arg(long,help=culprit_model::t!("fleet.cli.shard"))]
     shard: String,
-    #[arg(long,help=culprit_core::t!("fleet.cli.state"))]
+    #[arg(long,help=culprit_model::t!("fleet.cli.state"))]
     state: PathBuf,
-    #[arg(long,help=culprit_core::t!("outbox.cli.destination"))]
+    #[arg(long,help=culprit_model::t!("outbox.cli.destination"))]
     outbox: PathBuf,
-    #[arg(long,value_parser=clap::value_parser!(u32).range(1..),help=culprit_core::t!("fleet.cli.limit"))]
+    #[arg(long,value_parser=clap::value_parser!(u32).range(1..),help=culprit_model::t!("fleet.cli.limit"))]
     max_work: Option<u32>,
     #[command(flatten)]
     pub(crate) identity: AzureIdentityArgs,
 }
 pub(crate) async fn run(ws: &Workspace, args: FleetArgs, out: &Out) -> Result<u8> {
-    let inventory = read_inventory(&args.inventory).await?;
+    let inventory = read_inventory(ws.blocking(), &args.inventory).await?;
     inventory.validate(&args.shard)?;
     let journal = FleetJournal::open(&args.state, &inventory, &args.shard).await?;
     let mut outbox = Outbox::open(ws.shared_roster(), &args.outbox)?;
@@ -48,27 +51,29 @@ pub(crate) async fn run(ws: &Workspace, args: FleetArgs, out: &Out) -> Result<u8
     .await?;
     Ok(if summary.incomplete > 0 { 2 } else { 0 })
 }
-async fn read_inventory(path: &Path) -> Result<FleetInventory> {
+async fn read_inventory(blocking: &culprit_workspace::BlockingPool, path: &Path) -> Result<FleetInventory> {
     let path = path.to_path_buf();
-    let bytes = culprit_workspace::run_blocking(move || {
-        culprit_admission::durable_fs::read_regular_bounded(&path, MAX_INVENTORY_BYTES).map_err(|_| invalid_inventory())
-    })
-    .await?;
+    let bytes = blocking
+        .run(move || {
+            culprit_admission::durable_fs::read_regular_bounded(&path, MAX_INVENTORY_BYTES)
+                .map_err(|_| invalid_inventory())
+        })
+        .await?;
     serde_json::from_slice(&bytes).map_err(|_| invalid_inventory())
 }
 fn invalid_inventory() -> Error {
-    Error::invalid(culprit_core::t!("fleet.invalid_inventory"))
+    Error::invalid(culprit_model::t!("fleet.invalid_inventory"))
 }
 pub(crate) fn print(event: &FleetCollectionEvent, out: &Out) -> Result<()> {
     let line = event_line(event, out.format())?;
     writeln!(std::io::stdout().lock(), "{line}")
-        .map_err(|_| Error::internal(culprit_core::t!("activity.cli.output_failed")))
+        .map_err(|_| Error::internal(culprit_model::t!("activity.cli.output_failed")))
 }
 
 fn event_line(event: &FleetCollectionEvent, format: Format) -> Result<String> {
     if format == Format::Json {
         return serde_json::to_string(event)
-            .map_err(|_| Error::internal(culprit_core::t!("collection.manifest_failed")));
+            .map_err(|_| Error::internal(culprit_model::t!("collection.manifest_failed")));
     }
     let mut line = description(event);
     for diagnostic in crate::output::diagnostic_lines(event.diagnostic.as_ref()) {
@@ -83,35 +88,41 @@ fn description(event: &FleetCollectionEvent) -> String {
         match event.work {
             FleetWork::Capture => {
                 let state = match event.native_coverage {
-                    Some(culprit_core::SourceState::Partial) => Some("partial"),
-                    Some(culprit_core::SourceState::Unavailable) => Some("unavailable"),
-                    Some(culprit_core::SourceState::NotApplicable) => Some("not-applicable"),
-                    Some(culprit_core::SourceState::Collected | culprit_core::SourceState::Empty) | None => None,
+                    Some(culprit_model::coverage::SourceState::Partial) => Some("partial"),
+                    Some(culprit_model::coverage::SourceState::Unavailable) => Some("unavailable"),
+                    Some(culprit_model::coverage::SourceState::NotApplicable) => Some("not-applicable"),
+                    Some(
+                        culprit_model::coverage::SourceState::Collected | culprit_model::coverage::SourceState::Empty,
+                    )
+                    | None => None,
                 };
                 if let Some(state) = state {
-                    return culprit_core::t!(
+                    return culprit_model::t!(
                         "fleet.cli.native_coverage",
                         connection = &event.connection,
                         schedule = &event.schedule,
                         state = state
                     );
                 }
-                culprit_core::t!("fleet.cli.complete", connection = &event.connection, schedule = &event.schedule)
+                culprit_model::t!("fleet.cli.complete", connection = &event.connection, schedule = &event.schedule)
             }
             FleetWork::DiscoverIntervals => {
-                culprit_core::t!("fleet.cli.discovered", connection = &event.connection, schedule = &event.schedule)
+                culprit_model::t!("fleet.cli.discovered", connection = &event.connection, schedule = &event.schedule)
             }
             FleetWork::SkipCommitted => {
-                culprit_core::t!("fleet.cli.skipped", connection = &event.connection, schedule = &event.schedule)
+                culprit_model::t!("fleet.cli.skipped", connection = &event.connection, schedule = &event.schedule)
             }
         }
     } else {
-        culprit_core::t!("fleet.cli.incomplete", connection = &event.connection, schedule = &event.schedule)
+        culprit_model::t!("fleet.cli.incomplete", connection = &event.connection, schedule = &event.schedule)
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use culprit_model::error_detail::CollectionStop;
+    use culprit_protocol::{CollectionStatus, FleetCollectionEvent, FleetWork};
+
     use super::*;
     use clap::Parser;
     #[test]
@@ -142,7 +153,7 @@ mod tests {
     #[test]
     fn rejected_capture_adds_its_rule_to_the_fleet_event() {
         let failure =
-            culprit_core::locate_error!(CollectionStop::InvalidPage.error(), "fleet.capture.manifest_matches_request");
+            culprit_model::locate_error!(CollectionStop::InvalidPage.error(), "fleet.capture.manifest_matches_request");
         let mut event = FleetCollectionEvent {
             target: "database".into(),
             connection: "shop".into(),
@@ -185,9 +196,9 @@ mod tests {
         };
         let complete = description(&event);
         for state in [
-            culprit_core::SourceState::Partial,
-            culprit_core::SourceState::Unavailable,
-            culprit_core::SourceState::NotApplicable,
+            culprit_model::coverage::SourceState::Partial,
+            culprit_model::coverage::SourceState::Unavailable,
+            culprit_model::coverage::SourceState::NotApplicable,
         ] {
             event.native_coverage = Some(state);
             let text = description(&event);
@@ -197,7 +208,7 @@ mod tests {
             assert_eq!(json["native_coverage"], serde_json::to_value(state).unwrap());
             assert_eq!(event.status, CollectionStatus::Complete);
         }
-        event.native_coverage = Some(culprit_core::SourceState::Empty);
+        event.native_coverage = Some(culprit_model::coverage::SourceState::Empty);
         assert_eq!(description(&event), complete);
     }
 }

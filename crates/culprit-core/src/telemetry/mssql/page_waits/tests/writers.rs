@@ -2,22 +2,34 @@ use super::{
     MappedPageTarget, PageTargetScope, PageWaitRelation, PageWaitRequestState, PageWaitTargetKind, SOURCE,
     WaitResourceKind, observation,
 };
-use crate::telemetry::MssqlDataset;
 use crate::telemetry::{
-    ActivityFrameEvidence, ActivityRequestFocus, ActivitySessionContext, ActivityWaitFocus, ActivityWaitOwner,
-    DefinitionPayload, ExportedRecord, PayloadUnavailable, SessionLifecycle, SourceObservation,
-    StateSnapshotDescription, TelemetryRecord, UnknownWaitOwner, digest,
+    ActivityFrameEvidence, ActivityRequestFocus, ActivitySessionContext, ActivityWaitFocus, ExportedRecord,
+    SourceObservation, StateSnapshotDescription, TelemetryRecord,
 };
 use crate::telemetry::{
-    CollectionDescription, MAX_PAGE_WAIT_WRITE_ACCESSES, MssqlPageTaskWait, MssqlPageWriteAccess,
-    MssqlPageWritePlanProof, PageWaitWriterCandidate, PageWaitWriterFocus, PageWaitWriterObservation,
-    PageWaitWriterRequest, PageWriteOperation, PageWriterRelation, PageWriterTargetState, SnapshotDataset,
+    CollectionDescription, PageWaitWriterCandidate, PageWaitWriterFocus, PageWaitWriterObservation,
+    PageWaitWriterRequest, SnapshotDataset,
 };
 use culprit_model::SharedResourceKind;
 use culprit_model::{
     CaptureIdentity, CaptureRevision, NativeIdentity, SharedResourceIdentity, SourceContinuity, StateSourceCoverage,
 };
+use culprit_model::{
+    identity::SessionLifecycle,
+    plan::{DefinitionPayload, PayloadUnavailable, digest},
+};
+use culprit_mssql::request_work::page_waits::MappedPageIdentity;
+use culprit_mssql::request_work::page_waits::PageScopeAdmission;
+use culprit_mssql::request_work::page_waits::{
+    MssqlPageTaskWait,
+    writers::{
+        MAX_PAGE_WAIT_WRITE_ACCESSES, MssqlPageWriteAccess, MssqlPageWritePlanProof, PageWriteOperation,
+        PageWriterRelation, PageWriterTargetState,
+    },
+};
+use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::NativeReadContext;
+use culprit_protocol::{ActivityWaitOwner, UnknownWaitOwner};
 use culprit_protocol::{
     CollectionTarget, DiagnosticEvidenceRef, NativeRecordIdentity, REPRESENTATION_VERSION, SourcePartition,
     TelemetryStream, batch_id,
@@ -30,7 +42,7 @@ pub(in crate::telemetry::mssql::page_waits) fn shared_target(
     until: &str,
 ) -> MappedPageTarget {
     let resource = SharedResourceIdentity {
-        engine: crate::engine_ids::MSSQL,
+        engine: culprit_portable_roster::engine_ids::MSSQL,
         kind: SharedResourceKind::Instance,
         namespace: NativeIdentity::new("private-unrelated-shared-machine"),
         native: NativeIdentity::new("private-unrelated-shared-instance"),
@@ -78,8 +90,8 @@ fn reference(key: NativeRecordIdentity, stream: TelemetryStream, ordinal: u32) -
 
 pub(in crate::telemetry::mssql::page_waits) fn fixture()
 -> (PageWaitWriterFocus, NativeReadContext, PageWaitWriterObservation) {
-    let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MSSQL]).unwrap();
-    let mssql = crate::test_support::engine(&roster, &crate::engine_ids::MSSQL);
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
+    let mssql = crate::test_support::engine(&roster, &culprit_portable_roster::engine_ids::MSSQL);
     let mut page = observation();
     let target = page.target.as_mut().unwrap();
     let object = target.object.as_mut().unwrap();
@@ -95,7 +107,7 @@ pub(in crate::telemetry::mssql::page_waits) fn fixture()
         reference(NativeRecordIdentity::Activity(page.request.key.clone()), TelemetryStream::ActivityObservations, 0);
     let partition = SourcePartition::InstanceLocal {
         member: Some(SharedResourceIdentity {
-            engine: crate::engine_ids::MSSQL,
+            engine: culprit_portable_roster::engine_ids::MSSQL,
             kind: SharedResourceKind::Instance,
             namespace: NativeIdentity::new("native-machine"),
             native: NativeIdentity::new("native-member"),
@@ -105,8 +117,14 @@ pub(in crate::telemetry::mssql::page_waits) fn fixture()
     let waiter = ActivityWaitFocus {
         participant: ActivityRequestFocus {
             parent: parent.clone(),
-            target: crate::DatabaseIdentity::server(crate::engine_ids::MSSQL, "sample", "fixture.invalid", 1433, None)
-                .into(),
+            target: culprit_model::identity::DatabaseIdentity::server(
+                culprit_portable_roster::engine_ids::MSSQL,
+                "sample",
+                "fixture.invalid",
+                1433,
+                None,
+            )
+            .into(),
             partition: partition.clone(),
             database_writable: Some(true),
             source: crate::source_id::SESSIONS.into(),
@@ -121,7 +139,7 @@ pub(in crate::telemetry::mssql::page_waits) fn fixture()
     request.key.session.id = "43".into();
     request.wait = None;
     request.statement =
-        crate::telemetry::DefinitionPayload::sql_with_grammar("INSERT INTO dbo.orders VALUES (1)", mssql.grammar());
+        culprit_model::plan::DefinitionPayload::sql_with_grammar("INSERT INTO dbo.orders VALUES (1)", mssql.grammar());
     request.command = Some("INSERT".into());
     let candidate = PageWaitWriterRequest {
         parent: reference(
@@ -247,7 +265,7 @@ fn writer_session_authority_requires_both_waiter_and_every_candidate_generation(
 
 #[test]
 fn writer_scope_request_and_native_binding_tampering_cannot_borrow_original_authority() {
-    let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MSSQL]).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
     let (focus, context, row) = fixture();
     let bytes = serde_json::to_vec(&row).unwrap();
     let row: PageWaitWriterObservation = serde_json::from_slice(&bytes).unwrap();
@@ -268,9 +286,14 @@ fn writer_scope_request_and_native_binding_tampering_cannot_borrow_original_auth
             }
             "role" => changed.database_writable = Some(false),
             _ => {
-                changed.target =
-                    crate::DatabaseIdentity::server(crate::engine_ids::MSSQL, "other", "fixture.invalid", 1433, None)
-                        .into()
+                changed.target = culprit_model::identity::DatabaseIdentity::server(
+                    culprit_portable_roster::engine_ids::MSSQL,
+                    "other",
+                    "fixture.invalid",
+                    1433,
+                    None,
+                )
+                .into()
             }
         }
         assert!(!focus.accepts_observation(&changed, &row), "{field}");
@@ -294,7 +317,7 @@ fn writer_scope_request_and_native_binding_tampering_cannot_borrow_original_auth
             "payload" => {
                 changed.candidates[0].plan = crate::telemetry::plan_in(
                     "<other/>",
-                    crate::test_support::engine(&roster, &crate::engine_ids::MSSQL).plan_policy(),
+                    crate::test_support::engine(&roster, &culprit_portable_roster::engine_ids::MSSQL).plan_policy(),
                 )
             }
             "target" => changed

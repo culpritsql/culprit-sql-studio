@@ -4,7 +4,7 @@
 
 use std::path::{Path, PathBuf};
 
-use culprit_core::{Environment, SnapshotOptions, WorkloadKind};
+use culprit_model::{Environment, WorkloadKind, snapshot_options::SnapshotOptions};
 use culprit_workspace::{NewConnection, Workspace};
 
 /// A fresh folder with a small application database and the Rails log beside it.
@@ -38,12 +38,16 @@ fn app_folder(name: &str) -> PathBuf {
 
 fn database_file_input(path: &Path) -> String {
     let roster = culprit_portable_roster::builtin_roster();
-    let engine = roster.require(&culprit_core::engine_ids::SQLITE).unwrap();
+    let engine = roster.require(&culprit_portable_roster::engine_ids::SQLITE).unwrap();
     engine.spec().connection.connect.file.unwrap().input(&path.to_string_lossy())
 }
 
-fn add_file(ws: &Workspace, name: &str, path: &Path) -> culprit_core::Result<culprit_workspace::ConnectionInfo> {
-    ws.add_connection(NewConnection {
+fn add_file(
+    ws: &Workspace,
+    name: &str,
+    path: &Path,
+) -> culprit_model::error::Result<culprit_workspace::ConnectionInfo> {
+    ws.connections().add(NewConnection {
         security: None,
         name: name.into(),
         input: database_file_input(path).into(),
@@ -78,15 +82,18 @@ async fn table_previews_filter_and_order_a_million_rows_without_loading_the_tabl
     )
     .unwrap();
     add_file(&ws, "large", &dir.join("app.db")).unwrap();
-    let options = culprit_core::TablePreviewOptions {
+    let options = culprit_model::sql::TablePreviewOptions {
         schema: "main".into(),
         table: "large".into(),
         filter: Some("bucket = 7".into()),
-        order: Some(culprit_core::ColumnSort { column: "id".into(), direction: culprit_core::SortDirection::Desc }),
+        order: Some(culprit_model::sql::ColumnSort {
+            column: "id".into(),
+            direction: culprit_model::sql::SortDirection::Desc,
+        }),
         limit: 100,
     };
     for _ in 0..3 {
-        let preview = ws.preview_table("large", &options).await.unwrap();
+        let preview = ws.execution().preview_table("large", &options).await.unwrap();
         assert_eq!(preview.result.rows.len(), 100);
         assert_eq!(preview.result.rows[0][0], serde_json::json!(999_997));
         assert!(serde_json::to_vec(&preview.result).unwrap().len() < 64 * 1024);
@@ -123,7 +130,7 @@ async fn a_virtual_tables_logged_statements_belong_to_the_database() {
     )
     .unwrap();
     add_file(&ws, "app", &dir.join("app.db")).unwrap();
-    ws.set_query_log("app", Some(&log)).unwrap();
+    ws.connections().set_query_log("app", Some(&log)).unwrap();
     let report = crate::observed::run(&ws, culprit_core::ProviderReadKind::Scan, async |operation| {
         ws.scan("app", &SnapshotOptions::default(), operation).await
     })
@@ -136,7 +143,7 @@ async fn a_virtual_tables_logged_statements_belong_to_the_database() {
     assert!(report.snapshot.tables.iter().any(|t| t.name == "search" && t.is_virtual()));
     assert!(!report.snapshot.tables.iter().any(|t| t.name == "search_data"));
     assert!(!report.snapshot.notes.iter().any(|n| n.message.text().contains("log is shared with another database")));
-    let catalog = ws.catalog("app").await.unwrap();
+    let catalog = ws.execution().catalog("app").await.unwrap();
     let search = catalog.tables.iter().find(|t| t.name == "search").unwrap();
     assert_eq!(search.columns.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(), ["title"]);
     assert!(!catalog.tables.iter().any(|t| t.name == "search_data"));
@@ -161,7 +168,7 @@ fn a_chosen_database_file_is_a_sqlite_connection_whatever_its_name() {
     .unwrap();
     for (name, file) in [("app", "app.db"), ("renamed", "data.bin")] {
         let info = add_file(&ws, name, &dir.join(file)).expect("added");
-        assert_eq!(info.engine, culprit_core::engine_ids::SQLITE, "{name}");
+        assert_eq!(info.engine, culprit_portable_roster::engine_ids::SQLITE, "{name}");
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -180,17 +187,17 @@ async fn a_chosen_query_log_is_checked_kept_and_read_by_the_scan() {
     let info = add_file(&ws, "app", &dir.join("app.db")).expect("added");
     // The picker starts beside the database file, or beside the log once there is one.
     assert_eq!(
-        Workspace::query_log_folder(&info).map(|p| p.canonicalize().unwrap()),
+        culprit_workspace::Connections::query_log_folder(&info).map(|p| p.canonicalize().unwrap()),
         Some(dir.canonicalize().unwrap())
     );
 
-    let refused = ws.set_query_log("app", Some(&dir.join("notes.txt"))).expect_err("not a log");
+    let refused = ws.connections().set_query_log("app", Some(&dir.join("notes.txt"))).expect_err("not a log");
     assert!(!refused.message.is_empty());
-    let info = ws.set_query_log("app", Some(&dir.join("development.log"))).expect("kept");
+    let info = ws.connections().set_query_log("app", Some(&dir.join("development.log"))).expect("kept");
     let kept = info.query_log.clone().expect("a log");
     assert!(kept.ends_with("development.log") && Path::new(&kept).is_absolute(), "{kept}");
     assert_eq!(
-        Workspace::query_log_folder(&info).map(|p| p.canonicalize().unwrap()),
+        culprit_workspace::Connections::query_log_folder(&info).map(|p| p.canonicalize().unwrap()),
         Some(dir.canonicalize().unwrap())
     );
 
@@ -203,7 +210,7 @@ async fn a_chosen_query_log_is_checked_kept_and_read_by_the_scan() {
     assert_eq!(w.kind(), Some(WorkloadKind::QueryLog));
     assert!(w.queries.iter().any(|q| q.text.contains("\"orders\"")), "{:?}", w.queries);
 
-    let info = ws.set_query_log("app", None).expect("removed");
+    let info = ws.connections().set_query_log("app", None).expect("removed");
     assert_eq!(info.query_log, None);
     let report = crate::observed::run(&ws, culprit_core::ProviderReadKind::Scan, async |operation| {
         ws.scan("app", &SnapshotOptions::default(), operation).await

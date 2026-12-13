@@ -1,6 +1,8 @@
 use super::*;
 use crate::collector::diagnostics::planning::{declared_issue, rebuild_revisions, source_read};
 use culprit_model::locate_error;
+use culprit_model::{error_detail::CollectionStop, plan::digest};
+use culprit_protocol::DiagnosticAnalysisStatus;
 use culprit_protocol::PageInvestigation;
 
 pub(in crate::collector::diagnostics) fn qualify(

@@ -1,11 +1,20 @@
 //! Owned SQL Server Agent history and metadata read back from the installed fixture capture.
+
+use culprit_mssql::agent_jobs::{
+    CONTEXT as MSSQL_AGENT_CONTEXT_SOURCE, HISTORY as MSSQL_AGENT_HISTORY_SOURCE, MssqlAgentMetadataRecheck,
+    MssqlAgentVisibility,
+};
+
 use super::{OwnedCaptures, shutdown_state};
 use crate::collector::outbox::CompletedSnapshot;
-use culprit_core::{Error, Result, telemetry::*};
+use culprit_core::telemetry::*;
+use culprit_model::error::{Error, Result};
+use culprit_model::error_detail::CollectionStop;
 use culprit_mssql::row::invalid_data;
 use culprit_mssql_provider::native_test_support::{
     AgentJob, OwnedSourceFixture, finish_case, receipt_directory, save_cost_receipt,
 };
+use culprit_protocol::{CollectionBudget, CollectionSubject, CollectionTarget, SourcePartition, SourceShutdown};
 use culprit_read::cancellation::CollectionCancellation;
 use futures_util::FutureExt;
 use serde_json::json;
@@ -153,7 +162,11 @@ async fn capture_original(
     let fact = culprit_core::facts::EngineFact::jobs_from_source(&original.description, original.observations, true)?;
     let roster = culprit_portable_roster::builtin_roster();
     let owner = roster.require(&fact.engine())?;
-    let report = culprit_core::analysis::jobs::explain(&fact, culprit_core::EngineAccess::admitted(owner), &roster)?;
+    let report = culprit_core::analysis::jobs::explain(
+        &fact,
+        culprit_model::engine_access::EngineAccess::admitted(owner),
+        &roster,
+    )?;
     let culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::AgentJobs { snapshot: read, .. }) = fact
     else {
         return Err(invalid_data());

@@ -1,4 +1,4 @@
-use culprit_core::evidence::test_support::focused_request_memory_evidence_with_peers;
+use crate::capture_fixtures::investigations::memory::focused_request_memory_evidence_with_peers;
 use culprit_core::telemetry::*;
 
 #[test]

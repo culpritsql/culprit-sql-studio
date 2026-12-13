@@ -1,14 +1,19 @@
 //! Real local capture/restore conformance retains the original Collector owner.
+
 use crate::collector::capture::SourceFactory;
 use crate::collector::capture::collect;
 use crate::collector::delivery::file_store::FileRecoveryStore;
 use crate::collector::delivery::recovery::stage_and_commit;
 use crate::collector::outbox::Outbox;
+use crate::fixture_admission::Recovery;
 use async_trait::async_trait;
-use culprit_core::evidence::test_support::Recovery;
 use culprit_core::telemetry::*;
 use culprit_evidence::delivery::contract::Contract;
 use culprit_model::Result;
+use culprit_protocol::{
+    CollectionBudget, CollectionStatus, CollectionSubject, CollectionTarget, OutboxLimits, SourceShutdown,
+    TelemetryStream,
+};
 use culprit_read::cancellation::CollectionCancellation;
 use std::collections::BTreeMap;
 use std::sync::{

@@ -16,7 +16,7 @@ use crate::{
     PlanTemporaryTableUse, Severity, SqlIdent, Unit, UtcInstant,
 };
 
-pub fn write_typescript(directory: &Path) -> Result<(), ExportError> {
+fn write_typescript(directory: &Path) -> Result<(), ExportError> {
     let config = Config::from_env().with_out_dir(directory);
     crate::runtime_measurement::RuntimeMeasurement::<()>::export(&config)?;
     crate::runtime_measurement::NativeDefinitionReference::export(&config)?;
@@ -97,6 +97,15 @@ pub fn write_typescript(directory: &Path) -> Result<(), ExportError> {
     crate::FindingId::export(&config)?;
     crate::MetricKey::export(&config)?;
     crate::SourceId::export(&config)?;
+    crate::Error::export(&config)?;
+    crate::ErrorCode::export(&config)?;
+    crate::ErrorDetail::export(&config)?;
+    crate::error::NamedRule::export(&config)?;
+    crate::error_detail::StatementProblem::export(&config)?;
+    crate::error_detail::LexError::export(&config)?;
+    crate::error_detail::OutboxProblem::export(&config)?;
+    crate::error_detail::DeliveryProblem::export(&config)?;
+    crate::error_detail::CollectionStop::export(&config)?;
     crate::StoreKind::export(&config)?;
     crate::Comparison::export(&config)?;
     crate::ComparisonReason::export(&config)?;
@@ -171,6 +180,7 @@ pub fn write_typescript(directory: &Path) -> Result<(), ExportError> {
     crate::error::IoFailure::export(&config)?;
     crate::error::StorageCode::export(&config)?;
     crate::LocalizedText::export(&config)?;
+    crate::i18n::ReportText::export(&config)?;
     crate::GenericSection::export(&config)?;
     crate::RetainedFailureExplanation::export(&config)?;
     crate::SectionHeader::export(&config)?;

@@ -2,11 +2,11 @@ use std::io::Read;
 use std::path::PathBuf;
 
 use clap::{
-    Args, Subcommand, ValueEnum,
-    builder::{PossibleValue, PossibleValuesParser, TypedValueParser},
+    Args, Subcommand,
+    builder::{PossibleValue, TypedValueParser},
 };
-use culprit_core::{AuthKind, Environment, Error, ResolvedEngine, ResolvedServer, Roster, Secret};
-use culprit_workspace::{ImportSource, NewConnection, Workspace};
+use culprit_model::{AuthKind, Environment, ResolvedEngine, ResolvedServer, Roster, Secret, error::Error};
+use culprit_workspace::{Cloud, ImportSource, NewConnection, Workspace};
 
 use crate::output::Out;
 use crate::{agents, ssh};
@@ -38,20 +38,28 @@ pub(crate) enum ConnCommand {
     Import(ImportArgs),
 }
 
-#[derive(Clone, Copy, ValueEnum)]
-pub(crate) enum ImportFrom {
-    Auto,
-    Ads,
-    Vscode,
-    Dbeaver,
-    Datagrip,
+#[derive(Clone, Copy)]
+struct ImportSelection(Option<ImportSource>);
+
+fn import_sources() -> impl TypedValueParser<Value = ImportSelection> {
+    let automatic = std::iter::once(("auto", ImportSelection(None)));
+    let sources = ImportSource::ALL.map(|source| {
+        let name = match source {
+            ImportSource::Ads => "ads",
+            ImportSource::Vscode => "vscode",
+            ImportSource::Dbeaver => "dbeaver",
+            ImportSource::Datagrip => "datagrip",
+        };
+        (name, ImportSelection(Some(source)))
+    });
+    crate::arguments::choices(automatic.chain(sources))
 }
 
 #[derive(Args)]
 pub(crate) struct ImportArgs {
     /// Which tool to read. `auto` reads every tool found on this machine.
-    #[arg(long, value_enum, default_value = "auto")]
-    from: ImportFrom,
+    #[arg(long, value_parser = import_sources(), default_value = "auto")]
+    from: ImportSelection,
     /// Read this file instead of the tool's usual location (repeatable): settings.json, data-sources.json, dataSources.xml.
     #[arg(long = "file", value_name = "PATH")]
     files: Vec<PathBuf>,
@@ -63,17 +71,11 @@ pub(crate) struct ImportArgs {
     dry_run: bool,
 }
 
-#[derive(Clone, Copy, ValueEnum)]
-pub(crate) enum CloudArg {
-    Azure,
-    Aws,
-}
-
 #[derive(Args)]
 pub(crate) struct DiscoverArgs {
     /// Which cloud to search.
-    #[arg(long, value_enum, default_value = "azure")]
-    cloud: CloudArg,
+    #[arg(long, value_parser = crate::arguments::clouds(), default_value = "azure")]
+    cloud: Cloud,
     /// AWS region to search (repeatable). Defaults to every enabled region.
     #[arg(long = "region", value_name = "REGION")]
     regions: Vec<String>,
@@ -97,12 +99,12 @@ pub(crate) struct AddArgs {
     /// file's path.
     #[arg(long, value_parser = |text: &str| Ok::<_, std::convert::Infallible>(std::sync::Arc::new(Secret::from(text))))]
     pub(crate) url: std::sync::Arc<Secret>,
-    #[arg(long, value_enum, default_value = "development")]
-    pub(crate) env: EnvArg,
+    #[arg(long, value_parser = crate::arguments::environments(), default_value = "development")]
+    pub(crate) env: Environment,
     #[arg(long, value_parser = engine_choices())]
     pub(crate) engine: Option<culprit_model::EngineId>,
-    #[arg(long, value_enum)]
-    pub(crate) auth: Option<AuthArg>,
+    #[arg(long, value_parser = auth_choices())]
+    pub(crate) auth: Option<AuthKind>,
     #[arg(long)]
     pub(crate) database: Option<String>,
     #[arg(long)]
@@ -130,18 +132,10 @@ impl AddArgs {
         self.url.expose_secret()
     }
 
-    pub(crate) fn argv_password_warning(&self, engine: Option<culprit_core::EngineId>) -> Option<String> {
+    pub(crate) fn argv_password_warning(&self, engine: Option<culprit_model::EngineId>) -> Option<String> {
         culprit_workspace::connstr::has_password(self.url_text(), engine)
-            .then(|| culprit_core::t!("cli.password_in_url_warning"))
+            .then(|| culprit_model::t!("cli.password_in_url_warning"))
     }
-}
-
-#[derive(Clone, Copy, ValueEnum)]
-pub(crate) enum EnvArg {
-    Production,
-    Staging,
-    Development,
-    Local,
 }
 
 fn engine_choices() -> impl TypedValueParser<Value = culprit_model::EngineId> {
@@ -154,61 +148,50 @@ fn engine_choices() -> impl TypedValueParser<Value = culprit_model::EngineId> {
             (name, engine.id())
         })
         .collect();
-    PossibleValuesParser::new(choices.iter().map(|(name, _)| name.clone())).map(move |selected| {
-        choices
-            .iter()
-            .find(|(name, _)| name.matches(&selected, false))
-            .expect("clap validated a registered engine name")
-            .1
-            .clone()
-    })
+    crate::arguments::choices(choices)
 }
 
-#[derive(Clone, Copy, ValueEnum)]
-pub(crate) enum AuthArg {
-    Password,
-    Entra,
-    AwsIam,
-    None,
+fn auth_choices() -> impl TypedValueParser<Value = AuthKind> {
+    static METHODS: [AuthKind; 4] = [AuthKind::PASSWORD, AuthKind::ENTRA, AuthKind::AWS_IAM, AuthKind::NONE];
+    crate::arguments::choices(METHODS.iter().map(|kind| (kind.as_str(), kind.clone())))
 }
 
-pub(crate) async fn run(ws: &Workspace, command: ConnCommand, out: &Out) -> culprit_core::Result<u8> {
+pub(crate) async fn run(ws: &Workspace, command: ConnCommand, out: &Out) -> culprit_model::error::Result<u8> {
     match command {
         ConnCommand::List => {
-            let connections = ws.connections_in()?;
+            let connections = ws.connections().list()?;
             out.connections(&admitted_rows(&connections, ws.roster(), |row| &row.engine)?);
             Ok(0)
         }
         ConnCommand::Test { name } => {
-            let observation = ws.begin_provider_read(culprit_core::ProviderReadKind::Probe)?;
-            let result = ws.probe_in(&name, observation.operation()?).await;
-            let attempt = culprit_workspace::project_probe_attempt_in(observation.finish_call(result), ws.roster())?;
+            let attempt =
+                ws.observed_probe(culprit_workspace::ProbeRequest::Saved(&name), std::convert::identity).await?;
             out.observed_probe(&attempt, ws.roster())?;
             attempt.require_connected()?;
             Ok(0)
         }
         ConnCommand::Rename { old, new } => {
-            let info = ws.rename_connection(&old, &new)?;
+            let info = ws.connections().rename(&old, &new)?;
             out.connection_renamed(&old, &info);
             Ok(0)
         }
         ConnCommand::Discover(args) => {
             let found = match args.cloud {
-                CloudArg::Azure => {
+                Cloud::Azure => {
                     if !args.regions.is_empty() {
-                        return Err(Error::invalid(culprit_core::t!("cli.discover.region_aws")));
+                        return Err(Error::invalid(culprit_model::t!("cli.discover.region_aws")));
                     }
-                    out.progress(&culprit_core::t!("cli.discover.searching_azure"));
-                    ws.discover_azure_in(&args.terms).await?
+                    out.progress(&culprit_model::t!("cli.discover.searching_azure"));
+                    ws.connections().discover_azure(&args.terms).await?
                 }
-                CloudArg::Aws => {
+                Cloud::Aws => {
                     let message = if args.regions.is_empty() {
-                        culprit_core::t!("cli.discover.searching_aws_all")
+                        culprit_model::t!("cli.discover.searching_aws_all")
                     } else {
-                        culprit_core::t!("cli.discover.searching_aws", regions = args.regions.join(", "))
+                        culprit_model::t!("cli.discover.searching_aws", regions = args.regions.join(", "))
                     };
                     out.progress(&message);
-                    ws.discover_aws_in(&args.regions, &args.terms).await?
+                    ws.connections().discover_aws(&args.regions, &args.terms).await?
                 }
             };
             let saved = if args.save { save_discoveries(ws, &found, args.include_production)? } else { Vec::new() };
@@ -217,21 +200,15 @@ pub(crate) async fn run(ws: &Workspace, command: ConnCommand, out: &Out) -> culp
             Ok(0)
         }
         ConnCommand::Import(args) => {
-            let source = match args.from {
-                ImportFrom::Auto => None,
-                ImportFrom::Ads => Some(ImportSource::Ads),
-                ImportFrom::Vscode => Some(ImportSource::Vscode),
-                ImportFrom::Dbeaver => Some(ImportSource::Dbeaver),
-                ImportFrom::Datagrip => Some(ImportSource::Datagrip),
-            };
+            let ImportSelection(source) = args.from;
             let (mut found, skipped) = if args.files.is_empty() {
-                let scan = ws.import_candidates_scan_in(source)?;
+                let scan = ws.connections().scan_imports(source)?;
                 (scan.candidates, scan.skipped)
             } else {
                 let mut all = Vec::new();
                 let mut skipped = Vec::new();
                 for file in &args.files {
-                    let scan = ws.import_file_scan_in(file, source)?;
+                    let scan = ws.connections().scan_import_file(file, source)?;
                     all.extend(scan.candidates);
                     skipped.extend(scan.skipped);
                 }
@@ -244,7 +221,8 @@ pub(crate) async fn run(ws: &Workspace, command: ConnCommand, out: &Out) -> culp
                 terms.iter().all(|t| text.contains(t.as_str()))
             });
             let new: Vec<_> = found.iter().filter(|c| c.saved_as.is_none()).cloned().collect();
-            let saved = if args.dry_run || new.is_empty() { Vec::new() } else { ws.import_connections_in(&new)? };
+            let saved =
+                if args.dry_run || new.is_empty() { Vec::new() } else { ws.connections().save_imports(&new)? };
             let rows = admitted_rows(&found, ws.roster(), |row| &row.engine)?;
             out.imported(&rows, &saved, &skipped, args.dry_run);
             Ok(0)
@@ -254,12 +232,12 @@ pub(crate) async fn run(ws: &Workspace, command: ConnCommand, out: &Out) -> culp
         }
         ConnCommand::Set(args) => agents::set(ws, args, out),
         ConnCommand::Rm { name } => {
-            let removal = ws.remove_connection(&name)?;
+            let removal = ws.connections().remove(&name)?;
             cleanup_result(removal.report_retirement, removal.warning.as_deref())?;
             if let Some(warning) = &removal.warning {
                 out.warning(warning);
             }
-            out.done_with_warnings(&culprit_core::t!("cli.removed", name = &name), removal.warning.as_slice());
+            out.done_with_warnings(&culprit_model::t!("cli.removed", name = &name), removal.warning.as_slice());
             Ok(0)
         }
         ConnCommand::Add(args) => {
@@ -274,41 +252,30 @@ async fn run_add_command(
     out: &Out,
     stdin: impl std::io::Read,
     emit_warning: impl FnOnce(&str),
-) -> culprit_core::Result<u8> {
+) -> culprit_model::error::Result<u8> {
     let engine = args.engine.clone();
     let argv_warning = args.argv_password_warning(engine.clone());
-    if !args.replace && ws.connection_id(&args.name).is_ok() {
-        return Err(Error::invalid(culprit_core::t!("engine.connection.name_taken", name = &args.name))
-            .with_hint(culprit_core::t!("engine.connection.replace_hint")));
+    if !args.replace && ws.connections().id(&args.name).is_ok() {
+        return Err(Error::invalid(culprit_model::t!("engine.connection.name_taken", name = &args.name))
+            .with_hint(culprit_model::t!("engine.connection.replace_hint")));
     }
-    let auth = args.auth.map(|a| match a {
-        AuthArg::Password => AuthKind::PASSWORD,
-        AuthArg::Entra => AuthKind::ENTRA,
-        AuthArg::AwsIam => AuthKind::AWS_IAM,
-        AuthArg::None => AuthKind::NONE,
-    });
     let mut new = NewConnection {
         security: None,
         name: args.name.clone(),
         input: std::sync::Arc::try_unwrap(args.url).unwrap_or_else(|shared| shared.copy_secret()),
-        environment: match args.env {
-            EnvArg::Production => Environment::Production,
-            EnvArg::Staging => Environment::Staging,
-            EnvArg::Development => Environment::Development,
-            EnvArg::Local => Environment::Local,
-        },
+        environment: args.env,
         engine,
         ssh: args.ssh.config(),
         database: args.database,
         user: args.user,
         password: None,
         password_env: args.password_env,
-        auth,
+        auth: args.auth,
     };
     if args.password_stdin {
         read_password_stdin_if_requested(ws, &mut new, true, stdin)?;
     } else {
-        ws.validate_connection_draft_in(&new)?;
+        ws.connections().validate_draft(&new)?;
     }
     if let Some(warning) = &argv_warning {
         emit_warning(warning);
@@ -316,10 +283,8 @@ async fn run_add_command(
     let attempt = if args.no_test {
         None
     } else {
-        out.progress(&culprit_core::t!("cli.testing", name = &args.name));
-        let observation = ws.begin_provider_read(culprit_core::ProviderReadKind::Probe)?;
-        let result = ws.test_connection_in(&new, observation.operation()?).await;
-        let attempt = culprit_workspace::project_probe_attempt_in(observation.finish_call(result), ws.roster())?;
+        out.progress(&culprit_model::t!("cli.testing", name = &args.name));
+        let attempt = ws.observed_probe(culprit_workspace::ProbeRequest::Draft(&new), std::convert::identity).await?;
         if let Err(error) = attempt.require_connected() {
             out.observed_probe(&attempt, ws.roster())?;
             return Err(error);
@@ -327,9 +292,9 @@ async fn run_add_command(
         Some(attempt)
     };
     let (mut info, cleanup_warning) =
-        if args.replace { ws.replace_connection_in(new)? } else { (ws.add_connection_in(new)?, None) };
+        if args.replace { ws.connections().replace(new)? } else { (ws.connections().add(new)?, None) };
     if let Some(log) = args.query_log.as_deref() {
-        info = cleanup_result(ws.set_query_log(&info.name, Some(log)), cleanup_warning.as_deref())?;
+        info = cleanup_result(ws.connections().set_query_log(&info.name, Some(log)), cleanup_warning.as_deref())?;
     }
     if let Some(warning) = &cleanup_warning {
         out.warning(warning);
@@ -348,19 +313,24 @@ async fn run_add_command(
     Ok(0)
 }
 
-async fn run_set_password<F, Fut>(ws: &Workspace, name: &str, out: &Out, read_password: F) -> culprit_core::Result<u8>
+async fn run_set_password<F, Fut>(
+    ws: &Workspace,
+    name: &str,
+    out: &Out,
+    read_password: F,
+) -> culprit_model::error::Result<u8>
 where
     F: FnOnce(String) -> Fut,
-    Fut: std::future::Future<Output = culprit_core::Result<password::PasswordInput>>,
+    Fut: std::future::Future<Output = culprit_model::error::Result<password::PasswordInput>>,
 {
-    ws.validate_password_target_in(name)?;
-    let prompt = culprit_core::t!("cli.password_prompt", name = name);
+    ws.connections().validate_password_target(name)?;
+    let prompt = culprit_model::t!("cli.password_prompt", name = name);
     let password = match read_password(prompt).await? {
         password::PasswordInput::Line(password) => password,
         password::PasswordInput::Interrupted(status) => return Ok(status),
     };
-    let info = ws.set_password_in(name, &password)?;
-    out.done(&culprit_core::t!("cli.password_stored", name = &info.name));
+    let info = ws.connections().set_password(name, &password)?;
+    out.done(&culprit_model::t!("cli.password_stored", name = &info.name));
     Ok(0)
 }
 
@@ -369,11 +339,11 @@ fn read_password_stdin_if_requested<R: Read>(
     new: &mut NewConnection,
     password_stdin: bool,
     stdin: R,
-) -> culprit_core::Result<()> {
+) -> culprit_model::error::Result<()> {
     if !password_stdin {
         return Ok(());
     }
-    ws.validate_connection_password_draft_in(new)?;
+    ws.connections().validate_password_draft(new)?;
     new.password = Some(password::read_to_end(stdin)?);
     Ok(())
 }
@@ -381,8 +351,8 @@ fn read_password_stdin_if_requested<R: Read>(
 fn admitted_rows<'a, T>(
     rows: &'a [T],
     roster: &Roster,
-    id: impl Fn(&T) -> &culprit_core::EngineId,
-) -> culprit_core::Result<Vec<(&'a T, ResolvedEngine)>> {
+    id: impl Fn(&T) -> &culprit_model::EngineId,
+) -> culprit_model::error::Result<Vec<(&'a T, ResolvedEngine)>> {
     rows.iter().map(|row| Ok((row, roster.require(id(row))?))).collect()
 }
 
@@ -390,12 +360,12 @@ fn save_discoveries(
     ws: &Workspace,
     found: &culprit_workspace::DiscoveryResult,
     include_production: bool,
-) -> culprit_core::Result<Vec<culprit_workspace::ConnectionInfo>> {
+) -> culprit_model::error::Result<Vec<culprit_workspace::ConnectionInfo>> {
     if found.has_more || !found.warnings.is_empty() {
-        return Err(Error::invalid(culprit_core::t!("cli.discover.incomplete"))
-            .with_hint(culprit_core::t!("cli.discover.incomplete_hint")));
+        return Err(Error::invalid(culprit_model::t!("cli.discover.incomplete"))
+            .with_hint(culprit_model::t!("cli.discover.incomplete_hint")));
     }
-    ws.add_discoveries_in(
+    ws.connections().add_discoveries(
         found
             .items
             .iter()
@@ -403,7 +373,10 @@ fn save_discoveries(
     )
 }
 
-fn cleanup_result<T>(result: culprit_core::Result<T>, warning: Option<&str>) -> culprit_core::Result<T> {
+fn cleanup_result<T>(
+    result: culprit_model::error::Result<T>,
+    warning: Option<&str>,
+) -> culprit_model::error::Result<T> {
     result.map_err(|error| {
         let Some(warning) = warning else { return error };
         let hint = error.hint.as_deref().map_or_else(|| warning.to_owned(), |hint| format!("{hint} {warning}"));
@@ -423,7 +396,8 @@ mod tests {
         let home = crate::test_home::home("connection-label");
         let ws = Workspace::open_in(&home.0, Arc::new(culprit_portable_roster::builtin_roster()));
         let mut connection = ws
-            .add_connection_in(NewConnection {
+            .connections()
+            .add(NewConnection {
                 name: "shop".into(),
                 input: "mysql://reader@database.invalid/orders".into(),
                 ..Default::default()
@@ -445,7 +419,7 @@ mod tests {
         let (connection, owner) = admitted[0];
         assert_eq!(crate::output::engine_name(connection, owner), "MariaDB");
 
-        let excluded = culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::SQLITE]).unwrap();
+        let excluded = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::SQLITE]).unwrap();
         let error = admitted_rows(&rows, &excluded, |row| &row.engine).unwrap_err();
         assert_eq!(error.message, "Can't tell which database engine this is");
         assert_eq!(error.hint.as_deref(), Some("mysql"));
@@ -453,22 +427,24 @@ mod tests {
 
     #[test]
     fn discovery_save_checks_all_aliases_before_writing_any_row() {
-        use super::{AuthKind, Environment, NewConnection, Workspace, save_discoveries};
+        use super::{NewConnection, Workspace, save_discoveries};
+        use culprit_model::{AuthKind, Environment};
         use culprit_workspace::{Cloud, DiscoveredDatabase, DiscoveryResult};
         use std::sync::Arc;
 
         let home = crate::test_home::home("discovery-batch");
         let ws = Workspace::open_in(&home.0, Arc::new(culprit_portable_roster::builtin_roster()));
-        ws.add_connection(NewConnection {
-            name: "taken".into(),
-            input: "postgres://reader@existing.example/orders".into(),
-            ..Default::default()
-        })
-        .unwrap();
+        ws.connections()
+            .add(NewConnection {
+                name: "taken".into(),
+                input: "postgres://reader@existing.example/orders".into(),
+                ..Default::default()
+            })
+            .unwrap();
         let row = |alias: &str, host: &str| DiscoveredDatabase {
             alias: alias.into(),
             cloud: Cloud::Aws,
-            engine: culprit_core::engine_ids::POSTGRES,
+            engine: culprit_portable_roster::engine_ids::POSTGRES,
             environment: Environment::Development,
             server: alias.into(),
             host: host.into(),
@@ -489,23 +465,23 @@ mod tests {
             ..Default::default()
         };
         let error = save_discoveries(&ws, &found, false).unwrap_err();
-        assert_eq!(error.code, culprit_core::ErrorCode::InvalidInput);
+        assert_eq!(error.code, culprit_model::error::ErrorCode::InvalidInput);
         assert!(error.message.contains("taken"));
-        assert_eq!(ws.connection("taken").unwrap().host, "existing.example");
-        assert!(ws.connection("first").is_err(), "a rejected discovery batch committed its first row");
+        assert_eq!(ws.connections().get("taken").unwrap().host, "existing.example");
+        assert!(ws.connections().get("first").is_err(), "a rejected discovery batch committed its first row");
 
         found.items[1].alias = "second".into();
         let saved = save_discoveries(&ws, &found, false).unwrap();
         assert_eq!(saved.iter().map(|row| row.name.as_str()).collect::<Vec<_>>(), ["first", "second"]);
-        assert_eq!(ws.connection("first").unwrap().host, "first.example");
-        assert_eq!(ws.connection("second").unwrap().host, "second.example");
+        assert_eq!(ws.connections().get("first").unwrap().host, "first.example");
+        assert_eq!(ws.connections().get("second").unwrap().host, "second.example");
     }
 
     #[test]
     fn cleanup_warning_survives_a_failed_follow_up() {
         let warning = "cleanup warning";
         let error = super::cleanup_result::<()>(
-            Err(culprit_core::Error::internal("retirement failed").with_hint("original hint")),
+            Err(culprit_model::error::Error::internal("retirement failed").with_hint("original hint")),
             Some(warning),
         )
         .unwrap_err();
@@ -556,15 +532,17 @@ mod tests {
 
     #[test]
     fn set_password_and_draft_validation_check_existence_roster_driver_and_auth() {
-        use super::{AuthKind, NewConnection, Workspace};
-        use culprit_core::{EngineId, ErrorCode, Roster, engine_ids};
+        use super::{NewConnection, Workspace};
+        use culprit_model::AuthKind;
+        use culprit_model::{EngineId, Roster, error::ErrorCode};
+        use culprit_portable_roster::engine_ids;
         use std::sync::Arc;
 
         static NO_DRIVER_ID: EngineId = EngineId::from_static("fixture-cli-nodriver");
-        static NO_DRIVER_PROFILE: std::sync::OnceLock<&'static culprit_core::Profile> = std::sync::OnceLock::new();
+        static NO_DRIVER_PROFILE: std::sync::OnceLock<&'static culprit_model::Profile> = std::sync::OnceLock::new();
         let nodriver_profile = *NO_DRIVER_PROFILE.get_or_init(|| {
             let base = culprit_portable_roster::builtin_roster().require(&engine_ids::POSTGRES).unwrap().spec();
-            Box::leak(Box::new(culprit_core::Profile {
+            Box::leak(Box::new(culprit_model::Profile {
                 id: &NO_DRIVER_ID,
                 debug_name: "FixtureCliNoDriver",
                 products: base.products,
@@ -580,20 +558,21 @@ mod tests {
 
         let home = crate::test_home::home("conn-cmd-validation");
         let full = Workspace::open_in(&home.0, Arc::new(culprit_portable_roster::builtin_roster()));
-        full.add_connection_in(NewConnection {
-            name: "pg-pw".into(),
-            input: "postgres://reader@db.invalid:5432/shop".into(),
-            auth: Some(AuthKind::PASSWORD),
-            ..Default::default()
-        })
-        .unwrap();
+        full.connections()
+            .add(NewConnection {
+                name: "pg-pw".into(),
+                input: "postgres://reader@db.invalid:5432/shop".into(),
+                auth: Some(AuthKind::PASSWORD),
+                ..Default::default()
+            })
+            .unwrap();
 
         let excluded = Workspace::open_in(
             &home.0,
             Arc::new(culprit_portable_roster::builtin_subset(&[engine_ids::SQLITE]).unwrap()),
         );
         // Empty password must NOT mask the excluded-engine refusal in set_password_in.
-        let excluded_err = excluded.set_password_in("pg-pw", &"".into()).unwrap_err();
+        let excluded_err = excluded.connections().set_password("pg-pw", &"".into()).unwrap_err();
         assert_eq!(excluded_err.code, ErrorCode::InvalidInput);
         assert_eq!(excluded_err.hint.as_deref(), Some("postgres"));
 
@@ -607,7 +586,7 @@ mod tests {
             auth: Some(AuthKind::PASSWORD),
             ..Default::default()
         };
-        assert_eq!(nodriver_ws.validate_connection_draft_in(&nodriver_draft).unwrap_err().code, ErrorCode::Unsupported);
+        assert_eq!(nodriver_ws.connections().validate_draft(&nodriver_draft).unwrap_err().code, ErrorCode::Unsupported);
 
         let unsupported_draft = NewConnection {
             name: "mssql-none".into(),
@@ -615,7 +594,7 @@ mod tests {
             auth: Some(AuthKind::NONE),
             ..Default::default()
         };
-        assert_eq!(full.validate_connection_draft_in(&unsupported_draft).unwrap_err().code, ErrorCode::Unsupported);
+        assert_eq!(full.connections().validate_draft(&unsupported_draft).unwrap_err().code, ErrorCode::Unsupported);
 
         // Verify --password-stdin refuses before touching stdin for missing driver, unsupported auth, and non-password auth.
         struct CountingReader(std::sync::Arc<std::sync::atomic::AtomicUsize>);
@@ -676,19 +655,21 @@ mod tests {
 
     #[tokio::test]
     async fn set_password_command_refuses_before_prompting_on_missing_excluded_missing_driver_or_non_password() {
-        use super::{AuthKind, NewConnection, Workspace, password};
+        use super::{NewConnection, Workspace, password};
         use crate::output::Out;
-        use culprit_core::{EngineId, ErrorCode, Roster, engine_ids};
+        use culprit_model::AuthKind;
+        use culprit_model::{EngineId, Roster, error::ErrorCode};
+        use culprit_portable_roster::engine_ids;
         use std::sync::{
             Arc,
             atomic::{AtomicUsize, Ordering},
         };
 
         static NO_DRIVER_ID: EngineId = EngineId::from_static("fixture-cli-prompt-nodriver");
-        static NO_DRIVER_PROFILE: std::sync::OnceLock<&'static culprit_core::Profile> = std::sync::OnceLock::new();
+        static NO_DRIVER_PROFILE: std::sync::OnceLock<&'static culprit_model::Profile> = std::sync::OnceLock::new();
         let nodriver_profile = *NO_DRIVER_PROFILE.get_or_init(|| {
             let base = culprit_portable_roster::builtin_roster().require(&engine_ids::POSTGRES).unwrap().spec();
-            Box::leak(Box::new(culprit_core::Profile {
+            Box::leak(Box::new(culprit_model::Profile {
                 id: &NO_DRIVER_ID,
                 debug_name: "FixtureCliPromptNoDriver",
                 products: base.products,
@@ -704,20 +685,22 @@ mod tests {
 
         let home = crate::test_home::home("conn-cmd-prompt-order");
         let full = Workspace::open_in(&home.0, Arc::new(culprit_portable_roster::builtin_roster()));
-        full.add_connection_in(NewConnection {
-            name: "pg-pw".into(),
-            input: "postgres://reader@db.invalid:5432/shop".into(),
-            auth: Some(AuthKind::PASSWORD),
-            ..Default::default()
-        })
-        .unwrap();
-        full.add_connection_in(NewConnection {
-            name: "pg-entra".into(),
-            input: "postgres://reader@db.invalid:5432/shop".into(),
-            auth: Some(AuthKind::ENTRA),
-            ..Default::default()
-        })
-        .unwrap();
+        full.connections()
+            .add(NewConnection {
+                name: "pg-pw".into(),
+                input: "postgres://reader@db.invalid:5432/shop".into(),
+                auth: Some(AuthKind::PASSWORD),
+                ..Default::default()
+            })
+            .unwrap();
+        full.connections()
+            .add(NewConnection {
+                name: "pg-entra".into(),
+                input: "postgres://reader@db.invalid:5432/shop".into(),
+                auth: Some(AuthKind::ENTRA),
+                ..Default::default()
+            })
+            .unwrap();
 
         let nodriver_roster = Arc::new(Roster::new([nodriver_profile], &[&NO_DRIVER_ID]).unwrap());
         let seeder = Workspace::open_in(&home.0, nodriver_roster.clone())
@@ -725,7 +708,7 @@ mod tests {
                 NO_DRIVER_ID.clone(),
                 culprit_workspace::ProviderRegistration::new(
                     NO_DRIVER_ID.clone(),
-                    Arc::new(|_, _| Err(culprit_core::Error::internal("seeder factory"))),
+                    Arc::new(|_, _| Err(culprit_model::error::Error::internal("seeder factory"))),
                     culprit_workspace::ProviderConstructionPolicy::DeferredNativeWork,
                     vec![],
                 )
@@ -733,7 +716,8 @@ mod tests {
             )
             .unwrap();
         seeder
-            .add_connection_in(NewConnection {
+            .connections()
+            .add(NewConnection {
                 name: "nodriver-pw".into(),
                 input: "db.invalid:5432".into(),
                 engine: Some(NO_DRIVER_ID.clone()),
@@ -784,9 +768,10 @@ mod tests {
 
     #[tokio::test]
     async fn add_command_validates_draft_before_emitting_argv_password_warning() {
-        use super::{AddArgs, AuthArg, EnvArg, Workspace, ssh::SshArgs};
+        use super::{AddArgs, Workspace, ssh::SshArgs};
         use crate::output::Out;
-        use culprit_core::{ErrorCode, Secret};
+        use culprit_model::{AuthKind, Environment};
+        use culprit_model::{Secret, error::ErrorCode};
         use std::sync::{
             Arc,
             atomic::{AtomicUsize, Ordering},
@@ -800,12 +785,12 @@ mod tests {
             name: "mssql-none".into(),
             url: Arc::new(Secret::from("mssql://reader:pw@db.invalid:1433/shop")),
             engine: None,
-            env: EnvArg::Development,
+            env: Environment::Development,
             database: None,
             user: None,
             password_stdin: false,
             password_env: None,
-            auth: Some(AuthArg::None),
+            auth: Some(AuthKind::NONE),
             ssh: SshArgs { ssh: None, ssh_port: None, ssh_key: None },
             query_log: None,
             no_test: true,
@@ -837,7 +822,7 @@ mod tests {
         oversized.push_str(&"x".repeat(65 * 1024));
         let err = super::read_password_stdin_if_requested(&ws, &mut new, true, oversized.as_bytes())
             .expect_err("overlong stdin password must be refused");
-        assert_eq!(err.code, culprit_core::ErrorCode::InvalidInput);
+        assert_eq!(err.code, culprit_model::error::ErrorCode::InvalidInput);
         let json = serde_json::to_string(&err).unwrap();
         assert!(!json.contains("CANARY_OVERLONG_PW_"), "error leaked stdin password: {json}");
         assert!(new.password.is_none());

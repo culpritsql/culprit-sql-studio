@@ -1,10 +1,17 @@
 use super::{associated, context, observation};
 use crate::analysis::views::request_memory::{RequestMemoryEvidence, explain_in};
-use crate::{
-    MemoryParticipantExplanation, MemoryParticipantMechanism, MemoryParticipantsReport, SourceOutcome, SourceState,
-    telemetry::*,
-};
+use crate::{MemoryParticipantExplanation, MemoryParticipantMechanism, MemoryParticipantsReport, telemetry::*};
+use culprit_model::coverage::{SourceOutcome, SourceState};
 use culprit_model::t;
+use culprit_model::{
+    identity::{NativeIdentity, SessionLifecycle, SharedResourceKind},
+    plan::{DefinitionPayload, PayloadUnavailable},
+};
+use culprit_mssql::request_work::memory::{
+    ExecutionGrantResourceObservation, ExecutionGrantState, RequestGrantAssociation,
+};
+use culprit_mssql_portable::reports::admission::GrantStatementRelationship;
+use culprit_protocol::{NativeReadContext, SourcePartition};
 
 const REBUILD: &str = "ALTER INDEX ix_orders_customer ON dbo.orders REBUILD";
 
@@ -16,12 +23,12 @@ fn native_context() -> NativeReadContext {
 }
 
 fn set_mssql_statement(request: &mut ActivityObservation, raw: &str) {
-    let engine_id = crate::engine_ids::MSSQL;
+    let engine_id = culprit_portable_roster::engine_ids::MSSQL;
     let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
     let owner = roster.require(&engine_id).unwrap();
-    request.statement = crate::telemetry::DefinitionPayload::sql_with_grammar(raw, owner.grammar());
+    request.statement = culprit_model::plan::DefinitionPayload::sql_with_grammar(raw, owner.grammar());
     request.statement_maintenance =
-        Some(crate::maintenance::StatementMaintenance::classify_for_grammar(raw, owner.grammar()));
+        Some(culprit_model::StatementMaintenance::classify_for_grammar(raw, owner.grammar()));
 }
 
 fn rows() -> Vec<ExecutionGrantObservation> {
@@ -53,11 +60,11 @@ fn report(rows: &[ExecutionGrantObservation], state: SourceState) -> MemoryParti
     explain_in(
         RequestMemoryEvidence { context: &native_context(), observations: &rows.iter().collect::<Vec<_>>() },
         Some(&SourceOutcome {
-            source: crate::coverage::SourceId::parse("current request memory").expect("a valid source identifier"),
+            source: culprit_model::SourceId::parse("current request memory").expect("a valid source identifier"),
             state,
             reason: None,
         }),
-        crate::analysis::test_access(&crate::engine_ids::MSSQL),
+        crate::analysis::test_access(&culprit_portable_roster::engine_ids::MSSQL),
     )
     .unwrap()
 }
@@ -87,7 +94,7 @@ fn a_rebuild_reservation_is_original_same_resource_context_without_a_cause_or_al
     }
     assert_eq!(waiter.grant_admission, rebuild.grant_admission);
     assert_eq!(report.admission_resources[0].participants.len(), 2);
-    assert!(report.limitations.contains(&t!("view.request_memory.limit.ownership")));
+    assert!(report.limitations.iter().any(|text| text.as_str() == t!("view.request_memory.limit.ownership")));
     assert_eq!(rows, original);
     let json = serde_json::to_string(&report).unwrap();
     for absent in [REBUILD, "SELECT payload", "9264", "causal_share", "severity", "fix_sql"] {
@@ -107,7 +114,7 @@ fn a_rebuild_waiting_for_memory_is_affected_and_never_supplies_a_reserved_peer()
         assert!(!entry.explanation.contains(&t!("view.request_memory.maintenance.same_resource")));
     }
     assert_eq!(report.entries[0].mechanism, None);
-    assert!(report.limitations.contains(&t!("view.request_memory.limit.ownership")));
+    assert!(report.limitations.iter().any(|text| text.as_str() == t!("view.request_memory.limit.ownership")));
 }
 
 #[test]
@@ -148,9 +155,14 @@ fn partial_visibility_retains_observed_roles_without_claiming_a_complete_populat
         let report = report(&rows, state);
         assert!(entry(&report, &rows[0]).explanation.contains(&t!("view.request_memory.maintenance.same_resource")));
         assert_eq!(report.source_state, Some(state));
-        assert!(report.limitations.contains(&t!("view.request_memory.limit.population")));
+        assert!(report.limitations.iter().any(|text| text.as_str() == t!("view.request_memory.limit.population")));
         if state == SourceState::Partial {
-            assert!(report.limitations.contains(&t!("view.memory_participants.limit.source_partial")));
+            assert!(
+                report
+                    .limitations
+                    .iter()
+                    .any(|text| text.as_str() == t!("view.memory_participants.limit.source_partial"))
+            );
         }
     }
 }
@@ -178,7 +190,7 @@ fn another_resource_or_missing_shared_owner_cannot_lend_maintenance_context_to_a
         let report = explain_in(
             RequestMemoryEvidence { context: &native, observations: &rows.iter().collect::<Vec<_>>() },
             None,
-            crate::analysis::test_access(&crate::engine_ids::MSSQL),
+            crate::analysis::test_access(&culprit_portable_roster::engine_ids::MSSQL),
         )
         .unwrap();
         assert!(
@@ -251,7 +263,7 @@ fn native_scope_clock_and_negative_generation_evidence_cannot_be_repaired_by_mai
             explain_in(
                 RequestMemoryEvidence { context: &native_context(), observations: &rows.iter().collect::<Vec<_>>() },
                 None,
-                crate::analysis::test_access(&crate::engine_ids::MSSQL)
+                crate::analysis::test_access(&culprit_portable_roster::engine_ids::MSSQL)
             )
             .is_err(),
             "{changed}"

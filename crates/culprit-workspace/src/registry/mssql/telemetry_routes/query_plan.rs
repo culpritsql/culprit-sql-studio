@@ -1,10 +1,22 @@
 //! Composed SQL Server Tuning and Plan Cache Summary tests driven through the installed SQL Server binding.
+
+use culprit_mssql_portable::capture::MssqlDataset;
+
 use super::*;
 use culprit_core::{
-    QueryStoreScope,
     facts::{EngineFact, MssqlFact},
     source_id,
 };
+use culprit_model::{
+    coverage::SourceState,
+    error::{Error, ErrorCode},
+    error_detail::CollectionStop,
+    identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
+    time::{ResetMarker, SourceContinuity},
+};
+use culprit_mssql_portable::reports::tuning::QueryStoreScope;
+use culprit_portable_roster::engine_ids;
+use culprit_protocol::{CollectionBudget, CollectionSubject, SourcePartition, SourceShutdown, TelemetryStream};
 
 fn request() -> CollectionRequest {
     CollectionRequest {
@@ -318,7 +330,7 @@ async fn cancellation_missing_authority_wrong_selection_final_changes_and_query_
         },
     };
     let (driver, _) = scripted::provider("fixture.invalid", 1433, Some(1), vec![]).unwrap();
-    assert!(MssqlBinding(driver).telemetry_source(&shared).is_err());
+    assert!(MssqlBinding(driver).telemetry_source(culprit_core::TelemetryRequest::Ordinary(&shared)).is_err());
 
     for (field, value) in [
         ("database_guid", Val::Text("replacement".into())),

@@ -1,8 +1,12 @@
 use super::{
-    ActivitySessionContext, DefinitionPayload, NativeIdentity, PayloadUnavailable, REDACTION_VERSION, SessionLifecycle,
-    SourceState, TaskAllocationActivity, TaskRequestState, TaskSpaceExplanation, TaskSpaceObservation, checked_context,
-    entry, explain, measured_zero, source, t,
+    ActivitySessionContext, SourceState, TaskAllocationActivity, TaskSpaceExplanation, TaskSpaceObservation,
+    checked_context, entry, explain, measured_zero, source, t,
 };
+use culprit_model::{
+    identity::{NativeIdentity, SessionLifecycle},
+    plan::{DefinitionPayload, PayloadUnavailable, REDACTION_VERSION},
+};
+use culprit_mssql::request_work::task_space::TaskRequestState;
 
 fn current() -> TaskSpaceObservation {
     let mut row = measured_zero();
@@ -15,9 +19,12 @@ fn current() -> TaskSpaceObservation {
 fn original_current_request_keeps_its_check_interval_separate_from_task_counters() {
     let row = current();
     let original = row.clone();
-    let report =
-        explain(&[&row], Some(&source(SourceState::Partial)), crate::analysis::test_access(&crate::engine_ids::MSSQL))
-            .unwrap();
+    let report = explain(
+        &[&row],
+        Some(&source(SourceState::Partial)),
+        crate::analysis::test_access(&culprit_portable_roster::engine_ids::MSSQL),
+    )
+    .unwrap();
     let context = report.entries[0].current_request.as_ref().unwrap();
     assert_eq!(context.request, row.request.as_ref().unwrap().key);
     assert_eq!(context.observed_from, row.before_check.as_ref().unwrap().observed_at);
@@ -27,7 +34,7 @@ fn original_current_request_keeps_its_check_interval_separate_from_task_counters
     assert_eq!(context.client, row.request.as_ref().unwrap().client);
     assert_eq!(report.entries[0].activity, TaskAllocationActivity::InternalObjects);
     assert_eq!(report.entries[0].investigation, t!("view.task_space.investigate.internal"));
-    assert!(report.limitations.contains(&t!("view.task_space.limit.source_partial")));
+    assert!(report.limitations.iter().any(|text| text.as_str() == t!("view.task_space.limit.source_partial")));
     assert_eq!(row, original);
 }
 
@@ -67,7 +74,7 @@ fn available_sql_requires_the_same_original_and_checked_native_statement_token()
     let mut row = current();
     row.request.as_mut().unwrap().key.request.as_mut().unwrap().id = "another-request".into();
     assert!(
-        explain(&[&row], None, crate::analysis::test_access(&crate::engine_ids::MSSQL)).is_err(),
+        explain(&[&row], None, crate::analysis::test_access(&culprit_portable_roster::engine_ids::MSSQL)).is_err(),
         "a current context cannot reattach by session alone"
     );
 }
@@ -99,7 +106,7 @@ fn explicit_negative_generation_peers_withdraw_context_in_both_orders_without_be
             let report = explain(
                 &observations,
                 Some(&source(SourceState::Partial)),
-                crate::analysis::test_access(&crate::engine_ids::MSSQL),
+                crate::analysis::test_access(&culprit_portable_roster::engine_ids::MSSQL),
             )
             .unwrap();
             assert!(report.entries.iter().all(|entry| entry.current_request.is_none()));
@@ -109,7 +116,7 @@ fn explicit_negative_generation_peers_withdraw_context_in_both_orders_without_be
     for lifecycle in [SessionLifecycle::Running, SessionLifecycle::Unknown] {
         let peer = peer(&row, lifecycle);
         assert!(
-            explain(&[&row, &peer], None, crate::analysis::test_access(&crate::engine_ids::MSSQL))
+            explain(&[&row, &peer], None, crate::analysis::test_access(&culprit_portable_roster::engine_ids::MSSQL))
                 .unwrap()
                 .entries
                 .iter()
@@ -118,13 +125,19 @@ fn explicit_negative_generation_peers_withdraw_context_in_both_orders_without_be
     }
     let mut foreign_generation = peer(&row, SessionLifecycle::Connecting);
     foreign_generation.request.as_mut().unwrap().key.session.generation = "another-login".into();
-    let report =
-        explain(&[&row, &foreign_generation], None, crate::analysis::test_access(&crate::engine_ids::MSSQL)).unwrap();
+    let report = explain(
+        &[&row, &foreign_generation],
+        None,
+        crate::analysis::test_access(&culprit_portable_roster::engine_ids::MSSQL),
+    )
+    .unwrap();
     assert!(report.entries[0].current_request.is_some());
     assert!(report.entries[1].current_request.is_none());
     let mut worker = row.clone();
     worker.task.execution_context_id = "3".into();
-    let report = explain(&[&row, &worker], None, crate::analysis::test_access(&crate::engine_ids::MSSQL)).unwrap();
+    let report =
+        explain(&[&row, &worker], None, crate::analysis::test_access(&culprit_portable_roster::engine_ids::MSSQL))
+            .unwrap();
     assert!(
         report.entries.iter().all(|entry| entry.current_request.is_some()),
         "parallel workers may repeat a request key"
@@ -163,16 +176,17 @@ fn sql_is_redacted_again_without_mutating_the_original_point_or_choosing_a_cause
     };
     assert!(row.is_valid());
     let original = row.clone();
-    let report = explain(&[&row], None, crate::analysis::test_access(&crate::engine_ids::MSSQL)).unwrap();
+    let report =
+        explain(&[&row], None, crate::analysis::test_access(&culprit_portable_roster::engine_ids::MSSQL)).unwrap();
     let encoded = serde_json::to_string(&report).unwrap();
     assert!(encoded.contains("current_task_context"));
     assert!(!encoded.contains("current-secret-canary") && !encoded.contains("9264"));
     let mut other = row.clone();
     other.request.as_mut().unwrap().statement = {
-        let engine_id = crate::engine_ids::MSSQL;
+        let engine_id = culprit_portable_roster::engine_ids::MSSQL;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
         let owner = roster.require(&engine_id).unwrap();
-        crate::telemetry::DefinitionPayload::sql_with_grammar(
+        culprit_model::plan::DefinitionPayload::sql_with_grammar(
             "ALTER INDEX ix_orders ON dbo.orders REBUILD",
             owner.grammar(),
         )

@@ -1,6 +1,14 @@
 //! The normal published-answer view does not silently reconstruct a busy raw history. Same canonical archive/EOF.
+
 use super::*;
-use crate::collected_resources::references;
+use culprit_model::{
+    error::ErrorDetail,
+    error_detail::{CollectionStop, DeliveryProblem},
+};
+use culprit_protocol::{
+    DEFAULT_WAREHOUSE_WINDOW_PAGE_ROWS, PublishedResourceRequest, PublishedResourceWindow, TelemetryStream,
+    WarehouseWindowGap, WarehouseWindowQuery, WarehouseWindowView,
+};
 
 fn add_query_roster(source: &CollectionDescription, rows: &mut Vec<TelemetryRecord>, count: u32) {
     let template = rows
@@ -18,11 +26,11 @@ fn add_query_roster(source: &CollectionDescription, rows: &mut Vec<TelemetryReco
     }
 }
 async fn busy_archive() -> (Fixture, WarehouseWindowQuery) {
-    let (source, mut rows) = crate::collected_evidence::window_test_original(6, Some("window-original-epoch"));
+    let (source, mut rows) = crate::capture_fixtures::window::case(6, Some("window-original-epoch"));
     add_query_roster(&source, &mut rows, 1000);
     let fixture = Fixture::capture(source, rows).await;
     for (sequence, hour) in (7..18).enumerate() {
-        let (source, mut rows) = crate::collected_evidence::window_test_original(hour, Some("window-original-epoch"));
+        let (source, mut rows) = crate::capture_fixtures::window::case(hour, Some("window-original-epoch"));
         add_query_roster(&source, &mut rows, 1000);
         fixture.append_capture(source, rows, 100_001 + sequence as u64).await;
     }
@@ -198,7 +206,8 @@ async fn selected_records_consume_the_same_action_rows_and_a_failed_allowance_ca
     let token = CollectionCancellation::default();
     let mut setup = fixture.service.session(EvidenceReadBudget::default(), &token).unwrap();
     let original = setup.read(&fixture.request.range_id, &[EvidenceFamily::QueryDefinitions]).await.unwrap();
-    let reference = references::from_record(&original, &original.records()[0]).unwrap();
+    let reference =
+        culprit_evidence::original_projection::references::from_record(&original, &original.records()[0]).unwrap();
     let budget = EvidenceReadBudget { max_rows: 2, page_rows: 1, ..Default::default() };
     let mut session = fixture.service.session(budget, &token).unwrap();
     for _ in 0..2 {
@@ -219,7 +228,8 @@ async fn cancellation_of_exact_row_metadata_settles_the_existing_reader_and_cann
     let token = CollectionCancellation::default();
     let mut setup = fixture.service.session(EvidenceReadBudget::default(), &token).unwrap();
     let original = setup.read(&fixture.request.range_id, &[EvidenceFamily::QueryDefinitions]).await.unwrap();
-    let reference = references::from_record(&original, &original.records()[0]).unwrap();
+    let reference =
+        culprit_evidence::original_projection::references::from_record(&original, &original.records()[0]).unwrap();
     let mut session = fixture.service.session(EvidenceReadBudget::default(), &token).unwrap();
     fixture.objects.stall.store(true, Ordering::SeqCst);
     let (result, _) = tokio::join!(session.read_records(std::slice::from_ref(&reference)), async {

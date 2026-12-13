@@ -2,11 +2,18 @@
 
 use std::time::Duration;
 
-use culprit_core::analysis::QueryOrder;
-use culprit_core::{Category, Error, ErrorCode, Report, Result, Severity, SnapshotOptions, sql};
+use culprit_checks::query_ranking::QueryOrder;
+use culprit_core::Report;
+use culprit_model::{
+    Severity,
+    error::{Error, ErrorCode, Result},
+    finding::Category,
+    snapshot_options::SnapshotOptions,
+};
 use culprit_workspace::{
     AgentAccess, ApprovalOutcome,
     agent::{AgentConnections, AgentRead, AgentReadFailure, AgentRouteReadError},
+    presentation::mask::IdentityMasker,
 };
 use rmcp::handler::server::common::schema_for_type;
 use rmcp::model::{Tool, ToolAnnotations};
@@ -55,7 +62,7 @@ const DATA_NOTE: &str =
 const RUN_ROWS: usize = 200;
 const RUN_TIMEOUT: Duration = Duration::from_secs(30);
 
-fn next_tool(tile: &culprit_core::Tile, profile: &culprit_core::Profile) -> Option<ToolId> {
+fn next_tool(tile: &culprit_core::Tile, profile: &culprit_model::Profile) -> Option<ToolId> {
     use culprit_core::dashboard::TileAction;
     Some(match tile.next_action(profile)? {
         TileAction::Compare => ToolId::WhatChanged,
@@ -194,16 +201,17 @@ macro_rules! with_window {
 
 /// The window a tool reads, in minutes: `window` ("6h", "90m", "2d"), else `window_days`, else none.
 fn window_minutes(window: Option<&str>, window_days: Option<u32>) -> ToolResult<Option<u32>> {
-    use culprit_workspace::window::{WindowMinutes, WindowResolutionError};
+    use culprit_model::window::WindowMinutes;
+    use culprit_workspace::window::WindowResolutionError;
 
     culprit_workspace::window::resolve_window(window, window_days)
         .map(|resolved| resolved.map(WindowMinutes::minutes))
         .map_err(|error| match error {
             WindowResolutionError::Conflict => {
-                ToolFailure::InvalidArguments(Error::invalid(culprit_core::t!("mcp.error.window_conflict")))
+                ToolFailure::InvalidArguments(Error::invalid(culprit_model::t!("mcp.error.window_conflict")))
             }
             WindowResolutionError::Invalid(_) => {
-                ToolFailure::InvalidArguments(Error::invalid(culprit_core::t!("mcp.error.invalid_arguments")))
+                ToolFailure::InvalidArguments(Error::invalid(culprit_model::t!("mcp.error.invalid_arguments")))
             }
         })
 }
@@ -461,7 +469,7 @@ pub fn definitions(
     mode: crate::ToolMode,
     local_captures: bool,
     warehouse: bool,
-    roster: &culprit_core::Roster,
+    roster: &culprit_model::Roster,
 ) -> Vec<Tool> {
     let mut tools = if mode == crate::ToolMode::Standard { native_definitions() } else { vec![] };
     tools.push(native_events::definition());
@@ -767,7 +775,7 @@ impl CulpritMcp {
         client: &'a str,
         tool: &'a str,
         call: ToolCall,
-        operation: Option<culprit_core::limits::OperationHandle>,
+        operation: Option<culprit_model::limits::OperationHandle>,
         provider_observation: Option<culprit_core::ProviderOperationObservation>,
         warehouse_cancellation: Option<culprit_read::cancellation::CollectionCancellation>,
     ) -> ToolTask<'a> {
@@ -801,8 +809,8 @@ impl CulpritMcp {
                 scan_route_tests::after_grant();
                 let defaults = SnapshotOptions::default();
                 let options = defaults.clone().with_window_minutes(window.unwrap_or(defaults.window_in_minutes()))?;
-                let observation =
-                    provider_observation.ok_or_else(|| culprit_core::telemetry::DeliveryProblem::Integrity.error())?;
+                let observation = provider_observation
+                    .ok_or_else(|| culprit_model::error_detail::DeliveryProblem::Integrity.error())?;
                 let (call, successor) = match source.scan(&options, observation).await {
                     Ok(result) => result,
                     Err(error) => {
@@ -820,7 +828,7 @@ impl CulpritMcp {
                     Err(hidden) => return Ok(ToolOutput::HiddenScan(hidden)),
                 };
                 let engine = self.roster().require(&successor.engine())?;
-                let masker = successor.identity_masker();
+                let masker = successor.identity_masker()?;
                 Ok(ToolOutput::ProviderScan(call?.map(move |report| {
                     let masker = masker.with_findings(&report.findings);
                     view::findings(&report, engine, None, Severity::Low, 30, policy, &masker)
@@ -830,26 +838,10 @@ impl CulpritMcp {
                 let (a, window) = input.checked(with_window!(DashboardArgs))?;
                 let source = self.start_agent_read(&connections, &a.connection)?;
                 let result = source.dashboard(window, a.live.unwrap_or(true)).await;
-                let mut dashboard = self.authorized_result(&source, &a.connection, result)?;
-                let engine = self.roster().require(&dashboard.engine)?;
+                let selected = self.authorized_result(&source, &a.connection, result)?;
+                let engine = selected.engine();
                 let policy = self.publication_sql(&source, &a.connection)?.for_owner(engine);
-                let masker = source.identity_masker();
-                let findings = if policy.allows_original() {
-                    None
-                } else {
-                    let report = self
-                        .authorized_result(&source, &a.connection, source.report(window, None))
-                        .map_err(|error| saved_report_error(&a.connection, error))?;
-                    report.map(|report| report.findings)
-                };
-                let masker = masker.with_findings(findings.as_deref().unwrap_or_default());
-                culprit_workspace::presentation::dashboard::project(
-                    &mut dashboard,
-                    engine,
-                    policy,
-                    &masker,
-                    findings.as_deref(),
-                )?;
+                let mut dashboard = selected.present(policy, &source.identity_masker()?)?;
                 for tile in &mut dashboard.tiles {
                     tile.next = next_tool(tile, engine.spec()).map(|tool| tool.name().to_owned());
                 }
@@ -858,7 +850,7 @@ impl CulpritMcp {
             Some(ToolId::QueryPlan) => tool_task(move || async move {
                 let a: QueryPlanArgs = input.decode()?;
                 let source = self.start_agent_read(&connections, &a.connection)?;
-                let result = source.query_plan_for_display(&a.query_id, a.plan_id.as_deref()).await;
+                let result = source.query_plan(&a.query_id, a.plan_id.as_deref()).await;
                 let plan = self.authorized_result(&source, &a.connection, result)?;
                 Ok(view::prepared_plan(&plan, self.publication_sql(&source, &a.connection)?))
             }),
@@ -869,8 +861,8 @@ impl CulpritMcp {
                         (None, None, Some(sql)) => PlanSelector::Sql(sql),
                         _ => {
                             return Err(ToolFailure::InvalidArguments(
-                                Error::invalid(culprit_core::t!("mcp.error.plan_insights_args"))
-                                    .with_hint(culprit_core::t!("mcp.error.plan_insights_args_hint")),
+                                Error::invalid(culprit_model::t!("mcp.error.plan_insights_args"))
+                                    .with_hint(culprit_model::t!("mcp.error.plan_insights_args_hint")),
                             ));
                         }
                     };
@@ -880,7 +872,7 @@ impl CulpritMcp {
                 let (plan, policy) = match selector {
                     PlanSelector::Saved { id, plan } => {
                         let source = self.start_agent_read(&connections, &connection)?;
-                        let plan = source.query_plan_for_display(&id, plan.as_deref()).await;
+                        let plan = source.query_plan(&id, plan.as_deref()).await;
                         let plan = self.authorized_result(&source, &connection, plan)?;
                         return view::prepared_plan_insights(&plan, self.publication_sql(&source, &connection)?)
                             .map_err(ToolFailure::from);
@@ -904,7 +896,7 @@ impl CulpritMcp {
             Some(ToolId::LastActualPlan) => tool_task(move || async move {
                 let a: QueryPlanArgs = input.decode()?;
                 let source = self.start_agent_read(&connections, &a.connection)?;
-                let result = source.last_actual_plan_for_display(&a.query_id, a.plan_id.as_deref()).await;
+                let result = source.last_actual_plan(&a.query_id, a.plan_id.as_deref()).await;
                 let plan = self.authorized_result(&source, &a.connection, result)?;
                 Ok(view::prepared_plan(&plan, self.publication_sql(&source, &a.connection)?))
             }),
@@ -925,7 +917,7 @@ impl CulpritMcp {
                         return Err(error.clone().into());
                     }
                     let live = self.authorized_result(&source, &a.connection, live)?;
-                    let masker = source.identity_masker();
+                    let masker = source.identity_masker()?;
                     let mut matched: Option<String> = None;
                     for session in &live.sessions {
                         let candidate = masker.mask(culprit_model::SensitiveKind::SessionId, &session.id);
@@ -948,7 +940,7 @@ impl CulpritMcp {
             Some(ToolId::WhatChanged) => tool_task(move || async move {
                 let (connection, request) = input.checked(|a: WhatChangedArgs| {
                     let request = culprit_workspace::changes::ChangeRequest {
-                        workload_population: a.workload_population.map(culprit_core::telemetry::NativeIdentity::new),
+                        workload_population: a.workload_population.map(culprit_model::identity::NativeIdentity::new),
                         since: a.since,
                         recent_hours: a.recent_hours,
                         min_executions: a.min_runs,
@@ -961,9 +953,9 @@ impl CulpritMcp {
                 let source = self.start_agent_read(&connections, &connection)?;
                 let policy = self.publication_sql(&source, &connection)?;
                 if !policy.allows_original() && request.workload_population.is_some() {
-                    return Err(culprit_core::Error::new(
-                        culprit_core::ErrorCode::PermissionDenied,
-                        culprit_core::message!("mcp.error.population_requires_query"),
+                    return Err(culprit_model::error::Error::new(
+                        culprit_model::error::ErrorCode::PermissionDenied,
+                        culprit_model::message!("mcp.error.population_requires_query"),
                     )
                     .into());
                 }
@@ -971,13 +963,13 @@ impl CulpritMcp {
                 let result = self.authorized_result(&source, &connection, result)?;
                 let policy = self.publication_sql(&source, &connection)?;
                 if !policy.allows_original() && request.workload_population.is_some() {
-                    return Err(culprit_core::Error::new(
-                        culprit_core::ErrorCode::PermissionDenied,
-                        culprit_core::message!("mcp.error.population_requires_query"),
+                    return Err(culprit_model::error::Error::new(
+                        culprit_model::error::ErrorCode::PermissionDenied,
+                        culprit_model::message!("mcp.error.population_requires_query"),
                     )
                     .into());
                 }
-                let masker = source.identity_masker();
+                let masker = source.identity_masker()?;
                 Ok(view::changes(&result, policy, &masker, self.roster())?)
             }),
             Some(ToolId::Events) => tool_task(move || async move {
@@ -995,7 +987,7 @@ impl CulpritMcp {
                 let result = source.events(&request).await;
                 let result = self.authorized_result(&source, &connection, result)?;
                 let policy = self.publication_sql(&source, &connection)?;
-                let masker = source.identity_masker();
+                let masker = source.identity_masker()?;
                 Ok(view::events(&result, policy, &masker))
             }),
             Some(ToolId::CloudMetrics) => tool_task(move || async move {
@@ -1013,7 +1005,7 @@ impl CulpritMcp {
                 let result = source.cloud_metrics(&request).await;
                 let result = self.authorized_result(&source, &connection, result)?;
                 let policy = self.publication_sql(&source, &connection)?;
-                let masker = source.identity_masker();
+                let masker = source.identity_masker()?;
                 Ok(view::cloud(&result, policy, &masker))
             }),
             Some(ToolId::Explain) => tool_task(move || async move {
@@ -1059,14 +1051,17 @@ impl CulpritMcp {
                     self.authorized_result(&source, &connection, source.report(None, None))
                         .map_err(|error| saved_report_error(&connection, error))?
                 };
-                let masker = source.identity_masker().with_findings(report.iter().flat_map(|report| &report.findings));
+                let masker = source.identity_masker()?;
                 let known = report.map(|report| {
+                    let report_masker = IdentityMasker::for_report(&report);
                     report
                         .findings
                         .iter()
                         .map(|finding| {
-                            let public =
-                                culprit_workspace::presentation::mask::mask_finding_id_for_redaction(finding, &masker);
+                            let public = culprit_workspace::presentation::mask::mask_finding_id_for_redaction(
+                                finding,
+                                &report_masker,
+                            );
                             (finding.id.to_string(), public)
                         })
                         .collect()
@@ -1079,10 +1074,8 @@ impl CulpritMcp {
                     let seconds = a
                         .seconds
                         .map(|seconds| {
-                            validate_argument(culprit_workspace::window::validate_wait_sample_seconds(
-                                seconds,
-                                culprit_workspace::window::MAX_AGENT_WAIT_SAMPLE_SECONDS,
-                            ))
+                            validate_argument(culprit_workspace::window::WaitSampleDuration::agent(seconds))
+                                .map(|duration| duration.seconds())
                         })
                         .transpose()?;
                     Ok((a, window, seconds))
@@ -1099,23 +1092,24 @@ impl CulpritMcp {
                     return Ok(self.authorized_result(&source, &a.connection, Ok(published))?);
                 }
                 let server = self.clone();
-                culprit_workspace::run_blocking(move || {
-                    receipt.admit().map_err(ToolFailure::into_error)?;
-                    let source = server.start_agent_read(&connections, &a.connection)?;
-                    let report = server.report_for(&source, &a.connection, window, a.report_id.as_deref())?;
-                    let report = culprit_workspace::resolve_report(&report, server.roster())?;
-                    let policy = server.publication_sql(&source, &a.connection)?;
-                    let masker = source.identity_masker();
-                    let projected =
-                        culprit_workspace::presentation::waits::wire::report_in_with(&report, policy, &masker);
-                    #[cfg(test)]
-                    if let Some(probe) = &server.saved_report_probe {
-                        probe();
-                    }
-                    server.authorized_result(&source, &a.connection, projected)
-                })
-                .await
-                .map_err(Into::into)
+                self.blocking
+                    .run(move || {
+                        receipt.admit().map_err(ToolFailure::into_error)?;
+                        let source = server.start_agent_read(&connections, &a.connection)?;
+                        let report = server.report_for(&source, &a.connection, window, a.report_id.as_deref())?;
+                        let report = culprit_workspace::resolve_report(&report, server.roster())?;
+                        let policy = server.publication_sql(&source, &a.connection)?;
+                        let masker = IdentityMasker::for_report(report.wire());
+                        let projected =
+                            culprit_workspace::presentation::waits::wire::report_in_with(&report, policy, &masker);
+                        #[cfg(test)]
+                        if let Some(probe) = &server.saved_report_probe {
+                            probe();
+                        }
+                        server.authorized_result(&source, &a.connection, projected)
+                    })
+                    .await
+                    .map_err(Into::into)
             }),
             Some(ToolId::Verify) => tool_task(move || async move {
                 let a: VerifyArgs = input.decode()?;
@@ -1131,10 +1125,10 @@ impl CulpritMcp {
                 };
                 let mut verified = self.authorized_result(&successor, &a.connection, result)?;
                 let policy = self.publication_sql(&successor, &a.connection)?;
-                let masker = successor.identity_masker();
-                crate::disclosure::verification(
+                let masker = successor.identity_masker()?;
+                culprit_workspace::presentation::disclosure::verification(
                     &mut verified.verification,
-                    &verified.masked_finding_ids,
+                    Some(&verified.identities),
                     policy,
                     &masker,
                 );
@@ -1148,10 +1142,9 @@ impl CulpritMcp {
                 let server = self.clone();
                 let client = client.to_owned();
                 let tool = tool.to_owned();
-                culprit_workspace::run_blocking(move || {
-                    Ok(server.dispatch_saved(&client, &tool, ToolCall { input, connections }))
-                })
-                .await?
+                self.blocking
+                    .run(move || Ok(server.dispatch_saved(&client, &tool, ToolCall { input, connections })))
+                    .await?
             }),
         }
     }
@@ -1179,7 +1172,7 @@ impl CulpritMcp {
                 }
                 let report = self.report_for(&source, &a.connection, window, a.report_id.as_deref())?;
                 let engine = self.roster().require(&source.engine())?;
-                let masker = source.identity_masker().with_findings(&report.findings);
+                let masker = IdentityMasker::for_report(&report);
                 Ok(view::findings(
                     &report,
                     engine,
@@ -1194,7 +1187,7 @@ impl CulpritMcp {
                 let (a, window) = input.checked(with_window!(FindingArgs))?;
                 let source = self.start_agent_read(&connections, &a.connection)?;
                 let missing = missing_finding(&source, &a.connection, &a.id)
-                    .with_hint(culprit_core::t!("mcp.error.no_finding_hint"));
+                    .with_hint(culprit_model::t!("mcp.error.no_finding_hint"));
                 let result = source.select_report_finding(window, a.report_id.as_deref(), &a.id, missing);
                 self.publication_connection(&source, &a.connection)?;
                 let (mut report, index) = result
@@ -1203,7 +1196,7 @@ impl CulpritMcp {
                 report.snapshot.environment = source.environment();
                 let admitted = culprit_workspace::resolve_report(&report, self.roster())?;
                 let policy = self.publication_sql(&source, &a.connection)?;
-                let masker = source.identity_masker().with_findings(&report.findings);
+                let masker = IdentityMasker::for_report(&report);
                 Ok(view::finding_in(&admitted, &report.findings[index], policy, &masker)?)
             }
             Some(ToolId::TopQueries) => {
@@ -1212,7 +1205,7 @@ impl CulpritMcp {
                 let report = self.report_for(&source, &a.connection, window, a.report_id.as_deref())?;
                 let engine = self.roster().require(&source.engine())?;
                 let policy = self.publication_sql(&source, &a.connection)?;
-                let masker = source.identity_masker();
+                let masker = IdentityMasker::for_report(&report);
                 Ok(view::top_queries(
                     &report,
                     engine,
@@ -1239,7 +1232,7 @@ impl CulpritMcp {
                 report.snapshot.environment = source.environment();
                 let engine = self.roster().require(&source.engine())?;
                 let policy = crate::disclosure::for_current_grant(engine, &current);
-                let masker = source.identity_masker().with_findings(&report.findings);
+                let masker = IdentityMasker::for_report(&report);
                 Ok(view::query_at_publication(&report, &a.query_id, policy, self.roster(), &masker)?)
             }
             Some(ToolId::Mark) => {
@@ -1269,7 +1262,7 @@ impl CulpritMcp {
                 let source = self.start_agent_read(&connections, &a.connection)?;
                 let report = self.report_for(&source, &a.connection, window, a.report_id.as_deref())?;
                 let policy = self.publication_sql(&source, &a.connection)?;
-                let masker = source.identity_masker();
+                let masker = IdentityMasker::for_report(&report);
                 let owner = self.roster().require(&source.engine())?;
                 match a.table.as_deref() {
                     Some(table) => Ok(view::table_at_publication(&report, table, owner, policy, &masker)?),
@@ -1279,20 +1272,18 @@ impl CulpritMcp {
             Some(ToolId::IndexAdvice) => {
                 let a: ConnectionArgs = input.decode()?;
                 let source = self.start_agent_read(&connections, &a.connection)?;
-                let advice = source.index_advice();
+                let report = self.report_for(&source, &a.connection, None, None)?;
+                let admitted = culprit_workspace::resolve_report(&report, self.roster())?;
+                let mut advice = culprit_workspace::index_advice_in(&admitted)?;
+                let masker = IdentityMasker::for_report(&report);
                 let policy = self.publication_sql(&source, &a.connection)?;
-                let mut advice = advice?;
-                let masker = source.identity_masker();
-                let findings = if policy.allows_original() {
-                    None
-                } else {
-                    let report = self
-                        .authorized_result(&source, &a.connection, source.report(None, None))
-                        .map_err(|error| saved_report_error(&a.connection, error))?;
-                    report.map(|report| report.findings)
-                };
-                let masker = masker.with_findings(findings.as_deref().unwrap_or_default());
-                crate::disclosure::index_advice(&mut advice, policy, &masker, findings.as_deref(), self.roster())?;
+                culprit_workspace::presentation::disclosure::index_advice(
+                    &mut advice,
+                    policy,
+                    &masker,
+                    &report.findings,
+                    self.roster(),
+                )?;
                 Ok(culprit_model::with_presentation(policy.advice_presentation(), || response::value(advice))?)
             }
             Some(ToolId::ExportFinding) => {
@@ -1321,7 +1312,7 @@ impl CulpritMcp {
                 } else {
                     crate::disclosure::for_current_grant(engine, &current)
                 };
-                let masker = source.identity_masker().with_findings(&report.wire().findings);
+                let masker = IdentityMasker::for_report(report.wire());
                 let markdown =
                     crate::disclosure::finding_markdown(&report, &report.wire().findings[index], policy, &masker)?;
                 if policy.allows_original() {
@@ -1334,8 +1325,7 @@ impl CulpritMcp {
                 let a: SqlArgs = input.decode()?;
                 let source = self.start_agent_read(&connections, &a.connection)?;
                 let report = self.report_for(&source, &a.connection, None, None)?;
-                let policy = self.publication_sql(&source, &a.connection)?;
-                let findings = self.lint_report(&report, &a.sql, policy);
+                let findings = self.lint_report(&report, &a.sql);
                 #[cfg(test)]
                 if let Some(probe) = &self.saved_report_probe {
                     probe();
@@ -1355,8 +1345,8 @@ impl CulpritMcp {
                 let mut drift = culprit_workspace::drift_reports_in(&ra, &rb, self.roster())?;
                 let left_policy = self.publication_sql(&left, &a.a)?;
                 let right_policy = self.publication_sql(&right, &a.b)?;
-                let left_masker = left.identity_masker();
-                let right_masker = right.identity_masker();
+                let left_masker = IdentityMasker::for_report(&ra);
+                let right_masker = IdentityMasker::for_report(&rb);
                 crate::disclosure::drift(
                     &mut drift,
                     left_policy,
@@ -1395,7 +1385,7 @@ impl CulpritMcp {
         let plan = progress.plan.as_ref().map(|plan| self.ws.plan_view(plan)).transpose()?;
         let engine = self.roster().require(&source.engine())?;
         let policy = crate::disclosure::for_current_grant(engine, &current);
-        let masker = source.identity_masker();
+        let masker = source.identity_masker()?;
         view::progress_at_publication(&progress, plan, policy, &masker, self.roster())
     }
 
@@ -1426,7 +1416,7 @@ impl CulpritMcp {
             };
             let engine = self.roster().require(&c.engine)?;
             let policy = crate::disclosure::for_current_grant(engine, &c);
-            let masker = source.identity_masker();
+            let masker = source.identity_masker()?;
             connections.push(json!({
                 "name": c.name,
                 "engine": c.engine,
@@ -1488,19 +1478,11 @@ impl CulpritMcp {
             .ok_or_else(|| hidden_connection(requested_name))
     }
 
-    fn lint_report(
-        &self,
-        report: &Report,
-        sql: &str,
-        policy: culprit_model::disclosure::SqlDisclosure,
-    ) -> Result<Vec<culprit_core::Finding>> {
+    /// A grant determines which fragments may be published. Eligibility and rank
+    /// always come from the original workload and the submitted migration.
+    fn lint_report(&self, report: &Report, sql: &str) -> Result<Vec<culprit_core::Finding>> {
         let snapshot = culprit_workspace::resolve_snapshot(&report.snapshot, self.roster())?;
-        if policy.allows_original() {
-            return culprit_workspace::lint_sql_in(&snapshot, sql);
-        }
-        let redacted = culprit_core::redact::redact_snapshot_in(&snapshot)?;
-        let redacted = culprit_workspace::resolve_snapshot(&redacted, self.roster())?;
-        culprit_workspace::lint_sql_in(&redacted, sql)
+        culprit_workspace::lint_sql_in(&snapshot, sql)
     }
 
     fn publish_lint_sql(
@@ -1511,26 +1493,34 @@ impl CulpritMcp {
         findings: Result<Vec<culprit_core::Finding>>,
     ) -> Result<Value> {
         let name = &args.connection;
+        let publish = |source: &AgentRead<'_>,
+                       report: &Report,
+                       findings: Result<Vec<culprit_core::Finding>>,
+                       current: &culprit_workspace::agent::AgentConnectionMetadata| {
+            let engine = self.roster().require(&source.engine())?;
+            let policy = crate::disclosure::for_current_grant(engine, current);
+            let projected =
+                findings.and_then(|rows| view::lint_sql(report, &rows, policy, &IdentityMasker::for_report(report)));
+            self.authorized_result(source, name, projected)
+        };
         if let Some(current) = original
             .checked_current_grant_if(|alias, access| self.grant_visible(alias, access))
             .map_err(|error| self.agent_route_error(error, name))?
         {
-            let engine = self.roster().require(&original.engine())?;
-            let policy = crate::disclosure::for_current_grant(engine, &current);
-            return view::lint_sql(report, &findings?, policy, &original.identity_masker());
+            return publish(original, report, findings, &current);
         }
 
-        // A permission change invalidates both the computation and its source.
-        // Retry once from the newly admitted row, and fence that read before publication too.
+        // A grant edit fences the old report. Only a fresh read of the same saved
+        // connection may retry, once. Never carry the previous rows across the edit.
         let current = self.ws.agent_connection_snapshot().map_err(|_| self.store_unavailable())?;
         let source = self.start_agent_read(&current, name)?;
         if !source.is_grant_change_from(original) {
             return Err(hidden_connection(name));
         }
         let report = self.report_for(&source, name, None, None)?;
-        let policy = self.publication_sql(&source, name)?;
-        let findings = self.authorized_result(&source, name, self.lint_report(&report, &args.sql, policy))?;
-        view::lint_sql(&report, &findings, policy, &source.identity_masker())
+        let findings = self.lint_report(&report, &args.sql);
+        let current = self.publication_connection(&source, name)?;
+        publish(&source, &report, findings, &current)
     }
 
     fn publication_sql(
@@ -1547,15 +1537,11 @@ impl CulpritMcp {
         &self,
         connections: &AgentConnections,
         name: &str,
-    ) -> ToolResult<(
-        culprit_core::LiveState,
-        culprit_model::disclosure::SqlDisclosure,
-        culprit_workspace::presentation::mask::IdentityMasker<'static>,
-    )> {
+    ) -> ToolResult<(culprit_core::LiveState, culprit_model::disclosure::SqlDisclosure, IdentityMasker<'static>)> {
         let source = self.start_agent_read(connections, name)?;
         let live = source.live_admitted().await;
         let policy = self.publication_sql(&source, name)?;
-        let masker = source.identity_masker();
+        let masker = source.identity_masker()?;
         let mut live = live?;
         if !policy.allows_original() {
             view::redact_live_statements(&mut live, policy);
@@ -1595,15 +1581,15 @@ impl CulpritMcp {
                 self.roster().require(&source.engine())?,
                 text,
                 &[],
-                sql::reads_only_for_grammar,
+                culprit_model::sql::reads_only_for_grammar,
             )
         })();
         self.publication_connection(&source, name)?;
         let (statement, read_only) = statement?;
         require_query_grant(name, access)?;
         if !read_only {
-            return Err(Error::new(ErrorCode::PermissionDenied, culprit_core::t!("mcp.error.read_only"))
-                .with_hint(culprit_core::t!("mcp.error.read_only_hint"))
+            return Err(Error::new(ErrorCode::PermissionDenied, culprit_model::t!("mcp.error.read_only"))
+                .with_hint(culprit_model::t!("mcp.error.read_only_hint"))
                 .into());
         }
         let approval =
@@ -1630,8 +1616,8 @@ impl CulpritMcp {
             return Err(error.into());
         }
         let result = result.map_err(|_| {
-            Error::new(ErrorCode::Timeout, culprit_core::t!("mcp.error.timeout"))
-                .with_hint(culprit_core::t!("mcp.error.timeout_hint"))
+            Error::new(ErrorCode::Timeout, culprit_model::t!("mcp.error.timeout"))
+                .with_hint(culprit_model::t!("mcp.error.timeout_hint"))
         })?;
         Ok(view::result_set(&result?))
     }
@@ -1649,8 +1635,8 @@ fn require_query_grant(name: &str, access: AgentAccess) -> Result<()> {
     if access == AgentAccess::Query {
         return Ok(());
     }
-    Err(Error::new(ErrorCode::PermissionDenied, culprit_core::t!("mcp.error.agent_access_denied", name = name))
-        .with_hint(culprit_core::t!("mcp.error.agent_access_hint", access = access.label(), name = name)))
+    Err(Error::new(ErrorCode::PermissionDenied, culprit_model::t!("mcp.error.agent_access_denied", name = name))
+        .with_hint(culprit_model::t!("mcp.error.agent_access_hint", access = access.label(), name = name)))
 }
 
 fn saved_report_error(name: &str, error: Error) -> Error {
@@ -1658,7 +1644,7 @@ fn saved_report_error(name: &str, error: Error) -> Error {
 }
 
 fn missing_finding(source: &AgentRead<'_>, connection: &str, id: &str) -> Error {
-    Error::not_found(culprit_core::t!(
+    Error::not_found(culprit_model::t!(
         "mcp.error.no_finding",
         id = source.access().selector_for_error(id),
         connection = connection
@@ -1666,22 +1652,22 @@ fn missing_finding(source: &AgentRead<'_>, connection: &str, id: &str) -> Error 
 }
 
 fn session_not_found(connection: &str) -> Error {
-    Error::not_found(culprit_core::message!("mcp.error.no_session", connection = connection))
+    Error::not_found(culprit_model::message!("mcp.error.no_session", connection = connection))
 }
 
 fn hidden_connection(name: &str) -> Error {
-    Error::not_found(culprit_core::t!("mcp.error.no_connection", name = name))
-        .with_hint(culprit_core::t!("mcp.error.no_connection_hint"))
+    Error::not_found(culprit_model::t!("mcp.error.no_connection", name = name))
+        .with_hint(culprit_model::t!("mcp.error.no_connection_hint"))
 }
 
 fn not_scanned(name: &str) -> Error {
-    Error::not_found(culprit_core::t!("mcp.error.not_scanned", name = name))
-        .with_hint(culprit_core::t!("mcp.error.not_scanned_hint"))
+    Error::not_found(culprit_model::t!("mcp.error.not_scanned", name = name))
+        .with_hint(culprit_model::t!("mcp.error.not_scanned_hint"))
 }
 
 fn unknown_tool(name: &str) -> Error {
-    Error::not_found(culprit_core::t!("mcp.error.unknown_tool", name = name))
-        .with_hint(culprit_core::t!("mcp.error.unknown_tool_hint"))
+    Error::not_found(culprit_model::t!("mcp.error.unknown_tool", name = name))
+        .with_hint(culprit_model::t!("mcp.error.unknown_tool_hint"))
 }
 
 #[cfg(test)]
@@ -1725,12 +1711,12 @@ mod tests {
     fn deadlocks_tile_next_tool_respects_engine_abilities() {
         let roster = culprit_portable_roster::builtin_roster();
         for (engine, expected) in [
-            (culprit_core::engine_ids::POSTGRES, Some("deadlocks")),
-            (culprit_core::engine_ids::MSSQL, Some("deadlocks")),
-            (culprit_core::engine_ids::MYSQL, Some("deadlocks")),
-            (culprit_core::engine_ids::CLICKHOUSE, None),
-            (culprit_core::engine_ids::YUGABYTE, None),
-            (culprit_core::engine_ids::SQLITE, None),
+            (culprit_portable_roster::engine_ids::POSTGRES, Some("deadlocks")),
+            (culprit_portable_roster::engine_ids::MSSQL, Some("deadlocks")),
+            (culprit_portable_roster::engine_ids::MYSQL, Some("deadlocks")),
+            (culprit_portable_roster::engine_ids::CLICKHOUSE, None),
+            (culprit_portable_roster::engine_ids::YUGABYTE, None),
+            (culprit_portable_roster::engine_ids::SQLITE, None),
         ] {
             let engine = roster.require(&engine).unwrap();
             let tile = culprit_core::Tile::new(TileKey::Deadlocks, culprit_core::TileStatus::Unavailable, "");
@@ -1741,18 +1727,20 @@ mod tests {
     #[test]
     fn a_window_reads_hours_or_days_but_not_both() {
         assert_eq!(window_minutes(Some("6h"), None).expect("hours"), Some(360));
-        assert_eq!(window_minutes(None, Some(2)).expect("days"), Some(2 * culprit_core::MINUTES_PER_DAY));
+        assert_eq!(window_minutes(None, Some(2)).expect("days"), Some(2 * culprit_model::window::MINUTES_PER_DAY));
         assert!(window_minutes(None, Some(400)).is_err(), "numeric window_days above 90d must be rejected");
         assert_eq!(window_minutes(None, None).expect("none"), None);
         assert!(window_minutes(Some("6h"), Some(2)).is_err());
         assert!(window_minutes(Some("six hours"), None).is_err());
-        for (days, expected) in [(1, culprit_core::MINUTES_PER_DAY), (90, culprit_core::MAX_WINDOW_MINUTES)] {
+        for (days, expected) in
+            [(1, culprit_model::window::MINUTES_PER_DAY), (90, culprit_model::window::MAX_WINDOW_MINUTES)]
+        {
             assert_eq!(window_minutes(None, Some(days)).expect("days"), Some(expected), "days={days}");
         }
         for rejected in [0, 91, u32::MAX] {
             assert!(window_minutes(None, Some(rejected)).is_err(), "days={rejected}");
         }
-        assert_eq!(window_minutes(Some("90d"), None).expect("90d"), Some(culprit_core::MAX_WINDOW_MINUTES));
+        assert_eq!(window_minutes(Some("90d"), None).expect("90d"), Some(culprit_model::window::MAX_WINDOW_MINUTES));
         for rejected in ["0m", "90d1m", "999999d"] {
             assert!(window_minutes(Some(rejected), None).is_err(), "window={rejected}");
         }
@@ -1810,8 +1798,8 @@ mod tests {
     #[test]
     fn engine_spec_declares_server_read_statement_allowlists() {
         let roster = culprit_portable_roster::builtin_roster();
-        let mssql = roster.require(&culprit_core::engine_ids::MSSQL).unwrap().spec();
-        let postgres = roster.require(&culprit_core::engine_ids::POSTGRES).unwrap().spec();
+        let mssql = roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap().spec();
+        let postgres = roster.require(&culprit_portable_roster::engine_ids::POSTGRES).unwrap().spec();
         assert!(mssql.validates_statements_on_server());
         assert!(mssql.is_server_read_statement("XML SELECT"));
         assert!(!mssql.is_server_read_statement("SELECT INTO"));

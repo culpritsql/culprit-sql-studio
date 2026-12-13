@@ -1,4 +1,6 @@
 use super::*;
+use culprit_model::{coverage::SourceState, identity::NativeIdentity, runtime_measurement::StatementReferences};
+use culprit_protocol::{DiagnosticEvidenceRef, TelemetryStream};
 
 #[tokio::test]
 async fn unresolved_original_rows_keep_exact_statistics_and_positions_without_diagnostic_identity() {
@@ -56,9 +58,9 @@ async fn unresolved_original_rows_keep_exact_statistics_and_positions_without_di
         analysis.report.entries[0]
             .explanation
             .limitations
-            .contains(&culprit_core::t!("view.page_server_reads.limit.identity"))
+            .contains(&culprit_model::t!("view.page_server_reads.limit.identity"))
     );
-    assert!(analysis.report.limitations.contains(&culprit_core::t!("view.page_server_reads.limit.references")));
+    assert!(analysis.report.limitations.contains(&culprit_model::t!("view.page_server_reads.limit.references")));
     assert_eq!(analysis.context.records[0].row.record_id, None);
     assert_eq!(analysis.context.records[0].native_payload_sha256, original.native_payload_sha256());
 }
@@ -88,8 +90,8 @@ async fn a_missing_archive_body_keeps_original_stream_counts_and_nonzero_informa
         })
         .collect::<std::collections::BTreeSet<_>>();
     assert_eq!(positions, [1, 2, 3, 4].into());
-    assert!(analysis.report.limitations.contains(&culprit_core::t!("view.page_server_reads.limit.read")));
-    assert!(analysis.report.limitations.contains(&culprit_core::t!("view.page_server_reads.limit.references")));
+    assert!(analysis.report.limitations.contains(&culprit_model::t!("view.page_server_reads.limit.read")));
+    assert!(analysis.report.limitations.contains(&culprit_model::t!("view.page_server_reads.limit.references")));
     assert_eq!(fixture.recovery_object_reads(), before);
 }
 
@@ -116,8 +118,7 @@ async fn unresolved_zero_execution_or_plan_references_never_qualify_trusted_deno
         let control = Fixture::new(case.source.clone(), case.records.clone()).await;
         let captured = control.read().await;
         assert!(captured.reference_coverage().complete);
-        let baseline =
-            culprit_workspace::collected_evidence::analyze(&captured, Some(&NativeIdentity::new("1"))).unwrap();
+        let baseline = crate::collected_evidence::analyze_capture(&captured, Some(&NativeIdentity::new("1"))).unwrap();
         assert!(baseline.analyses[0].workload.is_some(), "resolved positive control must qualify a denominator");
 
         case.records.push(TelemetryRecord::QueryRuntime(unresolved));
@@ -125,11 +126,10 @@ async fn unresolved_zero_execution_or_plan_references_never_qualify_trusted_deno
         let capture = fixture.read().await;
         assert!(capture.is_read_complete());
         assert!(capture.reference_coverage().integrity_complete && !capture.reference_coverage().complete);
-        let analysis =
-            culprit_workspace::collected_evidence::analyze(&capture, Some(&NativeIdentity::new("1"))).unwrap();
+        let analysis = crate::collected_evidence::analyze_capture(&capture, Some(&NativeIdentity::new("1"))).unwrap();
         assert!(analysis.analyses[0].workload.is_none(), "missing_query={missing_query}");
         assert!(analysis.analyses[0].limitations.iter().any(|limitation| limitation.reason
-            == culprit_core::collected_analysis::CollectedAnalysisLimit::RuntimeDenominatorUnavailable));
+            == culprit_model::derived_diagnosis::CollectedAnalysisLimit::RuntimeDenominatorUnavailable));
         assert_eq!(
             analysis
                 .context

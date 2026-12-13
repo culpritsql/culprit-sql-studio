@@ -1,7 +1,7 @@
 //! Desktop approvals capability; native work remains with the existing Workspace owner.
 use super::localization::AppLang;
 use super::workspace::{Ws, blocking_workspace};
-use culprit_core::Result;
+use culprit_model::error::Result;
 use culprit_workspace::{AgentAccess, ApprovalRequest, ConnectionInfo};
 use std::collections::HashSet;
 use std::sync::Mutex;

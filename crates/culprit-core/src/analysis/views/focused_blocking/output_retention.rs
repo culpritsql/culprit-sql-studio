@@ -1,8 +1,13 @@
 //! Words render the one native dependency interpreter; no new detector or client/network diagnosis.
 use super::{ActivityFrameEvidence, Result, t};
-use crate::{
-    OutputBlockingExplanation, OutputBlockingReport,
-    blocking::{OutputBlockingDependency, OutputBlockingIssue, OutputBlockingStatus},
+use crate::{OutputBlockingReport, blocking::OutputBlockingDependency};
+use culprit_model::{
+    blocking::{OutputBlockingIssue, OutputBlockingStatus},
+    reports::blocking_explanations::OutputBlockingExplanation,
+};
+use culprit_model::{
+    i18n::{Message, ReportText},
+    message,
 };
 pub(super) fn explain(frame: &ActivityFrameEvidence<'_>) -> Result<OutputBlockingReport> {
     let evidence = crate::blocking::output_blocking(frame)?;
@@ -16,48 +21,52 @@ pub(super) fn explain(frame: &ActivityFrameEvidence<'_>) -> Result<OutputBlockin
         .iter()
         .map(|case| {
             let mechanism = match &case.dependency {
-                OutputBlockingDependency::NativeSession => t!("view.output_blocking.mechanism.session"),
-                OutputBlockingDependency::GrantedRelation { .. } => t!("view.output_blocking.mechanism.relation"),
+                OutputBlockingDependency::NativeSession => {
+                    ReportText::from(message!("view.output_blocking.mechanism.session"))
+                }
+                OutputBlockingDependency::GrantedRelation { .. } => {
+                    ReportText::from(message!("view.output_blocking.mechanism.relation"))
+                }
             };
             OutputBlockingExplanation {
                 key: case.key.clone(),
-                victim_summary: t!("view.output_blocking.victim"),
+                victim_summary: ReportText::from(message!("view.output_blocking.victim")),
                 mechanism,
-                investigation: t!("view.output_blocking.action"),
-                verify: t!("view.output_blocking.verify"),
+                investigation: ReportText::from(message!("view.output_blocking.action")),
+                verify: ReportText::from(message!("view.output_blocking.verify")),
             }
         })
         .collect();
     let mut limitations = vec![
-        t!("view.output_blocking.limit.point"),
-        t!("view.output_blocking.limit.cause"),
-        t!("view.output_blocking.limit.sql"),
+        ReportText::from(message!("view.output_blocking.limit.point")),
+        ReportText::from(message!("view.output_blocking.limit.cause")),
+        ReportText::from(message!("view.output_blocking.limit.sql")),
     ];
     if evidence.status != OutputBlockingStatus::Observed {
-        limitations.push(t!("view.output_blocking.limit.absence"));
+        limitations.push(ReportText::from(message!("view.output_blocking.limit.absence")));
     }
     if evidence.cases.iter().any(|case| matches!(&case.dependency, OutputBlockingDependency::NativeSession)) {
-        limitations.push(t!("view.output_blocking.limit.resource"));
+        limitations.push(ReportText::from(message!("view.output_blocking.limit.resource")));
     }
     if evidence.cases.iter().any(|case| case.owner.wait_ms.is_none()) {
-        limitations.push(t!("view.output_blocking.limit.duration"));
+        limitations.push(ReportText::from(message!("view.output_blocking.limit.duration")));
     }
     let mut seen_issue_keys = std::collections::BTreeSet::new();
     for issue in &evidence.issues {
         let key = match issue {
-            OutputBlockingIssue::UnknownRequestPopulation => crate::key!("view.output_blocking.limit.roster"),
-            OutputBlockingIssue::MultipleCurrentRequests => crate::key!("view.output_blocking.limit.mars"),
-            OutputBlockingIssue::UnqualifiedStatement => crate::key!("view.output_blocking.limit.statement"),
+            OutputBlockingIssue::UnknownRequestPopulation => culprit_model::key!("view.output_blocking.limit.roster"),
+            OutputBlockingIssue::MultipleCurrentRequests => culprit_model::key!("view.output_blocking.limit.mars"),
+            OutputBlockingIssue::UnqualifiedStatement => culprit_model::key!("view.output_blocking.limit.statement"),
             OutputBlockingIssue::UnqualifiedOriginal
             | OutputBlockingIssue::IncompleteRead
-            | OutputBlockingIssue::LockEvidenceLimited => crate::key!("view.output_blocking.limit.coverage"),
-            OutputBlockingIssue::PointChanged => crate::key!("view.output_blocking.limit.changed"),
+            | OutputBlockingIssue::LockEvidenceLimited => culprit_model::key!("view.output_blocking.limit.coverage"),
+            OutputBlockingIssue::PointChanged => culprit_model::key!("view.output_blocking.limit.changed"),
             OutputBlockingIssue::OwnerContextMissing
             | OutputBlockingIssue::NativeDetailsNotRecorded
-            | OutputBlockingIssue::UnknownNativeWait => crate::key!("view.output_blocking.limit.details"),
+            | OutputBlockingIssue::UnknownNativeWait => culprit_model::key!("view.output_blocking.limit.details"),
         };
         if seen_issue_keys.insert(key) {
-            limitations.push(crate::i18n::t(key, &[]));
+            limitations.push(ReportText::from(Message::catalog(key, &[])));
         }
     }
     Ok(OutputBlockingReport { evidence, summary, explanations, limitations })

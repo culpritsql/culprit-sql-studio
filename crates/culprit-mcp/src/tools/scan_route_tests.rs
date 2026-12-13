@@ -1,8 +1,16 @@
 //! The MCP scan publishes only the saved route granted at dispatch or its own committed query-log successor.
+
 use super::*;
-use culprit_core::{
-    AuthKind, ExplainMode, LiveState, Plan, Provider, ResultSet, ServerInfo, SnapshotDraft as Snapshot,
+use culprit_core::{LiveState, Provider, SnapshotDraft as Snapshot};
+use culprit_model::{
+    AuthKind, ServerInfo,
+    interactive::{ExplainMode, ResultSet},
 };
+use culprit_model::{
+    error::{Error, ErrorCode, Result},
+    snapshot_options::SnapshotOptions,
+};
+use culprit_portable_roster::BuiltinPlan as Plan;
 use culprit_workspace::{NewConnection, ProviderConstructionPolicy, ProviderRegistration, Workspace};
 use std::cell::RefCell;
 use std::path::PathBuf;
@@ -43,8 +51,8 @@ struct PausedScan {
 
 #[async_trait::async_trait]
 impl Provider for PausedScan {
-    fn engine(&self) -> culprit_core::ResolvedEngine {
-        culprit_portable_roster::builtin_roster().require(&(culprit_core::engine_ids::SQLITE)).unwrap()
+    fn engine(&self) -> culprit_model::ResolvedEngine {
+        culprit_portable_roster::builtin_roster().require(&(culprit_portable_roster::engine_ids::SQLITE)).unwrap()
     }
 
     async fn acquire(&self, _: &str, _: &SnapshotOptions) -> Result<culprit_core::SnapshotAcquisition> {
@@ -100,9 +108,9 @@ impl Fixture {
         )
         .unwrap()
         .with_provider(
-            culprit_core::engine_ids::SQLITE,
+            culprit_portable_roster::engine_ids::SQLITE,
             ProviderRegistration::new(
-                culprit_core::engine_ids::SQLITE,
+                culprit_portable_roster::engine_ids::SQLITE,
                 Arc::new(move |_, _| {
                     factory_probe.opened.fetch_add(1, Ordering::SeqCst);
                     Ok(Box::new(PausedScan { probe: factory_probe.clone(), snapshot: snapshot.clone(), fails }))
@@ -115,15 +123,16 @@ impl Fixture {
         .unwrap();
         for name in [ALIAS, "replacement"] {
             workspace
-                .add_connection(NewConnection {
+                .connections()
+                .add(NewConnection {
                     name: name.into(),
                     input: database.to_string_lossy().into_owned().into(),
                     auth: Some(AuthKind::NONE),
-                    engine: Some(culprit_core::engine_ids::SQLITE),
+                    engine: Some(culprit_portable_roster::engine_ids::SQLITE),
                     ..Default::default()
                 })
                 .unwrap();
-            assert!(workspace.connection(name).unwrap().query_log.is_none());
+            assert!(workspace.connections().get(name).unwrap().query_log.is_none());
         }
         std::fs::write(database.with_extension("jsonl"), br#"{"sql":"SELECT 1","ms":1}"#).unwrap();
         let server = CulpritMcp::new(Arc::new(workspace), crate::Options::default());
@@ -162,8 +171,8 @@ impl Change {
     fn apply(self, workspace: &Workspace) {
         match self {
             Self::Replace => {
-                workspace.rename_connection(ALIAS, "original-source").unwrap();
-                workspace.rename_connection("replacement", ALIAS).unwrap();
+                workspace.connections().rename(ALIAS, "original-source").unwrap();
+                workspace.connections().rename("replacement", ALIAS).unwrap();
             }
             Self::Revoke => {
                 workspace.set_agent_access(ALIAS, AgentAccess::Off).unwrap();
@@ -181,7 +190,7 @@ async fn scan_publishes_success_and_native_failure_with_its_own_query_log_link()
             _ = fixture.probe.entered.notified() => {}
             reply = &mut scan => panic!("the provider was not reached: {reply:?}"),
         }
-        assert!(fixture.server.ws.connection(ALIAS).unwrap().query_log.is_some());
+        assert!(fixture.server.ws.connections().get(ALIAS).unwrap().query_log.is_some());
         fixture.probe.release.notify_one();
         let reply = scan.await.expect("scan did not settle");
         assert_eq!(reply.is_error == Some(true), fails, "{reply:?}");
@@ -207,7 +216,7 @@ async fn scan_hides_a_replaced_or_revoked_grant_before_and_during_the_read() {
                 let reply = tokio::select! {
                     _ = fixture.probe.entered.notified() => {
                         assert!(!before_read, "native work started after {change:?}");
-                        assert!(fixture.server.ws.connection(ALIAS).unwrap().query_log.is_some());
+                        assert!(fixture.server.ws.connections().get(ALIAS).unwrap().query_log.is_some());
                         change.apply(&fixture.server.ws);
                         fixture.probe.release.notify_one();
                         scan.await
@@ -247,9 +256,9 @@ async fn verify_publishes_only_the_exact_successor_that_linked_its_query_log() {
                 _ = fixture.probe.entered.notified() => {}
                 reply = &mut verify => panic!("the rescan did not reach the provider: {reply:?}"),
             }
-            assert!(fixture.server.ws.connection(ALIAS).unwrap().query_log.is_some());
+            assert!(fixture.server.ws.connections().get(ALIAS).unwrap().query_log.is_some());
             if edit {
-                fixture.server.ws.set_environment(ALIAS, culprit_core::Environment::Production).unwrap();
+                fixture.server.ws.connections().set_environment(ALIAS, culprit_model::Environment::Production).unwrap();
             }
             fixture.probe.release.notify_one();
             let reply = verify.await.expect("verify did not settle");
@@ -278,12 +287,12 @@ async fn scan_and_verify_publish_setup_errors_after_linking_their_log() {
         RecoveryLabel, RecoveryTransport, SavedAdmissionTarget, SourceAdmission, SourceAdmissionScope,
         SourceAdmissionStart, observation_identity,
     };
-    use culprit_core::telemetry::CollectionStop;
+    use culprit_model::error_detail::CollectionStop;
 
     for tool in ["scan", "verify"] {
         let fixture = Fixture::new(false);
         fixture.seed_baseline();
-        let before = fixture.server.ws.report_history(ALIAS).unwrap().len();
+        let before = fixture.server.ws.reports().history(ALIAS).unwrap().len();
         let stored = culprit_workspace::store::Store::new(fixture.server.ws.paths()).get(ALIAS).unwrap();
         let journal = SourceAdmission::acquire(
             fixture.server.ws.paths().data.join("source-admission"),
@@ -314,8 +323,8 @@ async fn scan_and_verify_publish_setup_errors_after_linking_their_log() {
         assert_eq!(reply.is_error, Some(true));
         let body: Value = serde_json::from_str(&reply.content[0].as_text().unwrap().text).unwrap();
         assert_eq!(body["error"]["message"], CollectionStop::CancellationUnconfirmed.error().message, "{tool}: {body}");
-        assert!(fixture.server.ws.connection(ALIAS).unwrap().query_log.is_some());
-        assert_eq!(fixture.server.ws.report_history(ALIAS).unwrap().len(), before);
+        assert!(fixture.server.ws.connections().get(ALIAS).unwrap().query_log.is_some());
+        assert_eq!(fixture.server.ws.reports().history(ALIAS).unwrap().len(), before);
         assert_eq!(fixture.probe.opened.load(Ordering::SeqCst), 0);
         assert_eq!(fixture.probe.reads.load(Ordering::SeqCst), 0);
     }

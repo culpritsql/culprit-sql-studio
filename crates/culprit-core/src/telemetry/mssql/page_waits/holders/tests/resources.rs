@@ -1,8 +1,8 @@
 use super::{WaitResourceKind, fixture};
-use crate::telemetry::MssqlDataset;
 use crate::telemetry::{CollectionDescription, SnapshotDataset};
 use crate::telemetry::{ExportedRecord, SourceObservation, StateSnapshotDescription, TelemetryRecord};
 use culprit_model::{SourceContinuity, StateSourceCoverage};
+use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::{DiagnosticEvidenceRef, SourcePartition};
 
 const FIRST: &str = "5:1:42 (LATCH 0x0000000000000044: Class: BUFFER KP: 0 SH: 0 UP: 0 EX: 1 DT: 0 Sublatch: 0 HasWaiters: 1 Task: 0x0000000000000098 AnyReleasor: 0)";
@@ -156,6 +156,6 @@ fn original_page_receipts_keep_exact_raw_task_resource_even_when_current_page_co
     altered.resource.native.id = FIRST.into();
     altered.task_wait.as_mut().unwrap().resource.native.id = FIRST.into();
     assert!(altered.is_valid());
-    assert!(crate::telemetry::same_sql_server_page(&altered.resource, &focus.task.resource));
+    assert!(culprit_mssql::request_work::page_waits::same_sql_server_page(&altered.resource, &focus.task.resource));
     assert!(!focus.matches_page(&source, &altered, &focus.page));
 }

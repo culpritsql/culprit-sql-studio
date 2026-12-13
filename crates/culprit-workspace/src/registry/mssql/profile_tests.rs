@@ -1,12 +1,16 @@
 use super::*;
-use culprit_core::{
-    engine_ids,
-    evidence::test_support::{baseline_profile_expectation, replica_activity_evidence_cases},
-    telemetry::{CollectionBudget, CollectionSelection, CollectionStop, CollectionSubject, NativeReadContext},
+use crate::capture_fixtures::{
+    baseline_profile::baseline_profile_expectation, source_partitions::replica_activity_evidence_cases,
 };
+use culprit_core::telemetry::CollectionSelection;
+use culprit_model::error::Result;
+use culprit_model::error_detail::CollectionStop;
+use culprit_portable_roster::engine_ids;
+use culprit_protocol::{CollectionBudget, CollectionSubject, NativeReadContext};
+use culprit_protocol::{SourceShutdown, connection::ConnectionSpec};
 use std::sync::atomic::{AtomicBool, Ordering};
 
-fn profile_binding(transport: Option<Arc<dyn culprit_core::ConnectionTransport>>) -> MssqlBinding {
+fn profile_binding(transport: Option<Arc<dyn culprit_protocol::connection::ConnectionTransport>>) -> MssqlBinding {
     MssqlBinding(
         MssqlProvider::new(&ConnectionSpec {
             engine: Some(engine_ids::MSSQL),
@@ -44,7 +48,9 @@ async fn retired_builtin_profile_starts_no_authentication_setup_or_native_source
     let request = census_request();
     let admission = baseline_profile_expectation(&request, &census_context(), move || flag.load(Ordering::Acquire));
     let provider = profile_binding(None);
-    let mut source = provider.telemetry_source_for_profile(&request, &admission).unwrap();
+    let mut source = provider
+        .telemetry_source(culprit_core::TelemetryRequest::Profiled { request: &request, profile: &admission })
+        .unwrap();
     active.store(false, Ordering::Release);
     assert_eq!(CollectionStop::from_error(&source.describe().await.unwrap_err()), CollectionStop::SourceChanged);
     assert_eq!(source.query_count(), 0);
@@ -53,7 +59,7 @@ async fn retired_builtin_profile_starts_no_authentication_setup_or_native_source
 
 #[tokio::test]
 async fn retirement_while_resolving_the_route_stops_before_tcp_login_or_set_without_losing_close_ownership() {
-    use culprit_core::{ConnectionEndpoint, ConnectionTransport};
+    use culprit_protocol::connection::{ConnectionEndpoint, ConnectionTransport};
     use std::sync::atomic::AtomicUsize;
     struct RetiringRoute {
         active: Arc<AtomicBool>,
@@ -73,7 +79,9 @@ async fn retirement_while_resolving_the_route_stops_before_tcp_login_or_set_with
     let admission = baseline_profile_expectation(&request, &census_context(), move || flag.load(Ordering::Acquire));
     let calls = Arc::new(AtomicUsize::new(0));
     let provider = profile_binding(Some(Arc::new(RetiringRoute { active, calls: calls.clone() })));
-    let mut source = provider.telemetry_source_for_profile(&request, &admission).unwrap();
+    let mut source = provider
+        .telemetry_source(culprit_core::TelemetryRequest::Profiled { request: &request, profile: &admission })
+        .unwrap();
     assert_eq!(CollectionStop::from_error(&source.describe().await.unwrap_err()), CollectionStop::SourceChanged);
     assert_eq!(calls.load(Ordering::Acquire), 1);
     assert!(source.read_metrics().is_none_or(|metrics| metrics.templates.is_empty()));
@@ -82,8 +90,9 @@ async fn retirement_while_resolving_the_route_stops_before_tcp_login_or_set_with
 
 #[tokio::test]
 async fn safety_profile_guard_enforces_exact_budget_and_refuses_revoked_execution_profile_admission() {
-    use culprit_core::evidence::test_support::{ExecutionProfileCase, current_execution_profile_fixture};
-    use culprit_core::telemetry::{RecipeAdmission, RecipeExecutionAdmission, SourceReadExecutionScope, digest};
+    use crate::capture_fixtures::current_execution_profile::{ExecutionProfileCase, current_execution_profile_fixture};
+    use culprit_core::telemetry::{RecipeAdmission, RecipeExecutionAdmission, SourceReadExecutionScope};
+    use culprit_model::plan::digest;
     let fixture = current_execution_profile_fixture(ExecutionProfileCase::Observed);
     let focus = fixture.focus;
     let context = focus.original_context(&fixture.basis_source).unwrap();
@@ -113,12 +122,25 @@ async fn safety_profile_guard_enforces_exact_budget_and_refuses_revoked_executio
     let provider = profile_binding(None);
     let mut different_budget = request.clone();
     different_budget.budget.max_queries -= 1;
-    assert!(provider.telemetry_source_for_safety(&different_budget, &profile).is_err());
-    let mut source = provider.telemetry_source_for_safety(&request, &profile).unwrap();
+    assert!(
+        provider
+            .telemetry_source(culprit_core::TelemetryRequest::Profiled {
+                request: &different_budget,
+                profile: &profile
+            })
+            .is_err()
+    );
+    let mut source = provider
+        .telemetry_source(culprit_core::TelemetryRequest::Profiled { request: &request, profile: &profile })
+        .unwrap();
     assert_eq!(source.query_count(), 0);
     active.store(false, Ordering::Release);
     assert_eq!(CollectionStop::from_error(&source.describe().await.unwrap_err()), CollectionStop::SourceChanged);
     assert_eq!(source.query_count(), 0);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
-    assert!(provider.telemetry_source_for_safety(&request, &profile).is_err());
+    assert!(
+        provider
+            .telemetry_source(culprit_core::TelemetryRequest::Profiled { request: &request, profile: &profile })
+            .is_err()
+    );
 }

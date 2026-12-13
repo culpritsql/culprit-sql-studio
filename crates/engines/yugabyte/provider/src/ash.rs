@@ -83,7 +83,7 @@ async fn read_history(
 ) -> Result<AshReading> {
     let end = culprit_model::format::epoch_seconds(&probe.now)
         .ok_or_else(|| Error::invalid(culprit_model::message!("provider.yugabyte.error.invalid_ash_time")))?;
-    let minutes = options.clone().with_window_minutes(options.window_minutes)?.window_minutes;
+    let minutes = options.window_in_minutes();
     let start = end - f64::from(minutes) * 60.0;
     let before = session.notices();
     let inventory =
@@ -292,11 +292,13 @@ mod tests {
     async fn read_history_refuses_zero_and_above_ceiling_windows_without_clamping() {
         let probe = probe_fixture();
         for invalid_minutes in [0, culprit_model::window::MAX_WINDOW_MINUTES + 1] {
-            let options = SnapshotOptions { window_minutes: invalid_minutes, ..SnapshotOptions::default() };
             let mut io = UnusedRead;
-            let err = read_from(&mut io, &probe, &options, 10)
-                .await
-                .expect_err("out-of-range window must be refused without clamping");
+            let err = async {
+                let options = SnapshotOptions::default().with_window_minutes(invalid_minutes)?;
+                read_from(&mut io, &probe, &options, 10).await
+            }
+            .await
+            .expect_err("out-of-range window must be refused without clamping");
             assert_eq!(err.code, culprit_model::ErrorCode::InvalidInput, "minutes={invalid_minutes}");
         }
     }

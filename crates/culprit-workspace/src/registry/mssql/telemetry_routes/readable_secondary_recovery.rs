@@ -1,6 +1,14 @@
 //! Composed SQL Server readable-secondary-recovery tests driven through the installed SQL Server binding.
+
 use super::*;
 use culprit_core::facts::{EngineFact, MssqlFact};
+use culprit_model::{
+    CaptureIdentity, CaptureRevision, coverage::SourceState, error_detail::CollectionStop, plan::digest,
+};
+use culprit_protocol::{
+    CollectionBudget, CollectionSubject, DiagnosticEvidenceRef, NativeReadContext, SourcePartition, SourceShutdown,
+    TelemetryStream,
+};
 
 const AG_ID: &str = "11111111-2222-3333-4444-555555555555";
 
@@ -357,7 +365,10 @@ async fn unknown_role_member_or_foreign_execution_scope_is_refused_before_reader
             }
         }
         let (driver, trace) = scripted::provider("fixture.invalid", 1433, Some(1), vec![]).unwrap();
-        assert!(MssqlBinding(driver).telemetry_source(&req).is_err(), "{defect}");
+        assert!(
+            MssqlBinding(driver).telemetry_source(culprit_core::TelemetryRequest::Ordinary(&req)).is_err(),
+            "{defect}"
+        );
         assert!(trace.calls().is_empty());
         assert_eq!(trace.close_count(), 0);
     }

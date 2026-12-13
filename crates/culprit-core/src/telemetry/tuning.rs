@@ -1,17 +1,29 @@
 //! Native tuning evidence. Query/plan IDs here are unresolved native references within this observation.
 #[cfg(test)]
-use super::{
-    CaptureIdentity, CollectionDescription, DefinitionContentKind, DefinitionPayload, ExportedRecord, MssqlDataset,
-    NativeForcedPlan, NativeQueryHint, REDACTION_VERSION, SnapshotDataset, SourceContinuity, SourceObservation,
-    StateSnapshotDescription, StateSourceCoverage, TelemetryRecord,
-};
+export_bindings!(TuningFact, TuningObservation,);
+
 use super::{Deserialize, Serialize, TS};
 use crate::telemetry::valid_key;
+#[cfg(test)]
+use {
+    super::{
+        CollectionDescription, ExportedRecord, SnapshotDataset, SourceObservation, StateSnapshotDescription,
+        TelemetryRecord,
+    },
+    culprit_model::{
+        CaptureIdentity,
+        coverage::StateSourceCoverage,
+        plan::{DefinitionPayload, REDACTION_VERSION},
+        time::SourceContinuity,
+    },
+    culprit_mssql::workload_advice::originals::{NativeForcedPlan, NativeQueryHint},
+    culprit_mssql_portable::capture::MssqlDataset,
+    culprit_protocol::DefinitionContentKind,
+};
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(tag = "kind", content = "data", rename_all = "kebab-case")]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub enum TuningFact {
     Engine(crate::facts::EngineFact),
 }
@@ -30,7 +42,7 @@ impl TuningFact {
         }
     }
 
-    pub fn redact_for_grammar(&mut self, grammar: &crate::dialect::GrammarProfile) {
+    pub fn redact_for_grammar(&mut self, grammar: &culprit_model::dialect::grammar::GrammarProfile) {
         match self {
             Self::Engine(fact) => fact.redact_tuning(grammar),
         }
@@ -43,9 +55,7 @@ impl TuningFact {
     }
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, culprit_model::EngineOwners)]
 pub struct TuningObservation {
     pub source: String,
     pub fact: TuningFact,
@@ -70,7 +80,7 @@ mod tests {
         TuningFact::Engine(EngineFact::Mssql(MssqlFact::MssqlTuningQueryHint(Box::new(NativeQueryHint {
             hint_id: "1".into(),
             query_id: "3".into(),
-            scope: crate::QueryStoreScope::ReplicaGroup { id: "1".into() },
+            scope: culprit_mssql_portable::reports::tuning::QueryStoreScope::ReplicaGroup { id: "1".into() },
             hint: DefinitionPayload::Available {
                 sha256: culprit_model::Digest::sha256(text.as_bytes()),
                 text,
@@ -81,14 +91,20 @@ mod tests {
             last_failure_reason: None,
             native_source: Some(0),
             native_source_name: Some("USER".into()),
-            reset: crate::ResetMarker::Unknown,
+            reset: culprit_model::time::ResetMarker::Unknown,
         }))))
     }
     fn source() -> CollectionDescription {
         CollectionDescription {
-            partition: crate::telemetry::SourcePartition::Target,
-            target: crate::DatabaseIdentity::server(crate::engine_ids::MSSQL, "fixture", "fixture.invalid", 1433, None)
-                .into(),
+            partition: culprit_protocol::SourcePartition::Target,
+            target: culprit_model::identity::DatabaseIdentity::server(
+                culprit_portable_roster::engine_ids::MSSQL,
+                "fixture",
+                "fixture.invalid",
+                1433,
+                None,
+            )
+            .into(),
             source: "tuning-state".into(),
             continuity: SourceContinuity::Unverified,
             observation: SourceObservation::plain_snapshot(StateSnapshotDescription {
@@ -131,7 +147,7 @@ mod tests {
         else {
             panic!("hint")
         };
-        value.scope = crate::QueryStoreScope::ReplicaGroup { id: "2".into() };
+        value.scope = culprit_mssql_portable::reports::tuning::QueryStoreScope::ReplicaGroup { id: "2".into() };
         assert_ne!(
             exported.record_id,
             ExportedRecord::new_in(
@@ -159,10 +175,10 @@ mod tests {
     fn forced_plan_scopes_preserve_unknowns_and_cannot_share_a_native_key() {
         let mut keys = std::collections::BTreeSet::new();
         for scope in [
-            crate::QueryStoreScope::Local,
-            crate::QueryStoreScope::ReplicaGroup { id: "7".into() },
-            crate::QueryStoreScope::ReplicaGroup { id: "8".into() },
-            crate::QueryStoreScope::Unknown,
+            culprit_mssql_portable::reports::tuning::QueryStoreScope::Local,
+            culprit_mssql_portable::reports::tuning::QueryStoreScope::ReplicaGroup { id: "7".into() },
+            culprit_mssql_portable::reports::tuning::QueryStoreScope::ReplicaGroup { id: "8".into() },
+            culprit_mssql_portable::reports::tuning::QueryStoreScope::Unknown,
         ] {
             let fact =
                 TuningFact::Engine(EngineFact::Mssql(MssqlFact::MssqlTuningForcedPlan(Box::new(NativeForcedPlan {
@@ -173,10 +189,13 @@ mod tests {
                     last_failure_reason: None,
                     last_execution_at: None,
                     forcing: None,
-                    reset: crate::ResetMarker::Unknown,
+                    reset: culprit_model::time::ResetMarker::Unknown,
                 }))));
             assert!(fact.is_valid());
-            assert_eq!(fact.attribution_is_complete(), scope != crate::QueryStoreScope::Unknown);
+            assert_eq!(
+                fact.attribution_is_complete(),
+                scope != culprit_mssql_portable::reports::tuning::QueryStoreScope::Unknown
+            );
             assert!(keys.insert(fact.key()));
             let encoded = serde_json::to_value(&fact).unwrap();
             assert_eq!(encoded["data"]["fact"]["data"]["plan_scope"], serde_json::to_value(scope).unwrap());
@@ -185,7 +204,8 @@ mod tests {
             let TuningFact::Engine(EngineFact::Mssql(MssqlFact::MssqlTuningForcedPlan(value))) = &mut invalid else {
                 unreachable!()
             };
-            value.plan_scope = crate::QueryStoreScope::ReplicaGroup { id: "7; EXEC other".into() };
+            value.plan_scope =
+                culprit_mssql_portable::reports::tuning::QueryStoreScope::ReplicaGroup { id: "7; EXEC other".into() };
             assert!(!invalid.is_valid());
             assert!(!invalid.attribution_is_complete());
         }

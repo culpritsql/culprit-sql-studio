@@ -1,6 +1,8 @@
 //! One native runtime-positive original; no retry, synthetic status or inference from a control command.
+
 use super::*;
-use culprit_core::SourceState;
+use culprit_model::coverage::SourceState;
+use culprit_model::{error::Result, error_detail::CollectionStop};
 use culprit_mssql::operations::full_text_populations::FullTextPopulationReport;
 use culprit_mssql_provider::native_test_support::{OwnedSourceFixture, receipt_directory, save_cost_receipt};
 
@@ -41,7 +43,7 @@ pub(super) async fn run() {
         fixture.stop_original_population().await;
         owner.verify_retained(&original).boxed_local().await?;
         assert_eq!(serde_json::to_value(report_from_capture(&original)?).unwrap(), report);
-        Ok::<_, culprit_core::Error>(Box::new(Original { owner, capture: original, report }))
+        Ok::<_, culprit_model::error::Error>(Box::new(Original { owner, capture: original, report }))
     })
     .catch_unwind()
     .await;
@@ -129,8 +131,8 @@ fn require_positive(report: &FullTextPopulationReport, records: &[&TelemetryReco
 #[cfg(test)]
 mod tests {
     use super::*;
-    use culprit_core::evidence::test_support::FullTextPopulationCase;
-    use culprit_core::evidence::test_support::full_text_population_evidence;
+    use crate::capture_fixtures::full_text_populations::FullTextPopulationCase;
+    use crate::capture_fixtures::full_text_populations::full_text_population_evidence;
 
     #[test]
     fn runtime_positive_needs_actual_full_population_rows_and_qualified_native_status() {

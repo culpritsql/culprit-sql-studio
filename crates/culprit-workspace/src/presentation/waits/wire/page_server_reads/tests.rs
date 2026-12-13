@@ -1,5 +1,21 @@
 use super::*;
-use culprit_core::{SourceOutcome, SourceState, telemetry::*};
+use crate::reports::fixtures::{ReportFixture, set_section};
+use crate::reports::mssql::QueryStoreStatementExplanation;
+use culprit_core::telemetry::*;
+use culprit_model::coverage::{SourceOutcome, SourceState};
+use culprit_model::{
+    CaptureIdentity,
+    identity::{NativeIdentity, NativePlanIdentity, NativeQueryIdentity},
+    plan::{PayloadUnavailable, digest},
+    workload::StatementOrigin,
+};
+use culprit_mssql::query_store::page_server_reads::{
+    PageServerReadAvailability, PageServerReadStatistics, PageServerReadSummary,
+};
+use culprit_mssql_portable::reports::compilation::{
+    QueryStoreDefinitionNamespace, QueryStoreDefinitionRead, QueryStoreStatementBinding,
+};
+use culprit_protocol::TelemetryStream;
 
 fn data(count: usize) -> Box<Report> {
     let mut data: Box<Report> = serde_json::from_str(include_str!(concat!(
@@ -7,7 +23,7 @@ fn data(count: usize) -> Box<Report> {
         "/../../fixtures/mssql-demo.report.json"
     )))
     .unwrap();
-    data.set_page_server_reads(None);
+    set_section!(data, Native::PageServerReads, None);
     let workload = data.snapshot.workload.as_mut().unwrap();
     workload.source = "private-source-password-canary".into();
     workload.queries.truncate(1);
@@ -49,16 +65,17 @@ fn data(count: usize) -> Box<Report> {
         })
         .collect();
     data.snapshot.sources = vec![SourceOutcome {
-        source: culprit_core::coverage::SourceId::parse(culprit_core::source_id::QUERY_STORE)
+        source: culprit_model::SourceId::parse(culprit_core::source_id::QUERY_STORE)
             .expect("a valid source identifier"),
         state: SourceState::Partial,
-        reason: Some(culprit_core::LocalizedText::raw("private-native-error-canary")),
+        reason: Some(culprit_model::LocalizedText::raw("private-native-error-canary")),
     }];
     data
 }
 
 fn redacted_policy() -> SqlDisclosure {
-    let engine = culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap();
+    let engine =
+        culprit_portable_roster::builtin_roster().require(&culprit_portable_roster::engine_ids::MSSQL).unwrap();
     SqlDisclosure::redacted(engine)
 }
 
@@ -142,7 +159,7 @@ fn native_null_zero_and_non_applicability_do_not_change_the_original_read_outcom
         if availability == PageServerReadAvailability::Available {
             let metric = metrics.iter().find(|metric| metric["key"] == "view.page_server_reads.metric.last").unwrap();
             let expected =
-                last.map(str::to_owned).unwrap_or_else(|| culprit_core::t!("view.page_server_reads.unknown"));
+                last.map(str::to_owned).unwrap_or_else(|| culprit_model::t!("view.page_server_reads.unknown"));
             assert_eq!(metric["text"], expected);
         }
     }
@@ -151,9 +168,9 @@ fn native_null_zero_and_non_applicability_do_not_change_the_original_read_outcom
 #[test]
 fn stale_derived_report_cannot_replace_missing_or_invalid_native_facts() {
     let mut data = data(1);
-    let mut stale = crate::explain_page_server_reads(&data.snapshot).unwrap().unwrap();
+    let mut stale = culprit_core::analysis::page_server_reads::explain_snapshot(&data.snapshot).unwrap().unwrap();
     stale.summary = "STALE-PRIVATE-DERIVED-CANARY".into();
-    data.set_page_server_reads(Some(Box::new(stale)));
+    data.put_native_fixture(culprit_core::NativeDetail::PageServerReads(Box::new(stale)));
     let PageServerReadSummary::NativeFragment { statistics, .. } =
         data.snapshot.workload.as_mut().unwrap().queries[0].plans[0].page_server_reads.as_mut().unwrap().as_mut()
     else {
@@ -188,7 +205,7 @@ fn sharing_then_reanalysis_preserves_exact_facts_and_an_invalid_body_marker_with
     let roster = culprit_portable_roster::builtin_roster();
     let admitted = crate::resolve_snapshot(&data.snapshot, &roster).unwrap();
     data.snapshot = culprit_core::redact::redact_snapshot_in(&admitted).unwrap();
-    data.set_page_server_reads(None);
+    set_section!(data, Native::PageServerReads, None);
     let value = compact(&data);
     assert!(value.get("page_server_reads").is_none());
     assert_eq!(value["page_server_reads_unavailable"]["raw_evidence_present"], false);
@@ -204,9 +221,8 @@ fn unrelated_query_store_gaps_do_not_create_a_page_server_measurement_or_unavail
 
 #[test]
 fn an_absent_original_definition_carrier_is_a_gap_and_never_stale_derived_sql_authority() {
-    use culprit_core::query_store_statement_report::*;
     let mut data = data(1);
-    let mut stale = crate::explain_page_server_reads(&data.snapshot).unwrap().unwrap();
+    let mut stale = culprit_core::analysis::page_server_reads::explain_snapshot(&data.snapshot).unwrap().unwrap();
     stale.definition_read = Some(Box::new(QueryStoreDefinitionRead {
         namespace: QueryStoreDefinitionNamespace::Matched,
         selected_rows: 1,
@@ -224,7 +240,7 @@ fn an_absent_original_definition_carrier_is_a_gap_and_never_stale_derived_sql_au
         unavailable_explanation: None,
         explanation: "private-stale-binding-canary".into(),
     }));
-    data.set_page_server_reads(Some(Box::new(stale)));
+    data.put_native_fixture(culprit_core::NativeDetail::PageServerReads(Box::new(stale)));
     let value = compact(&data);
     let view = &value["page_server_reads"];
     assert_eq!(view["definition_evidence_unavailable"], true);
@@ -245,9 +261,8 @@ fn an_absent_original_definition_carrier_is_a_gap_and_never_stale_derived_sql_au
 
 #[test]
 fn captured_transport_keeps_the_binders_typed_statement_and_bounded_preview_without_reinterpreting_namespace() {
-    use culprit_core::query_store_statement_report::*;
     let data = data(1);
-    let mut report = crate::explain_page_server_reads(&data.snapshot).unwrap().unwrap();
+    let mut report = culprit_core::analysis::page_server_reads::explain_snapshot(&data.snapshot).unwrap().unwrap();
     let read = CapturedReadRef {
         capture: CaptureIdentity { observation_id: "original-bounded-capture".into(), revision: None },
         manifest_sha256: digest(b"original-manifest"),

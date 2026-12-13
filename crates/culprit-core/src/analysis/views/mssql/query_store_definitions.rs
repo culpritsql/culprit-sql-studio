@@ -1,6 +1,21 @@
 //! One original Query Store definition index; source receipts and logical namespace are independent of time windows.
-use crate::{query_store_statement_report::*, telemetry::*};
+
+use culprit_mssql::query_store::identity::{
+    query_store_database_namespace, query_store_query_identity_is_complete, query_store_query_incarnation_key,
+};
+
+use culprit_mssql_portable::reports::compilation::{
+    QueryStoreDefinitionNamespace, QueryStoreDefinitionRead, QueryStoreStatementBinding,
+};
+
+use crate::telemetry::*;
 use culprit_model::{Error, Result, locate_error};
+use culprit_model::{
+    error_detail::CollectionStop,
+    identity::{NativePlanIdentity, NativeQueryIdentity},
+    runtime_measurement::NativeMeasurementKey,
+};
+use culprit_protocol::{CollectionTarget, DiagnosticEvidenceRef, NativeReadContext, SourcePartition, TelemetryStream};
 use std::collections::{BTreeMap, BTreeSet};
 
 // The existing bounded referenced-definition population; overflow never selects a shortened roster.
@@ -182,7 +197,7 @@ impl QueryStoreDefinitionBinding<'_> {
 }
 
 fn namespace(target: &CollectionTarget, partition: &SourcePartition) -> Result<Option<String>> {
-    if target.engine() != crate::engine_ids::MSSQL
+    if target.engine() != culprit_portable_roster::engine_ids::MSSQL
         || target.database().is_none()
         || *partition != SourcePartition::Target
     {

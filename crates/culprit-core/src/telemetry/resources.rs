@@ -1,58 +1,58 @@
 //! Provider-neutral resource samples. Native adapters supply explicit units, scope and aggregation.
-use super::{
-    CaptureIdentity, CollectionDescription, CollectionStop, Deserialize, SampleHistoryHeader, Serialize,
-    SourceObservation, TS, require_rule,
-};
+use super::{CollectionDescription, Deserialize, Serialize, SourceObservation, TS, require_rule};
+use culprit_model::error::Result;
 #[cfg(test)]
-use super::{
-    CaptureRevision, CollectionTarget, DiagnosticEvidenceRef, ExportedRecord, NativeIdentity, SampleHistoryDescription,
-    SharedResourceIdentity, SharedResourceKind, SourceContinuity, SourcePartition, TelemetryRecord, digest,
-};
-#[cfg(test)]
-use crate::DatabaseIdentity;
-use crate::Result;
+use culprit_model::identity::DatabaseIdentity;
 use culprit_model::time::canonical_time;
+use culprit_model::{CaptureIdentity, error_detail::CollectionStop};
+use culprit_protocol::SampleHistoryHeader;
+#[cfg(test)]
+use {
+    super::{ExportedRecord, TelemetryRecord},
+    culprit_model::{
+        CaptureRevision,
+        identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
+        plan::digest,
+        time::SourceContinuity,
+    },
+    culprit_protocol::{CollectionTarget, DiagnosticEvidenceRef, SampleHistoryDescription, SourcePartition},
+};
 
 pub(in crate::telemetry) mod mssql;
+use culprit_mssql::resources::managed_instance::MssqlManagedInstanceResourceSample;
 pub use mssql::{
-    CapturedManagedInstanceResourceRead, MAX_MSSQL_MANAGED_INSTANCE_RESOURCE_ROWS,
-    MAX_MSSQL_MANAGED_INSTANCE_RESOURCE_WINDOW_SECONDS, MSSQL_MANAGED_INSTANCE_RESOURCE_PERIOD_MS,
-    MSSQL_MANAGED_INSTANCE_RESOURCES_SOURCE, MSSQL_READABLE_RESOURCE_HISTORY_SOURCE,
-    MssqlManagedInstanceResourceHistory, MssqlManagedInstanceResourceLayout, MssqlManagedInstanceResourceSample,
-    MssqlReadableResourceHistory, MssqlReadableResourceLimitation, RecordedManagedInstanceResourceRead,
+    CapturedManagedInstanceResourceRead, MSSQL_MANAGED_INSTANCE_RESOURCES_SOURCE, RecordedManagedInstanceResourceRead,
     managed_instance_observation, readable_resource_observation,
 };
 pub(crate) use mssql::{managed_instance_history_matches, readable_resource_accepts};
 
-pub use culprit_model::resources::{
-    DataIoAccounting, ResourceLimitBasis, ResourceMetricSample, ResourceStatistic, ResourceUnit,
-};
+use culprit_model::resources::{DataIoAccounting, ResourceMetricSample};
 
 /// A native role observation is independent from the identity of the member that supplied a historical row.
 /// The source tag establishes the native vocabulary; no role supplies physical-member continuity.
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[serde(tag = "source", content = "role", rename_all = "kebab-case")]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 #[engine_owners(owner = Self::admission_owner)]
 pub enum NativeResourceReplicaRole {
     MssqlDbResourceStats(MssqlResourceReplicaRole),
 }
 
 impl NativeResourceReplicaRole {
-    fn admission_owner(&self) -> Option<crate::EngineId> {
+    fn admission_owner(&self) -> Option<culprit_model::EngineId> {
         match self {
             Self::MssqlDbResourceStats(_) => Some(crate::engines::admission_ids::MSSQL),
         }
     }
 }
 
-pub use culprit_mssql::resources::readable_history::MssqlResourceReplicaRole;
+use culprit_mssql::resources::readable_history::MssqlResourceReplicaRole;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
 #[serde(deny_unknown_fields)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub struct ResourceMeasurement {
     pub data_io_accounting: DataIoAccounting,
     /// Native UTC timestamp. The collection window selects samples without prorating their values.
@@ -72,7 +72,7 @@ impl ResourceMeasurement {
 }
 
 /// Exact original form of a resource row. Managed-instance metrics are derived from the native sample.
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, crate::EngineOwners)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, culprit_model::EngineOwners)]
 #[serde(tag = "kind", content = "sample", rename_all = "kebab-case", deny_unknown_fields)]
 #[ts(export)]
 pub enum ResourceSampleRecord {
@@ -105,15 +105,16 @@ impl ResourceSampleRecord {
     pub(super) fn normalize_for_source(&mut self, source: &CollectionDescription) -> Result<()> {
         match self {
             Self::Portable(measurement) => {
-                measurement.at = canonical_time(&measurement.at)
-                    .map_err(|error| crate::locate_error!(error, "telemetry.export.resource_sample_time_valid"))?;
+                measurement.at = canonical_time(&measurement.at).map_err(|error| {
+                    culprit_model::locate_error!(error, "telemetry.export.resource_sample_time_valid")
+                })?;
                 validate_resource_sample(measurement, source)
             }
             Self::ManagedInstance(sample) => source
                 .managed_instance_history()?
                 .accepts(sample)
                 .then_some(())
-                .ok_or_else(|| crate::locate_error!(CollectionStop::InvalidPage.error())),
+                .ok_or_else(|| culprit_model::locate_error!(CollectionStop::InvalidPage.error())),
         }
     }
 
@@ -149,7 +150,7 @@ fn validate_resource_sample(row: &ResourceMeasurement, source: &CollectionDescri
     match &source.observation {
         SourceObservation::SampleHistory { header, scope: Some(scope) } => {
             require_rule(scope.accepts_resource_sample(source, header, row), || {
-                crate::locate_error!(
+                culprit_model::locate_error!(
                     CollectionStop::InvalidPage.error(),
                     "telemetry.export.scoped_resource_sample_matches"
                 )
@@ -157,14 +158,14 @@ fn validate_resource_sample(row: &ResourceMeasurement, source: &CollectionDescri
         }
         SourceObservation::SampleHistory { header: SampleHistoryHeader::Retained(_), scope: None } => {
             require_rule(source.observation.accepts_sample(&row.at), || {
-                crate::locate_error!(
+                culprit_model::locate_error!(
                     CollectionStop::InvalidPage.error(),
                     "telemetry.export.retained_resource_sample_in_bounds"
                 )
             })?;
         }
         _ => {
-            return Err(crate::locate_error!(
+            return Err(culprit_model::locate_error!(
                 CollectionStop::InvalidPage.error(),
                 "telemetry.export.resource_sample_source_supported"
             ));
@@ -176,21 +177,24 @@ fn validate_resource_sample(row: &ResourceMeasurement, source: &CollectionDescri
 #[cfg(test)]
 mod tests {
     use super::{
-        CaptureIdentity, CaptureRevision, CollectionDescription, CollectionStop, CollectionTarget, DataIoAccounting,
-        DatabaseIdentity, DiagnosticEvidenceRef, ExportedRecord, MssqlResourceReplicaRole, NativeIdentity,
-        NativeResourceReplicaRole, ResourceLimitBasis, ResourceMeasurement, ResourceMetricSample, ResourceStatistic,
-        ResourceUnit, SampleHistoryDescription, SampleHistoryHeader, SharedResourceIdentity, SharedResourceKind,
-        SourceContinuity, SourceObservation, SourcePartition, TelemetryRecord, digest,
+        CaptureIdentity, CaptureRevision, CollectionDescription, CollectionStop, CollectionTarget, DatabaseIdentity,
+        DiagnosticEvidenceRef, ExportedRecord, NativeIdentity, NativeResourceReplicaRole, ResourceMeasurement,
+        SampleHistoryDescription, SampleHistoryHeader, SharedResourceIdentity, SharedResourceKind, SourceContinuity,
+        SourceObservation, SourcePartition, TelemetryRecord, digest,
     };
+    use culprit_model::resources::{
+        DataIoAccounting, ResourceLimitBasis, ResourceMetricSample, ResourceStatistic, ResourceUnit,
+    };
+    use culprit_mssql::resources::readable_history::MssqlResourceReplicaRole;
     fn sample() -> ResourceMeasurement {
         ResourceMeasurement {
             replica_role: None,
-            data_io_accounting: crate::telemetry::DataIoAccounting::Unknown,
+            data_io_accounting: culprit_model::resources::DataIoAccounting::Unknown,
             at: "2020-01-01T06:00:15Z".into(),
             replica_id: Some("primary".into()),
             metrics: vec![ResourceMetricSample {
                 key: "cpu".into(),
-                scope: crate::MeasurementScope::Database,
+                scope: culprit_model::MeasurementScope::Database,
                 unit: ResourceUnit::Percent,
                 statistic: ResourceStatistic::Mean,
                 period_ms: Some(15_000),
@@ -201,9 +205,9 @@ mod tests {
     }
     fn source() -> CollectionDescription {
         CollectionDescription {
-            partition: crate::telemetry::SourcePartition::Target,
-            target: crate::DatabaseIdentity::server(
-                crate::engine_ids::POSTGRES,
+            partition: culprit_protocol::SourcePartition::Target,
+            target: culprit_model::identity::DatabaseIdentity::server(
+                culprit_portable_roster::engine_ids::POSTGRES,
                 "fixture",
                 "fixture.invalid",
                 5432,
@@ -371,11 +375,17 @@ mod tests {
 
     #[test]
     fn same_clock_role_changes_never_mint_new_member_identity_or_reuse_original_payload_proof() {
-        let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MSSQL]).unwrap();
-        let owner = crate::test_support::engine(&roster, &crate::engine_ids::MSSQL);
+        let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
+        let owner = crate::test_support::engine(&roster, &culprit_portable_roster::engine_ids::MSSQL);
         let source = CollectionDescription {
-            target: crate::DatabaseIdentity::server(crate::engine_ids::MSSQL, "fixture", "fixture.invalid", 1433, None)
-                .into(),
+            target: culprit_model::identity::DatabaseIdentity::server(
+                culprit_portable_roster::engine_ids::MSSQL,
+                "fixture",
+                "fixture.invalid",
+                1433,
+                None,
+            )
+            .into(),
             ..source()
         };
         let capture = CaptureIdentity {
@@ -412,9 +422,12 @@ mod tests {
 
     #[test]
     fn postgres_resource_capture_refuses_a_sql_server_replica_role() {
-        let roster =
-            culprit_portable_roster::builtin_subset(&[crate::engine_ids::MSSQL, crate::engine_ids::POSTGRES]).unwrap();
-        let postgres = crate::test_support::engine(&roster, &crate::engine_ids::POSTGRES);
+        let roster = culprit_portable_roster::builtin_subset(&[
+            culprit_portable_roster::engine_ids::MSSQL,
+            culprit_portable_roster::engine_ids::POSTGRES,
+        ])
+        .unwrap();
+        let postgres = crate::test_support::engine(&roster, &culprit_portable_roster::engine_ids::POSTGRES);
         let source = source();
         let capture = CaptureIdentity { observation_id: "role-facts".into(), revision: None };
         let mut native = sample();
@@ -441,7 +454,7 @@ mod tests {
         native.replica_role =
             Some(NativeResourceReplicaRole::MssqlDbResourceStats(MssqlResourceReplicaRole::HighAvailabilitySecondary));
         let mut shared = native.metrics[0].clone();
-        shared.scope = crate::MeasurementScope::Server;
+        shared.scope = culprit_model::MeasurementScope::Server;
         shared.value = Some(99.0);
         native.metrics.push(shared);
         native.metrics[0].value = None;
@@ -509,7 +522,7 @@ mod tests {
         row.metrics[0].value = None;
         assert!(row.is_valid());
         let mut shared = row.metrics[0].clone();
-        shared.scope = crate::MeasurementScope::Server;
+        shared.scope = culprit_model::MeasurementScope::Server;
         row.metrics.push(shared);
         assert!(row.is_valid());
         row.metrics.push(row.metrics[0].clone());
@@ -537,10 +550,10 @@ mod tests {
             metric.limit_basis = ResourceLimitBasis::PoolLimit;
             assert!(metric.describes_subject(database.measurement_scope()));
             assert!(!metric.describes_subject(pool.measurement_scope()));
-            metric.scope = crate::MeasurementScope::Pool;
+            metric.scope = culprit_model::MeasurementScope::Pool;
             assert!(metric.describes_subject(pool.measurement_scope()));
             assert!(!metric.describes_subject(database.measurement_scope()));
-            metric.scope = crate::MeasurementScope::Unknown;
+            metric.scope = culprit_model::MeasurementScope::Unknown;
             assert!(!metric.describes_subject(pool.measurement_scope()));
             assert!(!metric.describes_subject(database.measurement_scope()));
         }

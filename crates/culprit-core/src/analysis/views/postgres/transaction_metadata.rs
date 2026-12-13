@@ -1,13 +1,14 @@
 //! Bind the closed original answer to the owner's pure transaction-metadata interpretation.
+
+use culprit_postgres_knowledge::transaction_metadata::{TransactionMetadataAnswer, report::TransactionMetadataReport};
+
 use crate::telemetry::*;
 use culprit_model::Result;
+use culprit_model::error_detail::CollectionStop;
 use culprit_postgres_knowledge::transaction_metadata::report::explain_with_slrus;
 
 mod comparison;
 pub use comparison::SlruOriginal;
-#[cfg(feature = "test-support")]
-#[doc(hidden)]
-pub use comparison::compare as compare_slru;
 
 pub fn explain(
     answer: &TransactionMetadataAnswer,

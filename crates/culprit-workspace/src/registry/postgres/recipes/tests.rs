@@ -1,9 +1,21 @@
 use super::*;
-use culprit_core::ConnectionSpec;
-use culprit_core::engine_ids;
-use culprit_core::telemetry::MssqlDataset;
-use culprit_core::telemetry::MysqlDataset;
+use culprit_model::{
+    error::ErrorCode,
+    error_detail::CollectionStop,
+    identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
+};
+use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_mysql_knowledge::capture_dataset::MysqlCaptureDataset as MysqlDataset;
+use culprit_portable_roster::engine_ids;
+use culprit_postgres_knowledge::{
+    timescale::jobs::evidence::MAX_TIMESCALE_JOB_OBSERVATIONS,
+    transaction_metadata::{MAX_TRANSACTION_METADATA_BACKENDS, TransactionMetadataWait},
+};
 use culprit_postgres_provider::native_test_support::inspection;
+use culprit_protocol::connection::ConnectionSpec;
+use culprit_protocol::{
+    CollectionBudget, CollectionSubject, SourceShutdown, request_work::MAX_CURRENT_REQUEST_WORK_SQL_BYTES,
+};
 
 fn driver() -> PostgresProvider {
     PostgresProvider::new(&ConnectionSpec {
@@ -49,14 +61,16 @@ fn request(registration: &Registration, budget: CollectionBudget) -> CollectionR
                 crate::registry::postgres::fixtures::original_focus(),
             ),
             Route::ReadableSecondaryRecovery => {
-                let original = culprit_core::evidence::test_support::readable_secondary_original(engine_ids::POSTGRES);
+                let original = crate::capture_fixtures::readable_secondary_recovery::readable_secondary_original(
+                    engine_ids::POSTGRES,
+                );
                 CollectionSelection::SourceRead {
                     focus: Box::new(original.focus),
                     execution: Box::new(original.execution),
                 }
             }
             Route::TransactionMetadata => {
-                let original = culprit_core::evidence::test_support::transaction_metadata_original(
+                let original = crate::capture_fixtures::transaction_metadata::transaction_metadata_original(
                     TransactionMetadataWait::Subtransaction,
                 );
                 CollectionSelection::SourceRead {
@@ -139,7 +153,7 @@ fn unsupported_collections_and_subjects_cannot_construct_an_inherited_native_sou
     assert_eq!(open(&driver, &request).err().unwrap().code, ErrorCode::Unsupported);
     assert!(declarations().iter().all(|recipe| recipe.selector
         != RecipeSelector::Focused(FocusedRecipeKind::Mssql(
-            culprit_core::telemetry::MssqlFocusedRecipeKind::PageWait
+            culprit_mssql_portable::capture::MssqlFocusedRecipeKind::PageWait
         ))));
 }
 

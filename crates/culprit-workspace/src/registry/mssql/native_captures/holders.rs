@@ -1,14 +1,19 @@
 //! Authenticate the actual paired page-task original and its exact native holder request.
+
+use culprit_mssql::request_work::page_waits::PageWaitResolution;
+
 use super::{Captured, OwnedCaptures, require_readable_capture};
+use crate::capture_fixtures::page_holder::{NativeHolderEvidence, identity_receipt, validate_actual_points};
 use culprit_core::{
-    Error, Result,
-    evidence::test_support::page_holder::{NativeHolderEvidence, identity_receipt, validate_actual_points},
     facts::mssql::{bind_page_population_capture, bind_reader_work, page_population_request},
     telemetry::*,
 };
+use culprit_model::error::{Error, Result};
+use culprit_model::{ActivityScopeBasis, error_detail::CollectionStop};
 use culprit_mssql_provider::native_test_support::{
     HOLDER_INSERTS_PER_WORKER, PageFixture, WRITER_APPLICATIONS, WRITERS_PER_PATTERN, run_page_case,
 };
+use culprit_protocol::{CollectionBudget, CollectionSubject};
 use culprit_read::cancellation::CollectionCancellation;
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -366,6 +371,8 @@ fn original_focus(
 
 #[cfg(test)]
 mod cancellation_tests {
+    use culprit_model::error_detail::CollectionStop;
+
     use super::*;
 
     #[tokio::test(start_paused = true)]

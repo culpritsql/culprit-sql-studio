@@ -1,23 +1,20 @@
 use super::*;
-use culprit_core::evidence::test_support::MetadataLockContextCase;
-use culprit_core::evidence::test_support::metadata_lock_context_evidence;
 use culprit_workspace::OutboxCaptureReader;
 use culprit_workspace::collector::{analytical::test_support::LocalCaptureFixture, outbox::CompletedCaptureBudget};
+use culprit_workspace::fixture_admission::cases::MetadataLockContextCase;
+use culprit_workspace::fixture_admission::recorded::metadata_lock_context_evidence;
 #[tokio::test]
 async fn authenticated_ticket_context_uses_the_existing_local_tool_and_preserves_candidate_only_roles() {
     for case in [MetadataLockContextCase::Mysql, MetadataLockContextCase::Mariadb, MetadataLockContextCase::Prefix] {
         let (source, rows) = metadata_lock_context_evidence(case);
-        let mut host = Host::with_saved_connection(culprit_core::engine_ids::MYSQL, "mysql://reader@localhost/fixture");
+        let mut host =
+            Host::with_saved_connection(culprit_portable_roster::engine_ids::MYSQL, "mysql://reader@localhost/fixture");
         let admitted = host.server.ws.agent_read("local-evidence").unwrap();
         let saved = admitted.local_capture_route();
         let route = culprit_workspace::collector::outbox::CaptureRoute { id: saved.id, generation: saved.generation };
-        let fixture = LocalCaptureFixture::with_shutdown_on(
-            source,
-            rows,
-            culprit_core::telemetry::SourceShutdown::Quiescent,
-            route,
-        )
-        .await;
+        let fixture =
+            LocalCaptureFixture::with_shutdown_on(source, rows, culprit_protocol::SourceShutdown::Quiescent, route)
+                .await;
         let reader = OutboxCaptureReader::delivery(
             fixture.outbox.as_ref().unwrap().delivery(),
             CompletedCaptureBudget::default(),
@@ -35,6 +32,7 @@ async fn authenticated_ticket_context_uses_the_existing_local_tool_and_preserves
             .agent_read("local-evidence")
             .unwrap()
             .identity_masker()
+            .unwrap()
             .mask(culprit_model::SensitiveKind::ObservationId, &fixture.manifest.capture.observation_id);
         let args = json!({"connection":"local-evidence","observation_id":token,"analysis":"blocking"});
         let result = host.server.handle("fixture", "analyze_capture", args.as_object().unwrap().clone()).await;

@@ -1,8 +1,14 @@
 //! A file reader advances only with its validated original, including during crash recovery.
+
 use super::{Files, Outbox, Reservation, repository};
 use culprit_core::telemetry::*;
 use culprit_model::Result;
 use culprit_model::locate_error;
+use culprit_model::{
+    error_detail::{CollectionStop, DeliveryProblem},
+    valid_digest,
+};
+use culprit_protocol::FileFeedPosition;
 
 impl Outbox {
     /// Reconcile the fenced archive checkpoint before the source is activated. A local lead is expected when
@@ -91,6 +97,18 @@ impl Files {
 
 #[cfg(test)]
 mod tests {
+    use culprit_model::{
+        coverage::StateSourceCoverage,
+        error_detail::OutboxProblem,
+        identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
+        plan::digest,
+        time::SourceContinuity,
+    };
+    use culprit_protocol::{
+        CollectionBudget, CollectionStatus, CollectionSubject, CollectionTarget, FileFeedPosition, FileFeedRange,
+        OutboxCaptureState, OutboxLimits, SourcePartition,
+    };
+
     use super::*;
     use crate::collector::outbox::Files;
 
@@ -316,9 +334,9 @@ mod tests {
         assert!(detached.validate().is_err());
         let committed = stage_and_commit(&store, &fence, None, &prepared).await.unwrap();
         assert_eq!(committed.manifest().capture, manifest.capture);
-        use culprit_core::evidence::test_support::JsonProjection;
         use culprit_evidence::analytical::catalog::PhysicalCatalog;
         use culprit_evidence::analytical::publication;
+        use culprit_evidence::analytical::test_support::JsonProjection;
         let catalog = PhysicalCatalog::<JsonProjection>::new().unwrap();
         let public = publication::input(&catalog, &committed).unwrap();
         let context = &public["source"]["observation"];

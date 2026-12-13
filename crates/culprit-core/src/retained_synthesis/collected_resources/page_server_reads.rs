@@ -15,11 +15,11 @@ pub fn page_server_reads(
     if let Some(definitions) = definitions {
         super::query_store_definitions::validate_shared_capture(capture, definitions)?;
     }
-    references::validate_capture(capture)?;
+    culprit_evidence::original_projection::references::validate_capture(capture)?;
     if capture.families() != [EvidenceFamily::QueryRuntime] || capture.source().query_history().is_none() {
         return Err(DeliveryProblem::UnsupportedSchema.error());
     }
-    let context = crate::retained_synthesis::collected_context::from_capture(capture);
+    let context = culprit_evidence::original_projection::context::from_capture(capture);
     let read = references::captured_read(capture)?;
     let rows = original_rows(capture.source(), &read, &context.records)?;
     let definition_capture = definitions.map(QueryStoreDefinitionCapture::new).transpose()?;
@@ -35,7 +35,7 @@ pub fn page_server_reads(
     Ok(CollectedPageServerReadsAnalysis {
         context,
         definition_context: definitions
-            .map(|capture| Box::new(crate::retained_synthesis::collected_context::from_capture(capture))),
+            .map(|capture| Box::new(culprit_evidence::original_projection::context::from_capture(capture))),
         report,
     })
 }

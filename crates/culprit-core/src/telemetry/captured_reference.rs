@@ -1,13 +1,15 @@
 //! Captured positions preserve original bytes without granting unresolved rows a semantic identity.
 use super::{
-    CaptureIdentity, CollectionDescription, CollectionStop, Deserialize, DiagnosticEvidenceRef, Error, ExportedRecord,
-    Result, Serialize, TS, TelemetryRecord, TelemetryStream, diagnostics::digest_value, valid_digest,
+    CollectionDescription, Deserialize, Error, ExportedRecord, Result, Serialize, TS, TelemetryRecord,
+    diagnostics::digest_value,
 };
+use culprit_model::{CaptureIdentity, error_detail::CollectionStop, valid_digest};
+use culprit_protocol::{DiagnosticEvidenceRef, TelemetryStream};
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub struct CapturedStreamRows {
     pub stream: TelemetryStream,
     /// Original selected manifest population, independent of how many rows were reconstructed.
@@ -18,7 +20,7 @@ pub struct CapturedStreamRows {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub struct CapturedReadRef {
     pub capture: CaptureIdentity,
     pub manifest_sha256: String,
@@ -66,7 +68,7 @@ impl CapturedReadRef {
                 .iter()
                 .any(|selected| declared_rows(source, selected.stream).is_some_and(|rows| rows != selected.rows))
         {
-            return Err(crate::locate_error!(invalid()));
+            return Err(culprit_model::locate_error!(invalid()));
         }
         Ok(())
     }
@@ -80,7 +82,7 @@ impl CapturedReadRef {
 
     fn validate_position(&self, stream: TelemetryStream, ordinal: u32) -> Result<()> {
         if !self.is_valid() || self.captured_rows(stream).is_none_or(|rows| ordinal >= rows) {
-            return Err(crate::locate_error!(invalid()));
+            return Err(culprit_model::locate_error!(invalid()));
         }
         Ok(())
     }
@@ -90,7 +92,7 @@ impl CapturedReadRef {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub struct CapturedPosition {
     pub stream: TelemetryStream,
     pub row_ordinal: u32,
@@ -100,7 +102,7 @@ pub struct CapturedPosition {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub enum CapturedRecordReference {
     Diagnostic {
         reference: Box<DiagnosticEvidenceRef>,
@@ -162,7 +164,7 @@ impl CapturedReadBinding<'_> {
         let (parent, source) = (self.parent, self.source);
         parent.validate_position(row.record.stream(), row_ordinal)?;
         if row.capture != parent.capture {
-            return Err(crate::locate_error!(invalid()));
+            return Err(culprit_model::locate_error!(invalid()));
         }
         if row.record_id.is_some() {
             let reference = DiagnosticEvidenceRef::from_export(source, &parent.manifest_sha256, row, row_ordinal)?;
@@ -170,11 +172,11 @@ impl CapturedReadBinding<'_> {
             return Ok(CapturedRecordReference::Diagnostic { reference: Box::new(reference) });
         }
         if !unresolved_statement(&row.record) {
-            return Err(crate::locate_error!(invalid()));
+            return Err(culprit_model::locate_error!(invalid()));
         }
         let canonical = TelemetryRecord::reconstruct_export(source, &parent.capture, row.record.clone())?;
         if row.payload_sha256()? != canonical.payload_sha256()? {
-            return Err(crate::locate_error!(invalid()));
+            return Err(culprit_model::locate_error!(invalid()));
         }
         Ok(CapturedRecordReference::Informational {
             position: CapturedPosition {
@@ -195,7 +197,7 @@ impl CapturedReadBinding<'_> {
         match reference {
             CapturedRecordReference::Diagnostic { reference } => {
                 if reference.capture != parent.capture || reference.manifest_sha256 != parent.manifest_sha256 {
-                    return Err(crate::locate_error!(invalid()));
+                    return Err(culprit_model::locate_error!(invalid()));
                 }
                 reference.validate_canonical_record(source, record)
             }
@@ -204,7 +206,7 @@ impl CapturedReadBinding<'_> {
                 if digest_value(record)? != digest_value(&canonical.record)?
                     || self.reference(&canonical, position.row_ordinal)? != *reference
                 {
-                    return Err(crate::locate_error!(invalid()));
+                    return Err(culprit_model::locate_error!(invalid()));
                 }
                 Ok(())
             }

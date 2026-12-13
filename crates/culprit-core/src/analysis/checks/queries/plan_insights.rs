@@ -1,13 +1,15 @@
 //! Bind admitted plan insights and catalog qualification to the portable grouped-finding check.
 
-use crate::analysis::evidence::{QueryMeasure, Requirement as Evidence};
+use crate::analysis::evidence::Requirement as Evidence;
 use crate::analysis::support::check_query_plan;
-use crate::plan::{PlanRuleId, PortablePlanRule};
-use crate::{EngineAccess, Finding, PlanKind, QueryStat, SnapshotDraft as Snapshot};
+use crate::{Finding, QueryStat, SnapshotDraft as Snapshot};
+use culprit_check_kit::evidence::requirements::QueryMeasure;
 use culprit_check_kit::{Contributed, Contributions, Scan};
 use culprit_checks::plan_insights::{PlanInsightReading, PlanInsightsDiagnosis};
 use culprit_model::finding::{Category, CheckInfo, FindingCause};
 use culprit_model::{Capability, CheckId, FindingId, SnapshotBase, t};
+use culprit_model::{PlanRuleId, PortablePlanRule};
+use culprit_model::{engine_access::EngineAccess, plan::PlanKind};
 use culprit_mssql_portable::plan::MssqlPlanRule;
 use culprit_plans::insights::PlanInsight;
 
@@ -47,7 +49,7 @@ fn insight_subject_key(rule: &PlanRuleId, target: &str) -> String {
     format!("{rule}:{target}")
 }
 
-pub(crate) fn automatic_index_finding_id(table: &str) -> Option<crate::FindingId> {
+pub(crate) fn automatic_index_finding_id(table: &str) -> Option<culprit_model::FindingId> {
     let key = insight_subject_key(&AUTOMATIC_INDEX, &table.to_ascii_lowercase());
     FindingId::new(&CheckId::parse(ID).ok()?, &key).ok()
 }
@@ -124,7 +126,7 @@ fn bind_for(
     )
 }
 
-fn run(source: crate::ResolvedSnapshot<'_>, scan: &Scan<'_>) -> crate::Result<Vec<Finding>> {
+fn run(source: crate::ResolvedSnapshot<'_>, scan: &Scan<'_>) -> culprit_model::error::Result<Vec<Finding>> {
     crate::analysis::checks::findings_from_diagnosis(source, scan, &bind(source, scan.base()))
 }
 
@@ -133,9 +135,9 @@ pub(crate) fn plan_insights_for_queries<'a>(
     snapshot: &'a Snapshot,
     queries: impl IntoIterator<Item = &'a QueryStat>,
     engine: Option<EngineAccess>,
-    plans: Option<crate::CheckPlans<'_>>,
+    plans: Option<culprit_model::engine_access::CheckPlans<'_>>,
 ) -> Vec<Finding> {
-    let rebuild = || -> crate::Result<Vec<Finding>> {
+    let rebuild = || -> culprit_model::error::Result<Vec<Finding>> {
         let Some(plans) = plans else { return Ok(Vec::new()) };
         let source = crate::ResolvedSnapshot::resolve(snapshot, plans.roster())?;
         let source_workload = snapshot.queries();
@@ -157,12 +159,13 @@ fn plan_insights(snapshot: &Snapshot) -> Vec<Finding> {
 
 /// Rules about the whole plan that weigh it by a time of their own (compiling it, JIT-compiling it) rather than a share
 /// of a step's cost.
-const TIMED_WHOLE_PLAN: &[PlanRuleId] = &[PortablePlanRule::SlowCompile.id(), crate::PlanRuleId::from_static("jit")];
+const TIMED_WHOLE_PLAN: &[PlanRuleId] =
+    &[PortablePlanRule::SlowCompile.id(), culprit_model::PlanRuleId::from_static("jit")];
 
 /// An insight about the plan as a whole (it runs on one CPU, the optimizer stopped searching, its compile, a grant for
 /// the whole run): it points at the plan's root with a rule's own weight, or a time of its own, not at a step whose
 /// share of the cost is the problem.
-fn whole_plan(plan: &crate::Plan, i: &PlanInsight) -> bool {
+fn whole_plan(plan: &culprit_portable_roster::BuiltinPlan, i: &PlanInsight) -> bool {
     i.nodes.first() == Some(&plan.root.id) && (i.fixed_weight || TIMED_WHOLE_PLAN.contains(&i.rule))
 }
 
@@ -212,20 +215,28 @@ mod tests {
 
     #[test]
     fn a_material_query_keeps_native_access_and_output_estimates_separate_in_its_finding() {
-        use crate::plan_facts::{PlanAccessRows, RelationalInput, RelationalInputKind, RelationalInputProvenance};
-        use crate::{NodeKind, PlanFacts, PlanNode, PlanNodeFacts, Properties};
+        use culprit_model::plan::facts::{
+            PlanAccessRows, RelationalInput, RelationalInputKind, RelationalInputProvenance,
+        };
+        use culprit_model::{
+            Properties,
+            plan::{
+                NodeKind, PlanNode,
+                facts::{PlanFacts, PlanNodeFacts},
+            },
+        };
 
-        let mut snapshot = crate::analysis::waits::snapshot_with(crate::engine_ids::MSSQL);
+        let mut snapshot = crate::analysis::waits::snapshot_with(culprit_portable_roster::engine_ids::MSSQL);
         let mut query = crate::analysis::support::tests::sample();
         query.text = "SELECT value FROM @input WHERE value > 0".into();
         query.executions = 100_000.0;
         query.mean_time_ms = 400.0;
         query.total_time_ms = query.executions * query.mean_time_ms;
         query.plan = Some(
-            crate::Plan::new(crate::PortablePlan {
+            culprit_portable_roster::BuiltinPlan::new(culprit_model::plan::PortablePlan {
                 facts: PlanFacts { elapsed_ms: Some(400.0), ..Default::default() },
                 view: None,
-                engine: crate::engine_ids::MSSQL,
+                engine: culprit_portable_roster::engine_ids::MSSQL,
                 kind: PlanKind::Actual,
                 statement: Some(query.text.clone()),
                 total_cost: 100.0,

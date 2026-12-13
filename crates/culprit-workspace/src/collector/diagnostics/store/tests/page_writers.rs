@@ -1,10 +1,19 @@
 use super::shared::seal;
 use super::*;
-use culprit_core::evidence::test_support::PageWriterCase;
-use culprit_core::evidence::test_support::investigation_fixture;
-use culprit_core::evidence::test_support::page_writer_fixture;
-use culprit_core::telemetry::MssqlDataset;
+use crate::capture_fixtures::investigations::investigation_fixture;
+use crate::capture_fixtures::page_writers::PageWriterCase;
+use crate::capture_fixtures::page_writers::page_writer_fixture;
 use culprit_evidence::delivery::contract::Contract;
+use culprit_model::{CaptureIdentity, plan::digest};
+use culprit_mssql::request_work::page_waits::{
+    PageWaitRelation, PageWaitRequestState, writers::MssqlPageWritePlanProof,
+};
+use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_protocol::{
+    CollectionBudget, CollectionStatus, CollectionSubject, DiagnosticAnalysisStatus, DiagnosticLifecycle,
+    NativeRecordIdentity, OutboxLimits, SourcePartition, SourceWorkState,
+    collector_fleet::{ActivityPolicy, DiagnosticAnalysisIssue},
+};
 
 pub(super) struct WriterInvestigation {
     pub root: tempfile::TempDir,
@@ -185,7 +194,7 @@ impl WriterInvestigation {
         let mut recipe = investigation_fixture().recipe;
         recipe.id = "fixture.page-wait-writers".into();
         recipe.selector = RecipeSelector::Focused(FocusedRecipeKind::Mssql(
-            culprit_core::telemetry::MssqlFocusedRecipeKind::PageWaitWriters,
+            culprit_mssql_portable::capture::MssqlFocusedRecipeKind::PageWaitWriters,
         ));
         let RecipeAdmission::Measured(cost) = &mut recipe.admission else { unreachable!() };
         cost.recipe_id = recipe.id.clone();

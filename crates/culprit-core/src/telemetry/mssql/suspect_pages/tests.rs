@@ -1,14 +1,16 @@
 use super::{
-    CapturedReadFields, CollectionDescription, CollectionDescriptionFields, ObservationFrame, READ,
-    SUSPECT_PAGES_CAPTURE, SnapshotDataset, SourceState, SuspectPageSample, SuspectPagesRead, SuspectPagesScope,
-    retained_suspect_pages, suspect_page_observation, suspect_page_sample,
+    CapturedReadFields, CollectionDescription, CollectionDescriptionFields, ObservationFrame, READ, SnapshotDataset,
+    SourceState, SuspectPageSample, SuspectPagesRead, SuspectPagesScope, retained_suspect_pages,
+    suspect_page_observation, suspect_page_sample,
 };
-use crate::telemetry::MssqlDataset;
-use crate::telemetry::{ExportedRecord, SourceObservation, StateSnapshotDescription, TelemetryRecord, digest};
+use crate::telemetry::{ExportedRecord, SourceObservation, StateSnapshotDescription, TelemetryRecord};
 use culprit_model::SharedResourceKind;
+use culprit_model::plan::digest;
 use culprit_model::{CaptureIdentity, NativeIdentity, SharedResourceIdentity, SourceContinuity, StateSourceCoverage};
 use culprit_model::{Counter, UtcInstant};
+use culprit_mssql::suspect_pages::CAPTURE_SOURCE as SUSPECT_PAGES_CAPTURE;
 use culprit_mssql::suspect_pages::{SuspectPageRow, sample, valid_sample};
+use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::{CollectionTarget, SourcePartition};
 fn native() -> NativeIdentity {
     NativeIdentity::new("7")
@@ -22,10 +24,17 @@ fn native() -> NativeIdentity {
 fn fixture_source() -> CollectionDescription {
     let native = native();
     CollectionDescription {
-        target: crate::DatabaseIdentity::server(crate::engine_ids::MSSQL, "shop", "fixture.invalid", 1433, None).into(),
+        target: culprit_model::identity::DatabaseIdentity::server(
+            culprit_portable_roster::engine_ids::MSSQL,
+            "shop",
+            "fixture.invalid",
+            1433,
+            None,
+        )
+        .into(),
         partition: SourcePartition::InstanceLocal {
             member: Some(SharedResourceIdentity {
-                engine: crate::engine_ids::MSSQL,
+                engine: culprit_portable_roster::engine_ids::MSSQL,
                 kind: SharedResourceKind::Instance,
                 namespace: NativeIdentity::new("private-machine"),
                 native: NativeIdentity::new("private-member"),
@@ -107,9 +116,9 @@ fn foreign_ids_roles_source_families_clocks_and_missing_epochs_cannot_acquire_or
             }
             "vendor" => {
                 let CollectionTarget::Database(database) = &mut source.target else { unreachable!() };
-                database.engine = crate::engine_ids::POSTGRES;
+                database.engine = culprit_portable_roster::engine_ids::POSTGRES;
                 if let SourcePartition::InstanceLocal { member: Some(member), .. } = &mut source.partition {
-                    member.engine = crate::engine_ids::POSTGRES;
+                    member.engine = culprit_portable_roster::engine_ids::POSTGRES;
                 }
             }
             "dataset" => {
@@ -155,7 +164,7 @@ fn null_or_absent_history_is_unknown_and_duplicate_or_impossible_counts_are_reje
     snapshot.records = 0;
     snapshot.sources[0] = StateSourceCoverage::unavailable(
         crate::source_id::SUSPECT_PAGES.into(),
-        crate::ErrorCode::PermissionDenied,
+        culprit_model::error::ErrorCode::PermissionDenied,
         None,
     );
     let read = retained_suspect_pages(&source, &[], true).unwrap();
@@ -215,7 +224,7 @@ fn retained_custody_preserves_the_typed_payload_and_original_key() {
     assert!(retained_suspect_pages(&wrong_source, &[&original], true).is_err());
 }
 
-fn scan_read(target: crate::DatabaseIdentity) -> SuspectPagesRead {
+fn scan_read(target: culprit_model::identity::DatabaseIdentity) -> SuspectPagesRead {
     let mut point = point();
     point.row.database.clone_from(&target.database);
     let point = sample(point.row, point.observed_at).unwrap();

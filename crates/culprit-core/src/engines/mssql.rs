@@ -1,12 +1,11 @@
 //! SQL Server and Azure SQL.
 
 use super::{
-    ExistingIndexAdvice, ExistingIndexChange, MissingWaitEvidence, NativeEngineSpec, OperationalDashboard,
-    SettingChange, key, t,
+    ExistingIndexAdvice, ExistingIndexChange, MissingWaitEvidence, NativeEngineSpec, OperationalDashboard, key, t,
 };
 use crate::retained_synthesis::collected_evidence::catalogs;
+use culprit_model::SettingChange;
 use culprit_mssql_portable as portable;
-pub use culprit_mssql_portable::ID;
 pub(super) use portable::PRIMARY_PRODUCT;
 
 pub(crate) mod suspect_pages;
@@ -14,47 +13,47 @@ pub(crate) mod suspect_pages;
 pub(super) struct Mssql;
 
 const ARCHIVE_PLACEHOLDERS: &[&str] = crate::source_id::archive_sources![
-    crate::source_id::TABLES,
-    crate::source_id::INDEXES,
-    crate::source_id::COLUMNS,
-    crate::source_id::FOREIGN_KEYS,
-    crate::source_id::STATISTICS,
+    culprit_model::coverage::sources::TABLES,
+    culprit_model::coverage::sources::INDEXES,
+    culprit_model::coverage::sources::COLUMNS,
+    culprit_model::coverage::sources::FOREIGN_KEYS,
+    culprit_model::coverage::sources::STATISTICS,
     crate::source_id::CONSTRAINTS,
     crate::source_id::CHECK_CONSTRAINTS,
     crate::source_id::OBJECTS,
     crate::source_id::TRIGGERS,
     crate::source_id::PARTITIONS,
-    crate::source_id::RETAINED_PLANS,
-    crate::telemetry::MSSQL_AGENT_JOBS_SOURCE,
-    crate::telemetry::MSSQL_AGENT_STEPS_SOURCE,
-    crate::telemetry::MSSQL_AGENT_HISTORY_SOURCE,
-    crate::telemetry::MSSQL_AGENT_CONTEXT_SOURCE,
-    crate::telemetry::MSSQL_BACKUP_HISTORY_SOURCE,
-    crate::telemetry::MSSQL_TABLE_MEMORY_SOURCE,
-    crate::telemetry::MSSQL_COLUMNSTORE_ROWGROUPS_SOURCE,
-    crate::telemetry::MSSQL_FULL_TEXT_POPULATIONS_SOURCE,
-    crate::telemetry::MSSQL_CHANGE_FEED_STATUS_SOURCE,
-    crate::telemetry::MSSQL_CHANGE_FEED_SCANS_SOURCE,
-    crate::telemetry::MSSQL_CHANGE_FEED_ERRORS_SOURCE,
-    crate::telemetry::MSSQL_CDC_STATUS_SOURCE,
-    crate::telemetry::MSSQL_CDC_SCANS_SOURCE,
-    crate::telemetry::MSSQL_CDC_ERRORS_SOURCE,
+    culprit_mssql::plan_capture::cache::RETAINED_PLANS_SOURCE,
+    culprit_mssql::agent_jobs::JOBS,
+    culprit_mssql::agent_jobs::STEPS,
+    culprit_mssql::agent_jobs::HISTORY,
+    culprit_mssql::agent_jobs::CONTEXT,
+    culprit_mssql::backup_history::SOURCE,
+    culprit_mssql::operations::table_memory::MSSQL_TABLE_MEMORY_SOURCE,
+    culprit_mssql::columnstore_rowgroups::SOURCE,
+    culprit_mssql::operations::full_text_populations::MSSQL_FULL_TEXT_POPULATIONS_SOURCE,
+    culprit_mssql::operations::change_feed::MSSQL_CHANGE_FEED_STATUS_SOURCE,
+    culprit_mssql::operations::change_feed::MSSQL_CHANGE_FEED_SCANS_SOURCE,
+    culprit_mssql::operations::change_feed::MSSQL_CHANGE_FEED_ERRORS_SOURCE,
+    culprit_mssql::operations::cdc::MSSQL_CDC_STATUS_SOURCE,
+    culprit_mssql::operations::cdc::MSSQL_CDC_SCANS_SOURCE,
+    culprit_mssql::operations::cdc::MSSQL_CDC_ERRORS_SOURCE,
     crate::telemetry::MSSQL_MANAGED_INSTANCE_RESOURCES_SOURCE,
-    crate::telemetry::MSSQL_CPU_NODES_SOURCE,
-    crate::telemetry::MSSQL_MEMORY_NODES_SOURCE,
-    crate::telemetry::MSSQL_POOL_SETTINGS_SOURCE,
-    crate::telemetry::INSTANCE_RESOURCES_SOURCE,
-    crate::telemetry::MSSQL_CPU_POOLS_SOURCE,
-    crate::telemetry::MSSQL_CPU_HISTORY_SOURCE,
-    crate::source_id::WORKLOAD,
+    culprit_mssql::resources::numa_nodes::MSSQL_CPU_NODES_SOURCE,
+    culprit_mssql::resources::numa_nodes::MSSQL_MEMORY_NODES_SOURCE,
+    culprit_mssql::resources::pool::settings::MSSQL_POOL_SETTINGS_SOURCE,
+    culprit_mssql::resources::instance::INSTANCE_RESOURCES_SOURCE,
+    culprit_mssql::resources::processor::MSSQL_CPU_POOLS_SOURCE,
+    culprit_mssql::resources::processor::MSSQL_CPU_HISTORY_SOURCE,
+    culprit_model::coverage::sources::WORKLOAD,
     crate::source_id::QUERY_STORE,
-    crate::source_id::QUERY_WAITS,
+    culprit_model::coverage::sources::QUERY_WAITS,
     crate::source_id::PLAN_CACHE,
-    crate::source_id::QUERY_COSTS,
+    culprit_model::coverage::sources::QUERY_COSTS,
     crate::source_id::QUERY_COMPILATION,
-    crate::telemetry::CONFIGURED_LOG_RATES_SOURCE,
-    crate::telemetry::HYPERSCALE_LOG_COMPONENTS_SOURCE,
-    crate::telemetry::DATABASE_PROPERTIES_SOURCE,
+    culprit_mssql::resources::log_rates::CONFIGURED_LOG_RATES_SOURCE,
+    culprit_mssql::resources::hyperscale_log_components::HYPERSCALE_LOG_COMPONENTS_SOURCE,
+    culprit_mssql::catalog::database_properties::DATABASE_PROPERTIES_SOURCE,
     crate::source_id::QUERY_FAMILIES,
     crate::source_id::PLAN_CACHE_USE,
     crate::source_id::MISSING_INDEXES,
@@ -62,7 +61,7 @@ const ARCHIVE_PLACEHOLDERS: &[&str] = crate::source_id::archive_sources![
     crate::source_id::TUNING,
     crate::source_id::INDEX_CONTENTION,
     culprit_mssql::catalog::capture::INDEX_OPERATIONS_SOURCE,
-    crate::source_id::SETTINGS,
+    culprit_model::coverage::sources::SETTINGS,
     crate::source_id::DATABASE_SETTINGS,
     crate::source_id::SCOPED_SETTINGS,
     crate::source_id::SERVER_SETTINGS,
@@ -78,7 +77,7 @@ const ARCHIVE_PLACEHOLDERS: &[&str] = crate::source_id::archive_sources![
     crate::source_id::CURRENT_REQUEST_MEMORY,
     crate::source_id::MSSQL_CURRENT_REQUEST_WORK,
     crate::source_id::CURRENT_EXECUTION_PROFILE,
-    crate::source_id::READABLE_SECONDARY_RECOVERY,
+    culprit_protocol::READABLE_SECONDARY_RECOVERY_SOURCE,
     crate::source_id::CACHE_ENTRY_MEMORY,
     crate::source_id::PAGE_WAIT_TARGETS,
     crate::source_id::TASK_SPACE,
@@ -107,7 +106,7 @@ const ARCHIVE_PLACEHOLDERS: &[&str] = crate::source_id::archive_sources![
     crate::source_id::TEMP_CAPACITY,
     crate::source_id::SEQUENCE_CAPACITY,
     crate::source_id::SUSPECT_PAGES,
-    crate::source_id::DEADLOCKS,
+    culprit_model::coverage::sources::DEADLOCKS,
 ];
 
 static PLAN_ANALYSIS_POLICY: culprit_check_kit::engine_policy::PlanAnalysisPolicy =
@@ -129,15 +128,37 @@ pub(crate) static ANALYSIS_POLICY: culprit_check_kit::engine_policy::EngineAnaly
         non_config_settings: &["query_store_options.current_storage_size_mb"],
         short_plan_rule_labels: culprit_mssql::plan_labels::SHORT_PLAN_RULE_LABELS,
         connection_detail_signals: &[
-            crate::signal_id::SESSION_LENGTH,
-            crate::signal_id::POOLED_REUSE,
-            crate::signal_id::SESSIONS_ABANDONED,
+            culprit_model::resources::signal_id::SESSION_LENGTH,
+            culprit_model::resources::signal_id::POOLED_REUSE,
+            culprit_model::resources::signal_id::SESSIONS_ABANDONED,
         ],
     };
 
 impl NativeEngineSpec for Mssql {
+    fn apply_native_baselines(
+        &self,
+        current: &mut crate::SnapshotDraft,
+        previous: &mut dyn Iterator<Item = std::borrow::Cow<'_, crate::SnapshotDraft>>,
+    ) {
+        // Compilation counters are query-global. Use one original read, never a sum of population copies.
+        if crate::facts::mssql::query_compilation(current).is_none() {
+            return;
+        }
+        // Keep the retained baseline if the original report was pruned. The view rechecks its authority.
+        for prior in previous {
+            if let Some(baseline) = crate::telemetry::compilation_baseline_from_snapshot(&prior) {
+                current.compilations_before = Some(baseline);
+                return;
+            }
+        }
+    }
+
     fn sql_lint_contribution(&self) -> &'static culprit_check_kit::sql_lint::SqlLintContribution {
         &culprit_mssql::sql_lint::CONTRIBUTION
+    }
+
+    fn public_evidence_issues(&self, source: &str) -> &'static [culprit_model::i18n::CatalogKey<'static>] {
+        culprit_mssql::redact::public_evidence_issues(source)
     }
 
     fn declares_native_source(&self, source: &str) -> bool {
@@ -145,8 +166,8 @@ impl NativeEngineSpec for Mssql {
             || culprit_mssql::replication::samples::is_topology_source(source)
     }
 
-    fn replica_statuses(&self, role: crate::ReplicaRole) -> super::ReplicaStatuses {
-        if role != crate::ReplicaRole::Replica {
+    fn replica_statuses(&self, role: culprit_model::resources::ReplicaRole) -> super::ReplicaStatuses {
+        if role != culprit_model::resources::ReplicaRole::Replica {
             return super::ReplicaStatuses::default();
         }
         super::ReplicaStatuses {
@@ -191,8 +212,8 @@ impl NativeEngineSpec for Mssql {
     fn prepared_owner_checks<'a>(
         &self,
         source: crate::ResolvedSnapshot<'a>,
-        base: &'a crate::SnapshotBase,
-    ) -> crate::Result<Vec<Box<dyn culprit_check_kit::Check + 'a>>> {
+        base: &'a culprit_model::SnapshotBase,
+    ) -> culprit_model::error::Result<Vec<Box<dyn culprit_check_kit::Check + 'a>>> {
         use crate::analysis::checks::mssql::{
             compilation_policy, compile_pressure, compile_queue, heap_table, hot_rows, last_page_insert,
             lock_escalations, log_reuse_blocked, memory_grant, memory_queue, optimizer_checks, storage_capacity,
@@ -223,13 +244,13 @@ impl NativeEngineSpec for Mssql {
 
     fn interval_history_policy(&self) -> culprit_check_kit::recorded_waits::IntervalHistoryPolicy {
         culprit_check_kit::recorded_waits::IntervalHistoryPolicy {
-            is_interval_history: |kind| matches!(kind, Some(crate::WorkloadKind::IntervalHistory)),
-            chatty_locks_key: Some(crate::catalog_key!("check.chatty_query.locks.query_store")),
-            planning_caveat_key: Some(crate::catalog_key!("check.planning_time.caveat.query_store")),
-            unstable_verify_key: Some(crate::catalog_key!("check.unstable_query.verify.query_store")),
-            unstable_waits_fix_key: Some(crate::catalog_key!("check.unstable_query.fix.query_store_waits")),
+            is_interval_history: |kind| matches!(kind, Some(culprit_model::WorkloadKind::IntervalHistory)),
+            chatty_locks_key: Some(culprit_model::catalog_key!("check.chatty_query.locks.query_store")),
+            planning_caveat_key: Some(culprit_model::catalog_key!("check.planning_time.caveat.query_store")),
+            unstable_verify_key: Some(culprit_model::catalog_key!("check.unstable_query.verify.query_store")),
+            unstable_waits_fix_key: Some(culprit_model::catalog_key!("check.unstable_query.fix.query_store_waits")),
             prefers_interval_waits_fix: true,
-            interval_window_key: Some(crate::catalog_key!("support.window.query_store_intervals")),
+            interval_window_key: Some(culprit_model::catalog_key!("support.window.query_store_intervals")),
         }
     }
 
@@ -268,16 +289,21 @@ impl NativeEngineSpec for Mssql {
     }
 
     fn permits_table_index_advice(&self, snapshot: &crate::SnapshotDraft, schema: &str, table: &str) -> bool {
-        crate::analysis::indexes::permits_table_index_advice_in(snapshot, crate::engine_ids::MSSQL, schema, table)
+        crate::analysis::indexes::permits_table_index_advice_in(
+            snapshot,
+            culprit_portable_roster::engine_ids::MSSQL,
+            schema,
+            table,
+        )
     }
 
     fn check_contributions(
         &self,
         source: crate::ResolvedSnapshot<'_>,
         origin: culprit_model::SectionProvenance,
-    ) -> crate::Result<Option<culprit_check_kit::Contributions>> {
+    ) -> culprit_model::error::Result<Option<culprit_check_kit::Contributions>> {
         let snapshot = source.wire();
-        let access = crate::EngineAccess::admitted(source.engine());
+        let access = culprit_model::engine_access::EngineAccess::admitted(source.engine());
         let config_cases = crate::analysis::config::query_store::query_store_contribution(snapshot, access)?;
         let automatic_plan_correction = crate::analysis::tuning::automatic_plan_correction(snapshot)
             .map(|enabled| culprit_check_kit::Contributed::new(origin, enabled));
@@ -287,9 +313,9 @@ impl NativeEngineSpec for Mssql {
     fn configuration_check<'s>(
         &self,
         snapshot: &'s crate::SnapshotDraft,
-        access: crate::EngineAccess,
-        plans: crate::CheckPlans<'_>,
-    ) -> crate::Result<Option<Box<dyn culprit_check_kit::Check + 's>>> {
+        access: culprit_model::engine_access::EngineAccess,
+        plans: culprit_model::engine_access::CheckPlans<'_>,
+    ) -> culprit_model::error::Result<Option<Box<dyn culprit_check_kit::Check + 's>>> {
         Ok(Some(Box::new(crate::analysis::checks::mssql::config::MssqlConfigDiagnosis::from_snapshot(
             snapshot, access, plans,
         )?)))
@@ -298,16 +324,16 @@ impl NativeEngineSpec for Mssql {
     fn worker_queue(
         &self,
         snapshot: &crate::SnapshotDraft,
-        access: crate::EngineAccess,
+        access: culprit_model::engine_access::EngineAccess,
     ) -> Option<culprit_check_kit::worker_queue::WorkerQueue> {
         use crate::analysis::pressure::{app_queries_in, signal};
         use culprit_mssql::worker_queue::{QUALIFYING_WAIT_MS, assess};
-        let waiting = signal(snapshot, crate::signal_id::THREADPOOL_WAITING).unwrap_or(0.0);
-        let total = signal(snapshot, crate::signal_id::THREADPOOL_WAIT_MS);
-        let database_history = snapshot.server.on(crate::Platform::AzureSqlDatabase)
+        let waiting = signal(snapshot, culprit_model::resources::signal_id::THREADPOOL_WAITING).unwrap_or(0.0);
+        let total = signal(snapshot, culprit_model::resources::signal_id::THREADPOOL_WAIT_MS);
+        let database_history = snapshot.server.on(culprit_model::platform::Platform::AzureSqlDatabase)
             || app_queries_in(snapshot, access).any(|query| {
                 query
-                    .observed_wait_ms(crate::telemetry::WaitClass::Workers)
+                    .observed_wait_ms(culprit_model::waits::WaitClass::Workers)
                     .is_some_and(|wait_ms| wait_ms >= QUALIFYING_WAIT_MS)
             });
         assess(waiting, total, snapshot.pressure.as_ref().and_then(|pressure| pressure.uptime_hours), database_history)
@@ -330,7 +356,7 @@ impl NativeEngineSpec for Mssql {
         culprit_mssql::catalog::settings::recognizes_public_setting(scope, name)
     }
 
-    fn record_profile(&self) -> Option<&'static super::Profile> {
+    fn record_profile(&self) -> Option<&'static culprit_model::Profile> {
         Some(&culprit_mssql_portable::PROFILE)
     }
 
@@ -338,11 +364,14 @@ impl NativeEngineSpec for Mssql {
         ARCHIVE_PLACEHOLDERS
     }
     fn snapshot_opt_in_sources(&self, opt_in: crate::SnapshotOptIn) -> &'static [&'static str] {
-        use crate::telemetry::{
-            INSTANCE_RESOURCES_SOURCE, MSSQL_AGENT_CONTEXT_SOURCE, MSSQL_AGENT_HISTORY_SOURCE, MSSQL_AGENT_JOBS_SOURCE,
-            MSSQL_AGENT_STEPS_SOURCE,
-        };
         use crate::{SnapshotOptIn::*, source_id};
+        use culprit_mssql::{
+            agent_jobs::{
+                CONTEXT as MSSQL_AGENT_CONTEXT_SOURCE, HISTORY as MSSQL_AGENT_HISTORY_SOURCE,
+                JOBS as MSSQL_AGENT_JOBS_SOURCE, STEPS as MSSQL_AGENT_STEPS_SOURCE,
+            },
+            resources::instance::INSTANCE_RESOURCES_SOURCE,
+        };
 
         match opt_in {
             SharedResources => &[source_id::MEMORY_CLERKS, source_id::SCHEDULERS, INSTANCE_RESOURCES_SOURCE],
@@ -394,15 +423,15 @@ impl NativeEngineSpec for Mssql {
     fn commit_counter_kind(
         &self,
         source: &str,
-        set: &crate::telemetry::NativeCounterSet,
-        counter: &crate::telemetry::NativeCounterSample,
+        set: &culprit_model::native_counters::NativeCounterSet,
+        counter: &culprit_model::native_counters::NativeCounterSample,
     ) -> Option<crate::CommitPipelineCounterKind> {
         commit_pipeline::counter_kind(source, set, counter)
     }
 
     fn commit_wait_stage(&self, native_type: &str) -> Option<crate::CommitPipelineStage> {
         commit_pipeline::wait_stage(native_type).or_else(|| match self.native_wait_mechanism(native_type) {
-            Some(crate::telemetry::WaitMechanism::LogRateGovernance(component)) => {
+            Some(culprit_model::waits::WaitMechanism::LogRateGovernance(component)) => {
                 Some(crate::CommitPipelineStage::RateGovernance { component: Some(component) })
             }
             _ => None,
@@ -446,11 +475,11 @@ impl NativeEngineSpec for Mssql {
         Some(culprit_mssql::activity::waits::CLIENT_RESULT_OUTPUT_WAIT)
     }
 
-    fn native_wait_mechanism(&self, native_type: &str) -> Option<crate::telemetry::WaitMechanism> {
+    fn native_wait_mechanism(&self, native_type: &str) -> Option<culprit_model::waits::WaitMechanism> {
         culprit_mssql::activity::waits::mechanism(native_type)
     }
 
-    fn native_wait_class(&self, native_type: &str) -> Option<crate::telemetry::WaitClass> {
+    fn native_wait_class(&self, native_type: &str) -> Option<culprit_model::waits::WaitClass> {
         culprit_mssql::activity::waits::native_class(native_type)
     }
 
@@ -468,12 +497,12 @@ impl NativeEngineSpec for Mssql {
     fn wait_report_notes(
         &self,
         snapshot: &crate::SnapshotDraft,
-        scope: crate::WaitScope,
+        scope: culprit_model::waits::WaitScope,
         _io_timing_change: Option<&SettingChange>,
     ) -> Vec<String> {
-        use crate::SourceState::{Collected, Empty, Unavailable};
+        use culprit_model::coverage::SourceState::{Collected, Empty, Unavailable};
 
-        if scope != crate::WaitScope::SinceStartup {
+        if scope != culprit_model::waits::WaitScope::SinceStartup {
             return Vec::new();
         }
         let totals = if snapshot.server.platform().is_some_and(|p| p.is_azure_sql_database()) {
@@ -484,8 +513,9 @@ impl NativeEngineSpec for Mssql {
         let state = snapshot.setting("query_store_options.actual_state_desc").map(|s| s.value.to_ascii_uppercase());
         let mode = state.as_deref().and_then(QueryStoreReadMode::from_native);
         let options = snapshot.source_outcome(crate::source_id::QUERY_STORE_SETTINGS);
-        let saved_reason =
-            |source: &crate::SourceOutcome| source.reason.as_ref().map(|reason| reason.message().render());
+        let saved_reason = |source: &culprit_model::coverage::SourceOutcome| {
+            source.reason.as_ref().map(|reason| reason.message().render())
+        };
         let azure = snapshot.server.platform().is_some_and(|p| p.is_azure_sql());
         let major: u32 = snapshot.server.version.split('.').next().and_then(|v| v.parse().ok()).unwrap_or(0);
         let sentences = if let Some(source) = options.filter(|source| source.state == Unavailable) {
@@ -505,7 +535,7 @@ impl NativeEngineSpec for Mssql {
         } else {
             let capture = snapshot.setting("query_store_options.wait_stats_capture_mode_desc");
             match capture.map(|setting| setting.value.to_ascii_uppercase()).as_deref() {
-                Some("ON") => match snapshot.source_outcome(crate::source_id::QUERY_WAITS) {
+                Some("ON") => match snapshot.source_outcome(culprit_model::coverage::sources::QUERY_WAITS) {
                     Some(source) if matches!(source.state, Collected | Empty) => {
                         vec![t!("view.waits.query_store.no_waits"), totals]
                     }
@@ -538,7 +568,7 @@ use culprit_mssql::query_store::QueryStoreReadMode;
 
 mod commit_pipeline;
 
-fn mssql_widening(change: &ExistingIndexChange<'_>) -> crate::Result<ExistingIndexAdvice> {
+fn mssql_widening(change: &ExistingIndexChange<'_>) -> culprit_model::error::Result<ExistingIndexAdvice> {
     use culprit_model::SqlIdent;
     use culprit_mssql::index_widening::{
         ExistingIndex, IndexFilter, IndexKey, IndexTarget, WideningDecision, assess_widening,
@@ -556,8 +586,9 @@ fn mssql_widening(change: &ExistingIndexChange<'_>) -> crate::Result<ExistingInd
             let (column, descending) = key.strip_suffix(" DESC").map_or((key.as_str(), false), |column| (column, true));
             Ok(IndexKey { column: SqlIdent::new(column)?, descending })
         })
-        .collect::<crate::Result<Vec<_>>>()?;
-    let identifiers = |names: &[String]| names.iter().map(SqlIdent::new).collect::<crate::Result<Vec<_>>>();
+        .collect::<culprit_model::error::Result<Vec<_>>>()?;
+    let identifiers =
+        |names: &[String]| names.iter().map(SqlIdent::new).collect::<culprit_model::error::Result<Vec<_>>>();
     let includes = identifiers(&index.include)?;
     let requested = identifiers(change.requested)?;
     let existing = ExistingIndex {
@@ -579,10 +610,10 @@ fn mssql_widening(change: &ExistingIndexChange<'_>) -> crate::Result<ExistingInd
 
 #[cfg(test)]
 mod posture_tests {
-    use crate::telemetry::{
+    use culprit_mssql::catalog::database_properties::integrity_check_age_days;
+    use culprit_mssql::catalog::database_properties::{
         DatabasePropertiesObservation, DatabasePropertyCode, MssqlDatabaseReplicaRole, MssqlDatabaseReplicaRoleSource,
     };
-    use culprit_mssql::catalog::database_properties::integrity_check_age_days;
 
     fn sample_properties() -> DatabasePropertiesObservation {
         DatabasePropertiesObservation {

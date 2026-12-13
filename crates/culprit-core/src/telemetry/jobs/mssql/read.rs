@@ -1,7 +1,11 @@
-use super::{MssqlAgentJobsMetadata, agent_metadata_matches_source, invalid};
-use crate::Result;
+#[cfg(test)]
+export_bindings!(MssqlAgentJobsSnapshot,);
+
+use super::{agent_metadata_matches_source, invalid};
 use crate::telemetry::{CollectionDescription, SourceObservation};
 use culprit_model::StateSourceCoverage;
+use culprit_model::error::Result;
+use culprit_mssql::agent_jobs::MssqlAgentJobsMetadata;
 use culprit_mssql::agent_jobs::{AgentRows, AgentSampleRef};
 use culprit_protocol::NativeReadContext;
 use serde::{Deserialize, Serialize};
@@ -9,10 +13,8 @@ use ts_rs::TS;
 
 mod declared;
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-#[engine_owners(fixed = crate::engines::mssql::ID)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, culprit_model::EngineOwners)]
+#[engine_owners(fixed = culprit_mssql_portable::ID)]
 pub struct MssqlAgentJobsSnapshot {
     pub context: NativeReadContext,
     pub metadata: MssqlAgentJobsMetadata,
@@ -27,10 +29,10 @@ impl MssqlAgentJobsSnapshot {
             scope: Some(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlAgentJobsScope { metadata })),
         } = &source.observation
         else {
-            return Err(crate::locate_error!(invalid()));
+            return Err(culprit_model::locate_error!(invalid()));
         };
         if !agent_metadata_matches_source(metadata, source, snapshot) {
-            return Err(crate::locate_error!(invalid()));
+            return Err(culprit_model::locate_error!(invalid()));
         }
         let value = Self {
             context: source.snapshot_read_context()?,
@@ -38,7 +40,7 @@ impl MssqlAgentJobsSnapshot {
             sources: snapshot.sources.clone(),
             observations,
         };
-        value.is_valid_read(false).then_some(value).ok_or_else(|| crate::locate_error!(invalid()))
+        value.is_valid_read(false).then_some(value).ok_or_else(|| culprit_model::locate_error!(invalid()))
     }
 
     pub fn is_valid_read(&self, read_complete: bool) -> bool {

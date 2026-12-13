@@ -1,4 +1,5 @@
 //! A replacement that did more work than a proven earlier plan for the same query.
+use crate::workload_advice::{QueryStorePolicy, native::ScopeManagement};
 use std::{collections::BTreeSet, sync::LazyLock};
 
 use culprit_check_kit::{

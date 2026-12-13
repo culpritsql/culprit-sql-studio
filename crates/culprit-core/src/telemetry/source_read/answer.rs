@@ -5,6 +5,7 @@ use super::{
     SourceReadQuestion, TS, invalid, mysql::MysqlQuestionReceipts, postgres::PostgresQuestionReceipts,
 };
 use crate::telemetry::{DiagnosticEpisode, DiagnosticFocus, DiagnosticInvestigationIntent};
+use culprit_model::i18n::Message;
 use culprit_protocol::DiagnosticCaptureRef;
 
 macro_rules! native_answers {
@@ -12,7 +13,7 @@ macro_rules! native_answers {
         #[derive(serde::Serialize, serde::Deserialize, ts_rs::TS, Clone, Debug, PartialEq)]
         #[serde(tag = "kind", content = "answer", rename_all = "kebab-case", deny_unknown_fields)]
         #[ts(export)]
-        #[derive(crate::EngineOwners)]
+        #[derive(culprit_model::EngineOwners)]
         pub enum $name { $( $variant(Box<$body>), )+ }
 
         impl $name {
@@ -46,7 +47,7 @@ macro_rules! native_answers {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(tag = "kind", content = "answer", rename_all = "kebab-case", deny_unknown_fields)]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 #[engine_owners(owner = Self::admission_owner)]
 pub enum SourceReadAnswer {
     ReadableSecondaryRecovery(Box<ReadableSecondaryRecoveryAnswer>),
@@ -55,7 +56,7 @@ pub enum SourceReadAnswer {
     Mysql(MysqlAnswer),
 }
 impl SourceReadAnswer {
-    fn admission_owner(&self) -> Option<crate::EngineId> {
+    fn admission_owner(&self) -> Option<culprit_model::EngineId> {
         match self {
             Self::Mssql(_) => Some(crate::engines::admission_ids::MSSQL),
             Self::Mysql(_) => Some(crate::engines::admission_ids::MYSQL),
@@ -139,9 +140,11 @@ impl DiagnosticEpisode {
         capture: &DiagnosticCaptureRef,
         rows: &[(&DiagnosticEvidenceRef, &ExportedRecord)],
     ) -> Result<Self> {
-        let DiagnosticFocus::SourceRead { focus } = &intent.focus else { return Err(crate::locate_error!(invalid())) };
+        let DiagnosticFocus::SourceRead { focus } = &intent.focus else {
+            return Err(culprit_model::locate_error!(invalid()));
+        };
         if !intent.matches_parent_record(original_source, original) {
-            return Err(crate::locate_error!(invalid()));
+            return Err(culprit_model::locate_error!(invalid()));
         }
         let originals = SourceReadOriginals { intent, original_source, original, source, capture, rows };
         match focus.question {
@@ -165,14 +168,14 @@ pub(super) struct SourceReadOriginals<'a> {
 }
 
 impl SourceReadAnswer {
-    pub(crate) fn history_next_step(&self) -> Option<String> {
+    pub(crate) fn history_next_step(&self) -> Option<Message> {
         match self {
             Self::Mssql(value) => value.history_next_step(),
             _ => None,
         }
     }
 
-    pub(crate) fn append_history(&self, reasons: &mut Vec<String>) {
+    pub(crate) fn append_history(&self, reasons: &mut Vec<Message>) {
         match self {
             Self::Mssql(value) => value.append_history(reasons),
             Self::Postgres(value) => reasons.extend(value.history_reasons()),

@@ -1,6 +1,8 @@
 //! Mutate only the synthetic native row input; the installed production membership/count guards stay unchanged.
+
 use super::*;
 use culprit_core::evidence::CommittedRange;
+use culprit_protocol::TelemetryStream;
 
 pub(super) async fn assert_checked_cohort(emulator: &Emulator, original: &CommittedRange, asof: &str) {
     let catalog = SchemaCatalog::new().unwrap();

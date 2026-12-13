@@ -1,16 +1,18 @@
 use super::fixture::Fixture;
-use culprit_core::evidence::test_support::TableFullTextCase;
-use culprit_core::evidence::test_support::assert_table_metadata_capture;
-use culprit_core::evidence::test_support::table_full_text_evidence;
-use culprit_core::{SourceState, telemetry::*};
+use crate::capture_fixtures::table_full_text::TableFullTextCase;
+use crate::capture_fixtures::table_full_text::assert_table_metadata_capture;
+use crate::capture_fixtures::table_full_text::table_full_text_evidence;
+use culprit_core::telemetry::*;
 use culprit_evidence::analytical::evidence::EvidenceFamily;
+use culprit_model::coverage::SourceState;
+use culprit_protocol::TelemetryStream;
 use culprit_workspace::collected_resources;
 const FAMILY: &[EvidenceFamily] = &[EvidenceFamily::OperationalSamples];
 
 #[tokio::test]
 async fn original_cdc_enrollment_replays_without_inventing_job_progress_or_live_reads() {
-    use culprit_core::evidence::test_support::TableCdcCase;
-    use culprit_core::evidence::test_support::table_cdc_evidence;
+    use crate::capture_fixtures::table_cdc::TableCdcCase;
+    use crate::capture_fixtures::table_cdc::table_cdc_evidence;
     for case in TableCdcCase::ALL {
         let (source, records) = table_cdc_evidence(case);
         let fixture = Fixture::new(source.clone(), records.clone()).await;
@@ -63,8 +65,14 @@ async fn original_table_catalog_states_share_the_scan_interpretation_without_cur
             scan_table.schema = table.schema.clone();
             scan_table.name = table.name.clone();
             scan_table.mssql_mut().full_text = Some(table.full_text.clone());
-            let mut expected =
-                culprit_workspace::explain_table_full_text(&scan, &scan.tables[0]).unwrap().unwrap().entries.remove(0);
+            let mut expected = culprit_core::analysis::table_catalog::full_text_for_tables(
+                &scan,
+                std::slice::from_ref(&scan.tables[0]),
+            )
+            .unwrap()
+            .unwrap()
+            .entries
+            .remove(0);
             expected.observation_key = entry.observation_key.clone();
             assert_eq!(serde_json::to_value(entry).unwrap(), serde_json::to_value(expected).unwrap());
             if table.full_text.index.is_none() {
@@ -95,15 +103,15 @@ async fn a_missing_table_body_is_unknown_and_cannot_become_a_no_index_row_or_a_c
     assert_eq!(analysis.report.read_complete, Some(false));
     assert_eq!(analysis.report.source_state, Some(SourceState::Partial));
     assert!(analysis.report.entries.is_empty());
-    assert!(analysis.report.limitations.contains(&culprit_core::t!("view.table_full_text.limit.read")));
+    assert!(analysis.report.limitations.contains(&culprit_model::t!("view.table_full_text.limit.read")));
     assert_eq!(analysis.context.source, source);
     assert_eq!(capture.metrics().recovery_objects, 0);
 }
 
 #[tokio::test]
 async fn original_table_storage_configuration_replays_exactly_without_current_metadata_or_size_inference() {
-    use culprit_core::evidence::test_support::TableStorageCase;
-    use culprit_core::evidence::test_support::table_storage_evidence;
+    use crate::capture_fixtures::table_storage::TableStorageCase;
+    use crate::capture_fixtures::table_storage::table_storage_evidence;
     for case in TableStorageCase::ALL {
         let (source, records) = table_storage_evidence(case);
         let fixture = Fixture::new(source.clone(), records.clone()).await;
@@ -137,8 +145,8 @@ async fn original_table_storage_configuration_replays_exactly_without_current_me
 
 #[tokio::test]
 async fn original_temporal_configuration_keeps_exact_native_fields_and_source_coverage_without_live_reads() {
-    use culprit_core::evidence::test_support::TableTemporalCase;
-    use culprit_core::evidence::test_support::table_temporal_evidence;
+    use crate::capture_fixtures::table_temporal::TableTemporalCase;
+    use crate::capture_fixtures::table_temporal::table_temporal_evidence;
     for case in TableTemporalCase::ALL {
         let (source, records) = table_temporal_evidence(case);
         let fixture = Fixture::new(source.clone(), records.clone()).await;
@@ -175,8 +183,8 @@ async fn original_temporal_configuration_keeps_exact_native_fields_and_source_co
 }
 #[tokio::test]
 async fn missing_original_table_body_is_not_an_empty_or_ordinary_temporal_configuration() {
-    use culprit_core::evidence::test_support::TableTemporalCase;
-    use culprit_core::evidence::test_support::table_temporal_evidence;
+    use crate::capture_fixtures::table_temporal::TableTemporalCase;
+    use crate::capture_fixtures::table_temporal::table_temporal_evidence;
     let (source, records) = table_temporal_evidence(TableTemporalCase::SystemVersioned);
     let fixture = Fixture::new(source, records).await;
     fixture.remove_first_row(TelemetryStream::OperationalSamples);
@@ -186,6 +194,6 @@ async fn missing_original_table_body_is_not_an_empty_or_ordinary_temporal_config
     assert_eq!(analysis.report.observed_rows, 0);
     assert_eq!(analysis.report.read_complete, Some(false));
     assert!(analysis.report.entries.is_empty());
-    assert!(analysis.report.limitations.contains(&culprit_core::t!("view.table_temporal.limit.read")));
+    assert!(analysis.report.limitations.contains(&culprit_model::t!("view.table_temporal.limit.read")));
     assert_eq!(capture.metrics().recovery_objects, 0);
 }

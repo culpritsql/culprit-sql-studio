@@ -1,5 +1,9 @@
 use super::predicates::identifiers;
 use super::*;
+use culprit_model::{
+    i18n::{Message, MessageValue},
+    message,
+};
 
 #[derive(Clone, Debug, PartialEq, culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = crate::ID)]
@@ -45,29 +49,29 @@ pub(super) fn missing_statistics(cx: &Cx) -> Vec<Draft> {
                 columns = formatted_columns.join(", ")
             );
             d.detail = match keys_without_statistics(cx, n, columns) {
-                Some(context) => stale_index_statistics_detail(&context, None),
-                None => t!("insight.missing_statistics.detail"),
+                Some(context) => stale_index_statistics_message(&context, None),
+                None => message!("insight.missing_statistics.detail"),
             };
             if let Some(kind) = relational_input_kind(n) {
                 d.fix = relational_input_advice(kind, &what_for(n, cx.policy.grammar()));
             } else {
-                d.fix = t!("insight.missing_statistics.fix");
+                d.fix = message!("insight.missing_statistics.fix");
                 d.fix_sql = Some(culprit_model::AdviceSql::from_fragment(crate::advice_fragments::INSPECT_AUTO_STATS));
             }
-            d.verify = t!("insight.missing_statistics.verify");
+            d.verify = message!("insight.missing_statistics.verify");
             d
         })
         .collect()
 }
 
-pub(super) fn relational_input_advice(kind: culprit_model::plan_facts::RelationalInputKind, table: &str) -> String {
+pub(super) fn relational_input_advice(kind: culprit_model::plan_facts::RelationalInputKind, table: &str) -> Message {
     use culprit_model::plan_facts::RelationalInputKind::*;
     match kind {
-        TableValuedParameter => t!("insight.misestimate.fix.tvp", table = table),
-        LocalTableVariable => t!("insight.misestimate.fix.local_table_variable", table = table),
-        TemporaryTable => t!("insight.misestimate.fix.temporary_table", table = table),
-        TableValuedFunction => t!("insight.misestimate.fix.tvf", table = table),
-        Unknown => t!("insight.misestimate.fix.unknown_relational_input", table = table),
+        TableValuedParameter => message!("insight.misestimate.fix.tvp", table = table),
+        LocalTableVariable => message!("insight.misestimate.fix.local_table_variable", table = table),
+        TemporaryTable => message!("insight.misestimate.fix.temporary_table", table = table),
+        TableValuedFunction => message!("insight.misestimate.fix.tvf", table = table),
+        Unknown => message!("insight.misestimate.fix.unknown_relational_input", table = table),
     }
 }
 
@@ -101,13 +105,17 @@ fn keys_without_statistics(cx: &Cx, n: &PlanNode, columns: &[String]) -> Option<
 }
 
 pub fn stale_index_statistics_detail(s: &StaleIndexStatistics, catalog: Option<&str>) -> String {
-    let mut detail = vec![t!(
+    stale_index_statistics_message(s, catalog).render()
+}
+fn stale_index_statistics_message(s: &StaleIndexStatistics, catalog: Option<&str>) -> Message {
+    let mut detail = vec![message!(
         "insight.missing_statistics.seek_keys",
-        columns = format::list(&s.columns),
-        indexes = format::list(&s.indexes)
+        columns = MessageValue::list(&s.columns),
+        indexes = MessageValue::list(&s.indexes)
     )];
-    detail.extend(catalog.map(|said| t!("insight.missing_statistics.catalog", said = said.trim_end_matches('.'))));
-    detail.join(" ")
+    detail
+        .extend(catalog.map(|said| message!("insight.missing_statistics.catalog", said = said.trim_end_matches('.'))));
+    Message::paragraph(detail)
 }
 
 fn index_seeked_on(cx: &Cx, leaf: &str, column: &str) -> Option<String> {

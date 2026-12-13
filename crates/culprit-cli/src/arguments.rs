@@ -2,14 +2,55 @@
 //! come from our command definitions. Rejected tokens, free-form suggestions and parser sources do not.
 use clap::{
     CommandFactory,
+    builder::{PossibleValue, PossibleValuesParser, TypedValueParser},
     error::{ContextKind, ContextValue, ErrorKind},
 };
-use culprit_core::{PublishedResourceCursor, t};
 use culprit_model::REDACTED_PLACEHOLDER;
-use culprit_workspace::window::WindowMinutes;
+use culprit_model::window::WindowMinutes;
+use culprit_model::{Environment, Severity, t};
+use culprit_protocol::PublishedResourceCursor;
 use std::error::Error;
 
 use crate::Cli;
+
+/// Help, accepted aliases and the typed value all come from the same registered choice.
+pub(crate) fn choices<T, N>(entries: impl IntoIterator<Item = (N, T)>) -> impl TypedValueParser<Value = T>
+where
+    T: Clone + Send + Sync + 'static,
+    N: Into<PossibleValue>,
+{
+    let entries: Vec<(PossibleValue, T)> = entries.into_iter().map(|(name, value)| (name.into(), value)).collect();
+    PossibleValuesParser::new(entries.iter().map(|(name, _)| name.clone())).map(move |selected| {
+        entries
+            .iter()
+            .find(|(name, _)| name.matches(&selected, false))
+            .expect("Clap validated the registered choice")
+            .1
+            .clone()
+    })
+}
+
+pub(crate) fn environments() -> impl TypedValueParser<Value = Environment> {
+    choices([
+        ("production", Environment::Production),
+        ("staging", Environment::Staging),
+        ("development", Environment::Development),
+        ("local", Environment::Local),
+    ])
+}
+
+pub(crate) fn severities() -> impl TypedValueParser<Value = Severity> {
+    choices([
+        (PossibleValue::new("low"), Severity::Low),
+        (PossibleValue::new("medium"), Severity::Medium),
+        (PossibleValue::new("high").alias("critical"), Severity::High),
+    ])
+}
+
+pub(crate) fn clouds() -> impl TypedValueParser<Value = culprit_workspace::Cloud> {
+    use culprit_workspace::Cloud;
+    choices([("azure", Cloud::Azure), ("aws", Cloud::Aws)])
+}
 
 /// Only parsers in this module can attest to an input-independent validation message.
 #[derive(Debug, PartialEq, Eq)]
@@ -87,8 +128,8 @@ pub(crate) fn parse_window_days_arg(text: &str) -> Result<u32, ValidationMessage
 
 pub(crate) fn parse_workload_population(
     value: &str,
-) -> Result<culprit_core::telemetry::NativeIdentity, ValidationMessage> {
-    let identity = culprit_core::telemetry::NativeIdentity::new(value);
+) -> Result<culprit_model::identity::NativeIdentity, ValidationMessage> {
+    let identity = culprit_model::identity::NativeIdentity::new(value);
     if identity.is_valid() { Ok(identity) } else { Err(ValidationMessage(t!("cli.scan.workload_population_invalid"))) }
 }
 
@@ -108,7 +149,7 @@ pub(crate) fn parse_cursor(value: &str) -> Result<PublishedResourceCursor, Valid
         return Err(invalid());
     }
     let cursor: PublishedResourceCursor = serde_json::from_str(value).map_err(|_| invalid())?;
-    if !culprit_core::telemetry::valid_digest(&cursor.selection_key) || !cursor.position.is_valid() {
+    if !culprit_model::valid_digest(&cursor.selection_key) || !cursor.position.is_valid() {
         return Err(invalid());
     }
     Ok(cursor)
@@ -116,8 +157,39 @@ pub(crate) fn parse_cursor(value: &str) -> Result<PublishedResourceCursor, Valid
 
 #[cfg(test)]
 mod tests {
+    use culprit_model::{Environment, Severity, t};
+
     use super::*;
     use clap::Parser;
+
+    #[test]
+    fn connection_commands_share_environment_and_permission_values() {
+        use crate::{Command::Conn, conn_cmd::ConnCommand};
+        use culprit_model::AuthKind;
+        use culprit_workspace::AgentAccess;
+        let parsed = |args: &[&str]| Cli::try_parse_from(args).unwrap().command;
+        let Conn(ConnCommand::Add(add)) =
+            parsed(&["culprit", "conn", "add", "shop", "--url", "db", "--env", "staging", "--auth", "aws-iam"])
+        else {
+            panic!()
+        };
+        let Conn(ConnCommand::Set(set)) =
+            parsed(&["culprit", "conn", "set", "shop", "--env", "staging", "--agent", "stats"])
+        else {
+            panic!()
+        };
+        assert_eq!(add.env, Environment::Staging);
+        assert_eq!(set.env, Some(add.env));
+        assert_eq!(add.auth, Some(AuthKind::AWS_IAM));
+        assert_eq!(set.agent, Some(AgentAccess::Stats));
+    }
+
+    #[test]
+    fn severity_alias_selects_high_without_adding_another_level() {
+        let cli = Cli::try_parse_from(["culprit", "scan", "shop", "--fail-on", "critical"]).unwrap();
+        let crate::Command::Scan(scan) = cli.command else { panic!() };
+        assert_eq!(scan.fail_on, Some(Severity::High));
+    }
 
     #[test]
     fn inline_sql_accepts_leading_line_comments_without_rewriting_the_statement() {

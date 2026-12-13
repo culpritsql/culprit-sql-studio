@@ -20,11 +20,16 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 
-use culprit_core::error::AdmittedAgentRoute;
-#[doc(hidden)]
-pub use culprit_core::error::AgentReadFailure;
-use culprit_core::{EngineId, Environment, Error, ErrorCode, LiveState, Report, Result, t};
+use culprit_core::{LiveState, Report};
 use culprit_model::disclosure::SqlDisclosure;
+use culprit_model::error::AdmittedAgentRoute;
+#[doc(hidden)]
+pub use culprit_model::error::AgentReadFailure;
+use culprit_model::{
+    EngineId, Environment,
+    error::{Error, ErrorCode, Result},
+    t,
+};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -35,7 +40,7 @@ use crate::private_fs;
 /// finding's `Subject` and facts (never a check-name heuristic).
 pub struct AgentVerification {
     pub verification: culprit_core::Verification,
-    pub masked_finding_ids: BTreeMap<String, String>,
+    pub identities: crate::presentation::disclosure::VerificationIdentities,
 }
 
 /// How long a person has to answer an approval request.
@@ -463,22 +468,25 @@ impl AgentRead<'_> {
     }
 
     /// Fingerprint on the admitted route, before a queued audit write can outlive that route.
-    pub fn audit_sql_fingerprint(&self, sql: &str) -> Option<String> {
+    pub fn audit_sql_fingerprint(&self, sql: &str) -> Result<String> {
         self.workspace.audit_sql_fingerprint(Some(&self.admission.route().stored), None, sql)
     }
 
     /// Seal the statement before a queued audit write can outlive the admitted connection.
-    pub fn audit_statement(&self, sql: &str, indexes: &[String]) -> AuditStatement {
+    /// A native operation cannot proceed if its route's key is unavailable.
+    pub fn audit_statement(&self, sql: &str, indexes: &[String]) -> Result<AuditStatement> {
         let route = self.admission.route();
-        self.workspace.prepare_audit_statement(
+        let fingerprint = self.audit_sql_fingerprint(sql)?;
+        Ok(self.workspace.prepare_audit_statement(
             Some(&route.name),
             Some(&route.stored),
             Some(sql),
+            Some(fingerprint),
             (!indexes.is_empty()).then_some(indexes),
-        )
+        ))
     }
 
-    pub fn identity_masker(&self) -> crate::presentation::mask::IdentityMasker<'static> {
+    pub fn identity_masker(&self) -> Result<crate::presentation::mask::IdentityMasker<'static>> {
         self.workspace.identity_masker_for_route(self.admission.route())
     }
 
@@ -505,7 +513,7 @@ impl AgentRead<'_> {
         &self,
         observation_id: &'a str,
         analysis: crate::LocalCaptureAnalysisKind,
-        operation: culprit_core::limits::OperationHandle,
+        operation: culprit_model::limits::OperationHandle,
     ) -> crate::AuthorizedLocalCaptureRequest<'a> {
         crate::AuthorizedLocalCaptureRequest {
             authority: self.capture_read_authority(),
@@ -517,7 +525,7 @@ impl AgentRead<'_> {
 
     pub fn local_capture_scope_request(
         &self,
-        operation: culprit_core::limits::OperationHandle,
+        operation: culprit_model::limits::OperationHandle,
     ) -> crate::AuthorizedLocalCaptureScope {
         crate::AuthorizedLocalCaptureScope { authority: self.capture_read_authority(), operation }
     }
@@ -550,7 +558,7 @@ impl AgentRead<'_> {
 
     /// The current owner metadata and grant come from the same store snapshot, even after a rename.
     pub fn current_connection(&self) -> Result<Option<crate::ConnectionInfo>> {
-        self.workspace.connection_service().connection_by_id(&self.admission.route().stored.id)
+        self.workspace.connections().connection_by_id(&self.admission.route().stored.id)
     }
 
     /// Recheck the grant and exact route of the original connection before publishing.
@@ -607,8 +615,7 @@ impl AgentRead<'_> {
         if !route.matches_row(&name, &row) {
             return Ok(None);
         }
-        let revision =
-            self.workspace.connection_service().revision_for(&name, &row).map_err(AgentRouteReadError::Revision)?;
+        let revision = self.workspace.connections().revision_for(&name, &row).map_err(AgentRouteReadError::Revision)?;
         Ok((revision == route.revision).then(|| AgentConnectionMetadata::new(name, row)))
     }
 
@@ -624,11 +631,8 @@ impl AgentRead<'_> {
         if !visible(&route.name, row.agent.unwrap_or_default()) {
             return Ok(None);
         }
-        let revision = self
-            .workspace
-            .connection_service()
-            .revision_for(&route.name, row)
-            .map_err(AgentRouteReadError::Revision)?;
+        let revision =
+            self.workspace.connections().revision_for(&route.name, row).map_err(AgentRouteReadError::Revision)?;
         Ok((revision == route.revision).then(|| AgentConnectionMetadata::new(route.name.clone(), row.clone())))
     }
 
@@ -662,7 +666,7 @@ impl AgentRead<'_> {
     pub fn report(&self, window_minutes: Option<u32>, report_id: Option<&str>) -> Result<Option<Report>> {
         self.require_visible_grant()?;
         let route = self.admission.route();
-        let result = self.workspace.report_service().report_on(route, report_id, window_minutes, None);
+        let result = self.workspace.reports().report_on(route, report_id, window_minutes, None);
         self.finish_visible_read(result)
     }
 
@@ -673,10 +677,9 @@ impl AgentRead<'_> {
         id: &str,
         missing: Error,
     ) -> Result<Option<(Report, usize)>> {
-        let masker = self.identity_masker();
         let allows_original = self.access() == AgentAccess::Query;
         self.select_saved_report(window_minutes, report_id, |view| {
-            view.finding_index_with_masker(id, allows_original, masker).ok_or(missing)
+            if allows_original { view.finding_index(id) } else { view.finding_index_as_published(id) }.ok_or(missing)
         })
     }
 
@@ -705,8 +708,8 @@ impl AgentRead<'_> {
     ) -> Result<Option<(Report, T)>> {
         self.require_visible_grant()?;
         let route = self.admission.route();
-        let routes = self.workspace.connection_service().durable_routes();
-        let result = self.workspace.report_service().select_from_route(route, window_minutes, report_id, |view| {
+        let routes = self.workspace.connections().durable_routes();
+        let result = self.workspace.reports().select_from_route(route, window_minutes, report_id, |view| {
             #[cfg(test)]
             BEFORE_REPORT_SELECTION.with(|hook| {
                 if let Some(hook) = hook.take() {
@@ -721,20 +724,12 @@ impl AgentRead<'_> {
         self.finish_visible_read(result)
     }
 
-    pub fn index_advice(&self) -> Result<culprit_core::IndexAdvice> {
-        let report =
-            self.report(None, None)?.ok_or_else(|| crate::reporting::no_saved_report(&self.admission.route().name))?;
-        let roster = self.workspace.roster();
-        let (engine, plans) = crate::reporting::scope(roster.require(&report.snapshot.server.engine)?, roster);
-        culprit_core::analysis::index_advice_in(&report, engine, plans)
-    }
-
     pub fn export_finding(
         &self,
         id: &str,
-        format: culprit_core::export::ExportFormat,
-        options: &culprit_core::export::ExportOptions,
-    ) -> Result<culprit_core::export::ExportFile> {
+        format: culprit_model::plan::export::ExportFormat,
+        options: &culprit_model::plan::export::ExportOptions,
+    ) -> Result<culprit_model::plan::export::ExportFile> {
         if !options.redact {
             self.require_query_grant()?;
         }
@@ -752,7 +747,7 @@ impl AgentRead<'_> {
     /// Scan only the database that supplied the agent grant. Its own query-log write can advance the grant.
     pub async fn scan(
         &self,
-        options: &culprit_core::SnapshotOptions,
+        options: &culprit_model::snapshot_options::SnapshotOptions,
         observation: culprit_core::ProviderOperationObservation,
     ) -> Result<(Result<culprit_core::ProviderCall<Box<Report>>>, AgentRead<'_>)> {
         self.require_visible_grant()?;
@@ -760,7 +755,7 @@ impl AgentRead<'_> {
             self.workspace.scan_observation_and_route(self.admission.route(), options, None, None, observation).await?;
         let successor = self.workspace.bind_agent_route(route);
         successor.require_visible_grant()?;
-        Ok((call.map(|call| call.map(|reports| reports.requested)), successor))
+        Ok((call.map(crate::provider_reads::requested_call), successor))
     }
 
     /// Re-scan and compare the latest report. The settled outcome, including a failed rescan,
@@ -769,7 +764,12 @@ impl AgentRead<'_> {
     pub async fn verify(&self, ids: &[String]) -> Result<(Result<AgentVerification>, AgentRead<'_>)> {
         self.require_visible_grant()?;
         let allows_original = self.access() == AgentAccess::Query;
-        let (verification, route) = self.workspace.verify_on(self.admission.route(), ids, allows_original).await?;
+        let (verification, route) = Box::pin(self.workspace.verify_on(
+            self.admission.route(),
+            crate::VerifyOptions { finding_ids: ids, ..Default::default() },
+            allows_original,
+        ))
+        .await?;
         let successor = self.workspace.bind_agent_route(route);
         successor.require_visible_grant()?;
         Ok((verification, successor))
@@ -777,68 +777,52 @@ impl AgentRead<'_> {
 
     pub async fn changes(&self, request: &crate::changes::ChangeRequest) -> Result<culprit_core::Changes> {
         self.require_visible_grant()?;
-        let result = self.workspace.event_service().changes_on(self.admission.route(), request).await;
+        let result = self.workspace.timeline().changes_on(self.admission.route(), request).await;
         self.finish_visible_read(result)
     }
 
     pub async fn events(&self, request: &crate::EventsRequest) -> Result<crate::EventLog> {
         self.require_visible_grant()?;
-        let result = self.workspace.event_service().events_on(self.admission.route(), request).await;
+        let result = self.workspace.timeline().events_on(self.admission.route(), request).await;
         self.finish_visible_read(result)
     }
 
-    pub async fn cloud_metrics(&self, request: &crate::EventsRequest) -> Result<culprit_core::CloudSignals> {
+    pub async fn cloud_metrics(&self, request: &crate::EventsRequest) -> Result<culprit_model::cloud::CloudSignals> {
         self.require_visible_grant()?;
-        let result = self.workspace.event_service().cloud_on(self.admission.route(), request).await;
+        let result = self.workspace.timeline().cloud_on(self.admission.route(), request).await;
         self.finish_visible_read(result)
     }
 
-    pub async fn dashboard(&self, window_minutes: Option<u32>, live: bool) -> Result<culprit_core::Dashboard> {
+    pub async fn dashboard(&self, window_minutes: Option<u32>, live: bool) -> Result<crate::PreparedDashboard> {
         self.require_visible_grant()?;
-        let result =
-            self.workspace.execution_service().dashboard_on(self.admission.route(), window_minutes, live).await;
+        let result = self.workspace.execution().dashboard_on(self.admission.route(), window_minutes, live).await;
         self.finish_visible_read(result)
     }
 
-    pub async fn query_plan(&self, query: &str, plan: Option<&str>) -> Result<culprit_core::Plan> {
+    pub async fn query_plan(&self, query_id: &str, plan_id: Option<&str>) -> Result<crate::PreparedPlan> {
         self.require_visible_grant()?;
-        let result =
-            self.workspace.execution_service().query_plan_at_on(self.admission.route(), query, plan, None).await;
-        self.finish_visible_read(result).map(|(plan, _)| plan)
-    }
-
-    pub async fn last_actual_plan(&self, query: &str, plan: Option<&str>) -> Result<culprit_core::Plan> {
-        self.require_visible_grant()?;
-        let result = self.workspace.execution_service().last_actual_plan_on(self.admission.route(), query, plan).await;
+        let request = crate::QueryPlanRequest { query_id, plan_id, report_id: None };
+        let result = self.workspace.execution().query_plan_on(self.admission.route(), request).await;
         self.finish_visible_read(result)
     }
 
-    pub async fn query_plan_for_display(&self, query: &str, plan: Option<&str>) -> Result<crate::PreparedPlan> {
+    pub async fn last_actual_plan(&self, query_id: &str, plan_id: Option<&str>) -> Result<crate::PreparedPlan> {
         self.require_visible_grant()?;
-        let result =
-            self.workspace.execution_service().query_plan_for_display_on(self.admission.route(), query, plan).await;
-        self.finish_visible_read(result)
-    }
-
-    pub async fn last_actual_plan_for_display(&self, query: &str, plan: Option<&str>) -> Result<crate::PreparedPlan> {
-        self.require_visible_grant()?;
-        let result = self
-            .workspace
-            .execution_service()
-            .last_actual_plan_for_display_on(self.admission.route(), query, plan)
-            .await;
+        let request = crate::QueryPlanRequest { query_id, plan_id, report_id: None };
+        let result = self.workspace.execution().last_actual_plan_on(self.admission.route(), request).await;
         self.finish_visible_read(result)
     }
 
     pub async fn wait_sample(&self, seconds: u32) -> Result<culprit_core::WaitSample> {
         self.require_visible_grant()?;
-        let result = self.workspace.execution_service().wait_sample_on(self.admission.route(), seconds).await;
+        let duration = crate::window::WaitSampleDuration::agent(seconds)?;
+        let result = self.workspace.execution().wait_sample_on(self.admission.route(), duration).await;
         self.finish_visible_read(result)
     }
 
-    pub async fn deadlocks(&self, since_hours: f64) -> Result<culprit_core::DeadlockReport> {
+    pub async fn deadlocks(&self, since_hours: f64) -> Result<culprit_model::deadlock::DeadlockReport> {
         self.require_visible_grant()?;
-        let result = self.workspace.execution_service().deadlocks_on(self.admission.route(), since_hours).await;
+        let result = self.workspace.execution().deadlocks_on(self.admission.route(), since_hours).await;
         self.finish_visible_read(result)
     }
 
@@ -851,7 +835,7 @@ impl AgentRead<'_> {
     pub async fn query_progress(&self, session: &str) -> Result<culprit_core::QueryProgress> {
         self.require_visible_grant()?;
         let progress =
-            self.workspace.execution_service().query_progress_on(self.admission.route().clone(), session, true).await;
+            self.workspace.execution().query_progress_on(self.admission.route().clone(), session, true).await;
         self.require_visible_grant()?;
         progress
     }
@@ -862,13 +846,19 @@ impl AgentRead<'_> {
         &self,
         sql: &str,
         indexes: &[String],
-    ) -> Result<culprit_core::Plan, AgentReadFailure> {
-        let execution = self.workspace.execution_service();
+    ) -> Result<culprit_portable_roster::BuiltinPlan, AgentReadFailure> {
+        let execution = self.workspace.execution();
         self.admission
             .run_agent_error_route(async |route| {
                 if indexes.is_empty() {
                     execution
-                        .explain_on(&route.name, Some(route), sql, culprit_core::ExplainMode::Estimated, false)
+                        .explain_on(
+                            &route.name,
+                            Some(route),
+                            sql,
+                            culprit_model::interactive::ExplainMode::Estimated,
+                            false,
+                        )
                         .await
                 } else {
                     execution.explain_hypothetical_on(&route.name, Some(route), sql, indexes).await
@@ -909,8 +899,8 @@ impl AgentRead<'_> {
         sql: &str,
         limit: usize,
         token: &str,
-    ) -> Result<culprit_core::ResultSet, AgentReadFailure> {
-        let execution = self.workspace.execution_service();
+    ) -> Result<culprit_model::interactive::ResultSet, AgentReadFailure> {
+        let execution = self.workspace.execution();
         self.admission
             .run_agent_error_route(async |route| {
                 self.require_query_grant()?;
@@ -935,9 +925,9 @@ impl AgentRead<'_> {
     }
 
     async fn live_on_route(&self, route: &crate::connection::SavedRoute) -> Result<LiveState> {
-        let execution = self.workspace.execution_service();
+        let execution = self.workspace.execution();
         execution.connections.require_current_route(route)?;
-        let result = execution.live_at_agent_route(route).await;
+        let result = execution.live_on(route).await.map(crate::PreparedLive::into_live);
         // An admission or provider error can arrive before the native read's final route check.
         if result.is_err() {
             execution.connections.require_current_route(route)?;
@@ -977,13 +967,13 @@ impl Workspace {
     }
 
     fn bind_agent_read(&self, alias: &str, row: crate::store::StoredConnection) -> Result<AgentRead<'_>> {
-        let route = self.connection_service().agent_route_from(alias, row)?;
+        let route = self.connections().agent_route_from(alias, row)?;
         Ok(self.bind_agent_route(route))
     }
 
     fn bind_agent_route(&self, route: crate::connection::SavedRoute) -> AgentRead<'_> {
         let query_granted = route.stored.agent == Some(AgentAccess::Query);
-        AgentRead { workspace: self, admission: culprit_core::error::bind_agent_error_route(route, query_granted) }
+        AgentRead { workspace: self, admission: culprit_model::error::bind_agent_error_route(route, query_granted) }
     }
 
     /// Read saved agent metadata without selecting a profile or opening a provider.
@@ -1025,7 +1015,7 @@ impl Workspace {
 
     pub fn set_agent_access(&self, name: &str, access: AgentAccess) -> Result<crate::ConnectionInfo> {
         self.store.update(name, |stored| stored.agent = (access != AgentAccess::default()).then_some(access))?;
-        self.connection(name)
+        self.connections().get(name)
     }
 
     /// Queue `sql` for a person to approve in the desktop app and wait for the answer. Never runs anything itself.
@@ -1037,7 +1027,7 @@ impl Workspace {
         client: &str,
         timeout: Duration,
     ) -> Result<ApprovalOutcome> {
-        let route = self.connection_service().saved_route(connection)?;
+        let route = self.connections().saved_route(connection)?;
         self.request_approval_on(&route, tool, sql, client, timeout).await
     }
 
@@ -1049,7 +1039,7 @@ impl Workspace {
         client: &str,
         timeout: Duration,
     ) -> Result<ApprovalOutcome> {
-        let connections = self.connection_service();
+        let connections = self.connections();
         connections.require_current_route(route)?;
         let connection = &route.name;
         let queue = self.queue();
@@ -1092,7 +1082,7 @@ impl Workspace {
             tokio::select! { biased;
                 _ = crate::RequestOperation::current_cancelled() => {
                     published.remove()?;
-                    return Err(culprit_core::telemetry::CollectionStop::Cancelled.error());
+                    return Err(culprit_model::error_detail::CollectionStop::Cancelled.error());
                 }
                 _ = tokio::time::sleep(POLL) => (),
             }
@@ -1151,16 +1141,15 @@ impl Workspace {
         row: Option<&crate::store::StoredConnection>,
         alias: Option<&str>,
         sql: &str,
-    ) -> Option<String> {
+    ) -> Result<String> {
         use crate::redaction_ingress::RedactionIngress;
         let config = &self.paths.config;
         let store = self.secrets.as_ref();
         let ingress = match row {
             Some(row) => RedactionIngress::for_connection(config, store, row),
             None => RedactionIngress::for_unresolved_audit(config, store, alias),
-        }
-        .ok()?;
-        Some(ingress.audit_sql_fingerprint(sql))
+        }?;
+        Ok(ingress.audit_sql_fingerprint(sql))
     }
 
     fn prepare_audit_statement(
@@ -1168,6 +1157,7 @@ impl Workspace {
         alias: Option<&str>,
         saved: Option<&crate::store::StoredConnection>,
         sql: Option<&str>,
+        sql_fingerprint: Option<String>,
         indexes: Option<&[String]>,
     ) -> AuditStatement {
         let policy = saved.and_then(|row| self.roster.resolve(&row.engine).ok()).map(SqlDisclosure::redacted);
@@ -1183,7 +1173,7 @@ impl Workspace {
             policy,
             sql: sql.map(|raw| template(raw, MAX_AUDIT_SQL_CHARS)),
             sql_len: sql.map(str::len),
-            sql_fingerprint: sql.and_then(|raw| self.audit_sql_fingerprint(saved, alias, raw)),
+            sql_fingerprint,
             with_indexes: indexes.map(|indexes| {
                 indexes.iter().take(MAX_AUDIT_INDEXES).map(|ddl| template(ddl, MAX_AUDIT_INDEX_CHARS)).collect()
             }),
@@ -1195,7 +1185,7 @@ impl Workspace {
             || entry.ts.len() > MAX_AUDIT_TIMESTAMP_BYTES
             || chrono::DateTime::parse_from_rfc3339(&entry.ts).is_err()
         {
-            return Err(culprit_core::EngineRefusal::InvalidSource.into());
+            return Err(culprit_model::EngineRefusal::InvalidSource.into());
         }
         let policy = statement.policy;
         let client = sanitize_audit_text(&entry.client, MAX_AUDIT_LABEL_CHARS, false);
@@ -1255,7 +1245,7 @@ impl Workspace {
             line = encode(&sanitized)?;
         }
         if line.len() > MAX_AUDIT_ENTRY_BYTES {
-            return Err(culprit_core::EngineRefusal::InvalidSource.into());
+            return Err(culprit_model::EngineRefusal::InvalidSource.into());
         }
         Ok(line)
     }
@@ -1266,8 +1256,12 @@ impl Workspace {
         let saved = alias
             .filter(|_| entry.sql.is_some() || entry.with_indexes.is_some())
             .and_then(|name| self.store.get(name).ok());
+        // This records a completed or rejected call. Keep the audit trail even for
+        // legacy, unprovisioned workspaces, without substituting an unkeyed digest.
+        let sql = entry.sql.as_deref();
+        let fingerprint = sql.and_then(|text| self.audit_sql_fingerprint(saved.as_ref(), alias, text).ok());
         let statement =
-            self.prepare_audit_statement(alias, saved.as_ref(), entry.sql.as_deref(), entry.with_indexes.as_deref());
+            self.prepare_audit_statement(alias, saved.as_ref(), sql, fingerprint, entry.with_indexes.as_deref());
         self.audit_with_statement(entry, statement)
     }
 
@@ -1422,6 +1416,11 @@ fn truncate_audit_chars(raw: &str, max_chars: usize) -> String {
 
 #[cfg(test)]
 mod tests {
+    use culprit_model::{
+        Environment,
+        error::{Error, ErrorCode},
+    };
+
     use super::*;
     use crate::NewConnection;
 
@@ -1429,13 +1428,31 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("culprit-agent-{tag}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         let ws = Workspace::open_in(&dir, std::sync::Arc::new(culprit_portable_roster::builtin_roster()));
-        ws.add_connection(NewConnection {
-            name: "pg-demo".into(),
-            input: "postgres://app@localhost:55432/shop".into(),
-            ..Default::default()
-        })
-        .unwrap();
+        add_postgres(&ws);
         (ws, dir)
+    }
+
+    fn keyed_workspace() -> (Workspace, tempfile::TempDir) {
+        let root = tempfile::tempdir().unwrap();
+        let roster = std::sync::Arc::new(culprit_portable_roster::builtin_roster());
+        let ws = Workspace::create_in(
+            root.path().join("workspace"),
+            roster,
+            std::sync::Arc::new(crate::secrets::Memory::default()),
+        )
+        .unwrap();
+        add_postgres(&ws);
+        (ws, root)
+    }
+
+    fn add_postgres(ws: &Workspace) {
+        ws.connections()
+            .add(NewConnection {
+                name: "pg-demo".into(),
+                input: "postgres://app@localhost:55432/shop".into(),
+                ..Default::default()
+            })
+            .unwrap();
     }
 
     #[test]
@@ -1455,21 +1472,22 @@ mod tests {
         let (ws, dir) = workspace("moved-route");
         ws.set_agent_access("pg-demo", AgentAccess::Query).unwrap();
         let read = ws.agent_read("pg-demo").unwrap();
-        let connections = ws.connection_service();
+        let connections = ws.connections();
         let native = connections.saved_route("pg-demo").unwrap();
-        ws.rename_connection("pg-demo", "original").unwrap();
+        ws.connections().rename("pg-demo", "original").unwrap();
 
         let vacant: Error = read.live().await.unwrap_err();
         assert_eq!(vacant.code, ErrorCode::NotFound);
         assert!(vacant.detail.is_none());
         assert_eq!(connections.require_current_route(&native).unwrap_err().code, ErrorCode::NotFound);
 
-        ws.add_connection(NewConnection {
-            name: "pg-demo".into(),
-            input: "postgres://app@localhost:55432/other".into(),
-            ..Default::default()
-        })
-        .unwrap();
+        ws.connections()
+            .add(NewConnection {
+                name: "pg-demo".into(),
+                input: "postgres://app@localhost:55432/other".into(),
+                ..Default::default()
+            })
+            .unwrap();
         ws.set_agent_access("pg-demo", AgentAccess::Off).unwrap();
         assert_eq!(read.current_connection().unwrap().unwrap().name, "original");
         let occupied: Error = read.live().await.unwrap_err();
@@ -1486,7 +1504,7 @@ mod tests {
         }
         assert_eq!(
             connections.require_current_route(&native).unwrap_err().detail,
-            Some(culprit_core::ErrorDetail::SessionActionChanged)
+            Some(culprit_model::error::ErrorDetail::SessionActionChanged)
         );
         let _ = fs::remove_dir_all(dir);
     }
@@ -1638,7 +1656,7 @@ mod tests {
                         ws.audit(&entry).unwrap_or_else(|error| {
                             panic!(
                                 "audit {round}/{id}: {error:?}; {:?}",
-                                culprit_core::error::local_operation_error_detail(&error)
+                                culprit_model::error::local_operation_error_detail(&error)
                             );
                         });
                     });
@@ -1699,12 +1717,13 @@ mod tests {
 
     #[test]
     fn queued_audit_arguments_belong_to_the_original_admitted_route() {
-        let (ws, dir) = workspace("queued-audit");
+        let (ws, _root) = keyed_workspace();
         let source = ws.agent_read("pg-demo").unwrap();
         let sql = "SELECT 'PRIVATE_STATEMENT'";
         let ddl = "CREATE INDEX ix ON orders (id) WHERE secret = 'PRIVATE_INDEX'";
-        let admitted = source.audit_statement(sql, &[ddl.into()]);
-        let foreign = source.audit_statement(sql, &[]);
+        let fingerprint = source.audit_sql_fingerprint(sql).unwrap();
+        let admitted = source.audit_statement(sql, &[ddl.into()]).unwrap();
+        let foreign = source.audit_statement(sql, &[]).unwrap();
         let entry = AuditEntry {
             ts: rfc3339(now()),
             client: "test".into(),
@@ -1721,40 +1740,23 @@ mod tests {
         let (other, second) = workspace("foreign-audit");
         assert!(other.audit_with_statement(&entry, foreign).is_err());
         assert!(!other.audit_file().exists());
-        ws.rename_connection("pg-demo", "renamed").unwrap();
+        ws.connections().rename("pg-demo", "renamed").unwrap();
         ws.audit_with_statement(&entry, admitted).unwrap();
         let row = ws.audit_log(1).unwrap().pop().unwrap();
         assert_eq!(row.connection.as_deref(), Some("pg-demo"));
         assert_eq!(row.sql.as_deref(), Some("SELECT '?'"));
         assert_eq!(row.sql_len, Some(sql.len()));
-        assert!(row.sql_fingerprint.is_none());
+        assert_eq!(row.sql_fingerprint, Some(fingerprint));
         assert_eq!(row.with_indexes.unwrap(), ["CREATE INDEX ix ON orders (id) WHERE secret = '?'"]);
         let disk = fs::read_to_string(ws.audit_file()).unwrap();
         assert!(!disk.contains("PRIVATE_") && !disk.contains("FORGED_"));
         let _ = fs::remove_dir_all(second);
-        let _ = fs::remove_dir_all(dir);
     }
 
     #[test]
     fn audit_records_keyed_fingerprint_per_workspace_without_raw_literals() {
-        let roster = std::sync::Arc::new(culprit_portable_roster::builtin_roster());
-        let root_a = std::env::temp_dir().join(format!("culprit-audit-keyed-a-{}", std::process::id()));
-        let root_b = std::env::temp_dir().join(format!("culprit-audit-keyed-b-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&root_a);
-        let _ = fs::remove_dir_all(&root_b);
-        let ws_a =
-            Workspace::create_in(&root_a, roster.clone(), std::sync::Arc::new(crate::secrets::Memory::default()))
-                .unwrap();
-        let ws_b =
-            Workspace::create_in(&root_b, roster, std::sync::Arc::new(crate::secrets::Memory::default())).unwrap();
-        for ws in [&ws_a, &ws_b] {
-            ws.add_connection(NewConnection {
-                name: "pg-demo".into(),
-                input: "postgres://app@localhost:55432/shop".into(),
-                ..Default::default()
-            })
-            .unwrap();
-        }
+        let (ws_a, _root_a) = keyed_workspace();
+        let (ws_b, _root_b) = keyed_workspace();
         let raw_sql = "SELECT id FROM orders WHERE token = 'keyed-audit-canary'";
         let entry = AuditEntry {
             ts: rfc3339(now()),
@@ -1778,9 +1780,7 @@ mod tests {
         let fp_b = row_b.sql_fingerprint.as_deref().expect("keyed fingerprint from ingress");
         assert!(fp_a.starts_with("redacted-") && fp_b.starts_with("redacted-"));
         assert_ne!(fp_a, fp_b, "fingerprint must be keyed per workspace, not an unsalted hash");
-        assert!(!fs::read_to_string(root_a.join("audit.jsonl")).unwrap().contains("keyed-audit-canary"));
-        let _ = fs::remove_dir_all(root_a);
-        let _ = fs::remove_dir_all(root_b);
+        assert!(!fs::read_to_string(ws_a.audit_file()).unwrap().contains("keyed-audit-canary"));
     }
 
     #[test]
@@ -1790,12 +1790,13 @@ mod tests {
         let ws =
             Workspace::create_in(dir.path().join("ws"), roster, std::sync::Arc::new(crate::secrets::Memory::default()))
                 .unwrap();
-        ws.add_connection(NewConnection {
-            name: "pg-demo".into(),
-            input: "postgres://app@localhost:55432/shop".into(),
-            ..Default::default()
-        })
-        .unwrap();
+        ws.connections()
+            .add(NewConnection {
+                name: "pg-demo".into(),
+                input: "postgres://app@localhost:55432/shop".into(),
+                ..Default::default()
+            })
+            .unwrap();
 
         // 1. Unknown connection must fail closed ("…"), NEVER fall back to Postgres grammar (which preserves "...").
         let unknown_sql = r#"SELECT * FROM orders WHERE token = "SECRET_DOUBLE_QUOTED_CANARY""#;

@@ -1,4 +1,9 @@
 use super::*;
+use culprit_model::{error::Result, error_detail::CollectionStop, plan::digest};
+use culprit_postgres_knowledge::secondary_recovery::{RecoveryConflictChange, RecoveryConflictDeltaGap};
+use culprit_protocol::{
+    CollectionBudget, CollectionSubject, NativeReadContext, SourcePartition, SourceShutdown, TelemetryStream,
+};
 mod endpoint;
 use crate::registry::postgres::fixtures as fixture;
 use endpoint::{actor_row, endpoint_rows, request_and_metadata};
@@ -161,7 +166,7 @@ async fn empty_startup_is_partial_unknown_and_never_a_healthy_or_culprit_verdict
     let description = source.describe().await.unwrap();
     assert_eq!(
         description.observation.snapshot().unwrap().coverage_state().unwrap(),
-        culprit_core::SourceState::Partial
+        culprit_model::coverage::SourceState::Partial
     );
     let CollectionRead::Page { records, .. } =
         source.read_page(TelemetryStream::OperationalSamples, None).await.unwrap()

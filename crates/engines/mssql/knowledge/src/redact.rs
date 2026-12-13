@@ -1,5 +1,8 @@
 //! SQL Server keyless redaction and sensitive-identity traversal for engine-owned telemetry facts.
 
+pub mod snapshot;
+
+use crate::request_work::page_waits::{MappedPageIdentity, PageScopeAdmission};
 use culprit_model::redact::{redact_native_identity, redact_native_qualifiers, redact_resource_identity};
 use culprit_model::redact::{visit_native_identity, visit_native_qualifiers, visit_resource_identity};
 use culprit_model::{NativeIdentity, Result, SensitiveKind, StampLookup};
@@ -13,6 +16,68 @@ use crate::replication::samples::{AvailabilityReplicaSample, GeoReplicationSampl
 use crate::request_work::page_waits::{MappedPageTarget, PageTargetIdentityBasis, PageTargetScope};
 use crate::resources::instance::InstanceResourceRead;
 use crate::resources::log_rates::ConfiguredLogRateRead;
+
+/// An unavailable source retains only its own fixed, argument-free reason after publication.
+pub fn public_evidence_issues(source: &str) -> &'static [culprit_model::i18n::CatalogKey<'static>] {
+    use crate::read_sources::{activity, query_store, resources};
+    use culprit_model::catalog_key;
+    const ISSUES: &[(&str, &[culprit_model::i18n::CatalogKey<'static>])] = &[
+        (resources::CONFIGURED_LOG_RATES.id, &[catalog_key!("view.configured_log_rates.invalid")]),
+        (
+            resources::HYPERSCALE_LOG_COMPONENTS.id,
+            &[
+                catalog_key!("view.hyperscale_log_components.invalid"),
+                catalog_key!("view.hyperscale_log_components.sharing_withheld"),
+            ],
+        ),
+        (
+            resources::PERFORMANCE_COUNTERS.id,
+            &[catalog_key!("view.counter_ratios.invalid"), catalog_key!("view.performance_counters.invalid")],
+        ),
+        (
+            resources::TEMPDB_METADATA_MEMORY.id,
+            &[
+                catalog_key!("view.tempdb_metadata_memory.invalid"),
+                catalog_key!("view.tempdb_metadata_memory.sharing_withheld"),
+            ],
+        ),
+        (
+            resources::MEMORY_CLERKS.id,
+            &[
+                catalog_key!("collected.memory_clerks.invalid"),
+                catalog_key!("collected.memory_clerks.sharing_withheld"),
+            ],
+        ),
+        (
+            crate::catalog::database_properties::DATABASE_PROPERTIES_SOURCE,
+            &[
+                catalog_key!("view.database_properties.invalid"),
+                catalog_key!("view.database_properties.sharing_withheld"),
+            ],
+        ),
+        (resources::INSTANCE_RESOURCES.id, &[catalog_key!("view.instance_resources.invalid")]),
+        (
+            crate::operations::storage::FILE_CAPACITY.name,
+            &[catalog_key!("view.storage.invalid"), catalog_key!("view.storage.sharing_withheld")],
+        ),
+        (
+            crate::suspect_pages::SOURCE,
+            &[catalog_key!("view.suspect_pages.invalid"), catalog_key!("view.suspect_pages.sharing_withheld")],
+        ),
+        (
+            crate::agent_jobs::JOBS,
+            &[catalog_key!("view.jobs.invalid"), catalog_key!("view.mssql_agent_jobs.sharing_withheld")],
+        ),
+        (crate::plan_capture::cache::CACHED_RUNTIME_READ_SOURCE, &[catalog_key!("view.completed_spills.invalid")]),
+        (query_store::COMPILATION_GATEWAYS.id, &[catalog_key!("view.compiler_admission.invalid")]),
+        (query_store::QUERY_COMPILATION.id, &[catalog_key!("view.compilation.invalid")]),
+        (activity::PAGE_WAIT_TARGETS.id, &[catalog_key!("view.page_waits.invalid_capture")]),
+        (activity::TASK_SPACE.id, &[catalog_key!("view.task_space.invalid_capture")]),
+        (culprit_model::Source::CURRENT_REQUEST_MEMORY.name, &[catalog_key!("view.request_memory.invalid_capture")]),
+        (query_store::QUERY_STORE.id, &[catalog_key!("view.page_server_reads.invalid")]),
+    ];
+    ISSUES.iter().find_map(|&(id, keys)| (id == source).then_some(keys)).unwrap_or_default()
+}
 
 pub fn redact_availability_replica(sample: &mut AvailabilityReplicaSample, lookup: &StampLookup<'_>) {
     // Native GUIDs are already opaque identifiers with a validated representation. Keep their equality/key.

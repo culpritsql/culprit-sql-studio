@@ -2,22 +2,25 @@
 use super::super::MssqlBinding;
 use super::harness::{binding, compose, denied, extend, route_probe, scan_options};
 use culprit_core::{
-    MeasurementScope, Provider, ResourceSample, TelemetryProvider, engine_ids,
+    Provider, ResourceSample, TelemetryProvider,
     telemetry::{
-        CollectionBudget, CollectionRead, CollectionRequest, CollectionSelection, CollectionSubject,
-        MssqlResourceReplicaRole, NativeResourceReplicaRole, ResourceSampleRecord, SettingNature, SourceCompletion,
-        SourceShutdown, TelemetryRecord, TelemetryStream,
+        CollectionRead, CollectionRequest, CollectionSelection, NativeResourceReplicaRole, ResourceSampleRecord,
+        SettingNature, SourceCompletion, TelemetryRecord,
     },
 };
+use culprit_model::MeasurementScope;
 use culprit_model::{
     NativeIdentity, SharedResourceIdentity, SharedResourceKind,
     resources::{DataIoAccounting, ResourceLimitBasis, ResourceStatistic, ResourceUnit},
 };
+use culprit_mssql::resources::readable_history::MssqlResourceReplicaRole;
 use culprit_mssql::{
     resources::pool::settings::{MSSQL_POOL_SETTING_NAMES, bounded_budget as pool_settings_budget},
     row::{NativeRow, Val},
 };
 use culprit_mssql_provider::native_test_support::scripted::{self, pool_member, replace};
+use culprit_portable_roster::engine_ids;
+use culprit_protocol::{CollectionBudget, CollectionSubject, SourceShutdown, TelemetryStream};
 use std::sync::Arc;
 
 fn db_resource_row(at: &str) -> NativeRow {
@@ -202,7 +205,8 @@ async fn pool_resource_history_and_settings_bind_shared_measurements_and_setting
         ],
     )
     .unwrap();
-    let mut source = MssqlBinding(driver).telemetry_source(&history_request).unwrap();
+    let mut source =
+        MssqlBinding(driver).telemetry_source(culprit_core::TelemetryRequest::Ordinary(&history_request)).unwrap();
     let description = source.describe().await.unwrap();
     let CollectionRead::Page { records, next_cursor } =
         source.read_page(TelemetryStream::ResourceSamples, None).await.unwrap()
@@ -292,7 +296,8 @@ async fn pool_resource_history_and_settings_bind_shared_measurements_and_setting
         selection: culprit_core::facts::mssql::resource_pool_settings_selection(),
         budget: pool_settings_budget(&CollectionBudget::default()),
     };
-    let mut source = MssqlBinding(driver).telemetry_source(&settings_request).unwrap();
+    let mut source =
+        MssqlBinding(driver).telemetry_source(culprit_core::TelemetryRequest::Ordinary(&settings_request)).unwrap();
     let _description = source.describe().await.unwrap();
     let mut records = Vec::new();
     let mut cursor = None;

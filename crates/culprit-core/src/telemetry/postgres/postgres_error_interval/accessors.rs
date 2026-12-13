@@ -1,9 +1,10 @@
 //! Typed access to PostgreSQL interval evidence for callers inspecting its native counters.
-use super::{PostgresErrorFrame, PostgresErrorInterval};
-use crate::Result;
+use super::PostgresErrorFrame;
 use crate::telemetry::{
     CounterIncidentFrame, DiagnosticOriginalCondition, DiagnosticOriginalEvidence, DiagnosticSignal, ProviderIncident,
 };
+use culprit_model::error::Result;
+use culprit_postgres_knowledge::replication_errors::PostgresErrorInterval;
 
 impl DiagnosticOriginalEvidence {
     pub fn with_postgres_error_history(mut self, before: Option<&PostgresErrorFrame>) -> Result<Self> {

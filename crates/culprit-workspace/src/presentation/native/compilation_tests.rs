@@ -1,10 +1,14 @@
 use super::*;
+use crate::capture_fixtures::Recovery;
+use crate::capture_fixtures::compilation_definitions::compilation_definition_evidence_cases;
+use crate::reports::mssql::CompilationReport;
 use culprit_core::analysis::compilation::{
     CompilationEvidence, QueryStoreDefinitionEvidence, QueryStoreDefinitionRecord,
 };
-use culprit_core::evidence::test_support::Recovery;
-use culprit_core::evidence::test_support::compilation_definition_evidence_cases;
 use culprit_core::telemetry::*;
+use culprit_model::i18n::ReportText;
+use culprit_model::{coverage::SourceOutcome, plan::digest, t};
+use culprit_protocol::{DiagnosticEvidenceRef, TelemetryStream};
 
 fn report_for(name: &str, missing_definition: bool) -> CompilationReport {
     let case = compilation_definition_evidence_cases().into_iter().find(|case| case.name == name).unwrap();
@@ -12,7 +16,7 @@ fn report_for(name: &str, missing_definition: bool) -> CompilationReport {
     let SourceObservation::Snapshot { snapshot, .. } = &case.current.0.observation else { panic!() };
     let coverage = &snapshot.sources[0];
     let outcome = SourceOutcome {
-        source: culprit_core::coverage::SourceId::parse(&coverage.source).expect("a valid source identifier"),
+        source: culprit_model::SourceId::parse(&coverage.source).expect("a valid source identifier"),
         state: coverage.state,
         reason: None,
     };
@@ -58,7 +62,7 @@ fn report_for(name: &str, missing_definition: bool) -> CompilationReport {
     )
     .unwrap();
     culprit_core::analysis::compilation::explain(CompilationEvidence {
-        engine: culprit_core::EngineAccess::admitted(
+        engine: culprit_model::engine_access::EngineAccess::admitted(
             culprit_portable_roster::builtin_roster().require(&source.target.engine()).unwrap(),
         ),
         context: Some(&context),
@@ -88,7 +92,7 @@ fn compiler_text_and_json_keep_measured_footprints_qualified_statement_and_exact
         }
     }
     for qualification in &report.limitations {
-        assert!(text.contains(qualification), "missing {qualification}: {text}");
+        assert!(text.contains(qualification.as_str()), "missing {qualification}: {text}");
     }
     let json = serde_json::to_value(&report).unwrap();
     assert_eq!(json["entries"][0]["statement"]["binding"], "matched");
@@ -107,7 +111,7 @@ fn a_long_native_field_does_not_hide_later_facts_or_expand_the_observation_limit
         .map(|index| {
             let mut entry = original.clone();
             entry.title = format!("bounded-native-observation-{index}");
-            entry.explanation = "界".repeat(OBSERVATION_DETAIL_CHARS + 1);
+            entry.explanation = ReportText::display_only("界".repeat(OBSERVATION_DETAIL_CHARS + 1));
             entry
         })
         .collect();
@@ -115,7 +119,7 @@ fn a_long_native_field_does_not_hide_later_facts_or_expand_the_observation_limit
     assert!(text.contains(&format!("{}…", "界".repeat(OBSERVATION_DETAIL_CHARS))));
     assert!(!text.contains(&"界".repeat(OBSERVATION_DETAIL_CHARS + 1)));
     assert!(text.contains(&t!("common.metric.compile_memory_last")));
-    assert!(text.contains(&original.verify));
+    assert!(text.contains(original.verify.as_str()));
     assert!(text.contains("bounded-native-observation-2"));
     assert!(!text.contains("bounded-native-observation-3"));
 }
@@ -128,7 +132,7 @@ fn missing_definition_authority_and_archive_rows_never_hide_their_qualifications
         assert!(!text.contains("original_compile_input"));
         assert!(report.entries[0].statement.as_ref().unwrap().preview.is_none());
         for qualification in &report.limitations {
-            assert!(text.contains(qualification), "{case}: missing {qualification}: {text}");
+            assert!(text.contains(qualification.as_str()), "{case}: missing {qualification}: {text}");
         }
         assert!(text.contains(&t!(
             "evidence.cli.compilation.definition_counts",

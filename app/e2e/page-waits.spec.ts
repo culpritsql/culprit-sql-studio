@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import english from "../../locales/en.json" with { type: "json" };
-import type { PageWaitReport } from "../src/gen/PageWaitReport";
+import type { PageWaitReport } from "../src/views/mssql/reports";
 import type { PageWaitSnapshot } from "../src/views/mssql/facts";
 import type { SourceOutcome } from "../src/gen/SourceOutcome";
 import { PAGE_AFTER, PAGE_BEFORE, PAGE_EARLIER, PAGE_FROM, PAGE_SOURCE, PAGE_UNTIL, pageEvidence, pageReport, pageTaskWait, pageWait, recordedPageIncident, recordedPageRequest } from "../src/test/page-waits";

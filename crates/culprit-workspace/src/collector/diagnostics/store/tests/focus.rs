@@ -1,11 +1,17 @@
 use super::*;
-use culprit_core::telemetry::MssqlDataset;
 use culprit_evidence::delivery::recovery::RecoveryRead;
+use culprit_model::{coverage::StateSourceCoverage, identity::NativeIdentity, plan::digest, time::SourceContinuity};
+use culprit_mssql::request_work::page_waits::{PageWaitRelation, PageWaitRequestState, PageWaitResolution};
+use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_protocol::{
+    CollectionStatus, CollectionSubject, DiagnosticAnalysisStatus, DiagnosticLifecycle, MAX_DIAGNOSTIC_EPISODES,
+    OutboxCaptureState, OutboxLimits, SourceWorkState, collector_fleet::DiagnosticAnalysisIssue,
+};
 
 pub(super) fn page_activity() -> ActivityObservation {
     let mut row = activity("42");
-    let resource = culprit_core::ObservedWaitResource {
-        kind: culprit_core::WaitResourceKind::MemoryPage,
+    let resource = culprit_model::wait_resources::ObservedWaitResource {
+        kind: culprit_model::wait_resources::WaitResourceKind::MemoryPage,
         native: NativeIdentity::new("5:1:42"),
     };
     row.statement_identity = Some(NativeIdentity::new("exact-statement").qualified("offset", "0"));
@@ -29,7 +35,7 @@ pub(super) fn focus_at(input: &DiagnosticInput, ordinal: usize) -> ActivityWaitF
     ActivityWaitFocus {
         participant: ActivityRequestFocus {
             database_writable: None,
-            partition: culprit_core::telemetry::SourcePartition::Target,
+            partition: culprit_protocol::SourcePartition::Target,
             parent: row.reference.clone(),
             target: input.source.target.clone(),
             source: input.source.source.clone(),
@@ -75,7 +81,7 @@ pub(super) fn pin(files: &Files, owner: &str) -> bool {
 pub(super) fn admitted_intent(input: &DiagnosticInput) -> DiagnosticInvestigationIntent {
     let question = focus(input);
     let episode = page_episode(input, &question);
-    let mut intent = culprit_core::evidence::test_support::investigation_fixture().intent;
+    let mut intent = crate::capture_fixtures::investigations::investigation_fixture().intent;
     intent.focus = question.into();
     intent.episode_id = episode.id;
     intent.episode_revision = episode.revision;
@@ -162,7 +168,7 @@ async fn complete_recovery_range_preserves_owner_without_claiming_incomplete_nat
         wait: PageWaitRelation::Unqualified,
     };
     let source = CollectionDescription {
-        partition: culprit_core::telemetry::SourcePartition::Target,
+        partition: culprit_protocol::SourcePartition::Target,
         target: result.focus.participant().target.clone(),
         source: "focused-page-state".into(),
         continuity: SourceContinuity::Unverified,
@@ -225,7 +231,7 @@ async fn complete_recovery_range_preserves_owner_without_claiming_incomplete_nat
     assert_eq!(retained.reconstruct(&result.focus.clone().into()).unwrap().key().unwrap(), intent.key().unwrap());
     let mut wrong_source = reopened.manifest().clone();
     wrong_source.source.target = culprit_model::DatabaseIdentity::server(
-        culprit_core::engine_ids::MSSQL,
+        culprit_portable_roster::engine_ids::MSSQL,
         "different",
         "foreign.invalid",
         1433,
@@ -513,7 +519,7 @@ fn a_valid_page_report_cannot_be_attached_to_another_native_actor_in_the_same_da
     };
     assert!(result.accepts_observation(&page));
     let source = CollectionDescription {
-        partition: culprit_core::telemetry::SourcePartition::Target,
+        partition: culprit_protocol::SourcePartition::Target,
         target: input.source.target.clone(),
         source: "focused-page-state".into(),
         continuity: SourceContinuity::Unverified,
@@ -631,7 +637,7 @@ async fn parent_pin_survives_checkpoint_eviction_race_and_transfers_until_result
         wait: PageWaitRelation::Unqualified,
     };
     let source = CollectionDescription {
-        partition: culprit_core::telemetry::SourcePartition::Target,
+        partition: culprit_protocol::SourcePartition::Target,
         target: input.source.target.clone(),
         source: "focused-page-state".into(),
         continuity: SourceContinuity::Unverified,

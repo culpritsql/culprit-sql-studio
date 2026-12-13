@@ -124,27 +124,32 @@ impl Message {
         Self::sequence(messages, " ")
     }
 
-    /// Prepend `lead` ahead of `existing` in a space-separated paragraph, flattening space-separated sequences.
+    /// Join sentences in reading order. Both spellings express the caller's intent.
     pub fn prepend_paragraph(lead: Message, existing: Message) -> Self {
-        let mut parts = Vec::new();
-        Self::push_paragraph_parts(lead, &mut parts);
-        Self::push_paragraph_parts(existing, &mut parts);
-        Self::paragraph(parts)
+        Self::append_paragraph(lead, existing)
     }
 
-    /// Append `tail` after `existing` in a space-separated paragraph, flattening space-separated sequences.
     pub fn append_paragraph(existing: Message, tail: Message) -> Self {
-        let mut parts = Vec::new();
-        Self::push_paragraph_parts(existing, &mut parts);
-        Self::push_paragraph_parts(tail, &mut parts);
-        Self::paragraph(parts)
+        Self::join(existing, tail, " ")
     }
 
-    fn push_paragraph_parts(message: Message, out: &mut Vec<Message>) {
-        match message {
-            Self::Sequence { messages, separator } if separator == " " => {
+    /// Keep a series of independent paragraphs flat, regardless of how many producers contribute.
+    pub fn append_section(existing: Message, tail: Message) -> Self {
+        Self::join(existing, tail, "\n\n")
+    }
+
+    fn join(first: Message, last: Message, separator: &str) -> Self {
+        let mut parts = Vec::new();
+        first.push_parts(separator, &mut parts);
+        last.push_parts(separator, &mut parts);
+        Self::sequence(parts, separator)
+    }
+
+    fn push_parts(self, between: &str, out: &mut Vec<Message>) {
+        match self {
+            Self::Sequence { messages, separator } if separator == between => {
                 for item in messages {
-                    Self::push_paragraph_parts(item, out);
+                    item.push_parts(between, out);
                 }
             }
             other => out.push(other),
@@ -169,10 +174,22 @@ impl Message {
     }
 
     pub(crate) fn joined_list(messages: &[Message], pair: CatalogKey<'static>) -> Self {
-        let Some((last, rest)) = messages.split_last() else { return Self::from("") };
-        let Some((before, rest)) = rest.split_last() else { return last.clone() };
-        let tail = Self::catalog(pair, &[("first", before.into()), ("last", last.into())]);
-        rest.iter().rev().fold(tail, |tail, first| crate::message!("common.list.more", first = first, rest = tail))
+        match messages {
+            [] => Self::from(""),
+            [only] => only.clone(),
+            [prefix @ .., first, last] => Self::joined_values(prefix, first, last, pair),
+        }
+    }
+
+    fn joined_values<T>(prefix: &[T], first: &T, last: &T, pair: CatalogKey<'static>) -> Self
+    where
+        for<'a> MessageValue: From<&'a T>,
+    {
+        let tail = Self::catalog(pair, &[("first", first.into()), ("last", last.into())]);
+        if prefix.is_empty() {
+            return tail;
+        }
+        crate::message!("common.list.more", first = MessageValue::list_prefix(prefix), rest = tail)
     }
 
     /// Render the recipe and all nested arguments using the request's language.
@@ -327,6 +344,40 @@ impl MessageValue {
         Self::EngineError(text.into())
     }
 
+    /// Keep identifiers as individual arguments so each can be masked and the list can be translated.
+    pub fn list(items: &[String]) -> Self {
+        Self::joined_text(items, crate::catalog_key!("common.list.pair"))
+    }
+
+    pub fn list_or(items: &[String]) -> Self {
+        Self::joined_text(items, crate::catalog_key!("common.list.pair_or"))
+    }
+
+    fn joined_text(items: &[String], pair: CatalogKey<'static>) -> Self {
+        match items {
+            [] => Self::Text(String::new()),
+            [only] => only.into(),
+            [prefix @ .., first, last] => Message::joined_values(prefix, first, last, pair).into(),
+        }
+    }
+
+    // A wide index or projection should not need one level of nesting per column.
+    // Only the final pair gets a conjunction. Every prefix uses the catalog's list separator.
+    fn list_prefix<T>(items: &[T]) -> Self
+    where
+        for<'a> Self: From<&'a T>,
+    {
+        match items {
+            [] => Self::Text(String::new()),
+            [only] => only.into(),
+            _ => {
+                let (left, right) = items.split_at(items.len() / 2);
+                crate::message!("common.list.more", first = Self::list_prefix(left), rest = Self::list_prefix(right))
+                    .into()
+            }
+        }
+    }
+
     /// Construct a closed select-branch keyword from a static string literal.
     pub fn keyword(value: &'static str) -> Self {
         Self::Keyword(MessageKeyword::new(value))
@@ -384,6 +435,11 @@ impl From<&String> for Message {
 impl From<&Message> for Message {
     fn from(message: &Message) -> Self {
         message.clone()
+    }
+}
+impl From<&MessageValue> for MessageValue {
+    fn from(value: &MessageValue) -> Self {
+        value.clone()
     }
 }
 impl From<String> for MessageValue {

@@ -1,6 +1,8 @@
 use super::*;
-use culprit_core::evidence::test_support::IndexedViewsCase;
-use culprit_core::evidence::test_support::indexed_views_evidence;
+use crate::capture_fixtures::indexed_views::IndexedViewsCase;
+use crate::capture_fixtures::indexed_views::indexed_views_evidence;
+use culprit_model::coverage::SourceState;
+use culprit_protocol::SourceShutdown;
 #[tokio::test]
 async fn original_view_catalog_is_authenticated_once_and_replayed_independently_of_current_scan_objects() {
     for case in IndexedViewsCase::ALL {
@@ -45,7 +47,7 @@ async fn original_view_catalog_is_authenticated_once_and_replayed_independently_
         let expected = serde_json::to_value(result.requested.sections.indexed_views().unwrap()).unwrap();
         let id = result.requested.snapshot.id.clone();
         drop(captured);
-        let replay = workspace.report_at("shop", &id).unwrap();
+        let replay = workspace.reports().at("shop", &id).unwrap();
         assert_eq!(serde_json::to_value(replay.sections.indexed_views().unwrap()).unwrap(), expected);
         assert_eq!(
             *culprit_workspace::reports::displayed_detail(
@@ -82,7 +84,7 @@ async fn sharing_withdraws_original_view_proof_without_rebinding_it_to_the_curre
     .await
     .unwrap();
     let roster = workspace.roster();
-    let owner = roster.require(&culprit_core::engine_ids::MSSQL).unwrap();
+    let owner = roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap();
     let snapshot = culprit_core::redact::redact_snapshot_in(
         &culprit_core::ResolvedSnapshot::open(&report.snapshot, roster, owner).unwrap(),
     )
@@ -138,6 +140,6 @@ async fn cancelled_or_unconfirmed_scan_cannot_persist_a_view_original_or_native_
         .await;
         assert!(result.is_err(), "{cause}");
         assert_eq!(state.active.load(Ordering::SeqCst), 0);
-        assert!(workspace.report_history("shop").unwrap().is_empty());
+        assert!(workspace.reports().history("shop").unwrap().is_empty());
     }
 }

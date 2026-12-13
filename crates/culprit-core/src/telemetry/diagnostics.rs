@@ -1,18 +1,42 @@
 //! Durable diagnostic state references immutable native evidence. Lifecycle and analysis are independent facts.
+#[cfg(test)]
+export_bindings!(
+    DiagnosticScope,
+    DiagnosticRecoveryProof,
+    DiagnosticSignal,
+    DiagnosticEpisode,
+    CompilationAdmissionReport,
+    DiagnosticReport,
+    DiagnosticRevision,
+);
+
 use super::captured_snapshot::exported_bytes_end_with_record;
 use super::{
-    ActivityCaptureHeader, ActivityCondition, ActivityKey, ActivityPolicy, ActivityRequestFocus,
-    ActivityRequestSelector, ActivityWaitFocus, CollectionDescription, CollectionStop, CollectionTarget, Deserialize,
+    ActivityCaptureHeader, ActivityRequestFocus, ActivityWaitFocus, CollectionDescription, Deserialize,
     DiagnosticExecutionBinding, DiagnosticFocus, DiagnosticInvestigationEvent, DiagnosticInvestigationIntent, Error,
-    ExecutionGrantObservation, ExportedRecord, FocusedRequestBinding, FocusedSnapshotHeader, MAX_BLOCKING_PARTICIPANTS,
-    MAX_FOCUSED_COMPILER_GATEWAYS, MAX_PAGE_WAIT_WRITER_CANDIDATES, MssqlPageTaskWait, NativeIdentity,
-    NativeReadContext, NativeRecordIdentity, ObservationBounds, PageTaskHolderFocus, PageWaitWriterFocus,
-    ReplicationPressurePoint, Result, Serialize, SnapshotCaptureHeader, SourceObservation, SourcePartition,
-    SourceReadStageState, SourceReadStages, TS, TelemetryRecord, TelemetryStream, TransactionMetadataWait,
-    canonical_time, digest, exact_counter, replication_scope_complete, valid_digest, valid_utc_instant,
+    ExecutionGrantObservation, ExportedRecord, FocusedSnapshotHeader, PageTaskHolderFocus, PageWaitWriterFocus,
+    ReplicationPressurePoint, Result, Serialize, SnapshotCaptureHeader, SourceObservation, SourceReadStageState,
+    SourceReadStages, TS, TelemetryRecord, exact_counter, replication_scope_complete, valid_utc_instant,
 };
-use crate::SourceState;
 use crate::telemetry::valid_key;
+use culprit_model::coverage::SourceState;
+use culprit_model::{
+    ActivityKey,
+    error_detail::CollectionStop,
+    identity::{FocusedRequestBinding, NativeIdentity},
+    plan::digest,
+    time::{ObservationBounds, canonical_time},
+    valid_digest,
+};
+use culprit_mssql::request_work::{
+    compiler::MAX_FOCUSED_COMPILER_GATEWAYS,
+    page_waits::{MssqlPageTaskWait, capture::ActivityRequestSelector, writers::MAX_PAGE_WAIT_WRITER_CANDIDATES},
+};
+use culprit_postgres_knowledge::transaction_metadata::TransactionMetadataWait;
+use culprit_protocol::{
+    ActivityCondition, CollectionTarget, MAX_BLOCKING_PARTICIPANTS, NativeReadContext, NativeRecordIdentity,
+    SourcePartition, TelemetryStream, collector_fleet::ActivityPolicy,
+};
 use std::collections::BTreeSet;
 mod episode;
 pub use episode::diagnostic_baseline_can_resolve;
@@ -23,20 +47,19 @@ mod originals;
 mod tasks;
 pub(super) use originals::OriginalCaptureClassifier;
 pub use originals::{
-    ClickHouseOriginalCondition, DiagnosticInputIneligibility, DiagnosticInputQualification,
-    DiagnosticOriginalCondition, DiagnosticPopulation, DiagnosticSourceKind, MysqlPurgedGtids, OriginalIncidentDetail,
-    OriginalObservationVerdict, PostgresCleanupPin, ProviderIncident, ProviderIncidentSource, ReplicationIncident,
-    diagnostic_original_input_qualification, diagnostic_original_observed_until, diagnostic_original_source_kind,
-    mysql_purged_gtids_from_observation, original_revision,
+    DiagnosticInputIneligibility, DiagnosticInputQualification, DiagnosticOriginalCondition, DiagnosticPopulation,
+    DiagnosticSourceKind, OriginalIncidentDetail, OriginalObservationVerdict, PostgresCleanupPin, ProviderIncident,
+    ProviderIncidentSource, ReplicationIncident, diagnostic_original_input_qualification,
+    diagnostic_original_observed_until, diagnostic_original_source_kind, mysql_purged_gtids_from_observation,
+    original_revision,
 };
 mod transition;
 
-pub use culprit_protocol::MAX_DIAGNOSTIC_EPISODES;
 pub const MAX_DIAGNOSTIC_INPUTS: usize = 256;
 pub const DIAGNOSTIC_CONTROLLER_VERSION: u32 = 21;
 pub const DIAGNOSTICS_SOURCE: &str = "culprit-diagnostics";
 
-pub use culprit_protocol::{DiagnosticCaptureRef, DiagnosticEvidenceRef};
+use culprit_protocol::{DiagnosticCaptureRef, DiagnosticEvidenceRef};
 
 pub type PageSelectionPrerequisite<'a> = culprit_protocol::PagePrerequisite<
     'a,
@@ -64,7 +87,7 @@ pub(super) fn evidence_ref_from_export(
 ) -> Result<DiagnosticEvidenceRef> {
     let expected = TelemetryRecord::reconstruct_export(source, &row.capture, row.record.clone())?;
     if &expected != row {
-        return Err(crate::locate_error!(invalid()));
+        return Err(culprit_model::locate_error!(invalid()));
     }
     let payload_sha256 = row.payload_sha256()?;
     from_verified_export(source, &source.captured_range()?.scope_id, manifest_sha256, row, payload_sha256, row_ordinal)
@@ -83,7 +106,7 @@ pub(super) fn from_verified_export(
         .map(|activity| activity.observations)
         .or_else(|| source.observation.snapshot().map(|snapshot| snapshot.records));
     if declared_rows.is_some_and(|count| row_ordinal >= count) || !row.record.is_valid() {
-        return Err(crate::locate_error!(invalid()));
+        return Err(culprit_model::locate_error!(invalid()));
     }
     let value = DiagnosticEvidenceRef {
         capture: row.capture.clone(),
@@ -92,13 +115,13 @@ pub(super) fn from_verified_export(
         stream: row.record.stream(),
         native_key: row.record.native_identity(),
         batch_id: row.batch_id.clone(),
-        record_id: row.record_id.clone().ok_or_else(|| crate::locate_error!(invalid()))?,
+        record_id: row.record_id.clone().ok_or_else(|| culprit_model::locate_error!(invalid()))?,
         payload_sha256,
         representation_version: row.representation_version,
         row_ordinal,
     };
     if !value.is_valid() {
-        return Err(crate::locate_error!(invalid()));
+        return Err(culprit_model::locate_error!(invalid()));
     }
     Ok(value)
 }
@@ -110,16 +133,16 @@ pub(super) fn validate_canonical_record(
     record: &TelemetryRecord,
 ) -> Result<()> {
     if !reference.is_valid() {
-        return Err(crate::locate_error!(invalid()));
+        return Err(culprit_model::locate_error!(invalid()));
     }
     let exported = TelemetryRecord::reconstruct_export(source, &reference.capture, record.clone())?;
     if record != &exported.record || !record.is_valid() {
-        return Err(crate::locate_error!(invalid()));
+        return Err(culprit_model::locate_error!(invalid()));
     }
-    let exported_bytes = serde_json::to_vec(&exported).map_err(|_| crate::locate_error!(invalid()))?;
-    let record_bytes = serde_json::to_vec(record).map_err(|_| crate::locate_error!(invalid()))?;
+    let exported_bytes = serde_json::to_vec(&exported).map_err(|_| culprit_model::locate_error!(invalid()))?;
+    let record_bytes = serde_json::to_vec(record).map_err(|_| culprit_model::locate_error!(invalid()))?;
     if !exported_bytes_end_with_record(&exported_bytes, &record_bytes) {
-        return Err(crate::locate_error!(invalid()));
+        return Err(culprit_model::locate_error!(invalid()));
     }
     let payload_sha256 = digest(&exported_bytes);
     if payload_sha256 != reference.payload_sha256
@@ -132,21 +155,20 @@ pub(super) fn validate_canonical_record(
             reference.row_ordinal,
         )? != *reference
     {
-        return Err(crate::locate_error!(invalid()));
+        return Err(culprit_model::locate_error!(invalid()));
     }
     Ok(())
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub struct DiagnosticScope {
     pub target: CollectionTarget,
     pub partition: SourcePartition,
     pub source: String,
     pub population: DiagnosticPopulation,
-    pub measurement_scope: crate::MeasurementScope,
+    pub measurement_scope: culprit_model::MeasurementScope,
     /// A verified native generation, never a collector epoch or a fabricated uptime identity.
     pub native_epoch: Option<String>,
 }
@@ -163,7 +185,7 @@ impl DiagnosticScope {
     }
     pub fn key(&self) -> Result<String> {
         if !self.is_valid() {
-            return Err(crate::locate_error!(invalid()));
+            return Err(culprit_model::locate_error!(invalid()));
         }
         let native =
             (self.target.telemetry_id()?, &self.source, &self.native_epoch, &self.population, self.measurement_scope);
@@ -181,7 +203,7 @@ impl DiagnosticScope {
     }
     pub fn from_source(source: &CollectionDescription) -> Result<Self> {
         if !source.partition_is_consistent() {
-            return Err(crate::locate_error!(invalid()));
+            return Err(culprit_model::locate_error!(invalid()));
         }
         let Some(frame) = source.observation.activity().filter(|frame| frame.is_valid()) else {
             return originals::scope(source);
@@ -195,13 +217,13 @@ impl DiagnosticScope {
             measurement_scope: frame.scope,
         };
         if !value.is_valid() {
-            return Err(crate::locate_error!(invalid()));
+            return Err(culprit_model::locate_error!(invalid()));
         }
         Ok(value)
     }
 }
 
-pub use culprit_protocol::{DiagnosticAnalysisStatus, DiagnosticLifecycle};
+use culprit_protocol::{DiagnosticAnalysisStatus, DiagnosticLifecycle};
 
 impl culprit_protocol::DiagnosticScopeKey for DiagnosticScope {
     fn scope_key(&self) -> Result<String> {
@@ -209,12 +231,11 @@ impl culprit_protocol::DiagnosticScopeKey for DiagnosticScope {
     }
 }
 
-pub use culprit_protocol::collector_fleet::DiagnosticAnalysisIssue;
+use culprit_protocol::collector_fleet::DiagnosticAnalysisIssue;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub enum DiagnosticRecoveryProof {
     CompleteScope {
         capture: DiagnosticCaptureRef,
@@ -365,8 +386,7 @@ impl DiagnosticRecoveryProof {
 /// The implemented native questions retain typed evidence; hashes are storage indexes, never diagnostic policy.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 #[engine_owners(owner = Self::admission_owner, validate = Self::validate_admission_source)]
 pub enum DiagnosticSignal {
     /// One authenticated source observation. It is not a request identity or an attribution authority.
@@ -412,7 +432,7 @@ pub enum DiagnosticSignal {
     PageWait {
         key: ActivityKey,
         statement_identity: Option<NativeIdentity>,
-        resource: crate::ObservedWaitResource,
+        resource: culprit_model::wait_resources::ObservedWaitResource,
     },
     /// One actual retained parallel-task wait. Its page receipt, not a reused task address, identifies the point.
     PageTaskWait {
@@ -425,7 +445,7 @@ pub enum DiagnosticSignal {
     },
 }
 impl DiagnosticSignal {
-    fn admission_owner(&self) -> Option<crate::EngineId> {
+    fn admission_owner(&self) -> Option<culprit_model::EngineId> {
         match self {
             Self::RequestMemory { .. }
             | Self::CompilationAdmission { .. }
@@ -443,18 +463,18 @@ impl DiagnosticSignal {
 
     fn validate_admission_source(
         &self,
-        visitor: &mut crate::OwnerVisitor<'_, crate::EngineId>,
-    ) -> crate::OwnerWalkResult {
+        visitor: &mut culprit_model::OwnerVisitor<'_, culprit_model::EngineId>,
+    ) -> culprit_model::OwnerWalkResult {
         if matches!(self, Self::ClientResultOutput { .. }) {
             use culprit_model::engine_owners::SourceCheck;
-            static CLIENT_OUTPUT: SourceCheck<crate::EngineId> =
+            static CLIENT_OUTPUT: SourceCheck<culprit_model::EngineId> =
                 SourceCheck { name: "client result output", check: DiagnosticSignal::source_produces_client_output };
             visitor.check_admitted_source(&CLIENT_OUTPUT)?;
         }
         Ok(())
     }
 
-    fn source_produces_client_output(id: &crate::EngineId) -> bool {
+    fn source_produces_client_output(id: &culprit_model::EngineId) -> bool {
         crate::engines::native_spec_for_id(id).client_result_output_wait_type().is_some()
     }
 
@@ -479,14 +499,15 @@ impl DiagnosticSignal {
                         && resource.is_valid()
                         && matches!(
                             resource.kind,
-                            crate::WaitResourceKind::MemoryPage | crate::WaitResourceKind::PageIo
+                            culprit_model::wait_resources::WaitResourceKind::MemoryPage
+                                | culprit_model::wait_resources::WaitResourceKind::PageIo
                         )
                 }
             }
     }
     pub fn key(&self) -> Result<String> {
         if !self.is_valid() {
-            return Err(crate::locate_error!(invalid()));
+            return Err(culprit_model::locate_error!(invalid()));
         }
         match self {
             Self::OriginalObservation {
@@ -549,8 +570,7 @@ impl DiagnosticSignal {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 #[engine_owners(owner = Self::admission_owner, validate = Self::validate_admission_structure)]
 pub struct DiagnosticEpisode {
     pub id: String,
@@ -577,14 +597,14 @@ pub struct DiagnosticEpisode {
     pub investigation_event: Option<String>,
 }
 impl DiagnosticEpisode {
-    fn admission_owner(&self) -> Option<crate::EngineId> {
+    fn admission_owner(&self) -> Option<culprit_model::EngineId> {
         Some(self.scope.target.engine())
     }
 
     fn validate_admission_structure(
         &self,
-        visitor: &mut crate::OwnerVisitor<'_, crate::EngineId>,
-    ) -> crate::OwnerWalkResult {
+        visitor: &mut culprit_model::OwnerVisitor<'_, culprit_model::EngineId>,
+    ) -> culprit_model::OwnerWalkResult {
         let needs_validation =
             matches!(self.signal, DiagnosticSignal::ClientResultOutput { .. }) || !self.source_reads.is_empty();
         visitor.check_integrity(!needs_validation || self.is_valid())
@@ -594,8 +614,7 @@ impl DiagnosticEpisode {
 /// Closed original compiler context. It contains bounded receipts only, never SQL, Activity frames, or history rows.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub struct CompilationAdmissionReport {
     pub observation: DiagnosticEvidenceRef,
     pub gateways: Vec<DiagnosticEvidenceRef>,
@@ -642,8 +661,7 @@ impl CompilationAdmissionReport {
 /// A typed reference to a durable result keeps rendering language-neutral and avoids copying native evidence.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub enum DiagnosticReport {
     /// Interpretation of the exact original row, including a source-reported reason when available.
     OriginalObservation {
@@ -725,7 +743,9 @@ impl DiagnosticReport {
                     && result.binding == FocusedRequestBinding::Matched
                     && fact.fits_current_request_work_source(source)
                     && (episode.analysis != DiagnosticAnalysisStatus::Analyzed
-                        || snapshot.coverage_state().is_ok_and(|state| state == crate::SourceState::Collected))
+                        || snapshot
+                            .coverage_state()
+                            .is_ok_and(|state| state == culprit_model::coverage::SourceState::Collected))
             }
             (_, _, TelemetryRecord::Operational(point)) => self.matches_focused_observation(episode, source, point),
             _ => false,
@@ -905,7 +925,7 @@ impl DiagnosticReport {
             }
             Self::CurrentRequestWork { .. } => true,
             Self::PageWait { blocking_contexts, .. } => {
-                blocking_contexts.len() <= crate::page_wait_report::MAX_PAGE_WAIT_BLOCKING_CONTEXTS
+                blocking_contexts.len() <= culprit_mssql::page_wait_blocking::MAX_PAGE_WAIT_BLOCKING_CONTEXTS
                     && unique_references(blocking_contexts)
                     && blocking_contexts
                         .iter()
@@ -917,7 +937,7 @@ impl DiagnosticReport {
                     && page.as_ref() != self.evidence()
                     && (1..=MAX_PAGE_WAIT_WRITER_CANDIDATES).contains(&candidates.len())
                     && unique_references(candidates)
-                    && blocking_contexts.len() <= crate::page_wait_report::MAX_PAGE_WAIT_BLOCKING_CONTEXTS
+                    && blocking_contexts.len() <= culprit_mssql::page_wait_blocking::MAX_PAGE_WAIT_BLOCKING_CONTEXTS
                     && unique_references(blocking_contexts)
                     && candidates.iter().chain(blocking_contexts).all(|reference| {
                         reference.stream == TelemetryStream::ActivityObservations
@@ -1022,8 +1042,7 @@ fn unique_references(references: &[DiagnosticEvidenceRef]) -> bool {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub struct DiagnosticRevision {
     pub id: String,
     pub controller_version: u32,
@@ -1106,7 +1125,7 @@ pub(super) fn positive(value: &str) -> Option<u64> {
     value.parse::<u64>().ok().filter(|parsed| *parsed > 0 && parsed.to_string() == value)
 }
 pub(super) fn digest_value(value: &impl Serialize) -> Result<String> {
-    serde_json::to_vec(value).map(|bytes| digest(&bytes)).map_err(|_| crate::locate_error!(invalid()))
+    serde_json::to_vec(value).map(|bytes| digest(&bytes)).map_err(|_| culprit_model::locate_error!(invalid()))
 }
 fn invalid() -> Error {
     CollectionStop::InvalidPage.error()

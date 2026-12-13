@@ -1,8 +1,20 @@
 use super::*;
-use culprit_core::engine_ids;
 use culprit_model::DatabaseIdentity;
 use culprit_model::EngineId;
 use culprit_model::MeasurementScope;
+use culprit_model::{
+    coverage::StateSourceCoverage,
+    identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
+    native_counters::{CounterNature, CounterUnit, NativeCounterSample, NativeCounterSet},
+    plan::digest,
+    replication::NativeReplicationSample,
+    time::SourceContinuity,
+};
+use culprit_mssql::replication::samples::{AvailabilityReplicaSample, MssqlReplicaDatabaseProgress};
+use culprit_portable_roster::engine_ids;
+use culprit_protocol::{
+    CollectionTarget, DiagnosticLifecycle, NativeReadContext, SourcePartition, collector_fleet::ActivityPolicy,
+};
 
 fn source(engine: EngineId, input: &str, physical: &str, second: u32, rows: u32) -> CollectionDescription {
     let member = SharedResourceIdentity {

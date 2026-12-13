@@ -1,15 +1,17 @@
 //! Keep original scope/clock/coverage per fact. Independent points never establish the current wait's cause.
 use super::{
     CommitPipelineContextBinding, CommitPipelineCounter, CommitPipelineCoverage, CommitPipelineFact,
-    CommitPipelineOriginal, CommitPipelineReport, MAX_COMMIT_PIPELINE_FACTS, NativeCounterSet, NativeReadContext,
-    Original, ReplicationSnapshot, Result, SnapshotDataset, StoragePopulation, TelemetryRecord, TelemetryStream,
-    compatible_owner, context_binding, invalid, relevant_target,
+    CommitPipelineOriginal, CommitPipelineReport, MAX_COMMIT_PIPELINE_FACTS, Original, ReplicationSnapshot,
+    SnapshotDataset, TelemetryRecord, compatible_owner, context_binding, invalid, relevant_target,
 };
 use culprit_model::locate_error;
+use culprit_model::{error::Result, native_counters::NativeCounterSet};
+use culprit_mssql::resources::space::StoragePopulation;
+use culprit_protocol::{NativeReadContext, TelemetryStream};
 pub(super) fn append(
     originals: &[Original<'_>],
     report: &mut CommitPipelineReport,
-    id: crate::ResolvedEngine,
+    id: culprit_model::ResolvedEngine,
 ) -> Result<()> {
     for original in originals {
         if !relevant_target(&original.source.target, &report.context) {
@@ -136,7 +138,7 @@ fn admit(report: &mut CommitPipelineReport, fact: CommitPipelineFact) {
 
 // One semantic selector serves original points and the interval companion.
 pub(super) fn counter_values(
-    engine: crate::ResolvedEngine,
+    engine: culprit_model::ResolvedEngine,
     source: &str,
     set: &NativeCounterSet,
 ) -> Vec<CommitPipelineCounter> {

@@ -53,7 +53,7 @@ impl ParameterizedFilter<'_> {
         snapshot: &Snapshot,
         remainder: &Remainder,
         access: EngineAccess,
-        profile: &crate::Profile,
+        profile: &culprit_model::Profile,
     ) -> Option<(culprit_model::SuggestedSql, Option<String>)> {
         let index = self.index;
         match remainder {

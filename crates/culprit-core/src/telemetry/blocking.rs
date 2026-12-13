@@ -1,19 +1,22 @@
 //! A focused lock closure retains its current frame without upgrading the original participant's source proof.
 use super::{
-    ActivityEvidence, ActivityFrameEvidence, ActivityObservation, ActivityRequestFocus, ActivityScopeBasis,
-    ActivitySnapshotDescription, CollectionDescription, Deserialize, FocusedRequestBinding, FocusedRequestMembership,
-    NativeReadContext, ObservationBounds, Serialize, SourcePartition, TS, focused_request_original_scope_matches,
-    focused_request_scope_changed,
+    ActivityEvidence, ActivityFrameEvidence, ActivityObservation, ActivityRequestFocus, CollectionDescription,
+    Deserialize, Serialize, TS, focused_request_original_scope_matches, focused_request_scope_changed,
 };
+use culprit_model::{
+    ActivityScopeBasis,
+    identity::{FocusedRequestBinding, FocusedRequestMembership},
+    time::ObservationBounds,
+};
+use culprit_protocol::{ActivitySnapshotDescription, NativeReadContext, SourcePartition};
 use std::collections::BTreeSet;
 
-pub use culprit_protocol::activity::{BlockingClosureDescription, BlockingClosureStatus, MAX_BLOCKING_DEPTH};
-pub use culprit_protocol::{MAX_BLOCKING_LOOKUPS, MAX_BLOCKING_PARTICIPANTS};
+use culprit_protocol::activity::{BlockingClosureDescription, BlockingClosureStatus};
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub struct ActivityBlockingFocusResult {
     pub focus: ActivityRequestFocus,
     pub binding: FocusedRequestBinding,
@@ -23,7 +26,7 @@ pub struct ActivityBlockingFocusResult {
     pub closure: BlockingClosureDescription,
 }
 
-pub use culprit_model::identity::BlockingRequestState;
+use culprit_model::identity::BlockingRequestState;
 
 impl ActivityRequestFocus {
     pub fn is_blocking_focus(&self) -> bool {

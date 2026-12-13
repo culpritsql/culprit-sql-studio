@@ -1,59 +1,26 @@
 use std::collections::BTreeSet;
 
 use super::{
-    ClickhouseFact, EngineFact, IndexUsageScope, LoggedFailure, MssqlFact, MysqlFact, Observation, ObservationBody,
-    OperationalCounter, PostgresFact, SequenceCapacity, SpaceUsage, SqliteFact, YugabyteFact,
+    EngineFact, IndexUsageScope, LoggedFailure, MssqlFact, MysqlFact, Observation, ObservationBody, OperationalCounter,
+    PostgresFact, SequenceCapacity, SpaceUsage,
 };
+use culprit_clickhouse_knowledge::evidence::ClickhouseFact;
+use culprit_sqlite_knowledge::evidence::SqliteFact;
+use culprit_yugabyte_knowledge::evidence::YugabyteFact;
 
-#[test]
-fn owner_batches_reopen_in_native_order_and_refuse_duplicate_or_foreign_rows() {
-    use crate::evidence::test_support::native_failure_evidence_cases;
-    use crate::telemetry::{CollectionTarget, TelemetryRecord};
-
-    let rows = |records: &[TelemetryRecord]| {
-        records
-            .iter()
-            .map(|record| {
-                let TelemetryRecord::Operational(row) = record else { panic!("native failure fixture shape") };
-                row.clone()
-            })
-            .collect::<Vec<_>>()
-    };
-    let cases = native_failure_evidence_cases();
-    for (i, (source, records)) in cases.iter().enumerate() {
-        let header = source.observation.snapshot().unwrap();
-        let CollectionTarget::Shared(resource) = &source.target else { panic!("original owner fixture shape") };
-        let qualify = |rows: &[crate::Observation]| {
-            EngineFact::native_failures_from_observations(
-                source.target.engine(),
-                header.sources[0].source.clone(),
-                header.observed_from.clone(),
-                header.observed_until.clone(),
-                Some(resource.clone()),
-                rows,
-            )
-        };
-        let original = rows(records);
-        let mut reversed = original.clone();
-        reversed.reverse();
-        let live = qualify(&original).unwrap();
-        let restored: EngineFact = serde_json::from_slice(&serde_json::to_vec(&live).unwrap()).unwrap();
-        assert_eq!(qualify(&reversed).unwrap(), restored);
-
-        reversed.push(original[0].clone());
-        assert!(qualify(&reversed).is_err());
-        assert!(qualify(&rows(&cases[(i + 1) % cases.len()].1)).is_err());
-    }
-}
-use crate::operations::{ClusterHealth, FreezeAge, OperationalCounterKind, SqliteFileHealth};
 use crate::telemetry::RecordedOperationalRead;
-use crate::{FileKind, FileScope};
+use culprit_model::resources::OperationalCounterKind;
+use culprit_model::{FileKind, resources::FileScope};
+use culprit_mysql_knowledge::galera::ClusterHealth;
+use culprit_postgres_knowledge::maintenance::FreezeAge;
+use culprit_sqlite_knowledge::file::SqliteFileHealth;
 
 #[test]
 fn observation_envelope_and_engine_facts_round_trip_with_distinct_wire_tags() {
     let roster = culprit_portable_roster::builtin_roster();
-    let unavailable =
-        || RecordedOperationalRead::Unavailable { reason: crate::message!("view.table_memory.sharing_withheld") };
+    let unavailable = || RecordedOperationalRead::Unavailable {
+        reason: culprit_model::message!("view.table_memory.sharing_withheld"),
+    };
     let samples = vec![
         Observation::database(
             "file_capacity",
@@ -142,28 +109,32 @@ fn observation_envelope_and_engine_facts_round_trip_with_distinct_wire_tags() {
         Observation::server(
             "clickhouse",
             ObservationBody::Engine(EngineFact::Clickhouse(ClickhouseFact::Observation(Box::new(
-                crate::telemetry::ClickHouseObservation::NodePressure(crate::telemetry::ClickHouseNodePressure {
-                    node: "ch-1".into(),
-                    database: "analytics".into(),
-                    metric: crate::telemetry::ClickHousePressureMetric::QuotaCpu,
-                    first_minute: 1_764_460_800,
-                    values: [0.1, 0.2, 0.3, 0.4, 0.5],
-                }),
+                culprit_clickhouse_knowledge::evidence::ClickHouseObservation::NodePressure(
+                    culprit_clickhouse_knowledge::evidence::ClickHouseNodePressure {
+                        node: "ch-1".into(),
+                        database: "analytics".into(),
+                        metric: culprit_clickhouse_knowledge::evidence::ClickHousePressureMetric::QuotaCpu,
+                        first_minute: 1_764_460_800,
+                        values: [0.1, 0.2, 0.3, 0.4, 0.5],
+                    },
+                ),
             )))),
         ),
         Observation::engine_sample(
             "ysql-terminated-queries",
             "yb-term-1",
-            EngineFact::Yugabyte(YugabyteFact::Termination(Box::new(crate::telemetry::YsqlTerminationObservation {
-                node: "yb-1".into(),
-                database_oid: 16384,
-                emitter_node: None,
-                query_id: None,
-                started_at: None,
-                ended_at: "2026-11-30T00:00:00Z".into(),
-                reason: crate::operations::TerminationReason::Sigkill,
-                history_complete: true,
-            }))),
+            EngineFact::Yugabyte(YugabyteFact::Termination(Box::new(
+                culprit_yugabyte_knowledge::evidence::YsqlTerminationObservation {
+                    node: "yb-1".into(),
+                    database_oid: 16384,
+                    emitter_node: None,
+                    query_id: None,
+                    started_at: None,
+                    ended_at: "2026-11-30T00:00:00Z".into(),
+                    reason: culprit_yugabyte_portable::reports::TerminationReason::Sigkill,
+                    history_complete: true,
+                },
+            ))),
         ),
     ];
 
@@ -195,7 +166,7 @@ fn sqlite_file_health_keeps_its_current_wire_tag_and_cannot_be_a_publication_hea
     let fact: EngineFact = serde_json::from_value(wire.clone()).unwrap();
     assert_eq!(serde_json::to_value(&fact).unwrap(), wire);
     assert_eq!(fact.as_file_health().unwrap().wal_bytes, Some(0.0));
-    assert_eq!(fact.singleton_envelope(), Some(("wal_file", crate::MeasurementScope::Database)));
+    assert_eq!(fact.singleton_envelope(), Some(("wal_file", culprit_model::MeasurementScope::Database)));
     assert!(!fact.is_valid_sample());
     let source = SourceObservation::Snapshot {
         snapshot: StateSnapshotDescription {
@@ -218,7 +189,9 @@ fn postgres_question_tags_round_trip_and_claim_their_native_owner() {
             serde_json::json!({"engine": "postgres", "fact": {
                 "kind": "source-question", "data": "transaction-metadata"
             }}),
-            crate::telemetry::SourceReadQuestion::Postgres(crate::telemetry::PostgresQuestion::TransactionMetadata),
+            crate::telemetry::SourceReadQuestion::Postgres(
+                culprit_postgres_portable::capture::PostgresQuestion::TransactionMetadata,
+            ),
         ),
         (
             serde_json::json!({"engine": "postgres", "fact": {
@@ -227,8 +200,8 @@ fn postgres_question_tags_round_trip_and_claim_their_native_owner() {
             crate::telemetry::SourceReadQuestion::ReadableSecondaryRecovery,
         ),
     ];
-    let allowed = culprit_portable_roster::builtin_subset(&[crate::engine_ids::POSTGRES]).unwrap();
-    let excluded = culprit_portable_roster::builtin_subset(&[crate::engine_ids::YUGABYTE]).unwrap();
+    let allowed = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::POSTGRES]).unwrap();
+    let excluded = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::YUGABYTE]).unwrap();
     for (wire, question) in wires {
         let decoded: EngineFact = serde_json::from_value(wire.clone()).unwrap();
         assert_eq!(decoded.captured_question(), Some(question));
@@ -257,8 +230,8 @@ fn mysql_owner_reopens_the_saved_event_scope_and_refuses_it_under_a_foreign_rost
     let decoded: EngineFact = serde_json::from_value(wire.clone()).unwrap();
     assert!(decoded.is_jobs_scope());
     assert_eq!(serde_json::to_value(&decoded).unwrap(), wire);
-    let allowed = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MYSQL]).unwrap();
-    let excluded = culprit_portable_roster::builtin_subset(&[crate::engine_ids::POSTGRES]).unwrap();
+    let allowed = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MYSQL]).unwrap();
+    let excluded = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::POSTGRES]).unwrap();
     assert!(allowed.admit_value(&decoded).is_ok());
     assert!(excluded.admit_value(&decoded).is_err());
 }
@@ -270,11 +243,13 @@ fn the_knowledge_catalogue_preserves_sql_server_question_tags_and_owner_refusals
         "fact": {"kind": "source-question", "data": "worker-starvation"}
     });
     let decoded: EngineFact = serde_json::from_value(wire.clone()).unwrap();
-    let allowed = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MSSQL]).unwrap();
-    let excluded = culprit_portable_roster::builtin_subset(&[crate::engine_ids::POSTGRES]).unwrap();
+    let allowed = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
+    let excluded = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::POSTGRES]).unwrap();
     assert_eq!(
         decoded.captured_question(),
-        Some(crate::telemetry::SourceReadQuestion::Mssql(crate::telemetry::MssqlQuestion::WorkerStarvation))
+        Some(crate::telemetry::SourceReadQuestion::Mssql(
+            culprit_mssql_portable::capture::MssqlQuestion::WorkerStarvation
+        ))
     );
     assert_eq!(serde_json::to_value(&decoded).unwrap(), wire);
     assert!(allowed.admit_value(&decoded).is_ok());

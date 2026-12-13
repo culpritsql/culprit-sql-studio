@@ -1,11 +1,47 @@
 //! Local supplied-log analysis is neither a verified external feed nor a database snapshot.
-use crate::{RetainedFailureReport, SourceOutcome, SourceState, facts::EngineFact};
+#[cfg(test)]
+export_bindings!(NativeLogFormat, NativeLogArtifact, NativeLogAnalysis, ImportedNativeEvents,);
+
+use crate::{RetainedFailureReport, facts::EngineFact};
+use culprit_model::coverage::{SourceOutcome, SourceState};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
+use culprit_mssql::native_failures::extended_events::MssqlExtendedEventsSnapshot;
+use culprit_mssql_portable::plan::MssqlExtendedEventObservation;
+use culprit_postgres_knowledge::native_failures::log::{PostgresLogFailureObservation, PostgresLogFailuresSnapshot};
+
+/// Decoded rows from one explicitly selected input. No supplied file claims a shared resource.
+pub enum ImportedLogRows {
+    Mssql(Vec<MssqlExtendedEventObservation>),
+    Postgres(Vec<PostgresLogFailureObservation>),
+}
+
+impl ImportedLogRows {
+    pub fn is_empty(&self) -> bool {
+        match self {
+            Self::Mssql(rows) => rows.is_empty(),
+            Self::Postgres(rows) => rows.is_empty(),
+        }
+    }
+
+    pub fn into_evidence(self, source: String, observed_from: String, observed_until: String) -> Option<EngineFact> {
+        let evidence: EngineFact = match self {
+            Self::Mssql(observations) => {
+                MssqlExtendedEventsSnapshot { source, observed_from, observed_until, resource: None, observations }
+                    .into()
+            }
+            Self::Postgres(observations) => {
+                PostgresLogFailuresSnapshot { source, observed_from, observed_until, resource: None, observations }
+                    .into()
+            }
+        };
+        evidence.is_valid_native_failures_read().then_some(evidence)
+    }
+}
+
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
-#[ts(export)]
 pub enum NativeLogFormat {
     PostgresJson,
     PostgresCsv13,
@@ -16,10 +52,9 @@ pub enum NativeLogFormat {
     MssqlExtendedEventsXel,
 }
 
-pub use culprit_model::plan::{NativeLogIssue, NativeLogLimits, NativeLogProblem};
+use culprit_model::plan::{NativeLogIssue, NativeLogProblem};
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[ts(export)]
 pub struct NativeLogArtifact {
     pub format: NativeLogFormat,
     /// SHA-256 of exactly the supplied/read prefix. This identifies an artifact, never a native incident or host.
@@ -31,7 +66,6 @@ pub struct NativeLogArtifact {
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
-#[ts(export)]
 pub struct NativeLogAnalysis {
     pub input: NativeLogArtifact,
     /// UTC capture bounds describe local intake, independently from each native event clock. Resource is unowned.
@@ -58,7 +92,6 @@ impl NativeLogAnalysis {
 
 /// UTC placement uses only the event's own explicit offset or session clock. Unplaced positions retain their native clock in evidence.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
-#[ts(export)]
 pub struct ImportedNativeEvents {
     pub timeline: Vec<crate::ChangeEvent>,
     pub unplaced_positions: Vec<u32>,
@@ -66,6 +99,23 @@ pub struct ImportedNativeEvents {
     pub locations: Vec<ImportedEventLocation>,
 }
 
-pub use culprit_mssql_portable::plan::{
-    ExtendedEventsBatch, ExtendedEventsFormat, ImportedEventDeadlock, ImportedEventLocation,
-};
+use culprit_mssql_portable::plan::{ImportedEventDeadlock, ImportedEventLocation};
+
+#[cfg(test)]
+mod tests {
+    use super::ImportedLogRows;
+
+    #[test]
+    fn supplied_rows_require_ordered_utc_capture_bounds_for_each_owner() {
+        let start = "2026-01-10T01:00:00Z";
+        let end = "2026-01-10T01:00:01Z";
+        for (from, until, allowed) in
+            [(start, end, true), (end, start, false), (start, "2026-01-10T02:00:01+01:00", false)]
+        {
+            for rows in [ImportedLogRows::Mssql(vec![]), ImportedLogRows::Postgres(vec![])] {
+                assert!(rows.is_empty());
+                assert_eq!(rows.into_evidence("supplied".into(), from.into(), until.into()).is_some(), allowed);
+            }
+        }
+    }
+}

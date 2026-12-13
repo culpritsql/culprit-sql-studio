@@ -1,6 +1,10 @@
 //! Genuine isolated Galera evidence through the installed adapter and sealed Outbox.
+
+use culprit_mysql_knowledge::capture_dataset::MysqlCaptureDataset as MysqlDataset;
+
 use super::*;
 use culprit_model::ObservationBounds;
+use culprit_protocol::{CollectionStatus, CollectionTarget};
 
 const MAX_FUTURE_BYTES: usize = 4096;
 
@@ -25,7 +29,7 @@ async fn verify_native_component() {
     assert_eq!(galera_context(source).unwrap().database_writable, None);
     let snapshot = source.observation.snapshot().unwrap();
     assert_eq!(snapshot.records, 1);
-    assert_eq!(snapshot.sources[0].state, culprit_core::SourceState::Collected);
+    assert_eq!(snapshot.sources[0].state, culprit_model::coverage::SourceState::Collected);
     let [record] = captured.records.as_slice() else { panic!("one actual native Galera point") };
     let TelemetryRecord::Operational(row) = &record.record else { panic!() };
     let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mysql(
@@ -69,7 +73,11 @@ fn actual_native_work_futures_are_small_at_owned_query_capture_and_receipt_bound
     use culprit_model::SharedResourceIdentity;
     use culprit_mysql_knowledge::{instance::resource, reads::Flavor};
     let server = OwnedServer {
-        specification: culprit_core::ConnectionSpec { host: "127.0.0.1".into(), port: Some(1), ..Default::default() },
+        specification: culprit_protocol::connection::ConnectionSpec {
+            host: "127.0.0.1".into(),
+            port: Some(1),
+            ..Default::default()
+        },
         owner: String::new(),
     };
     let member: SharedResourceIdentity = resource(Flavor::Mariadb, "q83hHHfky00d9QAi5bwmy+JVlfE=").unwrap();

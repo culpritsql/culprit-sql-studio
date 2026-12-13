@@ -4,8 +4,8 @@ use super::{
     SourcePartition, StateSourceCoverage, Unit, explain, metric, snapshot, t,
 };
 use crate::facts::PostgresFact;
-use crate::format;
 use crate::telemetry::bind_postgres_copy;
+use culprit_model::format;
 use culprit_postgres_knowledge::request_work::copy::PostgresCopyWorkObservation;
 use culprit_postgres_knowledge::request_work::{PostgresCopyCommand, PostgresCopyIo, PostgresCopyProgress};
 
@@ -15,9 +15,10 @@ fn copy() -> CurrentRequestWorkSnapshot {
     input.source = "pg_stat_progress_copy".into();
     input.coverage.source = input.source.clone();
     input.context.target =
-        DatabaseIdentity::server(crate::engine_ids::POSTGRES, "shop", "fixture.invalid", 5432, None).into();
+        DatabaseIdentity::server(culprit_portable_roster::engine_ids::POSTGRES, "shop", "fixture.invalid", 5432, None)
+            .into();
     let SourcePartition::InstanceLocal { member: Some(member), .. } = &mut input.context.partition else { panic!() };
-    member.engine = crate::engine_ids::POSTGRES;
+    member.engine = culprit_portable_roster::engine_ids::POSTGRES;
     let actor = ActivityKey {
         session: NativeActivityIdentity { id: "42".into(), generation: "2026-11-15T08:00:00.000001Z".into() },
         request: Some(NativeActivityIdentity {
@@ -82,9 +83,11 @@ fn copy_exact_counts_and_unknown_total_are_not_a_phase_completion_or_temporary_w
     }
     assert!(metric(point, "view.current_request_work.copy.metric.tuples_skipped").is_none());
     assert_eq!(point.explanation, t!("view.current_request_work.copy.entry.query"));
-    assert!(report.limitations.contains(&t!("view.current_request_work.copy.limit.total")));
-    assert!(!report.limitations.contains(&t!("view.current_request_work.limit.session_database")));
-    assert!(!report.limitations.contains(&t!("view.current_request_work.limit.temporary")));
+    assert!(report.limitations.iter().any(|text| text.as_str() == t!("view.current_request_work.copy.limit.total")));
+    assert!(
+        !report.limitations.iter().any(|text| text.as_str() == t!("view.current_request_work.limit.session_database"))
+    );
+    assert!(!report.limitations.iter().any(|text| text.as_str() == t!("view.current_request_work.limit.temporary")));
     let json = serde_json::to_value(point).unwrap();
     for field in ["phase", "percent", "completed_at", "spill_bytes", "memory_limit", "cause"] {
         assert!(json.get(field).is_none(), "{field}");
@@ -112,7 +115,7 @@ fn a_filtered_or_skipped_tuple_count_remains_separate_and_zero_does_not_mean_suc
         metric(point, "view.current_request_work.copy.metric.tuples_skipped").unwrap().text.as_deref(),
         Some("0")
     );
-    assert!(report.limitations.contains(&t!("view.current_request_work.copy.limit.counters")));
+    assert!(report.limitations.iter().any(|text| text.as_str() == t!("view.current_request_work.copy.limit.counters")));
 }
 
 #[test]
@@ -135,13 +138,13 @@ fn copy_empty_and_missing_body_keep_their_declared_source_meaning_without_a_miss
     let mut input = copy();
     input.observations.clear();
     let missing = explain(&input, false).unwrap();
-    assert!(missing.limitations.contains(&t!("view.current_request_work.copy.limit.total")));
+    assert!(missing.limitations.iter().any(|text| text.as_str() == t!("view.current_request_work.copy.limit.total")));
     input.coverage = StateSourceCoverage::observed(input.source.clone(), 0, false);
     input.result.membership = FocusedRequestMembership::NotObserved;
     let empty = explain(&input, true).unwrap();
     assert_eq!(empty.summary, t!("view.current_request_work.copy.summary.not_observed"));
     assert_ne!(empty.summary, t!("view.current_request_work.summary.not_observed"));
-    assert!(empty.limitations.contains(&t!("view.current_request_work.copy.limit.scope")));
+    assert!(empty.limitations.iter().any(|text| text.as_str() == t!("view.current_request_work.copy.limit.scope")));
     input.profile = CurrentRequestWorkProfile::MysqlStatementEvent;
     assert!(explain(&input, true).is_err(), "an incompatible profile cannot reinterpret an empty COPY read");
 }

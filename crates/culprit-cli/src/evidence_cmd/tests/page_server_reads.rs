@@ -26,7 +26,7 @@ fn page_server_reads_selects_only_runtime_under_the_original_single_action_budge
 
 #[tokio::test]
 async fn page_server_reads_refuses_unrelated_companions_before_configuration_or_credentials() {
-    let range = culprit_core::telemetry::digest(b"unrelated original companion");
+    let range = culprit_model::plan::digest(b"unrelated original companion");
     for (flag, key) in [
         ("--activity-range", "evidence.cli.activity_page_waits_only"),
         ("--compilation-baseline", "evidence.cli.compilation_baseline_only"),
@@ -42,14 +42,14 @@ async fn page_server_reads_refuses_unrelated_companions_before_configuration_or_
         )
         .await
         .unwrap_err();
-        assert_eq!(error.code, culprit_core::ErrorCode::InvalidInput, "{flag}");
-        assert_eq!(error.message, culprit_core::i18n::t(key, &[]), "{flag}");
+        assert_eq!(error.code, culprit_model::error::ErrorCode::InvalidInput, "{flag}");
+        assert_eq!(error.message, culprit_model::i18n::t(key, &[]), "{flag}");
     }
 }
 
 #[test]
 fn an_explicit_page_server_definition_companion_keeps_the_same_single_action_and_independent_family() {
-    let range = culprit_core::telemetry::digest(b"independent-query-store-definitions");
+    let range = culprit_model::plan::digest(b"independent-query-store-definitions");
     let args = analyze_args(
         "page-server-reads",
         &[
@@ -76,15 +76,15 @@ fn an_explicit_page_server_definition_companion_keeps_the_same_single_action_and
     assert_eq!(companion.range, range);
     assert_eq!(companion.kind, RetainedDefinition::QueryStoreRuntime);
     assert_eq!(companion.kind.family(), EvidenceFamily::QueryDefinitions);
-    let case = culprit_core::evidence::test_support::page_server_read_evidence_cases().remove(0);
+    let case = culprit_workspace::fixture_admission::recorded::page_server_read_evidence_cases().remove(0);
     assert!(companion.kind.check_primary(&case.source).is_ok());
-    let compiler = culprit_core::evidence::test_support::compilation_definition_evidence_cases().remove(0);
+    let compiler = culprit_workspace::fixture_admission::recorded::compilation_definition_evidence_cases().remove(0);
     assert!(companion.kind.check_primary(&compiler.current.0).is_err());
 }
 
 #[test]
 fn only_an_explicit_page_server_companion_may_select_distinct_families_from_the_same_capture_range() {
-    let original = culprit_core::telemetry::digest(b"archive-population-capture");
+    let original = culprit_model::plan::digest(b"archive-population-capture");
     let args = analyze_args(
         "page-server-reads",
         &["--definitions-range", &original, "--max-queries", "7", "--max-rows", "11"],

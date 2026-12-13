@@ -24,10 +24,11 @@ mysql = ["dep:culprit-mysql-provider"]
 sqlite = ["dep:culprit-sqlite-provider"]
 clickhouse = ["dep:culprit-clickhouse-provider"]
 collector = ["dep:culprit-collector", "dep:culprit-collector-host", "evidence", "dep:winapi-util", "tokio/fs"]
-# Only expose fixtures when collector is already active. A no-default test build stays source-free.
+# Offline test captures bind portable engine facts. They never turn on a provider or a collector.
 test-support = [
     "culprit-collector?/test-support", "culprit-collector-host?/test-support",
-    "culprit-core/test-support", "culprit-evidence/test-support", "dep:tempfile",
+    "culprit-evidence/test-support", "dep:tempfile",
+    "dep:flate2",
 ]
 evidence = ["dep:culprit-synthesis", "dep:culprit-warehouse", "dep:culprit-store-registry"]
 warehouse-adx = ["evidence", "culprit-store-registry/warehouse-adx", "dep:culprit-store-adx"]
@@ -80,6 +81,11 @@ name = "mysql_snapshot"
 required-features = ["mysql"]
 
 [dependencies]
+culprit-yugabyte-portable = { path = "../engines/yugabyte/portable", default-features = false }
+culprit-clickhouse-portable = { path = "../engines/clickhouse/portable", default-features = false }
+culprit-mysql-portable = { path = "../engines/mysql/portable", default-features = false }
+culprit-postgres-portable = { path = "../engines/postgres/portable", default-features = false }
+culprit-checks.workspace = true
 culprit-store-registry = { workspace = true, optional = true }
 culprit-check-kit.workspace = true
 culprit-mssql-portable = { path = "../engines/mssql/portable", default-features = false, features = ["plan-codecs"] }
@@ -127,6 +133,7 @@ dirs.workspace = true
 keyring.workspace = true
 ring.workspace = true
 roxmltree.workspace = true
+flate2 = { workspace = true, optional = true }
 serde.workspace = true
 serde_json = { workspace = true, features = ["raw_value"] }
 sha2.workspace = true
@@ -143,6 +150,8 @@ libc = "0.2"
 winapi-util = { version = "0.1", optional = true }
 
 [dev-dependencies]
+culprit-yugabyte-portable = { path = "../engines/yugabyte/portable", default-features = false, features = ["plan-codecs"] }
+culprit-warehouse = { workspace = true, features = ["test-support"] }
 culprit-mssql-provider = { workspace = true, features = ["native-test-support"] }
 culprit-postgres-provider = { workspace = true, features = ["native-test-support"] }
 culprit-postgres-knowledge = { path = "../engines/postgres/knowledge" }
@@ -151,19 +160,18 @@ culprit-yugabyte-provider = { workspace = true, features=["native-test-support"]
 culprit-yugabyte-knowledge = { path = "../engines/yugabyte/knowledge" }
 futures-util.workspace = true
 culprit-pgwire.workspace = true
+culprit-clickhouse-knowledge.workspace = true
 culprit-mssql.workspace = true
 culprit-mysql-knowledge.workspace = true
 culprit-pgwire-host = { workspace = true, features=["native-test-support"] }
-culprit-model.workspace = true
+culprit-model = { workspace = true, features = ["test-support"] }
 culprit-postgres-portable = { path = "../engines/postgres/portable", default-features = false, features = ["plan-codecs"] }
 culprit-mysql-portable = { path = "../engines/mysql/portable", default-features = false, features = ["plan-codecs"] }
 culprit-sqlite-portable = { path = "../engines/sqlite/portable", default-features = false, features = ["plan-codecs"] }
-culprit-core = { workspace = true, features = ["test-support"] }
 culprit-evidence = { workspace = true, features = ["test-support"] }
 culprit-synthesis = { workspace = true, features = ["test-support"] }
 # Integration tests use the same local fixtures as the collector's unit tests.
 culprit-workspace = { path = ".", default-features = false, features = ["test-support"] }
-culprit-checks.workspace = true
 proptest.workspace = true
 rusqlite.workspace = true
 tempfile.workspace = true

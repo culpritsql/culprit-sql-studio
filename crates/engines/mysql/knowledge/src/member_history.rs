@@ -1,5 +1,9 @@
 //! Exact native member histories for MySQL Group Replication and MariaDB Galera.
 use culprit_model::{Counter, ObservationBounds, ids::valid_evidence_key as valid_key};
+use culprit_model::{
+    i18n::{Message, MessageValue},
+    message,
+};
 use culprit_protocol::{DiagnosticEvidenceRef, NativeRecordIdentity};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -234,71 +238,71 @@ impl ReplicationMemberInterval {
 }
 
 impl ReplicationMemberInterval {
-    pub fn guidance(&self) -> String {
+    pub fn guidance(&self) -> Message {
         match self.condition {
-            ReplicationMemberCondition::WriteConflicts => culprit_model::t!("incident.group.writes.action"),
-            ReplicationMemberCondition::FlowControl => culprit_model::t!("incident.galera.flow.action"),
+            ReplicationMemberCondition::WriteConflicts => message!("incident.group.writes.action"),
+            ReplicationMemberCondition::FlowControl => message!("incident.galera.flow.action"),
         }
     }
 
-    pub fn verification(&self) -> String {
+    pub fn verification(&self) -> Message {
         match self.condition {
-            ReplicationMemberCondition::WriteConflicts => culprit_model::t!("incident.group.writes.verify"),
-            ReplicationMemberCondition::FlowControl => culprit_model::t!("incident.galera.flow.verify"),
+            ReplicationMemberCondition::WriteConflicts => message!("incident.group.writes.verify"),
+            ReplicationMemberCondition::FlowControl => message!("incident.galera.flow.verify"),
         }
     }
 
-    pub fn title(&self) -> String {
+    pub fn title(&self) -> Message {
         let (from, until) = (&self.before.observed_from, &self.after.observed_until);
         match self.increase() {
             Some(MemberImpact::Galera { node, certification: n, .. }) if n > 0 => {
-                culprit_model::t!(
+                message!(
                     "incident.galera.conflict.certification",
                     node = node,
-                    count = culprit_model::format::digits(n.to_string()),
+                    count = MessageValue::Digits(n.to_string()),
                     n = n,
-                    from = from,
-                    until = until
+                    from = MessageValue::Timestamp(from.clone()),
+                    until = MessageValue::Timestamp(until.clone())
                 )
             }
             Some(MemberImpact::Galera { node, aborts: n, .. }) => {
-                culprit_model::t!(
+                message!(
                     "incident.galera.conflict.abort",
                     node = node,
-                    count = culprit_model::format::digits(n.to_string()),
+                    count = MessageValue::Digits(n.to_string()),
                     n = n,
-                    from = from,
-                    until = until
+                    from = MessageValue::Timestamp(from.clone()),
+                    until = MessageValue::Timestamp(until.clone())
                 )
             }
             Some(MemberImpact::Group { member, count: n }) => {
-                culprit_model::t!(
+                message!(
                     "incident.group.local_rollbacks",
                     node = member,
-                    count = culprit_model::format::digits(n.to_string()),
+                    count = MessageValue::Digits(n.to_string()),
                     n = n,
-                    from = from,
-                    until = until
+                    from = MessageValue::Timestamp(from.clone()),
+                    until = MessageValue::Timestamp(until.clone())
                 )
             }
-            Some(MemberImpact::FlowControl { nanoseconds }) => culprit_model::t!(
+            Some(MemberImpact::FlowControl { nanoseconds }) => message!(
                 "incident.galera.flow.pause",
                 node = self.after.member.name(),
-                seconds = culprit_model::format::digits((nanoseconds / 1_000_000_000).to_string()),
+                seconds = MessageValue::Digits((nanoseconds / 1_000_000_000).to_string()),
                 n = nanoseconds / 1_000_000_000,
-                from = from,
-                until = until
+                from = MessageValue::Timestamp(from.clone()),
+                until = MessageValue::Timestamp(until.clone())
             ),
-            None => String::new(),
+            None => Message::paragraph(Vec::new()),
         }
     }
 
-    pub fn recorded_details(&self) -> Vec<String> {
+    pub fn recorded_details(&self) -> Vec<Message> {
         match self.increase() {
             Some(MemberImpact::Galera { certification, aborts, .. }) if certification > 0 && aborts > 0 => {
-                vec![culprit_model::t!(
+                vec![message!(
                     "incident.galera.conflict.overlap",
-                    count = culprit_model::format::digits(aborts.to_string()),
+                    count = MessageValue::Digits(aborts.to_string()),
                     n = aborts
                 )]
             }

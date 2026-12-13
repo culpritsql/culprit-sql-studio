@@ -1,15 +1,18 @@
-use crate::{
-    Coverage, PopulationAcquisition, PopulationSnapshots, Snapshot, SnapshotDraft as SavedSnapshot, SnapshotNative,
-    SnapshotOptions, SourceOutcome, SourceState, WorkloadKind, coverage::SourceId, engine_ids,
-    telemetry::CollectionStop,
-};
+use crate::{PopulationAcquisition, PopulationSnapshots, Snapshot, SnapshotDraft as SavedSnapshot, SnapshotNative};
 use culprit_model::{SnapshotBase, waits::WaitClass, workload::RuntimePopulationCatalog};
+use culprit_model::{
+    SourceId, WorkloadKind,
+    coverage::{Coverage, SourceOutcome, SourceState},
+    error_detail::CollectionStop,
+    snapshot_options::SnapshotOptions,
+};
 use culprit_mssql::{
     query_store::{QUERY_STORE, replicas::Catalog as ReplicaCatalog},
     row::{NativeRow, Val},
     scan::{MAX_POPULATION_SNAPSHOT_BYTES, PopulationWorkloads, WorkloadRead, serialized_size},
     scan_workload::Workload,
 };
+use culprit_portable_roster::engine_ids;
 
 fn replica_row(id: i64, role: i64, name: Option<&str>) -> NativeRow {
     NativeRow::of(&[
@@ -42,7 +45,7 @@ fn shared() -> Snapshot {
     // Native shared context remains useful in the requested report but must not multiply without a total limit.
     snapshot.tables[0].name = "private-shared-object-".repeat(1_024);
     snapshot.sources = vec![SourceOutcome {
-        source: SourceId::parse(crate::source_id::TABLES).expect("a valid source identifier"),
+        source: SourceId::parse(culprit_model::coverage::sources::TABLES).expect("a valid source identifier"),
         state: SourceState::Collected,
         reason: None,
     }];

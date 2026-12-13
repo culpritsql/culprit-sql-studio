@@ -2,11 +2,10 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use culprit_core::{
-    Finding, FindingId, GenericSection, JobEntryRow, JobsSection, LocalizedText, Metric, SectionCell, SnapshotDraft,
-    SourceOutcome, SubjectKind,
-    i18n::Message,
-    telemetry::{ActivityKey, NativeActivityIdentity, NativeIdentity},
+use culprit_core::{Finding, SnapshotDraft};
+use culprit_model::{
+    ActivityKey, FindingId, GenericSection, JobEntryRow, JobsSection, LocalizedText, Metric, NativeActivityIdentity,
+    SectionCell, coverage::SourceOutcome, finding::SubjectKind, i18n::Message, identity::NativeIdentity,
 };
 use culprit_model::{
     REDACTED_PLACEHOLDER, RedactionToken, SectionBody, SectionColumn, SectionEntry, SectionHeader, SectionProvenance,
@@ -156,12 +155,13 @@ impl<'a> IdentityMasker<'a> {
 }
 
 impl crate::Workspace {
-    /// Only admitted saved routes can select a key. An unavailable key withholds all identities.
-    pub(crate) fn identity_masker_for_route(&self, route: &crate::connection::SavedRoute) -> IdentityMasker<'static> {
-        match RedactionIngress::for_connection(&self.paths.config, self.secrets.as_ref(), &route.stored) {
-            Ok(ingress) => IdentityMasker::keyed(ingress),
-            Err(_) => IdentityMasker::unstamped(),
-        }
+    /// Only admitted saved routes can select a key. Losing it invalidates identity publication.
+    pub(crate) fn identity_masker_for_route(
+        &self,
+        route: &crate::connection::SavedRoute,
+    ) -> culprit_model::Result<IdentityMasker<'static>> {
+        let ingress = RedactionIngress::for_connection(&self.paths.config, self.secrets.as_ref(), &route.stored)?;
+        Ok(IdentityMasker::keyed(ingress))
     }
 }
 
@@ -368,10 +368,20 @@ pub(crate) fn unique_finding_match<'f>(
     allows_original: bool,
     masker: &IdentityMasker<'_>,
 ) -> Option<(usize, &'f Finding)> {
+    unique_scoped_finding_match(findings.into_iter().map(|finding| (finding, masker)), requested, allows_original)
+}
+
+/// Each finding must be resolved using the aliases of the scan that produced it.
+pub(crate) fn unique_scoped_finding_match<'f, 'm, 's: 'm>(
+    findings: impl IntoIterator<Item = (&'f Finding, &'m IdentityMasker<'s>)>,
+    requested: &str,
+    allows_original: bool,
+) -> Option<(usize, &'f Finding)> {
     let mut matching = findings
         .into_iter()
         .enumerate()
-        .filter(|(_, finding)| matches_finding_id(finding, requested, allows_original, masker));
+        .filter(|(_, (finding, masker))| matches_finding_id(finding, requested, allows_original, masker))
+        .map(|(index, (finding, _))| (index, finding));
     let selected = matching.next()?;
     matching.all(|(_, other)| other.id == selected.1.id).then_some(selected)
 }
@@ -392,7 +402,7 @@ fn identity_kind_for_key(key: &str) -> Option<SensitiveKind> {
         Some(SensitiveKind::ReplicationSlot)
     } else if matches!(lower.as_str(), "node" | "node_id") {
         Some(SensitiveKind::Node)
-    } else if matches!(lower.as_str(), "session" | "session_id") {
+    } else if matches!(lower.as_str(), "session" | "session_id" | "gate") {
         Some(SensitiveKind::SessionId)
     } else if matches!(
         lower.as_str(),
@@ -404,6 +414,8 @@ fn identity_kind_for_key(key: &str) -> Option<SensitiveKind> {
             | "parent_schema"
             | "index_name"
             | "object"
+            | "relation"
+            | "resource"
             | "job"
             | "job_id"
             | "pool"
@@ -424,12 +436,30 @@ fn mask_message(message: &mut Message, policy: SqlDisclosure, masker: &IdentityM
     culprit_model::redact::redact_message_with(message, &mut |arg_name, raw| {
         if let Some(kind) = identity_kind_for_key(arg_name) {
             masker.mask(kind, raw)
-        } else if is_exact_measurement(raw) || is_timestamp(raw) {
-            raw.to_owned()
         } else {
+            // This callback receives only free-form Text. Typed Digits, Timestamp and Number
+            // values are validated by Model. A numeric session ID is still an identity.
             policy.opaque(raw).to_owned()
         }
     });
+}
+
+/// Immediate reports retain the recipe only in memory. Treat imported text,
+/// including a string that resembles a key, as an opaque display value.
+pub(crate) fn project_report_text(
+    text: &culprit_model::i18n::ReportText,
+    policy: SqlDisclosure,
+    masker: &IdentityMasker<'_>,
+) -> culprit_model::i18n::ReportText {
+    if policy.allows_original() {
+        return text.clone();
+    }
+    let Some(source) = text.source().filter(|message| message.is_catalog_message()) else {
+        return culprit_model::i18n::ReportText::display_only(policy.opaque(text));
+    };
+    let mut recipe = source.clone();
+    mask_message(&mut recipe, policy, masker);
+    recipe.into()
 }
 
 /// Mask a [`LocalizedText`] per disclosure level: catalog-built text keeps its catalog key with arguments masked by kind;
@@ -664,8 +694,10 @@ pub fn mask_source_outcome(
 
 #[cfg(test)]
 mod tests {
+    use culprit_model::{FindingId, LocalizedText, finding::SubjectKind};
+
     use super::*;
-    use culprit_core::i18n::{Message, MessageValue};
+    use culprit_model::i18n::{Message, MessageValue};
 
     #[test]
     fn only_registered_sources_survive_in_section_headers_reasons_and_rows() {
@@ -705,8 +737,78 @@ mod tests {
 
     fn redacted_pg() -> SqlDisclosure {
         let roster = culprit_portable_roster::builtin_roster();
-        let engine = roster.require(&culprit_core::engine_ids::POSTGRES).unwrap();
+        let engine = roster.require(&culprit_portable_roster::engine_ids::POSTGRES).unwrap();
         SqlDisclosure::redacted(engine)
+    }
+
+    #[test]
+    fn report_projection_rerenders_valid_recipes_and_withholds_imported_or_malformed_text() {
+        use culprit_model::i18n::ReportText;
+
+        let policy = redacted_pg();
+        let masker = IdentityMasker::unstamped();
+        let secret = "PRIVATE-NATIVE-DESCRIPTION-307";
+        let count = "9007199254740993";
+        let source = culprit_model::message!(
+            "view.incident_history.revision",
+            condition = MessageValue::private_engine_text(secret),
+            revision = MessageValue::Digits(count.into())
+        );
+        let report = ReportText::from(source);
+        let shown = project_report_text(&report, policy, &masker);
+        assert!(report.contains(secret));
+        assert!(!shown.contains(secret));
+        assert!(shown.contains(count));
+        assert!(shown.source().unwrap().matches_rendering(&shown));
+
+        let malformed = culprit_model::message!(
+            "view.incident_history.revision",
+            condition = secret,
+            revision = MessageValue::Digits(secret.into())
+        );
+        for text in [ReportText::display_only(report.as_str()), malformed.into()] {
+            let opaque = project_report_text(&text, policy, &masker);
+            assert_eq!(opaque.as_str(), "…");
+            assert!(opaque.source().is_none());
+        }
+    }
+
+    #[test]
+    fn catalog_prose_keeps_typed_counts_but_never_treats_digit_shaped_text_as_a_measurement() {
+        use culprit_model::i18n::ReportText;
+
+        let ingress = RedactionIngress::from_test_secret(&culprit_model::Secret::from("51".repeat(32))).unwrap();
+        let masker = IdentityMasker::keyed(ingress);
+        let policy = redacted_pg();
+        let source = ReportText::from(culprit_model::message!(
+            "view.metadata_queue.mechanism",
+            gate = "91721",
+            mode = "805877",
+            resource = culprit_model::message!(
+                "view.metadata_queue.resource.native_relation",
+                database = "60587",
+                relation = "78616"
+            ),
+            holders = 2
+        ));
+        let public = project_report_text(&source, policy, &masker);
+        let object = culprit_model::t!(
+            "view.metadata_queue.resource.native_relation",
+            database = masker.mask(SensitiveKind::DatabaseName, "60587"),
+            relation = masker.mask(SensitiveKind::NativeIdentity, "78616")
+        );
+        assert_eq!(
+            public,
+            culprit_model::t!(
+                "view.metadata_queue.mechanism",
+                gate = masker.mask(SensitiveKind::SessionId, "91721"),
+                mode = "…",
+                resource = object,
+                holders = 2
+            )
+        );
+        assert!(source.contains("805877"));
+        assert!(public.source().unwrap().matches_rendering(&public));
     }
 
     #[test]
@@ -805,7 +907,7 @@ mod tests {
         costs.aborted = None;
         costs.top_error = Some("DETAIL: Key (email)=(alice@secret.invalid) already exists".into());
         let roster = culprit_portable_roster::builtin_roster();
-        let owner = roster.require(&culprit_core::engine_ids::MYSQL).unwrap();
+        let owner = roster.require(&culprit_portable_roster::engine_ids::MYSQL).unwrap();
         let mysql_policy = SqlDisclosure::redacted(owner);
         let report = culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap();
         let mut failing = report
@@ -867,14 +969,14 @@ mod tests {
         let make = |id: &str, kind: SubjectKind, name: &str| -> Finding {
             Finding::from(culprit_model::finding::Finding {
                 id: FindingId::parse(id).unwrap(),
-                check: culprit_core::CheckId::parse(id.split_once(':').unwrap().0).unwrap(),
-                category: culprit_core::Category::Configuration,
-                severity: culprit_core::Severity::Low,
+                check: culprit_model::CheckId::parse(id.split_once(':').unwrap().0).unwrap(),
+                category: culprit_model::finding::Category::Configuration,
+                severity: culprit_model::Severity::Low,
                 actionability: Default::default(),
-                confidence: culprit_core::Confidence::Medium,
+                confidence: culprit_model::finding::Confidence::Medium,
                 title: "Test".into(),
                 summary: "Test".into(),
-                subject: culprit_core::Subject { kind, name: name.into() },
+                subject: culprit_model::finding::Subject { kind, name: name.into() },
                 impact: Default::default(),
                 metrics: vec![],
                 queries: vec![],
@@ -914,7 +1016,7 @@ mod tests {
         let long_check = "c".repeat(490);
         let raw_long = format!("{long_check}:secret_table");
         let long_finding = make(&raw_long, SubjectKind::Table, "secret_table");
-        let ingress = RedactionIngress::from_test_secret(&culprit_core::Secret::from("42".repeat(32))).unwrap();
+        let ingress = RedactionIngress::from_test_secret(&culprit_model::Secret::from("42".repeat(32))).unwrap();
         let keyed_masker = IdentityMasker::keyed(ingress);
         let masked_long = mask_finding_id(&long_finding, policy, &keyed_masker);
         assert!(
@@ -929,7 +1031,7 @@ mod tests {
         use std::collections::BTreeMap;
         const CANARY: &str = "CANARY_MASK_MSG_ARG_9876543";
         let policy = redacted_pg();
-        let ingress = RedactionIngress::from_test_secret(&culprit_core::Secret::from("51".repeat(32))).unwrap();
+        let ingress = RedactionIngress::from_test_secret(&culprit_model::Secret::from("51".repeat(32))).unwrap();
         let masker = IdentityMasker::keyed(ingress);
         let english = culprit_model::i18n::english();
 
@@ -1080,14 +1182,14 @@ mod tests {
             let check = id.split_once(':').map_or("config", |(prefix, _)| prefix);
             Finding::from(culprit_model::finding::Finding {
                 id: FindingId::parse(id).unwrap(),
-                check: culprit_core::CheckId::parse(check).unwrap(),
-                category: culprit_core::Category::Configuration,
-                severity: culprit_core::Severity::Low,
+                check: culprit_model::CheckId::parse(check).unwrap(),
+                category: culprit_model::finding::Category::Configuration,
+                severity: culprit_model::Severity::Low,
                 actionability: Default::default(),
-                confidence: culprit_core::Confidence::Medium,
+                confidence: culprit_model::finding::Confidence::Medium,
                 title: "Test".into(),
                 summary: "Test".into(),
-                subject: culprit_core::Subject { kind, name: name.into() },
+                subject: culprit_model::finding::Subject { kind, name: name.into() },
                 impact: Default::default(),
                 metrics: vec![],
                 queries: vec![],
@@ -1120,10 +1222,10 @@ mod tests {
         // This synthetic prefix is absent from the built-in registry. Bind the complete
         // identifier so two plug-ins with the same private suffix stay distinguishable.
         assert_eq!(mask_finding_id_for_redaction(&db, &masker), "finding:[redacted]");
-        let ingress = RedactionIngress::from_test_secret(&culprit_core::Secret::from("42".repeat(32))).unwrap();
+        let ingress = RedactionIngress::from_test_secret(&culprit_model::Secret::from("42".repeat(32))).unwrap();
         let keyed = IdentityMasker::keyed(ingress);
         let mut hostile = make("private.db.internal:billing_slot", SubjectKind::Database, "billing_slot");
-        hostile.check = culprit_core::CheckId::parse("test.plugin").unwrap();
+        hostile.check = culprit_model::CheckId::parse("test.plugin").unwrap();
         let rows = [&db, &hostile];
         for (index, row) in rows.iter().enumerate() {
             let public = mask_finding_id_for_redaction(row, &keyed);
@@ -1162,14 +1264,14 @@ mod tests {
         let masker = IdentityMasker::unstamped();
         let finding = Finding::from(culprit_model::finding::Finding {
             id: FindingId::parse("config:sqlite-statistics").unwrap(),
-            check: culprit_core::CheckId::parse("config").unwrap(),
-            category: culprit_core::Category::Configuration,
-            severity: culprit_core::Severity::Low,
+            check: culprit_model::CheckId::parse("config").unwrap(),
+            category: culprit_model::finding::Category::Configuration,
+            severity: culprit_model::Severity::Low,
             actionability: Default::default(),
-            confidence: culprit_core::Confidence::Medium,
+            confidence: culprit_model::finding::Confidence::Medium,
             title: "Test".into(),
             summary: "Test".into(),
-            subject: culprit_core::Subject { kind: SubjectKind::Database, name: "demo.db".into() },
+            subject: culprit_model::finding::Subject { kind: SubjectKind::Database, name: "demo.db".into() },
             impact: Default::default(),
             metrics: vec![],
             queries: vec![],

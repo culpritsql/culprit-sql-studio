@@ -1,13 +1,12 @@
 use super::{CollectionDescription, NativeReadContext, Result, SnapshotDataset};
 use crate::facts::{EngineFact, MssqlFact};
-use crate::telemetry::{CapturedOperationalRead, MssqlDataset};
+use crate::telemetry::CapturedOperationalRead;
 use crate::telemetry::{SourceObservation, StateSnapshotDescription};
 use crate::{Observation, ObservationBody};
 use culprit_model::SourceContinuity;
-pub use culprit_mssql::operations::table_memory::{
-    MSSQL_TABLE_MEMORY_SOURCE, MssqlTableMemory, MssqlTableMemoryMetadata,
-};
+use culprit_mssql::operations::table_memory::{MSSQL_TABLE_MEMORY_SOURCE, MssqlTableMemory};
 use culprit_mssql::operations::table_memory::{TableMemoryRead, TableMemoryReport};
+use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::CollectionStop;
 pub fn table_memory_header_is_valid(snapshot: &StateSnapshotDescription) -> bool {
     snapshot.is_valid()
@@ -29,7 +28,7 @@ fn original(source: &CollectionDescription) -> Result<TableMemoryRead<'_>> {
         scope: Some(EngineFact::Mssql(MssqlFact::TableMemoryScope { target, metadata, database_writable })),
     } = &source.observation
     else {
-        return Err(crate::locate_error!(invalid()));
+        return Err(culprit_model::locate_error!(invalid()));
     };
     let context = NativeReadContext {
         target: source.target.clone(),
@@ -42,7 +41,7 @@ fn original(source: &CollectionDescription) -> Result<TableMemoryRead<'_>> {
         || source.continuity != SourceContinuity::Unverified
         || !table_memory_header_is_valid(snapshot)
     {
-        return Err(crate::locate_error!(invalid()));
+        return Err(culprit_model::locate_error!(invalid()));
     }
     TableMemoryRead::from_original(context, target, metadata, &snapshot.sources[0], snapshot.records)
 }
@@ -54,7 +53,7 @@ pub fn table_memory_point_fits_source(point: &MssqlTableMemory, source: &Collect
 /// Interpret an authenticated original capture. The owner checks the selected table generation and native clocks.
 pub fn table_memory_from_capture(read: &CapturedOperationalRead) -> Result<TableMemoryReport> {
     if !read.is_valid() {
-        return Err(crate::locate_error!(invalid()));
+        return Err(culprit_model::locate_error!(invalid()));
     }
     table_memory_from_original(&read.description, &read.observations.iter().collect::<Vec<_>>(), read.read_complete)
 }
@@ -69,13 +68,13 @@ pub fn table_memory_from_original(
         [] => None,
         [row] if row.is_valid() => match &row.body {
             ObservationBody::Engine(EngineFact::Mssql(MssqlFact::MssqlTableMemory(point))) => Some(point.as_ref()),
-            _ => return Err(crate::locate_error!(invalid())),
+            _ => return Err(culprit_model::locate_error!(invalid())),
         },
-        _ => return Err(crate::locate_error!(invalid())),
+        _ => return Err(culprit_model::locate_error!(invalid())),
     };
     read.explain(point, read_complete)
 }
-fn invalid() -> crate::Error {
+fn invalid() -> culprit_model::error::Error {
     CollectionStop::InvalidPage.error()
 }
 #[cfg(test)]

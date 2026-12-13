@@ -7,7 +7,7 @@ use culprit_model::{
     coverage::consistent_source,
     format, i18n, locate_error,
     measurement::CounterUnit,
-    native_counters::{CounterNature, CounterRatioIssue, CounterRatioKind, MeasurementValue, NativeCounterSet},
+    native_counters::{CounterNature, MeasurementValue, NativeCounterSet},
     t,
 };
 use culprit_protocol::CollectionBudget;
@@ -22,25 +22,16 @@ use super::{
 
 pub const MAX_PERFORMANCE_COUNTER_ENTRIES: usize = 256;
 
-/// Native populations remain distinct even when an original identity has been withheld.
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
-#[serde(rename_all = "kebab-case")]
-#[ts(export)]
-#[derive(culprit_model::EngineOwners)]
-#[engine_owners(api = culprit_model)]
-pub enum PerformanceCounterPopulation {
-    SharedServer,
-    /// The native bodies keep Server scope; an authenticated pool anchor owns this current population.
-    SharedPool,
-    SelectedDatabase,
-}
+pub use culprit_mssql_portable::reports::performance::{
+    CounterRatioEntry, CounterRatioReport, PerformanceCounterPopulation,
+};
 
-impl PerformanceCounterPopulation {
-    pub fn scope(self) -> MeasurementScope {
-        match self {
-            Self::SharedServer | Self::SharedPool => MeasurementScope::Server,
-            Self::SelectedDatabase => MeasurementScope::Database,
+pub fn population_scope(population: PerformanceCounterPopulation) -> MeasurementScope {
+    match population {
+        PerformanceCounterPopulation::SharedServer | PerformanceCounterPopulation::SharedPool => {
+            MeasurementScope::Server
         }
+        PerformanceCounterPopulation::SelectedDatabase => MeasurementScope::Database,
     }
 }
 
@@ -81,37 +72,6 @@ pub struct PerformanceCounterEntry {
     pub raw_value: String,
     pub metric: Metric,
     pub explanation: String,
-}
-
-#[derive(Serialize, Deserialize, TS, Clone, Debug, culprit_model::EngineOwners)]
-#[engine_owners(api = culprit_model)]
-pub struct CounterRatioEntry {
-    pub observation_key: String,
-    pub kind: CounterRatioKind,
-    pub scope: MeasurementScope,
-    pub observed_at: Option<String>,
-    /// Absent when neither expected native input was observed; the source expectation is not a native object.
-    pub native_object: Option<String>,
-    pub native_instance: Option<String>,
-    pub issues: Vec<CounterRatioIssue>,
-    pub title: String,
-    pub explanation: String,
-    pub metrics: Vec<Metric>,
-}
-
-#[derive(Serialize, Deserialize, TS, Clone, Debug, culprit_model::EngineOwners)]
-#[engine_owners(api = culprit_model)]
-pub struct CounterRatioReport {
-    pub source_state: Option<SourceState>,
-    pub source_reason: Option<String>,
-    pub read_complete: bool,
-    pub declared_ratios: u32,
-    pub presented_ratios: u32,
-    pub entries_limited: bool,
-    pub title: String,
-    pub summary: String,
-    pub limitations: Vec<String>,
-    pub entries: Vec<CounterRatioEntry>,
 }
 
 /// Pure presentation produced by SQL Server's counter interpreter before attaching portable ratio summaries.
@@ -202,7 +162,7 @@ pub fn render_samples(
     let mut withheld = false;
     let mut native_rows = Some(0_u32);
     for sample in samples {
-        if !sample.is_valid() || sample.scope != population.scope() || !keys.insert(sample.key()?) {
+        if !sample.is_valid() || sample.scope != population_scope(population) || !keys.insert(sample.key()?) {
             return Err(locate_error!(invalid()));
         }
         if sample.properties.get(PERFORMANCE_COUNTER_WITHHELD_PROPERTY).is_some_and(|value| value == "true") {

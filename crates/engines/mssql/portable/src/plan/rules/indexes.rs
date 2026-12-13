@@ -3,6 +3,10 @@ use super::*;
 use crate::plan::is_column_operand;
 use culprit_model::SqlIdent;
 use culprit_model::plan_facts::PlanIndexSpool;
+use culprit_model::{
+    i18n::{Message, MessageValue},
+    message,
+};
 
 pub(super) fn index_sql_for_policy(
     policy: PlanPolicy,
@@ -54,8 +58,9 @@ pub(super) fn key_lookups(cx: &Cx) -> Vec<Draft> {
         let mut nodes = vec![n.id];
         nodes.extend(seek.map(|s| s.id));
         // The share only where the plan states one (`stated_share`).
-        let together =
-            cx.states_share(&nodes).then(|| t!("insight.key_lookups.together", share = format::percent(impact)));
+        let together = cx
+            .states_share(&nodes)
+            .then(|| message!("insight.key_lookups.together", share = MessageValue::Percent(impact)));
         let mut d = Draft::new(MssqlPlanRule::KeyLookups.id(), InsightArea::Index, impact, nodes);
         // An estimated plan says how many lookups the optimizer expects, not how many a run made.
         let measured = n.act_executions.is_some() || n.act_rows.is_some();
@@ -67,41 +72,52 @@ pub(super) fn key_lookups(cx: &Cx) -> Vec<Draft> {
         };
         let heap = n.op.starts_with("RID");
         let mut detail = vec![match (&index, cols.is_empty()) {
-            (Some(ix), false) => t!(
+            (Some(ix), false) => message!(
                 "insight.key_lookups.detail.index",
                 index = ix,
-                columns = format::list(&cols),
+                columns = MessageValue::list(&cols),
                 table = &table,
                 op = &n.op
             ),
-            _ => t!("insight.key_lookups.detail.lookup", table = &table, op = &n.op),
+            _ => message!("insight.key_lookups.detail.lookup", table = &table, op = &n.op),
         }];
         detail.extend(together);
-        d.detail = detail.join(" ");
+        d.detail = Message::paragraph(detail);
         // Said in words only: rebuilding the index needs its whole definition (key order, existing included columns,
         // uniqueness, filter, compression), which the plan doesn't carry.
-        let (named, columns) = (known(!cols.is_empty()), format::list(&cols));
+        let (named, columns) = (known(!cols.is_empty()), MessageValue::list(&cols));
         let (indexed, index_name) = (known(index.is_some()), index.clone().unwrap_or_default());
         d.fix = match (&index, heap) {
-            (_, true) => [
-                t!("insight.key_lookups.fix.heap", table = &table),
-                t!(
+            (_, true) => Message::paragraph(vec![
+                message!("insight.key_lookups.fix.heap", table = &table),
+                message!(
                     "insight.key_lookups.fix.heap_cover",
-                    named = named,
+                    named = MessageValue::keyword(named),
                     columns = &columns,
-                    indexed = indexed,
+                    indexed = MessageValue::keyword(indexed),
                     index = &index_name
                 ),
-            ]
-            .join(" "),
+            ]),
             (Some(ix), false) => {
-                t!("insight.key_lookups.fix.cover_index", named = named, columns = &columns, index = ix)
+                message!(
+                    "insight.key_lookups.fix.cover_index",
+                    named = MessageValue::keyword(named),
+                    columns = &columns,
+                    index = ix
+                )
             }
-            (None, false) => t!("insight.key_lookups.fix.cover", named = named, columns = &columns),
+            (None, false) => {
+                message!("insight.key_lookups.fix.cover", named = MessageValue::keyword(named), columns = &columns)
+            }
         };
-        d.verify = t!("insight.key_lookups.verify", op = &n.op, indexed = indexed, index = &index_name);
+        d.verify = message!(
+            "insight.key_lookups.verify",
+            op = &n.op,
+            indexed = MessageValue::keyword(indexed),
+            index = &index_name
+        );
         if let Some(parameterized) = parameters::LookupWork::from_plan(cx, n) {
-            parameterized.enrich(&mut d);
+            d = parameterized.enrich(d);
         }
         out.push(d);
     }
@@ -184,28 +200,28 @@ pub(super) fn missing_index_hint(cx: &Cx) -> Vec<Draft> {
                 culprit_model::plan::format_plan_ident_for_grammar(name.relation.as_str(), grammar)
             });
             d.detail = match node {
-                Some(n) => t!(
+                Some(n) => message!(
                     "insight.missing_index_hint.detail_read",
                     table = &table,
                     n = rows_read(n),
-                    rows = format::count(rows_read(n)),
+                    rows = MessageValue::Count(rows_read(n)),
                     op = &n.op,
                     leaf = &leaf
                 ),
-                None => t!("insight.missing_index_hint.detail", table = &table, leaf = &leaf),
+                None => message!("insight.missing_index_hint.detail", table = &table, leaf = &leaf),
             };
             d.fix = if include.is_empty() {
-                t!("insight.missing_index_hint.fix", keys = format::list(&keys))
+                message!("insight.missing_index_hint.fix", keys = MessageValue::list(&keys))
             } else {
-                t!(
+                message!(
                     "insight.missing_index_hint.fix_include",
-                    keys = format::list(&keys),
-                    include = format::list(&include)
+                    keys = MessageValue::list(&keys),
+                    include = MessageValue::list(&include)
                 )
             };
             let keys = h.equality.iter().chain(&h.inequality).cloned().collect::<Vec<_>>();
             d.fix_sql = target.and_then(|table| index_sql_for_policy(policy, table, &keys, &h.include, None));
-            d.verify = t!("insight.missing_index_hint.verify", table = &leaf);
+            d.verify = message!("insight.missing_index_hint.verify", table = &leaf);
             d
         })
         .collect()
@@ -220,9 +236,9 @@ pub(super) fn many_to_many(cx: &Cx) -> Vec<Draft> {
             let mut d = Draft::new(MssqlPlanRule::ManyToMany.id(), InsightArea::Index, cx.share(n), vec![n.id]);
             d.cap = Severity::Medium;
             d.title = t!("insight.many_to_many.title");
-            d.detail = t!("insight.many_to_many.detail");
-            d.fix = t!("insight.many_to_many.fix");
-            d.verify = t!("insight.many_to_many.verify");
+            d.detail = message!("insight.many_to_many.detail");
+            d.fix = message!("insight.many_to_many.fix");
+            d.verify = message!("insight.many_to_many.verify");
             d
         })
         .collect()
@@ -252,22 +268,32 @@ pub(super) fn eager_spool(cx: &Cx) -> Vec<Draft> {
             (known(table.is_some()), first_object_leaf_label(n, cx.policy.grammar()).unwrap_or_default());
         d.title = t!("insight.eager_spool.title", named = named, table = &leaf);
         d.detail = if keys.is_empty() {
-            t!("insight.eager_spool.detail", n = rows, rows = format::count(rows), named = named, table = &leaf)
+            message!(
+                "insight.eager_spool.detail",
+                n = rows,
+                rows = MessageValue::Count(rows),
+                named = MessageValue::keyword(named),
+                table = &leaf
+            )
         } else {
-            t!(
+            message!(
                 "insight.eager_spool.detail_keys",
                 n = rows,
-                rows = format::count(rows),
-                named = named,
+                rows = MessageValue::Count(rows),
+                named = MessageValue::keyword(named),
                 table = &leaf,
-                keys = format::list(&keys)
+                keys = MessageValue::list(&keys)
             )
         };
-        d.fix = if keys.is_empty() { t!("insight.eager_spool.fix_computed") } else { t!("insight.eager_spool.fix") };
+        d.fix = if keys.is_empty() {
+            message!("insight.eager_spool.fix_computed")
+        } else {
+            message!("insight.eager_spool.fix")
+        };
         // Nothing to create on a table the plan doesn't name.
         if let Some(input) = relational_input_for_target(n, table.as_deref()) {
             d.fix = statistics::relational_input_advice(input, &leaf);
-            d.verify = t!("insight.relational_input.verify");
+            d.verify = message!("insight.relational_input.verify");
         } else {
             d.fix_sql = first_object_node(n).and_then(|node| {
                 let keys = keys.iter().map(|key| SqlIdent::new(key.as_str())).collect::<Result<Vec<_>>>().ok()?;
@@ -275,7 +301,7 @@ pub(super) fn eager_spool(cx: &Cx) -> Vec<Draft> {
                     include.iter().map(|column| SqlIdent::new(column.as_str())).collect::<Result<Vec<_>>>().ok()?;
                 index_sql_for_policy(*cx.policy, node.names.relation.as_ref()?, &keys, &include, None)
             });
-            d.verify = t!("insight.eager_spool.verify");
+            d.verify = message!("insight.eager_spool.verify");
         }
         out.push(d);
     }

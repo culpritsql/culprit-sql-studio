@@ -138,6 +138,12 @@ pub struct Session {
     pub waiting_on_lock: Option<bool>,
 }
 
+impl Session {
+    pub fn activity_in(&self, profile: &culprit_model::Profile) -> culprit_model::profile::SessionActivity {
+        profile.session_activity(&self.state, self.transaction_ms.is_some())
+    }
+}
+
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[derive(culprit_model::EngineOwners)]

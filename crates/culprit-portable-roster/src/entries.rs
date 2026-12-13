@@ -8,6 +8,16 @@ use culprit_postgres_portable as owner_postgres;
 use culprit_sqlite_portable as owner_sqlite;
 use culprit_yugabyte_portable as owner_yugabyte;
 
+/// Identifiers of the built-in engines, without selecting or admitting an owner.
+pub mod engine_ids {
+    pub use super::owner_clickhouse::ID as CLICKHOUSE;
+    pub use super::owner_mssql::ID as MSSQL;
+    pub use super::owner_mysql::ID as MYSQL;
+    pub use super::owner_postgres::ID as POSTGRES;
+    pub use super::owner_sqlite::ID as SQLITE;
+    pub use super::owner_yugabyte::ID as YUGABYTE;
+}
+
 pub(super) static BUILTIN_PROFILES: &[&Profile] = &[
     &owner_mssql::PROFILE,
     &owner_postgres::PROFILE,

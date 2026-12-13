@@ -1,7 +1,10 @@
 use super::*;
-use culprit_core::evidence::test_support::ChangeFeedCase;
-use culprit_core::evidence::test_support::change_feed_evidence;
-use culprit_core::{t, telemetry::*};
+use crate::capture_fixtures::change_feed::ChangeFeedCase;
+use crate::capture_fixtures::change_feed::change_feed_evidence;
+use crate::reports::fixtures::ReportFixture;
+use crate::reports::mssql::ChangeFeedReport;
+use culprit_core::telemetry::*;
+use culprit_model::t;
 fn report(case: ChangeFeedCase) -> ChangeFeedReport {
     let (source, rows) = change_feed_evidence(case);
     let rows = rows
@@ -49,13 +52,13 @@ fn change_feed_native_fields_are_escaped_and_fixed_entry_field_and_text_budgets_
         "/../../fixtures/mssql-demo.report.json"
     )))
     .unwrap();
-    scan.set_change_feed(Some(vec![r]));
+    scan.put_native_fixture(culprit_core::NativeDetail::ChangeFeed(vec![r]));
     assert!(crate::presentation::native::scan_markdown(&scan.sections).contains(&text));
 }
 
 #[test]
 fn withdrawn_change_feed_has_no_fabricated_read_window_or_healthy_empty() {
-    let r = culprit_mssql::operations::change_feed::unavailable(&culprit_core::message!(
+    let r = culprit_mssql::operations::change_feed::unavailable(&culprit_model::message!(
         "view.change_capture.history.sharing_withheld"
     ));
     assert!(r.context.is_none());

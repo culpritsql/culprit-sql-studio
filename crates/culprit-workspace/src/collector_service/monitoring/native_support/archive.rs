@@ -1,13 +1,16 @@
 //! The native acceptance uses the ordinary local raw archive and its EOF verifier, never a test decoder.
+
 use super::*;
 use crate::collector::delivery::{
     file_store::{FileOwnership, FileRecoveryStore},
     recovery::stage_and_commit,
 };
 use culprit_core::evidence::RecoveryRecords;
-use culprit_core::limits::{OperationGuard, OperationHandle};
 use culprit_evidence::analytical::catalog::LogicalCatalog;
 use culprit_evidence::delivery::contract::Contract;
+use culprit_model::limits::{OperationGuard, OperationHandle};
+use culprit_model::{error::Result, error_detail::DeliveryProblem};
+use culprit_protocol::{DiagnosticCaptureRef, DiagnosticEvidenceRef, OutboxCaptureState, SourceWorkState};
 
 const MAX_ARCHIVE_CAPTURES: usize = 32;
 const MAX_ARCHIVE_BYTES: u64 = 64 * 1024 * 1024;
@@ -203,6 +206,8 @@ pub(in crate::collector_service::monitoring) async fn retained(
 
 #[cfg(test)]
 mod tests {
+    use culprit_protocol::DiagnosticLifecycle;
+
     use super::*;
     use crate::collector::analytical::test_support::LocalCaptureFixture;
 
@@ -233,7 +238,7 @@ mod tests {
         assert_eq!(*history.latest, *episode);
         assert_eq!(history.first.first, history.latest.first);
         let original = captured.iter().find(|capture| capture.original == episode.first.capture_ref()).unwrap();
-        assert!(matches!(original.source.observation, SourceObservation::plain_activity(_)));
+        assert!(matches!(&original.source.observation, SourceObservation::Activity { header: None, scope: None, .. }));
         let proof = episode.recovery.as_ref().unwrap();
         let recovery = captured.iter().find(|capture| &capture.original == proof.capture()).unwrap();
         assert!(proof.matches_source(episode, &recovery.source, &recovery.original));

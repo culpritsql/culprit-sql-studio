@@ -1,4 +1,9 @@
 use super::*;
+use culprit_model::{
+    error_detail::DeliveryProblem,
+    waits::{LogRateGovernanceReason, WaitMechanism},
+};
+use culprit_mssql::request_work::memory::ExecutionGrantState;
 use std::sync::atomic::Ordering;
 
 async fn collected(source: CollectionDescription, records: Vec<TelemetryRecord>, family: EvidenceFamily) -> Fixture {
@@ -14,8 +19,8 @@ async fn collected(source: CollectionDescription, records: Vec<TelemetryRecord>,
 }
 
 fn cases() -> [(CollectionDescription, Vec<TelemetryRecord>, EvidenceFamily); 2] {
-    let (counter_source, counters) = test_support::output_wait_counter_evidence();
-    let (grant_source, grants) = test_support::output_wait_grant_evidence();
+    let (counter_source, counters) = crate::capture_fixtures::grant_output::output_wait_counter_evidence();
+    let (grant_source, grants) = crate::capture_fixtures::grant_output::output_wait_grant_evidence();
     [
         (counter_source, counters, EvidenceFamily::WaitCounterSamples),
         (grant_source, grants, EvidenceFamily::OperationalSamples),
@@ -30,7 +35,7 @@ async fn sealed_restarted_committed_replay_preserves_separate_cumulative_output_
         let opened = fixture.recovery.object_reads.load(Ordering::SeqCst);
         let capture =
             fixture.reader.read_capture(&fixture.range, &[family], EvidenceReadBudget::default(), None).await.unwrap();
-        test_support::assert_grant_output_capture(&capture, &source, &records);
+        crate::capture_fixtures::grant_output::assert_grant_output_capture(&capture, &source, &records);
         assert_eq!(capture.captured_rows(family.stream()), Some(records.len() as u32));
         assert_eq!(capture.metrics().queries, 3);
         assert_eq!(capture.metrics().pages, 1);
@@ -53,7 +58,7 @@ async fn changed_output_mechanism_raw_wait_or_current_grant_body_cannot_borrow_o
         ("WaitTimeMs", json!("9007199254740992")),
         ("MeasurementScope", json!("server")),
     ] {
-        let (source, records) = test_support::output_wait_counter_evidence();
+        let (source, records) = crate::capture_fixtures::grant_output::output_wait_counter_evidence();
         let family = EvidenceFamily::WaitCounterSamples;
         let fixture = collected(source, records, family).await;
         let schema = fixture.catalog.get(family.stream()).unwrap();
@@ -71,7 +76,7 @@ async fn changed_output_mechanism_raw_wait_or_current_grant_body_cannot_borrow_o
         ("/observed_at", json!("2020-01-01T12:00:00.000000006Z")),
         ("/granted_kibibytes", json!("9007199254740992")),
     ] {
-        let (source, records) = test_support::output_wait_grant_evidence();
+        let (source, records) = crate::capture_fixtures::grant_output::output_wait_grant_evidence();
         let family = EvidenceFamily::OperationalSamples;
         let fixture = collected(source, records, family).await;
         let schema = fixture.catalog.get(family.stream()).unwrap();
@@ -111,7 +116,7 @@ async fn missing_output_counter_or_grant_holder_remains_an_original_counted_gap_
         assert!(capture.gaps().iter().any(|gap| gap.reason == EvidenceGapReason::MissingRows));
         assert_eq!(
             capture.source().observation.snapshot().unwrap().sources[0].state,
-            culprit_core::SourceState::Collected
+            culprit_model::coverage::SourceState::Collected
         );
         if family == EvidenceFamily::OperationalSamples {
             let surviving = &capture.records()[0];
@@ -157,7 +162,7 @@ async fn assert_projection_rejected(fixture: &Fixture, family: EvidenceFamily) {
         )
         .await
         .unwrap_err();
-    assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
+    assert_eq!(error.detail, Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
     assert_eq!(fixture.recovery.object_reads.load(Ordering::SeqCst), opened);
     assert_eq!(fixture.query.requests.lock().unwrap().len(), 3);
     assert!(fixture.query.replies.lock().unwrap().is_empty());

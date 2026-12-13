@@ -1,4 +1,8 @@
 //! Decisions and wording for MySQL-specific index and temporary-work evidence.
+use culprit_model::{
+    i18n::{Message, MessageValue},
+    message,
+};
 use std::collections::HashMap;
 
 use culprit_model::plan::{
@@ -119,7 +123,7 @@ fn conditions(n: &PlanNode) -> String {
 }
 
 fn known(yes: bool) -> &'static str {
-    if yes { "true" } else { "false" }
+    if yes { "true" } else { "other" }
 }
 
 fn advice_parts(node: &PlanNode) -> Option<Vec<&str>> {
@@ -183,7 +187,7 @@ fn join_buffer(cx: &Context<'_>) -> Vec<InsightDraft> {
         let impact = cx.share(n).max(cx.subtree(n) * 0.5);
         let mut d = InsightDraft::new(MysqlPlanRule::JoinBuffer.id(), InsightArea::Index, impact, vec![n.id]);
         let leaf = table_leaf_label(n, policy.grammar());
-        let (named, columns) = (known(!cols.is_empty()), format::list(&cols));
+        let (named, columns) = (known(!cols.is_empty()), MessageValue::list(&cols));
         let read = rows_read(n);
         // MySQL listed indexes it could use on this table, yet joins through the buffer: it judged a full read
         // cheaper, or those indexes serve another condition. Either way the plan doesn't show an index is missing.
@@ -197,17 +201,17 @@ fn join_buffer(cx: &Context<'_>) -> Vec<InsightDraft> {
         }) {
             Some(keys) => {
                 d.title = t!("insight.join_buffer.title_possible", table = &leaf, how = &how);
-                d.detail = t!(
+                d.detail = message!(
                     "insight.join_buffer.detail_possible",
                     keys = &keys,
                     table = &leaf,
                     n = read,
-                    rows = format::count(read)
+                    rows = MessageValue::Count(read)
                 );
-                d.fix = t!(
+                d.fix = message!(
                     "insight.join_buffer.fix_possible",
                     keys = &keys,
-                    named = named,
+                    named = MessageValue::keyword(named),
                     columns = &columns,
                     table = &leaf
                 );
@@ -226,13 +230,19 @@ fn join_buffer(cx: &Context<'_>) -> Vec<InsightDraft> {
                     continue;
                 }
                 d.title = t!("insight.join_buffer.title", table = &leaf, how = &how);
-                d.detail = t!("insight.join_buffer.detail", table = &leaf, n = read, rows = format::count(read));
-                d.fix = t!("insight.join_buffer.fix", table = &leaf, named = named, columns = &columns);
+                d.detail =
+                    message!("insight.join_buffer.detail", table = &leaf, n = read, rows = MessageValue::Count(read));
+                d.fix = message!(
+                    "insight.join_buffer.fix",
+                    table = &leaf,
+                    named = MessageValue::keyword(named),
+                    columns = &columns
+                );
                 d.fix_sql = advice_parts(n)
                     .and_then(|parts| policy.index_advice(&parts, &cols, &[], n.facts().table_kind.as_deref()));
             }
         }
-        d.verify = t!("insight.join_buffer.verify", table = &leaf);
+        d.verify = message!("insight.join_buffer.verify", table = &leaf);
         out.push(d);
     }
     out
@@ -318,8 +328,8 @@ fn render(cx: &Context<'_>, case: TemporaryWork<'_>) -> InsightDraft {
             } else {
                 t!("insight.temp_table_sort.group.title", n = case.rows, count = &count)
             },
-            t!("insight.temp_table_sort.group.detail"),
-            t!("insight.temp_table_sort.group.fix"),
+            message!("insight.temp_table_sort.group.detail"),
+            message!("insight.temp_table_sort.group.fix"),
         ),
         Mechanism::DuplicateRemoval => (
             if case.sorting.is_some() {
@@ -327,39 +337,39 @@ fn render(cx: &Context<'_>, case: TemporaryWork<'_>) -> InsightDraft {
             } else {
                 t!("insight.temp_table_sort.duplicates.title", n = case.rows, count = &count)
             },
-            t!("insight.temp_table_sort.duplicates.detail"),
-            t!("insight.temp_table_sort.duplicates.fix"),
+            message!("insight.temp_table_sort.duplicates.detail"),
+            message!("insight.temp_table_sort.duplicates.fix"),
         ),
         Mechanism::Ordering => (
             t!("insight.temp_table_sort.order.title", n = case.rows, count = &count),
-            t!("insight.temp_table_sort.order.detail"),
-            t!("insight.temp_table_sort.order.fix"),
+            message!("insight.temp_table_sort.order.detail"),
+            message!("insight.temp_table_sort.order.fix"),
         ),
         Mechanism::AggregateOrdering => (
             t!("insight.temp_table_sort.groups.title"),
-            t!("insight.temp_table_sort.groups.detail"),
-            t!("insight.temp_table_sort.groups.fix"),
+            message!("insight.temp_table_sort.groups.detail"),
+            message!("insight.temp_table_sort.groups.fix"),
         ),
         Mechanism::MaterializedSorting => (
             t!("insight.temp_table_sort.materialization.title", n = case.rows, count = &count),
-            t!("insight.temp_table_sort.materialization.detail"),
-            t!("insight.temp_table_sort.materialization.fix"),
+            message!("insight.temp_table_sort.materialization.detail"),
+            message!("insight.temp_table_sort.materialization.fix"),
         ),
         Mechanism::UnknownSortedResult => (
             t!("insight.temp_table_sort.temporary.title", n = case.rows, count = &count),
-            t!("insight.temp_table_sort.temporary.detail"),
-            t!("insight.temp_table_sort.temporary.fix"),
+            message!("insight.temp_table_sort.temporary.detail"),
+            message!("insight.temp_table_sort.temporary.fix"),
         ),
     };
     draft.title = title;
     let mut explanation = vec![detail];
     if case.sorting.is_some() {
-        explanation.push(t!("insight.temp_table_sort.sort.detail"));
+        explanation.push(message!("insight.temp_table_sort.sort.detail"));
     }
-    explanation.push(t!("insight.temp_table_sort.qualification"));
-    draft.detail = explanation.join(" ");
+    explanation.push(message!("insight.temp_table_sort.qualification"));
+    draft.detail = Message::paragraph(explanation);
     draft.fix = fix;
-    draft.verify = t!("insight.temp_table_sort.verify");
+    draft.verify = message!("insight.temp_table_sort.verify");
     draft
 }
 
@@ -381,17 +391,17 @@ fn index_ignored(cx: &Context<'_>) -> Vec<InsightDraft> {
             .join(", ");
         d.title =
             t!("insight.index_ignored.title", keys = keys_rendered, table = table_leaf_label(n, cx.policy.grammar()));
-        let (kept, rows, indexes) = (format::percent(kept), format::count(rows_read(n)), keys.len());
+        let (kept, rows, indexes) = (MessageValue::Percent(kept), MessageValue::Count(rows_read(n)), keys.len());
         d.detail = if n.act_rows.is_some() {
-            t!("insight.index_ignored.detail_kept", kept = kept, rows = rows, indexes = indexes)
+            message!("insight.index_ignored.detail_kept", kept = kept, rows = rows, indexes = indexes)
         } else {
-            t!("insight.index_ignored.detail_expected", kept = kept, rows = rows, indexes = indexes)
+            message!("insight.index_ignored.detail_expected", kept = kept, rows = rows, indexes = indexes)
         };
-        d.fix = t!("insight.index_ignored.fix");
+        d.fix = message!("insight.index_ignored.fix");
         d.fix_sql = advice_parts(n).and_then(|parts| {
             cx.policy.dialect().refresh_statistics_advice(culprit_model::AdviceRelation::Parts(&parts))
         });
-        d.verify = t!("insight.index_ignored.verify");
+        d.verify = message!("insight.index_ignored.verify");
         out.push(d);
     }
     out

@@ -1,5 +1,6 @@
 use super::{SourceQualification, Summary, render_summary};
-use culprit_core::{HyperscaleLogComponentReport, t};
+use crate::reports::mssql::HyperscaleLogComponentReport;
+use culprit_model::t;
 pub fn hyperscale_log_components(report: &HyperscaleLogComponentReport) -> String {
     let mut text = render_summary(
         Summary {
@@ -59,8 +60,8 @@ pub fn hyperscale_log_components(report: &HyperscaleLogComponentReport) -> Strin
         text.push('\n');
         text.push_str(&t!(
             "view.hyperscale_log_components.presented",
-            shown = culprit_core::format::digits(report.entries.len().min(5).to_string()),
-            total = culprit_core::format::digits(report.observed_rows.to_string())
+            shown = culprit_model::format::digits(report.entries.len().min(5).to_string()),
+            total = culprit_model::format::digits(report.observed_rows.to_string())
         ));
     }
     text

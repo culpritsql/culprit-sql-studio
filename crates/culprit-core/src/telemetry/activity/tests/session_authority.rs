@@ -2,9 +2,10 @@ use super::{
     ActivityEvidence, ActivityObservation, ActivityPolicy, ActivitySessionContext, ActivityWaitOwner, blocked, idle,
     native_session_context, owner, request,
 };
-use crate::telemetry::{ActivityFrameEvidence, ActivityFrameRow, SessionLifecycle, SourceObservation};
+use crate::telemetry::{ActivityFrameEvidence, ActivityFrameRow, SourceObservation};
 use crate::{blocking, telemetry::activity_frame::tests as frames};
 use culprit_model::NativeIdentity;
+use culprit_model::identity::SessionLifecycle;
 use std::collections::BTreeSet;
 
 const LOGIN: &str = "2020-01-01T07:00:00.1533333";
@@ -23,14 +24,16 @@ fn scoped_captured_blocking_matches_saved_for_each_engine() {
         let id = engine.id();
         let mut head = request("42");
         let mut waiter = request("43");
-        let expected = if id == crate::engine_ids::MSSQL {
+        let expected = if id == culprit_portable_roster::engine_ids::MSSQL {
             Some(expected_json(
                 LOGIN,
                 "8556a5869de7c01e23a14e3ee86e02fc86c87faf7225bdc82fcda3f484e690db",
                 LOGIN,
                 "18dbe478f4c39773b783acce9a8e0ed3a15ea9477c5f08ce5788147ff7197d0a",
             ))
-        } else if id == crate::engine_ids::POSTGRES || id == crate::engine_ids::YUGABYTE {
+        } else if id == culprit_portable_roster::engine_ids::POSTGRES
+            || id == culprit_portable_roster::engine_ids::YUGABYTE
+        {
             let generation = "2020-01-01T11:50:00.000001Z";
             head.key.session.generation = generation.into();
             waiter.key.session.generation = generation.into();
@@ -40,7 +43,7 @@ fn scoped_captured_blocking_matches_saved_for_each_engine() {
                 generation,
                 "ef529bedb2c7a70849bd81f6a67b6b5ccdbbbf3f3f3a1ab68eccd6d36a140bde",
             ))
-        } else if id == crate::engine_ids::MYSQL {
+        } else if id == culprit_portable_roster::engine_ids::MYSQL {
             let generation = "1001";
             head.key.session.generation = generation.into();
             waiter.key.session.generation = generation.into();
@@ -50,7 +53,7 @@ fn scoped_captured_blocking_matches_saved_for_each_engine() {
                 generation,
                 "8dea13426fa39b8b6e55e2240bf554730d563dc20ca393c24239011d019bd570",
             ))
-        } else if id == crate::engine_ids::CLICKHOUSE {
+        } else if id == culprit_portable_roster::engine_ids::CLICKHOUSE {
             head.key = clickhouse_running_actor("42", "query-42", "75000000").unwrap();
             waiter.key = clickhouse_running_actor("43", "query-43", "75000000").unwrap();
             Some(expected_json(
@@ -70,10 +73,11 @@ fn scoped_captured_blocking_matches_saved_for_each_engine() {
         let borrowed =
             rows.iter().map(|observation| ActivityFrameRow { observation, reference: None }).collect::<Vec<_>>();
         let mut source = frames::source(rows.len());
-        source.target = if id == crate::engine_ids::SQLITE {
-            crate::DatabaseIdentity::file(id, "sample", "/fixtures/sample.sqlite".into()).into()
+        source.target = if id == culprit_portable_roster::engine_ids::SQLITE {
+            culprit_model::identity::DatabaseIdentity::file(id, "sample", "/fixtures/sample.sqlite".into()).into()
         } else {
-            crate::DatabaseIdentity::server(id.clone(), "sample", "fixture.invalid", 1433, None).into()
+            culprit_model::identity::DatabaseIdentity::server(id.clone(), "sample", "fixture.invalid", 1433, None)
+                .into()
         };
         let frame = ActivityFrameEvidence::new(&source, &borrowed, true).unwrap();
         let scoped = blocking::analyze_activity_in(&frame, engine).unwrap();
@@ -109,8 +113,11 @@ fn a_supplied_population_projects_only_the_existing_indexs_recorded_generation_r
         }));
         let rows = [original.clone(), peer, request("43")];
         let before = rows.clone();
-        let disqualified =
-            ActivityEvidence::disqualified_session_generations_for_engine(&rows, &crate::engine_ids::MSSQL).unwrap();
+        let disqualified = ActivityEvidence::disqualified_session_generations_for_engine(
+            &rows,
+            &culprit_portable_roster::engine_ids::MSSQL,
+        )
+        .unwrap();
         let expected = if refused { BTreeSet::from([original.key.session]) } else { BTreeSet::new() };
         assert_eq!(disqualified, expected, "{lifecycle:?}");
         assert_eq!(rows, before, "original points are not filtered or rewritten");
@@ -119,7 +126,7 @@ fn a_supplied_population_projects_only_the_existing_indexs_recorded_generation_r
     assert!(
         ActivityEvidence::disqualified_session_generations_for_engine(
             [&original, &original],
-            &crate::engine_ids::MSSQL
+            &culprit_portable_roster::engine_ids::MSSQL
         )
         .is_err()
     );
@@ -128,7 +135,7 @@ fn a_supplied_population_projects_only_the_existing_indexs_recorded_generation_r
     assert!(
         ActivityEvidence::disqualified_session_generations_for_engine(
             [&original, &foreign_generation],
-            &crate::engine_ids::MSSQL
+            &culprit_portable_roster::engine_ids::MSSQL
         )
         .is_err()
     );
@@ -137,14 +144,17 @@ fn a_supplied_population_projects_only_the_existing_indexs_recorded_generation_r
     assert!(
         ActivityEvidence::disqualified_session_generations_for_engine(
             [&original, &malformed_unrelated],
-            &crate::engine_ids::MSSQL
+            &culprit_portable_roster::engine_ids::MSSQL
         )
         .is_err()
     );
     assert!(
-        ActivityEvidence::disqualified_session_generations_for_engine(std::iter::empty(), &crate::engine_ids::MSSQL)
-            .unwrap()
-            .is_empty()
+        ActivityEvidence::disqualified_session_generations_for_engine(
+            std::iter::empty(),
+            &culprit_portable_roster::engine_ids::MSSQL
+        )
+        .unwrap()
+        .is_empty()
     );
 }
 
@@ -180,7 +190,9 @@ fn a_negative_mars_peer_disqualifies_the_whole_generation_before_any_selection_o
         let mut waiter = request("44");
         blocked(&mut waiter, vec![owner("42")]);
         let all = [rows.to_vec(), vec![waiter]].concat();
-        let edges = ActivityEvidence::blocking_observations_for_engine(&all, &crate::engine_ids::MSSQL).unwrap();
+        let edges =
+            ActivityEvidence::blocking_observations_for_engine(&all, &culprit_portable_roster::engine_ids::MSSQL)
+                .unwrap();
         let owner_edge = edges.iter().find(|edge| edge.waiter.session.id == "44").unwrap();
         assert_eq!(owner_edge.owner_observed, !negative);
     }
@@ -200,7 +212,7 @@ fn recorded_negative_context_withdraws_authority_without_invalidating_or_rewriti
     let mut row = request("42");
     assert!(!row.has_session_generation_authority(), "unscoped absent metadata refuses by default");
     assert!(
-        row.has_session_generation_authority_for_engine(&crate::engine_ids::MSSQL),
+        row.has_session_generation_authority_for_engine(&culprit_portable_roster::engine_ids::MSSQL),
         "unacquired metadata preserves the scoped native contract"
     );
     native_session_context(&mut row, "Running", LOGIN);
@@ -208,12 +220,17 @@ fn recorded_negative_context_withdraws_authority_without_invalidating_or_rewriti
     row.session_context.as_deref_mut().unwrap().native = None;
     row.session_context.as_deref_mut().unwrap().lifecycle = SessionLifecycle::Unknown;
     assert!(!row.has_session_generation_authority());
-    assert!(row.is_valid() && row.has_session_generation_authority_for_engine(&crate::engine_ids::MSSQL));
+    assert!(
+        row.is_valid() && row.has_session_generation_authority_for_engine(&culprit_portable_roster::engine_ids::MSSQL)
+    );
     for lifecycle in [SessionLifecycle::PoolResetPrelogin, SessionLifecycle::Connecting] {
         row.session_context.as_deref_mut().unwrap().lifecycle = lifecycle;
         assert!(row.is_valid(), "native detail is independently unavailable");
-        assert!(!row.has_session_generation_authority_for_engine(&crate::engine_ids::MSSQL));
-        assert!(row.conditions_for_engine(&ActivityPolicy::default(), &crate::engine_ids::MSSQL).is_empty());
+        assert!(!row.has_session_generation_authority_for_engine(&culprit_portable_roster::engine_ids::MSSQL));
+        assert!(
+            row.conditions_for_engine(&ActivityPolicy::default(), &culprit_portable_roster::engine_ids::MSSQL)
+                .is_empty()
+        );
     }
 }
 
@@ -225,9 +242,9 @@ fn a_canonical_idle_transaction_keeps_topology_but_cannot_supply_blocker_context
     {
         let mut head = idle("42");
         native_session_context(&mut head, state, login);
-        head.statement = crate::telemetry::DefinitionPayload::sql_with_grammar(
+        head.statement = culprit_model::plan::DefinitionPayload::sql_with_grammar(
             "UPDATE sample SET amount = 4",
-            crate::test_support::engine(&roster, &crate::engine_ids::MSSQL).grammar(),
+            crate::test_support::engine(&roster, &culprit_portable_roster::engine_ids::MSSQL).grammar(),
         );
         let mut waiter = request("43");
         blocked(
@@ -248,8 +265,12 @@ fn a_canonical_idle_transaction_keeps_topology_but_cannot_supply_blocker_context
         let refs = frames::references(&source, &rows);
         let frame = ActivityFrameEvidence::new(&source, &frames::borrowed(&rows, &refs), true).unwrap();
         assert_eq!(frame.row(&head.key).unwrap().observation, &head, "original census body remains intact");
-        let selected =
-            ActivityEvidence::select_for_engine(&rows, &ActivityPolicy::default(), &crate::engine_ids::MSSQL).unwrap();
+        let selected = ActivityEvidence::select_for_engine(
+            &rows,
+            &ActivityPolicy::default(),
+            &culprit_portable_roster::engine_ids::MSSQL,
+        )
+        .unwrap();
         let established = head.has_session_generation_authority();
         assert_eq!(selected.blocking[0].owner_observed, established);
         assert_eq!(selected.conditions.contains_key(&head.key), established);
@@ -266,7 +287,11 @@ fn a_canonical_idle_transaction_keeps_topology_but_cannot_supply_blocker_context
         assert_eq!(chain.head, "42");
         assert_eq!(
             chain.head_kind,
-            if established { blocking::HeadKind::IdleInTransaction } else { blocking::HeadKind::Unknown }
+            if established {
+                culprit_protocol::blocking::HeadKind::IdleInTransaction
+            } else {
+                culprit_protocol::blocking::HeadKind::Unknown
+            }
         );
         assert_eq!(chain.tree.context.is_some(), established);
         assert_eq!(chain.tree.children.len(), 1);
@@ -297,9 +322,12 @@ fn a_known_unestablished_middle_row_cannot_transfer_blocking_authority_to_anothe
             blocked(&mut middle, vec![owner("3")]);
             let head = idle("3");
             let rows = [waiter, middle.clone(), head.clone()];
-            let evidence =
-                ActivityEvidence::select_for_engine(&rows, &ActivityPolicy::default(), &crate::engine_ids::MSSQL)
-                    .unwrap();
+            let evidence = ActivityEvidence::select_for_engine(
+                &rows,
+                &ActivityPolicy::default(),
+                &culprit_portable_roster::engine_ids::MSSQL,
+            )
+            .unwrap();
             let established = lifecycle == SessionLifecycle::Idle;
             assert!(evidence.observations.iter().any(|row| row.key == middle.key), "raw middle context is retained");
             assert_eq!(evidence.conditions.contains_key(&head.key), established);
@@ -307,13 +335,15 @@ fn a_known_unestablished_middle_row_cannot_transfer_blocking_authority_to_anothe
                 ActivityEvidence::context_for_engine(
                     &rows,
                     &BTreeSet::from([rows[0].key.clone()]),
-                    &crate::engine_ids::MSSQL
+                    &culprit_portable_roster::engine_ids::MSSQL
                 )
                 .unwrap()
                 .contains(&head.key),
                 established
             );
-            let edges = ActivityEvidence::blocking_observations_for_engine(&rows, &crate::engine_ids::MSSQL).unwrap();
+            let edges =
+                ActivityEvidence::blocking_observations_for_engine(&rows, &culprit_portable_roster::engine_ids::MSSQL)
+                    .unwrap();
             assert_eq!(edges.iter().any(|edge| edge.waiter == middle.key), middle_has_request && established);
         }
     }
@@ -334,14 +364,14 @@ fn borrowed_generation_refusals_preserve_repeated_workers_without_claiming_a_com
     }));
     let observed = ActivityEvidence::observed_session_generation_refusals_for_engine(
         [&positive, &positive, &negative],
-        &crate::engine_ids::MSSQL,
+        &culprit_portable_roster::engine_ids::MSSQL,
     )
     .unwrap();
     assert_eq!(observed, BTreeSet::from([positive.key.session.clone()]));
     negative.key.session.generation = "2020-01-01T07:05:00.1533333".into();
     let other = ActivityEvidence::observed_session_generation_refusals_for_engine(
         [&positive, &positive, &negative],
-        &crate::engine_ids::MSSQL,
+        &culprit_portable_roster::engine_ids::MSSQL,
     )
     .unwrap();
     assert!(!other.contains(&positive.key.session));
@@ -349,7 +379,7 @@ fn borrowed_generation_refusals_preserve_repeated_workers_without_claiming_a_com
     assert!(
         ActivityEvidence::observed_session_generation_refusals_for_engine(
             [&positive, &positive],
-            &crate::engine_ids::MSSQL
+            &culprit_portable_roster::engine_ids::MSSQL
         )
         .unwrap()
         .is_empty()
@@ -357,7 +387,7 @@ fn borrowed_generation_refusals_preserve_repeated_workers_without_claiming_a_com
     assert!(
         ActivityEvidence::disqualified_session_generations_for_engine(
             [&positive, &positive],
-            &crate::engine_ids::MSSQL
+            &culprit_portable_roster::engine_ids::MSSQL
         )
         .is_err()
     );
@@ -366,7 +396,7 @@ fn borrowed_generation_refusals_preserve_repeated_workers_without_claiming_a_com
     assert!(
         ActivityEvidence::observed_session_generation_refusals_for_engine(
             [&positive, &invalid],
-            &crate::engine_ids::MSSQL
+            &culprit_portable_roster::engine_ids::MSSQL
         )
         .is_err()
     );
@@ -375,7 +405,7 @@ fn borrowed_generation_refusals_preserve_repeated_workers_without_claiming_a_com
 #[test]
 fn postgres_and_yugabyte_session_generation_requires_canonical_utc_z() {
     let roster = culprit_portable_roster::builtin_roster();
-    for id in [crate::engine_ids::POSTGRES, crate::engine_ids::YUGABYTE] {
+    for id in [culprit_portable_roster::engine_ids::POSTGRES, culprit_portable_roster::engine_ids::YUGABYTE] {
         let profile = roster.require(&id).unwrap().spec();
         for valid in ["2020-01-01T11:50:00.000000Z", "2020-01-01T11:50:00.000001Z"] {
             let mut row = request("42");
@@ -409,10 +439,9 @@ fn postgres_and_yugabyte_session_generation_requires_canonical_utc_z() {
 
 #[test]
 fn invalid_activity_key_refuses_session_generation_authority_even_with_native_context() {
-    use crate::telemetry::activity::session_context::{
-        MysqlSessionContext, PostgresSessionContext, SessionNativeContext,
-    };
+    use crate::telemetry::activity::session_context::{PostgresSessionContext, SessionNativeContext};
     use culprit_model::NativeActivityIdentity;
+    use culprit_mysql_knowledge::session_context::MysqlSessionContext;
 
     let roster = culprit_portable_roster::builtin_roster();
     let mut mssql = request("42");
@@ -449,10 +478,10 @@ fn invalid_activity_key_refuses_session_generation_authority_even_with_native_co
         }))),
     }));
 
-    let cases: [(&str, crate::EngineId, ActivityObservation); 3] = [
-        ("mssql", crate::engine_ids::MSSQL, mssql),
-        ("postgres", crate::engine_ids::POSTGRES, postgres),
-        ("mysql", crate::engine_ids::MYSQL, mysql),
+    let cases: [(&str, culprit_model::EngineId, ActivityObservation); 3] = [
+        ("mssql", culprit_portable_roster::engine_ids::MSSQL, mssql),
+        ("postgres", culprit_portable_roster::engine_ids::POSTGRES, postgres),
+        ("mysql", culprit_portable_roster::engine_ids::MYSQL, mysql),
     ];
 
     for (label, engine_id, base) in cases {

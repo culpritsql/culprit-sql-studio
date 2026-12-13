@@ -1,17 +1,25 @@
-use culprit_core::engine_ids;
+use culprit_portable_roster::engine_ids;
 use std::{path::PathBuf, sync::Arc};
 
 use async_trait::async_trait;
-use culprit_core::operations::{OperationalCounter, OperationalCounterKind};
+use culprit_core::analysis::history::{Preparation, counters};
 use culprit_core::{
-    AnalysisOrigin, AuthKind, BaselinePurpose, CollectionProvenance, ComponentVersion, ContentionBaseline,
-    CountBaseline, DatabaseIdentity, Error, EscalationBaseline, ExplainMode, FileScope, IndexContention, LiveState,
-    Plan, Provider, Result, ResultSet, Setting, SizeBaseline, SnapshotDraft as Snapshot, SnapshotOptions,
+    ContentionBaseline, CountBaseline, EscalationBaseline, LiveState, Provider, SizeBaseline, SnapshotDraft as Snapshot,
 };
-use culprit_workspace::{
-    NewConnection, Workspace, reading, reports,
-    trends::{self, Counters},
+use culprit_model::resources::{OperationalCounter, OperationalCounterKind};
+use culprit_model::{
+    AuthKind, ComponentVersion,
+    analysis_provenance::{AnalysisOrigin, CollectionProvenance},
+    catalog::Setting,
+    error::{Error, Result},
+    identity::{BaselinePurpose, DatabaseIdentity},
+    interactive::{ExplainMode, ResultSet},
+    resources::FileScope,
+    snapshot_options::SnapshotOptions,
 };
+use culprit_mssql::catalog::index_operations::contention::IndexContention;
+use culprit_portable_roster::BuiltinPlan as Plan;
+use culprit_workspace::{NewConnection, Workspace, reading, reports};
 
 fn snapshot() -> Snapshot {
     serde_json::from_str(include_str!("../../../fixtures/mssql-demo.json")).unwrap()
@@ -47,7 +55,7 @@ fn saved_readers_replay_original_input_and_keep_collection_without_rewriting_the
     reports::save(&dir, &report).unwrap();
     let path = dir.join(format!("{}.json", collected.id));
     let persisted = std::fs::read(&path).unwrap();
-    let loaded = ws.analyze_file(&path).unwrap();
+    let loaded = ws.reports().analyze_file(&path).unwrap();
     assert_eq!(loaded.snapshot.tables.len(), expected_tables);
     assert!(loaded.snapshot.workload.is_some());
     assert_eq!(loaded.provenance.as_ref().unwrap().origin, AnalysisOrigin::RetainedInput);
@@ -56,13 +64,16 @@ fn saved_readers_replay_original_input_and_keep_collection_without_rewriting_the
         serde_json::to_value(loaded.evidence.as_ref().unwrap().collected.as_ref().unwrap()).unwrap(),
         serde_json::to_value(&collected).unwrap()
     );
-    assert_eq!(ws.latest_report(&collected.connection, None).unwrap().unwrap().snapshot.tables.len(), expected_tables);
+    assert_eq!(
+        ws.reports().latest(&collected.connection, Default::default()).unwrap().unwrap().snapshot.tables.len(),
+        expected_tables
+    );
     assert_eq!(reading::open_in(&path, ws.roster()).unwrap().snapshot.tables.len(), expected_tables);
     let fresh = culprit_core::analysis::analyze_admitted(collected, &[], &roster, engine).unwrap();
     let admitted = culprit_workspace::resolve_report(&fresh, &roster).unwrap();
     let expected = culprit_workspace::index_advice_in(&admitted).unwrap();
     assert_eq!(
-        serde_json::to_value(ws.index_advice_for_in(report).unwrap()).unwrap(),
+        serde_json::to_value(ws.reports().index_advice_for_report(report).unwrap()).unwrap(),
         serde_json::to_value(expected).unwrap()
     );
     assert_eq!(std::fs::read(&path).unwrap(), persisted, "rereading never replaces collected evidence on disk");
@@ -88,14 +99,14 @@ fn snapshot_consumers_skip_replay_metadata_and_replay_skips_obsolete_views() {
     value["summary"] = serde_json::json!({"obsolete": "summary"});
     std::fs::write(&path, serde_json::to_vec(&value).unwrap()).unwrap();
     assert!(reports::load(&path).is_err());
-    let replayed = ws.latest_report(name, None).unwrap().unwrap();
+    let replayed = ws.reports().latest(name, Default::default()).unwrap().unwrap();
     assert_eq!(replayed.snapshot.tables.len(), table_count);
     assert_eq!(replayed.provenance.unwrap().origin, AnalysisOrigin::RetainedInput);
 
     value["_culprit_store"]["input"] = serde_json::json!("invalid retained difference");
     std::fs::write(&path, serde_json::to_vec(&value).unwrap()).unwrap();
-    assert!(ws.latest_report(name, None).is_err());
-    let prepared = ws.latest_snapshot(name).unwrap().unwrap();
+    assert!(ws.reports().latest(name, Default::default()).is_err());
+    let prepared = ws.reports().latest_snapshot(name).unwrap().unwrap();
     assert_eq!(prepared.tables.len(), 1);
     assert_eq!(prepared.id, report.snapshot.id);
     std::fs::remove_dir_all(home).unwrap();
@@ -112,9 +123,9 @@ fn repeated_replay_is_stable_and_does_not_nest_or_accumulate_evidence() {
     let mut report = culprit_core::analysis::analyze_admitted(snapshot(), &[], &roster, engine).unwrap();
     report.provenance.as_mut().unwrap().analyzer = ComponentVersion::package("older-analyzer", "0.1", None);
     std::fs::write(&path, serde_json::to_vec(&report).unwrap()).unwrap();
-    let first = ws.analyze_file(&path).unwrap();
+    let first = ws.reports().analyze_file(&path).unwrap();
     std::fs::write(&path, serde_json::to_vec(&first).unwrap()).unwrap();
-    let second = ws.analyze_file(&path).unwrap();
+    let second = ws.reports().analyze_file(&path).unwrap();
     assert_eq!(serde_json::to_value(&first).unwrap(), serde_json::to_value(&second).unwrap());
     assert!(serde_json::to_value(&second.evidence.as_ref().unwrap().input).unwrap().get("evidence").is_none());
     std::fs::remove_dir_all(home).unwrap();
@@ -140,23 +151,23 @@ fn legacy_report_and_bare_snapshot_have_explicit_origins_without_invented_collec
     report.as_object_mut().unwrap().remove("provenance");
     let path = home.join("legacy.json");
     std::fs::write(&path, serde_json::to_vec(&report).unwrap()).unwrap();
-    let result = ws.analyze_file(&path).unwrap();
+    let result = ws.reports().analyze_file(&path).unwrap();
     assert_eq!(result.provenance.as_ref().unwrap().origin, AnalysisOrigin::PreparedReport);
     assert!(result.provenance.as_ref().unwrap().previous_analyzer.is_none());
     assert!(result.provenance.as_ref().unwrap().collection.is_none());
     assert!(result.evidence.as_ref().unwrap().collected.is_none());
     std::fs::write(&path, serde_json::to_vec(&snapshot).unwrap()).unwrap();
-    assert_eq!(ws.analyze_file(&path).unwrap().provenance.as_ref().unwrap().origin, AnalysisOrigin::Snapshot);
+    assert_eq!(ws.reports().analyze_file(&path).unwrap().provenance.as_ref().unwrap().origin, AnalysisOrigin::Snapshot);
     std::fs::remove_dir_all(home).unwrap();
 }
 
 struct ReplicaReplay;
 #[async_trait]
 impl Provider for ReplicaReplay {
-    fn engine(&self) -> culprit_core::ResolvedEngine {
+    fn engine(&self) -> culprit_model::ResolvedEngine {
         culprit_portable_roster::builtin_roster().require(&(engine_ids::POSTGRES)).unwrap()
     }
-    async fn probe(&self) -> Result<culprit_core::ServerInfo> {
+    async fn probe(&self) -> Result<culprit_model::ServerInfo> {
         Ok(replica().server)
     }
     async fn acquire(&self, _: &str, _: &SnapshotOptions) -> Result<culprit_core::SnapshotAcquisition> {
@@ -205,13 +216,14 @@ async fn scan_keeps_provider_counters_before_history_and_does_not_invent_a_runti
         .unwrap(),
     )
     .unwrap();
-    ws.add_connection(NewConnection {
-        name: "replayed".into(),
-        input: "postgres://reader@replay.invalid:5432/demo".into(),
-        auth: Some(AuthKind::NONE),
-        ..Default::default()
-    })
-    .unwrap();
+    ws.connections()
+        .add(NewConnection {
+            name: "replayed".into(),
+            input: "postgres://reader@replay.invalid:5432/demo".into(),
+            auth: Some(AuthKind::NONE),
+            ..Default::default()
+        })
+        .unwrap();
     let report = crate::observed::run(&ws, culprit_core::ProviderReadKind::Scan, async |operation| {
         ws.scan("replayed", &SnapshotOptions::default(), operation).await
     })
@@ -227,7 +239,7 @@ async fn scan_keeps_provider_counters_before_history_and_does_not_invent_a_runti
     assert_eq!(collection.collector.component, "external provider");
     assert!(collection.collector.version.is_none());
     assert!(collection.completed_at.is_some());
-    let saved = ws.latest_report("replayed", None).unwrap().unwrap();
+    let saved = ws.reports().latest("replayed", Default::default()).unwrap().unwrap();
     assert_eq!(saved.evidence.as_ref().unwrap().collected.as_ref().unwrap().indexes[0].reads, Some(123.0));
     assert_eq!(saved.provenance.as_ref().unwrap().collection, provenance.collection);
     std::fs::remove_dir_all(home).unwrap();
@@ -235,7 +247,7 @@ async fn scan_keeps_provider_counters_before_history_and_does_not_invent_a_runti
 
 #[test]
 fn lock_and_growth_baselines_keep_exact_source_ids_and_legacy_dates_do_not_borrow_the_current_endpoint() {
-    use culprit_core::telemetry::{NativeIdentity, SharedResourceIdentity, SharedResourceKind};
+    use culprit_model::identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind};
     let mut previous = snapshot();
     previous.id = "20261010T000000.123Z".into();
     previous.taken_at = "2026-10-10T00:00:00Z".into();
@@ -255,7 +267,7 @@ fn lock_and_growth_baselines_keep_exact_source_ids_and_legacy_dates_do_not_borro
             namespace: NativeIdentity::new("controlled-native-cluster"),
             native: NativeIdentity::new("controlled-native-member"),
         }),
-        reset: culprit_core::ResetMarker::Generation("controlled-native-index-generation".into()),
+        reset: culprit_model::time::ResetMarker::Generation("controlled-native-index-generation".into()),
         row_lock_waits: 2.0,
         row_lock_wait_ms: 4.0,
         ..Default::default()
@@ -300,8 +312,8 @@ fn point(host: &str, at: &str, id: &str, runs: f64) -> Snapshot {
     w.window_start = Some("2026-10-01T00:00:00Z".into());
     w.window_end = Some(at.into());
     w.window_hours = Some(
-        (culprit_core::format::epoch_seconds(at).unwrap()
-            - culprit_core::format::epoch_seconds(w.window_start.as_deref().unwrap()).unwrap())
+        (culprit_model::format::epoch_seconds(at).unwrap()
+            - culprit_model::format::epoch_seconds(w.window_start.as_deref().unwrap()).unwrap())
             / 3600.0,
     );
     w.total_time_ms = runs * 10.0;
@@ -328,11 +340,11 @@ fn replay_builds_an_initial_scan_timeline_and_replaces_only_the_history_it_used(
     reports::save(&home, &culprit_core::analysis::analyze_admitted(old.clone(), &[], &roster, engine).unwrap())
         .unwrap();
     assert!(current.workload.as_ref().unwrap().timeline.is_none());
-    reports::rebuild_timeline(&home, &mut current, &roster);
+    reports::rebase_on_scans_for_roster(&home, &mut current, &roster).unwrap();
     let w = current.workload.as_ref().unwrap();
     assert_eq!(w.timeline.as_ref().unwrap().time_ms.iter().flatten().sum::<f64>(), 100.0);
     let refs = w.history_inputs.clone();
-    reports::rebuild_timeline(&home, &mut current, &roster);
+    reports::rebase_on_scans_for_roster(&home, &mut current, &roster).unwrap();
     assert_eq!(current.workload.as_ref().unwrap().history_inputs, refs);
     assert_eq!(refs.iter().filter(|r| r.purpose == BaselinePurpose::WorkloadTrend).count(), 1);
     // Pruning the old artifact does not erase measurements already retained with a historical scan.
@@ -351,11 +363,9 @@ fn workload_history_keeps_distinct_ids_with_the_same_rounded_time_and_excludes_o
     let first = point("first.invalid", at, "20261010T000000.001Z", 1.0);
     let second = point("first.invalid", at, "20261010T000000.999Z", 2.0);
     let foreign = point("other.invalid", at, "20261010T000000.500Z", 100.0);
-    let history: Vec<_> =
-        [&first, &second, &foreign].into_iter().map(|s| Counters::from_snapshot(s).unwrap()).collect();
+    let history: Vec<_> = [&first, &second, &foreign].into_iter().map(|s| counters(s).unwrap()).collect();
     let mut current = point("first.invalid", "2026-10-11T00:00:00Z", "20261011T000000.000Z", 3.0);
-    trends::from_scans(&mut current, None, &history);
-    trends::last_seen_from_scans(&mut current, &history);
+    Preparation::Scan { previous: None, recorded: vec![] }.prepare_workload(&mut current, &history.as_slice());
     let refs = current.baseline_references();
     let ids: Vec<_> = refs
         .iter()
@@ -413,9 +423,9 @@ fn simultaneous_readings_do_not_make_a_quiet_query_look_recently_active() {
     let first = point("first.invalid", at, "20261010T000000.001Z", 1.0);
     let second = point("first.invalid", at, "20261010T000000.999Z", 2.0);
     for sources in [[&first, &second], [&second, &first]] {
-        let history: Vec<_> = sources.into_iter().map(|s| Counters::from_snapshot(s).unwrap()).collect();
+        let history: Vec<_> = sources.into_iter().map(|s| counters(s).unwrap()).collect();
         let mut current = point("first.invalid", "2026-10-11T00:00:00Z", "20261011T000000.000Z", 2.0);
-        trends::last_seen_from_scans(&mut current, &history);
+        Preparation::Scan { previous: None, recorded: vec![] }.prepare_workload(&mut current, &history.as_slice());
         assert_eq!(current.workload.as_ref().unwrap().queries[0].last_seen.as_deref(), Some(at));
         let refs = current.baseline_references();
         assert_eq!(refs.iter().filter(|r| r.purpose == BaselinePurpose::QueryActivity).count(), 2);
@@ -439,8 +449,8 @@ fn digest_replays_retained_input_and_leaves_archived_private_evidence_out() {
     let mut report = culprit_core::analysis::analyze_admitted(source.clone(), &[], &roster, engine).unwrap();
     report.evidence.as_mut().unwrap().collected = Some(Box::new(source));
     report.evidence.as_mut().unwrap().recorded_changes.push(culprit_core::ChangeEvent::new(
-        culprit_core::EventKind::Table,
-        culprit_core::EventSource::Database,
+        culprit_model::events::EventKind::Table,
+        culprit_model::events::EventSource::Database,
         "private",
         "2026-10-10T00:00:00Z",
         "ARCHIVED_PRIVATE_CHANGE",
@@ -449,12 +459,30 @@ fn digest_replays_retained_input_and_leaves_archived_private_evidence_out() {
     let dir = home.join("saved");
     let path = dir.join(format!("{}.json", report.snapshot.id));
     culprit_workspace::reports::save(&dir, &report).unwrap();
-    let expected = ws.digest(None, Some(&path), None, 100, 100).unwrap();
+    let expected = ws
+        .reports()
+        .digest(culprit_workspace::DigestOptions {
+            name: None,
+            report: Some(&path),
+            since: None,
+            top: 100,
+            top_queries: 100,
+        })
+        .unwrap();
     report.snapshot.workload = None;
     report.snapshot.tables.clear();
     report.findings.clear();
     culprit_workspace::reports::save(&dir, &report).unwrap();
-    let actual = ws.digest(None, Some(&path), None, 100, 100).unwrap();
+    let actual = ws
+        .reports()
+        .digest(culprit_workspace::DigestOptions {
+            name: None,
+            report: Some(&path),
+            since: None,
+            top: 100,
+            top_queries: 100,
+        })
+        .unwrap();
     assert_eq!(serde_json::to_value(actual.clone()).unwrap(), serde_json::to_value(expected).unwrap());
     let json = serde_json::to_string(&actual).unwrap();
     assert!(!json.contains("ARCHIVED_PRIVATE_SQL"));

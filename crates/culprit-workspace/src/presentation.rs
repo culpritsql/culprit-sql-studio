@@ -3,6 +3,7 @@
 #[cfg(feature = "evidence")]
 pub mod archive;
 pub mod catalog;
+mod change_capture;
 pub mod dashboard;
 pub mod disclosure;
 pub mod findings;
@@ -17,9 +18,9 @@ pub mod text;
 pub mod waits;
 
 /// An opaque reference to a qualified original. The serialized identity stays private.
-pub fn reference(identity: impl serde::Serialize) -> culprit_core::Result<String> {
+pub fn reference(identity: impl serde::Serialize) -> culprit_model::error::Result<String> {
     serde_json::to_vec(&identity)
-        .map(|bytes| culprit_core::telemetry::digest(&bytes))
-        .map_err(|_| culprit_core::telemetry::DeliveryProblem::Integrity.error())
+        .map(|bytes| culprit_model::plan::digest(&bytes))
+        .map_err(|_| culprit_model::error_detail::DeliveryProblem::Integrity.error())
         .inspect_err(|_| crate::RequestOperation::presentation_failed())
 }

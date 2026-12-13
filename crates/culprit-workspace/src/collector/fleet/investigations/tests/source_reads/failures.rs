@@ -1,5 +1,13 @@
 use super::*;
-use culprit_core::telemetry::MssqlQuestion;
+use culprit_model::{
+    error_detail::CollectionStop,
+    plan::{DefinitionPayload, digest},
+};
+use culprit_mssql::request_work::compiler::MAX_FOCUSED_COMPILER_GATEWAYS;
+use culprit_mssql_portable::capture::MssqlQuestion;
+use culprit_protocol::{
+    CollectionStatus, DiagnosticLifecycle, MAX_READ_TEMPLATE_TEXT_BYTES, SourceWorkState, batch_id,
+};
 use culprit_read::cancellation::CollectionCancellation;
 use std::sync::atomic::Ordering;
 
@@ -150,7 +158,7 @@ async fn flat_history_intent_obeys_existing_request_and_manifest_bytes_before_co
         receipt.tested_budget.max_queries
     );
     assert!(receipt.is_valid(), "the independent synthetic history approval remains structurally bounded");
-    let (_, rows) = culprit_core::evidence::test_support::compiler_admission_evidence();
+    let (_, rows) = crate::capture_fixtures::investigations::compiler_admission::compiler_admission_evidence();
     let template = rows
         .into_iter()
         .find_map(|row| match row {

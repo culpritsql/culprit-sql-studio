@@ -1,5 +1,6 @@
 //! Reads and session contracts shared by the PostgreSQL wire family.
 
+use culprit_model::{i18n::ReportText, message};
 #[cfg(test)]
 mod bindings;
 
@@ -138,8 +139,8 @@ mod tests {
 }
 
 /// A maintenance point is context for the commit read. It does not identify a producer.
-pub fn maintenance_commit_context() -> String {
-    culprit_model::t!("view.commit_pipeline.context.maintenance")
+pub fn maintenance_commit_context() -> ReportText {
+    ReportText::from(message!("view.commit_pipeline.context.maintenance"))
 }
 
 pub mod partition_bound;

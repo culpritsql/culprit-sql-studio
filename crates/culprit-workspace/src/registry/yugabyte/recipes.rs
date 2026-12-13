@@ -1,10 +1,12 @@
 //! Native YSQL declarations and dispatch use the same routes; PostgreSQL wire sharing grants no extra sources.
+
 use culprit_core::{
-    Error, ErrorCode, Result,
     read_adapter::{BoundPagedReader, SnapshotSource, YugabytePageBinding},
     telemetry::*,
 };
+use culprit_model::error::{Error, ErrorCode, Result};
 use culprit_protocol::CatalogDefinitionKind;
+use culprit_protocol::CollectionBudget;
 use culprit_yugabyte_provider::{PageRead as Recipe, SchemaRead, YugabyteProvider, activity_budget, progress_budget};
 
 #[derive(Clone, Copy)]
@@ -169,7 +171,7 @@ pub(crate) fn open(driver: &YugabyteProvider, request: &CollectionRequest) -> Re
 }
 
 fn unsupported() -> Error {
-    Error::new(ErrorCode::Unsupported, culprit_core::t!("collection.unsupported"))
+    Error::new(ErrorCode::Unsupported, culprit_model::t!("collection.unsupported"))
 }
 
 #[cfg(test)]

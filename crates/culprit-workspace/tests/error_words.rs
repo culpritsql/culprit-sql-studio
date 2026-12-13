@@ -6,7 +6,7 @@
 use crate::fixture_admission::parse_plan_fixture as parse_plan;
 use std::path::{Path, PathBuf};
 
-use culprit_core::{AuthKind, Environment, Error, ExplainMode, SessionAction};
+use culprit_model::{AuthKind, Environment, SessionAction, error::Error, interactive::ExplainMode};
 use culprit_plans as plans;
 use culprit_workspace::export::{ExportFormat, ExportOptions};
 use culprit_workspace::import::{self, ImportCandidate, ImportSource};
@@ -85,17 +85,21 @@ async fn refusals_say_what_they_said() {
     let home = home("refusals");
     let dir = home.0.as_path();
     let ws = Workspace::open_in(dir, std::sync::Arc::new(culprit_portable_roster::builtin_roster()));
-    ws.add_connection(connection("prod", "postgres://reader@db.invalid/shop", Environment::Production)).unwrap();
-    ws.add_connection(connection("dev", "postgres://reader@db.invalid/shop", Environment::Development)).unwrap();
+    ws.connections().add(connection("prod", "postgres://reader@db.invalid/shop", Environment::Production)).unwrap();
+    ws.connections().add(connection("dev", "postgres://reader@db.invalid/shop", Environment::Development)).unwrap();
     let mut out = vec![
         // Connections.
-        said(dir, "bad name", ws.add_connection(connection("bad name", "postgres://a@b/c", Environment::Development))),
-        said(dir, "unknown", ws.connection("nope")),
-        said(dir, "rename onto another", ws.rename_connection("dev", "prod")),
-        said(dir, "remove unknown", ws.remove_connection("nope")),
+        said(
+            dir,
+            "bad name",
+            ws.connections().add(connection("bad name", "postgres://a@b/c", Environment::Development)),
+        ),
+        said(dir, "unknown", ws.connections().get("nope")),
+        said(dir, "rename onto another", ws.connections().rename("dev", "prod")),
+        said(dir, "remove unknown", ws.connections().remove("nope")),
         // Saved queries.
-        said(dir, "saved unknown", ws.saved_query("nope")),
-        said(dir, "delete unknown", ws.delete_saved_query("nope")),
+        said(dir, "saved unknown", ws.queries().get("nope")),
+        said(dir, "delete unknown", ws.queries().delete("nope")),
     ];
     let save = |name: &str, sql: &str, previous: Option<&str>| SaveQuery {
         name: name.into(),
@@ -104,47 +108,81 @@ async fn refusals_say_what_they_said() {
         description: None,
         previous_name: previous.map(str::to_string),
     };
-    out.push(said(dir, "save no name", ws.save_query(save(" ", "SELECT 1", None))));
-    out.push(said(dir, "save no sql", ws.save_query(save("a", " ", None))));
-    ws.save_query(save("a", "SELECT 1", None)).unwrap();
-    ws.save_query(save("b", "SELECT 2", None)).unwrap();
-    out.push(said(dir, "save over another", ws.save_query(save("a", "SELECT 3", Some("b")))));
+    out.push(said(dir, "save no name", ws.queries().put(save(" ", "SELECT 1", None))));
+    out.push(said(dir, "save no sql", ws.queries().put(save("a", " ", None))));
+    ws.queries().put(save("a", "SELECT 1", None)).unwrap();
+    ws.queries().put(save("b", "SELECT 2", None)).unwrap();
+    out.push(said(dir, "save over another", ws.queries().put(save("a", "SELECT 3", Some("b")))));
     // Reports a connection doesn't have yet.
     let options = ExportOptions::default();
-    out.push(said(dir, "export finding", ws.export_finding("dev", "x", ExportFormat::Markdown, &options)));
-    out.push(said(dir, "export report", ws.export_report("dev", ExportFormat::Html, &options)));
-    out.push(said(dir, "verify", ws.verify("dev", &[]).await));
-    out.push(said(dir, "dashboard", ws.dashboard("dev", None, false).await));
-    out.push(said(dir, "query plan", ws.query_plan("dev", "1", None).await));
-    out.push(said(dir, "digest nothing", ws.digest(None, None, None, 5, 5)));
-    out.push(said(dir, "digest unscanned", ws.digest(Some("dev"), None, None, 5, 5)));
-    out.push(said(dir, "index advice", ws.index_advice("dev")));
-    out.push(said(dir, "waits", ws.waits("dev", None)));
-    out.push(said(dir, "drift", ws.drift("dev", "prod")));
-    out.push(said(dir, "report at", ws.index_advice_at("dev", "20260101T000000.000Z")));
+    out.push(said(
+        dir,
+        "export finding",
+        ws.reports().export_finding("dev", Default::default(), "x", ExportFormat::Markdown, &options),
+    ));
+    out.push(said(dir, "export report", ws.reports().export_report("dev", ExportFormat::Html, &options)));
+    out.push(said(dir, "verify", ws.verify("dev", Default::default()).await));
+    out.push(said(dir, "dashboard", ws.execution().dashboard("dev", None, false).await));
+    out.push(said(
+        dir,
+        "query plan",
+        ws.execution()
+            .query_plan("dev", culprit_workspace::QueryPlanRequest { query_id: "1", plan_id: None, report_id: None })
+            .await,
+    ));
+    out.push(said(
+        dir,
+        "digest nothing",
+        ws.reports().digest(culprit_workspace::DigestOptions {
+            name: None,
+            report: None,
+            since: None,
+            top: 5,
+            top_queries: 5,
+        }),
+    ));
+    out.push(said(
+        dir,
+        "digest unscanned",
+        ws.reports().digest(culprit_workspace::DigestOptions {
+            name: Some("dev"),
+            report: None,
+            since: None,
+            top: 5,
+            top_queries: 5,
+        }),
+    ));
+    out.push(said(dir, "index advice", ws.reports().index_advice("dev", Default::default())));
+    out.push(said(dir, "waits", ws.reports().waits("dev", Default::default())));
+    out.push(said(dir, "drift", ws.reports().drift("dev", "prod")));
+    out.push(said(
+        dir,
+        "report at",
+        ws.reports().index_advice("dev", culprit_workspace::ReportTarget::Exact("20260101T000000.000Z")),
+    ));
     // Statements refused before connecting.
-    out.push(said(dir, "unclosed", ws.run("dev", "SELECT 'open", 10, false).await));
-    out.push(said(dir, "two statements", ws.run("dev", "SELECT 1; SELECT 2", 10, false).await));
-    out.push(said(dir, "write on production", ws.run("prod", "DELETE FROM orders", 10, false).await));
+    out.push(said(dir, "unclosed", ws.execution().run("dev", "SELECT 'open", 10, false).await));
+    out.push(said(dir, "two statements", ws.execution().run("dev", "SELECT 1; SELECT 2", 10, false).await));
+    out.push(said(dir, "write on production", ws.execution().run("prod", "DELETE FROM orders", 10, false).await));
     out.push(said(
         dir,
         "locking read on production",
-        ws.run("prod", "SELECT * FROM orders FOR UPDATE", 10, false).await,
+        ws.execution().run("prod", "SELECT * FROM orders FOR UPDATE", 10, false).await,
     ));
-    out.push(said(dir, "read that writes", ws.run_read("dev", "DELETE FROM orders", 10).await));
+    out.push(said(dir, "read that writes", ws.execution().run_read("dev", "DELETE FROM orders", 10).await));
     out.push(said(
         dir,
         "analyze a write on production",
-        ws.explain("prod", "DELETE FROM orders", ExplainMode::Analyze, true).await,
+        ws.execution().explain("prod", "DELETE FROM orders", ExplainMode::Analyze, true).await,
     ));
     out.push(said(
         dir,
         "with an index that isn't one",
-        ws.explain_hypothetical("dev", "SELECT 1", &["DROP TABLE orders".into()]).await,
+        ws.execution().explain_hypothetical("dev", "SELECT 1", &["DROP TABLE orders".into()]).await,
     ));
-    out.push(said(dir, "verify no index", ws.verify_index("dev", "SELECT 1", &[]).await));
+    out.push(said(dir, "verify no index", ws.execution().verify_index("dev", "SELECT 1", &[]).await));
     let production = crate::session_actions::support::unbound_request("prod", SessionAction::Cancel);
-    out.push(said(dir, "cancel on production", ws.interrupt_session(&production).await));
+    out.push(said(dir, "cancel on production", ws.execution().interrupt_session(&production).await));
     out.push(said(
         dir,
         "plan with no text",
@@ -160,7 +198,7 @@ async fn refusals_say_what_they_said() {
 }
 
 /// A plan read from a scan: Culprit's model, without the engine's own text.
-fn plan() -> culprit_core::Plan {
+fn plan() -> culprit_portable_roster::BuiltinPlan {
     let mut plan = parse_plan(
         &std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/plans/pg-analyze.txt")).unwrap(),
     )
@@ -200,16 +238,16 @@ fn files_that_dont_read_say_what_they_said() {
     let mut out = vec![
         said(dir, "summary", culprit_workspace::reports::load(&summary)),
         said(dir, "not a report", culprit_workspace::reports::load(&other)),
-        said(dir, "summary as a snapshot", ws.analyze_file(&summary)),
-        said(dir, "not a report", ws.analyze_file(&other)),
-        said(dir, "not json", ws.analyze_file(&not_json)),
-        said(dir, "import unknown tool", ws.import_file(&not_json, None)),
+        said(dir, "summary as a snapshot", ws.reports().analyze_file(&summary)),
+        said(dir, "not a report", ws.reports().analyze_file(&other)),
+        said(dir, "not json", ws.reports().analyze_file(&not_json)),
+        said(dir, "import unknown tool", ws.connections().scan_import_file(&not_json, None)),
         said(dir, "import bad json", import::read_file(ImportSource::Ads, &not_json, ws.roster())),
         said(dir, "import bad xml", import::read_file(ImportSource::Datagrip, &not_json, ws.roster())),
     ];
     // An application log with no statements in it.
-    ws.add_connection(connection("dev", "postgres://reader@db.invalid/shop", Environment::Development)).unwrap();
-    let log = said(dir, "log without statements", ws.set_query_log("dev", Some(&empty_log)));
+    ws.connections().add(connection("dev", "postgres://reader@db.invalid/shop", Environment::Development)).unwrap();
+    let log = said(dir, "log without statements", ws.connections().set_query_log("dev", Some(&empty_log)));
     out.push(log);
     // What an import says of the connections it skips, plus direct import_connections refusals.
     let ads = write(
@@ -233,7 +271,7 @@ fn files_that_dont_read_say_what_they_said() {
         source: ImportSource::Ads,
         origin: alias.into(),
         file: "settings.json".into(),
-        engine: culprit_core::engine_ids::MSSQL,
+        engine: culprit_portable_roster::engine_ids::MSSQL,
         environment: Environment::Development,
         host: host.into(),
         port: None,
@@ -250,8 +288,8 @@ fn files_that_dont_read_say_what_they_said() {
     };
     let hostless = make_mssql("10.0.0.5-reports", " ", "reports", AuthKind::PASSWORD);
     let entra = make_mssql("sql.internal.example-shop", "sql.internal.example", "shop", AuthKind::ENTRA);
-    out.push(said(dir, "import without a host", ws.import_connections(&[hostless])));
-    out.push(said(dir, "import entra elsewhere", ws.import_connections(&[entra])));
+    out.push(said(dir, "import without a host", ws.connections().save_imports(&[hostless])));
+    out.push(said(dir, "import entra elsewhere", ws.connections().save_imports(&[entra])));
     pin("errors-files", &out.join("\n"));
 }
 

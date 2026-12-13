@@ -1,8 +1,23 @@
 use super::*;
-use culprit_core::engine_ids;
+use crate::capture_fixtures::activity::activity_evidence_cases;
+use culprit_core::PageWaitActivityEvidence;
 use culprit_core::evidence::EvidenceCapture;
-use culprit_core::evidence::test_support::activity_evidence_cases;
-use culprit_core::{PageWaitActivityEvidence, PageWaitBlockingIssue};
+use culprit_model::{
+    NativeActivityIdentity,
+    coverage::{SourceOutcome, SourceState, StateSourceCoverage},
+    error_detail::{CollectionStop, DeliveryProblem},
+    identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
+    plan::{DefinitionPayload, PayloadUnavailable, digest},
+};
+use culprit_mssql::request_work::page_waits::{
+    MssqlPageTaskWait, PageWaitRelation, PageWaitRequestState, PageWaitResolution,
+};
+use culprit_mssql_portable::reports::page_waits::PageWaitBlockingIssue;
+use culprit_portable_roster::engine_ids;
+use culprit_protocol::{
+    ActivityBlockingStatus, ActivityWaitOwner, DiagnosticEvidenceRef, NativeRecordIdentity, SourcePartition,
+    TelemetryStream, UnknownWaitOwner,
+};
 
 const PARENT_SEQUENCE: u64 = 910_001;
 const PAGE_SEQUENCE: u64 = 910_002;
@@ -45,8 +60,8 @@ impl Investigation {
         if earlier_lock {
             let wait = waiter.wait.as_mut().unwrap();
             wait.native_type = Some("LCK_M_X".into());
-            wait.identified_resources = vec![culprit_core::ObservedWaitResource {
-                kind: culprit_core::WaitResourceKind::DataLock,
+            wait.identified_resources = vec![culprit_model::wait_resources::ObservedWaitResource {
+                kind: culprit_model::wait_resources::WaitResourceKind::DataLock,
                 native: NativeIdentity::new("earlier-original-lock"),
             }];
         }
@@ -126,7 +141,7 @@ fn local_partition() -> SourcePartition {
 fn owner_context(index: u32) -> ActivityObservation {
     let mssql_payload_roster = culprit_portable_roster::builtin_subset(&[engine_ids::MSSQL]).unwrap();
     let mssql_payload_owner = mssql_payload_roster.require(&engine_ids::MSSQL).unwrap();
-    let mut owner = culprit_core::evidence::test_support::activity_observation(DefinitionPayload::sql_with_grammar(
+    let mut owner = crate::capture_fixtures::activity::activity_observation(DefinitionPayload::sql_with_grammar(
         "UPDATE dbo.original_owner_context_canary SET field = 17 WHERE field = 19",
         mssql_payload_owner.grammar(),
     ));
@@ -241,8 +256,7 @@ async fn authentic_original_parent_exposes_every_mars_context_and_exact_receipt_
         unreachable!()
     };
     let source = SourceOutcome {
-        source: culprit_core::coverage::SourceId::parse(&snapshot.sources[0].source)
-            .expect("a valid source identifier"),
+        source: culprit_model::SourceId::parse(&snapshot.sources[0].source).expect("a valid source identifier"),
         state: SourceState::Partial,
         reason: None,
     };
@@ -254,8 +268,8 @@ async fn authentic_original_parent_exposes_every_mars_context_and_exact_receipt_
             original: result.focus.participant(),
             frame: &frame,
         }),
-        culprit_core::EngineAccess::admitted(
-            culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap(),
+        culprit_model::engine_access::EngineAccess::admitted(
+            culprit_portable_roster::builtin_roster().require(&culprit_portable_roster::engine_ids::MSSQL).unwrap(),
         ),
     )
     .unwrap();
@@ -352,9 +366,9 @@ async fn authenticated_primary_cannot_replace_original_capture_manifest_scope_ro
         assert!(result.is_valid(), "{field}");
         let (_, primary) = page_capture(source, rows).await;
         let expected = if matches!(field, "capture" | "manifest" | "scope") {
-            culprit_core::ErrorDetail::Delivery(DeliveryProblem::Integrity)
+            culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Integrity)
         } else {
-            culprit_core::ErrorDetail::CollectionStopped(CollectionStop::InvalidPage)
+            culprit_model::error::ErrorDetail::CollectionStopped(CollectionStop::InvalidPage)
         };
         assert_eq!(
             collected_resources::page_waits_in(
@@ -496,7 +510,7 @@ async fn empty_focused_page_results_still_require_the_exact_original_activity_ro
             )
             .unwrap_err()
             .detail,
-            Some(culprit_core::ErrorDetail::CollectionStopped(CollectionStop::InvalidPage)),
+            Some(culprit_model::error::ErrorDetail::CollectionStopped(CollectionStop::InvalidPage)),
             "{field}"
         );
     }
@@ -632,7 +646,7 @@ async fn absent_original_warehouse_row_cannot_authorize_a_changed_focus_copy_or_
                 )
                 .unwrap_err()
                 .detail,
-                Some(culprit_core::ErrorDetail::CollectionStopped(CollectionStop::InvalidPage)),
+                Some(culprit_model::error::ErrorDetail::CollectionStopped(CollectionStop::InvalidPage)),
                 "{field}, {retained} rows"
             );
         }

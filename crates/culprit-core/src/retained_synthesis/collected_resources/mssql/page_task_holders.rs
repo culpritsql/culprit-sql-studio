@@ -4,8 +4,8 @@ use super::super::{
 };
 use crate::collected_resource_analysis::CollectedPageTaskHolderAnalysis;
 use crate::retained_synthesis::remap_integrity;
-use crate::telemetry::MssqlDataset;
 use culprit_model::locate_error;
+use culprit_mssql_portable::capture::MssqlDataset;
 
 pub fn page_task_holders(capture: &EvidenceCapture) -> Result<CollectedPageTaskHolderAnalysis> {
     let input = CapturedState::new(capture, SnapshotDataset::Mssql(MssqlDataset::PageTaskHolders))?;
@@ -42,7 +42,7 @@ pub fn page_task_holders(capture: &EvidenceCapture) -> Result<CollectedPageTaskH
     let source = input.outcome(usize::from(row.is_some()))?;
     let report = culprit_core::analysis::page_waits::explain_task_holders(focus, &context, observation, Some(&source))?;
     Ok(CollectedPageTaskHolderAnalysis {
-        context: crate::retained_synthesis::collected_context::from_capture(capture),
+        context: culprit_evidence::original_projection::context::from_capture(capture),
         report,
     })
 }

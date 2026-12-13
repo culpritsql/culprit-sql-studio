@@ -1,7 +1,15 @@
 //! Bind admitted PostgreSQL stream headers and their original rows to the host's records.
+
+use culprit_postgres_knowledge::retention::RetentionCoverage;
+
 use super::{PageBinding, SnapshotRecord};
-use crate::{Observation, ObservationBody, Result, telemetry::*};
+use crate::{Observation, ObservationBody, telemetry::*};
 use culprit_model::MeasurementScope;
+use culprit_model::error::Result;
+use culprit_model::{
+    catalog::NativeCatalogCounters, error_detail::CollectionStop, native_counters::NativeCounterSet,
+    time::SourceContinuity,
+};
 use culprit_postgres_knowledge::{
     family::catalog::DefinitionIdentity,
     paged_capture::{PageHeader, PageRead, PageRow},

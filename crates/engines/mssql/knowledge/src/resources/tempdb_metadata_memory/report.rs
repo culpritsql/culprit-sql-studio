@@ -6,58 +6,16 @@ use culprit_model::{
     native_counters::NativeCounterSet, t,
 };
 use culprit_protocol::{CollectionStop, NativeReadContext, ObservationReadContext};
-use serde::{Deserialize, Serialize};
-use ts_rs::TS;
 
 use super::{
     MSSQL_TEMPDB_METADATA_FEATURE_KIND, TempdbMetadataConsumer, TempdbMetadataFeature, invalid,
     tempdb_metadata_memory_owner_is_qualified, tempdb_metadata_memory_source_is_valid,
 };
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[ts(export)]
-#[derive(culprit_model::EngineOwners)]
-#[engine_owners(api = culprit_model)]
-pub struct TempdbMetadataMemoryEntry {
-    pub observation_key: String,
-    pub observed_at: String,
-    pub native_consumer_id: String,
-    pub native_type_code: String,
-    pub native_type_name: String,
-    #[serde(deserialize_with = "Option::deserialize")]
-    pub description: Option<String>,
-    #[serde(deserialize_with = "Option::deserialize")]
-    pub allocated_bytes: Option<String>,
-    #[serde(deserialize_with = "Option::deserialize")]
-    pub used_bytes: Option<String>,
-    pub explanation: String,
-    pub investigation: String,
-    pub verify: String,
-}
+pub use culprit_mssql_portable::reports::memory::TempdbMetadataMemoryEntry;
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[ts(export)]
-#[derive(culprit_model::EngineOwners)]
-#[engine_owners(api = culprit_model)]
-pub struct TempdbMetadataMemoryReport {
-    pub context: ObservationReadContext,
-    pub native_source: StateSourceCoverage,
-    pub source_state: SourceState,
-    pub read_complete: bool,
-    #[serde(deserialize_with = "Option::deserialize")]
-    pub metadata_enabled: Option<bool>,
-    #[serde(deserialize_with = "Option::deserialize")]
-    pub feature_observed_at: Option<String>,
-    #[serde(deserialize_with = "Option::deserialize")]
-    pub tempdb_created_without_offset: Option<String>,
-    /// Source rows include the independent native feature point; they are not consumer totals.
-    pub native_rows: u32,
-    pub observed_rows: u32,
-    pub title: String,
-    pub summary: String,
-    pub limitations: Vec<String>,
-    pub entries: Vec<TempdbMetadataMemoryEntry>,
-}
+pub type TempdbMetadataMemoryReport =
+    culprit_mssql_portable::reports::memory::TempdbMetadataMemoryReport<culprit_protocol::ObservationReadContext>;
 
 pub fn validate_header(
     context: &NativeReadContext,

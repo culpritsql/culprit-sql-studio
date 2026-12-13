@@ -1,12 +1,21 @@
 //! Original native focus evidence is retained verbatim; its journal bytes also remain part of the quota.
+
 use super::*;
-use culprit_core::engine_ids;
-use culprit_core::evidence::test_support::InvestigationFixture;
-use culprit_core::evidence::test_support::compiler_admission_evidence;
-use culprit_core::evidence::test_support::compiler_admission_investigation_fixture;
-use culprit_core::evidence::test_support::focused_request_memory_evidence;
-use culprit_core::evidence::test_support::request_memory_investigation_fixture;
-use culprit_core::telemetry::MssqlDataset;
+use crate::capture_fixtures::investigations::InvestigationFixture;
+use crate::capture_fixtures::investigations::compiler_admission::compiler_admission_evidence;
+use crate::capture_fixtures::investigations::compiler_admission::compiler_admission_investigation_fixture;
+use crate::capture_fixtures::investigations::memory::focused_request_memory_evidence;
+use crate::capture_fixtures::investigations::memory::request_memory_investigation_fixture;
+use culprit_model::{
+    CaptureIdentity,
+    error_detail::OutboxProblem,
+    plan::{DefinitionPayload, digest},
+};
+use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_portable_roster::engine_ids;
+use culprit_protocol::{
+    CollectionBudget, CollectionStatus, CollectionSubject, OutboxCaptureState, OutboxLimits, SourceWorkState,
+};
 mod diagnostic_inputs;
 
 const ORIGINAL_SQL_BYTES: usize = 16 * 1024;

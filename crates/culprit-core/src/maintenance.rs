@@ -1,18 +1,14 @@
 //! Current maintenance participation retains native scope and blocking direction, never statement lock ownership.
-use crate::{
-    Metric, SourceState,
-    telemetry::{
-        ActivityKey, ActivityPopulation, ActivityWaitOwner, DiagnosticEvidenceRef, NativeIdentity, NativeReadContext,
-    },
-};
+use culprit_model::{ActivityKey, Metric, coverage::SourceState, identity::NativeIdentity};
+use culprit_protocol::{ActivityPopulation, ActivityWaitOwner, DiagnosticEvidenceRef, NativeReadContext};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 mod classification;
-pub use classification::{MAX_MAINTENANCE_STATEMENT_BYTES, classify_maintenance_for_grammar};
-pub use culprit_model::{MaintenanceKind, StatementMaintenance};
+pub use classification::classify_maintenance_for_grammar;
+use culprit_model::MaintenanceKind;
 
-pub const MAX_MAINTENANCE_OBSERVATIONS: usize = crate::telemetry::MAX_ACTIVITY_FRAME_OBSERVATIONS;
+pub const MAX_MAINTENANCE_OBSERVATIONS: usize = culprit_protocol::activity::MAX_ACTIVITY_FRAME_OBSERVATIONS;
 pub const MAX_MAINTENANCE_ENTRIES: usize = 256;
 pub const MAX_MAINTENANCE_REFERENCES_PER_ENTRY: usize = 16;
 
@@ -39,7 +35,7 @@ pub enum MaintenanceClassification {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub struct MaintenanceReference {
     pub activity: ActivityKey,
     pub statement: Option<NativeIdentity>,
@@ -52,7 +48,7 @@ pub struct MaintenanceReference {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub enum MaintenanceDirection {
     BlockingSession,
     Waiting,
@@ -63,7 +59,7 @@ pub enum MaintenanceDirection {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub enum MaintenanceRelationIssue {
     NativeScopeUnqualified,
     SessionOwnershipOnly,
@@ -74,7 +70,7 @@ pub enum MaintenanceRelationIssue {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub struct MaintenanceParticipation {
     pub reference: MaintenanceReference,
     pub kind: MaintenanceKind,
@@ -95,7 +91,7 @@ pub struct MaintenanceParticipation {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub struct MaintenanceReport {
     pub source: String,
     pub context: NativeReadContext,

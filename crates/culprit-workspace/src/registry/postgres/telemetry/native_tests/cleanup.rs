@@ -1,6 +1,10 @@
 //! Read the actual pgoutput slot, qualify its complete roster, and restore the incident's exact evidence.
+
+use culprit_postgres_knowledge::retention::{CLEANUP_SLOT_ATTENTION_XIDS, CleanupHorizon};
+
 use super::owned_fixture::{capture_parent, specification};
 use super::*;
+use culprit_protocol::{CollectionBudget, CollectionSubject};
 
 #[tokio::test]
 #[ignore = "requires dev/smoke-providers.py postgres-vacuum-horizon"]

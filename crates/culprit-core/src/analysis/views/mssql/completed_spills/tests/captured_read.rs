@@ -1,8 +1,9 @@
-use super::{
-    CachedRuntimeMetric, CachedRuntimeReadOrigin, CollectionTarget, Evidence, SourceState, explain_read, fixture, t,
-};
+use super::{CachedRuntimeReadOrigin, Evidence, SourceState, explain_read, fixture, t};
 use crate::analysis::views::mssql::completed_spills::explain_snapshot;
-use crate::telemetry::{CACHED_RUNTIME_READ_SOURCE, CachedRuntimeRead, CapturedSnapshotPosition};
+use crate::telemetry::{CachedRuntimeRead, CapturedSnapshotPosition};
+use culprit_mssql::plan_cache::runtime::CachedRuntimeMetric;
+use culprit_mssql::plan_capture::cache::CACHED_RUNTIME_READ_SOURCE;
+use culprit_protocol::CollectionTarget;
 
 fn read(input: &Evidence) -> CachedRuntimeRead {
     let mut read = input.runtime_read();

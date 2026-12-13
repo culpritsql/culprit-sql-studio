@@ -1,6 +1,8 @@
 use super::*;
-use culprit_core::evidence::test_support::PoolSettingsCase;
-use culprit_core::evidence::test_support::pool_settings_evidence;
+use crate::capture_fixtures::pool_settings::PoolSettingsCase;
+use crate::capture_fixtures::pool_settings::pool_settings_evidence;
+use culprit_model::{error::Result, limits::OperationGuard};
+use culprit_protocol::TelemetryStream;
 async fn analyze(reader: &OutboxCaptureReader, connection: &str, id: &str) -> Result<Box<LocalPoolSettings>> {
     let guard = OperationGuard::new(reader.timeout()).unwrap();
     let result = reader
@@ -94,8 +96,8 @@ async fn local_pool_settings_refuse_wrong_connection_cancelled_byte_limited_and_
 }
 #[tokio::test]
 async fn independent_saved_pool_original_is_idempotent_never_rebound_to_current_database_and_rejects_replacement() {
-    let roster = culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::MSSQL]).unwrap();
-    let owner = roster.require(&culprit_core::engine_ids::MSSQL).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
+    let owner = roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap();
     let (source, rows) = pool_settings_evidence(PoolSettingsCase::Exact);
     let fixture = LocalCaptureFixture::snapshot(source.clone(), rows.clone()).await;
     let reader = OutboxCaptureReader::delivery(
@@ -133,6 +135,6 @@ async fn independent_saved_pool_original_is_idempotent_never_rebound_to_current_
     let shared = culprit_core::redact::redact_snapshot_in(&checked).unwrap();
     let report = culprit_core::analysis::analyze_admitted(shared, &[], &roster, owner).unwrap();
     let pool = report.sections.pool_settings().unwrap();
-    assert_eq!(pool.source_state, culprit_core::SourceState::Unavailable);
+    assert_eq!(pool.source_state, culprit_model::coverage::SourceState::Unavailable);
     assert!(pool.fields.is_empty() && pool.target.is_none());
 }

@@ -1,10 +1,15 @@
 //! Scope native optimizer advice to the same database and retain association and visibility gaps.
+
+use culprit_mssql_portable::capture::MssqlDataset;
+
 use super::{EngineFact, MssqlFact};
 use crate::{
-    Observation, ObservationBody, Result,
+    Observation, ObservationBody,
     read_adapter::{BoundFrozenReader, FrozenObservation, FrozenSource},
     telemetry::*,
 };
+use culprit_model::error::Result;
+use culprit_model::time::SourceContinuity;
 use culprit_mssql::{
     catalog::missing_indexes::{MISSING_INDEX_CAPTURE_SOURCE, MissingIndexFrame},
     read_sources::catalog::MISSING_INDEXES,

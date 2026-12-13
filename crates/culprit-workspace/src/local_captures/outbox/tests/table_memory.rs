@@ -1,6 +1,8 @@
 use super::*;
-use culprit_core::evidence::test_support::TableMemoryCase;
-use culprit_core::evidence::test_support::table_memory_evidence;
+use crate::capture_fixtures::table_memory::TableMemoryCase;
+use crate::capture_fixtures::table_memory::table_memory_evidence;
+use culprit_model::{error::Result, limits::OperationGuard};
+use culprit_protocol::TelemetryStream;
 async fn analyze(
     reader: &OutboxCaptureReader,
     connection: &str,

@@ -1,4 +1,4 @@
-use super::{ColumnSort, SortDirection, TablePreviewOptions};
+use culprit_model::sql::{ColumnSort, SortDirection, TablePreviewOptions};
 
 fn options(filter: &str) -> TablePreviewOptions {
     TablePreviewOptions {
@@ -22,9 +22,10 @@ fn every_engine_keeps_filters_inside_a_bounded_read() {
             "id > 1 -- a comment",
             "(id > 1 OR id IS NULL)",
         ] {
-            let sql = crate::sql::table_preview_sql_for_grammar(fixture_owner.grammar(), &options(filter)).unwrap();
-            assert!(crate::sql::reads_only_for_grammar(&sql, fixture_owner), "{engine:?}: {sql}");
-            assert!(crate::sql::single_statement_for_grammar(&sql, fixture_owner.grammar()).is_ok());
+            let sql =
+                culprit_model::sql::table_preview_sql_for_grammar(fixture_owner.grammar(), &options(filter)).unwrap();
+            assert!(culprit_model::sql::reads_only_for_grammar(&sql, fixture_owner), "{engine:?}: {sql}");
+            assert!(culprit_model::sql::single_statement_for_grammar(&sql, fixture_owner.grammar()).is_ok());
             assert!(sql.contains("TOP (100)") || sql.ends_with("LIMIT 100"));
         }
     }
@@ -44,7 +45,7 @@ fn predicates_cannot_escape_into_statements_or_remove_the_limit() {
             "id = 1 /*",
         ] {
             assert!(
-                crate::sql::table_preview_sql_for_grammar(fixture_owner.grammar(), &options(filter)).is_err(),
+                culprit_model::sql::table_preview_sql_for_grammar(fixture_owner.grammar(), &options(filter)).is_err(),
                 "{engine:?} accepted {filter}"
             );
         }
@@ -60,11 +61,11 @@ fn catalog_identifiers_keep_their_leading_and_trailing_spaces() {
         options.schema = " schema ".into();
         options.table = " table ".into();
         options.order = Some(ColumnSort { column: " key ".into(), direction: SortDirection::Asc });
-        let sql = crate::sql::table_preview_sql_for_grammar(fixture_owner.grammar(), &options).unwrap();
+        let sql = culprit_model::sql::table_preview_sql_for_grammar(fixture_owner.grammar(), &options).unwrap();
         for identifier in [" schema ", " table ", " key "] {
             assert!(sql.contains(identifier), "{engine:?} changed the identifier: {sql}");
         }
-        assert!(crate::sql::reads_only_for_grammar(&sql, fixture_owner), "{engine:?}: {sql}");
+        assert!(culprit_model::sql::reads_only_for_grammar(&sql, fixture_owner), "{engine:?}: {sql}");
     }
 }
 
@@ -76,7 +77,7 @@ fn identifiers_are_quoted_and_limits_are_bounded() {
         options.table = "odd\"`]table".into();
         options.order = Some(ColumnSort { column: "odd\"`]column".into(), direction: SortDirection::Desc });
         options.limit = usize::MAX;
-        let sql = crate::sql::table_preview_sql_for_grammar(fixture_owner.grammar(), &options).unwrap();
+        let sql = culprit_model::sql::table_preview_sql_for_grammar(fixture_owner.grammar(), &options).unwrap();
         assert!(sql.contains(&fixture_owner.spec().dialect().quote(&options.table).unwrap()));
         assert!(
             sql.contains(&format!("ORDER BY {} DESC", fixture_owner.spec().dialect().quote("odd\"`]column").unwrap()))

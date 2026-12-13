@@ -30,7 +30,7 @@ pub(crate) const CHECKS: &[super::BuiltinCheck] = &[&OverlappingIndexCheck, &Ove
 pub(crate) fn hide_index_sql_in(
     snapshot: &Snapshot,
     i: &IndexStat,
-    access: crate::EngineAccess,
+    access: culprit_model::engine_access::EngineAccess,
 ) -> Option<culprit_model::AdviceSql> {
     let profile = access.profile();
     if !i.is_disabled

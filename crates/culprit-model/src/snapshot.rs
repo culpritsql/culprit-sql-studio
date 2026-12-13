@@ -27,6 +27,16 @@ pub enum Environment {
 }
 
 impl Environment {
+    /// Stable selector shared by the snapshot wire and localized environment names.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Production => "production",
+            Self::Staging => "staging",
+            Self::Development => "development",
+            Self::Local => "local",
+        }
+    }
+
     pub fn is_production(self) -> bool {
         self == Environment::Production
     }

@@ -1,7 +1,8 @@
 //! Register the owner's actual-plan configuration diagnosis in the saved-report pipeline.
 
-use crate::analysis::evidence::{QueryMeasure, Requirement as Evidence};
+use crate::analysis::evidence::Requirement as Evidence;
 use crate::{Finding, ResolvedSnapshot};
+use culprit_check_kit::evidence::requirements::QueryMeasure;
 use culprit_check_kit::{Check as _, Scan};
 use culprit_model::{
     CheckId,
@@ -32,7 +33,7 @@ pub fn last_actual_plans_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
 
 check!(LastActualPlansCheck: last_actual_plans_info, kit = run, evidence = &[Evidence::Settings, Evidence::Query(QueryMeasure::Work)]);
 
-fn run(source: ResolvedSnapshot<'_>, scan: &Scan<'_>) -> crate::Result<Vec<Finding>> {
+fn run(source: ResolvedSnapshot<'_>, scan: &Scan<'_>) -> culprit_model::error::Result<Vec<Finding>> {
     Ok(culprit_checks::analyze(scan, source.roster(), &[&PortableLastActualPlans])?
         .into_iter()
         .map(Finding::from)

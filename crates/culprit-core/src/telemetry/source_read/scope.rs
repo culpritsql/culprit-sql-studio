@@ -1,18 +1,20 @@
 //! An admitted source read carries the acquisition authority required by its question.
 use super::question::ReadAuthority;
 use super::{
-    CollectionDescription, CollectionTarget, Deserialize, NativeReadContext, NativeSourceReadScope, Result, Serialize,
-    SharedResourceReadScope, SourcePartition, SourceReadQuestion, TS, hash, invalid,
+    CollectionDescription, CollectionTarget, Deserialize, NativeReadContext, Result, Serialize, SourcePartition,
+    SourceReadQuestion, TS, hash, invalid,
 };
+use culprit_mssql::source_read::SharedResourceReadScope;
 use culprit_protocol::CollectionSubject;
+use culprit_protocol::NativeSourceReadScope;
 
-pub use culprit_protocol::LocalResourceReadScope;
+use culprit_protocol::LocalResourceReadScope;
 
 /// Closed native authority choices. Adding a question never weakens another family's identity requirement.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "kind", content = "scope", rename_all = "kebab-case", deny_unknown_fields)]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub enum SourceReadExecutionScope {
     Logical(NativeSourceReadScope),
     Local(LocalResourceReadScope),
@@ -27,15 +29,16 @@ impl SourceReadExecutionScope {
     /// A source's acquisition owner is independent of historical query/compile execution populations.
     pub fn context_from_source(source: &CollectionDescription) -> Result<NativeReadContext> {
         if !source.partition_is_consistent() {
-            return Err(crate::locate_error!(invalid()));
+            return Err(culprit_model::locate_error!(invalid()));
         }
         if let Some(context) = source.observation.execution_context() {
             return Ok(context.clone());
         }
         if let Some(history) = source.query_history() {
-            let context = history.acquisition_owner.as_deref().ok_or_else(|| crate::locate_error!(invalid()))?;
+            let context =
+                history.acquisition_owner.as_deref().ok_or_else(|| culprit_model::locate_error!(invalid()))?;
             if !history.is_valid() || context.target != source.target {
-                return Err(crate::locate_error!(invalid()));
+                return Err(culprit_model::locate_error!(invalid()));
             }
             return Ok(context.clone());
         }
@@ -48,7 +51,7 @@ impl SourceReadExecutionScope {
                 Self::Shared(SharedResourceReadScope::from_context(context)?)
             }
             ReadAuthority::ReadableSecondary if context.database_writable != Some(false) => {
-                return Err(crate::locate_error!(invalid()));
+                return Err(culprit_model::locate_error!(invalid()));
             }
             ReadAuthority::Local | ReadAuthority::LocalOrShared | ReadAuthority::ReadableSecondary => {
                 Self::Local(LocalResourceReadScope::from_context(context)?)
@@ -108,7 +111,7 @@ impl SourceReadExecutionScope {
     }
     pub fn key(&self) -> Result<String> {
         if !self.is_valid() {
-            return Err(crate::locate_error!(invalid()));
+            return Err(culprit_model::locate_error!(invalid()));
         }
         hash(&("source-read-execution-scope-v1", self))
     }

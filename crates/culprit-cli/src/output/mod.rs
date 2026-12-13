@@ -12,19 +12,21 @@ use std::io::{IsTerminal, Write};
 use std::path::Path;
 
 use clap::ValueEnum;
-use culprit_core::{
-    AuthKind, CheckInfo, Environment, Error, Finding, LockedCheck, QueryStat, Report, ResolvedEngine, ResolvedServer,
-    ServerInfo, SessionActionOutcome, Severity,
-    error::{ErrorDiagnostic, FailureClass, HttpFailure, StorageCode},
+use culprit_core::{Finding, QueryStat, Report};
+use culprit_model::disclosure::SqlDisclosure;
+use culprit_model::{
+    AuthKind, Environment, ResolvedEngine, ResolvedServer, ServerInfo, Severity,
+    error::{Error, ErrorDiagnostic, FailureClass, HttpFailure, StorageCode},
+    finding::{CheckInfo, LockedCheck},
     format, t,
 };
-use culprit_model::disclosure::SqlDisclosure;
+use culprit_protocol::SessionActionOutcome;
 use culprit_workspace::{
     ConnectionInfo, DiscoveredDatabase, ImportCandidate, SkippedImport, presentation::sections::ReportSections,
 };
 use serde_json::{Value, json};
 
-use culprit_core::analysis::QueryOrder;
+use culprit_checks::query_ranking::QueryOrder;
 
 pub(crate) fn error_fields(mut fields: Value, error: &Error) -> Value {
     if let Some(diagnostic) = error.diagnostic() {
@@ -76,16 +78,16 @@ pub(crate) fn age(taken_at: &str) -> Option<String> {
 
 /// "production", "staging", "development", "local": an environment as a word in a line.
 pub(crate) fn environment_word(environment: Environment) -> String {
-    t!("cli.environment", environment = format!("{environment:?}").to_lowercase())
+    t!("cli.environment", environment = environment.as_str())
 }
 
 /// "Estimated plan": a plan's kind as a label.
-pub(crate) fn plan_kind(kind: culprit_core::PlanKind) -> String {
+pub(crate) fn plan_kind(kind: culprit_model::plan::PlanKind) -> String {
     match kind {
-        culprit_core::PlanKind::Compiled => t!("common.plan_kind.compiled"),
-        culprit_core::PlanKind::Estimated => t!("common.plan_kind.estimated"),
-        culprit_core::PlanKind::Generic => t!("common.plan_kind.generic"),
-        culprit_core::PlanKind::Actual => t!("common.plan_kind.actual"),
+        culprit_model::plan::PlanKind::Compiled => t!("common.plan_kind.compiled"),
+        culprit_model::plan::PlanKind::Estimated => t!("common.plan_kind.estimated"),
+        culprit_model::plan::PlanKind::Generic => t!("common.plan_kind.generic"),
+        culprit_model::plan::PlanKind::Actual => t!("common.plan_kind.actual"),
     }
 }
 
@@ -113,7 +115,7 @@ fn published_report_json(
     source: &culprit_core::ResolvedReport<'_>,
     report: &Report,
     path: Option<&Path>,
-) -> culprit_core::Result<Value> {
+) -> culprit_model::error::Result<Value> {
     let owner = source.snapshot();
     culprit_model::present_json_for_engine(
         &report_json(report, path),
@@ -261,7 +263,7 @@ impl Out {
         for line in diagnostic_lines(error.diagnostic()) {
             let _ = writeln!(stderr, "{line}");
         }
-        if immediate_operation && let Some(detail) = culprit_core::error::local_operation_error_detail(error) {
+        if immediate_operation && let Some(detail) = culprit_model::error::local_operation_error_detail(error) {
             let detail: String = detail.chars().filter(|ch| !ch.is_control() || matches!(ch, '\n' | '\t')).collect();
             let _ = writeln!(stderr, "{detail}");
         }
@@ -501,7 +503,7 @@ impl Out {
         server: ResolvedServer<'_>,
         locked: &[LockedCheck],
         acquisition: Option<&culprit_core::ProviderAcquisitionReport>,
-    ) -> culprit_core::Result<()> {
+    ) -> culprit_model::error::Result<()> {
         let engine = server.engine();
         let server = server.wire();
         if self.format == Format::Json {
@@ -548,13 +550,13 @@ impl Out {
     pub(crate) fn observed_probe(
         &self,
         attempt: &culprit_core::ObservedProbeAttempt,
-        roster: &culprit_core::Roster,
-    ) -> culprit_core::Result<()> {
+        roster: &culprit_model::Roster,
+    ) -> culprit_model::error::Result<()> {
         if self.format == Format::Json {
             self.json(&culprit_workspace::present_probe_attempt(attempt, roster)?);
             return Ok(());
         }
-        if let culprit_core::ProbeOutcome::Connected { server } = &attempt.outcome {
+        if let culprit_model::reports::provider_acquisition::ProbeOutcome::Connected { server } = &attempt.outcome {
             self.server_line(server);
         }
         self.current_acquisition(&attempt.acquisition);
@@ -563,7 +565,7 @@ impl Out {
     pub(crate) fn acquisition_failure(
         &self,
         summary: &culprit_core::ProviderAcquisitionReport,
-        error: &culprit_core::Error,
+        error: &culprit_model::error::Error,
     ) {
         if self.format == Format::Json {
             self.json(&json!({"error":error,"provider_acquisition":summary}));
@@ -576,7 +578,7 @@ impl Out {
         admitted: &culprit_core::ResolvedReport<'_>,
         full: bool,
         dir: &Path,
-    ) -> culprit_core::Result<()> {
+    ) -> culprit_model::error::Result<()> {
         let report = &disclosure::report(admitted)?;
         let path = dir.join(format!("{}.json", report.snapshot.id));
         match self.format {
@@ -649,7 +651,11 @@ impl Out {
         println!("{}", self.paint(DIM, &t!("cli.scan.saved", path = path.display().to_string())));
     }
 
-    pub fn findings(&self, report: &culprit_core::ResolvedReport<'_>, min: Severity) -> culprit_core::Result<()> {
+    pub fn findings(
+        &self,
+        report: &culprit_core::ResolvedReport<'_>,
+        min: Severity,
+    ) -> culprit_model::error::Result<()> {
         self.findings_published(report, &disclosure::report(report)?, min)
     }
 
@@ -658,7 +664,7 @@ impl Out {
         admitted: &culprit_core::ResolvedReport<'_>,
         report: &Report,
         min: Severity,
-    ) -> culprit_core::Result<()> {
+    ) -> culprit_model::error::Result<()> {
         let list: Vec<_> = culprit_workspace::presentation::findings::select(report, None, min).collect();
         if self.format == Format::Json {
             let filtered;
@@ -713,16 +719,20 @@ impl Out {
         }
         let list: Vec<&Finding> = active.iter().chain(stopped.iter()).copied().collect();
         if !report.assessments.is_empty() {
-            let assessed =
-                report.assessments.iter().filter(|a| a.status == culprit_core::CheckStatus::Assessed).count();
+            let assessed = report
+                .assessments
+                .iter()
+                .filter(|a| a.status == culprit_model::check_evidence::CheckStatus::Assessed)
+                .count();
             let limited = report
                 .assessments
                 .iter()
                 .filter(|a| {
                     matches!(
                         a.status,
-                        culprit_core::CheckStatus::Unavailable | culprit_core::CheckStatus::InsufficientEvidence
-                    ) || (a.status == culprit_core::CheckStatus::Findings && a.reason.is_some())
+                        culprit_model::check_evidence::CheckStatus::Unavailable
+                            | culprit_model::check_evidence::CheckStatus::InsufficientEvidence
+                    ) || (a.status == culprit_model::check_evidence::CheckStatus::Findings && a.reason.is_some())
                 })
                 .count();
             let coverage = format!(
@@ -750,7 +760,11 @@ impl Out {
         }
     }
 
-    pub fn show_in(&self, admitted: &culprit_core::ResolvedReport<'_>, finding: &Finding) -> culprit_core::Result<()> {
+    pub fn show_in(
+        &self,
+        admitted: &culprit_core::ResolvedReport<'_>,
+        finding: &Finding,
+    ) -> culprit_model::error::Result<()> {
         let policy = SqlDisclosure::redacted(admitted.snapshot().engine());
         let report = admitted.wire();
         let mut finding = finding.clone();
@@ -774,7 +788,7 @@ impl Out {
                 .iter()
                 .filter_map(|r| report.snapshot.workload.as_ref()?.query(&r.id))
                 .map(|q| query_json_in(admitted, q))
-                .collect::<culprit_core::Result<Vec<_>>>()?;
+                .collect::<culprit_model::error::Result<Vec<_>>>()?;
             let finding = culprit_model::present_json_value(&finding, policy.advice_presentation())?;
             self.json(&json!({ "finding": finding, "queries": queries, "brief": brief }));
         } else {
@@ -788,7 +802,7 @@ impl Out {
         admitted: &culprit_core::ResolvedReport<'_>,
         by: QueryOrder,
         limit: usize,
-    ) -> culprit_core::Result<()> {
+    ) -> culprit_model::error::Result<()> {
         let report = admitted.wire();
         let Some(w) = &report.snapshot.workload else {
             let why = report.summary.no_workload.clone().unwrap_or_else(|| t!("cli.top.no_history"));
@@ -801,7 +815,8 @@ impl Out {
         };
         let queries = by.ranked(w, limit);
         if self.format == Format::Json {
-            let list = queries.iter().map(|q| query_json_in(admitted, q)).collect::<culprit_core::Result<Vec<_>>>()?;
+            let list =
+                queries.iter().map(|q| query_json_in(admitted, q)).collect::<culprit_model::error::Result<Vec<_>>>()?;
             self.json(&json!({ "source": w.source, "window_hours": w.measurement_hours(), "queries": list }));
             return Ok(());
         }
@@ -843,7 +858,7 @@ impl Out {
         Ok(())
     }
 
-    pub fn sources(&self, engines: &[(culprit_core::ResolvedEngine, &[culprit_core::Source])]) {
+    pub fn sources(&self, engines: &[(culprit_model::ResolvedEngine, &[culprit_model::coverage::Source])]) {
         if self.format == Format::Json {
             let by_engine: serde_json::Map<String, Value> =
                 engines.iter().map(|(e, s)| (e.id().to_string(), json!(s))).collect();
@@ -869,11 +884,13 @@ impl Out {
         }
     }
 
-    pub fn checks_in(&self, checks: &[CheckInfo], roster: &culprit_core::Roster) -> culprit_core::Result<()> {
+    pub fn checks_in(&self, checks: &[CheckInfo], roster: &culprit_model::Roster) -> culprit_model::error::Result<()> {
         let admitted = checks
             .iter()
-            .map(|check| check.engines.iter().map(|id| roster.require(id)).collect::<culprit_core::Result<Vec<_>>>())
-            .collect::<culprit_core::Result<Vec<_>>>()?;
+            .map(|check| {
+                check.engines.iter().map(|id| roster.require(id)).collect::<culprit_model::error::Result<Vec<_>>>()
+            })
+            .collect::<culprit_model::error::Result<Vec<_>>>()?;
         if self.format == Format::Json {
             self.json(&json!(checks));
             return Ok(());
@@ -890,7 +907,19 @@ impl Out {
     }
 }
 
-fn query_json_in(admitted: &culprit_core::ResolvedReport<'_>, q: &QueryStat) -> culprit_core::Result<Value> {
+#[derive(serde::Serialize)]
+struct QueryOperator<'a> {
+    op: &'static str,
+    object: Option<String>,
+    index: Option<String>,
+    predicate: Option<std::borrow::Cow<'a, str>>,
+    cost_share: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    time_share: Option<f64>,
+    warnings: &'a [culprit_model::plan::PlanWarning],
+}
+
+fn query_json_in(admitted: &culprit_core::ResolvedReport<'_>, q: &QueryStat) -> culprit_model::error::Result<Value> {
     let policy = SqlDisclosure::redacted(admitted.snapshot().engine());
     let report = admitted.wire();
     let w = report.snapshot.workload.as_ref();
@@ -901,24 +930,23 @@ fn query_json_in(admitted: &culprit_core::ResolvedReport<'_>, q: &QueryStat) -> 
         .transpose()?;
     let hot = view.and_then(|view| {
         use culprit_plans::view::{StepShare, hottest_step_in};
-        let (n, share) = hottest_step_in(culprit_core::analysis::plan_presentation::PlanInput::from_view(view).portable())?;
+        let input = culprit_core::analysis::plan_presentation::PlanInput::from_view(view);
+        let (node, share) = hottest_step_in(input.portable())?;
         let plan_policy = policy.for_owner(view.policy());
-        let (object, index) = plan_policy.plan_labels(n);
-        let mut operator = json!({
-            "op": format!("{:?}", n.kind),
-            "object": object,
-            "index": index,
-            "predicate": n.predicate.as_deref().map(|sql| plan_policy.expression(sql)),
-            "cost_share": match share {
-                StepShare::EstimatedCost(cost) => Some(cost),
-                StepShare::MeasuredTime { .. } => culprit_core::analysis::plan_presentation::PlanInput::from_view(view).step_share(n),
-            },
-            "warnings": n.warnings,
-        });
-        if let StepShare::MeasuredTime { share, .. } = share {
-            operator["time_share"] = json!(share);
-        }
-        Some(operator)
+        let (object, index) = plan_policy.plan_labels(node);
+        let (cost_share, time_share) = match share {
+            StepShare::EstimatedCost(cost) => (Some(cost), None),
+            StepShare::MeasuredTime { share, .. } => (input.step_share(node), Some(share)),
+        };
+        Some(QueryOperator {
+            op: node.kind.public_operator(),
+            object,
+            index,
+            predicate: node.predicate.as_deref().map(|sql| plan_policy.expression(sql)),
+            cost_share,
+            time_share,
+            warnings: &node.warnings,
+        })
     });
     Ok(json!({
         "id": q.id,
@@ -987,7 +1015,7 @@ fn markdown_report_with(report: &Report, findings: &[&Finding]) -> String {
             "cli.md.report_line",
             product = &s.server.product,
             database = format!("`{}`", s.server.database),
-            when = culprit_core::changes::dated_time(&s.taken_at)
+            when = culprit_model::changes::dated_time(&s.taken_at)
         ),
         report.summary.headline
     );

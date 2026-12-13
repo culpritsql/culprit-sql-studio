@@ -1,10 +1,31 @@
 use super::{explain, unavailable};
-use crate::{SourceState, telemetry::*};
+use crate::telemetry::*;
+use culprit_model::coverage::SourceState;
+use culprit_model::{
+    CaptureIdentity, CaptureRevision,
+    identity::NativeIdentity,
+    plan::digest,
+    runtime_measurement::{
+        MeasurementValue, NativeMeasurementKey, RuntimeMetric, RuntimeMetricKey, RuntimeMetricUnit, StatementReferences,
+    },
+    time::{SourceContinuity, TelemetryInterval},
+};
 use culprit_model::{format, t};
+use culprit_mssql::query_store::page_server_reads::PageServerProperty;
+use culprit_mssql::query_store::page_server_reads::{PageServerReadAvailability, PageServerReadStatistics};
+use culprit_protocol::{
+    QueryHistoryDescription, QueryHistoryPopulationBinding, ReferenceCoverage, SourcePartition, TelemetryStream,
+};
 fn original() -> CapturedQueryHistoryRead {
     let source = CollectionDescription {
-        target: crate::DatabaseIdentity::server(crate::engine_ids::MSSQL, "original", "original.invalid", 1433, None)
-            .into(),
+        target: culprit_model::identity::DatabaseIdentity::server(
+            culprit_portable_roster::engine_ids::MSSQL,
+            "original",
+            "original.invalid",
+            1433,
+            None,
+        )
+        .into(),
         partition: SourcePartition::Target,
         source: "original-query-store".into(),
         continuity: SourceContinuity::Unverified,
@@ -141,7 +162,7 @@ fn missing_partial_and_withdrawn_originals_have_independent_unknown_counts_and_n
     assert_eq!(partial.source_state, SourceState::Partial);
     read.read_complete = true;
     assert!(explain(&read).is_err());
-    let missing = unavailable(&crate::message!("view.runtime_fragments.sharing_withheld"));
+    let missing = unavailable(&culprit_model::message!("view.runtime_fragments.sharing_withheld"));
     assert_eq!(missing.selected_rows, None);
     assert!(missing.entries.is_empty() && missing.read.is_none() && missing.description.is_none());
 }

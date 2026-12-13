@@ -12,9 +12,9 @@ fn sample(totals: Vec<StatementCounter>) -> StatementCounterSample {
     StatementCounterSample {
         member: None,
         identity: NativeQueryIdentity { query_id: "native-query".into(), qualifiers: Default::default() },
-        scope: crate::MeasurementScope::Database,
+        scope: culprit_model::MeasurementScope::Database,
         observed_at: "2020-01-01T12:00:00.123456789Z".into(),
-        reset: crate::ResetMarker::Unknown,
+        reset: culprit_model::time::ResetMarker::Unknown,
         totals,
         distributions: vec![],
     }
@@ -53,7 +53,7 @@ fn mixed_native_families_preserve_exact_counts_without_using_an_engine_or_native
             },
         ]
     );
-    assert_eq!(original.reset, crate::ResetMarker::Unknown);
+    assert_eq!(original.reset, culprit_model::time::ResetMarker::Unknown);
     assert_eq!(original.observed_at, "2020-01-01T12:00:00.123456789Z");
 }
 
@@ -142,7 +142,7 @@ fn malformed_identity_clock_reset_values_and_unbounded_time_conversion_do_not_yi
     bad.identity.query_id.clear();
     assert!(statement_temporary_work(&bad, "native").is_err());
     let mut bad = good.clone();
-    bad.reset = crate::ResetMarker::At("not-a-time".into());
+    bad.reset = culprit_model::time::ResetMarker::At("not-a-time".into());
     assert!(statement_temporary_work(&bad, "native").is_err());
     let mut bad = good;
     bad.observed_at = "not-a-time".into();

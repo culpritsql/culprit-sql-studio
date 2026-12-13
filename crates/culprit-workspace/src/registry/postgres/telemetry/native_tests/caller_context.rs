@@ -1,7 +1,14 @@
 //! Shared caller labels remain context across concurrent backends, request reuse and ended sessions.
+
 use super::{owned_fixture, retained_activity};
-use culprit_core::{SessionCensusReport, telemetry::*};
+use culprit_core::telemetry::*;
+use culprit_model::{
+    NativeActivityIdentity,
+    identity::{BlockingRequestState, FocusedRequestBinding, FocusedRequestMembership},
+    plan::DefinitionPayload,
+};
 use culprit_postgres_provider::native_test_support::actor as actors;
+use culprit_protocol::reports::session_census_report::SessionCensusReport;
 mod fixture;
 use fixture::Fixture;
 
@@ -118,7 +125,7 @@ fn assert_shared_callers(report: &SessionCensusReport, identities: &[NativeActiv
         .collect::<Vec<_>>();
     assert_ne!(entries[0].activity.session, entries[1].activity.session);
     assert!(entries.iter().all(|entry| entry.activity.request.is_some() && !entry.idle));
-    let field = |entry: &culprit_core::SessionCensusEntry, key: &str| {
+    let field = |entry: &culprit_protocol::reports::session_census_report::SessionCensusEntry, key: &str| {
         entry.fields.iter().find(|field| field.key == key).unwrap().value.clone()
     };
     assert_eq!(field(entries[0], "application").as_deref(), Some(actors::SHARED_APPLICATION));
@@ -133,10 +140,13 @@ fn assert_shared_callers(report: &SessionCensusReport, identities: &[NativeActiv
         .find(|group| group.key.application.as_deref() == Some(actors::SHARED_APPLICATION))
         .expect("same original native client group");
     assert!(group.observed_sessions >= identities.len() as u32);
-    assert!(matches!(group.key.database, culprit_core::SessionClientDatabase::Backend { .. }));
+    assert!(matches!(
+        group.key.database,
+        culprit_protocol::reports::session_census_report::SessionClientDatabase::Backend { .. }
+    ));
     assert!(group.fields.iter().find(|field| field.key == "earliest_backend_start_utc").unwrap().value.is_some());
     assert!(group.fields.iter().find(|field| field.key == "session_logical_reads").unwrap().value.is_none());
-    assert!(report.limitations.contains(&culprit_core::t!("view.session_census.limit.client")));
+    assert!(report.limitations.contains(&culprit_model::t!("view.session_census.limit.client")));
 }
 fn assert_binding(capture: &owned_fixture::Captured, expected: FocusedRequestBinding) {
     let (_, result) = capture.source().observation.focused_blocking_result().unwrap();

@@ -1,21 +1,27 @@
-use super::{
-    MssqlAgentAccess, MssqlAgentAvailability, MssqlAgentCapability, MssqlAgentHistory, MssqlAgentJob,
-    MssqlAgentJobsMetadata, MssqlAgentJobsSnapshot, MssqlAgentMetadataRecheck, MssqlAgentObject, MssqlAgentVisibility,
-};
+use super::MssqlAgentJobsSnapshot;
+use crate::SnapshotDraft as Snapshot;
 use crate::telemetry::{
-    CollectionDescription, DiagnosticOriginalCondition, ExportedRecord, MSSQL_AGENT_CONTEXT_SOURCE,
-    MSSQL_AGENT_HISTORY_SOURCE, MSSQL_AGENT_JOBS_SOURCE, MSSQL_AGENT_STEPS_SOURCE, SnapshotDataset, SourceObservation,
-    StateSnapshotDescription, TelemetryRecord, digest,
+    CollectionDescription, DiagnosticOriginalCondition, ExportedRecord, SnapshotDataset, SourceObservation,
+    StateSnapshotDescription, TelemetryRecord,
 };
-use crate::{ErrorCode, SnapshotDraft as Snapshot, SourceState};
+use culprit_model::plan::digest;
 use culprit_model::{
     CaptureIdentity, NativeIdentity, SharedResourceIdentity, SharedResourceKind, SourceContinuity, StateSourceCoverage,
 };
+use culprit_model::{coverage::SourceState, error::ErrorCode};
 use culprit_mssql::agent_jobs::incidents::failed_agent_run_steps;
+use culprit_mssql::agent_jobs::{
+    CONTEXT as MSSQL_AGENT_CONTEXT_SOURCE, HISTORY as MSSQL_AGENT_HISTORY_SOURCE, JOBS as MSSQL_AGENT_JOBS_SOURCE,
+    STEPS as MSSQL_AGENT_STEPS_SOURCE,
+};
+use culprit_mssql::agent_jobs::{
+    MssqlAgentAccess, MssqlAgentAvailability, MssqlAgentCapability, MssqlAgentHistory, MssqlAgentJob,
+    MssqlAgentJobsMetadata, MssqlAgentMetadataRecheck, MssqlAgentObject, MssqlAgentVisibility,
+};
 use culprit_protocol::{CollectionTarget, NativeReadContext, SourcePartition};
 fn read() -> MssqlAgentJobsSnapshot {
     let member = SharedResourceIdentity {
-        engine: crate::engine_ids::MSSQL,
+        engine: culprit_portable_roster::engine_ids::MSSQL,
         kind: SharedResourceKind::Instance,
         namespace: NativeIdentity::new("PRIVATE-agent-machine"),
         native: NativeIdentity::new("PRIVATE-agent-instance"),
@@ -198,13 +204,18 @@ fn native_scope_profile_membership_duplicates_and_every_body_row_are_checked_bef
                 }
             }
             "namespace" => {
-                changed.context.target =
-                    crate::DatabaseIdentity::server(crate::engine_ids::MSSQL, "app", "fixture.invalid", 1433, None)
-                        .into()
+                changed.context.target = culprit_model::identity::DatabaseIdentity::server(
+                    culprit_portable_roster::engine_ids::MSSQL,
+                    "app",
+                    "fixture.invalid",
+                    1433,
+                    None,
+                )
+                .into()
             }
             "engine" => {
                 if let CollectionTarget::Shared(target) = &mut changed.context.target {
-                    target.engine = crate::engine_ids::POSTGRES;
+                    target.engine = culprit_portable_roster::engine_ids::POSTGRES;
                 }
             }
             "epoch" => {
@@ -272,8 +283,8 @@ fn sharing_withholds_immutable_agent_identities_and_retains_one_repeatable_expli
     let marker = shared.sources.iter().find(|source| source.source == MSSQL_AGENT_JOBS_SOURCE).unwrap();
     assert_eq!(marker.state, SourceState::Unavailable);
     assert_eq!(
-        marker.reason.as_ref().and_then(crate::LocalizedText::source).cloned(),
-        Some(crate::message!("view.mssql_agent_jobs.sharing_withheld"))
+        marker.reason.as_ref().and_then(culprit_model::LocalizedText::source).cloned(),
+        Some(culprit_model::message!("view.mssql_agent_jobs.sharing_withheld"))
     );
     assert!(!serde_json::to_string(&shared).unwrap().contains("PRIVATE-"));
     let repeated = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &shared)).unwrap();

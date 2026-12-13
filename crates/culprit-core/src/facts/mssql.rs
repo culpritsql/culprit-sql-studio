@@ -1,6 +1,34 @@
 //! SQL Server native facts (`MssqlFact`).
 
+use culprit_mssql::{
+    agent_jobs::JOBS as MSSQL_AGENT_JOBS_SOURCE,
+    catalog::database_properties::DATABASE_PROPERTIES_SOURCE,
+    operations::{cdc::MSSQL_CDC_STATUS_SOURCE, transactions::MssqlCleanupHorizon},
+    plan_capture::cache::CACHED_RUNTIME_READ_SOURCE,
+    request_work::{
+        execution_profile::{MssqlExecutionOperators, MssqlExecutionProfiles},
+        original::MssqlCurrentRequestPlan,
+        page_waits::capture::ActivityRequestSelector,
+        task_space::TaskRequestContext,
+    },
+    resources::{
+        files::MssqlDatabaseFile, hyperscale_log_components::HYPERSCALE_LOG_COMPONENTS_SOURCE,
+        pool::settings::MSSQL_POOL_SETTINGS_SOURCE,
+    },
+};
+
+use culprit_mssql::native_failures::extended_events::MssqlExtendedEventsSnapshot;
+use culprit_mssql_portable::plan::MssqlExtendedEventObservation;
+
+use culprit_model::{
+    ActivityKey,
+    error_detail::CollectionStop,
+    identity::{FocusedRequestMembership, NativeIdentity},
+};
+use culprit_protocol::{DefinitionContentKind, DefinitionReference, NativeReadContext};
+
 mod logical_capture;
+pub(super) mod sharing;
 pub use logical_capture::LogicalBinding;
 mod agent_incident;
 mod backup_history;
@@ -121,12 +149,14 @@ mod snapshot;
 mod storage;
 pub use storage::{BoundOperationalScan, bind_operational_rows, bind_operational_scan};
 mod telemetry;
+pub(crate) use snapshot::memory_clerk_samples;
 pub use snapshot::{
     agent_jobs, append_change_capture, append_full_text_population, append_index_configuration,
-    append_indexed_view_original, append_numa_node, append_process_cpu_original, append_table_memory, cached_runtime,
-    cached_runtime_mut, change_capture, change_capture_originals, cleanups, clear_cleanups, compiler_admission,
-    compiler_admission_mut, database_performance_counters, database_performance_counters_mut, database_properties,
-    extended_events, extended_events_mut, full_text_populations, hyperscale_log_components,
+    append_indexed_view_original, append_memory_clerks, append_numa_node, append_process_cpu_original,
+    append_table_memory, cached_runtime, cached_runtime_mut, cached_runtime_sources, change_capture,
+    change_capture_originals, cleanups, clear_cleanups, compiler_admission, compiler_admission_mut,
+    database_performance_counters, database_performance_counters_mut, database_properties, extended_events,
+    extended_events_mut, full_text_populations, has_instance_resource_inputs, hyperscale_log_components,
     hyperscale_log_components_mut, index_configurations, indexed_view_originals, indexed_views, indexed_views_mut,
     managed_instance_resources, memory_clerks, memory_failures, memory_failures_mut, numa_nodes, page_waits,
     page_waits_mut, pool_settings, process_cpu_originals, push_cleanup, push_index_configuration,
@@ -145,12 +175,15 @@ pub use snapshot::{
 /// Attach an owner-finished SQL Server plan to the native plan union.
 pub fn bind_plan(
     plan: culprit_model::plan::PlanWire<culprit_mssql_portable::plan::MssqlPlanFacts>,
-) -> crate::Result<crate::Plan> {
+) -> culprit_model::error::Result<culprit_portable_roster::BuiltinPlan> {
     if plan.engine_id() != &culprit_mssql_portable::ID {
         return Err(culprit_model::EngineRefusal::InvalidSource.into());
     }
     let (portable, native) = plan.into_parts();
-    crate::Plan::from_parts(portable, native.map(|facts| crate::AnyNativePlan::Mssql(Box::new(facts))))
+    culprit_portable_roster::BuiltinPlan::from_parts(
+        portable,
+        native.map(|facts| culprit_portable_roster::AnyNativePlan::Mssql(Box::new(facts))),
+    )
 }
 
 use super::EngineFact;
@@ -188,37 +221,26 @@ pub(crate) trait MssqlHostFact {
         &self,
         source: &CollectionDescription,
     ) -> Option<(FocusedRequestMembership, &ActivityObservation)>;
-    fn as_cluster_health(&self) -> Option<&crate::operations::ClusterHealth>;
-    fn as_multixact(&self) -> Option<&crate::operations::FreezeAge>;
-    fn as_file_health(&self) -> Option<&crate::operations::SqliteFileHealth>;
+    fn as_cluster_health(&self) -> Option<&culprit_mysql_knowledge::galera::ClusterHealth>;
+    fn as_multixact(&self) -> Option<&culprit_postgres_knowledge::maintenance::FreezeAge>;
+    fn as_file_health(&self) -> Option<&culprit_sqlite_knowledge::file::SqliteFileHealth>;
     fn is_valid_sample(&self) -> bool;
     fn matches_sample_key(&self, key: &str) -> bool;
     fn matches_sample_source(&self, source: &str) -> bool;
-    fn redact_sample(&mut self, profile: &crate::Profile);
     fn definition_fields(&self, prefix: &str) -> Vec<DefinitionReference<'_>>;
     fn jobs_from_source(
         &self,
         source: &CollectionDescription,
         observations: Vec<crate::Observation>,
         read_complete: bool,
-    ) -> crate::Result<Self>
+    ) -> culprit_model::error::Result<Self>
     where
         Self: Sized;
     fn is_valid_jobs_read(&self) -> bool;
     fn jobs_context(&self) -> Option<&NativeReadContext>;
     fn maintenance_progress(&self) -> Option<&MaintenanceProgressSnapshot>;
     fn maintenance_progress_mut(&mut self) -> Option<&mut MaintenanceProgressSnapshot>;
-    fn singleton_envelope(&self) -> Option<(&str, crate::MeasurementScope)>;
-    fn withdraw_for_sharing(&mut self) -> crate::redact::FactShareDisposition;
-    fn redact_for_sharing(
-        &mut self,
-        grammar: &crate::dialect::GrammarProfile,
-        obs_source: &mut crate::SourceId,
-        sources: &mut crate::redact::SourceLabels<'_, '_>,
-        lookup: &culprit_model::StampLookup<'_>,
-    ) -> crate::redact::FactShareDisposition;
-    fn is_withheld_replication_fact(&self) -> bool;
-    fn redact_replication_for_sharing(&mut self, lookup: &culprit_model::StampLookup<'_>) -> crate::Result<()>;
+    fn singleton_envelope(&self) -> Option<(&str, culprit_model::MeasurementScope)>;
     fn fits_current_request_work_source(&self, source: &CollectionDescription) -> bool;
     fn matches_current_request_work_snapshot(
         &self,
@@ -233,9 +255,6 @@ pub(crate) trait MssqlHostFact {
         _context: &NativeReadContext,
         _result: &FocusedRequestResult,
     ) -> bool;
-    fn redact_maintenance_statement(&mut self, _redact_fn: &dyn Fn(&mut NativeIdentity));
-    fn visit_sensitive(&self, visit: &mut dyn FnMut(culprit_model::SensitiveKind, &str));
-    fn visit_replication_sensitive(&self, visit: &mut dyn FnMut(culprit_model::SensitiveKind, &str));
 }
 
 impl MssqlHostFact for MssqlFact {
@@ -259,15 +278,15 @@ impl MssqlHostFact for MssqlFact {
         }
     }
 
-    fn as_cluster_health(&self) -> Option<&crate::operations::ClusterHealth> {
+    fn as_cluster_health(&self) -> Option<&culprit_mysql_knowledge::galera::ClusterHealth> {
         None
     }
 
-    fn as_multixact(&self) -> Option<&crate::operations::FreezeAge> {
+    fn as_multixact(&self) -> Option<&culprit_postgres_knowledge::maintenance::FreezeAge> {
         None
     }
 
-    fn as_file_health(&self) -> Option<&crate::operations::SqliteFileHealth> {
+    fn as_file_health(&self) -> Option<&culprit_sqlite_knowledge::file::SqliteFileHealth> {
         None
     }
 
@@ -287,16 +306,8 @@ impl MssqlHostFact for MssqlFact {
 
     fn matches_sample_source(&self, source: &str) -> bool {
         match self {
-            Self::ReadableSecondaryRecovery(_) => source == crate::source_id::READABLE_SECONDARY_RECOVERY,
+            Self::ReadableSecondaryRecovery(_) => source == culprit_protocol::READABLE_SECONDARY_RECOVERY_SOURCE,
             _ => self.matches_native_sample_source(source),
-        }
-    }
-
-    fn redact_sample(&mut self, profile: &crate::Profile) {
-        let grammar = profile.grammar();
-        match self {
-            Self::ReadableSecondaryRecovery(point) => point.redact_for_grammar(grammar),
-            _ => self.redact_native_sample(grammar),
         }
     }
 
@@ -493,7 +504,7 @@ impl MssqlHostFact for MssqlFact {
         source: &CollectionDescription,
         observations: Vec<crate::Observation>,
         read_complete: bool,
-    ) -> crate::Result<Self> {
+    ) -> culprit_model::error::Result<Self> {
         match self {
             Self::MssqlAgentJobsScope { .. } => {
                 let snapshot = MssqlAgentJobsSnapshot::from_source(source, observations)?;
@@ -528,10 +539,11 @@ impl MssqlHostFact for MssqlFact {
         None
     }
 
-    fn singleton_envelope(&self) -> Option<(&str, crate::MeasurementScope)> {
-        use crate::{MeasurementScope, source_id};
+    fn singleton_envelope(&self) -> Option<(&str, culprit_model::MeasurementScope)> {
+        use crate::source_id;
+        use culprit_model::MeasurementScope;
         match self {
-            Self::IndexedViews(_) => Some((source_id::INDEXES, MeasurementScope::Database)),
+            Self::IndexedViews(_) => Some((culprit_model::coverage::sources::INDEXES, MeasurementScope::Database)),
             Self::ManagedInstanceResources(_) => {
                 Some((MSSQL_MANAGED_INSTANCE_RESOURCES_SOURCE, MeasurementScope::Server))
             }
@@ -552,31 +564,11 @@ impl MssqlHostFact for MssqlFact {
             Self::CompilerAdmission(_) => Some((source_id::COMPILATION_GATEWAYS, MeasurementScope::Server)),
             Self::DatabasePerformanceCounters(_) => Some((source_id::PERFORMANCE_COUNTERS, MeasurementScope::Database)),
             Self::RuntimeFragments(_) => Some((source_id::QUERY_STORE, MeasurementScope::Database)),
-            Self::QueryWaitFragments(_) => Some((source_id::QUERY_WAITS, MeasurementScope::Database)),
+            Self::QueryWaitFragments(_) => {
+                Some((culprit_model::coverage::sources::QUERY_WAITS, MeasurementScope::Database))
+            }
             _ => None,
         }
-    }
-
-    fn withdraw_for_sharing(&mut self) -> crate::redact::FactShareDisposition {
-        crate::redact::mssql::snapshot::withdraw_for_sharing(self)
-    }
-
-    fn redact_for_sharing(
-        &mut self,
-        grammar: &crate::dialect::GrammarProfile,
-        obs_source: &mut crate::SourceId,
-        sources: &mut crate::redact::SourceLabels<'_, '_>,
-        lookup: &culprit_model::StampLookup<'_>,
-    ) -> crate::redact::FactShareDisposition {
-        crate::redact::mssql::snapshot::redact_for_sharing(self, grammar, obs_source, sources, lookup)
-    }
-
-    fn is_withheld_replication_fact(&self) -> bool {
-        crate::redact::mssql::replication::is_withheld_fact(self)
-    }
-
-    fn redact_replication_for_sharing(&mut self, lookup: &culprit_model::StampLookup<'_>) -> crate::Result<()> {
-        crate::redact::mssql::replication::redact_fact(self, lookup)
     }
 
     fn fits_current_request_work_source(&self, source: &CollectionDescription) -> bool {
@@ -615,72 +607,10 @@ impl MssqlHostFact for MssqlFact {
     ) -> bool {
         false
     }
-
-    fn redact_maintenance_statement(&mut self, _redact_fn: &dyn Fn(&mut NativeIdentity)) {}
-
-    fn visit_sensitive(&self, visit: &mut dyn FnMut(culprit_model::SensitiveKind, &str)) {
-        use crate::redact::visit::{visit_native_qualifiers, visit_partition, visit_read_context, visit_target};
-        use culprit_model::SensitiveKind;
-        use culprit_mssql::redact as mssql_redact;
-        match self {
-            Self::MemoryFailures(evidence) => mssql_redact::visit_memory_failures(evidence, visit),
-            Self::CachedRuntime(read) => {
-                visit_target(&read.description.target, visit);
-                visit_partition(&read.description.partition, visit);
-                visit(SensitiveKind::SourceName, &read.description.source);
-                if let Some(header) = read.description.observation.snapshot() {
-                    for source in &header.sources {
-                        visit(SensitiveKind::SourceName, &source.source);
-                    }
-                }
-                for row in &read.observations {
-                    crate::redact::visit::visit_observation(row, visit);
-                    if let crate::ObservationBody::Engine(EngineFact::Mssql(Self::MssqlCachedRuntime(runtime))) =
-                        &row.body
-                        && let crate::ResetMarker::Generation(generation) = &runtime.reset
-                    {
-                        visit(SensitiveKind::ResetGeneration, generation);
-                    }
-                }
-            }
-            Self::ExtendedEvents(evidence) => mssql_redact::visit_extended_events(evidence, visit),
-            Self::CompilerAdmission(evidence) => {
-                if let Some(context) = &evidence.context {
-                    visit_read_context(context, visit);
-                }
-            }
-            Self::QueryCompilation(read) => {
-                if let Some(context) = &read.context {
-                    visit_read_context(context, visit);
-                }
-            }
-            Self::PageWaits(evidence) => {
-                for observation in &evidence.observations {
-                    if let Some(target) = &observation.target {
-                        mssql_redact::visit_page_target(target, visit);
-                    }
-                    if let Some(PageIndexOperations::Observed { object: Some(object), .. }) =
-                        &observation.index_operations
-                    {
-                        visit_native_qualifiers(object, visit);
-                    }
-                }
-            }
-            _ => {}
-        }
-    }
-
-    fn visit_replication_sensitive(&self, visit: &mut dyn FnMut(culprit_model::SensitiveKind, &str)) {
-        match self {
-            Self::AvailabilityGroup(sample) => culprit_mssql::redact::visit_availability_replica(sample, visit),
-            Self::GeoLink(sample) => culprit_mssql::redact::visit_geo_link(sample, visit),
-            _ => {}
-        }
-    }
 }
 
-impl From<crate::telemetry::MssqlQuestion> for EngineFact {
-    fn from(question: crate::telemetry::MssqlQuestion) -> Self {
+impl From<culprit_mssql_portable::capture::MssqlQuestion> for EngineFact {
+    fn from(question: culprit_mssql_portable::capture::MssqlQuestion) -> Self {
         MssqlFact::SourceQuestion(question).into()
     }
 }
@@ -707,7 +637,10 @@ impl crate::ObservationBody {
         Some(point)
     }
 
-    pub(crate) fn retaining_task_request(&self, owner: &crate::EngineId) -> Option<(&ActivityKey, &NativeIdentity)> {
+    pub(crate) fn retaining_task_request(
+        &self,
+        owner: &culprit_model::EngineId,
+    ) -> Option<(&ActivityKey, &NativeIdentity)> {
         use culprit_mssql::operations::task_incidents::{RetainedTaskAllocation, TaskRequest};
 
         let task = self.task_allocation()?;
@@ -768,7 +701,7 @@ pub fn bind_catalog_change(change: culprit_mssql::catalog::changes::CatalogChang
 /// Bind an independently settled request point. Reader connection identity carries no cross-poll cache authority.
 pub fn bind_progress(
     read: culprit_mssql::request_work::progress::MssqlProgress,
-) -> crate::Result<crate::QueryProgress> {
+) -> culprit_model::error::Result<crate::QueryProgress> {
     use culprit_mssql::request_work::progress::CommandCompletion;
     let mut progress = crate::QueryProgress::unobserved(&read.session, culprit_mssql::ID, read.taken_at);
     progress.running = read.running;
@@ -793,7 +726,7 @@ pub fn bind_progress(
 
 pub fn bind_query_compilation(
     point: culprit_mssql::query_store::compilation::MssqlQueryCompilation,
-) -> crate::Result<crate::Observation> {
+) -> culprit_model::error::Result<crate::Observation> {
     Ok(bind_keyed_compilation(culprit_mssql::query_store::compilation::capture::CompilationPoint::new(point)?))
 }
 

@@ -1,9 +1,28 @@
 use super::*;
-use culprit_core::evidence::test_support::DiagnosticOriginalCase as Case;
-use culprit_core::evidence::test_support::diagnostic_original_evidence;
+use crate::capture_fixtures::diagnostic_originals::DiagnosticOriginalCase as Case;
+use crate::capture_fixtures::diagnostic_originals::diagnostic_original_evidence;
 use culprit_evidence::delivery::contract::Contract;
 use culprit_evidence::delivery::recovery::RecoveryRead;
+use culprit_model::{
+    CaptureIdentity, CaptureRevision,
+    coverage::StateSourceCoverage,
+    identity::NativeIdentity,
+    native_counters::{CounterUnit, NativeCounterSample, NativeCounterSet},
+    plan::{DefinitionPayload, digest},
+    time::SourceContinuity,
+};
+use culprit_postgres_knowledge::timescale::jobs::evidence::{
+    TimescaleMaterialization, TimescaleMaterializationObjective,
+};
+use culprit_protocol::{
+    CollectionTarget, DiagnosticAnalysisStatus, DiagnosticCaptureRef, DiagnosticEvidenceRef, DiagnosticLifecycle,
+    SourcePartition,
+};
 use culprit_read::cancellation::CollectionCancellation;
+use culprit_yugabyte_knowledge::{
+    evidence::{YB_TERMINATED_QUERIES_SOURCE, YsqlTerminationObservation, ysql_operational_source},
+    storage_wait::YsqlStorageWaitEvidence,
+};
 
 fn original_capture(id: &str) -> CaptureIdentity {
     CaptureIdentity {
@@ -604,9 +623,9 @@ mod replication;
 fn ysql_termination_replays_as_one_historical_observation_without_contacting_a_node() {
     let node = "0123456789abcdef0123456789abcdef";
     let ended = "2020-01-01T11:59:59Z";
-    let reason = culprit_core::TerminationReason::TempFileLimit;
+    let reason = culprit_yugabyte_portable::reports::TerminationReason::TempFileLimit;
     let source = ysql_source(node, YB_TERMINATED_QUERIES_SOURCE);
-    let row_for = |emitter: &str, reason: culprit_core::TerminationReason| {
+    let row_for = |emitter: &str, reason: culprit_yugabyte_portable::reports::TerminationReason| {
         let point = YsqlTerminationObservation {
             node: node.into(),
             database_oid: 16384,
@@ -621,11 +640,15 @@ fn ysql_termination_replays_as_one_historical_observation_without_contacting_a_n
             YB_TERMINATED_QUERIES_SOURCE,
             point.key().unwrap(),
             culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Yugabyte(
-                culprit_core::facts::YugabyteFact::Termination(Box::new(point)),
+                culprit_yugabyte_knowledge::evidence::YugabyteFact::Termination(Box::new(point)),
             )),
         ))
     };
-    for reason in [reason, culprit_core::TerminationReason::Sigkill, culprit_core::TerminationReason::Sigsegv] {
+    for reason in [
+        reason,
+        culprit_yugabyte_portable::reports::TerminationReason::Sigkill,
+        culprit_yugabyte_portable::reports::TerminationReason::Sigsegv,
+    ] {
         let rows = [row_for(node, reason)];
         let update = observe(&source, &rows, None, "ysql-retained");
         assert_eq!(update.revisions.len(), 1);
@@ -639,7 +662,9 @@ fn ysql_termination_replays_as_one_historical_observation_without_contacting_a_n
         let repeat = observe(&later, &rows, Some(&update.checkpoint), "ysql-replay");
         assert_eq!(repeat.revisions[0].episode.id, episode.id);
     }
-    for record in [row_for("different", reason), row_for(node, culprit_core::TerminationReason::Other)] {
+    for record in
+        [row_for("different", reason), row_for(node, culprit_yugabyte_portable::reports::TerminationReason::Other)]
+    {
         assert!(observe(&source, &[record], None, "ysql-quiet").revisions.is_empty());
     }
 }
@@ -647,7 +672,7 @@ fn ysql_termination_replays_as_one_historical_observation_without_contacting_a_n
 fn ysql_source(node: &str, input: &str) -> CollectionDescription {
     CollectionDescription {
         target: culprit_model::DatabaseIdentity::server(
-            culprit_core::engine_ids::YUGABYTE,
+            culprit_portable_roster::engine_ids::YUGABYTE,
             "app",
             "route.invalid",
             5433,
@@ -725,7 +750,7 @@ mod thread_pool;
 
 #[test]
 fn repeated_ysql_storage_waits_keep_one_request_episode_and_source_verified_conflict_evidence() {
-    let (source, rows) = culprit_core::evidence::test_support::ysql_storage_wait_evidence();
+    let (source, rows) = crate::capture_fixtures::diagnostic_originals::ysql_storage_wait_evidence();
     let [TelemetryRecord::Operational(row)] = rows.as_slice() else { panic!() };
     let evidence = YsqlStorageWaitEvidence::from_original(&source, row).unwrap();
     let first = observe(&source, &rows, None, "ysql-storage");
@@ -770,8 +795,8 @@ fn repeated_ysql_storage_waits_keep_one_request_episode_and_source_verified_conf
 
 #[test]
 fn materialization_recovers_only_when_the_same_monitored_view_meets_its_deadline() {
-    use culprit_core::evidence::test_support::JobsCase;
-    use culprit_core::evidence::test_support::jobs_evidence;
+    use crate::capture_fixtures::jobs::JobsCase;
+    use crate::capture_fixtures::jobs::jobs_evidence;
     let sample = |second: u32, boundary: &str, mat_id: u32, minutes: u32| {
         let (mut source, mut rows) = jobs_evidence(JobsCase::AggregateConfiguration);
         let SourceObservation::Snapshot {

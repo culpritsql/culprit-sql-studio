@@ -16,7 +16,7 @@ pub fn cluster_health_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
         id: CheckId::parse("cluster-health").expect("declared check ID"),
         title: t!("check.cluster_health.info.title"),
         category: Category::Configuration,
-        engines: vec![crate::engine_ids::MYSQL],
+        engines: vec![culprit_portable_roster::engine_ids::MYSQL],
         requires: vec![],
         description: t!("check.cluster_health.info.description"),
     })
@@ -33,18 +33,19 @@ pub(crate) fn bind(source: crate::ResolvedSnapshot<'_>, base: &SnapshotBase) -> 
     ClusterHealthDiagnosis::bind(Contributed::new(crate::analysis::portable::scan_origin(source, base), health))
 }
 
-fn run(source: crate::ResolvedSnapshot<'_>, scan: &Scan<'_>) -> crate::Result<Vec<Finding>> {
+fn run(source: crate::ResolvedSnapshot<'_>, scan: &Scan<'_>) -> culprit_model::error::Result<Vec<Finding>> {
     crate::analysis::checks::findings_from_diagnosis(source, scan, &bind(source, scan.base()))
 }
 
 #[cfg(test)]
 mod tests {
     use super::ClusterHealthCheck;
-    use crate::{analysis::checks::test_kit_run, operations::ClusterHealth};
+    use crate::analysis::checks::test_kit_run;
+    use culprit_mysql_knowledge::galera::ClusterHealth;
 
     #[test]
     fn cluster_health_checks_only_observed_unavailability_or_material_flow_control() {
-        let mut snapshot = crate::analysis::waits::snapshot_with(crate::engine_ids::MYSQL);
+        let mut snapshot = crate::analysis::waits::snapshot_with(culprit_portable_roster::engine_ids::MYSQL);
         assert!(test_kit_run(&ClusterHealthCheck, &snapshot).is_empty());
         for (ready, paused, expected) in [(None, 0.0, false), (Some(true), 0.1, true), (Some(false), 0.0, true)] {
             crate::facts::mysql::set_cluster_health(

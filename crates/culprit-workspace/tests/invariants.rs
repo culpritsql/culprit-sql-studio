@@ -2,8 +2,9 @@
 //! the rule itself (a finding on statements that stopped gives no SQL to create anything, a verify names a number a
 //! later scan can show, …). A new rule adds a test here that iterates over [`demo_reports`].
 
-use culprit_core::engine_ids;
-use culprit_core::{CheckEngines, EngineAccess, Report, ResolvedSnapshot};
+use culprit_core::{CheckEngines, Report, ResolvedSnapshot};
+use culprit_model::engine_access::EngineAccess;
+use culprit_portable_roster::engine_ids;
 use culprit_workspace::resolve_report;
 
 /// Every demo fixture's report, by name, as `culprit_workspace::reading` opens it (the same files as the golden test).
@@ -42,7 +43,7 @@ fn every_demo_finding_explains_how_to_verify_its_advice() {
 /// must itself name its replacement, and no cycle or invocation-only trace counts as an explanation.
 #[test]
 fn removed_findings_have_a_trace_to_a_retained_cause() {
-    use culprit_core::{CheckStatus, RefinementOutcome};
+    use culprit_model::{check_evidence::CheckStatus, refinement::RefinementOutcome};
     use std::collections::{BTreeMap, BTreeSet};
     fn reaches_retained(
         id: &str,
@@ -93,7 +94,11 @@ fn removed_findings_have_a_trace_to_a_retained_cause() {
                 continue;
             }
             for finding in check
-                .run_in(&report.snapshot, culprit_core::EngineAccess::admitted(admitted.engine()), engines.plans())
+                .run_in(
+                    &report.snapshot,
+                    culprit_model::engine_access::EngineAccess::admitted(admitted.engine()),
+                    engines.plans(),
+                )
                 .unwrap()
             {
                 if retained.contains(finding.id.as_str()) {
@@ -179,7 +184,7 @@ fn browser_demo_outputs_match_current_analysis() {
             activity_seen += 1;
             assert_browser_json(
                 &waits["reports"][connection],
-                &browser_value(&admitted, &culprit_workspace::explain_waits_in(admitted.snapshot())),
+                &browser_value(&admitted, &admitted.snapshot().waits()),
                 &context,
             );
         }
@@ -240,7 +245,7 @@ fn no_stopped_finding_promises_a_fix_when_only_its_table_grows() {
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
             let admitted = resolve_report(&report, &roster).unwrap();
-            let code = culprit_workspace::agent_brief_in(&admitted, f).unwrap();
+            let code = culprit_core::analysis::agent_brief_in(&admitted, f).unwrap();
             assert!(
                 !brief_section(&code, "What to do in the codebase").contains("After any change is live"),
                 "{name} {}: {code}",
@@ -287,7 +292,7 @@ fn briefs_keep_lock_holders_as_the_fix_when_their_sql_only_diagnoses_waits() {
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
             let admitted = resolve_report(&report, &roster).unwrap();
-            let brief = culprit_workspace::agent_brief_in(&admitted, &diagnostic).unwrap();
+            let brief = culprit_core::analysis::agent_brief_in(&admitted, &diagnostic).unwrap();
             let code = brief_section(&brief, "What to do in the codebase");
             assert!(code.contains("Capture the native lock resource"), "{name} {}: {code}", f.id);
             assert!(code.contains("Keep investigating the waiting query's own work"), "{name} {}: {code}", f.id);
@@ -350,7 +355,7 @@ fn no_caveat_repeats_the_summary_or_the_fix() {
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
             let admitted = resolve_report(&report, &roster).unwrap();
-            let brief = culprit_workspace::agent_brief_in(&admitted, f).unwrap();
+            let brief = culprit_core::analysis::agent_brief_in(&admitted, f).unwrap();
             let said: std::collections::HashSet<String> = ["What's happening", "Suggested fix"]
                 .iter()
                 .flat_map(|h| brief_section(&brief, h).lines().filter(|l| !l.starts_with("```")))
@@ -408,7 +413,7 @@ fn an_event_session_is_one_session_created_once_and_stopped() {
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
             let admitted = resolve_report(&report, &roster).unwrap();
-            let brief = culprit_workspace::agent_brief_in(&admitted, f).unwrap();
+            let brief = culprit_core::analysis::agent_brief_in(&admitted, f).unwrap();
             if sql.contains("CREATE EVENT SESSION") {
                 assert!(brief.contains("remove it with the DROP"), "{name} {}: the brief says how to stop it", f.id);
             }
@@ -475,7 +480,7 @@ fn briefs_point_at_tables_not_indexes_and_at_every_table_of_the_finding() {
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
             let admitted = resolve_report(&report, &roster).unwrap();
-            let brief = culprit_workspace::agent_brief_in(&admitted, f).unwrap();
+            let brief = culprit_core::analysis::agent_brief_in(&admitted, f).unwrap();
             let code = brief_section(&brief, "What to do in the codebase");
             // The application reads and writes tables; an index is the database's.
             assert!(!code.contains("writes the index"), "{name} {}: {code}", f.id);
@@ -576,7 +581,7 @@ fn verify_of_statements_that_stopped_is_nothing_to_check() {
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
             let admitted = resolve_report(&report, &roster).unwrap();
-            let brief = culprit_workspace::agent_brief_in(&admitted, f).unwrap();
+            let brief = culprit_core::analysis::agent_brief_in(&admitted, f).unwrap();
             assert_eq!(brief.to_lowercase().matches("nothing to check").count(), 1, "{name} {}:\n{brief}", f.id);
         }
     }
@@ -682,7 +687,7 @@ fn verify_running_totals_said_once_per_brief() {
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
             let admitted = resolve_report(&report, &roster).unwrap();
-            let brief = culprit_workspace::agent_brief_in(&admitted, f).unwrap();
+            let brief = culprit_core::analysis::agent_brief_in(&admitted, f).unwrap();
             let said: usize = RUNNING_TOTALS.iter().map(|s| brief.matches(s).count()).sum();
             assert!(said <= 1, "{name} {}: the running-totals sentence {said} times:\n{brief}", f.id);
             assert!(!brief.contains("finding can stay until"), "{name} {}:\n{brief}", f.id);
@@ -709,7 +714,7 @@ fn demo_reports_quiet_for(hours: f64) -> Vec<(String, Report)> {
 }
 
 fn quiet_for(s: &mut culprit_core::SnapshotDraft, hours: f64) {
-    use culprit_core::format::{epoch_seconds, iso_from_epoch};
+    use culprit_model::format::{epoch_seconds, iso_from_epoch};
     let taken = s.taken_at.clone();
     // The optimizer's requests went quiet with the statements that made them.
     let end = s.workload.as_ref().and_then(|w| w.window_end.clone()).unwrap_or(taken.clone());
@@ -787,7 +792,7 @@ fn creates_something(sql: &str) -> bool {
 fn history_holds(name: &str, report: &Report, problems: &mut Vec<String>) {
     let end = report.snapshot.workload.as_ref().and_then(|w| w.window_end.clone());
     let end = end.unwrap_or(report.snapshot.taken_at.clone());
-    let epoch = culprit_core::format::epoch_seconds;
+    let epoch = culprit_model::format::epoch_seconds;
     for f in &report.findings {
         let mut problem = |p: String| problems.push(format!("{name} {}: {p}", f.id));
         let texts = std::iter::once(&f.summary).chain(&f.caveats).chain(f.fix.iter().map(|x| &x.summary));
@@ -805,7 +810,7 @@ fn history_holds(name: &str, report: &Report, problems: &mut Vec<String>) {
             continue;
         };
         let silence = epoch(&end).zip(epoch(last)).map(|(e, l)| (e - l) / 3600.0);
-        if !silence.is_some_and(|h| h >= culprit_core::PER_DAY_MIN_HOURS) {
+        if !silence.is_some_and(|h| h >= culprit_model::workload::PER_DAY_MIN_HOURS) {
             problem(format!("called stopped after {silence:?} hours of silence"));
         }
         if let Some(verb) = present_tense(&f.title) {
@@ -879,8 +884,8 @@ fn a_floor_is_said_as_one_and_a_scan_named_when_it_is_compared_with() {
     // explicitly; the sample's participant/object labels never establish database membership.
     let samples: serde_json::Value =
         serde_json::from_str(include_str!("../../../fixtures/deadlocks.sample.json")).unwrap();
-    let sample: culprit_core::DeadlockReport = serde_json::from_value(samples["mysql"].clone()).unwrap();
-    assert_eq!(sample.scope, Some(culprit_core::MeasurementScope::Server));
+    let sample: culprit_model::deadlock::DeadlockReport = serde_json::from_value(samples["mysql"].clone()).unwrap();
+    assert_eq!(sample.scope, Some(culprit_model::MeasurementScope::Server));
     assert!(!sample.deadlocks.is_empty());
     assert!(
         reports
@@ -888,13 +893,15 @@ fn a_floor_is_said_as_one_and_a_scan_named_when_it_is_compared_with() {
             .filter(|(_, report)| report.snapshot.server.engine == engine_ids::MYSQL)
             .all(|(_, report)| report.findings.iter().all(|finding| finding.check != "deadlocks"))
     );
-    for scope in [Some(culprit_core::MeasurementScope::Server), None, Some(culprit_core::MeasurementScope::Database)] {
-        snapshot.deadlocks = Some(culprit_core::DeadlockReport { scope, recent_only: true, ..sample.clone() });
+    for scope in [Some(culprit_model::MeasurementScope::Server), None, Some(culprit_model::MeasurementScope::Database)]
+    {
+        snapshot.deadlocks =
+            Some(culprit_model::deadlock::DeadlockReport { scope, recent_only: true, ..sample.clone() });
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         let analyzed = culprit_core::analysis::analyze_admitted(snapshot.clone(), &[], &roster, owner).unwrap();
         let deadlocks: Vec<_> = analyzed.findings.iter().filter(|finding| finding.check == "deadlocks").collect();
-        if scope == Some(culprit_core::MeasurementScope::Database) {
+        if scope == Some(culprit_model::MeasurementScope::Database) {
             assert_eq!(deadlocks.len(), 1, "the explicitly scoped word case exercises the native count floor");
             assert!(deadlocks[0].title.contains("at least once"));
             assert!(deadlocks[0].impact.label.starts_with("at least "));
@@ -907,7 +914,7 @@ fn a_floor_is_said_as_one_and_a_scan_named_when_it_is_compared_with() {
 /// Each demo read again on a server started `days` before its scan, its counters that old (`uptime_hours`), and, with
 /// `digests_too`, performance_schema's statement digests counting from that start as well.
 fn demo_reports_up_for(days: f64, digests_too: bool) -> Vec<(String, Report)> {
-    use culprit_core::format::{epoch_seconds, iso_from_epoch};
+    use culprit_model::format::{epoch_seconds, iso_from_epoch};
     demo_reports()
         .into_iter()
         .filter_map(|(name, report)| {
@@ -917,7 +924,7 @@ fn demo_reports_up_for(days: f64, digests_too: bool) -> Vec<(String, Report)> {
             s.pressure.get_or_insert_with(Default::default).uptime_hours = Some(days * 24.0);
             if digests_too
                 && let Some(w) =
-                    s.workload.as_mut().filter(|w| w.kind() == Some(culprit_core::WorkloadKind::PerformanceSchema))
+                    s.workload.as_mut().filter(|w| w.kind() == Some(culprit_model::WorkloadKind::PerformanceSchema))
             {
                 w.window_start = s.server.started_at.clone();
                 w.window_hours = Some(w.measurement_hours().map_or(days * 24.0, |hours| hours.max(days * 24.0)));
@@ -941,7 +948,7 @@ fn absence_on_counters_that_may_be_reset_waits_a_week_of_their_own() {
     let mut reset = 0;
     for (name, report) in demo_reports_up_for(30.0, false) {
         let Some(w) = report.snapshot.workload.as_ref() else { continue };
-        if w.kind() != Some(culprit_core::WorkloadKind::PerformanceSchema)
+        if w.kind() != Some(culprit_model::WorkloadKind::PerformanceSchema)
             || w.measurement_hours().is_some_and(|hours| hours >= 7.0 * 24.0)
         {
             continue;
@@ -982,7 +989,7 @@ fn absence_on_counters_that_may_be_reset_waits_a_week_of_their_own() {
             r.snapshot
                 .workload
                 .as_ref()
-                .is_some_and(|w| w.kind() == Some(culprit_core::WorkloadKind::PerformanceSchema))
+                .is_some_and(|w| w.kind() == Some(culprit_model::WorkloadKind::PerformanceSchema))
         })
         .flat_map(|(_, r)| r.findings.iter().filter(|f| f.check == "unused-index"))
         .count();
@@ -995,13 +1002,13 @@ fn absence_on_counters_that_may_be_reset_waits_a_week_of_their_own() {
 /// `factor` times their hours and a month of totals around them: a day or more of scans, which no demo fixture holds
 /// (they cover a few hours), so every statement they measured is read by them, its totals saying something else.
 fn demo_reports_with_scans_stretched(factor: f64) -> Vec<(String, Report)> {
-    use culprit_core::format::{epoch_seconds, iso_from_epoch};
+    use culprit_model::format::{epoch_seconds, iso_from_epoch};
     demo_reports()
         .into_iter()
         .filter_map(|(name, report)| {
             let mut s = report.snapshot.clone();
             let w = s.workload.as_mut().filter(|w| !w.windowed)?;
-            let t = w.timeline.as_mut().filter(|t| t.source == culprit_core::TimelineSource::Scans)?;
+            let t = w.timeline.as_mut().filter(|t| t.source == culprit_model::workload::TimelineSource::Scans)?;
             let end = epoch_seconds(&t.end)?;
             for start in t.starts.iter_mut() {
                 *start = iso_from_epoch(end - (end - epoch_seconds(start)?) * factor);
@@ -1022,13 +1029,13 @@ fn demo_reports_with_scans_stretched(factor: f64) -> Vec<(String, Report)> {
 /// rows, reads, temp files, waits): the scans hold a tenth of them, so no entry is recent and every statement the scans
 /// measured has figures over the scans and figures kept only in its totals side by side.
 fn demo_reports_with_long_totals() -> Vec<(String, Report)> {
-    use culprit_core::format::{epoch_seconds, iso_from_epoch};
+    use culprit_model::format::{epoch_seconds, iso_from_epoch};
     demo_reports()
         .into_iter()
         .filter_map(|(name, report)| {
             let mut s = report.snapshot.clone();
             let w = s.workload.as_mut().filter(|w| !w.windowed)?;
-            let t = w.timeline.as_mut().filter(|t| t.source == culprit_core::TimelineSource::Scans)?;
+            let t = w.timeline.as_mut().filter(|t| t.source == culprit_model::workload::TimelineSource::Scans)?;
             let end = epoch_seconds(&t.end)?;
             for start in t.starts.iter_mut() {
                 *start = iso_from_epoch(end - (end - epoch_seconds(start)?) * 8.0);
@@ -1173,13 +1180,13 @@ fn each_figure_says_what_it_is_over_beside_culprits_scans() {
 /// `Workload::cost_of` states, over Culprit's scans where those cover a day, and a statement that stopped never takes
 /// one of the six heavy places of one that runs. Returns how many statements it read by the scans.
 fn scans_rule_holds(name: &str, report: &Report) -> usize {
-    use culprit_core::format;
+    use culprit_model::format;
     let Some(w) = report.snapshot.workload.as_ref() else { return 0 };
     let mut read = 0;
     let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
     let admitted = resolve_report(report, &roster).unwrap();
     for f in &report.findings {
-        let brief = culprit_workspace::agent_brief_in(&admitted, f).unwrap();
+        let brief = culprit_core::analysis::agent_brief_in(&admitted, f).unwrap();
         for line in brief.lines().filter_map(|l| l.strip_prefix("Query `")) {
             let id = line.split('`').next().unwrap_or_default();
             let Some(q) = w.query(id) else { continue };
@@ -1303,7 +1310,7 @@ fn demo_reports_in_a_burst(hours: f64) -> Vec<(String, Report)> {
 }
 
 fn in_a_burst(s: &mut culprit_core::SnapshotDraft, hours: f64) {
-    use culprit_core::format::{epoch_seconds, iso_from_epoch};
+    use culprit_model::format::{epoch_seconds, iso_from_epoch};
     let taken = s.taken_at.clone();
     let Some(w) = s.workload.as_mut() else { return };
     let Some(end) = epoch_seconds(w.window_end.get_or_insert(taken)) else { return };
@@ -1342,7 +1349,7 @@ fn burst_said_as_it_came(name: &str, report: &Report, f: &culprit_core::Finding,
     assert_eq!(f.impact.time_ms_per_day, None, "{name} {}: a burst's time spread over a day", f.id);
     let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
     let admitted = resolve_report(report, &roster).unwrap();
-    let brief = culprit_workspace::agent_brief_in(&admitted, f).unwrap();
+    let brief = culprit_core::analysis::agent_brief_in(&admitted, f).unwrap();
     for q in queries {
         let Some(line) = brief.lines().find(|l| l.starts_with(&format!("Query `{}`", q.id))) else { continue };
         assert!(!line.contains(" a day"), "{name} {}: {line}", f.id);
@@ -1425,7 +1432,7 @@ fn a_finding_on_statements_that_stopped_is_low() {
             stopped += 1;
             assert_eq!(
                 f.severity,
-                culprit_core::Severity::Low,
+                culprit_model::Severity::Low,
                 "{name} {}: stopped, yet {:?}: {}",
                 f.id,
                 f.severity,
@@ -1447,7 +1454,7 @@ fn one_run_or_two_far_apart_are_said_as_what_they_took() {
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
             let admitted = resolve_report(&report, &roster).unwrap();
-            let brief = culprit_workspace::agent_brief_in(&admitted, f).unwrap();
+            let brief = culprit_core::analysis::agent_brief_in(&admitted, f).unwrap();
             for q in f.queries.iter().filter_map(|r| w.query(&r.id)).filter(|q| q.few_runs().is_some()) {
                 seen += 1;
                 let line = brief.lines().find(|l| l.starts_with(&format!("Query `{}`", q.id)));
@@ -1491,7 +1498,7 @@ fn demo_reports_without_index_requests() -> Vec<(String, Report)> {
 }
 
 /// Whether the statement's runs are as cheap as its plan is costed, or can't say: only then is a plan "cheap".
-fn cheap_as_measured(plan: &culprit_core::Plan, q: &culprit_core::QueryStat) -> bool {
+fn cheap_as_measured(plan: &culprit_portable_roster::BuiltinPlan, q: &culprit_core::QueryStat) -> bool {
     use crate::plan_view::inputs::cheap_plan_runs;
     use culprit_plans::insights::CheapPlanRuns;
     matches!(cheap_plan_runs(plan, Some(q)), CheapPlanRuns::Cheap | CheapPlanRuns::Unmeasured)
@@ -1550,7 +1557,7 @@ fn plan_rule_holds(name: &str, report: &Report) -> usize {
         let md = crate::fixture_admission::fixture_plan_file(
             plan,
             "plan",
-            culprit_core::export::ExportFormat::Markdown,
+            culprit_model::plan::export::ExportFormat::Markdown,
             &Default::default(),
             "2026-11-22 12:30 UTC",
         )
@@ -1573,7 +1580,7 @@ fn plan_rule_holds(name: &str, report: &Report) -> usize {
     let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
     let admitted = resolve_report(report, &roster).unwrap();
     for f in &report.findings {
-        let brief = culprit_workspace::agent_brief_in(&admitted, f).unwrap();
+        let brief = culprit_core::analysis::agent_brief_in(&admitted, f).unwrap();
         for r in &f.queries {
             let Some(q) = w.query(&r.id) else { continue };
             let Some(plan) = &q.plan else { continue };
@@ -1640,7 +1647,7 @@ fn a_whole_table_read_is_said_only_where_it_can_matter() {
             let view = crate::fixture_admission::admit_plan(plan);
             let workload = culprit_core::analysis::plan_runs::WorkloadPlan::open(view, snapshot, q).unwrap();
             let input = crate::plan_boundary::portable_input(plan);
-            let matters: Vec<&culprit_core::PlanNode> =
+            let matters: Vec<&culprit_model::plan::PlanNode> =
                 plan.nodes().into_iter().filter(|n| whole_read_matters_in(input, n)).collect();
             if plan.weighed()
                 && !culprit_core::analysis::plan_presentation::PlanInput::from_view(
@@ -1670,7 +1677,7 @@ fn a_whole_table_read_is_said_only_where_it_can_matter() {
                 crate::fixture_admission::fixture_plan_file(
                     plan,
                     "plan",
-                    culprit_core::export::ExportFormat::Markdown,
+                    culprit_model::plan::export::ExportFormat::Markdown,
                     &Default::default(),
                     "2026-11-22 12:30 UTC",
                 )
@@ -1688,7 +1695,7 @@ fn a_whole_table_read_is_said_only_where_it_can_matter() {
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
             let admitted = resolve_report(&report, &roster).unwrap();
-            let brief = culprit_workspace::agent_brief_in(&admitted, f).unwrap();
+            let brief = culprit_core::analysis::agent_brief_in(&admitted, f).unwrap();
             let md = culprit_workspace::export::finding_markdown_in(
                 &crate::fixture_admission::admit_report(&report),
                 f,
@@ -1730,8 +1737,8 @@ fn every_plan_index_request_is_a_finding_for_its_table_and_key() {
                 .insights
                 .iter()
                 .flat_map(|i| &i.items)
-                .any(|i| i.rule.as_str() == "missing-index-hint" && i.severity != culprit_core::Severity::Low);
-            if !weighed || q.total_time_ms / total < 0.02 || culprit_core::sql::is_session_statement(&q.text) {
+                .any(|i| i.rule.as_str() == "missing-index-hint" && i.severity != culprit_model::Severity::Low);
+            if !weighed || q.total_time_ms / total < 0.02 || culprit_model::sql::is_session_statement(&q.text) {
                 continue;
             }
             for hint in &plan.index_hints {
@@ -1769,7 +1776,7 @@ fn a_plan_note_never_promises_an_index_that_does_not_exist() {
         let s = &report.snapshot;
         for plan in s.queries().iter().filter_map(|q| q.plan.as_ref()) {
             for n in plan.nodes() {
-                let Some(note) = n.props.get(culprit_core::GUESSED_SELECTIVITY) else { continue };
+                let Some(note) = n.props.get(culprit_model::plan::GUESSED_SELECTIVITY) else { continue };
                 if !note.contains("use an index") {
                     continue;
                 }
@@ -1915,7 +1922,7 @@ fn lock_observations_keep_their_native_query_without_inventing_a_shared_holder()
             assert_eq!(finding.queries.len(), 1);
             assert_eq!(
                 Some(finding.facts.lock_wait.as_ref().unwrap().ms),
-                queries[0].observed_wait_ms(culprit_core::telemetry::WaitClass::Lock)
+                queries[0].observed_wait_ms(culprit_model::waits::WaitClass::Lock)
             );
             assert!(!finding.title.contains('%'), "{name}: {}", finding.title);
             assert_eq!(finding.impact.db_time_share, None);
@@ -2045,7 +2052,7 @@ fn stale_statistics_say_what_uses_them_and_count_changes() {
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
             let admitted = resolve_report(&report, &roster).unwrap();
-            let brief = culprit_workspace::agent_brief_in(&admitted, f).unwrap();
+            let brief = culprit_core::analysis::agent_brief_in(&admitted, f).unwrap();
             assert!(brief.contains("The fix's upkeep is optional"), "{name} {}: {brief}", f.id);
         }
     }
@@ -2107,7 +2114,7 @@ fn chatty_findings_say_what_was_counted() {
                 for q in listed(&report, f) {
                     let rows = q.rows_affected.or(q.rows).map(|r| r / q.executions.max(1.0)).unwrap_or(1.0);
                     assert_eq!(
-                        culprit_core::format::count(rows),
+                        culprit_model::format::count(rows),
                         "1",
                         "{name} {}: {} with {rows} rows a run",
                         f.id,
@@ -2144,7 +2151,7 @@ fn a_hint_names_its_index_and_a_fallback_in_the_code_is_briefed_as_one() {
                     culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine))
                         .unwrap();
                 let admitted = resolve_report(&report, &roster).unwrap();
-                let brief = culprit_workspace::agent_brief_in(&admitted, f).unwrap();
+                let brief = culprit_core::analysis::agent_brief_in(&admitted, f).unwrap();
                 assert!(
                     !brief.contains("The fix is upkeep of the database, not a change to the application's code"),
                     "{name} {}: {brief}",
@@ -2232,7 +2239,7 @@ fn every_covered_plan_insight_on_a_heavy_query_has_a_report_finding() {
             }
             let Some(plan) = &q.plan else { continue };
             for insight in plan.insights.iter().flat_map(|i| &i.items) {
-                if !COVERED.contains(&insight.rule.as_str()) || insight.severity == culprit_core::Severity::Low {
+                if !COVERED.contains(&insight.rule.as_str()) || insight.severity == culprit_model::Severity::Low {
                     continue;
                 }
                 seen += 1;
@@ -2270,7 +2277,7 @@ fn no_surface_contains_nan_inf_or_broken_placeholders() {
                 assert!(m.value.is_finite(), "{name} {} metric {}: non-finite value", f.id, m.label);
             }
             check_text(&f.id, &finding_text(&report, f));
-            let brief = culprit_workspace::agent_brief_in(&admitted, f).unwrap();
+            let brief = culprit_core::analysis::agent_brief_in(&admitted, f).unwrap();
             check_text(&format!("brief:{}", f.id), &brief);
         }
         let advice_json = serde_json::to_string(&culprit_workspace::index_advice_in(&admitted).unwrap()).unwrap();
@@ -2362,8 +2369,12 @@ fn applying_recommended_index_or_drop_resolves_the_finding() {
                     opclasses: None,
                     counters_since: None,
                     filter_facts: None,
-                    docdb: (after.server.engine == engine_ids::YUGABYTE)
-                        .then_some(culprit_core::signals::DocdbIndex { hash_columns: Vec::new(), tablets: None }),
+                    docdb: (after.server.engine == engine_ids::YUGABYTE).then_some(
+                        culprit_yugabyte_knowledge::catalog_scan::DocdbIndex {
+                            hash_columns: Vec::new(),
+                            tablets: None,
+                        },
+                    ),
                 });
                 let roster =
                     culprit_portable_roster::builtin_subset(std::slice::from_ref(&after.server.engine)).unwrap();
@@ -2452,7 +2463,7 @@ fn adversarial_and_nan_mutated_snapshots_never_panic_or_emit_nan() {
         let _ = culprit_core::analysis::digest_in(&analyzed, Some(&report), 100, 10, access, plans).unwrap();
         let _ = culprit_workspace::dashboard_report_in(&admitted).unwrap();
         for f in &analyzed.findings {
-            let brief = culprit_workspace::agent_brief_in(&admitted, f).unwrap();
+            let brief = culprit_core::analysis::agent_brief_in(&admitted, f).unwrap();
             assert!(!brief.contains("NaN") && !brief.contains("inf%"), "{name} {}: {brief}", f.id);
         }
         let sql_input = ResolvedSnapshot::open(&s, &roster, owner).unwrap();

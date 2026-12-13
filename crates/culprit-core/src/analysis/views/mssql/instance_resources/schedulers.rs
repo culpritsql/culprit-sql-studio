@@ -1,6 +1,10 @@
 //! Bind per-scheduler observation rows to the owner's pure scheduler interpreter.
+
+use culprit_mssql::resources::schedulers::{MAX_MSSQL_SCHEDULERS, scheduler_candidate};
+
 use crate::{SnapshotDraft as Snapshot, telemetry::*};
 use culprit_model::{Result, locate_error};
+use culprit_model::{coverage::StateSourceCoverage, error_detail::CollectionStop};
 use culprit_mssql::resources::instance::report::{SchedulerReport, schedulers as owner};
 
 pub(super) fn explain_source(
@@ -20,7 +24,10 @@ pub(super) fn explain_source(
         || observations.len() > coverage.records as usize
         || read_complete && observations.len() != coverage.records as usize
         || !observations.is_empty()
-            && !matches!(coverage.state, crate::SourceState::Collected | crate::SourceState::Partial)
+            && !matches!(
+                coverage.state,
+                culprit_model::coverage::SourceState::Collected | culprit_model::coverage::SourceState::Partial
+            )
     {
         return Err(locate_error!(CollectionStop::InvalidPage.error()));
     }
@@ -53,7 +60,7 @@ pub(super) fn explain_snapshot(snapshot: &Snapshot) -> Result<Option<SchedulerRe
     if samples.is_empty() && source.is_none() {
         return Ok(None);
     }
-    if snapshot.server.engine != crate::engine_ids::MSSQL {
+    if snapshot.server.engine != culprit_portable_roster::engine_ids::MSSQL {
         return Err(locate_error!(CollectionStop::InvalidPage.error()));
     }
     owner::explain_snapshot_samples(&samples, source).map(Some)

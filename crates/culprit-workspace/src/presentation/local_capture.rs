@@ -1,14 +1,14 @@
 //! Public projections of authenticated local captures. Tool transports keep their own authorization and limits.
 use super::{mask::IdentityMasker, query_history::Fragment};
 use crate::{LocalCapturedAnalysis, LocalSnapshotAnalysis, LocalSnapshotReport};
-use culprit_core::{
-    Result,
-    telemetry::{
-        ActivityObservation, CollectionDescription, DefinitionPayload, DeliveryProblem, FocusSourceState,
-        FocusedRequestBinding, digest,
-    },
-};
+use culprit_core::telemetry::{ActivityObservation, CollectionDescription, FocusSourceState};
 use culprit_model::{SensitiveKind, disclosure::SqlDisclosure};
+use culprit_model::{
+    error::Result,
+    error_detail::DeliveryProblem,
+    identity::FocusedRequestBinding,
+    plan::{DefinitionPayload, digest},
+};
 use serde_json::{Value, json};
 
 use super::statement::statement_json;
@@ -39,9 +39,9 @@ pub fn public_json_with(
 
 pub(super) fn requires_query_grant(policy: Option<SqlDisclosure>) -> Result<()> {
     if policy.is_some_and(|policy| !policy.allows_original()) {
-        return Err(culprit_core::Error::new(
-            culprit_core::ErrorCode::PermissionDenied,
-            culprit_core::message!("engine.agent.capture_requires_query"),
+        return Err(culprit_model::error::Error::new(
+            culprit_model::error::ErrorCode::PermissionDenied,
+            culprit_model::message!("engine.agent.capture_requires_query"),
         ));
     }
     Ok(())
@@ -181,7 +181,7 @@ pub fn participant_for(
     row: &ActivityObservation,
     observed_at: &str,
     qualified_statement: Option<&DefinitionPayload>,
-    engine: &culprit_core::EngineId,
+    engine: &culprit_model::EngineId,
 ) -> Value {
     participant_for_with(row, observed_at, qualified_statement, engine, None, &IdentityMasker::unstamped())
 }
@@ -190,7 +190,7 @@ pub(crate) fn participant_for_with(
     row: &ActivityObservation,
     observed_at: &str,
     qualified_statement: Option<&DefinitionPayload>,
-    engine: &culprit_core::EngineId,
+    engine: &culprit_model::EngineId,
     policy: Option<SqlDisclosure>,
     masker: &IdentityMasker<'_>,
 ) -> Value {
@@ -284,9 +284,9 @@ pub fn single_source_fact<'a>(
 pub fn summary(
     title: &str,
     text: &str,
-    state: Option<culprit_core::SourceState>,
+    state: Option<culprit_model::coverage::SourceState>,
     reason: &Option<String>,
-    limitations: &[String],
+    limitations: &[impl serde::Serialize],
     available: usize,
     entries: Vec<Value>,
 ) -> Value {

@@ -1,8 +1,7 @@
-use culprit_core::{
-    ConnectionSpec, Result,
-    telemetry::{CollectionRequest, CollectionStop, ReadWorkMetrics, SourceShutdown},
-};
+use culprit_core::telemetry::{CollectionRequest, ReadWorkMetrics};
+use culprit_model::{error::Result, error_detail::CollectionStop};
 use culprit_mysql_provider::native_test_support::CancellationWitness;
+use culprit_protocol::{SourceShutdown, connection::ConnectionSpec};
 
 pub(crate) fn cancellation_receipt(witness: CancellationWitness) -> serde_json::Value {
     serde_json::json!({
@@ -23,8 +22,11 @@ pub(crate) async fn strict_refusal(
 ) -> Result<ReadWorkMetrics> {
     let mut request = request.clone();
     request.budget.max_queries = limit;
-    let provider = crate::registry::registration(culprit_core::engine_ids::MYSQL)?.open(spec)?;
-    let mut source = provider.as_telemetry().ok_or_else(invalid)?.telemetry_source(&request)?;
+    let provider = crate::registry::registration(culprit_portable_roster::engine_ids::MYSQL)?.open(spec)?;
+    let mut source = provider
+        .as_telemetry()
+        .ok_or_else(invalid)?
+        .telemetry_source(culprit_core::TelemetryRequest::Ordinary(&request))?;
     let result = source.describe().await;
     let queries = source.query_count();
     let settled = source.close().await;
@@ -41,7 +43,7 @@ pub(crate) async fn strict_refusal(
     Ok(metrics)
 }
 
-fn invalid() -> culprit_core::Error {
+fn invalid() -> culprit_model::error::Error {
     CollectionStop::InvalidPage.error()
 }
 

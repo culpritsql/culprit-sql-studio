@@ -1,11 +1,10 @@
 //! An optional local-original reader is independent of native providers and warehouse adapters.
+use crate::reports::mssql::MemoryClerkReport;
 #[cfg(feature = "collector")]
 use culprit_core::LocalCaptureReadPlan;
 pub use culprit_core::{LocalCaptureAnalysisKind, LocalSnapshotReport};
-use culprit_core::{
-    MemoryClerkReport, Result, RuntimePopulationMembership, limits::OperationHandle,
-    page_server_read_report::PageServerReadReport, telemetry::CapturedOperationalRead,
-};
+use culprit_core::{page_server_read_report::PageServerReadReport, telemetry::CapturedOperationalRead};
+use culprit_model::{error::Result, limits::OperationHandle, workload::RuntimePopulationMembership};
 use std::{future::Future, pin::Pin, time::Duration};
 
 #[cfg(feature = "collector")]
@@ -91,7 +90,7 @@ impl LocalCapturedAnalysis {
 
     /// The owner recorded by the original capture. A missing identity fails closed; source acquisition metadata
     /// whose engine was never established is admitted only through [`Self::admit_in`].
-    pub fn captured_engine(&self) -> Result<culprit_core::EngineId> {
+    pub fn captured_engine(&self) -> Result<culprit_model::EngineId> {
         match self {
             Self::SourceOverhead(source) => source.captured_engine().cloned().ok_or_else(missing_owner),
             Self::Snapshot(snapshot) => Ok(snapshot.original().read().description.target.engine()),
@@ -114,7 +113,11 @@ impl LocalCapturedAnalysis {
 
     /// Admit a fresh local analysis: its owner must be admitted by `roster` and, when a route is known, equal the
     /// route's engine. Source acquisition metadata follows the one shared engine invariant.
-    pub fn admit_in(&self, roster: &culprit_core::Roster, route_engine: Option<&culprit_core::EngineId>) -> Result<()> {
+    pub fn admit_in(
+        &self,
+        roster: &culprit_model::Roster,
+        route_engine: Option<&culprit_model::EngineId>,
+    ) -> Result<()> {
         match self {
             Self::SourceOverhead(source) => source.admit_in(roster, route_engine),
             other => require_owner(&other.captured_engine()?, roster, route_engine),
@@ -123,34 +126,34 @@ impl LocalCapturedAnalysis {
 }
 
 pub(crate) fn require_owner(
-    engine: &culprit_core::EngineId,
-    roster: &culprit_core::Roster,
-    route_engine: Option<&culprit_core::EngineId>,
+    engine: &culprit_model::EngineId,
+    roster: &culprit_model::Roster,
+    route_engine: Option<&culprit_model::EngineId>,
 ) -> Result<()> {
     roster.require(engine)?;
     if route_engine.is_some_and(|route| route != engine) {
-        return Err(culprit_core::telemetry::DeliveryProblem::InvalidContract.error());
+        return Err(culprit_model::error_detail::DeliveryProblem::InvalidContract.error());
     }
     Ok(())
 }
 
-fn missing_owner() -> culprit_core::Error {
-    culprit_core::telemetry::DeliveryProblem::InvalidContract.error()
+fn missing_owner() -> culprit_model::error::Error {
+    culprit_model::error_detail::DeliveryProblem::InvalidContract.error()
 }
 
 /// Presentation of one verified catalog capture, retaining its independent client and native clocks.
 #[derive(Debug)]
 pub struct LocalCatalogAnalysis {
     kind: LocalCaptureAnalysisKind,
-    original: culprit_core::telemetry::DiagnosticCaptureRef,
+    original: culprit_protocol::DiagnosticCaptureRef,
     collected_from: String,
     collected_until: String,
     bytes_read: u64,
-    section: culprit_core::GenericSection,
+    section: culprit_model::GenericSection,
 }
 
 impl LocalCatalogAnalysis {
-    pub fn original(&self) -> &culprit_core::telemetry::DiagnosticCaptureRef {
+    pub fn original(&self) -> &culprit_protocol::DiagnosticCaptureRef {
         &self.original
     }
     pub fn collected_from(&self) -> &str {
@@ -162,7 +165,7 @@ impl LocalCatalogAnalysis {
     pub fn bytes_read(&self) -> u64 {
         self.bytes_read
     }
-    pub fn section(&self) -> &culprit_core::GenericSection {
+    pub fn section(&self) -> &culprit_model::GenericSection {
         &self.section
     }
 }
@@ -194,12 +197,12 @@ impl LocalCaptureById {
     /// The authenticated lookup must have been scoped to this exact saved generation.
     pub(crate) fn into_scan_analysis(
         self,
-        roster: &culprit_core::Roster,
+        roster: &culprit_model::Roster,
         route: &crate::connection::SavedRoute,
         expected: LocalCaptureAnalysisKind,
     ) -> Result<LocalCapturedAnalysis> {
         if self.binding != route.capture_route().into() || self.analysis.kind() != expected {
-            return Err(culprit_core::telemetry::DeliveryProblem::InvalidContract.error());
+            return Err(culprit_model::error_detail::DeliveryProblem::InvalidContract.error());
         }
         self.analysis.admit_in(roster, Some(&route.stored.engine))?;
         if let LocalCapturedAnalysis::SourceOverhead(source) = &self.analysis {
@@ -238,10 +241,10 @@ pub trait LocalCaptureReader: Send + Sync {
         Box::pin(async move {
             (scope.authority.check)()?;
             if scope.operation.is_cancelled() {
-                return Err(culprit_core::telemetry::CollectionStop::Cancelled.error());
+                return Err(culprit_model::error_detail::CollectionStop::Cancelled.error());
             }
             if scope.operation.remaining().is_zero() {
-                return Err(culprit_core::telemetry::CollectionStop::TimedOut.error());
+                return Err(culprit_model::error_detail::CollectionStop::TimedOut.error());
             }
             Ok(Vec::new())
         })
@@ -279,19 +282,20 @@ pub(crate) struct CaptureReadAuthority {
     pub(crate) id: String,
     pub(crate) generation: String,
     pub(crate) check: std::sync::Arc<dyn Fn() -> Result<()> + Send + Sync>,
-    pub(crate) roster: std::sync::Arc<culprit_core::Roster>,
-    pub(crate) engine: culprit_core::EngineId,
+    pub(crate) roster: std::sync::Arc<culprit_model::Roster>,
+    pub(crate) engine: culprit_model::EngineId,
 }
 
 /// A denied scope is distinct from an error reading an admitted original.
-pub fn capture_scope_denied(error: &culprit_core::Error) -> bool {
-    error.detail == Some(culprit_core::ErrorDetail::Outbox(culprit_core::telemetry::OutboxProblem::MissingCapture))
+pub fn capture_scope_denied(error: &culprit_model::error::Error) -> bool {
+    error.detail
+        == Some(culprit_model::error::ErrorDetail::Outbox(culprit_model::error_detail::OutboxProblem::MissingCapture))
         || error.diagnostic().and_then(|diagnostic| diagnostic.locator())
             == Some("workspace.local_capture.route_denied")
 }
 
-pub(crate) fn denied_capture_scope(name: &str) -> culprit_core::Error {
-    culprit_core::locate_error!(crate::store::connection_not_found(name), "workspace.local_capture.route_denied")
+pub(crate) fn denied_capture_scope(name: &str) -> culprit_model::error::Error {
+    culprit_model::locate_error!(crate::store::connection_not_found(name), "workspace.local_capture.route_denied")
 }
 
 /// Fresh reanalysis of canonical local originals, never deserialized from a report cache or a warehouse wrapper.
@@ -356,7 +360,7 @@ impl LocalMemoryClerks {
 #[derive(Debug)]
 pub struct LocalHyperscaleLogComponents {
     original: LocalOperationalCapture,
-    report: Box<culprit_core::HyperscaleLogComponentReport>,
+    report: Box<crate::reports::mssql::HyperscaleLogComponentReport>,
 }
 impl LocalHyperscaleLogComponents {
     pub fn original(&self) -> &LocalOperationalCapture {
@@ -365,7 +369,7 @@ impl LocalHyperscaleLogComponents {
     pub fn into_read(self) -> Box<CapturedOperationalRead> {
         self.original.into_read()
     }
-    pub fn report(&self) -> &culprit_core::HyperscaleLogComponentReport {
+    pub fn report(&self) -> &crate::reports::mssql::HyperscaleLogComponentReport {
         &self.report
     }
 }

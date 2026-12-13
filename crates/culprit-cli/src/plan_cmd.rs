@@ -5,8 +5,9 @@ use std::path::Path;
 use std::path::PathBuf;
 
 use clap::Subcommand;
-use culprit_core::{Error, Plan, Result};
+use culprit_model::error::{Error, Result};
 use culprit_plans as plans;
+use culprit_portable_roster::BuiltinPlan as Plan;
 use culprit_workspace::export::{ExportFormat, ExportOptions};
 use culprit_workspace::plan_io;
 use culprit_workspace::{ComparisonOperand, SelectedPlanComparison, Workspace};
@@ -58,7 +59,7 @@ pub async fn run(ws: &Workspace, command: PlanCommand, out: &Out) -> Result<u8> 
         }
         PlanCommand::Diff { a, b } => {
             if a == "-" && b == "-" {
-                return Err(Error::invalid(culprit_core::t!("cli.plan_cmd.one_stdin")));
+                return Err(Error::invalid(culprit_model::t!("cli.plan_cmd.one_stdin")));
             }
             let (plan_a, name_a) = load(ws, plan_roster, &a, true).await?;
             let (plan_b, name_b) = load(ws, plan_roster, &b, true).await?;
@@ -79,7 +80,7 @@ pub async fn run(ws: &Workspace, command: PlanCommand, out: &Out) -> Result<u8> 
             let file = match b {
                 Some(b) => {
                     if format == ExportFormat::Native {
-                        return Err(Error::invalid(culprit_core::t!("cli.plan_cmd.native_one")));
+                        return Err(Error::invalid(culprit_model::t!("cli.plan_cmd.native_one")));
                     }
                     let (plan_b, name_b) = load(ws, plan_roster, &b, true).await?;
                     let (name_a, name_b) = if name_a == name_b { sides() } else { (name_a, name_b) };
@@ -100,7 +101,7 @@ pub async fn run(ws: &Workspace, command: PlanCommand, out: &Out) -> Result<u8> 
 
 /// "plan A" and "plan B": two plans that would read alike by their own names.
 fn sides() -> (String, String) {
-    (culprit_core::t!("cli.plan_cmd.plan_a"), culprit_core::t!("cli.plan_cmd.plan_b"))
+    (culprit_model::t!("cli.plan_cmd.plan_a"), culprit_model::t!("cli.plan_cmd.plan_b"))
 }
 
 enum LoadedPlan {
@@ -139,7 +140,7 @@ async fn load(
     if source == "-" || path.is_file() {
         let bytes = crate::input::bytes_or_stdin(path, plans::MAX_ENCODED_PLAN_BYTES as u64)?;
         let name = if source == "-" {
-            culprit_core::t!("cli.plan_cmd.stdin")
+            culprit_model::t!("cli.plan_cmd.stdin")
         } else {
             path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| source.into())
         };
@@ -150,19 +151,22 @@ async fn load(
         [c, q] if !c.is_empty() && !q.is_empty() => (*c, *q, None),
         [c, q, p] if !c.is_empty() && !q.is_empty() && !p.is_empty() => (*c, *q, Some(*p)),
         _ => {
-            return Err(Error::not_found(culprit_core::t!("cli.plan_cmd.no_file", source = source))
-                .with_hint(culprit_core::t!("cli.plan_cmd.no_file_hint")));
+            return Err(Error::not_found(culprit_model::t!("cli.plan_cmd.no_file", source = source))
+                .with_hint(culprit_model::t!("cli.plan_cmd.no_file_hint")));
         }
     };
     let name = match plan_id {
-        Some(id) => culprit_core::t!("cli.plan_cmd.plan_name", id = id),
-        None => culprit_core::t!("cli.plan_cmd.query_name", id = query_id),
+        Some(id) => culprit_model::t!("cli.plan_cmd.plan_name", id = id),
+        None => culprit_model::t!("cli.plan_cmd.query_name", id = query_id),
     };
     if comparison {
         let selected = ws.query_plan_for_comparison(connection, query_id, plan_id).await?;
         return Ok((LoadedPlan::Selected(Box::new(selected)), name));
     }
-    let prepared = ws.query_plan_for_display(connection, query_id, plan_id).await?;
+    let prepared = ws
+        .execution()
+        .query_plan(connection, culprit_workspace::QueryPlanRequest { query_id, plan_id, report_id: None })
+        .await?;
     Ok((LoadedPlan::Prepared(Box::new(prepared)), name))
 }
 
@@ -174,8 +178,11 @@ fn fixture_plan(text: &str) -> Result<Plan> {
 
 #[cfg(test)]
 mod tests {
+    use culprit_model::error::Result;
+    use culprit_portable_roster::BuiltinPlan as Plan;
+
     use super::*;
-    use culprit_core::ErrorCode;
+    use culprit_model::error::ErrorCode;
     use std::sync::Arc;
 
     #[derive(Default)]
@@ -188,18 +195,18 @@ mod tests {
 
     #[async_trait::async_trait]
     impl culprit_core::Provider for ComparisonProvider {
-        fn engine(&self) -> culprit_core::ResolvedEngine {
-            culprit_portable_roster::builtin_roster().require(&(culprit_core::engine_ids::POSTGRES)).unwrap()
+        fn engine(&self) -> culprit_model::ResolvedEngine {
+            culprit_portable_roster::builtin_roster().require(&(culprit_portable_roster::engine_ids::POSTGRES)).unwrap()
         }
 
-        async fn probe(&self) -> Result<culprit_core::ServerInfo> {
+        async fn probe(&self) -> Result<culprit_model::ServerInfo> {
             panic!("comparison must not probe")
         }
 
         async fn acquire(
             &self,
             _: &str,
-            _: &culprit_core::SnapshotOptions,
+            _: &culprit_model::snapshot_options::SnapshotOptions,
         ) -> Result<culprit_core::SnapshotAcquisition> {
             panic!("comparison must not scan")
         }
@@ -208,11 +215,11 @@ mod tests {
             panic!("comparison must not open live view")
         }
 
-        async fn run(&self, _: &str, _: usize) -> Result<culprit_core::ResultSet> {
+        async fn run(&self, _: &str, _: usize) -> Result<culprit_model::interactive::ResultSet> {
             panic!("comparison must not run a statement")
         }
 
-        async fn explain(&self, _: &str, _: culprit_core::ExplainMode) -> Result<Plan> {
+        async fn explain(&self, _: &str, _: culprit_model::interactive::ExplainMode) -> Result<Plan> {
             self.0.explained.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             fixture_plan(r#"{"Plan":{"Node Type":"Index Scan","Relation Name":"orders","Total Cost":17}}"#)
         }
@@ -222,7 +229,7 @@ mod tests {
                 let mut retained = fixture_plan(
                     r#"{"Plan":{"Node Type":"Index Only Scan","Relation Name":"orders","Schema":"public","Total Cost":17,"Heap Fetches":5000,"Actual Rows":10000,"Actual Loops":1}}"#,
                 )?;
-                retained.facts_mut().recorded_execution = Some(culprit_core::changes::Period {
+                retained.facts_mut().recorded_execution = Some(culprit_model::changes::Period {
                     start: "2026-11-22T12:00:00Z".into(),
                     end: "2026-11-22T12:01:00Z".into(),
                 });
@@ -237,9 +244,9 @@ mod tests {
     fn comparison_workspace(directory: &Path, calls: Arc<ComparisonCalls>) -> Workspace {
         let ws = Workspace::open_in(directory, Arc::new(culprit_portable_roster::builtin_roster()))
             .with_provider(
-                culprit_core::engine_ids::POSTGRES,
+                culprit_portable_roster::engine_ids::POSTGRES,
                 culprit_workspace::ProviderRegistration::new(
-                    culprit_core::engine_ids::POSTGRES,
+                    culprit_portable_roster::engine_ids::POSTGRES,
                     Arc::new(move |_, _| {
                         Ok(Box::new(ComparisonProvider(calls.clone())) as Box<dyn culprit_core::Provider>)
                     }),
@@ -249,13 +256,14 @@ mod tests {
                 .unwrap(),
             )
             .unwrap();
-        ws.add_connection(culprit_workspace::NewConnection {
-            name: "saved".into(),
-            input: "postgres://reader@reports.invalid/demo".into(),
-            auth: Some(culprit_core::AuthKind::NONE),
-            ..Default::default()
-        })
-        .unwrap();
+        ws.connections()
+            .add(culprit_workspace::NewConnection {
+                name: "saved".into(),
+                input: "postgres://reader@reports.invalid/demo".into(),
+                auth: Some(culprit_model::AuthKind::NONE),
+                ..Default::default()
+            })
+            .unwrap();
         ws
     }
 
@@ -277,7 +285,7 @@ mod tests {
         row.plans.clear();
         let a = format!("saved:{}", row.id);
         let b = "saved:provider-query:provider-plan";
-        culprit_workspace::reports::save(&ws.connection_reports_dir("saved"), &report).unwrap();
+        culprit_workspace::reports::save(&ws.reports().directory("saved").unwrap(), &report).unwrap();
         let roster = plan_io::scope(ws.roster());
         let (before, _) = load(&ws, roster, &a, true).await.unwrap();
         let (after, _) = load(&ws, roster, b, true).await.unwrap();
@@ -387,7 +395,7 @@ mod tests {
     }
 
     /// Keep format recognition available in tests with all native decoders disabled.
-    fn without_native_codecs(roster: &culprit_core::Roster) -> plan_io::PlanScope<'_> {
+    fn without_native_codecs(roster: &culprit_model::Roster) -> plan_io::PlanScope<'_> {
         use culprit_model::plan::{CodecRegistration, PlanRegistration};
         use culprit_plans::PlanScope;
         use culprit_workspace::plan_io::{AnyNativePlan, ExtendedEventsBatch, PLAN_REGISTRATIONS};

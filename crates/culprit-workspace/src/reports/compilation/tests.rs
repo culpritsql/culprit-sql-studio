@@ -1,10 +1,16 @@
 use super::*;
-use culprit_core::engine_ids;
-use culprit_core::evidence::test_support::compilation_interval_evidence;
+use crate::capture_fixtures::compilation_intervals::compilation_interval_evidence;
 use culprit_core::{
-    BaselinePurpose, CompilationComparisonIssue, Roster, SnapshotDraft as Snapshot, SourceOutcome, SourceState,
-    telemetry::{CompilationSnapshot, NativeIdentity, TelemetryRecord},
+    SnapshotDraft as Snapshot,
+    telemetry::{CompilationSnapshot, TelemetryRecord},
 };
+use culprit_model::{
+    Roster,
+    coverage::{SourceOutcome, SourceState},
+    identity::{BaselinePurpose, NativeIdentity},
+};
+use culprit_mssql_portable::reports::compilation::CompilationComparisonIssue;
+use culprit_portable_roster::engine_ids;
 
 fn snapshot(point: usize) -> Snapshot {
     let (source, records) = compilation_interval_evidence().into_iter().nth(point).unwrap();
@@ -28,7 +34,7 @@ fn snapshot(point: usize) -> Snapshot {
         .collect();
     let source_name = source.observation.snapshot().unwrap().sources[0].source.clone();
     snapshot.sources.push(SourceOutcome {
-        source: culprit_core::coverage::SourceId::parse(&source_name).expect("a valid source identifier"),
+        source: culprit_model::SourceId::parse(&source_name).expect("a valid source identifier"),
         state: SourceState::Collected,
         reason: None,
     });
@@ -45,7 +51,10 @@ fn snapshot(point: usize) -> Snapshot {
     snapshot
 }
 
-fn comparison(snapshot: Snapshot, roster: &Roster) -> culprit_core::CompilationComparisonReport {
+fn comparison(
+    snapshot: Snapshot,
+    roster: &Roster,
+) -> culprit_mssql_portable::reports::compilation::CompilationComparisonReport {
     let owner = roster.require(&engine_ids::MSSQL).unwrap();
     culprit_core::analysis::analyze_admitted(snapshot, &[], roster, owner)
         .unwrap()
@@ -143,7 +152,7 @@ fn original_namespace_changes_stay_explicit_and_do_not_fall_back_to_endpoint_or_
     let directory = tempfile::tempdir().unwrap();
     let mut previous = snapshot(0);
     let mut context = culprit_core::facts::mssql::query_compilation(&previous).unwrap().context.clone().unwrap();
-    let culprit_core::telemetry::CollectionTarget::Database(database) = &mut context.target else { panic!() };
+    let culprit_protocol::CollectionTarget::Database(database) = &mut context.target else { panic!() };
     database.incarnation = Some("another-native-database".into());
     previous.identity = Some(database.clone());
     culprit_core::facts::mssql::query_compilation_mut(&mut previous).unwrap().context = Some(context);
@@ -184,8 +193,8 @@ fn scan_locator_order_preserves_subsecond_precision_without_supplying_native_cou
 
 #[test]
 fn scoped_replay_admits_the_original_compilation_neighbor_before_using_it() {
-    use culprit_core::evidence::test_support::ReadableSecondaryCase;
-    use culprit_core::evidence::test_support::readable_secondary_evidence;
+    use crate::capture_fixtures::readable_secondary_recovery::ReadableSecondaryCase;
+    use crate::capture_fixtures::readable_secondary_recovery::readable_secondary_evidence;
 
     let directory = tempfile::tempdir().unwrap();
     let previous = snapshot(0);

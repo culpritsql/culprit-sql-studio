@@ -1,5 +1,7 @@
 use super::*;
-use culprit_core::evidence::test_support::query_runtime_fragment_evidence;
+use crate::capture_fixtures::queries::query_runtime_fragment_evidence;
+use culprit_model::limits::OperationGuard;
+use culprit_protocol::TelemetryStream;
 #[tokio::test]
 async fn local_runtime_and_wait_views_select_the_same_original_history_without_losing_unknown_means_or_native_endpoints()
  {
@@ -31,7 +33,7 @@ async fn local_runtime_and_wait_views_select_the_same_original_history_without_l
     assert_eq!(value.report().entries[0].executions, "2");
     assert_eq!(
         value.report().entries[0].metrics[0].statistics[0].text.as_deref(),
-        Some(culprit_core::t!("view.runtime_fragments.unknown").as_str())
+        Some(culprit_model::t!("view.runtime_fragments.unknown").as_str())
     );
     assert_eq!(
         serde_json::to_value(value.report()).unwrap(),

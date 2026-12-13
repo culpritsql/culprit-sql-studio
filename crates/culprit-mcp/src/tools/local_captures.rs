@@ -1,8 +1,10 @@
 //! An explicitly installed local reader supplies fresh canonical originals; live Snapshot statistics stay separate.
+
 use super::*;
-use culprit_core::{
+use culprit_model::error::Result;
+use culprit_model::{
+    error_detail::{CollectionStop, DeliveryProblem},
     limits::OperationHandle,
-    telemetry::{CollectionStop, DeliveryProblem},
 };
 use culprit_workspace::LocalCaptureAnalysisKind;
 
@@ -18,7 +20,7 @@ pub(super) struct LocalCaptureArgs {
 }
 
 pub(super) fn definition() -> Tool {
-    culprit_core::i18n::scope("en", || {
+    culprit_model::i18n::scope("en", || {
         let mut schema = super::ToolId::LocalCapture.input_schema().as_ref().clone();
         if let Some(Value::Object(properties)) = schema.get_mut("properties") {
             properties.insert(
@@ -28,10 +30,10 @@ pub(super) fn definition() -> Tool {
         }
         Tool::new(
             super::ToolId::LocalCapture.name(),
-            format!("{}{DATA_NOTE}", culprit_core::t!("mcp.local_capture.analyze.snapshot_description")),
+            format!("{}{DATA_NOTE}", culprit_model::t!("mcp.local_capture.analyze.snapshot_description")),
             schema,
         )
-        .with_title(culprit_core::t!("mcp.local_capture.analyze.title"))
+        .with_title(culprit_model::t!("mcp.local_capture.analyze.title"))
         .with_annotations(ToolAnnotations::new().read_only(true).destructive(false).open_world(false))
     })
 }
@@ -51,7 +53,7 @@ impl CulpritMcp {
         let source = self.start_agent_read(connections, &args.connection)?;
         let policy = self.publication_sql(&source, &args.connection)?;
         culprit_workspace::presentation::local_capture::check_analysis_grant(args.analysis, policy)?;
-        let masker = source.identity_masker();
+        let masker = source.identity_masker()?;
         let resolved_observation_id = if policy.allows_original() {
             args.observation_id.clone()
         } else {
@@ -105,7 +107,7 @@ impl CulpritMcp {
         check_operation(&operation)?;
         let policy = self.publication_sql(&source, &args.connection)?;
         culprit_workspace::presentation::local_capture::check_analysis_grant(args.analysis, policy)?;
-        let masker = source.identity_masker();
+        let masker = source.identity_masker()?;
         let value = culprit_workspace::presentation::local_capture::public_json_with(analysis, policy, &masker)?;
         let value = super::response::bounded(value)?;
         check_operation(&operation)?;

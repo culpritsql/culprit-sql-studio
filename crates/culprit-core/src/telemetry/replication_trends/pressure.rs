@@ -5,12 +5,13 @@ use super::{
 };
 use crate::telemetry::valid_key;
 use crate::telemetry::{ProviderIncidentSource, exact_counter};
+use culprit_model::i18n::Message;
 use culprit_protocol::{DiagnosticEvidenceRef, NativeRecordIdentity};
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub struct ReplicationPressurePoint {
     pub reference: DiagnosticEvidenceRef,
     /// Decimal native gauge, including zero. Bytes can exceed JavaScript's safe integer range.
@@ -20,7 +21,7 @@ pub struct ReplicationPressurePoint {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub struct ReplicationPressureTrigger {
     pub gauge: ReplicationGauge,
     pub binding: NativeIdentity,
@@ -82,15 +83,11 @@ impl ReplicationPressureTrigger {
             .is_some_and(|(current, baseline)| self.gauge.observed_growth(baseline, current))
     }
 
-    pub fn title(&self) -> String {
-        let name = match self.gauge {
-            ReplicationGauge::ChannelLag => culprit_mysql_knowledge::incidents::channel_display_name(&self.subject),
-            _ => self.subject.clone(),
-        };
+    pub fn title(&self) -> Message {
         let (Ok(before), Ok(after)) = (self.baseline.value.parse(), self.confirmation.value.parse()) else {
-            return String::new();
+            return Message::paragraph(Vec::new());
         };
-        self.gauge.change(&name, before, after).render()
+        self.gauge.change(&self.subject, before, after)
     }
 }
 

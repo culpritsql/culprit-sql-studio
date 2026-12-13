@@ -125,11 +125,7 @@ impl<'a> Diagnosis for LogDiagnosis<'a> {
         let fields = scan.base().fields();
         let now = format::epoch_seconds(scan.taken_at().as_str());
         let minutes = match fields.scan_request.as_ref() {
-            Some(request) => {
-                culprit_model::snapshot_options::SnapshotOptions::default()
-                    .with_window_minutes(request.window_minutes)?
-                    .window_minutes
-            }
+            Some(request) => culprit_model::window::WindowMinutes::checked(request.window_minutes)?.minutes(),
             None => DEFAULT_LOG_WINDOW_MINUTES,
         };
         let window_seconds = f64::from(minutes) * 60.0;

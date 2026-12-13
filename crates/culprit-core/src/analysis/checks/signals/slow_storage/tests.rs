@@ -11,9 +11,17 @@ fn slow_files(snapshot: &Snapshot) -> Vec<Finding> {
 fn evidence(snapshot: &Snapshot) -> CheckEvidence {
     let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
     let owner = roster.require(&snapshot.server.engine).unwrap();
-    crate::analysis::checks::KitCheck::evidence_in(&SlowStorageCheck, snapshot, crate::EngineAccess::admitted(owner))
+    crate::analysis::checks::KitCheck::evidence_in(
+        &SlowStorageCheck,
+        snapshot,
+        culprit_model::engine_access::EngineAccess::admitted(owner),
+    )
 }
-use crate::{CheckEvidence, FileIoContext, FileScope, FileWriteOperation, IoAccounting, SourceOutcome, SourceState};
+use culprit_model::{
+    check_evidence::CheckEvidence,
+    coverage::{SourceOutcome, SourceState},
+    resources::{FileIoContext, FileScope, FileWriteOperation, IoAccounting},
+};
 
 fn file(name: &str) -> FileIo {
     FileIo {
@@ -39,13 +47,13 @@ fn file(name: &str) -> FileIo {
 }
 
 fn snapshot(files: Vec<FileIo>) -> Snapshot {
-    snapshot_for(crate::engine_ids::MSSQL, files)
+    snapshot_for(culprit_portable_roster::engine_ids::MSSQL, files)
 }
 
-fn snapshot_for(engine: crate::EngineId, mut files: Vec<FileIo>) -> Snapshot {
-    let mut snapshot: Snapshot = if engine == crate::engine_ids::CLICKHOUSE {
+fn snapshot_for(engine: culprit_model::EngineId, mut files: Vec<FileIo>) -> Snapshot {
+    let mut snapshot: Snapshot = if engine == culprit_portable_roster::engine_ids::CLICKHOUSE {
         serde_json::from_str(include_str!("../../../../../../../fixtures/clickhouse-demo.json")).unwrap()
-    } else if engine == crate::engine_ids::SQLITE {
+    } else if engine == culprit_portable_roster::engine_ids::SQLITE {
         serde_json::from_str(include_str!("../../../../../../../fixtures/sqlite-demo.json")).unwrap()
     } else {
         crate::analysis::waits::snapshot_with(engine)
@@ -55,9 +63,15 @@ fn snapshot_for(engine: crate::EngineId, mut files: Vec<FileIo>) -> Snapshot {
     }
     snapshot.taken_at = "2026-11-13T10:00:00Z".into();
     snapshot.pressure.get_or_insert_default().files = files;
-    snapshot.sources.retain(|source| !crate::same_source(&source.source, crate::source_id::FILE_LATENCY));
+    snapshot.redaction_stamps = Some(culprit_model::resources::StorageIdentities::fixture_stamps(
+        &snapshot.server.database,
+        &snapshot.pressure.as_ref().unwrap().files,
+    ));
+    snapshot
+        .sources
+        .retain(|source| !culprit_model::coverage::same_source(&source.source, crate::source_id::FILE_LATENCY));
     snapshot.sources.push(SourceOutcome {
-        source: crate::coverage::SourceId::parse(crate::source_id::FILE_LATENCY).expect("a valid source identifier"),
+        source: culprit_model::SourceId::parse(crate::source_id::FILE_LATENCY).expect("a valid source identifier"),
         state: SourceState::Collected,
         reason: None,
     });
@@ -267,9 +281,9 @@ fn governance_stalls_and_file_limits_are_exact_context_without_subtracting_laten
     let original_finding = slow_files(&original).pop().unwrap();
     let mut observed = original.clone();
     let native = &mut observed.pressure.as_mut().unwrap().files[0];
-    native.queued_read_ms = Some(crate::Counter::new(9007199254740993));
-    native.queued_write_ms = Some(crate::Counter::new(0));
-    native.logical_size = Some(FileSize::Bytes { bytes: crate::Counter::new(9007199254740993) });
+    native.queued_read_ms = Some(culprit_model::Counter::new(9007199254740993));
+    native.queued_write_ms = Some(culprit_model::Counter::new(0));
+    native.logical_size = Some(FileSize::Bytes { bytes: culprit_model::Counter::new(9007199254740993) });
     native.maximum_size = Some(FileSizeLimit::Unlimited);
     let finding = slow_files(&observed).pop().unwrap();
     assert_eq!(
@@ -283,7 +297,7 @@ fn governance_stalls_and_file_limits_are_exact_context_without_subtracting_laten
     assert_eq!(finding.facts.storage_files, original_finding.facts.storage_files);
     let context = finding.metrics.last().unwrap();
     assert_eq!(context.unit, Unit::Text);
-    let exact = crate::format::digits("9007199254740993".into());
+    let exact = culprit_model::format::digits("9007199254740993".into());
     assert!(context.text.as_deref().unwrap().matches(&exact).count() >= 2);
     assert!(context.text.as_deref().unwrap().contains("0 ms"), "measured zero is retained independently");
     assert!(context.text.as_deref().unwrap().contains("storage, database and platform limits"));
@@ -296,7 +310,7 @@ fn native_gauge_or_governance_context_alone_never_authorizes_a_storage_finding()
     let mut raw = file("native");
     raw.reads = 0.0;
     raw.read_ms = None;
-    raw.queued_read_ms = Some(crate::Counter::new(9007199254740993));
+    raw.queued_read_ms = Some(culprit_model::Counter::new(9007199254740993));
     raw.logical_size = Some(FileSize::NotApplicable);
     raw.maximum_size = Some(FileSizeLimit::NoGrowth);
     assert!(slow_files(&snapshot(vec![raw.clone()])).is_empty());

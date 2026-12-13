@@ -3,18 +3,13 @@
 mod cached_definitions;
 mod capture_input;
 
-use crate::Plan;
 use culprit_model::plan::ParsedPlan;
 use culprit_model::{Result, t};
 use culprit_mssql_portable::plan::{self, MssqlPlanFacts, XmlFailure};
+use culprit_portable_roster::BuiltinPlan as Plan;
 
 pub use cached_definitions::{parse_cached_definition, parse_retained_definition};
-pub use capture_input::{
-    CachedInputContext, OriginalStatementEvidence, PlanInputOrigin, original_statement_evidence, parse_cached_statement,
-};
-
-pub use plan::{deadlocks, events};
-pub use plan::{is_empty, operator_element, query_plan_of, select_native_statement, statement_types};
+pub use capture_input::{CachedInputContext, PlanInputOrigin, original_statement_evidence, parse_cached_statement};
 
 pub fn parse(xml: &str) -> Result<Plan> {
     lift(plan::parse(xml)?)
@@ -41,14 +36,14 @@ fn lift(parsed: ParsedPlan<MssqlPlanFacts>) -> Result<Plan> {
     crate::facts::mssql::bind_plan(culprit_mssql::plan_capture::finish(parsed)?)
 }
 
-fn invalid_data() -> crate::Error {
-    crate::Error::invalid(t!("collection.invalid_source"))
+fn invalid_data() -> culprit_model::error::Error {
+    culprit_model::error::Error::invalid(t!("collection.invalid_source"))
 }
 
 /// Rebind raw runtime inputs through the owner's parser before comparison.
 pub fn runtime_input_pair<'a>(a: &'a Plan, b: &'a Plan) -> culprit_plans::plan_compare::NativeRuntimeInputPair<'a> {
-    use crate::BuiltinPlanExt;
     use culprit_plans::plan_compare::{NativeRuntimeInputPair, NativeRuntimeInputRelation};
+    use culprit_portable_roster::BuiltinPlanExt;
     let relation = plan::runtime_input_relation((a.portable(), a.mssql_facts()), (b.portable(), b.mssql_facts()));
     let relation = match relation {
         plan::NativeRuntimeInputRelation::Same => NativeRuntimeInputRelation::Same,

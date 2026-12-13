@@ -1,11 +1,13 @@
 use super::{
-    ActivityCaptureHeader, ActivitySnapshotDescription, BlockingRequestState, DeliveryProblem, FocusedRequestBinding,
-    FocusedRequestMembership, MariadbGaleraMetadata, MysqlEventsMetadata, Result, Serialize, SourceObservation,
-    SourceReadExecutionScope, SourceReadHeader, SourceReadQuestion, StateSnapshotDescription, Value, serialize,
+    ActivityCaptureHeader, DeliveryProblem, Result, Serialize, SourceObservation, SourceReadExecutionScope,
+    SourceReadQuestion, StateSnapshotDescription, Value, serialize,
 };
 use crate::facts::MysqlFact;
-use crate::telemetry::MysqlQuestion;
+use culprit_model::identity::{BlockingRequestState, FocusedRequestBinding, FocusedRequestMembership};
 use culprit_model::locate_error;
+use culprit_mysql_knowledge::source_question::MysqlQuestion;
+use culprit_mysql_knowledge::{galera::MariadbGaleraMetadata, jobs::MysqlEventsMetadata};
+use culprit_protocol::{ActivitySnapshotDescription, SourceReadHeader};
 
 #[derive(Serialize)]
 #[serde(tag = "kind", content = "data", rename_all = "kebab-case")]

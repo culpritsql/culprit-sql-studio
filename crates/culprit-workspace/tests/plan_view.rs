@@ -1,3 +1,12 @@
+use culprit_model::{
+    error_detail::CollectionStop,
+    identity::{NativeIdentity, NativePlanIdentity, NativeQueryIdentity, SharedResourceIdentity, SharedResourceKind},
+    plan::digest,
+    workload::StatementOrigin,
+};
+use culprit_mssql::plan_cache::{retained::RetainedPlanProvenance, runtime::CachedStatementContext};
+use culprit_mssql_portable::reports::statements::CachedStatementIdentity;
+use culprit_protocol::{NativeReadContext, RetainedActualPlanRequest, SourcePartition};
 #[path = "support/plan_view_cases.rs"]
 pub(super) mod inputs;
 #[path = "plan_view/owner_admission.rs"]
@@ -5,7 +14,9 @@ mod owner_admission;
 
 fn mark_fixture_plans(
     snapshot: &mut culprit_core::SnapshotDraft,
-    mark: impl FnOnce(culprit_core::ResolvedSnapshot<'_>) -> culprit_core::ResolveResult<Vec<Option<culprit_core::Plan>>>,
+    mark: impl FnOnce(
+        culprit_core::ResolvedSnapshot<'_>,
+    ) -> culprit_model::ResolveResult<Vec<Option<culprit_portable_roster::BuiltinPlan>>>,
 ) {
     let projected = mark(crate::fixture_admission::admit_snapshot(snapshot)).unwrap();
     let workload = snapshot.workload.as_mut().unwrap();
@@ -60,10 +71,10 @@ fn landing_two_pin_stopped_catalog_requires_known_and_unambiguous_names() {
     let inspect = |snapshot: &mut Snapshot, mut plan: Plan, schema: Option<&str>, table: &str| {
         plan.edit_portable(|plan_fields| {
             plan_fields.root.object = Some(schema.map_or_else(|| table.into(), |schema| format!("{schema}.{table}")));
-            plan_fields.root.names.relation = Some(culprit_core::PlanRelationName {
+            plan_fields.root.names.relation = Some(culprit_model::PlanRelationName {
                 catalog: None,
-                schema: schema.map(culprit_core::SqlIdent::new).transpose()?,
-                relation: culprit_core::SqlIdent::new(table)?,
+                schema: schema.map(culprit_model::SqlIdent::new).transpose()?,
+                relation: culprit_model::SqlIdent::new(table)?,
             });
             Ok(())
         })
@@ -84,11 +95,15 @@ fn landing_two_pin_stopped_catalog_requires_known_and_unambiguous_names() {
 }
 
 use async_trait::async_trait;
-use culprit_core::engine_ids;
-use culprit_core::{
-    Error, ExplainMode, LiveState, Plan, Provider, Result, ResultSet, ServerInfo, SnapshotDraft as Snapshot,
-    SnapshotOptions, telemetry::*,
+use culprit_core::{LiveState, Provider, SnapshotDraft as Snapshot, telemetry::*};
+use culprit_model::{
+    ServerInfo,
+    error::{Error, Result},
+    interactive::{ExplainMode, ResultSet},
+    snapshot_options::SnapshotOptions,
 };
+use culprit_portable_roster::BuiltinPlan as Plan;
+use culprit_portable_roster::engine_ids;
 
 #[derive(Clone)]
 struct PlanReader {
@@ -99,7 +114,7 @@ struct PlanReader {
 
 #[async_trait]
 impl Provider for PlanReader {
-    fn engine(&self) -> culprit_core::ResolvedEngine {
+    fn engine(&self) -> culprit_model::ResolvedEngine {
         culprit_portable_roster::builtin_roster().require(&(engine_ids::MSSQL)).unwrap()
     }
     async fn probe(&self) -> Result<ServerInfo> {
@@ -124,7 +139,7 @@ impl Provider for PlanReader {
         request.validate()?;
         let mut plan = self.plan.clone();
         plan.edit_portable(|plan_fields| {
-            plan_fields.kind = culprit_core::PlanKind::Actual;
+            plan_fields.kind = culprit_model::plan::PlanKind::Actual;
             Ok(())
         })
         .unwrap();
@@ -143,7 +158,7 @@ impl Provider for PlanReader {
     }
 }
 
-fn known_retained_fixture() -> (inputs::Case, PlanReader, culprit_core::DatabaseIdentity) {
+fn known_retained_fixture() -> (inputs::Case, PlanReader, culprit_model::identity::DatabaseIdentity) {
     let mut case = inputs::cases().into_iter().find(|case| case.name == "slow-variant").unwrap();
     let query = case.query.as_mut().unwrap();
     let native_query = NativeQueryIdentity {
@@ -176,8 +191,13 @@ fn known_retained_fixture() -> (inputs::Case, PlanReader, culprit_core::Database
         .iter()
         .find(|variant| Some(&variant.id) == query.plan_id.as_ref())
         .and_then(|variant| variant.native_identity.clone());
-    let mut target =
-        culprit_core::DatabaseIdentity::server(engine_ids::MSSQL, "culprit_demo", "replay.invalid", 1433, None);
+    let mut target = culprit_model::identity::DatabaseIdentity::server(
+        engine_ids::MSSQL,
+        "culprit_demo",
+        "replay.invalid",
+        1433,
+        None,
+    );
     target.incarnation = Some("owned-test-database-incarnation".into());
     let provenance = RetainedPlanProvenance {
         read: NativeReadContext {
@@ -247,14 +267,15 @@ async fn workspace_plan_endpoints_project_the_selected_variant_and_execution_sta
         .unwrap(),
     )
     .unwrap();
-    ws.add_connection(culprit_workspace::NewConnection {
-        name: "replayed".into(),
-        input: "mssql://reader@replay.invalid/culprit_demo".into(),
-        auth: Some(culprit_core::AuthKind::PASSWORD),
-        environment: culprit_core::Environment::Development,
-        ..Default::default()
-    })
-    .unwrap();
+    ws.connections()
+        .add(culprit_workspace::NewConnection {
+            name: "replayed".into(),
+            input: "mssql://reader@replay.invalid/culprit_demo".into(),
+            auth: Some(culprit_model::AuthKind::PASSWORD),
+            environment: culprit_model::Environment::Development,
+            ..Default::default()
+        })
+        .unwrap();
     let mut snapshot: Snapshot = serde_json::from_str(include_str!("../../../fixtures/mssql-demo.json")).unwrap();
     snapshot.connection = "replayed".into();
     snapshot.identity = Some(target);
@@ -262,10 +283,22 @@ async fn workspace_plan_endpoints_project_the_selected_variant_and_execution_sta
     let roster = ws.roster();
     let owner = roster.require(&engine_ids::MSSQL).unwrap();
     let report = culprit_core::analysis::analyze_admitted(snapshot, &[], roster, owner).unwrap();
-    culprit_workspace::reports::save(&ws.connection_reports_dir("replayed"), &report).unwrap();
+    culprit_workspace::reports::save(&ws.reports().directory("replayed").unwrap(), &report).unwrap();
     for id in ["slow", "fast", "unmeasured"] {
         {
-            let plan = ws.query_plan_at("replayed", &query_id, Some(id), Some(&report.snapshot.id)).await.unwrap();
+            let plan = ws
+                .execution()
+                .query_plan(
+                    "replayed",
+                    culprit_workspace::QueryPlanRequest {
+                        query_id: &query_id,
+                        plan_id: Some(id),
+                        report_id: Some(&report.snapshot.id),
+                    },
+                )
+                .await
+                .unwrap()
+                .into_plan();
             let view = plan.view.as_ref().unwrap();
             if id == "unmeasured" {
                 assert!(view.query.is_none());
@@ -278,32 +311,53 @@ async fn workspace_plan_endpoints_project_the_selected_variant_and_execution_sta
             }
         }
         if id == "unmeasured" {
-            let error =
-                ws.last_actual_plan_at("replayed", &query_id, Some(id), Some(&report.snapshot.id)).await.unwrap_err();
-            assert!(matches!(error.detail, Some(culprit_core::ErrorDetail::ActualPlanIdentityUnverified)));
+            let error = ws
+                .execution()
+                .last_actual_plan(
+                    "replayed",
+                    culprit_workspace::QueryPlanRequest {
+                        query_id: &query_id,
+                        plan_id: Some(id),
+                        report_id: Some(&report.snapshot.id),
+                    },
+                )
+                .await
+                .unwrap_err();
+            assert!(matches!(error.detail, Some(culprit_model::error::ErrorDetail::ActualPlanIdentityUnverified)));
             continue;
         }
-        let retained =
-            ws.last_actual_plan_at("replayed", &query_id, Some(id), Some(&report.snapshot.id)).await.unwrap();
+        let retained = ws
+            .execution()
+            .last_actual_plan(
+                "replayed",
+                culprit_workspace::QueryPlanRequest {
+                    query_id: &query_id,
+                    plan_id: Some(id),
+                    report_id: Some(&report.snapshot.id),
+                },
+            )
+            .await
+            .unwrap()
+            .into_plan();
         assert!(retained.view.as_ref().unwrap().query.is_none());
         assert!(serde_json::to_value(retained.facts()).unwrap().get("retained").is_none());
         assert!(retained.insights.as_ref().unwrap().items.iter().all(|item| item.fix_sql.is_none()));
         let note = retained.view.as_ref().unwrap().cost_note.as_deref().unwrap_or_default();
         assert!(!note.contains("322 pages a run") && !note.contains("20 ms"));
     }
-    let explained = ws.explain("replayed", "SELECT 1", ExplainMode::Estimated, false).await.unwrap();
+    let explained = ws.execution().explain("replayed", "SELECT 1", ExplainMode::Estimated, false).await.unwrap();
     assert!(explained.view.is_some());
     assert!(explained.view.as_ref().unwrap().query.is_none());
-    let progress = ws.query_progress("replayed", "52", true).await.unwrap().plan.unwrap();
+    let progress = ws.execution().query_progress("replayed", "52", true).await.unwrap().plan.unwrap();
     let view = progress.view.as_ref().unwrap();
-    assert_eq!(view.kind, culprit_core::PlanKind::Estimated);
+    assert_eq!(view.kind, culprit_model::plan::PlanKind::Estimated);
     assert!(view.actual.is_none());
     std::fs::remove_dir_all(home).unwrap();
 }
 
 fn retained_workspace(
     query: culprit_core::QueryStat,
-    target: Option<culprit_core::DatabaseIdentity>,
+    target: Option<culprit_model::identity::DatabaseIdentity>,
     reader: Option<PlanReader>,
 ) -> (tempfile::TempDir, culprit_workspace::Workspace, culprit_core::Report) {
     let directory = tempfile::tempdir().unwrap();
@@ -326,11 +380,12 @@ fn retained_workspace(
     )
     .unwrap();
     workspace
-        .add_connection(culprit_workspace::NewConnection {
+        .connections()
+        .add(culprit_workspace::NewConnection {
             name: "replayed".into(),
             input: "mssql://reader@replay.invalid/culprit_demo".into(),
-            auth: Some(culprit_core::AuthKind::PASSWORD),
-            environment: culprit_core::Environment::Development,
+            auth: Some(culprit_model::AuthKind::PASSWORD),
+            environment: culprit_model::Environment::Development,
             ..Default::default()
         })
         .unwrap();
@@ -341,7 +396,7 @@ fn retained_workspace(
     let roster = workspace.roster();
     let owner = roster.require(&engine_ids::MSSQL).unwrap();
     let report = culprit_core::analysis::analyze_admitted(snapshot, &[], roster, owner).unwrap();
-    culprit_workspace::reports::save(&workspace.connection_reports_dir("replayed"), &report).unwrap();
+    culprit_workspace::reports::save(&workspace.reports().directory("replayed").unwrap(), &report).unwrap();
     (directory, workspace, report)
 }
 
@@ -359,8 +414,19 @@ async fn landing_three_pin_retained_envelope_controls_the_workspace_view() {
         })
         .unwrap();
     let (_directory, workspace, report) = retained_workspace(query.clone(), Some(target.clone()), Some(reader.clone()));
-    let plan =
-        workspace.last_actual_plan_at("replayed", &query_id, Some("slow"), Some(&report.snapshot.id)).await.unwrap();
+    let plan = workspace
+        .execution()
+        .last_actual_plan(
+            "replayed",
+            culprit_workspace::QueryPlanRequest {
+                query_id: &query_id,
+                plan_id: Some("slow"),
+                report_id: Some(&report.snapshot.id),
+            },
+        )
+        .await
+        .unwrap()
+        .into_plan();
     let view = plan.view.as_ref().unwrap();
     assert_eq!(view.nodes[0].rows_out, Some(7.0));
     assert!(view.query.is_none());
@@ -377,7 +443,15 @@ async fn landing_three_pin_retained_envelope_controls_the_workspace_view() {
     reader.provenance.read.target = different.into();
     let (_directory, workspace, report) = retained_workspace(query, Some(target), Some(reader));
     let error = workspace
-        .last_actual_plan_at("replayed", &query_id, Some("slow"), Some(&report.snapshot.id))
+        .execution()
+        .last_actual_plan(
+            "replayed",
+            culprit_workspace::QueryPlanRequest {
+                query_id: &query_id,
+                plan_id: Some("slow"),
+                report_id: Some(&report.snapshot.id),
+            },
+        )
         .await
         .unwrap_err();
     assert_eq!(
@@ -401,8 +475,19 @@ async fn landing_three_pin_redacted_retained_plan_bytes() {
         })
         .unwrap();
     let (_directory, workspace, report) = retained_workspace(query, Some(target), Some(reader));
-    let plan =
-        workspace.last_actual_plan_at("replayed", &query_id, Some("slow"), Some(&report.snapshot.id)).await.unwrap();
+    let plan = workspace
+        .execution()
+        .last_actual_plan(
+            "replayed",
+            culprit_workspace::QueryPlanRequest {
+                query_id: &query_id,
+                plan_id: Some("slow"),
+                report_id: Some(&report.snapshot.id),
+            },
+        )
+        .await
+        .unwrap()
+        .into_plan();
     let shared =
         culprit_core::analysis::plan_presentation::redact_plan_in(crate::fixture_admission::admit_plan(&plan)).unwrap();
     let bytes = serde_json::to_vec(&shared).unwrap();
@@ -410,7 +495,7 @@ async fn landing_three_pin_redacted_retained_plan_bytes() {
     for withheld in ["private-plan-marker", "owned-test-machine", "replay.invalid", "\"retained\""] {
         assert!(!text.contains(withheld), "{withheld} escaped redaction");
     }
-    assert_eq!(shared.plan_version(), culprit_core::PLAN_WIRE_VERSION);
+    assert_eq!(shared.plan_version(), culprit_model::plan::PLAN_WIRE_VERSION);
     assert_eq!(shared.statement.as_deref(), Some("SELECT id FROM shop.widgets WHERE name = '?'"));
     assert_eq!(shared.root.act_rows, Some(7.0));
     assert_eq!(shared.root.act_executions, Some(1.0));
@@ -424,11 +509,11 @@ fn standalone_plan_rejects_the_removed_retained_field() {
     let mut document = serde_json::to_value(reader.plan).unwrap();
     assert!(document.get("format").is_none());
     let current = crate::fixture_admission::parse_plan_fixture(&document.to_string()).unwrap();
-    assert_eq!(current.plan_version(), culprit_core::PLAN_WIRE_VERSION);
+    assert_eq!(current.plan_version(), culprit_model::plan::PLAN_WIRE_VERSION);
 
     document["facts"]["retained"] = serde_json::to_value(reader.provenance).unwrap();
     let error = crate::fixture_admission::parse_plan_fixture(&document.to_string()).unwrap_err();
-    assert_eq!(error.code, culprit_core::ErrorCode::InvalidInput);
+    assert_eq!(error.code, culprit_model::error::ErrorCode::InvalidInput);
     assert!(error.message.contains("the saved plan does not match the expected shape"), "{error}");
 }
 
@@ -454,10 +539,18 @@ async fn missing_report_query_plan_or_target_identity_refuses_retained_reads_bef
         let query_id = query.id.clone();
         let (_directory, workspace, report) = retained_workspace(query, target, None);
         let error = workspace
-            .last_actual_plan_at("replayed", &query_id, Some("slow"), Some(&report.snapshot.id))
+            .execution()
+            .last_actual_plan(
+                "replayed",
+                culprit_workspace::QueryPlanRequest {
+                    query_id: &query_id,
+                    plan_id: Some("slow"),
+                    report_id: Some(&report.snapshot.id),
+                },
+            )
             .await
             .unwrap_err();
-        assert!(matches!(error.detail, Some(culprit_core::ErrorDetail::ActualPlanIdentityUnverified)));
+        assert!(matches!(error.detail, Some(culprit_model::error::ErrorDetail::ActualPlanIdentityUnverified)));
     }
 }
 
@@ -480,10 +573,11 @@ async fn an_engine_without_retained_plans_keeps_its_capability_refusal_without_r
     )
     .unwrap();
     workspace
-        .add_connection(culprit_workspace::NewConnection {
+        .connections()
+        .add(culprit_workspace::NewConnection {
             name: "replayed".into(),
             input: "postgres://reader@replay.invalid/sample".into(),
-            auth: Some(culprit_core::AuthKind::NONE),
+            auth: Some(culprit_model::AuthKind::NONE),
             ..Default::default()
         })
         .unwrap();
@@ -494,14 +588,26 @@ async fn an_engine_without_retained_plans_keeps_its_capability_refusal_without_r
     let roster = workspace.roster();
     let owner = roster.require(&engine_ids::POSTGRES).unwrap();
     let report = culprit_core::analysis::analyze_admitted(snapshot, &[], roster, owner).unwrap();
-    culprit_workspace::reports::save(&workspace.connection_reports_dir("replayed"), &report).unwrap();
-    let error =
-        workspace.last_actual_plan_at("replayed", &query_id, None, Some(&report.snapshot.id)).await.unwrap_err();
-    assert_eq!(error.code, culprit_core::ErrorCode::Unsupported);
+    culprit_workspace::reports::save(&workspace.reports().directory("replayed").unwrap(), &report).unwrap();
+    let error = workspace
+        .execution()
+        .last_actual_plan(
+            "replayed",
+            culprit_workspace::QueryPlanRequest {
+                query_id: &query_id,
+                plan_id: None,
+                report_id: Some(&report.snapshot.id),
+            },
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(error.code, culprit_model::error::ErrorCode::Unsupported);
     assert!(error.detail.is_none(), "the normal unsupported capability still permits the UI's measured-run path");
     assert_eq!(
         error.message,
-        culprit_core::EngineAccess::admitted(owner).refused(culprit_core::Ability::LastActualPlan).message
+        culprit_model::engine_access::EngineAccess::admitted(owner)
+            .refused(culprit_model::Ability::LastActualPlan)
+            .message
     );
 }
 
@@ -537,7 +643,15 @@ async fn reused_native_query_plan_ids_or_a_different_current_database_do_not_aut
         let query_id = query.id.clone();
         let (_directory, workspace, report) = retained_workspace(query, Some(target), Some(reader));
         let error = workspace
-            .last_actual_plan_at("replayed", &query_id, Some("slow"), Some(&report.snapshot.id))
+            .execution()
+            .last_actual_plan(
+                "replayed",
+                culprit_workspace::QueryPlanRequest {
+                    query_id: &query_id,
+                    plan_id: Some("slow"),
+                    report_id: Some(&report.snapshot.id),
+                },
+            )
             .await
             .unwrap_err();
         assert_eq!(CollectionStop::from_error(&error), CollectionStop::SourceChanged);
@@ -590,9 +704,9 @@ fn actual_facts_share_one_clock_and_keep_missing_values_unknown() {
 fn partial_execution_is_not_projected_as_a_completed_actual_run() {
     let cases = inputs::cases();
     let progress = cases.iter().find(|c| c.name == "in-progress").unwrap();
-    assert_eq!(progress.plan.kind, culprit_core::PlanKind::Actual, "the collected plan stays intact");
+    assert_eq!(progress.plan.kind, culprit_model::plan::PlanKind::Actual, "the collected plan stays intact");
     let view = progress.plan.view.as_ref().unwrap();
-    assert_eq!(view.kind, culprit_core::PlanKind::Estimated);
+    assert_eq!(view.kind, culprit_model::plan::PlanKind::Estimated);
     assert!(view.actual.is_none());
     assert!(view.timed_total_ms.is_none());
 }
@@ -681,7 +795,7 @@ mod current_type_schema;
 mod native_presentation;
 mod page_server_io;
 
-fn fixture_plan() -> culprit_core::Plan {
+fn fixture_plan() -> culprit_portable_roster::BuiltinPlan {
     let snapshot: culprit_core::SnapshotDraft =
         serde_json::from_str(include_str!("../../../fixtures/mssql-demo.json")).unwrap();
     snapshot.queries().iter().find_map(|query| query.plan.clone()).unwrap()

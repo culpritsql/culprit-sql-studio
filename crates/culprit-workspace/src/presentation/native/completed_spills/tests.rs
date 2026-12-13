@@ -1,8 +1,15 @@
 use super::*;
+use crate::capture_fixtures::Recovery;
+use crate::capture_fixtures::completed_spills::completed_spill_evidence_cases;
+use crate::reports::mssql::CompletedSpillReport;
 use culprit_core::analysis::completed_spills::{CompletedSpillEvidence, CompletedSpillRecord};
-use culprit_core::evidence::test_support::Recovery;
-use culprit_core::evidence::test_support::completed_spill_evidence_cases;
 use culprit_core::telemetry::*;
+use culprit_model::{
+    coverage::{SourceOutcome, SourceState},
+    plan::{PayloadUnavailable, digest},
+    t,
+};
+use culprit_protocol::DiagnosticEvidenceRef;
 
 fn report() -> CompletedSpillReport {
     report_for("recorded_spills")
@@ -68,7 +75,7 @@ fn outcomes(source: &CollectionDescription) -> Vec<SourceOutcome> {
         .sources
         .iter()
         .map(|source| SourceOutcome {
-            source: culprit_core::coverage::SourceId::parse(&source.source).expect("a valid source identifier"),
+            source: culprit_model::SourceId::parse(&source.source).expect("a valid source identifier"),
             state: source.state,
             reason: None,
         })
@@ -104,7 +111,7 @@ fn human_and_json_retain_unknown_role_and_partial_source_qualifications_after_ot
     let json = serde_json::to_value(&report).unwrap();
     let qualifications = json["limitations"].as_array().unwrap();
     for key in ["view.completed_spills.limit.role", "view.completed_spills.limit.partial"] {
-        let limitation = culprit_core::i18n::t(key, &[]);
+        let limitation = culprit_model::i18n::t(key, &[]);
         assert!(report.limitations.contains(&limitation));
         assert!(text.contains(&limitation), "missing {limitation}: {text}");
         assert!(qualifications.iter().any(|value| value.as_str() == Some(limitation.as_str())));

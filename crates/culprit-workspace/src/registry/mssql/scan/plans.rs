@@ -1,30 +1,40 @@
 //! Host-bound cached/retained plan proof, export and replay tests routed through `MssqlBinding`.
+
+use culprit_mssql::plan_cache::definitions::{MssqlCachedDefinition, MssqlRetainedPlanDefinition};
+
+use culprit_mssql_portable::capture::MssqlDataset;
+
 use super::super::MssqlBinding;
 use culprit_core::{
-    DatabaseIdentity, Plan, Result, TelemetryProvider,
+    TelemetryProvider,
     analysis::plan_presentation::{PlanInput, insights_in},
-    engine_ids,
     engines::PlanView,
     telemetry::*,
 };
 use culprit_model::{NativeIdentity, SharedResourceIdentity, SharedResourceKind};
+use culprit_model::{coverage::StateSourceCoverage, time::SourceContinuity};
+use culprit_model::{error::Result, identity::DatabaseIdentity};
 use culprit_mssql::row::{NativeRow, Val};
 use culprit_mssql_provider::{
     CacheRead, capture_budgets,
     native_test_support::scripted::{cache as native, replace},
 };
 use culprit_plans::insights::PlanInsight;
+use culprit_portable_roster::{BuiltinPlan as Plan, engine_ids};
+use culprit_protocol::{
+    CollectionBudget, CollectionSubject, NativeReadContext, SourcePartition, SourceShutdown, TelemetryStream,
+};
 use culprit_read::ReadBatch;
 
 mod relational_inputs;
 mod retained_definitions;
 mod retained_parameters;
 
-pub(super) fn roster() -> culprit_core::engines::Roster {
+pub(super) fn roster() -> culprit_model::Roster {
     culprit_portable_roster::builtin_roster()
 }
 
-pub(super) fn mssql_owner() -> culprit_core::engines::ResolvedEngine {
+pub(super) fn mssql_owner() -> culprit_model::ResolvedEngine {
     roster().require(&engine_ids::MSSQL).unwrap()
 }
 
@@ -98,7 +108,7 @@ pub(in crate::registry::mssql) async fn bind_cached_record(
         selection: CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::CachedDefinitions)),
         budget: capture_budgets::retained_definitions(&CollectionBudget::default()),
     };
-    let mut source = MssqlBinding(driver).telemetry_source(&request)?;
+    let mut source = MssqlBinding(driver).telemetry_source(culprit_core::TelemetryRequest::Ordinary(&request))?;
     let outcome = async {
         let initial = source.describe().await?;
         let CollectionRead::Page { records, next_cursor } =
@@ -154,7 +164,7 @@ pub(super) async fn bind_retained_row(
         selection: CollectionSelection::plain_snapshot(SnapshotDataset::RetainedPlans),
         budget: capture_budgets::retained_definitions(&budget),
     };
-    let mut source = MssqlBinding(driver).telemetry_source(&request)?;
+    let mut source = MssqlBinding(driver).telemetry_source(culprit_core::TelemetryRequest::Ordinary(&request))?;
     let outcome = async {
         let initial = source.describe().await?;
         let CollectionRead::Page { records, next_cursor } =

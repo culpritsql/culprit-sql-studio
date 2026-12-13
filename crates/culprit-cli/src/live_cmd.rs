@@ -1,7 +1,13 @@
 //! Administrative signals use the original saved observation. A fresh lookup cannot recover the generation
 //! the person intended when they selected a reusable numeric session ID.
 use crate::{LiveArgs, output::Out};
-use culprit_core::{Error, LiveState, Result, SessionAction, SessionActionRequest, SessionActionTarget, t};
+use culprit_core::{LiveState, SessionActionRequest};
+use culprit_model::{
+    SessionAction,
+    error::{Error, Result},
+    t,
+};
+use culprit_protocol::SessionActionTarget;
 use culprit_workspace::Workspace;
 use std::path::Path;
 
@@ -17,15 +23,16 @@ pub(super) async fn run(ws: &Workspace, args: LiveArgs, out: &Out) -> Result<u8>
         let path = args.observation.as_deref().ok_or_else(SessionActionTarget::unavailable)?;
         let observed = read_observation(path)?;
         let request = action_request(&args.connection, &observed, &id, action, ws.roster())?;
-        let outcome = ws.interrupt_session(&request).await?;
+        let outcome = ws.execution().interrupt_session(&request).await?;
         out.session_signal(&id, outcome);
         return Ok(0);
     }
     if let Some(session) = args.progress.as_deref() {
+        let source = ws.require_local_saved_report(&args.connection)?;
         let mut first = true;
         loop {
-            let progress = ws.query_progress(&args.connection, session, first || !args.watch).await?;
-            out.query_progress(&progress, !first);
+            let progress = source.query_progress(session, first || !args.watch).await?;
+            out.query_progress(&progress, !first, || source.identity_masker())?;
             if !args.watch || progress.running == Some(false) {
                 return Ok(0);
             }
@@ -33,7 +40,7 @@ pub(super) async fn run(ws: &Workspace, args: LiveArgs, out: &Out) -> Result<u8>
             tokio::time::sleep(std::time::Duration::from_secs(1)).await;
         }
     }
-    out.live(&ws.live(&args.connection).await?);
+    out.live(ws.execution().live(&args.connection).await?.view());
     Ok(0)
 }
 
@@ -42,7 +49,7 @@ fn action_request(
     observed: &LiveState,
     id: &str,
     action: SessionAction,
-    roster: &culprit_core::Roster,
+    roster: &culprit_model::Roster,
 ) -> Result<SessionActionRequest> {
     let request = observed.action_request_in(id, action, roster)?;
     if request.route.connection != name {

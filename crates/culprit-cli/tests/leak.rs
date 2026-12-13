@@ -195,13 +195,14 @@ fn digest_publishes_advice_as_sql_and_never_replays_baseline_text() {
 fn an_offline_file_digest_cannot_take_a_saved_connections_identity() {
     let h = home("offline-digest");
     let ws = Workspace::open_in(h.0.clone(), Arc::new(culprit_portable_roster::builtin_roster()));
-    ws.add_connection(NewConnection {
-        name: "saved".into(),
-        input: "postgres://reader@example.invalid:5432/shop".into(),
-        auth: Some(culprit_core::AuthKind::NONE),
-        ..Default::default()
-    })
-    .unwrap();
+    ws.connections()
+        .add(NewConnection {
+            name: "saved".into(),
+            input: "postgres://reader@example.invalid:5432/shop".into(),
+            auth: Some(culprit_model::AuthKind::NONE),
+            ..Default::default()
+        })
+        .unwrap();
     let output = cli(&h).args(["--json", "digest", "saved"]).output().unwrap();
     assert!(!output.status.success());
     let refused: Value = serde_json::from_slice(&output.stderr).unwrap();
@@ -212,9 +213,10 @@ fn an_offline_file_digest_cannot_take_a_saved_connections_identity() {
 fn dashboard_text_and_markdown_show_the_same_public_measurements_as_json() {
     let h = home("dashboard-publication");
     let path = h.0.join("scan.json");
-    let mut snapshot = marked_snapshot(&culprit_core::engine_ids::POSTGRES);
+    let mut snapshot = marked_snapshot(&culprit_portable_roster::engine_ids::POSTGRES);
     let pressure = snapshot.pressure.get_or_insert_with(Default::default);
-    pressure.replicas = vec![culprit_core::Replica::new(VALUE, culprit_core::ReplicaRole::Slot)];
+    pressure.replicas =
+        vec![culprit_model::resources::Replica::new(VALUE, culprit_model::resources::ReplicaRole::Slot)];
     fs::write(&path, serde_json::to_vec(&snapshot).unwrap()).unwrap();
     let file = path.to_str().unwrap();
     let dashboard = json(&h, &["dashboard", file]);
@@ -222,10 +224,10 @@ fn dashboard_text_and_markdown_show_the_same_public_measurements_as_json() {
     assert_eq!(tile("replication")["items"].as_array().unwrap().len(), 1);
     let findings = tile("findings");
     let high = findings["metrics"].as_array().unwrap().iter().find(|metric| metric["key"] == "high").unwrap();
-    assert_eq!(high["label"], culprit_core::t!("view.dashboard.findings.metric.high"));
+    assert_eq!(high["label"], culprit_model::t!("view.dashboard.findings.metric.high"));
     assert_eq!(high["text"], high["value"].as_f64().unwrap().to_string());
     let total = tile("db-time")["metrics"].as_array().unwrap().iter().find(|m| m["key"] == "total").unwrap();
-    assert_eq!(total["text"], culprit_core::format::duration(snapshot.workload.unwrap().total_time_ms));
+    assert_eq!(total["text"], culprit_model::format::duration(snapshot.workload.unwrap().total_time_ms));
     let headline = dashboard["headline"].as_str().unwrap();
     assert!(!headline.is_empty() && headline != "…");
     for format in ["text", "md"] {
@@ -353,15 +355,16 @@ fn report_exports_read_a_saved_original_and_withhold_values_by_default() {
     let h = home("disclosure-exports");
     let ws = Workspace::open_in(&h.0, Arc::new(culprit_portable_roster::builtin_roster()));
     let name = "saved-shop";
-    let engine = culprit_core::engine_ids::MSSQL;
-    ws.add_connection(NewConnection {
-        name: name.into(),
-        input: "Server=agent.example,14333;Database=culprit_demo".into(),
-        engine: Some(engine.clone()),
-        auth: Some(culprit_core::AuthKind::PASSWORD),
-        ..Default::default()
-    })
-    .unwrap();
+    let engine = culprit_portable_roster::engine_ids::MSSQL;
+    ws.connections()
+        .add(NewConnection {
+            name: name.into(),
+            input: "Server=agent.example,14333;Database=culprit_demo".into(),
+            engine: Some(engine.clone()),
+            auth: Some(culprit_model::AuthKind::PASSWORD),
+            ..Default::default()
+        })
+        .unwrap();
     ws.set_agent_access(name, AgentAccess::Stats).unwrap();
     let owner = ws.roster().require(&engine).unwrap();
     let report = culprit_core::analysis::analyze_admitted(marked_snapshot(&engine), &[], ws.roster(), owner).unwrap();

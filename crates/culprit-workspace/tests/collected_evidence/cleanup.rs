@@ -1,11 +1,19 @@
 use super::*;
-use culprit_core::evidence::test_support::CleanupCase;
-use culprit_core::evidence::test_support::assert_cleanup_capture;
-use culprit_core::evidence::test_support::cleanup_evidence;
-use culprit_core::evidence::test_support::cleanup_evidence_cases;
-use culprit_core::{
-    CleanupMechanism, CleanupReport, SourceState, collected_resource_analysis::CollectedCleanupAnalysis, source_id,
+use crate::capture_fixtures::cleanup::CleanupCase;
+use crate::capture_fixtures::cleanup::assert_cleanup_capture;
+use crate::capture_fixtures::cleanup::cleanup_evidence;
+use crate::capture_fixtures::cleanup::cleanup_evidence_cases;
+use culprit_core::{collected_resource_analysis::CollectedCleanupAnalysis, source_id};
+use culprit_model::{
+    cleanup_report::{CleanupMechanism, CleanupReport},
+    coverage::SourceState,
 };
+use culprit_model::{
+    coverage::StateSourceCoverage, error_detail::DeliveryProblem, identity::SharedResourceKind,
+    native_counters::CounterUnit, runtime_measurement::MeasurementValue,
+};
+use culprit_postgres_knowledge::retention::{CleanupHorizon, RetentionCoverage};
+use culprit_protocol::{CollectionTarget, SourcePartition, TelemetryStream};
 use culprit_workspace::collected_resources;
 
 async fn analyze_case(case: CleanupCase) -> CollectedCleanupAnalysis {
@@ -24,7 +32,7 @@ async fn analyze_case(case: CleanupCase) -> CollectedCleanupAnalysis {
     analysis
 }
 
-fn boundary(report: &CleanupReport, horizon: CleanupHorizon) -> &culprit_core::CleanupBoundary {
+fn boundary(report: &CleanupReport, horizon: CleanupHorizon) -> &culprit_model::cleanup_report::CleanupBoundary {
     report.boundaries.iter().find(|boundary| boundary.horizon == horizon).unwrap()
 }
 
@@ -38,8 +46,8 @@ async fn a_read_only_snapshot_is_only_a_retention_candidate_with_zero_unknown_or
         let analysis = analyze_case(case).await;
         let [entry] = analysis.report.entries.as_slice() else { panic!("one original snapshot candidate") };
         assert_eq!(entry.mechanisms, vec![CleanupMechanism::ConfirmedDatabaseTransaction]);
-        assert!(entry.explanation.contains(&culprit_core::t!("view.cleanup.transaction.context.snapshot_zero_log")));
-        assert!(entry.investigation.contains(&culprit_core::t!("view.cleanup.transaction.investigate_snapshot")));
+        assert!(entry.explanation.contains(&culprit_model::t!("view.cleanup.transaction.context.snapshot_zero_log")));
+        assert!(entry.investigation.contains(&culprit_model::t!("view.cleanup.transaction.investigate_snapshot")));
         let source = analysis.context.source.observation.snapshot().unwrap();
         let coverage = source.sources.iter().find(|source| source.source == source_id::VERSION_STORE).unwrap();
         let observed = analysis.context.records.iter().find_map(|row| match &row.row.record {
@@ -56,7 +64,7 @@ async fn a_read_only_snapshot_is_only_a_retention_candidate_with_zero_unknown_or
             }
             CleanupCase::LocalSnapshotUnknownVersions => {
                 assert_eq!(coverage.state, SourceState::Unavailable);
-                assert_eq!(coverage.error_code, Some(culprit_core::ErrorCode::PermissionDenied));
+                assert_eq!(coverage.error_code, Some(culprit_model::error::ErrorCode::PermissionDenied));
                 assert_eq!(observed, None, "an unavailable native gauge cannot become measured zero");
             }
             CleanupCase::LocalSnapshotProtector => assert_eq!(observed, Some(MeasurementValue::Integer("64".into()))),
@@ -72,8 +80,8 @@ async fn a_read_only_snapshot_is_only_a_retention_candidate_with_zero_unknown_or
 #[tokio::test]
 async fn local_cleanup_distinguishes_logged_generator_from_zero_log_snapshot_and_keeps_original_bytes_separate() {
     for (case, message) in [
-        (CleanupCase::LocalLoggedGenerator, culprit_core::t!("view.cleanup.transaction.context.logged_versioning")),
-        (CleanupCase::LocalSnapshotProtector, culprit_core::t!("view.cleanup.transaction.context.snapshot_zero_log")),
+        (CleanupCase::LocalLoggedGenerator, culprit_model::t!("view.cleanup.transaction.context.logged_versioning")),
+        (CleanupCase::LocalSnapshotProtector, culprit_model::t!("view.cleanup.transaction.context.snapshot_zero_log")),
     ] {
         let analysis = analyze_case(case).await;
         let entry = analysis
@@ -145,7 +153,7 @@ async fn local_cleanup_intake_refuses_unqualified_members_target_scope_and_unrel
             fixture.read_families(&[culprit_evidence::analytical::evidence::EvidenceFamily::OperationalSamples]).await;
         assert!(collected_resources::cleanup(&capture).is_err());
     }
-    for engine in [culprit_core::engine_ids::POSTGRES, culprit_core::engine_ids::MYSQL] {
+    for engine in [culprit_portable_roster::engine_ids::POSTGRES, culprit_portable_roster::engine_ids::MYSQL] {
         let mut source = original.clone();
         let CollectionTarget::Database(database) = &mut source.target else { unreachable!() };
         database.engine = engine.clone();
@@ -161,7 +169,7 @@ async fn local_cleanup_intake_refuses_unqualified_members_target_scope_and_unrel
             fixture.read_families(&[culprit_evidence::analytical::evidence::EvidenceFamily::OperationalSamples]).await;
         assert_eq!(
             collected_resources::cleanup(&capture).unwrap_err().detail,
-            Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Integrity)),
+            Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Integrity)),
             "{engine:?} cannot supply the SQL Server native cleanup interpretation",
         );
     }
@@ -211,7 +219,7 @@ async fn local_cleanup_intake_refuses_unqualified_members_target_scope_and_unrel
                 snapshot.sources.iter_mut().find(|source| source.source == source_id::VERSION_STORE).unwrap().source =
                     row.source.to_string();
             }
-            "scope" => counter.scope = culprit_core::MeasurementScope::Server,
+            "scope" => counter.scope = culprit_model::MeasurementScope::Server,
             "unit" => counter.unit = CounterUnit::Bytes,
             "native-name" => counter.native_name = "different_native_counter".into(),
             _ => unreachable!(),
@@ -380,7 +388,7 @@ async fn pg_horizons_preserve_independent_oldest_ties_and_only_the_captured_cove
         {
             assert!(holder.session.is_none() && holder.query.is_none());
             assert_eq!(holder.unresolved_session_id.as_deref(), Some("99"));
-            assert_eq!(holder.scope, culprit_core::MeasurementScope::Server);
+            assert_eq!(holder.scope, culprit_model::MeasurementScope::Server);
         }
     }
     let empty = analyze_case(CleanupCase::QualifiedEmptyRetention).await;
@@ -432,12 +440,12 @@ async fn losing_the_pg_metadata_row_in_the_warehouse_keeps_holder_prose_without_
 
 #[tokio::test]
 async fn cleanup_rejects_unrelated_datasets_and_operational_populations_without_a_declared_cleanup_family() {
-    let (source, records) = culprit_core::evidence::test_support::query_evidence();
+    let (source, records) = crate::capture_fixtures::queries::query_evidence();
     let fixture = Fixture::new(source, records).await;
     let capture = fixture.read().await;
     assert_eq!(
         collected_resources::cleanup(&capture).unwrap_err().detail,
-        Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::UnsupportedSchema))
+        Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::UnsupportedSchema))
     );
     let (mut source, mut records) = cleanup_evidence(CleanupCase::UnrelatedOperationalCounter);
     records.retain(|row| matches!(row, TelemetryRecord::Operational(row) if row.source == "unrelated-operational"));
@@ -451,13 +459,13 @@ async fn cleanup_rejects_unrelated_datasets_and_operational_populations_without_
         fixture.read_families(&[culprit_evidence::analytical::evidence::EvidenceFamily::OperationalSamples]).await;
     assert_eq!(
         collected_resources::cleanup(&capture).unwrap_err().detail,
-        Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::UnsupportedSchema))
+        Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::UnsupportedSchema))
     );
 }
 
 #[tokio::test]
 async fn database_capture_rejects_foreign_unlabelled_and_other_scope_holders_even_with_valid_native_receipts() {
-    use culprit_core::MeasurementScope;
+    use culprit_model::MeasurementScope;
     for defect in ["foreign-database", "missing-database", "node", "pool", "session", "cluster", "file"] {
         let (source, mut records) = cleanup_evidence(CleanupCase::TiedRetention);
         let database = source.target.database().unwrap().database.clone();
@@ -494,7 +502,7 @@ async fn database_capture_rejects_foreign_unlabelled_and_other_scope_holders_eve
         assert!(capture.is_read_complete());
         assert_eq!(
             collected_resources::cleanup(&capture).unwrap_err().detail,
-            Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Integrity)),
+            Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Integrity)),
             "{defect}"
         );
     }
@@ -502,7 +510,7 @@ async fn database_capture_rejects_foreign_unlabelled_and_other_scope_holders_eve
 
 #[tokio::test]
 async fn server_scoped_slot_and_walsender_horizons_preserve_foreign_database_context_without_relabelling_it() {
-    use culprit_core::{CleanupHolder, MeasurementScope};
+    use culprit_model::{MeasurementScope, resources::CleanupHolder};
     for kind in [CleanupHolder::ReplicationSlot, CleanupHolder::Session] {
         let (source, mut records) = cleanup_evidence(CleanupCase::TiedRetention);
         for record in &mut records {

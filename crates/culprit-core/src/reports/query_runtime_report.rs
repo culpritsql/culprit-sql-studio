@@ -1,13 +1,19 @@
 //! Exact original runtime fragments retain native endpoints independently of any workload aggregation.
-use crate::{SourceState, telemetry::*};
+
+#[cfg(test)]
+export_bindings!(QueryRuntimeFragmentEntry, QueryRuntimeFragmentReport,);
+
+use culprit_mssql::query_store::page_server_reads::PageServerReadStatistics;
+
+use crate::telemetry::*;
+use culprit_model::coverage::SourceState;
+use culprit_model::runtime_measurement::NativeMeasurementKey;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use culprit_mssql::query_store::runtime_fragments::QueryRuntimeFragmentMetric;
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, culprit_model::EngineOwners)]
 pub struct QueryRuntimeFragmentEntry {
     pub reference: CapturedRecordReference,
     pub native: NativeMeasurementKey,
@@ -18,12 +24,11 @@ pub struct QueryRuntimeFragmentEntry {
     pub metrics: Vec<QueryRuntimeFragmentMetric>,
     /// Existing five native page-server statistics retain their independent availability and units.
     pub page_server_reads: Option<Box<PageServerReadStatistics>>,
-    pub page_server_explanation: Option<Box<crate::page_server_read_report::PageServerReadExplanation>>,
+    pub page_server_explanation:
+        Option<Box<culprit_mssql::query_store::page_server_reads::report::PageServerReadExplanation>>,
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, culprit_model::EngineOwners)]
 pub struct QueryRuntimeFragmentReport {
     pub source: String,
     pub source_state: SourceState,

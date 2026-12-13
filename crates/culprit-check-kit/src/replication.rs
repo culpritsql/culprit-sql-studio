@@ -1,5 +1,7 @@
 //! Portable state and field contributions for a qualified replication point.
 
+use culprit_model::i18n::Message;
+use culprit_model::i18n::ReportText;
 use std::{collections::BTreeMap, fmt::Display};
 
 use culprit_model::{MeasurementScope, format, t};
@@ -73,7 +75,7 @@ pub struct ReplicationEntry {
     pub scope: MeasurementScope,
     pub conditions: Vec<ReplicationCondition>,
     pub title: String,
-    pub explanation: String,
+    pub explanation: ReportText,
     pub fields: Vec<ReplicationField>,
     pub groups: Vec<ReplicationFieldGroup>,
     pub session: Option<culprit_model::NativeActivityIdentity>,
@@ -134,7 +136,7 @@ pub struct Details {
     pub scope: MeasurementScope,
     pub conditions: Vec<ReplicationCondition>,
     pub title: String,
-    pub explanation: String,
+    pub explanation: ReportText,
     pub fields: Vec<ReplicationField>,
     pub groups: Vec<ReplicationFieldGroup>,
     pub investigation: String,
@@ -142,12 +144,12 @@ pub struct Details {
 }
 
 impl Details {
-    pub fn new(scope: MeasurementScope, title: String, explanation: String) -> Self {
+    pub fn new(scope: MeasurementScope, title: String, explanation: Message) -> Self {
         Self {
             scope,
             conditions: Vec::new(),
             title,
-            explanation,
+            explanation: explanation.into(),
             fields: Vec::new(),
             groups: Vec::new(),
             investigation: t!("view.replication.investigate"),

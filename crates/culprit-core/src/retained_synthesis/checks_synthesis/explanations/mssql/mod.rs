@@ -8,15 +8,27 @@ use crate::evidence::NativeProjection;
 use crate::local_capture_analysis::MssqlCaptureAnalysis;
 use crate::local_capture_analysis::MssqlSnapshotReport;
 use crate::retained_synthesis::checks_synthesis::queries;
-use crate::telemetry::MssqlDataset;
 use crate::telemetry::{
-    ActivityClient, CollectionDescription, CompilerAdmissionSnapshot, ExecutionGrantState, ExportedRecord,
-    MappedPageTarget, PageTaskHolderRelation, PageWaitObservation, PageWaitRelation, PageWaitRequestState,
-    PageWaitTargetKind, PageWriterRelation, SourceObservation,
+    CollectionDescription, CompilerAdmissionSnapshot, ExportedRecord, PageWaitObservation, SourceObservation,
 };
-use crate::{EngineAccess, TaskSpaceExplanation, TaskSpaceReport};
-use crate::{key, t};
+use culprit_model::engine_access::EngineAccess;
+use culprit_model::key;
 use culprit_model::locate_error;
+use culprit_model::plan::ActivityClient;
+use culprit_model::{
+    i18n::{Message, ReportText},
+    message,
+};
+use culprit_mssql::request_work::page_waits::MappedPageTarget;
+use culprit_mssql::request_work::{
+    memory::ExecutionGrantState,
+    page_waits::{
+        PageWaitRelation, PageWaitRequestState, holders::PageTaskHolderRelation, writers::PageWriterRelation,
+    },
+};
+use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_mssql_portable::reports::page_waits::PageWaitTargetKind;
+use culprit_mssql_portable::reports::task_space::{TaskSpaceExplanation, TaskSpaceReport};
 use culprit_protocol::DiagnosticEvidenceRef;
 pub(super) mod agent_steps;
 
@@ -47,7 +59,7 @@ pub fn request_memory(
         .find(|entry| entry.observation_key == point.key)
         .map(|entry| Explanation::words(&entry.explanation, &entry.investigation, &entry.verify))
         .unwrap_or_default();
-    explanation.limitations = report.limitations.clone();
+    explanation.add_limits(report.limitations.clone());
     let peers = report
         .admission_resources
         .iter()
@@ -109,7 +121,7 @@ pub fn compilation(original: &dyn OriginalProjection<NativeProjection>, position
         .find(|entry| entry.observation_key == point.key)
         .map(|entry| Explanation::words(&entry.explanation, &entry.investigation, &entry.verify))
         .unwrap_or_default();
-    explanation.limitations = report.limitations;
+    explanation.add_limits(report.limitations);
     Ok(explanation)
 }
 
@@ -140,37 +152,10 @@ pub(super) fn page(
         .entries
         .iter()
         .find(|entry| entry.observation_key == point.key)
-        .map(|entry| {
-            let mut explanation = Explanation::words(&entry.explanation, &entry.investigation, &entry.verify);
-            explanation.action_message = page_investigation_message(&entry.investigation);
-            explanation
-        })
+        .map(|entry| Explanation::words(&entry.explanation, &entry.investigation, &entry.verify))
         .unwrap_or_default();
-    explanation.limitations = report.limitations;
+    explanation.add_limits(report.limitations);
     Ok(explanation)
-}
-
-fn page_investigation_message(text: &str) -> Option<crate::i18n::Message> {
-    macro_rules! known {
-        ($($key:literal),* $(,)?) => {
-            [$((crate::t!($key), crate::message!($key))),*]
-        };
-    }
-    let known = known!(
-        "view.page_waits.investigation.unresolved",
-        "view.page_waits.investigation.io",
-        "view.page_waits.investigation.tempdb_catalog",
-        "view.page_waits.investigation.leaf_position",
-        "view.page_waits.investigation.leaf",
-        "view.page_waits.investigation.branch",
-        "view.page_waits.investigation.heap",
-        "view.page_waits.investigation.pfs",
-        "view.page_waits.investigation.gam",
-        "view.page_waits.investigation.sgam",
-        "view.page_waits.investigation.iam",
-        "view.page_waits.investigation.unclassified",
-    );
-    known.into_iter().find(|(rendered, _)| rendered == text).map(|(_, message)| message)
 }
 
 pub fn writers(
@@ -201,9 +186,9 @@ pub fn writers(
     let outcome = source(&read, &point.source)?;
     let report =
         culprit_core::analysis::page_waits::explain_writers(focus, &context, Some(observation), Some(&outcome), owner)?;
-    let mut mechanisms = vec![report.summary.clone(), mapped_target_detail(&report.original_target)];
+    let mut mechanisms = vec![report.summary.message(), mapped_target_detail(&report.original_target)];
     for entry in report.entries.iter().take(8) {
-        push_unique(&mut mechanisms, entry.explanation.clone());
+        push_unique(&mut mechanisms, entry.explanation.message());
     }
     let has_target_writer = report.entries.iter().any(|entry| entry.relation == PageWriterRelation::TargetObjectWrite);
     let mut actions = Vec::new();
@@ -214,14 +199,14 @@ pub fn writers(
         .filter(|entry| !has_target_writer || entry.relation == PageWriterRelation::TargetObjectWrite)
         .take(8)
     {
-        push_unique(&mut actions, entry.investigation.clone());
-        push_unique(&mut verifies, entry.verify.clone());
+        push_unique(&mut actions, entry.investigation.message());
+        push_unique(&mut verifies, entry.verify.message());
     }
     let mut explanation = Explanation {
-        mechanism: Some(mechanisms.join("\n\n")),
-        action: (!actions.is_empty()).then(|| actions.join("\n\n")),
-        verify: (!verifies.is_empty()).then(|| verifies.join("\n\n")),
-        limitations: report.limitations.clone(),
+        mechanism: Some(Message::sequence(mechanisms, "\n\n")),
+        action: (!actions.is_empty()).then(|| Message::sequence(actions, "\n\n")),
+        verify: (!verifies.is_empty()).then(|| Message::sequence(verifies, "\n\n")),
+        limitations: report.limitations.iter().map(ReportText::message).collect(),
         ..Default::default()
     };
     for entry in &report.entries {
@@ -268,11 +253,11 @@ pub fn holders(original: &dyn OriginalProjection<NativeProjection>, position: us
     let outcome = source(&read, &point.source)?;
     let report =
         culprit_core::analysis::page_waits::explain_task_holders(focus, &context, Some(observation), Some(&outcome))?;
-    let mut mechanisms = vec![report.summary.clone(), mapped_target_detail(&focus.target)];
+    let mut mechanisms = vec![report.summary.message(), mapped_target_detail(&focus.target)];
     for entry in &report.entries {
-        push_unique(&mut mechanisms, entry.explanation.clone());
+        push_unique(&mut mechanisms, entry.explanation.message());
     }
-    let is_qualified = |entry: &crate::page_wait_report::PageTaskHolderExplanation| {
+    let is_qualified = |entry: &culprit_mssql::request_work::page_waits::report::holders::PageTaskHolderExplanation| {
         entry.request_state == PageWaitRequestState::SameStatement
             && entry.wait_state == PageWaitRelation::OriginalObserved
             && entry.relation == PageTaskHolderRelation::QualifiedRequest
@@ -281,14 +266,14 @@ pub fn holders(original: &dyn OriginalProjection<NativeProjection>, position: us
     let mut actions = Vec::new();
     let mut verifies = Vec::new();
     for entry in report.entries.iter().filter(|entry| !has_qualified || is_qualified(entry)) {
-        push_unique(&mut actions, entry.investigation.clone());
-        push_unique(&mut verifies, entry.verify.clone());
+        push_unique(&mut actions, entry.investigation.message());
+        push_unique(&mut verifies, entry.verify.message());
     }
     let mut explanation = Explanation {
-        mechanism: Some(mechanisms.join("\n\n")),
-        action: (!actions.is_empty()).then(|| actions.join("\n\n")),
-        verify: (!verifies.is_empty()).then(|| verifies.join("\n\n")),
-        limitations: report.limitations.clone(),
+        mechanism: Some(Message::sequence(mechanisms, "\n\n")),
+        action: (!actions.is_empty()).then(|| Message::sequence(actions, "\n\n")),
+        verify: (!verifies.is_empty()).then(|| Message::sequence(verifies, "\n\n")),
+        limitations: report.limitations.iter().map(ReportText::message).collect(),
         ..Default::default()
     };
     for entry in &report.entries {
@@ -298,8 +283,12 @@ pub fn holders(original: &dyn OriginalProjection<NativeProjection>, position: us
         if let (Some(actor), Some(statement), Some(sql)) = (&entry.request, &entry.statement_identity, &entry.statement)
         {
             let point = match entry.bound {
-                crate::page_wait_report::PageTaskHolderBound::Before => &observation.before,
-                crate::page_wait_report::PageTaskHolderBound::After => &observation.after,
+                culprit_mssql::request_work::page_waits::report::holders::PageTaskHolderBound::Before => {
+                    &observation.before
+                }
+                culprit_mssql::request_work::page_waits::report::holders::PageTaskHolderBound::After => {
+                    &observation.after
+                }
             };
             let request = point
                 .holder
@@ -317,7 +306,7 @@ pub fn holders(original: &dyn OriginalProjection<NativeProjection>, position: us
     Ok(explanation)
 }
 
-fn mapped_target_detail(target: &MappedPageTarget) -> String {
+fn mapped_target_detail(target: &MappedPageTarget) -> Message {
     let kind = match target.kind {
         PageWaitTargetKind::IndexLeaf => key!("view.page_waits.kind.leaf"),
         PageWaitTargetKind::IndexBranch => key!("view.page_waits.kind.branch"),
@@ -328,21 +317,25 @@ fn mapped_target_detail(target: &MappedPageTarget) -> String {
         PageWaitTargetKind::Iam => key!("view.page_waits.kind.iam"),
         PageWaitTargetKind::Unclassified => key!("view.page_waits.kind.unclassified"),
     };
-    let kind_text = crate::i18n::t(kind, &[]);
+    let kind_text = Message::catalog(kind, &[]);
     match &target.object {
         Some(object) => {
             let object_text = match &object.index_name {
-                Some(index) => t!(
+                Some(index) => message!(
                     "view.page_waits.target.index",
                     schema = object.schema.as_str(),
                     object = object.name.as_str(),
                     index = index.as_str()
                 ),
                 None => {
-                    t!("view.page_waits.target.object", schema = object.schema.as_str(), object = object.name.as_str())
+                    message!(
+                        "view.page_waits.target.object",
+                        schema = object.schema.as_str(),
+                        object = object.name.as_str()
+                    )
                 }
             };
-            format!("{kind_text} {object_text}")
+            Message::paragraph(vec![kind_text, object_text])
         }
         None => kind_text,
     }
@@ -367,8 +360,8 @@ pub(super) fn memory_failure_observation(
         return Ok(Explanation::default());
     };
     let mut explanation = Explanation::words(&entry.explanation, &entry.investigation, &entry.verify);
-    explanation.victim_summary = Some(entry.title.clone());
-    explanation.limitations = report.limitations;
+    explanation.victim_summary = Some(entry.title.message());
+    explanation.add_limits(report.limitations);
     Ok(explanation)
 }
 
@@ -386,7 +379,7 @@ pub(super) fn task_space_observation(
         return Ok(Explanation::default());
     };
     let mut explanation = Explanation::words(&entry.explanation, &entry.investigation, &entry.verify);
-    explanation.limitations = report.limitations.clone();
+    explanation.add_limits(report.limitations.clone());
     if let Some(request) = task_space_request(original, position, entry)? {
         explanation.candidates.push(request);
     }
@@ -650,11 +643,11 @@ impl TelemetryRecord {
                     label: sibling.title.clone(),
                     capture: reference.capture_ref(),
                     reference: Some(reference),
-                    availability: t!("view.incident_history.evidence.referenced"),
+                    availability: message!("view.incident_history.evidence.referenced").into(),
                 });
             }
         }
-        explanation.limitations = report.limitations;
+        explanation.add_limits(report.limitations);
         Ok(explanation)
     }
 }
@@ -662,14 +655,14 @@ impl TelemetryRecord {
 #[cfg(test)]
 mod dataset_tests {
     use super::{MssqlDataset, SnapshotDataset};
-    use crate::evidence::test_support;
+    use crate::test_support::captures;
 
     #[test]
     fn a_native_dataset_requires_its_own_observation_before_interpretation() {
-        let (_, task) = test_support::task_space_evidence_cases().remove(0);
-        let (_, memory) = test_support::memory_failure_evidence();
-        let task = task[0].operational().unwrap().body.engine_fact();
-        let memory = memory[0].operational().unwrap().body.engine_fact();
+        let task = captures::task_row();
+        let memory = captures::memory_row();
+        let task = task.operational().unwrap().body.engine_fact();
+        let memory = memory.operational().unwrap().body.engine_fact();
         let task_dataset = MssqlDataset::TaskSpace;
         let memory_dataset = MssqlDataset::MemoryFailures;
         assert!(SnapshotDataset::Mssql(task_dataset).accepts_retained_observation(task));

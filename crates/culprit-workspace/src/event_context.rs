@@ -6,29 +6,36 @@ use crate::{
     connection::{Connections, SavedRoute},
     history, marks,
     reporting::Reports,
-    reports, trends,
+    reports,
 };
-use culprit_core::{EngineAccess, Error, ErrorCode, OwnerVisitor, ResolvedEngine, Result, t};
+use culprit_checks::history::{periods, trends::Counters};
+use culprit_core::analysis::history::counters;
+use culprit_model::{
+    OwnerVisitor, ResolvedEngine,
+    engine_access::EngineAccess,
+    error::{Error, ErrorCode, Result},
+    t,
+};
 
-pub(crate) struct Events<'a> {
-    pub connections: Connections<'a>,
-    pub reports: Reports<'a>,
+pub struct Timeline<'a> {
+    pub(crate) connections: Connections<'a>,
+    pub(crate) reports: Reports<'a>,
 }
 
 #[derive(Default)]
 struct ComparisonContext {
-    counters: Option<trends::Counters>,
+    counters: Option<Counters>,
     log: Option<String>,
     windowed: Option<bool>,
     since: Option<f64>,
     taken_at: Option<String>,
 }
 
-impl Events<'_> {
+impl Timeline<'_> {
     /// What changed between two periods: each query's runs and time per run before and after, judged with the same
     /// rules everywhere. Query Store answers from its own intervals (any period it still keeps); sources that only keep
     /// running totals answer from Culprit's saved scans, so periods snap to the scans nearest to what was asked.
-    pub(crate) async fn changes(&self, name: &str, request: &changes::ChangeRequest) -> Result<culprit_core::Changes> {
+    pub async fn changes(&self, name: &str, request: &changes::ChangeRequest) -> Result<culprit_core::Changes> {
         request.validate()?;
         let route = self.connections.saved_route(name)?;
         self.changes_on(&route, request).await
@@ -52,10 +59,10 @@ impl Events<'_> {
                 let latest = reports.report_on(&selected_route, None, None, requested_population.as_ref())?;
                 let workload = latest.as_ref().and_then(|r| r.snapshot.workload.as_ref());
                 Ok(ComparisonContext {
-                    counters: latest.as_ref().and_then(trends::Counters::of),
+                    counters: latest.as_ref().and_then(|report| counters(&report.snapshot)),
                     log: workload.and_then(|w| w.log.clone()),
                     windowed: workload.map(|w| w.is_windowed()),
-                    since: workload.and_then(|w| w.window_start.as_deref()).and_then(culprit_core::changes::epoch),
+                    since: workload.and_then(|w| w.window_start.as_deref()).and_then(culprit_model::changes::epoch),
                     taken_at: latest.map(|r| r.snapshot.taken_at),
                 })
             })
@@ -63,7 +70,7 @@ impl Events<'_> {
         #[cfg(test)]
         crate::connection::route_change_test::after_snapshot();
         self.connections.require_current_route(route)?;
-        let options = changes::options(request);
+        let options = periods::options(request);
         let now = chrono::Utc::now().timestamp() as f64;
         // A log Culprit read is one period, and nothing counts between scans of it.
         if let Some(log) = context.log {
@@ -72,14 +79,16 @@ impl Events<'_> {
         }
         // A database with no statement history of its own (SQLite) has no two periods to compare.
         if !engine.spec().abilities().periods {
-            return Err(culprit_core::EngineAccess::admitted(engine).refused(culprit_core::Ability::Periods));
+            return Err(
+                culprit_model::engine_access::EngineAccess::admitted(engine).refused(culprit_model::Ability::Periods)
+            );
         }
         let windowed = context.windowed.unwrap_or(engine.spec().evidence_presentation().workload_windowed_by_default);
         if windowed {
             let (baseline, recent) = changes::resolve(request, (context.since.unwrap_or(now - 86_400.0), now))?;
             let observed = self.connections.observed_provider_at_route_in(route, self.reports.roster).await?;
             let provider = observed.provider();
-            let compared = crate::operation::within(culprit_core::limits::OBSERVE_TIMEOUT, async {
+            let compared = crate::operation::within(culprit_model::limits::OBSERVE_TIMEOUT, async {
                 if let Some(data) = self.connections.forget_rejected_on(
                     name,
                     Some(route),
@@ -91,16 +100,28 @@ impl Events<'_> {
                         .is_some_and(|population| data.population.as_ref() != Some(population))
                         || data.population.as_ref().is_some_and(|population| !population.is_valid())
                     {
-                        return Err(culprit_core::telemetry::CollectionStop::SourceChanged.error());
+                        return Err(culprit_model::error_detail::CollectionStop::SourceChanged.error());
                     }
                     let compare_name = name.to_owned();
                     let compare_options = options.clone();
-                    let mut out = crate::run_blocking(move || {
-                        Ok(culprit_core::changes::compare_in(&compare_name, engine, data, &compare_options))
-                    })
-                    .await?;
+                    let mut out = self
+                        .reports
+                        .blocking
+                        .run(move || {
+                            Ok(culprit_core::changes::compare_in(&compare_name, engine, data, &compare_options))
+                        })
+                        .await?;
                     let authorize = || self.connections.require_current_route(route);
-                    changes::describe_switches(&mut out, provider, 5, engine, self.reports.roster, &authorize).await?;
+                    changes::describe_switches(
+                        &self.reports.blocking,
+                        &mut out,
+                        provider,
+                        5,
+                        engine,
+                        self.reports.roster,
+                        &authorize,
+                    )
+                    .await?;
                     authorize()?;
                     // Query Store periods run up to now; what the database dated since the last scan isn't saved yet.
                     let last_scan = context.taken_at.clone().unwrap_or_else(|| recent.start.clone());
@@ -137,28 +158,8 @@ impl Events<'_> {
         let mut out = self
             .reports
             .background(move |reports| {
-                let history: Vec<trends::Counters> = reports::counters_history(&history_dir, &at, reports.roster)
-                    .into_iter()
-                    .filter(|c| match &latest_counters {
-                        Some(latest) => latest.same_series(c),
-                        None => c
-                            .measurement
-                            .as_ref()
-                            .is_some_and(|measurement| measurement.population == compare_request.workload_population),
-                    })
-                    .collect();
-                let times: Vec<f64> =
-                    history.iter().filter_map(|c| culprit_core::changes::epoch(&c.taken_at)).collect();
-                let first = times.iter().copied().fold(f64::INFINITY, f64::min);
-                let last = times.iter().copied().fold(f64::NEG_INFINITY, f64::max);
-                let (first, last) =
-                    if first.is_finite() && last > first { (first, last) } else { (now - 86_400.0, now) };
-                let defaults = compare_request.is_default().then(|| changes::default_scan_periods(&history)).flatten();
-                let (baseline, recent) = match defaults {
-                    Some(periods) => periods,
-                    None => changes::resolve(&compare_request, (first, last))?,
-                };
-                let data = changes::from_scans(&history, &baseline, &recent);
+                let history = reports::counters_history(&history_dir, &at, reports.roster);
+                let data = periods::compare_scans(history, latest_counters.as_ref(), &compare_request, now)?;
                 Ok(culprit_core::changes::compare_in(&report_name, engine, data, &options))
             })
             .await?;
@@ -178,7 +179,7 @@ impl Events<'_> {
     ) -> Result<()> {
         require_job_event_owners(&live, EngineAccess::admitted(engine))?;
         let (Some(start), Some(end)) =
-            (culprit_core::changes::epoch(&out.baseline.start), culprit_core::changes::epoch(&out.recent.end))
+            (culprit_model::changes::epoch(&out.baseline.start), culprit_model::changes::epoch(&out.recent.end))
         else {
             return Ok(());
         };
@@ -202,13 +203,16 @@ impl Events<'_> {
         let directory = self.reports.paths.reports_dir(&route.stored.id);
         let saved_dir = directory.clone();
         let roster = self.reports.roster.clone();
-        let mut events = match crate::run_blocking(move || {
-            let mut events: Vec<culprit_core::ChangeEvent> =
-                marks::list(&saved_dir).iter().map(marks::Mark::event).collect();
-            events.extend(history::events(&saved_dir, start, end, &roster)?);
-            Ok(events)
-        })
-        .await
+        let mut events = match self
+            .reports
+            .blocking
+            .run(move || {
+                let mut events: Vec<culprit_core::ChangeEvent> =
+                    marks::list(&saved_dir).iter().map(marks::Mark::event).collect();
+                events.extend(history::events(&saved_dir, start, end, &roster)?);
+                Ok(events)
+            })
+            .await
         {
             Ok(events) => events,
             Err(error) => {
@@ -246,7 +250,7 @@ impl Events<'_> {
 
     /// What changed around a connection over a period, oldest first: marks, schema, index and settings changes,
     /// restarts, upgrades and, for cloud databases, throttling. Reads saved scans and the cloud CLI; never the database.
-    pub(crate) async fn events(&self, name: &str, request: &EventsRequest) -> Result<EventLog> {
+    pub async fn events(&self, name: &str, request: &EventsRequest) -> Result<EventLog> {
         let range = request.range()?;
         let route = self.connections.saved_route(name)?;
         self.events_in_range(&route, request, range).await
@@ -277,17 +281,17 @@ impl Events<'_> {
     }
 
     /// Put a moment on a connection's timeline so charts and What changed line queries up with it.
-    pub(crate) fn mark(&self, name: &str, text: &str, at: Option<&str>, by: &str) -> Result<marks::Mark> {
+    pub fn mark(&self, name: &str, text: &str, at: Option<&str>, by: &str) -> Result<marks::Mark> {
         let route = self.connections.saved_route(name)?;
         self.edit_marks(&route, |directory| marks::add(directory, text, at, by))
     }
 
-    pub(crate) fn marks(&self, name: &str) -> Result<Vec<marks::Mark>> {
+    pub fn marks(&self, name: &str) -> Result<Vec<marks::Mark>> {
         let route = self.connections.saved_route(name)?;
         self.edit_marks(&route, |directory| Ok(marks::list(directory)))
     }
 
-    pub(crate) fn unmark(&self, name: &str, id: &str) -> Result<marks::Mark> {
+    pub fn unmark(&self, name: &str, id: &str) -> Result<marks::Mark> {
         let route = self.connections.saved_route(name)?;
         self.edit_marks(&route, |directory| marks::remove(directory, id))
     }
@@ -295,12 +299,12 @@ impl Events<'_> {
     fn edit_marks<T>(&self, route: &SavedRoute, edit: impl FnOnce(&std::path::Path) -> Result<T>) -> Result<T> {
         let _lock = crate::private_fs::lock(&self.reports.paths.connections_file())
             .map_err(|error| Error::internal(error.to_string()))?;
-        self.connections.current_route_row_locked(route)?.ok_or_else(culprit_core::SessionActionTarget::changed)?;
+        self.connections.current_route_row_locked(route)?.ok_or_else(culprit_protocol::SessionActionTarget::changed)?;
         edit(&self.reports.paths.reports_dir(&route.stored.id))
     }
 
     /// What the cloud measured for a connection's server through the person's own cloud sign-in.
-    pub(crate) async fn cloud(&self, name: &str, request: &EventsRequest) -> Result<culprit_core::CloudSignals> {
+    pub async fn cloud(&self, name: &str, request: &EventsRequest) -> Result<culprit_model::cloud::CloudSignals> {
         let range = request.range()?;
         let route = self.connections.saved_route(name)?;
         self.cloud_in_range(&route, request, range).await
@@ -310,7 +314,7 @@ impl Events<'_> {
         &self,
         route: &SavedRoute,
         request: &EventsRequest,
-    ) -> Result<culprit_core::CloudSignals> {
+    ) -> Result<culprit_model::cloud::CloudSignals> {
         self.cloud_in_range(route, request, request.range()?).await
     }
 
@@ -319,7 +323,7 @@ impl Events<'_> {
         route: &SavedRoute,
         request: &EventsRequest,
         (start, end): (f64, f64),
-    ) -> Result<culprit_core::CloudSignals> {
+    ) -> Result<culprit_model::cloud::CloudSignals> {
         self.connections.require_current_route(route)?;
         let engine = self.reports.roster.require(&route.stored.engine)?;
         let connection = cloud::metadata(engine, &route.name, &route.stored.host, route.stored.database.as_deref());
@@ -343,30 +347,36 @@ fn require_job_event_owners(events: &[culprit_core::ChangeEvent], owner: EngineA
 
 #[cfg(test)]
 mod tests {
+    use culprit_model::{error::ErrorCode, t};
+
     use super::*;
-    use culprit_core::changes::{CompareOptions, Period, PeriodData};
-    use culprit_core::{
-        ChangeEvent, EventKind, EventSource, JobAcquisitionReference, JobExecutionEvent, JobExecutionIdentity,
-        JobExecutionReference, JobExecutionStatus, telemetry::digest,
+    use culprit_core::{ChangeEvent, JobExecutionEvent, JobExecutionIdentity, JobExecutionReference};
+    use culprit_model::changes::{CompareOptions, Period, PeriodData};
+    use culprit_model::{
+        JobExecutionStatus,
+        events::{EventKind, EventSource},
+        plan::digest,
+        reports::jobs::JobAcquisitionReference,
     };
 
     #[tokio::test]
     async fn invalid_event_range_is_refused_before_selecting_engine_policy() {
         let home = tempfile::tempdir().unwrap();
-        let roster = culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::SQLITE]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::SQLITE]).unwrap();
         let narrow = crate::Workspace::open_in(home.path(), std::sync::Arc::new(roster));
         let full =
             crate::Workspace::open_in(home.path(), std::sync::Arc::new(culprit_portable_roster::builtin_roster()));
-        full.add_connection_in(crate::NewConnection {
-            name: "orders".into(),
-            input: "postgres://reader@fixture.example.test/orders".into(),
-            ..Default::default()
-        })
-        .unwrap();
+        full.connections()
+            .add(crate::NewConnection {
+                name: "orders".into(),
+                input: "postgres://reader@fixture.example.test/orders".into(),
+                ..Default::default()
+            })
+            .unwrap();
         let request = EventsRequest { start: Some("not a time".into()), ..Default::default() };
         let expected = request.range().unwrap_err();
         for workspace in [narrow, full] {
-            let error = workspace.events("orders", &request).await.unwrap_err();
+            let error = workspace.timeline().events("orders", &request).await.unwrap_err();
             assert_eq!(serde_json::to_value(error).unwrap(), serde_json::to_value(&expected).unwrap());
         }
     }
@@ -379,20 +389,21 @@ mod tests {
         let request = EventsRequest { start: Some("not a time".into()), ..Default::default() };
         let expected = serde_json::to_value(request.range().unwrap_err()).unwrap();
         let assert_structure = |result| assert_eq!(serde_json::to_value(result).unwrap(), expected);
-        assert_structure(workspace.events("absent", &request).await.unwrap_err());
-        assert_structure(workspace.cloud("absent", &request).await.unwrap_err());
+        assert_structure(workspace.timeline().events("absent", &request).await.unwrap_err());
+        assert_structure(workspace.timeline().cloud("absent", &request).await.unwrap_err());
 
         workspace
-            .add_connection_in(crate::NewConnection {
+            .connections()
+            .add(crate::NewConnection {
                 name: "orders".into(),
                 input: "postgres://reader@fixture.example.test/orders".into(),
                 ..Default::default()
             })
             .unwrap();
-        let route = workspace.connection_service().saved_route("orders").unwrap();
+        let route = workspace.connections().saved_route("orders").unwrap();
         let granted = workspace.agent_read("orders").unwrap();
         workspace.set_agent_access("orders", crate::AgentAccess::Off).unwrap();
-        assert_structure(workspace.event_service().cloud_on(&route, &request).await.unwrap_err());
+        assert_structure(workspace.timeline().cloud_on(&route, &request).await.unwrap_err());
         assert_eq!(granted.events(&request).await.unwrap_err().code, ErrorCode::NotFound);
         assert_eq!(granted.cloud_metrics(&request).await.unwrap_err().code, ErrorCode::NotFound);
     }
@@ -404,12 +415,12 @@ mod tests {
             crate::Workspace::open_in(home.path(), std::sync::Arc::new(culprit_portable_roster::builtin_roster()));
         let new =
             |input: &str| crate::NewConnection { name: "orders".into(), input: input.into(), ..Default::default() };
-        workspace.add_connection_in(new("postgres://reader@original.example.test/orders")).unwrap();
+        workspace.connections().add(new("postgres://reader@original.example.test/orders")).unwrap();
         let read = workspace.agent_read("orders").unwrap();
-        workspace.replace_connection_in(new("postgres://reader@replacement.example.test/orders")).unwrap();
+        workspace.connections().replace(new("postgres://reader@replacement.example.test/orders")).unwrap();
         let request = EventsRequest { cloud: Some(false), ..Default::default() };
-        workspace.mark("orders", "replacement", None, "test").unwrap();
-        assert_ne!(workspace.connection_id("orders").unwrap(), read.local_capture_route().id);
+        workspace.timeline().mark("orders", "replacement", None, "test").unwrap();
+        assert_ne!(workspace.connections().id("orders").unwrap(), read.local_capture_route().id);
         let result = read.events(&request).await;
         assert_eq!(result.unwrap_err().code, ErrorCode::NotFound);
     }
@@ -420,7 +431,8 @@ mod tests {
         let workspace =
             crate::Workspace::open_in(home.path(), std::sync::Arc::new(culprit_portable_roster::builtin_roster()));
         workspace
-            .add_connection_in(crate::NewConnection {
+            .connections()
+            .add(crate::NewConnection {
                 name: "orders".into(),
                 input: "postgres://reader@fixture.invalid/orders".into(),
                 ..Default::default()
@@ -434,10 +446,11 @@ mod tests {
             store.insert_or_replace("orders", replacement, true).unwrap();
         });
         let error = workspace
+            .timeline()
             .changes("orders", &changes::ChangeRequest { cloud: Some(false), ..Default::default() })
             .await
             .unwrap_err();
-        assert_eq!(error.message, culprit_core::SessionActionTarget::changed().message);
+        assert_eq!(error.message, culprit_protocol::SessionActionTarget::changed().message);
     }
 
     #[tokio::test]
@@ -446,13 +459,14 @@ mod tests {
         let workspace =
             crate::Workspace::open_in(home.path(), std::sync::Arc::new(culprit_portable_roster::builtin_roster()));
         let info = workspace
-            .add_connection_in(crate::NewConnection {
+            .connections()
+            .add(crate::NewConnection {
                 name: "orders".into(),
                 input: "postgres://reader@fixture.invalid/orders".into(),
                 ..Default::default()
             })
             .unwrap();
-        let engine = workspace.roster().require(&culprit_core::engine_ids::POSTGRES).unwrap();
+        let engine = workspace.roster().require(&culprit_portable_roster::engine_ids::POSTGRES).unwrap();
         let times = ["2026-01-01T10:00:00Z", "2026-01-01T10:01:00Z", "2026-01-01T10:02:00Z", "2026-01-01T10:03:00Z"];
         let data = PeriodData {
             baseline: Period { start: times[0].into(), end: times[1].into() },
@@ -491,8 +505,8 @@ mod tests {
             agent_session_id: "1".into(),
             started_without_offset: "2026-01-01T10:01:00".into(),
         });
-        let events = workspace.event_service();
-        let route = workspace.connection_service().saved_route(&info.name).unwrap();
+        let events = workspace.timeline();
+        let route = workspace.connections().saved_route(&info.name).unwrap();
         let error = events.add_context(&route, &mut output, Some(false), vec![foreign], engine).await.unwrap_err();
         assert_eq!(error.code, ErrorCode::InvalidInput);
         assert_eq!(error.message, t!("collection.invalid_source"));

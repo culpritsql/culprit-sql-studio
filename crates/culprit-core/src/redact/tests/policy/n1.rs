@@ -1,11 +1,11 @@
 //! Rule N1 failing-first corpus: dotted names of 3+ parts keep the last two behind one `…`; empty parts keep only last.
 
 use super::{assert_sql_clean, grammar_of};
-use crate::redact::redact_sql_for_grammar;
+use culprit_model::sql::redact_sql_for_grammar;
 
 #[test]
 fn n1_three_plus_part_names_keep_last_two_and_empty_parts_keep_only_last() {
-    let mssql = crate::engine_ids::MSSQL;
+    let mssql = culprit_portable_roster::engine_ids::MSSQL;
     assert_eq!(
         assert_sql_clean(&mssql, "SELECT * FROM prod_srv.prod_db.dbo.orders", &["prod_srv", "prod_db"]),
         "SELECT * FROM ….dbo.orders"
@@ -22,7 +22,7 @@ fn n1_three_plus_part_names_keep_last_two_and_empty_parts_keep_only_last() {
     // Second pass passes `…` through unchanged (idempotent).
     assert_eq!(redact_sql_for_grammar("SELECT * FROM ….dbo.orders", grammar_of(&mssql)), "SELECT * FROM ….dbo.orders");
 
-    for engine in [crate::engine_ids::POSTGRES, crate::engine_ids::YUGABYTE] {
+    for engine in [culprit_portable_roster::engine_ids::POSTGRES, culprit_portable_roster::engine_ids::YUGABYTE] {
         assert_eq!(
             assert_sql_clean(&engine, "SELECT * FROM prod_db.public.orders", &["prod_db"]),
             "SELECT * FROM ….public.orders",
@@ -36,7 +36,11 @@ fn n1_three_plus_part_names_keep_last_two_and_empty_parts_keep_only_last() {
     }
 
     assert_eq!(
-        assert_sql_clean(&crate::engine_ids::MYSQL, "SELECT `shop`.`orders`.`id` FROM orders", &["shop"]),
+        assert_sql_clean(
+            &culprit_portable_roster::engine_ids::MYSQL,
+            "SELECT `shop`.`orders`.`id` FROM orders",
+            &["shop"]
+        ),
         "SELECT ….`orders`.`id` FROM orders"
     );
 
@@ -81,7 +85,7 @@ fn columns_and_relation_targets_keep_their_own_qualifiers() {
 
 #[test]
 fn schema_ddl_keeps_target_position_through_modifiers_lists_and_index_owners() {
-    use crate::engine_ids::{CLICKHOUSE, MSSQL, MYSQL, POSTGRES, SQLITE, YUGABYTE};
+    use culprit_portable_roster::engine_ids::{CLICKHOUSE, MSSQL, MYSQL, POSTGRES, SQLITE, YUGABYTE};
     for engine in [MYSQL, CLICKHOUSE, SQLITE] {
         let sql = "CREATE VIEW IF NOT EXISTS private_db.today AS SELECT a.id FROM private_db.orders a JOIN private_db.lines b ON a.id = b.id";
         let expected = "CREATE VIEW IF NOT EXISTS ….today AS SELECT a.id FROM ….orders a JOIN ….lines b ON a.id = b.id";
@@ -122,7 +126,7 @@ fn schema_ddl_keeps_target_position_through_modifiers_lists_and_index_owners() {
 
 #[test]
 fn dml_keeps_the_target_when_the_introducing_preposition_is_optional() {
-    use crate::engine_ids::{MSSQL, MYSQL};
+    use culprit_portable_roster::engine_ids::{MSSQL, MYSQL};
     for (engine, sql, expected) in [
         (
             MYSQL,

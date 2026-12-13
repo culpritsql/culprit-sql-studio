@@ -2,8 +2,9 @@
 
 pub use culprit_core::analysis::plan_presentation::{PlanScope, scope};
 use culprit_core::engines::PlanView;
-use culprit_core::{Plan, Result, Roster};
+use culprit_model::{Roster, error::Result};
 use culprit_plans::{CompareCatalogs, PlanDiff, PlanReadError, PlanSource};
+use culprit_portable_roster::BuiltinPlan as Plan;
 pub use culprit_portable_roster::{AnyNativePlan, ExtendedEventsBatch, PLAN_REGISTRATIONS};
 
 pub fn read(text: &str, roster: &Roster) -> std::result::Result<Plan, PlanReadError> {
@@ -27,13 +28,13 @@ pub fn open_pair<'p>(a: &'p Plan, b: &'p Plan, roster: &Roster) -> Result<[PlanV
 }
 
 /// Native log import uses exactly the operation's admitted registrations.
-pub fn deadlocks(text: &str, roster: &Roster) -> Result<Vec<culprit_core::Deadlock>> {
+pub fn deadlocks(text: &str, roster: &Roster) -> Result<Vec<culprit_model::deadlock::Deadlock>> {
     culprit_plans::deadlocks::parse_in(text, None, scope(roster))
 }
 
 pub fn deadlocks_with_policy(
     text: &str,
     roster: &Roster,
-) -> Result<(Vec<culprit_core::Deadlock>, &'static culprit_core::PlanPolicy)> {
+) -> Result<(Vec<culprit_model::deadlock::Deadlock>, &'static culprit_model::PlanPolicy)> {
     culprit_plans::deadlocks::parse_in_with_policy(text, None, scope(roster))
 }

@@ -3,32 +3,23 @@
 //! `<snapshot id>.events.json`, together with the changes the database dated itself. Reading a timeline is then a
 //! matter of reading small files; a report whose file couldn't be written is compared the first time it is read.
 
-mod provenance;
 #[cfg(test)]
 mod tests;
 
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
-use culprit_core::changes::epoch;
 use culprit_core::events::in_range;
-use culprit_core::{ChangeEvent, EventKind, SnapshotDraft as Snapshot};
+use culprit_core::{ChangeEvent, SnapshotDraft as Snapshot};
+use culprit_model::changes::epoch;
 
 use crate::{private_fs, reports};
 
-pub(crate) use self::provenance::{date_new_indexes_admitted, set_aside_replica_usage_in};
-pub use self::provenance::{growth_baseline, set_aside_replica_usage};
 #[cfg(test)]
-pub(super) use culprit_core::analysis::history_diff::setting_text;
-pub use culprit_core::analysis::history_diff::{SAME_TIME, USAGE, same_database};
+use culprit_checks::views::history_diff::setting_text;
+use culprit_core::analysis::history::MAX_BACKFILL;
 
 pub const EVENTS_SUFFIX: &str = ".events.json";
-/// Full reports read per call for backfill and native job receipt verification.
-pub(super) const MAX_BACKFILL: usize = 30;
-
-pub(super) fn is_usage_reset(e: &ChangeEvent) -> bool {
-    e.kind == EventKind::StatsReset && e.object.as_deref() == Some(USAGE)
-}
 
 fn path(dir: &Path, id: &str) -> Option<PathBuf> {
     Some(reports::report_path(dir, id).ok()?.with_extension(EVENTS_SUFFIX.trim_start_matches('.')))
@@ -36,7 +27,7 @@ fn path(dir: &Path, id: &str) -> Option<PathBuf> {
 
 #[derive(Serialize, Deserialize)]
 pub(super) struct EventRecord {
-    pub(super) inputs: Vec<culprit_core::ScanReference>,
+    pub(super) inputs: Vec<culprit_model::identity::ScanReference>,
     pub(super) events: Vec<ChangeEvent>,
 }
 
@@ -64,7 +55,7 @@ fn append_cached(
     current: Option<&Snapshot>,
     end: f64,
     events: &mut Vec<ChangeEvent>,
-    inputs: &mut Vec<culprit_core::ScanReference>,
+    inputs: &mut Vec<culprit_model::identity::ScanReference>,
 ) {
     if current.is_none_or(|scan| {
         !record.inputs.is_empty() && record.inputs.iter().all(|reference| reference_matches(reference, scan, end))
@@ -75,12 +66,12 @@ fn append_cached(
     }
 }
 
-fn event_inputs(current: &Snapshot, previous: Option<&Snapshot>) -> Vec<culprit_core::ScanReference> {
-    let mut inputs = vec![culprit_core::ScanReference::from(current)];
+fn event_inputs(current: &Snapshot, previous: Option<&Snapshot>) -> Vec<culprit_model::identity::ScanReference> {
+    let mut inputs = vec![culprit_model::identity::ScanReference::from(current)];
     if let Some(previous) = previous.filter(|p| {
-        same_database(p, current) && epoch(&p.taken_at).zip(epoch(&current.taken_at)).is_some_and(|(a, b)| a < b)
+        p.same_database(current) && epoch(&p.taken_at).zip(epoch(&current.taken_at)).is_some_and(|(a, b)| a < b)
     }) {
-        inputs.push(culprit_core::ScanReference::from(previous));
+        inputs.push(culprit_model::identity::ScanReference::from(previous));
     }
     inputs
 }
@@ -104,8 +95,8 @@ pub fn events(
     dir: &Path,
     start: f64,
     end: f64,
-    roster: &culprit_core::Roster,
-) -> culprit_core::Result<Vec<ChangeEvent>> {
+    roster: &culprit_model::Roster,
+) -> culprit_model::error::Result<Vec<ChangeEvent>> {
     events_traced(dir, start, end, None, roster).map(|(events, _)| events)
 }
 
@@ -114,8 +105,8 @@ pub(super) fn events_traced(
     start: f64,
     end: f64,
     current: Option<&Snapshot>,
-    roster: &culprit_core::Roster,
-) -> culprit_core::Result<(Vec<ChangeEvent>, Vec<culprit_core::ScanReference>)> {
+    roster: &culprit_model::Roster,
+) -> culprit_model::error::Result<(Vec<ChangeEvent>, Vec<culprit_model::identity::ScanReference>)> {
     let ids = reports::try_report_ids(dir)?;
     let mut out = Vec::new();
     let mut inputs = Vec::new();
@@ -165,7 +156,7 @@ pub(super) fn events_traced(
             before.as_ref(),
             &scan,
             recorded,
-            culprit_core::EngineAccess::admitted(engine),
+            culprit_model::engine_access::EngineAccess::admitted(engine),
         );
         let references = event_inputs(&scan, before.as_ref());
         if current.is_none_or(|s| references.iter().all(|r| reference_matches(r, s, end))) {
@@ -182,7 +173,7 @@ pub(super) fn events_traced(
     Ok((in_range(out, start, end), inputs))
 }
 
-fn reference_matches(reference: &culprit_core::ScanReference, current: &Snapshot, end: f64) -> bool {
+fn reference_matches(reference: &culprit_model::identity::ScanReference, current: &Snapshot, end: f64) -> bool {
     epoch(&reference.taken_at).is_some_and(|t| t <= end)
         && reference.database.as_ref().is_some_and(|db| db.comparison(&current.database_identity()).allows_comparison())
 }

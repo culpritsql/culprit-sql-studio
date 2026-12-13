@@ -1,14 +1,20 @@
 //! Attach the admitted focus and its receipt to the native compiler read.
+
+use culprit_mssql_portable::capture::MssqlDataset;
+
 use super::{MssqlFact, bind_activity_point, bind_compiler_gateway};
 use crate::{
-    Observation, Result,
+    Observation,
     read_adapter::{BoundFrozenReader, FrozenObservation, FrozenSource},
     telemetry::*,
 };
+use culprit_model::error::Result;
 use culprit_model::identity::FocusedRequestMembership;
+use culprit_model::{coverage::StateSourceCoverage, error_detail::CollectionStop, time::SourceContinuity};
 use culprit_mssql::request_work::compiler::{CompilerLookup, CompilerRead, CompilerWaiterObservation};
+use culprit_protocol::CollectionSubject;
 
-fn invalid() -> crate::Error {
+fn invalid() -> culprit_model::error::Error {
     CollectionStop::InvalidPage.error()
 }
 

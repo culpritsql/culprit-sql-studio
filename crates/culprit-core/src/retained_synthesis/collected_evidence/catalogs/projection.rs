@@ -4,7 +4,7 @@ use super::{
 };
 use crate::evidence::NativeProjection;
 use crate::retained_synthesis::collected_evidence::invalid;
-use crate::{DerivedContextIssue as Issue, EngineId, locate_error};
+use culprit_model::{EngineId, derived_diagnosis::DerivedContextIssue as Issue, locate_error};
 
 /// Native joins are scoped to one admitted catalog selection. The completed
 /// catalog only retains the material used by checks and its original provenance.
@@ -156,15 +156,12 @@ impl CatalogContext {
         }
         self.inputs.push(input);
         for coverage in &native.sources {
-            let mut outcome = crate::retained_synthesis::collected_resources::read_outcome(
-                coverage,
-                coverage.records as usize,
-                true,
-            )?;
+            let mut outcome = culprit_model::coverage::read_outcome(coverage, coverage.records as usize, true)?;
             if !projected && matches!(outcome.state, SourceState::Collected | SourceState::Empty) {
                 outcome.state = SourceState::Partial;
-                outcome.reason =
-                    Some(crate::LocalizedText::new(crate::message!("view.synthesis.context.catalog_projection")));
+                outcome.reason = Some(culprit_model::LocalizedText::new(culprit_model::message!(
+                    "view.synthesis.context.catalog_projection"
+                )));
             }
             self.sources.push(outcome);
         }
@@ -180,13 +177,13 @@ mod tests {
     fn only_a_registered_constraint_interpreter_can_publish_complete_issue_coverage() {
         let roster = culprit_portable_roster::builtin_roster();
         for (engine, assesses_issues) in [
-            (crate::engine_ids::MYSQL, false),
-            (crate::engine_ids::POSTGRES, true),
-            (crate::engine_ids::YUGABYTE, true),
+            (culprit_portable_roster::engine_ids::MYSQL, false),
+            (culprit_portable_roster::engine_ids::POSTGRES, true),
+            (culprit_portable_roster::engine_ids::YUGABYTE, true),
         ] {
             let mut catalog = CatalogContext::default();
             catalog.projected_datasets.extend([SnapshotDataset::ForeignKeys, SnapshotDataset::CheckConstraints]);
-            catalog.set_canonical_source(crate::source_id::FOREIGN_KEYS, true, false);
+            catalog.set_canonical_source(culprit_model::coverage::sources::FOREIGN_KEYS, true, false);
             catalog.set_canonical_source(crate::source_id::CHECK_CONSTRAINTS, true, false);
             crate::native_spec(roster.require(&engine).unwrap()).retained_catalog().finish(&mut catalog);
             let coverage = catalog.upsert_sources.iter().find(|row| row.source == crate::source_id::CONSTRAINTS);

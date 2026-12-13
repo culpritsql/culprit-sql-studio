@@ -2,12 +2,13 @@
 use crate::evidence::NativeProjection;
 use crate::source_id;
 mod mssql;
-use super::{
-    DerivedFinding, DerivedFindingScope, DiagnosticEvidenceRef, Finding, FindingContext, IncidentDatabaseSelector,
-    MAX_DERIVED_REFERENCES, Result, TelemetryRecord, finding_rows,
-};
+use super::{DerivedFinding, Finding, FindingContext, Result, TelemetryRecord, finding_rows};
 use crate::retained_synthesis::collected_evidence::catalogs::CatalogContext;
 use culprit_evidence::original_projection::OriginalProjection;
+use culprit_protocol::{
+    DiagnosticEvidenceRef, IncidentDatabaseSelector,
+    derived_diagnosis::{DerivedFindingScope, MAX_DERIVED_REFERENCES},
+};
 
 pub(super) fn supports(original: &dyn OriginalProjection<NativeProjection>) -> bool {
     crate::retained_synthesis::collected_evidence::supports_operational(original)

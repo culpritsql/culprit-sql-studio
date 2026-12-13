@@ -1,7 +1,19 @@
 use super::super::*;
 use super::fixtures::*;
 use culprit_core::telemetry::WaitCounterBinding;
+use culprit_model::{
+    MeasurementScope,
+    coverage::SourceState,
+    error::{Error, ErrorCode},
+    error_detail::CollectionStop,
+    identity::SharedResourceKind,
+    time::ResetMarker,
+};
 use culprit_mssql::resources::numa_nodes::MssqlNumaNodeKind;
+use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_protocol::{
+    CollectionBudget, CollectionSubject, CollectionTarget, SourceShutdown, TelemetrySemantics, TelemetryStream,
+};
 
 #[tokio::test]
 async fn memory_failures_paginate_frozen_multiset_and_enforce_budget_and_selection() {
@@ -86,7 +98,7 @@ async fn memory_failures_paginate_frozen_multiset_and_enforce_budget_and_selecti
         selection: CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::Tuning)),
         budget: CollectionBudget::default(),
     };
-    assert!(MssqlBinding(driver).telemetry_source(&refused).is_err());
+    assert!(MssqlBinding(driver).telemetry_source(culprit_core::TelemetryRequest::Ordinary(&refused)).is_err());
 }
 
 #[tokio::test]

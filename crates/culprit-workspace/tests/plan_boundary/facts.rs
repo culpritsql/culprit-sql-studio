@@ -1,15 +1,16 @@
 use super::fixture::mark_parallel_settings;
 use super::insight_items;
-use culprit_core::engines::ids;
+use culprit_portable_roster::engine_ids as ids;
 
-use culprit_core::{
-    NodeKind, Plan, PlanExecutionMode, PlanFacts, PlanNode, PlanNodeFacts,
-    plan::{MEASURED_KEPT, PARALLEL_THREADS},
+use culprit_model::plan::{
+    MEASURED_KEPT, NodeKind, PARALLEL_THREADS, PlanNode,
+    facts::{PlanExecutionMode, PlanFacts, PlanNodeFacts},
 };
+use culprit_portable_roster::BuiltinPlan as Plan;
 
 fn plan() -> Plan {
     let mut p = base_plan();
-    super::edit(&mut p, |p| p.kind = culprit_core::PlanKind::Actual);
+    super::edit(&mut p, |p| p.kind = culprit_model::plan::PlanKind::Actual);
     *p.facts_mut() = PlanFacts::default();
     super::edit(&mut p, |p| {
         p.props.clear();
@@ -70,7 +71,7 @@ fn invalid_imported_numbers_become_unknown_and_do_not_revive_legacy_properties()
         "estimated_filtered_percent": -1, "workers_planned": -1, "workers_launched": 0, "hash_batches": 1.5}));
     // Test scalar decoding before owner admission. PostgreSQL worker counts
     // attached to a SQL Server wire plan are a separate structural refusal.
-    let portable: culprit_core::PortablePlan = serde_json::from_value(value.clone()).unwrap();
+    let portable: culprit_model::plan::PortablePlan = serde_json::from_value(value.clone()).unwrap();
     assert_eq!(portable.root.facts().workers_planned, None);
     assert_eq!(portable.root.facts().workers_launched, Some(0));
     assert!(serde_json::from_value::<Plan>(value.clone()).is_err());
@@ -112,7 +113,8 @@ fn parallel_skew_uses_real_workers_and_display_counts_allocate_none() {
     n.props.insert("ThreadCount".into(), "4294967295".into());
     n.props.insert("ThreadRowsMax".into(), "90000".into());
     assert_eq!(parallel_distribution_for_fixture(&n, ids::MSSQL), None, "display counts are no workers");
-    n.runtime = Some(culprit_core::NodeRuntime { thread_rows: vec![90000.0, 3000.0, 2000.0], ..Default::default() });
+    n.runtime =
+        Some(culprit_model::actual::NodeRuntime { thread_rows: vec![90000.0, 3000.0, 2000.0], ..Default::default() });
     assert_eq!(parallel_distribution_for_fixture(&n, ids::MSSQL), Some((3, 95000.0, 90000.0)));
     for engine in [ids::MYSQL, ids::SQLITE] {
         assert_eq!(parallel_distribution_for_fixture(&n, engine), None);
@@ -125,11 +127,11 @@ fn parallel_skew_uses_real_workers_and_display_counts_allocate_none() {
 fn spill_sizes_keep_native_precision_and_do_not_use_stale_property_fallbacks() {
     let mut n = scan();
     n.props.insert("TempdbWritesPages".into(), "8".into());
-    assert_eq!(culprit_core::plan_facts::spill_pages(&n), None, "a display number is not a spill");
-    n.runtime = Some(culprit_core::NodeRuntime { spill_pages: Some(0.0), ..Default::default() });
-    assert_eq!(culprit_core::plan_facts::spill_pages(&n), Some(0.0));
+    assert_eq!(culprit_model::plan::facts::spill_pages(&n), None, "a display number is not a spill");
+    n.runtime = Some(culprit_model::actual::NodeRuntime { spill_pages: Some(0.0), ..Default::default() });
+    assert_eq!(culprit_model::plan::facts::spill_pages(&n), Some(0.0));
     n.runtime.as_mut().unwrap().spill_pages = Some(19.0);
-    assert_eq!(culprit_core::plan_facts::spill_pages(&n), Some(19.0));
+    assert_eq!(culprit_model::plan::facts::spill_pages(&n), Some(19.0));
 }
 
 #[test]
@@ -139,18 +141,14 @@ fn changed_columns_keep_schema_and_target_type_and_can_be_withdrawn() {
     let a = expr("current");
     let b = expr("archive");
     *p.facts_mut() = PlanFacts {
-        conversions: vec![culprit_core::PlanConversion {
-            issue: culprit_core::PlanConversionIssue::SeekPlan,
+        conversions: vec![culprit_model::plan::facts::PlanConversion {
+            issue: culprit_model::plan::facts::PlanConversionIssue::SeekPlan,
             expression: format!("{a} AND {b}"),
         }],
         ..Default::default()
     };
-    let column = |schema, ty| culprit_core::analysis::plan_catalog::CatalogColumn {
-        schema,
-        table: "jobs",
-        name: "name",
-        data_type: ty,
-    };
+    let column =
+        |schema, ty| culprit_checks::plan_catalog::CatalogColumn { schema, table: "jobs", name: "name", data_type: ty };
     culprit_core::analysis::plan_catalog::apply_changed_columns(
         &mut p,
         &[column("current", "nvarchar(64)"), column("archive", "varchar(64)")],
@@ -175,13 +173,13 @@ fn conversion_context_resolves_native_aliases_and_refuses_aliases_shared_by_diff
     let physical = "CONVERT_IMPLICIT(nvarchar(64),[db].[current].[jobs].[name] as [j].[name],0)=[@p1]";
     super::edit(&mut p, |p| p.root.predicate = Some(physical.into()));
     *p.facts_mut() = PlanFacts {
-        conversions: vec![culprit_core::PlanConversion {
-            issue: culprit_core::PlanConversionIssue::SeekPlan,
+        conversions: vec![culprit_model::plan::facts::PlanConversion {
+            issue: culprit_model::plan::facts::PlanConversionIssue::SeekPlan,
             expression: aliased.into(),
         }],
         ..Default::default()
     };
-    let column = culprit_core::analysis::plan_catalog::CatalogColumn {
+    let column = culprit_checks::plan_catalog::CatalogColumn {
         schema: "current",
         table: "jobs",
         name: "name",
@@ -204,7 +202,7 @@ fn conversion_context_resolves_native_aliases_and_refuses_aliases_shared_by_diff
     assert_eq!(culprit_plans::insights::current_conversions(&p, physical)[0].0, "jobs.name");
     let quoted_as = "CONVERT_IMPLICIT(nvarchar(64),[db].[current].[jobs as old].[name],0)=[@p1]";
     assert_eq!(culprit_plans::insights::current_conversions(&p, quoted_as)[0].0, "jobs as old.name");
-    let column = culprit_core::analysis::plan_catalog::CatalogColumn {
+    let column = culprit_checks::plan_catalog::CatalogColumn {
         schema: "current",
         table: "jobs",
         name: "name",
@@ -220,8 +218,8 @@ fn typed_fact_redaction_masks_values_and_preserves_measurements_and_original_evi
     *p.facts_mut() = PlanFacts {
         elapsed_ms: Some(0.004),
         compiled_parameters: Some("@p1 = N'PLANTED_PARAMETER'".into()),
-        conversions: vec![culprit_core::PlanConversion {
-            issue: culprit_core::PlanConversionIssue::SeekPlan,
+        conversions: vec![culprit_model::plan::facts::PlanConversion {
+            issue: culprit_model::plan::facts::PlanConversionIssue::SeekPlan,
             expression: "CONVERT_IMPLICIT(nvarchar(64),[db].[shop].[t].[c],0)=N'PLANTED_CONVERT'".into(),
         }],
         generic_plan_reason: Some("Planned with `x = 123` and 'PLANTED_GENERIC'".into()),
@@ -294,7 +292,7 @@ fn refreshing_parallel_settings_withdraws_stale_context_and_keeps_valid_zero() {
 
 #[test]
 fn trigger_measurements_reject_invalid_time_and_invalid_call_counts() {
-    use culprit_core::actual::TriggerTiming;
+    use culprit_model::actual::TriggerTiming;
     let mut p = plan();
     super::edit(&mut p, |p| p.engine = ids::POSTGRES);
     *p.facts_mut() = PlanFacts {
@@ -408,16 +406,16 @@ fn execution_mode_facts_control_own_time_without_reading_display_labels() {
     root.props.insert("ActualExecutionMode".into(), "Row".into());
     let mut p = base_plan();
     super::edit(&mut p, |p| {
-        p.kind = culprit_core::PlanKind::Actual;
+        p.kind = culprit_model::plan::PlanKind::Actual;
         p.root = root;
     });
-    assert_eq!(culprit_core::actual::self_times(&p).unwrap()[&1], 10.0);
+    assert_eq!(culprit_model::plan::actual::self_times(&p).unwrap()[&1], 10.0);
     super::edit(&mut p, |p| {
         p.root.facts_mut().actual_execution_mode = Some(PlanExecutionMode::Row);
         p.root.facts_mut().estimated_execution_mode = Some(PlanExecutionMode::Batch);
         p.root.props.insert("ActualExecutionMode".into(), "Batch".into());
     });
-    assert_eq!(culprit_core::actual::self_times(&p).unwrap()[&1], 4.0);
+    assert_eq!(culprit_model::plan::actual::self_times(&p).unwrap()[&1], 4.0);
 }
 
 #[test]
@@ -463,9 +461,9 @@ fn base_plan() -> Plan {
 }
 
 fn parallel_distribution_for_fixture(
-    node: &culprit_core::PlanNode,
-    id: culprit_core::EngineId,
+    node: &culprit_model::plan::PlanNode,
+    id: culprit_model::EngineId,
 ) -> Option<(usize, f64, f64)> {
     let owner = culprit_portable_roster::builtin_roster().require(&id).unwrap();
-    culprit_core::plan_facts::parallel_distribution_for(node, owner.spec().parallel_thread_rows_include_leader())
+    culprit_model::plan::facts::parallel_distribution_for(node, owner.spec().parallel_thread_rows_include_leader())
 }

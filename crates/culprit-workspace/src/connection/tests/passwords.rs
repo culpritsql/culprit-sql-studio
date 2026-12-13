@@ -1,6 +1,10 @@
 use super::super::*;
 use crate::{Workspace, secrets};
-use culprit_core::engine_ids;
+use culprit_model::{
+    AuthKind, EngineId, Environment, Secret,
+    error::{Error, ErrorCode, Result},
+};
+use culprit_portable_roster::engine_ids;
 use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
@@ -58,22 +62,22 @@ fn refused_password_deletion_warns_without_blocking_removal_or_reusing_the_secre
         keychain.clone(),
         std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
     );
-    ws.add_connection(connection("shop", true)).unwrap();
-    let old_id = ws.connection_id("shop").unwrap();
+    ws.connections().add(connection("shop", true)).unwrap();
+    let old_id = ws.connections().id("shop").unwrap();
     let old_account = ws.store.get("shop").unwrap().password_account.unwrap();
     let reports = ws.paths.reports_dir(&old_id);
     std::fs::create_dir_all(&reports).unwrap();
     std::fs::write(reports.join("latest.json"), "saved report").unwrap();
 
     keychain.refuse.store(true, Ordering::SeqCst);
-    ws.rename_connection("shop", "shop-renamed").unwrap();
-    let removal = ws.remove_connection("shop-renamed").unwrap();
+    ws.connections().rename("shop", "shop-renamed").unwrap();
+    let removal = ws.connections().remove("shop-renamed").unwrap();
     removal.report_retirement.unwrap();
     let warning = removal.warning.unwrap();
     assert!(warning.contains(&old_account));
     assert!(warning.contains(crate::secrets::KEYCHAIN_SERVICE));
     assert!(!warning.contains("example-password"));
-    assert_eq!(ws.connection("shop-renamed").unwrap_err().code, ErrorCode::NotFound);
+    assert_eq!(ws.connections().get("shop-renamed").unwrap_err().code, ErrorCode::NotFound);
     assert!(
         keychain.get(&old_account).unwrap().as_ref().map(Secret::expose_secret) == Some("example-password"),
         "credential did not match the fixture"
@@ -82,10 +86,10 @@ fn refused_password_deletion_warns_without_blocking_removal_or_reusing_the_secre
     let retired = std::fs::read_dir(ws.paths.removed_reports_dir()).unwrap().next().unwrap().unwrap().path();
     assert_eq!(std::fs::read_to_string(retired.join("latest.json")).unwrap(), "saved report");
 
-    let added = ws.add_connection(connection("shop-renamed", false)).unwrap();
+    let added = ws.connections().add(connection("shop-renamed", false)).unwrap();
     assert!(!added.has_secret);
-    assert_ne!(ws.connection_id("shop-renamed").unwrap(), old_id);
-    let removal = ws.remove_connection("shop-renamed").unwrap();
+    assert_ne!(ws.connections().id("shop-renamed").unwrap(), old_id);
+    let removal = ws.connections().remove("shop-renamed").unwrap();
     removal.report_retirement.unwrap();
     assert_eq!(removal.warning, None);
 }
@@ -99,17 +103,17 @@ fn replacement_warns_about_the_previous_accounts_password() {
         keychain.clone(),
         std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
     );
-    ws.add_connection(connection("shop", true)).unwrap();
-    let old_id = ws.connection_id("shop").unwrap();
+    ws.connections().add(connection("shop", true)).unwrap();
+    let old_id = ws.connections().id("shop").unwrap();
     let old_account = ws.store.get("shop").unwrap().password_account.unwrap();
 
     keychain.refuse.store(true, Ordering::SeqCst);
-    let (connection, warning) = ws.replace_connection(connection("shop", false)).unwrap();
+    let (connection, warning) = ws.connections().replace(connection("shop", false)).unwrap();
     let warning = warning.unwrap();
     assert!(warning.contains(&old_account));
     assert!(!warning.contains("example-password"));
     assert!(!connection.has_secret);
-    assert_ne!(ws.connection_id("shop").unwrap(), old_id);
+    assert_ne!(ws.connections().id("shop").unwrap(), old_id);
 }
 
 #[test]
@@ -123,13 +127,14 @@ fn explicit_saved_password_is_cleaned_up_for_non_password_auth() {
             std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
         );
         // Seed a legacy stored row with non-password auth and an existing staged password account.
-        ws.add_connection(NewConnection {
-            name: "shop".into(),
-            input: "mssql://reader:example-password@db.invalid/shop".into(),
-            auth: Some(AuthKind::PASSWORD),
-            ..Default::default()
-        })
-        .unwrap();
+        ws.connections()
+            .add(NewConnection {
+                name: "shop".into(),
+                input: "mssql://reader:example-password@db.invalid/shop".into(),
+                auth: Some(AuthKind::PASSWORD),
+                ..Default::default()
+            })
+            .unwrap();
         ws.store.update("shop", |stored| stored.auth = AuthKind::ENTRA).unwrap();
         let saved = ws.store.get("shop").unwrap();
         assert_eq!(saved.auth, AuthKind::ENTRA);
@@ -138,9 +143,9 @@ fn explicit_saved_password_is_cleaned_up_for_non_password_auth() {
         keychain.refuse.store(true, Ordering::SeqCst);
 
         let warning = if replacing {
-            ws.replace_connection(connection("shop", false)).unwrap().1
+            ws.connections().replace(connection("shop", false)).unwrap().1
         } else {
-            ws.remove_connection("shop").unwrap().warning
+            ws.connections().remove("shop").unwrap().warning
         };
         let warning = warning.expect("cleanup must attempt to delete the saved password");
         assert!(warning.contains(&account));
@@ -199,7 +204,7 @@ fn save_connection_rejects_password_and_password_env_for_non_password_auth() {
     ];
     for (label, draft) in cases {
         let name = draft.name.clone();
-        let err = ws.add_connection(draft).err().unwrap_or_else(|| {
+        let err = ws.connections().add(draft).err().unwrap_or_else(|| {
             panic!("{label}: add_connection must reject supplied password/password_env when auth != PASSWORD")
         });
         assert_eq!(err.code, ErrorCode::InvalidInput, "{label}");
@@ -221,16 +226,16 @@ fn committed_removal_keeps_its_cleanup_warning_when_report_retirement_fails() {
         keychain.clone(),
         std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
     );
-    ws.add_connection(connection("shop", true)).unwrap();
-    let id = ws.connection_id("shop").unwrap();
+    ws.connections().add(connection("shop", true)).unwrap();
+    let id = ws.connections().id("shop").unwrap();
     let account = ws.store.get("shop").unwrap().password_account.unwrap();
     let reports = ws.paths.reports_dir(&id);
     std::fs::create_dir_all(&reports).unwrap();
     std::fs::write(ws.paths.removed_reports_dir(), "obstruct retirement").unwrap();
     keychain.refuse.store(true, Ordering::SeqCst);
 
-    let result = ws.remove_connection("shop");
-    assert_eq!(ws.connection("shop").unwrap_err().code, ErrorCode::NotFound);
+    let result = ws.connections().remove("shop");
+    assert_eq!(ws.connections().get("shop").unwrap_err().code, ErrorCode::NotFound);
     assert!(reports.exists());
     let removal = result.expect("metadata already committed");
     let retirement = removal.report_retirement.unwrap_err();
@@ -247,7 +252,8 @@ fn password_fixture() -> (tempfile::TempDir, crate::Workspace, std::sync::Arc<Re
     let roster = std::sync::Arc::new(culprit_portable_roster::builtin_subset(&[engine_ids::POSTGRES]).unwrap());
     let workspace = crate::Workspace::open_in(home.path(), roster).with_secrets(secrets.clone()).unwrap();
     workspace
-        .add_connection_in(NewConnection {
+        .connections()
+        .add(NewConnection {
             name: "orders".into(),
             input: "postgres://reader@old.example.test/orders".into(),
             password: Some("fixture-old-password".into()),
@@ -277,8 +283,8 @@ fn password_edit_does_not_change_the_replacement_row_or_leave_an_old_secret() {
         store.insert_or_replace("orders", replacement, true).unwrap();
     }));
 
-    let error = workspace.set_password_in("orders", &"fixture-new-password".into()).unwrap_err();
-    let expected = culprit_core::SessionActionTarget::changed();
+    let error = workspace.connections().set_password("orders", &"fixture-new-password".into()).unwrap_err();
+    let expected = culprit_protocol::SessionActionTarget::changed();
     assert_eq!((error.code, error.message), (expected.code, expected.message));
     let saved = workspace.store.get("orders").unwrap();
     assert_eq!(saved.id, replacement_id);
@@ -298,8 +304,8 @@ fn password_edit_preserves_the_prior_secret_when_the_same_routes_revision_change
         store.update("orders", |row| row.environment = Environment::Production).unwrap();
     }));
 
-    let error = workspace.set_password_in("orders", &"fixture-new-password".into()).unwrap_err();
-    assert_eq!(error.message, culprit_core::SessionActionTarget::changed().message);
+    let error = workspace.connections().set_password("orders", &"fixture-new-password".into()).unwrap_err();
+    assert_eq!(error.message, culprit_protocol::SessionActionTarget::changed().message);
     let saved = workspace.store.get("orders").unwrap();
     assert_eq!(saved.id, original.id);
     assert_eq!(saved.environment, Environment::Production);
@@ -327,9 +333,9 @@ fn add_and_replace_reserve_the_generated_report_identity_before_keychain_io() {
         }));
         generated_id_test::set(before.id.clone());
         let result = if replace {
-            workspace.replace_connection(connection(name, true)).map(|(row, _)| row)
+            workspace.connections().replace(connection(name, true)).map(|(row, _)| row)
         } else {
-            workspace.add_connection(connection(name, true))
+            workspace.connections().add(connection(name, true))
         };
         assert_eq!(writes.load(Ordering::SeqCst), 0, "collision reached a keychain write");
         assert_eq!(result.unwrap_err().code, ErrorCode::InvalidInput);
@@ -351,7 +357,7 @@ fn a_concurrent_writer_cannot_take_a_connection_id_reserved_for_a_password() {
     }));
     generated_id_test::set(id.clone());
 
-    workspace.add_connection(connection("new-orders", true)).unwrap();
+    workspace.connections().add(connection("new-orders", true)).unwrap();
     let created = workspace.store.get("new-orders").unwrap();
     assert_eq!(created.id, id);
     assert!(created.password_account.is_some());
@@ -383,7 +389,7 @@ fn a_reopened_store_preserves_the_reserved_normalized_report_key() {
 #[tokio::test]
 async fn editing_the_declaration_cannot_transfer_or_retire_another_accounts_secret() {
     let (_home, workspace, keychain) = password_fixture();
-    workspace.add_connection_in(connection("other", false)).unwrap();
+    workspace.connections().add(connection("other", false)).unwrap();
     let current = workspace.store.get("orders").unwrap();
     let account = current.password_account.unwrap();
     const SENTINEL: &str = "fixture-unrelated-account";
@@ -397,7 +403,7 @@ async fn editing_the_declaration_cannot_transfer_or_retire_another_accounts_secr
 
     let reads = keychain.reads.load(Ordering::SeqCst);
     let deletes = keychain.deletions.load(Ordering::SeqCst);
-    let connections = workspace.connection_service();
+    let connections = workspace.connections();
     assert_eq!(connections.provider_in("other", workspace.roster()).await.err().unwrap().code, ErrorCode::InvalidInput);
     connections.try_clean_passwords(None);
     assert_eq!(keychain.reads.load(Ordering::SeqCst), reads);
@@ -426,7 +432,7 @@ fn a_copied_credential_registry_cannot_authorize_another_workspace() {
     crate::private_fs::write_atomic(&to.with_extension("credentials.json"), &registry).unwrap();
     let deletions = keychain.deletions.load(Ordering::SeqCst);
     assert_eq!(copied.store.check_integrity().unwrap_err().code, ErrorCode::InvalidInput);
-    copied.connection_service().try_clean_passwords(None);
+    copied.connections().try_clean_passwords(None);
     assert_eq!(keychain.deletions.load(Ordering::SeqCst), deletions);
 }
 
@@ -452,12 +458,12 @@ fn rng_failure_refuses_to_stage_or_publish_a_password() {
     let probe = touched.clone();
     *keychain.after_set.lock().unwrap() = Some(Box::new(move || probe.store(true, Ordering::SeqCst)));
     store::DENY_ID_RANDOMNESS.set(true);
-    let add = workspace.add_connection_in(connection("other", true));
-    let edit = workspace.set_password_in("orders", &"fixture-marker".into());
+    let add = workspace.connections().add(connection("other", true));
+    let edit = workspace.connections().set_password("orders", &"fixture-marker".into());
     store::DENY_ID_RANDOMNESS.set(false);
     for error in [add.unwrap_err(), edit.unwrap_err()] {
         assert_eq!(error.code, ErrorCode::Internal);
-        assert_eq!(error.message, culprit_core::t!("engine.agent.no_randomness"));
+        assert_eq!(error.message, culprit_model::t!("engine.agent.no_randomness"));
     }
     assert!(!touched.load(Ordering::SeqCst));
     assert_eq!(std::fs::read(workspace.paths().connections_file()).unwrap(), bytes);
@@ -475,7 +481,7 @@ async fn a_missing_declaration_does_not_retire_saved_passwords() {
     let deletes = keychain.deletions.load(Ordering::SeqCst);
     std::fs::remove_file(&path).unwrap();
 
-    let result = workspace.add_connection_in(connection("other", true));
+    let result = workspace.connections().add(connection("other", true));
     assert_eq!(keychain.deletions.load(Ordering::SeqCst), deletes);
     assert_eq!(std::fs::read(registry).unwrap(), authority);
     assert!(result.is_err());
@@ -489,8 +495,8 @@ async fn a_missing_declaration_does_not_retire_saved_passwords() {
 #[tokio::test]
 async fn editing_the_saved_destination_cannot_redirect_a_saved_password() {
     let (_home, workspace, keychain) = password_fixture();
-    workspace.rename_connection("orders", "renamed").unwrap();
-    let service = workspace.connection_service();
+    workspace.connections().rename("orders", "renamed").unwrap();
+    let service = workspace.connections();
     let row = workspace.store.get("renamed").unwrap();
     assert!(service.saved_spec("renamed", &row, row.ssh.clone()).await.unwrap().password.is_some());
 
@@ -508,7 +514,7 @@ async fn editing_the_saved_destination_cannot_redirect_a_saved_password() {
     assert_eq!(error.code, ErrorCode::AuthFailed);
     assert_eq!(keychain.reads.load(Ordering::SeqCst), reads);
     assert_eq!(keychain.deletions.load(Ordering::SeqCst), deletes);
-    workspace.set_password_in("renamed", &"fixture-reentered-password".into()).unwrap();
+    workspace.connections().set_password("renamed", &"fixture-reentered-password".into()).unwrap();
     let current = workspace.store.get("renamed").unwrap();
     assert!(service.saved_spec("renamed", &current, current.ssh.clone()).await.unwrap().password.is_some());
 }
@@ -520,7 +526,7 @@ fn the_registry_alone_cannot_schedule_another_workspaces_password_for_deletion()
     let second = Workspace::open_in(home.path(), Arc::new(culprit_portable_roster::builtin_roster()))
         .with_secrets(keychain.clone())
         .unwrap();
-    second.add_connection_in(connection("other", true)).unwrap();
+    second.connections().add(connection("other", true)).unwrap();
     let foreign = second.store.get("other").unwrap().password_account.unwrap();
     let from = second.paths().connections_file().with_extension("credentials.json");
     let to = first.paths().connections_file().with_extension("credentials.json");
@@ -530,7 +536,7 @@ fn the_registry_alone_cannot_schedule_another_workspaces_password_for_deletion()
     forged["accounts"][&foreign] = other["accounts"][&foreign].clone();
     std::fs::write(&to, serde_json::to_vec(&forged).unwrap()).unwrap();
     let before = keychain.deletions.load(Ordering::SeqCst);
-    first.connection_service().try_clean_passwords(None);
+    first.connections().try_clean_passwords(None);
     assert_eq!(keychain.deletions.load(Ordering::SeqCst), before);
     assert!(first.store.check_integrity().is_err());
     assert!(keychain.secrets.get(&foreign).unwrap().is_some());
@@ -558,7 +564,7 @@ fn ambiguous_and_oversized_password_registries_cannot_reach_the_keychain() {
     for invalid in [duplicate, wrong_version.to_string(), padded] {
         std::fs::write(&path, invalid).unwrap();
         assert_eq!(workspace.store.check_integrity().unwrap_err().code, ErrorCode::InvalidInput);
-        workspace.connection_service().try_clean_passwords(None);
+        workspace.connections().try_clean_passwords(None);
         assert_eq!(keychain.deletions.load(Ordering::SeqCst), before);
         assert_eq!(keychain.reads.load(Ordering::SeqCst), reads);
     }
@@ -577,7 +583,7 @@ fn a_linked_registry_cannot_select_or_retire_passwords() {
     let deletes = keychain.deletions.load(Ordering::SeqCst);
     let reads = keychain.reads.load(Ordering::SeqCst);
     assert!(workspace.store.check_integrity().is_err());
-    workspace.connection_service().try_clean_passwords(None);
+    workspace.connections().try_clean_passwords(None);
     assert_eq!(keychain.deletions.load(Ordering::SeqCst), deletes);
     assert_eq!(keychain.reads.load(Ordering::SeqCst), reads);
 }
@@ -614,10 +620,10 @@ async fn password_env_is_not_read_during_merge_before_driver_and_auth_validation
         auth: Some(AuthKind::PASSWORD),
         ..Default::default()
     };
-    let (merged, _) = merge_with_roster(&draft, &roster).unwrap();
+    let (merged, _) = parse_draft_identity(&draft, &roster).unwrap();
     assert!(
         merged.password.is_none(),
-        "merge_with_roster must not read password_env before driver and auth validation"
+        "parse_draft_identity must not read password_env before driver and auth validation"
     );
 
     // Valid Postgres PASSWORD draft probe still resolves password_env after validation.
@@ -640,7 +646,8 @@ async fn password_env_is_not_read_during_merge_before_driver_and_auth_validation
         )
         .unwrap();
     let observation = ws.begin_provider_read(culprit_core::ProviderReadKind::Probe).unwrap();
-    let call = ws.test_connection_in(&draft, observation.operation().unwrap()).await.unwrap();
+    let call =
+        ws.connections().probe(crate::ProbeRequest::Draft(&draft), observation.operation().unwrap()).await.unwrap();
     assert!(call.into_result().is_err());
     assert_eq!(observed_password.lock().unwrap().as_deref(), std::env::var("PATH").ok().as_deref());
 }
@@ -649,11 +656,11 @@ async fn password_env_is_not_read_during_merge_before_driver_and_auth_validation
 async fn target_establishment_precedes_password_tls_ssh_and_keychain_work_and_remove_cleans_orphans() {
     use culprit_core::ConnectionSecurity;
 
-    static NO_DRIVER_ID: culprit_core::EngineId = culprit_core::EngineId::from_static("fixture-order-nodriver");
-    static NO_DRIVER_PROFILE: std::sync::OnceLock<&'static culprit_core::Profile> = std::sync::OnceLock::new();
+    static NO_DRIVER_ID: culprit_model::EngineId = culprit_model::EngineId::from_static("fixture-order-nodriver");
+    static NO_DRIVER_PROFILE: std::sync::OnceLock<&'static culprit_model::Profile> = std::sync::OnceLock::new();
     let nodriver_profile = *NO_DRIVER_PROFILE.get_or_init(|| {
         let base = culprit_portable_roster::builtin_roster().require(&engine_ids::MSSQL).unwrap().spec();
-        Box::leak(Box::new(culprit_core::Profile {
+        Box::leak(Box::new(culprit_model::Profile {
             id: &NO_DRIVER_ID,
             debug_name: "FixtureOrderNoDriver",
             products: base.products,
@@ -669,7 +676,7 @@ async fn target_establishment_precedes_password_tls_ssh_and_keychain_work_and_re
 
     let home = tempfile::tempdir().unwrap();
     let keychain = Arc::new(Refusing::default());
-    let nodriver_roster = Arc::new(culprit_core::Roster::new([nodriver_profile], &[&NO_DRIVER_ID]).unwrap());
+    let nodriver_roster = Arc::new(culprit_model::Roster::new([nodriver_profile], &[&NO_DRIVER_ID]).unwrap());
     let seeder = Workspace::open_in(home.path(), nodriver_roster.clone())
         .with_secrets(keychain.clone())
         .unwrap()
@@ -685,7 +692,8 @@ async fn target_establishment_precedes_password_tls_ssh_and_keychain_work_and_re
         )
         .unwrap();
     seeder
-        .add_connection_in(NewConnection {
+        .connections()
+        .add(NewConnection {
             name: "nodriver-saved".into(),
             input: "Server=db.invalid,1433;Database=shop;User ID=reader;Password=seed-pw".into(),
             engine: Some(NO_DRIVER_ID.clone()),
@@ -698,7 +706,8 @@ async fn target_establishment_precedes_password_tls_ssh_and_keychain_work_and_re
 
     // Workspace with NO driver installed for NO_DRIVER_ID.
     let ws = Workspace::open_in(home.path(), nodriver_roster).with_secrets(keychain.clone()).unwrap();
-    let bad_ssh = culprit_core::SshConfig { destination: "host;bad".into(), port: None, identity_file: None };
+    let bad_ssh =
+        culprit_protocol::connection::SshConfig { destination: "host;bad".into(), port: None, identity_file: None };
     let bad_security = ConnectionSecurity { ca_certificate: Some("/nonexistent/ca.pem".into()), ..Default::default() };
 
     // 1. Draft paths must fail on missing driver (Unsupported) BEFORE password-vs-kind, TLS, or SSH (InvalidInput).
@@ -711,12 +720,13 @@ async fn target_establishment_precedes_password_tls_ssh_and_keychain_work_and_re
         ssh: Some(bad_ssh.clone()),
         ..Default::default()
     };
-    assert_eq!(ws.add_connection_in(nodriver_draft()).unwrap_err().code, ErrorCode::Unsupported);
-    assert_eq!(ws.validate_connection_draft_in(&nodriver_draft()).unwrap_err().code, ErrorCode::Unsupported);
-    assert_eq!(ws.validate_connection_password_draft_in(&nodriver_draft()).unwrap_err().code, ErrorCode::Unsupported);
+    assert_eq!(ws.connections().add(nodriver_draft()).unwrap_err().code, ErrorCode::Unsupported);
+    assert_eq!(ws.connections().validate_draft(&nodriver_draft()).unwrap_err().code, ErrorCode::Unsupported);
+    assert_eq!(ws.connections().validate_password_draft(&nodriver_draft()).unwrap_err().code, ErrorCode::Unsupported);
     let obs = ws.begin_provider_read(culprit_core::ProviderReadKind::Probe).unwrap();
     assert_eq!(
-        ws.test_connection_in(&nodriver_draft(), obs.operation().unwrap())
+        ws.connections()
+            .probe(crate::ProbeRequest::Draft(&nodriver_draft()), obs.operation().unwrap())
             .await
             .unwrap()
             .into_result()
@@ -738,15 +748,16 @@ async fn target_establishment_precedes_password_tls_ssh_and_keychain_work_and_re
         ssh: Some(bad_ssh.clone()),
         ..Default::default()
     };
-    assert_eq!(full.add_connection_in(unsupported_mssql_draft()).unwrap_err().code, ErrorCode::Unsupported);
-    assert_eq!(full.validate_connection_draft_in(&unsupported_mssql_draft()).unwrap_err().code, ErrorCode::Unsupported);
+    assert_eq!(full.connections().add(unsupported_mssql_draft()).unwrap_err().code, ErrorCode::Unsupported);
+    assert_eq!(full.connections().validate_draft(&unsupported_mssql_draft()).unwrap_err().code, ErrorCode::Unsupported);
     assert_eq!(
-        full.validate_connection_password_draft_in(&unsupported_mssql_draft()).unwrap_err().code,
+        full.connections().validate_password_draft(&unsupported_mssql_draft()).unwrap_err().code,
         ErrorCode::Unsupported
     );
     let obs = full.begin_provider_read(culprit_core::ProviderReadKind::Probe).unwrap();
     assert_eq!(
-        full.test_connection_in(&unsupported_mssql_draft(), obs.operation().unwrap())
+        full.connections()
+            .probe(crate::ProbeRequest::Draft(&unsupported_mssql_draft()), obs.operation().unwrap())
             .await
             .unwrap()
             .into_result()
@@ -774,7 +785,7 @@ async fn target_establishment_precedes_password_tls_ssh_and_keychain_work_and_re
             ..Default::default()
         },
     ] {
-        assert_eq!(ws.replace_connection_in(replacement).unwrap_err().code, ErrorCode::Unsupported);
+        assert_eq!(ws.connections().replace(replacement).unwrap_err().code, ErrorCode::Unsupported);
     }
     assert_eq!(
         keychain.deletions.load(Ordering::SeqCst),
@@ -785,37 +796,42 @@ async fn target_establishment_precedes_password_tls_ssh_and_keychain_work_and_re
 
     // 4. set_ssh and set_connection_settings must check driver AND auth kind BEFORE SSH/TLS validation.
     let bad_settings = crate::ConnectionSettings {
-        environment: culprit_core::Environment::Development,
+        environment: culprit_model::Environment::Development,
         security: Some(bad_security.clone()),
     };
-    assert_eq!(ws.set_ssh("nodriver-saved", Some(bad_ssh.clone())).unwrap_err().code, ErrorCode::Unsupported);
     assert_eq!(
-        ws.set_connection_settings_in("nodriver-saved", &bad_settings).unwrap_err().code,
+        ws.connections().set_ssh("nodriver-saved", Some(bad_ssh.clone())).unwrap_err().code,
+        ErrorCode::Unsupported
+    );
+    assert_eq!(
+        ws.connections().set_settings("nodriver-saved", &bad_settings).unwrap_err().code,
         ErrorCode::Unsupported
     );
 
-    full.add_connection_in(NewConnection {
-        name: "mssql-legacy".into(),
-        input: "mssql://reader@db.invalid:1433/shop".into(),
-        auth: Some(AuthKind::PASSWORD),
-        ..Default::default()
-    })
-    .unwrap();
+    full.connections()
+        .add(NewConnection {
+            name: "mssql-legacy".into(),
+            input: "mssql://reader@db.invalid:1433/shop".into(),
+            auth: Some(AuthKind::PASSWORD),
+            ..Default::default()
+        })
+        .unwrap();
     full.store.update("mssql-legacy", |row| row.auth = AuthKind::NONE).unwrap();
-    assert_eq!(full.set_ssh("mssql-legacy", Some(bad_ssh)).unwrap_err().code, ErrorCode::Unsupported);
+    assert_eq!(full.connections().set_ssh("mssql-legacy", Some(bad_ssh)).unwrap_err().code, ErrorCode::Unsupported);
     assert_eq!(
-        full.set_connection_settings_in("mssql-legacy", &bad_settings).unwrap_err().code,
+        full.connections().set_settings("mssql-legacy", &bad_settings).unwrap_err().code,
         ErrorCode::Unsupported
     );
 
     // 5. remove_connection intentionally cleans up orphaned keychain secrets even when the engine is no longer admitted.
-    full.add_connection_in(NewConnection {
-        name: "pg-orphan".into(),
-        input: "postgres://reader:orphan-pw@db.invalid:5432/shop".into(),
-        auth: Some(AuthKind::PASSWORD),
-        ..Default::default()
-    })
-    .unwrap();
+    full.connections()
+        .add(NewConnection {
+            name: "pg-orphan".into(),
+            input: "postgres://reader:orphan-pw@db.invalid:5432/shop".into(),
+            auth: Some(AuthKind::PASSWORD),
+            ..Default::default()
+        })
+        .unwrap();
     let orphan_account = full.store.get("pg-orphan").unwrap().password_account.unwrap();
     assert!(keychain.secrets.get(&orphan_account).unwrap().is_some());
     let sqlite_only = Workspace::open_in(
@@ -825,7 +841,7 @@ async fn target_establishment_precedes_password_tls_ssh_and_keychain_work_and_re
     .with_secrets(keychain.clone())
     .unwrap();
     let deletes_before_rm = keychain.deletions.load(Ordering::SeqCst);
-    let removed = sqlite_only.remove_connection("pg-orphan").unwrap();
+    let removed = sqlite_only.connections().remove("pg-orphan").unwrap();
     assert!(removed.warning.is_none());
     assert!(keychain.deletions.load(Ordering::SeqCst) > deletes_before_rm);
     assert!(keychain.secrets.get(&orphan_account).unwrap().is_none());
@@ -835,11 +851,11 @@ async fn target_establishment_precedes_password_tls_ssh_and_keychain_work_and_re
 async fn import_reviewed_save_normal_provider_and_draft_validators_enforce_target_and_order() {
     use culprit_core::ConnectionSecurity;
 
-    static NO_DRIVER_4A_ID: culprit_core::EngineId = culprit_core::EngineId::from_static("fixture-4a-nodriver");
-    static NO_DRIVER_4A_PROFILE: std::sync::OnceLock<&'static culprit_core::Profile> = std::sync::OnceLock::new();
+    static NO_DRIVER_4A_ID: culprit_model::EngineId = culprit_model::EngineId::from_static("fixture-4a-nodriver");
+    static NO_DRIVER_4A_PROFILE: std::sync::OnceLock<&'static culprit_model::Profile> = std::sync::OnceLock::new();
     let nodriver_profile = *NO_DRIVER_4A_PROFILE.get_or_init(|| {
         let base = culprit_portable_roster::builtin_roster().require(&engine_ids::MSSQL).unwrap().spec();
-        Box::leak(Box::new(culprit_core::Profile {
+        Box::leak(Box::new(culprit_model::Profile {
             id: &NO_DRIVER_4A_ID,
             debug_name: "Fixture4aNoDriver",
             products: base.products,
@@ -853,9 +869,9 @@ async fn import_reviewed_save_normal_provider_and_draft_validators_enforce_targe
         }))
     });
 
-    // 1. import_connections (roster = None) must check driver & auth support BEFORE host/TLS validation and saving.
+    // 1. import_connections must check driver & auth support BEFORE host/TLS validation and saving.
     let home = tempfile::tempdir().unwrap();
-    let nodriver_roster = Arc::new(culprit_core::Roster::new([nodriver_profile], &[&NO_DRIVER_4A_ID]).unwrap());
+    let nodriver_roster = Arc::new(culprit_model::Roster::new([nodriver_profile], &[&NO_DRIVER_4A_ID]).unwrap());
     let nodriver_ws = Workspace::open_in(home.path(), nodriver_roster);
     let nodriver_candidate = crate::import::ImportCandidate {
         candidate_id: None,
@@ -864,7 +880,7 @@ async fn import_reviewed_save_normal_provider_and_draft_validators_enforce_targe
         origin: "imp-nodriver".into(),
         file: "settings.json".into(),
         engine: NO_DRIVER_4A_ID.clone(),
-        environment: culprit_core::Environment::Development,
+        environment: culprit_model::Environment::Development,
         host: " ".into(), // invalid host must NOT mask missing driver
         port: Some(1433),
         database: Some("shop".into()),
@@ -877,7 +893,7 @@ async fn import_reviewed_save_normal_provider_and_draft_validators_enforce_targe
         saved_as: None,
         review: None,
     };
-    let err = nodriver_ws.import_connections(&[nodriver_candidate]).unwrap_err();
+    let err = nodriver_ws.connections().save_imports(&[nodriver_candidate]).unwrap_err();
     assert_eq!(err.code, ErrorCode::Unsupported, "import_connections must refuse missing driver before host/TLS");
     assert!(nodriver_ws.store.list().unwrap().is_empty());
 
@@ -890,7 +906,7 @@ async fn import_reviewed_save_normal_provider_and_draft_validators_enforce_targe
         origin: "imp-bad-auth".into(),
         file: "settings.json".into(),
         engine: engine_ids::MSSQL,
-        environment: culprit_core::Environment::Development,
+        environment: culprit_model::Environment::Development,
         host: " ".into(),
         port: Some(1433),
         database: Some("shop".into()),
@@ -903,16 +919,16 @@ async fn import_reviewed_save_normal_provider_and_draft_validators_enforce_targe
         saved_as: None,
         review: None,
     };
-    let err = full.import_connections(&[bad_auth_candidate]).unwrap_err();
+    let err = full.connections().save_imports(&[bad_auth_candidate]).unwrap_err();
     assert_eq!(err.code, ErrorCode::Unsupported, "import_connections must refuse unsupported auth before host/TLS");
     assert!(full.store.list().unwrap().is_empty());
 
-    // save_reviewed_rows (roster = None) must enforce roster admission, driver, auth, and route security.
+    // save_reviewed_rows must enforce roster admission, driver, auth, and route security.
     let mut bad_tls_row = crate::store::StoredConnection {
         id: String::new(),
         generation: String::new(),
         engine: engine_ids::POSTGRES,
-        environment: culprit_core::Environment::Production,
+        environment: culprit_model::Environment::Production,
         host: "db.example.invalid".into(),
         port: Some(5432),
         database: Some("shop".into()),
@@ -929,15 +945,9 @@ async fn import_reviewed_save_normal_provider_and_draft_validators_enforce_targe
         query_log: None,
         no_query_log: false,
     };
-    let err = full
-        .connection_service()
-        .save_reviewed_rows(vec![("bad-tls".into(), bad_tls_row.clone())], &mut || {})
-        .unwrap_err();
-    assert_eq!(
-        err.code,
-        ErrorCode::InvalidInput,
-        "save_reviewed_rows must validate route security when roster is None"
-    );
+    let err =
+        full.connections().save_reviewed_rows(vec![("bad-tls".into(), bad_tls_row.clone())], &mut || {}).unwrap_err();
+    assert_eq!(err.code, ErrorCode::InvalidInput, "save_reviewed_rows must validate route security");
     assert!(full.store.list().unwrap().is_empty());
 
     bad_tls_row.options.clear();
@@ -946,11 +956,9 @@ async fn import_reviewed_save_normal_provider_and_draft_validators_enforce_targe
         sqlite_home.path(),
         Arc::new(culprit_portable_roster::builtin_subset(&[engine_ids::SQLITE]).unwrap()),
     );
-    let err = sqlite_ws
-        .connection_service()
-        .save_reviewed_rows(vec![("excluded-pg".into(), bad_tls_row)], &mut || {})
-        .unwrap_err();
-    assert_eq!(err.code, ErrorCode::InvalidInput, "save_reviewed_rows must enforce self.roster when roster is None");
+    let err =
+        sqlite_ws.connections().save_reviewed_rows(vec![("excluded-pg".into(), bad_tls_row)], &mut || {}).unwrap_err();
+    assert_eq!(err.code, ErrorCode::InvalidInput, "save_reviewed_rows must enforce self.roster");
     assert!(sqlite_ws.store.list().unwrap().is_empty());
 
     // 2. normal_provider_on must use caller's admitted ResolvedEngine rather than dropping it via None.
@@ -988,7 +996,7 @@ async fn import_reviewed_save_normal_provider_and_draft_validators_enforce_targe
         id: "id-pg-route".into(),
         generation: String::new(),
         engine: engine_ids::POSTGRES,
-        environment: culprit_core::Environment::Development,
+        environment: culprit_model::Environment::Development,
         host: "db.example.invalid".into(),
         port: Some(5432),
         database: Some("shop".into()),
@@ -1003,10 +1011,10 @@ async fn import_reviewed_save_normal_provider_and_draft_validators_enforce_targe
         no_query_log: false,
     };
     sqlite_with_pg_driver.store.put("pg-route", seeded_pg).unwrap();
-    let route = sqlite_with_pg_driver.connection_service().saved_route("pg-route").unwrap();
+    let route = sqlite_with_pg_driver.connections().saved_route("pg-route").unwrap();
     let obs = sqlite_with_pg_driver.begin_provider_read(culprit_core::ProviderReadKind::Probe).unwrap();
     let err = sqlite_with_pg_driver
-        .connection_service()
+        .connections()
         .normal_provider_on(&route, pg_owner, &obs.operation().unwrap())
         .await
         .err()
@@ -1015,7 +1023,8 @@ async fn import_reviewed_save_normal_provider_and_draft_validators_enforce_targe
     assert_eq!(err.code, ErrorCode::ConnectionFailed);
 
     // 3. Draft validators must validate connection name and (for password draft) password auth BEFORE TLS/SSH.
-    let bad_ssh = culprit_core::SshConfig { destination: "host;bad".into(), port: None, identity_file: None };
+    let bad_ssh =
+        culprit_protocol::connection::SshConfig { destination: "host;bad".into(), port: None, identity_file: None };
     let bad_security = ConnectionSecurity {
         mode: Some("disable".into()),
         ca_certificate: Some("/test/ca.pem".into()),
@@ -1030,9 +1039,9 @@ async fn import_reviewed_save_normal_provider_and_draft_validators_enforce_targe
         ..Default::default()
     };
     let expected_name_err = crate::store::validate_name(&bad_name_draft.name).unwrap_err();
-    assert_eq!(full.validate_connection_draft_in(&bad_name_draft).unwrap_err().message, expected_name_err.message);
+    assert_eq!(full.connections().validate_draft(&bad_name_draft).unwrap_err().message, expected_name_err.message);
     assert_eq!(
-        full.validate_connection_password_draft_in(&bad_name_draft).unwrap_err().message,
+        full.connections().validate_password_draft(&bad_name_draft).unwrap_err().message,
         expected_name_err.message
     );
 
@@ -1044,10 +1053,10 @@ async fn import_reviewed_save_normal_provider_and_draft_validators_enforce_targe
         ssh: Some(bad_ssh),
         ..Default::default()
     };
-    let pw_err = full.validate_connection_password_draft_in(&entra_with_bad_tls_and_ssh).unwrap_err();
+    let pw_err = full.connections().validate_password_draft(&entra_with_bad_tls_and_ssh).unwrap_err();
     assert_eq!(
         pw_err.message,
-        culprit_core::t!("engine.connection.not_password_auth", name = "pg-entra-bad-tls"),
+        culprit_model::t!("engine.connection.not_password_auth", name = "pg-entra-bad-tls"),
         "validate_connection_password_draft_in must reject non-password auth before TLS/SSH checks"
     );
 }
@@ -1063,7 +1072,7 @@ fn import_connections_never_coerces_aws_iam_and_refuses_unsupported_engine_auth(
         origin: alias.into(),
         file: "data-sources.json".into(),
         engine,
-        environment: culprit_core::Environment::Development,
+        environment: culprit_model::Environment::Development,
         host: host.into(),
         port: None,
         database: Some("shop".into()),
@@ -1083,7 +1092,7 @@ fn import_connections_never_coerces_aws_iam_and_refuses_unsupported_engine_auth(
         ("mysql-iam", engine_ids::MYSQL, "events.abc.us-east-1.rds.amazonaws.com"),
     ] {
         let row = make_candidate(alias, engine, host, AuthKind::AWS_IAM);
-        let saved = ws.import_connections_in(&[row]).expect("supported AWS_IAM import must succeed");
+        let saved = ws.connections().save_imports(&[row]).expect("supported AWS_IAM import must succeed");
         assert_eq!(saved.len(), 1);
         assert_eq!(saved[0].auth, AuthKind::AWS_IAM, "{alias} info must retain AWS_IAM");
         let stored = ws.store.get(alias).unwrap();
@@ -1107,7 +1116,8 @@ fn import_connections_never_coerces_aws_iam_and_refuses_unsupported_engine_auth(
             .code;
         let row = make_candidate(alias, engine, host, AuthKind::AWS_IAM);
         let err = ws
-            .import_connections_in(&[row])
+            .connections()
+            .save_imports(&[row])
             .err()
             .unwrap_or_else(|| panic!("{alias}: unsupported AWS_IAM must be refused"));
         assert_eq!(err.code, expected_code, "{alias}");

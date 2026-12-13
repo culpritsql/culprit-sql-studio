@@ -1,15 +1,25 @@
 use super::*;
-use culprit_core::evidence::test_support::ParameterEvidenceCase as Case;
-use culprit_core::evidence::test_support::parameter_evidence;
+use crate::capture_fixtures::object_definitions::parameters::ParameterEvidenceCase as Case;
+use crate::capture_fixtures::object_definitions::parameters::parameter_evidence;
+use culprit_model::{
+    coverage::{SourceState, StateSourceCoverage},
+    error_detail::DeliveryProblem,
+    identity::NativeIdentity,
+    plan::{DefinitionPayload, PayloadUnavailable, PlanKind, digest},
+    time::ObservationBounds,
+};
+use culprit_mssql::request_work::memory::ExecutionGrantState;
+use culprit_mssql_portable::reports::admission::GrantStatementRelationship;
+use culprit_protocol::{CollectionTarget, SourcePartition, TelemetryStream};
 
 const FAMILY: &[EvidenceFamily] = &[EvidenceFamily::ObjectDefinitions];
 
 #[tokio::test]
 async fn original_scalar_access_and_independent_native_blocking_survive_recovery_without_exclusive_elapsed_attribution()
 {
+    use crate::capture_fixtures::activity::assert_activity_capture;
+    use crate::capture_fixtures::activity::scalar_blocking_activity_evidence;
     use culprit_core::evidence::EvidenceCapture;
-    use culprit_core::evidence::test_support::assert_activity_capture;
-    use culprit_core::evidence::test_support::scalar_blocking_activity_evidence;
     fn blocking(capture: &EvidenceCapture) -> Option<culprit_core::Blocking> {
         // EvidenceReader already authenticated these exact original rows and source before this pure owner.
         let rows = capture
@@ -29,7 +39,7 @@ async fn original_scalar_access_and_independent_native_blocking_survive_recovery
     let (source, records) = parameter_evidence(Case::AccessMismatch);
     let plans = Fixture::new(source.clone(), records.clone()).await;
     let retained = plans.read_families_with_recovery(FAMILY, RecoveryPayloadBudget::default()).await;
-    culprit_core::evidence::test_support::assert_object_definition_capture(&retained, &source, &records);
+    crate::capture_fixtures::object_definitions::assert_object_definition_capture(&retained, &source, &records);
     let (activity_source, activity_rows) = scalar_blocking_activity_evidence();
     assert_eq!(activity_source.target, source.target);
     assert_eq!(activity_source.partition, source.partition);
@@ -45,7 +55,7 @@ async fn original_scalar_access_and_independent_native_blocking_survive_recovery
     let graph = blocking(&activity).unwrap();
     assert_eq!(graph.chains.len(), 1);
     let head = &graph.chains[0];
-    assert_eq!(head.head_kind, culprit_core::HeadKind::IdleInTransaction);
+    assert_eq!(head.head_kind, culprit_protocol::blocking::HeadKind::IdleInTransaction);
     assert_eq!(head.tree.session, "62");
     assert!(
         head.tree.context.as_ref().unwrap().sql.is_none(),
@@ -53,7 +63,7 @@ async fn original_scalar_access_and_independent_native_blocking_survive_recovery
     );
     assert_eq!(head.tree.children.len(), 1);
     assert_eq!(head.tree.children[0].session, "61");
-    let before = collected_resources::cached_plans(&retained).unwrap();
+    let before = collected_resources::cached_plans_in(&retained, crate::fixture_admission::fixture_roster()).unwrap();
     let expected = serde_json::to_value(&before).unwrap();
     let rendered = serde_json::to_string(&before.report).unwrap() + &serde_json::to_string(&graph).unwrap();
     for private in [
@@ -75,10 +85,10 @@ async fn original_scalar_access_and_independent_native_blocking_survive_recovery
             .iter()
             .find(|insight| insight.rule.as_str() == "parameter-context")
             .unwrap();
-        assert_eq!(parameter.severity, culprit_core::Severity::Low);
+        assert_eq!(parameter.severity, culprit_model::Severity::Low);
         assert_eq!(parameter.impact, 0.0);
         assert!(parameter.fix_sql.is_none());
-        assert_eq!(parameter.fix, culprit_core::t!("insight.parameter_context.fix"));
+        assert_eq!(parameter.fix, culprit_model::t!("insight.parameter_context.fix"));
         assert!(plan.raw.is_none() && plan.statement.is_none());
     }
     actors.remove_first_row(TelemetryStream::ActivityObservations);
@@ -91,7 +101,13 @@ async fn original_scalar_access_and_independent_native_blocking_survive_recovery
     );
     plans.unpublish();
     actors.unpublish();
-    assert_eq!(serde_json::to_value(collected_resources::cached_plans(&retained).unwrap()).unwrap(), expected);
+    assert_eq!(
+        serde_json::to_value(
+            collected_resources::cached_plans_in(&retained, crate::fixture_admission::fixture_roster()).unwrap()
+        )
+        .unwrap(),
+        expected
+    );
     assert_eq!(serde_json::to_value(blocking(&activity)).unwrap(), serde_json::to_value(Some(graph)).unwrap());
 }
 
@@ -101,8 +117,8 @@ async fn original_optimizer_statistics_metadata_survives_recovery_without_curren
     let (source, records) = parameter_evidence(Case::RecordedStatisticsContext);
     let fixture = Fixture::new(source.clone(), records.clone()).await;
     let capture = fixture.read_families_with_recovery(FAMILY, RecoveryPayloadBudget::default()).await;
-    culprit_core::evidence::test_support::assert_object_definition_capture(&capture, &source, &records);
-    let original = collected_resources::cached_plans(&capture).unwrap();
+    crate::capture_fixtures::object_definitions::assert_object_definition_capture(&capture, &source, &records);
+    let original = collected_resources::cached_plans_in(&capture, crate::fixture_admission::fixture_roster()).unwrap();
     let expected = serde_json::to_value(&original).unwrap();
     let ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
         culprit_core::facts::MssqlFact::MssqlRetainedPlan(native),
@@ -116,7 +132,7 @@ async fn original_optimizer_statistics_metadata_survives_recovery_without_curren
     };
     assert!(text.contains("OptimizerStatsUsage") && text.contains("2020-01-01T11:45:00.003"));
     fixture.unpublish();
-    let replayed = collected_resources::cached_plans(&capture).unwrap();
+    let replayed = collected_resources::cached_plans_in(&capture, crate::fixture_admission::fixture_roster()).unwrap();
     assert_eq!(
         serde_json::to_value(&replayed).unwrap(),
         expected,
@@ -132,7 +148,7 @@ async fn original_optimizer_statistics_metadata_survives_recovery_without_curren
             .iter()
             .find(|insight| insight.rule.as_str() == "parameter-context")
             .unwrap();
-        assert_eq!(parameter.severity, culprit_core::Severity::Low);
+        assert_eq!(parameter.severity, culprit_model::Severity::Low);
         assert_eq!(parameter.impact, 0.0);
         assert!(parameter.fix_sql.is_none());
         assert!(plan.raw.is_none() && plan.statement.is_none());
@@ -149,18 +165,18 @@ async fn scalar_facts_wait_for_the_exact_native_body_and_missing_warehouse_membe
     assert!(preview.records().is_empty());
     assert_eq!(preview.gaps()[0].reason, EvidenceGapReason::DetailInRecovery);
     assert_eq!(fixture.recovery_object_reads(), opens);
-    let result = collected_resources::cached_plans(&preview).unwrap();
+    let result = collected_resources::cached_plans_in(&preview, crate::fixture_admission::fixture_roster()).unwrap();
     assert!(result.report.entries.is_empty());
     assert_eq!(result.report.sources[0].state, SourceState::Partial);
     let capture = fixture.read_families_with_recovery(FAMILY, RecoveryPayloadBudget::default()).await;
-    culprit_core::evidence::test_support::assert_object_definition_capture(&capture, &source, &records);
+    crate::capture_fixtures::object_definitions::assert_object_definition_capture(&capture, &source, &records);
     assert_eq!(fixture.recovery_object_reads() - opens, 1);
     assert_eq!(capture.metrics().recovery_objects, 1);
     fixture.remove_first_row(TelemetryStream::ObjectDefinitions);
     let opens = fixture.recovery_object_reads();
     let missing = fixture.read_families_with_recovery(FAMILY, RecoveryPayloadBudget::default()).await;
     assert_eq!(fixture.recovery_object_reads(), opens);
-    let result = collected_resources::cached_plans(&missing).unwrap();
+    let result = collected_resources::cached_plans_in(&missing, crate::fixture_admission::fixture_roster()).unwrap();
     assert_eq!(result.context.source, source);
     assert!(result.report.entries.is_empty());
     assert_eq!(result.report.sources[0].state, SourceState::Partial);
@@ -173,8 +189,9 @@ async fn original_scalar_comparison_access_and_visibility_replay_without_runtime
         let (source, records) = parameter_evidence(case);
         let fixture = Fixture::new(source.clone(), records.clone()).await;
         let capture = fixture.read_families_with_recovery(FAMILY, RecoveryPayloadBudget::default()).await;
-        culprit_core::evidence::test_support::assert_object_definition_capture(&capture, &source, &records);
-        let result = collected_resources::cached_plans(&capture).unwrap();
+        crate::capture_fixtures::object_definitions::assert_object_definition_capture(&capture, &source, &records);
+        let result =
+            collected_resources::cached_plans_in(&capture, crate::fixture_admission::fixture_roster()).unwrap();
         assert_eq!(result.context.source, source, "{case:?}");
         assert_eq!(
             result.report.sources[0].state,
@@ -256,10 +273,10 @@ fn verify_plan(
     );
     assert_eq!(insight.is_some(), generic, "{case:?}");
     if let Some(insight) = insight {
-        let access = culprit_core::t!(
+        let access = culprit_model::t!(
             "insight.parameter_context.access",
             node = "7",
-            parameter = culprit_core::t!(
+            parameter = culprit_model::t!(
                 "insight.parameter_context.named_type",
                 parameter = "@customer",
                 data_type = if case == Case::HealthyNativeVariant { "int" } else { "nvarchar(4000)" }
@@ -312,21 +329,25 @@ fn scalar_proof_cannot_move_to_another_scope_statement_node_or_native_body() {
             "node" => native.parameter_context_proof.as_mut().unwrap().context.uses[0].node_id += 1,
             "comparison" => {
                 native.parameter_context_proof.as_mut().unwrap().context.parameters[0].comparison =
-                    culprit_core::plan_facts::PlanParameterComparison::SameRepresentation
+                    culprit_model::plan::facts::PlanParameterComparison::SameRepresentation
             }
             "native-body" => native.batch_plan.native_sha256 = Some(digest(b"another-native-parameter-body")),
             _ => unreachable!(),
         }
         let error =
             culprit_core::analysis::mssql_plan_capture::parse_retained_definition(&native, &source).unwrap_err();
-        assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Integrity)), "{changed}");
+        assert_eq!(
+            error.detail,
+            Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Integrity)),
+            "{changed}"
+        );
     }
 }
 
 #[tokio::test]
 async fn original_grant_queue_and_completed_scalar_work_recover_independently_without_exclusive_parameter_blame() {
-    use culprit_core::evidence::test_support::assert_memory_participants_capture;
-    use culprit_core::evidence::test_support::scalar_grant_pressure_evidence;
+    use crate::capture_fixtures::assert_memory_participants_capture;
+    use crate::capture_fixtures::request_memory::scalar_grant_pressure_evidence;
     let (plan_source, plans) = parameter_evidence(Case::RecordedGrantPressure);
     let plan_owner = Fixture::new(plan_source.clone(), plans.clone()).await;
     let retained = plan_owner.read_families_with_recovery(FAMILY, RecoveryPayloadBudget::default()).await;
@@ -347,13 +368,14 @@ async fn original_grant_queue_and_completed_scalar_work_recover_independently_wi
             == Some(culprit_core::MemoryParticipantMechanism::ReservationDuringClientOutputWait))
     );
     for message in [
-        culprit_core::t!("view.request_memory.limit.ownership"),
-        culprit_core::t!("view.request_memory.limit.clock"),
-        culprit_core::t!("view.request_memory.limit.population"),
+        culprit_model::t!("view.request_memory.limit.ownership"),
+        culprit_model::t!("view.request_memory.limit.clock"),
+        culprit_model::t!("view.request_memory.limit.population"),
     ] {
-        assert!(memory.report.limitations.contains(&message));
+        assert!(memory.report.limitations.iter().any(|text| text.as_str() == message));
     }
-    let completed = collected_resources::cached_plans(&retained).unwrap();
+    let completed =
+        collected_resources::cached_plans_in(&retained, crate::fixture_admission::fixture_roster()).unwrap();
     {
         let plan = completed.report.entries[0].plan.as_ref().unwrap();
         assert!(plan.facts().memory_grant_wait_ms.is_some_and(|wait| wait > 0.0));
@@ -365,7 +387,7 @@ async fn original_grant_queue_and_completed_scalar_work_recover_independently_wi
             .iter()
             .find(|insight| insight.rule.as_str() == "parameter-context")
             .unwrap();
-        assert_eq!(insight.severity, culprit_core::Severity::Low);
+        assert_eq!(insight.severity, culprit_model::Severity::Low);
         assert_eq!(insight.impact, 0.0);
         assert!(insight.fix_sql.is_none());
         assert!(plan.raw.is_none() && plan.statement.is_none());
@@ -381,7 +403,13 @@ async fn original_grant_queue_and_completed_scalar_work_recover_independently_wi
         .unwrap(),
         expected_memory
     );
-    assert_eq!(serde_json::to_value(collected_resources::cached_plans(&retained).unwrap()).unwrap(), expected_plan);
+    assert_eq!(
+        serde_json::to_value(
+            collected_resources::cached_plans_in(&retained, crate::fixture_admission::fixture_roster()).unwrap()
+        )
+        .unwrap(),
+        expected_plan
+    );
     let rendered = serde_json::to_string(&completed.report).unwrap() + &serde_json::to_string(&memory.report).unwrap();
     for private in [
         "private-original-compiled-canary",
@@ -396,7 +424,7 @@ async fn original_grant_queue_and_completed_scalar_work_recover_independently_wi
 
 #[tokio::test]
 async fn a_missing_original_grant_member_is_partial_history_and_cannot_be_repaired_by_the_completed_plan() {
-    use culprit_core::evidence::test_support::scalar_grant_pressure_evidence;
+    use crate::capture_fixtures::request_memory::scalar_grant_pressure_evidence;
     let (source, rows) = scalar_grant_pressure_evidence();
     let owner = Fixture::new(source.clone(), rows).await;
     owner.remove_first_row(TelemetryStream::OperationalSamples);
@@ -411,7 +439,13 @@ async fn a_missing_original_grant_member_is_partial_history_and_cannot_be_repair
     let (plan_source, plans) = parameter_evidence(Case::RecordedGrantPressure);
     let plan_owner = Fixture::new(plan_source, plans).await;
     let retained = plan_owner.read_families_with_recovery(FAMILY, RecoveryPayloadBudget::default()).await;
-    assert!(!collected_resources::cached_plans(&retained).unwrap().report.entries.is_empty());
+    assert!(
+        !collected_resources::cached_plans_in(&retained, crate::fixture_admission::fixture_roster())
+            .unwrap()
+            .report
+            .entries
+            .is_empty()
+    );
     assert_eq!(
         collected_resources::request_memory_in(&original, &culprit_portable_roster::builtin_roster()).unwrap().report,
         report,
@@ -421,7 +455,7 @@ async fn a_missing_original_grant_member_is_partial_history_and_cannot_be_repair
 
 #[tokio::test]
 async fn original_grant_unknown_owner_and_unavailable_statement_do_not_borrow_later_plan_authority() {
-    use culprit_core::evidence::test_support::scalar_grant_pressure_evidence;
+    use crate::capture_fixtures::request_memory::scalar_grant_pressure_evidence;
     for unknown_owner in [false, true] {
         let (mut source, mut rows) = scalar_grant_pressure_evidence();
         if unknown_owner {
@@ -458,7 +492,12 @@ async fn original_grant_unknown_owner_and_unavailable_statement_do_not_borrow_la
             assert_eq!(report.source_state, Some(SourceState::Partial));
             assert!(report.entries.iter().all(|entry| entry.qualified_request.is_none() && entry.mechanism.is_none()));
             assert!(report.admission_resources.is_empty());
-            assert!(report.limitations.contains(&culprit_core::t!("view.request_memory.limit.owner")));
+            assert!(
+                report
+                    .limitations
+                    .iter()
+                    .any(|text| text.as_str() == culprit_model::t!("view.request_memory.limit.owner"))
+            );
         }
         let waiter = original
             .records()

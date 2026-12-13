@@ -1,8 +1,20 @@
 use super::fixture::Fixture;
-use culprit_core::evidence::test_support::runtime_distribution_evidence_cases;
-use culprit_core::{ErrorDetail, MeasurementScope, ResetMarker, SourceOutcome, SourceState, telemetry::*};
+use crate::common::runtime_distributions::runtime_distribution_evidence_cases;
+use culprit_core::telemetry::*;
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_evidence::analytical::evidence::EvidenceGapReason;
+use culprit_model::{
+    MeasurementScope,
+    coverage::{SourceOutcome, SourceState},
+    error::ErrorDetail,
+    time::ResetMarker,
+};
+use culprit_model::{
+    coverage::StateSourceCoverage,
+    error_detail::DeliveryProblem,
+    identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
+};
+use culprit_protocol::{CollectionTarget, TelemetryStream};
 use culprit_workspace::collected_resources;
 
 #[tokio::test]
@@ -15,7 +27,7 @@ async fn authenticated_distributions_reuse_the_pure_view_with_exact_native_popul
             .sources
             .iter()
             .map(|coverage| SourceOutcome {
-                source: culprit_core::coverage::SourceId::parse(&coverage.source).expect("a valid source identifier"),
+                source: culprit_model::SourceId::parse(&coverage.source).expect("a valid source identifier"),
                 state: coverage.state,
                 reason: None,
             })
@@ -81,7 +93,7 @@ async fn native_summary_and_later_histogram_keep_different_counts_clocks_and_unk
     assert_eq!(histogram.distribution.population.sample_count(), Some(1000));
     assert_eq!(
         histogram.distribution.histogram[1].upper,
-        culprit_core::RuntimeDuration::Picoseconds { value: culprit_model::Counter::new(u64::MAX) }
+        culprit_model::workload::RuntimeDuration::Picoseconds { value: culprit_model::Counter::new(u64::MAX) }
     );
     assert_eq!(
         summary.identity, histogram.identity,
@@ -131,7 +143,7 @@ async fn warehouse_gaps_preserve_each_native_sources_unavailability_or_inapplica
         native.sources[1] = match expected {
             SourceState::Unavailable => StateSourceCoverage::unavailable(
                 "native-histogram".into(),
-                culprit_core::ErrorCode::PermissionDenied,
+                culprit_model::error::ErrorCode::PermissionDenied,
                 None,
             ),
             SourceState::NotApplicable => StateSourceCoverage::not_applicable("native-histogram".into()),
@@ -178,7 +190,7 @@ async fn wrong_dataset_family_subject_scope_or_capture_clock_is_rejected() {
             }
             "subject" => {
                 source.target = CollectionTarget::Shared(SharedResourceIdentity {
-                    engine: culprit_core::engine_ids::MYSQL,
+                    engine: culprit_portable_roster::engine_ids::MYSQL,
                     kind: SharedResourceKind::Instance,
                     namespace: NativeIdentity::new("namespace"),
                     native: NativeIdentity::new("instance"),

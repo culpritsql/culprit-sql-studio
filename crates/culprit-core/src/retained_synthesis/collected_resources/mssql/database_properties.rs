@@ -1,21 +1,21 @@
 use super::super::{
-    CapturedState, DATABASE_PROPERTIES_SOURCE, DeliveryProblem, EvidenceCapture, Result, SnapshotDataset,
-    database_properties_read,
+    CapturedState, DeliveryProblem, EvidenceCapture, Result, SnapshotDataset, database_properties_read,
 };
 use crate::collected_resource_analysis::CollectedDatabasePropertiesAnalysis;
 use crate::retained_synthesis::remap_integrity;
 use culprit_model::locate_error;
+use culprit_mssql::catalog::database_properties::DATABASE_PROPERTIES_SOURCE;
 
 pub fn database_properties_in(
     capture: &EvidenceCapture,
-    roster: &crate::Roster,
+    roster: &culprit_model::Roster,
 ) -> Result<CollectedDatabasePropertiesAnalysis> {
     database_properties_with(capture, roster)
 }
 
 fn database_properties_with(
     capture: &EvidenceCapture,
-    roster: &crate::Roster,
+    roster: &culprit_model::Roster,
 ) -> Result<CollectedDatabasePropertiesAnalysis> {
     let input = CapturedState::sources(capture, SnapshotDataset::Operational)?
         .into_iter()
@@ -28,7 +28,7 @@ fn database_properties_with(
     let report = culprit_mssql::catalog::database_properties::explain(&read, engine)
         .map_err(|cause| remap_integrity(&cause, |error| locate_error!(error)))?;
     Ok(CollectedDatabasePropertiesAnalysis {
-        context: crate::retained_synthesis::collected_context::from_capture(capture),
+        context: culprit_evidence::original_projection::context::from_capture(capture),
         report: Box::new(report),
     })
 }

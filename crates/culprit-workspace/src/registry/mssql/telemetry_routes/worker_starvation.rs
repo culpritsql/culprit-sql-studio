@@ -1,8 +1,24 @@
 //! Composed SQL Server worker-starvation source-question tests driven through the installed SQL Server binding.
+
+use culprit_mssql_portable::capture::{MssqlDataset, MssqlQuestion};
+
 use super::*;
-use culprit_core::{
-    evidence::test_support::worker_starvation_basis,
-    facts::{EngineFact, MssqlFact},
+use culprit_model::{
+    CaptureIdentity, CaptureRevision,
+    coverage::SourceState,
+    error::{Error, ErrorCode},
+    error_detail::CollectionStop,
+    identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
+    plan::digest,
+};
+use culprit_portable_roster::engine_ids;
+use culprit_protocol::{
+    CollectionBudget, CollectionSubject, CollectionTarget, DiagnosticEvidenceRef, SourcePartition, SourceShutdown,
+    TelemetryStream,
+};
+use {
+    crate::capture_fixtures::worker_starvation::worker_starvation_basis,
+    culprit_core::facts::{EngineFact, MssqlFact},
 };
 
 fn instance_resource() -> SharedResourceIdentity {
@@ -353,7 +369,9 @@ async fn construction_with_setup_only_refuses_without_native_open_and_broad_snap
     let mut req = database_worker_request(3, true).await;
     req.budget.max_queries = 1;
     let (driver, trace) = scripted::provider("fixture.invalid", 1433, Some(1), vec![]).unwrap();
-    let Err(error) = MssqlBinding(driver).telemetry_source(&req) else { panic!("expected setup-only QueryLimit") };
+    let Err(error) = MssqlBinding(driver).telemetry_source(culprit_core::TelemetryRequest::Ordinary(&req)) else {
+        panic!("expected setup-only QueryLimit")
+    };
     assert_eq!(CollectionStop::from_error(&error), CollectionStop::QueryLimit);
     assert!(trace.calls().is_empty());
     assert_eq!(trace.close_count(), 0);
@@ -361,7 +379,7 @@ async fn construction_with_setup_only_refuses_without_native_open_and_broad_snap
     req.budget = CollectionBudget::default();
     req.selection = CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::WorkerStarvation));
     let (driver, trace) = scripted::provider("fixture.invalid", 1433, Some(1), vec![]).unwrap();
-    assert!(MssqlBinding(driver).telemetry_source(&req).is_err());
+    assert!(MssqlBinding(driver).telemetry_source(culprit_core::TelemetryRequest::Ordinary(&req)).is_err());
     assert!(trace.calls().is_empty());
     assert_eq!(trace.close_count(), 0);
 }

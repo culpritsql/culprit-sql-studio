@@ -1,12 +1,16 @@
 use super::{Finding, Snapshot, t};
-use crate::Severity;
 use crate::analysis::checks::mssql::config as mssql;
 use crate::analysis::checks::postgres::config as postgres;
 use crate::analysis::postgres_settings_fixture::record_settings_acquisition;
 use crate::analysis::waits::snapshot_with;
 use crate::test_support::granted_fix;
-use crate::{Pressure, Setting, Signal, SignalUnit, TableStorage, WaitStat};
+use crate::{Pressure, TableStorage, WaitStat};
+use culprit_model::Severity;
 use culprit_model::SignalScope;
+use culprit_model::{
+    catalog::Setting,
+    resources::{Signal, SignalUnit},
+};
 
 fn set(s: &mut Snapshot, name: &str, value: &str) {
     s.settings.retain(|x| !x.name.eq_ignore_ascii_case(name));
@@ -116,8 +120,10 @@ fn schema_and_unknown_aggregate_lock_waits_require_resource_investigation_before
             wait_ms: Some(300_000.0),
             tasks: None,
         }];
-        read.waits_coverage =
-            Some(crate::QueryWaitCoverage { classes: vec![crate::telemetry::WaitClass::Lock], complete: true });
+        read.waits_coverage = Some(culprit_model::waits::QueryWaitCoverage {
+            classes: vec![culprit_model::waits::WaitClass::Lock],
+            complete: true,
+        });
         w.total_time_ms += 300_000.0;
         let candidate = found(&mssql::check(&s), "config:read-committed-snapshot").cloned().unwrap();
         assert_eq!(candidate.severity, Severity::Medium);
@@ -134,14 +140,14 @@ fn schema_and_unknown_aggregate_lock_waits_require_resource_investigation_before
 fn a_heuristic_deadlock_advice_link_does_not_establish_a_read_write_blocking_cause() {
     let mut s = fixture("mssql-demo.json");
     let before = found(&mssql::check(&s), "config:read-committed-snapshot").cloned().unwrap();
-    let mut deadlock = crate::Deadlock::new("fixture", None, vec![], vec![]);
-    deadlock.pattern = crate::DeadlockPattern::KeyLookup;
-    deadlock.fixes.push(crate::DeadlockFix {
+    let mut deadlock = culprit_model::deadlock::Deadlock::new("fixture", None, vec![], vec![]);
+    deadlock.pattern = culprit_model::deadlock::DeadlockPattern::KeyLookup;
+    deadlock.fixes.push(culprit_model::deadlock::DeadlockFix {
         finding: Some("config:read-committed-snapshot".into()),
-        kind: Some(crate::DeadlockFixKind::ReadCommittedSnapshot),
+        kind: Some(culprit_model::deadlock::DeadlockFixKind::ReadCommittedSnapshot),
         ..Default::default()
     });
-    s.deadlocks = Some(crate::DeadlockReport { deadlocks: vec![deadlock], ..Default::default() });
+    s.deadlocks = Some(culprit_model::deadlock::DeadlockReport { deadlocks: vec![deadlock], ..Default::default() });
     let after = found(&mssql::check(&s), "config:read-committed-snapshot").cloned().unwrap();
     assert_eq!(after.severity, before.severity);
     assert_eq!(after.title, before.title);
@@ -150,7 +156,7 @@ fn a_heuristic_deadlock_advice_link_does_not_establish_a_read_write_blocking_cau
 
 #[test]
 fn rcsi_absence_requires_qualified_lock_measurements_for_every_captured_read() {
-    use crate::{QueryWaitCoverage, telemetry::WaitClass};
+    use culprit_model::waits::{QueryWaitCoverage, WaitClass};
     let mut s = fixture("mssql-demo.json");
     let workload = s.workload.as_mut().unwrap();
     let mut read = workload.queries.iter().find(|q| mssql::row_versioning_candidate(q, None)).unwrap().clone();
@@ -189,7 +195,7 @@ fn cost_threshold_only_where_plans_can_go_parallel() {
         let server = &mut s.server;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&server.engine)).unwrap();
         let owner = roster.require(&server.engine).unwrap();
-        server.set_platform_in(Some(crate::Platform::AmazonRds), owner).unwrap()
+        server.set_platform_in(Some(culprit_model::platform::Platform::AmazonRds), owner).unwrap()
     };
     let fix = found(&mssql::check(&s), "config:cost-threshold-for-parallelism").cloned().unwrap().base.fix.unwrap();
     assert!(fix.sql.is_none() && fix.summary.contains("DB parameter group"), "{}", fix.summary);
@@ -203,7 +209,7 @@ fn azure_compatibility_level_is_not_read_from_the_version() {
         let server = &mut s.server;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&server.engine)).unwrap();
         let owner = roster.require(&server.engine).unwrap();
-        server.set_platform_in(Some(crate::Platform::AzureSqlDatabase), owner).unwrap()
+        server.set_platform_in(Some(culprit_model::platform::Platform::AzureSqlDatabase), owner).unwrap()
     };
     s.server.version = "12.0.2000.8".into();
     set(&mut s, "compatibility_level", "150");
@@ -265,7 +271,7 @@ fn secondary_capture_is_readable_without_borrowing_primary_store_capacity() {
 // C7: managed services refuse ALTER SYSTEM and SET GLOBAL; the advice names their control instead.
 #[test]
 fn settings_on_managed_services_name_the_platform_control() {
-    let mut pg = snapshot_with(crate::engine_ids::POSTGRES);
+    let mut pg = snapshot_with(culprit_portable_roster::engine_ids::POSTGRES);
     set(&mut pg, "track_io_timing", "off");
     let fix = found(&postgres::check(&pg), "config:track_io_timing").cloned().unwrap().base.fix.unwrap();
     assert!(granted_fix(&pg, &fix).unwrap().starts_with("ALTER SYSTEM SET track_io_timing"));
@@ -273,12 +279,12 @@ fn settings_on_managed_services_name_the_platform_control() {
         let server = &mut pg.server;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&server.engine)).unwrap();
         let owner = roster.require(&server.engine).unwrap();
-        server.set_platform_in(Some(crate::Platform::AmazonRds), owner).unwrap()
+        server.set_platform_in(Some(culprit_model::platform::Platform::AmazonRds), owner).unwrap()
     };
     let fix = found(&postgres::check(&pg), "config:track_io_timing").cloned().unwrap().base.fix.unwrap();
     assert!(fix.sql.is_none() && fix.summary.contains("DB parameter group"), "{}", fix.summary);
 
-    let mut my = snapshot_with(crate::engine_ids::MYSQL);
+    let mut my = snapshot_with(culprit_portable_roster::engine_ids::MYSQL);
     set(&mut my, "slow_query_log", "OFF");
     set(&mut my, "log_output", "FILE");
     let fix = found(&mysql_config(&my), "config:slow_query_log").cloned().unwrap().base.fix.unwrap();
@@ -287,7 +293,7 @@ fn settings_on_managed_services_name_the_platform_control() {
         let server = &mut my.server;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&server.engine)).unwrap();
         let owner = roster.require(&server.engine).unwrap();
-        server.set_platform_in(Some(crate::Platform::GoogleCloudSql), owner).unwrap()
+        server.set_platform_in(Some(culprit_model::platform::Platform::GoogleCloudSql), owner).unwrap()
     };
     let fix = found(&mysql_config(&my), "config:slow_query_log").cloned().unwrap().base.fix.unwrap();
     assert!(fix.sql.is_none());
@@ -315,7 +321,7 @@ fn settings_on_managed_services_name_the_platform_control() {
 }
 
 fn buffer_pool_snapshot(hit: f64, reads: f64) -> Snapshot {
-    let mut s = snapshot_with(crate::engine_ids::MYSQL);
+    let mut s = snapshot_with(culprit_portable_roster::engine_ids::MYSQL);
     for t in &mut s.tables {
         t.total_bytes = Some(40.0 * 1024.0 * 1024.0 * 1024.0);
     }
@@ -357,7 +363,7 @@ fn buffer_pool_is_graded_on_misses_not_data_size() {
 // C9: with size-based cleanup on AUTO, Query Store trims itself at 90% and never fills.
 #[test]
 fn a_query_store_that_cleans_itself_is_never_too_full() {
-    let mut s = snapshot_with(crate::engine_ids::MSSQL);
+    let mut s = snapshot_with(culprit_portable_roster::engine_ids::MSSQL);
     set(&mut s, "query_store_options.current_storage_size_mb", "950");
     set(&mut s, "query_store_options.max_storage_size_mb", "1000");
     set(&mut s, "query_store_options.size_based_cleanup_mode_desc", "AUTO");
@@ -369,7 +375,7 @@ fn a_query_store_that_cleans_itself_is_never_too_full() {
 // C6: MAXDOP 0 is Microsoft's own advice up to 8 processors; above that the cap fits one NUMA node.
 #[test]
 fn maxdop_zero_matters_only_on_a_bigger_server() {
-    let mut s = snapshot_with(crate::engine_ids::MSSQL);
+    let mut s = snapshot_with(culprit_portable_roster::engine_ids::MSSQL);
     set(&mut s, "max degree of parallelism", "0");
     set(&mut s, "MAXDOP", "0");
     s.pressure = None;
@@ -398,7 +404,7 @@ fn maxdop_zero_matters_only_on_a_bigger_server() {
 // C16: only big tables that churn and follow the server's factor; the title says the factor in use.
 #[test]
 fn autovacuum_scale_skips_append_only_tables_and_their_own_settings() {
-    let mut s = snapshot_with(crate::engine_ids::POSTGRES);
+    let mut s = snapshot_with(culprit_portable_roster::engine_ids::POSTGRES);
     set(&mut s, "autovacuum_vacuum_scale_factor", "0.3");
     record_settings_acquisition(&mut s, true);
     for t in &mut s.tables {
@@ -420,7 +426,7 @@ fn autovacuum_scale_skips_append_only_tables_and_their_own_settings() {
 // C7: ALTER SYSTEM is refused on managed PostgreSQL; never propose a smaller pg_stat_statements.max.
 #[test]
 fn postgres_settings_are_worded_where_they_run() {
-    let mut s = snapshot_with(crate::engine_ids::POSTGRES);
+    let mut s = snapshot_with(culprit_portable_roster::engine_ids::POSTGRES);
     set(&mut s, "autovacuum", "off");
     set(&mut s, "pg_stat_statements.dealloc", "40");
     set(&mut s, "pg_stat_statements.max", "50000");
@@ -434,7 +440,7 @@ fn postgres_settings_are_worded_where_they_run() {
         let server = &mut s.server;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&server.engine)).unwrap();
         let owner = roster.require(&server.engine).unwrap();
-        server.set_platform_in(Some(crate::Platform::AzureDatabase), owner).unwrap()
+        server.set_platform_in(Some(culprit_model::platform::Platform::AzureDatabase), owner).unwrap()
     };
     let fix = found(&postgres::check(&s), "config:autovacuum").unwrap().fix.clone().unwrap();
     assert!(fix.sql.is_none() && fix.summary.contains("server parameters"), "{}", fix.summary);
@@ -443,7 +449,7 @@ fn postgres_settings_are_worded_where_they_run() {
 // C7: with performance_schema off on RDS, the fix is the parameter group, not SET GLOBAL and my.cnf.
 #[test]
 fn mysql_restart_settings_on_a_managed_server() {
-    let mut s = snapshot_with(crate::engine_ids::MYSQL);
+    let mut s = snapshot_with(culprit_portable_roster::engine_ids::MYSQL);
     set(&mut s, "performance_schema", "OFF");
     set(&mut s, "slow_query_log", "OFF");
     let fix = found(&mysql_config(&s), "config:performance_schema").unwrap().fix.clone().unwrap();
@@ -452,14 +458,14 @@ fn mysql_restart_settings_on_a_managed_server() {
         let server = &mut s.server;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&server.engine)).unwrap();
         let owner = roster.require(&server.engine).unwrap();
-        server.set_platform_in(Some(crate::Platform::AmazonRds), owner).unwrap()
+        server.set_platform_in(Some(culprit_model::platform::Platform::AmazonRds), owner).unwrap()
     };
     let fix = found(&mysql_config(&s), "config:performance_schema").unwrap().fix.clone().unwrap();
     assert!(fix.sql.is_none(), "{:?}", fix.sql);
     assert!(fix.summary.contains("in the instance's DB parameter group"), "{}", fix.summary);
     assert!(fix.summary.contains("after a reboot"));
     // Where the setting is set is a sentence of its own in each language: German's keeps its capitals.
-    crate::i18n::scope("de", || {
+    culprit_model::i18n::scope("de", || {
         let fix = found(&mysql_config(&s), "config:performance_schema").unwrap().fix.clone().unwrap();
         assert!(fix.summary.contains("zu erhalten: Setzen Sie performance_schema in "), "{}", fix.summary);
     });
@@ -494,14 +500,14 @@ fn sqlite_foreign_keys_off_when_declared_and_recorded() {
 
 #[test]
 fn postgres_wal_buffers_full_and_mysql_buffer_pool_wait_free() {
-    let mut pg = snapshot_with(crate::engine_ids::POSTGRES);
+    let mut pg = snapshot_with(culprit_portable_roster::engine_ids::POSTGRES);
     pg.pressure.get_or_insert_with(Default::default).uptime_hours = Some(24.0);
-    pg.pressure.as_mut().unwrap().signals.push(crate::Signal::new(
+    pg.pressure.as_mut().unwrap().signals.push(culprit_model::resources::Signal::new(
         "wal-buffers-full",
         "WAL buffer full writes",
         30_000.0,
-        crate::SignalUnit::Count,
-        crate::SignalScope::SinceStartup,
+        culprit_model::resources::SignalUnit::Count,
+        culprit_model::waits::SignalScope::SinceStartup,
     ));
     set(&mut pg, "wal_buffers", "16MB");
     let out = postgres::check(&pg);
@@ -511,14 +517,14 @@ fn postgres_wal_buffers_full_and_mysql_buffer_pool_wait_free() {
     set(&mut pg, "wal_buffers", "64MB");
     assert!(found(&postgres::check(&pg), "config:wal_buffers").is_none());
 
-    let mut my = snapshot_with(crate::engine_ids::MYSQL);
+    let mut my = snapshot_with(culprit_portable_roster::engine_ids::MYSQL);
     my.pressure.get_or_insert_with(Default::default).uptime_hours = Some(24.0);
-    my.pressure.as_mut().unwrap().signals.push(crate::Signal::new(
+    my.pressure.as_mut().unwrap().signals.push(culprit_model::resources::Signal::new(
         "buffer-pool-wait-free",
         "Buffer pool free-page waits",
         500.0,
-        crate::SignalUnit::Count,
-        crate::SignalScope::SinceStartup,
+        culprit_model::resources::SignalUnit::Count,
+        culprit_model::waits::SignalScope::SinceStartup,
     ));
     let out = mysql_config(&my);
     let f = found(&out, "config:innodb_buffer_pool_wait_free").expect("innodb_buffer_pool_wait_free finding");
@@ -528,7 +534,7 @@ fn postgres_wal_buffers_full_and_mysql_buffer_pool_wait_free() {
 #[test]
 fn postgres_config_uses_the_same_settings_role_not_probe_replica_or_session_permission() {
     for writable in [true, false] {
-        let mut snapshot = snapshot_with(crate::engine_ids::POSTGRES);
+        let mut snapshot = snapshot_with(culprit_portable_roster::engine_ids::POSTGRES);
         set(&mut snapshot, "autovacuum", "off");
         set(&mut snapshot, crate::REPLICA_SETTING, if writable { "standby" } else { "primary" });
         snapshot.server.read_only_session = writable;
@@ -546,8 +552,10 @@ fn postgres_config_uses_the_same_settings_role_not_probe_replica_or_session_perm
 
 #[test]
 fn flat_unknown_foreign_and_changed_settings_cannot_manufacture_primary_maintenance_advice() {
-    use crate::telemetry::*;
-    let mut snapshot = snapshot_with(crate::engine_ids::POSTGRES);
+    use culprit_postgres_knowledge::settings::cohort::{
+        PostgresSettingsAcquisition, PostgresSettingsAcquisitionGap, PostgresSettingsAdviceLimit,
+    };
+    let mut snapshot = snapshot_with(culprit_portable_roster::engine_ids::POSTGRES);
     set(&mut snapshot, "autovacuum", "off");
     assert!(found(&postgres::check(&snapshot), "config:autovacuum").is_none());
     record_settings_acquisition(&mut snapshot, true);
@@ -589,10 +597,10 @@ fn flat_unknown_foreign_and_changed_settings_cannot_manufacture_primary_maintena
                     crate::analysis::evidence::Requirement::ConfigurationApplicability,
                 ],
                 snapshot,
-                crate::EngineAccess::admitted(owner),
+                culprit_model::engine_access::EngineAccess::admitted(owner),
             )
         },
-        crate::CheckEvidence::Insufficient(_)
+        culprit_model::check_evidence::CheckEvidence::Insufficient(_)
     ));
 }
 

@@ -46,7 +46,7 @@ pub(super) fn attach(
     let mut original = crate::source_overhead::explain_snapshot(&report.snapshot);
     if original.is_empty() && !report.sections.source_acquisitions().unwrap_or_default().is_empty() {
         original.push(HistoricalSourceOverhead::Unavailable {
-            reason: culprit_core::t!("view.source_overhead.invalid_saved"),
+            reason: culprit_model::t!("view.source_overhead.invalid_saved"),
         });
     }
     if !original.is_empty() {

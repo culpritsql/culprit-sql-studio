@@ -1,11 +1,17 @@
 use super::{CompilationBaseline, CompilationComparisonReport, CompilationEvidence, Result};
-use crate::CompilationComparisonIssue as Issue;
-use crate::SourceState;
 use crate::analysis::views::compilation::tests::{native, observation};
 use crate::telemetry::*;
 use culprit_model::coverage::SourceOutcome;
+use culprit_model::coverage::SourceState;
 use culprit_model::{DatabaseIdentity, t};
+use culprit_model::{
+    error_detail::CollectionStop,
+    plan::{DefinitionPayload, PayloadUnavailable},
+    workload::StatementOrigin,
+};
 use culprit_mssql::query_store::compilation::baseline::MAX_QUERY_COMPILATION_OBSERVATIONS;
+use culprit_mssql_portable::reports::compilation::CompilationComparisonIssue as Issue;
+use culprit_protocol::{CollectionTarget, NativeReadContext, SourcePartition};
 
 fn compare(
     context: Option<&NativeReadContext>,
@@ -15,7 +21,7 @@ fn compare(
 ) -> Result<CompilationComparisonReport> {
     super::compare(
         CompilationEvidence {
-            engine: crate::analysis::test_access(&crate::engine_ids::MSSQL),
+            engine: crate::analysis::test_access(&culprit_portable_roster::engine_ids::MSSQL),
             context,
             observations,
             source,
@@ -26,7 +32,8 @@ fn compare(
 }
 
 fn context(start: &str, end: &str) -> NativeReadContext {
-    let mut database = DatabaseIdentity::server(crate::engine_ids::MSSQL, "db", "private-host.invalid", 1433, None);
+    let mut database =
+        DatabaseIdentity::server(culprit_portable_roster::engine_ids::MSSQL, "db", "private-host.invalid", 1433, None);
     database.incarnation = Some("native-logical-database".into());
     NativeReadContext {
         target: database.into(),
@@ -44,7 +51,7 @@ fn after() -> NativeReadContext {
 }
 fn source(state: SourceState) -> SourceOutcome {
     SourceOutcome {
-        source: crate::coverage::SourceId::parse("query compilation fixture").expect("a valid source identifier"),
+        source: culprit_model::SourceId::parse("query compilation fixture").expect("a valid source identifier"),
         state,
         reason: None,
     }
@@ -90,10 +97,10 @@ fn exact_counter_changes_above_double_precision_are_not_lifetime_count_or_memory
 fn a_native_statement_directive_is_independent_of_the_lifetime_average_cost() {
     let mut row = current("12");
     native(&mut row).statement = {
-        let engine_id = crate::engine_ids::MSSQL;
+        let engine_id = culprit_portable_roster::engine_ids::MSSQL;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
         let owner = roster.require(&engine_id).unwrap();
-        crate::telemetry::DefinitionPayload::sql_with_grammar(
+        culprit_model::plan::DefinitionPayload::sql_with_grammar(
             "SELECT id FROM dbo.orders OPTION (RECOMPILE)",
             owner.grammar(),
         )
@@ -154,8 +161,14 @@ fn missing_native_namespace_or_changed_database_cannot_be_repaired_by_endpoints_
     }
     let mut alias = after();
     if let CollectionTarget::Database(db) = &mut alias.target {
-        db.location =
-            DatabaseIdentity::server(crate::engine_ids::MSSQL, "db", "another-native-alias", 1433, None).location;
+        db.location = DatabaseIdentity::server(
+            culprit_portable_roster::engine_ids::MSSQL,
+            "db",
+            "another-native-alias",
+            1433,
+            None,
+        )
+        .location;
     }
     alias.database_writable = Some(false);
     let report = compare(Some(&alias), &[&row], Some(&source(SourceState::Collected)), &previous).unwrap();
@@ -189,9 +202,9 @@ fn reordered_clocks_counter_decreases_and_changed_reset_markers_withhold_compari
         assert!(report.entries.is_empty());
     }
     let mut changed = previous.clone();
-    changed.points[0].reset = crate::ResetMarker::Generation("another-counter-epoch".into());
+    changed.points[0].reset = culprit_model::time::ResetMarker::Generation("another-counter-epoch".into());
     assert!(compared(&row, &changed).issues.contains(&Issue::CounterChanged));
-    changed.points[0].reset = crate::ResetMarker::Unknown;
+    changed.points[0].reset = culprit_model::time::ResetMarker::Unknown;
     changed.points[0].last_compile_at = "2021-01-01T00:00:00Z".into();
     assert!(compared(&row, &changed).issues.contains(&Issue::NativeClockConflict));
     changed.points[0].last_compile_at = "not-a-clock".into();
@@ -216,7 +229,7 @@ fn a_retained_baseline_reference_cannot_name_a_different_native_database() {
     let mut previous = baseline(&observation("2"));
     let mut database = previous.context.as_ref().unwrap().target.database().unwrap().clone();
     database.incarnation = Some("a-foreign-native-database".into());
-    previous.reference = Some(crate::ScanReference {
+    previous.reference = Some(culprit_model::identity::ScanReference {
         id: Some("a-real-before-report".into()),
         taken_at: "2020-01-01T12:00:01Z".into(),
         database: Some(database),
@@ -285,7 +298,7 @@ fn compact_baselines_have_independent_count_and_serialized_byte_limits_without_s
         None,
     )
     .unwrap_err();
-    assert_eq!(error.detail, Some(crate::ErrorDetail::CollectionStopped(CollectionStop::ByteLimit)));
+    assert_eq!(error.detail, Some(culprit_model::error::ErrorDetail::CollectionStopped(CollectionStop::ByteLimit)));
     let json = serde_json::to_value(baseline(&row)).unwrap();
     for field in ["statement", "memory"] {
         assert!(json["points"][0].get(field).is_none());
@@ -310,11 +323,12 @@ fn sharing_preserves_exact_counts_and_native_equality_without_exposing_read_name
         }),
     );
     let mut previous = baseline(&observation("2"));
-    previous.reference = Some(crate::ScanReference {
+    previous.reference = Some(culprit_model::identity::ScanReference {
         id: Some("private-prior-report".into()),
         taken_at: "2020-01-01T12:00:01Z".into(),
         database: previous.context.as_ref().and_then(|context| context.target.database().cloned()),
     });
+    snapshot.sources.push(source(SourceState::Collected));
     snapshot.compilations_before = Some(previous);
     crate::redact::stamp_snapshot_for_test(&mut snapshot);
     let shared = {
@@ -323,14 +337,19 @@ fn sharing_preserves_exact_counts_and_native_equality_without_exposing_read_name
         crate::redact::redact_snapshot_in(&crate::ResolvedSnapshot::resolve(snapshot, &roster).unwrap()).unwrap()
     };
     let json = serde_json::to_string(&shared).unwrap();
-    for secret in ["private-host.invalid", "native-logical-database", "private-prior-report"] {
+    for secret in
+        ["private-host.invalid", "native-logical-database", "private-prior-report", "query compilation fixture"]
+    {
         assert!(!json.contains(secret), "{secret}");
     }
     let current = crate::facts::mssql::query_compilation(&shared).unwrap();
     let previous = shared.compilations_before.as_ref().unwrap();
     assert!(current.is_valid() && previous.is_valid());
     let rows: Vec<_> = current.observations.iter().collect();
-    let report = compare(current.context.as_ref(), &rows, Some(&source(SourceState::Collected)), previous).unwrap();
+    let coverage = shared.sources.iter().find(|source| source.source.as_str() == current.source).unwrap();
+    assert_eq!(current.source, previous.source);
+    assert_eq!(coverage.state, SourceState::Collected);
+    let report = compare(current.context.as_ref(), &rows, Some(coverage), previous).unwrap();
     assert_eq!(report.entries[0].compilations, "1");
     assert_eq!(
         serde_json::to_value(&shared).unwrap(),

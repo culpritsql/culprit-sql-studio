@@ -1,9 +1,10 @@
 use super::*;
-use culprit_core::evidence::test_support::query_runtime_fragment_evidence;
+use culprit_model::valid_digest;
+use culprit_workspace::fixture_admission::recorded::runtime_fragment_with_missing_mean;
 #[tokio::test]
 async fn runtime_mcp_reuses_original_local_history_and_keeps_unknown_means_exact_counts_and_endpoint_units_without_sql_or_native_proofs()
  {
-    let (source, records) = query_runtime_fragment_evidence(true);
+    let (source, records) = runtime_fragment_with_missing_mean();
     let mut fixture = LocalCaptureFixture::query_history(source, records).await;
     let calls = Arc::new(AtomicUsize::new(0));
     let server = server(&fixture, calls.clone());
@@ -17,7 +18,7 @@ async fn runtime_mcp_reuses_original_local_history_and_keeps_unknown_means_exact
     assert_eq!(report["entries"][1]["executions"], "3");
     assert_eq!(
         report["entries"][0]["metrics"][0]["statistics"][0]["text"],
-        culprit_core::t!("view.runtime_fragments.unknown")
+        culprit_model::t!("view.runtime_fragments.unknown")
     );
     assert!(report["entries"][0]["metrics"][0]["statistics"][1]["text"].as_str().unwrap().contains("9007199254740993"));
     for entry in report["entries"].as_array().unwrap() {

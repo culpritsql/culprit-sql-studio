@@ -1,9 +1,13 @@
 use culprit_core::telemetry::*;
+use culprit_model::{
+    CaptureIdentity, CaptureRevision, coverage::StateSourceCoverage, plan::digest, time::SourceContinuity,
+};
 pub(super) use culprit_postgres_provider::native_test_support::{inspection, scripted::*};
+use culprit_protocol::{ActivityPopulation, ActivitySnapshotDescription, DiagnosticEvidenceRef, SourcePartition};
 pub(crate) fn original_source() -> CollectionDescription {
     CollectionDescription {
-        target: culprit_core::DatabaseIdentity::server(
-            culprit_core::engine_ids::POSTGRES,
+        target: culprit_model::identity::DatabaseIdentity::server(
+            culprit_portable_roster::engine_ids::POSTGRES,
             "shop",
             "fixture.invalid",
             9,
@@ -19,7 +23,7 @@ pub(crate) fn original_source() -> CollectionDescription {
             observed_from: "2026-11-15T09:59:59Z".into(),
             observed_until: "2026-11-15T09:59:59Z".into(),
             at: "2026-11-15T09:59:59Z".into(),
-            scope: culprit_core::MeasurementScope::Database,
+            scope: culprit_model::MeasurementScope::Database,
             population: ActivityPopulation::ClientBackends,
             native_rows: 1,
             observations: 1,

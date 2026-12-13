@@ -1,5 +1,6 @@
 use super::full_text_for_tables;
-use crate::{SnapshotDraft as Snapshot, source_id, t};
+use crate::SnapshotDraft as Snapshot;
+use culprit_model::t;
 use culprit_model::{Result, SourceOutcome, SourceState};
 use culprit_mssql::catalog::{
     MssqlCatalogAvailability,
@@ -17,11 +18,14 @@ fn snapshot(state: Option<MssqlTableFullText>) -> Snapshot {
         serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/mssql-demo.json")))
             .unwrap();
     snapshot.tables.truncate(1);
-    snapshot.tables[0].mssql =
-        state.map(|full_text| crate::MssqlTableExt { full_text: Some(full_text), ..Default::default() });
-    snapshot.sources.retain(|source| source.source != source_id::TABLES);
+    snapshot.tables[0].mssql = state.map(|full_text| culprit_mssql::catalog::projection::MssqlTableExt {
+        full_text: Some(full_text),
+        ..Default::default()
+    });
+    snapshot.sources.retain(|source| source.source != culprit_model::coverage::sources::TABLES);
     snapshot.sources.push(SourceOutcome {
-        source: crate::coverage::SourceId::parse(source_id::TABLES).expect("a valid source identifier"),
+        source: culprit_model::SourceId::parse(culprit_model::coverage::sources::TABLES)
+            .expect("a valid source identifier"),
         state: SourceState::Collected,
         reason: None,
     });
@@ -83,7 +87,7 @@ fn absence_unavailable_and_uncollected_do_not_collapse_into_a_healthy_zero() {
     ] {
         let report =
             explain_snapshot(&snapshot(Some(MssqlTableFullText { availability, index: None }))).unwrap().unwrap();
-        assert_eq!(report.entries[0].summary, crate::i18n::t(key, &[]));
+        assert_eq!(report.entries[0].summary, culprit_model::i18n::t(key, &[]));
         assert!(report.entries[0].metrics.is_empty());
     }
     assert!(explain_snapshot(&snapshot(None)).unwrap().is_none());
@@ -101,7 +105,7 @@ fn all_tracking_modes_and_partial_source_are_context_without_changing_findings()
         let mut input = snapshot(Some(state));
         input.sources.last_mut().unwrap().state = SourceState::Partial;
         let report = explain_snapshot(&input).unwrap().unwrap();
-        assert_eq!(value(&report.entries[0], "view.table_full_text.field.tracking"), crate::i18n::t(key, &[]));
+        assert_eq!(value(&report.entries[0], "view.table_full_text.field.tracking"), culprit_model::i18n::t(key, &[]));
         assert_eq!(report.source_state, Some(SourceState::Partial));
         assert!(report.limitations.contains(&t!("view.table_full_text.limit.partial")));
         let mut without = input.clone();
@@ -139,7 +143,7 @@ fn invalid_payload_or_foreign_vendor_and_unavailable_source_cannot_supply_positi
     invalid.availability = MssqlCatalogAvailability::PermissionDenied;
     assert!(explain_snapshot(&snapshot(Some(invalid))).is_err());
     let mut foreign = snapshot(Some(present()));
-    foreign.server.engine = crate::engine_ids::POSTGRES;
+    foreign.server.engine = culprit_portable_roster::engine_ids::POSTGRES;
     assert!(explain_snapshot(&foreign).is_err());
     let mut unavailable = snapshot(Some(present()));
     unavailable.sources.last_mut().unwrap().state = SourceState::Unavailable;

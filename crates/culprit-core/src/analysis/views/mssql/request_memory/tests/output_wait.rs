@@ -1,11 +1,16 @@
 use super::{
-    ActivityClient, ActivitySessionContext, ActivityWait, CollectionTarget, DefinitionPayload,
-    ExecutionGrantObservation, ExecutionGrantState, GrantStatementRelationship, MemoryParticipantsReport,
-    NativeIdentity, PayloadUnavailable, RequestGrantAssociation, RequestMemoryEvidence, SessionLifecycle,
-    SourcePartition, SourceState, associated, context, coverage, explain_read, observation, t,
+    ActivitySessionContext, ActivityWait, ExecutionGrantObservation, MemoryParticipantsReport, RequestMemoryEvidence,
+    SourceState, associated, context, coverage, explain_read, observation, t,
 };
 use crate::MemoryParticipantExplanation;
 use crate::MemoryParticipantMechanism;
+use culprit_model::{
+    identity::{NativeIdentity, SessionLifecycle},
+    plan::{ActivityClient, DefinitionPayload, PayloadUnavailable},
+};
+use culprit_mssql::request_work::memory::{ExecutionGrantState, RequestGrantAssociation};
+use culprit_mssql_portable::reports::admission::GrantStatementRelationship;
+use culprit_protocol::{CollectionTarget, SourcePartition};
 
 fn bound_grant(id: &str, state: ExecutionGrantState) -> ExecutionGrantObservation {
     let mut row = observation(id, state);
@@ -60,8 +65,8 @@ fn a_positive_reservation_and_same_request_output_wait_have_one_typed_explanatio
     assert_eq!(holder_entry.grant_admission, waiter.resource);
     assert_eq!(report.admission_resources.len(), 1);
     assert_eq!(report.admission_resources[0].participants.len(), 2);
-    assert!(report.limitations.contains(&t!("view.request_memory.limit.ownership")));
-    assert!(report.limitations.contains(&t!("view.request_memory.limit.population")));
+    assert!(report.limitations.iter().any(|text| text.as_str() == t!("view.request_memory.limit.ownership")));
+    assert!(report.limitations.iter().any(|text| text.as_str() == t!("view.request_memory.limit.population")));
     assert_eq!([holder, waiter], before, "the original wait and grant facts remain intact");
     let encoded = serde_json::to_value(&report).unwrap();
     assert!(encoded.get("grade").is_none() && encoded.get("cause").is_none() && encoded.get("recovery").is_none());
@@ -82,7 +87,7 @@ fn a_lone_output_wait_or_missing_resource_preserves_its_own_fact_without_inventi
         assert_eq!(report.entries[0].qualified_request.as_ref(), holder.request.as_ref().map(|request| &request.key));
         assert_eq!(report.admission_resources.len(), usize::from(resource_known));
         assert!(report.admission_resources.iter().all(|resource| resource.participants.len() == 1));
-        assert!(report.limitations.contains(&t!("view.request_memory.limit.population")));
+        assert!(report.limitations.iter().any(|text| text.as_str() == t!("view.request_memory.limit.population")));
     }
 }
 
@@ -143,7 +148,7 @@ fn missing_request_binding_or_native_scope_withholds_the_mechanism_without_inven
         let report = super::super::explain_in(
             RequestMemoryEvidence { context: &native_context, observations: &rows },
             None,
-            crate::analysis::test_access(&crate::engine_ids::MSSQL),
+            crate::analysis::test_access(&culprit_portable_roster::engine_ids::MSSQL),
         )
         .unwrap();
         assert_eq!(report.entries[0].mechanism, None, "{missing}");
@@ -165,7 +170,7 @@ fn restricted_sql_and_partial_read_qualification_do_not_erase_a_known_native_res
     assert_eq!(report.entries[0].qualified_request.as_ref(), holder.request.as_ref().map(|request| &request.key));
     assert_eq!(report.entries[0].mechanism, Some(MemoryParticipantMechanism::ReservationDuringClientOutputWait));
     assert!(report.entries[0].explanation.contains(&t!("view.request_memory.request.statement_unavailable")));
-    assert!(report.limitations.contains(&t!("view.memory_participants.limit.source_partial")));
+    assert!(report.limitations.iter().any(|text| text.as_str() == t!("view.memory_participants.limit.source_partial")));
     let encoded = serde_json::to_string(&report).unwrap();
     assert!(
         !encoded.contains("SELECT payload") && !encoded.contains("9264") && !encoded.contains("private-client-canary")
@@ -245,11 +250,13 @@ fn another_native_resource_cannot_become_a_waiting_peer_of_the_output_wait_holde
 fn the_same_native_spelling_cannot_borrow_another_engines_wait_meaning() {
     let roster = culprit_portable_roster::builtin_roster();
     assert_eq!(
-        crate::native_spec(crate::analysis::test_access(&crate::engine_ids::MSSQL).resolved())
+        crate::native_spec(crate::analysis::test_access(&culprit_portable_roster::engine_ids::MSSQL).resolved())
             .native_wait_mechanism("ASYNC_NETWORK_IO"),
         Some(culprit_model::waits::WaitMechanism::ClientResultOutput)
     );
-    for engine in roster.engines().map(|owner| owner.id()).filter(|engine| *engine != crate::engine_ids::MSSQL) {
+    for engine in
+        roster.engines().map(|owner| owner.id()).filter(|engine| *engine != culprit_portable_roster::engine_ids::MSSQL)
+    {
         let access = crate::analysis::test_access(&engine);
         assert_eq!(crate::native_spec(access.resolved()).native_wait_mechanism("ASYNC_NETWORK_IO"), None, "{engine:?}");
         let mut native_context = context();

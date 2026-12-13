@@ -1,19 +1,21 @@
 use super::fixture::Fixture;
-use culprit_core::evidence::test_support;
-use culprit_core::evidence::test_support::DatabasePropertiesCase;
-use culprit_core::{SourceState, telemetry::*};
+use culprit_protocol::TelemetryStream;
+
+use crate::capture_fixtures::database_properties::DatabasePropertiesCase;
+use culprit_core::telemetry::*;
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_evidence::analytical::evidence::EvidenceGapReason;
+use culprit_model::coverage::SourceState;
 use culprit_workspace::collected_resources;
 
 #[tokio::test]
 async fn database_properties_replay_keeps_original_native_namespace_codes_unknowns_and_pure_meanings() {
     for case in DatabasePropertiesCase::ALL {
-        let (source, rows) = test_support::database_properties_evidence(case);
+        let (source, rows) = crate::capture_fixtures::database_properties::database_properties_evidence(case);
         let fixture = Fixture::new(source.clone(), rows.clone()).await;
         let opened = fixture.recovery_object_reads();
         let capture = fixture.read_families(&[EvidenceFamily::OperationalSamples]).await;
-        test_support::assert_operational_capture(&capture, &source, &rows);
+        crate::capture_fixtures::assert_operational_capture(&capture, &source, &rows);
         let analysis =
             collected_resources::database_properties_in(&capture, &culprit_portable_roster::builtin_roster()).unwrap();
         assert_eq!(analysis.context.source, source);
@@ -32,7 +34,7 @@ async fn database_properties_replay_keeps_original_native_namespace_codes_unknow
         .unwrap();
         let expected = culprit_mssql::catalog::database_properties::explain(
             &read,
-            culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap(),
+            culprit_portable_roster::builtin_roster().require(&culprit_portable_roster::engine_ids::MSSQL).unwrap(),
         )
         .unwrap();
         assert_eq!(serde_json::to_value(&analysis.report).unwrap(), serde_json::to_value(expected).unwrap());
@@ -68,13 +70,13 @@ async fn database_properties_replay_keeps_original_native_namespace_codes_unknow
                 analysis
                     .report
                     .limitations
-                    .contains(&culprit_core::t!("view.database_properties.limit.catalog_origin"))
+                    .contains(&culprit_model::t!("view.database_properties.limit.catalog_origin"))
             );
             assert!(
                 analysis
                     .report
                     .limitations
-                    .contains(&culprit_core::t!("view.database_properties.limit.local_replica_role"))
+                    .contains(&culprit_model::t!("view.database_properties.limit.local_replica_role"))
             );
             for (name, native, enabled_case, enabled_wording) in [
                 ("encrypted", point.encrypted, DatabasePropertiesCase::Encrypted, true),
@@ -95,10 +97,10 @@ async fn database_properties_replay_keeps_original_native_namespace_codes_unknow
                 assert_eq!(native, expected, "{name}");
                 let property = analysis.report.fields.iter().find(|field| field.key == name).unwrap();
                 let displayed = expected.map(|value| match (enabled_wording, value) {
-                    (true, true) => culprit_core::t!("view.database_properties.enabled"),
-                    (true, false) => culprit_core::t!("view.database_properties.disabled"),
-                    (false, true) => culprit_core::t!("view.database_properties.yes"),
-                    (false, false) => culprit_core::t!("view.database_properties.no"),
+                    (true, true) => culprit_model::t!("view.database_properties.enabled"),
+                    (true, false) => culprit_model::t!("view.database_properties.disabled"),
+                    (false, true) => culprit_model::t!("view.database_properties.yes"),
+                    (false, false) => culprit_model::t!("view.database_properties.no"),
                 });
                 assert_eq!(property.value, displayed, "{name}");
             }
@@ -117,12 +119,14 @@ async fn database_properties_replay_keeps_original_native_namespace_codes_unknow
                 containment.value,
                 match case {
                     DatabasePropertiesCase::PartiallyContained =>
-                        Some(culprit_core::t!("view.database_properties.state.partially_contained")),
+                        Some(culprit_model::t!("view.database_properties.state.partially_contained")),
                     DatabasePropertiesCase::UnknownValues | DatabasePropertiesCase::UnknownCodes => None,
-                    _ => Some(culprit_core::t!("view.database_properties.state.not_contained")),
+                    _ => Some(culprit_model::t!("view.database_properties.state.not_contained")),
                 }
             );
-            assert!(analysis.report.limitations.contains(&culprit_core::t!("view.database_properties.limit.features")));
+            assert!(
+                analysis.report.limitations.contains(&culprit_model::t!("view.database_properties.limit.features"))
+            );
             let expected_auto_shrink = match case {
                 DatabasePropertiesCase::AutoShrinkEnabled => Some(true),
                 DatabasePropertiesCase::UnknownValues => None,
@@ -139,9 +143,9 @@ async fn database_properties_replay_keeps_original_native_namespace_codes_unknow
             assert_eq!(
                 broker.value,
                 broker_enabled.map(|value| if value {
-                    culprit_core::t!("view.database_properties.enabled")
+                    culprit_model::t!("view.database_properties.enabled")
                 } else {
-                    culprit_core::t!("view.database_properties.disabled")
+                    culprit_model::t!("view.database_properties.disabled")
                 })
             );
             assert_eq!(
@@ -172,9 +176,9 @@ async fn database_properties_replay_keeps_original_native_namespace_codes_unknow
             assert_eq!(
                 auto_shrink.value,
                 expected_auto_shrink.map(|enabled| if enabled {
-                    culprit_core::t!("view.database_properties.enabled")
+                    culprit_model::t!("view.database_properties.enabled")
                 } else {
-                    culprit_core::t!("view.database_properties.disabled")
+                    culprit_model::t!("view.database_properties.disabled")
                 })
             );
             let expected_native = match case {
@@ -188,12 +192,12 @@ async fn database_properties_replay_keeps_original_native_namespace_codes_unknow
             let expected_display = match case {
                 DatabasePropertiesCase::UnknownValues => None,
                 DatabasePropertiesCase::NoRecordedCheckDb => {
-                    Some(culprit_core::t!("view.database_properties.checkdb_not_recorded"))
+                    Some(culprit_model::t!("view.database_properties.checkdb_not_recorded"))
                 }
                 _ => expected_native.map(str::to_owned),
             };
             assert_eq!(field.value, expected_display);
-            assert!(analysis.report.limitations.contains(&culprit_core::t!("core.engines.mssql.integrity_history")));
+            assert!(analysis.report.limitations.contains(&culprit_model::t!("core.engines.mssql.integrity_history")));
             assert_eq!(analysis.report.observed_at.as_deref(), Some("2020-01-01T12:00:00.0000001Z"));
         }
         if case == DatabasePropertiesCase::UnknownCodes {
@@ -207,7 +211,8 @@ async fn database_properties_replay_keeps_original_native_namespace_codes_unknow
 
 #[tokio::test]
 async fn missing_property_body_preserves_original_source_count_and_partial_read_without_hydration() {
-    let (source, rows) = test_support::database_properties_evidence(DatabasePropertiesCase::Exact);
+    let (source, rows) =
+        crate::capture_fixtures::database_properties::database_properties_evidence(DatabasePropertiesCase::Exact);
     let fixture = Fixture::new(source.clone(), rows).await;
     fixture.remove_first_row(TelemetryStream::OperationalSamples);
     let opened = fixture.recovery_object_reads();

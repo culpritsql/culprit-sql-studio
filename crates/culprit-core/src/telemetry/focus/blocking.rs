@@ -3,7 +3,8 @@ use super::{
     ActivityObservation, ActivityRequestFocus, CollectionDescription, CollectionStop, DiagnosticEvidenceRef,
     DiagnosticFocus, DiagnosticFocusPlan, Result,
 };
-use crate::telemetry::{DiagnosticAnalysisIssue, DiagnosticEpisode, DiagnosticSignal};
+use crate::telemetry::{DiagnosticEpisode, DiagnosticSignal};
+use culprit_protocol::collector_fleet::DiagnosticAnalysisIssue;
 
 impl DiagnosticEpisode {
     pub fn matches_blocking_focus(&self, focus: &ActivityRequestFocus) -> bool {
@@ -28,7 +29,7 @@ impl DiagnosticEpisode {
             return Ok(DiagnosticFocusPlan::Unavailable(DiagnosticAnalysisIssue::MissingNativeIdentity));
         }
         if !self.matches_blocking_focus(&focus) {
-            return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
+            return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
         }
         Ok(DiagnosticFocusPlan::Ready(Box::new(DiagnosticFocus::Blocking { focus: Box::new(focus) })))
     }

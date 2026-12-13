@@ -1,25 +1,31 @@
-use super::{
-    MssqlPrerequisite, NativeQueryIdentity, QueryCompilationAnswer, QueryCompilationGap, QueryCompilationSelection,
-    TelemetryRecord,
-};
-use crate::Result;
-use crate::telemetry::MssqlDataset;
-use crate::telemetry::MssqlQuestion;
+use super::{MssqlPrerequisite, NativeQueryIdentity, TelemetryRecord};
 use crate::telemetry::{
-    CollectionDescription, DefinitionPayload, DiagnosticOriginalCondition, DiagnosticOriginalRow, ExportedRecord,
-    MAX_QUERY_COMPILATION_OBSERVATIONS, MssqlCompilationTimings, MssqlQueryCompilation, NativeDefinitionReference,
-    NativeMeasurementKey, PayloadUnavailable, QueryHistoryDescription, QueryHistoryPopulationBinding,
-    RuntimeMeasurement, SnapshotCaptureHeader, SnapshotDataset, SourceObservation, SourceReadExecutionScope,
-    SourceReadFocus, SourceReadHeader, SourceReadPrerequisite, SourceReadQuestion, SourceReadStage,
-    SourceReadStageState, StateSnapshotDescription, StatementOrigin, StatementReferences, digest,
+    CollectionDescription, DiagnosticOriginalCondition, DiagnosticOriginalRow, ExportedRecord, RuntimeMeasurement,
+    SnapshotCaptureHeader, SnapshotDataset, SourceObservation, SourceReadExecutionScope, SourceReadFocus,
+    SourceReadPrerequisite, SourceReadQuestion, SourceReadStage, SourceReadStageState, StateSnapshotDescription,
     observe_diagnostic_original,
 };
 use crate::telemetry::{NativePlanIdentityExt, NativeQueryIdentityExt};
+use culprit_model::error::Result;
 use culprit_model::{
     CaptureIdentity, CaptureRevision, NativeIdentity, NativePlanIdentity, SourceContinuity, StateSourceCoverage,
     TelemetryInterval,
 };
+use culprit_model::{
+    plan::{DefinitionPayload, PayloadUnavailable, digest},
+    runtime_measurement::{NativeDefinitionReference, NativeMeasurementKey, StatementReferences},
+    workload::StatementOrigin,
+};
+use culprit_mssql::query_store::compilation::{
+    MssqlCompilationTimings, MssqlQueryCompilation, baseline::MAX_QUERY_COMPILATION_OBSERVATIONS,
+};
+use culprit_mssql::source_read::query_compilation::{
+    QueryCompilationAnswer, QueryCompilationGap, QueryCompilationSelection,
+};
+use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_mssql_portable::capture::MssqlQuestion;
 use culprit_protocol::{CollectionTarget, DiagnosticCaptureRef, DiagnosticEvidenceRef, SourcePartition};
+use culprit_protocol::{QueryHistoryDescription, QueryHistoryPopulationBinding, SourceReadHeader};
 
 struct Originals {
     original_source: CollectionDescription,
@@ -103,7 +109,7 @@ fn point() -> MssqlQueryCompilation {
         timings: MssqlCompilationTimings::default(),
         memory: None,
         seconds_since_first_compile: 7203,
-        reset: crate::ResetMarker::Unknown,
+        reset: culprit_model::time::ResetMarker::Unknown,
     }
 }
 fn originals() -> Originals {
@@ -227,7 +233,7 @@ fn exact_query_incarnation_keeps_original_plan_population_and_independent_lifeti
     assert_eq!(observation.as_ref(), &values.rows[0].0);
     assert_eq!(counters.compilations, "9007199254740993");
     assert_eq!(counters.average_duration_us, 123.5);
-    assert_eq!(counters.reset, crate::ResetMarker::Unknown);
+    assert_eq!(counters.reset, culprit_model::time::ResetMarker::Unknown);
     assert_eq!(answer.references().count(), 2);
     let wire = serde_json::to_value(&answer).unwrap();
     assert!(wire.get("harmful_reuse").is_none());
@@ -279,20 +285,20 @@ fn partial_empty_and_unavailable_sources_retain_unknowns_instead_of_false_recove
     let mut values = originals();
     values.replace_points(vec![point()], false);
     let answer = values.answer().unwrap();
-    assert_eq!(answer.source_state, crate::SourceState::Partial);
+    assert_eq!(answer.source_state, culprit_model::coverage::SourceState::Partial);
     assert!(matches!(answer.selection, QueryCompilationSelection::Observed { .. }));
     values.replace_points(vec![], true);
     let answer = values.answer().unwrap();
-    assert_eq!(answer.source_state, crate::SourceState::Empty);
+    assert_eq!(answer.source_state, culprit_model::coverage::SourceState::Empty);
     assert_eq!(answer.selection, QueryCompilationSelection::NotObserved);
     let SourceObservation::Snapshot { snapshot, .. } = &mut values.source.observation else { panic!() };
     snapshot.sources = vec![StateSourceCoverage::unavailable(
         crate::source_id::QUERY_COMPILATION.into(),
-        crate::ErrorCode::PermissionDenied,
+        culprit_model::error::ErrorCode::PermissionDenied,
         None,
     )];
     let answer = values.answer().unwrap();
-    assert_eq!(answer.source_state, crate::SourceState::Unavailable);
+    assert_eq!(answer.source_state, culprit_model::coverage::SourceState::Unavailable);
     assert_eq!(answer.selection, QueryCompilationSelection::NotObserved);
     assert_eq!(answer.unresolved, QueryCompilationGap::ALL);
 }

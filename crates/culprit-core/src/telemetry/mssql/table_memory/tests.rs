@@ -1,18 +1,19 @@
-use super::{
-    CollectionDescription, MSSQL_TABLE_MEMORY_SOURCE, MssqlTableMemory, MssqlTableMemoryMetadata, SnapshotDataset,
-    table_memory_context, table_memory_point_fits_source,
-};
+use super::{CollectionDescription, SnapshotDataset, table_memory_context, table_memory_point_fits_source};
 use crate::telemetry::CollectionSelection;
-use crate::telemetry::MssqlDataset;
 use crate::telemetry::{
-    CapturedOperationalRead, CapturedSnapshotPosition, CollectionRequest, DeliveryProblem, ExportedRecord,
-    FocusedRecipeKind, MAX_RECORDED_OPERATIONAL_READS, MssqlObjectIdentity, RecipeSelector, RecordedOperationalRead,
-    SourceObservation, StateSnapshotDescription, TelemetryRecord, append_recorded_operational_read, digest,
+    CapturedOperationalRead, CapturedSnapshotPosition, CollectionRequest, ExportedRecord, FocusedRecipeKind,
+    MAX_RECORDED_OPERATIONAL_READS, RecipeSelector, RecordedOperationalRead, SourceObservation,
+    StateSnapshotDescription, TelemetryRecord, append_recorded_operational_read,
 };
 use culprit_model::SharedResourceKind;
 use culprit_model::{
     CaptureIdentity, CaptureRevision, NativeIdentity, SharedResourceIdentity, SourceContinuity, StateSourceCoverage,
 };
+use culprit_model::{error_detail::DeliveryProblem, plan::digest};
+use culprit_mssql::operations::table_memory::{MSSQL_TABLE_MEMORY_SOURCE, MssqlTableMemory};
+use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_mssql_portable::plan::MssqlObjectIdentity;
+use culprit_mssql_portable::reports::table_memory::MssqlTableMemoryMetadata;
 use culprit_protocol::{CollectionBudget, CollectionStop, CollectionTarget, SourcePartition};
 use culprit_protocol::{CollectionSubject, DiagnosticCaptureRef};
 fn target() -> MssqlObjectIdentity {
@@ -30,11 +31,17 @@ fn point() -> MssqlTableMemory {
 }
 fn source() -> CollectionDescription {
     CollectionDescription {
-        target: crate::DatabaseIdentity::server(crate::engine_ids::MSSQL, "owned-db", "original.invalid", 1433, None)
-            .into(),
+        target: culprit_model::identity::DatabaseIdentity::server(
+            culprit_portable_roster::engine_ids::MSSQL,
+            "owned-db",
+            "original.invalid",
+            1433,
+            None,
+        )
+        .into(),
         partition: SourcePartition::InstanceLocal {
             member: Some(SharedResourceIdentity {
-                engine: crate::engine_ids::MSSQL,
+                engine: culprit_portable_roster::engine_ids::MSSQL,
                 kind: SharedResourceKind::Instance,
                 namespace: NativeIdentity::new("machine"),
                 native: NativeIdentity::new("member"),
@@ -159,7 +166,7 @@ fn selected_header_rejects_wrong_object_source_native_owner_and_clock() {
             "epoch" => source.partition = SourcePartition::InstanceLocal { member: None, epoch: None },
             "engine" => {
                 let CollectionTarget::Database(db) = &mut source.target else { panic!() };
-                db.engine = crate::engine_ids::POSTGRES;
+                db.engine = culprit_portable_roster::engine_ids::POSTGRES;
             }
             _ => {
                 let SourceObservation::Snapshot {
@@ -216,8 +223,10 @@ fn native_selection_is_explicit_and_does_not_widen_generic_snapshot_or_subject_a
     };
     assert!(request.validate().is_ok());
     assert!(
-        RecipeSelector::Focused(FocusedRecipeKind::Mssql(crate::telemetry::MssqlFocusedRecipeKind::TableMemory))
-            .matches(&request)
+        RecipeSelector::Focused(FocusedRecipeKind::Mssql(
+            culprit_mssql_portable::capture::MssqlFocusedRecipeKind::TableMemory
+        ))
+        .matches(&request)
     );
     assert!(!RecipeSelector::Collection(request.collection()).matches(&request));
     let mut generic = request.clone();
@@ -247,7 +256,7 @@ fn missing_permission_and_unsupported_metadata_preserve_a_valid_unavailable_head
         snapshot.records = 0;
         snapshot.sources = vec![StateSourceCoverage::unavailable(
             MSSQL_TABLE_MEMORY_SOURCE.into(),
-            crate::ErrorCode::PermissionDenied,
+            culprit_model::error::ErrorCode::PermissionDenied,
             None,
         )];
         match flag {
@@ -333,14 +342,15 @@ fn original_collection_coexists_by_native_object_generation_member_and_capture_a
     let contradiction = captured(source(), different, "a");
     assert_eq!(
         append_recorded_operational_read(&mut originals, Box::new(contradiction)).unwrap_err().detail,
-        Some(crate::ErrorDetail::Delivery(DeliveryProblem::Conflict))
+        Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Conflict))
     );
     assert_eq!(originals.len(), 5);
-    let mut full =
-        vec![
-            RecordedOperationalRead::Unavailable { reason: crate::message!("view.table_memory.sharing_withheld") };
-            MAX_RECORDED_OPERATIONAL_READS
-        ];
+    let mut full = vec![
+        RecordedOperationalRead::Unavailable {
+            reason: culprit_model::message!("view.table_memory.sharing_withheld")
+        };
+        MAX_RECORDED_OPERATIONAL_READS
+    ];
     let before = full.clone();
     assert_eq!(
         CollectionStop::from_error(&append_recorded_operational_read(&mut full, Box::new(first)).unwrap_err()),

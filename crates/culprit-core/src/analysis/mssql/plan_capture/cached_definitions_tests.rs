@@ -1,24 +1,33 @@
 use crate::{
-    DatabaseIdentity, Plan, PlanKind,
     analysis::{
         mssql_plan_capture::{parse as parse_plan, parse_cached_definition, parse_retained_definition},
         plan_presentation::{PlanInput, insights_in},
     },
-    engine_ids,
-    engines::{PlanView, ResolvedEngine},
-    evidence::test_support::{TvpLoopCase, relational_input_question_fixture},
+    engines::PlanView,
     facts::{EngineFact, MssqlFact},
-    plan_facts::RelationalInputKind,
     telemetry::{
-        CachedStatementContext, CachedStatementIdentity, CollectionDescription, DefinitionPayload,
-        MssqlCachedDefinition, MssqlCachedPayload, MssqlDataset, MssqlModuleParameters, MssqlRetainedPlanDefinition,
-        NativeReadContext, ObjectDefinitionFact, PayloadUnavailable, SnapshotCaptureHeader, SnapshotDataset,
-        SourceContinuity, SourceObservation, SourcePartition, SourceReadHeader, StateSnapshotDescription,
-        StateSourceCoverage, StatementOrigin, TelemetryRecord, digest, plan_in, retained_plan_proofs_match,
+        CollectionDescription, ObjectDefinitionFact, SnapshotCaptureHeader, SnapshotDataset, SourceObservation,
+        StateSnapshotDescription, TelemetryRecord, plan_in, retained_plan_proofs_match,
     },
 };
 use culprit_model::{NativeIdentity, SharedResourceIdentity, SharedResourceKind};
+use culprit_model::{
+    ResolvedEngine,
+    coverage::StateSourceCoverage,
+    identity::DatabaseIdentity,
+    plan::{DefinitionPayload, PayloadUnavailable, PlanKind, digest, facts::RelationalInputKind},
+    time::SourceContinuity,
+    workload::StatementOrigin,
+};
+use culprit_mssql::plan_cache::{
+    definitions::{MssqlCachedDefinition, MssqlCachedPayload, MssqlModuleParameters, MssqlRetainedPlanDefinition},
+    runtime::CachedStatementContext,
+};
+use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_mssql_portable::reports::statements::CachedStatementIdentity;
 use culprit_plans::insights::PlanInsight;
+use culprit_portable_roster::{BuiltinPlan as Plan, engine_ids};
+use culprit_protocol::{NativeReadContext, SourcePartition, SourceReadHeader};
 
 fn mssql_owner() -> ResolvedEngine {
     culprit_portable_roster::builtin_roster().require(&engine_ids::MSSQL).unwrap()
@@ -287,13 +296,13 @@ fn unavailable_and_malformed_native_plans_remain_unusable() {
 
 #[test]
 fn selected_retained_source_read_uses_the_existing_native_parser_and_original_binding_proof() {
-    let fixture = relational_input_question_fixture(TvpLoopCase::RepeatedAccess);
-    let [TelemetryRecord::ObjectDefinition(record)] = fixture.records.as_slice() else { panic!() };
+    let (source, records) = crate::test_support::captures::relational_input();
+    let [TelemetryRecord::ObjectDefinition(record)] = records.as_slice() else { panic!() };
     let ObjectDefinitionFact::Engine(EngineFact::Mssql(MssqlFact::MssqlRetainedPlan(definition))) = &record.fact else {
         panic!()
     };
-    assert!(retained_plan_proofs_match(definition, &fixture.source));
-    let parsed = parse_retained_definition(definition, &fixture.source).unwrap();
+    assert!(retained_plan_proofs_match(definition, &source));
+    let parsed = parse_retained_definition(definition, &source).unwrap();
     assert!(parsed.nodes().iter().any(|node| {
         node.facts()
             .relational_input
@@ -307,13 +316,13 @@ fn selected_retained_source_read_uses_the_existing_native_parser_and_original_bi
 
 #[test]
 fn selected_retained_parser_refuses_changed_focus_or_unknown_native_context_and_never_widens_cached_definitions() {
-    let fixture = relational_input_question_fixture(TvpLoopCase::RepeatedAccess);
-    let [TelemetryRecord::ObjectDefinition(record)] = fixture.records.as_slice() else { panic!() };
+    let (source, records) = crate::test_support::captures::relational_input();
+    let [TelemetryRecord::ObjectDefinition(record)] = records.as_slice() else { panic!() };
     let ObjectDefinitionFact::Engine(EngineFact::Mssql(MssqlFact::MssqlRetainedPlan(definition))) = &record.fact else {
         panic!()
     };
     for defect in ["focus", "epoch", "role", "dataset"] {
-        let mut source = fixture.source.clone();
+        let mut source = source.clone();
         let SourceObservation::Snapshot {
             snapshot,
             header: Some(SnapshotCaptureHeader::SourceRead(SourceReadHeader { focus_key, execution, .. })),
@@ -334,7 +343,6 @@ fn selected_retained_parser_refuses_changed_focus_or_unknown_native_context_and_
         }
         assert!(parse_retained_definition(definition, &source).is_err(), "{defect}");
     }
-    let source = fixture.source;
     let definition = cached(&document(&statement(HASH, 1, false)));
     assert!(parse_cached_definition(&definition, &source).is_err());
 }

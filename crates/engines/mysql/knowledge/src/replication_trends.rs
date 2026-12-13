@@ -52,7 +52,12 @@ impl Gauge {
         let after = self.typed_value(after);
         match self {
             Self::ChannelLag => {
-                culprit_model::message!("incident.trend.channel", name = subject, before = before, after = after)
+                culprit_model::message!(
+                    "incident.trend.channel",
+                    name = crate::incidents::channel_label(subject),
+                    before = before,
+                    after = after
+                )
             }
             Self::CertificationQueue => {
                 culprit_model::message!("incident.trend.certification", name = subject, before = before, after = after)
@@ -69,20 +74,11 @@ impl Gauge {
         }
     }
 
-    fn typed_value(self, value: u64) -> culprit_model::i18n::MessageValue {
+    pub fn typed_value(self, value: u64) -> culprit_model::i18n::MessageValue {
         match self {
             Self::ChannelLag => culprit_model::i18n::MessageValue::Duration(value as f64 * 1000.),
             Self::CertificationQueue | Self::ApplierQueue | Self::GaleraReceiveQueue | Self::GaleraSendQueue => {
                 culprit_model::i18n::MessageValue::Digits(value.to_string())
-            }
-        }
-    }
-
-    pub fn format_value(self, value: u64) -> String {
-        match self {
-            Self::ChannelLag => culprit_model::format::duration(value as f64 * 1000.),
-            Self::CertificationQueue | Self::ApplierQueue | Self::GaleraReceiveQueue | Self::GaleraSendQueue => {
-                culprit_model::format::digits(value.to_string())
             }
         }
     }

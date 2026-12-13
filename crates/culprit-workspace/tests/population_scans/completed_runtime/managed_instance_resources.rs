@@ -1,6 +1,8 @@
 use super::*;
-use culprit_core::evidence::test_support::ManagedInstanceResourceCase;
-use culprit_core::evidence::test_support::managed_instance_resource_case;
+use crate::capture_fixtures::managed_instance_resources::ManagedInstanceResourceCase;
+use crate::capture_fixtures::managed_instance_resources::managed_instance_resource_case;
+use culprit_model::coverage::SourceState;
+use culprit_protocol::SourceShutdown;
 #[tokio::test]
 async fn selected_original_mi_history_settles_once_and_survives_source_free_saved_report_reanalysis() {
     for case in ManagedInstanceResourceCase::ALL {
@@ -43,7 +45,7 @@ async fn selected_original_mi_history_settles_once_and_survives_source_free_save
         let expected = serde_json::to_value(result.requested.sections.managed_instance_resources()).unwrap();
         let id = result.requested.snapshot.id.clone();
         drop(captured);
-        let replay = workspace.report_at("shop", &id).unwrap();
+        let replay = workspace.reports().at("shop", &id).unwrap();
         assert_eq!(serde_json::to_value(replay.sections.managed_instance_resources()).unwrap(), expected);
         assert_eq!(
             *culprit_workspace::reports::displayed_detail(
@@ -56,7 +58,7 @@ async fn selected_original_mi_history_settles_once_and_survives_source_free_save
         );
         assert_eq!(state.factories.load(Ordering::SeqCst), 1);
         let roster = workspace.roster();
-        let owner = roster.require(&culprit_core::engine_ids::MSSQL).unwrap();
+        let owner = roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap();
         let shared = culprit_core::redact::redact_snapshot_in(
             &culprit_core::ResolvedSnapshot::open(&replay.snapshot, roster, owner).unwrap(),
         )

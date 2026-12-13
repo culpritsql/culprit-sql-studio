@@ -1,12 +1,20 @@
 //! The demo and UI controls consume the same structural artifact reader as the real desktop workflow.
-use culprit_core::evidence::test_support::IncidentHistoryCase;
-use culprit_core::evidence::test_support::QueryCompilationFollowupCase;
-use culprit_core::evidence::test_support::incident_history_evidence;
-use culprit_core::evidence::test_support::query_compilation_followup_evidence;
-use culprit_core::{limits::OperationGuard, telemetry::*};
+
+use culprit_workspace::fixture_admission;
+#[path = "../tests/common/capture_fixtures/mod.rs"]
+pub mod capture_fixtures;
+
+use crate::capture_fixtures::incident_history::IncidentHistoryCase;
+use crate::capture_fixtures::incident_history::incident_history_evidence;
+use crate::capture_fixtures::query_compilation_followup::QueryCompilationFollowupCase;
+use crate::capture_fixtures::query_compilation_followup::query_compilation_followup_evidence;
+use culprit_core::telemetry::*;
+use culprit_model::limits::OperationGuard;
+use culprit_model::{CaptureIdentity, CaptureRevision};
+use culprit_protocol::TelemetryStream;
 use std::{collections::BTreeMap, path::PathBuf};
 fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
-    culprit_core::i18n::scope("en", generate)
+    culprit_model::i18n::scope("en", generate)
 }
 fn generate() -> std::result::Result<(), Box<dyn std::error::Error>> {
     let mut cases = BTreeMap::new();
@@ -51,6 +59,16 @@ fn generate() -> std::result::Result<(), Box<dyn std::error::Error>> {
     let path = std::env::args_os().nth(1).map(PathBuf::from).unwrap_or_else(|| {
         PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/incident-history.sample.json")
     });
+    let ongoing = &cases["ongoing"].entries[0];
+    let messages = culprit_core::DerivedIncidentMessages::for_entry(
+        ongoing,
+        None,
+        None,
+        None,
+        culprit_model::message!("view.synthesis.verify"),
+    );
+    // The sample remains display-only. Formatter controls exercise the corresponding archive recipe.
+    std::fs::write(path.with_extension("messages.json"), serde_json::to_string_pretty(&messages)? + "\n")?;
     std::fs::write(path, serde_json::to_string_pretty(&cases)? + "\n")?;
     Ok(())
 }

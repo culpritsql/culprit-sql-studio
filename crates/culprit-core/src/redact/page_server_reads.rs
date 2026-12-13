@@ -1,7 +1,7 @@
 //! Shared scan statistics retain their numeric meaning without native lookup authority.
 use crate::SnapshotDraft;
 
-pub(super) fn redact(snapshot: &mut SnapshotDraft) -> crate::Result<()> {
+pub(super) fn redact(snapshot: &mut SnapshotDraft) -> culprit_model::error::Result<()> {
     let mut malformed = false;
     if let Some(workload) = &mut snapshot.workload {
         for plan in workload.queries.iter_mut().flat_map(|query| &mut query.plans) {
@@ -12,14 +12,15 @@ pub(super) fn redact(snapshot: &mut SnapshotDraft) -> crate::Result<()> {
             }
         }
     }
-    if malformed { Err(crate::telemetry::CollectionStop::InvalidPage.error()) } else { Ok(()) }
+    if malformed { Err(culprit_model::error_detail::CollectionStop::InvalidPage.error()) } else { Ok(()) }
 }
 
 #[cfg(test)]
 mod tests {
-    use crate::{
-        SnapshotDraft,
-        telemetry::{NativeIdentity, PageServerReadAvailability, PageServerReadStatistics, PageServerReadSummary},
+    use crate::SnapshotDraft;
+    use culprit_model::identity::NativeIdentity;
+    use culprit_mssql::query_store::page_server_reads::{
+        PageServerReadAvailability, PageServerReadStatistics, PageServerReadSummary,
     };
 
     fn original() -> SnapshotDraft {
@@ -112,8 +113,8 @@ mod tests {
                     .all(|plan| plan.page_server_reads.is_none())
             );
             let outcome = shared.sources.iter().find(|source| source.source == crate::source_id::QUERY_STORE).unwrap();
-            assert_eq!(outcome.state, crate::SourceState::Unavailable);
-            assert_eq!(outcome.reason_text(), Some(crate::t!("view.page_server_reads.invalid").as_str()));
+            assert_eq!(outcome.state, culprit_model::coverage::SourceState::Unavailable);
+            assert_eq!(outcome.reason_text(), Some(culprit_model::t!("view.page_server_reads.invalid").as_str()));
             assert_eq!(
                 serde_json::to_value(
                     crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &shared)).unwrap()

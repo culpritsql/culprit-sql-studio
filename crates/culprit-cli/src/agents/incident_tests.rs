@@ -1,8 +1,10 @@
 //! Actual CLI startup installs an evidence-only host grant without saved native routes or source credentials.
+
 use super::*;
 use clap::Parser;
+use culprit_model::error::{Error, Result};
 
-use culprit_core::Secret;
+use culprit_model::Secret;
 use culprit_workspace::{ProviderConstructionPolicy, ProviderRegistration};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -68,9 +70,9 @@ async fn real_mcp_warehouse_startup_needs_no_native_connection_and_refuses_forge
             .with_secrets(secrets.clone())
             .unwrap()
             .with_provider(
-                culprit_core::engine_ids::MSSQL,
+                culprit_portable_roster::engine_ids::MSSQL,
                 ProviderRegistration::new(
-                    culprit_core::engine_ids::MSSQL,
+                    culprit_portable_roster::engine_ids::MSSQL,
                     Arc::new(move |_, _| {
                         called.fetch_add(1, Ordering::SeqCst);
                         Err(Error::internal("no native source may run"))
@@ -81,7 +83,7 @@ async fn real_mcp_warehouse_startup_needs_no_native_connection_and_refuses_forge
                 .unwrap(),
             )
             .unwrap();
-    assert!(workspace.connections().unwrap().is_empty());
+    assert!(workspace.connections().list().unwrap().is_empty());
     let path = directory.join("evidence.json");
     let config = json!({"pipeline":"pipeline", "shard":"shard", "credentials":{
         "archive-role":{"kind":"azure", "identity":{"kind":"managed-identity", "client_id":null}},
@@ -98,8 +100,8 @@ async fn real_mcp_warehouse_startup_needs_no_native_connection_and_refuses_forge
             "startup-control",
             "incident",
             json!({"resource":{
-        "namespace_id":culprit_core::telemetry::digest(b"not-used-before-bad-time"),
-        "database":culprit_core::telemetry::digest(b"not-used-before-bad-time")}, "around":"bad-time"})
+        "namespace_id":culprit_model::plan::digest(b"not-used-before-bad-time"),
+        "database":culprit_model::plan::digest(b"not-used-before-bad-time")}, "around":"bad-time"})
             .as_object()
             .unwrap()
             .clone(),
@@ -107,7 +109,7 @@ async fn real_mcp_warehouse_startup_needs_no_native_connection_and_refuses_forge
         .await;
     assert_eq!(result.is_error, Some(true));
     let body: serde_json::Value = serde_json::from_str(&result.content[0].as_text().unwrap().text).unwrap();
-    assert_eq!(body["error"]["message"], culprit_core::t!("mcp.incident.around_invalid"));
+    assert_eq!(body["error"]["message"], culprit_model::t!("mcp.incident.around_invalid"));
     for tool in ["scan", "run_query", "list_connections"] {
         let result = server
             .handle(
@@ -117,7 +119,10 @@ async fn real_mcp_warehouse_startup_needs_no_native_connection_and_refuses_forge
             )
             .await;
         let body: serde_json::Value = serde_json::from_str(&result.content[0].as_text().unwrap().text).unwrap();
-        assert_eq!(body["error"]["code"], serde_json::to_value(culprit_core::ErrorCode::PermissionDenied).unwrap());
+        assert_eq!(
+            body["error"]["code"],
+            serde_json::to_value(culprit_model::error::ErrorCode::PermissionDenied).unwrap()
+        );
         assert!(body.get("provider_acquisition").is_none());
     }
     assert_eq!(calls.load(Ordering::SeqCst), 0);

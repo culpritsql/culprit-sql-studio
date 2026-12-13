@@ -1,9 +1,27 @@
 //! MySQL and MariaDB native facts (`MysqlFact`).
 
+use culprit_mysql_knowledge::{
+    capture_dataset::MysqlCaptureDataset as MysqlDataset,
+    group_replication::MYSQL_GROUP_REPLICATION_SOURCE,
+    jobs::SOURCE as MYSQL_SCHEDULED_EVENTS_SOURCE,
+    native_failures::error_log::{MysqlErrorLogObservation, MysqlErrorLogSnapshot},
+    session_memory::SessionMemorySnapshot,
+    source_question::MysqlQuestion,
+};
+
+use culprit_model::{
+    error_detail::CollectionStop,
+    plan::{ActivityClient, DefinitionPayload, PayloadUnavailable},
+};
+use culprit_protocol::{
+    ActivitySnapshotDescription, DefinitionContentKind, DefinitionReference, NativeReadContext, SourceReadHeader,
+};
+
 use crate::facts::EngineFact;
-use crate::operations::ClusterHealth;
 use crate::telemetry::*;
-use crate::{MeasurementScope, Observation, ObservationBody, Result, SnapshotDraft as Snapshot, source_id};
+use crate::{Observation, ObservationBody, SnapshotDraft as Snapshot, source_id};
+use culprit_model::{MeasurementScope, error::Result};
+use culprit_mysql_knowledge::galera::ClusterHealth;
 
 /// Bind the owner's native catalog to the host's record, receipt and selected request carriers.
 pub type MysqlFact =
@@ -60,9 +78,6 @@ pub(super) trait MysqlRecords: Sized {
         row: &Observation,
     ) -> Result<Option<bool>>;
     fn fits_unscoped_operational_source(&self, source: &CollectionDescription) -> bool;
-    fn withdraw_for_sharing(&mut self) -> crate::redact::FactShareDisposition;
-    fn redact_for_sharing(&mut self, lookup: &culprit_model::StampLookup<'_>) -> crate::redact::FactShareDisposition;
-    fn visit_sensitive(&self, visit: &mut dyn FnMut(culprit_model::SensitiveKind, &str));
     fn fits_current_request_work_source(&self, source: &CollectionDescription) -> bool;
     fn matches_current_request_work_snapshot(
         &self,
@@ -72,7 +87,9 @@ pub(super) trait MysqlRecords: Sized {
     ) -> bool;
     fn native_failure_descriptor(&self)
     -> Option<crate::analysis::views::native_failures::NativeFailureDescriptor<'_>>;
-    fn request_work_entry(&self) -> culprit_model::Result<crate::CurrentRequestWorkEntry>;
+    fn request_work_entry(
+        &self,
+    ) -> culprit_model::Result<culprit_protocol::reports::current_request_work_report::CurrentRequestWorkEntry>;
     fn native_schedule(&self) -> Option<(&dyn crate::analysis::jobs::NativeSchedule, bool)>;
     fn failure_context(&self) -> Option<(u32, DefinitionPayload, Option<ActivityClient>)>;
     fn project_observation(&self, source: &SourceObservation) -> Result<serde_json::Value>;
@@ -261,24 +278,6 @@ impl MysqlRecords for MysqlFact {
         }
     }
 
-    fn withdraw_for_sharing(&mut self) -> crate::redact::FactShareDisposition {
-        crate::redact::mysql::withdraw_for_sharing(self)
-    }
-
-    fn redact_for_sharing(&mut self, lookup: &culprit_model::StampLookup<'_>) -> crate::redact::FactShareDisposition {
-        crate::redact::mysql::redact_for_sharing(self, lookup)
-    }
-
-    fn visit_sensitive(&self, visit: &mut dyn FnMut(culprit_model::SensitiveKind, &str)) {
-        match self {
-            Self::ErrorLog(evidence) => culprit_mysql_knowledge::redact::visit_error_log(evidence, visit),
-            Self::SessionMemorySnapshot(evidence) => {
-                culprit_mysql_knowledge::redact::visit_session_memory(evidence, visit)
-            }
-            _ => {}
-        }
-    }
-
     fn fits_current_request_work_source(&self, source: &CollectionDescription) -> bool {
         match self {
             Self::CurrentRequestWork(point) => mysql_request_work_fits_source(point, source),
@@ -327,7 +326,9 @@ impl MysqlRecords for MysqlFact {
         })
     }
 
-    fn request_work_entry(&self) -> culprit_model::Result<crate::CurrentRequestWorkEntry> {
+    fn request_work_entry(
+        &self,
+    ) -> culprit_model::Result<culprit_protocol::reports::current_request_work_report::CurrentRequestWorkEntry> {
         use crate::analysis::current_request_work::build_entry;
         use culprit_model::{Error, locate_error, t};
         use culprit_mysql_knowledge::request_work as statement_event;

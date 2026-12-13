@@ -1,5 +1,6 @@
 use super::temporal_for_tables;
-use crate::{SnapshotDraft as Snapshot, source_id, t};
+use crate::SnapshotDraft as Snapshot;
+use culprit_model::t;
 use culprit_model::{Result, SourceOutcome, SourceState};
 use culprit_mssql::catalog::{
     MssqlCatalogAvailability,
@@ -20,9 +21,10 @@ fn snapshot() -> Snapshot {
             .unwrap();
     snapshot.tables.truncate(1);
     snapshot.tables[0].mssql_mut().temporal_configuration = Some(configuration());
-    snapshot.sources.retain(|source| source.source != source_id::TABLES);
+    snapshot.sources.retain(|source| source.source != culprit_model::coverage::sources::TABLES);
     snapshot.sources.push(SourceOutcome {
-        source: crate::coverage::SourceId::parse(source_id::TABLES).expect("a valid source identifier"),
+        source: culprit_model::SourceId::parse(culprit_model::coverage::sources::TABLES)
+            .expect("a valid source identifier"),
         state: SourceState::Collected,
         reason: None,
     });
@@ -95,7 +97,7 @@ fn partial_or_unknown_catalog_keeps_qualification_and_unavailable_or_foreign_sou
     input.sources.pop();
     let report = explain_snapshot(&input).unwrap().unwrap();
     assert!(report.limitations.contains(&t!("view.table_catalog.unknown_source")));
-    input.server.engine = crate::engine_ids::POSTGRES;
+    input.server.engine = culprit_portable_roster::engine_ids::POSTGRES;
     assert!(explain_snapshot(&input).is_err());
     input = snapshot();
     input.sources.last_mut().unwrap().state = SourceState::Unavailable;

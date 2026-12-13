@@ -1,6 +1,8 @@
 use super::*;
+use culprit_model::plan::{DefinitionPayload, PayloadUnavailable, REDACTION_VERSION, digest};
+use culprit_mssql::request_work::page_waits::{PageWaitRelation, PageWaitRequestState};
 fn focus() -> ActivityWaitFocus {
-    culprit_core::evidence::test_support::shared_page_wait_evidence_cases()
+    crate::capture_fixtures::page_waits::shared_page_wait_evidence_cases()
         .into_iter()
         .find_map(|(source, _)| match source.observation {
             SourceObservation::Snapshot {
@@ -58,10 +60,14 @@ fn retained_original_expectation_redacts_only_original_sql_and_refuses_any_later
         ),
         unavailable @ DefinitionPayload::Unavailable { .. } => unavailable.clone(),
     };
-    let mut report =
-        culprit_core::analysis::page_waits::explain(&[], None, None, culprit_core::EngineAccess::admitted(owner()))
-            .unwrap();
-    report.recorded_incident = Some(culprit_core::page_wait_report::PageWaitRecordedIncident {
+    let mut report = culprit_core::analysis::page_waits::explain(
+        &[],
+        None,
+        None,
+        culprit_model::engine_access::EngineAccess::admitted(owner()),
+    )
+    .unwrap();
+    report.recorded_incident = Some(crate::reports::mssql::PageWaitRecordedIncident {
         original: focus.participant.parent.clone(),
         observed_at: focus.participant.original_observed_at.clone(),
         request: focus.participant.original.key.clone(),
@@ -76,7 +82,7 @@ fn retained_original_expectation_redacts_only_original_sql_and_refuses_any_later
 
 #[test]
 fn unavailable_template_previews_never_become_a_zero_enrichment_or_native_cost_claim() {
-    let recorder = culprit_core::telemetry::ReadMetricsRecorder::with_grammar(owner().grammar());
+    let recorder = culprit_read::ReadMetricsRecorder::with_grammar(owner().grammar());
     let id = recorder.begin("SELECT 1");
     recorder.finish(id.as_deref(), Duration::ZERO, &Default::default(), &Default::default());
     let mut metrics = culprit_core::telemetry::ReadWorkMetrics::from(recorder.snapshot().unwrap());

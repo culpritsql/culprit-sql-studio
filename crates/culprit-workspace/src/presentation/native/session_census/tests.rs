@@ -1,7 +1,9 @@
 use super::*;
-use culprit_core::evidence::test_support::SessionCensusCase;
-use culprit_core::evidence::test_support::session_census_evidence;
+use crate::capture_fixtures::session_census::SessionCensusCase;
+use crate::capture_fixtures::session_census::session_census_evidence;
 use culprit_core::telemetry::*;
+use culprit_model::t;
+use culprit_protocol::reports::session_census_report::SessionCensusReport;
 
 fn report(case: SessionCensusCase) -> SessionCensusReport {
     let (source, rows) = session_census_evidence(case);
@@ -76,7 +78,7 @@ fn native_session_and_request_database_context_is_rendered_separately_with_unkno
     report.entries[0].fields.iter_mut().find(|field| field.key == "session_database_name").unwrap().value =
         Some(raw.clone());
     let text = session_census(&report);
-    let expected = culprit_core::format::escaped_preview(&raw, MAX_FIELD_PREVIEW_CHARACTERS).text;
+    let expected = culprit_model::format::escaped_preview(&raw, MAX_FIELD_PREVIEW_CHARACTERS).text;
     assert!(text.contains(&t!(
         "view.counter_ratios.cli.metric",
         label = t!("view.session_census.field.session_database_name"),
@@ -125,7 +127,7 @@ fn group_labels_use_the_existing_bounded_escaped_native_text_renderer_and_printe
     field.value = Some(raw.clone());
     let label = field.label.clone();
     let text = session_census(&report);
-    let expected = culprit_core::format::escaped_preview(&raw, MAX_FIELD_PREVIEW_CHARACTERS).text;
+    let expected = culprit_model::format::escaped_preview(&raw, MAX_FIELD_PREVIEW_CHARACTERS).text;
     assert!(text.contains(&t!("view.counter_ratios.cli.metric", label = label, value = &expected)));
     assert!(text.contains(&t!("view.session_census.groups.cli.presented", available = "1", printed = "1")));
     assert!(expected.ends_with('…'));
@@ -204,8 +206,8 @@ fn idle_connection_disclosure_does_not_fabricate_request_identity_for_unavailabl
 
 #[test]
 fn recent_client_text_keeps_named_selection_native_clocks_partialness_and_reported_labels_explicit() {
-    use culprit_core::evidence::test_support::RecentClientCase;
-    use culprit_core::evidence::test_support::recent_client_evidence;
+    use crate::capture_fixtures::session_census::recent::RecentClientCase;
+    use crate::capture_fixtures::session_census::recent::recent_client_evidence;
     for case in RecentClientCase::ALL {
         let (source, rows) = recent_client_evidence(case);
         let report = report_original(source, rows);
@@ -226,6 +228,6 @@ fn recent_client_text_keeps_named_selection_native_clocks_partialness_and_report
     let hostile = "client\n\u{1b}[31m<img src=x onerror=alert(1)>";
     field.value = Some(hostile.into());
     let text = session_census(&report);
-    assert!(text.contains(&culprit_core::format::escaped_preview(hostile, MAX_FIELD_PREVIEW_CHARACTERS).text));
+    assert!(text.contains(&culprit_model::format::escaped_preview(hostile, MAX_FIELD_PREVIEW_CHARACTERS).text));
     assert!(!text.contains('\u{1b}'));
 }

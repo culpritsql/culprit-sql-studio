@@ -1,4 +1,5 @@
 //! Native acceptance invokes the same eventual production catalog after deliberate local policy promotion.
+
 use super::super::profile_native_tests::{Factory, admission, specification};
 use super::*;
 use crate::collector::{
@@ -6,6 +7,10 @@ use crate::collector::{
     outbox::Outbox,
 };
 use culprit_admission::SourceGate;
+use culprit_model::{error_detail::CollectionStop, plan::digest, time::ObservationBounds};
+use culprit_protocol::{
+    CollectionBudget, CollectionStatus, CollectionSubject, OutboxLimits, SourceShutdown, TelemetryRange,
+};
 
 use culprit_core::TelemetryProvider;
 use culprit_read::cancellation::CollectionCancellation;
@@ -113,7 +118,7 @@ async fn owned_counter_profile_seals_exact_native_points_with_six_actual_phases_
                 panic!("no SQL or synthetic runtime")
             };
             assert!(bounds.contains(&sample.observed_at));
-            assert!(matches!(sample.reset, culprit_core::ResetMarker::At(_)));
+            assert!(matches!(sample.reset, culprit_model::time::ResetMarker::At(_)));
             assert!(
                 sample.identity.qualifiers.contains_key("userid")
                     && sample.identity.qualifiers.contains_key("toplevel")
@@ -123,7 +128,7 @@ async fn owned_counter_profile_seals_exact_native_points_with_six_actual_phases_
                     && sample.identity.qualifiers.contains_key("postmaster_started_at")
             );
             assert_eq!(sample.member, None);
-            assert_eq!(sample.scope, culprit_core::MeasurementScope::Database);
+            assert_eq!(sample.scope, culprit_model::MeasurementScope::Database);
             observations.push(observation);
         }
     }
@@ -195,7 +200,12 @@ async fn owned_counter_caller_five_and_retirement_never_repair_incomplete_native
     let active = Arc::new(AtomicBool::new(true));
     let request = request();
     let provider = crate::registry::postgres::PostgresBinding::new(&spec).unwrap();
-    let mut source = provider.telemetry_source_for_profile(&request, &admission(&request, active.clone())).unwrap();
+    let mut source = provider
+        .telemetry_source(culprit_core::TelemetryRequest::Profiled {
+            request: &request,
+            profile: &admission(&request, active.clone()),
+        })
+        .unwrap();
     active.store(false, std::sync::atomic::Ordering::Release);
     assert_eq!(CollectionStop::from_error(&source.describe().await.unwrap_err()), CollectionStop::SourceChanged);
     assert_eq!(source.query_count(), 0);

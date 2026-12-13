@@ -1,7 +1,7 @@
 //! Original database backup metadata enters one canonical interpretation without consulting recovery media.
 use super::super::{CapturedState, EvidenceCapture, Result, SnapshotDataset};
 use crate::collected_resource_analysis::CollectedBackupHistoryAnalysis;
-use crate::telemetry::MssqlDataset;
+use culprit_mssql_portable::capture::MssqlDataset;
 
 pub fn backup_history(capture: &EvidenceCapture) -> Result<CollectedBackupHistoryAnalysis> {
     let input = CapturedState::new(capture, SnapshotDataset::Mssql(MssqlDataset::BackupHistory))?;
@@ -14,7 +14,7 @@ pub fn backup_history(capture: &EvidenceCapture) -> Result<CollectedBackupHistor
         },
     )?;
     Ok(CollectedBackupHistoryAnalysis {
-        context: crate::retained_synthesis::collected_context::from_capture(capture),
+        context: culprit_evidence::original_projection::context::from_capture(capture),
         report: Box::new(report),
     })
 }

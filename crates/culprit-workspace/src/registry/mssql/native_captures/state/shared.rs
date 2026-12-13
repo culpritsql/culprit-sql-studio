@@ -1,9 +1,32 @@
 //! Real shared-state capture uses the owned loopback fixture through the installed binding.
-use super::super::MssqlBinding;
-use culprit_core::{
-    MeasurementScope, Provider, SnapshotOptions, SourceState, TelemetryProvider, source_id, telemetry::*,
+
+use culprit_mssql::resources::{
+    instance::INSTANCE_RESOURCES_SOURCE,
+    memory_clerks::memory_clerk_candidate,
+    performance::{MssqlResourceGovernorCounterSet, resource_governor_counter_set},
+    processor::MssqlProcessCpuPoint,
+    schedulers::scheduler_candidate,
+    space::StoragePopulation,
+    tempdb_metadata_memory::{
+        MAX_MSSQL_TEMPDB_METADATA_CONSUMERS, MSSQL_TEMPDB_METADATA_FEATURE_KIND, TempdbMetadataConsumer,
+        TempdbMetadataFeature,
+    },
 };
+
+use culprit_mssql_portable::capture::MssqlDataset;
+
+use culprit_mssql_portable::reports::performance::MssqlResourceGovernorCounterKind;
+
+use super::super::MssqlBinding;
+use culprit_core::{Provider, TelemetryProvider, source_id, telemetry::*};
+use culprit_model::{
+    CaptureIdentity,
+    identity::{SharedResourceIdentity, SharedResourceKind},
+    native_counters::{CounterNature, CounterRatioKind, CounterUnit},
+};
+use culprit_model::{MeasurementScope, coverage::SourceState, snapshot_options::SnapshotOptions};
 use culprit_mssql_provider::native_test_support::OwnedSourceFixture;
+use culprit_protocol::{CollectionBudget, CollectionSubject, CollectionTarget, SourceShutdown, TelemetryStream};
 use std::collections::BTreeSet;
 
 async fn instance(provider: &MssqlBinding) -> SharedResourceIdentity {
@@ -55,7 +78,7 @@ async fn shared_instance_capture_and_scan_use_the_same_native_memory_and_schedul
         selection: CollectionSelection::plain_snapshot(SnapshotDataset::Operational),
         budget: CollectionBudget { page_rows: 7, ..Default::default() },
     };
-    let mut source = member.telemetry_source(&request).unwrap();
+    let mut source = member.telemetry_source(culprit_core::TelemetryRequest::Ordinary(&request)).unwrap();
     let description = source.describe().await.unwrap();
     assert_eq!(description.target, CollectionTarget::Shared(identity));
     let snapshot = description.observation.snapshot().unwrap();
@@ -134,7 +157,9 @@ async fn shared_instance_capture_and_scan_use_the_same_native_memory_and_schedul
                                 );
                             }
                             assert!(
-                                set.counters.iter().all(|counter| counter.reset == culprit_core::ResetMarker::Unknown)
+                                set.counters
+                                    .iter()
+                                    .all(|counter| counter.reset == culprit_model::time::ResetMarker::Unknown)
                             );
                             native_governor_kinds.insert(metadata.kind);
                         }
@@ -204,7 +229,7 @@ async fn shared_instance_capture_and_scan_use_the_same_native_memory_and_schedul
                         instance_points += 1;
                     }
                     culprit_core::ObservationBody::OperationalSpace(space) => {
-                        assert_eq!(space.scope, culprit_core::FileScope::Server);
+                        assert_eq!(space.scope, culprit_model::resources::FileScope::Server);
                         assert_eq!(space.database, None);
                         match space.population {
                             StoragePopulation::SharedTempdbTransactionLog => {
@@ -316,7 +341,7 @@ async fn owned_instance_wait_counters_bind_valid_server_observations_with_unknow
         selection: CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::WaitCounters)),
         budget: CollectionBudget::default(),
     };
-    let mut source = member.telemetry_source(&request).unwrap();
+    let mut source = member.telemetry_source(culprit_core::TelemetryRequest::Ordinary(&request)).unwrap();
     let description = source.describe().await.unwrap();
     assert_eq!(description.target, CollectionTarget::Shared(identity));
     assert!(description.is_partition_qualified());
@@ -338,9 +363,9 @@ async fn owned_instance_wait_counters_bind_valid_server_observations_with_unknow
             );
             let TelemetryRecord::WaitCounter(row) = exported.record else { panic!("wait-counter record") };
             assert!(row.is_valid());
-            assert!(row.is_valid_for(culprit_core::engine_ids::MSSQL));
+            assert!(row.is_valid_for(culprit_portable_roster::engine_ids::MSSQL));
             assert_eq!(row.scope, MeasurementScope::Server);
-            assert_eq!(row.reset, culprit_core::ResetMarker::Unknown);
+            assert_eq!(row.reset, culprit_model::time::ResetMarker::Unknown);
             counters.push(row);
         }
         cursor = next_cursor;

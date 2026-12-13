@@ -1,5 +1,10 @@
 use super::*;
-use culprit_core::telemetry::*;
+use crate::reports::fixtures::{ReportFixture, set_section};
+use culprit_model::{coverage::StateSourceCoverage, time::canonical_time};
+use culprit_mssql::resources::log_rates::{
+    CONFIGURED_LOG_RATES_SOURCE, ConfiguredLogRateLimits, ConfiguredLogRateRead,
+};
+use culprit_protocol::{NativeReadContext, SourcePartition};
 
 fn report() -> Report {
     let mut report: Report = serde_json::from_str(include_str!(concat!(
@@ -7,8 +12,8 @@ fn report() -> Report {
         "/../../fixtures/mssql-demo.report.json"
     )))
     .unwrap();
-    let mut target = culprit_core::DatabaseIdentity::server(
-        culprit_core::engine_ids::MSSQL,
+    let mut target = culprit_model::identity::DatabaseIdentity::server(
+        culprit_portable_roster::engine_ids::MSSQL,
         "app",
         "private-host-canary",
         1433,
@@ -37,15 +42,26 @@ fn report() -> Report {
                 instance_bytes_per_second: None,
             })),
         }));
-    report.set_configured_log_rates(crate::explain_configured_log_rates(&report.snapshot).unwrap().map(Box::new));
+    let section = culprit_core::analysis::configured_log_rates::explain_snapshot(&report.snapshot).unwrap();
+    set_section!(report, Shared::ConfiguredLogRates, section.map(Box::new));
     report
 }
 
 #[test]
 fn compact_native_summary_reanalyzes_raw_configuration_and_excludes_private_namespace_and_stale_reports() {
     let mut report = report();
-    report.sections.configured_log_rates_mut().unwrap().entries[0].metric.text =
-        Some("stale-derived-secret-canary".into());
+    report.edit_fixture(
+        |s| match s {
+            culprit_core::ReportSection::Shared {
+                detail: culprit_core::SharedDetail::ConfiguredLogRates(value),
+                ..
+            } => Some(value),
+            _ => None,
+        },
+        |detail| {
+            detail.entries[0].metric.text = Some("stale-derived-secret-canary".into());
+        },
+    );
     let mut response = json!({});
     attach(&mut response, &report);
     let body = serde_json::to_string(&response).unwrap();
@@ -84,7 +100,7 @@ fn invalid_sharing_marker_remains_unavailable_and_cannot_reuse_a_stale_positive_
     report.snapshot.pressure.as_mut().unwrap().native.configured_log_rates = None;
     report.snapshot.record_unavailable_evidence(
         CONFIGURED_LOG_RATES_SOURCE,
-        culprit_core::message!("view.configured_log_rates.invalid"),
+        culprit_model::message!("view.configured_log_rates.invalid"),
     );
     let admitted = crate::resolve_snapshot(&report.snapshot, &roster).unwrap();
     report.snapshot = culprit_core::redact::redact_snapshot_in(&admitted).unwrap();

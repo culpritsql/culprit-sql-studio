@@ -1,5 +1,7 @@
 use super::*;
 use crate::collector::fleet::scheduler::{ADMISSION_START_WINDOW, Outcome};
+use culprit_model::error_detail::CollectionStop;
+use culprit_protocol::{CollectionBudget, CollectionSubject, FleetWork};
 use culprit_read::cancellation::CollectionCancellation;
 
 fn clock(seconds: i64) -> chrono::DateTime<chrono::Utc> {

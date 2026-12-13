@@ -1,10 +1,15 @@
 //! Exact native wait inputs remain independent of category summaries, current pressure and query attribution.
-use crate::{
-    Comparison, ComparisonReason, ResetMarker, SnapshotDraft as Snapshot, SourceOutcome, SourceState, WaitCounterEntry,
-    WaitCounterIssue, WaitCounterReport,
-    telemetry::{ObservationReadContext, StateSourceCoverage, WaitCounterObservation, WaitCounterSnapshot},
-};
+use crate::{SnapshotDraft as Snapshot, telemetry::WaitCounterSnapshot};
 use culprit_model::{EngineId, Error, MeasurementScope, Metric, Result, format, locate_error, t};
+use culprit_model::{
+    coverage::{SourceOutcome, SourceState, StateSourceCoverage},
+    time::{Comparison, ComparisonReason, ResetMarker},
+};
+use culprit_protocol::{
+    ObservationReadContext,
+    reports::wait_counter_report::{WaitCounterEntry, WaitCounterIssue, WaitCounterReport},
+    wait_semantics::WaitCounterObservation,
+};
 
 pub const MAX_WAIT_COUNTER_ENTRIES: usize = 256;
 
@@ -67,11 +72,13 @@ pub fn explain(read: &WaitCounterSnapshot, engine: EngineId) -> Result<WaitCount
             .map(str::to_owned)
             .unwrap_or_else(|| t!("view.database_properties.unknown"));
         limitations.push(match authority.before.scope_qualification() {
-            crate::telemetry::MssqlPoolScopeQualification::Qualified => t!("view.pool_waits.scope", tier = tier),
-            crate::telemetry::MssqlPoolScopeQualification::UnqualifiedTier => {
+            culprit_mssql::resources::pool::MssqlPoolScopeQualification::Qualified => {
+                t!("view.pool_waits.scope", tier = tier)
+            }
+            culprit_mssql::resources::pool::MssqlPoolScopeQualification::UnqualifiedTier => {
                 t!("view.pool_waits.tier_unqualified", tier = tier)
             }
-            crate::telemetry::MssqlPoolScopeQualification::VisibilityUnavailable => {
+            culprit_mssql::resources::pool::MssqlPoolScopeQualification::VisibilityUnavailable => {
                 t!("view.pool_waits.visibility_unavailable")
             }
         });
@@ -186,7 +193,7 @@ fn outcome(source: &StateSourceCoverage, rows: usize, read_complete: bool) -> Re
     Ok(SourceOutcome {
         source: source.source_id()?,
         state: if missing { SourceState::Partial } else { source.state },
-        reason: (reason).map(crate::LocalizedText::raw),
+        reason: (reason).map(culprit_model::LocalizedText::raw),
     })
 }
 fn invalid() -> Error {

@@ -1,16 +1,13 @@
 //! One inventory of definition payloads and their locations in the native export contract.
-pub use culprit_protocol::DefinitionContentKind;
+use culprit_protocol::DefinitionContentKind;
 
-use super::{DefinitionPayload, ObjectDefinitionFact, TelemetryRecord, TuningFact};
-#[cfg(test)]
-use super::{MssqlColumnDefinition, ObjectDefinitionRecord};
+use super::{ObjectDefinitionFact, TelemetryRecord, TuningFact};
+use culprit_model::plan::DefinitionPayload;
 use std::borrow::Cow;
+#[cfg(test)]
+use {super::ObjectDefinitionRecord, culprit_mssql::catalog::columns::MssqlColumnDefinition};
 
-pub struct DefinitionReference<'a> {
-    pub kind: DefinitionContentKind,
-    pub pointer: Cow<'static, str>,
-    pub payload: &'a DefinitionPayload,
-}
+use culprit_protocol::DefinitionReference;
 fn reference<'a>(
     kind: DefinitionContentKind,
     pointer: impl Into<Cow<'static, str>>,
@@ -103,9 +100,8 @@ impl TuningFact {
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        DefinitionContentKind, MssqlColumnDefinition, ObjectDefinitionFact, ObjectDefinitionRecord, TelemetryRecord,
-    };
+    use super::{MssqlColumnDefinition, ObjectDefinitionFact, ObjectDefinitionRecord, TelemetryRecord};
+    use culprit_protocol::DefinitionContentKind;
 
     #[test]
     fn named_payloads_resolve_to_the_exact_native_value_without_inspecting_arbitrary_json_fields() {

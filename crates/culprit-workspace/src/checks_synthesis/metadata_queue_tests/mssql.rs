@@ -1,8 +1,21 @@
 //! Genuine canonical reopening exercises the existing common queue proof and Gold actor roles.
+
 use super::*;
+use crate::capture_fixtures::mssql_metadata_queue::MssqlMetadataQueueCase as Case;
+use crate::capture_fixtures::mssql_metadata_queue::mssql_metadata_queue_evidence;
 use culprit_core::blocking::{MetadataQueueResource, NativeLockEvidence};
-use culprit_core::evidence::test_support::MssqlMetadataQueueCase as Case;
-use culprit_core::evidence::test_support::mssql_metadata_queue_evidence;
+use culprit_model::plan::digest;
+use culprit_model::{
+    CaptureIdentity,
+    blocking::{MetadataQueueIssue, MetadataQueueStatus},
+    coverage::StateSourceCoverage,
+    derived_diagnosis::{DerivedAttributionStatus, DerivedCausalRoleKind},
+    identity::{DatabaseIdentity, SharedResourceKind},
+};
+use culprit_protocol::{
+    ActivityPopulation, ActivitySnapshotDescription, ActivityWaitOwner, CollectionTarget, DiagnosticEvidenceRef,
+    SourcePartition, TelemetryStream,
+};
 #[tokio::test]
 async fn canonical_schema_queue_keeps_victim_gate_and_holder_sql_callers_and_causes_separate_without_a_global_incarnation()
  {
@@ -12,7 +25,7 @@ async fn canonical_schema_queue_keeps_victim_gate_and_holder_sql_callers_and_cau
         let fixture = Fixture::new(source.clone(), records.clone()).await;
         let opened = fixture.recovery_object_reads();
         let capture = fixture.read_families(&[EvidenceFamily::ActivityObservations]).await;
-        test_support::assert_blocking_capture(&capture, &source, &records);
+        crate::capture_fixtures::blocking::assert_blocking_capture(&capture, &source, &records);
         let report = crate::collected_resources::blocking_in(&capture, &culprit_portable_roster::builtin_roster())
             .unwrap()
             .report;
@@ -26,7 +39,7 @@ async fn canonical_schema_queue_keeps_victim_gate_and_holder_sql_callers_and_cau
         assert_eq!(queue.holders[0].actor.session.id, "44");
         assert_eq!(queue.affected[0].actor.session.id, "42");
         let original = capture.verified_original().unwrap();
-        let explanation = explanations::blocking(&original).unwrap();
+        let explanation = explanations::blocking_in(&original, crate::fixture_admission::fixture_roster()).unwrap();
         assert_eq!(explanation.attribution_status(), DerivedAttributionStatus::Established);
         assert_eq!(explanation.culprits.len(), 2);
         let gate = explanation
@@ -63,7 +76,9 @@ async fn canonical_schema_queue_keeps_victim_gate_and_holder_sql_callers_and_cau
 #[tokio::test]
 async fn resource_groups_conversion_mars_reused_transactions_prefixes_missing_native_edges_and_ended_requests_refuse_a_schema_cascade()
  {
-    for (source, records) in test_support::mssql_metadata_queue_evidence_cases().into_iter().skip(5) {
+    for (source, records) in
+        crate::capture_fixtures::mssql_metadata_queue::mssql_metadata_queue_evidence_cases().into_iter().skip(5)
+    {
         let fixture = Fixture::new(source, records).await;
         let capture = fixture.read_families(&[EvidenceFamily::ActivityObservations]).await;
         let report = crate::collected_resources::blocking_in(&capture, &culprit_portable_roster::builtin_roster())
@@ -74,7 +89,7 @@ async fn resource_groups_conversion_mars_reused_transactions_prefixes_missing_na
             report.metadata_queue.evidence.cascades.is_empty() && !report.metadata_queue.evidence.issues.is_empty()
         );
         let original = capture.verified_original().unwrap();
-        let explanation = explanations::blocking(&original).unwrap();
+        let explanation = explanations::blocking_in(&original, crate::fixture_admission::fixture_roster()).unwrap();
         assert!(explanation.culprits.iter().all(|query| {
             query.causal_role.as_ref().is_none_or(|role| role.kind == DerivedCausalRoleKind::NativeBlockingOwner)
         }));
@@ -106,9 +121,14 @@ fn actual_native_database_resource_namespace_and_both_endpoint_clocks_are_part_o
                 source.observation = SourceObservation::plain_activity(source.observation.activity().unwrap().clone())
             }
             "engine" => {
-                source.target =
-                    DatabaseIdentity::server(culprit_core::engine_ids::POSTGRES, "db", "fixture.invalid", 5432, None)
-                        .into()
+                source.target = DatabaseIdentity::server(
+                    culprit_portable_roster::engine_ids::POSTGRES,
+                    "db",
+                    "fixture.invalid",
+                    5432,
+                    None,
+                )
+                .into()
             }
             _ => {
                 let TelemetryRecord::Activity(actor) = &mut row else { panic!() };
@@ -162,11 +182,18 @@ async fn azure_mi_readonly_permission_and_non_escalated_object_locks_preserve_ex
             .report;
         assert_eq!(report.metadata_queue.evidence.status, MetadataQueueStatus::Observed, "{label}");
         let original = capture.verified_original().unwrap();
-        let explanation = explanations::blocking(&original).unwrap();
+        let explanation = explanations::blocking_in(&original, crate::fixture_admission::fixture_roster()).unwrap();
         assert_eq!(explanation.attribution_status(), DerivedAttributionStatus::Established, "{label}");
         assert_eq!(explanation.culprits.len(), 2, "{label}");
         assert!(
-            !explanation.mechanism.as_deref().unwrap_or_default().to_ascii_lowercase().contains("escalat"),
+            !explanation
+                .mechanism
+                .as_ref()
+                .map(|message| message.render())
+                .as_deref()
+                .unwrap_or_default()
+                .to_ascii_lowercase()
+                .contains("escalat"),
             "{label}: an object lock queue must not claim lock escalation without native proof"
         );
     }
@@ -207,7 +234,7 @@ async fn azure_mi_readonly_permission_and_non_escalated_object_locks_preserve_ex
         point.blockers[0].context.native_wait = None;
         point.blockers[0].context.wait_ms = None;
         point.blockers[0].context.current_requests = Some("0".into());
-        point.blockers[0].granted_modes = vec![culprit_core::blocking::MssqlObjectLockMode::from_native("X")];
+        point.blockers[0].granted_modes = vec![culprit_mssql::activity::locks::MssqlObjectLockMode::from_native("X")];
         point.blockers[0].waiting_mode = None;
         point.blockers[0].waiting_status = None;
     }
@@ -235,7 +262,7 @@ async fn azure_mi_readonly_permission_and_non_escalated_object_locks_preserve_ex
             observed_from: "2020-01-01T12:00:00Z".into(),
             at: "2020-01-01T12:00:00Z".into(),
             observed_until: "2020-01-01T12:00:00Z".into(),
-            scope: culprit_core::MeasurementScope::Database,
+            scope: culprit_model::MeasurementScope::Database,
             population: ActivityPopulation::ActiveRequestsOpenTransactionsAndBlockers,
             native_rows: 1,
             observations: 1,
@@ -258,7 +285,7 @@ async fn azure_mi_readonly_permission_and_non_escalated_object_locks_preserve_ex
     assert_eq!(obj_report.metadata_queue.evidence.status, MetadataQueueStatus::Unavailable);
     assert!(obj_report.metadata_queue.evidence.cascades.is_empty());
     let obj_original = obj_capture.verified_original().unwrap();
-    let obj_explanation = explanations::blocking(&obj_original).unwrap();
+    let obj_explanation = explanations::blocking_in(&obj_original, crate::fixture_admission::fixture_roster()).unwrap();
     assert_eq!(obj_explanation.culprits.len(), 1);
     assert_eq!(
         obj_explanation.culprits[0].causal_role.as_ref().unwrap().kind,

@@ -1,5 +1,13 @@
 //! Read a single append-only segment from the producer's atomically published rotation inventory.
+
 use super::*;
+use culprit_model::{
+    error::Result,
+    error_detail::CollectionStop,
+    identity::SharedResourceIdentity,
+    plan::{NativeLogLimits, digest},
+};
+use culprit_protocol::{FileFeedPosition, FileFeedRange};
 use std::collections::BTreeSet;
 use std::fs::{File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom};
@@ -200,6 +208,6 @@ fn identity(file: &File, epoch: &str) -> Result<String> {
     Ok(digest(&serde_json::to_vec(&(native, created, epoch)).map_err(|_| invalid())?))
 }
 
-fn unavailable(_: std::io::Error) -> culprit_core::Error {
+fn unavailable(_: std::io::Error) -> culprit_model::error::Error {
     CollectionStop::SourceUnavailable.error()
 }

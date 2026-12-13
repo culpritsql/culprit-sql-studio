@@ -1,11 +1,12 @@
-use super::{MysqlErrorLogObservation, MysqlErrorLogSnapshot};
 use crate::telemetry::{
-    CollectionDescription, ExportedRecord, MAX_NATIVE_FAILURE_OBSERVATIONS, SnapshotDataset, SourceObservation,
-    StateSnapshotDescription, TelemetryRecord,
+    CollectionDescription, ExportedRecord, SnapshotDataset, SourceObservation, StateSnapshotDescription,
+    TelemetryRecord,
 };
+use culprit_model::plan::MAX_NATIVE_FAILURE_OBSERVATIONS;
 use culprit_model::{
     CaptureIdentity, NativeIdentity, SharedResourceIdentity, SharedResourceKind, SourceContinuity, StateSourceCoverage,
 };
+use culprit_mysql_knowledge::native_failures::error_log::{MysqlErrorLogObservation, MysqlErrorLogSnapshot};
 use culprit_protocol::CollectionTarget;
 
 fn row(position: u32) -> MysqlErrorLogObservation {
@@ -22,7 +23,7 @@ fn row(position: u32) -> MysqlErrorLogObservation {
 
 fn resource() -> SharedResourceIdentity {
     SharedResourceIdentity {
-        engine: crate::engine_ids::MYSQL,
+        engine: culprit_portable_roster::engine_ids::MYSQL,
         kind: SharedResourceKind::Instance,
         namespace: NativeIdentity::new("fixture-native-server"),
         native: NativeIdentity::new("fixture-native-uuid"),
@@ -104,7 +105,7 @@ fn a_shared_diagnostic_record_cannot_acquire_member_database_or_pool_ownership()
         assert!(!observed.is_valid());
     }
     observed.resource.as_mut().unwrap().kind = SharedResourceKind::Instance;
-    observed.resource.as_mut().unwrap().engine = crate::engine_ids::POSTGRES;
+    observed.resource.as_mut().unwrap().engine = culprit_portable_roster::engine_ids::POSTGRES;
     assert!(!observed.is_valid());
     observed.resource = None;
     assert!(observed.is_valid(), "unowned hosting context does not substitute a member database");
@@ -124,7 +125,7 @@ fn default_telemetry_export_omits_free_form_messages_before_authenticating_the_n
         ))),
     ));
     let source = CollectionDescription {
-        partition: crate::telemetry::SourcePartition::Target,
+        partition: culprit_protocol::SourcePartition::Target,
         source: "native-server-diagnostics".into(),
         target: CollectionTarget::Shared(resource()),
         continuity: SourceContinuity::Unverified,
@@ -161,18 +162,20 @@ fn default_telemetry_export_omits_free_form_messages_before_authenticating_the_n
 
 #[test]
 fn new_native_failure_collection_is_independent_of_other_opt_ins_and_windows() {
-    let options = crate::SnapshotOptions::default();
+    let options = culprit_model::snapshot_options::SnapshotOptions::default();
     assert!(!options.collect_native_failures);
-    let options = crate::SnapshotOptions {
+    let options = culprit_model::snapshot_options::SnapshotOptions {
         collect_shared_resources: true,
         collect_request_memory: true,
         collect_memory_failures: true,
         ..options
     };
     assert!(!options.collect_native_failures);
-    let enabled = crate::SnapshotOptions { collect_native_failures: true, ..options }.with_window_minutes(90).unwrap();
+    let enabled = culprit_model::snapshot_options::SnapshotOptions { collect_native_failures: true, ..options }
+        .with_window_minutes(90)
+        .unwrap();
     assert!(enabled.collect_native_failures);
-    assert_eq!(enabled.window_minutes, 90);
+    assert_eq!(enabled.window_in_minutes(), 90);
     let mut snap: crate::SnapshotDraft =
         serde_json::from_str(include_str!("../../../../../fixtures/postgres-demo.json")).unwrap();
     crate::facts::mysql::set_error_log(&mut snap, Some(snapshot(vec![])));

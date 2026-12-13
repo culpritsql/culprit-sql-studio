@@ -1,12 +1,18 @@
 //! The actual controller, scheduler, canonical Outbox and verifier operate over controlled originals.
 //! This proves lifecycle ownership, not a native metadata wait or production cost qualification.
+
+use culprit_postgres_knowledge::transaction_metadata::TransactionMetadataWait;
+
 use super::*;
-use culprit_core::evidence::test_support::TransactionMetadataContinuationCase as Case;
-use culprit_core::evidence::test_support::TransactionMetadataObservation as Observation;
-use culprit_core::evidence::test_support::transaction_metadata_continuation_result;
-use culprit_core::evidence::test_support::transaction_metadata_original;
-use culprit_core::evidence::test_support::transaction_metadata_original_at;
-use culprit_core::telemetry::PostgresQuestion;
+use crate::capture_fixtures::transaction_metadata::continuation::TransactionMetadataContinuationCase as Case;
+use crate::capture_fixtures::transaction_metadata::continuation::TransactionMetadataObservation as Observation;
+use crate::capture_fixtures::transaction_metadata::continuation::transaction_metadata_continuation_result;
+use crate::capture_fixtures::transaction_metadata::transaction_metadata_original;
+use crate::capture_fixtures::transaction_metadata::transaction_metadata_original_at;
+use culprit_postgres_portable::capture::PostgresQuestion;
+use culprit_protocol::{
+    CollectionStatus, DiagnosticLifecycle, SourceWorkState, collector_fleet::DiagnosticAnalysisIssue,
+};
 use std::sync::atomic::Ordering;
 
 async fn fixture() -> Harness {

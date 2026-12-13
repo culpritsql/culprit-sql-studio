@@ -1,14 +1,18 @@
 use super::fixture::Fixture;
 use super::*;
-use culprit_core::collected_analysis::CollectedRuntimeTimeTotal;
-use culprit_core::evidence::test_support::query_runtime_fragment_evidence;
+use crate::capture_fixtures::queries::query_runtime_fragment_evidence;
 use culprit_evidence::analytical::evidence::EvidenceFamily;
+use culprit_model::derived_diagnosis::CollectedRuntimeTimeTotal;
+use culprit_model::{
+    derived_diagnosis::CollectedAnalysisLimit,
+    runtime_measurement::{MeasurementValue, RuntimeMetricKey},
+};
 #[tokio::test]
 async fn unknown_duration_mean_keeps_exact_population_executions_and_original_endpoints_but_no_time_denominator() {
     let (source, records) = query_runtime_fragment_evidence(true);
     let fixture = Fixture::new(source, records).await;
     let capture = fixture.read().await;
-    let analysis = culprit_workspace::collected_evidence::analyze(&capture, None).unwrap();
+    let analysis = crate::collected_evidence::analyze_capture(&capture, None).unwrap();
     let result = &analysis.analyses[0];
     let totals = result.runtime_totals.as_ref().unwrap();
     assert_eq!(totals.executions, "5");
@@ -26,7 +30,7 @@ async fn unknown_duration_mean_keeps_exact_population_executions_and_original_en
     assert_eq!(report.entries[1].executions, "3");
     assert_eq!(
         report.entries[0].metrics[0].statistics[0].text.as_deref(),
-        Some(culprit_core::t!("view.runtime_fragments.unknown").as_str())
+        Some(culprit_model::t!("view.runtime_fragments.unknown").as_str())
     );
     assert!(report.entries[0].metrics[0].statistics[1].text.as_deref().unwrap().contains("9007199254740993"));
     assert_eq!(report.entries[1].native.native.qualifiers["execution_type"], "3");
@@ -43,7 +47,7 @@ async fn unrepresentable_native_count_keeps_exact_count_and_native_extrema_witho
     }
     let fixture = Fixture::new(source, records).await;
     let capture = fixture.read().await;
-    let report = culprit_workspace::collected_evidence::analyze(&capture, None).unwrap();
+    let report = crate::collected_evidence::analyze_capture(&capture, None).unwrap();
     let result = &report.analyses[0];
     let totals = result.runtime_totals.as_ref().unwrap();
     assert_eq!(totals.executions, "9007199254740993");
@@ -56,7 +60,7 @@ async fn complete_native_means_keep_existing_workload_totals_while_missing_archi
     let (source, records) = query_runtime_fragment_evidence(false);
     let fixture = Fixture::new(source, records).await;
     let capture = fixture.read().await;
-    let analysis = culprit_workspace::collected_evidence::analyze(&capture, None).unwrap();
+    let analysis = crate::collected_evidence::analyze_capture(&capture, None).unwrap();
     let result = &analysis.analyses[0];
     let totals = result.runtime_totals.as_ref().unwrap();
     assert_eq!(totals.executions, "5");
@@ -65,7 +69,7 @@ async fn complete_native_means_keep_existing_workload_totals_while_missing_archi
     assert_eq!(result.workload.as_ref().unwrap().total_time_ms, 5.0);
     fixture.remove_first_runtime();
     let partial = fixture.read().await;
-    let result = culprit_workspace::collected_evidence::analyze(&partial, None).unwrap();
+    let result = crate::collected_evidence::analyze_capture(&partial, None).unwrap();
     assert!(result.analyses[0].runtime_totals.is_none());
     assert!(result.analyses[0].workload.is_none());
 }

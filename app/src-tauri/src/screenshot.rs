@@ -2,8 +2,11 @@
 //! canvases, the current theme), copied to the clipboard as PNG.
 
 #[cfg(not(target_os = "macos"))]
-use culprit_core::ErrorCode;
-use culprit_core::{Error, Result, t};
+use culprit_model::error::ErrorCode;
+use culprit_model::{
+    error::{Error, Result},
+    t,
+};
 use serde::Deserialize;
 
 const MAX_SCREENSHOT_DIMENSION: f64 = 16_384.0;
@@ -33,7 +36,7 @@ impl Area {
 
 /// Snapshot `area` at the screen's resolution and put it on the clipboard.
 #[cfg(target_os = "macos")]
-pub async fn copy(webview: &tauri::Webview, area: Area, language: culprit_core::i18n::LanguageContext) -> Result<()> {
+pub async fn copy(webview: &tauri::Webview, area: Area, language: culprit_model::i18n::LanguageContext) -> Result<()> {
     use std::sync::Mutex;
 
     use block2::RcBlock;
@@ -96,7 +99,10 @@ pub async fn copy(webview: &tauri::Webview, area: Area, language: culprit_core::
 
 #[cfg(target_os = "macos")]
 mod macos {
-    use culprit_core::{Error, Result, t};
+    use culprit_model::{
+        error::{Error, Result},
+        t,
+    };
     use objc2::rc::Retained;
     use objc2_app_kit::{NSBitmapImageFileType, NSBitmapImageRep, NSImage, NSPasteboard, NSPasteboardTypePNG};
     use objc2_foundation::{NSData, NSDictionary};
@@ -125,7 +131,7 @@ mod macos {
 }
 
 #[cfg(not(target_os = "macos"))]
-pub async fn copy(_webview: &tauri::Webview, area: Area, language: culprit_core::i18n::LanguageContext) -> Result<()> {
+pub async fn copy(_webview: &tauri::Webview, area: Area, language: culprit_model::i18n::LanguageContext) -> Result<()> {
     language.run(|| {
         area.validate()?;
         Err(Error::new(ErrorCode::Unsupported, t!("desktop.screenshot.unsupported")))

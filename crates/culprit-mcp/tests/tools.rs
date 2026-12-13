@@ -5,10 +5,15 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
-use culprit_core::{
-    AuthKind, ExplainMode, LiveState, Plan, Provider, Report, Result, ResultSet, ServerInfo, SnapshotOptions,
-};
+use culprit_core::{LiveState, Provider, Report};
 use culprit_mcp::{CulpritMcp, Options};
+use culprit_model::{
+    AuthKind, ServerInfo,
+    error::Result,
+    interactive::{ExplainMode, ResultSet},
+    snapshot_options::SnapshotOptions,
+};
+use culprit_portable_roster::BuiltinPlan as Plan;
 use culprit_workspace::{AgentAccess, AuditOutcome, NewConnection, Workspace, reports};
 use serde_json::{Value, json};
 
@@ -27,10 +32,10 @@ mod progress_reply;
 
 #[tokio::test]
 async fn progress_tool_refuses_a_foreign_native_plan_child_under_both_rosters() {
-    use culprit_core::{EngineRefusal, Error};
+    use culprit_model::{EngineRefusal, error::Error};
 
     for (narrow, roster) in [
-        (true, culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::POSTGRES]).unwrap()),
+        (true, culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::POSTGRES]).unwrap()),
         (false, culprit_portable_roster::builtin_roster()),
     ] {
         let tag = format!("progress-native-child-{narrow}");
@@ -39,10 +44,13 @@ async fn progress_tool_refuses_a_foreign_native_plan_child_under_both_rosters() 
         let roster = Arc::new(roster);
         let expected = serde_json::to_value(Error::from(EngineRefusal::InvalidSource)).unwrap();
         for foreign_child in [false, true] {
-            let ws = progress_reply::configure(
-                Workspace::open_in(fixture.dir.join(foreign_child.to_string()), roster.clone()),
-                foreign_child,
-            );
+            let child = Workspace::create_in(
+                fixture.dir.join(foreign_child.to_string()),
+                roster.clone(),
+                Arc::new(culprit_workspace::secrets::Memory::default()),
+            )
+            .unwrap();
+            let ws = progress_reply::configure(child, foreign_child);
             ws.set_agent_access(progress_reply::CONNECTION, AgentAccess::Query).unwrap();
             let server = CulpritMcp::new(Arc::new(ws), Options::default());
             let (failed, body) = call(&server, "query_progress", args.clone()).await;
@@ -61,8 +69,8 @@ mod native_failures;
 
 #[async_trait]
 impl Provider for Replay {
-    fn engine(&self) -> culprit_core::ResolvedEngine {
-        culprit_portable_roster::builtin_roster().require(&(culprit_core::engine_ids::MSSQL)).unwrap()
+    fn engine(&self) -> culprit_model::ResolvedEngine {
+        culprit_portable_roster::builtin_roster().require(&(culprit_portable_roster::engine_ids::MSSQL)).unwrap()
     }
 
     async fn probe(&self) -> Result<ServerInfo> {
@@ -115,6 +123,13 @@ impl Provider for Replay {
 struct Fixture {
     ws: Arc<Workspace>,
     dir: PathBuf,
+    secrets: Arc<dyn culprit_workspace::secrets::SecretStore>,
+}
+
+impl Fixture {
+    fn reopen(&self, roster: Arc<culprit_model::Roster>) -> Workspace {
+        Workspace::open_in(&self.ws.paths().config, roster).with_secrets(self.secrets.clone()).unwrap()
+    }
 }
 
 impl Drop for Fixture {
@@ -139,39 +154,37 @@ fn fixture_configured(
     let dir = std::env::temp_dir().join(format!("culprit-mcp-{tag}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let replay = Arc::new(report());
-    let ws = Workspace::create_in(
-        &dir,
-        Arc::new(culprit_portable_roster::builtin_roster()),
-        Arc::new(culprit_workspace::secrets::Memory::default()),
-    )
-    .unwrap()
-    .with_provider(
-        culprit_core::engine_ids::MSSQL,
-        culprit_workspace::ProviderRegistration::new(
-            culprit_core::engine_ids::MSSQL,
-            factory.unwrap_or_else(|| Arc::new(move |_, _context| Ok(Box::new(Replay { report: replay.clone() })))),
-            culprit_workspace::ProviderConstructionPolicy::DeferredNativeWork,
-            Vec::new(),
+    let secrets = Arc::new(culprit_workspace::secrets::Memory::default());
+    let ws = Workspace::create_in(&dir, Arc::new(culprit_portable_roster::builtin_roster()), secrets.clone())
+        .unwrap()
+        .with_provider(
+            culprit_portable_roster::engine_ids::MSSQL,
+            culprit_workspace::ProviderRegistration::new(
+                culprit_portable_roster::engine_ids::MSSQL,
+                factory.unwrap_or_else(|| Arc::new(move |_, _context| Ok(Box::new(Replay { report: replay.clone() })))),
+                culprit_workspace::ProviderConstructionPolicy::DeferredNativeWork,
+                Vec::new(),
+            )
+            .unwrap(),
         )
-        .unwrap(),
-    )
-    .unwrap();
+        .unwrap();
     // The workspace redaction key lives in the in-memory store. Source connections need no credentials.
     for name in ["replay-demo", "replay-hidden"] {
-        ws.add_connection(NewConnection {
-            name: name.into(),
-            input: "Server=localhost,14333;Database=culprit_demo".into(),
-            engine: Some(culprit_core::engine_ids::MSSQL),
-            auth: Some(AuthKind::PASSWORD),
-            ..Default::default()
-        })
-        .unwrap();
+        ws.connections()
+            .add(NewConnection {
+                name: name.into(),
+                input: "Server=localhost,14333;Database=culprit_demo".into(),
+                engine: Some(culprit_portable_roster::engine_ids::MSSQL),
+                auth: Some(AuthKind::PASSWORD),
+                ..Default::default()
+            })
+            .unwrap();
     }
     // The saved scan is the demo as today's checks see it, so a replayed scan reports the same findings.
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/mssql-demo.report.json");
-    reports::save_for_connection(&ws, "replay-demo", &ws.analyze_file(&path).unwrap()).unwrap();
+    reports::save_for_connection(&ws, "replay-demo", &ws.reports().analyze_file(&path).unwrap()).unwrap();
     ws.set_agent_access("replay-hidden", AgentAccess::Off).unwrap();
-    Fixture { ws: Arc::new(configure(ws)), dir }
+    Fixture { ws: Arc::new(configure(ws)), dir, secrets }
 }
 
 fn server(f: &Fixture, options: Options) -> CulpritMcp {
@@ -191,8 +204,8 @@ async fn missing_saved_finding_and_query_win_over_an_unused_excluded_collection(
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     let full = fixture("excluded-collected-selection");
-    let mut report = full.ws.latest_report("replay-demo", None).unwrap().unwrap();
-    let path = full.ws.connection_reports_dir("replay-demo").join(format!("{}.json", report.snapshot.id));
+    let mut report = full.ws.reports().latest("replay-demo", Default::default()).unwrap().unwrap();
+    let path = full.ws.reports().directory("replay-demo").unwrap().join(format!("{}.json", report.snapshot.id));
     let evidence = report.evidence.as_mut().unwrap();
     let selected_query = evidence.input.queries()[0].id.clone();
     let mut collected = evidence.input.clone();
@@ -213,18 +226,20 @@ async fn missing_saved_finding_and_query_win_over_an_unused_excluded_collection(
 
     let opened = Arc::new(AtomicUsize::new(0));
     let count = opened.clone();
-    let roster = Arc::new(culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::MSSQL]).unwrap());
+    let roster =
+        Arc::new(culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap());
     // Registration requires an admitted owner. Instrument the actual saved connection so any
     // unintended fallback to a live scan is observed, while the nested plan owner remains excluded.
-    assert!(roster.require(&culprit_core::engine_ids::POSTGRES).is_err());
-    let restricted = Workspace::open_in(&full.dir, roster)
+    assert!(roster.require(&culprit_portable_roster::engine_ids::POSTGRES).is_err());
+    let restricted = full
+        .reopen(roster)
         .with_provider(
-            culprit_core::engine_ids::MSSQL,
+            culprit_portable_roster::engine_ids::MSSQL,
             culprit_workspace::ProviderRegistration::new(
-                culprit_core::engine_ids::MSSQL,
+                culprit_portable_roster::engine_ids::MSSQL,
                 Arc::new(move |_, _| {
                     count.fetch_add(1, Ordering::SeqCst);
-                    Err(culprit_core::Error::internal("saved lookup opened a live provider"))
+                    Err(culprit_model::error::Error::internal("saved lookup opened a live provider"))
                 }),
                 culprit_workspace::ProviderConstructionPolicy::DeferredNativeWork,
                 Vec::new(),
@@ -234,7 +249,7 @@ async fn missing_saved_finding_and_query_win_over_an_unused_excluded_collection(
         .unwrap();
     let restricted = CulpritMcp::new(Arc::new(restricted), Options::default());
     let full = server(&full, Options::default());
-    let refused = culprit_core::Error::from(culprit_core::EngineRefusal::unknown("postgres"));
+    let refused = culprit_model::error::Error::from(culprit_model::EngineRefusal::unknown("postgres"));
     for (encoding, bytes) in [("compact", compact), ("inline", serde_json::to_vec(&inline).unwrap())] {
         std::fs::write(&path, bytes).unwrap();
         for (tool, input) in [
@@ -544,13 +559,13 @@ async fn malformed_values_are_not_returned_or_audited() {
 async fn provider_invalid_input_keeps_the_operational_diagnostic_and_statement_audit() {
     let f = fixture_with_factory(
         "operational-invalid-input",
-        Some(Arc::new(|_, _| Err(culprit_core::Error::invalid("replay provider diagnostic")))),
+        Some(Arc::new(|_, _| Err(culprit_model::error::Error::invalid("replay provider diagnostic")))),
     );
     let s = server(&f, Options::default());
     let args = json!({"connection":"replay-demo","sql":"SELECT 1"});
     let (failed, result) = call(&s, "explain", args).await;
     assert!(failed);
-    assert_eq!(result["error"], json!(culprit_core::Error::invalid("replay provider diagnostic")));
+    assert_eq!(result["error"], json!(culprit_model::error::Error::invalid("replay provider diagnostic")));
     let entry = f.ws.audit_log(1).unwrap().pop().unwrap();
     assert_eq!(entry.connection.as_deref(), Some("replay-demo"));
     assert_eq!(entry.sql.as_deref(), Some("SELECT ?"));
@@ -562,14 +577,14 @@ async fn capped_denial_keeps_its_operational_audit_row() {
     let f = fixture_with_factory(
         "oversized-denial",
         Some(Arc::new(|_, _| {
-            Err(culprit_core::Error::new(culprit_core::ErrorCode::PermissionDenied, "access refused")
+            Err(culprit_model::error::Error::new(culprit_model::error::ErrorCode::PermissionDenied, "access refused")
                 .with_hint("x".repeat(65536)))
         })),
     );
     let (failed, reply) =
         call(&server(&f, Options::default()), "explain", json!({"connection":"replay-demo","sql":"SELECT 1"})).await;
     assert!(failed);
-    assert_eq!(reply, json!({"error":culprit_core::telemetry::DeliveryProblem::Capacity.error()}));
+    assert_eq!(reply, json!({"error":culprit_model::error_detail::DeliveryProblem::Capacity.error()}));
     let rows = f.ws.audit_log(10).unwrap();
     assert_eq!(rows.len(), 1);
     let row = &rows[0];
@@ -596,7 +611,7 @@ async fn query_caps_the_disclosed_parameters_after_applying_the_current_grant() 
     f.ws.set_agent_access("replay-demo", AgentAccess::Query).unwrap();
     let (failed, capped) = call(&s, "query", args).await;
     assert!(failed);
-    assert_eq!(capped, json!({"error":culprit_core::telemetry::DeliveryProblem::Capacity.error()}));
+    assert_eq!(capped, json!({"error":culprit_model::error_detail::DeliveryProblem::Capacity.error()}));
 }
 
 #[path = "tools/acquisition.rs"]

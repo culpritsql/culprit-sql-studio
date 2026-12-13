@@ -1,31 +1,19 @@
 //! Bind the native page evidence to the exact host capture.
 use super::{CollectionDescription, SnapshotDataset};
-#[cfg(test)]
-use crate::WaitResourceKind;
 use crate::telemetry::ActivityObservation;
-use crate::{ObservedWaitResource, telemetry::MssqlDataset};
 use culprit_model::ObservationBounds;
+use culprit_model::wait_resources::ObservedWaitResource;
+#[cfg(test)]
+use culprit_model::wait_resources::WaitResourceKind;
+use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::CollectionTarget;
 
 mod holders;
 mod writers;
-pub use holders::{
-    MAX_PAGE_TASK_HOLDER_ROWS, MssqlPageTaskHolder, MssqlPageTaskHolderPoint, MssqlPageTaskIdentity,
-    PageTaskHolderFocus, PageTaskHolderObservation, PageTaskHolderRelation, PageTaskHolderTargetCheck,
-};
-pub use writers::{
-    MAX_PAGE_WAIT_WRITE_ACCESSES, MAX_PAGE_WAIT_WRITER_CANDIDATES, MssqlPageWriteAccess, MssqlPageWritePlanProof,
-    PageWaitWriterCandidate, PageWaitWriterFocus, PageWaitWriterObservation, PageWaitWriterRequest, PageWriteOperation,
-    PageWriterRelation, PageWriterTargetState,
-};
+pub use holders::{MssqlPageTaskHolder, MssqlPageTaskHolderPoint, PageTaskHolderFocus, PageTaskHolderObservation};
+pub use writers::{PageWaitWriterCandidate, PageWaitWriterFocus, PageWaitWriterObservation, PageWaitWriterRequest};
 
-pub use culprit_mssql::request_work::page_waits::{
-    MAX_PAGE_WAIT_OBSERVATIONS, MSSQL_SHARED_TEMPDB_DATABASE_KIND, MSSQL_TEMPDB_PRIMARY_FILE_KIND, MappedPageTarget,
-    MssqlPageTaskWait, PageHeaderFacts, PageIndexOperationRelation, PageIndexOperations, PageTargetIdentityBasis,
-    PageTargetScope, PageWaitAddress, PageWaitObject, PageWaitObservedWait, PageWaitRecheck, PageWaitRelation,
-    PageWaitRequestState, PageWaitResolution, PageWaitTargetKind, classify_sql_server_page_header,
-    same_sql_server_page,
-};
+use culprit_mssql::request_work::page_waits::PageTargetScope;
 pub type PageWaitObservation = culprit_mssql::request_work::page_waits::PageWaitObservation<ActivityObservation>;
 pub type PageWaitSnapshot = culprit_mssql::request_work::page_waits::PageWaitSnapshot<ActivityObservation>;
 

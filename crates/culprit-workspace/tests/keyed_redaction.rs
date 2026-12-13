@@ -3,12 +3,16 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use culprit_core::{
-    AuthKind, DatabaseIdentity, DatabaseLocation, Error, ErrorCode, ExplainMode, FileIoContext, FileKind, FileScope,
-    LiveState, Plan, Provider, Result, ResultSet, ServerInfo, SnapshotDraft as Snapshot, SnapshotOptions, engine_ids,
-    operations::SpaceUsage,
-    signals::{FileIo, Replica, ReplicaRole},
+use culprit_core::{LiveState, Provider, SnapshotDraft as Snapshot, operations::SpaceUsage};
+use culprit_model::{
+    AuthKind, FileKind, ServerInfo,
+    error::{Error, ErrorCode, Result},
+    identity::{DatabaseIdentity, DatabaseLocation},
+    interactive::{ExplainMode, ResultSet},
+    resources::{FileIo, FileIoContext, FileScope, Replica, ReplicaRole},
+    snapshot_options::SnapshotOptions,
 };
+use culprit_portable_roster::{BuiltinPlan as Plan, engine_ids};
 use culprit_workspace::{
     AgentAccess, NewConnection, ProviderConstructionPolicy, ProviderRegistration, Workspace,
     secrets::{Memory, SecretStore},
@@ -18,7 +22,7 @@ struct ReplayProvider(Snapshot);
 
 #[async_trait]
 impl Provider for ReplayProvider {
-    fn engine(&self) -> culprit_core::ResolvedEngine {
+    fn engine(&self) -> culprit_model::ResolvedEngine {
         culprit_portable_roster::builtin_roster().require(&self.0.server.engine).unwrap()
     }
 
@@ -119,13 +123,14 @@ fn provisioned_workspace(dir: &std::path::Path, store: Arc<Memory>, snapshot: Sn
         )
         .unwrap();
     if !reopen {
-        ws.add_connection(NewConnection {
-            name: "shop".into(),
-            input: "mssql://reader@private-db-host.canary.invalid:14333/culprit_demo".into(),
-            auth: Some(AuthKind::PASSWORD),
-            ..Default::default()
-        })
-        .unwrap();
+        ws.connections()
+            .add(NewConnection {
+                name: "shop".into(),
+                input: "mssql://reader@private-db-host.canary.invalid:14333/culprit_demo".into(),
+                auth: Some(AuthKind::PASSWORD),
+                ..Default::default()
+            })
+            .unwrap();
     }
     ws
 }
@@ -204,20 +209,46 @@ async fn workspace_key_is_stable_across_scans_and_reopen_distinct_across_workspa
     assert_ne!(node_token, replica_token, "Node vs Replica must be domain-separated");
     assert_ne!(incarnation_token, replica_token, "Incarnation vs Replica must be domain-separated");
 
-    // 4. Raw report and shared report agree on finding IDs for path-shaped storage capacity and slow storage.
+    // 4. The file's private context must be projected before any evidence key is built.
+    let raw_file = &scan_a1.snapshot.pressure.as_ref().unwrap().files[0];
+    let shared_file = &shared_a1.pressure.as_ref().unwrap().files[0];
+    let identities = culprit_model::resources::StorageIdentities::new(
+        &scan_a1.snapshot.server.database,
+        scan_a1.snapshot.redaction_stamps.as_ref(),
+    );
+    assert!(culprit_model::signals::file_reference_key(&raw_file.reference()).is_err());
+    assert_eq!(
+        identities.key(&raw_file.reference()).unwrap(),
+        culprit_model::signals::file_reference_key(&shared_file.reference()).unwrap()
+    );
+
+    // 5. Original and shared storage findings agree. A digest after reopen uses the same public selectors.
     let owner = roster.require(&engine_ids::MSSQL).unwrap();
     let shared_report = culprit_core::analysis::analyze_admitted(shared_a1.clone(), &[], &roster, owner).unwrap();
+    let masker = culprit_workspace::presentation::mask::IdentityMasker::for_report(&scan_a1);
+    let digest = ws_a2
+        .reports()
+        .digest(culprit_workspace::DigestOptions {
+            name: Some("shop"),
+            report: None,
+            since: None,
+            top: 5,
+            top_queries: 5,
+        })
+        .unwrap();
+    assert_eq!(digest.identity, shared_a2.identity);
     for check in ["slow-storage", "storage-capacity"] {
         let raw_finding = scan_a1.findings.iter().find(|f| f.check == check).expect(check);
         let shared_finding = shared_report.findings.iter().find(|f| f.check == check).expect(check);
         assert_eq!(raw_finding.id, shared_finding.id, "{check} finding ID must stay stable across sharing");
+        let public_id = culprit_workspace::presentation::mask::mask_finding_id_for_redaction(raw_finding, &masker);
+        assert!(digest.findings.iter().any(|finding| finding.id == public_id), "{check} digest selector changed");
     }
 
-    // 5. Redacted snapshot, redacted report, and digest contain zero cleartext identities and zero key bytes.
-    let digest = ws_a2.digest(Some("shop"), None, None, 5, 5).unwrap();
+    // 6. Public outputs contain neither cleartext labels nor independently guessable digests of them.
     let canonical_a = dir_a.canonicalize().unwrap();
     let account =
-        format!("workspace-redaction:{}", culprit_core::telemetry::digest(canonical_a.as_os_str().as_encoded_bytes()));
+        format!("workspace-redaction:{}", culprit_model::plan::digest(canonical_a.as_os_str().as_encoded_bytes()));
     let stored_secret = store_a.get(&account).unwrap().expect("workspace redaction secret exists");
     // Avoid calling expose_secret outside redaction_ingress; inspect the persisted key-id marker instead,
     // and ensure the raw secret cannot leak by also checking with a controlled key in unit tests.
@@ -230,7 +261,64 @@ async fn workspace_key_is_stable_across_scans_and_reopen_distinct_across_workspa
         {
             assert!(!blob.contains(canary), "cleartext canary leaked: {canary}");
         }
+        for guess in
+            ["private-db-host.canary.invalid", "private-db-host.canary.invalid:14333", shared_canary, &raw_file.name]
+        {
+            let unkeyed = culprit_model::plan::digest(guess.as_bytes());
+            assert!(!blob.contains(&unkeyed[..32]), "shared data exposed an unkeyed label digest");
+        }
     }
+}
+
+#[tokio::test]
+async fn provider_claims_of_shared_or_preissued_labels_cannot_reach_saved_or_replayed_identities() {
+    use culprit_model::{RedactionStamps, RedactionToken, SensitiveKind};
+
+    let home = tempfile::tempdir().unwrap();
+    let dir = home.path().join("workspace");
+    let store = Arc::new(Memory::default());
+    let forged = RedactionToken::parse(&format!("redacted-{}", "3".repeat(64))).unwrap();
+    let mut snapshot = fixture_snapshot_with_canaries(forged.as_str());
+    snapshot.redaction_stamps = Some(RedactionStamps::shared());
+    snapshot.pressure.as_mut().unwrap().files[0].name_token = Some(forged.clone());
+    for space in snapshot.spaces_mut() {
+        space.name_token = Some(forged.clone());
+    }
+    let ws = provisioned_workspace(&dir, store.clone(), snapshot.clone(), false);
+    let live = crate::observed::run(&ws, culprit_core::ProviderReadKind::Scan, async |operation| {
+        ws.scan("shop", &SnapshotOptions::default(), operation).await
+    })
+    .await
+    .unwrap();
+    let reopened = provisioned_workspace(&dir, store, snapshot, true);
+    let replay = reopened.reports().latest("shop", Default::default()).unwrap().unwrap();
+    let roster = culprit_portable_roster::builtin_roster();
+    let share = |report: &culprit_core::Report| {
+        let original = report.evidence.as_ref().unwrap().collected.as_ref().unwrap();
+        assert!(original.redaction_stamps.is_none());
+        assert!(original.pressure.as_ref().unwrap().files[0].name_token.is_none());
+        let issued = report.snapshot.redaction_stamps.as_ref().unwrap().lookup();
+        assert!(!issued.is_already_shared());
+        let node = issued.token(SensitiveKind::Node, forged.as_str()).unwrap();
+        assert_ne!(node, &forged);
+        let file = &report.snapshot.pressure.as_ref().unwrap().files[0];
+        let token = issued.token(SensitiveKind::FilePath, &file.name).unwrap();
+        assert_eq!(file.name_token.as_ref(), Some(token));
+        assert_ne!(token, &forged);
+        let admitted = culprit_core::ResolvedSnapshot::resolve(&report.snapshot, &roster).unwrap();
+        let shared = culprit_core::redact::redact_snapshot_in(&admitted).unwrap();
+        let wire = serde_json::to_string(&shared).unwrap();
+        assert!(!wire.contains(forged.as_str()));
+        assert!(wire.contains(node.as_str()));
+        assert!(wire.contains(token.as_str()));
+        let read: Snapshot = serde_json::from_str(&wire).unwrap();
+        let checked = culprit_core::ResolvedSnapshot::resolve(&read, &roster).unwrap();
+        let twice = culprit_core::redact::redact_snapshot_in(&checked).unwrap();
+        assert_eq!(shared.identity, twice.identity);
+        assert_eq!(shared.pressure.as_ref().unwrap().files, twice.pressure.as_ref().unwrap().files);
+        (node.clone(), token.clone())
+    };
+    assert_eq!(share(&live), share(&replay));
 }
 
 #[tokio::test]
@@ -241,20 +329,21 @@ async fn a_workspace_keeps_scan_replay_and_agent_tokens_scoped_to_the_saved_conn
     let snapshot = fixture_snapshot_with_canaries("same-label");
     let file = snapshot.pressure.as_ref().unwrap().files[0].name.clone();
     let ws = provisioned_workspace(&home.path().join("workspace"), Arc::new(Memory::default()), snapshot, false);
-    ws.add_connection(NewConnection {
-        name: "staging".into(),
-        input: "mssql://reader@private-db-host.canary.invalid:14333/culprit_demo".into(),
-        auth: Some(AuthKind::PASSWORD),
-        ..Default::default()
-    })
-    .unwrap();
+    ws.connections()
+        .add(NewConnection {
+            name: "staging".into(),
+            input: "mssql://reader@private-db-host.canary.invalid:14333/culprit_demo".into(),
+            auth: Some(AuthKind::PASSWORD),
+            ..Default::default()
+        })
+        .unwrap();
     ws.set_agent_access("staging", AgentAccess::Query).unwrap();
 
     let prod = ws.agent_read("shop").unwrap();
     assert_eq!(prod.access(), AgentAccess::Stats);
     let staging = ws.agent_read("staging").unwrap();
-    let left = prod.identity_masker();
-    let right = staging.identity_masker();
+    let left = prod.identity_masker().unwrap();
+    let right = staging.identity_masker().unwrap();
     assert!(left.is_keyed() && right.is_keyed());
     for &kind in SensitiveKind::ALL {
         assert_ne!(left.mask(kind, "same-label"), right.mask(kind, "same-label"), "{kind:?}");
@@ -275,11 +364,11 @@ async fn a_workspace_keeps_scan_replay_and_agent_tokens_scoped_to_the_saved_conn
 
     // A trusted embedding can publish a report to another saved row. Its old stamps cannot follow it.
     culprit_workspace::reports::save_for_connection(&ws, "staging", &scan).unwrap();
-    let replayed = ws.latest_report("staging", None).unwrap().unwrap();
+    let replayed = ws.reports().latest("staging", Default::default()).unwrap().unwrap();
     assert_eq!(file_token(&replayed.snapshot), right.mask(SensitiveKind::FilePath, &file));
     assert_ne!(file_token(&replayed.snapshot), original);
-    ws.rename_connection("shop", "renamed").unwrap();
-    let renamed = ws.agent_read("renamed").unwrap().identity_masker();
+    ws.connections().rename("shop", "renamed").unwrap();
+    let renamed = ws.agent_read("renamed").unwrap().identity_masker().unwrap();
     assert_eq!(renamed.mask(SensitiveKind::FilePath, &file), original);
 }
 
@@ -300,13 +389,71 @@ fn an_external_digest_cannot_assert_its_own_shared_tokens() {
     snapshot.pressure.as_mut().unwrap().files[0].name_token = Some(RedactionToken::parse(&forged).unwrap());
     let path = home.path().join("imported.json");
     std::fs::write(&path, serde_json::to_vec(&snapshot).unwrap()).unwrap();
-    let digest = || ws.digest(None, Some(&path), None, 5, 5).unwrap();
+    let digest = || {
+        ws.reports()
+            .digest(culprit_workspace::DigestOptions {
+                name: None,
+                report: Some(&path),
+                since: None,
+                top: 5,
+                top_queries: 5,
+            })
+            .unwrap()
+    };
     let first = digest();
     assert_eq!(first.identity, digest().identity, "the same imported bytes must yield stable labels");
     let DatabaseLocation::Server { host, .. } = &first.identity.as_ref().unwrap().location else { unreachable!() };
     assert!(RedactionToken::parse(host).is_ok());
     assert_ne!(host, &forged);
     assert!(!serde_json::to_string(&first).unwrap().contains(&forged));
+}
+
+#[tokio::test]
+async fn digest_links_follow_verified_ownership_and_the_detached_directory() {
+    use std::{collections::BTreeSet, path::Path};
+
+    let home = tempfile::tempdir().unwrap();
+    let ws = provisioned_workspace(
+        &home.path().join("workspace"),
+        Arc::new(Memory::default()),
+        fixture_snapshot_with_canaries("digest-link"),
+        false,
+    );
+    let scan = crate::observed::run(&ws, culprit_core::ProviderReadKind::Scan, async |operation| {
+        ws.scan("shop", &SnapshotOptions::default(), operation).await
+    })
+    .await
+    .unwrap();
+    let saved = ws.reports().directory("shop").unwrap().join(format!("{}.json", scan.snapshot.id));
+    let imported = home.path().join("source.json");
+    std::fs::copy(&saved, &imported).unwrap();
+    let links = |report: Option<&Path>, since: Option<&Path>| {
+        let digest = ws
+            .reports()
+            .digest(culprit_workspace::DigestOptions { name: Some("shop"), report, since, top: 100, top_queries: 5 })
+            .unwrap();
+        let ids = digest
+            .findings
+            .into_iter()
+            .filter(|finding| finding.check == "duplicate-index")
+            .map(|finding| finding.id)
+            .collect::<BTreeSet<_>>();
+        assert!(ids.len() >= 2);
+        for id in &ids {
+            assert!(culprit_model::RedactionToken::parse(id.strip_prefix("duplicate-index:").unwrap()).is_ok());
+        }
+        ids
+    };
+    let owned = links(None, None);
+    let explicit = links(Some(&saved), None);
+    let detached = links(Some(&imported), None);
+    assert!(owned.is_disjoint(&explicit));
+    assert!(owned.is_disjoint(&detached));
+    assert!(explicit.is_disjoint(&detached));
+    // A user-supplied previous scan forces a detached comparison even if the
+    // current scan's owner is verified and the baseline claims the same owner.
+    assert_eq!(links(None, Some(&imported)), explicit);
+    assert_eq!(links(None, None), owned);
 }
 
 #[tokio::test]
@@ -325,7 +472,7 @@ async fn saved_digest_rejects_another_owner_and_deferred_collections_drop_suppli
     })
     .await
     .unwrap();
-    let path = ws.connection_reports_dir("shop").join(format!("{}.json", scan.snapshot.id));
+    let path = ws.reports().directory("shop").unwrap().join(format!("{}.json", scan.snapshot.id));
     let original = scan.snapshot.pressure.as_ref().unwrap().files[0].name_token.clone().unwrap();
     let evidence = scan.evidence.as_mut().unwrap();
     // Distinct claims force the deferred-collection path instead of same-as-input compression.
@@ -353,8 +500,18 @@ async fn saved_digest_rejects_another_owner_and_deferred_collections_drop_suppli
     for owner in [serde_json::json!("0".repeat(64)), serde_json::Value::Null] {
         unowned["_culprit_owner"] = owner;
         std::fs::write(&path, serde_json::to_vec(&unowned).unwrap()).unwrap();
-        assert!(ws.latest_report("shop", None).is_err());
-        assert!(ws.digest(Some("shop"), None, None, 5, 5).is_err());
+        assert!(ws.reports().latest("shop", Default::default()).is_err());
+        assert!(
+            ws.reports()
+                .digest(culprit_workspace::DigestOptions {
+                    name: Some("shop"),
+                    report: None,
+                    since: None,
+                    top: 5,
+                    top_queries: 5
+                })
+                .is_err()
+        );
         assert!(local.report().is_err());
         assert!(local.select(|_| Ok(())).is_err());
     }
@@ -383,7 +540,8 @@ async fn missing_or_deleted_workspace_key_refuses_scan_and_digest_without_fallba
         )
         .unwrap();
     unprovisioned
-        .add_connection(NewConnection {
+        .connections()
+        .add(NewConnection {
             name: "shop".into(),
             input: "mssql://reader@private-db-host.canary.invalid:14333/culprit_demo".into(),
             auth: Some(AuthKind::PASSWORD),
@@ -401,7 +559,16 @@ async fn missing_or_deleted_workspace_key_refuses_scan_and_digest_without_fallba
     // 2. Unprovisioned workspace also refuses digest with PermissionDenied.
     let snapshot_file = home.path().join("raw.json");
     std::fs::write(&snapshot_file, serde_json::to_vec(&base).unwrap()).unwrap();
-    let digest_err = unprovisioned.digest(None, Some(&snapshot_file), None, 5, 5).unwrap_err();
+    let digest_err = unprovisioned
+        .reports()
+        .digest(culprit_workspace::DigestOptions {
+            name: None,
+            report: Some(&snapshot_file),
+            since: None,
+            top: 5,
+            top_queries: 5,
+        })
+        .unwrap_err();
     assert_eq!(digest_err.code, ErrorCode::PermissionDenied);
 
     // 3. A provisioned workspace whose secret was later deleted refuses scan and digest.
@@ -410,7 +577,7 @@ async fn missing_or_deleted_workspace_key_refuses_scan_and_digest_without_fallba
     let ws = provisioned_workspace(&provisioned_dir, store.clone(), base, false);
     let canonical = provisioned_dir.canonicalize().unwrap();
     let account =
-        format!("workspace-redaction:{}", culprit_core::telemetry::digest(canonical.as_os_str().as_encoded_bytes()));
+        format!("workspace-redaction:{}", culprit_model::plan::digest(canonical.as_os_str().as_encoded_bytes()));
     store.delete(&account).unwrap();
     let deleted_scan_err = crate::observed::run(&ws, culprit_core::ProviderReadKind::Scan, async |operation| {
         ws.scan("shop", &SnapshotOptions::default(), operation).await
@@ -418,19 +585,37 @@ async fn missing_or_deleted_workspace_key_refuses_scan_and_digest_without_fallba
     .await
     .unwrap_err();
     assert_eq!(deleted_scan_err.code, ErrorCode::PermissionDenied);
-    let deleted_digest_err = ws.digest(None, Some(&snapshot_file), None, 5, 5).unwrap_err();
+    let deleted_digest_err = ws
+        .reports()
+        .digest(culprit_workspace::DigestOptions {
+            name: None,
+            report: Some(&snapshot_file),
+            since: None,
+            top: 5,
+            top_queries: 5,
+        })
+        .unwrap_err();
     assert_eq!(deleted_digest_err.code, ErrorCode::PermissionDenied);
 }
 
 #[test]
 fn sharing_an_admitted_label_preserves_original_capture_ids_keys_and_digest() {
-    use culprit_core::{MeasurementScope, Observation, ObservationBody, telemetry::*};
+    use culprit_core::{Observation, ObservationBody, telemetry::*};
+    use culprit_model::{
+        CaptureIdentity, CaptureRevision, MeasurementScope,
+        coverage::StateSourceCoverage,
+        identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
+        native_counters::{CounterUnit, NativeCounterSample, NativeCounterSet},
+        plan::digest,
+        time::SourceContinuity,
+    };
     use culprit_model::{RedactionToken, SensitiveValue, shared_sensitive_label};
+    use culprit_protocol::{CollectionTarget, DiagnosticCaptureRef, SourcePartition};
 
     let native_id = "instance-41";
     let native = NativeIdentity::new(native_id);
     let target = SharedResourceIdentity {
-        engine: culprit_core::engine_ids::MSSQL,
+        engine: culprit_portable_roster::engine_ids::MSSQL,
         kind: SharedResourceKind::Instance,
         namespace: NativeIdentity::new("namespace-7"),
         native: native.clone(),
@@ -512,7 +697,7 @@ fn sharing_an_admitted_label_preserves_original_capture_ids_keys_and_digest() {
 
 #[tokio::test]
 async fn finding_exports_reuse_the_published_route_token_and_require_a_current_query_grant_for_originals() {
-    use culprit_core::export::{ExportFormat, ExportOptions};
+    use culprit_model::plan::export::{ExportFormat, ExportOptions};
     use culprit_workspace::presentation::mask::{IdentityMasker, mask_finding_id_for_redaction};
 
     let home = tempfile::tempdir().unwrap();
@@ -530,7 +715,7 @@ async fn finding_exports_reuse_the_published_route_token_and_require_a_current_q
     let finding = scan.findings.iter().find(|f| f.check == "missing-index").unwrap();
     let stats = ws.agent_read("shop").unwrap();
     assert_eq!(stats.access(), AgentAccess::Stats);
-    let public_id = mask_finding_id_for_redaction(finding, &stats.identity_masker());
+    let public_id = mask_finding_id_for_redaction(finding, &stats.identity_masker().unwrap());
     assert!(public_id.starts_with("missing-index:redacted-"));
     let raw = ExportOptions { redact: false, ..Default::default() };
     let masked = ExportOptions::default();
@@ -538,13 +723,16 @@ async fn finding_exports_reuse_the_published_route_token_and_require_a_current_q
     assert_eq!(denied.code, ErrorCode::NotFound);
     assert!(stats.current_grant().unwrap().is_some(), "a denied original read cannot revoke the stats route");
     assert_eq!(mask_finding_id_for_redaction(finding, &IdentityMasker::for_report(&scan)), public_id);
-    let (replay, selected) =
-        ws.select_from_latest("shop", None, |view| Ok(view.finding_index_as_published(&public_id))).unwrap().unwrap();
+    let (replay, selected) = ws
+        .reports()
+        .select_from_latest("shop", Default::default(), |view| Ok(view.finding_index_as_published(&public_id)))
+        .unwrap()
+        .unwrap();
     assert_eq!(replay.findings[selected.unwrap()].id, finding.id);
     for format in [ExportFormat::Markdown, ExportFormat::Html] {
         for file in [
             stats.export_finding(&public_id, format, &masked).unwrap(),
-            ws.export_finding("shop", &public_id, format, &masked).unwrap(),
+            ws.reports().export_finding("shop", Default::default(), &public_id, format, &masked).unwrap(),
         ] {
             assert!(file.contents.contains(&public_id));
             assert!(!file.contents.contains(finding.id.as_str()));
@@ -562,7 +750,7 @@ async fn finding_exports_reuse_the_published_route_token_and_require_a_current_q
 
 #[tokio::test]
 async fn owned_selection_and_route_replay_preserve_stamps_only_with_provenance_and_workspace_key() {
-    use culprit_core::export::{ExportFormat, ExportOptions};
+    use culprit_model::plan::export::{ExportFormat, ExportOptions};
 
     let home = tempfile::tempdir().unwrap();
     let dir = home.path().join("workspace");
@@ -602,22 +790,35 @@ async fn owned_selection_and_route_replay_preserve_stamps_only_with_provenance_a
 
     // 1. Workspace-owned selection, finding export, and route replay keep keyed stamps when
     //    both `_culprit_owner` and the workspace redaction key are valid.
-    let (latest_selected, latest_index) =
-        ws.select_from_latest("shop", None, |view| Ok(view.finding_index(&storage_id))).unwrap().unwrap();
+    let (latest_selected, latest_index) = ws
+        .reports()
+        .select_from_latest("shop", Default::default(), |view| Ok(view.finding_index(&storage_id)))
+        .unwrap()
+        .unwrap();
     assert!(latest_index.is_some());
     assert!(latest_selected.snapshot.redaction_stamps.is_some());
     assert!(latest_selected.snapshot.pressure.as_ref().unwrap().files[0].name_token.is_some());
 
     let (at_selected, at_index) =
-        ws.select_from_report_at("shop", &report_id, |view| Ok(view.finding_index(&storage_id))).unwrap();
+        ws.reports().select_at("shop", &report_id, |view| Ok(view.finding_index(&storage_id))).unwrap();
     assert!(at_index.is_some());
     assert!(at_selected.snapshot.redaction_stamps.is_some());
     assert!(at_selected.snapshot.pressure.as_ref().unwrap().files[0].name_token.is_some());
 
     let redacted_opts = ExportOptions { redact: true, ..ExportOptions::default() };
     for exported in [
-        ws.export_finding("shop", &storage_id, ExportFormat::Markdown, &redacted_opts).unwrap(),
-        ws.export_finding_at("shop", &report_id, &storage_id, ExportFormat::Markdown, &redacted_opts).unwrap(),
+        ws.reports()
+            .export_finding("shop", Default::default(), &storage_id, ExportFormat::Markdown, &redacted_opts)
+            .unwrap(),
+        ws.reports()
+            .export_finding(
+                "shop",
+                culprit_workspace::ReportTarget::Exact(&report_id),
+                &storage_id,
+                ExportFormat::Markdown,
+                &redacted_opts,
+            )
+            .unwrap(),
     ] {
         assert_eq!(exported.name, "storage-capacity.md");
         assert!(exported.contents.contains(&file_token), "expected keyed token in export:\n{}", exported.contents);
@@ -633,8 +834,8 @@ async fn owned_selection_and_route_replay_preserve_stamps_only_with_provenance_a
     assert!(routed_selected.snapshot.redaction_stamps.is_some());
 
     // 2. External file selection always detaches stamps even if the file lives on disk with stamps.
-    let report_path = ws.connection_reports_dir("shop").join(format!("{report_id}.json"));
-    let (external_report, ()) = ws.select_from_file(&report_path, |_| Ok(())).unwrap();
+    let report_path = ws.reports().directory("shop").unwrap().join(format!("{report_id}.json"));
+    let (external_report, ()) = ws.reports().select_from_file(&report_path, |_| Ok(())).unwrap();
     assert!(external_report.snapshot.redaction_stamps.is_none());
     assert!(external_report.snapshot.pressure.as_ref().unwrap().files[0].name_token.is_none());
 
@@ -647,28 +848,37 @@ async fn owned_selection_and_route_replay_preserve_stamps_only_with_provenance_a
     for report in [
         local.report().unwrap().unwrap(),
         local.select(|_| Ok(())).unwrap().unwrap().0,
-        ws.select_from_latest("shop", None, |_| Ok(())).unwrap().unwrap().0,
-        ws.select_from_report_at("shop", &report_id, |_| Ok(())).unwrap().0,
+        ws.reports().select_from_latest("shop", Default::default(), |_| Ok(())).unwrap().unwrap().0,
+        ws.reports().select_at("shop", &report_id, |_| Ok(())).unwrap().0,
     ] {
         assert!(report.snapshot.redaction_stamps.is_none(), "unowned file must detach stamps");
         assert!(report.snapshot.pressure.as_ref().unwrap().files[0].name_token.is_none());
     }
 
-    // 4. Restoring `_culprit_owner` but deleting the workspace redaction key also detaches stamps
-    //    across route replay and saved selection.
+    // 4. An owned replay must fail before selection when the secret has been removed.
     std::fs::write(&report_path, &original_bytes).unwrap();
     let canonical = dir.canonicalize().unwrap();
     let account =
-        format!("workspace-redaction:{}", culprit_core::telemetry::digest(canonical.as_os_str().as_encoded_bytes()));
+        format!("workspace-redaction:{}", culprit_model::plan::digest(canonical.as_os_str().as_encoded_bytes()));
     store.delete(&account).unwrap();
 
-    for report in [
-        local.report().unwrap().unwrap(),
-        local.select(|_| Ok(())).unwrap().unwrap().0,
-        ws.select_from_latest("shop", None, |_| Ok(())).unwrap().unwrap().0,
-        ws.select_from_report_at("shop", &report_id, |_| Ok(())).unwrap().0,
+    let never_select = |_: culprit_workspace::ReportSelection<'_>| -> culprit_model::Result<()> {
+        panic!("selection must not see an owned report without its key")
+    };
+    for error in [
+        local.report().err().unwrap(),
+        local.select(never_select).err().unwrap(),
+        ws.reports().select_from_latest("shop", Default::default(), never_select).err().unwrap(),
+        ws.reports().select_at("shop", &report_id, never_select).err().unwrap(),
+        ws.reports().at("shop", &report_id).err().unwrap(),
+        ws.agent_read("shop").unwrap().identity_masker().err().unwrap(),
+        ws.agent_read("shop").unwrap().audit_statement("SELECT 1", &[]).err().unwrap(),
     ] {
-        assert!(report.snapshot.redaction_stamps.is_none(), "missing workspace key must detach stamps");
-        assert!(report.snapshot.pressure.as_ref().unwrap().files[0].name_token.is_none());
+        assert_eq!(error.code, ErrorCode::PermissionDenied);
+        assert_eq!(error.message, culprit_model::t!("engine.secrets.redaction_key_unavailable"));
     }
+    assert!(store.get(&account).unwrap().is_none());
+    let (detached, ()) = ws.reports().select_from_file(&report_path, |_| Ok(())).unwrap();
+    assert!(detached.snapshot.redaction_stamps.is_none());
+    assert!(detached.snapshot.pressure.as_ref().unwrap().files[0].name_token.is_none());
 }

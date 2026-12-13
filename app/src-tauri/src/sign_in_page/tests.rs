@@ -1,5 +1,6 @@
 use super::*;
-use culprit_core::ErrorCode;
+use culprit_model::error::ErrorCode;
+use culprit_model::message;
 
 fn prompt(url: &str) -> Mutex<Option<DeviceCodePrompt>> {
     Mutex::new(Some(DeviceCodePrompt {
@@ -54,10 +55,10 @@ fn only_an_existing_allowed_pending_page_can_reach_one_direct_launcher_call() {
     ] {
         let error = open_with(&prompt(url), |_| panic!("refused URI launched a process")).unwrap_err();
         assert_eq!(error.code, ErrorCode::NotFound);
-        assert_eq!(error.message_source().render(), culprit_core::t!("ui.sign_in_dialog.no_pending"));
+        assert_eq!(error.message_source().render(), culprit_model::t!("ui.sign_in_dialog.no_pending"));
         assert!(!error.message.contains(url));
     }
-    let error = culprit_core::i18n::scope("en", || {
+    let error = culprit_model::i18n::scope("en", || {
         open_with(&Mutex::new(None), |_| panic!("no pending page launched a process")).unwrap_err()
     });
     assert_eq!(error.message, "No sign-in is waiting");
@@ -65,7 +66,7 @@ fn only_an_existing_allowed_pending_page_can_reach_one_direct_launcher_call() {
 
 #[test]
 fn launcher_spawn_failure_keeps_existing_english_and_does_not_consume_the_pending_prompt() {
-    culprit_core::i18n::scope("en", || {
+    culprit_model::i18n::scope("en", || {
         let prompt = prompt("https://microsoft.com/devicelogin");
         let error =
             open_with(&prompt, |_| Err(io::Error::new(io::ErrorKind::NotFound, "opener unavailable"))).unwrap_err();
@@ -79,16 +80,16 @@ fn launcher_spawn_failure_keeps_existing_english_and_does_not_consume_the_pendin
 #[test]
 fn a_failed_native_exit_is_not_success_and_keeps_the_original_status_without_returning_the_uri() {
     let url = "https://microsoft.com/devicelogin?private-route-canary";
-    let error = culprit_core::i18n::scope("en", || open_with(&prompt(url), |_| Ok(status(7))).unwrap_err());
+    let error = culprit_model::i18n::scope("en", || open_with(&prompt(url), |_| Ok(status(7))).unwrap_err());
     assert_eq!(error.code, ErrorCode::Internal);
     assert_eq!(error.message, "Could not open the browser (exit code 7).");
     let json = serde_json::to_string(&error).unwrap();
     assert!(!json.contains("private-route-canary") && !json.contains("private-device-code"));
     for language in ["es", "fr", "de"] {
-        culprit_core::i18n::scope(language, || {
+        culprit_model::i18n::scope(language, || {
             assert_eq!(
                 error.message_source().render(),
-                culprit_core::t!("ui.sign_in_dialog.browser_exit", code = culprit_core::format::digits("7".into()))
+                culprit_model::t!("ui.sign_in_dialog.browser_exit", code = culprit_model::format::digits("7".into()))
             );
             assert_ne!(error.message_source().render(), error.message);
         });
@@ -99,14 +100,14 @@ fn a_failed_native_exit_is_not_success_and_keeps_the_original_status_without_ret
 #[test]
 fn a_launcher_terminated_by_signal_cannot_report_success_or_an_invented_exit_code() {
     use std::os::unix::process::ExitStatusExt;
-    let error = culprit_core::i18n::scope("en", || opened(Ok(ExitStatus::from_raw(9))).unwrap_err());
+    let error = culprit_model::i18n::scope("en", || opened(Ok(ExitStatus::from_raw(9))).unwrap_err());
     assert_eq!(error.code, ErrorCode::Internal);
     assert_eq!(error.message, "Could not open the browser because the opener stopped without an exit code.");
 }
 
 #[test]
 fn nearby_desktop_errors_keep_existing_english_bytes_when_the_words_move_to_catalogs() {
-    culprit_core::i18n::scope("en", || {
+    culprit_model::i18n::scope("en", || {
         for (message, expected) in [
             (message!("engine.brief.no_finding", id = "finding-7"), "No finding finding-7"),
             (message!("engine.no_saved_report", name = "sample"), "No saved report for 'sample'"),

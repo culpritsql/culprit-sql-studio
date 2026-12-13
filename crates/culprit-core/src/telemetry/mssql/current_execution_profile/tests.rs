@@ -1,11 +1,12 @@
-use super::{
-    CurrentExecutionProfileEvidence, ExecutionTaskContext, MAX_EXECUTION_PROFILE_ROWS,
-    MssqlCurrentExecutionProfilePoint, MssqlExecutionOperators, MssqlExecutionOperatorsUnavailable,
-    MssqlExecutionProfiles, MssqlOperatorThreadCounters, MssqlOperatorThreadProfile, MssqlSelectedWorkerPoint,
-    NativeIdentity,
-};
+use super::{MssqlCurrentExecutionProfilePoint, NativeIdentity};
 use crate::telemetry::current_request_work::tests as work;
-use crate::telemetry::{FocusedRequestBinding, FocusedRequestMembership, MssqlWorkerBinding, MssqlWorkerTask};
+use culprit_model::identity::{FocusedRequestBinding, FocusedRequestMembership};
+use culprit_mssql::request_work::execution_profile::{
+    CurrentExecutionProfileEvidence, ExecutionTaskContext, MAX_EXECUTION_PROFILE_ROWS, MssqlExecutionOperators,
+    MssqlExecutionOperatorsUnavailable, MssqlExecutionProfiles, MssqlOperatorThreadCounters,
+    MssqlOperatorThreadProfile, MssqlSelectedWorkerPoint,
+};
+use culprit_mssql::request_work::workers::{MssqlWorkerBinding, MssqlWorkerTask};
 use culprit_protocol::{CollectionTarget, SourcePartition};
 
 pub(in crate::telemetry) fn point() -> MssqlCurrentExecutionProfilePoint {
@@ -159,7 +160,7 @@ fn role_native_owner_profile_bounds_duplicate_threads_and_row_caps_remain_author
         match defect {
             "owner" => {
                 let CollectionTarget::Database(target) = &mut point.context.target else { panic!() };
-                target.engine = crate::engine_ids::POSTGRES;
+                target.engine = culprit_portable_roster::engine_ids::POSTGRES;
             }
             "role" => point.context.database_writable = None,
             "member" => {

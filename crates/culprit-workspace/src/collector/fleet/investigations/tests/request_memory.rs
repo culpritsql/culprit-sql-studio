@@ -1,15 +1,31 @@
 //! Real sealed-outbox/runtime ownership with synthetic native facts; these receipts do not qualify production cost.
+
+use culprit_mssql::request_work::memory::ExecutionGrantState;
+
+use culprit_mssql_portable::capture::MssqlDataset;
+
+use culprit_mssql_portable::reports::admission::GrantStatementRelationship;
+
 use super::{
     runtime::Runtime,
     support::{Frame, Harness},
 };
+use crate::capture_fixtures::observations::request_memory_evidence;
 use crate::collector::diagnostics::analyze_pending;
 use crate::collector::fleet::journal::FocusedStage;
 use crate::collector::fleet::scheduler::Outcome;
 use crate::collector::outbox::DiagnosticInputState;
 use crate::collector::outbox::Outbox;
-use culprit_core::evidence::test_support::request_memory_evidence;
 use culprit_core::telemetry::*;
+use culprit_model::{
+    coverage::StateSourceCoverage,
+    identity::NativeIdentity,
+    plan::{DefinitionPayload, PayloadUnavailable},
+    time::SourceContinuity,
+};
+use culprit_protocol::{
+    ActivityBlockingStatus, ActivityWaitClass, CollectionStatus, DiagnosticAnalysisStatus, DiagnosticLifecycle,
+};
 use culprit_read::cancellation::CollectionCancellation;
 use std::sync::atomic::Ordering;
 
@@ -91,12 +107,12 @@ async fn fixture() -> Harness {
     wait.identified_resources.clear();
     wait.owners.clear();
     fixture.backend.recipe.selector = RecipeSelector::Focused(FocusedRecipeKind::Mssql(
-        culprit_core::telemetry::MssqlFocusedRecipeKind::RequestMemory,
+        culprit_mssql_portable::capture::MssqlFocusedRecipeKind::RequestMemory,
     ));
     fixture.backend.recipe.id = "synthetic.focused-request-memory".into();
     let RecipeAdmission::Measured(receipt) = &mut fixture.backend.recipe.admission else { panic!() };
     receipt.selector = RecipeSelector::Focused(FocusedRecipeKind::Mssql(
-        culprit_core::telemetry::MssqlFocusedRecipeKind::RequestMemory,
+        culprit_mssql_portable::capture::MssqlFocusedRecipeKind::RequestMemory,
     ));
     receipt.recipe_id = fixture.backend.recipe.id.clone();
     receipt.scope = DiagnosticScope::from_source(&activity.source).unwrap().into();
@@ -113,7 +129,7 @@ async fn an_admitted_memory_question_is_captured_consumed_and_replayed_without_r
     assert_eq!(
         intent.focus.selector(),
         RecipeSelector::Focused(FocusedRecipeKind::Mssql(
-            culprit_core::telemetry::MssqlFocusedRecipeKind::RequestMemory
+            culprit_mssql_portable::capture::MssqlFocusedRecipeKind::RequestMemory
         ))
     );
     let key = intent.key().unwrap();

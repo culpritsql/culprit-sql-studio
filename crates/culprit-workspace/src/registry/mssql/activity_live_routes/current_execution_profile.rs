@@ -1,11 +1,38 @@
 //! Composed SQL Server current-execution-profile tests routed through `MssqlBinding`.
+
+use culprit_mssql::request_work::{
+    MssqlCurrentPlanUnavailable,
+    execution_profile::{
+        CurrentExecutionProfileEvidence, ExecutionTaskContext, MssqlExecutionOperators, MssqlExecutionProfiles,
+        MssqlExecutionProfilesUnavailable, MssqlParallelExchangeWait, execution_relational_inputs_match,
+    },
+    original::MssqlCurrentRequestPlan,
+};
+
+use culprit_mssql_portable::capture::MssqlQuestion;
+
 use super::{current_request_work as current, *};
 use culprit_core::{
-    Error, ErrorCode, NodeKind, Observation, ObservationBody, Result, SourceState,
+    Observation, ObservationBody,
     facts::{EngineFact, MssqlFact},
-    plan_facts::{RelationalInputKind, RelationalInputProvenance},
+};
+use culprit_model::{
+    CaptureIdentity, CaptureRevision, coverage::StateSourceCoverage, error_detail::CollectionStop,
+    identity::FocusedRequestMembership, plan::digest, workload::StatementOrigin,
+};
+use culprit_model::{
+    coverage::SourceState,
+    error::{Error, ErrorCode, Result},
+    plan::{
+        NodeKind,
+        facts::{RelationalInputKind, RelationalInputProvenance},
+    },
 };
 use culprit_mssql_provider::capture_budgets;
+use culprit_protocol::{
+    ActivityCondition, CollectionBudget, CollectionSubject, DiagnosticEvidenceRef, NativeReadContext, SourcePartition,
+    SourceShutdown, TelemetryStream, collector_fleet::ActivityPolicy,
+};
 
 const SELECTED_SQL: &str = "SELECT id FROM dbo.items WHERE secret='private-profile-literal'";
 const XML: &str = r#"<ShowPlanXML><BatchSequence><Batch><Statements><StmtSimple StatementText="SELECT id FROM dbo.items WHERE secret='private-profile-literal'" QueryHash="0x0123456789ABCDEF" QueryPlanHash="0x0123456789ABCDEF"><QueryPlan><RelOp NodeId="0" PhysicalOp="Table Scan" LogicalOp="Table Scan" Parallel="true" EstimateRows="100" EstimatedTotalSubtreeCost="1"><RunTimeInformation><RunTimeCountersPerThread Thread="0" ActualRows="999" ActualExecutions="1" ActualCPUms="987" /></RunTimeInformation><TableScan><Object Database="[shop]" Schema="[dbo]" Table="[items]"/><Predicate><ScalarOperator ScalarString="[secret]='private-profile-literal'"/></Predicate></TableScan></RelOp></QueryPlan></StmtSimple></Statements></Batch></BatchSequence></ShowPlanXML>"#;
@@ -785,7 +812,7 @@ async fn bound_ordinary_current_work_never_requests_module_columns_or_profile_ve
 
 #[test]
 fn bound_execution_profile_output_stays_bounded() {
-    assert!(std::mem::size_of::<culprit_core::Result<Box<MssqlCurrentExecutionProfilePoint>>>() <= 4096);
+    assert!(std::mem::size_of::<culprit_model::error::Result<Box<MssqlCurrentExecutionProfilePoint>>>() <= 4096);
 }
 
 async fn source_focus_result(origin: StatementOrigin, defect: Option<&str>) -> Result<Option<SourceReadFocus>> {
@@ -1014,7 +1041,10 @@ async fn unknown_original_role_scope_and_foreign_question_refuse_before_any_nati
             _ => focus.question = SourceReadQuestion::Mssql(MssqlQuestion::RelationalInputContext),
         };
         let (driver, trace) = scripted::provider("fixture.invalid", 1433, Some(1), vec![]).unwrap();
-        assert!(MssqlBinding(driver).telemetry_source(&request).is_err(), "{defect}");
+        assert!(
+            MssqlBinding(driver).telemetry_source(culprit_core::TelemetryRequest::Ordinary(&request)).is_err(),
+            "{defect}"
+        );
         assert!(trace.calls().is_empty());
         assert_eq!(trace.close_count(), 0);
     }

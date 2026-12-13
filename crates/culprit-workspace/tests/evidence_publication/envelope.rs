@@ -1,14 +1,13 @@
+use crate::capture_fixtures::fixture;
 use culprit_core::evidence::NativePublication;
-use culprit_core::evidence::test_support::fixture;
 use culprit_core::evidence::{Envelope, capture_context};
-use culprit_core::telemetry::{
-    CollectionDescription, CollectionTarget, ExportedRecord, SharedResourceIdentity, SharedResourceKind,
-    TelemetryRecord,
-};
+use culprit_core::telemetry::{CollectionDescription, ExportedRecord, TelemetryRecord};
 use culprit_evidence::analytical::envelope::COMMON;
 use culprit_evidence::analytical::schema::LogicalSchema;
 use culprit_model::NativeIdentity;
 use culprit_model::Result;
+use culprit_model::identity::{SharedResourceIdentity, SharedResourceKind};
+use culprit_protocol::CollectionTarget;
 use serde_json::Value;
 
 #[test]
@@ -21,7 +20,7 @@ fn shared_capture_context_keeps_resource_identity_and_kind_without_exporting_pri
     ] {
         let (mut manifest, _) = fixture();
         manifest.source.target = CollectionTarget::Shared(SharedResourceIdentity {
-            engine: culprit_core::engine_ids::POSTGRES,
+            engine: culprit_portable_roster::engine_ids::POSTGRES,
             kind,
             namespace: NativeIdentity::new("private-namespace-canary"),
             native: NativeIdentity::new("private-resource-canary"),
@@ -132,12 +131,12 @@ fn a_valid_receipt_cannot_bind_a_foreign_database_or_a_forged_native_record_id()
 #[test]
 fn suspect_page_envelope_uses_original_current_clock_scope_without_private_history_or_native_proof() {
     let roster = culprit_portable_roster::builtin_roster();
-    use culprit_core::evidence::test_support;
-    use culprit_core::evidence::test_support::Recovery;
-    use culprit_core::evidence::test_support::SuspectPageHistoryCase;
+
+    use crate::capture_fixtures::Recovery;
+    use crate::capture_fixtures::suspect_pages::SuspectPageHistoryCase;
     let (template, _) = fixture();
     for case in SuspectPageHistoryCase::ALL {
-        let (source, rows) = test_support::suspect_page_history_evidence(case);
+        let (source, rows) = crate::capture_fixtures::suspect_pages::suspect_page_history_evidence(case);
         let recovery = Recovery::capture(
             template.contract.destination(),
             template.contract.schema_digest(),
@@ -171,12 +170,14 @@ fn suspect_page_envelope_uses_original_current_clock_scope_without_private_histo
 #[test]
 fn a_changed_original_history_header_cannot_reuse_the_same_opaque_receipt_or_current_database_label() {
     let roster = culprit_portable_roster::builtin_roster();
-    use culprit_core::evidence::test_support;
-    use culprit_core::evidence::test_support::Recovery;
-    use culprit_core::evidence::test_support::SuspectPageHistoryCase;
-    use culprit_core::telemetry::{SourceObservation, SourcePartition};
+
+    use crate::capture_fixtures::Recovery;
+    use crate::capture_fixtures::suspect_pages::SuspectPageHistoryCase;
+    use culprit_core::telemetry::SourceObservation;
+    use culprit_protocol::SourcePartition;
     let (template, _) = fixture();
-    let (source, rows) = test_support::suspect_page_history_evidence(SuspectPageHistoryCase::Active);
+    let (source, rows) =
+        crate::capture_fixtures::suspect_pages::suspect_page_history_evidence(SuspectPageHistoryCase::Active);
     let recovery = Recovery::capture(
         template.contract.destination(),
         template.contract.schema_digest(),
@@ -229,7 +230,10 @@ fn a_changed_original_history_header_cannot_reuse_the_same_opaque_receipt_or_cur
 
 #[test]
 fn warehouse_dataset_dimension_keeps_portable_names_and_qualifies_each_native_owner() {
-    use culprit_core::telemetry::{MssqlDataset, MysqlDataset, PostgresDataset, SnapshotDataset};
+    use culprit_core::telemetry::SnapshotDataset;
+    use culprit_mssql_portable::capture::MssqlDataset;
+    use culprit_mysql_knowledge::capture_dataset::MysqlCaptureDataset as MysqlDataset;
+    use culprit_postgres_portable::capture::PostgresDataset;
     for (dataset, expected) in [
         (SnapshotDataset::Settings, "settings"),
         (SnapshotDataset::Mssql(MssqlDataset::SuspectPages), "mssql.suspect-pages"),

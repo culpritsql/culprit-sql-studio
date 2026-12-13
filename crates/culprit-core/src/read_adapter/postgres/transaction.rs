@@ -1,6 +1,14 @@
 //! Bind the original transaction and cache participants to their authenticated local source question.
-use crate::{Result, read_adapter::FrozenObservation, telemetry::*};
+
+use culprit_postgres_knowledge::transaction_metadata::POSTGRES_TRANSACTION_METADATA_SOURCE;
+
+use culprit_postgres_portable::capture::{PostgresDataset, PostgresQuestion};
+
+use crate::{read_adapter::FrozenObservation, telemetry::*};
+use culprit_model::error::Result;
+use culprit_model::{coverage::StateSourceCoverage, error_detail::CollectionStop, time::SourceContinuity};
 use culprit_postgres_knowledge::transaction_metadata::TransactionRead;
+use culprit_protocol::SourcePartition;
 pub fn bind_postgres_transaction(read: TransactionRead, request: &CollectionRequest) -> Result<FrozenObservation> {
     let CollectionSelection::SourceRead { focus, .. } = &request.selection else {
         return Err(CollectionStop::InvalidPage.error());

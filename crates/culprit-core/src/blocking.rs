@@ -6,8 +6,8 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use crate::model::Session;
-use crate::{format, t};
+use culprit_model::{format, t};
+use culprit_protocol::Session;
 mod activity;
 mod metadata_queue;
 mod native_lock;
@@ -15,32 +15,21 @@ mod native_output;
 mod output_retention;
 pub use activity::analyze_activity_in;
 pub use metadata_queue::{
-    MetadataQueueAffected, MetadataQueueCandidate, MetadataQueueCandidateActor, MetadataQueueCascade,
-    MetadataQueueEvidence, MetadataQueueHolder, MetadataQueueIssue, MetadataQueueResource, MetadataQueueStatus,
-    metadata_queue,
+    MetadataQueueCandidate, MetadataQueueCascade, MetadataQueueEvidence, MetadataQueueResource, metadata_queue,
 };
-pub use native_lock::{
-    MAX_NATIVE_RELATION_LOCK_MODES, MssqlBlockingSessionPoint, MssqlLockTransaction, MssqlObjectLockAvailability,
-    MssqlObjectLockBlocker, MssqlObjectLockMode, MssqlObjectLockPoint, MssqlObjectLockResource,
-    MssqlObjectLockWaitEdge, MysqlMetadataLockAvailability, MysqlMetadataLockOrigin, MysqlMetadataLockPoint,
-    MysqlMetadataLockResource, MysqlMetadataLockTicket, MysqlMetadataTransactionEvent, NativeLockEvidence,
-    NativeRelationLockEdge, PostgresRelationLockMode, PostgresRelationLockTag,
-};
-pub use native_output::NativeBlockingOwnerContext;
+pub use native_lock::NativeLockEvidence;
 pub use output_retention::{
-    OutputBlockingCase, OutputBlockingDependency, OutputBlockingEvidence, OutputBlockingIssue, OutputBlockingStatus,
-    output_blocking, output_blocking_in,
+    OutputBlockingCase, OutputBlockingDependency, OutputBlockingEvidence, output_blocking, output_blocking_in,
 };
 
 pub type LockWait = culprit_protocol::activity::LockWait<NativeLockEvidence>;
 
-// bridge(core-cut): removed by the Core re-export sweep
-pub use culprit_protocol::blocking::HeadKind;
+use culprit_protocol::blocking::HeadKind;
 
 /// One blocked session (or the head) and who waits behind it.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub struct BlockNode {
     /// Stable graph identity for algorithms and consumer keys. `session` is display data and is not unique across
     /// unresolved/known generations or session/transaction owner roles in one retained frame.
@@ -49,7 +38,7 @@ pub struct BlockNode {
     /// Native session/transaction relationship when this graph comes from a typed retained Activity frame.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
-    pub owner: Option<crate::telemetry::ActivityWaitOwner>,
+    pub owner: Option<culprit_protocol::ActivityWaitOwner>,
     /// The captured session context qualified for this node. Hidden, repeated or known-unqualified identities
     /// retain their topology without borrowing SQL, client details or action eligibility from an independent row.
     pub context: Option<Session>,
@@ -63,7 +52,7 @@ pub struct BlockNode {
 /// Everyone waiting, directly or through others, on one head blocker.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub struct BlockingChain {
     pub head: String,
     pub head_kind: HeadKind,
@@ -87,7 +76,7 @@ pub struct BlockingChain {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub struct Blocking {
     /// Biggest chain first.
     pub chains: Vec<BlockingChain>,
@@ -148,7 +137,7 @@ impl From<culprit_protocol::blocking::BlockingGraph<NativeLockEvidence>> for Blo
 }
 
 pub fn analyze_in(
-    profile: &crate::Profile,
+    profile: &culprit_model::Profile,
     sessions: &[Session],
     locks: &[LockWait],
     unqualified_owner_ids: &[String],
@@ -157,7 +146,7 @@ pub fn analyze_in(
 }
 
 fn graph_in<'a>(
-    profile: &crate::Profile,
+    profile: &culprit_model::Profile,
     children: &BTreeMap<&'a str, BTreeSet<&'a str>>,
     contexts: &HashMap<&str, &Session>,
     lock_of: &HashMap<&str, &LockWait>,
@@ -166,22 +155,31 @@ fn graph_in<'a>(
 }
 
 /// Plain-language lock description classified by the owning engine profile.
-pub fn lock_kind_in(profile: &crate::Profile, wait_type: Option<&str>, lock: Option<&LockWait>) -> Option<String> {
+pub fn lock_kind_in(
+    profile: &culprit_model::Profile,
+    wait_type: Option<&str>,
+    lock: Option<&LockWait>,
+) -> Option<String> {
     culprit_protocol::blocking::lock_kind_in(profile, wait_type, lock)
 }
 
 /// Plain-language lock phrase combining the classified lock kind with the locked object, when known.
-pub fn lock_phrase_in(profile: &crate::Profile, wait_type: Option<&str>, lock: Option<&LockWait>) -> Option<String> {
+pub fn lock_phrase_in(
+    profile: &culprit_model::Profile,
+    wait_type: Option<&str>,
+    lock: Option<&LockWait>,
+) -> Option<String> {
     culprit_protocol::blocking::lock_phrase_in(profile, wait_type, lock)
 }
 
-fn chain_in(profile: &crate::Profile, head: &str, tree: BlockNode) -> BlockingChain {
+fn chain_in(profile: &culprit_model::Profile, head: &str, tree: BlockNode) -> BlockingChain {
     culprit_protocol::blocking::build_chain_in(profile, head, tree.into()).into()
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{HeadKind, LockWait, Session, analyze_in};
+    use super::{LockWait, Session, analyze_in};
+    use culprit_protocol::blocking::HeadKind;
 
     fn session(id: &str, state: &str, blocked_by: Option<&str>) -> Session {
         Session {
@@ -234,9 +232,11 @@ mod tests {
         let mut expected = [0, 1, 1, 2, 3, 4].into_iter().map(|index| answers[index]);
         for owner in culprit_portable_roster::builtin_roster().engines() {
             let id = owner.id();
-            let (sessions, locks) = if id == crate::engine_ids::MSSQL {
+            let (sessions, locks) = if id == culprit_portable_roster::engine_ids::MSSQL {
                 ([session("41", "idle in transaction", None), session("42", "suspended", Some("41"))], [lock("42")])
-            } else if id == crate::engine_ids::POSTGRES || id == crate::engine_ids::YUGABYTE {
+            } else if id == culprit_portable_roster::engine_ids::POSTGRES
+                || id == culprit_portable_roster::engine_ids::YUGABYTE
+            {
                 let mut waiter = session("42", "active", Some("41"));
                 waiter.wait = Some("Lock: transactionid".into());
                 let row_lock = LockWait {
@@ -248,7 +248,7 @@ mod tests {
                     native: None,
                 };
                 ([session("41", "idle in transaction", None), waiter], [row_lock])
-            } else if id == crate::engine_ids::MYSQL {
+            } else if id == culprit_portable_roster::engine_ids::MYSQL {
                 let mut waiter = session("42", "active", Some("41"));
                 waiter.wait = Some("updating".into());
                 let row_lock = LockWait {
@@ -288,7 +288,7 @@ mod tests {
         head.sql = Some("select sleep(40)".into());
         let waiter = session("115", "suspended", Some("114"));
         let b = crate::blocking::analyze_in(
-            crate::test_support::engine(&roster, &crate::engine_ids::MYSQL).spec(),
+            crate::test_support::engine(&roster, &culprit_portable_roster::engine_ids::MYSQL).spec(),
             &[head.clone(), waiter.clone()],
             &[lock("115")],
             &[],
@@ -299,7 +299,7 @@ mod tests {
         head.command = Some("UPDATE".into());
         head.sql = None;
         let b = crate::blocking::analyze_in(
-            crate::test_support::engine(&roster, &crate::engine_ids::MSSQL).spec(),
+            crate::test_support::engine(&roster, &culprit_portable_roster::engine_ids::MSSQL).spec(),
             &[head, waiter],
             &[lock("115")],
             &[],
@@ -310,10 +310,10 @@ mod tests {
 
     #[test]
     fn nobody_waiting_is_no_blocking() {
-        let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MSSQL]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
         assert!(
             crate::blocking::analyze_in(
-                crate::test_support::engine(&roster, &crate::engine_ids::MSSQL).spec(),
+                crate::test_support::engine(&roster, &culprit_portable_roster::engine_ids::MSSQL).spec(),
                 &[session("51", "running", None)],
                 &[],
                 &[]
@@ -324,7 +324,7 @@ mod tests {
 
     #[test]
     fn an_idle_head_with_a_tree_of_waiters() {
-        let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MSSQL]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
         let sessions = [
             session("57", "sleeping", None),
             session("61", "suspended", Some("57")),
@@ -333,7 +333,7 @@ mod tests {
             session("80", "running", None),
         ];
         let b = crate::blocking::analyze_in(
-            crate::test_support::engine(&roster, &crate::engine_ids::MSSQL).spec(),
+            crate::test_support::engine(&roster, &culprit_portable_roster::engine_ids::MSSQL).spec(),
             &sessions,
             &[lock("61"), lock("70")],
             &[],
@@ -353,9 +353,9 @@ mod tests {
 
     #[test]
     fn a_blocker_this_login_cannot_see() {
-        let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::POSTGRES]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::POSTGRES]).unwrap();
         let b = crate::blocking::analyze_in(
-            crate::test_support::engine(&roster, &crate::engine_ids::POSTGRES).spec(),
+            crate::test_support::engine(&roster, &culprit_portable_roster::engine_ids::POSTGRES).spec(),
             &[session("61", "active", Some("99"))],
             &[],
             &[],
@@ -368,9 +368,9 @@ mod tests {
 
     #[test]
     fn a_cycle_still_gets_a_head() {
-        let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MSSQL]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
         let b = crate::blocking::analyze_in(
-            crate::test_support::engine(&roster, &crate::engine_ids::MSSQL).spec(),
+            crate::test_support::engine(&roster, &culprit_portable_roster::engine_ids::MSSQL).spec(),
             &[session("61", "suspended", Some("62")), session("62", "suspended", Some("61"))],
             &[],
             &[],
@@ -382,8 +382,9 @@ mod tests {
 
     #[test]
     fn an_unqualified_owner_who_is_also_waiting_keeps_every_topology_edge() {
-        let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::POSTGRES]).unwrap();
-        let postgres_profile = crate::test_support::engine(&roster, &crate::engine_ids::POSTGRES).spec();
+        let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::POSTGRES]).unwrap();
+        let postgres_profile =
+            crate::test_support::engine(&roster, &culprit_portable_roster::engine_ids::POSTGRES).spec();
         let mut intermediate = session("20", "active", Some("30"));
         intermediate.command = Some("DELETE".into());
         intermediate.sql = Some("DELETE FROM private_old_request".into());
@@ -419,8 +420,9 @@ mod tests {
 
     #[test]
     fn an_unqualified_cycle_head_keeps_topology_but_cannot_supply_old_sql_or_timing_context() {
-        let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::POSTGRES]).unwrap();
-        let postgres_profile = crate::test_support::engine(&roster, &crate::engine_ids::POSTGRES).spec();
+        let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::POSTGRES]).unwrap();
+        let postgres_profile =
+            crate::test_support::engine(&roster, &culprit_portable_roster::engine_ids::POSTGRES).spec();
         let mut old = session("10", "active", Some("20"));
         old.command = Some("DELETE".into());
         old.sql = Some("DELETE FROM private_old_request".into());
@@ -443,7 +445,7 @@ mod tests {
 
     #[test]
     fn qualified_nodes_carry_the_exact_original_session_without_a_later_lookup() {
-        let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::POSTGRES]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::POSTGRES]).unwrap();
         let mut head = session("20", "active", None);
         head.sql = Some("SELECT qualified_original".into());
         head.application = Some("qualified-program".into());
@@ -451,7 +453,7 @@ mod tests {
         let waiter = session("10", "active", Some("20"));
         let mut sessions = [head.clone(), waiter.clone()];
         let blocking = crate::blocking::analyze_in(
-            crate::test_support::engine(&roster, &crate::engine_ids::POSTGRES).spec(),
+            crate::test_support::engine(&roster, &culprit_portable_roster::engine_ids::POSTGRES).spec(),
             &sessions,
             &[lock("10")],
             &[],
@@ -467,7 +469,7 @@ mod tests {
 
     #[test]
     fn repeated_session_ids_never_choose_a_context_or_double_count_a_waiter() {
-        let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::POSTGRES]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::POSTGRES]).unwrap();
         let mut head = session("20", "active", None);
         head.sql = Some("SELECT first_request".into());
         let mut replacement = head.clone();
@@ -476,7 +478,7 @@ mod tests {
         for repeated in [head.clone(), replacement] {
             let sessions = [head.clone(), repeated, waiter.clone(), waiter.clone()];
             let blocking = crate::blocking::analyze_in(
-                crate::test_support::engine(&roster, &crate::engine_ids::POSTGRES).spec(),
+                crate::test_support::engine(&roster, &culprit_portable_roster::engine_ids::POSTGRES).spec(),
                 &sessions,
                 &[],
                 &[],
@@ -494,7 +496,7 @@ mod tests {
 
     #[test]
     fn conflicting_parent_rows_preserve_each_edge_without_counting_one_waiter_twice() {
-        let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::POSTGRES]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::POSTGRES]).unwrap();
         let sessions = [
             session("30", "active", None),
             session("10", "active", Some("30")),
@@ -502,7 +504,7 @@ mod tests {
             session("20", "active", Some("30")),
         ];
         let blocking = crate::blocking::analyze_in(
-            crate::test_support::engine(&roster, &crate::engine_ids::POSTGRES).spec(),
+            crate::test_support::engine(&roster, &culprit_portable_roster::engine_ids::POSTGRES).spec(),
             &sessions,
             &[],
             &[],
@@ -522,7 +524,7 @@ mod tests {
 
     #[test]
     fn a_repeated_waiter_under_separate_heads_is_counted_once_across_chains() {
-        let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::POSTGRES]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::POSTGRES]).unwrap();
         let sessions = [
             session("30", "active", None),
             session("40", "active", None),
@@ -530,7 +532,7 @@ mod tests {
             session("20", "active", Some("40")),
         ];
         let blocking = crate::blocking::analyze_in(
-            crate::test_support::engine(&roster, &crate::engine_ids::POSTGRES).spec(),
+            crate::test_support::engine(&roster, &culprit_portable_roster::engine_ids::POSTGRES).spec(),
             &sessions,
             &[],
             &[],
@@ -576,7 +578,7 @@ mod tests {
         };
 
         // SQL Server: sleeping, idle in transaction, running, dormant; LCK_M_S (RCSI), LCK_M_X, PAGELATCH.
-        let mssql = crate::test_support::engine(&roster, &crate::engine_ids::MSSQL).spec();
+        let mssql = crate::test_support::engine(&roster, &culprit_portable_roster::engine_ids::MSSQL).spec();
         for state in ["sleeping", "idle in transaction", "running", "dormant"] {
             for (elapsed, waiters, wait) in
                 [(Some(48_000.0), 1, "LCK_M_S"), (None, 2, "LCK_M_X"), (None, 1, "PAGELATCH")]
@@ -603,7 +605,7 @@ mod tests {
         out.push(format!("\nmssql unseen\n{}\n{}", c.headline, c.advice));
 
         // PostgreSQL & YugabyteDB: idle in transaction, active, idle (without tx); Lock: transactionid & IO wait.
-        for engine in [crate::engine_ids::POSTGRES, crate::engine_ids::YUGABYTE] {
+        for engine in [culprit_portable_roster::engine_ids::POSTGRES, culprit_portable_roster::engine_ids::YUGABYTE] {
             let spec = crate::test_support::engine(&roster, &engine).spec();
             for (state, has_tx, elapsed, waiters, wait, with_lock) in [
                 ("idle in transaction", true, Some(48_000.0), 1, "Lock: transactionid", true),
@@ -629,7 +631,7 @@ mod tests {
         }
 
         // MySQL: idle in transaction, active, sleep (without tx); lock wait from performance_schema, not processlist state.
-        let mysql = crate::test_support::engine(&roster, &crate::engine_ids::MYSQL).spec();
+        let mysql = crate::test_support::engine(&roster, &culprit_portable_roster::engine_ids::MYSQL).spec();
         for (state, has_tx, elapsed, waiters, with_lock) in [
             ("idle in transaction", true, Some(48_000.0), 1, true),
             ("active", true, None, 2, true),
@@ -653,7 +655,7 @@ mod tests {
         }
 
         // SQLite: idle in transaction & idle; object-only lock phrase and busy_timeout advice.
-        let sqlite = crate::test_support::engine(&roster, &crate::engine_ids::SQLITE).spec();
+        let sqlite = crate::test_support::engine(&roster, &culprit_portable_roster::engine_ids::SQLITE).spec();
         let mut head = session("57", "idle in transaction", None);
         head.elapsed_ms = Some(48_000.0);
         let mut waiter = session("60", "active", Some("57"));

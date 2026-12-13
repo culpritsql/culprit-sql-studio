@@ -1,5 +1,29 @@
 //! Native commit-stage points and independent original context; none is a current cause or a workload rate.
-use crate::{ReplicationEntry, SourceState, telemetry::*};
+
+#[cfg(test)]
+export_bindings!(
+    CommitPipelineStage,
+    CommitPipelineCounterKind,
+    CommitPipelineCounter,
+    CommitPipelineOriginal,
+    CommitPipelineFact,
+    CommitPipelineIncrease,
+    CommitPipelineProducerActor,
+    CommitPipelineContextBinding,
+    CommitPipelineCoverage,
+    CommitPipelineReport,
+);
+
+use culprit_mssql::resources::{log_rates::ConfiguredLogRateLimits, space::OperationalSpace};
+
+use culprit_check_kit::replication::ReplicationEntry;
+use culprit_model::coverage::SourceState;
+use culprit_model::i18n::ReportText;
+use culprit_model::{
+    ActivityKey, NativeActivityIdentity, coverage::StateSourceCoverage, identity::NativeIdentity,
+    native_counters::NativeCounterSample, resources::FileIoCounters, waits::LogRateGovernanceReason,
+};
+use culprit_protocol::{DiagnosticCaptureRef, DiagnosticEvidenceRef, NativeReadContext};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -12,7 +36,6 @@ pub use interval::{
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
-#[ts(export)]
 pub enum CommitPipelineStage {
     LogBufferSpace,
     LocalLogFlush,
@@ -32,7 +55,6 @@ pub enum CommitPipelineStage {
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
-#[ts(export)]
 pub enum CommitPipelineCounterKind {
     GeneratedBytes,
     LogRecords,
@@ -50,7 +72,6 @@ pub enum CommitPipelineCounterKind {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
-#[ts(export)]
 pub struct CommitPipelineCounter {
     pub kind: CommitPipelineCounterKind,
     /// Exact native value/unit/nature/reset/object/instance/type; no cooked rate or ratio.
@@ -59,7 +80,6 @@ pub struct CommitPipelineCounter {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
-#[ts(export)]
 pub struct CommitPipelineOriginal {
     pub reference: DiagnosticEvidenceRef,
     /// This original's actual acquisition bounds/owner, not a historical query's executor.
@@ -71,7 +91,6 @@ pub struct CommitPipelineOriginal {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
-#[ts(export)]
 pub enum CommitPipelineFact {
     Counters { original: CommitPipelineOriginal, values: Vec<CommitPipelineCounter> },
     FileIo { original: CommitPipelineOriginal, point: Box<FileIoCounters> },
@@ -95,7 +114,6 @@ impl CommitPipelineFact {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
-#[ts(export)]
 pub enum CommitPipelineIncrease {
     TransactionLogBytes {
         session: NativeActivityIdentity,
@@ -111,7 +129,6 @@ pub enum CommitPipelineIncrease {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
-#[ts(export)]
 pub struct CommitPipelineProducerActor {
     pub actor: ActivityKey,
     pub reference: DiagnosticEvidenceRef,
@@ -119,7 +136,6 @@ pub struct CommitPipelineProducerActor {
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
-#[ts(export)]
 pub enum CommitPipelineContextBinding {
     SameNativeOwner,
     SharedNativeOwner,
@@ -128,7 +144,6 @@ pub enum CommitPipelineContextBinding {
 }
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[serde(deny_unknown_fields)]
-#[ts(export)]
 pub struct CommitPipelineCoverage {
     pub original: DiagnosticCaptureRef,
     pub context: Option<NativeReadContext>,
@@ -139,7 +154,6 @@ pub struct CommitPipelineCoverage {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[serde(deny_unknown_fields)]
-#[ts(export)]
 pub struct CommitPipelineReport {
     pub original: DiagnosticEvidenceRef,
     pub context: NativeReadContext,
@@ -159,15 +173,15 @@ pub struct CommitPipelineReport {
     pub increases: Vec<CommitPipelineIncrease>,
     pub intervals: Vec<CommitPipelineInterval>,
     pub interval_gaps: Vec<CommitPipelineIntervalGap>,
-    pub context_summaries: Vec<String>,
+    pub context_summaries: Vec<ReportText>,
     pub examined_rows: u32,
     pub facts_limited: bool,
     pub title: String,
-    pub summary: String,
-    pub mechanism: Option<String>,
-    pub investigation: String,
-    pub verify: String,
-    pub limitations: Vec<String>,
+    pub summary: ReportText,
+    pub mechanism: Option<ReportText>,
+    pub investigation: ReportText,
+    pub verify: ReportText,
+    pub limitations: Vec<ReportText>,
 }
 
 #[cfg(test)]

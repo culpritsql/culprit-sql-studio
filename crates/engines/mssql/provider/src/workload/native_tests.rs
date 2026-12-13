@@ -141,7 +141,7 @@ async fn native_reset_between_summary_and_definitions_preserves_original_failure
             query_id:definition.id.clone(),plan_id:original.plan_id.clone(),reset:false,proof:evidence.clone(),
         };
         let mut reader = Reader::new(native);
-        let result = from_query_store(&mut reader,&SnapshotOptions{window_minutes:60,plans:0,top_queries:100,..Default::default()}).await;
+        let result = from_query_store(&mut reader,&SnapshotOptions { plans:0,top_queries:100,..Default::default() }.with_window_minutes(60).unwrap()).await;
         let production_window = if result.is_ok() {Some(reader.window(60).await.unwrap())} else {None};
         assert_eq!(reader.close().await,SourceShutdown::Quiescent);
         drop(reader);

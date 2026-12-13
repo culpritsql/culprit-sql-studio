@@ -1,0 +1,200 @@
+{
+  "target": {
+    "scope": "database",
+    "identity": {
+      "engine": "clickhouse",
+      "database": "db",
+      "location": {
+        "kind": "server",
+        "host": "fixture.invalid",
+        "port": 8123,
+        "instance": "node-a"
+      },
+      "incarnation": null
+    }
+  },
+  "partition": {
+    "kind": "instance-local",
+    "member": {
+      "engine": "clickhouse",
+      "kind": "node",
+      "namespace": {
+        "id": "mysql-server",
+        "qualifiers": {
+          "server_uuid": "f54a461c-0001-4000-8000-000000000001"
+        }
+      },
+      "native": {
+        "id": "f54a461c-0001-4000-8000-000000000001",
+        "qualifiers": {}
+      }
+    },
+    "epoch": "private-current-work-native-process"
+  },
+  "source": "system.processes",
+  "observation": {
+    "kind": "snapshot",
+    "data": {
+      "snapshot": {
+        "dataset": "current-request-work",
+        "observed_from": "2020-01-01T12:00:01Z",
+        "observed_until": "2020-01-01T12:00:01.800000000Z",
+        "records": 1,
+        "sources": [
+          {
+            "source": "system.processes",
+            "state": "collected",
+            "records": 1,
+            "complete_scope": true,
+            "error_code": null,
+            "stopped": null
+          }
+        ]
+      },
+      "header": {
+        "kind": "focused-request",
+        "data": {
+          "profile": "click-house-process",
+          "result": {
+            "focus": {
+              "parent": {
+                "capture": {
+                  "observation_id": "native-observation-830001",
+                  "revision": {
+                    "outbox_id": "outbox",
+                    "owner_epoch": "1",
+                    "sequence": "830001"
+                  }
+                },
+                "manifest_sha256": "35c53b7986dfb2897e7e2e9cdf56c69a49d2c1bcccaea7c310d60b11b59c9397",
+                "source_scope_id": "56df3a9387623ab759ee6e9f46fa9063b0324f0360537262bf3a77077502c344",
+                "stream": "activity-observations",
+                "native_key": {
+                  "kind": "activity",
+                  "data": {
+                    "session": {
+                      "id": "reader",
+                      "generation": "773b63d48afa0ee327b1af3de20962e6a00853c5e574f36fcb26d7aa4dd7a433"
+                    },
+                    "request": {
+                      "id": "client-query",
+                      "generation": "75000000"
+                    },
+                    "transaction": null
+                  }
+                },
+                "batch_id": "0ae2fe228cb3da3b8ec7eae0e1b0fd74eba02717ebcee3fbb828a22bb7ce1102",
+                "record_id": "c29fb9895c042c4ca1243ce8c178f2a1fbca100e88d3777af76d62dba6138ca5",
+                "payload_sha256": "d15607c89cbceebfd4419cdd7b971179bdaf3158747bc10968f622b0434ed308",
+                "representation_version": 7,
+                "row_ordinal": 0
+              },
+              "target": {
+                "scope": "database",
+                "identity": {
+                  "engine": "clickhouse",
+                  "database": "db",
+                  "location": {
+                    "kind": "server",
+                    "host": "fixture.invalid",
+                    "port": 8123,
+                    "instance": "node-a"
+                  },
+                  "incarnation": null
+                }
+              },
+              "partition": {
+                "kind": "instance-local",
+                "member": {
+                  "engine": "clickhouse",
+                  "kind": "node",
+                  "namespace": {
+                    "id": "mysql-server",
+                    "qualifiers": {
+                      "server_uuid": "f54a461c-0001-4000-8000-000000000001"
+                    }
+                  },
+                  "native": {
+                    "id": "f54a461c-0001-4000-8000-000000000001",
+                    "qualifiers": {}
+                  }
+                },
+                "epoch": "private-current-work-native-process"
+              },
+              "source": "system.processes",
+              "epoch": "private-current-work-native-process",
+              "original_observed_at": "2020-01-01T12:00:00Z",
+              "original": {
+                "blocking_status": "unknown",
+                "waiting_on_lock": null,
+                "key": {
+                  "session": {
+                    "id": "reader",
+                    "generation": "773b63d48afa0ee327b1af3de20962e6a00853c5e574f36fcb26d7aa4dd7a433"
+                  },
+                  "request": {
+                    "id": "client-query",
+                    "generation": "75000000"
+                  },
+                  "transaction": null
+                },
+                "idle": false,
+                "scope": "session-database",
+                "state": "executing",
+                "database": "db",
+                "command": "Query",
+                "last_request_age_ms": null,
+                "open_transactions": null,
+                "elapsed_ms": null,
+                "transaction_age_ms": null,
+                "session_counters": {
+                  "cpu_ms": null,
+                  "logical_reads": null,
+                  "physical_reads": null,
+                  "writes": null
+                },
+                "request_counters": {
+                  "cpu_ms": null,
+                  "logical_reads": null,
+                  "physical_reads": null,
+                  "writes": null
+                },
+                "wait": null,
+                "query_hash": null,
+                "statement_identity": {
+                  "id": "clickhouse-running-query",
+                  "qualifiers": {
+                    "query_id": "client-query",
+                    "user": "reader",
+                    "witness_us": "75000000"
+                  }
+                },
+                "client": {
+                  "application": null,
+                  "user": "private-current-work-login",
+                  "host": "private-current-work-client"
+                },
+                "statement": {
+                  "state": "unavailable",
+                  "reason": "not-collected"
+                }
+              },
+              "statement_identity": {
+                "id": "clickhouse-running-query",
+                "qualifiers": {
+                  "query_id": "client-query",
+                  "user": "reader",
+                  "witness_us": "75000000"
+                }
+              }
+            },
+            "database_writable": null,
+            "binding": "matched",
+            "membership": "observed"
+          }
+        }
+      }
+    }
+  },
+  "continuity": "unverified"
+}

@@ -1,13 +1,21 @@
 use super::*;
 use culprit_evidence::analytical::evidence::*;
 use culprit_evidence::analytical::indexes::ProjectionIndexes;
+use culprit_model::{
+    error_detail::DeliveryProblem,
+    native_counters::CounterUnit,
+    plan::{DefinitionPayload, PayloadUnavailable, digest},
+    runtime_measurement::MeasurementValue,
+};
+use culprit_postgres_knowledge::retention::CleanupHorizon;
+use culprit_protocol::TelemetryStream;
 use std::sync::atomic::Ordering;
 
 #[path = "../evidence/suspect_pages/assertions.rs"]
 mod suspect_pages;
 
-fn mssql_fixture_grammar() -> &'static culprit_core::dialect::GrammarProfile {
-    let id = culprit_core::engine_ids::MSSQL;
+fn mssql_fixture_grammar() -> &'static culprit_model::dialect::grammar::GrammarProfile {
+    let id = culprit_portable_roster::engine_ids::MSSQL;
     culprit_portable_roster::builtin_subset(std::slice::from_ref(&id)).unwrap().require(&id).unwrap().grammar()
 }
 
@@ -19,7 +27,7 @@ async fn typed_evidence_reads_keep_nanoseconds_unknowns_scope_and_native_counter
     let catalog = SchemaCatalog::new().unwrap();
     suspect_pages_readback(&server, &catalog).await;
     let budget = EvidenceReadBudget { page_bytes: 1024 * 1024, max_bytes: 1024 * 1024, ..Default::default() };
-    let (source, mut record) = test_support::pool_history();
+    let (source, mut record) = crate::common::collector::pool_history();
     let TelemetryRecord::ResourceSample(culprit_core::telemetry::ResourceSampleRecord::Portable(sample)) = &mut record
     else {
         panic!()
@@ -52,12 +60,14 @@ async fn typed_evidence_reads_keep_nanoseconds_unknowns_scope_and_native_counter
     assert!(sample.replica_id.is_none());
     assert_eq!(sample.metrics[0].value, Some(0.0));
     assert!(sample.metrics[1].value.is_none());
-    assert_eq!(sample.metrics[3].scope, culprit_core::MeasurementScope::Server);
-    assert!(!sample.metrics[3].describes_subject(&result.source().target));
+    assert_eq!(sample.metrics[3].scope, culprit_model::MeasurementScope::Server);
+    assert!(!sample.metrics[3].describes_subject(result.source().target.measurement_scope()));
 
-    let scenario =
-        Scenario::new(&server, test_support::shared_operational_capture(server.client.destination(), catalog.digest()))
-            .await;
+    let scenario = Scenario::new(
+        &server,
+        crate::common::shared_operational_capture(server.client.destination(), catalog.digest()),
+    )
+    .await;
     scenario.complete().await;
     *scenario.recovery.fault.lock().unwrap() = Fault::Stall;
     let reader = culprit_store_clickhouse::evidence::new(
@@ -83,12 +93,12 @@ async fn typed_evidence_reads_keep_nanoseconds_unknowns_scope_and_native_counter
         match &observation.body {
             culprit_core::ObservationBody::CounterSet(set) => {
                 kinds.insert("counter-set");
-                assert_eq!(set.scope, culprit_core::MeasurementScope::Server);
+                assert_eq!(set.scope, culprit_model::MeasurementScope::Server);
                 assert_eq!(set.counters[0].value, MeasurementValue::Integer("0".into()));
                 assert_eq!(set.counters[1].value, MeasurementValue::Integer("9007199254740993".into()));
                 assert_eq!(
                     set.counters[1].reset,
-                    culprit_core::ResetMarker::At("2020-01-01T01:00:00.000000001Z".into())
+                    culprit_model::time::ResetMarker::At("2020-01-01T01:00:00.000000001Z".into())
                 );
                 assert_eq!(set.properties["native_nulls"], "committed_kb");
                 assert_eq!(set.properties["unavailable_columns"], "target_kb");
@@ -97,11 +107,11 @@ async fn typed_evidence_reads_keep_nanoseconds_unknowns_scope_and_native_counter
                 kinds.insert("counter");
                 assert_eq!(counter.value, MeasurementValue::Integer("0".into()));
                 assert_eq!(counter.unit, CounterUnit::Count);
-                assert_eq!(counter.scope, culprit_core::MeasurementScope::Server);
+                assert_eq!(counter.scope, culprit_model::MeasurementScope::Server);
             }
             culprit_core::ObservationBody::OperationalSpace(space) => {
                 kinds.insert("space");
-                assert_eq!(space.scope, culprit_core::FileScope::Server);
+                assert_eq!(space.scope, culprit_model::resources::FileScope::Server);
                 assert!(space.used_bytes.is_none());
                 assert_eq!(space.total_bytes.as_deref(), Some("1024"));
                 assert_eq!(space.parts[0].bytes.as_deref(), Some("0"));
@@ -112,7 +122,7 @@ async fn typed_evidence_reads_keep_nanoseconds_unknowns_scope_and_native_counter
     }
     assert_eq!(kinds, std::collections::BTreeSet::from(["counter-set", "counter", "space"]));
 
-    let (source, mut records) = test_support::query_evidence();
+    let (source, mut records) = crate::capture_fixtures::queries::query_evidence();
     let TelemetryRecord::QueryRuntime(runtime) = &mut records[2] else { panic!() };
     runtime.first_execution_at = Some("2020-01-01T06:00:00.123456001Z".into());
     let scenario = Scenario::new(
@@ -154,47 +164,56 @@ async fn typed_evidence_reads_keep_nanoseconds_unknowns_scope_and_native_counter
         scenario.range.manifest().range_id,
     ));
     let error = reader.read_capture(&scenario.range, &families, budget, None).await.unwrap_err();
-    assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
+    assert_eq!(error.detail, Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
 
     let sql = DefinitionPayload::sql_with_grammar(
         "SELECT payload FROM dbo.orders WHERE customer_id=9264",
         mssql_fixture_grammar(),
     );
     for (index, (family, (source, records))) in [
-        test_support::request_memory_evidence(sql, true),
-        test_support::request_memory_evidence(
+        crate::capture_fixtures::observations::request_memory_evidence(sql, true),
+        crate::capture_fixtures::observations::request_memory_evidence(
             DefinitionPayload::Unavailable { reason: PayloadUnavailable::Restricted },
             true,
         ),
-        test_support::request_memory_evidence(
+        crate::capture_fixtures::observations::request_memory_evidence(
             DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected },
             false,
         ),
-        test_support::retention_evidence(),
-        test_support::retention_coverage_only_evidence(vec![CleanupHorizon::Data, CleanupHorizon::Catalog]),
-        test_support::retention_coverage_only_evidence(vec![]),
-        test_support::memory_failure_evidence(),
-        test_support::galera_evidence(test_support::GaleraCase::NonPrimary),
-        test_support::galera_evidence(test_support::GaleraCase::Disconnected),
-        test_support::ysql_storage_wait_evidence(),
-        test_support::jobs_evidence(test_support::JobsCase::MaterializationDeadline),
-        test_support::group_replication_evidence(test_support::GroupReplicationCase::MemberError),
-        test_support::group_replication_evidence(test_support::GroupReplicationCase::Unreachable),
+        crate::capture_fixtures::observations::retention_evidence(),
+        crate::capture_fixtures::observations::retention_coverage_only_evidence(vec![
+            CleanupHorizon::Data,
+            CleanupHorizon::Catalog,
+        ]),
+        crate::capture_fixtures::observations::retention_coverage_only_evidence(vec![]),
+        crate::capture_fixtures::observations::memory_failure_evidence(),
+        crate::capture_fixtures::galera::galera_evidence(crate::capture_fixtures::galera::GaleraCase::NonPrimary),
+        crate::capture_fixtures::galera::galera_evidence(crate::capture_fixtures::galera::GaleraCase::Disconnected),
+        crate::capture_fixtures::diagnostic_originals::ysql_storage_wait_evidence(),
+        crate::capture_fixtures::jobs::jobs_evidence(crate::capture_fixtures::jobs::JobsCase::MaterializationDeadline),
+        crate::capture_fixtures::group_replication::group_replication_evidence(
+            crate::capture_fixtures::group_replication::GroupReplicationCase::MemberError,
+        ),
+        crate::capture_fixtures::group_replication::group_replication_evidence(
+            crate::capture_fixtures::group_replication::GroupReplicationCase::Unreachable,
+        ),
     ]
     .into_iter()
-    .chain(test_support::native_failure_evidence_cases())
-    .chain(test_support::request_memory_evidence_cases())
-    .chain(test_support::session_memory_evidence_cases())
-    .chain(test_support::page_wait_evidence_cases())
-    .chain(test_support::task_space_evidence_cases())
-    .chain(test_support::mysql_digest_windows())
-    .chain(test_support::statement_work_evidence_cases())
-    .chain(test_support::runtime_distribution_evidence_cases())
-    .chain(std::iter::once(test_support::clickhouse_archive_capture()))
+    .chain(crate::capture_fixtures::native_failures::native_failure_evidence_cases())
+    .chain(crate::capture_fixtures::request_memory::request_memory_evidence_cases())
+    .chain(crate::capture_fixtures::session_memory::session_memory_evidence_cases())
+    .chain(crate::capture_fixtures::page_waits::page_wait_evidence_cases())
+    .chain(crate::capture_fixtures::task_space::task_space_evidence_cases())
+    .chain(crate::capture_fixtures::mysql_digest::mysql_digest_windows())
+    .chain(crate::capture_fixtures::statement_work::statement_work_evidence_cases())
+    .chain(crate::common::runtime_distributions::runtime_distribution_evidence_cases())
+    .chain(std::iter::once(crate::capture_fixtures::clickhouse::clickhouse_archive_capture()))
     .map(|case| (EvidenceFamily::OperationalSamples, case))
     .chain([(
         EvidenceFamily::ReplicationSamples,
-        test_support::replication_evidence(test_support::ReplicationCase::MySqlPurgedGtids),
+        crate::capture_fixtures::replication::replication_evidence(
+            crate::capture_fixtures::replication::ReplicationCase::MySqlPurgedGtids,
+        ),
     )])
     .enumerate()
     {
@@ -225,7 +244,9 @@ async fn typed_evidence_reads_keep_nanoseconds_unknowns_scope_and_native_counter
             assert!(result.records().iter().any(|record| record.row() == &expected));
         }
     }
-    for (index, (source, records)) in test_support::activity_evidence_cases().into_iter().enumerate() {
+    for (index, (source, records)) in
+        crate::capture_fixtures::activity::activity_evidence_cases().into_iter().enumerate()
+    {
         let scenario = Scenario::new(
             &server,
             Recovery::capture(
@@ -253,11 +274,13 @@ async fn typed_evidence_reads_keep_nanoseconds_unknowns_scope_and_native_counter
             )
             .await
             .unwrap();
-        test_support::assert_activity_capture(&capture, &source, &records);
+        crate::capture_fixtures::activity::assert_activity_capture(&capture, &source, &records);
     }
     let sql = format!("SELECT {}last_column FROM dbo.orders", "column_name,".repeat(200));
-    let (source, records) =
-        test_support::request_memory_evidence(DefinitionPayload::sql_with_grammar(&sql, mssql_fixture_grammar()), true);
+    let (source, records) = crate::capture_fixtures::observations::request_memory_evidence(
+        DefinitionPayload::sql_with_grammar(&sql, mssql_fixture_grammar()),
+        true,
+    );
     let scenario = Scenario::new(
         &server,
         Recovery::capture(server.client.destination(), catalog.digest(), source, records, 110_100),
@@ -322,7 +345,7 @@ async fn suspect_pages_readback(server: &Server, catalog: &SchemaCatalog) {
                 publication.range_id,
             ));
             let error = reader.read_capture(&scenario.range, FAMILY, budget(), None).await.unwrap_err();
-            assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
+            assert_eq!(error.detail, Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
         }
         assert_eq!(scenario.recovery.object_reads.load(Ordering::SeqCst), opens);
     }

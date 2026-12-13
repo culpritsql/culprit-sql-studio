@@ -1,16 +1,28 @@
 //! A native interval, retained samples and event/counter semantics are different contracts.
+#[cfg(test)]
+export_bindings!(SnapshotSelectionFocus, CollectionSelection, SourceObservation, CollectionDescription,);
+
 use crate::telemetry::MetadataLockContextReceipt;
-pub use culprit_protocol::TelemetryRange;
+use culprit_protocol::TelemetryRange;
 
 use super::{
-    ActivityBlockingFocusResult, ActivityFrameEvidence, ActivityRequestFocus, ActivitySnapshotDescription,
-    ActivityWaitFocus, CaptureIdentity, CollectedFile, CollectionStop, CollectionTarget,
-    CollectorConnectionDescription, CurrentRequestWorkProfile, DIAGNOSTICS_SOURCE, DerivedDiagnosisDescription,
-    Deserialize, DiagnosticCaptureRef, DiagnosticFocus, DiagnosticScope, EventHistoryDescription, FileFeedRange,
-    FocusedRecipeKind, FocusedRequestResult, NativeMeasurementKey, NativeReadContext, NativeSettingsContext,
-    ObservationBounds, PagedSnapshotDescription, RecipeSelector, Result, Serialize, SnapshotCompletionHeader,
-    SnapshotDataset, SourceCompletion, SourceContinuity, SourcePartition, SourceReadExecutionScope, SourceReadFocus,
-    SourceReadQuestion, StateSnapshotDescription, StateSourceCoverage, TS, TelemetryStream, same_time, valid_digest,
+    ActivityBlockingFocusResult, ActivityFrameEvidence, ActivityRequestFocus, ActivityWaitFocus,
+    CollectorConnectionDescription, CurrentRequestWorkProfile, DIAGNOSTICS_SOURCE, Deserialize, DiagnosticFocus,
+    DiagnosticScope, FocusedRecipeKind, FocusedRequestResult, NativeSettingsContext, PagedSnapshotDescription,
+    RecipeSelector, Result, Serialize, SnapshotCompletionHeader, SnapshotDataset, SourceCompletion,
+    SourceReadExecutionScope, SourceReadFocus, SourceReadQuestion, StateSnapshotDescription, TS, same_time,
+};
+use culprit_model::{
+    CaptureIdentity,
+    coverage::StateSourceCoverage,
+    error_detail::CollectionStop,
+    runtime_measurement::NativeMeasurementKey,
+    time::{ObservationBounds, SourceContinuity},
+    valid_digest,
+};
+use culprit_protocol::{
+    ActivitySnapshotDescription, CollectedFile, CollectionTarget, DiagnosticCaptureRef, EventHistoryDescription,
+    FileFeedRange, NativeReadContext, SourcePartition, TelemetryStream, derived_diagnosis::DerivedDiagnosisDescription,
 };
 
 mod request_match;
@@ -19,7 +31,6 @@ pub type TelemetryCollection = culprit_protocol::TelemetryCollection<SnapshotDat
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "kind", content = "data", rename_all = "kebab-case")]
-#[ts(export)]
 pub enum SnapshotSelectionFocus {
     Request(Box<ActivityRequestFocus>),
     Wait(Box<ActivityWaitFocus>),
@@ -27,7 +38,6 @@ pub enum SnapshotSelectionFocus {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
-#[ts(export)]
 pub enum CollectionSelection {
     QueryHistory {
         from: String,
@@ -238,12 +248,12 @@ impl CollectionSelection {
     }
 }
 
-pub use culprit_protocol::QueryHistoryDescription;
-pub use culprit_protocol::{SampleHistoryDescription, SampleHistoryHeader};
+use culprit_protocol::QueryHistoryDescription;
+use culprit_protocol::{SampleHistoryDescription, SampleHistoryHeader};
 
 pub type DiagnosticCaptureDescription = culprit_protocol::DiagnosticCaptureDescription<DiagnosticScope>;
 
-pub use culprit_protocol::SourceReadHeader;
+use culprit_protocol::SourceReadHeader;
 pub type FocusedSnapshotHeader =
     culprit_protocol::FocusedSnapshotHeader<CurrentRequestWorkProfile, FocusedRequestResult>;
 pub type SnapshotCaptureHeader =
@@ -253,8 +263,7 @@ pub type ActivityCaptureHeader = culprit_protocol::ActivityCaptureHeader<Activit
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(tag = "kind", content = "data", rename_all = "kebab-case")]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub enum SourceObservation {
     Snapshot {
         snapshot: StateSnapshotDescription,
@@ -734,13 +743,13 @@ impl SourceObservation {
                 if scope.as_ref().is_some_and(|scope| !scope.is_sample_history_scope(header))
                     || (matches!(header, SampleHistoryHeader::BoundedSource { .. }) && scope.is_none())
                 {
-                    return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
+                    return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
                 }
                 TelemetryRange::TimeWindow { from: header.from().to_owned(), until: header.until().to_owned() }
             }
             Self::EventHistory { history, scope } => {
                 if scope.is_some() {
-                    return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
+                    return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
                 }
                 TelemetryRange::TimeWindow { from: history.from.clone(), until: history.until.clone() }
             }
@@ -773,7 +782,7 @@ impl SourceObservation {
                 None => TelemetryRange::Current,
             },
             Self::Snapshot { header: Some(_), scope: Some(_), .. } => {
-                return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
+                return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
             }
             Self::Snapshot { .. } | Self::PagedSnapshot { .. } => TelemetryRange::Current,
         })
@@ -797,14 +806,16 @@ impl SourceObservation {
             || self.bound_sample_header().is_some_and(SampleHistoryHeader::can_advance_history_window)
     }
 
-    pub fn native_coverage_state(&self) -> Result<Option<crate::SourceState>> {
+    pub fn native_coverage_state(&self) -> Result<Option<culprit_model::coverage::SourceState>> {
         match self {
             Self::EventHistory { history, scope: None } if history.unavailable_error.is_some() => {
-                Ok(Some(crate::SourceState::Unavailable))
+                Ok(Some(culprit_model::coverage::SourceState::Unavailable))
             }
-            Self::EventHistory { scope: Some(_), .. } => Err(crate::locate_error!(CollectionStop::InvalidPage.error())),
+            Self::EventHistory { scope: Some(_), .. } => {
+                Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()))
+            }
             Self::SampleHistory { header: SampleHistoryHeader::BoundedSource { .. }, scope: None } => {
-                Err(crate::locate_error!(CollectionStop::InvalidPage.error()))
+                Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()))
             }
             Self::SampleHistory { header, scope: Some(scope) } => scope.sample_coverage_state(header).map(Some),
             _ => self.snapshot().map(StateSnapshotDescription::coverage_state).transpose(),
@@ -960,9 +971,7 @@ impl SourceObservation {
     }
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, culprit_model::EngineOwners)]
 #[engine_owners(owner = Self::admission_owner)]
 pub struct CollectionDescription {
     pub target: CollectionTarget,
@@ -972,7 +981,7 @@ pub struct CollectionDescription {
     pub continuity: SourceContinuity,
 }
 impl CollectionDescription {
-    fn admission_owner(&self) -> Option<crate::EngineId> {
+    fn admission_owner(&self) -> Option<culprit_model::EngineId> {
         Some(self.target.engine())
     }
 
@@ -984,10 +993,10 @@ impl CollectionDescription {
         bind: impl FnOnce(Option<&crate::facts::EngineFact>) -> Result<(culprit_model::SourceId, Scope)>,
     ) -> Result<culprit_protocol::CollectionDescriptionFields<Scope>> {
         let SourceObservation::Snapshot { snapshot, header: None, scope } = &self.observation else {
-            return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
+            return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
         };
         if snapshot.dataset != dataset || matches!(self.target, CollectionTarget::ConfiguredConnection(_)) {
-            return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
+            return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
         }
         let (source, scope) = bind(scope.as_ref())?;
         let description = culprit_protocol::CollectionDescriptionFields {
@@ -1027,7 +1036,7 @@ impl CollectionDescription {
 
     pub fn completed(&self, completion: SourceCompletion) -> Result<Option<Self>> {
         if !self.partition_is_consistent() {
-            return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
+            return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
         }
         match completion {
             SourceCompletion::Changed => Ok(None),
@@ -1039,15 +1048,15 @@ impl CollectionDescription {
             }
             SourceCompletion::QueryHistory(history) => {
                 let SourceObservation::QueryHistory(initial) = &self.observation else {
-                    return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
+                    return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
                 };
                 if !initial.accepts_completion(&history) {
-                    return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
+                    return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
                 }
                 let mut completed = self.clone();
                 completed.observation = SourceObservation::QueryHistory(*history);
                 if !completed.partition_is_consistent() || !completed.observation.covers_request() {
-                    return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
+                    return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
                 }
                 Ok(Some(completed))
             }
@@ -1061,12 +1070,12 @@ impl CollectionDescription {
                     scope: Some(_),
                 } = &self.observation
                 else {
-                    return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
+                    return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
                 };
                 let question = self
                     .observation
                     .source_read_question()
-                    .ok_or_else(|| crate::locate_error!(CollectionStop::InvalidPage.error()))?;
+                    .ok_or_else(|| culprit_model::locate_error!(CollectionStop::InvalidPage.error()))?;
                 if !declared.accepts_completion(&snapshot)
                     || !question.accepts_dataset(snapshot.dataset)
                     || !SourceReadExecutionScope::from_context(question, &initial.execution)?
@@ -1074,13 +1083,13 @@ impl CollectionDescription {
                     || !same_time(&initial.execution.observed_from, &execution.observed_from)
                     || ObservationBounds::new(&initial.execution.observed_until, &execution.observed_until).is_none()
                 {
-                    return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
+                    return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
                 }
                 let mut completed = self.clone();
                 completed.observation =
                     SourceObservation::source_read(snapshot, question, initial.focus_key.clone(), execution);
                 if !completed.partition_is_consistent() || !completed.observation.covers_request() {
-                    return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
+                    return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
                 }
                 Ok(Some(completed))
             }
@@ -1095,10 +1104,10 @@ impl CollectionDescription {
                 let SourceObservation::PagedSnapshot { snapshot: declared, header: None, scope: None } =
                     &self.observation
                 else {
-                    return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
+                    return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
                 };
                 let Some(database_writable) = execution.database_writable else {
-                    return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
+                    return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
                 };
                 if !matches!(
                     super::state::local_resource_read(&snapshot),
@@ -1112,12 +1121,12 @@ impl CollectionDescription {
                     || !same_time(&snapshot.observed_from, &execution.observed_from)
                     || !same_time(&snapshot.observed_until, &execution.observed_until)
                 {
-                    return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
+                    return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
                 }
                 let mut completed = self.clone();
                 completed.observation = SourceObservation::local_resource(snapshot, database_writable);
                 if !completed.partition_is_consistent() {
-                    return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
+                    return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
                 }
                 Ok(Some(completed))
             }
@@ -1125,19 +1134,19 @@ impl CollectionDescription {
                 let SourceObservation::PagedSnapshot { snapshot: declared, header: None, scope: None } =
                     &self.observation
                 else {
-                    return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
+                    return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
                 };
                 if !declared.accepts_completion(&snapshot) {
-                    return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
+                    return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
                 }
                 let mut completed = self.clone();
                 completed.observation = SourceObservation::plain_snapshot(snapshot);
                 if !completed.partition_is_consistent() {
-                    return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
+                    return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
                 }
                 Ok(Some(completed))
             }
-            SourceCompletion::Verified => Err(crate::locate_error!(CollectionStop::InvalidPage.error())),
+            SourceCompletion::Verified => Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error())),
         }
     }
 

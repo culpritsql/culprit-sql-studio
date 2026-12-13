@@ -2,10 +2,15 @@ use super::*;
 
 #[tokio::test]
 async fn progress_context_exposes_native_coverage_and_binding_without_republishing_original_sql_or_owner() {
-    for (source, records) in test_support::maintenance_progress_evidence_cases() {
-        let catalog = PhysicalCatalog::<test_support::JsonProjection>::new().unwrap();
-        let recovery =
-            test_support::Recovery::capture("fixture:test", catalog.digest(), source.clone(), records, 240_000);
+    for (source, records) in crate::capture_fixtures::maintenance_progress::maintenance_progress_evidence_cases() {
+        let catalog = PhysicalCatalog::<culprit_evidence::analytical::test_support::JsonProjection>::new().unwrap();
+        let recovery = crate::capture_fixtures::Recovery::capture(
+            "fixture:test",
+            catalog.digest(),
+            source.clone(),
+            records,
+            240_000,
+        );
         let range = reopen(&recovery, &recovery.manifest.range_id).await.unwrap();
         let published = culprit_evidence::analytical::publication::input(&catalog, &range).unwrap();
         let public = &published["source"]["observation"];

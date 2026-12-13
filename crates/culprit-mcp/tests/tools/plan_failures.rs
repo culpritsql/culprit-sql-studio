@@ -1,5 +1,13 @@
 //! Failed document reads through the built-in providers under the Stats grant.
+
 use super::*;
+use culprit_model::{
+    ServerInfo,
+    error::Result,
+    interactive::{ExplainMode, ResultSet},
+    snapshot_options::SnapshotOptions,
+};
+use culprit_portable_roster::BuiltinPlan as Plan;
 
 fn assert_parse_error(failed: bool, body: &Value, message: &str, tool: &str) {
     assert_parse_failure(failed, body, "internal", message, tool);
@@ -184,10 +192,10 @@ async fn assert_stats_plan_failure(f: &Fixture, code: &str, message: &str) {
 #[tokio::test]
 async fn postgres_and_yugabyte_plan_parse_errors_are_safe_with_stats_access() {
     for (tag, engine, scheme, code, message) in [
-        ("postgres-plan", culprit_core::engine_ids::POSTGRES, "postgres", "internal", POSTGRES_PARSE_ERROR),
+        ("postgres-plan", culprit_portable_roster::engine_ids::POSTGRES, "postgres", "internal", POSTGRES_PARSE_ERROR),
         (
             "yugabyte-plan",
-            culprit_core::engine_ids::YUGABYTE,
+            culprit_portable_roster::engine_ids::YUGABYTE,
             "yugabyte",
             "invalid_input",
             "YSQL returned malformed plan JSON",
@@ -212,7 +220,7 @@ async fn postgres_and_yugabyte_plan_parse_errors_are_safe_with_stats_access() {
 async fn postgres_query_progress_withholds_the_unstructured_parser_note_from_stats() {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
-    let f = fixture_with_live_sessions("postgres-progress", culprit_core::engine_ids::POSTGRES, |_| {
+    let f = fixture_with_live_sessions("postgres-progress", culprit_portable_roster::engine_ids::POSTGRES, |_| {
         format!("postgres://fixture@127.0.0.1:{port}/db?sslmode=disable")
     });
     let peer = tokio::spawn(async move {
@@ -227,7 +235,11 @@ async fn postgres_query_progress_withholds_the_unstructured_parser_note_from_sta
     assert!(raw_failed, "{raw_body}");
     assert_eq!(raw_body["error"]["code"], "not_found", "{raw_body}");
     let token =
-        f.ws.agent_read("native-demo").unwrap().identity_masker().mask(culprit_model::SensitiveKind::SessionId, "42");
+        f.ws.agent_read("native-demo")
+            .unwrap()
+            .identity_masker()
+            .unwrap()
+            .mask(culprit_model::SensitiveKind::SessionId, "42");
     let (failed, body) = call(&s, "query_progress", json!({"connection":"native-demo","session":token})).await;
     assert!(!failed, "{body}");
     assert!(!body.to_string().contains("marker-plan"), "{body}");
@@ -242,7 +254,7 @@ const MALFORMED_PLAN_XML: &str = "<ShowPlanXML>\n<marker-plan value='marker-plan
 async fn sql_server_stored_plan_errors_are_safe_with_stats_access() {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
-    let f = fixture_with_native_source("mssql-plan", culprit_core::engine_ids::MSSQL, |_| {
+    let f = fixture_with_native_source("mssql-plan", culprit_portable_roster::engine_ids::MSSQL, |_| {
         format!("Server=127.0.0.1,{port};Database=fixture;User ID=fixture;Encrypt=false")
     });
     let peer = tokio::spawn(async move {
@@ -288,7 +300,7 @@ async fn sql_server_stored_plan_errors_are_safe_with_stats_access() {
 async fn sql_server_native_deadlock_read_keeps_malformed_documents_out_of_the_stats_report() {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
-    let f = fixture_with_native_source("mssql-deadlock", culprit_core::engine_ids::MSSQL, |_| {
+    let f = fixture_with_native_source("mssql-deadlock", culprit_portable_roster::engine_ids::MSSQL, |_| {
         format!("Server=127.0.0.1,{port};Database=fixture;User ID=fixture;Encrypt=false")
     });
     let peer = tokio::spawn(async move {
@@ -339,7 +351,7 @@ async fn sql_server_native_deadlock_read_keeps_malformed_documents_out_of_the_st
 async fn sql_server_last_actual_plan_errors_are_safe_with_stats_access() {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
-    let f = fixture_with_native_source("mssql-actual-plan", culprit_core::engine_ids::MSSQL, |_| {
+    let f = fixture_with_native_source("mssql-actual-plan", culprit_portable_roster::engine_ids::MSSQL, |_| {
         format!("Server=127.0.0.1,{port};Database=fixture;User ID=fixture;Encrypt=false")
     });
     let peer = tokio::spawn(async move {
@@ -504,7 +516,7 @@ mod tds_plan {
 async fn mysql_plan_parse_error_is_safe_with_stats_access() {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
-    let f = fixture_with_native_source("mysql-plan", culprit_core::engine_ids::MYSQL, |_| {
+    let f = fixture_with_native_source("mysql-plan", culprit_portable_roster::engine_ids::MYSQL, |_| {
         format!("mysql://fixture@127.0.0.1:{port}/db?sslmode=disabled")
     });
     let peer = tokio::spawn(async move {
@@ -520,7 +532,7 @@ async fn mysql_plan_parse_error_is_safe_with_stats_access() {
     snapshot.connection = "native-demo".into();
     snapshot.identity = None;
     let workload = snapshot.workload.as_mut().unwrap();
-    workload.kind = Some(culprit_core::WorkloadKind::QueryLog);
+    workload.kind = Some(culprit_model::WorkloadKind::QueryLog);
     let query = &mut workload.queries[0];
     query.text = "SELECT 1".into();
     query.plan = None;
@@ -528,7 +540,7 @@ async fn mysql_plan_parse_error_is_safe_with_stats_access() {
     query.plan_history = None;
     query.plans.clear();
     let id = query.id.clone();
-    let owner = f.ws.roster().require(&culprit_core::engine_ids::MYSQL).unwrap();
+    let owner = f.ws.roster().require(&culprit_portable_roster::engine_ids::MYSQL).unwrap();
     let saved = culprit_core::analysis::analyze_admitted(snapshot, &[], f.ws.roster(), owner).unwrap();
     reports::save_for_connection(&f.ws, "native-demo", &saved).unwrap();
     let s = server(&f, Options::default());
@@ -543,7 +555,7 @@ async fn mysql_plan_parse_error_is_safe_with_stats_access() {
 async fn mysql_query_progress_withholds_the_unstructured_parser_note_from_stats() {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
-    let f = fixture_with_live_sessions("mysql-progress", culprit_core::engine_ids::MYSQL, |_| {
+    let f = fixture_with_live_sessions("mysql-progress", culprit_portable_roster::engine_ids::MYSQL, |_| {
         format!("mysql://fixture@127.0.0.1:{port}/db?sslmode=disabled")
     });
     let peer = tokio::spawn(mysql_progress_peer::serve(listener));
@@ -553,7 +565,11 @@ async fn mysql_query_progress_withholds_the_unstructured_parser_note_from_stats(
     assert!(raw_failed, "{raw_body}");
     assert_eq!(raw_body["error"]["code"], "not_found", "{raw_body}");
     let token =
-        f.ws.agent_read("native-demo").unwrap().identity_masker().mask(culprit_model::SensitiveKind::SessionId, "7");
+        f.ws.agent_read("native-demo")
+            .unwrap()
+            .identity_masker()
+            .unwrap()
+            .mask(culprit_model::SensitiveKind::SessionId, "7");
     let (failed, body) = call(&s, "query_progress", json!({"connection":"native-demo","session":token})).await;
     assert!(!failed, "{body}");
     assert!(!body.to_string().contains("marker-plan"), "{body}");
@@ -758,7 +774,7 @@ const MALFORMED_DEADLOCK: &str = "<deadlock>\n<marker-plan value='marker-plan'><
 async fn malformed_saved_plan_keeps_its_value_out_of_the_stats_response_and_audit_row() {
     let f = fixture("saved-plan-shape");
     f.ws.set_agent_access("replay-demo", AgentAccess::Stats).unwrap();
-    let dir = f.ws.connection_reports_dir("replay-demo");
+    let dir = f.ws.reports().directory("replay-demo").unwrap();
     let id = reports::latest_summary(&dir, None).unwrap().id;
     let path = dir.join(format!("{id}.json"));
     let mut stored: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
@@ -810,8 +826,8 @@ struct DeadlockDocument;
 
 #[async_trait]
 impl Provider for DeadlockDocument {
-    fn engine(&self) -> culprit_core::ResolvedEngine {
-        culprit_portable_roster::builtin_roster().require(&(culprit_core::engine_ids::MSSQL)).unwrap()
+    fn engine(&self) -> culprit_model::ResolvedEngine {
+        culprit_portable_roster::builtin_roster().require(&(culprit_portable_roster::engine_ids::MSSQL)).unwrap()
     }
     async fn probe(&self) -> Result<ServerInfo> {
         unreachable!("the fixture only reads a deadlock document")
@@ -831,14 +847,11 @@ impl Provider for DeadlockDocument {
     async fn deadlocks_in(
         &self,
         since_hours: f64,
-        _engine: culprit_core::EngineAccess,
-    ) -> Result<culprit_core::DeadlockReport> {
-        Ok(culprit_core::DeadlockReport {
+        _engine: culprit_model::engine_access::EngineAccess,
+    ) -> Result<culprit_model::deadlock::DeadlockReport> {
+        Ok(culprit_model::deadlock::DeadlockReport {
             since_hours,
-            deadlocks: culprit_core::analysis::mssql_plan_capture::deadlocks::parse_deadlock_xml(
-                MALFORMED_DEADLOCK,
-                "fixture",
-            )?,
+            deadlocks: culprit_mssql_portable::plan::deadlocks::parse_deadlock_xml(MALFORMED_DEADLOCK, "fixture")?,
             ..Default::default()
         })
     }

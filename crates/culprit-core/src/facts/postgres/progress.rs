@@ -9,7 +9,11 @@ pub fn project_postgres_progress(session: &str, captured: PostgresProgressRead) 
     let request_key = captured.actor.as_ref().and_then(|actor| {
         actor.statement_identity.as_ref().and_then(|identity| context.request_key(&actor.key, identity))
     });
-    let mut progress = QueryProgress::unobserved(session, crate::engine_ids::POSTGRES, context.observed_until.clone());
+    let mut progress = QueryProgress::unobserved(
+        session,
+        culprit_portable_roster::engine_ids::POSTGRES,
+        context.observed_until.clone(),
+    );
     progress.request_key = request_key;
     if let Some(actor) = captured.actor {
         progress.running = actor_running(actor.key.request.is_some(), actor.idle);

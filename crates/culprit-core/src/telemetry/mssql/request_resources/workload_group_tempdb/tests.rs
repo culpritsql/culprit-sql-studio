@@ -1,12 +1,10 @@
-use crate::DatabaseIdentity;
-use crate::telemetry::MssqlDataset;
-use crate::telemetry::{
-    CollectionDescription, ExecutionGrantObservation, MssqlStoredTempdbDataLimits, MssqlWorkloadGroupTempdbObservation,
-    SnapshotDataset, request_grant_fits_source,
-};
+use crate::telemetry::{CollectionDescription, ExecutionGrantObservation, SnapshotDataset, request_grant_fits_source};
 use crate::telemetry::{ExportedRecord, SourceObservation, StateSnapshotDescription, TelemetryRecord};
 use culprit_model::SharedResourceKind;
+use culprit_model::identity::DatabaseIdentity;
 use culprit_model::{CaptureIdentity, NativeIdentity, SourceContinuity, StateSourceCoverage};
+use culprit_mssql::request_work::memory::{MssqlStoredTempdbDataLimits, MssqlWorkloadGroupTempdbObservation};
+use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::NativeReadContext;
 use culprit_protocol::SourcePartition;
 
@@ -139,8 +137,11 @@ fn unavailable_layout_native_null_no_stored_limit_and_zero_setting_are_not_inter
 
 #[test]
 fn raw_original_admission_requires_the_same_known_mssql_instance_scope_and_native_read_clock() {
-    let roster =
-        culprit_portable_roster::builtin_subset(&[crate::engine_ids::MSSQL, crate::engine_ids::POSTGRES]).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[
+        culprit_portable_roster::engine_ids::MSSQL,
+        culprit_portable_roster::engine_ids::POSTGRES,
+    ])
+    .unwrap();
     let grant = grant();
     let original = context();
     let capture = CaptureIdentity { observation_id: "original-tempdb-group".into(), revision: None };
@@ -176,18 +177,28 @@ fn raw_original_admission_requires_the_same_known_mssql_instance_scope_and_nativ
                 *epoch = None;
             }
             "engine" => {
-                context.target =
-                    DatabaseIdentity::server(crate::engine_ids::POSTGRES, "sample", "fixture.invalid", 5432, None)
-                        .into();
+                context.target = DatabaseIdentity::server(
+                    culprit_portable_roster::engine_ids::POSTGRES,
+                    "sample",
+                    "fixture.invalid",
+                    5432,
+                    None,
+                )
+                .into();
                 let SourcePartition::InstanceLocal { member: Some(member), .. } = &mut context.partition else {
                     unreachable!()
                 };
-                member.engine = crate::engine_ids::POSTGRES;
+                member.engine = culprit_portable_roster::engine_ids::POSTGRES;
             }
             "database" => {
-                context.target =
-                    DatabaseIdentity::server(crate::engine_ids::MSSQL, "other-database", "fixture.invalid", 1433, None)
-                        .into();
+                context.target = DatabaseIdentity::server(
+                    culprit_portable_roster::engine_ids::MSSQL,
+                    "other-database",
+                    "fixture.invalid",
+                    1433,
+                    None,
+                )
+                .into();
             }
             "clock" => {
                 context.observed_from = "2020-01-01T08:02:00Z".into();
@@ -208,7 +219,11 @@ fn raw_original_admission_requires_the_same_known_mssql_instance_scope_and_nativ
         if invalid == "engine" {
             assert!(!request_grant_fits_source(&grant, &source));
         }
-        let owner_id = if invalid == "engine" { crate::engine_ids::POSTGRES } else { crate::engine_ids::MSSQL };
+        let owner_id = if invalid == "engine" {
+            culprit_portable_roster::engine_ids::POSTGRES
+        } else {
+            culprit_portable_roster::engine_ids::MSSQL
+        };
         if invalid == "engine" {
             let owner = roster.require(&source.target.engine()).unwrap();
             let native = row.for_export(&source, owner.spec()).expect_err(invalid);

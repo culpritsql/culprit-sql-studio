@@ -1,6 +1,6 @@
 //! SSH arguments shared by connection creation and settings. The engine validates and normalizes the route.
 use clap::Args;
-use culprit_core::SshConfig;
+use culprit_protocol::connection::SshConfig;
 
 #[derive(Args)]
 pub struct SshArgs {

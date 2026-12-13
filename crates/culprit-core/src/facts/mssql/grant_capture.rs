@@ -1,16 +1,21 @@
 //! Qualify the retained parent before a grant lookup, and bind its exact native participant closure on return.
+
+use culprit_mssql_portable::capture::MssqlDataset;
+
 use super::bind_execution_grant;
 use crate::{
-    Result,
     read_adapter::{BoundFrozenReader, FrozenObservation, FrozenSource},
     telemetry::*,
 };
+use culprit_model::error::Result;
+use culprit_model::{coverage::StateSourceCoverage, error_detail::CollectionStop, time::SourceContinuity};
 use culprit_mssql::request_work::memory::{
     NativeExecutionGrant,
     capture::{GrantLookup, GrantParticipants, GrantRead},
 };
+use culprit_protocol::{LocalResourceReadScope, SourcePartition};
 
-fn invalid() -> crate::Error {
+fn invalid() -> culprit_model::error::Error {
     CollectionStop::InvalidPage.error()
 }
 

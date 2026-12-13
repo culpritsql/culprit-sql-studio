@@ -1,0 +1,154 @@
+//! A saved diagnosis is authenticated before a reader selects a language or disclosure level.
+use super::{DerivedIncident, DerivedIncidentMessages, capture, incident};
+use culprit_model::{
+    i18n::{Message, MessageValue, scope},
+    message,
+};
+use culprit_protocol::reports::incident_history_report::IncidentHistoryEvidence;
+
+fn recorded() -> DerivedIncident {
+    let mut row = incident();
+    row.entry.reasons.push(message!("view.incident_history.limit.predecessor").into());
+    row.entry.evidence.push(IncidentHistoryEvidence {
+        label: message!("view.incident_history.evidence.first").into(),
+        availability: message!("view.incident_history.evidence.referenced").into(),
+        capture: capture("original"),
+        reference: None,
+    });
+    let mechanism = message!("view.cleanup.limit.point");
+    row.mechanism = Some(mechanism.render());
+    row.messages =
+        DerivedIncidentMessages::for_entry(&row.entry, None, Some(mechanism), None, message!("view.synthesis.verify"));
+    assert!(row.is_valid());
+    row
+}
+
+#[test]
+fn every_display_field_requires_its_own_recipe_on_read() {
+    let row = recorded();
+    let saved = serde_json::to_value(&row).unwrap();
+    assert_eq!(serde_json::from_value::<DerivedIncident>(saved.clone()).unwrap(), row);
+    for field in [
+        "/victim_summary",
+        "/mechanism",
+        "/developer_action",
+        "/verification",
+        "/entry/title",
+        "/entry/phase",
+        "/entry/scope_label",
+        "/entry/next_step",
+        "/entry/reasons/0",
+        "/entry/evidence/0/label",
+        "/entry/evidence/0/availability",
+    ] {
+        let mut stale = saved.clone();
+        *stale.pointer_mut(field).unwrap() = serde_json::json!("unbound prose");
+        assert!(serde_json::from_value::<DerivedIncident>(stale).is_err(), "{field}");
+    }
+    for field in ["messages", "mechanism"] {
+        let mut absent = saved.clone();
+        absent.as_object_mut().unwrap().remove(field);
+        assert!(serde_json::from_value::<DerivedIncident>(absent).is_err(), "{field}");
+    }
+    for field in ["title", "mechanism", "verification", "reasons", "evidence"] {
+        let mut absent = saved.clone();
+        absent["messages"].as_object_mut().unwrap().remove(field);
+        assert!(serde_json::from_value::<DerivedIncident>(absent).is_err(), "{field}");
+    }
+}
+
+#[test]
+fn matching_display_text_cannot_authorize_untyped_or_hidden_arguments() {
+    let mut row = recorded();
+    let originals = [
+        Message::from(row.victim_summary.clone()),
+        message!("view.incident_history.condition", kind = "blocked"),
+        message!("view.incident_history.condition", kind = MessageValue::keyword("not-a-condition")),
+        message!(
+            "view.incident_history.revision",
+            condition = "observation",
+            revision = MessageValue::Digits("not-a-number".into())
+        ),
+        message!(
+            "view.incident_history.revision",
+            condition = Message::from("raw nested text"),
+            revision = MessageValue::Digits("2".into())
+        ),
+    ];
+    for original in originals {
+        row.victim_summary = original.render();
+        row.messages.victim_summary = original;
+        assert!(!row.is_valid());
+        assert!(serde_json::from_value::<DerivedIncident>(serde_json::to_value(&row).unwrap()).is_err());
+    }
+    let mut wire = serde_json::to_value(recorded()).unwrap();
+    wire["messages"]["verification"]["arguments"]["unused"] = serde_json::json!({"kind":"text","value":"hidden"});
+    assert!(serde_json::from_value::<DerivedIncident>(wire).is_err());
+}
+
+#[test]
+fn a_reader_can_choose_a_language_without_rewriting_archived_evidence() {
+    let original = scope("en", recorded);
+    let bytes = serde_json::to_vec(&original).unwrap();
+    scope("fr", || {
+        let mut read: DerivedIncident = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(bytes, serde_json::to_vec(&read).unwrap());
+        read.refresh_language().unwrap();
+        assert_eq!(read.messages, original.messages);
+        assert_eq!(read.revision_reference, original.revision_reference);
+        assert_eq!(read.entry.title.as_str(), original.messages.title.render());
+        assert_eq!(read.verification, original.messages.verification.render());
+        assert_eq!(read.entry.evidence[0].label.as_str(), original.messages.evidence[0].label.render());
+        assert!(read.is_valid());
+        if culprit_model::i18n::languages().iter().any(|language| language.code == "fr") {
+            assert_ne!(read.entry.title, original.entry.title);
+        }
+    });
+}
+
+#[test]
+fn disclosure_masks_nested_arguments_once_and_rebuilds_every_cached_sentence() {
+    const CANARY: &str = "private-incident-canary-23";
+    let mut row = recorded();
+    let private = message!(
+        "view.incident_history.revision",
+        condition = MessageValue::private_engine_text(CANARY),
+        revision = MessageValue::Digits("9007199254740993".into())
+    );
+    row.entry.title = private.clone().into();
+    row.entry.next_step = private.clone().into();
+    row.entry.reasons[0] = private.clone().into();
+    row.entry.evidence[0].label = private.clone().into();
+    row.entry.evidence[0].availability = private.clone().into();
+    let observed_at = "2026-10-28T11:23:15.001234567Z";
+    let timing = message!("incident.native.checksum", at = MessageValue::Timestamp(observed_at.into()));
+    let mechanism = Message::sequence(vec![private.clone(), timing, message!("view.cleanup.limit.point")], "\n\n");
+    row.victim_summary = private.render();
+    row.mechanism = Some(mechanism.render());
+    row.developer_action = private.render();
+    row.verification = private.render();
+    row.messages = DerivedIncidentMessages::for_entry(&row.entry, None, Some(mechanism), None, private);
+    assert!(row.is_valid());
+    let saved = serde_json::to_string(&row).unwrap();
+    assert!(saved.contains(CANARY));
+    let mut projected: DerivedIncident = serde_json::from_str(&saved).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
+    let owner = roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap();
+    projected.redact_for_grammar(owner.grammar()).unwrap();
+    let output = serde_json::to_string(&projected).unwrap();
+    assert!(!output.contains(CANARY));
+    assert!(output.contains("9007199254740993"));
+    assert!(projected.mechanism.as_deref().unwrap().contains(observed_at));
+    assert!(projected.is_valid());
+    assert_eq!(projected.entry.title.as_str(), projected.messages.title.render());
+    assert_eq!(projected.entry.reasons[0].as_str(), projected.messages.reasons[0].render());
+    assert_eq!(projected.entry.evidence[0].label.as_str(), projected.messages.evidence[0].label.render());
+    projected.redact_for_grammar(owner.grammar()).unwrap();
+    assert_eq!(serde_json::to_string(&projected).unwrap(), output);
+
+    row.victim_summary.push_str("stale");
+    let before = row.clone();
+    assert!(row.redact_for_grammar(owner.grammar()).is_err());
+    assert!(row.refresh_language().is_err());
+    assert_eq!(row, before);
+}

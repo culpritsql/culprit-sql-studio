@@ -1,4 +1,8 @@
 use super::*;
+use culprit_model::{
+    i18n::{Message, MessageValue},
+    message,
+};
 
 const MIN_OVERSIZED_GRANT_KIB: f64 = 10.0 * 1024.0;
 const MAX_USED_GRANT_FRACTION: f64 = 0.25;
@@ -17,14 +21,14 @@ pub(super) fn memory_grant_feedback(cx: &Cx) -> Vec<Draft> {
     concern.fixed_weight = true;
     concern.cap = Severity::Low;
     concern.title = t!("insight.memory_grant_feedback.title");
-    let mut detail = vec![t!("insight.memory_grant_feedback.detail")];
+    let mut detail = vec![message!("insight.memory_grant_feedback.detail")];
     detail.extend(feedback.previous_grant_kb.as_ref().map(|kilobytes| {
-        t!("insight.memory_grant_feedback.previous_grant", kilobytes = format::digits(kilobytes.clone()))
+        message!("insight.memory_grant_feedback.previous_grant", kilobytes = MessageValue::Digits(kilobytes.clone()))
     }));
-    detail.push(t!("insight.memory_grant_feedback.limit"));
-    concern.detail = detail.join(" ");
-    concern.fix = t!("insight.memory_grant_feedback.fix");
-    concern.verify = t!("insight.memory_grant_feedback.verify");
+    detail.push(message!("insight.memory_grant_feedback.limit"));
+    concern.detail = Message::paragraph(detail);
+    concern.fix = message!("insight.memory_grant_feedback.fix");
+    concern.verify = message!("insight.memory_grant_feedback.verify");
     vec![concern]
 }
 
@@ -56,9 +60,9 @@ pub(super) fn memory_grant(cx: &Cx) -> Vec<Draft> {
         d.cap = Severity::Low;
         d.subtree = true;
         d.title = t!("insight.memory_grant.desired.title", size = format::bytes(desired * 1024.0));
-        d.detail = t!("insight.memory_grant.desired.detail");
-        d.fix = t!("insight.memory_grant.desired.fix");
-        d.verify = t!("insight.memory_grant.desired.verify");
+        d.detail = message!("insight.memory_grant.desired.detail");
+        d.fix = message!("insight.memory_grant.desired.fix");
+        d.verify = message!("insight.memory_grant.desired.verify");
         out.push(d);
     }
     if let Some(wait) = facts.memory_grant_wait_ms.filter(|w| w.is_finite() && *w >= MIN_GRANT_WAIT_MS) {
@@ -67,9 +71,9 @@ pub(super) fn memory_grant(cx: &Cx) -> Vec<Draft> {
         d.cost_ms = Some(wait);
         d.floor = Severity::Medium;
         d.title = t!("insight.memory_grant.wait.title", time = format::duration(wait));
-        d.detail = t!("insight.memory_grant.wait.detail");
-        d.fix = t!("insight.memory_grant.wait.fix");
-        d.verify = t!("insight.memory_grant.wait.verify");
+        d.detail = message!("insight.memory_grant.wait.detail");
+        d.fix = message!("insight.memory_grant.wait.fix");
+        d.verify = message!("insight.memory_grant.wait.verify");
         out.push(d);
     }
     out
@@ -90,25 +94,25 @@ fn oversized_grant(cx: &Cx, granted: f64, used: f64) -> Draft {
         granted = format::bytes(granted * 1024.0),
         used = format::bytes(used * 1024.0)
     );
-    let mut detail = vec![t!("insight.memory_grant.oversized.detail")];
+    let mut detail = vec![message!("insight.memory_grant.oversized.detail")];
     detail.extend(
         cx.plan
             .facts()
             .memory_grant_warning
             .as_ref()
-            .map(|warning| t!("insight.memory_grant.oversized.warned", warning = warning)),
+            .map(|warning| message!("insight.memory_grant.oversized.warned", warning = warning)),
     );
-    draft.fix = t!("insight.memory_grant.oversized.fix");
-    draft.verify = t!("insight.memory_grant.oversized.verify");
+    draft.fix = message!("insight.memory_grant.oversized.fix");
+    draft.verify = message!("insight.memory_grant.oversized.verify");
     if let Some(input) = parameters::oversized_grant_input(cx) {
         detail.push(input.detail(cx.policy.grammar()));
         if !draft.nodes.contains(&input.node.id) {
             draft.nodes.push(input.node.id);
         }
-        draft.fix = t!("insight.memory_grant.tvp.investigate");
-        draft.verify = t!("insight.memory_grant.tvp.verify");
+        draft.fix = message!("insight.memory_grant.tvp.investigate");
+        draft.verify = message!("insight.memory_grant.tvp.verify");
     }
-    draft.detail = detail.join(" ");
+    draft.detail = Message::paragraph(detail);
     draft
 }
 

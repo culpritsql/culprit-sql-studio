@@ -1,4 +1,10 @@
 use super::*;
+use culprit_model::{MeasurementScope, coverage::SourceState};
+use culprit_mssql::resources::numa_nodes::MssqlNumaNodePoint;
+use culprit_mssql::resources::numa_nodes::NumaNodeRead;
+use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_mssql_portable::reports::instance::MssqlNumaNodeKind;
+use culprit_protocol::{CollectionStatus, CollectionSubject, SourceShutdown};
 #[tokio::test]
 #[ignore = "requires the positively nonce-owned SQL Server provider fixture and private receipt directory"]
 async fn owned_numa_node_factory_retains_both_native_populations_through_sealed_outbox_without_pressure_or_database_attribution()

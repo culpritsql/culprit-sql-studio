@@ -1,12 +1,19 @@
 use super::{GaleraEvidence, explain};
-use crate::GaleraReport;
 use crate::telemetry::{
-    CollectionDescription, CollectionTarget, MARIADB_GALERA_FIELDS, MARIADB_GALERA_SOURCE, MariadbGaleraMetadata,
-    MariadbGaleraPoint, MysqlDataset, NativeIdentity, SharedResourceIdentity, SharedResourceKind, SnapshotDataset,
-    SourceContinuity, SourceObservation, SourcePartition, StateSnapshotDescription, StateSourceCoverage,
-    TelemetryRecord,
+    CollectionDescription, SnapshotDataset, SourceObservation, StateSnapshotDescription, TelemetryRecord,
 };
 use culprit_model::{MeasurementScope, Result, SourceState, format, t};
+use culprit_model::{
+    coverage::StateSourceCoverage,
+    identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
+    time::SourceContinuity,
+};
+use culprit_mysql_knowledge::replication_reports::galera::GaleraReport;
+use culprit_mysql_knowledge::{
+    capture_dataset::MysqlCaptureDataset as MysqlDataset,
+    galera::{MARIADB_GALERA_FIELDS, MARIADB_GALERA_SOURCE, MariadbGaleraMetadata, MariadbGaleraPoint},
+};
+use culprit_protocol::{CollectionTarget, SourcePartition};
 fn point() -> MariadbGaleraPoint {
     MariadbGaleraPoint {
         observed_from: "2020-01-01T00:00:00Z".into(),
@@ -33,7 +40,7 @@ fn point() -> MariadbGaleraPoint {
 }
 fn source() -> CollectionDescription {
     let instance = SharedResourceIdentity {
-        engine: crate::engine_ids::MYSQL,
+        engine: culprit_portable_roster::engine_ids::MYSQL,
         kind: SharedResourceKind::Instance,
         namespace: NativeIdentity::new("mariadb-server-uid"),
         native: NativeIdentity::new("iFL88RG7XPipmQ5HOnA9iLqJw6w="),
@@ -142,7 +149,11 @@ fn disabled_or_denied_preserves_native_metadata_without_a_healthy_empty_or_rows(
         snapshot.records = 0;
         metadata.enabled = Some(denied);
         snapshot.sources[0] = if denied {
-            StateSourceCoverage::unavailable(MARIADB_GALERA_SOURCE.into(), crate::ErrorCode::PermissionDenied, None)
+            StateSourceCoverage::unavailable(
+                MARIADB_GALERA_SOURCE.into(),
+                culprit_model::error::ErrorCode::PermissionDenied,
+                None,
+            )
         } else {
             StateSourceCoverage {
                 source: MARIADB_GALERA_SOURCE.into(),

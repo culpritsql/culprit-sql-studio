@@ -1,8 +1,10 @@
-use crate::telemetry::{TemporaryResourceAnswer, TemporaryResourceContribution, TemporaryResourceMechanism};
 use culprit_model::coverage::SourceState;
 use culprit_model::identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind};
 use culprit_model::plan::digest;
 use culprit_model::t;
+use culprit_mssql::source_read::temporary::{
+    TemporaryResourceAnswer, TemporaryResourceContribution, TemporaryResourceMechanism,
+};
 use culprit_protocol::TelemetryStream;
 use culprit_protocol::{NativeReadContext, SourcePartition};
 use culprit_protocol::{NativeRecordIdentity, batch_id};
@@ -20,7 +22,7 @@ fn answer() -> TemporaryResourceAnswer {
     selected.native_key = NativeRecordIdentity::Operational { source: "task space".into(), key: "task".into() };
     let partition = SourcePartition::InstanceLocal {
         member: Some(SharedResourceIdentity {
-            engine: crate::engine_ids::MSSQL,
+            engine: culprit_portable_roster::engine_ids::MSSQL,
             kind: SharedResourceKind::Instance,
             namespace: NativeIdentity::new("private-namespace"),
             native: NativeIdentity::new("private-member"),
@@ -28,8 +30,8 @@ fn answer() -> TemporaryResourceAnswer {
         epoch: Some("private-db-process-epoch".into()),
     };
     let basis_context = NativeReadContext {
-        target: crate::DatabaseIdentity::server(
-            crate::engine_ids::MSSQL,
+        target: culprit_model::identity::DatabaseIdentity::server(
+            culprit_portable_roster::engine_ids::MSSQL,
             "private-database",
             "private-host",
             1433,
@@ -81,7 +83,7 @@ fn answer() -> TemporaryResourceAnswer {
 fn context_words_retain_competing_mechanisms_independent_clocks_and_unproven_allocation_ownership() {
     let answer = answer();
     assert!(answer.is_valid());
-    let words = answer.incident_history_words();
+    let words: Vec<_> = answer.incident_history_words().iter().map(|message| message.render()).collect();
     assert!(words.contains(&t!("view.tempdb_question.user", state = "observed")));
     assert!(words.contains(&t!("view.tempdb_question.internal", state = "unresolved")));
     assert!(words.contains(&t!("view.tempdb_question.spill")));
@@ -105,7 +107,7 @@ fn an_unavailable_task_source_never_words_native_zero_or_recovery_from_missing_r
         }
     }
     assert!(answer.is_valid());
-    let words = answer.incident_history_words();
+    let words: Vec<_> = answer.incident_history_words().iter().map(|message| message.render()).collect();
     assert!(words.contains(&t!("view.tempdb_question.coverage", state = "unavailable")));
     assert!(words.contains(&t!("view.tempdb_question.user", state = "unresolved")));
     assert!(words.contains(&t!("view.tempdb_question.protection", state = "observed")));

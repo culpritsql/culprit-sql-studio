@@ -1,9 +1,17 @@
 //! A conservative single-target loop. No overlapping reads, catch-up bursts or incident resolution on failed polls.
+
 use crate::Workspace;
 use crate::collector::diagnostics::DiagnosticPolicies;
 use crate::collector::diagnostics::drain_pending;
 use crate::collector::outbox::Outbox;
-use culprit_core::{Result, telemetry::*};
+use culprit_core::telemetry::*;
+use culprit_model::error::Result;
+use culprit_model::error_detail::CollectionStop;
+use culprit_protocol::{
+    CollectionStatus, CollectionSubject, DiagnosticLifecycle,
+    collector_fleet::MAX_FLEET_TARGETS,
+    monitor::{ActivityMonitorEvent, ActivityMonitorOptions, ActivityMonitorSummary},
+};
 use culprit_read::cancellation::CollectionCancellation;
 use std::time::Duration;
 
@@ -21,8 +29,8 @@ impl Workspace {
         self.restore_qualifications(&outbox.delivery(), Default::default(), cancellation).await?;
         let policies = DiagnosticPolicies::for_activity(name, CollectionSubject::Database, options.policy.clone())?;
         drain_pending(outbox, &policies, cancellation, None).await?;
-        self.connection(name)?;
-        let policies = policies.with_recipes(name, self.telemetry_recipes(name)?)?;
+        self.connections().get(name)?;
+        let policies = policies.with_recipes(name, self.connections().telemetry_recipes(name)?)?;
         let mut summary = ActivityMonitorSummary::default();
         let mut failures = 0u32;
         loop {
@@ -31,7 +39,7 @@ impl Workspace {
             }
             summary.attempts = summary.attempts.checked_add(1).ok_or_else(|| CollectionStop::QueryLimit.error())?;
             let request = CollectionRequest {
-                subject: culprit_core::telemetry::CollectionSubject::Database,
+                subject: culprit_protocol::CollectionSubject::Database,
                 selection: CollectionSelection::plain_activity(),
                 budget: options.budget.clone(),
             };
@@ -44,10 +52,12 @@ impl Workspace {
                     event(summary.attempts, manifest, outbox).await?
                 }
                 Err(error) => {
-                    if matches!(error.detail, Some(culprit_core::ErrorDetail::Outbox(_)))
+                    if matches!(error.detail, Some(culprit_model::error::ErrorDetail::Outbox(_)))
                         || matches!(
                             error.detail,
-                            Some(culprit_core::ErrorDetail::CollectionStopped(CollectionStop::CancellationUnconfirmed))
+                            Some(culprit_model::error::ErrorDetail::CollectionStopped(
+                                CollectionStop::CancellationUnconfirmed
+                            ))
                         )
                     {
                         return Err(error);

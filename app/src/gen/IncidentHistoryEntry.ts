@@ -5,16 +5,17 @@ import type { DiagnosticEvidenceRef } from "./DiagnosticEvidenceRef";
 import type { DiagnosticLifecycle } from "./DiagnosticLifecycle";
 import type { IncidentHistoryEvidence } from "./IncidentHistoryEvidence";
 import type { MeasurementScope } from "./MeasurementScope";
+import type { ReportText } from "./ReportText";
 
 export type IncidentHistoryEntry = { controller_version: number, revision_id: string, episode_id: string, 
 /**
  * The existing canonical target ID preserves database/shared identity without exposing endpoints or paths.
  */
-target_id: string, target_scope: MeasurementScope, scope_id: string, source: string, scope: MeasurementScope, scope_label: string, 
+target_id: string, target_scope: MeasurementScope, scope_id: string, source: string, scope: MeasurementScope, scope_label: ReportText, 
 /**
  * Controller revision order remains an exact decimal; JavaScript numbers cannot replace it.
  */
-revision: string, previous_revision: string | null, predecessor_selected: boolean, lifecycle: DiagnosticLifecycle, analysis: DiagnosticAnalysisStatus, title: string, phase: string, first_seen_at: string, last_seen_at: string, 
+revision: string, previous_revision: string | null, predecessor_selected: boolean, lifecycle: DiagnosticLifecycle, analysis: DiagnosticAnalysisStatus, title: ReportText, phase: ReportText, first_seen_at: string, last_seen_at: string, 
 /**
  * Collector analysis time, never an invented native recovery or event timestamp.
  */
@@ -22,8 +23,8 @@ recorded_at: string, original: DiagnosticEvidenceRef | null, evidence: Array<Inc
 /**
  * The recorded attempt's recipe, without its private focus/approval or any executable authority.
  */
-followup_recipe: string | null, followup_recipe_version: number | null, issue: DiagnosticAnalysisIssue | null, reasons: Array<string>, 
+followup_recipe: string | null, followup_recipe_version: number | null, issue: DiagnosticAnalysisIssue | null, reasons: Array<ReportText>, 
 /**
  * Historical guidance only; no executable session action or fresh-source authority is carried here.
  */
-next_step: string, };
+next_step: ReportText, };

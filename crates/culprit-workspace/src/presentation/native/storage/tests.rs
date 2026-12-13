@@ -1,10 +1,12 @@
 use super::*;
-use culprit_core::evidence::test_support;
-use culprit_core::evidence::test_support::StorageCase;
+use culprit_model::t;
+use culprit_protocol::CollectionTarget;
+
+use crate::capture_fixtures::storage::StorageCase;
 use culprit_core::telemetry::*;
 #[test]
 fn exact_native_bytes_and_unknown_used_space_keep_the_same_shared_interpretation_without_sql_or_disk_claims() {
-    let (source, rows) = test_support::storage_evidence(StorageCase::Unknown);
+    let (source, rows) = crate::capture_fixtures::storage::storage_evidence(StorageCase::Unknown);
     let rows = rows
         .into_iter()
         .map(|row| {
@@ -32,7 +34,7 @@ fn file_summary_cli_reuses_the_canonical_census_before_entry_limits_without_refo
         StorageCase::FileCensusLogDenied,
         StorageCase::FileCensusLarge,
     ] {
-        let (source, rows) = test_support::storage_evidence(case);
+        let (source, rows) = crate::capture_fixtures::storage::storage_evidence(case);
         let report = culprit_core::analysis::storage::explain(
             &StorageRead::from_source(
                 &source,
@@ -47,7 +49,7 @@ fn file_summary_cli_reuses_the_canonical_census_before_entry_limits_without_refo
             .unwrap(),
         )
         .unwrap();
-        test_support::assert_storage_file_summary(&report, case);
+        crate::capture_fixtures::storage::file_summary::assert_storage_file_summary(&report, case);
         let output = storage(&report);
         let summary = report.file_summary.as_ref().unwrap();
         assert!(output.contains(&summary.title) && output.contains(&summary.summary));
@@ -66,7 +68,7 @@ fn file_summary_cli_reuses_the_canonical_census_before_entry_limits_without_refo
 }
 #[test]
 fn native_original_database_label_is_escaped_only_for_human_output_without_changing_canonical_json() {
-    let (mut source, mut rows) = test_support::storage_evidence(StorageCase::FileCensus);
+    let (mut source, mut rows) = crate::capture_fixtures::storage::storage_evidence(StorageCase::FileCensus);
     let label = "original\n\u{1b}😀";
     let CollectionTarget::Database(database) = &mut source.target else { unreachable!() };
     database.database = label.into();

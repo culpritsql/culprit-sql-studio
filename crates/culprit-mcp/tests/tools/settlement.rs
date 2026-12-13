@@ -1,6 +1,14 @@
 //! Exercise cancellation on both sides of durable report writes and approved reads through the public MCP entry point.
+
 use super::*;
-use culprit_core::{Error, ErrorCode};
+use culprit_model::error::{Error, ErrorCode};
+use culprit_model::{
+    AuthKind, ServerInfo,
+    error::Result,
+    interactive::{ExplainMode, ResultSet},
+    snapshot_options::SnapshotOptions,
+};
+use culprit_portable_roster::BuiltinPlan as Plan;
 use tokio::sync::Notify;
 
 struct PausedAnalysis {
@@ -10,12 +18,12 @@ struct PausedAnalysis {
 }
 
 impl culprit_core::Check for PausedAnalysis {
-    fn info_in(&self, _engines: culprit_core::CheckEngines<'_>) -> culprit_core::CheckInfo {
-        culprit_core::CheckInfo {
-            id: culprit_core::CheckId::parse("test.report-settlement").expect("declared check ID"),
+    fn info_in(&self, _engines: culprit_core::CheckEngines<'_>) -> culprit_model::finding::CheckInfo {
+        culprit_model::finding::CheckInfo {
+            id: culprit_model::CheckId::parse("test.report-settlement").expect("declared check ID"),
             title: "test".into(),
-            category: culprit_core::Category::Queries,
-            engines: vec![culprit_core::engine_ids::MSSQL],
+            category: culprit_model::finding::Category::Queries,
+            engines: vec![culprit_portable_roster::engine_ids::MSSQL],
             requires: vec![],
             description: String::new(),
         }
@@ -24,8 +32,8 @@ impl culprit_core::Check for PausedAnalysis {
     fn run_in(
         &self,
         snapshot: &culprit_core::SnapshotDraft,
-        _engine: culprit_core::EngineAccess,
-        _plans: culprit_core::CheckPlans<'_>,
+        _engine: culprit_model::engine_access::EngineAccess,
+        _plans: culprit_model::engine_access::CheckPlans<'_>,
     ) -> Vec<culprit_core::Finding> {
         if snapshot.id != self.original {
             self.entered.notify_one();
@@ -51,12 +59,12 @@ async fn audit_row(ws: &Workspace) -> culprit_workspace::AuditEntry {
 }
 
 // Both bounded slots entering after the request guarantees its detached blocking code has also retired.
-async fn drain_workers() {
+async fn drain_workers(ws: &Workspace) {
     let mut workers = Vec::new();
     for _ in 0..2 {
         let (entered, ready) = tokio::sync::oneshot::channel();
         let (release, wait) = std::sync::mpsc::channel::<()>();
-        let task = tokio::spawn(culprit_workspace::run_blocking(move || {
+        let task = tokio::spawn(ws.blocking().run(move || {
             let _ = entered.send(());
             let _ = wait.recv_timeout(Duration::from_secs(5));
             Ok(())
@@ -89,7 +97,7 @@ async fn dropped_scan_and_verify_audit_the_actual_report_commit() {
             let f =
                 fixture_configured(&format!("settle-{name}-{committed}"), None, |ws| ws.with_check(Arc::new(check)));
             let server = server(&f, Options::default());
-            let dir = f.ws.connection_reports_dir("replay-demo");
+            let dir = f.ws.reports().directory("replay-demo").unwrap();
             let count = || reports::list(&dir).unwrap().len();
             let before = count();
             let mut request = Box::pin(call(&server, name, json!({"connection":"replay-demo"})));
@@ -107,7 +115,7 @@ async fn dropped_scan_and_verify_audit_the_actual_report_commit() {
                 drop(release);
             }
             let row = audit_row(&f.ws).await;
-            drain_workers().await;
+            drain_workers(&f.ws).await;
             assert_eq!(count(), before + usize::from(committed), "{name}");
             assert_eq!(row.tool, name);
             if committed {
@@ -187,8 +195,8 @@ impl ReadSteps {
 
 #[async_trait]
 impl Provider for PausedRead {
-    fn engine(&self) -> culprit_core::ResolvedEngine {
-        culprit_portable_roster::builtin_roster().require(&(culprit_core::engine_ids::MSSQL)).unwrap()
+    fn engine(&self) -> culprit_model::ResolvedEngine {
+        culprit_portable_roster::builtin_roster().require(&(culprit_portable_roster::engine_ids::MSSQL)).unwrap()
     }
     async fn probe(&self) -> Result<ServerInfo> {
         self.replay.probe().await
@@ -211,7 +219,7 @@ impl Provider for PausedRead {
         self.entered.notify_one();
         self.release.notified().await;
         if self.refuse {
-            return Err(Error::database(ErrorCode::QueryFailed, culprit_core::error::DatabaseFailure::Other, None)
+            return Err(Error::database(ErrorCode::QueryFailed, culprit_model::error::DatabaseFailure::Other, None)
                 .attach_native_detail(PRIVATE_READ_ERROR.into()));
         }
         let mut result = self.replay.run(sql, rows).await?;
@@ -333,17 +341,18 @@ async fn assert_approved_read_settlement(loss: Option<QueryGrantLoss>, provider_
                 ws.set_agent_access(alias, AgentAccess::Off).unwrap();
             }
             QueryGrantLoss::Deleted => {
-                let _ = ws.remove_connection(alias).unwrap();
+                let _ = ws.connections().remove(alias).unwrap();
             }
             QueryGrantLoss::Replaced => {
-                ws.rename_connection(alias, "previous").unwrap();
-                ws.add_connection(culprit_workspace::NewConnection {
-                    name: alias.into(),
-                    input: "mssql://reader@replacement.invalid/orders".into(),
-                    auth: Some(culprit_core::AuthKind::PASSWORD),
-                    ..Default::default()
-                })
-                .unwrap();
+                ws.connections().rename(alias, "previous").unwrap();
+                ws.connections()
+                    .add(culprit_workspace::NewConnection {
+                        name: alias.into(),
+                        input: "mssql://reader@replacement.invalid/orders".into(),
+                        auth: Some(culprit_model::AuthKind::PASSWORD),
+                        ..Default::default()
+                    })
+                    .unwrap();
                 ws.set_agent_access(alias, AgentAccess::Off).unwrap();
             }
         };
@@ -395,7 +404,7 @@ async fn assert_approved_read_requires_current_query(downgrade_during_read: bool
     let hidden = call(&hidden_server, "run_query", args.clone()).await;
     assert!(hidden.0);
     assert_eq!(hidden.1["error"]["code"], "not_found");
-    baseline.ws.remove_connection(NAME).unwrap().report_retirement.unwrap();
+    baseline.ws.connections().remove(NAME).unwrap().report_retirement.unwrap();
     assert_eq!(call(&hidden_server, "run_query", args.clone()).await, hidden);
 
     let grants = [Some(AgentAccess::Stats), Some(AgentAccess::Off), None];
@@ -430,7 +439,7 @@ async fn assert_approved_read_requires_current_query(downgrade_during_read: bool
                     f.ws.set_agent_access(NAME, grant).unwrap();
                 }
                 None => {
-                    f.ws.remove_connection(NAME).unwrap().report_retirement.unwrap();
+                    f.ws.connections().remove(NAME).unwrap().report_retirement.unwrap();
                 }
             }
             if !downgrade_during_read {
@@ -494,8 +503,8 @@ async fn approved_read_hides_a_real_outer_timeout_after_a_query_downgrade() {
         } else {
             assert!(reply.0);
             assert_eq!(reply.1["error"]["code"], "timeout");
-            assert_eq!(reply.1["error"]["message"], culprit_core::t!("mcp.error.timeout"));
-            assert_eq!(reply.1["error"]["hint"], culprit_core::t!("mcp.error.timeout_hint"));
+            assert_eq!(reply.1["error"]["message"], culprit_model::t!("mcp.error.timeout"));
+            assert_eq!(reply.1["error"]["hint"], culprit_model::t!("mcp.error.timeout_hint"));
         }
     }
 
@@ -515,9 +524,9 @@ fn round_four_once_polled_request_is_owned_before_spawn() {
     drop(runtime);
     let rows = f.ws.audit_log(2).unwrap();
     assert_eq!(rows.len(), 1);
-    assert_eq!(rows[0].message, Some(culprit_core::telemetry::CollectionStop::Cancelled.error().message));
+    assert_eq!(rows[0].message, Some(culprit_model::error_detail::CollectionStop::Cancelled.error().message));
     assert!(rows[0].connection.is_none());
-    assert!(f.ws.marks("replay-demo").unwrap().is_empty());
+    assert!(f.ws.timeline().marks("replay-demo").unwrap().is_empty());
 }
 
 #[test]
@@ -556,7 +565,7 @@ fn round_four_shutdown_settles_the_published_approval() {
             Some(if obstruct {
                 "The operation was interrupted. A pending approval may remain.".into()
             } else {
-                culprit_core::telemetry::CollectionStop::Cancelled.error().message
+                culprit_model::error_detail::CollectionStop::Cancelled.error().message
             })
         );
     }
@@ -569,7 +578,7 @@ async fn round_four_saved_report_survives_latest_pointer_failure() {
         let (release, wait) = std::sync::mpsc::channel();
         let check = PausedAnalysis { original: report().snapshot.id, entered: entered.clone(), release: wait.into() };
         let f = fixture_configured("partial-scan", None, |ws| ws.with_check(Arc::new(check)));
-        let dir = f.ws.connection_reports_dir("replay-demo");
+        let dir = f.ws.reports().directory("replay-demo").unwrap();
         let before = reports::list(&dir).unwrap().len();
         let server = server(&f, Options::default());
         let mut request = Box::pin(call(&server, "scan", json!({"connection":"replay-demo"})));
@@ -610,11 +619,11 @@ impl culprit_cloud::MetricsProvider for Metrics {
     async fn resolve(&self, _: &culprit_cloud::CloudConnection) -> Result<Value> {
         Ok(Value::Null)
     }
-    async fn read(&self, _: &Value, start: f64, end: f64) -> Result<culprit_core::CloudSignals> {
+    async fn read(&self, _: &Value, start: f64, end: f64) -> Result<culprit_model::cloud::CloudSignals> {
         self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         let iso = |t: f64| chrono::DateTime::from_timestamp(t as i64, 0).unwrap().to_rfc3339();
-        Ok(culprit_core::CloudSignals {
-            provider: culprit_core::cloud::CloudProvider::Azure,
+        Ok(culprit_model::cloud::CloudSignals {
+            provider: culprit_model::cloud::CloudProvider::Azure,
             service: self.service.clone(),
             resource: "fixture".into(),
             tier: None,
@@ -642,7 +651,7 @@ async fn round_four_cloud_cache_writes_hits_and_write_failures_are_distinct() {
             ws.with_cloud_metrics_provider(metrics.clone())
         });
         let server = server(&f, Options::default());
-        let cache = f.ws.connection_reports_dir("replay-demo").join("cloud.json");
+        let cache = f.ws.reports().directory("replay-demo").unwrap().join("cloud.json");
         if obstruct {
             std::fs::create_dir(&cache).unwrap();
         }
@@ -681,7 +690,7 @@ async fn round_four_oversized_saved_reports_record_success() {
     // persistence on the grant that actually publishes these intentionally large fields.
     f.ws.set_agent_access("replay-demo", AgentAccess::Query).unwrap();
     let server = server(&f, Options::default());
-    let dir = f.ws.connection_reports_dir("replay-demo");
+    let dir = f.ws.reports().directory("replay-demo").unwrap();
     let mut wrong = Vec::new();
     for (name, args) in [
         ("scan", json!({"connection":"replay-demo"})),
@@ -708,7 +717,7 @@ async fn round_four_timeline_and_comparison_record_the_cloud_cache_owner() {
         let f =
             fixture_configured(&format!("cloud-{name}"), None, |ws| ws.with_cloud_metrics_provider(metrics.clone()));
         let server = server(&f, Options::default());
-        let cache = f.ws.connection_reports_dir("replay-demo").join("cloud.json");
+        let cache = f.ws.reports().directory("replay-demo").unwrap().join("cloud.json");
         for note in ["The measurements were cached.", "The measurements came from the cache."] {
             let (err, body) = call(&server, name, json!({"connection":"replay-demo"})).await;
             assert!(!err, "{name}: {body}");
@@ -728,7 +737,7 @@ async fn round_four_failed_history_backfill_does_not_change_the_timeline_or_its_
     let snapshot = report().snapshot;
     let at = chrono::DateTime::parse_from_rfc3339(&snapshot.taken_at).unwrap();
     let args = json!({"connection":"replay-demo","since": (at-chrono::Duration::minutes(1)).to_rfc3339(),"until": (at+chrono::Duration::minutes(1)).to_rfc3339()});
-    let path = f.ws.connection_reports_dir("replay-demo").join(format!("{}.events.json", snapshot.id));
+    let path = f.ws.reports().directory("replay-demo").unwrap().join(format!("{}.events.json", snapshot.id));
     assert!(!path.exists());
     let first = call(&server, "events", args.clone()).await;
     assert!(!first.0, "{}", first.1);
@@ -777,24 +786,25 @@ async fn round_four_scans_record_new_sqlite_query_log_links_even_when_collection
         let bytes: &[u8] = if broken { b"invalid sqlite file" } else { b"" };
         std::fs::write(&database, bytes).unwrap();
         let connection = "file-demo";
-        f.ws.add_connection(NewConnection {
-            name: connection.into(),
-            engine: Some(culprit_core::engine_ids::SQLITE),
-            input: database.display().to_string().into(),
-            auth: Some(AuthKind::NONE),
-            ..Default::default()
-        })
-        .unwrap();
-        assert!(f.ws.connection(connection).unwrap().query_log.is_none());
+        f.ws.connections()
+            .add(NewConnection {
+                name: connection.into(),
+                engine: Some(culprit_portable_roster::engine_ids::SQLITE),
+                input: database.display().to_string().into(),
+                auth: Some(AuthKind::NONE),
+                ..Default::default()
+            })
+            .unwrap();
+        assert!(f.ws.connections().get(connection).unwrap().query_log.is_none());
         let log = f.dir.join("production.jsonl");
         std::fs::write(&log, br#"{"sql":"SELECT 1","ms":1}"#).unwrap();
-        let dir = f.ws.connection_reports_dir(connection);
+        let dir = f.ws.reports().directory(connection).unwrap();
         let report = serde_json::from_str(include_str!("../../../../fixtures/sqlite-demo.report.json")).unwrap();
         reports::save_for_connection(&f.ws, connection, &report).unwrap();
         let count = reports::list(&dir).unwrap().len();
         let (failed, body) = call(&server(&f, Options::default()), name, json!({"connection":connection})).await;
         assert_eq!(failed, broken, "{name}: {body}");
-        assert_eq!(f.ws.connection(connection).unwrap().query_log.as_deref(), log.to_str());
+        assert_eq!(f.ws.connections().get(connection).unwrap().query_log.as_deref(), log.to_str());
         assert_eq!(reports::list(&dir).unwrap().len(), count + usize::from(!broken));
         let row = audit_row(&f.ws).await;
         assert_eq!(row.outcome, if broken { AuditOutcome::Error } else { AuditOutcome::Ok });

@@ -1,6 +1,7 @@
 use super::*;
 use crate::{Cli, Command};
 use clap::Parser;
+use culprit_model::t;
 
 #[test]
 fn ordinary_incident_request_requires_database_time_and_archive_config_but_no_manual_hash_or_source_credentials() {
@@ -35,10 +36,14 @@ fn ordinary_incident_request_requires_database_time_and_archive_config_but_no_ma
     );
 }
 pub(crate) fn incident_report() -> culprit_core::IncidentReadReport {
-    use culprit_core::{
-        DerivedAttributionStatus, DerivedDisplayContext, DerivedIncident, DerivedIncidentQuery,
-        IncidentDatabaseSelector, IncidentHistoryReport, IncidentReadReport,
-        collected_analysis::CollectedEvidenceMetrics, telemetry::*,
+    use culprit_core::{DerivedIncident, DerivedIncidentQuery, IncidentReadReport, telemetry::*};
+    use culprit_model::{
+        derived_diagnosis::{DerivedAttributionStatus, DerivedDisplayContext},
+        plan::{DefinitionPayload, digest},
+    };
+    use culprit_protocol::{
+        CollectedEvidenceMetrics, IncidentDatabaseSelector, NativeRecordIdentity, TelemetryStream, batch_id,
+        reports::incident_history_report::IncidentHistoryReport,
     };
     let samples: serde_json::Value =
         serde_json::from_str(include_str!("../../../../fixtures/incident-history.sample.json")).unwrap();
@@ -50,6 +55,16 @@ pub(crate) fn incident_report() -> culprit_core::IncidentReadReport {
     original.native_key =
         NativeRecordIdentity::Operational { source: DIAGNOSTICS_SOURCE.into(), key: entry.revision_id.clone() };
     entry.original = Some(original.clone());
+    let mut messages: culprit_core::DerivedIncidentMessages = serde_json::from_str(include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../fixtures/incident-history.sample.messages.json"
+    )))
+    .unwrap();
+    messages.victim_summary = culprit_model::message!(
+        "view.incident_history.revision",
+        condition = "observed victim\n\u{1b}native label",
+        revision = culprit_model::i18n::MessageValue::Digits(entry.revision.clone()),
+    );
     let incident = DerivedIncident {
         analysis_id: digest(b"controlled formatter analysis"),
         database: Some(IncidentDatabaseSelector::from_key(&digest(b"controlled route")).unwrap()),
@@ -57,7 +72,7 @@ pub(crate) fn incident_report() -> culprit_core::IncidentReadReport {
         entry,
         original_interval: None,
         revision_reference: original,
-        victim_summary: "observed victim\n\u{1b}native label".into(),
+        victim_summary: messages.victim_summary.render(),
         affected_queries: vec![],
         culprit_queries: vec![],
         candidate_queries: vec![DerivedIncidentQuery {
@@ -65,17 +80,20 @@ pub(crate) fn incident_report() -> culprit_core::IncidentReadReport {
             identity: None,
             sql: DefinitionPayload::sql_with_grammar(
                 "SELECT name FROM dbo.orders",
-                culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap().grammar(),
+                culprit_portable_roster::builtin_roster()
+                    .require(&culprit_portable_roster::engine_ids::MSSQL)
+                    .unwrap()
+                    .grammar(),
             ),
             caller: None,
             evidence: vec![history.entries[0].evidence[0].reference.clone().unwrap()],
         }],
         attribution_status: DerivedAttributionStatus::CandidatesOnly,
         mechanism: None,
-        developer_action: "bounded action".into(),
-        verification: "verify the original native scope".into(),
+        developer_action: messages.developer_action.render(),
+        verification: messages.verification.render(),
         caller: None,
-        messages: culprit_core::DerivedIncidentMessages::default(),
+        messages,
     };
     IncidentReadReport {
         database: incident.database.clone().unwrap(),
@@ -87,7 +105,7 @@ pub(crate) fn incident_report() -> culprit_core::IncidentReadReport {
         analyses: vec![],
         history,
         relationships: vec![],
-        gaps: vec![culprit_core::IncidentReadGap::CandidateLimit],
+        gaps: vec![culprit_protocol::IncidentReadGap::CandidateLimit],
         archive_work: CollectedEvidenceMetrics {
             selected_rows: 0,
             queries: 0,
@@ -131,7 +149,12 @@ fn human_incident_output_keeps_victim_candidate_and_culprit_fields_distinct_and_
 
 fn analysis_context(report: &culprit_core::IncidentReadReport) -> culprit_core::IncidentAnalysisContext {
     use culprit_core::*;
-    let (_, mut diagnosis) = culprit_core::evidence::test_support::derived_diagnosis_output(false, false);
+    use culprit_model::{
+        check_evidence::CheckStatus,
+        derived_diagnosis::{DerivedCheckEvaluation, DerivedContextIssue},
+    };
+    use culprit_protocol::derived_diagnosis::DerivedFindingEvaluations;
+    let (_, mut diagnosis) = culprit_workspace::fixture_admission::recorded::derived_diagnosis_output();
     let description = &mut diagnosis.description;
     description.input_read_complete = false;
     description.context_issues =
@@ -163,7 +186,7 @@ fn human_incidents_preserve_context_and_evaluation_limitations_even_without_outp
     assert!(report.analyses[0].description.output_coverage.limitations().is_empty());
     let text = native::incidents(&report);
     for reason in report.analyses[0].description.limitations() {
-        assert!(text.contains(&culprit_core::format::escaped_preview(&reason, 1024).text), "{reason}");
+        assert!(text.contains(&culprit_model::format::escaped_preview(&reason, 1024).text), "{reason}");
     }
     assert!(text.contains(&t!("incident.cli.inputs_partial")));
     let description = &mut report.analyses[0].description;
@@ -179,6 +202,12 @@ fn human_incidents_preserve_context_and_evaluation_limitations_even_without_outp
 
 fn native_owner(report: &culprit_core::IncidentReadReport) -> culprit_core::DerivedIncidentQuery {
     use culprit_core::telemetry::*;
+    use culprit_model::{
+        derived_diagnosis::{DerivedCausalRole, DerivedCausalRoleKind},
+        identity::SessionLifecycle,
+        plan::{ActivityClient, DefinitionPayload, PayloadUnavailable},
+    };
+    use culprit_protocol::ActivityWaitOwner;
     let mut query = report.incidents[0].candidate_queries[0].clone();
     query.sql = DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected };
     query.identity = Some(DerivedQueryIdentity::NativeWaitOwner(ActivityWaitOwner::Session {
@@ -210,9 +239,9 @@ fn native_owner(report: &culprit_core::IncidentReadReport) -> culprit_core::Deri
 fn human_incidents_keep_native_role_and_db_caller_separate_from_sql_and_render_catalog_authority_for_the_reader() {
     let mut report = incident_report();
     report.incidents[0].culprit_queries = vec![native_owner(&report)];
-    report.incidents[0].attribution_status = culprit_core::DerivedAttributionStatus::Established;
+    report.incidents[0].attribution_status = culprit_model::derived_diagnosis::DerivedAttributionStatus::Established;
     let before = serde_json::to_value(&report).unwrap();
-    culprit_core::i18n::scope("fr", || {
+    culprit_model::i18n::scope("fr", || {
         let text = native::incidents(&report);
         assert!(
             text.contains(&t!("incident.cli.causal_role", explanation = t!("view.synthesis.cause.blocking_owner")))
@@ -238,17 +267,17 @@ fn human_native_role_and_caller_fields_escape_controls_and_truncate_unicode_with
     let mut report = incident_report();
     let mut query = native_owner(&report);
     let role = "native\n\u{1b} role ".repeat(300);
-    query.causal_role.as_mut().unwrap().explanation = culprit_core::LocalizedText::raw(role.clone());
+    query.causal_role.as_mut().unwrap().explanation = culprit_model::LocalizedText::raw(role.clone());
     let caller = query.caller.as_mut().unwrap();
     let application = format!("{}\n\u{1b}end-native-application", "界".repeat(120));
     caller.client.as_mut().unwrap().application = Some(application.clone());
     caller.client.as_mut().unwrap().host = Some("host\n\u{1b}label".into());
     caller.session_context.as_deref_mut().unwrap().client_library = None;
     report.incidents[0].culprit_queries = vec![query];
-    report.incidents[0].attribution_status = culprit_core::DerivedAttributionStatus::Established;
+    report.incidents[0].attribution_status = culprit_model::derived_diagnosis::DerivedAttributionStatus::Established;
     let text = native::incidents(&report);
-    assert!(text.contains(&culprit_core::format::escaped_preview(&role, 1024).text));
-    assert!(text.contains(&culprit_core::format::escaped_preview(&application, 100).text));
+    assert!(text.contains(&culprit_model::format::escaped_preview(&role, 1024).text));
+    assert!(text.contains(&culprit_model::format::escaped_preview(&application, 100).text));
     assert!(text.contains("host\\n\\u{1b}label"));
     assert!(!text.contains('\u{1b}'));
     assert!(!text.contains("end-native-application"));

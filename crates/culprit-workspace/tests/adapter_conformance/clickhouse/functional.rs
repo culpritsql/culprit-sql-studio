@@ -1,11 +1,13 @@
 //! Native correctness against the owned loopback container created by dev/smoke-clickhouse.py.
+
+use culprit_model::identity::SharedResourceKind;
 mod query_helpers;
 use culprit_core::evidence::CommittedRange;
-use culprit_core::evidence::test_support;
-use culprit_core::evidence::test_support::Blobs;
-use culprit_core::evidence::test_support::Fault;
-use culprit_core::evidence::test_support::Recovery;
+
+use crate::capture_fixtures::Recovery;
 use culprit_core::telemetry::*;
+use culprit_evidence::analytical::test_support::Blobs;
+use culprit_evidence::analytical::test_support::retained::Fault;
 use culprit_evidence::delivery::recovery::reopen;
 use culprit_store_clickhouse::{
     catalog::SchemaCatalog,
@@ -42,7 +44,7 @@ impl Server {
         let ingestion = Arc::new(
             ClickHouseIngestor::new(
                 ClickHouseConfig { endpoint: origin.clone(), database: "culprit_fixture".into() },
-                Credentials::new(USER.into(), culprit_core::Secret::new(PASSWORD.into())).unwrap(),
+                Credentials::new(USER.into(), culprit_model::Secret::new(PASSWORD.into())).unwrap(),
                 WritePolicy::default(),
             )
             .unwrap(),
@@ -189,7 +191,7 @@ async fn functional_contract_and_canonical_sets() {
 }
 
 async fn pool_history(server: &Server, catalog: &SchemaCatalog) {
-    let (source, record) = test_support::pool_history();
+    let (source, record) = crate::common::collector::pool_history();
     let history = source.observation.sample_history().unwrap().clone();
     let scenario = Scenario::new(
         server,
@@ -225,8 +227,11 @@ async fn pool_history(server: &Server, catalog: &SchemaCatalog) {
 }
 
 async fn native_compilation_memory(server: &Server, catalog: &SchemaCatalog) {
-    let scenario =
-        Scenario::new(server, test_support::query_compilation(server.client.destination(), catalog.digest())).await;
+    let scenario = Scenario::new(
+        server,
+        crate::common::collector::query_compilation(server.client.destination(), catalog.digest()),
+    )
+    .await;
     scenario.complete().await;
     let text = format!(
         "SELECT JSONExtractString(ifNull(Details,'{{}}'),'identity','query_id') AS QueryId,JSONExtractString(ifNull(Details,'{{}}'),'compilations') AS Compiles,JSONExtractFloat(ifNull(Details,'{{}}'),'memory','average_kb') AS AverageKb,JSONExtractFloat(ifNull(Details,'{{}}'),'memory','last_kb') AS LastKb,JSONExtractFloat(ifNull(Details,'{{}}'),'memory','maximum_kb') AS MaximumKb FROM {}",
@@ -266,7 +271,7 @@ async fn shared_resource_scopes(server: &Server, catalog: &SchemaCatalog) {
         [SharedResourceKind::Instance, SharedResourceKind::Pool, SharedResourceKind::Cluster, SharedResourceKind::Node]
     {
         for namespace in ["native-namespace-a", "native-namespace-b"] {
-            let (source, record) = test_support::shared_resource(kind, namespace);
+            let (source, record) = crate::common::collector::shared_resource(kind, namespace);
             let scenario = Scenario::new(
                 server,
                 Recovery::capture(server.client.destination(), catalog.digest(), source, vec![record], sequence),
@@ -357,7 +362,11 @@ async fn native_scalar_roundtrip(server: &Server) {
     }
 }
 async fn exact_delivery_and_recovery(server: &Server, catalog: &SchemaCatalog) {
-    let first = Scenario::new(server, Recovery::new(server.client.destination(), catalog.digest())).await;
+    let first = Scenario::new(
+        server,
+        crate::adapter_conformance::sample_recovery(server.client.destination(), catalog.digest()),
+    )
+    .await;
     first.dispatch().await;
     assert_eq!(server.count("CulpritResourceSamplesV2Rows", &first.range, false).await, 0);
     first.publish().await;
@@ -390,7 +399,7 @@ async fn exact_delivery_and_recovery(server: &Server, catalog: &SchemaCatalog) {
         .unwrap()
         .unwrap();
     // Persisted digest indexes permit restart without downloading any native evidence again.
-    let (manifest, mut row) = test_support::fixture();
+    let (manifest, mut row) = crate::capture_fixtures::fixture();
     let TelemetryRecord::ResourceSample(culprit_core::telemetry::ResourceSampleRecord::Portable(sample)) =
         &mut row.record
     else {
@@ -425,7 +434,7 @@ async fn complete_current_sets(server: &Server, catalog: &SchemaCatalog) {
     let [(source, records), partial, (mut empty_source, empty_records), unavailable]: [(
         CollectionDescription,
         Vec<TelemetryRecord>,
-    ); 4] = test_support::activity_evidence_cases().try_into().unwrap();
+    ); 4] = crate::capture_fixtures::activity::activity_evidence_cases().try_into().unwrap();
     let expected_active = records.len() as u64;
     let active = Scenario::new(server, Recovery::capture(destination, catalog.digest(), source, records, 4)).await;
     active.complete().await;
@@ -452,23 +461,26 @@ async fn complete_current_sets(server: &Server, catalog: &SchemaCatalog) {
         0,
         "a published successful-empty head closes the prior activity set across native epochs"
     );
-    let counters = Scenario::new(server, test_support::waits(destination, catalog.digest(), 6, false, true)).await;
+    let counters = Scenario::new(server, crate::common::waits(destination, catalog.digest(), 6, false, true)).await;
     counters.complete().await;
     assert_eq!(server.count("CulpritWaitCountersV1Current", &counters.range, true).await, 1);
-    let partial = Scenario::new(server, test_support::waits(destination, catalog.digest(), 7, true, false)).await;
+    let partial = Scenario::new(server, crate::common::waits(destination, catalog.digest(), 7, true, false)).await;
     partial.complete().await;
     assert_eq!(
         server.count("CulpritWaitCountersV1Current", &counters.range, true).await,
         1,
         "partial visibility never replaces a complete head"
     );
-    let empty = Scenario::new(server, test_support::waits(destination, catalog.digest(), 8, true, true)).await;
+    let empty = Scenario::new(server, crate::common::waits(destination, catalog.digest(), 8, true, true)).await;
     empty.complete().await;
     assert_eq!(server.count("CulpritWaitCountersV1Current", &counters.range, true).await, 0);
 }
 async fn native_query_semantics(server: &Server, catalog: &SchemaCatalog) {
-    let history =
-        Scenario::new(server, test_support::interval_queries(server.client.destination(), catalog.digest())).await;
+    let history = Scenario::new(
+        server,
+        crate::common::collector::interval_queries(server.client.destination(), catalog.digest()),
+    )
+    .await;
     history.complete().await;
     let query = format!(
         "SELECT toString(Executions) AS N,JSONExtractUInt(arrayElement(JSONExtractArrayRaw(Metrics),2),'unit','bytes_per_page') AS PageBytes,isNull(PlanDefinitionId) AS MissingPlan FROM {}",
@@ -484,8 +496,11 @@ async fn native_query_semantics(server: &Server, catalog: &SchemaCatalog) {
             .await,
         vec![vec![json!("9007199254740993"), json!(16384), json!(1)]]
     );
-    let cumulative =
-        Scenario::new(server, test_support::cumulative_queries(server.client.destination(), catalog.digest())).await;
+    let cumulative = Scenario::new(
+        server,
+        crate::common::collector::cumulative_queries(server.client.destination(), catalog.digest()),
+    )
+    .await;
     cumulative.complete().await;
     assert_eq!(server.count("CulpritOperationalV1Current", &cumulative.range, true).await, 1);
     let mut scope = server.scope(&cumulative.range);
@@ -504,7 +519,7 @@ async fn native_query_semantics(server: &Server, catalog: &SchemaCatalog) {
 }
 async fn unexpected_members_and_missing_rows(server: &Server, catalog: &SchemaCatalog) {
     for (offset, mutation) in ["RowOrdinal", "BatchId", "table", "missing"].into_iter().enumerate() {
-        let (mut manifest, row) = test_support::fixture();
+        let (mut manifest, row) = crate::capture_fixtures::fixture();
         manifest.source.source = format!("fault-{mutation}");
         let scenario = Scenario::new(
             server,
@@ -543,13 +558,13 @@ async fn unexpected_members_and_missing_rows(server: &Server, catalog: &SchemaCa
 }
 
 async fn observed_wait_resources(server: &Server, catalog: &SchemaCatalog) {
-    use culprit_core::WaitResourceKind;
+    use culprit_model::wait_resources::WaitResourceKind;
     for (offset, kind) in
         [WaitResourceKind::MemoryPage, WaitResourceKind::PageIo, WaitResourceKind::DataLock].into_iter().enumerate()
     {
         let scenario = Scenario::new(
             server,
-            test_support::activity_with_wait_resource(
+            crate::common::adapter::activity_with_wait_resource(
                 server.client.destination(),
                 catalog.digest(),
                 2_000 + offset as u64,

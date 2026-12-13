@@ -1,8 +1,15 @@
 //! A queued directory read is woken only after the previous real filesystem owner has been released.
+
 use super::*;
-use culprit_core::evidence::test_support::MemoryClerkCase;
-use culprit_core::evidence::test_support::hyperscale_log_component_evidence_cases;
-use culprit_core::evidence::test_support::memory_clerk_evidence;
+use crate::capture_fixtures::hyperscale_log_components::hyperscale_log_component_evidence_cases;
+use crate::capture_fixtures::memory_clerks::MemoryClerkCase;
+use crate::capture_fixtures::memory_clerks::memory_clerk_evidence;
+use culprit_model::{
+    error::ErrorDetail,
+    error_detail::{CollectionStop, DeliveryProblem, OutboxProblem},
+    limits::OperationGuard,
+};
+use culprit_protocol::SourceShutdown;
 use std::{
     future::Future,
     sync::{
@@ -87,23 +94,23 @@ pub(super) async fn fixture(analysis: LocalCaptureAnalysisKind) -> LocalCaptureF
     }
     match analysis {
         LocalCaptureAnalysisKind::SessionCensus => {
-            let (source, rows) = culprit_core::evidence::test_support::session_census_evidence(
-                culprit_core::evidence::test_support::SessionCensusCase::Mars,
+            let (source, rows) = crate::capture_fixtures::session_census::session_census_evidence(
+                crate::capture_fixtures::session_census::SessionCensusCase::Mars,
             );
             LocalCaptureFixture::activity(source, rows).await
         }
         LocalCaptureAnalysisKind::Blocking => {
-            let (source, rows) = culprit_core::evidence::test_support::blocking_evidence(
-                culprit_core::evidence::test_support::BlockingCase::Matched,
+            let (source, rows) = crate::capture_fixtures::blocking::blocking_evidence(
+                crate::capture_fixtures::blocking::BlockingCase::Matched,
             );
             LocalCaptureFixture::activity(source, rows).await
         }
         LocalCaptureAnalysisKind::RuntimeFragments => {
-            let (source, records) = culprit_core::evidence::test_support::query_runtime_fragment_evidence(true);
+            let (source, records) = crate::capture_fixtures::queries::query_runtime_fragment_evidence(true);
             LocalCaptureFixture::query_history(source, records).await
         }
         LocalCaptureAnalysisKind::QueryWaitFragments => {
-            let (source, records) = culprit_core::evidence::test_support::query_wait_fragment_evidence();
+            let (source, records) = crate::capture_fixtures::queries::query_wait_fragment_evidence();
             LocalCaptureFixture::query_history(source, records).await
         }
         LocalCaptureAnalysisKind::SourceOverhead
@@ -126,20 +133,20 @@ pub(super) async fn fixture(analysis: LocalCaptureAnalysisKind) -> LocalCaptureF
         LocalCaptureAnalysisKind::Mssql(
             culprit_core::local_capture_analysis::MssqlCaptureAnalysis::ManagedInstanceResources,
         ) => {
-            let (source, rows) = culprit_core::evidence::test_support::managed_instance_resource_case(
-                culprit_core::evidence::test_support::ManagedInstanceResourceCase::Complete,
+            let (source, rows) = crate::capture_fixtures::managed_instance_resources::managed_instance_resource_case(
+                crate::capture_fixtures::managed_instance_resources::ManagedInstanceResourceCase::Complete,
             );
             LocalCaptureFixture::with_shutdown(source, rows, SourceShutdown::Quiescent).await
         }
         LocalCaptureAnalysisKind::Mssql(culprit_core::local_capture_analysis::MssqlCaptureAnalysis::PoolSettings) => {
-            let (source, rows) = culprit_core::evidence::test_support::pool_settings_evidence(
-                culprit_core::evidence::test_support::PoolSettingsCase::Exact,
+            let (source, rows) = crate::capture_fixtures::pool_settings::pool_settings_evidence(
+                crate::capture_fixtures::pool_settings::PoolSettingsCase::Exact,
             );
             LocalCaptureFixture::snapshot(source, rows).await
         }
         LocalCaptureAnalysisKind::Replication => {
-            let (source, rows) = culprit_core::evidence::test_support::replication_evidence(
-                culprit_core::evidence::test_support::ReplicationCase::MssqlHyperscale,
+            let (source, rows) = crate::capture_fixtures::replication::replication_evidence(
+                crate::capture_fixtures::replication::ReplicationCase::MssqlHyperscale,
             );
             LocalCaptureFixture::snapshot(source, rows).await
         }

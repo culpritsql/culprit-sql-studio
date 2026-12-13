@@ -1,20 +1,24 @@
-use super::{
-    CollectionDescription, HYPERSCALE_LOG_COMPONENTS_SOURCE, HyperscaleLogComponent, HyperscaleLogComponentRead,
-    SnapshotDataset, component_fits_source,
-};
-use crate::DatabaseIdentity;
-use crate::telemetry::MssqlDataset;
+use super::{CollectionDescription, HyperscaleLogComponentRead, SnapshotDataset, component_fits_source};
 use crate::telemetry::{
     CapturedOperationalRead, CapturedSnapshotPosition, ExportedRecord, SourceObservation, StateSnapshotDescription,
-    TelemetryRecord, digest,
+    TelemetryRecord,
 };
+use culprit_model::identity::DatabaseIdentity;
+use culprit_model::plan::digest;
 use culprit_model::{CaptureIdentity, CaptureRevision, SourceContinuity, StateSourceCoverage};
+use culprit_mssql::resources::hyperscale_log_components::{HYPERSCALE_LOG_COMPONENTS_SOURCE, HyperscaleLogComponent};
+use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::{CollectionTarget, DiagnosticCaptureRef, DiagnosticEvidenceRef, SourcePartition};
 fn point() -> HyperscaleLogComponent {
-    serde_json::from_str(include_str!("tests/component.json")).unwrap()
+    serde_json::from_str(include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../fixtures/retained/hyperscale_log_component.json"
+    )))
+    .unwrap()
 }
 fn source() -> CollectionDescription {
-    let mut database = DatabaseIdentity::server(crate::engine_ids::MSSQL, "app", "fixture.invalid", 1433, None);
+    let mut database =
+        DatabaseIdentity::server(culprit_portable_roster::engine_ids::MSSQL, "app", "fixture.invalid", 1433, None);
     database.incarnation = Some(point().database_incarnation);
     CollectionDescription {
         target: database.into(),
@@ -157,10 +161,8 @@ fn snapshot_sharing_withholds_private_component_topology_and_keeps_the_explicit_
     let text = serde_json::to_string(&shared).unwrap();
     assert!(crate::facts::mssql::hyperscale_log_components(&shared).is_none());
     assert!(!text.contains("11111111-2222-3333-4444-555555555555"));
-    assert!(
-        shared.sources.iter().any(|source| source.source == HYPERSCALE_LOG_COMPONENTS_SOURCE
-            && source.state == crate::SourceState::Unavailable)
-    );
+    assert!(shared.sources.iter().any(|source| source.source == HYPERSCALE_LOG_COMPONENTS_SOURCE
+        && source.state == culprit_model::coverage::SourceState::Unavailable));
     let again = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &shared)).unwrap();
     assert_eq!(serde_json::to_value(shared).unwrap(), serde_json::to_value(again).unwrap());
 }

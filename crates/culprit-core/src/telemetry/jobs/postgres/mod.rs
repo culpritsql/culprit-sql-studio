@@ -1,20 +1,11 @@
 //! Bind Timescale scheduler points to the host's checked capture.
 use super::invalid;
-use crate::Result;
 use crate::telemetry::{CollectionDescription, SnapshotDataset, SourceObservation, StateSnapshotDescription};
+use culprit_model::error::Result;
 use culprit_postgres_knowledge::timescale::jobs::evidence::{TimescaleOriginal, TimescaleOriginalSource};
 use culprit_protocol::NativeReadContext;
 
-pub use culprit_postgres_knowledge::timescale::jobs::evidence::{
-    MAX_TIMESCALE_CONTINUOUS_AGGREGATE_ROWS, MAX_TIMESCALE_JOB_LABEL_BYTES, MAX_TIMESCALE_JOB_OBSERVATIONS,
-    TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE, TIMESCALE_JOB_HISTORY_HOURS, TIMESCALE_JOB_RUNS_SOURCE,
-    TIMESCALE_JOBS_SOURCE, TimescaleContinuousAggregate, TimescaleInvalidation, TimescaleJobLastRun, TimescaleJobPoint,
-    TimescaleJobProcedure, TimescaleJobProcedureOrigin, TimescaleJobRun, TimescaleJobRunVisibility,
-    TimescaleJobRunWindow, TimescaleJobState, TimescaleJobStatistics, TimescaleJobTimestamp,
-    TimescaleJobViewCapability, TimescaleJobViewKind, TimescaleJobViewState, TimescaleJobsMetadata,
-    TimescaleMaterialization, TimescaleMaterializationObjective, TimescaleRelationLabel, TimescaleReportedJobProcedure,
-    TimescaleReportedJobState,
-};
+use culprit_postgres_knowledge::timescale::jobs::evidence::{TimescaleJobPoint, TimescaleJobsMetadata};
 
 impl CollectionDescription {
     pub(crate) fn timescale_original(&self) -> Option<TimescaleOriginal<'_>> {
@@ -31,16 +22,20 @@ impl CollectionDescription {
 }
 
 fn timescale_row_point(row: &crate::Observation) -> Option<TimescaleJobPoint<'_>> {
-    use crate::facts::{EngineFact, PostgresFact};
     if !row.is_valid() {
         return None;
     }
-    let crate::ObservationBody::Engine(EngineFact::Postgres(fact)) = &row.body else { return None };
-    match fact {
-        PostgresFact::TimescaleJobState(point) => Some(TimescaleJobPoint::State(point)),
-        PostgresFact::TimescaleJobRun(point) => Some(TimescaleJobPoint::Run(point)),
-        PostgresFact::TimescaleContinuousAggregate(point) => Some(TimescaleJobPoint::Aggregate(point)),
-        _ => None,
+    let crate::ObservationBody::Engine(crate::facts::EngineFact::Postgres(fact)) = &row.body else { return None };
+    fact.as_scheduler_point()
+}
+
+impl culprit_postgres_knowledge::redact::SharedSchedulerRow for crate::Observation {
+    fn redact_scheduler_row(&mut self, lookup: &culprit_model::StampLookup<'_>) -> Result<()> {
+        let crate::ObservationBody::Engine(crate::facts::EngineFact::Postgres(fact)) = &mut self.body else {
+            return Err(culprit_model::error_detail::CollectionStop::InvalidPage.error());
+        };
+        self.key = fact.redact_scheduler_point(lookup)?;
+        Ok(())
     }
 }
 
@@ -109,10 +104,10 @@ pub fn timescale_jobs_from_source(
         scope: Some(crate::facts::EngineFact::Postgres(crate::facts::PostgresFact::TimescaleJobsScope { metadata })),
     } = &source.observation
     else {
-        return Err(crate::locate_error!(invalid()));
+        return Err(culprit_model::locate_error!(invalid()));
     };
     if !timescale_metadata_matches_source(metadata, source, snapshot) {
-        return Err(crate::locate_error!(invalid()));
+        return Err(culprit_model::locate_error!(invalid()));
     }
     let value = TimescaleJobsSnapshot {
         context: NativeReadContext {
@@ -126,7 +121,7 @@ pub fn timescale_jobs_from_source(
         sources: snapshot.sources.clone(),
         observations,
     };
-    value.is_valid_read(false).then_some(value).ok_or_else(|| crate::locate_error!(invalid()))
+    value.is_valid_read(false).then_some(value).ok_or_else(|| culprit_model::locate_error!(invalid()))
 }
 
 #[cfg(test)]

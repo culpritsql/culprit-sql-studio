@@ -1,9 +1,14 @@
 //! A local provider reply used by the desktop and MCP progress entry tests.
-use culprit_core::engine_ids;
-use culprit_core::{
-    AuthKind, ExplainMode, LiveState, Plan, Provider, QueryProgress, Result, ResultSet, ServerInfo, SnapshotOptions,
-    plan_facts::PlanParameterContext,
+use culprit_core::{LiveState, Provider, QueryProgress};
+use culprit_model::{
+    AuthKind, ServerInfo,
+    error::Result,
+    interactive::{ExplainMode, ResultSet},
+    plan::facts::PlanParameterContext,
+    snapshot_options::SnapshotOptions,
 };
+use culprit_portable_roster::BuiltinPlan as Plan;
+use culprit_portable_roster::engine_ids;
 use culprit_workspace::plan_io;
 use culprit_workspace::{NewConnection, ProviderConstructionPolicy, ProviderRegistration, Workspace};
 use std::sync::Arc;
@@ -36,7 +41,8 @@ pub fn configure(workspace: Workspace, foreign_child: bool) -> Workspace {
     .unwrap();
     let workspace = workspace.with_provider(engine_ids::POSTGRES, registration).unwrap();
     workspace
-        .add_connection(NewConnection {
+        .connections()
+        .add(NewConnection {
             name: CONNECTION.into(),
             input: "postgres://reader@example.invalid/orders".into(),
             auth: Some(AuthKind::NONE),
@@ -50,7 +56,7 @@ struct ProgressReply(QueryProgress);
 
 #[async_trait::async_trait]
 impl Provider for ProgressReply {
-    fn engine(&self) -> culprit_core::ResolvedEngine {
+    fn engine(&self) -> culprit_model::ResolvedEngine {
         culprit_portable_roster::builtin_roster().require(&engine_ids::POSTGRES).unwrap()
     }
     async fn probe(&self) -> Result<ServerInfo> {

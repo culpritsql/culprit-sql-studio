@@ -1,7 +1,12 @@
 //! Explain one authenticated native worker point. Assignment is narrower than harmful SQL or exclusive cause.
+use culprit_model::i18n::ReportText;
+use culprit_model::{
+    i18n::{Message, MessageValue},
+    message,
+};
 use std::collections::BTreeSet;
 
-use culprit_model::{SharedResourceIdentity, SourceState, format, t};
+use culprit_model::{SharedResourceIdentity, SourceState};
 use culprit_protocol::{NativeReadContext, activity::ActivityWaitOwner};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -17,11 +22,11 @@ pub struct WorkerStarvationReport {
     pub observed_at: String,
     pub source_state: SourceState,
     pub evidence: WorkerStarvationEvidence<ActivityWaitOwner>,
-    pub summary: String,
-    pub mechanisms: Vec<String>,
-    pub investigation: String,
-    pub verify: String,
-    pub limitations: Vec<String>,
+    pub summary: ReportText,
+    pub mechanisms: Vec<ReportText>,
+    pub investigation: ReportText,
+    pub verify: ReportText,
+    pub limitations: Vec<ReportText>,
 }
 
 pub fn render(
@@ -45,23 +50,23 @@ pub fn render(
             .map(|row| row.assigned_workers)
             .sum::<u32>();
         if count > 0 {
-            mechanisms.push(t!(
+            mechanisms.push(message!(
                 "view.worker_starvation.mechanism",
-                kind = match kind {
+                kind = MessageValue::keyword(match kind {
                     WorkerContributionKind::AssignedParallelWorkers => "parallel",
                     WorkerContributionKind::PreemptiveAssignedWorkers => "preemptive",
                     WorkerContributionKind::LockWaitingAssignedWorkers => "blocked",
-                },
-                count = format::digits(count.to_string())
+                }),
+                count = count
             ));
         }
     }
     if mechanisms.is_empty() {
-        mechanisms.push(t!("view.worker_starvation.no_qualified_contributor"));
+        mechanisms.push(message!("view.worker_starvation.no_qualified_contributor"));
     }
     let mut lims = limitations(&evidence, max_presented_actors);
     if source_state == SourceState::Partial {
-        lims.push(t!("view.worker_starvation.partial"));
+        lims.push(message!("view.worker_starvation.partial"));
     }
     let summary_text = summary(&evidence);
     WorkerStarvationReport {
@@ -70,41 +75,38 @@ pub fn render(
         observed_at,
         source_state,
         evidence,
-        summary: summary_text,
-        mechanisms,
-        investigation: t!("view.worker_starvation.action"),
-        verify: t!("view.worker_starvation.verify"),
-        limitations: lims,
+        summary: summary_text.into(),
+        mechanisms: mechanisms.into_iter().map(ReportText::from).collect(),
+        investigation: message!("view.worker_starvation.action").into(),
+        verify: message!("view.worker_starvation.verify").into(),
+        limitations: lims.into_iter().map(ReportText::from).collect(),
     }
 }
 
-pub fn summary<Owner>(evidence: &WorkerStarvationEvidence<Owner>) -> String {
-    t!(
+pub fn summary<Owner>(evidence: &WorkerStarvationEvidence<Owner>) -> Message {
+    message!(
         "view.worker_starvation.summary",
-        tasks = format::digits(evidence.observed_tasks.to_string()),
-        workers = format::digits(evidence.assigned_workers.to_string()),
-        waits = format::digits(evidence.observed_threadpool_waits.to_string())
+        tasks = evidence.observed_tasks,
+        workers = evidence.assigned_workers,
+        waits = evidence.observed_threadpool_waits
     )
 }
 
-pub fn limitations<Owner>(evidence: &WorkerStarvationEvidence<Owner>, max_presented_actors: usize) -> Vec<String> {
+pub fn limitations<Owner>(evidence: &WorkerStarvationEvidence<Owner>, max_presented_actors: usize) -> Vec<Message> {
     let mut reasons = vec![
-        t!("view.worker_starvation.scope"),
-        t!("view.worker_starvation.clocks"),
-        t!("view.worker_starvation.units"),
-        t!("view.worker_starvation.caller"),
+        message!("view.worker_starvation.scope"),
+        message!("view.worker_starvation.clocks"),
+        message!("view.worker_starvation.units"),
+        message!("view.worker_starvation.caller"),
     ];
     if evidence.tasks_limited || evidence.waits_limited {
-        reasons.push(t!("view.worker_starvation.limited"));
+        reasons.push(message!("view.worker_starvation.limited"));
     }
     if evidence.unassigned_threadpool_waits > 0 {
-        reasons.push(t!(
-            "view.worker_starvation.unassigned",
-            count = format::digits(evidence.unassigned_threadpool_waits.to_string())
-        ));
+        reasons.push(message!("view.worker_starvation.unassigned", count = evidence.unassigned_threadpool_waits));
     }
     if evidence.impacted_schedulers.is_empty() {
-        reasons.push(t!("view.worker_starvation.scheduler_unknown"));
+        reasons.push(message!("view.worker_starvation.scheduler_unknown"));
     }
     let actors = evidence.contributions.iter().map(|row| &row.request).collect::<BTreeSet<_>>();
     let owners = evidence.blocking.iter().map(|row| &row.owner).collect::<Vec<_>>();
@@ -112,16 +114,16 @@ pub fn limitations<Owner>(evidence: &WorkerStarvationEvidence<Owner>, max_presen
         || actors.len() > max_presented_actors
         || owners.len() > max_presented_actors
     {
-        reasons.push(t!(
+        reasons.push(message!(
             "view.worker_starvation.presentation_limited",
-            count = format::digits(max_presented_actors.to_string())
+            count = MessageValue::Digits(max_presented_actors.to_string())
         ));
     }
     if evidence.unverified_worker_bindings > 0 {
-        reasons.push(t!("view.worker_starvation.worker_unverified"));
+        reasons.push(message!("view.worker_starvation.worker_unverified"));
     }
     if evidence.unqualified_requests > 0 {
-        reasons.push(t!("view.worker_starvation.request_unverified"));
+        reasons.push(message!("view.worker_starvation.request_unverified"));
     }
     reasons
 }
@@ -146,9 +148,11 @@ mod tests {
             unqualified_requests: 1,
             unverified_worker_bindings: 0,
         };
+        assert!(summary(&evidence).is_catalog_message());
         let reasons = limitations(&evidence, 8);
-        assert!(reasons.contains(&t!("view.worker_starvation.limited")));
-        assert!(reasons.contains(&t!("view.worker_starvation.scheduler_unknown")));
-        assert!(reasons.contains(&t!("view.worker_starvation.request_unverified")));
+        assert!(reasons.iter().all(Message::is_catalog_message));
+        assert!(reasons.contains(&message!("view.worker_starvation.limited")));
+        assert!(reasons.contains(&message!("view.worker_starvation.scheduler_unknown")));
+        assert!(reasons.contains(&message!("view.worker_starvation.request_unverified")));
     }
 }

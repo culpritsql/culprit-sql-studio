@@ -1,13 +1,14 @@
 //! A statement's observations admitted for comparison with the displayed plan.
 
-use crate::engines::{PlanView, ReadUnit};
+use crate::engines::PlanView;
 use crate::{PlanVariant, QueryStat, ResolvedSnapshot};
 use culprit_checks::plan_runs::PlanVariantRunStats;
+use culprit_model::ReadUnit;
 use culprit_model::plan::PlanRunContext;
 
 type NativeWorkloadPlan<'a> = culprit_checks::plan_runs::WorkloadPlan<
     'a,
-    crate::AnyNativePlan,
+    culprit_portable_roster::AnyNativePlan,
     crate::signals::QueryCosts,
     crate::PlanVariant,
     crate::WaitStat,

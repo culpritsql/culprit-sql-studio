@@ -1,6 +1,8 @@
 //! One selected readonly request uses the existing held connection, recovery decoder and native bounds.
+
 use super::*;
 use culprit_core::read_adapter::{BoundFrozenReader, FrozenSource, SourceProfileGuard, bind_postgres_recovery};
+use culprit_model::error::Result;
 #[cfg(test)]
 use culprit_pgwire_host::read::QueryRead;
 #[cfg(test)]
@@ -30,7 +32,7 @@ fn selection(request: &CollectionRequest) -> Result<(&SourceReadFocus, &SourceRe
         return Err(invalid());
     };
     let original = focus.readable_secondary_request().ok_or_else(invalid)?;
-    if original.target.engine() != culprit_core::engine_ids::POSTGRES
+    if original.target.engine() != culprit_portable_roster::engine_ids::POSTGRES
         || !execution.accepts_question(focus.question)
         || execution.database_writable() != Some(false)
         || !execution.matches_target(&focus.target)

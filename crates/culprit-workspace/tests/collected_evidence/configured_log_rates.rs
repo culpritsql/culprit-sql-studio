@@ -1,9 +1,11 @@
 use super::fixture::Fixture;
-use culprit_core::evidence::test_support::assert_operational_capture;
-use culprit_core::evidence::test_support::configured_log_rate_evidence_cases;
-use culprit_core::{SnapshotDraft as Snapshot, SourceState, telemetry::*};
+use crate::capture_fixtures::assert_operational_capture;
+use crate::capture_fixtures::configured_log_rates::configured_log_rate_evidence_cases;
+use culprit_core::{SnapshotDraft as Snapshot, telemetry::*};
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_evidence::analytical::evidence::EvidenceGapReason;
+use culprit_model::coverage::SourceState;
+use culprit_protocol::TelemetryStream;
 
 const FAMILIES: &[EvidenceFamily] = &[EvidenceFamily::OperationalSamples];
 
@@ -26,7 +28,7 @@ async fn original_configuration_points_use_the_pure_view_without_extra_recovery_
             _ => None,
         });
         let read = configured_log_rate_read(&source, point).unwrap();
-        let expected = culprit_core::analysis::configured_log_rates::explain(&read, true).unwrap();
+        let expected = culprit_mssql::configured_log_rates::explain(&read, true).unwrap();
         assert_eq!(serde_json::to_value(&analysis.report).unwrap(), serde_json::to_value(expected).unwrap());
         assert_eq!(
             analysis.context.source.observation.snapshot().unwrap().sources.len(),

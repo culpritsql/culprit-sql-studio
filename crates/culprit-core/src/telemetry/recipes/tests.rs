@@ -3,9 +3,9 @@ use super::{
     RecipeDescriptor, RecipePurpose, RecipeSelector, RecipeSubject, SharedResourceKind, TelemetryCollection,
     recipe_catalog_is_valid,
 };
-use crate::telemetry::MssqlDataset;
 use crate::telemetry::{CollectionSelection, SnapshotDataset};
 use culprit_model::{NativeIdentity, SharedResourceIdentity};
+use culprit_mssql_portable::capture::MssqlDataset;
 
 fn descriptor() -> RecipeDescriptor {
     RecipeDescriptor {
@@ -35,7 +35,7 @@ fn registration_describes_actual_selection_scope_and_unqualified_cost_independen
     request.selection = CollectionSelection::plain_activity();
     request.subject = CollectionSubject::Shared {
         resource: SharedResourceIdentity {
-            engine: crate::engine_ids::MSSQL,
+            engine: culprit_portable_roster::engine_ids::MSSQL,
             kind: SharedResourceKind::Instance,
             namespace: NativeIdentity::new("native"),
             native: NativeIdentity::new("instance"),
@@ -146,8 +146,9 @@ fn catalogs_accept_undeclared_support_and_distinct_native_subjects_without_inven
 fn catalog_ids_and_selector_subject_ownership_must_be_unambiguous() {
     let first = descriptor();
     let mut duplicate_id = descriptor();
-    duplicate_id.selector =
-        RecipeSelector::Focused(FocusedRecipeKind::Mssql(crate::telemetry::MssqlFocusedRecipeKind::PageWait));
+    duplicate_id.selector = RecipeSelector::Focused(FocusedRecipeKind::Mssql(
+        culprit_mssql_portable::capture::MssqlFocusedRecipeKind::PageWait,
+    ));
     assert!(!recipe_catalog_is_valid(&[first.clone(), duplicate_id]));
     let mut overlap = descriptor();
     overlap.id = "source.another-baseline".into();
@@ -197,7 +198,7 @@ fn resource_pool_settings_do_not_overlap_ordinary_database_settings_or_accept_in
     request.selection = crate::facts::mssql::resource_pool_settings_selection();
     request.subject = CollectionSubject::Shared {
         resource: SharedResourceIdentity {
-            engine: crate::engine_ids::MSSQL,
+            engine: culprit_portable_roster::engine_ids::MSSQL,
             kind: SharedResourceKind::Instance,
             namespace: NativeIdentity::new("server"),
             native: NativeIdentity::new("process"),

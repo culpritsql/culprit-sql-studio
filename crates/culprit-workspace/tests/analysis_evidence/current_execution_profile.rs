@@ -1,9 +1,10 @@
+use crate::capture_fixtures::current_execution_profile::ExecutionProfileCase;
+use crate::capture_fixtures::current_execution_profile::current_execution_profile_fixture;
 use culprit_core::analysis::current_execution_profile::*;
-use culprit_core::evidence::test_support::ExecutionProfileCase;
-use culprit_core::evidence::test_support::current_execution_profile_fixture;
-use culprit_core::{t, telemetry::*};
+use culprit_core::telemetry::*;
+use culprit_model::t;
 fn point(
-    fixture: &culprit_core::evidence::test_support::ExecutionProfileFixture,
+    fixture: &crate::capture_fixtures::current_execution_profile::ExecutionProfileFixture,
 ) -> &MssqlCurrentExecutionProfilePoint {
     let TelemetryRecord::Operational(culprit_core::Observation {
         body:
@@ -25,8 +26,8 @@ fn observed_thread_ranges_and_native_waits_share_one_pure_explanation_without_sk
     assert!(report.mechanisms.iter().any(|line| line.contains("9007199254740993")));
     assert!(report.mechanisms.iter().any(|line| line.contains("LCK_M_S")));
     assert!(report.mechanisms.iter().any(|line| line.contains("PAGEIOLATCH_SH")));
-    assert!(report.limitations.contains(&t!("view.execution_profile.population")));
-    assert!(report.limitations.contains(&t!("view.execution_profile.units")));
+    assert!(report.limitations.iter().any(|text| text.as_str() == t!("view.execution_profile.population")));
+    assert!(report.limitations.iter().any(|text| text.as_str() == t!("view.execution_profile.units")));
     assert!(report.summary.contains("2"));
     assert!(!report.investigation.is_empty() && !report.verify.is_empty());
     let copy: CurrentExecutionProfileReport = serde_json::from_slice(&serde_json::to_vec(&report).unwrap()).unwrap();
@@ -47,13 +48,19 @@ fn absent_instrumentation_changed_actor_unknown_counters_and_worker_reuse_remain
         assert!(!report.limitations.is_empty());
         if matches!(case, ExecutionProfileCase::UnknownCounters) {
             assert!(!report.evidence.nodes[0].rows_returned.uneven());
-            assert!(report.limitations.contains(&t!("view.execution_profile.counters_unknown")));
+            assert!(
+                report.limitations.iter().any(|text| text.as_str() == t!("view.execution_profile.counters_unknown"))
+            );
         }
         if matches!(case, ExecutionProfileCase::UnknownWorker) {
-            assert!(report.limitations.contains(&t!("view.execution_profile.task_unverified")));
+            assert!(
+                report.limitations.iter().any(|text| text.as_str() == t!("view.execution_profile.task_unverified"))
+            );
         }
         if matches!(case, ExecutionProfileCase::NoPlanContext) {
-            assert!(report.limitations.contains(&t!("view.execution_profile.plan_unavailable")));
+            assert!(
+                report.limitations.iter().any(|text| text.as_str() == t!("view.execution_profile.plan_unavailable"))
+            );
         }
     }
 }

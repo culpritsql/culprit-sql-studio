@@ -5,11 +5,15 @@ use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
 use clap::Args;
-use culprit_core::{
-    Error, FileIo, Pressure, Replica, ReplicaRole, Result, Signal, SignalScope, SignalStatus, SignalUnit, WaitsReport,
-    format, t,
-};
+use culprit_core::Pressure;
 use culprit_model::disclosure::SqlDisclosure;
+use culprit_model::{
+    error::{Error, Result},
+    format,
+    resources::{FileIo, Replica, ReplicaRole, Signal, SignalStatus, SignalUnit},
+    t,
+    waits::{SignalScope, WaitsReport},
+};
 use culprit_workspace::presentation::mask::IdentityMasker;
 use culprit_workspace::presentation::query_history::RetainedHistory;
 use culprit_workspace::presentation::waits::overview::RetainedOverview;
@@ -45,14 +49,11 @@ pub fn run<'a>(ws: &'a Workspace, args: WaitsArgs, out: &'a Out) -> crate::Comma
 
 async fn sample_now(ws: &Workspace, args: WaitsArgs, out: &Out) -> Result<u8> {
     let connection = args.connection.ok_or_else(|| Error::invalid(t!("cli.waits.name_one")))?;
-    let seconds = culprit_workspace::window::validate_wait_sample_seconds(
-        args.seconds,
-        culprit_workspace::window::MAX_WAIT_SAMPLE_SECONDS,
-    )?;
+    let seconds = culprit_workspace::window::WaitSampleDuration::local(args.seconds)?.seconds();
     if out.format() == Format::Text {
         eprintln!("{}", t!("cli.waits.sampling", connection = &connection, seconds = seconds.to_string()));
     }
-    let sample = ws.wait_sample(&connection, seconds).await?;
+    let sample = ws.execution().wait_sample(&connection, seconds).await?;
     let engine = ws.roster().require(&sample.engine)?;
     let publication = wire::LiveSample::new(&sample, engine)?;
     match out.format() {
@@ -73,16 +74,17 @@ fn read_report(ws: &Workspace, args: &WaitsArgs, out: &Out) -> Result<u8> {
 }
 
 fn from_file(ws: &Workspace, path: &Path, out: &Out) -> Result<u8> {
-    let report = ws.analyze_file(path)?;
+    let report = ws.reports().analyze_file(path)?;
     print_snapshot(&report.snapshot.connection, &culprit_workspace::resolve_report(&report, ws.roster())?, out)?;
     Ok(0)
 }
 
 fn from_connection(ws: &Workspace, connection: &str, window: Option<u32>, out: &Out) -> Result<u8> {
-    let report = ws.latest_report(connection, window)?.ok_or_else(|| {
-        Error::not_found(t!("engine.reporting.no_report_yet", name = connection))
-            .with_hint(t!("engine.reporting.no_report_yet_hint"))
-    })?;
+    let report =
+        ws.reports().latest(connection, culprit_workspace::ReportOptions::window(window))?.ok_or_else(|| {
+            Error::not_found(t!("engine.reporting.no_report_yet", name = connection))
+                .with_hint(t!("engine.reporting.no_report_yet_hint"))
+        })?;
     print_snapshot(connection, &culprit_workspace::resolve_report(&report, ws.roster())?, out)?;
     Ok(0)
 }

@@ -3,11 +3,9 @@ use crate::{
     LocalSnapshotAnalysis,
     presentation::{mask::IdentityMasker, waits::wire},
 };
-use culprit_core::{
-    Result,
-    telemetry::{DeliveryProblem, GrantStatementRelationship},
-};
 use culprit_model::disclosure::SqlDisclosure;
+use culprit_model::{error::Result, error_detail::DeliveryProblem};
+use culprit_mssql_portable::reports::admission::GrantStatementRelationship;
 use serde_json::{Value, json};
 
 mod backup_history;
@@ -146,9 +144,9 @@ pub(super) fn snapshot_with(
     })
 }
 
-fn database_properties(report: &culprit_core::reports::mssql::DatabasePropertiesReport) -> Value {
+fn database_properties(report: &crate::reports::mssql::DatabasePropertiesReport) -> Value {
     let origin_fields_available = report.origin_fields().count();
-    let origin_limit = culprit_core::reports::mssql::DatabasePropertiesReport::MAX_ORIGIN_FIELDS;
+    let origin_limit = crate::reports::mssql::DatabasePropertiesReport::MAX_ORIGIN_FIELDS;
     json!({
         "title":report.title,"summary":report.summary,"source_state":report.source_state,
         "read_complete":report.read_complete,"observed_at":report.observed_at,"limitations":report.limitations,
@@ -162,14 +160,13 @@ fn database_properties(report: &culprit_core::reports::mssql::DatabaseProperties
     })
 }
 
-fn database_property_field(field: &culprit_core::reports::mssql::DatabasePropertyField) -> Value {
+fn database_property_field(field: &culprit_mssql_portable::reports::catalog::DatabasePropertyField) -> Value {
     json!({"key":field.key,"label":field.label,"value":field.value,
         "native_code":field.native_code,"native_description":field.native_description})
 }
 
-fn compilation(analysis: &LocalSnapshotAnalysis, report: &culprit_core::CompilationReport) -> Value {
-    let source = &analysis.original().read().description;
-    let namespace = culprit_core::telemetry::query_store_database_namespace(&source.target, &source.partition);
+fn compilation(analysis: &LocalSnapshotAnalysis, report: &crate::reports::mssql::CompilationReport) -> Value {
+    let namespace = analysis.original().read().description.query_store_namespace();
     summary(
         &report.title,
         &report.summary,
@@ -200,7 +197,7 @@ fn compilation(analysis: &LocalSnapshotAnalysis, report: &culprit_core::Compilat
     )
 }
 
-fn statement(statement: &culprit_core::query_store_statement_report::QueryStoreStatementExplanation) -> Value {
+fn statement(statement: &crate::reports::mssql::QueryStoreStatementExplanation) -> Value {
     json!({
         "binding":statement.binding,"origin":statement.origin,"monitoring_template_id":statement.monitoring_template_id,
         "preview":statement.preview,"preview_truncated":statement.preview_truncated,
@@ -223,7 +220,7 @@ fn request_memory(analysis: &LocalSnapshotAnalysis, report: &culprit_core::Memor
                 &grant.observed_at,
                 (grant.statement_relationship == GrantStatementRelationship::ObservedCurrentStatement)
                     .then_some(&request.statement),
-                &culprit_core::engine_ids::MSSQL,
+                &culprit_portable_roster::engine_ids::MSSQL,
             )
         });
         Ok(json!({
@@ -267,7 +264,7 @@ fn request_memory(analysis: &LocalSnapshotAnalysis, report: &culprit_core::Memor
 fn native_grant_resource(grant: &culprit_core::telemetry::ExecutionGrantObservation) -> Value {
     grant.resource_observation.as_ref().map_or(Value::Null, |resource| {
         json!({
-            "qualification":culprit_core::t!("view.request_memory.resource.limit"),
+            "qualification":culprit_model::t!("view.request_memory.resource.limit"),
             "available_kibibytes":resource.available_kibibytes,
             "granted_kibibytes":resource.granted_kibibytes,
             "grantee_count":resource.grantee_count,"waiter_count":resource.waiter_count,
@@ -278,7 +275,7 @@ fn native_grant_resource(grant: &culprit_core::telemetry::ExecutionGrantObservat
 fn native_workload_group_tempdb(grant: &culprit_core::telemetry::ExecutionGrantObservation) -> Value {
     grant.workload_group_tempdb.as_ref().map_or(Value::Null, |group| {
         json!({
-            "qualification":culprit_core::t!("view.request_memory.tempdb.limit"),
+            "qualification":culprit_model::t!("view.request_memory.tempdb.limit"),
             "group_id":group.group_id,"pool_id":group.pool_id,
             "statistics_started_without_offset":group.statistics_started_without_offset,
             "current_kibibytes":group.current_kibibytes,"peak_kibibytes":group.peak_kibibytes,
@@ -290,7 +287,10 @@ fn native_workload_group_tempdb(grant: &culprit_core::telemetry::ExecutionGrantO
     })
 }
 
-fn task_space(analysis: &LocalSnapshotAnalysis, report: &culprit_core::TaskSpaceReport) -> Result<Value> {
+fn task_space(
+    analysis: &LocalSnapshotAnalysis,
+    report: &culprit_mssql_portable::reports::task_space::TaskSpaceReport,
+) -> Result<Value> {
     let entries = report.entries.iter().take(ENTRY_LIMIT).map(|entry| {
         let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::TaskSpace(task))) = single_source_fact(analysis, &entry.observation_key)? else {
             return Err(DeliveryProblem::Integrity.error());
@@ -317,7 +317,10 @@ fn task_space(analysis: &LocalSnapshotAnalysis, report: &culprit_core::TaskSpace
     ))
 }
 
-fn completed_spills(analysis: &LocalSnapshotAnalysis, report: &culprit_core::CompletedSpillReport) -> Result<Value> {
+fn completed_spills(
+    analysis: &LocalSnapshotAnalysis,
+    report: &crate::reports::mssql::CompletedSpillReport,
+) -> Result<Value> {
     let entries = report
         .entries
         .iter()

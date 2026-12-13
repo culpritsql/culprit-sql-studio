@@ -1,10 +1,14 @@
 use super::explain;
 use crate::{
-    QueryStoreScope, SourceOutcome, SourceState,
     facts::{EngineFact, MssqlFact},
-    i18n::Message,
-    telemetry::{NativeForcedPlan, TuningFact, TuningObservation},
+    telemetry::{TuningFact, TuningObservation},
 };
+use culprit_model::{
+    coverage::{SourceOutcome, SourceState},
+    i18n::Message,
+};
+use culprit_mssql::workload_advice::originals::NativeForcedPlan;
+use culprit_mssql_portable::reports::tuning::QueryStoreScope;
 
 fn forced(scope: QueryStoreScope) -> TuningObservation {
     TuningObservation {
@@ -17,13 +21,13 @@ fn forced(scope: QueryStoreScope) -> TuningObservation {
             last_failure_reason: Some("NO_PLAN".into()),
             last_execution_at: None,
             forcing: None,
-            reset: crate::ResetMarker::Unknown,
+            reset: culprit_model::time::ResetMarker::Unknown,
         })))),
     }
 }
 fn outcome(state: SourceState) -> SourceOutcome {
     SourceOutcome {
-        source: crate::coverage::SourceId::parse("forced plans").expect("a valid source identifier"),
+        source: culprit_model::SourceId::parse("forced plans").expect("a valid source identifier"),
         state,
         reason: None,
     }

@@ -1,7 +1,9 @@
 use super::*;
+use crate::capture_fixtures::galera::GaleraCase;
+use crate::capture_fixtures::galera::galera_evidence;
 use culprit_core::Report;
-use culprit_core::evidence::test_support::GaleraCase;
-use culprit_core::evidence::test_support::galera_evidence;
+use culprit_model::coverage::SourceState;
+use culprit_protocol::{CollectionTarget, SourcePartition, SourceShutdown};
 use culprit_workspace::LocalSnapshotAnalysis;
 
 async fn analyze(captured: &Captured) -> LocalSnapshotAnalysis {
@@ -19,7 +21,7 @@ fn assert_original(report: &Report, source: &CollectionDescription) {
     assert_eq!(&read.description, source);
     let [group] = report.sections.galera().unwrap() else { panic!() };
     assert_eq!(group.original.as_ref().unwrap().context, read.context().unwrap());
-    assert!(group.limitations.contains(&culprit_core::t!("view.galera.non_atomic")));
+    assert!(group.limitations.contains(&culprit_model::t!("view.galera.non_atomic")));
     assert_eq!(
         culprit_core::facts::mysql::galera(report.evidence.as_ref().unwrap().collected.as_ref().unwrap()),
         culprit_core::facts::mysql::galera(&report.snapshot)
@@ -58,7 +60,7 @@ async fn native_group_original_attaches_only_after_scan_settlement_and_replays_w
         let expected = serde_json::to_value(result.requested.sections.galera()).unwrap();
         let id = result.requested.snapshot.id.clone();
         drop(captured);
-        let replay = workspace.report_at("shop", &id).unwrap();
+        let replay = workspace.reports().at("shop", &id).unwrap();
         assert_original(&replay, &source);
         assert_eq!(serde_json::to_value(replay.sections.galera()).unwrap(), expected);
         assert_eq!(
@@ -130,7 +132,8 @@ async fn wrong_saved_connection_cancelled_original_or_unconfirmed_scan_never_pub
             .await
         } else {
             workspace
-                .add_connection_in(crate::observed::fixture_reader("foreign", &captured.source().target.engine()))
+                .connections()
+                .add(crate::observed::fixture_reader("foreign", &captured.source().target.engine()))
                 .unwrap();
             let original = captured.read(ScanAttachment::GALERA).await;
             attach(&workspace, if cause == "connection" { "foreign" } else { "shop" }, ScanAttachment::GALERA, original)
@@ -139,7 +142,7 @@ async fn wrong_saved_connection_cancelled_original_or_unconfirmed_scan_never_pub
         assert!(result.is_err(), "{cause}");
         assert_eq!(state.factories.load(Ordering::SeqCst), usize::from(cause == "unconfirmed"));
         assert_eq!(state.active.load(Ordering::SeqCst), 0);
-        assert!(workspace.report_history("shop").unwrap().is_empty());
+        assert!(workspace.reports().history("shop").unwrap().is_empty());
     }
 }
 #[tokio::test]
@@ -150,7 +153,7 @@ async fn sharing_reanalysis_keeps_each_unavailable_original_status_without_nativ
     let original = captured.read(ScanAttachment::GALERA).await;
     let report = attach(&workspace, "shop", ScanAttachment::GALERA, original).await.unwrap();
     let roster = workspace.roster();
-    let owner = roster.require(&culprit_core::engine_ids::MYSQL).unwrap();
+    let owner = roster.require(&culprit_portable_roster::engine_ids::MYSQL).unwrap();
     let shared = culprit_core::redact::redact_snapshot_in(
         &culprit_core::ResolvedSnapshot::open(&report.snapshot, roster, owner).unwrap(),
     )

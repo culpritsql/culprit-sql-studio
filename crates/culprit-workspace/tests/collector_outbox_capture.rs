@@ -1,10 +1,17 @@
 //! Scripted native lifecycle only; owned provider fixtures separately establish live compatibility.
+
 use culprit_admission::SourceGate;
-use culprit_core::evidence::test_support;
-use culprit_core::read_adapter::{SnapshotReader, SnapshotRecheck, SnapshotRecord, SnapshotScope, SnapshotSource};
-use culprit_core::telemetry::protocol::ArchiveOutbox;
-use culprit_core::{Result, telemetry::*};
+use culprit_model::error_detail::CollectionStop;
+use culprit_protocol::{
+    CollectionBudget, CollectionStatus, CollectionSubject, OutboxLimits, SourceShutdown, TelemetryStream,
+};
+
+use culprit_core::read_adapter::{SnapshotReader, SnapshotRecheck, SnapshotRecord, SnapshotSource};
+use culprit_core::telemetry::*;
+use culprit_model::error::Result;
+use culprit_protocol::ArchiveOutbox;
 use culprit_read::ReadBatch;
+use culprit_read::SnapshotScope;
 use culprit_read::cancellation::CollectionCancellation;
 use culprit_workspace::collector::capture::{CaptureAdmission, CaptureReservation, SourceFactory, collect};
 use culprit_workspace::collector::outbox::{CapturePublication, Outbox};
@@ -181,7 +188,7 @@ async fn capture(mode: Mode, into_outbox: bool) -> Captured {
     let identity = lease
         .as_ref()
         .map_or_else(|| culprit_admission::observation_identity().unwrap(), |lease| lease.identity().clone());
-    let (source, mut rows) = test_support::statement_work_evidence_cases().remove(0);
+    let (source, mut rows) = crate::capture_fixtures::statement_work::statement_work_evidence_cases().remove(0);
     if matches!(mode, Mode::LateClock) {
         let TelemetryRecord::Operational(row) = &mut rows[0] else { panic!() };
         let culprit_core::ObservationBody::StatementCounters(point) = &mut row.body else { panic!() };

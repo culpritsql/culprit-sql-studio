@@ -9,10 +9,9 @@ use crate::collector::{
     },
     synthesis,
 };
-use culprit_core::telemetry::{
-    BuiltinCaptureFiles, CollectionRequest, CollectionSelection, OutboxLimits, OutboxStatus,
-};
+use culprit_core::telemetry::{BuiltinCaptureFiles, CollectionRequest, CollectionSelection, OutboxStatus};
 use culprit_model::Result;
+use culprit_protocol::OutboxLimits;
 use std::{path::Path, sync::Arc};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

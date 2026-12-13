@@ -1,12 +1,13 @@
 //! A source declares whether facts belong to its target or one connected native compute member. Routing intent,
 //! replica role and observation clocks never supply member identity or a native process/counter generation.
 use super::{
-    ActivityCaptureHeader, ActivityPopulation, COLLECTOR_CONNECTION_SOURCE, CollectionDescription, CollectionTarget,
-    FocusedSnapshotHeader, MSSQL_MANAGED_INSTANCE_RESOURCES_SOURCE, MSSQL_READABLE_RESOURCE_HISTORY_SOURCE,
-    PagedCaptureHeader, SampleHistoryHeader, SharedResourceKind, SnapshotCaptureHeader, SnapshotDataset,
-    SourceObservation, SourcePartition, SourceReadExecutionScope, StateSourceCoverage, TelemetryCollection, same_time,
-    valid_digest,
+    ActivityCaptureHeader, COLLECTOR_CONNECTION_SOURCE, CollectionDescription, FocusedSnapshotHeader,
+    MSSQL_MANAGED_INSTANCE_RESOURCES_SOURCE, PagedCaptureHeader, SnapshotCaptureHeader, SnapshotDataset,
+    SourceObservation, SourceReadExecutionScope, TelemetryCollection, same_time,
 };
+use culprit_model::{coverage::StateSourceCoverage, identity::SharedResourceKind, valid_digest};
+use culprit_mssql::resources::readable_history::MSSQL_READABLE_RESOURCE_HISTORY_SOURCE;
+use culprit_protocol::{ActivityPopulation, CollectionTarget, SampleHistoryHeader, SourcePartition};
 
 impl CollectionDescription {
     /// A shared pool Operational snapshot needs its native authority even when no rows are read.
@@ -28,7 +29,7 @@ impl CollectionDescription {
             && instance == member
             && self.partition.is_valid_for(&self.target)
             && frame.is_valid()
-            && frame.scope == crate::MeasurementScope::Server
+            && frame.scope == culprit_model::MeasurementScope::Server
             && frame.population == ActivityPopulation::UserSessionsCurrentRequestsAndBlockers
             && frame.database_writable.is_none()
             && frame.epoch.as_ref() == Some(epoch)
@@ -87,7 +88,7 @@ impl CollectionDescription {
         if let Some(valid) = super::snapshot_acquisition::source_is_consistent(self) {
             return valid;
         }
-        if self.observation.activity().is_some_and(|frame| frame.scope == crate::MeasurementScope::Server) {
+        if self.observation.activity().is_some_and(|frame| frame.scope == culprit_model::MeasurementScope::Server) {
             return self.has_qualified_instance_activity();
         }
         if let SourceObservation::SampleHistory { header, scope: Some(scope) } = &self.observation {
@@ -193,7 +194,8 @@ impl CollectionDescription {
         }
         if let SourceObservation::DerivedDiagnosis(description) = &self.observation {
             // Reuse the original partition, including explicit uncertainty; local synthesis grants no native work.
-            return self.source == crate::derived_diagnosis::DERIVED_DIAGNOSIS_SOURCE && description.is_valid();
+            return self.source == culprit_protocol::derived_diagnosis::DERIVED_DIAGNOSIS_SOURCE
+                && description.is_valid();
         }
         if let SourceObservation::Diagnostics(description) = &self.observation
             && (!description.is_valid()
@@ -228,7 +230,9 @@ impl CollectionDescription {
             !coverage.complete_scope
                 && matches!(
                     coverage.state,
-                    crate::SourceState::Partial | crate::SourceState::Unavailable | crate::SourceState::NotApplicable
+                    culprit_model::coverage::SourceState::Partial
+                        | culprit_model::coverage::SourceState::Unavailable
+                        | culprit_model::coverage::SourceState::NotApplicable
                 )
         };
         match &self.observation {

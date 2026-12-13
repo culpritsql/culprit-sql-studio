@@ -1,6 +1,7 @@
 //! Structural scaling observations. They preserve pagination/partition semantics and never infer an index from shape.
 
 use super::*;
+use culprit_model::message;
 
 pub(super) fn deep_pagination(cx: &Cx) -> Vec<Draft> {
     let Some(offset) = cx
@@ -22,8 +23,8 @@ pub(super) fn deep_pagination(cx: &Cx) -> Vec<Draft> {
     d.subtree = true;
     d.cap = Severity::Medium;
     d.title = t!("insight.deep_pagination.title", n = offset, count = format::count(offset));
-    d.detail = t!("insight.deep_pagination.detail");
-    d.fix = t!("insight.deep_pagination.fix");
-    d.verify = t!("insight.deep_pagination.verify");
+    d.detail = message!("insight.deep_pagination.detail");
+    d.fix = message!("insight.deep_pagination.fix");
+    d.verify = message!("insight.deep_pagination.verify");
     vec![d]
 }

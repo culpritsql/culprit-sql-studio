@@ -5,12 +5,12 @@ use crate::{NativeDetail, SharedDetail};
 
 impl culprit_mssql::operational_sections::OperationalSections for ReportPreparation<'_> {
     fn suspect_pages(&mut self) {
-        if self.engine == crate::engine_ids::MSSQL {
+        if self.engine == culprit_portable_roster::engine_ids::MSSQL {
             let result = crate::analysis::suspect_pages::explain_snapshot(self.snapshot);
             if let Some(section) = super::super::admit_explanation(
                 self.snapshot,
                 culprit_mssql::suspect_pages::SOURCE.into(),
-                crate::message!("view.suspect_pages.invalid"),
+                culprit_model::message!("view.suspect_pages.invalid"),
                 result,
             )
             .flatten()
@@ -217,13 +217,11 @@ impl culprit_mssql::operational_sections::OperationalSections for ReportPreparat
 
 fn explained_request_memory(
     snapshot: &mut super::Snapshot,
-    access: crate::EngineAccess,
+    access: culprit_model::engine_access::EngineAccess,
 ) -> Option<crate::MemoryParticipantsReport> {
     let captured = snapshot.pressure.as_ref()?.native.request_memory.as_ref()?;
     let source = snapshot.sources.iter().find(|source| *source.source == *captured.source);
-    let result = if captured.is_valid()
-        && captured.observations.iter().all(|row| row.fits_database_capture(&snapshot.server.database))
-    {
+    let result = if captured.is_valid_for_database(&snapshot.server.database) {
         let rows: Vec<_> = captured.observations.iter().collect();
         crate::analysis::request_memory::explain_in(
             crate::analysis::request_memory::RequestMemoryEvidence { context: &captured.context, observations: &rows },
@@ -231,8 +229,13 @@ fn explained_request_memory(
             access,
         )
     } else {
-        Err(crate::Error::invalid(crate::t!("view.request_memory.invalid_capture")))
+        Err(culprit_model::error::Error::invalid(culprit_model::t!("view.request_memory.invalid_capture")))
     };
     let source_id = captured.source.clone();
-    super::admit_explanation(snapshot, source_id, crate::message!("view.request_memory.invalid_capture"), result)
+    super::admit_explanation(
+        snapshot,
+        source_id,
+        culprit_model::message!("view.request_memory.invalid_capture"),
+        result,
+    )
 }

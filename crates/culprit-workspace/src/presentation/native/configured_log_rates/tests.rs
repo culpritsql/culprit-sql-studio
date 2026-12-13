@@ -1,6 +1,8 @@
 use super::*;
-use culprit_core::evidence::test_support::configured_log_rate_evidence_cases;
+use crate::capture_fixtures::configured_log_rates::configured_log_rate_evidence_cases;
+use crate::reports::mssql::ConfiguredLogRateReport;
 use culprit_core::telemetry::*;
+use culprit_model::t;
 
 fn report(case: usize) -> ConfiguredLogRateReport {
     let (source, rows) = configured_log_rate_evidence_cases().remove(case);
@@ -15,7 +17,7 @@ fn report(case: usize) -> ConfiguredLogRateReport {
         _ => None,
     });
     let read = configured_log_rate_read(&source, point).unwrap();
-    culprit_core::analysis::configured_log_rates::explain(&read, true).unwrap()
+    culprit_mssql::configured_log_rates::explain(&read, true).unwrap()
 }
 
 #[test]

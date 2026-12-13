@@ -1,7 +1,8 @@
 use super::MssqlAnswer;
+use culprit_model::i18n::Message;
 mod relational_inputs;
 impl MssqlAnswer {
-    pub(crate) fn append_history(&self, reasons: &mut Vec<String>) {
+    pub(crate) fn append_history(&self, reasons: &mut Vec<Message>) {
         match self {
             MssqlAnswer::TemporaryResources(value) => reasons.extend(value.incident_history_words()),
             MssqlAnswer::QueryCompilation(value) => reasons.extend(value.incident_history_words()),

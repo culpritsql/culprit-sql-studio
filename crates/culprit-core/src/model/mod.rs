@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use crate::provider::SnapshotOptions;
+use culprit_model::snapshot_options::SnapshotOptions;
 
 mod scan_request;
 mod server;
@@ -14,29 +14,13 @@ pub(crate) use snapshot_pair::portable_temporary;
 mod tests;
 mod workload;
 
-pub use crate::dialect::grammar::strip_direction;
-pub use culprit_model::{
-    Ability, Capability, CapabilityAction, Engine, EngineAbilities, EngineId, IndexState, MissingCapability, wire_name,
-};
-pub use culprit_model::{SessionAction, session_number};
-pub use culprit_model::{SnapshotBase, SnapshotBaseFields};
-pub use server::{ServerInfo, version_at_least};
 pub use snapshot_pair::{IndexNative, Snapshot, SnapshotAcquisition, SnapshotNative, TableNative};
 
-pub use culprit_protocol::{
-    Session, SessionActionOutcome, SessionActionTarget, SessionResourceUsage, SessionStatementContext,
-};
 pub use session_action::{SessionActionRequest, SessionActionRoute};
 
-pub use culprit_model::span::{
-    SpanLength, last_span, last_span_message, log_span, log_span_message, since_reset_span, since_reset_span_message,
-    span_length, span_words, span_words_message,
-};
-
 pub use workload::{
-    Cadence, CounterScope, CounterSet, PER_DAY_MIN_HOURS, PlanAttachment, PlanHistory, PlanHistoryKind, PlanVariant,
-    QueryCostsNative, QueryNative, QueryStat, QueryTrend, QueryVariantFamily, RATE_MIN_HOURS, ScanSpan, Spread,
-    StatementActivity, StatementCost, Timeline, TimelineSource, Workload, WorkloadNative, WorkloadPlanSlot,
+    PlanAttachment, PlanHistory, PlanVariant, QueryCostsNative, QueryNative, QueryStat, Workload, WorkloadNative,
+    WorkloadPlanSlot,
 };
 
 /// The format a snapshot is saved in. One saved in another (by an older Culprit) isn't read: its fields may be missing
@@ -64,25 +48,23 @@ mod current_format {
     }
 }
 
-pub use culprit_model::{Environment, WorkloadKind};
-
-pub use culprit_model::catalog::StatisticsInfo;
-
-pub use culprit_model::format::span_when;
-
 mod telemetry_model {
     use super::current_format;
     use super::{
-        Deserialize, Environment, IndexState, MissingCapability, QueryStat, Serialize, ServerInfo, Session,
-        SessionAction, SessionActionRoute, SnapshotOptions, StatisticsInfo, TS, Workload, scan_request, snapshot_pair,
-        strip_direction,
+        Deserialize, QueryStat, Serialize, SessionActionRoute, SnapshotOptions, TS, Workload, scan_request,
+        snapshot_pair,
     };
+    use culprit_model::{
+        Environment, IndexState, MissingCapability, ServerInfo, SessionAction, catalog::StatisticsInfo,
+        dialect::grammar::strip_direction,
+    };
+    use culprit_protocol::Session;
 
-    pub use culprit_mssql::catalog::projection::{MssqlIndexExt, MssqlTableExt};
+    use culprit_mssql::catalog::projection::{MssqlIndexExt, MssqlTableExt};
 
     #[derive(Serialize, Deserialize, TS, Clone, Debug)]
     #[ts(export)]
-    #[derive(crate::EngineOwners)]
+    #[derive(culprit_model::EngineOwners)]
     pub struct TableStat {
         pub schema: String,
         pub name: String,
@@ -153,7 +135,7 @@ mod telemetry_model {
 
     #[derive(Serialize, Deserialize, TS, Clone, Debug)]
     #[ts(export)]
-    #[derive(crate::EngineOwners)]
+    #[derive(culprit_model::EngineOwners)]
     pub struct IndexStat {
         /// SQL Server index-scoped catalog metadata; absent on other engines or when none was collected.
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -185,7 +167,7 @@ mod telemetry_model {
         pub last_read: Option<String>,
         pub definition: Option<String>,
         /// Lock and latch waits on this index (SQL Server).
-        pub contention: Option<crate::signals::IndexContention>,
+        pub contention: Option<culprit_mssql::catalog::index_operations::contention::IndexContention>,
         /// The latest it may have been created (UTC), set by a scan only when something says it may be new: an earlier
         /// scan saw its table without it, or the database dated a change to its table that no earlier scan was there to
         /// see, or its usage counters started over (`counters_since`). Its usage counters cover the time since at least.
@@ -211,7 +193,7 @@ mod telemetry_model {
         pub filter_facts: Option<IndexFilterFacts>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
-        pub docdb: Option<crate::signals::DocdbIndex>,
+        pub docdb: Option<culprit_yugabyte_knowledge::catalog_scan::DocdbIndex>,
     }
 
     impl IndexStat {
@@ -268,17 +250,17 @@ mod telemetry_model {
 
     use culprit_model::catalog::IndexFilterFacts;
 
-    pub use culprit_model::catalog::ColumnInfo;
+    use culprit_model::catalog::ColumnInfo;
 
-    pub use culprit_model::catalog::ForeignKey;
+    use culprit_model::catalog::ForeignKey;
 
-    pub use culprit_model::catalog::MissingIndex;
+    use culprit_model::catalog::MissingIndex;
 
     #[derive(Serialize, Deserialize, TS, Clone, Debug)]
     #[ts(export)]
-    #[derive(crate::EngineOwners)]
+    #[derive(culprit_model::EngineOwners)]
     pub struct WaitStat {
-        pub mechanism: Option<crate::telemetry::WaitMechanism>,
+        pub mechanism: Option<culprit_model::waits::WaitMechanism>,
         pub category: String,
         pub wait_type: Option<String>,
         pub wait_ms: Option<f64>,
@@ -296,8 +278,8 @@ mod telemetry_model {
     }
 
     impl culprit_model::waits::RecordedWait for WaitStat {
-        fn class(&self) -> Option<crate::telemetry::WaitClass> {
-            crate::telemetry::WaitClass::from_label(&self.category)
+        fn class(&self) -> Option<culprit_model::waits::WaitClass> {
+            culprit_model::waits::WaitClass::from_label(&self.category)
         }
 
         fn duration_ms(&self) -> Option<f64> {
@@ -310,16 +292,16 @@ mod telemetry_model {
     /// about what the primary's workload uses.
     pub const REPLICA_SETTING: &str = "replica";
 
-    pub use culprit_model::catalog::Setting;
+    use culprit_model::catalog::Setting;
 
     #[derive(Serialize, Deserialize, TS, Clone, Debug)]
     #[ts(export)]
-    #[derive(crate::EngineOwners)]
+    #[derive(culprit_model::EngineOwners)]
     pub struct ResourceSample {
         /// Complete source-declared measurement from the same native row, including independently scoped metrics.
         /// None means this producer did not retain native detail; chart projections cannot reconstruct it.
         pub measurement: Option<Box<crate::telemetry::ResourceMeasurement>>,
-        pub data_io_accounting: crate::telemetry::DataIoAccounting,
+        pub data_io_accounting: culprit_model::resources::DataIoAccounting,
         pub at: String,
         pub cpu_pct: Option<f64>,
         pub data_io_pct: Option<f64>,
@@ -357,7 +339,7 @@ mod telemetry_model {
         }
 
         fn chart_values(measurement: &crate::telemetry::ResourceMeasurement) -> [Option<f64>; 5] {
-            use crate::telemetry::{ResourceLimitBasis, ResourceStatistic, ResourceUnit};
+            use culprit_model::resources::{ResourceLimitBasis, ResourceStatistic, ResourceUnit};
             [
                 ("cpu", ResourceStatistic::Mean),
                 ("data-io", ResourceStatistic::Mean),
@@ -371,7 +353,7 @@ mod telemetry_model {
                     .iter()
                     .find(|metric| {
                         metric.key == key
-                            && metric.scope == crate::MeasurementScope::Database
+                            && metric.scope == culprit_model::MeasurementScope::Database
                             && metric.unit == ResourceUnit::Percent
                             && metric.statistic == statistic
                             && metric.limit_basis == ResourceLimitBasis::DatabaseLimit
@@ -382,8 +364,8 @@ mod telemetry_model {
 
         /// Only measured data-I/O values participate in the accounting population. Unknown is explicit; different
         /// known bases cannot be pooled into one utilization verdict.
-        pub fn common_data_io_accounting(samples: &[Self]) -> Option<crate::telemetry::DataIoAccounting> {
-            crate::telemetry::DataIoAccounting::common(
+        pub fn common_data_io_accounting(samples: &[Self]) -> Option<culprit_model::resources::DataIoAccounting> {
+            culprit_model::resources::DataIoAccounting::common(
                 samples
                     .iter()
                     .filter(|sample| {
@@ -394,7 +376,7 @@ mod telemetry_model {
         }
     }
 
-    pub use culprit_model::CollectorNote;
+    use culprit_model::CollectorNote;
 
     macro_rules! snapshot_shape {
         ($(#[$attribute:meta])* $visibility:vis $name:ident { $($request:tt)* }) => {
@@ -418,7 +400,7 @@ mod telemetry_model {
                 /// A catalog is neither a selected population nor proof of current physical-replica ownership.
                 #[serde(skip_serializing_if = "Option::is_none")]
                 #[ts(optional)]
-                pub runtime_populations: Option<crate::RuntimePopulationCatalog>,
+                pub runtime_populations: Option<culprit_model::workload::RuntimePopulationCatalog>,
                 pub workload: Option<Workload>,
                 pub tables: Vec<TableStat>,
                 pub indexes: Vec<IndexStat>,
@@ -435,24 +417,24 @@ mod telemetry_model {
                 /// What the scan asked for; the workload's own window says what the source could actually cover.
                 $($request)*
                 /// Statements that differ only in literal values (Query Store query_hash, pg_stat_statements entries).
-                pub query_families: Vec<crate::advice::QueryFamily>,
+                pub query_families: Vec<culprit_model::workload::QueryFamily>,
                 /// Single-use plans in the plan cache (SQL Server).
-                pub plan_cache: Option<crate::advice::PlanCacheUse>,
+                pub plan_cache: Option<culprit_mssql::plan_cache::PlanCacheUse>,
                 /// Query Store's tuning recommendations, forced plans and hints (SQL Server).
-                pub tuning: Option<crate::advice::TuningAdvice>,
+                pub tuning: Option<culprit_mssql::workload_advice::TuningAdvice>,
                 /// Deadlocks the engine recorded in the last day (graphs on SQL Server and MySQL, a counter on Postgres).
-                pub deadlocks: Option<crate::deadlock::DeadlockReport>,
+                pub deadlocks: Option<culprit_model::deadlock::DeadlockReport>,
                 /// Constraints the optimizer can't rely on: unchecked against existing rows or switched off.
-                pub constraints: Vec<crate::signals::ConstraintIssue>,
+                pub constraints: Vec<culprit_model::catalog::ConstraintIssue>,
                 /// Column histograms (MySQL 8, MariaDB); `None` when the engine has none or they couldn't be read.
-                pub histograms: Option<Vec<crate::signals::ColumnHistogram>>,
+                pub histograms: Option<Vec<culprit_model::catalog::ColumnHistogram>>,
                 /// The lock escalations an earlier scan counted (SQL Server), set from the scans Culprit keeps or a previous
                 /// digest: what tells escalations since then from old ones. `None` without an earlier scan to compare with.
                 pub escalations_before: Option<crate::signals::EscalationBaseline>,
                 /// Exact compiler counters from one earlier native read, independent of selected runtime populations.
                 #[serde(skip_serializing_if = "Option::is_none")]
                 #[ts(optional)]
-                pub compilations_before: Option<crate::telemetry::CompilationBaseline>,
+                pub compilations_before: Option<culprit_mssql::query_store::compilation::baseline::CompilationBaseline>,
                 /// Per-index lock counters read by an earlier scan of this database; absent without comparable history.
                 pub contention_before: Option<crate::signals::ContentionBaseline>,
                 /// pg_stat_statements' eviction rounds an earlier scan counted, set from the scans Culprit keeps: what tells rounds
@@ -465,10 +447,10 @@ mod telemetry_model {
                 // What became of each source the scan read, separate from informational notes. A source not listed wasn't
                 // recorded: nothing is concluded from it, neither a problem nor a clean result.
                 #[serde(default, skip_serializing_if = "Vec::is_empty")]
-                pub sources: Vec<crate::coverage::SourceOutcome>,
+                pub sources: Vec<culprit_model::coverage::SourceOutcome>,
                 // Endpoint identity captured with the scan, never borrowed from today's connection.
                 #[serde(default, skip_serializing_if = "Option::is_none")]
-                pub identity: Option<crate::measurement::DatabaseIdentity>,
+                pub identity: Option<culprit_model::identity::DatabaseIdentity>,
                 // Pre-stamped workspace redaction tokens (cleared on sharing; omitted from TypeScript).
                 #[serde(default, skip_serializing_if = "culprit_model::RedactionStamps::omit_from_snapshot")]
                 #[ts(skip)]
@@ -478,7 +460,7 @@ mod telemetry_model {
     }
 
     snapshot_shape! {
-        #[derive(Serialize, Deserialize, TS, Clone, Debug, crate::EngineOwners)]
+        #[derive(Serialize, Deserialize, TS, Clone, Debug, culprit_model::EngineOwners)]
         #[ts(export, rename = "Snapshot", as = "SnapshotDeclaration")]
         #[serde(remote = "SnapshotDraft")]
         #[engine_owners(owner = Self::admission_owner, validate = Self::validate_admission_identity)]
@@ -498,14 +480,14 @@ mod telemetry_model {
     }
 
     impl SnapshotDraft {
-        fn admission_owner(&self) -> Option<crate::EngineId> {
+        fn admission_owner(&self) -> Option<culprit_model::EngineId> {
             Some(self.server.engine.clone())
         }
 
         fn validate_admission_identity(
             &self,
-            visitor: &mut crate::OwnerVisitor<'_, crate::EngineId>,
-        ) -> crate::OwnerWalkResult {
+            visitor: &mut culprit_model::OwnerVisitor<'_, culprit_model::EngineId>,
+        ) -> culprit_model::OwnerWalkResult {
             visitor.check_integrity(
                 self.identity_names_this_database()
                     && snapshot_pair::validate_suspect_pages(
@@ -557,14 +539,14 @@ mod telemetry_model {
             self.no_workload_message().map(|message| message.render())
         }
 
-        pub fn no_workload_message(&self) -> Option<crate::i18n::Message> {
+        pub fn no_workload_message(&self) -> Option<culprit_model::i18n::Message> {
             if self.workload.is_some() {
                 return None;
             }
             Some(
                 self.missing_workload()
                     .map(|missing| missing.reason.message())
-                    .unwrap_or_else(|| crate::message!("model.no_query_history")),
+                    .unwrap_or_else(|| culprit_model::message!("model.no_query_history")),
             )
         }
 
@@ -589,14 +571,14 @@ mod telemetry_model {
 
     #[derive(Serialize, Deserialize, TS, Clone, Debug)]
     #[ts(export)]
-    #[derive(crate::EngineOwners)]
+    #[derive(culprit_model::EngineOwners)]
     pub struct LiveState {
         #[serde(skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
         pub activity_census: Option<Box<crate::telemetry::ActivityCensusRead>>,
         #[serde(skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
-        pub session_census: Option<Box<crate::SessionCensusReport>>,
+        pub session_census: Option<Box<culprit_protocol::reports::session_census_report::SessionCensusReport>>,
         pub notes: Vec<String>,
         pub taken_at: String,
         pub sessions: Vec<Session>,
@@ -622,10 +604,5 @@ mod telemetry_model {
 }
 
 pub use telemetry_model::{
-    CollectorNote, ColumnInfo, ForeignKey, IndexStat, LiveState, MissingIndex, MssqlIndexExt, MssqlTableExt,
-    REPLICA_SETTING, ResourceSample, Setting, SnapshotDeclaration, SnapshotDraft, TableStat, WaitStat,
+    IndexStat, LiveState, REPLICA_SETTING, ResourceSample, SnapshotDeclaration, SnapshotDraft, TableStat, WaitStat,
 };
-
-pub use culprit_model::interactive::ResultSet;
-
-pub use culprit_model::Properties;

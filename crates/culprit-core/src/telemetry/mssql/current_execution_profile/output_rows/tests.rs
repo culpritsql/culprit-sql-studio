@@ -1,12 +1,15 @@
-use crate::telemetry::ExecutionInputRowsUnavailable;
-use crate::telemetry::{
-    CurrentExecutionProfileEvidence, ExecutionInputRows, ExecutionProfileNodeEvidence,
-    MssqlCurrentExecutionProfilePoint, MssqlExecutionOperators, MssqlExecutionProfiles, OutputRowsSoFar,
+use crate::telemetry::MssqlCurrentExecutionProfilePoint;
+use culprit_mssql::request_work::execution_profile::ExecutionInputRowsUnavailable;
+use culprit_mssql::request_work::execution_profile::{
+    CurrentExecutionProfileEvidence, ExecutionInputRows, ExecutionProfileNodeEvidence, MssqlExecutionOperators,
+    MssqlExecutionProfiles, OutputRowsSoFar,
 };
 use culprit_protocol::SourcePartition;
 
 fn native_point() -> MssqlCurrentExecutionProfilePoint {
     use crate::telemetry::*;
+    use culprit_model::{coverage::StateSourceCoverage, time::SourceContinuity};
+    use culprit_protocol::{ActivityPopulation, ActivitySnapshotDescription, DiagnosticEvidenceRef};
     use serde_json::Value;
 
     // Retain the recorded native counters. The test creates a fresh original from the
@@ -26,7 +29,7 @@ fn native_point() -> MssqlCurrentExecutionProfilePoint {
             observed_until: at.into(),
             epoch: Some(focus["epoch"].as_str().unwrap().into()),
             database_writable: focus["database_writable"].as_bool(),
-            scope: crate::MeasurementScope::Database,
+            scope: culprit_model::MeasurementScope::Database,
             population: ActivityPopulation::ActiveRequestsOpenTransactionsAndBlockers,
             native_rows: 1,
             observations: 1,
@@ -34,7 +37,7 @@ fn native_point() -> MssqlCurrentExecutionProfilePoint {
         }),
     };
     let original = TelemetryRecord::Activity(serde_json::from_value(focus["original"].clone()).unwrap());
-    let recovery = crate::evidence::test_support::Recovery::capture(
+    let recovery = crate::test_support::captures::Recovery::capture(
         "profile-fixture",
         &"0".repeat(64),
         source,
@@ -68,7 +71,7 @@ fn actual_lightweight_native_512_keeps_unknown_kind_null_scans_zero_clocks_and_s
     let node = input(&evidence);
     assert_eq!(
         node.operator.as_ref().unwrap().relational_input.unwrap().qualified_kind(),
-        crate::plan_facts::RelationalInputKind::Unknown
+        culprit_model::plan::facts::RelationalInputKind::Unknown
     );
     assert_eq!(
         node.input_rows,

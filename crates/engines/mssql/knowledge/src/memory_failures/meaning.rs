@@ -1,12 +1,14 @@
 use super::*;
+use culprit_model::i18n::ReportText;
 use culprit_model::{
     Error, SourceOutcome, SourceState, format, key, locate_error, sections::RetainedFailureExplanation, t,
 };
+use culprit_model::{i18n::Message, message};
 
 pub struct MemoryFailureMeaning {
     pub title: String,
     pub summary: String,
-    pub limitations: Vec<String>,
+    pub limitations: Vec<ReportText>,
     pub entries: Vec<RetainedFailureExplanation>,
 }
 
@@ -17,18 +19,20 @@ pub fn explain(evidence: &MemoryFailureSnapshot, source: Option<&SourceOutcome>)
         .iter()
         .map(|observation| MemoryFailureCase { observation, cause: NativeMemoryCause::of(observation.oom_cause) });
     let mut limitations = vec![
-        t!("view.memory_failures.limit.retention"),
-        t!("view.memory_failures.limit.clock"),
-        t!("view.memory_failures.limit.attribution"),
+        ReportText::from(message!("view.memory_failures.limit.retention")),
+        ReportText::from(message!("view.memory_failures.limit.clock")),
+        ReportText::from(message!("view.memory_failures.limit.attribution")),
     ];
     if evidence.resource.is_none() {
-        limitations.push(t!("view.memory_failures.limit.unowned"));
+        limitations.push(ReportText::from(message!("view.memory_failures.limit.unowned")));
     }
     match source.map(|source| source.state) {
-        None => limitations.push(t!("view.memory_failures.limit.source_unknown")),
-        Some(SourceState::Partial) => limitations.push(t!("view.memory_failures.limit.source_partial")),
+        None => limitations.push(ReportText::from(message!("view.memory_failures.limit.source_unknown"))),
+        Some(SourceState::Partial) => {
+            limitations.push(ReportText::from(message!("view.memory_failures.limit.source_partial")))
+        }
         Some(SourceState::Unavailable | SourceState::NotApplicable) => {
-            limitations.push(t!("view.memory_failures.limit.source_unavailable"));
+            limitations.push(ReportText::from(message!("view.memory_failures.limit.source_unavailable")));
         }
         Some(SourceState::Collected | SourceState::Empty) => {}
     }
@@ -183,10 +187,10 @@ fn render(case: MemoryFailureCase<'_>) -> RetainedFailureExplanation {
     let (title, explanation, investigation) = case.cause.messages();
     RetainedFailureExplanation {
         position: case.observation.position,
-        title: culprit_model::i18n::t(title, &[]),
-        explanation: culprit_model::i18n::t(explanation, &[]),
-        investigation: culprit_model::i18n::t(investigation, &[]),
-        verify: t!("view.memory_failures.verify"),
+        title: ReportText::from(Message::catalog(title, &[])),
+        explanation: ReportText::from(Message::catalog(explanation, &[])),
+        investigation: ReportText::from(Message::catalog(investigation, &[])),
+        verify: ReportText::from(message!("view.memory_failures.verify")),
         title_message: None,
     }
 }

@@ -1,10 +1,16 @@
 //! A writer list is an observed original roster with selected native access proof, never a latch-owner list.
+
+use culprit_mssql::request_work::page_waits::{PageWaitRequestState, writers::PageWriterRelation};
+
+use culprit_model::NativeActivityIdentity;
+use culprit_protocol::{NativeReadContext, NativeRecordIdentity};
 use std::collections::BTreeSet;
 
 use crate::{
     MaintenanceClassification, MaintenanceClassificationIssue, PageWaitWriterExplanation, PageWaitWriterReport,
-    SourceOutcome, SourceState, maintenance::classify_maintenance_for_grammar, telemetry::*,
+    maintenance::classify_maintenance_for_grammar, telemetry::*,
 };
+use culprit_model::coverage::{SourceOutcome, SourceState};
 use culprit_model::{Result, locate_error};
 use culprit_mssql::request_work::page_waits::report::{
     insert_hotspot::EndOfLeafInsert,
@@ -24,7 +30,7 @@ impl<'a> ObservedWriter<'a> {
     fn admit(
         original: &'a PageWaitWriterRequest,
         current: &'a PageWaitWriterCandidate,
-        engine: crate::ResolvedEngine,
+        engine: culprit_model::ResolvedEngine,
         disqualified: &BTreeSet<NativeActivityIdentity>,
     ) -> Self {
         let request = current.request.as_ref().filter(|request| {
@@ -63,7 +69,7 @@ pub fn explain_writers(
     context: &NativeReadContext,
     observation: Option<&PageWaitWriterObservation>,
     source: Option<&SourceOutcome>,
-    owner: crate::ResolvedEngine,
+    owner: culprit_model::ResolvedEngine,
 ) -> Result<PageWaitWriterReport> {
     if !focus.is_valid()
         || !context.has_qualified_local_owner()
@@ -83,7 +89,7 @@ pub fn explain_writers(
         return Err(locate_error!(owner_words::invalid()));
     }
     let limitations = owner_words::limitations(observation.is_some(), source);
-    crate::EngineAccess::admitted(owner).require_owner(context.target.engine())?;
+    culprit_model::engine_access::EngineAccess::admitted(owner).require_owner(context.target.engine())?;
     let disqualified = ActivityEvidence::disqualified_session_generations_for_profile(
         observation
             .into_iter()
@@ -116,7 +122,7 @@ pub fn explain_writers(
 
 fn render(
     case: ObservedWriter<'_>,
-    engine: crate::ResolvedEngine,
+    engine: culprit_model::ResolvedEngine,
     hotspot: Option<EndOfLeafInsert>,
 ) -> PageWaitWriterExplanation {
     let hotspot = hotspot.filter(|_| case.has_insert_target());

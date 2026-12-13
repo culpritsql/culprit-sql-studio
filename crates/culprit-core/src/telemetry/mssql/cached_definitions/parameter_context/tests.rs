@@ -1,24 +1,29 @@
 use super::{CollectionDescription, PlanParameterContext, SnapshotDataset, parameter_context_matches_source};
-use crate::plan_facts::PlanParameterIssue;
-use crate::plan_facts::{
+use crate::telemetry::{ObjectDefinitionFact, ObjectDefinitionRecord, SourceObservation, StateSnapshotDescription};
+use culprit_model::plan::digest;
+use culprit_model::plan::facts::PlanParameterIssue;
+use culprit_model::plan::facts::{
     PlanParameter, PlanParameterComparison, PlanParameterUse, PlanParameterUseKind, PlanParameterValueState,
-};
-use crate::telemetry::MssqlParameterContextProof;
-use crate::telemetry::{
-    ObjectDefinitionFact, ObjectDefinitionRecord, SourceObservation, StateSnapshotDescription, digest,
 };
 use culprit_model::{
     NativeIdentity, SharedResourceIdentity, SharedResourceKind, SourceContinuity, StateSourceCoverage,
 };
+use culprit_mssql::plan_cache::definitions::MssqlParameterContextProof;
 use culprit_protocol::SourcePartition;
 
 fn source() -> CollectionDescription {
     CollectionDescription {
-        target: crate::DatabaseIdentity::server(crate::engine_ids::MSSQL, "app", "private-native-endpoint", 1433, None)
-            .into(),
+        target: culprit_model::identity::DatabaseIdentity::server(
+            culprit_portable_roster::engine_ids::MSSQL,
+            "app",
+            "private-native-endpoint",
+            1433,
+            None,
+        )
+        .into(),
         partition: SourcePartition::InstanceLocal {
             member: Some(SharedResourceIdentity {
-                engine: crate::engine_ids::MSSQL,
+                engine: culprit_portable_roster::engine_ids::MSSQL,
                 kind: SharedResourceKind::Instance,
                 namespace: NativeIdentity::new("private-native-machine"),
                 native: NativeIdentity::new("private-native-member"),
@@ -55,7 +60,7 @@ fn context() -> PlanParameterContext {
 
 #[test]
 fn original_safe_comparisons_bind_the_exact_native_statement_payload_and_source_before_redaction() {
-    let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MSSQL]).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
     let source = source();
     let mut definition = super::super::retained_tests::retained();
     definition.redact();
@@ -76,7 +81,7 @@ fn original_safe_comparisons_bind_the_exact_native_statement_payload_and_source_
             "redacted-body" => {
                 definition.batch_plan.payload = crate::telemetry::plan_in(
                     "<ShowPlanXML/>",
-                    crate::test_support::engine(&roster, &crate::engine_ids::MSSQL).plan_policy(),
+                    crate::test_support::engine(&roster, &culprit_portable_roster::engine_ids::MSSQL).plan_policy(),
                 )
             }
             "facts" => definition.parameter_context_proof.as_mut().unwrap().context.uses[0].node_id += 1,
@@ -108,7 +113,7 @@ fn excessive_metadata_retains_an_explicit_gap_without_a_selected_parameter_subse
     let source = source();
     let definition = super::super::retained_tests::retained();
     let mut context = context();
-    context.parameters = (0..crate::plan_facts::MAX_PLAN_PARAMETERS).map(|index| PlanParameter { integer_values_equal: None,
+    context.parameters = (0..culprit_model::plan::facts::MAX_PLAN_PARAMETERS).map(|index| PlanParameter { integer_values_equal: None,
         name: Some(format!("@parameter_{index}")), data_type: Some("[dbo].[AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA]".into()),
         ..context.parameters[0].clone()
     }).collect();

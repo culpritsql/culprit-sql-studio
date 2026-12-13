@@ -1,7 +1,15 @@
 use super::*;
-use culprit_core::{
-    ConnectionOutcomeObservation, ConnectionOutcomeSnapshot, DatabaseIdentity, MeasurementScope, telemetry::*,
+use crate::reports::fixtures::ReportFixture;
+use culprit_core::ConnectionOutcomeSnapshot;
+use culprit_model::{MeasurementScope, identity::DatabaseIdentity, resources::ConnectionOutcomeObservation};
+use culprit_model::{
+    coverage::StateSourceCoverage,
+    identity::NativeIdentity,
+    native_counters::{CounterNature, CounterUnit, NativeCounterSample, NativeCounterSet},
+    runtime_measurement::MeasurementValue,
+    time::ResetMarker,
 };
+use culprit_protocol::ObservationReadContext;
 use std::collections::BTreeMap;
 
 fn report_with_rows(rows: usize) -> Box<Report> {
@@ -9,7 +17,7 @@ fn report_with_rows(rows: usize) -> Box<Report> {
         serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/pg-demo.report.json")))
             .unwrap();
     let target = DatabaseIdentity::server(
-        culprit_core::engine_ids::POSTGRES,
+        culprit_portable_roster::engine_ids::POSTGRES,
         "application",
         "private-connection-host.invalid",
         5432,
@@ -62,10 +70,10 @@ fn report_with_rows(rows: usize) -> Box<Report> {
 #[test]
 fn compact_output_rewords_current_raw_facts_and_keeps_exact_counts_coverage_and_a_real_entry_limit() {
     let mut data = report_with_rows(ENTRY_LIMIT + 3);
-    let mut stale = crate::explain_connection_outcomes(&data.snapshot).unwrap().unwrap();
+    let mut stale = culprit_core::analysis::connection_outcomes::explain_snapshot(&data.snapshot).unwrap().unwrap();
     stale.title = "stale-language-canary".into();
     stale.entries[0].metrics[0].display_value = Some("wrong-rounded-value".into());
-    data.set_connection_outcomes(Some(Box::new(stale)));
+    data.put_shared_fixture(culprit_core::SharedDetail::ConnectionOutcomes(Box::new(stale)));
     let mut response = json!({});
     attach(&mut response, &data).unwrap();
     let explained = &response["connection_outcomes"];
@@ -99,7 +107,7 @@ fn unknown_outer_identity_preserves_qualified_values_but_known_conflicts_and_mal
         response["connection_outcomes"]["limitations"]
             .as_array()
             .unwrap()
-            .contains(&json!(culprit_core::t!("view.observations.limit.namespace")))
+            .contains(&json!(culprit_model::t!("view.observations.limit.namespace")))
     );
     for change in ["database", "scope", "count"] {
         let mut data = report_with_rows(1);
@@ -127,7 +135,11 @@ fn unknown_outer_identity_preserves_qualified_values_but_known_conflicts_and_mal
 fn unavailable_native_source_is_explicit_without_counterfeit_zero_or_stale_report_fallback() {
     let mut data = report_with_rows(0);
     data.snapshot.pressure.as_mut().unwrap().native.connection_outcomes.as_mut().unwrap().sources[0] =
-        StateSourceCoverage::unavailable("pg_stat_database".into(), culprit_core::ErrorCode::PermissionDenied, None);
+        StateSourceCoverage::unavailable(
+            "pg_stat_database".into(),
+            culprit_model::error::ErrorCode::PermissionDenied,
+            None,
+        );
     let mut response = json!({});
     attach(&mut response, &data).unwrap();
     assert_eq!(response["connection_outcomes"]["sources"][0]["state"], "unavailable");
@@ -151,7 +163,7 @@ fn sharing_and_file_reanalysis_preserve_a_withheld_carrier_as_an_explicit_mcp_ga
     std::fs::create_dir(&directory).unwrap();
     let directory = TestDirectory(directory);
     let mut original = report_with_rows(1);
-    let stale = crate::explain_connection_outcomes(&original.snapshot).unwrap().unwrap();
+    let stale = culprit_core::analysis::connection_outcomes::explain_snapshot(&original.snapshot).unwrap().unwrap();
     original.snapshot.pressure.as_mut().unwrap().native.connection_outcomes.as_mut().unwrap().observations[0]
         .counters
         .identity
@@ -168,16 +180,16 @@ fn sharing_and_file_reanalysis_preserve_a_withheld_carrier_as_an_explicit_mcp_ga
         directory.0.join("workspace"),
         std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
     );
-    let mut reanalyzed = workspace.analyze_file(&path).unwrap();
+    let mut reanalyzed = workspace.reports().analyze_file(&path).unwrap();
     assert!(reanalyzed.sections.connection_outcomes().is_none());
     assert_eq!(
         reanalyzed.snapshot.source_problem(&[culprit_core::source_id::SESSIONS]),
-        Some(culprit_core::t!("view.connection_outcomes.invalid"))
+        Some(culprit_model::t!("view.connection_outcomes.invalid"))
     );
     // A stale prepared view cannot replace the explicit gap in the current shared input.
-    reanalyzed.set_connection_outcomes(Some(Box::new(stale)));
+    reanalyzed.put_shared_fixture(culprit_core::SharedDetail::ConnectionOutcomes(Box::new(stale)));
     let response = crate::presentation::waits::wire::render_redacted_fixture_report(&reanalyzed).unwrap();
-    assert_eq!(response["connection_outcomes_unavailable"], culprit_core::t!("view.connection_outcomes.invalid"));
+    assert_eq!(response["connection_outcomes_unavailable"], culprit_model::t!("view.connection_outcomes.invalid"));
     assert!(response.get("connection_outcomes").is_none());
     assert!(response["connection_outcomes_unavailable"].is_string());
     for field in ["native_rows", "observed_rows", "mapped_rows", "entries"] {
@@ -189,5 +201,5 @@ fn sharing_and_file_reanalysis_preserve_a_withheld_carrier_as_an_explicit_mcp_ga
 fn unserializable_reference_returns_integrity() {
     let invalid_key = std::collections::BTreeMap::from([((1, 2), 0)]);
     let result = reference(("test", &invalid_key));
-    assert_eq!(json!(result.unwrap_err()), json!(culprit_core::telemetry::DeliveryProblem::Integrity.error()));
+    assert_eq!(json!(result.unwrap_err()), json!(culprit_model::error_detail::DeliveryProblem::Integrity.error()));
 }

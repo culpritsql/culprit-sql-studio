@@ -1,11 +1,18 @@
 use super::*;
-use culprit_core::{QueryVariantFamily, collected_analysis::CollectedQueryAnalysis};
+use culprit_core::collected_analysis::CollectedQueryAnalysis;
+use culprit_model::workload::QueryVariantFamily;
+use culprit_model::{
+    derived_diagnosis::CollectedAnalysisLimit,
+    identity::{NativePlanIdentity, NativeQueryIdentity},
+    runtime_measurement::{NativeDefinitionReference, RuntimeMetricKey},
+};
+use culprit_protocol::{CollectionTarget, TelemetryStream};
 
 fn history(with_family: bool) -> (CollectionDescription, Vec<TelemetryRecord>) {
     let (_, mut source, mut records) = recorded();
     records.truncate(2);
     let CollectionTarget::Database(database) = &mut source.target else { panic!("database source") };
-    database.engine = culprit_core::engine_ids::POSTGRES;
+    database.engine = culprit_portable_roster::engine_ids::POSTGRES;
     source.source = "embedding-variant-history".into();
     let SourceObservation::QueryHistory(history) = &mut source.observation else { panic!("query history") };
     history.native_properties.insert(
@@ -57,7 +64,7 @@ async fn authenticated_native_family_survives_analysis_with_scoped_ids_without_a
     let fixture = Fixture::new(source.clone(), records).await;
     let capture = fixture.read().await;
     assert!(capture.is_read_complete(), "{:?}", capture.gaps());
-    let analysis = collected_evidence::analyze(&capture, None).unwrap();
+    let analysis = crate::collected_evidence::analyze_capture(&capture, None).unwrap();
     let query = projected(&analysis);
     assert_eq!(analysis.analyses[0].query_inputs.len(), 1);
     let input = &analysis.analyses[0].query_inputs[0];
@@ -84,7 +91,7 @@ async fn unverified_visibility_keeps_raw_capability_and_positive_runtime_without
     let (source, records) = history(false);
     let fixture = Fixture::new(source, records).await;
     let capture = fixture.read().await;
-    let analysis = collected_evidence::analyze(&capture, None).unwrap();
+    let analysis = crate::collected_evidence::analyze_capture(&capture, None).unwrap();
     assert!(projected(&analysis).variant_family.is_none());
     assert!(projected(&analysis).executions > 0.0);
     assert_eq!(
@@ -109,7 +116,7 @@ async fn a_parent_definition_with_identical_sql_cannot_replace_the_missing_child
     let capture = fixture.read().await;
     assert!(!capture.is_read_complete(), "the original child definition was not retrieved");
     assert!(capture.reference_coverage().complete, "the original source did resolve the child");
-    let analysis = collected_evidence::analyze(&capture, None).unwrap();
+    let analysis = crate::collected_evidence::analyze_capture(&capture, None).unwrap();
     assert!(analysis.analyses[0].workload.is_none());
     assert!(
         analysis.analyses[0]

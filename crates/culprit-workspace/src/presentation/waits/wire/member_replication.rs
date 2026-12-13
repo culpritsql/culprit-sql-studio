@@ -140,13 +140,14 @@ pub(crate) fn local_operator_value(report: MemberReportView<'_>) -> Value {
 #[cfg(test)]
 mod tests {
     use super::value;
-    use culprit_core::GaleraReport;
-    use culprit_core::evidence::test_support::GaleraCase;
-    use culprit_core::evidence::test_support::galera_evidence;
+    use crate::capture_fixtures::galera::GaleraCase;
+    use crate::capture_fixtures::galera::galera_evidence;
     use culprit_model::disclosure::SqlDisclosure;
+    use culprit_mysql_knowledge::replication_reports::galera::GaleraReport;
 
     fn redacted_policy() -> SqlDisclosure {
-        let engine = culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MYSQL).unwrap();
+        let engine =
+            culprit_portable_roster::builtin_roster().require(&culprit_portable_roster::engine_ids::MYSQL).unwrap();
         SqlDisclosure::redacted(engine)
     }
 
@@ -178,7 +179,7 @@ mod tests {
             if case == GaleraCase::Queued {
                 assert_eq!(
                     value["entries"][0]["groups"][1]["fields"][0]["value"],
-                    culprit_core::format::digits("9007199254740993".into())
+                    culprit_model::format::digits("9007199254740993".into())
                 );
             }
             if case == GaleraCase::NativeNulls {
@@ -198,8 +199,9 @@ mod tests {
     }
     #[test]
     fn unavailable_original_does_not_regain_clock_identity_or_zero_count_in_compact_output() {
-        let report =
-            culprit_core::analysis::galera::unavailable(&culprit_core::message!("view.galera.sharing_withheld"));
+        let report = culprit_mysql_knowledge::replication_reports::galera::unavailable(&culprit_model::message!(
+            "view.galera.sharing_withheld"
+        ));
         let value = value(report.public_view(), redacted_policy());
         assert!(value["original_read_bounds"].is_null());
         assert!(value["native_rows"].is_null());

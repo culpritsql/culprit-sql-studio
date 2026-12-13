@@ -1,6 +1,12 @@
 //! The native mapping control must not record a wait or a healthy complete population.
+
 use super::{OwnedCaptures, require_readable_capture};
-use culprit_core::{Error, Result, SourceState, telemetry::*};
+use culprit_core::telemetry::*;
+use culprit_model::{
+    coverage::SourceState,
+    error::{Error, Result},
+};
+use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_provider::native_test_support::{
     PageFixture, QUIET_QUERIES, TopologyMapping, receipt_directory, run_page_case, save_cost_receipt,
 };

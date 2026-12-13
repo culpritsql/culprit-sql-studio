@@ -1,12 +1,16 @@
 use super::{MssqlPageTaskHolderPoint, PageTaskHolderObservation};
-use crate::Result;
-use crate::WaitResourceKind;
-use crate::telemetry::{ActivityFrameEvidence, ActivityRequestFocus, SourceObservation, digest};
-use crate::telemetry::{
-    CollectionDescription, MappedPageTarget, MssqlPageTaskWait, PageWaitAddress, PageWaitObservation, PageWaitRelation,
-    PageWaitRequestState, PageWaitResolution, PageWriterTargetState,
-};
+use crate::telemetry::{ActivityFrameEvidence, ActivityRequestFocus, SourceObservation};
+use crate::telemetry::{CollectionDescription, PageWaitObservation};
+use culprit_model::error::Result;
+use culprit_model::plan::digest;
+use culprit_model::wait_resources::WaitResourceKind;
 use culprit_model::{ActivityScopeBasis, ObservationBounds};
+use culprit_mssql::request_work::page_waits::MappedPageIdentity;
+use culprit_mssql::request_work::page_waits::MappedPageTarget;
+use culprit_mssql::request_work::page_waits::{
+    MssqlPageTaskWait, PageWaitAddress, PageWaitRelation, PageWaitRequestState, PageWaitResolution,
+    writers::PageWriterTargetState,
+};
 use culprit_protocol::NativeReadContext;
 use culprit_protocol::{CollectionStop, DiagnosticEvidenceRef, NativeRecordIdentity, SourcePartition, TelemetryStream};
 use serde::{Deserialize, Serialize};
@@ -15,7 +19,7 @@ use ts_rs::TS;
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub struct PageTaskHolderFocus {
     /// The original request owns its generations. A parallel task need not share its coordinator's wait type.
     pub participant: ActivityRequestFocus,
@@ -29,7 +33,7 @@ pub struct PageTaskHolderFocus {
 impl PageTaskHolderFocus {
     pub fn is_valid(&self) -> bool {
         self.participant.is_valid()
-            && self.participant.target.engine() == crate::engine_ids::MSSQL
+            && self.participant.target.engine() == culprit_portable_roster::engine_ids::MSSQL
             && self.participant.original.scope == ActivityScopeBasis::RequestDatabase
             && self.participant.source == crate::source_id::SESSIONS
             && matches!(self.participant.partition, SourcePartition::InstanceLocal { .. })
@@ -51,11 +55,11 @@ impl PageTaskHolderFocus {
 
     pub fn key(&self) -> Result<String> {
         if !self.is_valid() {
-            return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
+            return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
         }
         serde_json::to_vec(&("page-task-holder-focus-v1", self))
             .map(|bytes| digest(&bytes))
-            .map_err(|_| crate::locate_error!(CollectionStop::InvalidPage.error()))
+            .map_err(|_| culprit_model::locate_error!(CollectionStop::InvalidPage.error()))
     }
 
     /// Storage authentication is the caller's responsibility. This comparison never replaces the original
@@ -153,7 +157,7 @@ impl PageTaskHolderFocus {
         };
         page.request.key == self.participant.original.key
             && self.participant.target.database().is_some_and(|database| page.fits_database_lookup(&database.database))
-            && crate::telemetry::same_sql_server_page(&page.resource, &self.task.resource)
+            && culprit_mssql::request_work::page_waits::same_sql_server_page(&page.resource, &self.task.resource)
             && page.observed_address == Some(self.address)
             && (row.before.request != PageWaitRequestState::SameStatement
                 || page.request.statement_identity.as_ref() == Some(&self.participant.statement_identity))
@@ -171,7 +175,10 @@ impl PageTaskHolderFocus {
                     || task.task_address == self.task.task_address
                         && task.execution_context_id == self.task.execution_context_id
                         && task.wait_type == self.task.wait_type
-                        && crate::telemetry::same_sql_server_page(&task.resource, &self.task.resource))
+                        && culprit_mssql::request_work::page_waits::same_sql_server_page(
+                            &task.resource,
+                            &self.task.resource,
+                        ))
         })
     }
 }

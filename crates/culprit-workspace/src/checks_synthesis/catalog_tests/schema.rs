@@ -1,13 +1,21 @@
 //! Real canonical originals feed the same native catalog projections; these are controlled facts, not native runs.
+
 use super::*;
+use crate::capture_fixtures::mssql_schema_catalogs::MssqlSchemaCatalogCase as Case;
 use culprit_core::SnapshotDraft;
 use culprit_core::evidence::EvidenceCapture;
 use culprit_core::evidence::NativeProjection;
-use test_support::MssqlSchemaCatalogCase as Case;
+use culprit_model::{
+    Capability,
+    coverage::SourceState,
+    derived_diagnosis::{DerivedContextIssue, DerivedInputRole},
+};
 
 async fn schemas(primary: &dyn OriginalProjection<NativeProjection>, case: Case) -> Vec<EvidenceCapture> {
     let mut originals = Vec::new();
-    for (position, (mut source, rows)) in test_support::mssql_schema_catalog_evidence(case).into_iter().enumerate() {
+    for (position, (mut source, rows)) in
+        crate::capture_fixtures::mssql_schema_catalogs::mssql_schema_catalog_evidence(case).into_iter().enumerate()
+    {
         source.target = primary.source().target.clone();
         originals.push(
             capture(source, rows, 100 + position as u64, "2020-01-01T10:10:00Z", EvidenceFamily::ObjectDefinitions)
@@ -20,12 +28,14 @@ fn project(
     primary: &dyn OriginalProjection<NativeProjection>,
     originals: &[&dyn OriginalProjection<NativeProjection>],
 ) -> (CatalogContext, SnapshotDraft) {
-    let context = CatalogContext::from_originals(primary, originals).unwrap();
-    let mut snapshot = crate::collected_evidence::settings_snapshot(
+    let context =
+        CatalogContext::from_originals_in(primary, originals, crate::fixture_admission::fixture_roster()).unwrap();
+    let mut snapshot = crate::collected_evidence::settings_snapshot_in(
         primary,
         vec![],
         primary.collected_until(),
         &culprit_core::analysis::Pipeline::builtin(),
+        crate::fixture_admission::fixture_roster(),
     )
     .unwrap();
     context.apply(&mut snapshot);
@@ -68,10 +78,13 @@ async fn sealed_schema_relations_and_options_reach_existing_checks_without_modul
         snapshot
             .constraints
             .iter()
-            .any(|issue| issue.kind == culprit_core::ConstraintKind::ForeignKey && issue.disabled)
+            .any(|issue| issue.kind == culprit_model::catalog::ConstraintKind::ForeignKey && issue.disabled)
     );
     assert!(
-        snapshot.constraints.iter().any(|issue| issue.kind == culprit_core::ConstraintKind::Check && !issue.disabled)
+        snapshot
+            .constraints
+            .iter()
+            .any(|issue| issue.kind == culprit_model::catalog::ConstraintKind::Check && !issue.disabled)
     );
     assert!(options(&snapshot).iter().any(|option| option == "trigger=Audit:Documents:IU"));
     assert!(
@@ -81,11 +94,12 @@ async fn sealed_schema_relations_and_options_reach_existing_checks_without_modul
     );
     assert_eq!(state(&snapshot, source_id::CONSTRAINTS), SourceState::Collected);
     assert!(!snapshot.server.has(Capability::TableStats));
-    let analyses = crate::collected_evidence::analyze_original_with_catalogs(
+    let analyses = crate::collected_evidence::analyze_original_with_catalogs_in(
         &primary,
         &primary.original().key().unwrap(),
         &culprit_core::analysis::Pipeline::builtin(),
         &context,
+        crate::fixture_admission::fixture_roster(),
     )
     .unwrap();
     assert!(analyses.len() > 1, "the original retains independent native workload populations");
@@ -235,17 +249,18 @@ async fn weak_statistic_reference_never_hides_a_later_conflicting_modification_w
 #[tokio::test]
 async fn sealed_local_schema_originals_publish_one_source_free_diagnosis_through_the_real_writer() {
     use crate::collector::{analytical::test_support::LocalCaptureFixture, synthesis::SynthesisRequest};
-    use culprit_core::limits::OperationGuard;
+    use culprit_model::limits::OperationGuard;
     let query = query().await;
     let original = query.verified_original().unwrap();
     let (source, rows) = table_rows(&original, "2020-01-01T10:00:00Z", false);
     let mut fixture = Box::pin(LocalCaptureFixture::snapshot(source, rows)).await;
     let mut context = vec![fixture.original_reference()];
-    for (mut source, rows) in test_support::mssql_schema_catalog_evidence(Case::Exact) {
+    for (mut source, rows) in crate::capture_fixtures::mssql_schema_catalogs::mssql_schema_catalog_evidence(Case::Exact)
+    {
         source.target = original.source().target.clone();
         context.push(Box::pin(fixture.append_original(source, rows)).await);
     }
-    let query = test_support::query_compilation_followup_original();
+    let query = crate::capture_fixtures::query_compilation_followup::query_compilation_followup_original();
     let primary = Box::pin(fixture.append_original(query.source, query.records)).await;
     let guard = OperationGuard::new(std::time::Duration::from_secs(10)).unwrap();
     let outbox = fixture.outbox.as_mut().unwrap();
@@ -307,7 +322,7 @@ async fn native_trusted_and_replication_only_constraints_match_the_ordinary_issu
         assert!(snapshot.constraints.is_empty(), "{case:?}");
         assert_eq!(state(&snapshot, source_id::CONSTRAINTS), SourceState::Empty);
         assert_eq!(snapshot.foreign_keys.len(), 1);
-        assert_eq!(state(&snapshot, source_id::TABLES), SourceState::Unavailable);
+        assert_eq!(state(&snapshot, culprit_model::coverage::sources::TABLES), SourceState::Unavailable);
         assert!(!snapshot.server.has(Capability::TableStats));
     }
 }

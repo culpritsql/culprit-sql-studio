@@ -1,5 +1,8 @@
 //! Scripted ADX query transport. Rows and publication use the real physical encoder, schema and readback.
 
+use culprit_model::error_detail::DeliveryProblem;
+use culprit_protocol::TelemetryStream;
+
 use std::{collections::BTreeMap, sync::atomic::Ordering};
 
 use culprit_core::evidence::EvidenceCapture;
@@ -27,7 +30,9 @@ async fn read(fixture: &Fixture, reader: EvidenceReader, budget: EvidenceReadBud
 }
 
 async fn active_fixture() -> Fixture {
-    let (source, rows) = test_support::suspect_page_history_evidence(test_support::SuspectPageHistoryCase::Active);
+    let (source, rows) = crate::capture_fixtures::suspect_pages::suspect_page_history_evidence(
+        crate::capture_fixtures::suspect_pages::SuspectPageHistoryCase::Active,
+    );
     Fixture::new(source, rows).await
 }
 
@@ -47,14 +52,14 @@ fn assert_requests_consumed(fixture: &Fixture, expected: usize) {
     assert!(fixture.query.replies.lock().unwrap().is_empty());
 }
 
-fn assert_integrity(error: culprit_core::Error) {
-    assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
+fn assert_integrity(error: culprit_model::error::Error) {
+    assert_eq!(error.detail, Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
 }
 
 #[tokio::test]
 async fn suspect_page_states_return_the_admitted_original_through_adx() {
-    for case in test_support::SuspectPageHistoryCase::ALL {
-        let (source, rows) = test_support::suspect_page_history_evidence(case);
+    for case in crate::capture_fixtures::suspect_pages::SuspectPageHistoryCase::ALL {
+        let (source, rows) = crate::capture_fixtures::suspect_pages::suspect_page_history_evidence(case);
         let fixture = Fixture::new(source, rows).await;
         assert_eq!(fixture.rows.len(), fixture.range.manifest().batches[0].rows.len());
         let points = fixture.rows.len();
@@ -67,7 +72,7 @@ async fn suspect_page_states_return_the_admitted_original_through_adx() {
         };
         fixture.reply_families(FAMILY, 1);
         let capture = read(&fixture, fixture.reader(), budget).await.unwrap();
-        let original = case.verify_readback(&capture, &fixture.range);
+        let original = crate::capture_fixtures::suspect_pages::verify_readback(case, &capture, &fixture.range);
         let replay = culprit_core::retained_synthesis::operational_read_from_original(&original).unwrap();
         assert_eq!(replay.observations.len(), points, "{case:?}");
         assert_eq!(
@@ -143,8 +148,8 @@ fn assert_physical_contract(fixture: &Fixture, capture: &EvidenceCapture) {
         assert_eq!(row["Dataset"], "mssql.suspect-pages");
         assert_eq!(row["NativeSource"], "suspect_pages");
         assert_eq!(row["FactKind"], "declared-sample");
-        assert_eq!(row["FormatVersion"], json!(culprit_core::telemetry::EXPORT_FORMAT_VERSION));
-        assert_eq!(row["RepresentationVersion"], json!(culprit_core::telemetry::REPRESENTATION_VERSION));
+        assert_eq!(row["FormatVersion"], json!(culprit_protocol::EXPORT_FORMAT_VERSION));
+        assert_eq!(row["RepresentationVersion"], json!(culprit_protocol::REPRESENTATION_VERSION));
         assert_eq!(row["RowOrdinal"], json!(1));
         assert_eq!(row["NativePayloadDigest"], batch.rows[0].payload_digest);
         let TelemetryRecord::Operational(record) = &capture.records()[0].row().record else {
@@ -164,11 +169,13 @@ fn assert_physical_contract(fixture: &Fixture, capture: &EvidenceCapture) {
 #[tokio::test]
 async fn suspect_pages_with_an_unrecognized_preparation_header_refuses_before_adx_query() {
     let fixture = active_fixture().await;
-    let (source, rows) = test_support::suspect_page_history_evidence(test_support::SuspectPageHistoryCase::Active);
+    let (source, rows) = crate::capture_fixtures::suspect_pages::suspect_page_history_evidence(
+        crate::capture_fixtures::suspect_pages::SuspectPageHistoryCase::Active,
+    );
     let recovery = Recovery::capture("adx:test", &"1".repeat(64), source, rows, 50_000);
     let range = reopen(&recovery, &recovery.manifest.range_id).await.unwrap();
     let error = fixture.reader().read_capture(&range, FAMILY, one_row_budget(), None).await.unwrap_err();
-    assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::UnsupportedSchema)));
+    assert_eq!(error.detail, Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::UnsupportedSchema)));
     assert_requests_consumed(&fixture, 0);
     assert_eq!(recovery.object_reads.load(Ordering::SeqCst), 0);
 }
@@ -187,7 +194,7 @@ async fn suspect_pages_prepared_row_refuses_an_unsupported_header_before_native_
         let error = decode_fixture_record(&fixture.range, OPERATIONS, &obsolete, &batch.rows[0])
             .err()
             .expect("an unsupported header must refuse before interpreting details");
-        assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::UnsupportedSchema)));
+        assert_eq!(error.detail, Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::UnsupportedSchema)));
     }
 }
 
@@ -202,7 +209,7 @@ async fn suspect_page_proof_budget_and_audit_refuse_before_fetching_rows() {
     )
     .await
     .unwrap_err();
-    assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Capacity)));
+    assert_eq!(error.detail, Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Capacity)));
     assert_requests_consumed(&fixture, 2);
 
     let fixture = active_fixture().await;
@@ -215,12 +222,12 @@ async fn suspect_page_proof_budget_and_audit_refuse_before_fetching_rows() {
 async fn manifest_row_budget_refuses_an_operational_range_without_querying() {
     // A valid suspect-pages capture has at most one row, and one is the smallest admissible read budget.
     // The wider operational fixture trips the manifest gate on the same physical family, without corrupting a header.
-    let (source, rows) = test_support::native_counter_sets();
+    let (source, rows) = crate::common::native_counter_sets();
     let fixture = Fixture::new(source, rows).await;
     assert_eq!(fixture.rows.len(), 2);
     let error =
         read(&fixture, fixture.reader(), EvidenceReadBudget { max_rows: 1, ..one_row_budget() }).await.unwrap_err();
-    assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Capacity)));
+    assert_eq!(error.detail, Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Capacity)));
     assert_requests_consumed(&fixture, 0);
 
     fixture.reply_families(FAMILY, 1);
@@ -328,7 +335,7 @@ async fn missing_suspect_page_receipts_and_rows_never_establish_a_measured_zero(
             assert_eq!(operational.source_coverage("suspect_pages").unwrap().records, 1);
             let section =
                 culprit_core::retained_synthesis::collected_resources::suspect_pages(&capture).unwrap().report;
-            test_support::SuspectPageHistoryCase::Active
+            crate::capture_fixtures::suspect_pages::SuspectPageHistoryCase::Active
                 .assert_public_section(&serde_json::to_value(section).unwrap(), false);
         }
         assert_requests_consumed(&fixture, queries);

@@ -1,11 +1,18 @@
 //! One native Settings original feeds the installed pure pipeline without query-history or current catalog claims.
+
+use culprit_postgres_knowledge::settings::cohort::{PostgresSettingsAcquisition, PostgresSettingsContext};
+
 use super::{
-    AnalysisOrigin, CollectedAnalysisLimit, CollectedAnalysisLimitation, OriginalProjection, Result, RetainedAccess,
-    SourceState, catalogs, finish_retained_report, invalid, limit, settings_snapshot_with, source_id,
+    AnalysisOrigin, OriginalProjection, Result, RetainedAccess, Roster, SourceState, catalogs, finish_retained_report,
+    invalid, limit, settings_snapshot_in,
 };
 use crate::evidence::NativeProjection;
-use crate::{Report, locate_error, telemetry::*};
+use crate::{Report, telemetry::*};
+use culprit_model::derived_diagnosis::{CollectedAnalysisLimit, CollectedAnalysisLimitation};
+use culprit_model::locate_error;
+use culprit_model::time::canonical_time;
 use culprit_postgres_knowledge::settings::cohort::RecordedConfigurationCoverage;
+use culprit_protocol::TelemetryStream;
 use std::collections::BTreeSet;
 
 pub struct RetainedSettingsAnalysis {
@@ -13,16 +20,15 @@ pub struct RetainedSettingsAnalysis {
     pub limitations: Vec<CollectedAnalysisLimitation>,
 }
 
-#[cfg(any(test, feature = "test-support"))]
-pub fn analyze_settings_original(
+pub fn analyze_settings_original_in(
     original: &dyn OriginalProjection<NativeProjection>,
     pipeline: &dyn crate::retained_synthesis::report_parts::ReportPartsBuilder,
+    roster: &Roster,
 ) -> Result<RetainedSettingsAnalysis> {
-    let fixture_roster = culprit_portable_roster::builtin_roster();
     analyze_settings_original_impl(
         original,
         pipeline,
-        RetainedAccess::resolve(&fixture_roster, original.source().target.engine())?,
+        RetainedAccess::resolve(roster, original.source().target.engine())?,
     )
 }
 
@@ -42,21 +48,21 @@ pub(crate) fn analyze_settings_original_impl(
         limitations.push(limit(None, CollectedAnalysisLimit::MissingSettings));
     }
     let mut snapshot =
-        settings_snapshot_with(original, projection.settings, &header.observed_until, pipeline, engine.roster())?;
+        settings_snapshot_in(original, projection.settings, &header.observed_until, pipeline, engine.roster())?;
     let metadata = original.source().observation.snapshot_settings_context().ok_or_else(|| locate_error!(invalid()))?;
     let owner = engine.owner();
     if !metadata.apply_server_metadata_in(&mut snapshot.server, owner) {
         return Err(locate_error!(invalid()));
     }
     if metadata.format == NativeSettingsFormat::AzureSqlManagedInstanceSettings {
-        snapshot.server.set_platform_in(Some(crate::Platform::AzureSqlManagedInstance), owner)?;
+        snapshot.server.set_platform_in(Some(culprit_model::platform::Platform::AzureSqlManagedInstance), owner)?;
     }
     snapshot.observations.extend(projection.native);
     let empty = snapshot.settings.is_empty();
     let outcome = snapshot
         .sources
         .iter_mut()
-        .find(|outcome| outcome.source == source_id::SETTINGS)
+        .find(|outcome| outcome.source == culprit_model::coverage::sources::SETTINGS)
         .ok_or_else(|| locate_error!(invalid()))?;
     outcome.state = if !projection.complete {
         SourceState::Partial
@@ -66,9 +72,9 @@ pub(crate) fn analyze_settings_original_impl(
         SourceState::Collected
     };
     outcome.reason = if projection.recovery_limited {
-        Some(crate::message!("engine.collected_analysis.recovery_settings").into())
+        Some(culprit_model::message!("engine.collected_analysis.recovery_settings").into())
     } else {
-        (!projection.complete).then(|| crate::message!("engine.collected_analysis.partial_settings").into())
+        (!projection.complete).then(|| culprit_model::message!("engine.collected_analysis.partial_settings").into())
     };
     let report =
         finish_retained_report(engine.run(pipeline, snapshot)?, AnalysisOrigin::RetainedInput, &mut limitations);
@@ -124,7 +130,7 @@ pub fn settings_read(original: &dyn OriginalProjection<NativeProjection>) -> Res
 }
 
 struct SettingsProjection {
-    settings: Vec<crate::Setting>,
+    settings: Vec<culprit_model::catalog::Setting>,
     native: Option<Observation>,
     complete: bool,
     recovery_limited: bool,

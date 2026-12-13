@@ -1,8 +1,11 @@
 //! The existing empty OFF/NO POPULATION fixture proves native grammar/empty original capture, not a failed crawl.
+
 use super::{Captured, OwnedCaptures};
-use culprit_core::{Result, telemetry::*};
+use culprit_core::telemetry::*;
+use culprit_model::error::Result;
 use culprit_mssql::row::invalid_data;
 use culprit_mssql_provider::native_test_support::{FullTextFixture as Fixture, run_full_text_catalog};
+use culprit_protocol::CollectionStatus;
 use culprit_read::cancellation::CollectionCancellation;
 use futures_util::FutureExt;
 use std::panic::AssertUnwindSafe;
@@ -39,7 +42,7 @@ pub(super) fn verify<'a>(fixture: &'a mut Fixture<'_>) -> futures_util::future::
             snapshot.records, 0,
             "the exact owned index was created empty with CHANGE_TRACKING=OFF, NO POPULATION"
         );
-        assert_eq!(snapshot.sources[0].state, culprit_core::SourceState::Empty);
+        assert_eq!(snapshot.sources[0].state, culprit_model::coverage::SourceState::Empty);
         assert!(original.records.is_empty());
         verify_live_tables_wire_round_trip(fixture).await?;
         // Native empty-roster/identity/settlement evidence is separate from active/aborted/managed/cost qualification.

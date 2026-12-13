@@ -1,8 +1,14 @@
 //! Sealed synthetic evidence for planner and runtime admission tests; it is never a production cost qualification.
+
+use culprit_mssql::request_work::page_waits::{
+    PageWaitAddress, PageWaitRecheck, PageWaitRelation, PageWaitRequestState, PageWaitResolution,
+};
+
 use super::super::{
     RouteBindings,
     planning::{PreparedInvestigation, prepare},
 };
+use crate::capture_fixtures::investigations::investigation_fixture;
 use crate::collector::capture::CollectionAdmissionWindow;
 use crate::collector::capture::SourceFactory;
 use crate::collector::capture::collect;
@@ -14,15 +20,30 @@ use crate::collector::fleet::FleetJournal;
 use crate::collector::fleet::FleetSourceAdmission;
 use crate::collector::outbox::Outbox;
 use culprit_admission::SourceGate;
-use culprit_core::evidence::test_support::investigation_fixture;
 use culprit_core::read_adapter::{FrozenObservation, FrozenSource, ObservationReader};
-use culprit_core::telemetry::MssqlDataset;
 use culprit_core::telemetry::*;
-use culprit_core::telemetry::{MssqlQuestion, MysqlQuestion, PostgresQuestion};
 use culprit_evidence::delivery::mutations::Fence;
 use culprit_model::ComponentVersion;
 use culprit_model::MeasurementScope;
 use culprit_model::Result;
+use culprit_model::{
+    CaptureIdentity,
+    coverage::StateSourceCoverage,
+    error_detail::{CollectionStop, DeliveryProblem},
+    identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
+    native_counters::{CounterUnit, NativeCounterSample, NativeCounterSet},
+    plan::digest,
+    time::SourceContinuity,
+};
+use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_mssql_portable::capture::MssqlQuestion;
+use culprit_mysql_knowledge::source_question::MysqlQuestion;
+use culprit_postgres_portable::capture::PostgresQuestion;
+use culprit_protocol::{
+    CollectionBudget, CollectionStatus, CollectionSubject, CollectionTarget, DiagnosticEvidenceRef, OutboxLimits,
+    SourcePartition, SourceShutdown, SourceWorkState,
+    collector_fleet::{ActivityPolicy, DiagnosticAttemptReceipt, IntervalDiscoveryPage, IntervalDiscoveryRequest},
+};
 use culprit_read::cancellation::CollectionCancellation;
 use std::sync::{
     Arc,
@@ -335,7 +356,7 @@ impl FleetBackend<BuiltinCaptureFiles> for Backend {
                     partition: None,
                 } => {
                     let culprit_core::facts::EngineFact::Clickhouse(
-                        culprit_core::facts::ClickhouseFact::ClickHouseInvestigationScope { focus },
+                        culprit_clickhouse_knowledge::evidence::ClickhouseFact::ClickHouseInvestigationScope { focus },
                     ) = target.as_ref()
                     else {
                         panic!("unexpected Operational target selection")

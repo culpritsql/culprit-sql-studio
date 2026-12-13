@@ -1,6 +1,12 @@
 //! Composed SQL Server deadlock-history tests driven through the installed SQL Server binding.
+
 use super::*;
 use culprit_model::{NativeIdentity, SharedResourceIdentity, SharedResourceKind};
+use culprit_model::{coverage::SourceState, error::ErrorCode, error_detail::CollectionStop, time::SourceContinuity};
+use culprit_portable_roster::engine_ids;
+use culprit_protocol::{
+    CollectionBudget, CollectionSubject, CollectionTarget, SourcePartition, SourceShutdown, TelemetryStream,
+};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 const KEY_LOOKUP_XDL: &str = r#"<deadlock-list><deadlock victim="process61">
@@ -532,5 +538,5 @@ fn pool_subject_is_rejected_for_deadlock_history() {
     let CollectionSubject::Shared { resource } = &mut unsupported.subject else { panic!() };
     resource.kind = SharedResourceKind::Pool;
     let (driver, _) = scripted::provider("fixture.invalid", 1433, None, vec![]).unwrap();
-    assert!(MssqlBinding(driver).telemetry_source(&unsupported).is_err());
+    assert!(MssqlBinding(driver).telemetry_source(culprit_core::TelemetryRequest::Ordinary(&unsupported)).is_err());
 }

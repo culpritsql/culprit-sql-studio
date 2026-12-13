@@ -2,14 +2,16 @@ use super::{
     MssqlPageTaskHolder, NativeReadContext, PageTaskHolderFocus, PageTaskHolderObservation, PageTaskHolderRelation,
     PageWaitRelation, PageWaitRequestState, PageWriterTargetState, fixture,
 };
-use crate::Result;
-use crate::telemetry::MssqlDataset;
 use crate::telemetry::{CollectionDescription, CollectionSelection, SnapshotDataset};
 use crate::telemetry::{
-    CollectionRequest, DefinitionPayload, DiagnosticFocus, ExportedRecord, FocusedRecipeKind, REDACTION_VERSION,
-    RecipeSelector, SourceObservation, StateSnapshotDescription, TelemetryRecord,
+    CollectionRequest, DiagnosticFocus, ExportedRecord, FocusedRecipeKind, RecipeSelector, SourceObservation,
+    StateSnapshotDescription, TelemetryRecord,
 };
+use culprit_model::error::Result;
+use culprit_model::plan::{DefinitionPayload, REDACTION_VERSION};
 use culprit_model::{CaptureIdentity, SourceContinuity, StateSourceCoverage};
+use culprit_mssql::request_work::page_waits::MappedPageIdentity;
+use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::CollectionSubject;
 use culprit_protocol::{CollectionBudget, NativeRecordIdentity, SourcePartition};
 
@@ -75,7 +77,9 @@ fn exact_holder_source_selection_and_export_preserve_original_receipts_and_all_s
     let question = DiagnosticFocus::from_selection(&request.selection).unwrap();
     assert_eq!(
         question.selector(),
-        RecipeSelector::Focused(FocusedRecipeKind::Mssql(crate::telemetry::MssqlFocusedRecipeKind::PageTaskHolders))
+        RecipeSelector::Focused(FocusedRecipeKind::Mssql(
+            culprit_mssql_portable::capture::MssqlFocusedRecipeKind::PageTaskHolders
+        ))
     );
     assert_eq!(question.references().collect::<Vec<_>>(), [&focus.participant.parent, &focus.page]);
     assert!(question.page_wait().is_none(), "a parallel task is not a fabricated coordinator wait");
@@ -106,9 +110,14 @@ fn plain_snapshot_shared_scope_wrong_role_owner_clock_or_source_cannot_admit_hol
         let mut changed = source.clone();
         match field {
             "target" => {
-                changed.target =
-                    crate::DatabaseIdentity::server(crate::engine_ids::MSSQL, "other", "fixture.invalid", 1433, None)
-                        .into()
+                changed.target = culprit_model::identity::DatabaseIdentity::server(
+                    culprit_portable_roster::engine_ids::MSSQL,
+                    "other",
+                    "fixture.invalid",
+                    1433,
+                    None,
+                )
+                .into()
             }
             "member" => {
                 if let SourcePartition::InstanceLocal { member: Some(member), .. } = &mut changed.partition {

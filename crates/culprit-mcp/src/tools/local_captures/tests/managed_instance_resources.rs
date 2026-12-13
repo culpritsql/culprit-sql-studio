@@ -1,9 +1,9 @@
 use super::*;
-use culprit_core::evidence::test_support::ManagedInstanceResourceCase;
-use culprit_core::evidence::test_support::managed_instance_resource_case;
 use culprit_workspace::OutboxCaptureReader;
 use culprit_workspace::collector::analytical::test_support::LocalCaptureFixture;
 use culprit_workspace::collector::outbox::CompletedCaptureBudget;
+use culprit_workspace::fixture_admission::cases::ManagedInstanceResourceCase;
+use culprit_workspace::fixture_admission::recorded::managed_instance_resource_case;
 #[tokio::test]
 async fn selected_local_history_uses_canonical_values_and_preserves_all_three_clock_scopes() {
     for case in ManagedInstanceResourceCase::ALL {
@@ -12,13 +12,9 @@ async fn selected_local_history_uses_canonical_values_and_preserves_all_three_cl
         let admitted = host.server.ws.agent_read("local-evidence").unwrap();
         let saved = admitted.local_capture_route();
         let route = culprit_workspace::collector::outbox::CaptureRoute { id: saved.id, generation: saved.generation };
-        let fixture = LocalCaptureFixture::with_shutdown_on(
-            source,
-            rows,
-            culprit_core::telemetry::SourceShutdown::Quiescent,
-            route,
-        )
-        .await;
+        let fixture =
+            LocalCaptureFixture::with_shutdown_on(source, rows, culprit_protocol::SourceShutdown::Quiescent, route)
+                .await;
         let reader = OutboxCaptureReader::delivery(
             fixture.outbox.as_ref().unwrap().delivery(),
             CompletedCaptureBudget::default(),
@@ -36,6 +32,7 @@ async fn selected_local_history_uses_canonical_values_and_preserves_all_three_cl
             .agent_read("local-evidence")
             .unwrap()
             .identity_masker()
+            .unwrap()
             .mask(culprit_model::SensitiveKind::ObservationId, &fixture.manifest.capture.observation_id);
         let args =
             json!({"connection":"local-evidence","observation_id":token,"analysis":"managed_instance_resources"});

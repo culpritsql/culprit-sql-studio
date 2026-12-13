@@ -1,6 +1,7 @@
 use super::*;
-use culprit_core::evidence::test_support::GroupReplicationCase;
-use culprit_core::evidence::test_support::group_replication_evidence;
+use crate::capture_fixtures::group_replication::GroupReplicationCase;
+use crate::capture_fixtures::group_replication::group_replication_evidence;
+use culprit_model::{error::Result, limits::OperationGuard};
 async fn analyze(
     reader: &OutboxCaptureReader,
     connection: &str,

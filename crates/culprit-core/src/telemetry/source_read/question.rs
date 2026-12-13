@@ -1,10 +1,11 @@
 //! A source question is an admitted read, not evidence that the read took place.
 //! Native catalogs own the selector, execution authority and prompt for each question.
-use super::{
-    CollectionDescription, Deserialize, MssqlQuestion, MysqlQuestion, NativeReadContext, PostgresQuestion, Result,
-    Serialize, SourceReadPrerequisite, TS,
-};
+use super::{CollectionDescription, Deserialize, NativeReadContext, Result, Serialize, SourceReadPrerequisite, TS};
 use crate::telemetry::{RecipeSelector, SnapshotDataset, TelemetryCollection};
+use culprit_model::i18n::Message;
+use culprit_mssql_portable::capture::MssqlQuestion;
+use culprit_mysql_knowledge::source_question::MysqlQuestion;
+use culprit_postgres_portable::capture::PostgresQuestion;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum ReadAuthority {
@@ -20,13 +21,13 @@ pub(super) struct QuestionDefinition {
     pub(super) dataset: Option<SnapshotDataset>,
     pub(super) source: Option<&'static str>,
     pub(super) needs_live_episode: bool,
-    pub(super) prompt: Option<fn() -> String>,
+    pub(super) prompt: Option<fn() -> Message>,
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 #[engine_owners(owner = Self::admission_owner)]
 pub enum SourceReadQuestion {
     ReadableSecondaryRecovery,
@@ -35,7 +36,7 @@ pub enum SourceReadQuestion {
     Mysql(MysqlQuestion),
 }
 impl SourceReadQuestion {
-    pub(crate) fn admission_owner(&self) -> Option<crate::EngineId> {
+    pub(crate) fn admission_owner(&self) -> Option<culprit_model::EngineId> {
         match self {
             Self::Mssql(_) => Some(crate::engines::admission_ids::MSSQL),
             Self::Mysql(_) => Some(crate::engines::admission_ids::MYSQL),
@@ -52,11 +53,11 @@ impl SourceReadQuestion {
                 dataset: Some(SnapshotDataset::ReadableSecondaryRecovery),
                 source: None,
                 needs_live_episode: true,
-                prompt: Some(|| crate::t!("view.secondary_recovery.question")),
+                prompt: Some(|| culprit_model::message!("view.secondary_recovery.question")),
             },
             Self::Mssql(question) => {
                 use culprit_mssql::source_read::{Authority, QuestionDataset};
-                let declared = question.definition();
+                let declared = culprit_mssql::source_read::definition(question);
                 QuestionDefinition {
                     order: declared.order,
                     authority: match declared.authority {
@@ -76,10 +77,12 @@ impl SourceReadQuestion {
             Self::Postgres(question) => QuestionDefinition {
                 order: 3,
                 authority: ReadAuthority::Local,
-                dataset: Some(SnapshotDataset::Postgres(question.dataset())),
+                dataset: Some(SnapshotDataset::Postgres(culprit_postgres_knowledge::source_question::dataset(
+                    question,
+                ))),
                 source: None,
                 needs_live_episode: true,
-                prompt: Some(question.prompt()),
+                prompt: Some(culprit_postgres_knowledge::source_question::prompt(question)),
             },
             Self::Mysql(question) => QuestionDefinition {
                 order: question.order(),
@@ -129,11 +132,11 @@ impl SourceReadQuestion {
     }
     pub(super) fn admit_before(self) -> Option<Self> {
         match self {
-            Self::Mssql(question) => question.admit_before().map(Self::Mssql),
+            Self::Mssql(question) => culprit_mssql::source_read::admit_before(question).map(Self::Mssql),
             _ => None,
         }
     }
-    pub fn recorded_prompt(self) -> Option<String> {
+    pub fn recorded_prompt(self) -> Option<Message> {
         self.definition().prompt.map(|render| render())
     }
     pub(in crate::telemetry) fn accepts_operational(
@@ -143,7 +146,7 @@ impl SourceReadQuestion {
         execution: &NativeReadContext,
     ) -> Result<bool> {
         let requires_native = match self {
-            Self::Mssql(question) => question.requires_native_row(),
+            Self::Mssql(question) => culprit_mssql::source_read::requires_native_row(question),
             Self::ReadableSecondaryRecovery | Self::Postgres(_) => true,
             Self::Mysql(_) => return Ok(false),
         };
@@ -163,14 +166,14 @@ impl SourceReadQuestion {
 }
 
 impl SourceReadQuestion {
-    pub(crate) fn history_reuse(self) -> Option<(String, [String; 2])> {
+    pub(crate) fn history_reuse(self) -> Option<(Message, [Message; 2])> {
         match self {
-            Self::Mssql(question) => question.history_reuse(),
+            Self::Mssql(question) => culprit_mssql::source_read::history_reuse(question),
             _ => None,
         }
     }
 
-    pub(crate) fn append_history_prerequisite(&self, proof: &SourceReadPrerequisite, reasons: &mut Vec<String>) {
+    pub(crate) fn append_history_prerequisite(&self, proof: &SourceReadPrerequisite, reasons: &mut Vec<Message>) {
         match (self, proof) {
             (Self::Mssql(_), SourceReadPrerequisite::Mssql(proof)) => proof.append_history(reasons),
             (Self::Postgres(_), SourceReadPrerequisite::Postgres(proof)) => proof.append_history(reasons),

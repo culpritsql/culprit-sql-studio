@@ -1,10 +1,14 @@
 use super::workspace::{Home, cli, home};
 use culprit_auth::{BearerTokenProvider, CredentialResolver, DatabaseTokenProvider, PasswordCredential};
-use culprit_core::{Result, Secret, error::local_operation_error_detail, telemetry::OutboxLimits};
+use culprit_model::{
+    Secret,
+    error::{Result, local_operation_error_detail},
+};
 use culprit_notify::{
     AlertBatchInput, AlertEvaluator, DeduplicationState, DeduplicationStore, DurableFileDeduplicationStore,
     NotificationRoute, RecordedTransport,
 };
+use culprit_protocol::OutboxLimits;
 use culprit_read::cancellation::CollectionCancellation;
 use culprit_workspace::collector::outbox::Outbox;
 use serde_json::{Value, json};
@@ -350,7 +354,7 @@ fn configured_mcp_startup_sanitizes_store_failures_and_missing_names() {
     assert!(absent.stdout.is_empty());
     let stderr = serde_json::from_slice::<Value>(&absent.stderr).unwrap();
     assert_eq!(stderr["error"]["code"], "not_found");
-    assert_eq!(stderr["error"]["message"], culprit_core::t!("mcp.error.no_connection", name = "configured"));
+    assert_eq!(stderr["error"]["message"], culprit_model::t!("mcp.error.no_connection", name = "configured"));
     assert!(stderr["error"]["hint"].is_null());
 }
 
@@ -360,13 +364,14 @@ async fn configured_stdio_starts_for_a_hidden_row_and_agent_init_keeps_owner_val
     let dir = home("configured-stdio-and-agent-init");
     let ws =
         culprit_workspace::Workspace::open_in(&dir.0, std::sync::Arc::new(culprit_portable_roster::builtin_roster()));
-    ws.add_connection(culprit_workspace::NewConnection {
-        name: CONFIGURED.into(),
-        input: "postgres://reader@fixture.invalid/orders".into(),
-        auth: Some(culprit_core::AuthKind::NONE),
-        ..Default::default()
-    })
-    .unwrap();
+    ws.connections()
+        .add(culprit_workspace::NewConnection {
+            name: CONFIGURED.into(),
+            input: "postgres://reader@fixture.invalid/orders".into(),
+            auth: Some(culprit_model::AuthKind::NONE),
+            ..Default::default()
+        })
+        .unwrap();
     ws.set_agent_access(CONFIGURED, culprit_workspace::AgentAccess::Off).unwrap();
     let reply = call_configured_stdio(&dir, Some(CONFIGURED), &[CONFIGURED]).await;
     assert!(reply.status.success());
@@ -420,19 +425,20 @@ fn successful_json(output: &Output) -> Value {
 }
 
 fn saved_json_alias(home: &Path) -> culprit_workspace::Workspace {
-    use culprit_core::AuthKind;
+    use culprit_model::AuthKind;
     use culprit_workspace::{NewConnection, Workspace, reports};
 
     let ws = Workspace::open_in(home, Arc::new(culprit_portable_roster::builtin_roster()));
-    ws.add_connection(NewConnection {
-        name: JSON_ALIAS.into(),
-        input: "postgres://reader@example.invalid/shop".into(),
-        auth: Some(AuthKind::NONE),
-        ..Default::default()
-    })
-    .unwrap();
+    ws.connections()
+        .add(NewConnection {
+            name: JSON_ALIAS.into(),
+            input: "postgres://reader@example.invalid/shop".into(),
+            auth: Some(AuthKind::NONE),
+            ..Default::default()
+        })
+        .unwrap();
     let report = serde_json::from_str(SAVED_REPORT).unwrap();
-    reports::save(&ws.connection_reports_dir(JSON_ALIAS), &report).unwrap();
+    reports::save(&ws.reports().directory(JSON_ALIAS).unwrap(), &report).unwrap();
     ws
 }
 
@@ -477,7 +483,7 @@ fn owner_findings_and_show_prefer_a_saved_json_alias_for_every_agent_grant() {
 
     let path = ws.paths().connections_file();
     let store = fs::read_to_string(&path).unwrap();
-    ws.remove_connection(JSON_ALIAS).unwrap().report_retirement.unwrap();
+    ws.connections().remove(JSON_ALIAS).unwrap().report_retirement.unwrap();
     let selected_file = run(&["findings", JSON_ALIAS]);
     assert!(selected_file.status.success());
     assert_eq!(selected_file.stdout, explicit_findings.stdout);
@@ -529,7 +535,7 @@ fn drift_indexes_dashboard_and_lint_use_the_same_alias_first_source_selection() 
 
     let path = ws.paths().connections_file();
     let store = fs::read_to_string(&path).unwrap();
-    ws.remove_connection(JSON_ALIAS).unwrap().report_retirement.unwrap();
+    ws.connections().remove(JSON_ALIAS).unwrap().report_retirement.unwrap();
     assert_eq!(run_plan(JSON_ALIAS), local);
 
     fs::write(&path, format!("{store}\n{}", store.replace(JSON_ALIAS, "another"))).unwrap();
@@ -576,16 +582,17 @@ async fn local_json_alias_prefers_the_saved_report_even_when_agent_access_is_off
     let ws =
         culprit_workspace::Workspace::open_in(&home.0, std::sync::Arc::new(culprit_portable_roster::builtin_roster()));
     let name = "fixture.json";
-    ws.add_connection_in(culprit_workspace::NewConnection {
-        name: name.into(),
-        input: "postgres://reader@fixture.invalid/orders".into(),
-        ..Default::default()
-    })
-    .unwrap();
+    ws.connections()
+        .add(culprit_workspace::NewConnection {
+            name: name.into(),
+            input: "postgres://reader@fixture.invalid/orders".into(),
+            ..Default::default()
+        })
+        .unwrap();
     ws.set_agent_access(name, culprit_workspace::AgentAccess::Off).unwrap();
     let saved: culprit_core::Report =
         serde_json::from_str(include_str!("../../../fixtures/pg-demo.report.json")).unwrap();
-    culprit_workspace::reports::save(&ws.connection_reports_dir(name), &saved).unwrap();
+    culprit_workspace::reports::save(&ws.reports().directory(name).unwrap(), &saved).unwrap();
     // An invalid file in the request directory would fail if either command fell back.
     fs::write(home.0.join(name), b"{").unwrap();
 

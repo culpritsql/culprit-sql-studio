@@ -24,6 +24,10 @@ use culprit_model::{
 };
 #[cfg(feature = "native-profile")]
 use culprit_model::{FileKind, SignalScope, WaitScope};
+use culprit_model::{
+    i18n::{Message, MessageValue},
+    message,
+};
 
 pub const PRIMARY_PRODUCT: ProductDescriptor = ProductDescriptor {
     id: "mssql",
@@ -302,8 +306,8 @@ pub(crate) static PLAN: PlanProfile = PlanProfile {
     redact_database_qualifiers: true,
     preserve_subplan_references: false,
     redact_function_to_two_parts: true,
-    redact_parameter_type_schema: true,
-    redact_xml_plan: true,
+    redact_parameter_type: Some(crate::plan::redact_parameter_type),
+    xml_plan_redaction: Some(&crate::plan::showplan::REDACTION),
     plan_operators: crate::plan::redaction::OPERATORS,
     plan_text_labels: crate::plan::redaction::TEXT_LABELS,
     plan_text_measures: crate::plan::redaction::TEXT_MEASURES,
@@ -522,7 +526,7 @@ static REPORTING: ReportingProfile = ReportingProfile {
         args: &[],
     },
     reader_lock_rcsi_advice: Some(TextSpec { key: catalog_key!("core.blocking.advice.readers_rcsi"), args: &[] }),
-    blocking_head_kind: classify_mssql_head_state,
+    session_activity: classify_mssql_session,
     blocking_lock_kind: classify_mssql_lock,
     is_lock_wait_type: |wait_type| wait_type.starts_with("LCK_M_"),
     is_reader_lock_wait: |wait_type| wait_type == "LCK_M_S" || wait_type == "LCK_M_IS",
@@ -628,15 +632,15 @@ fn no_counter_start_key(_: ServerPolicyInput<'_>) -> Option<&'static str> {
     None
 }
 
-fn classify_mssql_head_state(state: &str, has_transaction_ms: bool) -> u8 {
-    use culprit_model::profile::blocking_codes::{HEAD_IDLE, HEAD_IDLE_IN_TRANSACTION, HEAD_RUNNING};
+fn classify_mssql_session(state: &str, has_transaction_ms: bool) -> culprit_model::profile::SessionActivity {
+    use culprit_model::profile::SessionActivity;
     let lower = state.to_ascii_lowercase();
     if lower.contains("idle in transaction") || (matches!(lower.as_str(), "sleeping" | "idle") && has_transaction_ms) {
-        HEAD_IDLE_IN_TRANSACTION
+        SessionActivity::IdleInTransaction
     } else if matches!(lower.as_str(), "sleeping" | "idle" | "dormant") {
-        HEAD_IDLE
+        SessionActivity::Idle
     } else {
-        HEAD_RUNNING
+        SessionActivity::Running
     }
 }
 
@@ -916,26 +920,25 @@ fn not_in_spools(node: &culprit_model::plan::PlanNode) -> Option<Vec<&culprit_mo
     (!spools.is_empty()).then_some(spools)
 }
 
-fn leading_wildcard_wording(named: &str, column: &str) -> String {
-    culprit_model::t!("insight.leading_wildcard.fix.mssql", named = named, column = column)
-}
-
-fn non_sargable_advice(input: culprit_model::NonSargableAdviceInput<'_>) -> String {
-    culprit_model::t!(
-        "insight.non_sargable.fix.mssql",
-        column = input.column,
-        table = input.table,
-        function = input.function
+fn leading_wildcard_wording(named: bool, column: &str) -> Message {
+    message!(
+        "insight.leading_wildcard.fix.mssql",
+        named = MessageValue::keyword(if named { "true" } else { "other" }),
+        column = column
     )
 }
 
-fn statistics_advice(input: culprit_model::StatisticsAdviceInput<'_>) -> (String, Option<culprit_model::AdviceSql>) {
+fn non_sargable_advice(input: culprit_model::NonSargableAdviceInput<'_>) -> Message {
+    message!("insight.non_sargable.fix.mssql", column = input.column, function = input.function)
+}
+
+fn statistics_advice(input: culprit_model::StatisticsAdviceInput<'_>) -> (Message, Option<culprit_model::AdviceSql>) {
     let table = input.table_label();
     let combined = input.columns.len() >= 2;
     let fix = if combined {
-        culprit_model::t!("insight.misestimate.fix.mssql_columns", table = &table)
+        message!("insight.misestimate.fix.mssql_columns", table = &table)
     } else {
-        culprit_model::t!("insight.misestimate.fix.mssql", table = &table)
+        message!("insight.misestimate.fix.mssql", table = &table)
     };
     let sql = input.target.map(|target| {
         use crate::advice_fragments as sql;

@@ -1,20 +1,35 @@
 use super::fixture::Fixture;
-use culprit_core::engine_ids;
-use culprit_core::evidence::test_support;
-use culprit_core::evidence::test_support::InstanceResourceCase;
-use culprit_core::{SourceState, telemetry::*};
+use culprit_model::{
+    CaptureIdentity,
+    coverage::StateSourceCoverage,
+    native_counters::{CounterNature, CounterUnit},
+    plan::digest,
+    runtime_measurement::MeasurementValue,
+};
+use culprit_mssql::resources::{
+    instance::INSTANCE_RESOURCES_SOURCE,
+    native_fields::MssqlNativeFieldKind,
+    processor::{MSSQL_CPU_HISTORY_SOURCE, MSSQL_CPU_POOLS_SOURCE, MssqlCpuHistoryPoint},
+    schedulers::MSSQL_SCHEDULER_FIELDS,
+};
+use culprit_portable_roster::engine_ids;
+use culprit_protocol::{CollectionTarget, SourcePartition, TelemetryStream};
+
+use crate::capture_fixtures::instance_resources::InstanceResourceCase;
+use culprit_core::telemetry::*;
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_evidence::analytical::evidence::EvidenceGapReason;
+use culprit_model::coverage::SourceState;
 
 #[tokio::test]
 async fn original_processor_cpu_source_replays_separately_from_the_instance_resource_point_without_requery() {
-    use test_support::{ProcessCpuCase, instance_resource_cpu_evidence};
+    use crate::capture_fixtures::instance_resources::{ProcessCpuCase, instance_resource_cpu_evidence};
     for case in ProcessCpuCase::ALL {
         let (source, rows) = instance_resource_cpu_evidence(case);
         let fixture = Fixture::new(source.clone(), rows.clone()).await;
         let opened = fixture.recovery_object_reads();
         let capture = fixture.read_families(&[EvidenceFamily::OperationalSamples]).await;
-        test_support::assert_operational_capture(&capture, &source, &rows);
+        crate::capture_fixtures::assert_operational_capture(&capture, &source, &rows);
         let report = culprit_workspace::collected_resources::instance_resources(&capture).unwrap().report;
         let cpu = report.process_cpu.as_ref().unwrap();
         assert_eq!(report.native_source.as_ref().unwrap().source, INSTANCE_RESOURCES_SOURCE);
@@ -43,7 +58,9 @@ async fn original_processor_cpu_source_replays_separately_from_the_instance_reso
 
 #[tokio::test]
 async fn missing_cpu_body_preserves_declared_original_source_and_never_borrows_the_memory_point_clock() {
-    let (source, rows) = test_support::instance_resource_cpu_evidence(test_support::ProcessCpuCase::Exact);
+    let (source, rows) = crate::capture_fixtures::instance_resources::instance_resource_cpu_evidence(
+        crate::capture_fixtures::instance_resources::ProcessCpuCase::Exact,
+    );
     let fixture = Fixture::new(source, rows).await;
     fixture.remove_row(TelemetryStream::OperationalSamples, 4);
     let capture = fixture.read_families(&[EvidenceFamily::OperationalSamples]).await;
@@ -60,11 +77,11 @@ async fn missing_cpu_body_preserves_declared_original_source_and_never_borrows_t
 #[tokio::test]
 async fn instance_points_replay_exact_original_scope_populations_flags_and_pure_meanings_without_database_work() {
     for case in InstanceResourceCase::ALL {
-        let (source, rows) = test_support::instance_resource_evidence(case);
+        let (source, rows) = crate::capture_fixtures::instance_resources::instance_resource_evidence(case);
         let fixture = Fixture::new(source.clone(), rows.clone()).await;
         let opened = fixture.recovery_object_reads();
         let capture = fixture.read_families(&[EvidenceFamily::OperationalSamples]).await;
-        test_support::assert_operational_capture(&capture, &source, &rows);
+        crate::capture_fixtures::assert_operational_capture(&capture, &source, &rows);
         let analysis = culprit_workspace::collected_resources::instance_resources(&capture).unwrap();
         let original = rows
             .into_iter()
@@ -74,7 +91,7 @@ async fn instance_points_replay_exact_original_scope_populations_flags_and_pure_
             })
             .collect::<Vec<_>>();
         let read = culprit_core::telemetry::instance_resource_read(&source, &original, true).unwrap();
-        let expected = culprit_core::analysis::instance_resources::explain(&read).unwrap();
+        let expected = culprit_mssql::resources::instance::report::explain(&read).unwrap();
         assert_eq!(analysis.context.source, source);
         assert_eq!(*analysis.report, expected);
         let context = analysis.report.context.as_ref().unwrap().native().unwrap();
@@ -87,7 +104,8 @@ async fn instance_points_replay_exact_original_scope_populations_flags_and_pure_
 
 #[tokio::test]
 async fn absent_instance_body_preserves_original_native_row_count_and_never_hydrates_or_fabricates_zero() {
-    let (source, rows) = test_support::instance_resource_evidence(InstanceResourceCase::Exact);
+    let (source, rows) =
+        crate::capture_fixtures::instance_resources::instance_resource_evidence(InstanceResourceCase::Exact);
     let fixture = Fixture::new(source.clone(), rows).await;
     fixture.remove_first_row(TelemetryStream::OperationalSamples);
     let opened = fixture.recovery_object_reads();
@@ -107,13 +125,15 @@ async fn absent_instance_body_preserves_original_native_row_count_and_never_hydr
 
 #[tokio::test]
 async fn original_per_scheduler_rows_replay_all_states_exact_fields_and_independent_native_source_without_requery() {
-    use test_support::{SchedulerCase, instance_resource_scheduler_evidence};
+    use crate::capture_fixtures::instance_resources::schedulers::{
+        SchedulerCase, instance_resource_scheduler_evidence,
+    };
     for case in SchedulerCase::ALL {
         let (source, rows) = instance_resource_scheduler_evidence(case);
         let fixture = Fixture::new(source.clone(), rows.clone()).await;
         let opened = fixture.recovery_object_reads();
         let capture = fixture.read_families(&[EvidenceFamily::OperationalSamples]).await;
-        test_support::assert_operational_capture(&capture, &source, &rows);
+        crate::capture_fixtures::assert_operational_capture(&capture, &source, &rows);
         let report = culprit_workspace::collected_resources::instance_resources(&capture).unwrap().report;
         let schedulers = report.schedulers.as_ref().unwrap();
         assert_eq!(report.native_source.as_ref().unwrap().source, INSTANCE_RESOURCES_SOURCE);
@@ -139,7 +159,7 @@ async fn original_per_scheduler_rows_replay_all_states_exact_fields_and_independ
                 Some(if case == SchedulerCase::MeasuredZero { "0" } else { "9007199254740993" })
             );
             assert_eq!(queue.nature, Some(CounterNature::Gauge));
-            assert_eq!(queue.reset, Some(culprit_core::ResetMarker::Unknown));
+            assert_eq!(queue.reset, Some(culprit_model::time::ResetMarker::Unknown));
             let expected_state = if matches!(case, SchedulerCase::NativePartial | SchedulerCase::UnqualifiedOwner) {
                 SourceState::Partial
             } else {
@@ -148,24 +168,16 @@ async fn original_per_scheduler_rows_replay_all_states_exact_fields_and_independ
             assert_eq!(schedulers.source_state, expected_state);
         }
         if case == SchedulerCase::NativeNull {
-            assert!(
-                schedulers.entries[0]
-                    .fields
-                    .iter()
-                    .any(|field| field.availability == culprit_core::SchedulerFieldAvailability::NativeNull)
-            );
+            assert!(schedulers.entries[0].fields.iter().any(|field| field.availability
+                == culprit_mssql_portable::reports::instance::SchedulerFieldAvailability::NativeNull));
         }
         if case == SchedulerCase::ColumnUnavailable {
-            assert!(
-                schedulers.entries[0]
-                    .fields
-                    .iter()
-                    .any(|field| field.availability == culprit_core::SchedulerFieldAvailability::ColumnUnavailable)
-            );
+            assert!(schedulers.entries[0].fields.iter().any(|field| field.availability
+                == culprit_mssql_portable::reports::instance::SchedulerFieldAvailability::ColumnUnavailable));
         }
         if case == SchedulerCase::UnqualifiedOwner {
             assert!(!schedulers.context.as_ref().unwrap().native().unwrap().has_qualified_local_owner());
-            assert!(schedulers.limitations.contains(&culprit_core::t!("view.schedulers.limit.owner")));
+            assert!(schedulers.limitations.contains(&culprit_model::t!("view.schedulers.limit.owner")));
         }
         assert_eq!(schedulers.entries_limited, case == SchedulerCase::Limited);
         assert!(schedulers.entries.len() <= 256);
@@ -175,7 +187,9 @@ async fn original_per_scheduler_rows_replay_all_states_exact_fields_and_independ
 
 #[tokio::test]
 async fn missing_scheduler_bodies_preserve_the_original_count_without_borrowing_aggregate_population_or_clock() {
-    let (source, rows) = test_support::instance_resource_scheduler_evidence(test_support::SchedulerCase::Exact);
+    let (source, rows) = crate::capture_fixtures::instance_resources::schedulers::instance_resource_scheduler_evidence(
+        crate::capture_fixtures::instance_resources::schedulers::SchedulerCase::Exact,
+    );
     let fixture = Fixture::new(source.clone(), rows).await;
     fixture.remove_row(TelemetryStream::OperationalSamples, 1);
     let opened = fixture.recovery_object_reads();
@@ -194,7 +208,10 @@ async fn missing_scheduler_bodies_preserve_the_original_count_without_borrowing_
 
 #[tokio::test]
 async fn successful_scheduler_originals_survive_an_independently_unavailable_instance_resource_family() {
-    let (mut source, mut rows) = test_support::instance_resource_scheduler_evidence(test_support::SchedulerCase::Exact);
+    let (mut source, mut rows) =
+        crate::capture_fixtures::instance_resources::schedulers::instance_resource_scheduler_evidence(
+            crate::capture_fixtures::instance_resources::schedulers::SchedulerCase::Exact,
+        );
     rows.remove(0);
     let SourceObservation::Snapshot { snapshot: header, header: None, scope: None } = &mut source.observation else {
         panic!()
@@ -202,13 +219,13 @@ async fn successful_scheduler_originals_survive_an_independently_unavailable_ins
     header.records -= 1;
     header.sources[0] = StateSourceCoverage::unavailable(
         INSTANCE_RESOURCES_SOURCE.into(),
-        culprit_core::ErrorCode::PermissionDenied,
+        culprit_model::error::ErrorCode::PermissionDenied,
         None,
     );
     assert!(source.partition_is_consistent());
     let fixture = Fixture::new(source.clone(), rows.clone()).await;
     let capture = fixture.read_families(&[EvidenceFamily::OperationalSamples]).await;
-    test_support::assert_operational_capture(&capture, &source, &rows);
+    crate::capture_fixtures::assert_operational_capture(&capture, &source, &rows);
     let report = culprit_workspace::collected_resources::instance_resources(&capture).unwrap().report;
     assert_eq!(report.source_state, SourceState::Unavailable);
     assert!(report.observed_at.is_none() && report.groups.is_empty());
@@ -221,7 +238,9 @@ async fn successful_scheduler_originals_survive_an_independently_unavailable_ins
 
 #[tokio::test]
 async fn modern_scheduler_originals_keep_layout_absence_nulls_and_unqualified_spinlock_zero_or_positive_separate() {
-    use test_support::{SchedulerCase, instance_resource_scheduler_evidence};
+    use crate::capture_fixtures::instance_resources::schedulers::{
+        SchedulerCase, instance_resource_scheduler_evidence,
+    };
     for case in [
         SchedulerCase::Exact,
         SchedulerCase::Sql2019Layout,
@@ -233,7 +252,7 @@ async fn modern_scheduler_originals_keep_layout_absence_nulls_and_unqualified_sp
         let fixture = Fixture::new(source.clone(), rows.clone()).await;
         let opened = fixture.recovery_object_reads();
         let capture = fixture.read_families(&[EvidenceFamily::OperationalSamples]).await;
-        test_support::assert_operational_capture(&capture, &source, &rows);
+        crate::capture_fixtures::assert_operational_capture(&capture, &source, &rows);
         let analysis = culprit_workspace::collected_resources::instance_resources(&capture).unwrap();
         let report = analysis.report.schedulers.as_ref().unwrap();
         let fields = &report.entries[0].fields;
@@ -241,21 +260,33 @@ async fn modern_scheduler_originals_keep_layout_absence_nulls_and_unqualified_sp
         for spec in MSSQL_SCHEDULER_FIELDS.iter().filter(|field| field.introduced_in.is_some()) {
             let field = fields.iter().find(|field| field.native_name == spec.name).unwrap();
             if case == SchedulerCase::ModernNulls {
-                assert_eq!(field.availability, culprit_core::SchedulerFieldAvailability::NativeNull);
+                assert_eq!(
+                    field.availability,
+                    culprit_mssql_portable::reports::instance::SchedulerFieldAvailability::NativeNull
+                );
             } else if case == SchedulerCase::Sql2019Layout
                 || case == SchedulerCase::Sql2022Layout && spec.introduced_in == Some(17)
             {
-                assert_eq!(field.availability, culprit_core::SchedulerFieldAvailability::ColumnUnavailable);
+                assert_eq!(
+                    field.availability,
+                    culprit_mssql_portable::reports::instance::SchedulerFieldAvailability::ColumnUnavailable
+                );
             } else if matches!(spec.kind, MssqlNativeFieldKind::UnqualifiedCounter { .. }) {
-                assert_eq!(field.availability, culprit_core::SchedulerFieldAvailability::InstrumentationUnqualified);
+                assert_eq!(
+                    field.availability,
+                    culprit_mssql_portable::reports::instance::SchedulerFieldAvailability::InstrumentationUnqualified
+                );
                 assert!(field.value.is_none());
                 let raw = field.unqualified.as_ref().unwrap();
                 assert_eq!(raw.native_value, if case == SchedulerCase::SpinlockRawPositive { "7" } else { "0" });
                 assert_eq!(raw.required_global_trace_flag, 8134);
             } else {
-                assert_eq!(field.availability, culprit_core::SchedulerFieldAvailability::Observed);
+                assert_eq!(
+                    field.availability,
+                    culprit_mssql_portable::reports::instance::SchedulerFieldAvailability::Observed
+                );
                 assert!(field.value.is_some() && field.unqualified.is_none());
-                assert_eq!(field.reset, Some(culprit_core::ResetMarker::Unknown));
+                assert_eq!(field.reset, Some(culprit_model::time::ResetMarker::Unknown));
             }
         }
         assert_eq!(fixture.recovery_object_reads(), opened);
@@ -264,8 +295,8 @@ async fn modern_scheduler_originals_keep_layout_absence_nulls_and_unqualified_sp
 
 #[tokio::test]
 async fn original_numa_populations_keep_exact_fields_coverage_clocks_and_nulls_without_source_or_recovery() {
-    use culprit_core::evidence::test_support::NumaNodeCase;
-    use culprit_core::evidence::test_support::numa_node_evidence;
+    use crate::capture_fixtures::numa_nodes::NumaNodeCase;
+    use crate::capture_fixtures::numa_nodes::numa_node_evidence;
     for case in NumaNodeCase::ALL {
         let (source, rows) = numa_node_evidence(case);
         let fixture = Fixture::new(source.clone(), rows.clone()).await;
@@ -285,14 +316,15 @@ async fn original_numa_populations_keep_exact_fields_coverage_clocks_and_nulls_w
                 for field in &entry.fields {
                     if field.unit.is_some() {
                         assert_eq!(field.nature, Some(CounterNature::Gauge));
-                        assert_eq!(field.reset, Some(culprit_core::ResetMarker::Unknown));
+                        assert_eq!(field.reset, Some(culprit_model::time::ResetMarker::Unknown));
                     }
                 }
             }
         }
         if case == NumaNodeCase::ColumnUnavailable {
             assert!(nodes.populations[1].entries[0].fields.iter().any(|field| field.native_name == "target_kb"
-                && field.availability == culprit_core::NumaNodeFieldAvailability::ColumnUnavailable));
+                && field.availability
+                    == culprit_mssql_portable::reports::instance::NumaNodeFieldAvailability::ColumnUnavailable));
         }
         if case == NumaNodeCase::Limited {
             assert_eq!(nodes.populations[0].observed_rows, 257);
@@ -303,8 +335,8 @@ async fn original_numa_populations_keep_exact_fields_coverage_clocks_and_nulls_w
 }
 #[tokio::test]
 async fn missing_original_numa_body_keeps_native_counts_and_withdraws_complete_read_instead_of_zero() {
-    let (source, rows) = culprit_core::evidence::test_support::numa_node_evidence(
-        culprit_core::evidence::test_support::NumaNodeCase::Exact,
+    let (source, rows) = crate::capture_fixtures::numa_nodes::numa_node_evidence(
+        crate::capture_fixtures::numa_nodes::NumaNodeCase::Exact,
     );
     let fixture = Fixture::new(source, rows).await;
     fixture.remove_row(TelemetryStream::OperationalSamples, 1);
@@ -315,12 +347,12 @@ async fn missing_original_numa_body_keeps_native_counts_and_withdraws_complete_r
     assert!(!nodes.read_complete);
     assert_eq!(nodes.populations[1].native_rows, 1);
     assert_eq!(nodes.populations[1].observed_rows, 0);
-    assert_eq!(nodes.populations[1].source_state, culprit_core::SourceState::Partial);
+    assert_eq!(nodes.populations[1].source_state, culprit_model::coverage::SourceState::Partial);
 }
 #[test]
 fn foreign_or_unknown_native_node_owner_dataset_or_counter_semantics_cannot_export() {
-    use culprit_core::evidence::test_support::NumaNodeCase;
-    use culprit_core::evidence::test_support::numa_node_evidence;
+    use crate::capture_fixtures::numa_nodes::NumaNodeCase;
+    use crate::capture_fixtures::numa_nodes::numa_node_evidence;
     for change in ["foreign", "unknown", "dataset", "unit"] {
         let (mut source, mut rows) = numa_node_evidence(NumaNodeCase::Exact);
         match change {
@@ -361,7 +393,9 @@ fn foreign_or_unknown_native_node_owner_dataset_or_counter_semantics_cannot_expo
 
 #[tokio::test]
 async fn boxed_cpu_original_pairs_preserve_exact_numerators_rosters_reset_and_capacity_without_requery() {
-    use test_support::{ProcessCpuIntervalCase, process_cpu_interval_evidence};
+    use crate::capture_fixtures::instance_resources::process_cpu_profile::{
+        ProcessCpuIntervalCase, process_cpu_interval_evidence,
+    };
     for case in ProcessCpuIntervalCase::ALL {
         let [(a, ar), (b, br)] = process_cpu_interval_evidence(case);
         let first = Fixture::with_sequence(a.clone(), ar.clone(), 100_001).await;
@@ -369,10 +403,14 @@ async fn boxed_cpu_original_pairs_preserve_exact_numerators_rosters_reset_and_ca
         let opened = (first.recovery_object_reads(), second.recovery_object_reads());
         let left = first.read_families(&[EvidenceFamily::OperationalSamples]).await;
         let right = second.read_families(&[EvidenceFamily::OperationalSamples]).await;
-        test_support::assert_operational_capture(&left, &a, &ar);
-        test_support::assert_operational_capture(&right, &b, &br);
-        test_support::assert_process_cpu_history_capture(&left, case);
-        test_support::assert_process_cpu_history_capture(&right, case);
+        crate::capture_fixtures::assert_operational_capture(&left, &a, &ar);
+        crate::capture_fixtures::assert_operational_capture(&right, &b, &br);
+        crate::capture_fixtures::instance_resources::process_cpu_profile::assert_process_cpu_history_capture(
+            &left, case,
+        );
+        crate::capture_fixtures::instance_resources::process_cpu_profile::assert_process_cpu_history_capture(
+            &right, case,
+        );
         let report = culprit_workspace::collected_resources::instance_resources(&right).unwrap().report;
         let cpu = report.process_cpu.as_ref().unwrap();
         assert_eq!(cpu.populations.len(), 2);
@@ -425,7 +463,9 @@ async fn boxed_cpu_original_pairs_preserve_exact_numerators_rosters_reset_and_ca
 #[tokio::test]
 async fn missing_pool_body_cannot_become_measured_cpu_but_independent_ring_history_remains_visible() {
     let [(a, rows), (b, other)] =
-        test_support::process_cpu_interval_evidence(test_support::ProcessCpuIntervalCase::Exact);
+        crate::capture_fixtures::instance_resources::process_cpu_profile::process_cpu_interval_evidence(
+            crate::capture_fixtures::instance_resources::process_cpu_profile::ProcessCpuIntervalCase::Exact,
+        );
     let first = Fixture::with_sequence(a, rows, 100_003).await;
     let second = Fixture::with_sequence(b, other, 100_004).await;
     first.remove_row(TelemetryStream::OperationalSamples, 5);
@@ -444,7 +484,9 @@ async fn missing_pool_body_cannot_become_measured_cpu_but_independent_ring_histo
 fn imported_cpu_original_conflicts_withdraw_interval_even_beyond_display_cap_and_sharing_withdraws_proof() {
     let roster = culprit_portable_roster::builtin_subset(&[engine_ids::MSSQL]).unwrap();
     let owner = roster.require(&engine_ids::MSSQL).unwrap();
-    let [a, b] = test_support::process_cpu_interval_originals(test_support::ProcessCpuIntervalCase::Exact);
+    let [a, b] = crate::capture_fixtures::instance_resources::process_cpu_profile::process_cpu_interval_originals(
+        crate::capture_fixtures::instance_resources::process_cpu_profile::ProcessCpuIntervalCase::Exact,
+    );
     let mut snapshot: Box<culprit_core::SnapshotDraft> =
         serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/mssql-demo.json")))
             .unwrap();
@@ -465,7 +507,7 @@ fn imported_cpu_original_conflicts_withdraw_interval_even_beyond_display_cap_and
     let mut cpu_originals = culprit_core::facts::mssql::process_cpu_originals(&snapshot);
     for _ in 0..MAX_RECORDED_OPERATIONAL_READS {
         cpu_originals
-            .push(RecordedOperationalRead::Unavailable { reason: culprit_core::message!("view.process_cpu.invalid") });
+            .push(RecordedOperationalRead::Unavailable { reason: culprit_model::message!("view.process_cpu.invalid") });
     }
     cpu_originals.push(RecordedOperationalRead::Captured { read: Box::new(conflict) });
     culprit_core::facts::mssql::set_process_cpu_originals(&mut snapshot, cpu_originals);
@@ -490,7 +532,9 @@ fn imported_cpu_original_conflicts_withdraw_interval_even_beyond_display_cap_and
 async fn boxed_cpu_nonadvancing_ticks_overlapping_acquisition_or_inconsistent_pool_cohorts_refuse_the_interval() {
     for alternative in ["equal-ticks", "backward-ticks", "overlapping-acquisition", "inconsistent-capacity"] {
         let [(a, rows), (mut b, mut other)] =
-            test_support::process_cpu_interval_evidence(test_support::ProcessCpuIntervalCase::Exact);
+            crate::capture_fixtures::instance_resources::process_cpu_profile::process_cpu_interval_evidence(
+                crate::capture_fixtures::instance_resources::process_cpu_profile::ProcessCpuIntervalCase::Exact,
+            );
         if alternative == "overlapping-acquisition" {
             let SourceObservation::Snapshot { snapshot: header, header: None, scope: None } = &mut b.observation else {
                 panic!()
@@ -528,7 +572,10 @@ async fn boxed_cpu_nonadvancing_ticks_overlapping_acquisition_or_inconsistent_po
 }
 #[test]
 fn changed_native_cpu_counter_or_owner_cannot_borrow_an_original_structural_receipt() {
-    let [first, second] = test_support::process_cpu_interval_originals(test_support::ProcessCpuIntervalCase::Exact);
+    let [first, second] =
+        crate::capture_fixtures::instance_resources::process_cpu_profile::process_cpu_interval_originals(
+            crate::capture_fixtures::instance_resources::process_cpu_profile::ProcessCpuIntervalCase::Exact,
+        );
     let mut changed = second.clone();
     let row = changed.observations.iter_mut().find(|row| row.source == MSSQL_CPU_POOLS_SOURCE).unwrap();
     let culprit_core::ObservationBody::CounterSet(sample) = &mut row.body else { panic!() };
@@ -556,16 +603,19 @@ fn changed_native_cpu_counter_or_owner_cannot_borrow_an_original_structural_rece
 
 fn replay_cpu_originals(
     snapshot: &culprit_core::SnapshotDraft,
-    roster: &culprit_core::Roster,
-    owner: culprit_core::ResolvedEngine,
-) -> Box<culprit_core::InstanceResourceReport> {
+    roster: &culprit_model::Roster,
+    owner: culprit_model::ResolvedEngine,
+) -> Box<culprit_mssql::resources::instance::report::InstanceResourceReport> {
     let report = culprit_core::analysis::analyze_admitted(snapshot.clone(), &[], roster, owner).unwrap();
     Box::new(report.sections.instance_resources().unwrap().clone())
 }
 
 #[tokio::test]
 async fn missing_retained_scheduler_body_does_not_become_zero_or_borrow_native_pool_values() {
-    let [(source, rows), _] = test_support::process_cpu_interval_evidence(test_support::ProcessCpuIntervalCase::Exact);
+    let [(source, rows), _] =
+        crate::capture_fixtures::instance_resources::process_cpu_profile::process_cpu_interval_evidence(
+            crate::capture_fixtures::instance_resources::process_cpu_profile::ProcessCpuIntervalCase::Exact,
+        );
     let ordinal = rows
         .iter()
         .position(|row| matches!(row, TelemetryRecord::Operational(row) if row.source == MSSQL_CPU_HISTORY_SOURCE))

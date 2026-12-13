@@ -1,12 +1,19 @@
 use super::*;
-use culprit_core::evidence::test_support::DatabasePropertiesCase;
-use culprit_core::evidence::test_support::PerformanceCounterCase;
-use culprit_core::evidence::test_support::compilation_definition_evidence_cases;
-use culprit_core::evidence::test_support::database_properties_evidence;
-use culprit_core::evidence::test_support::performance_counter_evidence;
 use culprit_model::SensitiveKind;
+use culprit_model::{
+    coverage::SourceState,
+    plan::{DefinitionPayload, PayloadUnavailable, digest},
+    workload::StatementOrigin,
+};
+use culprit_protocol::{CollectionStatus, CollectionTarget, SourcePartition, SourceShutdown, TelemetryStream};
 use culprit_workspace::LocalCaptureAnalysisKind;
 use culprit_workspace::collector::analytical::test_support::local_snapshot_evidence_cases;
+use culprit_workspace::fixture_admission::cases::DatabasePropertiesCase;
+use culprit_workspace::fixture_admission::cases::PerformanceCounterCase;
+use culprit_workspace::fixture_admission::recorded::compilation_definition_evidence_cases;
+use culprit_workspace::fixture_admission::recorded::database_properties_evidence;
+use culprit_workspace::fixture_admission::recorded::performance_counter_evidence;
+use culprit_workspace::reports::fixtures::ReportFixture;
 use culprit_workspace::{
     AuthorizedLocalCaptureRequest, AuthorizedLocalCaptureScope, LocalCaptureIdsTask, LocalCaptureReader,
     LocalCaptureRequest, LocalCaptureTask,
@@ -14,8 +21,8 @@ use culprit_workspace::{
 
 #[tokio::test]
 async fn original_governor_context_reaches_bounded_mcp_without_native_labels_new_reads_or_reset_claims() {
-    use culprit_core::evidence::test_support::ResourceGovernorCounterCase as Case;
-    use culprit_core::evidence::test_support::resource_governor_counter_evidence;
+    use culprit_workspace::fixture_admission::cases::ResourceGovernorCounterCase as Case;
+    use culprit_workspace::fixture_admission::recorded::resource_governor_counter_evidence;
     for case in Case::ALL {
         let (source, rows) = resource_governor_counter_evidence(case);
         let expected = source.observation.snapshot().unwrap().sources[0].state;
@@ -47,7 +54,7 @@ async fn original_governor_context_reaches_bounded_mcp_without_native_labels_new
             assert_eq!(entries[4]["resource_governor"]["kind"], "resource-pool");
             for entry in entries {
                 assert_eq!(entry["scope"], "server");
-                assert_eq!(entry["reset"], json!(culprit_core::ResetMarker::Unknown));
+                assert_eq!(entry["reset"], json!(culprit_model::time::ResetMarker::Unknown));
                 if case == Case::Unmapped {
                     assert!(entry["resource_governor"]["native_pool_id"].is_null());
                     assert!(entry["resource_governor"]["statistics_started_without_offset"].is_null());
@@ -89,7 +96,7 @@ async fn every_shared_operational_report_reaches_the_existing_english_mcp_operat
         let roster = Arc::new(culprit_portable_roster::builtin_roster());
         let (server, workspace) = server_and_workspace(&fixture, calls.clone(), roster.clone(), AgentAccess::Query);
         let (error, value) =
-            culprit_core::i18n::scope_async("fr", analyze(&server, &fixture.manifest.capture.observation_id, kind))
+            culprit_model::i18n::scope_async("fr", analyze(&server, &fixture.manifest.capture.observation_id, kind))
                 .await;
         assert!(!error, "{}: {value}", case.analysis);
         let report = &value[case.analysis];
@@ -99,8 +106,8 @@ async fn every_shared_operational_report_reaches_the_existing_english_mcp_operat
             let reader =
                 OutboxCaptureReader::directory(fixture.directory.clone(), CompletedCaptureBudget::default(), roster)
                     .unwrap();
-            let operation = culprit_core::limits::OperationGuard::new(reader.timeout()).unwrap();
-            let direct = culprit_core::i18n::scope_async(
+            let operation = culprit_model::limits::OperationGuard::new(reader.timeout()).unwrap();
+            let direct = culprit_model::i18n::scope_async(
                 "en",
                 workspace.analyze_local_capture(
                     &reader,
@@ -122,7 +129,7 @@ async fn every_shared_operational_report_reaches_the_existing_english_mcp_operat
                     assert_eq!(report, &local_capture::native_snapshot(&original).unwrap(), "{}", case.analysis,)
                 }
                 LocalCapturedAnalysis::Mssql(_) => {
-                    let native = culprit_core::i18n::scope("en", || local_capture::public_json(direct)).unwrap();
+                    let native = culprit_model::i18n::scope("en", || local_capture::public_json(direct)).unwrap();
                     assert_eq!(value, native, "{}", case.analysis);
                 }
                 _ => panic!("expected a verified SQL Server report for {}", case.analysis),
@@ -158,7 +165,7 @@ async fn every_shared_operational_report_reaches_the_existing_english_mcp_operat
             _ => "",
         };
         if !title_key.is_empty() {
-            let expected = culprit_core::i18n::scope("en", || culprit_core::i18n::t(title_key, &[]));
+            let expected = culprit_model::i18n::scope("en", || culprit_model::i18n::t(title_key, &[]));
             let title = if matches!(
                 kind,
                 LocalCaptureAnalysisKind::Mssql(
@@ -299,12 +306,12 @@ async fn compiled_native_integer_counts_remain_exact_and_independent_from_bounde
 #[tokio::test]
 async fn compilation_retains_verified_bounded_sql_and_historical_incarnation_without_private_receipts() {
     for payload in ["available", "restricted", "unknown-namespace"] {
-        let (mut source, mut rows) = culprit_core::evidence::test_support::query_compilation_evidence();
+        let (mut source, mut rows) = culprit_workspace::fixture_admission::recorded::query_compilation_evidence();
         if payload == "unknown-namespace" {
             let CollectionTarget::Database(database) = &mut source.target else { panic!() };
             database.incarnation = None;
         }
-        let namespace = query_store_database_namespace(&source.target, &source.partition);
+        let namespace = source.query_store_namespace();
         let TelemetryRecord::Operational(row) = &mut rows[0] else { panic!() };
         let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
             culprit_core::facts::MssqlFact::MssqlQueryCompilation(native),
@@ -320,7 +327,10 @@ async fn compilation_retains_verified_bounded_sql_and_historical_incarnation_wit
             let columns = (0..80).map(|index| format!("column_{index:03}")).collect::<Vec<_>>().join(",");
             DefinitionPayload::sql_with_grammar(
                 &format!("SELECT {columns} FROM dbo.original_compile_input WHERE private_value='raw-literal-canary'"),
-                culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap().grammar(),
+                culprit_portable_roster::builtin_roster()
+                    .require(&culprit_portable_roster::engine_ids::MSSQL)
+                    .unwrap()
+                    .grammar(),
             )
         };
         let query_id = native.identity.query_id.clone();
@@ -396,7 +406,7 @@ async fn failed_or_unconfirmed_completed_snapshots_never_fall_back_to_a_saved_de
 
 #[tokio::test]
 async fn mysql_event_originals_reach_mcp_with_native_source_gaps_and_no_execution_inference() {
-    use culprit_core::evidence::test_support::mysql_events_evidence_cases;
+    use culprit_workspace::fixture_admission::recorded::mysql_events_evidence_cases;
     for (source, rows) in mysql_events_evidence_cases() {
         let native = source.observation.snapshot().unwrap().clone();
         let coverage = native.sources[0].clone();
@@ -408,7 +418,7 @@ async fn mysql_event_originals_reach_mcp_with_native_source_gaps_and_no_executio
             else {
                 panic!()
             };
-            assert_eq!(row.source, MYSQL_SCHEDULED_EVENTS_SOURCE);
+            assert_eq!(row.source, "mysql-scheduled-events");
             event.last_started_without_offset.clone()
         });
         let mut fixture = LocalCaptureFixture::snapshot(source, rows).await;
@@ -416,7 +426,7 @@ async fn mysql_event_originals_reach_mcp_with_native_source_gaps_and_no_executio
         drop(fixture.outbox.take());
         let calls = Arc::new(AtomicUsize::new(0));
         let server = server(&fixture, calls.clone());
-        let (error, value) = culprit_core::i18n::scope_async(
+        let (error, value) = culprit_model::i18n::scope_async(
             "fr",
             analyze(&server, &fixture.manifest.capture.observation_id, LocalCaptureAnalysisKind::Jobs),
         )
@@ -433,7 +443,7 @@ async fn mysql_event_originals_reach_mcp_with_native_source_gaps_and_no_executio
         assert_eq!(value["original_read_bounds"], json!({"from":native.observed_from,"until":native.observed_until}));
         assert_eq!(value["local_verification_bytes"], fixture.original_bytes());
         let report = &value["jobs"];
-        assert_eq!(report["title"], culprit_core::i18n::scope("en", || culprit_core::t!("view.mysql_events.title")));
+        assert_eq!(report["title"], culprit_model::i18n::scope("en", || culprit_model::t!("view.mysql_events.title")));
         assert_eq!(report["entries_available"], native.records);
         assert_eq!(report["entries_presented"], native.records);
         assert_eq!(report["entries_omitted"], 0);
@@ -453,11 +463,11 @@ async fn mysql_event_originals_reach_mcp_with_native_source_gaps_and_no_executio
             let words = &entry["entry"];
             assert_eq!(
                 words["investigation"][0]["text"],
-                culprit_core::i18n::scope("en", || culprit_core::t!("view.mysql_events.investigate"))
+                culprit_model::i18n::scope("en", || culprit_model::t!("view.mysql_events.investigate"))
             );
             assert_eq!(
                 words["verification"][0]["text"],
-                culprit_core::i18n::scope("en", || culprit_core::t!("view.mysql_events.verify"))
+                culprit_model::i18n::scope("en", || culprit_model::t!("view.mysql_events.verify"))
             );
             assert!(entry.get("investigation").is_none() && entry.get("verify").is_none());
             let reference = entry["reference"].as_str().unwrap();
@@ -470,7 +480,7 @@ async fn mysql_event_originals_reach_mcp_with_native_source_gaps_and_no_executio
                 .find(|metric| metric["key"] == "view.mysql_events.field.last_started")
                 .unwrap();
             let expected = last_started
-                .unwrap_or_else(|| culprit_core::i18n::scope("en", || culprit_core::t!("view.mysql_events.unknown")));
+                .unwrap_or_else(|| culprit_model::i18n::scope("en", || culprit_model::t!("view.mysql_events.unknown")));
             assert_eq!(last["text"], expected);
             for unavailable in ["succeeded", "duration_ms", "current_worker"] {
                 assert!(entry.get(unavailable).is_none());
@@ -504,8 +514,8 @@ async fn mysql_event_originals_reach_mcp_with_native_source_gaps_and_no_executio
 
 #[tokio::test]
 async fn selected_database_counters_reach_the_existing_mcp_analysis_without_native_work_or_proof_disclosure() {
-    use culprit_core::evidence::test_support::DatabasePerformanceCounterCase as Case;
-    use culprit_core::evidence::test_support::database_performance_counter_evidence;
+    use culprit_workspace::fixture_admission::cases::DatabasePerformanceCounterCase as Case;
+    use culprit_workspace::fixture_admission::recorded::database_performance_counter_evidence;
     for case in Case::ALL {
         let (source, rows) = database_performance_counter_evidence(case);
         let expected = source.observation.snapshot().unwrap().sources[0].state;
@@ -559,8 +569,8 @@ async fn selected_database_counters_reach_the_existing_mcp_analysis_without_nati
 
 #[tokio::test]
 async fn canonical_file_census_summary_reaches_bounded_local_mcp_with_no_native_factory_or_extra_original_read() {
-    use culprit_core::evidence::test_support::StorageCase;
-    use culprit_core::evidence::test_support::storage_evidence;
+    use culprit_workspace::fixture_admission::cases::StorageCase;
+    use culprit_workspace::fixture_admission::recorded::storage_evidence;
     for case in [
         StorageCase::FileCensusLarge,
         StorageCase::FileCensusPartial,
@@ -610,7 +620,7 @@ async fn query_jobs_keep_exact_original_references_without_private_metrics() {
 }
 
 async fn check_job_history(access: AgentAccess) {
-    use culprit_core::evidence::test_support::{MssqlAgentJobsCase, mssql_agent_jobs_evidence};
+    use culprit_workspace::fixture_admission::{cases::MssqlAgentJobsCase, recorded::mssql_agent_jobs_evidence};
 
     let (source, records) = mssql_agent_jobs_evidence(MssqlAgentJobsCase::Failed);
     let rows = records
@@ -620,7 +630,19 @@ async fn check_job_history(access: AgentAccess) {
             row.clone()
         })
         .collect::<Vec<_>>();
-    let history_key = rows.iter().find(|row| row.source == MSSQL_AGENT_HISTORY_SOURCE).unwrap().key.clone();
+    let history_key = rows
+        .iter()
+        .find(|row| {
+            matches!(
+                &row.body,
+                culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                    culprit_core::facts::MssqlFact::MssqlAgentHistory(_)
+                ))
+            )
+        })
+        .unwrap()
+        .key
+        .clone();
     let mut fixture = LocalCaptureFixture::snapshot(source.clone(), records).await;
     drop(fixture.outbox.take());
     let receipt = fixture.original_reference();
@@ -628,13 +650,13 @@ async fn check_job_history(access: AgentAccess) {
         "local-snapshot-entry:{}:{}:{}:{history_key}",
         receipt.manifest_sha256, receipt.source_scope_id, receipt.capture.observation_id,
     );
-    let roster = culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::MSSQL]).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
     let native_calls = Arc::new(AtomicUsize::new(0));
     let (server, workspace) = server_and_workspace(&fixture, native_calls.clone(), Arc::new(roster), access);
     let digest = digest(raw_reference.as_bytes());
     let (observation, expected_reference, expected_key) = match access {
         AgentAccess::Stats => {
-            let masker = workspace.agent_read("local-evidence").unwrap().identity_masker();
+            let masker = workspace.agent_read("local-evidence").unwrap().identity_masker().unwrap();
             let observation = masker.mask(SensitiveKind::ObservationId, &receipt.capture.observation_id);
             let reference = masker.mask(SensitiveKind::NativeIdentity, &raw_reference);
             let key = masker.mask(SensitiveKind::ObservationId, &history_key);
@@ -758,7 +780,9 @@ impl LocalCaptureReader for ChangingJobsAuthority {
                     revoke()?;
                 }
                 JobsAuthorityChange::ChangeRouteBeforeReading => {
-                    self.workspace.set_environment("local-evidence", culprit_core::Environment::Production)?;
+                    self.workspace
+                        .connections()
+                        .set_environment("local-evidence", culprit_model::Environment::Production)?;
                 }
                 JobsAuthorityChange::RevokeAfterVerification => {}
             }
@@ -778,7 +802,7 @@ impl LocalCaptureReader for ChangingJobsAuthority {
 
 #[tokio::test]
 async fn jobs_refuses_changed_saved_authority_before_the_body_and_rechecks_after_verification() {
-    use culprit_core::evidence::test_support::{MysqlEventsCase, mysql_events_evidence};
+    use culprit_workspace::fixture_admission::{cases::MysqlEventsCase, recorded::mysql_events_evidence};
 
     for change in [
         JobsAuthorityChange::RevokeBeforeReading,
@@ -789,12 +813,14 @@ async fn jobs_refuses_changed_saved_authority_before_the_body_and_rechecks_after
         let mut fixture = LocalCaptureFixture::snapshot(source, rows).await;
         drop(fixture.outbox.take());
         let calls = Arc::new(AtomicUsize::new(0));
-        let roster = Arc::new(culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::MYSQL]).unwrap());
+        let roster =
+            Arc::new(culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MYSQL]).unwrap());
         let (server, workspace) = server_and_workspace(&fixture, calls.clone(), roster.clone(), AgentAccess::Stats);
         let token = workspace
             .agent_read("local-evidence")
             .unwrap()
             .identity_masker()
+            .unwrap()
             .mask(SensitiveKind::ObservationId, &fixture.manifest.capture.observation_id);
         let id = token.as_str();
         assert!(culprit_model::RedactionToken::parse(id).is_ok());

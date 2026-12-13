@@ -1,5 +1,11 @@
 use super::*;
-use culprit_core::telemetry::MssqlDataset;
+use culprit_model::{
+    CaptureIdentity, coverage::StateSourceCoverage, error_detail::OutboxProblem, plan::digest,
+    runtime_measurement::MeasurementValue, time::SourceContinuity,
+};
+use culprit_mssql::request_work::page_waits::{PageWaitRelation, PageWaitRequestState, PageWaitResolution};
+use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_protocol::{CollectionSubject, CollectionTarget, OutboxCaptureState, SourceWorkState};
 use rusqlite::hooks::{AuthAction, AuthContext, Authorization};
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -116,7 +122,7 @@ fn a_shared_owner_never_resigns_a_changed_counter_under_the_original_manifest_re
         Default::default(),
     )
     .unwrap();
-    let fixture = culprit_core::evidence::test_support::shared_investigation_fixture();
+    let fixture = crate::capture_fixtures::investigations::shared::shared_investigation_fixture();
     let CollectionTarget::Shared(resource) = fixture.owner_source.target.clone() else { panic!() };
     let capture = shared::seal(
         &mut files,
@@ -368,7 +374,7 @@ fn unconfirmed_native_work_cannot_publish_a_buffer_and_generic_cached_runtime_ca
         Default::default(),
     )
     .unwrap();
-    let (source, rows) = culprit_core::evidence::test_support::cached_runtime_evidence_cases().pop().unwrap();
+    let (source, rows) = crate::capture_fixtures::cached_runtime::cached_runtime_evidence_cases().pop().unwrap();
     let capture = shared::seal(
         &mut unrelated,
         CollectionRequest {

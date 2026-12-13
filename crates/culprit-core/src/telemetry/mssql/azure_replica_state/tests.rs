@@ -1,9 +1,11 @@
-use crate::SourceState;
 use crate::telemetry::{
-    AvailabilityReplicaSample, CollectionDescription, MSSQL_AZURE_REPLICA_STATE_SOURCE, MssqlAzureReplicaState,
-    MssqlReplicaDatabaseProgress, ReplicationFact, ReplicationObservation, ReplicationSnapshot, SourceObservation,
+    CollectionDescription, ReplicationFact, ReplicationObservation, ReplicationSnapshot, SourceObservation,
 };
 use culprit_model::StateSourceCoverage;
+use culprit_model::coverage::SourceState;
+use culprit_mssql::replication::samples::{
+    AvailabilityReplicaSample, MSSQL_AZURE_REPLICA_STATE_SOURCE, MssqlAzureReplicaState, MssqlReplicaDatabaseProgress,
+};
 fn source() -> CollectionDescription {
     let mut source = super::super::hyperscale_replicas::tests::source();
     let SourceObservation::Snapshot {

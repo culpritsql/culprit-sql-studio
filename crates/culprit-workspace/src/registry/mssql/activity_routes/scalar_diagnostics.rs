@@ -1,17 +1,19 @@
 //! Structural scalar-plan diagnostics over retained definitions bound through the installed `MssqlBinding`.
+
 use crate::registry::mssql::MssqlBinding;
-use culprit_core::{
-    TelemetryProvider,
-    evidence::test_support::scalar_plan_diagnostics::{MAX_DIAGNOSTIC_BYTES, describe},
-    telemetry::*,
-};
+use culprit_model::plan::{DefinitionPayload, PayloadUnavailable};
 use culprit_mssql::plan_cache::definitions::MssqlRetainedPlanDefinition;
 use culprit_mssql::row::{NativeRow, Val};
 use culprit_mssql_provider::{
     CacheRead,
     native_test_support::scripted::{StreamScript, cache as native, replace},
 };
+use culprit_protocol::{CollectionBudget, CollectionSubject, SourceShutdown, TelemetryStream};
 use culprit_read::ReadBatch;
+use {
+    crate::capture_fixtures::scalar_plan_diagnostics::{MAX_DIAGNOSTIC_BYTES, describe},
+    culprit_core::{TelemetryProvider, telemetry::*},
+};
 
 fn tvp_row(xml: &str, query_hash: &str) -> NativeRow {
     let statement = "SELECT id FROM @Rows WHERE id > 10";
@@ -66,7 +68,8 @@ async fn bind_retained_row(row: NativeRow) -> (CollectionDescription, MssqlRetai
         budget: CollectionBudget::default(),
     };
     let (provider, trace) = script.provider("fixture.invalid", 1433).unwrap();
-    let mut source = MssqlBinding(provider).telemetry_source(&request).unwrap();
+    let mut source =
+        MssqlBinding(provider).telemetry_source(culprit_core::TelemetryRequest::Ordinary(&request)).unwrap();
     let description = source.describe().await.unwrap();
     let CollectionRead::Page { records, next_cursor } =
         source.read_page(TelemetryStream::ObjectDefinitions, None).await.unwrap()

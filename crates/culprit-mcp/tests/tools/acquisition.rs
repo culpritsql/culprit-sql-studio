@@ -1,5 +1,16 @@
 use super::*;
-use culprit_core::{Error, ErrorCode, ErrorDetail, ProviderReadContext, telemetry::*};
+use culprit_core::ProviderReadContext;
+use culprit_model::error::{Error, ErrorCode, ErrorDetail};
+use culprit_model::{
+    ServerInfo,
+    error::Result,
+    error_detail::CollectionStop,
+    interactive::{ExplainMode, ResultSet},
+    snapshot_options::SnapshotOptions,
+};
+use culprit_portable_roster::BuiltinPlan as Plan;
+use culprit_protocol::SourceShutdown;
+use culprit_read::{ReadMetricsRecorder, ReadProgress, ReadTaskOutcome};
 /// Controlled native-owner result; no real connection, SQL or native cost authority is asserted.
 struct ObservedReplay {
     inner: Replay,
@@ -9,8 +20,8 @@ struct ObservedReplay {
 }
 #[async_trait]
 impl Provider for ObservedReplay {
-    fn engine(&self) -> culprit_core::ResolvedEngine {
-        culprit_portable_roster::builtin_roster().require(&(culprit_core::engine_ids::MSSQL)).unwrap()
+    fn engine(&self) -> culprit_model::ResolvedEngine {
+        culprit_portable_roster::builtin_roster().require(&(culprit_portable_roster::engine_ids::MSSQL)).unwrap()
     }
     fn source_shutdown(&self) -> SourceShutdown {
         if self.unconfirmed { SourceShutdown::Unconfirmed } else { SourceShutdown::Quiescent }
@@ -19,10 +30,13 @@ impl Provider for ObservedReplay {
         self.inner.probe().await
     }
     async fn acquire(&self, name: &str, options: &SnapshotOptions) -> Result<culprit_core::SnapshotAcquisition> {
-        let reader = self.context.reader(culprit_core::engine_ids::MSSQL);
+        let reader = self.context.reader(culprit_portable_roster::engine_ids::MSSQL);
         reader.setup_included();
         let metrics = ReadMetricsRecorder::with_grammar(
-            culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap().grammar(),
+            culprit_portable_roster::builtin_roster()
+                .require(&culprit_portable_roster::engine_ids::MSSQL)
+                .unwrap()
+                .grammar(),
         );
         let id = metrics.begin("SELECT N'private-mcp-template-9264'");
         metrics.finish(id.as_deref(), Duration::from_millis(1), &ReadProgress::default(), &ReadTaskOutcome::default());
@@ -37,7 +51,7 @@ impl Provider for ObservedReplay {
     async fn recorded_changes_in(
         &self,
         _: &str,
-        _engine: culprit_core::EngineAccess,
+        _engine: culprit_model::engine_access::EngineAccess,
     ) -> Result<Vec<culprit_core::ChangeEvent>> {
         if let Some(path) = self.fail_finalization.lock().unwrap().take() {
             std::fs::create_dir(path).unwrap();
@@ -126,7 +140,7 @@ async fn failed_native_settlement_returns_original_error_separately_and_fences_r
 #[tokio::test]
 async fn successful_acquisition_with_failed_finalization_does_not_publish_an_original_error_or_a_report() {
     let f = observed_fixture_with_finalization("current-acquisition-finalization-only", false, true);
-    let before = f.ws.report_history("replay-demo").unwrap();
+    let before = f.ws.reports().history("replay-demo").unwrap();
     let s = server(&f, Options::default());
     let (failed, body) = call(&s, "scan", json!({"connection":"replay-demo"})).await;
     assert!(failed);
@@ -137,7 +151,7 @@ async fn successful_acquisition_with_failed_finalization_does_not_publish_an_ori
     assert_eq!(evidence["native_disposition"], "quiescent");
     assert_eq!(evidence["finalization_failure"]["stop"], "storage-failed");
     assert_eq!(evidence["readers"][0]["queries"], 1);
-    let after = f.ws.report_history("replay-demo").unwrap();
+    let after = f.ws.reports().history("replay-demo").unwrap();
     assert_eq!(serde_json::to_value(&after).unwrap(), serde_json::to_value(&before).unwrap());
     assert!(f.ws.collection_admission_status().await.unwrap().source_quiescence_required);
     assert_eq!(

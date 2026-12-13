@@ -1,10 +1,14 @@
-use super::{
+use culprit_model::plan::{ActivityClient, PayloadUnavailable};
+use culprit_model::{
+    MeasurementScope,
+    coverage::SourceState,
+    resources::{CleanupHolder, TransactionActivity},
+};
+use culprit_model::{NativeActivityIdentity, NativeIdentity, NativeQueryIdentity};
+use culprit_postgres_knowledge::retention::{
     CleanupHorizon, RetentionCoverage, RetentionHorizon, RetentionObservation, RetentionQueryContext,
     RetentionQueryRelationship, RetentionSnapshot, RetentionSourceCoverage,
 };
-use crate::telemetry::{ActivityClient, PayloadUnavailable};
-use crate::{CleanupHolder, MeasurementScope, SourceState, TransactionActivity};
-use culprit_model::{NativeActivityIdentity, NativeIdentity, NativeQueryIdentity};
 
 fn slot(name: &str, data: Option<u64>, catalog: Option<u64>) -> RetentionObservation {
     RetentionObservation {
@@ -188,8 +192,8 @@ fn collection_keeps_native_client_context_while_shared_snapshots_remove_it_and_w
     let mut fact = crate::ObservationBody::Engine(crate::facts::EngineFact::Postgres(
         crate::facts::PostgresFact::Retention(Box::new(row.clone())),
     ));
-    let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::POSTGRES]).unwrap();
-    fact.redact_sample(roster.require(&crate::engine_ids::POSTGRES).unwrap().spec());
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::POSTGRES]).unwrap();
+    fact.redact_sample(roster.require(&culprit_portable_roster::engine_ids::POSTGRES).unwrap().spec());
     let crate::ObservationBody::Engine(crate::facts::EngineFact::Postgres(crate::facts::PostgresFact::Retention(
         retained,
     ))) = &fact

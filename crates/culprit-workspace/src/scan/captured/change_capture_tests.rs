@@ -1,21 +1,24 @@
 //! Saved originals come from the real local Outbox boundary; the later scan never supplies native authority.
+
+use culprit_mssql_portable::capture::MssqlChangeCaptureFamily;
 fn fixture_route(id: &str) -> crate::LocalCaptureRoute<'_> {
     crate::LocalCaptureRoute { id, generation: crate::collector::analytical::test_support::FIXTURE_ROUTE_GENERATION }
 }
 use super::*;
+use crate::capture_fixtures::cdc::CdcCase;
+use crate::capture_fixtures::cdc::cdc_evidence;
+use crate::capture_fixtures::change_feed::ChangeFeedCase;
+use crate::capture_fixtures::change_feed::change_feed_evidence;
 use crate::collector::analytical::test_support::LocalCaptureFixture;
 use crate::collector::outbox::CompletedCaptureBudget;
 use crate::{
     LocalCaptureAnalysisKind, LocalCaptureReader, LocalCaptureRequest, LocalCapturedAnalysis, LocalSnapshotAnalysis,
     OutboxCaptureReader,
 };
+use culprit_core::{ResolvedSnapshot, telemetry::*};
+use culprit_model::{coverage::SourceState, limits::OperationGuard};
 #[cfg(test)]
-use culprit_core::engine_ids;
-use culprit_core::evidence::test_support::CdcCase;
-use culprit_core::evidence::test_support::ChangeFeedCase;
-use culprit_core::evidence::test_support::cdc_evidence;
-use culprit_core::evidence::test_support::change_feed_evidence;
-use culprit_core::{ResolvedSnapshot, SourceState, limits::OperationGuard, telemetry::*};
+use culprit_portable_roster::engine_ids;
 async fn original(family: MssqlChangeCaptureFamily) -> LocalSnapshotAnalysis {
     let (source, rows) = match family {
         MssqlChangeCaptureFamily::Cdc => cdc_evidence(CdcCase::ErrorAndProgress),

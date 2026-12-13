@@ -2,11 +2,11 @@
 
 use super::{Finding, PolicyRule, RefineFixture, Severity, SubjectKind, core_snapshot, support, with_context};
 use crate::SnapshotDraft as Snapshot;
-use crate::{FixWithholdingBasis, HistoryBasis, RefinementOutcome};
 use culprit_checks::refine::RefinePolicy;
 pub(super) use culprit_checks::refine::lifecycle::Policy;
 use culprit_checks::refine::lifecycle::{Change, Decision as PortableDecision};
 use culprit_model::finding::{Actionability, NothingToCheck};
+use culprit_model::refinement::{FixWithholdingBasis, HistoryBasis, RefinementOutcome};
 use culprit_model::t;
 
 #[allow(non_snake_case)]
@@ -43,7 +43,7 @@ impl Decision {
     fn render(&self, s: &Snapshot, f: &mut Finding) {
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&s.server.engine)).unwrap();
         let owner = roster.require(&s.server.engine).unwrap();
-        let access = crate::EngineAccess::admitted(owner);
+        let access = culprit_model::engine_access::EngineAccess::admitted(owner);
         let portable = self.to_portable();
         with_context(s, access.profile(), Some(access), None, |cx| portable.render(cx, f));
     }
@@ -57,8 +57,8 @@ fn decide(
     policy: Policy,
     s: &Snapshot,
     findings: &[Finding],
-    profile: impl Fn() -> &'static crate::Profile,
-    plans: Option<crate::CheckPlans<'_>>,
+    profile: impl Fn() -> &'static culprit_model::Profile,
+    plans: Option<culprit_model::engine_access::CheckPlans<'_>>,
 ) -> Vec<Decision> {
     with_context(s, profile(), None, plans, |cx| {
         culprit_checks::refine::lifecycle::decide(policy, cx, findings)
@@ -192,7 +192,7 @@ mod tests {
     fn a_checks_nothing_to_check_step_is_kept_in_another_language() {
         let (s, mut f) = scenario();
         f.inactive = true;
-        crate::i18n::scope("fr", || {
+        culprit_model::i18n::scope("fr", || {
             let step = t!("check.missing_index.verify.stopped");
             assert!(!step.starts_with("Nothing to check"), "{step}");
             let mut kept = f.clone();

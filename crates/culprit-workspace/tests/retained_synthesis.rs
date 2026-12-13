@@ -1,16 +1,49 @@
 //! Controlled canonical source/rows are sealed before the existing warehouse proof reader opens them.
 //! These are source-free interpretation controls, not native cost/readiness qualification.
-use culprit_core::evidence::EvidenceCapture;
-use culprit_core::evidence::test_support;
-use culprit_core::retained_synthesis::collected_evidence::{
-    analyze, analyze_window, analyze_window_originals,
-    window_fixture::{capture_selected, case, move_interval, rebind, window},
+
+use crate::capture_fixtures::{
+    ReadOnlyFixture,
+    window::{case, move_interval, rebind, window},
 };
-use culprit_core::{collected_analysis::*, telemetry::*, *};
+use culprit_core::evidence::EvidenceCapture;
+use culprit_core::retained_synthesis::collected_evidence::{
+    analyze_in, analyze_window_with_in, window::analyze_originals,
+};
+use culprit_core::{telemetry::*, *};
 use culprit_evidence::analytical::evidence::EvidenceFamily;
+use culprit_model::{
+    MeasurementScope,
+    coverage::StateSourceCoverage,
+    derived_diagnosis::{
+        CollectedAnalysisLimit, CollectedQueryPopulation, CollectedRuntimeTimeTotal, DerivedCatalogTime,
+        DerivedContextIssue,
+    },
+    error::Result,
+    error_detail::{CollectionStop, DeliveryProblem},
+    plan::DefinitionPayload,
+    runtime_measurement::{RuntimeMetricKey, RuntimeMetricUnit},
+    time::canonical_time,
+    waits::WaitClass,
+};
+use culprit_protocol::{CollectionTarget, MAX_COLLECTED_WINDOW_INPUTS, PublishedResourceWindow};
+
+mod comparison;
+
+fn analyze_window(
+    captures: &[&EvidenceCapture],
+    window: &PublishedResourceWindow,
+) -> Result<CollectedQueryWindowAnalysis> {
+    analyze_window_with_in(
+        captures,
+        window,
+        &culprit_core::analysis::Pipeline::builtin(),
+        crate::fixture_admission::fixture_roster(),
+        &|| Ok(()),
+    )
+}
 
 async fn capture(source: CollectionDescription, rows: Vec<TelemetryRecord>, sequence: u64) -> EvidenceCapture {
-    capture_selected(
+    ReadOnlyFixture::capture_selected(
         source,
         rows,
         sequence,
@@ -220,7 +253,7 @@ async fn pure_window_cancellation_and_input_ceiling_refuse_output_without_reopen
     let original = capture.verified_original().unwrap();
     let originals: [&dyn OriginalProjection<culprit_core::evidence::NativeProjection>; 1] = [&original];
     let calls = Cell::new(0);
-    let error = analyze_window_originals(
+    let error = analyze_originals(
         &originals,
         &window(6, 7),
         &culprit_core::analysis::Pipeline::builtin(),
@@ -261,14 +294,20 @@ async fn exact_execution_sum_can_exceed_a_native_u64_without_inventing_a_float_d
 async fn separately_bound_native_replica_populations_receive_independent_joint_workloads() {
     let mut captures = Vec::new();
     for (hour, sequence) in [(6, 1), (7, 2)] {
-        let (mut source, mut rows) = test_support::query_population_evidence();
+        let (mut source, mut rows) = crate::capture_fixtures::query_populations::query_population_evidence();
         let CollectionTarget::Database(database) = &mut source.target else { panic!() };
         database.incarnation = Some("controlled-native-database-epoch".into());
         move_interval(&mut source, &mut rows, hour, hour + 1);
         rebind(&source, &mut rows);
         captures.push(capture(source, rows, sequence).await);
     }
-    let original = analyze(&captures[0], None).unwrap();
+    let original = analyze_in(
+        &captures[0],
+        None,
+        &culprit_core::analysis::Pipeline::builtin(),
+        crate::fixture_admission::fixture_roster(),
+    )
+    .unwrap();
     assert_eq!(original.analyses.len(), 2);
     let result = analyze_window(&captures.iter().collect::<Vec<_>>(), &window(6, 8)).unwrap();
     assert_eq!(result.sections.len(), 2);
@@ -294,7 +333,7 @@ fn an_empty_native_window_is_unavailable_instead_of_a_healthy_empty_analysis() {
 async fn an_unselected_wait_family_withholds_zero_and_retains_independently_observed_positive_waits() {
     let first = standard(6, 1).await;
     let (source, rows) = case(7, Some("controlled-native-database-epoch"));
-    let second = capture_selected(
+    let second = ReadOnlyFixture::capture_selected(
         source,
         rows,
         2,
@@ -320,10 +359,10 @@ fn setting_source(primary: &CollectionDescription, complete: bool) -> (Collectio
         observed_from: "2020-01-01T03:00:00Z".into(),
         observed_until: "2020-01-01T03:00:01Z".into(),
         records: 1,
-        sources: vec![StateSourceCoverage::observed(source_id::SETTINGS.into(), 1, complete)],
+        sources: vec![StateSourceCoverage::observed(culprit_model::coverage::sources::SETTINGS.into(), 1, complete)],
     });
     let rows = vec![TelemetryRecord::Setting(SettingObservation {
-        source: source_id::SETTINGS.into(),
+        source: culprit_model::coverage::sources::SETTINGS.into(),
         namespace: "sys.database_scoped_configurations".into(),
         name: "MAXDOP".into(),
         scope: MeasurementScope::Database,
@@ -343,12 +382,12 @@ fn setting_source(primary: &CollectionDescription, complete: bool) -> (Collectio
 }
 #[tokio::test]
 async fn catalog_as_of_uses_original_acquisition_scope_and_never_falls_back_over_a_newer_partial_head() {
-    let original = test_support::query_compilation_followup_original();
+    let original = crate::capture_fixtures::query_compilation_followup::query_compilation_followup_original();
     let period = original.source.query_history().unwrap().interval.clone();
     let primary_source = original.source.clone();
     let query = capture(original.source, original.records, 1).await;
     let (source, rows) = setting_source(&primary_source, true);
-    let old = capture_selected(
+    let old = ReadOnlyFixture::capture_selected(
         source.clone(),
         rows.clone(),
         2,
@@ -356,8 +395,14 @@ async fn catalog_as_of_uses_original_acquisition_scope_and_never_falls_back_over
         &[EvidenceFamily::SettingObservations],
     )
     .await;
-    let future =
-        capture_selected(source, rows, 3, "2020-01-02T13:00:00Z", &[EvidenceFamily::SettingObservations]).await;
+    let future = ReadOnlyFixture::capture_selected(
+        source,
+        rows,
+        3,
+        "2020-01-02T13:00:00Z",
+        &[EvidenceFamily::SettingObservations],
+    )
+    .await;
     let selected = PublishedResourceWindow { from: period.from, until: period.until };
     let result = analyze_window(&[&query, &old, &future], &selected).unwrap();
     let section = result.sections.first().unwrap();
@@ -370,8 +415,14 @@ async fn catalog_as_of_uses_original_acquisition_scope_and_never_falls_back_over
     );
     assert!(!section.analysis.limitations.iter().any(|limit| limit.reason == CollectedAnalysisLimit::MissingSettings));
     let (source, rows) = setting_source(&primary_source, false);
-    let partial =
-        capture_selected(source, rows, 4, "2020-01-02T11:00:00Z", &[EvidenceFamily::SettingObservations]).await;
+    let partial = ReadOnlyFixture::capture_selected(
+        source,
+        rows,
+        4,
+        "2020-01-02T11:00:00Z",
+        &[EvidenceFamily::SettingObservations],
+    )
+    .await;
     let result = analyze_window(&[&query, &old, &partial, &future], &selected).unwrap();
     let section = result.sections.first().unwrap();
     assert!(section.catalog_inputs.is_empty());

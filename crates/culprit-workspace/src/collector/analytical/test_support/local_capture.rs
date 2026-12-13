@@ -1,9 +1,18 @@
 //! One real capture owner for local-original consumer conformance. It does not contact a database.
+
+use culprit_mssql_portable::capture::MssqlDataset;
+
 use crate::collector::capture;
 use crate::collector::capture::SourceFactory;
 use crate::collector::outbox::Outbox;
-use culprit_core::evidence::test_support::*;
+use crate::fixture_admission::{cases::*, recorded::*};
 use culprit_core::telemetry::*;
+use culprit_model::{coverage::StateSourceCoverage, plan::digest, time::SourceContinuity};
+use culprit_protocol::{
+    ActivityPopulation, ActivitySnapshotDescription, CollectionBudget, CollectionStatus, CollectionSubject,
+    CollectionTarget, DiagnosticCaptureRef, DiagnosticEvidenceRef, OutboxLimits, QueryHistoryPopulationBinding,
+    SourceShutdown, TelemetryStream,
+};
 use culprit_read::cancellation::CollectionCancellation;
 use std::{
     path::PathBuf,
@@ -38,164 +47,37 @@ pub struct LocalSnapshotCase {
 pub fn local_snapshot_evidence_cases() -> Vec<LocalSnapshotCase> {
     let case = |analysis, (source, records)| LocalSnapshotCase { analysis, source, records };
     vec![
-        case(
-            "performance_counters",
-            culprit_core::evidence::test_support::performance_counter_evidence(
-                culprit_core::evidence::test_support::PerformanceCounterCase::Exact,
-            ),
-        ),
-        case(
-            "tempdb_metadata_memory",
-            culprit_core::evidence::test_support::tempdb_metadata_memory_evidence(
-                culprit_core::evidence::test_support::TempdbMetadataMemoryCase::Reserved,
-            ),
-        ),
-        case(
-            "table_memory",
-            culprit_core::evidence::test_support::table_memory_evidence(
-                culprit_core::evidence::test_support::TableMemoryCase::Exact,
-            ),
-        ),
-        case(
-            "full_text_populations",
-            culprit_core::evidence::test_support::full_text_population_evidence(
-                culprit_core::evidence::test_support::FullTextPopulationCase::Processing,
-            ),
-        ),
-        case(
-            "instance_resources",
-            culprit_core::evidence::test_support::instance_resource_scheduler_evidence(
-                culprit_core::evidence::test_support::SchedulerCase::Exact,
-            ),
-        ),
-        case(
-            "database_properties",
-            culprit_core::evidence::test_support::database_properties_evidence(
-                culprit_core::evidence::test_support::DatabasePropertiesCase::Exact,
-            ),
-        ),
-        case(
-            "table_full_text",
-            culprit_core::evidence::test_support::table_full_text_evidence(
-                culprit_core::evidence::test_support::TableFullTextCase::Enabled,
-            ),
-        ),
-        case(
-            "table_temporal",
-            culprit_core::evidence::test_support::table_temporal_evidence(
-                culprit_core::evidence::test_support::TableTemporalCase::SystemVersioned,
-            ),
-        ),
-        case(
-            "index_configuration",
-            culprit_core::evidence::test_support::index_configuration_evidence(
-                culprit_core::evidence::test_support::IndexConfigurationCase::Mixed,
-            ),
-        ),
-        case(
-            "indexed_views",
-            culprit_core::evidence::test_support::indexed_views_evidence(
-                culprit_core::evidence::test_support::IndexedViewsCase::Present,
-            ),
-        ),
-        case("compilation", culprit_core::evidence::test_support::query_compilation_evidence()),
-        case(
-            "configured_log_rates",
-            culprit_core::evidence::test_support::configured_log_rate_evidence_cases().remove(0),
-        ),
-        case(
-            "connection_outcomes",
-            culprit_core::evidence::test_support::connection_outcome_evidence_cases().remove(0),
-        ),
-        case(
-            "jobs",
-            culprit_core::evidence::test_support::jobs_evidence(culprit_core::evidence::test_support::JobsCase::Failed),
-        ),
-        case(
-            "cdc",
-            culprit_core::evidence::test_support::cdc_evidence(
-                culprit_core::evidence::test_support::CdcCase::ErrorAndProgress,
-            ),
-        ),
-        case(
-            "change_feed",
-            culprit_core::evidence::test_support::change_feed_evidence(
-                culprit_core::evidence::test_support::ChangeFeedCase::ProgressAndError,
-            ),
-        ),
-        case(
-            "columnstore_rowgroups",
-            culprit_core::evidence::test_support::columnstore_rowgroup_evidence(
-                culprit_core::evidence::test_support::ColumnstoreRowgroupCase::States,
-            ),
-        ),
-        case(
-            "suspect_pages",
-            culprit_core::evidence::test_support::suspect_page_history_evidence(
-                culprit_core::evidence::test_support::SuspectPageHistoryCase::RepairedOnly,
-            ),
-        ),
-        case(
-            "backup_history",
-            culprit_core::evidence::test_support::backup_history_evidence(
-                culprit_core::evidence::test_support::BackupHistoryCase::MultipleRecords,
-            ),
-        ),
-        case("request_memory", culprit_core::evidence::test_support::request_memory_evidence_cases().remove(0)),
-        case("task_space", culprit_core::evidence::test_support::task_space_evidence_cases().remove(0)),
-        case(
-            "current_request_work",
-            culprit_core::evidence::test_support::current_request_work_evidence_cases().remove(0),
-        ),
-        case("statement_work", culprit_core::evidence::test_support::statement_work_evidence_cases().remove(0)),
-        case(
-            "maintenance_progress",
-            culprit_core::evidence::test_support::maintenance_progress_evidence_cases().remove(0),
-        ),
-        case(
-            "completed_spills",
-            culprit_core::evidence::test_support::completed_spill_evidence_cases()
-                .into_iter()
-                .find(|case| case.name == "recorded_spills")
-                .unwrap()
-                .runtime,
-        ),
-        case(
-            "storage",
-            culprit_core::evidence::test_support::storage_evidence(
-                culprit_core::evidence::test_support::StorageCase::Exact,
-            ),
-        ),
-        case(
-            "pool_settings",
-            culprit_core::evidence::test_support::pool_settings_evidence(
-                culprit_core::evidence::test_support::PoolSettingsCase::Exact,
-            ),
-        ),
-        case(
-            "wait_counters",
-            culprit_core::evidence::test_support::pool_wait_counter_evidence(
-                culprit_core::evidence::test_support::PoolWaitCounterCase::GeneralPurpose,
-            ),
-        ),
-        case(
-            "replication",
-            culprit_core::evidence::test_support::replication_evidence(
-                culprit_core::evidence::test_support::ReplicationCase::MssqlHyperscale,
-            ),
-        ),
-        case(
-            "group_replication",
-            culprit_core::evidence::test_support::group_replication_evidence(
-                culprit_core::evidence::test_support::GroupReplicationCase::Queued,
-            ),
-        ),
-        case(
-            "galera",
-            culprit_core::evidence::test_support::galera_evidence(
-                culprit_core::evidence::test_support::GaleraCase::Queued,
-            ),
-        ),
+        case("performance_counters", performance_counter_evidence(PerformanceCounterCase::Exact)),
+        case("tempdb_metadata_memory", tempdb_metadata_memory_evidence(TempdbMetadataMemoryCase::Reserved)),
+        case("table_memory", table_memory_evidence(TableMemoryCase::Exact)),
+        case("full_text_populations", full_text_population_evidence(FullTextPopulationCase::Processing)),
+        case("instance_resources", instance_resource_scheduler_evidence(SchedulerCase::Exact)),
+        case("database_properties", database_properties_evidence(DatabasePropertiesCase::Exact)),
+        case("table_full_text", table_full_text_evidence(TableFullTextCase::Enabled)),
+        case("table_temporal", table_temporal_evidence(TableTemporalCase::SystemVersioned)),
+        case("index_configuration", index_configuration_evidence(IndexConfigurationCase::Mixed)),
+        case("indexed_views", indexed_views_evidence(IndexedViewsCase::Present)),
+        case("compilation", query_compilation_evidence()),
+        case("configured_log_rates", configured_log_rate_original()),
+        case("connection_outcomes", connection_outcome_original()),
+        case("jobs", jobs_evidence(JobsCase::Failed)),
+        case("cdc", cdc_evidence(CdcCase::ErrorAndProgress)),
+        case("change_feed", change_feed_evidence(ChangeFeedCase::ProgressAndError)),
+        case("columnstore_rowgroups", columnstore_rowgroup_evidence(ColumnstoreRowgroupCase::States)),
+        case("suspect_pages", suspect_page_history_evidence(SuspectPageHistoryCase::RepairedOnly)),
+        case("backup_history", backup_history_evidence(BackupHistoryCase::MultipleRecords)),
+        case("request_memory", request_memory_evidence_cases().remove(0)),
+        case("task_space", task_space_evidence_cases().remove(0)),
+        case("current_request_work", current_request_work_evidence_cases().remove(0)),
+        case("statement_work", statement_work_original()),
+        case("maintenance_progress", maintenance_progress_original()),
+        case("completed_spills", recorded_spills()),
+        case("storage", storage_evidence(StorageCase::Exact)),
+        case("pool_settings", pool_settings_evidence(PoolSettingsCase::Exact)),
+        case("wait_counters", pool_wait_counter_evidence(PoolWaitCounterCase::GeneralPurpose)),
+        case("replication", replication_evidence(ReplicationCase::MssqlHyperscale)),
+        case("group_replication", group_replication_evidence(GroupReplicationCase::Queued)),
+        case("galera", galera_evidence(GaleraCase::Queued)),
     ]
 }
 /// These modes exercise real local manifest settlement, never native database behavior or cost.
@@ -218,7 +100,7 @@ impl LocalCaptureFixture {
         case: SourceAcquisitionCase,
         route: Option<crate::collector::outbox::CaptureRoute<'_>>,
     ) -> Self {
-        let source = culprit_core::evidence::test_support::page_server_read_evidence_cases().remove(0).source;
+        let source = page_server_read_evidence_cases().remove(0).source;
         let records = vec![];
         let temporary = tempfile::tempdir().unwrap();
         let directory = temporary.path().join("outbox");
@@ -392,7 +274,7 @@ fn selection(source: &CollectionDescription) -> CollectionSelection {
             focus: Box::new(SourceReadFocus::for_metadata_lock_request(result.request.focus.clone()).unwrap()),
             execution: Box::new(
                 SourceReadExecutionScope::from_context(
-                    SourceReadQuestion::Mysql(MysqlQuestion::MetadataLockContext),
+                    source.observation.source_read_question().expect("a captured metadata-lock question"),
                     &header.execution,
                 )
                 .unwrap(),
@@ -688,7 +570,7 @@ impl TelemetrySource for OriginalSource {
     }
     fn read_metrics(&self) -> Option<ReadWorkMetrics> {
         self.acquisition.map(|case| {
-            let mut metrics = culprit_core::evidence::test_support::native_source_overhead_read_metrics();
+            let mut metrics = native_source_overhead_read_metrics();
             if case == SourceAcquisitionCase::Unconfirmed {
                 metrics.active_tasks = 1;
             }

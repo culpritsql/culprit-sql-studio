@@ -1,19 +1,28 @@
-use super::{
-    PostgresSettingsAcquisition, PostgresSettingsAcquisitionGap, PostgresSettingsAdviceLimit, PostgresSettingsContext,
-    PostgresSettingsRead,
-};
+use super::PostgresSettingsRead;
 use crate::SnapshotDraft as Snapshot;
-use crate::{DatabaseIdentity, MeasurementScope, Setting, telemetry::*};
+use crate::telemetry::*;
+use culprit_model::identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind};
+use culprit_model::{MeasurementScope, catalog::Setting, identity::DatabaseIdentity};
+use culprit_postgres_knowledge::settings::cohort::{
+    PostgresSettingsAcquisition, PostgresSettingsAcquisitionGap, PostgresSettingsAdviceLimit, PostgresSettingsContext,
+};
+use culprit_protocol::{NativeReadContext, SourcePartition};
 
 fn database() -> DatabaseIdentity {
-    DatabaseIdentity::server(crate::engine_ids::POSTGRES, "settings-owner", "fixture.invalid", 5432, None)
+    DatabaseIdentity::server(
+        culprit_portable_roster::engine_ids::POSTGRES,
+        "settings-owner",
+        "fixture.invalid",
+        5432,
+        None,
+    )
 }
 fn context(writable: bool) -> NativeReadContext {
     NativeReadContext {
         target: database().into(),
         partition: SourcePartition::InstanceLocal {
             member: Some(SharedResourceIdentity {
-                engine: crate::engine_ids::POSTGRES,
+                engine: culprit_portable_roster::engine_ids::POSTGRES,
                 kind: SharedResourceKind::Instance,
                 namespace: NativeIdentity::new("settings-system").qualified("kind", "postgres-system-identifier"),
                 native: NativeIdentity::new("settings-member").qualified("port", "5432"),
@@ -113,7 +122,13 @@ fn unknown_changed_and_foreign_acquisition_cannot_borrow_the_flat_value_or_a_pri
     let mut missing_context = serde_json::to_value(original(true)).unwrap();
     missing_context.as_object_mut().unwrap().remove("settings_context");
     assert!(serde_json::from_value::<PostgresSettingsRead>(missing_context).is_err());
-    let foreign = DatabaseIdentity::server(crate::engine_ids::POSTGRES, "another-db", "fixture.invalid", 5432, None);
+    let foreign = DatabaseIdentity::server(
+        culprit_portable_roster::engine_ids::POSTGRES,
+        "another-db",
+        "fixture.invalid",
+        5432,
+        None,
+    );
     assert!(original(true).configuration(Some(&foreign)).setting("autovacuum").is_none());
     assert!(original(true).configuration(None).setting("autovacuum").is_none());
 }
@@ -159,7 +174,7 @@ fn partial_missing_session_and_duplicate_native_values_remain_explicit_without_e
 
 #[test]
 fn sharing_withholds_native_cohort_and_owner_without_relabeling_display_values_as_authority() {
-    let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::POSTGRES]).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::POSTGRES]).unwrap();
     let mut snapshot: Snapshot =
         serde_json::from_str(include_str!("../../../../../../../fixtures/postgres-demo.json")).unwrap();
     snapshot.identity = Some(database());
@@ -171,7 +186,10 @@ fn sharing_withholds_native_cohort_and_owner_without_relabeling_display_values_a
         default_value: None,
         scope: "server".into(),
     });
-    assert_eq!(crate::ResolvedSnapshot::resolve(&snapshot, &roster).err(), Some(crate::EngineRefusal::InvalidSource));
+    assert_eq!(
+        crate::ResolvedSnapshot::resolve(&snapshot, &roster).err(),
+        Some(culprit_model::EngineRefusal::InvalidSource)
+    );
     snapshot.server.database.clone_from(&database().database);
     assert!(snapshot.postgres_configuration().unwrap().setting("autovacuum").is_some());
     let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &snapshot)).unwrap();

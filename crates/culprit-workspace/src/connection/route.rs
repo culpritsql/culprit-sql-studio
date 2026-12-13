@@ -1,5 +1,7 @@
 //! Captured metadata owns the saved identity and the independent native qualification fence.
+
 use super::*;
+use culprit_model::error::{Error, Result};
 
 #[derive(Clone)]
 pub(crate) struct SavedRoute {
@@ -35,7 +37,7 @@ impl SavedRoute {
 
     #[cfg(feature = "collector")]
     pub(crate) fn for_collection(mut self) -> Self {
-        self.changed = |_| culprit_core::telemetry::CollectionStop::SourceChanged.error();
+        self.changed = |_| culprit_model::error_detail::CollectionStop::SourceChanged.error();
         self
     }
 
@@ -120,6 +122,6 @@ impl crate::collector::outbox::CapturePublication for CaptureRoutePublication {
 /// The saved row owns the generation. Native interfaces still carry a fixed-width wire fence.
 pub(crate) fn revision(stored: &StoredConnection) -> Result<String> {
     serde_json::to_vec(&("saved-source-route-v3", &stored.id, &stored.generation))
-        .map(|bytes| culprit_core::telemetry::digest(&bytes))
-        .map_err(|_| culprit_core::telemetry::CollectionStop::InvalidPage.error())
+        .map(|bytes| culprit_model::plan::digest(&bytes))
+        .map_err(|_| culprit_model::error_detail::CollectionStop::InvalidPage.error())
 }

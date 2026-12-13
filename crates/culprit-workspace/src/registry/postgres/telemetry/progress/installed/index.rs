@@ -1,7 +1,10 @@
 use super::*;
 use super::{capture_from, test_support::*};
-use culprit_core::telemetry::{FocusedRequestBinding, PostgresIndexWaitPhase};
+use culprit_model::identity::FocusedRequestBinding;
 use culprit_pgwire::rows::Row;
+use culprit_postgres_knowledge::maintenance_progress::PostgresIndexWaitPhase;
+use culprit_postgres_knowledge::maintenance_progress::PostgresMaintenanceWork;
+use culprit_protocol::CollectionBudget;
 use reader::decode_index as decode;
 
 fn waiting(command: &str, phase: &str, pid: Option<&str>, changes: &[(&str, Option<&str>)]) -> Row {

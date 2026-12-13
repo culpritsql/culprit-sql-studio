@@ -1,14 +1,15 @@
 use super::*;
 use culprit_auth::{BearerTokenProvider, CredentialResolver, DatabaseTokenProvider, PasswordCredential};
-use culprit_core::evidence::test_support;
-use culprit_core::evidence::test_support::InstanceResourceCase;
-use culprit_core::evidence::test_support::ReadOnlyFixture;
-use culprit_core::telemetry::CollectionStop;
+use culprit_model::error::Result;
+
+use crate::capture_fixtures::ReadOnlyFixture;
+use crate::capture_fixtures::instance_resources::InstanceResourceCase;
 use culprit_evidence::analytical::ProjectionCatalog;
 use culprit_evidence::analytical::read_store::AnalyticalReadPage;
 use culprit_evidence::analytical::read_store::AnalyticalReadStore;
 use culprit_evidence::delivery::object_store::transport::ObjectReadTransport;
 use culprit_evidence::delivery::recovery::RangeProof;
+use culprit_model::error_detail::CollectionStop;
 use culprit_model::error_detail::DeliveryProblem;
 use culprit_warehouse::recovery_config::{RecoveryConfig, RecoveryOptions};
 use std::{
@@ -21,7 +22,7 @@ use std::{
 struct NoToken;
 #[async_trait::async_trait]
 impl BearerTokenProvider for NoToken {
-    async fn bearer_token(&self, _: &str) -> Result<culprit_core::Secret> {
+    async fn bearer_token(&self, _: &str) -> Result<culprit_model::Secret> {
         panic!("the fake read stores never acquire a token")
     }
 }
@@ -79,7 +80,7 @@ fn configured_read_service(
     let credentials = Arc::new(Credentials::default());
     let runtime = EvidenceRuntime::empty(
         std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
-        culprit_core::warehouse_projection::replay::BuiltinWarehouseReplay::default(),
+        culprit_workspace::evidence::BuiltinWarehouseReplay::default(),
     )
     .with_credentials(credentials.clone())
     .with_recovery_provider(Arc::new(Recovery(fixture.transport())))
@@ -107,7 +108,8 @@ fn configured_read_service(
 
 #[tokio::test]
 async fn independent_read_runtime_uses_named_credentials_without_a_collector_or_source_factory() {
-    let (source, rows) = test_support::instance_resource_evidence(InstanceResourceCase::Exact);
+    let (source, rows) =
+        crate::capture_fixtures::instance_resources::instance_resource_evidence(InstanceResourceCase::Exact);
     let fixture = ReadOnlyFixture::capture(source.clone(), rows).await;
     let (service, credentials) = configured_read_service(&fixture, fixture.store.clone());
     assert_eq!(*credentials.0.lock().unwrap(), ["archive-identity", "warehouse-identity"]);
@@ -174,7 +176,7 @@ impl AnalyticalReadStore for CancelFinalRows {
     }
     fn logical_values(
         &self,
-        stream: culprit_core::telemetry::TelemetryStream,
+        stream: culprit_protocol::TelemetryStream,
         row: &[serde_json::Value],
     ) -> Result<serde_json::Map<String, serde_json::Value>> {
         self.inner.logical_values(stream, row)
@@ -209,8 +211,9 @@ impl AnalyticalReadStore for CancelFinalRows {
         self.inner.publication_rows(range, byte_limit).await
     }
 }
-async fn cancel_completed_rows(fail_after_response: bool) -> culprit_core::Error {
-    let (source, rows) = test_support::instance_resource_evidence(InstanceResourceCase::Exact);
+async fn cancel_completed_rows(fail_after_response: bool) -> culprit_model::error::Error {
+    let (source, rows) =
+        crate::capture_fixtures::instance_resources::instance_resource_evidence(InstanceResourceCase::Exact);
     let fixture = ReadOnlyFixture::capture(source, rows).await;
     let batch = fixture
         .manifest

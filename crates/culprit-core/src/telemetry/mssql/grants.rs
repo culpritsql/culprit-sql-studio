@@ -1,24 +1,26 @@
 //! SQL Server's retained statement-cache counters. Entry identity does not establish continuity after eviction.
+#[cfg(test)]
+export_bindings!(StatementGrantSnapshot,);
+
 use super::{CollectionDescription, Result, SnapshotDataset};
-use crate::telemetry::MssqlDataset;
 use crate::telemetry::valid_key;
-use crate::telemetry::{SourceObservation, StateSnapshotDescription, digest};
+use crate::telemetry::{SourceObservation, StateSnapshotDescription};
 use culprit_model::CaptureIdentity;
+use culprit_model::plan::digest;
+use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::{CollectionStop, SourcePartition, canonical_time};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 impl crate::StatementGrantReference {
     /// The native SQL Server cache owns these handle and generation fields.
-    pub(crate) const ENGINE: crate::EngineId = crate::engine_ids::MSSQL;
+    pub(crate) const ENGINE: culprit_model::EngineId = culprit_portable_roster::engine_ids::MSSQL;
 }
 
-pub use culprit_mssql::plan_cache::grants::StatementGrantStatistics;
+use culprit_mssql::plan_cache::grants::StatementGrantStatistics;
 
 /// Independent original reads are retained separately, including source coverage and native observation bounds.
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, culprit_model::EngineOwners)]
 pub struct StatementGrantSnapshot {
     /// Caller-owned read identity, distinct from native member/epoch authority. Archive reads use their capture ID.
     pub capture: CaptureIdentity,
@@ -42,9 +44,10 @@ impl StatementGrantSnapshot {
     /// Exact read reference. Display language and changing metric values do not determine this key.
     pub fn key(&self) -> Result<String> {
         if !self.valid_description() {
-            return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
+            return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
         }
-        let snapshot = self.snapshot().ok_or_else(|| crate::locate_error!(CollectionStop::InvalidPage.error()))?;
+        let snapshot =
+            self.snapshot().ok_or_else(|| culprit_model::locate_error!(CollectionStop::InvalidPage.error()))?;
         let from = canonical_time(&snapshot.observed_from)?;
         let until = canonical_time(&snapshot.observed_until)?;
         self.digest_key(&(
@@ -61,7 +64,7 @@ impl StatementGrantSnapshot {
     /// An opaque analysis namespace. Unknown members are isolated to this read; this ID itself grants no authority.
     pub fn scope_key(&self) -> Result<String> {
         if !self.valid_description() {
-            return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
+            return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
         }
         if !self.description.is_partition_qualified() {
             return self.key();
@@ -71,7 +74,7 @@ impl StatementGrantSnapshot {
 
     pub fn entry_key(&self, row: &StatementGrantStatistics) -> Result<String> {
         if !row.is_valid() {
-            return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
+            return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
         }
         self.digest_key(&(self.scope_key()?, row.context.database_id, row.context.identity.key()?))
     }
@@ -102,7 +105,7 @@ impl StatementGrantSnapshot {
     fn digest_key(&self, value: &impl Serialize) -> Result<String> {
         serde_json::to_vec(value)
             .map(|bytes| digest(&bytes))
-            .map_err(|_| crate::locate_error!(CollectionStop::InvalidPage.error()))
+            .map_err(|_| culprit_model::locate_error!(CollectionStop::InvalidPage.error()))
     }
 }
 

@@ -2,8 +2,8 @@
 use super::super::{CapturedState, EvidenceCapture, Result, SnapshotDataset, StatementGrantSnapshot, invalid};
 use crate::collected_resource_analysis::CollectedStatementGrantAnalysis;
 use crate::retained_synthesis::remap_integrity;
-use crate::telemetry::MssqlDataset;
 use culprit_model::locate_error;
+use culprit_mssql_portable::capture::MssqlDataset;
 
 pub fn statement_grants(capture: &EvidenceCapture) -> Result<CollectedStatementGrantAnalysis> {
     let input = CapturedState::new(capture, SnapshotDataset::Mssql(MssqlDataset::StatementGrants))?;
@@ -32,7 +32,7 @@ pub fn statement_grants(capture: &EvidenceCapture) -> Result<CollectedStatementG
         culprit_core::analysis::statement_grants::explain_read(&[snapshot], &[source], capture.is_read_complete())
             .map_err(|cause| remap_integrity(&cause, |error| locate_error!(error)))?;
     Ok(CollectedStatementGrantAnalysis {
-        context: crate::retained_synthesis::collected_context::from_capture(capture),
+        context: culprit_evidence::original_projection::context::from_capture(capture),
         report,
     })
 }

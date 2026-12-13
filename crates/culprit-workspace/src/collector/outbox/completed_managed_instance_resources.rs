@@ -1,11 +1,14 @@
 //! The existing canonical worker authenticates one selected `TelemetryStream::ResourceSamples` capture and its saved connection.
+
 use super::{
     OutboxDelivery,
     completed_capture::{CaptureLookup, CaptureRoute, CompletedCapture, CompletedCaptureBudget, CompletedCaptureRead},
 };
 use culprit_core::telemetry::*;
+use culprit_model::error_detail::DeliveryProblem;
 use culprit_model::locate_error;
 use culprit_model::{Result, limits::OperationHandle};
+use culprit_protocol::collector_fleet::DiagnosticAttemptReceipt;
 use culprit_read::cancellation::CollectionCancellation;
 #[derive(Debug)]
 pub struct CompletedResourceSamples {
@@ -24,14 +27,7 @@ impl CompletedResourceSamples {
     pub fn bytes_read(&self) -> u64 {
         self.completed.bytes_read
     }
-    fn into_samples(
-        self,
-    ) -> Result<(
-        CollectionDescription,
-        DiagnosticCaptureRef,
-        Vec<CapturedSnapshotPosition>,
-        Vec<MssqlManagedInstanceResourceSample>,
-    )> {
+    pub fn into_managed_instance_read(self) -> Result<CapturedManagedInstanceResourceRead> {
         if self.completed.records.len() != self.completed.row_ordinals.len() {
             return Err(locate_error!(DeliveryProblem::Integrity.error()));
         }
@@ -51,11 +47,13 @@ impl CompletedResourceSamples {
                 _ => Err(locate_error!(DeliveryProblem::UnsupportedSchema.error())),
             })
             .collect::<Result<Vec<_>>>()?;
-        Ok((self.completed.source, self.completed.capture, positions, observations))
-    }
-    pub fn into_managed_instance_read(self) -> Result<CapturedManagedInstanceResourceRead> {
-        let (source, capture, positions, observations) = self.into_samples()?;
-        CapturedManagedInstanceResourceRead::captured(source, capture, positions, observations, true)
+        CapturedManagedInstanceResourceRead::captured(
+            self.completed.source,
+            self.completed.capture,
+            positions,
+            observations,
+            true,
+        )
     }
 }
 impl OutboxDelivery {

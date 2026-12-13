@@ -1,0 +1,363 @@
+[
+  {
+    "target": {
+      "scope": "database",
+      "identity": {
+        "engine": "postgres",
+        "database": "db",
+        "location": {
+          "kind": "server",
+          "host": "fixture.invalid",
+          "port": 5432,
+          "instance": null
+        },
+        "incarnation": null
+      }
+    },
+    "partition": {
+      "kind": "instance-local",
+      "member": {
+        "engine": "postgres",
+        "kind": "instance",
+        "namespace": {
+          "id": "private-blocking-native-lineage",
+          "qualifiers": {}
+        },
+        "native": {
+          "id": "private-blocking-native-member",
+          "qualifiers": {}
+        }
+      },
+      "epoch": "private-blocking-native-process"
+    },
+    "source": "postgres-blocking",
+    "observation": {
+      "kind": "activity",
+      "data": {
+        "snapshot": {
+          "epoch": "private-blocking-native-process",
+          "database_writable": true,
+          "observed_from": "2020-01-01T12:00:01Z",
+          "observed_until": "2020-01-01T12:00:02Z",
+          "at": "2020-01-01T12:00:01.1Z",
+          "scope": "database",
+          "population": "active-requests-open-transactions-and-blockers",
+          "native_rows": 2,
+          "observations": 2,
+          "coverage": {
+            "source": "postgres-blocking",
+            "state": "partial",
+            "records": 2,
+            "complete_scope": false,
+            "error_code": null,
+            "stopped": null
+          }
+        },
+        "header": {
+          "kind": "focused-blocking",
+          "data": {
+            "result": {
+              "focus": {
+                "parent": {
+                  "capture": {
+                    "observation_id": "native-observation-850000",
+                    "revision": {
+                      "outbox_id": "outbox",
+                      "owner_epoch": "1",
+                      "sequence": "850000"
+                    }
+                  },
+                  "manifest_sha256": "35c53b7986dfb2897e7e2e9cdf56c69a49d2c1bcccaea7c310d60b11b59c9397",
+                  "source_scope_id": "949e9f0b4f0f4e5e1bb4bb3c24e7cb7329c37ef010b642683d4fddd15ba9dd57",
+                  "stream": "activity-observations",
+                  "native_key": {
+                    "kind": "activity",
+                    "data": {
+                      "session": {
+                        "id": "42",
+                        "generation": "2020-01-01T11:00:42.000000Z"
+                      },
+                      "request": {
+                        "id": "statement",
+                        "generation": "2020-01-01T11:59:00Z"
+                      },
+                      "transaction": null
+                    }
+                  },
+                  "batch_id": "2367c2802432e2d1972cf91c88938e8c324ec974cac05aa5cc47d557b3752f73",
+                  "record_id": "25ea39be1f386bfd8dd01f0be4ca0c06903a75a70ab88f4d2bff1b7c0288d756",
+                  "payload_sha256": "a86cb5b43400a0e98cb1986d53206d655e7f14fcaa076f4c23d8acfcd62f14e8",
+                  "representation_version": 7,
+                  "row_ordinal": 0
+                },
+                "target": {
+                  "scope": "database",
+                  "identity": {
+                    "engine": "postgres",
+                    "database": "db",
+                    "location": {
+                      "kind": "server",
+                      "host": "fixture.invalid",
+                      "port": 5432,
+                      "instance": null
+                    },
+                    "incarnation": null
+                  }
+                },
+                "partition": {
+                  "kind": "instance-local",
+                  "member": {
+                    "engine": "postgres",
+                    "kind": "instance",
+                    "namespace": {
+                      "id": "private-blocking-native-lineage",
+                      "qualifiers": {}
+                    },
+                    "native": {
+                      "id": "private-blocking-native-member",
+                      "qualifiers": {}
+                    }
+                  },
+                  "epoch": "private-blocking-native-process"
+                },
+                "database_writable": true,
+                "source": "pg_stat_activity",
+                "epoch": "private-blocking-native-process",
+                "original_observed_at": "2020-01-01T12:00:00Z",
+                "original": {
+                  "blocking_status": "known",
+                  "waiting_on_lock": true,
+                  "key": {
+                    "session": {
+                      "id": "42",
+                      "generation": "2020-01-01T11:00:42.000000Z"
+                    },
+                    "request": {
+                      "id": "statement",
+                      "generation": "2020-01-01T11:59:00Z"
+                    },
+                    "transaction": null
+                  },
+                  "idle": false,
+                  "scope": "session-database",
+                  "state": "active",
+                  "database": "db",
+                  "command": null,
+                  "last_request_age_ms": null,
+                  "open_transactions": null,
+                  "elapsed_ms": "60000",
+                  "transaction_age_ms": null,
+                  "session_counters": {
+                    "cpu_ms": null,
+                    "logical_reads": null,
+                    "physical_reads": null,
+                    "writes": null
+                  },
+                  "request_counters": {
+                    "cpu_ms": null,
+                    "logical_reads": null,
+                    "physical_reads": null,
+                    "writes": null
+                  },
+                  "wait": {
+                    "class": null,
+                    "identified_resources": [],
+                    "native_type": "Lock: relation",
+                    "elapsed_ms": "40000",
+                    "owners": [],
+                    "resources": null
+                  },
+                  "query_hash": null,
+                  "statement_identity": {
+                    "id": "native-pg-statement-42",
+                    "qualifiers": {}
+                  },
+                  "client": null,
+                  "statement": {
+                    "state": "available",
+                    "text": "SELECT id FROM orders WHERE tenant_id=?",
+                    "sha256": "380f8be9b135bd7595c55baf9be27187fb26e08d1306700ecc9d728c84164bc5",
+                    "redaction_version": 2
+                  },
+                  "statement_maintenance": {
+                    "state": "other-statement"
+                  }
+                },
+                "statement_identity": {
+                  "id": "native-pg-statement-42",
+                  "qualifiers": {}
+                }
+              },
+              "binding": "matched",
+              "membership": "observed",
+              "request_end": "same-statement",
+              "closure": {
+                "status": "observed",
+                "max_lookups": 64,
+                "max_depth": 8,
+                "max_participants": 65
+              }
+            }
+          }
+        }
+      }
+    },
+    "continuity": "unverified"
+  },
+  [
+    {
+      "stream": "activity-observations",
+      "data": {
+        "session_context": {
+          "lifecycle": "running",
+          "login_age_ms": null,
+          "last_request_end_age_ms": null,
+          "client_library": null,
+          "client_process_id": null,
+          "native": {
+            "kind": "postgres",
+            "data": {
+              "database_oid": "42",
+              "database_name": "db",
+              "backend_type": "client backend"
+            }
+          }
+        },
+        "blocking_status": "known",
+        "waiting_on_lock": true,
+        "key": {
+          "session": {
+            "id": "42",
+            "generation": "2020-01-01T11:00:42.000000Z"
+          },
+          "request": {
+            "id": "statement",
+            "generation": "2020-01-01T11:59:00Z"
+          },
+          "transaction": null
+        },
+        "idle": false,
+        "scope": "session-database",
+        "state": "active",
+        "database": "db",
+        "command": null,
+        "last_request_age_ms": null,
+        "open_transactions": null,
+        "elapsed_ms": "60000",
+        "transaction_age_ms": null,
+        "session_counters": {
+          "cpu_ms": null,
+          "logical_reads": null,
+          "physical_reads": null,
+          "writes": null
+        },
+        "request_counters": {
+          "cpu_ms": null,
+          "logical_reads": null,
+          "physical_reads": null,
+          "writes": null
+        },
+        "wait": {
+          "class": null,
+          "identified_resources": [],
+          "native_type": "Lock: relation",
+          "elapsed_ms": "40000",
+          "owners": [
+            {
+              "kind": "session",
+              "id": "43",
+              "generation": "2020-01-01T11:00:43.000000Z"
+            }
+          ],
+          "resources": null
+        },
+        "query_hash": null,
+        "statement_identity": {
+          "id": "native-pg-statement-42",
+          "qualifiers": {}
+        },
+        "client": null,
+        "statement": {
+          "state": "available",
+          "text": "SELECT id FROM orders WHERE tenant_id=?",
+          "sha256": "380f8be9b135bd7595c55baf9be27187fb26e08d1306700ecc9d728c84164bc5",
+          "redaction_version": 2
+        },
+        "statement_maintenance": {
+          "state": "other-statement"
+        }
+      }
+    },
+    {
+      "stream": "activity-observations",
+      "data": {
+        "session_context": {
+          "lifecycle": "running",
+          "login_age_ms": null,
+          "last_request_end_age_ms": null,
+          "client_library": null,
+          "client_process_id": null,
+          "native": {
+            "kind": "postgres",
+            "data": {
+              "database_oid": "42",
+              "database_name": "db",
+              "backend_type": "client backend"
+            }
+          }
+        },
+        "blocking_status": "known",
+        "waiting_on_lock": false,
+        "key": {
+          "session": {
+            "id": "43",
+            "generation": "2020-01-01T11:00:43.000000Z"
+          },
+          "request": {
+            "id": "statement",
+            "generation": "2020-01-01T11:59:00Z"
+          },
+          "transaction": null
+        },
+        "idle": false,
+        "scope": "session-database",
+        "state": "active",
+        "database": "db",
+        "command": null,
+        "last_request_age_ms": null,
+        "open_transactions": null,
+        "elapsed_ms": "60000",
+        "transaction_age_ms": null,
+        "session_counters": {
+          "cpu_ms": null,
+          "logical_reads": null,
+          "physical_reads": null,
+          "writes": null
+        },
+        "request_counters": {
+          "cpu_ms": null,
+          "logical_reads": null,
+          "physical_reads": null,
+          "writes": null
+        },
+        "wait": null,
+        "query_hash": null,
+        "statement_identity": {
+          "id": "native-pg-statement-43",
+          "qualifiers": {}
+        },
+        "client": null,
+        "statement": {
+          "state": "available",
+          "text": "VACUUM …",
+          "sha256": "edf46bcae470732e4923c2d1cb91614d727ffc4c06ae89ee8ffef29833188a89",
+          "redaction_version": 2
+        },
+        "statement_maintenance": {
+          "state": "maintenance",
+          "kind": "vacuum"
+        }
+      }
+    }
+  ]
+]

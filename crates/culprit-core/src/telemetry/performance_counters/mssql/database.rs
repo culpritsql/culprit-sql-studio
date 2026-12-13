@@ -1,9 +1,9 @@
 //! Bind the closed original snapshot to SQL Server's selected database counter population.
-use crate::telemetry::{
-    CollectionDescription, MssqlDataset, NativeCounterSet, SnapshotDataset, SourceObservation, StateSnapshotDescription,
-};
+use crate::telemetry::{CollectionDescription, SnapshotDataset, SourceObservation, StateSnapshotDescription};
 use culprit_model::Result;
+use culprit_model::native_counters::NativeCounterSet;
 use culprit_mssql::resources::performance::DatabaseCounterRead;
+use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::{CollectionStop, NativeReadContext};
 
 fn database_counter_snapshot(snapshot: &StateSnapshotDescription) -> bool {
@@ -26,10 +26,10 @@ impl CollectionDescription {
                 })),
         } = &self.observation
         else {
-            return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
+            return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
         };
         if !database_counter_snapshot(snapshot) {
-            return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
+            return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
         }
         let context = NativeReadContext {
             target: self.target.clone(),

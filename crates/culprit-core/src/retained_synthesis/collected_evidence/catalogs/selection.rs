@@ -1,11 +1,12 @@
 use super::{
     CollectionDescription, OriginalProjection, Result, RetainedAccess, SnapshotCaptureHeader, SnapshotDataset,
-    SourceObservation, SourcePartition, StateSnapshotDescription,
+    SourceObservation, StateSnapshotDescription,
 };
-use crate::DerivedContextIssue as Issue;
 use crate::evidence::NativeProjection;
 use crate::retained_synthesis::collected_evidence::{invalid, validation};
+use culprit_model::derived_diagnosis::DerivedContextIssue as Issue;
 use culprit_model::locate_error;
+use culprit_protocol::SourcePartition;
 use culprit_protocol::{CatalogCandidate, CatalogHeads};
 
 pub fn dataset(original: &dyn OriginalProjection<NativeProjection>) -> Option<SnapshotDataset> {

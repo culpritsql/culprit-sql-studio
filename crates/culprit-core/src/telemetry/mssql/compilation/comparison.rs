@@ -1,17 +1,20 @@
 //! Build the native compact baseline from the host snapshot or authenticated originals.
-use super::{CompilationBaseline, CompilationCounterPoint, MAX_QUERY_COMPILATION_OBSERVATIONS, NativeReadContext};
-use crate::Result;
+use super::NativeReadContext;
+use culprit_model::error::Result;
+use culprit_mssql::query_store::compilation::baseline::{
+    CompilationBaseline, CompilationCounterPoint, MAX_QUERY_COMPILATION_OBSERVATIONS,
+};
 use culprit_protocol::CollectionStop;
 
 pub fn compilation_counter_point(row: &crate::Observation) -> Result<CompilationCounterPoint> {
     if !row.is_valid() {
-        return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
+        return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
     }
     let crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
         crate::facts::MssqlFact::MssqlQueryCompilation(native),
     )) = &row.body
     else {
-        return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
+        return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
     };
     Ok(CompilationCounterPoint::from_compilation(&row.key, native))
 }
@@ -19,12 +22,12 @@ pub fn compilation_counter_point(row: &crate::Observation) -> Result<Compilation
 pub fn compilation_baseline_from_observations(
     source: &str,
     context: Option<NativeReadContext>,
-    source_state: Option<crate::SourceState>,
+    source_state: Option<culprit_model::coverage::SourceState>,
     observations: &[&crate::Observation],
-    reference: Option<crate::ScanReference>,
+    reference: Option<culprit_model::identity::ScanReference>,
 ) -> Result<CompilationBaseline> {
     if observations.len() > MAX_QUERY_COMPILATION_OBSERVATIONS || observations.iter().any(|row| row.source != source) {
-        return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
+        return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
     }
     CompilationBaseline::from_points(
         source,
@@ -45,7 +48,7 @@ pub fn compilation_baseline_from_snapshot(snapshot: &crate::SnapshotDraft) -> Op
         captured.context.clone(),
         source.map(|source| source.state),
         &rows,
-        Some(crate::ScanReference::from(snapshot)),
+        Some(culprit_model::identity::ScanReference::from(snapshot)),
     )
     .ok()
 }

@@ -1,6 +1,8 @@
 use super::*;
-use culprit_core::evidence::test_support::IndexConfigurationCase;
-use culprit_core::evidence::test_support::index_configuration_evidence;
+use crate::capture_fixtures::index_configuration::IndexConfigurationCase;
+use crate::capture_fixtures::index_configuration::index_configuration_evidence;
+use culprit_model::coverage::SourceState;
+use culprit_protocol::SourceShutdown;
 
 #[tokio::test]
 async fn original_catalog_configuration_survives_scan_shutdown_and_saved_reanalysis_without_recovery() {
@@ -55,7 +57,7 @@ async fn original_catalog_configuration_survives_scan_shutdown_and_saved_reanaly
         let expected = serde_json::to_value(result.requested.sections.index_configuration().unwrap()).unwrap();
         let id = result.requested.snapshot.id.clone();
         drop(captured);
-        let replay = workspace.report_at("shop", &id).unwrap();
+        let replay = workspace.reports().at("shop", &id).unwrap();
         assert_eq!(serde_json::to_value(replay.sections.index_configuration().unwrap()).unwrap(), expected);
         assert_eq!(
             *culprit_workspace::reports::displayed_detail(
@@ -95,7 +97,7 @@ async fn sharing_withdraws_each_original_catalog_proof_while_scan_configuration_
     .await
     .unwrap();
     let roster = workspace.roster();
-    let owner = roster.require(&culprit_core::engine_ids::MSSQL).unwrap();
+    let owner = roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap();
     let snapshot = culprit_core::redact::redact_snapshot_in(
         &culprit_core::ResolvedSnapshot::open(&report.snapshot, roster, owner).unwrap(),
     )
@@ -155,6 +157,6 @@ async fn unconfirmed_scan_and_cancelled_original_never_attach_catalog_configurat
         .await;
         assert!(result.is_err(), "{cause}");
         assert_eq!(state.active.load(Ordering::SeqCst), 0);
-        assert!(workspace.report_history("shop").unwrap().is_empty());
+        assert!(workspace.reports().history("shop").unwrap().is_empty());
     }
 }

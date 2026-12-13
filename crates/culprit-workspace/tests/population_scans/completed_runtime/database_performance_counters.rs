@@ -1,11 +1,20 @@
 //! Original database counter populations attach after the one native scan owner settles; no counter query is added.
+
 use super::*;
-use culprit_core::engine_ids;
-use culprit_core::evidence::test_support::DatabasePerformanceCounterCase as Case;
-use culprit_core::evidence::test_support::PerformanceCounterCase;
-use culprit_core::evidence::test_support::database_performance_counter_evidence;
-use culprit_core::evidence::test_support::performance_counter_evidence;
-use culprit_core::{PerformanceCounterPopulation as Population, PerformanceCounterReport, Report};
+use crate::capture_fixtures::performance_counters::PerformanceCounterCase;
+use crate::capture_fixtures::performance_counters::database::DatabasePerformanceCounterCase as Case;
+use crate::capture_fixtures::performance_counters::database::database_performance_counter_evidence;
+use crate::capture_fixtures::performance_counters::performance_counter_evidence;
+use culprit_core::{PerformanceCounterReport, Report};
+use culprit_model::{
+    coverage::SourceState,
+    error_detail::{CollectionStop, DeliveryProblem},
+    identity::{DatabaseIdentity, DatabaseLocation},
+    plan::digest,
+};
+use culprit_mssql_portable::reports::performance::PerformanceCounterPopulation as Population;
+use culprit_portable_roster::engine_ids;
+use culprit_protocol::{CollectionTarget, SourcePartition, SourceShutdown};
 
 fn with_shared_counters() -> PopulationSnapshots {
     let mut batch = snapshots();
@@ -23,8 +32,8 @@ fn with_shared_counters() -> PopulationSnapshots {
         .collect();
     batch.requested.pressure.get_or_insert_with(Default::default).native.resource_counters = Some(sets);
     batch.requested.sources.retain(|source| source.source != culprit_core::source_id::PERFORMANCE_COUNTERS);
-    batch.requested.sources.push(culprit_core::SourceOutcome {
-        source: culprit_core::coverage::SourceId::parse(culprit_core::source_id::PERFORMANCE_COUNTERS)
+    batch.requested.sources.push(culprit_model::coverage::SourceOutcome {
+        source: culprit_model::SourceId::parse(culprit_core::source_id::PERFORMANCE_COUNTERS)
             .expect("a valid source identifier"),
         state: SourceState::Collected,
         reason: None,
@@ -61,7 +70,7 @@ fn assert_original(report: &Report, source: &CollectionDescription) {
     assert_eq!(context.database_writable, Some(true));
     assert!(source.target.database().unwrap().incarnation.is_none(), "no global namespace is invented");
     assert_ne!(context.observed_from, report.snapshot.taken_at);
-    assert!(selected(report).limitations.contains(&culprit_core::t!("view.performance_counters.limit.historical")));
+    assert!(selected(report).limitations.contains(&culprit_model::t!("view.performance_counters.limit.historical")));
     assert_eq!(
         culprit_core::facts::mssql::database_performance_counters(
             report.evidence.as_ref().unwrap().collected.as_ref().unwrap()
@@ -87,7 +96,7 @@ async fn scoped_counter_populations_attach_once_after_shutdown_and_replay_after_
                                 culprit_core::local_capture_analysis::MssqlCaptureAnalysis::PerformanceCounters,
                             ),
                             culprit_core::telemetry::SnapshotDataset::Mssql(
-                                culprit_core::telemetry::MssqlDataset::DatabasePerformanceCounters,
+                                culprit_mssql_portable::capture::MssqlDataset::DatabasePerformanceCounters,
                             ),
                         ),
                         ..captured.input(&captured.outbox.delivery(), &CollectionCancellation::default())
@@ -132,7 +141,7 @@ async fn scoped_counter_populations_attach_once_after_shutdown_and_replay_after_
         let id = reports.requested.snapshot.id.clone();
         let expected = serde_json::to_value(reports.requested.sections.performance_counters().unwrap()).unwrap();
         drop(captured);
-        let restored = workspace.report_at("shop", &id).unwrap();
+        let restored = workspace.reports().at("shop", &id).unwrap();
         assert_original(&restored, &source);
         assert_eq!(
             serde_json::to_value(restored.sections.performance_counters().unwrap_or_default()).unwrap(),
@@ -203,10 +212,8 @@ async fn wrong_saved_connection_or_shared_counter_dataset_refuses_before_the_nat
         let captured = Captured::from_source("shop", source, rows).await;
         let (_home, workspace, state) = captured.workspace(with_shared_counters(), SourceShutdown::Quiescent);
         workspace
-            .add_connection_in(crate::observed::fixture_reader(
-                "foreign-connection",
-                &captured.source().target.engine(),
-            ))
+            .connections()
+            .add(crate::observed::fixture_reader("foreign-connection", &captured.source().target.engine()))
             .unwrap();
         let analysis = captured.read(ScanAttachment::DATABASE_PERFORMANCE_COUNTERS).await;
         let result = attach(
@@ -218,7 +225,7 @@ async fn wrong_saved_connection_or_shared_counter_dataset_refuses_before_the_nat
         .await;
         assert!(result.is_err(), "{wrong}");
         assert_eq!(state.factories.load(Ordering::SeqCst), 0);
-        assert!(workspace.report_history("shop").unwrap().is_empty());
+        assert!(workspace.reports().history("shop").unwrap().is_empty());
     }
 }
 
@@ -232,7 +239,7 @@ async fn conflict_or_unconfirmed_scan_shutdown_cannot_publish_a_counter_attachme
             culprit_core::facts::mssql::set_database_performance_counters(
                 &mut batch.requested,
                 Some(RecordedPerformanceCounters::Unavailable {
-                    reason: culprit_core::message!("view.performance_counters.invalid"),
+                    reason: culprit_model::message!("view.performance_counters.invalid"),
                 }),
             );
         }
@@ -242,13 +249,13 @@ async fn conflict_or_unconfirmed_scan_shutdown_cannot_publish_a_counter_attachme
         let error =
             attach(&workspace, "shop", ScanAttachment::DATABASE_PERFORMANCE_COUNTERS, analysis).await.unwrap_err();
         if conflict {
-            assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Conflict)));
+            assert_eq!(error.detail, Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Conflict)));
         } else {
             assert_eq!(CollectionStop::from_error(&error), CollectionStop::CancellationUnconfirmed);
         }
         assert_eq!(state.active.load(Ordering::SeqCst), 0);
         assert!(state.analyzed.lock().unwrap().is_empty());
-        assert!(workspace.report_history("shop").unwrap().is_empty());
+        assert!(workspace.reports().history("shop").unwrap().is_empty());
     }
 }
 
@@ -324,7 +331,7 @@ async fn cancelled_local_verification_or_foreign_capture_receipt_cannot_open_the
                                 culprit_core::local_capture_analysis::MssqlCaptureAnalysis::PerformanceCounters,
                             ),
                             culprit_core::telemetry::SnapshotDataset::Mssql(
-                                culprit_core::telemetry::MssqlDataset::DatabasePerformanceCounters,
+                                culprit_mssql_portable::capture::MssqlDataset::DatabasePerformanceCounters,
                             ),
                         ),
                         attempt: &attempt,
@@ -338,14 +345,14 @@ async fn cancelled_local_verification_or_foreign_capture_receipt_cannot_open_the
         .await;
         assert!(result.is_err(), "{cause}");
         assert_eq!(state.factories.load(Ordering::SeqCst), 0);
-        assert!(workspace.report_history("shop").unwrap().is_empty());
+        assert!(workspace.reports().history("shop").unwrap().is_empty());
     }
 }
 
 #[tokio::test]
 async fn saved_common_inputs_replay_independently_of_selected_database_counters_and_withdraw_on_sharing() {
-    use culprit_core::evidence::test_support::CommonPerformanceCounterCase;
-    use culprit_core::evidence::test_support::common_performance_counter_evidence;
+    use crate::capture_fixtures::performance_counters::common::CommonPerformanceCounterCase;
+    use crate::capture_fixtures::performance_counters::common::common_performance_counter_evidence;
     let (source, rows) = database_performance_counter_evidence(Case::Exact);
     let captured = Captured::from_source("shop", source, rows).await;
     let mut batch = with_shared_counters();
@@ -381,7 +388,7 @@ async fn saved_common_inputs_replay_independently_of_selected_database_counters_
     let expected = serde_json::to_value(report.sections.performance_counters().unwrap_or_default()).unwrap();
     let id = report.snapshot.id.clone();
     drop(captured);
-    let restored = workspace.report_at("shop", &id).unwrap();
+    let restored = workspace.reports().at("shop", &id).unwrap();
     assert_eq!(serde_json::to_value(restored.sections.performance_counters().unwrap_or_default()).unwrap(), expected);
     assert_eq!(state.factories.load(Ordering::SeqCst), 1, "offline replay does not open a provider");
     let roster = workspace.roster();

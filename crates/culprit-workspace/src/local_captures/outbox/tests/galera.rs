@@ -1,6 +1,7 @@
 use super::*;
-use culprit_core::evidence::test_support::GaleraCase;
-use culprit_core::evidence::test_support::galera_evidence;
+use crate::capture_fixtures::galera::GaleraCase;
+use crate::capture_fixtures::galera::galera_evidence;
+use culprit_model::{error::Result, limits::OperationGuard};
 async fn analyze(
     reader: &OutboxCaptureReader,
     connection: &str,

@@ -1,9 +1,19 @@
-use super::{
-    CollectionDescription, CollectionStop, DefinitionPayload, NativeQueryIdentity, NativeQueryIdentityExt,
-    PayloadUnavailable, QueryDefinition, StatementOrigin,
+use super::{CollectionDescription, CollectionStop, NativeQueryIdentityExt, QueryDefinition};
+use crate::telemetry::*;
+use culprit_model::EngineId;
+use culprit_model::identity::DatabaseIdentity;
+use culprit_model::{
+    CaptureIdentity,
+    coverage::StateSourceCoverage,
+    identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
+    time::{SourceContinuity, TelemetryInterval},
 };
-use crate::EngineId;
-use crate::{DatabaseIdentity, telemetry::*};
+use culprit_model::{
+    identity::NativeQueryIdentity,
+    plan::{DefinitionPayload, PayloadUnavailable},
+    workload::StatementOrigin,
+};
+use culprit_protocol::{CollectionTarget, QueryHistoryDescription, QueryHistoryPopulationBinding, SourcePartition};
 
 const NATIVE_SOURCE: &str = "native-statements";
 
@@ -92,13 +102,13 @@ fn retained(row: &TelemetryRecord) -> &QueryDefinition {
 #[test]
 fn top_level_and_nested_valid_definitions_keep_their_own_original_ids_and_payload_availability() {
     let roster = culprit_portable_roster::builtin_roster();
-    for engine in [crate::engine_ids::POSTGRES, crate::engine_ids::MYSQL] {
+    for engine in [culprit_portable_roster::engine_ids::POSTGRES, culprit_portable_roster::engine_ids::MYSQL] {
         for nested in [false, true] {
             for complete in [false, true] {
                 let source = source(engine.clone(), nested, complete);
                 assert!(source.partition_is_consistent());
                 for sql in [
-                    crate::telemetry::DefinitionPayload::sql_with_grammar(
+                    culprit_model::plan::DefinitionPayload::sql_with_grammar(
                         "SELECT value FROM items WHERE id = 9264",
                         crate::test_support::engine(&roster, &engine).grammar(),
                     ),
@@ -138,13 +148,13 @@ fn copied_inner_ids_and_foreign_sources_fail_even_with_a_fresh_valid_wrapper_has
     let roster = culprit_portable_roster::builtin_roster();
     for nested in [false, true] {
         for fault in ["source", "database", "member", "epoch", "identity", "copied-id"] {
-            let original = source(crate::engine_ids::POSTGRES, nested, true);
+            let original = source(culprit_portable_roster::engine_ids::POSTGRES, nested, true);
             let mut selected = original.clone();
             let mut definition = definition(
                 &original,
-                crate::telemetry::DefinitionPayload::sql_with_grammar(
+                culprit_model::plan::DefinitionPayload::sql_with_grammar(
                     "SELECT 1",
-                    crate::test_support::engine(&roster, &crate::engine_ids::POSTGRES).grammar(),
+                    crate::test_support::engine(&roster, &culprit_portable_roster::engine_ids::POSTGRES).grammar(),
                 ),
             );
             match fault {
@@ -192,7 +202,7 @@ fn missing_owner_in_partial_sources_cannot_be_repaired_by_a_known_definition_or_
     let roster = culprit_portable_roster::builtin_roster();
     for nested in [false, true] {
         for missing in ["member", "epoch"] {
-            let original = source(crate::engine_ids::POSTGRES, nested, false);
+            let original = source(culprit_portable_roster::engine_ids::POSTGRES, nested, false);
             let definition =
                 definition(&original, DefinitionPayload::Unavailable { reason: PayloadUnavailable::Missing });
             let mut changed = original.clone();

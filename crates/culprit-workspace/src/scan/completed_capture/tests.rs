@@ -1,6 +1,14 @@
 use super::*;
 use crate::collector::outbox::Outbox;
-use culprit_core::{ErrorDetail, telemetry::*};
+use culprit_core::telemetry::*;
+use culprit_model::error::ErrorDetail;
+use culprit_model::{
+    CaptureIdentity, CaptureRevision,
+    error_detail::{CollectionStop, DeliveryProblem},
+    snapshot_options::SnapshotOptions,
+};
+use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_protocol::collector_fleet::DiagnosticAttemptReceipt;
 use std::time::Duration;
 
 fn attempt(id: &str, digest: &str) -> DiagnosticAttemptReceipt {
@@ -29,7 +37,7 @@ fn input<'a>(
             culprit_core::LocalCaptureAnalysisKind::Mssql(
                 culprit_core::local_capture_analysis::MssqlCaptureAnalysis::InstanceResources,
             ),
-            culprit_core::telemetry::SnapshotDataset::Mssql(culprit_core::telemetry::MssqlDataset::ProcessCpu),
+            culprit_core::telemetry::SnapshotDataset::Mssql(culprit_mssql_portable::capture::MssqlDataset::ProcessCpu),
         ),
         budget: CompletedCaptureBudget::default(),
     }

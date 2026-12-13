@@ -11,7 +11,7 @@ use culprit_protocol::{CollectionSubject, SourcePartition};
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "kind", content = "data", rename_all = "kebab-case", deny_unknown_fields)]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub enum RecipeCostScope {
     Activity(DiagnosticScope),
     RecordedExecution(DiagnosticScope),
@@ -43,7 +43,7 @@ impl RecipeCostScope {
 
     pub fn key(&self) -> Result<String> {
         if !self.is_valid() {
-            return Err(crate::locate_error!(invalid()));
+            return Err(culprit_model::locate_error!(invalid()));
         }
         hash(&("recipe-cost-scope-v1", self))
     }

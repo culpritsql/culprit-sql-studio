@@ -1,19 +1,26 @@
 //! Actual canonical replay reaches the same typed report and Gold role adapter, without a provider.
+
 use super::*;
 use crate::collected_evidence::RetainedEvidenceFixture as Fixture;
-use culprit_core::blocking::{MetadataQueueIssue, MetadataQueueStatus};
-use culprit_core::evidence::test_support;
-use culprit_core::evidence::test_support::MetadataQueueCase;
+use culprit_model::blocking::{MetadataQueueIssue, MetadataQueueStatus};
+use culprit_model::{
+    CaptureIdentity,
+    derived_diagnosis::{DerivedAttributionStatus, DerivedCausalRoleKind},
+    plan::DefinitionPayload,
+};
+use culprit_protocol::{ActivityWaitOwner, TelemetryStream};
+
+use crate::capture_fixtures::metadata_queue::MetadataQueueCase;
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 
 #[tokio::test]
 async fn canonical_pending_gate_and_granted_holder_have_distinct_roles_sql_callers_and_original_refs() {
     for case in [MetadataQueueCase::Observed, MetadataQueueCase::MissingSql, MetadataQueueCase::IdleHolder] {
-        let (source, records) = test_support::metadata_queue_evidence(case);
+        let (source, records) = crate::capture_fixtures::metadata_queue::metadata_queue_evidence(case);
         let fixture = Fixture::new(source.clone(), records.clone()).await;
         let opened = fixture.recovery_object_reads();
         let capture = fixture.read_families(&[EvidenceFamily::ActivityObservations]).await;
-        test_support::assert_blocking_capture(&capture, &source, &records);
+        crate::capture_fixtures::blocking::assert_blocking_capture(&capture, &source, &records);
         let original = capture.verified_original().unwrap();
         let report = crate::collected_resources::blocking_in(&capture, &culprit_portable_roster::builtin_roster())
             .unwrap()
@@ -25,7 +32,7 @@ async fn canonical_pending_gate_and_granted_holder_have_distinct_roles_sql_calle
         assert_eq!(proof.affected[0].actor.session.id, "42");
         assert_eq!(proof.holders[0].granted_modes, ["AccessShareLock"]);
         assert_eq!(proof.requested_mode, "AccessExclusiveLock");
-        let explanation = explanations::blocking(&original).unwrap();
+        let explanation = explanations::blocking_in(&original, crate::fixture_admission::fixture_roster()).unwrap();
         assert_eq!(explanation.attribution_status(), DerivedAttributionStatus::Established);
         assert_eq!(explanation.culprits.len(), 2, "no duplicate generic gate owner");
         let gate = explanation
@@ -56,10 +63,13 @@ async fn canonical_pending_gate_and_granted_holder_have_distinct_roles_sql_calle
         assert_eq!(explanation.candidates.iter().any(|query|matches!(&query.identity,Some(DerivedQueryIdentity::Activity{actor,..}) if actor.session.id=="44")),case!=MetadataQueueCase::IdleHolder);
         assert!(explanation.candidates.iter().all(|query| query.causal_role.is_none()));
         assert_eq!(
-            explanation.victim_summary.as_deref(),
+            explanation.victim_summary.as_ref().map(|message| message.render()).as_deref(),
             Some(report.metadata_queue.explanations[0].victim_summary.as_str())
         );
-        assert_eq!(explanation.mechanism.as_deref(), Some(report.metadata_queue.explanations[0].mechanism.as_str()));
+        assert_eq!(
+            explanation.mechanism.as_ref().map(|message| message.render()).as_deref(),
+            Some(report.metadata_queue.explanations[0].mechanism.as_str())
+        );
         let victim = queries::from_record(&original, 0).unwrap().unwrap();
         assert!(victim.causal_role.is_none());
         assert!(!explanation.culprits.iter().any(|query| query.identity == victim.identity));
@@ -84,7 +94,7 @@ async fn labels_modes_parallel_groups_native_prefixes_and_reused_actors_cannot_m
         PreparedOwner,
         NoNativeDetails,
     ] {
-        let (source, records) = test_support::metadata_queue_evidence(case);
+        let (source, records) = crate::capture_fixtures::metadata_queue::metadata_queue_evidence(case);
         let fixture = Fixture::new(source, records).await;
         let capture = fixture.read_families(&[EvidenceFamily::ActivityObservations]).await;
         let report = crate::collected_resources::blocking_in(&capture, &culprit_portable_roster::builtin_roster())
@@ -94,7 +104,7 @@ async fn labels_modes_parallel_groups_native_prefixes_and_reused_actors_cannot_m
         assert!(report.metadata_queue.evidence.cascades.is_empty(), "{case:?}");
         assert!(!report.metadata_queue.evidence.issues.is_empty(), "{case:?}");
         let original = capture.verified_original().unwrap();
-        let explanation = explanations::blocking(&original).unwrap();
+        let explanation = explanations::blocking_in(&original, crate::fixture_admission::fixture_roster()).unwrap();
         assert!(explanation.victim_summary.is_none(), "{case:?}");
         assert!(
             explanation.culprits.iter().all(|query| query
@@ -108,7 +118,8 @@ async fn labels_modes_parallel_groups_native_prefixes_and_reused_actors_cannot_m
 }
 #[tokio::test]
 async fn missing_canonical_rows_keep_partial_queue_evidence_and_causal_sql_cannot_borrow_a_holder_or_victim_identity() {
-    let (source, records) = test_support::metadata_queue_evidence(MetadataQueueCase::Observed);
+    let (source, records) =
+        crate::capture_fixtures::metadata_queue::metadata_queue_evidence(MetadataQueueCase::Observed);
     let fixture = Fixture::new(source, records).await;
     fixture.remove_first_row(TelemetryStream::ActivityObservations);
     let capture = fixture.read_families(&[EvidenceFamily::ActivityObservations]).await;
@@ -118,11 +129,12 @@ async fn missing_canonical_rows_keep_partial_queue_evidence_and_causal_sql_canno
     assert!(report.metadata_queue.evidence.cascades.is_empty());
     assert!(report.metadata_queue.evidence.issues.contains(&MetadataQueueIssue::IncompleteRead));
 
-    let (source, records) = test_support::metadata_queue_evidence(MetadataQueueCase::Observed);
+    let (source, records) =
+        crate::capture_fixtures::metadata_queue::metadata_queue_evidence(MetadataQueueCase::Observed);
     let fixture = Fixture::new(source, records).await;
     let capture = fixture.read_families(&[EvidenceFamily::ActivityObservations]).await;
     let original = capture.verified_original().unwrap();
-    let actors = explanations::blocking(&original).unwrap();
+    let actors = explanations::blocking_in(&original, crate::fixture_admission::fixture_roster()).unwrap();
     let mut holder = actors
         .culprits
         .iter()
@@ -133,7 +145,7 @@ async fn missing_canonical_rows_keep_partial_queue_evidence_and_causal_sql_canno
         .clone();
     holder.sql = DefinitionPayload::sql_with_grammar(
         "SELECT unrelated_current_work",
-        crate::fixture_admission::fixture_engine(culprit_core::engine_ids::POSTGRES).grammar(),
+        crate::fixture_admission::fixture_engine(culprit_portable_roster::engine_ids::POSTGRES).grammar(),
     );
     assert!(!holder.is_valid());
     let mut gate = actors
@@ -163,7 +175,8 @@ async fn missing_canonical_rows_keep_partial_queue_evidence_and_causal_sql_canno
 
 #[test]
 fn native_lock_points_cannot_be_published_as_baseline_or_beyond_their_original_source_clock() {
-    let (source, records) = test_support::metadata_queue_evidence(MetadataQueueCase::Observed);
+    let (source, records) =
+        crate::capture_fixtures::metadata_queue::metadata_queue_evidence(MetadataQueueCase::Observed);
     let capture = CaptureIdentity { observation_id: "native-lock-source-fit".into(), revision: None };
     assert!(ExportedRecord::new(&source, &capture, records[0].clone()).is_ok());
     let mut baseline = source.clone();
@@ -184,7 +197,8 @@ fn native_lock_points_cannot_be_published_as_baseline_or_beyond_their_original_s
 #[tokio::test]
 async fn pg_cloud_standby_permission_and_single_object_lock_never_invent_escalation_or_healthy_absence() {
     // 1. Hot-standby / managed cloud read-replica scope preserves exact relation-lock queue actors when observed.
-    let (mut standby_source, standby_records) = test_support::metadata_queue_evidence(MetadataQueueCase::Observed);
+    let (mut standby_source, standby_records) =
+        crate::capture_fixtures::metadata_queue::metadata_queue_evidence(MetadataQueueCase::Observed);
     if let SourceObservation::Activity {
         snapshot,
         header: Some(ActivityCaptureHeader::FocusedBlocking { result }),
@@ -202,13 +216,24 @@ async fn pg_cloud_standby_permission_and_single_object_lock_never_invent_escalat
             .report;
     assert_eq!(standby_report.metadata_queue.evidence.status, MetadataQueueStatus::Observed);
     let standby_original = standby_capture.verified_original().unwrap();
-    let standby_explanation = explanations::blocking(&standby_original).unwrap();
+    let standby_explanation =
+        explanations::blocking_in(&standby_original, crate::fixture_admission::fixture_roster()).unwrap();
     assert_eq!(standby_explanation.culprits.len(), 2);
-    assert!(!standby_explanation.mechanism.as_deref().unwrap_or_default().to_ascii_lowercase().contains("escalat"));
+    assert!(
+        !standby_explanation
+            .mechanism
+            .as_ref()
+            .map(|message| message.render())
+            .as_deref()
+            .unwrap_or_default()
+            .to_ascii_lowercase()
+            .contains("escalat")
+    );
 
     // 2. Direct two-actor relation lock without a pending AccessExclusive gatekeeper keeps MetadataQueueStatus::Unavailable
     // and attributes only NativeBlockingOwner.
-    let (direct_source, direct_records) = test_support::blocking_evidence(test_support::BlockingCase::Matched);
+    let (direct_source, direct_records) =
+        crate::capture_fixtures::blocking::blocking_evidence(crate::capture_fixtures::blocking::BlockingCase::Matched);
     let direct_fixture = Fixture::new(direct_source, direct_records).await;
     let direct_capture = direct_fixture.read_families(&[EvidenceFamily::ActivityObservations]).await;
     let direct_report =
@@ -218,7 +243,8 @@ async fn pg_cloud_standby_permission_and_single_object_lock_never_invent_escalat
     assert_eq!(direct_report.metadata_queue.evidence.status, MetadataQueueStatus::Unavailable);
     assert!(direct_report.metadata_queue.evidence.cascades.is_empty());
     let direct_original = direct_capture.verified_original().unwrap();
-    let direct_explanation = explanations::blocking(&direct_original).unwrap();
+    let direct_explanation =
+        explanations::blocking_in(&direct_original, crate::fixture_admission::fixture_roster()).unwrap();
     assert!(
         direct_explanation
             .culprits

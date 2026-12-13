@@ -1,16 +1,17 @@
 //! Closed source-owned request details keep native identity and counter meanings independent.
 use super::{ActivityKey, Deserialize, EngineId, NativeIdentity, Serialize, TS};
-use super::{MssqlCurrentRequestWorkObservation, MysqlCurrentRequestWorkObservation};
 use crate::telemetry::ActivityRequestFocus;
-use crate::telemetry::ActivityScopeBasis;
 use culprit_clickhouse_knowledge::evidence::CURRENT_REQUEST_WORK;
+use culprit_model::ActivityScopeBasis;
+use culprit_mssql::request_work::original::MssqlCurrentRequestWorkObservation;
+use culprit_mysql_knowledge::request_work::MysqlCurrentRequestWorkObservation;
 use culprit_postgres_knowledge::request_work::copy::PostgresCopyWorkObservation;
 use culprit_protocol::request_work::RequestWorkEvidence;
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 #[engine_owners(owner = Self::admission_owner)]
 pub enum CurrentRequestWorkProfile {
     ClickHouseProcess,
@@ -20,7 +21,7 @@ pub enum CurrentRequestWorkProfile {
 }
 
 impl CurrentRequestWorkProfile {
-    fn admission_owner(&self) -> Option<crate::EngineId> {
+    fn admission_owner(&self) -> Option<culprit_model::EngineId> {
         Some(self.engine())
     }
 
@@ -68,7 +69,7 @@ impl CurrentRequestWorkProfile {
     pub(crate) fn not_observed_summary(self) -> String {
         match self {
             Self::ClickHouseProcess => CURRENT_REQUEST_WORK.not_observed_summary(),
-            Self::MysqlStatementEvent => crate::t!("view.current_request_work.summary.not_observed"),
+            Self::MysqlStatementEvent => culprit_model::t!("view.current_request_work.summary.not_observed"),
             Self::MssqlRequest => culprit_mssql::request_work::not_observed(),
             Self::PostgresCopy => culprit_postgres_knowledge::request_work::not_observed(),
         }

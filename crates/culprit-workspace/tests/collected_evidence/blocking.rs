@@ -1,11 +1,15 @@
 use super::fixture::Fixture;
-use culprit_core::evidence::test_support::BlockingCase;
-use culprit_core::evidence::test_support::assert_blocking_capture;
-use culprit_core::evidence::test_support::blocking_evidence;
-use culprit_core::evidence::test_support::blocking_evidence_cases;
-use culprit_core::{HeadKind, MaintenanceDirection, SourceState, telemetry::*};
+use crate::capture_fixtures::blocking::BlockingCase;
+use crate::capture_fixtures::blocking::assert_blocking_capture;
+use crate::capture_fixtures::blocking::blocking_evidence;
+use crate::capture_fixtures::blocking::blocking_evidence_cases;
+use culprit_core::{MaintenanceDirection, telemetry::*};
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_evidence::analytical::evidence::EvidenceGapReason;
+use culprit_model::coverage::SourceState;
+use culprit_model::identity::{BlockingRequestState, FocusedRequestBinding};
+use culprit_protocol::blocking::HeadKind;
+use culprit_protocol::{ActivityWaitOwner, DiagnosticEvidenceRef, TelemetryStream, TransactionWaitOwner};
 use culprit_workspace::collected_resources;
 
 const FAMILY: &[EvidenceFamily] = &[EvidenceFamily::ActivityObservations];
@@ -157,7 +161,7 @@ async fn an_unselected_activity_family_and_an_ordinary_unfocused_frame_cannot_be
     let fixture = Fixture::new(source, records).await;
     let capture = fixture.read_families(&[EvidenceFamily::OperationalSamples]).await;
     assert!(collected_resources::blocking_in(&capture, &culprit_portable_roster::builtin_roster()).is_err());
-    let (source, records) = culprit_core::evidence::test_support::activity_evidence_cases().remove(0);
+    let (source, records) = crate::capture_fixtures::activity::activity_evidence_cases().remove(0);
     let fixture = Fixture::new(source, records).await;
     assert!(
         collected_resources::blocking_in(

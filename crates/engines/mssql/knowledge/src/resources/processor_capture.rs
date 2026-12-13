@@ -1,4 +1,5 @@
 //! Two explicitly selected native populations sampled on one held SQL Server process.
+
 use super::{
     numa_nodes::{MSSQL_NUMA_NODES_SOURCE, MssqlNumaNodeKind},
     processor::{
@@ -7,6 +8,7 @@ use super::{
     },
 };
 use crate::dataset::MssqlDataset;
+use crate::resources::numa_nodes::NumaNodeRead;
 use culprit_model::{SharedResourceKind, StateSourceCoverage, native_counters::NativeCounterSet, valid_digest};
 use culprit_protocol::{CollectionBudget, CollectionTarget, NativeReadContext, SourcePartition};
 
@@ -115,6 +117,7 @@ mod tests {
         MSSQL_CPU_POOLS_SOURCE, MssqlNumaNodeKind, PROCESSOR_TOPOLOGY_SOURCE, ProcessorRead, SharedResourceKind,
         SourcePartition, StateSourceCoverage, Topology,
     };
+    use crate::resources::numa_nodes::NumaNodeRead;
     use culprit_model::{NativeIdentity, SharedResourceIdentity, plan::digest};
 
     #[test]

@@ -1,16 +1,13 @@
 //! One archive resource/window action. Native sections, published interpretations and missing history remain distinct.
 use crate::{
     CollectedQueryWindowAnalysis, DerivedChange, DerivedFinding, IncidentAnalysisContext, IncidentReadReport,
-    WarehouseAnalysisLimitations,
-    telemetry::{DiagnosticCaptureRef, TelemetryCollection},
+    WarehouseAnalysisLimitations, telemetry::TelemetryCollection,
 };
+use culprit_protocol::DiagnosticCaptureRef;
 use serde::Serialize;
 use ts_rs::TS;
 
-pub use culprit_protocol::{
-    DEFAULT_WAREHOUSE_WINDOW_PAGE_ROWS, MAX_WAREHOUSE_WINDOW_PAGE_ROWS, WarehouseWindowGap, WarehouseWindowQuery,
-    WarehouseWindowView, WindowNativeClock,
-};
+use culprit_protocol::{WindowNativeClock, WindowPublishedRules, WindowRowPlacement};
 pub use presentation::prepare_window_report_for_reader;
 
 pub type WindowOriginal = culprit_protocol::WindowOriginal<TelemetryCollection>;
@@ -44,7 +41,7 @@ pub fn window_native_clock(source: &crate::telemetry::CollectionDescription) -> 
 
 #[derive(Clone, Debug, Serialize, TS)]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub struct WindowPublishedAnalysis {
     pub context: IncidentAnalysisContext,
     pub limitations: Vec<String>,
@@ -59,56 +56,18 @@ pub struct WindowPublishedAnalysis {
     pub changes: Vec<WindowPublishedChange>,
     pub read_complete: bool,
 }
-/// One already-authenticated Observation header, retaining its independent native clock.
-#[derive(Clone, Debug, Serialize, TS)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub struct WindowOriginalTime {
-    pub original: DiagnosticCaptureRef,
-    pub native_clock: WindowNativeClock,
-}
-#[derive(Clone, Debug, Serialize, TS)]
-#[serde(tag = "kind", rename_all = "kebab-case")]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub enum WindowRowTime {
-    /// Only the row's exact Observation inputs; catalog/as-of parents are not execution clocks.
-    Originals {
-        inputs: Vec<WindowOriginalTime>,
-    },
-    /// The typed event's own UTC clock. Source and uncertain after/until bounds remain on the change.
-    /// This is not a native execution clock or a claim that the change caused a nearby symptom.
-    RecordedChange {
-        at: String,
-        after: Option<String>,
-        until: Option<String>,
-    },
-    Unknown,
-}
-#[derive(Clone, Debug, Serialize, TS)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub struct WindowRowPlacement {
-    pub time: WindowRowTime,
-    /// None means an original clock is unknown. False is a qualified clock outside this window.
-    /// Overlap selects candidates only and never establishes causality, current health or ownership.
-    pub overlaps_window: Option<bool>,
-    pub read_complete: bool,
-    /// Rendered by the same Core qualification owner; never an evidence or admission discriminator.
-    pub qualification: String,
-}
-#[derive(Clone, Debug, TS, crate::EngineOwners)]
+#[derive(Clone, Debug, TS, culprit_model::EngineOwners)]
 #[ts(export)]
 pub struct WindowPublishedFinding {
     /// Authenticated capture owner, independent of the database display name.
     #[ts(skip)]
-    pub(crate) engine: crate::EngineId,
+    pub(crate) engine: culprit_model::EngineId,
     pub finding: DerivedFinding,
     pub placement: WindowRowPlacement,
 }
 
 impl WindowPublishedFinding {
-    pub fn engine(&self) -> &crate::EngineId {
+    pub fn engine(&self) -> &culprit_model::EngineId {
         &self.engine
     }
 }
@@ -126,26 +85,14 @@ impl Serialize for WindowPublishedFinding {
 }
 #[derive(Clone, Debug, Serialize, TS)]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub struct WindowPublishedChange {
     pub change: DerivedChange,
     pub placement: WindowRowPlacement,
 }
 #[derive(Clone, Debug, Serialize, TS)]
-#[serde(tag = "kind", rename_all = "kebab-case")]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
-pub enum WindowPublishedRules {
-    MatchesCurrentBuiltin,
-    /// A custom/newer/older policy is distinct. Its lexical version is not a freshness order.
-    OtherRules {
-        expected: String,
-    },
-}
-
-#[derive(Clone, Debug, Serialize, TS)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub struct WindowResourceCapture {
     pub original: DiagnosticCaptureRef,
     pub native_clock: WindowNativeClock,
@@ -155,7 +102,7 @@ pub struct WindowResourceCapture {
 
 #[derive(Clone, Debug, Serialize, TS)]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub struct WindowWaitDelta {
     pub category: String,
     pub wait_type: Option<String>,
@@ -167,20 +114,20 @@ pub struct WindowWaitDelta {
 
 #[derive(Clone, Debug, Serialize, TS)]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub struct WindowWaitInterval {
     pub baseline: DiagnosticCaptureRef,
     pub current: DiagnosticCaptureRef,
     pub from: String,
     pub until: String,
-    pub scope: crate::MeasurementScope,
+    pub scope: culprit_model::MeasurementScope,
     pub read_complete: bool,
     pub waits: Vec<WindowWaitDelta>,
 }
 
 #[derive(Clone, Debug, Serialize, TS)]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub struct WindowActivityPoint {
     pub original: DiagnosticCaptureRef,
     pub native_clock: WindowNativeClock,
@@ -199,7 +146,7 @@ pub struct WindowActivityPoint {
 
 #[derive(Clone, Debug, Serialize, TS)]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub struct WindowReplicationPoint {
     pub original: DiagnosticCaptureRef,
     pub native_clock: WindowNativeClock,
@@ -209,28 +156,28 @@ pub struct WindowReplicationPoint {
 
 #[derive(Clone, Debug, Serialize, TS)]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub struct WindowStoragePoint {
     pub original: DiagnosticCaptureRef,
     pub native_clock: WindowNativeClock,
     pub read_complete: bool,
-    pub report: crate::StorageReport,
+    pub report: culprit_mssql::resources::space::report::StorageReport,
 }
 
 #[derive(Clone, Debug, Serialize, TS)]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub struct WindowMemoryClerkPoint {
     pub original: DiagnosticCaptureRef,
     pub native_clock: WindowNativeClock,
     pub read_complete: bool,
-    pub report: crate::MemoryClerkReport,
+    pub report: culprit_mssql::resources::memory_clerks::report::MemoryClerkReport,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub enum WindowMemoryGrantKind {
     RequestGrants,
     SessionMemory,
@@ -238,7 +185,7 @@ pub enum WindowMemoryGrantKind {
 
 #[derive(Clone, Debug, Serialize, TS)]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub struct WindowMemoryGrantPoint {
     pub original: DiagnosticCaptureRef,
     pub native_clock: WindowNativeClock,
@@ -249,17 +196,17 @@ pub struct WindowMemoryGrantPoint {
 
 #[derive(Clone, Debug, Serialize, TS)]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub struct WindowSpillPoint {
     pub original: DiagnosticCaptureRef,
     pub native_clock: WindowNativeClock,
     pub read_complete: bool,
-    pub report: crate::CompletedSpillReport,
+    pub report: culprit_mssql::plan_cache::runtime::spills_report::CompletedSpillReport,
 }
 
 #[derive(Clone, Debug, Serialize, TS)]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub struct WindowJobsPoint {
     pub original: DiagnosticCaptureRef,
     pub native_clock: WindowNativeClock,
@@ -269,17 +216,17 @@ pub struct WindowJobsPoint {
 
 #[derive(Clone, Debug, Default, Serialize, TS)]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub struct WindowSchemaCatalog {
     pub observed_at: Option<String>,
     pub tables: Vec<crate::TableStat>,
     pub indexes: Vec<crate::IndexStat>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub columns: Vec<crate::ColumnInfo>,
+    pub columns: Vec<culprit_model::catalog::ColumnInfo>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub foreign_keys: Vec<crate::ForeignKey>,
+    pub foreign_keys: Vec<culprit_model::catalog::ForeignKey>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub missing_indexes: Vec<crate::MissingIndex>,
+    pub missing_indexes: Vec<culprit_model::catalog::MissingIndex>,
 }
 
 impl WindowSchemaCatalog {
@@ -292,21 +239,21 @@ impl WindowSchemaCatalog {
     }
 }
 
-pub use culprit_clickhouse_knowledge::health::original::WindowClickHouseCapture;
+use culprit_clickhouse_knowledge::health::original::WindowClickHouseCapture;
 
 #[derive(Clone, Debug, Default, Serialize, TS)]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub struct WindowTelemetry {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub clickhouse: Vec<WindowClickHouseCapture>,
     pub resources: Vec<WindowResourceCapture>,
     pub wait_intervals: Vec<WindowWaitInterval>,
     pub activity: Vec<WindowActivityPoint>,
-    pub deadlocks: Vec<crate::Deadlock>,
+    pub deadlocks: Vec<culprit_model::deadlock::Deadlock>,
     pub replication: Vec<WindowReplicationPoint>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub node_resources: Vec<crate::NodeResources>,
+    pub node_resources: Vec<culprit_yugabyte_portable::reports::NodeResources>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub storage: Vec<WindowStoragePoint>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

@@ -1,4 +1,4 @@
-use culprit_core::TableTemporalReport;
+use culprit_mssql_portable::reports::catalog::TableTemporalReport;
 use serde_json::{Value, json};
 pub(super) fn value(report: &TableTemporalReport) -> Value {
     let entries = report

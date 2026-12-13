@@ -1,7 +1,12 @@
 use super::*;
-use culprit_core::SourceState;
-use culprit_core::evidence::test_support::TempdbMetadataMemoryCase;
-use culprit_core::evidence::test_support::tempdb_metadata_memory_evidence;
+use crate::capture_fixtures::tempdb_metadata_memory::TempdbMetadataMemoryCase;
+use crate::capture_fixtures::tempdb_metadata_memory::tempdb_metadata_memory_evidence;
+use culprit_model::coverage::SourceState;
+use culprit_model::{
+    error::{ErrorDetail, Result},
+    error_detail::DeliveryProblem,
+    limits::OperationGuard,
+};
 
 async fn analyze(fixture: &LocalCaptureFixture, budget: CompletedCaptureBudget) -> Result<LocalSnapshotAnalysis> {
     let reader = OutboxCaptureReader::directory(
@@ -105,9 +110,8 @@ async fn metadata_action_uses_the_same_absolute_local_read_budget_and_cannot_bor
             .bytes_read(),
         fixture.original_bytes()
     );
-    let (source, rows) = culprit_core::evidence::test_support::storage_evidence(
-        culprit_core::evidence::test_support::StorageCase::Exact,
-    );
+    let (source, rows) =
+        crate::capture_fixtures::storage::storage_evidence(crate::capture_fixtures::storage::StorageCase::Exact);
     let mut unrelated = LocalCaptureFixture::snapshot(source, rows).await;
     drop(unrelated.outbox.take());
     assert_eq!(

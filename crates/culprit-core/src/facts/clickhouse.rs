@@ -1,5 +1,9 @@
 //! ClickHouse native facts (`ClickhouseFact`).
 
+use culprit_clickhouse_knowledge::evidence::{ClickHouseInvestigation, ClickHouseObservation};
+
+use culprit_protocol::{CollectionSubject, DefinitionContentKind, DefinitionReference, NativeReadContext};
+
 use crate::facts::EngineFact;
 use crate::telemetry::*;
 use crate::{Observation, ObservationBody, SnapshotDraft as Snapshot};
@@ -9,14 +13,13 @@ pub(crate) mod retained;
 mod tests;
 pub(crate) mod validation;
 
-pub use culprit_clickhouse_knowledge::evidence::ClickhouseFact;
+use culprit_clickhouse_knowledge::evidence::ClickhouseFact;
 
 /// Bind the engine's payload to Core's authenticated capture and selection envelopes.
 pub(super) trait CaptureEnvelope {
-    fn withdraw_for_sharing(&mut self, lookup: &culprit_model::StampLookup<'_>) -> crate::redact::FactShareDisposition;
     fn definition_fields(&self, prefix: &str) -> Vec<DefinitionReference<'_>>;
     fn snapshot_collection(&self, snapshot: &StateSnapshotDescription) -> TelemetryCollection;
-    fn scope_focus_key(&self) -> crate::Result<Option<String>>;
+    fn scope_focus_key(&self) -> culprit_model::error::Result<Option<String>>;
     fn snapshot_scope_covers_request(&self, snapshot: &StateSnapshotDescription) -> bool;
     fn scope_partition_is_consistent(
         &self,
@@ -41,22 +44,12 @@ pub(super) trait CaptureEnvelope {
         context: &NativeReadContext,
         result: &FocusedRequestResult,
     ) -> bool;
-    fn request_work_entry(&self) -> crate::Result<crate::CurrentRequestWorkEntry>;
+    fn request_work_entry(
+        &self,
+    ) -> culprit_model::error::Result<culprit_protocol::reports::current_request_work_report::CurrentRequestWorkEntry>;
 }
 
 impl CaptureEnvelope for ClickhouseFact {
-    fn withdraw_for_sharing(&mut self, lookup: &culprit_model::StampLookup<'_>) -> crate::redact::FactShareDisposition {
-        use crate::redact::FactShareDisposition;
-        match self.redact_snapshot_observation(lookup) {
-            Ok(()) => FactShareDisposition::Keep,
-            Err(_) => FactShareDisposition::DropAndRecordUnavailable {
-                order: 0,
-                source: culprit_clickhouse_knowledge::evidence::SCAN_OBSERVATION_SOURCE,
-                message: crate::message!("collection.invalid_source"),
-            },
-        }
-    }
-
     fn definition_fields(&self, prefix: &str) -> Vec<DefinitionReference<'_>> {
         self.sample_definition()
             .map(|(suffix, payload)| DefinitionReference {
@@ -73,7 +66,7 @@ impl CaptureEnvelope for ClickhouseFact {
         TelemetryCollection::Snapshot(dataset)
     }
 
-    fn scope_focus_key(&self) -> crate::Result<Option<String>> {
+    fn scope_focus_key(&self) -> culprit_model::error::Result<Option<String>> {
         self.investigation_key()
     }
 
@@ -161,9 +154,14 @@ impl CaptureEnvelope for ClickhouseFact {
         profile == CurrentRequestWorkProfile::ClickHouseProcess && result.matches_work(context, point.as_ref())
     }
 
-    fn request_work_entry(&self) -> crate::Result<crate::CurrentRequestWorkEntry> {
+    fn request_work_entry(
+        &self,
+    ) -> culprit_model::error::Result<culprit_protocol::reports::current_request_work_report::CurrentRequestWorkEntry>
+    {
         let ClickhouseFact::CurrentRequestWork(point) = self else {
-            return Err(crate::locate_error!(crate::Error::invalid(crate::t!("view.current_request_work.invalid"))));
+            return Err(culprit_model::locate_error!(culprit_model::error::Error::invalid(culprit_model::t!(
+                "view.current_request_work.invalid"
+            ))));
         };
         let words = culprit_clickhouse_knowledge::health::word_request_work(point)?;
         Ok(crate::analysis::current_request_work::build_entry(
@@ -181,7 +179,7 @@ impl CaptureEnvelope for ClickhouseFact {
 }
 
 /// Attach the native sample and its validated row key to the capture envelope.
-pub fn capture_observation(source: &str, fact: ClickhouseFact) -> crate::Result<Observation> {
+pub fn capture_observation(source: &str, fact: ClickhouseFact) -> culprit_model::error::Result<Observation> {
     let key = fact.capture_key(source)?;
     Ok(Observation::engine_sample(source, key, fact.into()))
 }
@@ -225,7 +223,7 @@ pub fn set_observations(snapshot: &mut Snapshot, points: Vec<ClickHouseObservati
 /// Bind each native distribution to the exact original query position at snapshot assembly.
 pub(crate) fn split_workload(
     captured: Option<culprit_clickhouse_knowledge::evidence::CapturedWorkload>,
-) -> crate::Result<(Option<culprit_model::workload::Workload>, crate::WorkloadNative)> {
+) -> culprit_model::error::Result<(Option<culprit_model::workload::Workload>, crate::WorkloadNative)> {
     use crate::{QueryCostsNative, QueryNative, WorkloadNative};
 
     let Some(captured) = captured else { return Ok((None, WorkloadNative::default())) };
@@ -248,11 +246,38 @@ pub(crate) fn split_workload(
     Ok((Some(positioned.workload), native))
 }
 
+fn investigation_scope(focus: impl Into<Box<ClickHouseInvestigation>>) -> ClickhouseFact {
+    ClickhouseFact::ClickHouseInvestigationScope { focus: focus.into() }
+}
+
+pub fn investigation_focus(selection: &CollectionSelection) -> Option<&ClickHouseInvestigation> {
+    match selection {
+        CollectionSelection::Snapshot {
+            dataset: SnapshotDataset::Operational,
+            source: None,
+            focus: None,
+            target: Some(target),
+            partition: None,
+        } => match target.as_ref() {
+            EngineFact::Clickhouse(ClickhouseFact::ClickHouseInvestigationScope { focus }) => Some(focus.as_ref()),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+pub fn operational_observation(
+    snapshot: StateSnapshotDescription,
+    focus: Option<&ClickHouseInvestigation>,
+) -> SourceObservation {
+    match focus {
+        Some(focus) => SourceObservation::engine_snapshot(snapshot, investigation_scope(focus.clone())),
+        None => SourceObservation::plain_snapshot(snapshot),
+    }
+}
+
 pub fn investigation_selection(focus: impl Into<Box<ClickHouseInvestigation>>) -> CollectionSelection {
-    CollectionSelection::target_snapshot(
-        SnapshotDataset::Operational,
-        ClickhouseFact::ClickHouseInvestigationScope { focus: focus.into() },
-    )
+    CollectionSelection::target_snapshot(SnapshotDataset::Operational, investigation_scope(focus))
 }
 
 /// Construct a Core selection from the native focus without making knowledge depend on the union.
@@ -271,7 +296,7 @@ impl TelemetryRecord {
         let Self::Operational(row) = self else { return None };
         match &row.body {
             crate::ObservationBody::Engine(crate::facts::EngineFact::Clickhouse(
-                crate::facts::ClickhouseFact::Observation(point),
+                culprit_clickhouse_knowledge::evidence::ClickhouseFact::Observation(point),
             )) => Some(point),
             _ => None,
         }

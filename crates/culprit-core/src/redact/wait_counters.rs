@@ -1,16 +1,20 @@
 //! Sharing masks unrecognized native labels without changing exact measurements or source/read qualification.
+
 use super::redact_read_context;
-use crate::{ResetMarker, Result, ServerInfo, telemetry::*};
+use crate::telemetry::*;
+use culprit_model::error_detail::CollectionStop;
 use culprit_model::{SensitiveKind, StampLookup};
+use culprit_model::{ServerInfo, error::Result, time::ResetMarker};
+use culprit_protocol::ObservationReadContext;
 
 /// Keep the measured row even when its native label is untrusted. A broad
 /// prefix match may classify a wait, but only a closed vocabulary can publish its name.
-pub fn redact_wait_stat(wait: &mut crate::WaitStat, profile: &crate::Profile) {
-    if crate::waits::known_category_class(&wait.category).is_none() {
+pub fn redact_wait_stat(wait: &mut crate::WaitStat, profile: &culprit_model::Profile) {
+    if culprit_model::wait_categories::known_category_class(&wait.category).is_none() {
         wait.category = culprit_model::REDACTED_PLACEHOLDER.into();
     }
     if let Some(name) = &wait.wait_type
-        && crate::waits::known_category_class(name).is_none()
+        && culprit_model::wait_categories::known_category_class(name).is_none()
         && !declared_native_type(profile.id, name)
         && !crate::engines::native_spec_for_id(profile.id)
             .wait_display_labels()
@@ -21,7 +25,7 @@ pub fn redact_wait_stat(wait: &mut crate::WaitStat, profile: &crate::Profile) {
     }
 }
 
-fn declared_native_type(engine: &crate::EngineId, name: &str) -> bool {
+fn declared_native_type(engine: &culprit_model::EngineId, name: &str) -> bool {
     crate::engines::native_spec_for_id(engine).native_wait_mechanism(name).is_some()
 }
 

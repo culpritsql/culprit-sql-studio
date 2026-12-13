@@ -1,6 +1,8 @@
 use super::*;
 use culprit_auth::{Memory, SecretStore};
-use culprit_core::Secret;
+use culprit_model::Secret;
+use culprit_model::error::{Error, ErrorCode, Result};
+use culprit_protocol::PublishedResourceRequest;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 fn settings() -> WarehouseConnectionSettings {
     WarehouseConnectionSettings {
@@ -76,7 +78,7 @@ fn archive_metadata_has_no_secret_and_never_enters_native_connection_inventory()
         .with_secrets(secrets.clone())
         .unwrap();
     let saved = ws.add_warehouse_connection(input("warehouse")).unwrap();
-    assert!(ws.connections().unwrap().is_empty());
+    assert!(ws.connections().list().unwrap().is_empty());
     assert_eq!(ws.warehouse_connections().unwrap().len(), 1);
     assert_eq!(secrets.reads.load(Ordering::SeqCst), 0, "listing never prompts the keychain");
     let stored = std::fs::read_to_string(dir.path().join("warehouse-connections.toml")).unwrap();
@@ -288,7 +290,7 @@ fn refused_removal_password_restoration_preserves_the_commit_error_and_explicit_
     secrets.fail_set.store(true, Ordering::SeqCst);
     let error = ws.remove_warehouse_connection(&saved.reference).unwrap_err();
     assert_eq!(error.code, ErrorCode::InvalidInput);
-    assert_eq!(error.hint.as_deref(), Some(culprit_core::t!("warehouse.connection.secret_restore_failed").as_str()));
+    assert_eq!(error.hint.as_deref(), Some(culprit_model::t!("warehouse.connection.secret_restore_failed").as_str()));
     assert!(secrets.get(&account).unwrap().is_none(), "failed compensation must not pretend the secret exists");
     assert!(!serde_json::to_string(&error).unwrap().contains("private-warehouse-password"));
     restore_metadata_after_destination_fault(&metadata, &original);

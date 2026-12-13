@@ -2,13 +2,15 @@
 use std::collections::BTreeSet;
 
 use crate::{
-    PageWaitActivityEvidence, PageWaitBlockingParticipation, PageWaitReport, SourceOutcome,
-    page_wait_blocking_participation,
-    page_wait_report::{PageWaitRecordedIncident, PageWaitRecordedRequest},
+    PageWaitActivityEvidence, page_wait_blocking_participation,
     telemetry::{ActivityEvidence, ActivityFrameEvidence, ActivityFrameRow, PageWaitObservation, SourceObservation},
 };
+use culprit_model::coverage::SourceOutcome;
 use culprit_model::{Result, locate_error};
 use culprit_mssql::request_work::page_waits::report::{self as owner, explain_observations};
+use culprit_mssql::request_work::page_waits::report::{
+    PageWaitBlockingParticipation, PageWaitRecordedIncident, PageWaitRecordedRequest, PageWaitReport,
+};
 
 mod holders;
 pub use holders::explain_task_holders;
@@ -21,7 +23,7 @@ pub fn explain(
     observations: &[&PageWaitObservation],
     source: Option<&SourceOutcome>,
     activity: Option<PageWaitActivityEvidence<'_>>,
-    engine: crate::EngineAccess,
+    engine: culprit_model::engine_access::EngineAccess,
 ) -> Result<PageWaitReport> {
     if let Some(activity) = activity {
         activity.validate()?;
@@ -69,7 +71,7 @@ pub fn explain(
 
 fn recorded_incident(
     activity: PageWaitActivityEvidence<'_>,
-    grammar: &crate::dialect::GrammarProfile,
+    grammar: &culprit_model::dialect::grammar::GrammarProfile,
 ) -> Result<Option<PageWaitRecordedIncident>> {
     let PageWaitActivityEvidence::Focused { source, .. } = activity else { return Ok(None) };
     let SourceObservation::Snapshot {
@@ -96,7 +98,7 @@ fn recorded_incident(
 fn recorded_request(
     frame: &ActivityFrameEvidence<'_>,
     row: ActivityFrameRow<'_>,
-    grammar: &crate::dialect::GrammarProfile,
+    grammar: &culprit_model::dialect::grammar::GrammarProfile,
 ) -> Result<PageWaitRecordedRequest> {
     // The evidence owner selected this actual canonical row. Neither a focus copy nor a later requester lends SQL.
     let original = row.reference.ok_or_else(|| locate_error!(owner::invalid()))?.clone();

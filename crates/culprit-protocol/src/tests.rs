@@ -408,6 +408,9 @@ fn export_protocol_declarations() {
     CollectionReadFields::<(), ()>::export(&config).unwrap();
     SourceCompletionFields::<(), (), ()>::export(&config).unwrap();
     CollectionBudget::export(&config).unwrap();
+    crate::DeadlockEvent::export(&config).unwrap();
+    crate::EventHistoryDescription::export(&config).unwrap();
+    crate::ExportedRecord::<()>::export(&config).unwrap();
     TelemetryStream::export(&config).unwrap();
     TelemetrySemantics::export(&config).unwrap();
     ConnectionTestKind::export(&config).unwrap();
@@ -474,6 +477,11 @@ fn export_protocol_declarations() {
     WarehouseWindowQuery::export(&config).unwrap();
     WarehouseWindowView::export(&config).unwrap();
     WindowNativeClock::export(&config).unwrap();
+    DiagnosticAncestryRole::export(&config).unwrap();
+    WindowOriginalTime::export(&config).unwrap();
+    WindowRowTime::export(&config).unwrap();
+    WindowRowPlacement::export(&config).unwrap();
+    WindowPublishedRules::export(&config).unwrap();
     CollectionManifest::<(), (), (), ()>::export(&config).unwrap();
     PublishedDatabaseResource::<()>::export(&config).unwrap();
     PublishedResources::<()>::export(&config).unwrap();

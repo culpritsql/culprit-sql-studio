@@ -1,0 +1,110 @@
+[
+  {
+    "target": {
+      "scope": "database",
+      "identity": {
+        "engine": "postgres",
+        "database": "native-settings",
+        "location": {
+          "kind": "server",
+          "host": "fixture.invalid",
+          "port": 5432,
+          "instance": null
+        },
+        "incarnation": null
+      }
+    },
+    "partition": {
+      "kind": "target"
+    },
+    "source": "postgres-settings",
+    "observation": {
+      "kind": "snapshot",
+      "data": {
+        "snapshot": {
+          "dataset": "settings",
+          "observed_from": "2020-01-01T12:00:00Z",
+          "observed_until": "2020-01-01T12:00:01Z",
+          "records": 1,
+          "sources": [
+            {
+              "source": "pg_settings",
+              "state": "collected",
+              "records": 1,
+              "complete_scope": true,
+              "error_code": null,
+              "stopped": null
+            }
+          ]
+        },
+        "header": {
+          "kind": "acquisition",
+          "data": {
+            "execution": {
+              "target": {
+                "scope": "database",
+                "identity": {
+                  "engine": "postgres",
+                  "database": "native-settings",
+                  "location": {
+                    "kind": "server",
+                    "host": "fixture.invalid",
+                    "port": 5432,
+                    "instance": null
+                  },
+                  "incarnation": null
+                }
+              },
+              "partition": {
+                "kind": "instance-local",
+                "member": {
+                  "engine": "postgres",
+                  "kind": "instance",
+                  "namespace": {
+                    "id": "native-pg-system",
+                    "qualifiers": {}
+                  },
+                  "native": {
+                    "id": "native-pg-member",
+                    "qualifiers": {}
+                  }
+                },
+                "epoch": "4819a09a8f1cfd8aec1aceddaff7b1b330376d18639715cf63fe0e5bff9891b5"
+              },
+              "observed_from": "2020-01-01T12:00:00Z",
+              "observed_until": "2020-01-01T12:00:01Z",
+              "database_writable": true
+            },
+            "settings_context": {
+              "format": "postgres-settings",
+              "version": "180000"
+            }
+          }
+        }
+      }
+    },
+    "continuity": "unverified"
+  },
+  [
+    {
+      "stream": "setting-observations",
+      "data": {
+        "source": "pg_settings",
+        "namespace": "pg_catalog.pg_settings",
+        "name": "autovacuum",
+        "scope": "server",
+        "nature": "configuration",
+        "value": null,
+        "value_in_use": "on",
+        "value_for_secondary": null,
+        "unit": null,
+        "native_context": "sighup",
+        "native_source": "configuration file",
+        "pending_restart": false,
+        "native_is_default": false,
+        "default_value": "on",
+        "default_source": "native-value"
+      }
+    }
+  ]
+]

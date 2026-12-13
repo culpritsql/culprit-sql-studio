@@ -3,8 +3,13 @@ use super::localization::AppLang;
 use super::operation_error::{DesktopAttempt, DesktopError, DesktopResult};
 use super::presentation;
 use super::workspace::{Ws, blocking_workspace};
-use culprit_core::{Error, Report, Result, Roster, SnapshotOptions, Verification};
+use culprit_core::{Report, Verification};
 use culprit_model::PresentedJson;
+use culprit_model::{
+    Roster,
+    error::{Error, Result},
+    snapshot_options::SnapshotOptions,
+};
 use culprit_workspace::export::{ExportFile, ExportFormat, ExportOptions};
 
 /// The UI never shows raw plan XML/JSON, and on busy databases it is most of a report's size; keep it on disk only.
@@ -38,9 +43,9 @@ fn present_report(roster: &Roster, report: Report) -> Result<PresentedJson> {
 }
 
 /// Provider messages are rendered by the backend catalog; the app renders their resulting native labels as text.
-fn population_labels_for_ui(catalog: &mut culprit_core::RuntimePopulationCatalog) {
+fn population_labels_for_ui(catalog: &mut culprit_model::workload::RuntimePopulationCatalog) {
     for population in &mut catalog.populations {
-        population.label = culprit_core::i18n::Message::Text { text: population.label.render() };
+        population.label = culprit_model::i18n::Message::Text { text: population.label.render() };
     }
 }
 /// The workload window the app asked for, in minutes, rejecting zero or above 90 days.
@@ -53,10 +58,17 @@ pub(crate) async fn latest_report(
     lang: AppLang<'_>,
     name: String,
     window_minutes: Option<u32>,
-    population: Option<culprit_core::telemetry::NativeIdentity>,
+    population: Option<culprit_model::identity::NativeIdentity>,
 ) -> Result<Option<PresentedJson>> {
     blocking_workspace(ws.inner().clone(), lang.current(), move |ws| {
-        ws.latest_population_report(&name, requested_window(window_minutes)?, population.as_ref())?
+        ws.reports()
+            .latest(
+                &name,
+                culprit_workspace::ReportOptions {
+                    window_minutes: requested_window(window_minutes)?,
+                    population: population.as_ref(),
+                },
+            )?
             .map(|report| present_report(ws.roster(), report))
             .transpose()
     })
@@ -65,7 +77,7 @@ pub(crate) async fn latest_report(
 #[tauri::command]
 pub(crate) async fn report_at(ws: Ws<'_>, lang: AppLang<'_>, name: String, report_id: String) -> Result<PresentedJson> {
     blocking_workspace(ws.inner().clone(), lang.current(), move |ws| {
-        present_report(ws.roster(), ws.report_at(&name, &report_id)?)
+        present_report(ws.roster(), ws.reports().at(&name, &report_id)?)
     })
     .await
 }
@@ -75,7 +87,7 @@ pub(crate) async fn scan(
     lang: AppLang<'_>,
     name: String,
     window_minutes: Option<u32>,
-    population: Option<culprit_core::telemetry::NativeIdentity>,
+    population: Option<culprit_model::identity::NativeIdentity>,
     asked_for: Option<bool>,
     retry: Option<culprit_workspace::ScanRecoveryRoute>,
 ) -> DesktopResult<DesktopAttempt> {
@@ -86,7 +98,7 @@ pub(super) async fn scan_report(
     ws: &culprit_workspace::Workspace,
     name: &str,
     window_minutes: Option<u32>,
-    population: Option<culprit_core::telemetry::NativeIdentity>,
+    population: Option<culprit_model::identity::NativeIdentity>,
     asked_for: Option<bool>,
     retry: Option<&culprit_workspace::ScanRecoveryRoute>,
 ) -> DesktopResult<DesktopAttempt> {
@@ -98,8 +110,7 @@ pub(super) async fn scan_report(
         workload_population: population,
         ..defaults.with_window_minutes(window).map_err(DesktopError::for_call(asked_for))?
     };
-    let (attempt, route) =
-        ws.observed_scan_with_recovery(name, &options, None, retry).await.map_err(DesktopError::for_call(asked_for))?;
+    let (attempt, route) = ws.observed_scan(name, &options, retry).await.map_err(DesktopError::for_call(asked_for))?;
     let attempt = match attempt {
         culprit_core::ObservedScanAttempt::Complete { report } => culprit_core::ObservedScanAttempt::Complete {
             report: Box::new(for_ui(*report).map_err(DesktopError::for_call(asked_for))?),
@@ -128,7 +139,7 @@ pub(crate) async fn acknowledge_scan_quiescence(
     lang.current()
         .run_async(async {
             if !source_quiescent {
-                return Err(Error::invalid(culprit_core::t!("outbox.cli.source_quiescent")));
+                return Err(Error::invalid(culprit_model::t!("outbox.cli.source_quiescent")));
             }
             ws.acknowledge_scan_quiescence(&original, &observation_id).await
         })
@@ -138,14 +149,14 @@ pub(crate) async fn acknowledge_scan_quiescence(
 /// The brief a coding agent is given: in English whatever the app's language, report and all.
 #[tauri::command]
 pub(crate) async fn brief(ws: Ws<'_>, name: String, report_id: String, finding_id: String) -> Result<String> {
-    blocking_workspace(ws.inner().clone(), culprit_core::i18n::LanguageContext::english(), move |ws| {
-        let (report, index) = ws.select_from_report_at(&name, &report_id, |report| {
+    blocking_workspace(ws.inner().clone(), culprit_model::i18n::LanguageContext::english(), move |ws| {
+        let (report, index) = ws.reports().select_at(&name, &report_id, |report| {
             report
                 .finding_index(&finding_id)
-                .ok_or_else(|| Error::not_found(culprit_core::message!("engine.brief.no_finding", id = finding_id)))
+                .ok_or_else(|| Error::not_found(culprit_model::message!("engine.brief.no_finding", id = finding_id)))
         })?;
         let admitted = culprit_workspace::resolve_report(&report, ws.roster())?;
-        culprit_workspace::agent_brief_in(&admitted, &report.findings[index])
+        culprit_core::analysis::agent_brief_in(&admitted, &report.findings[index])
     })
     .await
 }
@@ -160,7 +171,13 @@ pub(crate) async fn export_finding(
     options: ExportOptions,
 ) -> Result<ExportFile> {
     blocking_workspace(ws.inner().clone(), lang.current(), move |ws| {
-        ws.export_finding_at(&name, &report_id, &finding_id, format, &options)
+        ws.reports().export_finding(
+            &name,
+            culprit_workspace::ReportTarget::Exact(&report_id),
+            &finding_id,
+            format,
+            &options,
+        )
     })
     .await
 }
@@ -173,12 +190,17 @@ pub(crate) async fn verify_findings(
     ids: Vec<String>,
     asked_for: Option<bool>,
 ) -> DesktopResult<Verification> {
-    lang.current().run_async(ws.verify_at(&name, &report_id, &ids)).await.map_err(DesktopError::for_call(asked_for))
+    lang.current()
+        .run_async(
+            ws.verify(&name, culprit_workspace::VerifyOptions { report_id: Some(&report_id), finding_ids: &ids }),
+        )
+        .await
+        .map_err(DesktopError::for_call(asked_for))
 }
 #[tauri::command]
 pub(crate) async fn drift(ws: Ws<'_>, lang: AppLang<'_>, a: String, b: String) -> Result<PresentedJson> {
     blocking_workspace(ws.inner().clone(), lang.current(), move |ws| {
-        presentation::granted(ws.roster(), &ws.drift(&a, &b)?)
+        presentation::granted(ws.roster(), &ws.reports().drift(&a, &b)?)
     })
     .await
 }
@@ -191,7 +213,10 @@ pub(crate) async fn index_advice(
     report_id: String,
 ) -> Result<PresentedJson> {
     blocking_workspace(ws.inner().clone(), lang.current(), move |ws| {
-        presentation::granted(ws.roster(), &ws.index_advice_at(&name, &report_id)?)
+        presentation::granted(
+            ws.roster(),
+            &ws.reports().index_advice(&name, culprit_workspace::ReportTarget::Exact(&report_id))?,
+        )
     })
     .await
 }
@@ -205,8 +230,10 @@ pub(crate) async fn dashboard(
     report_id: Option<String>,
 ) -> Result<(PresentedJson, Option<String>)> {
     blocking_workspace(ws.inner().clone(), lang.current(), move |ws| {
-        let (dashboard, binding) =
-            ws.select_dashboard(&name, requested_window(window_minutes)?, report_id.as_deref())?;
+        let (dashboard, binding) = ws.execution().select_dashboard(
+            &name,
+            culprit_workspace::ReportTarget::displayed(report_id.as_deref(), requested_window(window_minutes)?),
+        )?;
         Ok((presentation::granted(ws.roster(), &dashboard)?, binding))
     })
     .await
@@ -225,32 +252,35 @@ mod report_projection_tests {
         let fixture =
             std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/mssql-demo.report.json"));
         let report = culprit_workspace::reports::load(fixture).unwrap();
-        culprit_workspace::reports::save(&ws.connection_reports_dir("shop"), &report).unwrap();
+        culprit_workspace::reports::save(&ws.reports().directory("shop").unwrap(), &report).unwrap();
         let app = tauri::test::mock_app();
         assert!(app.manage(crate::commands::localization::AppLanguage::default()));
         assert!(app.manage(ws));
         let error = dashboard(app.state(), app.state(), "shop".into(), None, None).await.unwrap_err();
         std::fs::remove_dir_all(&home).unwrap();
-        assert_eq!(error.code, culprit_core::ErrorCode::InvalidInput);
+        assert_eq!(error.code, culprit_model::error::ErrorCode::InvalidInput);
         assert_eq!(error.message, "Can't tell which database engine this is");
         assert_eq!(error.hint.as_deref(), Some("mssql"));
     }
 
     #[test]
     fn ui_renders_population_messages_without_changing_native_selection_or_catalog_context() {
-        use culprit_core::{RuntimePopulation, RuntimePopulationCatalog, telemetry::NativeIdentity};
+        use culprit_model::{
+            identity::NativeIdentity,
+            workload::{RuntimePopulation, RuntimePopulationCatalog},
+        };
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/mssql-demo.json");
         let mut report =
             culprit_workspace::reading::open_in(&path, &culprit_portable_roster::builtin_roster()).unwrap();
         let identity = NativeIdentity::new("17").qualified("native-context", "9007199254740993");
-        let label = culprit_core::message!(
+        let label = culprit_model::message!(
             "provider.mssql.query_store.population_group",
             group = "17",
             role = "source role <img>"
         );
         let rendered = label.render();
         let catalog = RuntimePopulationCatalog {
-            membership: culprit_core::RuntimePopulationMembership::NativeCatalog,
+            membership: culprit_model::workload::RuntimePopulationMembership::NativeCatalog,
             source: "fixture.runtime".into(),
             partitioned: true,
             requires_selection: false,
@@ -268,7 +298,7 @@ mod report_projection_tests {
         ] {
             let population = &catalog.populations[0];
             assert_eq!(population.identity, identity);
-            assert_eq!(population.label, culprit_core::i18n::Message::Text { text: rendered.clone() });
+            assert_eq!(population.label, culprit_model::i18n::Message::Text { text: rendered.clone() });
         }
         assert_eq!(ui.snapshot.workload.as_ref().unwrap().population.as_ref(), Some(&identity));
         assert_eq!(ui.snapshot.options.as_ref().unwrap().workload_population.as_ref(), Some(&identity));
@@ -303,11 +333,11 @@ mod report_projection_tests {
         for (input, expected) in [
             (None, None),
             (Some(1), Some(1)),
-            (Some(culprit_core::MAX_WINDOW_MINUTES), Some(culprit_core::MAX_WINDOW_MINUTES)),
+            (Some(culprit_model::window::MAX_WINDOW_MINUTES), Some(culprit_model::window::MAX_WINDOW_MINUTES)),
         ] {
             assert_eq!(requested_window(input).unwrap(), expected, "input={input:?}");
         }
-        for rejected in [Some(0), Some(culprit_core::MAX_WINDOW_MINUTES + 1), Some(u32::MAX)] {
+        for rejected in [Some(0), Some(culprit_model::window::MAX_WINDOW_MINUTES + 1), Some(u32::MAX)] {
             assert!(requested_window(rejected).is_err(), "input={rejected:?}");
         }
     }

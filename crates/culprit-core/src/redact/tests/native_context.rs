@@ -1,12 +1,28 @@
 use super::{Finding, redact_finding_in};
 use crate::SnapshotDraft;
 use crate::redact::redact_activity_context_for_sharing;
-use crate::telemetry::MssqlDataset;
-use crate::{DatabaseIdentity, PlanVariant, ResetMarker, source_id, telemetry::*};
+use crate::{PlanVariant, source_id, telemetry::*};
+use culprit_model::{
+    CaptureIdentity, CaptureRevision,
+    coverage::StateSourceCoverage,
+    identity::{NativeIdentity, NativePlanIdentity, NativeQueryIdentity, SharedResourceIdentity, SharedResourceKind},
+    plan::{DefinitionPayload, PayloadUnavailable, REDACTION_VERSION},
+    time::SourceContinuity,
+    workload::StatementOrigin,
+};
+use culprit_model::{identity::DatabaseIdentity, time::ResetMarker};
+use culprit_mssql::{
+    plan_cache::{grants::StatementGrantStatistics, runtime::CachedStatementContext},
+    request_work::memory::{ExecutionGrantQueue, ExecutionGrantState, RequestGrantAssociation},
+};
+use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_mssql_portable::reports::admission::GrantStatementRelationship;
+use culprit_mssql_portable::reports::statements::CachedStatementIdentity;
+use culprit_protocol::{CollectionTarget, NativeReadContext, SourcePartition};
 
 fn private_context(snapshot: &SnapshotDraft) -> NativeReadContext {
     let mut database = DatabaseIdentity::server(
-        crate::engine_ids::MSSQL,
+        culprit_portable_roster::engine_ids::MSSQL,
         &snapshot.server.database,
         "NEW-PRIVATE-host.example",
         15433,
@@ -17,7 +33,7 @@ fn private_context(snapshot: &SnapshotDraft) -> NativeReadContext {
         target: CollectionTarget::Database(database),
         partition: SourcePartition::InstanceLocal {
             member: Some(SharedResourceIdentity {
-                engine: crate::engine_ids::MSSQL,
+                engine: culprit_portable_roster::engine_ids::MSSQL,
                 kind: SharedResourceKind::Instance,
                 namespace: NativeIdentity::new("NEW-PRIVATE-namespace")
                     .qualified("source", "/NEW-PRIVATE/namespace/path"),
@@ -188,9 +204,9 @@ fn new_native_lookup_references_and_private_read_contexts_cannot_escape_in_share
     plan.facts_mut().memory_granted_kb = Some(4096.0);
     plan.facts_mut().memory_max_used_kb = Some(1024.0);
     query.plan_history = Some(crate::PlanHistory {
-        source: crate::LocalizedText::raw("native-cache"),
-        kind: crate::PlanHistoryKind::Cache,
-        note: crate::LocalizedText::raw("native cache counters"),
+        source: culprit_model::LocalizedText::raw("native-cache"),
+        kind: culprit_model::workload::PlanHistoryKind::Cache,
+        note: culprit_model::LocalizedText::raw("native cache counters"),
         captured_plan_id: Some("variant".into()),
         captured_plan: Some(plan.clone()),
     });
@@ -288,7 +304,7 @@ fn standalone_finding_exports_do_not_retain_private_cached_grant_read_receipts()
     assert!(serde_json::to_string(&finding).unwrap().contains("NEW-PRIVATE"));
     let shared = crate::redact::redact_finding_for_profile(
         &finding,
-        crate::test_support::engine(&fixture_roster, &crate::engine_ids::MSSQL).spec(),
+        crate::test_support::engine(&fixture_roster, &culprit_portable_roster::engine_ids::MSSQL).spec(),
     )
     .unwrap();
     assert!(shared.facts.statement_grant.is_none());
@@ -297,12 +313,12 @@ fn standalone_finding_exports_do_not_retain_private_cached_grant_read_receipts()
 
     let snapshot: SnapshotDraft =
         serde_json::from_str(include_str!("../../../../../fixtures/sqlite-demo.json")).unwrap();
-    let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::SQLITE]).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::SQLITE]).unwrap();
     let checked = crate::ResolvedSnapshot::resolve(&snapshot, &roster).unwrap();
     let error = redact_finding_in(&finding, &checked).unwrap_err();
     assert_eq!(
         serde_json::to_value(&error).unwrap(),
-        serde_json::to_value(roster.require(&crate::engine_ids::MSSQL).unwrap_err()).unwrap(),
+        serde_json::to_value(roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap_err()).unwrap(),
     );
     assert!(!serde_json::to_string(&error).unwrap().to_ascii_lowercase().contains("new-private"));
 }
@@ -311,7 +327,7 @@ fn standalone_finding_exports_do_not_retain_private_cached_grant_read_receipts()
 fn explicit_activity_sharing_withdraws_idle_transport_without_rewriting_the_ordinary_original() {
     let original = crate::telemetry::activity_frame::tests::idle_connection();
     let mut shared = original.clone();
-    redact_activity_context_for_sharing(&mut shared);
+    redact_activity_context_for_sharing(&mut shared, &culprit_model::RedactionStamps::default().lookup());
     assert!(shared.is_valid());
     assert_eq!(shared.key, original.key);
     assert_eq!(shared.scope, original.scope);
@@ -327,13 +343,47 @@ fn explicit_activity_sharing_withdraws_idle_transport_without_rewriting_the_ordi
     assert!(native(&shared).idle_connection.is_none());
     assert_eq!(native(&shared).request_connection_id, None);
     let before = serde_json::to_value(&shared).unwrap();
-    redact_activity_context_for_sharing(&mut shared);
+    redact_activity_context_for_sharing(&mut shared, &culprit_model::RedactionStamps::default().lookup());
     assert_eq!(serde_json::to_value(&shared).unwrap(), before);
 }
 
 #[test]
+fn session_database_and_activity_share_one_stamp_while_client_claims_are_withdrawn() {
+    let mut original = crate::telemetry::activity_frame::tests::idle_connection();
+    let database = "private-session-database";
+    original.database = Some(database.into());
+    let session = original.session_context.as_deref_mut().unwrap();
+    session.client_library = Some("private-client-library".into());
+    session.client_process_id = Some("182731".into());
+    let Some(SessionNativeContext::Mssql(native)) = session.native.as_deref_mut() else { panic!() };
+    native.session_database_id = Some("7".into());
+    native.session_database_name = Some(database.into());
+    assert!(original.is_valid());
+
+    let stamps = crate::redact::visit::test_stamps::stamps_for(|visit| {
+        crate::redact::visit::visit_activity_context(&original, visit);
+    });
+    let mut shared = original.clone();
+    redact_activity_context_for_sharing(&mut shared, &stamps.lookup());
+    assert!(shared.is_valid());
+    let session = shared.session_context.as_deref().unwrap();
+    assert!(session.client_library.is_none() && session.client_process_id.is_none());
+    let Some(SessionNativeContext::Mssql(native)) = session.native.as_deref() else { panic!() };
+    assert_eq!(native.session_database_id.as_deref(), Some("7"));
+    assert_eq!(shared.database, native.session_database_name);
+    assert!(culprit_model::RedactionToken::parse(shared.database.as_deref().unwrap()).is_ok());
+    let wire = serde_json::to_string(&shared).unwrap();
+    assert!(!wire.contains("private-"));
+    assert_eq!(original.database.as_deref(), Some(database));
+    assert!(serde_json::to_string(&original).unwrap().contains("private-client-library"));
+    let mut reopened: ActivityObservation = serde_json::from_str(&wire).unwrap();
+    redact_activity_context_for_sharing(&mut reopened, &culprit_model::StampLookup::shared());
+    assert_eq!(reopened, shared);
+}
+
+#[test]
 fn report_admission_keeps_the_owner_of_a_genuine_statement_grant_reference() {
-    let sqlite_only = culprit_portable_roster::builtin_subset(&[crate::engine_ids::SQLITE]).unwrap();
+    let sqlite_only = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::SQLITE]).unwrap();
     let mut report: crate::Report =
         serde_json::from_str(include_str!("../../../../../fixtures/sqlite-demo.report.json")).unwrap();
     assert!(crate::ResolvedReport::resolve(&report, &sqlite_only).is_ok());
@@ -351,7 +401,7 @@ fn report_admission_keeps_the_owner_of_a_genuine_statement_grant_reference() {
 
     assert_eq!(
         crate::ResolvedReport::resolve(&report, &sqlite_only).err(),
-        sqlite_only.resolve(&crate::engine_ids::MSSQL).err()
+        sqlite_only.resolve(&culprit_portable_roster::engine_ids::MSSQL).err()
     );
     assert!(crate::ResolvedReport::resolve(&report, &culprit_portable_roster::builtin_roster()).is_ok());
 }
@@ -367,8 +417,11 @@ fn f67_grant_and_current_plan_do_not_prove_the_owner_of_finding_text() {
         identity: read.observations[0].context.identity.clone(),
     });
     finding.summary = "Observed `SELECT $body$foreign-finding-marker$body$` during sampling.".into();
-    let roster =
-        culprit_portable_roster::builtin_subset(&[crate::engine_ids::MSSQL, crate::engine_ids::POSTGRES]).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[
+        culprit_portable_roster::engine_ids::MSSQL,
+        culprit_portable_roster::engine_ids::POSTGRES,
+    ])
+    .unwrap();
     let checked = crate::ResolvedSnapshot::resolve(&snapshot, &roster).unwrap();
     let shared = redact_finding_in(&finding, &checked).unwrap();
     assert_eq!(shared.summary, "Observed …");

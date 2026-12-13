@@ -1,10 +1,19 @@
 //! Canonical retained captures prove read ownership; these controlled facts are not native admission/cost tests.
+
 use super::*;
 use culprit_core::evidence::EvidenceCapture;
 use culprit_core::evidence::NativeProjection;
+use culprit_model::plan::digest;
+use culprit_model::{
+    coverage::StateSourceCoverage,
+    derived_diagnosis::{DerivedCatalogTime, DerivedContextIssue, DerivedInputRole},
+    identity::SharedResourceKind,
+    time::canonical_time,
+};
+use culprit_protocol::{CollectionTarget, SourcePartition};
 
 async fn primary(known_role: bool) -> EvidenceCapture {
-    let (mut source, records) = test_support::replica_activity_evidence_cases().remove(0);
+    let (mut source, records) = crate::capture_fixtures::source_partitions::replica_activity_evidence_cases().remove(0);
     let SourcePartition::InstanceLocal { member: Some(member), .. } = &mut source.partition else { panic!() };
     member.kind = SharedResourceKind::Instance;
     let SourceObservation::Activity { snapshot: frame, header: None, scope: None } = &mut source.observation else {
@@ -40,7 +49,9 @@ async fn a_canonical_local_catalog_keeps_exact_db_epoch_role_capture_and_acquisi
     let retained = capture(source, rows, 91, "2020-01-01T10:00:00Z", EvidenceFamily::OperationalSamples).await;
     assert!(retained.is_read_complete(), "{:?}", retained.gaps());
     let catalog = retained.verified_original().unwrap();
-    let context = CatalogContext::from_originals(&primary, &[&primary, &catalog]).unwrap();
+    let context =
+        CatalogContext::from_originals_in(&primary, &[&primary, &catalog], crate::fixture_admission::fixture_roster())
+            .unwrap();
     assert_eq!(context.inputs(), [1]);
     assert!(context.issues().contains(&DerivedContextIssue::AcquisitionCatalogOnly));
     let output = policy().analyze_originals(&[&primary, &catalog], "2020-01-01T12:02:00Z", &display(), vec![]).unwrap();
@@ -101,7 +112,8 @@ async fn canonical_local_catalogs_with_changed_identity_role_missing_role_partia
                 else {
                     panic!()
                 };
-                snapshot.sources[0] = StateSourceCoverage::observed(source_id::TABLES.into(), 1, false);
+                snapshot.sources[0] =
+                    StateSourceCoverage::observed(culprit_model::coverage::sources::TABLES.into(), 1, false);
             }
             "future" => {
                 let SourceObservation::Snapshot {
@@ -122,7 +134,12 @@ async fn canonical_local_catalogs_with_changed_identity_role_missing_role_partia
         let retained = capture(source, rows, 92, captured_at, EvidenceFamily::OperationalSamples).await;
         assert!(retained.is_read_complete(), "{case}: {:?}", retained.gaps());
         let catalog = retained.verified_original().unwrap();
-        let context = CatalogContext::from_originals(&primary, &[&primary, &catalog]).unwrap();
+        let context = CatalogContext::from_originals_in(
+            &primary,
+            &[&primary, &catalog],
+            crate::fixture_admission::fixture_roster(),
+        )
+        .unwrap();
         assert!(context.inputs().is_empty(), "{case}");
         let expected = match case {
             "partial" => DerivedContextIssue::PartialCatalog,

@@ -1,17 +1,20 @@
 use super::{
-    CollectionDescription, DiagnosticEpisode, DiagnosticEvidenceRef, DiagnosticSignal, PostgresQuestion, Result,
-    SourceReadFocus, SourceReadQuestion, TransactionMetadataContinuation,
+    CollectionDescription, DiagnosticEpisode, DiagnosticEvidenceRef, DiagnosticSignal, Result, SourceReadFocus,
+    SourceReadQuestion, TransactionMetadataContinuation,
 };
 use crate::telemetry::source_read::{basis_is_activity, invalid};
-use crate::telemetry::{ActivityRequestFocus, TelemetryRecord, TransactionMetadataWait};
+use crate::telemetry::{ActivityRequestFocus, TelemetryRecord};
+use culprit_model::i18n::Message;
 use culprit_model::{ActivityKey, ActivityScopeBasis, NativeIdentity};
+use culprit_postgres_knowledge::transaction_metadata::TransactionMetadataWait;
+use culprit_postgres_portable::capture::PostgresQuestion;
 use culprit_protocol::CollectionTarget;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub enum PostgresPrerequisite {
     ObservedTransactionMetadataWait {
         key: ActivityKey,
@@ -60,7 +63,7 @@ impl PostgresPrerequisite {
         source: &'a CollectionDescription,
     ) -> Result<Option<&'a ActivityRequestFocus>> {
         if self.continuation().is_none() {
-            return source.observation.focus().map(Some).ok_or_else(|| crate::locate_error!(invalid()));
+            return source.observation.focus().map(Some).ok_or_else(|| culprit_model::locate_error!(invalid()));
         }
         let question = SourceReadQuestion::Postgres(PostgresQuestion::TransactionMetadata);
         if source.observation.source_read_question() == Some(question)
@@ -68,7 +71,7 @@ impl PostgresPrerequisite {
         {
             Ok(None)
         } else {
-            Err(crate::locate_error!(invalid()))
+            Err(culprit_model::locate_error!(invalid()))
         }
     }
 }
@@ -118,7 +121,7 @@ impl PostgresPrerequisite {
 }
 
 impl PostgresPrerequisite {
-    pub(crate) fn append_history(&self, reasons: &mut Vec<String>) {
+    pub(crate) fn append_history(&self, reasons: &mut Vec<Message>) {
         if matches!(self, Self::ObservedTransactionMetadataContinuation { .. }) {
             reasons.extend(culprit_postgres_knowledge::incident_history::transaction_metadata_prerequisite());
         }

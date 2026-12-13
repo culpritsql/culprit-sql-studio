@@ -1,12 +1,13 @@
 use super::*;
-use culprit_core::evidence::test_support::IndexedViewsCase;
-use culprit_core::evidence::test_support::indexed_views_evidence;
+use crate::capture_fixtures::indexed_views::IndexedViewsCase;
+use crate::capture_fixtures::indexed_views::indexed_views_evidence;
+use crate::reports::mssql::IndexedViewsReport;
 use culprit_core::telemetry::*;
 fn report(case: IndexedViewsCase) -> IndexedViewsReport {
     let (description, records) = indexed_views_evidence(case);
     let coverage = &description.observation.snapshot().unwrap().sources[0];
-    let source = culprit_core::SourceOutcome {
-        source: culprit_core::coverage::SourceId::parse(&coverage.source).expect("a valid source identifier"),
+    let source = culprit_model::coverage::SourceOutcome {
+        source: culprit_model::SourceId::parse(&coverage.source).expect("a valid source identifier"),
         state: coverage.state,
         reason: None,
     };
@@ -27,12 +28,14 @@ fn report(case: IndexedViewsCase) -> IndexedViewsReport {
 }
 
 fn granted_policy() -> SqlDisclosure {
-    let engine = culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap();
+    let engine =
+        culprit_portable_roster::builtin_roster().require(&culprit_portable_roster::engine_ids::MSSQL).unwrap();
     super::super::granted_policy_for(engine)
 }
 
 fn redacted_policy() -> SqlDisclosure {
-    let engine = culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap();
+    let engine =
+        culprit_portable_roster::builtin_roster().require(&culprit_portable_roster::engine_ids::MSSQL).unwrap();
     SqlDisclosure::redacted(engine)
 }
 

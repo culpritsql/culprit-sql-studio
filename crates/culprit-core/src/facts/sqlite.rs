@@ -1,12 +1,12 @@
 //! SQLite native facts (`SqliteFact`).
 
 use crate::facts::EngineFact;
-use crate::operations::SqliteFileHealth;
 use crate::{Observation, ObservationBody, SnapshotDraft as Snapshot, source_id};
+use culprit_sqlite_knowledge::file::SqliteFileHealth;
 
 pub mod selected;
 
-pub use culprit_sqlite_knowledge::evidence::SqliteFact;
+use culprit_sqlite_knowledge::evidence::SqliteFact;
 
 pub fn file_health(snapshot: &Snapshot) -> Option<&SqliteFileHealth> {
     snapshot.observations.iter().find_map(|obs| match &obs.body {

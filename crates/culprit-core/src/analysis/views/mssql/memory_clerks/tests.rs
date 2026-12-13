@@ -1,10 +1,17 @@
 use super::{
     MemoryClerkEvidence, NativeCounterSet, NativeReadContext, Snapshot, StateSourceCoverage, explain, explain_snapshot,
 };
-use crate::{SourceState, telemetry::*};
+use crate::telemetry::*;
+use culprit_model::coverage::SourceState;
 use culprit_model::{DatabaseIdentity, MeasurementScope};
+use culprit_model::{
+    identity::NativeIdentity,
+    native_counters::{CounterUnit, NativeCounterSample},
+    plan::digest,
+};
 use culprit_mssql::resources::MSSQL_MEMORY_CLERK_OBJECT as MEMORY_CLERK_NATIVE_OBJECT;
 use culprit_mssql::resources::memory_clerks::report::{MemoryClerkEntry, MemoryClerkField};
+use culprit_protocol::SourcePartition;
 use std::collections::BTreeMap;
 
 fn sample(node: i16) -> NativeCounterSet {
@@ -86,7 +93,14 @@ fn sample(node: i16) -> NativeCounterSet {
 
 fn context() -> NativeReadContext {
     NativeReadContext {
-        target: DatabaseIdentity::server(crate::engine_ids::MSSQL, "app", "fixture.invalid", 1433, None).into(),
+        target: DatabaseIdentity::server(
+            culprit_portable_roster::engine_ids::MSSQL,
+            "app",
+            "fixture.invalid",
+            1433,
+            None,
+        )
+        .into(),
         partition: SourcePartition::Target,
         database_writable: None,
         observed_from: "2026-11-18T12:00:00.000000001Z".into(),

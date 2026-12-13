@@ -1,4 +1,5 @@
 //! SQL Server cached and retained definitions and their original content bindings.
+
 use crate::{plan_cache::runtime::CachedStatementContext, request_work::original::redact_showplan_payload};
 use culprit_model::{
     Counter, Result,

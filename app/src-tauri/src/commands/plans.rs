@@ -3,13 +3,14 @@ use super::localization::{AppLang, AppLanguage};
 use super::operation_error::{DesktopError, DesktopResult};
 use super::presentation::granted;
 use super::workspace::{LocalizedWorkspace, Ws, blocking_workspace};
-use culprit_core::{ExplainMode, Plan, PlanPolicy, Result};
 use culprit_model::PresentedJson;
 #[cfg(test)]
 use culprit_model::plan::WireDepth;
 use culprit_model::plan::WireShape;
+use culprit_model::{PlanPolicy, error::Result, interactive::ExplainMode};
 use culprit_plans::PlanDiff;
 use culprit_plans::{PlanReadError, PlanReadStep, PlanScope, PlanSource};
+use culprit_portable_roster::BuiltinPlan as Plan;
 use culprit_workspace::export::{ExportFile, ExportFormat, ExportOptions};
 use culprit_workspace::plan_io::{self, AnyNativePlan, ExtendedEventsBatch, PLAN_REGISTRATIONS};
 use serde_json::value::RawValue;
@@ -18,7 +19,7 @@ use std::sync::Arc;
 /// Plans round-trip through the desktop with rendered SQL. Treat returned insights and views as display only.
 type ReturnedPlan = Box<RawValue>;
 
-fn rebuild_pair(roster: &culprit_core::Roster, a: &RawValue, b: &RawValue) -> Result<[Plan; 2]> {
+fn rebuild_pair(roster: &culprit_model::Roster, a: &RawValue, b: &RawValue) -> Result<[Plan; 2]> {
     plan_io::scope(roster).rebuild_returned_pair(WireShape::returned(a.get())?, WireShape::returned(b.get())?)
 }
 
@@ -35,7 +36,7 @@ pub(crate) async fn explain(
     lang.current()
         .run_async(async {
             let reject = DesktopError::for_call(asked_for);
-            let plan = ws.explain(&name, &sql, mode, confirmed).await.map_err(reject)?;
+            let plan = ws.execution().explain(&name, &sql, mode, confirmed).await.map_err(reject)?;
             ws.plan_view(&plan).map_err(reject)?;
             granted(ws.roster(), &plan).map_err(reject)
         })
@@ -51,13 +52,15 @@ pub(crate) async fn query_plan(
     report_id: Option<String>,
     asked_for: Option<bool>,
 ) -> DesktopResult<PresentedJson> {
+    let request = culprit_workspace::QueryPlanRequest {
+        query_id: &query_id,
+        plan_id: plan_id.as_deref(),
+        report_id: report_id.as_deref(),
+    };
     lang.current()
         .run_async(async {
-            let plan = ws
-                .query_plan_at(&name, &query_id, plan_id.as_deref(), report_id.as_deref())
-                .await
-                .map_err(DesktopError::for_call(asked_for))?;
-            present_query_plan(&ws, plan).map_err(DesktopError::for_call(asked_for))
+            let plan = ws.execution().query_plan(&name, request).await;
+            plan.and_then(|plan| present_query_plan(&ws, plan)).map_err(DesktopError::for_call(asked_for))
         })
         .await
 }
@@ -72,17 +75,23 @@ pub(crate) async fn last_actual_plan(
     report_id: Option<String>,
     asked_for: Option<bool>,
 ) -> DesktopResult<PresentedJson> {
+    let request = culprit_workspace::QueryPlanRequest {
+        query_id: &query_id,
+        plan_id: plan_id.as_deref(),
+        report_id: report_id.as_deref(),
+    };
     lang.current()
         .run_async(async {
-            let plan = ws
-                .last_actual_plan_at(&name, &query_id, plan_id.as_deref(), report_id.as_deref())
-                .await
-                .map_err(DesktopError::for_call(asked_for))?;
-            present_query_plan(&ws, plan).map_err(DesktopError::for_call(asked_for))
+            let plan = ws.execution().last_actual_plan(&name, request).await;
+            plan.and_then(|plan| present_query_plan(&ws, plan)).map_err(DesktopError::for_call(asked_for))
         })
         .await
 }
-fn present_query_plan(ws: &culprit_workspace::Workspace, mut plan: Plan) -> Result<PresentedJson> {
+fn present_query_plan(
+    ws: &culprit_workspace::Workspace,
+    prepared: culprit_workspace::PreparedPlan,
+) -> Result<PresentedJson> {
+    let mut plan = prepared.into_plan();
     ws.plan_view(&plan)?;
     plan.edit_portable(|fields| {
         fields.raw = None;
@@ -102,7 +111,7 @@ pub(crate) async fn query_progress(
 ) -> Result<PresentedJson> {
     lang.current()
         .run_async(async {
-            let progress = ws.query_progress(&name, &session, with_plan).await?;
+            let progress = ws.execution().query_progress(&name, &session, with_plan).await?;
             granted(ws.roster(), &progress)
         })
         .await
@@ -120,20 +129,21 @@ async fn parse_plan_in(
     installed: &'static [culprit_model::plan::PlanRegistration<AnyNativePlan, ExtendedEventsBatch>],
     observe: impl FnMut(PlanReadStep, &'static PlanPolicy) + Send + 'static,
 ) -> Result<PresentedJson> {
-    culprit_workspace::run_blocking(move || {
-        lang.current().run(|| {
-            let plan = culprit_plans::read_plan_in(
-                &text,
-                PlanSource::Detect,
-                true,
-                PlanScope { registrations: installed, admission: Some(ws.roster()) },
-                observe,
-            )
-            .map_err(PlanReadError::into_error)?;
-            granted(ws.roster(), &plan)
+    ws.blocking()
+        .run(move || {
+            lang.current().run(|| {
+                let plan = culprit_plans::read_plan_in(
+                    &text,
+                    PlanSource::Detect,
+                    true,
+                    PlanScope { registrations: installed, admission: Some(ws.roster()) },
+                    observe,
+                )
+                .map_err(PlanReadError::into_error)?;
+                granted(ws.roster(), &plan)
+            })
         })
-    })
-    .await
+        .await
 }
 /// Each recorded source supplies statistics for only its own plan side.
 #[tauri::command]
@@ -170,15 +180,16 @@ pub(crate) async fn export_plan(
 ) -> Result<ExportFile> {
     let ws = ws.inner().clone();
     let lang = lang.inner().clone();
-    culprit_workspace::run_blocking(move || {
-        lang.current().run(|| {
-            let scope = plan_io::scope(ws.roster());
-            let plan = scope.rebuild_returned(WireShape::returned(plan.get())?)?;
-            let plan = ws.plan_view(&plan)?;
-            ws.export_plan_in(plan, &title, format, &options)
+    ws.blocking()
+        .run(move || {
+            lang.current().run(|| {
+                let scope = plan_io::scope(ws.roster());
+                let plan = scope.rebuild_returned(WireShape::returned(plan.get())?)?;
+                let plan = ws.plan_view(&plan)?;
+                ws.export_plan_in(plan, &title, format, &options)
+            })
         })
-    })
-    .await
+        .await
 }
 #[derive(serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -213,7 +224,16 @@ pub(crate) async fn export_query_plan(
 ) -> Result<ExportFile> {
     let LocalizedWorkspace { ws, language } = context;
     language
-        .run_async(ws.export_query_plan_at(&name, &report_id, &query_id, plan_id.as_deref(), format, &options))
+        .run_async(ws.export_query_plan(
+            &name,
+            culprit_workspace::QueryPlanRequest {
+                query_id: &query_id,
+                plan_id: plan_id.as_deref(),
+                report_id: Some(&report_id),
+            },
+            format,
+            &options,
+        ))
         .await
 }
 
@@ -233,8 +253,10 @@ fn fixture_parse_plan(text: &str) -> std::result::Result<Plan, PlanReadError> {
 
 #[cfg(test)]
 mod admission_tests {
+    use culprit_portable_roster::BuiltinPlan as Plan;
+
     use super::*;
-    use culprit_core::Roster;
+    use culprit_model::Roster;
     use culprit_workspace::Workspace;
     use tauri::Manager;
 
@@ -274,7 +296,7 @@ mod admission_tests {
                 })
                 .await
                 .unwrap_err();
-            assert_eq!(error.code, culprit_core::ErrorCode::InvalidInput);
+            assert_eq!(error.code, culprit_model::error::ErrorCode::InvalidInput);
             assert_eq!(error.message, "Can't tell which database engine this is");
             assert_eq!(error.hint.as_deref(), Some("postgres"));
         }
@@ -293,7 +315,7 @@ mod admission_tests {
         )
         .await
         .unwrap_err();
-        assert_eq!(error.code, culprit_core::ErrorCode::Unsupported);
+        assert_eq!(error.code, culprit_model::error::ErrorCode::Unsupported);
         assert_eq!(error.message, "This JSON isn't a plan Culprit knows");
         assert_eq!(error.hint.as_deref(), Some("postgres"));
     }

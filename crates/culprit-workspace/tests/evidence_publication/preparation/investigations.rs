@@ -1,8 +1,18 @@
 use super::*;
-use culprit_core::evidence::test_support;
+use culprit_model::{
+    coverage::StateSourceCoverage,
+    plan::{ActivityClient, DefinitionPayload, digest},
+    time::SourceContinuity,
+};
+use culprit_mssql::request_work::page_waits::{PageWaitRelation, PageWaitRequestState};
+use culprit_protocol::{
+    DiagnosticCaptureRef, DiagnosticEvidenceRef, SourceWorkState,
+    collector_fleet::{ActivityPolicy, DiagnosticAnalysisIssue, DiagnosticAttemptReceipt},
+};
+
 use culprit_core::evidence::{Envelope, capture_context};
-use culprit_core::telemetry::MssqlDataset;
 use culprit_model::DatabaseIdentity;
+use culprit_mssql_portable::capture::MssqlDataset;
 
 const PRIVATE_VALUES: &[&str] = &[
     "private-investigation-database",
@@ -22,9 +32,9 @@ const PRIVATE_VALUES: &[&str] = &[
 
 fn private_investigation() -> (DiagnosticInvestigationIntent, DiagnosticEpisode) {
     let roster = culprit_portable_roster::builtin_roster();
-    let mut fixture = test_support::investigation_fixture();
+    let mut fixture = crate::capture_fixtures::investigations::investigation_fixture();
     let mut database = DatabaseIdentity::server(
-        culprit_core::engine_ids::MSSQL,
+        culprit_portable_roster::engine_ids::MSSQL,
         PRIVATE_VALUES[0],
         PRIVATE_VALUES[1],
         54339,
@@ -37,7 +47,7 @@ fn private_investigation() -> (DiagnosticInvestigationIntent, DiagnosticEpisode)
     observation.client = Some(ActivityClient { application: Some(PRIVATE_VALUES[4].into()), user: None, host: None });
     observation.statement = DefinitionPayload::sql_with_grammar(
         "SELECT private_original_investigation_sql FROM dbo.orders WHERE id=9264",
-        roster.require(&culprit_core::engine_ids::MSSQL).unwrap().grammar(),
+        roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap().grammar(),
     );
     let row = ExportedRecord::new_in(
         &fixture.baseline_source,
@@ -70,16 +80,16 @@ fn private_investigation() -> (DiagnosticInvestigationIntent, DiagnosticEpisode)
     fixture.intent.qualification.measured_mut().unwrap().read_metrics.templates[0].statement =
         DefinitionPayload::sql_with_grammar(
             "SELECT private_observer_cost_sql FROM sys.dm_exec_requests WHERE session_id=9264",
-            roster.require(&culprit_core::engine_ids::MSSQL).unwrap().grammar(),
+            roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap().grammar(),
         );
     fixture.intent.qualification.measured_mut().unwrap().read_metrics.native_session_work =
-        test_support::native_source_overhead_read_metrics().native_session_work;
+        crate::capture_fixtures::source_overhead::native_source_overhead_read_metrics().native_session_work;
     assert!(fixture.intent.is_valid());
     assert!(episode.matches_focus(&fixture.intent.focus));
     (fixture.intent, episode)
 }
 
-fn focused_capture(intent: &DiagnosticInvestigationIntent) -> test_support::Recovery {
+fn focused_capture(intent: &DiagnosticInvestigationIntent) -> crate::capture_fixtures::Recovery {
     let result = ActivityWaitFocusResult {
         focus: intent.focus.page_wait().unwrap().clone(),
         observed_from: "2020-01-01T12:00:01Z".into(),
@@ -108,7 +118,8 @@ fn focused_capture(intent: &DiagnosticInvestigationIntent) -> test_support::Reco
             culprit_core::facts::MssqlFact::FocusedPageWaitScope { result: Box::new(result) },
         ),
     };
-    let mut recovery = test_support::Recovery::capture("fixture:test", &digest(b"schema"), source, vec![], 3);
+    let mut recovery =
+        crate::capture_fixtures::Recovery::capture("fixture:test", &digest(b"schema"), source, vec![], 3);
     recovery.manifest.investigation = Some(DiagnosticInvestigationLineage::from_intent(intent).unwrap());
     recovery.manifest.validate().unwrap();
     recovery
@@ -138,7 +149,7 @@ fn assert_private_values_absent(value: &Value) {
 
 #[test]
 fn shared_execution_publishes_exact_owner_receipt_without_native_resource_or_question_details() {
-    let fixture = test_support::shared_investigation_fixture();
+    let fixture = crate::capture_fixtures::investigations::shared::shared_investigation_fixture();
     let intent = fixture.investigation.intent;
     let recovery = focused_capture(&intent);
     let public = capture_context(&recovery.manifest, &digest(b"shared-recovery-manifest")).unwrap();
@@ -247,8 +258,10 @@ async fn capture_envelope_keeps_admitted_lineage_without_private_scope_original_
     let restored = manifest.investigation.as_ref().unwrap().reconstruct(&intent.focus).unwrap();
     assert_eq!(restored, intent);
     let range = culprit_evidence::delivery::recovery::reopen(&recovery, &manifest.range_id).await.unwrap();
-    let catalog =
-        culprit_evidence::analytical::catalog::PhysicalCatalog::<test_support::JsonProjection>::new().unwrap();
+    let catalog = culprit_evidence::analytical::catalog::PhysicalCatalog::<
+        culprit_evidence::analytical::test_support::JsonProjection,
+    >::new()
+    .unwrap();
     let publication = culprit_evidence::analytical::publication::input(&catalog, &range).unwrap();
     let projected = wire(schema::control::published_ranges().unwrap(), &publication);
     let lineage: Value = serde_json::from_str(projected["InvestigationContext"].as_str().unwrap()).unwrap();

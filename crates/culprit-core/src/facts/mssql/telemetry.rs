@@ -1,6 +1,32 @@
 //! SQL Server telemetry capture scope, selection target, and row-admission helpers.
+
+use culprit_mssql::request_work::page_waits::capture::ActivityPageRoster;
+
+use culprit_mssql::{
+    plan_cache::memory::CacheEntryMemoryFocus,
+    request_work::page_waits::capture::ActivityRequestSelector,
+    resources::{
+        performance::{database_performance_candidate, validate_database_performance_identity},
+        pool::settings::MSSQL_POOL_SETTINGS_SOURCE,
+    },
+};
+
+use culprit_mssql::columnstore_rowgroups::ColumnstoreSelection;
+use culprit_mssql::operations::full_text_populations::FullTextSelection;
+use culprit_mssql::operations::table_memory::TableMemoryCoverage;
+
+use culprit_mssql_portable::reports::{columnstore::MssqlColumnstoreTarget, full_text::MssqlFullTextPopulationTarget};
+
+use culprit_mssql_portable::capture::MssqlDataset;
+
 use crate::telemetry::MssqlDiagnosticFocus;
-use crate::telemetry::MssqlFocusedRecipeKind;
+use culprit_model::{coverage::StateSourceCoverage, error_detail::CollectionStop, time::ObservationBounds};
+use culprit_mssql_portable::capture::MssqlFocusedRecipeKind;
+use culprit_mssql_portable::plan::MssqlObjectIdentity;
+use culprit_protocol::{
+    ActivitySnapshotDescription, CollectionSubject, DiagnosticCaptureRef, NativeReadContext, NativeRecordIdentity,
+    SampleHistoryHeader, SourcePartition, SourceReadHeader,
+};
 
 use super::MssqlFact;
 use crate::facts::EngineFact;
@@ -23,7 +49,10 @@ pub(crate) trait MssqlCaptureFact {
     fn sample_covers_request(&self, header: &SampleHistoryHeader) -> bool;
     fn sample_identity_is_capture_local(&self, header: &SampleHistoryHeader) -> bool;
     fn is_valid_sample_scope(&self, source: &CollectionDescription, header: &SampleHistoryHeader) -> bool;
-    fn sample_coverage_state(&self, header: &SampleHistoryHeader) -> crate::Result<crate::SourceState>;
+    fn sample_coverage_state(
+        &self,
+        header: &SampleHistoryHeader,
+    ) -> culprit_model::error::Result<culprit_model::coverage::SourceState>;
     fn accepts_resource_sample(
         &self,
         source: &CollectionDescription,
@@ -51,7 +80,7 @@ pub(crate) trait MssqlCaptureFact {
     fn activity_blocking_result(&self) -> Option<&crate::telemetry::ActivityBlockingFocusResult>;
     fn scope_activity_focus(&self) -> Option<&ActivityRequestFocus>;
     fn scope_diagnostic_focus(&self) -> Option<DiagnosticFocus>;
-    fn scope_focus_key(&self) -> crate::Result<Option<String>>;
+    fn scope_focus_key(&self) -> culprit_model::error::Result<Option<String>>;
     fn snapshot_scope_covers_request(&self, snapshot: &StateSnapshotDescription) -> bool;
     fn scope_database_writable(&self) -> Option<bool>;
     fn investigation_database_writable(&self, is_shared_target: bool) -> Option<Option<bool>>;
@@ -79,7 +108,7 @@ pub(crate) trait MssqlCaptureFact {
         source: &CollectionDescription,
         snapshot: &StateSnapshotDescription,
         row: &crate::Observation,
-    ) -> crate::Result<Option<bool>>;
+    ) -> culprit_model::error::Result<Option<bool>>;
     fn fits_focused_request_memory_source(
         &self,
         source: &CollectionDescription,
@@ -165,7 +194,10 @@ impl MssqlCaptureFact for MssqlFact {
             }
     }
 
-    fn sample_coverage_state(&self, header: &SampleHistoryHeader) -> crate::Result<crate::SourceState> {
+    fn sample_coverage_state(
+        &self,
+        header: &SampleHistoryHeader,
+    ) -> culprit_model::error::Result<culprit_model::coverage::SourceState> {
         if !self.is_sample_history_scope(header) {
             return Err(CollectionStop::InvalidPage.error());
         }
@@ -282,7 +314,7 @@ impl MssqlCaptureFact for MssqlFact {
         }
     }
 
-    fn scope_focus_key(&self) -> crate::Result<Option<String>> {
+    fn scope_focus_key(&self) -> culprit_model::error::Result<Option<String>> {
         match self {
             Self::FocusedRequestMemoryScope { result } => result.focus.key().map(Some),
             Self::CacheEntryMemoryScope { focus } => focus.key().map(Some),
@@ -438,7 +470,9 @@ impl MssqlCaptureFact for MssqlFact {
             !coverage.complete_scope
                 && matches!(
                     coverage.state,
-                    crate::SourceState::Partial | crate::SourceState::Unavailable | crate::SourceState::NotApplicable
+                    culprit_model::coverage::SourceState::Partial
+                        | culprit_model::coverage::SourceState::Unavailable
+                        | culprit_model::coverage::SourceState::NotApplicable
                 )
         };
         match self {
@@ -828,7 +862,7 @@ impl MssqlCaptureFact for MssqlFact {
         source: &CollectionDescription,
         snapshot: &StateSnapshotDescription,
         row: &crate::Observation,
-    ) -> crate::Result<Option<bool>> {
+    ) -> culprit_model::error::Result<Option<bool>> {
         use crate::ObservationBody;
         match self {
             Self::FocusedRequestMemoryScope { result } => Ok(Some(

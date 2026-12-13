@@ -1,13 +1,17 @@
-use super::{
-    MappedPageTarget, ObservedWaitResource, PageHeaderFacts, PageTargetIdentityBasis, PageTargetScope, PageWaitAddress,
-    PageWaitObject, PageWaitObservation, PageWaitRecheck, PageWaitRelation, PageWaitRequestState, PageWaitResolution,
-    PageWaitSnapshot, PageWaitTargetKind, WaitResourceKind, classify_sql_server_page_header,
-};
-use crate::telemetry::{
-    ActivityClient, ActivityWait, ActivityWaitOwner, DefinitionPayload, REDACTION_VERSION, TelemetryRecord,
-    UnknownWaitOwner, digest,
-};
+use super::{ObservedWaitResource, PageWaitObservation, PageWaitSnapshot, WaitResourceKind};
+use crate::telemetry::{ActivityWait, TelemetryRecord};
+use culprit_model::plan::{ActivityClient, DefinitionPayload, REDACTION_VERSION, digest};
 use culprit_model::{ActivityScopeBasis, NativeIdentity};
+use culprit_mssql::request_work::page_waits::MappedPageIdentity;
+use culprit_mssql::request_work::page_waits::{MappedPageTarget, PageTargetScope};
+use culprit_mssql::request_work::page_waits::{
+    PageWaitAddress, PageWaitRecheck, PageWaitRelation, PageWaitRequestState, PageWaitResolution,
+    classify_sql_server_page_header,
+};
+use culprit_mssql_portable::reports::page_waits::{
+    PageHeaderFacts, PageTargetIdentityBasis, PageWaitObject, PageWaitTargetKind,
+};
+use culprit_protocol::{ActivityWaitOwner, UnknownWaitOwner};
 mod index_operations;
 mod shared;
 mod tasks;
@@ -420,6 +424,7 @@ fn capture_validation_rejects_outside_bounds_source_changes_and_duplicate_native
 #[test]
 fn ordinary_redaction_preserves_native_client_context_and_the_payload_inventory_uses_the_same_statement() {
     let mut value = observation();
+    value.request.database = Some("private-page-database-canary".into());
     let sql = "SELECT * FROM orders WHERE name=N'page-query-canary'";
     value.request.statement = DefinitionPayload::Available {
         text: sql.into(),
@@ -433,8 +438,9 @@ fn ordinary_redaction_preserves_native_client_context_and_the_payload_inventory_
         host: Some("page-host-canary".into()),
     });
     let key = value.key().unwrap();
-    let redaction_roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MSSQL]).unwrap();
-    value.redact_for_grammar(redaction_roster.require(&crate::engine_ids::MSSQL).unwrap().grammar());
+    let redaction_roster =
+        culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
+    value.redact_for_grammar(redaction_roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap().grammar());
     assert!(value.is_valid());
     assert_eq!(value.key().unwrap(), key);
     assert_eq!(value.request.client.as_ref().unwrap().application.as_deref(), Some("page-application-canary"));
@@ -455,13 +461,27 @@ fn ordinary_redaction_preserves_native_client_context_and_the_payload_inventory_
     assert_eq!(json.pointer(fields[0].pointer.as_ref()).unwrap(), &serde_json::to_value(fields[0].payload).unwrap());
 }
 
+fn demo_snapshot() -> crate::SnapshotDraft {
+    serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/mssql-demo.json"))).unwrap()
+}
+
+fn attach_page_waits(original: &mut crate::SnapshotDraft, evidence: &mut PageWaitSnapshot) {
+    for row in &mut evidence.observations {
+        row.request.database = Some(original.server.database.clone());
+    }
+    assert!(evidence.is_valid_for_database(&original.server.database));
+    crate::facts::mssql::set_page_waits(original, Some(evidence.clone()));
+}
+
 #[test]
 fn snapshot_sharing_strips_page_wait_clients_and_physical_metadata_without_changing_collected_evidence() {
     let roster = culprit_portable_roster::builtin_roster();
-    let mut original: crate::SnapshotDraft =
-        serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/mssql-demo.json")))
-            .unwrap();
+    let mut original = demo_snapshot();
     let mut evidence = snapshot();
+    evidence.source = "private-page-source-canary".into();
+    for row in &mut evidence.observations {
+        row.source.clone_from(&evidence.source);
+    }
     let row = &mut evidence.observations[0];
     let sql = "SELECT * FROM orders WHERE name=N'page-query-canary'";
     row.request.statement = DefinitionPayload::Available {
@@ -475,7 +495,7 @@ fn snapshot_sharing_strips_page_wait_clients_and_physical_metadata_without_chang
         user: Some("page-user-canary".into()),
         host: Some("page-host-canary".into()),
     });
-    crate::facts::mssql::set_page_waits(&mut original, Some(evidence.clone()));
+    attach_page_waits(&mut original, &mut evidence);
     let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &original)).unwrap();
     let serialized = serde_json::to_string(&shared).unwrap();
     assert!(!serialized.contains("-canary"));
@@ -556,8 +576,8 @@ fn coordinate_validation_does_not_parse_source_native_tokens_or_compare_incarnat
 
 #[test]
 fn original_page_header_can_only_be_admitted_by_its_sql_server_owner() {
-    let owner = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MSSQL]).unwrap();
-    let foreign = culprit_portable_roster::builtin_subset(&[crate::engine_ids::POSTGRES]).unwrap();
+    let owner = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
+    let foreign = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::POSTGRES]).unwrap();
     let value = target();
     let bytes = serde_json::to_vec(&value).unwrap();
     let restored: MappedPageTarget = serde_json::from_slice(&bytes).unwrap();

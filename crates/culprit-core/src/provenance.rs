@@ -4,13 +4,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{ChangeEvent, SnapshotDraft as Snapshot};
 
-// bridge(core-cut): removed by the Core re-export sweep
-pub use culprit_model::ComponentVersion;
-pub use culprit_model::analysis_provenance::{
-    AnalysisExtension, AnalysisOrigin, AnalysisProvenance, AnalysisStage, CollectionProvenance, PipelineProvenance,
-};
-
-pub use culprit_model::identity::{BaselinePurpose, BaselineReference, ScanReference};
+use culprit_model::identity::{BaselinePurpose, BaselineReference, ScanReference};
 
 impl From<&Snapshot> for ScanReference {
     fn from(snapshot: &Snapshot) -> Self {
@@ -29,7 +23,7 @@ impl Snapshot {
         self.baseline_references_for(self.server.engine.clone())
     }
 
-    pub fn baseline_references_for(&self, engine: crate::EngineId) -> Vec<BaselineReference> {
+    pub fn baseline_references_for(&self, engine: culprit_model::EngineId) -> Vec<BaselineReference> {
         let mut references = self.workload.as_ref().map(|w| w.history_inputs.clone()).unwrap_or_default();
         let mut record = |purpose, at: &str, reference: &Option<ScanReference>, measurement| {
             let reference = BaselineReference {
@@ -73,7 +67,7 @@ impl Snapshot {
 /// caller actually supplied the provider's picture before history enrichment; an ordinary snapshot isn't one.
 /// When the collected snapshot is identical to `input`, serialization writes `"same-as-input"` instead of duplicating
 /// the full snapshot payload on disk, and deserialization restores `Some(input.clone())`.
-#[derive(Clone, Debug, crate::EngineOwners)]
+#[derive(Clone, Debug, culprit_model::EngineOwners)]
 pub struct ReportEvidence {
     pub input: Box<Snapshot>,
     pub collected: Option<Box<Snapshot>>,

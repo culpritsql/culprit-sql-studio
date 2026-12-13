@@ -20,7 +20,7 @@ use culprit_workspace::agent::AgentReadFailure;
 use std::sync::Arc;
 use std::time::Duration;
 
-use culprit_core::limits::{OperationGuard, OperationHandle};
+use culprit_model::limits::{OperationGuard, OperationHandle};
 use culprit_read::cancellation::CollectionCancellation;
 use culprit_workspace::{LocalCaptureReader, RequestOperation, Workspace};
 use rmcp::model::{
@@ -89,6 +89,7 @@ impl Drop for CancelOnDrop {
 #[derive(Clone)]
 pub struct CulpritMcp {
     ws: Arc<Workspace>,
+    blocking: culprit_workspace::BlockingPool,
     options: Arc<Options>,
     local_captures: Option<Arc<dyn LocalCaptureReader>>,
     warehouse: Option<Arc<WarehouseDelegation>>,
@@ -104,12 +105,13 @@ pub struct CulpritMcp {
     #[cfg(test)]
     saved_report_probe: Option<Arc<dyn Fn() + Send + Sync>>,
     #[cfg(test)]
-    completed_result: Option<fn() -> culprit_core::Result<Value>>,
+    completed_result: Option<fn() -> culprit_model::error::Result<Value>>,
 }
 
 impl CulpritMcp {
     pub fn new(ws: Arc<Workspace>, options: Options) -> CulpritMcp {
         CulpritMcp {
+            blocking: ws.blocking().clone(),
             ws,
             options: Arc::new(options),
             local_captures: None,
@@ -131,7 +133,7 @@ impl CulpritMcp {
     }
 
     /// The host's admission policy, shared with the Workspace used for tool calls.
-    pub fn roster(&self) -> &culprit_core::Roster {
+    pub fn roster(&self) -> &culprit_model::Roster {
         self.ws.roster()
     }
 
@@ -210,9 +212,9 @@ impl CulpritMcp {
             })
             .await
             .unwrap_or_else(|_| {
-                culprit_core::i18n::scope("en", || {
+                culprit_model::i18n::scope("en", || {
                     (
-                        CompletedTool::plain(Err(culprit_core::telemetry::DeliveryProblem::Integrity.error()))
+                        CompletedTool::plain(Err(culprit_model::error_detail::DeliveryProblem::Integrity.error()))
                             .publish()
                             .0,
                         false,
@@ -242,7 +244,7 @@ impl CulpritMcp {
         cancelled: impl std::future::Future<Output = ()>,
         audit: &RequestAudit,
     ) -> (CallToolResult, bool) {
-        culprit_core::i18n::scope_async("en", async {
+        culprit_model::i18n::scope_async("en", async {
             let connections = match self.ws.agent_connection_snapshot() {
                 Ok(snapshot) => snapshot,
                 Err(_) => {
@@ -297,7 +299,7 @@ impl CulpritMcp {
                                     if let Ok(guard) = &mut guard { drop(guard.take()); }
                                     work.await
                                 } else {
-                                    Err(culprit_core::telemetry::CollectionStop::Cancelled.error().into())
+                                    Err(culprit_model::error_detail::CollectionStop::Cancelled.error().into())
                                 }
                             },
                             result=std::future::poll_fn(|cx| {
@@ -337,7 +339,7 @@ impl CulpritMcp {
         .await
     }
 
-    fn store_unavailable(&self) -> culprit_core::Error {
+    fn store_unavailable(&self) -> culprit_model::error::Error {
         let error = store_unavailable_error();
         if self.warn_on_store_failure {
             static WARNED: std::sync::Once = std::sync::Once::new();
@@ -349,32 +351,32 @@ impl CulpritMcp {
         error
     }
 
-    fn admit_tool(&self, tool: &str) -> culprit_core::Result<()> {
+    fn admit_tool(&self, tool: &str) -> culprit_model::error::Result<()> {
         if self.options.tool_mode == ToolMode::EvidenceOnly
             && !tools::is_warehouse_tool(tool)
             && tool != tools::LOCAL_CAPTURE_TOOL
             && !tools::is_native_events_tool(tool)
         {
-            return Err(culprit_core::Error::new(
-                culprit_core::ErrorCode::PermissionDenied,
-                culprit_core::t!("mcp.warehouse.native_disabled"),
+            return Err(culprit_model::error::Error::new(
+                culprit_model::error::ErrorCode::PermissionDenied,
+                culprit_model::t!("mcp.warehouse.native_disabled"),
             ));
         }
         Ok(())
     }
     fn instructions(&self) -> String {
-        culprit_core::i18n::scope("en", || {
+        culprit_model::i18n::scope("en", || {
             if self.options.tool_mode == ToolMode::EvidenceOnly {
-                culprit_core::t!("mcp.warehouse.instructions")
+                culprit_model::t!("mcp.warehouse.instructions")
             } else if self.warehouse.is_some() {
-                format!("{INSTRUCTIONS}\n\n{}", culprit_core::t!("mcp.warehouse.instructions"))
+                format!("{INSTRUCTIONS}\n\n{}", culprit_model::t!("mcp.warehouse.instructions"))
             } else {
                 INSTRUCTIONS.into()
             }
         })
     }
 
-    fn local_operation(&self, tool: &str) -> culprit_core::Result<Option<OperationGuard>> {
+    fn local_operation(&self, tool: &str) -> culprit_model::error::Result<Option<OperationGuard>> {
         if tools::is_native_events_tool(tool) {
             return OperationGuard::new(culprit_workspace::native_logs::LOG_IMPORT_TIMEOUT).map(Some);
         }
@@ -391,7 +393,7 @@ impl CulpritMcp {
         client: &str,
         tool: &str,
         call: tools::ToolCall,
-        operation: culprit_core::Result<Option<OperationHandle>>,
+        operation: culprit_model::error::Result<Option<OperationHandle>>,
         provider_observation: Option<culprit_core::ProviderOperationObservation>,
         warehouse_cancellation: Option<CollectionCancellation>,
     ) -> Result<tools::ToolOutput, tools::ToolFailure> {
@@ -406,9 +408,9 @@ impl CulpritMcp {
 }
 
 struct CompletedTool {
-    result: culprit_core::Result<Value, AgentReadFailure>,
+    result: culprit_model::error::Result<Value, AgentReadFailure>,
     acquisition: Option<culprit_core::ProviderAcquisitionReport>,
-    original_failure: Option<culprit_core::Error>,
+    original_failure: Option<culprit_model::error::Error>,
 }
 impl CompletedTool {
     fn published_error(error: &AgentReadFailure) -> Value {
@@ -416,7 +418,7 @@ impl CompletedTool {
             AgentReadFailure::Ordinary(error) => Err(error),
             AgentReadFailure::AdmittedQuery(admitted) => Ok(admitted),
         };
-        culprit_core::error::mcp_operation_error(failure)
+        culprit_model::error::mcp_operation_error(failure)
     }
 
     fn publish(self) -> (CallToolResult, bool) {
@@ -429,7 +431,7 @@ impl CompletedTool {
         }
     }
 
-    fn response(self) -> culprit_core::Result<CallToolResult> {
+    fn response(self) -> culprit_model::error::Result<CallToolResult> {
         let acquisition = self.acquisition.map(tools::response::wire_value).transpose()?;
         let failed = self.result.is_err();
         let mut body = match self.result {
@@ -448,18 +450,18 @@ impl CompletedTool {
         tools::response::tool_result(&body, failed)
     }
 
-    fn plain(result: culprit_core::Result<Value>) -> Self {
+    fn plain(result: culprit_model::error::Result<Value>) -> Self {
         Self::operation(result.map_err(AgentReadFailure::Ordinary))
     }
 
-    fn operation(result: culprit_core::Result<Value, AgentReadFailure>) -> Self {
+    fn operation(result: culprit_model::error::Result<Value, AgentReadFailure>) -> Self {
         Self { result, acquisition: None, original_failure: None }
     }
 }
 
 fn complete_tool(
     observation: Option<culprit_core::ProviderReadObservation>,
-    result: culprit_core::Result<tools::ToolOutput, AgentReadFailure>,
+    result: culprit_model::error::Result<tools::ToolOutput, AgentReadFailure>,
 ) -> CompletedTool {
     let result = match result {
         Ok(tools::ToolOutput::HiddenScan(error)) => {
@@ -475,23 +477,21 @@ fn complete_tool(
         None => CompletedTool::operation(result.and_then(|value| match value {
             tools::ToolOutput::Value(value) => Ok(value),
             tools::ToolOutput::ProviderScan(_) | tools::ToolOutput::HiddenScan(_) => {
-                Err(AgentReadFailure::Ordinary(culprit_core::telemetry::DeliveryProblem::Integrity.error()))
+                Err(AgentReadFailure::Ordinary(culprit_model::error_detail::DeliveryProblem::Integrity.error()))
             }
         })),
         Some(observation) => {
             let call = result.map_err(AgentReadFailure::into_error).and_then(|value| match value {
                 tools::ToolOutput::ProviderScan(call) => Ok(call),
                 tools::ToolOutput::Value(_) | tools::ToolOutput::HiddenScan(_) => {
-                    Err(culprit_core::telemetry::DeliveryProblem::Integrity.error())
+                    Err(culprit_model::error_detail::DeliveryProblem::Integrity.error())
                 }
             });
-            let attempt = observation.finish_call(call);
-            let acquisition = attempt.acquisition().map(culprit_workspace::explain_provider_acquisition);
-            let original_failure = attempt.original_failure().cloned();
+            let read = culprit_workspace::ProjectedRead::finish(observation, call);
             CompletedTool {
-                result: attempt.into_result().map_err(AgentReadFailure::Ordinary),
-                acquisition,
-                original_failure,
+                result: read.result.map_err(AgentReadFailure::Ordinary),
+                acquisition: read.acquisition,
+                original_failure: read.original_failure,
             }
         }
     }
@@ -556,13 +556,13 @@ impl ServerHandler for CulpritMcp {
     }
 }
 
-fn store_unavailable_error() -> culprit_core::Error {
-    culprit_workspace::store::connection_store_failure(culprit_core::Error::internal(culprit_core::t!(
+fn store_unavailable_error() -> culprit_model::error::Error {
+    culprit_workspace::store::connection_store_failure(culprit_model::error::Error::internal(culprit_model::t!(
         "mcp.error.store_unavailable"
     )))
 }
 
-fn validate_stdio_allowlist(server: &CulpritMcp) -> culprit_core::Result<()> {
+fn validate_stdio_allowlist(server: &CulpritMcp) -> culprit_model::error::Result<()> {
     if server.options.connections.is_empty() {
         return Ok(());
     }
@@ -570,30 +570,35 @@ fn validate_stdio_allowlist(server: &CulpritMcp) -> culprit_core::Result<()> {
     let snapshot = server.ws.agent_connection_snapshot().map_err(|_| store_unavailable_error())?;
     for name in &server.options.connections {
         if !snapshot.contains(name) {
-            return Err(culprit_core::Error::not_found(culprit_core::t!("mcp.error.no_connection", name = name)));
+            return Err(culprit_model::error::Error::not_found(culprit_model::t!(
+                "mcp.error.no_connection",
+                name = name
+            )));
         }
     }
     Ok(())
 }
 
 /// Serve MCP over stdin/stdout until the client disconnects. Nothing else may write to stdout meanwhile.
-pub async fn serve_stdio(mut server: CulpritMcp) -> culprit_core::Result<()> {
+pub async fn serve_stdio(mut server: CulpritMcp) -> culprit_model::error::Result<()> {
     server.warn_on_store_failure = true;
-    culprit_core::i18n::scope("en", || validate_stdio_allowlist(&server))?;
+    culprit_model::i18n::scope("en", || validate_stdio_allowlist(&server))?;
     let running = server.serve(rmcp::transport::stdio()).await.map_err(handshake_failed)?;
     session_result(running.waiting().await)
 }
 
 // The transport's initialize error can contain the complete, unvalidated client message.
-fn handshake_failed(_: rmcp::service::ServerInitializeError) -> culprit_core::Error {
-    culprit_core::Error::internal(culprit_core::t!("mcp.error.handshake_failed"))
+fn handshake_failed(_: rmcp::service::ServerInitializeError) -> culprit_model::error::Error {
+    culprit_model::error::Error::internal(culprit_model::t!("mcp.error.handshake_failed"))
 }
 
-fn session_result(outcome: Result<rmcp::service::QuitReason, tokio::task::JoinError>) -> culprit_core::Result<()> {
+fn session_result(
+    outcome: Result<rmcp::service::QuitReason, tokio::task::JoinError>,
+) -> culprit_model::error::Result<()> {
     use rmcp::service::QuitReason;
     match outcome {
         Ok(QuitReason::Closed | QuitReason::Cancelled) => Ok(()),
-        _ => Err(culprit_core::Error::internal(culprit_core::t!("mcp.error.session_failed"))),
+        _ => Err(culprit_model::error::Error::internal(culprit_model::t!("mcp.error.session_failed"))),
     }
 }
 
@@ -613,8 +618,8 @@ mod transport_tests {
         let cause = ServerInitializeError::ExpectedInitializeRequest(Some(message));
         assert!(cause.to_string().contains(marker));
         let error = handshake_failed(cause);
-        assert_eq!(error.code, culprit_core::ErrorCode::Internal);
-        assert_eq!(error.message, culprit_core::t!("mcp.error.handshake_failed"));
+        assert_eq!(error.code, culprit_model::error::ErrorCode::Internal);
+        assert_eq!(error.message, culprit_model::t!("mcp.error.handshake_failed"));
         assert!(!serde_json::to_string(&error).unwrap().contains(marker));
     }
 
@@ -629,8 +634,8 @@ mod transport_tests {
             let cause = worker.await.unwrap_err();
             let outcome = if nested { Ok(QuitReason::JoinError(cause)) } else { Err(cause) };
             let error = session_result(outcome).unwrap_err();
-            assert_eq!(error.code, culprit_core::ErrorCode::Internal);
-            assert_eq!(error.message, culprit_core::t!("mcp.error.session_failed"));
+            assert_eq!(error.code, culprit_model::error::ErrorCode::Internal);
+            assert_eq!(error.message, culprit_model::t!("mcp.error.session_failed"));
             assert!(error.hint.is_none());
         }
     }

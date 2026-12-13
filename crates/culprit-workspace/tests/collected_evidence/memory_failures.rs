@@ -1,11 +1,18 @@
 use super::fixture::Fixture;
-use culprit_core::engine_ids;
-use culprit_core::evidence::test_support;
-use culprit_core::evidence::test_support::memory_failure_evidence;
-use culprit_core::{
-    SnapshotDraft as Snapshot, SourceOutcome, SourceState, operations::MemoryFailureSnapshot, source_id, telemetry::*,
+use culprit_model::{
+    coverage::StateSourceCoverage,
+    error_detail::{CollectionStop, DeliveryProblem},
+    identity::SharedResourceKind,
+    plan::digest,
 };
+use culprit_portable_roster::engine_ids;
+use culprit_protocol::{CollectionTarget, TelemetryStream};
+
+use crate::capture_fixtures::observations::memory_failure_evidence;
+use culprit_core::{SnapshotDraft as Snapshot, source_id, telemetry::*};
 use culprit_evidence::analytical::evidence::EvidenceFamily;
+use culprit_model::coverage::{SourceOutcome, SourceState};
+use culprit_mssql::memory_failures::MemoryFailureSnapshot;
 use culprit_workspace::collected_resources;
 
 fn native(source: &mut CollectionDescription) -> &mut StateSnapshotDescription {
@@ -46,7 +53,7 @@ fn scan(source: &CollectionDescription, records: &[TelemetryRecord]) -> Snapshot
     );
     scan.sources.retain(|coverage| coverage.source.as_str() != native.sources[0].source);
     scan.sources.push(SourceOutcome {
-        source: culprit_core::coverage::SourceId::parse(&native.sources[0].source).expect("a valid source identifier"),
+        source: culprit_model::SourceId::parse(&native.sources[0].source).expect("a valid source identifier"),
         state: native.sources[0].state,
         reason: None,
     });
@@ -124,11 +131,7 @@ async fn partial_store_read_keeps_positive_rows_and_native_source_loss_separate(
     assert_eq!(analysis.report.entries[0].position, 1);
     assert_eq!(analysis.context.records.len(), 1);
     assert!(
-        analysis
-            .context
-            .read_gaps
-            .iter()
-            .any(|gap| gap.reason == culprit_core::collected_analysis::EvidenceGapReason::MissingRows)
+        analysis.context.read_gaps.iter().any(|gap| gap.reason == culprit_protocol::EvidenceGapReason::MissingRows)
     );
     let SourceObservation::Snapshot { snapshot: native, header: None, scope: None } =
         &analysis.context.source.observation
@@ -150,11 +153,7 @@ async fn unpublished_capture_does_not_produce_a_retained_failure_or_empty_histor
     assert!(analysis.report.entries.is_empty());
     assert!(analysis.context.records.is_empty());
     assert!(
-        analysis
-            .context
-            .read_gaps
-            .iter()
-            .any(|gap| gap.reason == culprit_core::collected_analysis::EvidenceGapReason::NotPublished)
+        analysis.context.read_gaps.iter().any(|gap| gap.reason == culprit_protocol::EvidenceGapReason::NotPublished)
     );
     assert!(analysis.report.source_reason.is_some());
 }
@@ -169,7 +168,7 @@ async fn empty_unavailable_and_partial_native_reads_preserve_their_qualified_sta
         snapshot.sources = vec![match state {
             SourceState::Unavailable => StateSourceCoverage::unavailable(
                 source_id::MEMORY_FAILURES.into(),
-                culprit_core::ErrorCode::PermissionDenied,
+                culprit_model::error::ErrorCode::PermissionDenied,
                 None,
             ),
             _ => StateSourceCoverage::observed(
@@ -184,7 +183,13 @@ async fn empty_unavailable_and_partial_native_reads_preserve_their_qualified_sta
         let analysis = collected_resources::memory_failures(&capture).unwrap();
         assert_eq!(analysis.report.source_state, Some(state));
         assert_eq!(analysis.report.entries.len(), if state == SourceState::Partial { 2 } else { 0 });
-        assert!(analysis.report.limitations.contains(&culprit_core::t!("view.memory_failures.limit.retention")));
+        assert!(
+            analysis
+                .report
+                .limitations
+                .iter()
+                .any(|text| text.as_str() == culprit_model::t!("view.memory_failures.limit.retention"))
+        );
     }
 }
 
@@ -221,9 +226,14 @@ async fn other_subjects_and_datasets_cannot_acquire_native_memory_failure_semant
         let (mut source, mut records) = memory_failure_evidence();
         match shape {
             "database" => {
-                source.target =
-                    culprit_core::DatabaseIdentity::server(engine_ids::MSSQL, "db", "fixture.invalid", 1433, None)
-                        .into()
+                source.target = culprit_model::identity::DatabaseIdentity::server(
+                    engine_ids::MSSQL,
+                    "db",
+                    "fixture.invalid",
+                    1433,
+                    None,
+                )
+                .into()
             }
             "node" => {
                 let CollectionTarget::Shared(resource) = &mut source.target else { panic!() };
@@ -253,7 +263,7 @@ async fn other_subjects_and_datasets_cannot_acquire_native_memory_failure_semant
         let error = collected_resources::memory_failures(&capture).unwrap_err();
         assert_eq!(
             error.detail,
-            Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::UnsupportedSchema)),
+            Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::UnsupportedSchema)),
             "{shape}"
         );
     }
@@ -269,7 +279,7 @@ fn a_settings_header_cannot_drop_the_original_memory_failure_rows() {
         culprit_portable_roster::builtin_subset(&[engine_ids::MSSQL]).unwrap(),
         culprit_portable_roster::builtin_roster(),
     ] {
-        let refusal = test_support::Recovery::try_capture_in(
+        let refusal = crate::capture_fixtures::Recovery::try_capture_in(
             "fixture:offline-analysis",
             &schema,
             source.clone(),
@@ -279,7 +289,10 @@ fn a_settings_header_cannot_drop_the_original_memory_failure_rows() {
         )
         .err()
         .expect("the original operational rows cannot be archived as settings");
-        assert_eq!(refusal.detail, Some(culprit_core::ErrorDetail::CollectionStopped(CollectionStop::InvalidPage)));
+        assert_eq!(
+            refusal.detail,
+            Some(culprit_model::error::ErrorDetail::CollectionStopped(CollectionStop::InvalidPage))
+        );
         assert_eq!(refusal.diagnostic().unwrap().locator(), Some("telemetry.fixture.stream_matches_capture"));
     }
 }
@@ -289,7 +302,7 @@ fn relabeling_pool_failures_as_operational_cannot_mint_the_required_native_pool_
     let (mut source, records) = memory_failure_evidence();
     native(&mut source).dataset = SnapshotDataset::Operational;
     assert!(!source.partition_is_consistent());
-    let error = test_support::Recovery::try_capture(
+    let error = crate::capture_fixtures::Recovery::try_capture(
         "fixture:offline-analysis",
         &digest(b"memory-failure-scope-refusal"),
         source,
@@ -298,14 +311,14 @@ fn relabeling_pool_failures_as_operational_cannot_mint_the_required_native_pool_
     )
     .err()
     .expect("contradictory native authority must be refused before a canonical capture exists");
-    assert_eq!(error.detail, Some(culprit_core::ErrorDetail::CollectionStopped(CollectionStop::InvalidPage)));
+    assert_eq!(error.detail, Some(culprit_model::error::ErrorDetail::CollectionStopped(CollectionStop::InvalidPage)));
 }
 
 #[tokio::test]
 async fn original_instance_qualification_and_missing_pool_process_authority_are_visible_without_hiding_failure_rows_or_recovery()
  {
-    use culprit_core::evidence::test_support::DiagnosticOriginalCase;
-    use culprit_core::evidence::test_support::diagnostic_original_evidence;
+    use crate::capture_fixtures::diagnostic_originals::DiagnosticOriginalCase;
+    use crate::capture_fixtures::diagnostic_originals::diagnostic_original_evidence;
     for case in [DiagnosticOriginalCase::Memory, DiagnosticOriginalCase::MemoryAmbiguousPool] {
         let (source, records) = diagnostic_original_evidence(case);
         let fixture = Fixture::new(source.clone(), records).await;

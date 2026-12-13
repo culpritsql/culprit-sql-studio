@@ -1,6 +1,8 @@
 use super::*;
-use culprit_core::SourceState;
-use culprit_core::evidence::test_support::hyperscale_log_component_evidence_cases;
+use crate::capture_fixtures::hyperscale_log_components::hyperscale_log_component_evidence_cases;
+use culprit_model::coverage::SourceState;
+use culprit_model::{error::Result, limits::OperationGuard};
+use culprit_protocol::SourceShutdown;
 
 async fn analyze(fixture: &LocalCaptureFixture) -> Result<LocalHyperscaleLogComponents> {
     let reader = OutboxCaptureReader::delivery(

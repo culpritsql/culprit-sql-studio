@@ -1,9 +1,19 @@
 //! Controlled streaming reuses the existing scripted native reader; it supplies no native cost approval.
+
 use super::*;
+use crate::capture_fixtures::baseline_profile::baseline_profile_expectation;
 use crate::registry::postgres::{fixtures as test_support, recipes::declarations};
 use culprit_core::TelemetryProvider;
-use culprit_core::evidence::test_support::baseline_profile_expectation;
+use culprit_model::{
+    error::{Error, ErrorCode, Result},
+    error_detail::CollectionStop,
+    time::canonical_time,
+};
 use culprit_pgwire_host::QueryRead;
+use culprit_protocol::{
+    CollectionBudget, CollectionSubject, CollectionTarget, NativeReadContext, SourcePartition, SourceShutdown,
+    TelemetryStream,
+};
 use std::{
     collections::VecDeque,
     sync::{
@@ -241,7 +251,7 @@ async fn one_guarded_settings_read_uses_six_charges_and_paging_never_dispatches_
         assert_eq!(calls[2], inspection::settings::capture_query(request.budget.max_snapshot_rows as usize + 1));
         let TelemetryRecord::Setting(nullable) = &records[1] else { panic!() };
         assert_eq!(nullable.value_in_use, None);
-        assert_eq!(nullable.scope, culprit_core::MeasurementScope::Session);
+        assert_eq!(nullable.scope, culprit_model::MeasurementScope::Session);
         assert!(final_source.observation.snapshot().unwrap().sources[0].complete_scope);
         assert_eq!(source.close().await, SourceShutdown::Quiescent);
         assert!(source.reader().native().fixture_io().original.closed);
@@ -300,7 +310,7 @@ async fn wrong_expected_database_member_epoch_role_and_missing_initial_owner_adm
         let (mut reader, _) = reader_for(&request, true, context);
         if case == "missing" {
             reader.fixture_io_mut().original.replies[1] =
-                Err(Error::new(ErrorCode::PermissionDenied, culprit_core::t!("collection.unsupported")));
+                Err(Error::new(ErrorCode::PermissionDenied, culprit_model::t!("collection.unsupported")));
         }
         let mut source = bound_source(reader, &request).unwrap();
         assert_eq!(
@@ -395,7 +405,7 @@ async fn changed_final_role_database_process_or_member_cannot_publish_provisiona
             }
             "permission" => {
                 reader.fixture_io_mut().original.replies[4] =
-                    Err(Error::new(ErrorCode::PermissionDenied, culprit_core::t!("collection.unsupported")))
+                    Err(Error::new(ErrorCode::PermissionDenied, culprit_model::t!("collection.unsupported")))
             }
             _ => unreachable!(),
         }
@@ -434,20 +444,22 @@ async fn late_native_error_and_unconfirmed_shutdown_never_become_a_completed_hea
 }
 #[tokio::test]
 async fn an_actual_retired_profile_refuses_before_authentication_or_the_owned_set_batch() {
-    use culprit_core::ConnectionSpec;
+    use culprit_protocol::connection::ConnectionSpec;
     let request = request();
     let active = Arc::new(AtomicBool::new(true));
     let flag = active.clone();
     let admission = baseline_profile_expectation(&request, &expected(true).await, move || flag.load(Ordering::Acquire));
     let provider = crate::registry::postgres::PostgresBinding::new(&ConnectionSpec {
-        engine: Some(culprit_core::engine_ids::POSTGRES),
+        engine: Some(culprit_portable_roster::engine_ids::POSTGRES),
         host: "no-settings-auth.invalid".into(),
         database: Some("shop".into()),
         user: Some("monitor".into()),
         ..Default::default()
     })
     .unwrap();
-    let mut source = provider.telemetry_source_for_profile(&request, &admission).unwrap();
+    let mut source = provider
+        .telemetry_source(culprit_core::TelemetryRequest::Profiled { request: &request, profile: &admission })
+        .unwrap();
     active.store(false, Ordering::Release);
     assert_eq!(CollectionStop::from_error(&source.describe().await.unwrap_err()), CollectionStop::SourceChanged);
     assert_eq!(source.query_count(), 0);

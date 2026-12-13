@@ -1,10 +1,19 @@
 use super::*;
+use crate::capture_fixtures::cached_runtime::cached_runtime_evidence_cases;
 use crate::collector::capture;
 use crate::collector::capture::SourceFactory;
 use culprit_admission::SourceGate;
-use culprit_core::evidence::test_support::cached_runtime_evidence_cases;
-use culprit_core::telemetry::MssqlDataset;
 use culprit_model::ErrorDetail;
+use culprit_model::{
+    coverage::StateSourceCoverage,
+    error_detail::{CollectionStop, DeliveryProblem, OutboxProblem},
+    plan::digest,
+};
+use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_protocol::{
+    CollectionBudget, CollectionStatus, CollectionSubject, OutboxCaptureState, OutboxLimits, SourceShutdown,
+    SourceWorkState, TelemetryStream, collector_fleet::DiagnosticAttemptReceipt,
+};
 use culprit_read::cancellation::CollectionCancellation;
 use std::path::PathBuf;
 use std::time::Duration;

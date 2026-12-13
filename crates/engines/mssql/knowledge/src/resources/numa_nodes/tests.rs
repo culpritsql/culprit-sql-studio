@@ -1,6 +1,6 @@
 use super::{
     CounterNature, CounterUnit, MssqlNativeFieldKind, MssqlNativeFieldValue, MssqlNumaNodeKind, MssqlNumaNodePoint,
-    NativeCounterSet,
+    NativeCounterSet, NumaNodeRead,
 };
 use culprit_model::{
     MeasurementScope, NativeIdentity, ResetMarker,

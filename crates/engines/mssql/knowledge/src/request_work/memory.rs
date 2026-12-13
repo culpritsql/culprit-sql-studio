@@ -40,6 +40,11 @@ pub struct RequestMemorySnapshot<Request> {
 }
 
 impl<Request: RequestObservation> RequestMemorySnapshot<Request> {
+    /// Check the original request's database claim before publication can collapse detached labels.
+    pub fn is_valid_for_database(&self, database: &str) -> bool {
+        self.is_valid() && self.observations.iter().all(|row| row.fits_database_capture(database))
+    }
+
     pub fn is_valid(&self) -> bool {
         let Ok(at) = canonical_time(&self.observed_at) else { return false };
         let Some(database) = self.context.target.database() else { return false };
@@ -82,15 +87,7 @@ pub enum RequestGrantAssociation {
     ChangedRequest,
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
-#[serde(rename_all = "kebab-case")]
-#[derive(culprit_model::EngineOwners)]
-#[engine_owners(api = culprit_model, fixed = crate::ID)]
-pub enum GrantStatementRelationship {
-    /// The current request's statement, which need not be the statement that acquired its reservation.
-    ObservedCurrentStatement,
-    Unresolved,
-}
+pub use culprit_mssql_portable::reports::admission::GrantStatementRelationship;
 
 /// Source-reported admission queue facts, local to this native read/resource. Unknown and NULL stay absent.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq, Eq, culprit_model::EngineOwners)]

@@ -182,11 +182,10 @@ fn fixture_insights(
             fixed_weight: true,
             nodes: vec![input.plan.root.id],
             title: "Fixture access measured".into(),
-            detail: format!("{} examined", facts.examined),
-            fix: String::new(),
-            fix_message: None,
+            detail: culprit_model::i18n::ReportText::display_only(format!("{} examined", facts.examined)),
+            fix: culprit_model::i18n::ReportText::display_only(""),
             fix_sql: None,
-            verify: String::new(),
+            verify: culprit_model::i18n::ReportText::display_only(""),
             index_hint: None,
             scan_context: None,
         });
@@ -285,6 +284,8 @@ fn roster_local_codec_and_companion_flow_through_insights_compare_and_exports() 
 }
 
 mod evidence {
+    use culprit_model::{EngineOwners, Severity, catalog_key};
+
     use culprit_check_kit::{
         Check, CheckDecl, Contributions, Decision, Diagnosis, Evidence, MetricEvidence, MetricValue, Scan, Tense,
         Verdict, Wording, Words, check,

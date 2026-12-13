@@ -1,17 +1,25 @@
 //! Canonical OperationalSamples snapshot positions; independent of live observations and native read rights.
+#[cfg(test)]
+export_bindings!(CapturedOperationalRead, RecordedOperationalRead,);
+
 use super::{
-    CaptureIdentity, CaptureRevision, CapturedSnapshotOrigin, CapturedSnapshotPosition, CollectionBudget,
-    CollectionDescription, CollectionStop, DeliveryProblem, Deserialize, DiagnosticCaptureRef, DiagnosticEvidenceRef,
-    Error, NativeReadContext, Result, Serialize, SourceObservation, StateSourceCoverage, TS, TelemetryRecord,
-    TelemetryStream,
+    CapturedSnapshotOrigin, CapturedSnapshotPosition, CollectionDescription, Deserialize, Error, Result, Serialize,
+    SourceObservation, TS, TelemetryRecord,
 };
 use crate::telemetry::valid_key;
+use culprit_model::{
+    CaptureIdentity, CaptureRevision,
+    coverage::StateSourceCoverage,
+    error_detail::{CollectionStop, DeliveryProblem},
+};
+use culprit_protocol::{
+    CollectionBudget, DiagnosticCaptureRef, DiagnosticEvidenceRef, NativeReadContext, TelemetryStream,
+};
 use std::collections::{BTreeMap, BTreeSet, btree_map::Entry};
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub struct CapturedOperationalRead {
     pub origin: CapturedSnapshotOrigin,
     pub description: CollectionDescription,
@@ -31,7 +39,7 @@ impl CapturedOperationalRead {
     ) -> Result<Self> {
         let origin = CapturedSnapshotOrigin::captured(&description, capture, positions)?;
         let read = Self { origin, description, observations, read_complete };
-        read.is_valid().then_some(read).ok_or_else(|| crate::locate_error!(invalid()))
+        read.is_valid().then_some(read).ok_or_else(|| culprit_model::locate_error!(invalid()))
     }
 
     pub fn is_valid(&self) -> bool {
@@ -48,7 +56,7 @@ impl CapturedOperationalRead {
 
     pub fn captured_references(&self) -> Result<Vec<DiagnosticEvidenceRef>> {
         if !self.accepts_rows() {
-            return Err(crate::locate_error!(invalid()));
+            return Err(culprit_model::locate_error!(invalid()));
         }
         self.origin.references(&self.description, self.records(), self.read_complete)
     }
@@ -87,7 +95,10 @@ impl CapturedOperationalRead {
             };
             if !row.is_valid()
                 || retained_scope.is_some_and(|scope| !scope.accepts_retained_operational_row(header, row))
-                || !matches!(coverage.state, crate::SourceState::Collected | crate::SourceState::Partial)
+                || !matches!(
+                    coverage.state,
+                    culprit_model::coverage::SourceState::Collected | culprit_model::coverage::SourceState::Partial
+                )
                 || !keys.insert((row.source.as_str(), row.key.as_str()))
                 || *count >= coverage.records as usize
             {
@@ -110,11 +121,10 @@ mod tests;
 /// A saved family retains complete original evidence or an explicit withdrawal; no masked receipt is issued.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub enum RecordedOperationalRead {
     Captured { read: Box<CapturedOperationalRead> },
-    Unavailable { reason: crate::i18n::Message },
+    Unavailable { reason: culprit_model::i18n::Message },
 }
 
 /// Bounded saved attachments do not change the Outbox/store retention or native collection limits.
@@ -132,7 +142,7 @@ impl RecordedOperationalRead {
                 Self::Unavailable { .. } => Some(Ok(position)),
                 Self::Captured { read } => {
                     let Some(entry) = index.captures.get(&original_key(read)) else {
-                        return Some(Err(crate::locate_error!(invalid())));
+                        return Some(Err(culprit_model::locate_error!(invalid())));
                     };
                     (entry.position == position)
                         .then(|| if entry.conflicted { Err(DeliveryProblem::Conflict.error()) } else { Ok(position) })
@@ -147,7 +157,7 @@ pub fn append_recorded_operational_read(
     read: Box<CapturedOperationalRead>,
 ) -> Result<()> {
     if !read.is_valid() {
-        return Err(crate::locate_error!(invalid()));
+        return Err(culprit_model::locate_error!(invalid()));
     }
     if !OriginalIndex::new(originals).requires_append(&read)? {
         return Ok(());

@@ -1,5 +1,7 @@
 //! Host registration and bounded, source-free automatic work. None of these values admits native SQL.
+
 use super::*;
+use culprit_model::error_detail::DeliveryProblem;
 use culprit_model::locate_error;
 use std::sync::Arc;
 

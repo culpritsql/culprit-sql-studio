@@ -1,5 +1,8 @@
 use super::*;
 use culprit_core::facts::{EngineFact, MssqlFact};
+use culprit_model::{coverage::SourceState, error_detail::CollectionStop};
+use culprit_mssql_portable::capture::MssqlQuestion;
+use culprit_protocol::{CollectionBudget, CollectionSubject, SourcePartition, SourceShutdown, TelemetryStream};
 
 fn output_row() -> NativeRow {
     replace(&grant_row(), &[("wait_type", Val::Text("ASYNC_NETWORK_IO".into())), ("blocking_session_id", Val::Int(0))])
@@ -162,7 +165,7 @@ async fn changed_request_or_a_missing_subject_has_no_detail_read_and_scalar_long
     request.original.wait = None;
     request.original.elapsed_ms = Some("999999999".into());
     let (driver, _) = scripted::provider("fixture.invalid", 1433, None, vec![]).unwrap();
-    assert!(MssqlBinding(driver).telemetry_source(&scalar).is_err());
+    assert!(MssqlBinding(driver).telemetry_source(culprit_core::TelemetryRequest::Ordinary(&scalar)).is_err());
 }
 
 #[tokio::test]

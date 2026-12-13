@@ -7,6 +7,10 @@ use crate::collector::outbox::Outbox;
 use culprit_core::evidence::CommittedRange;
 use culprit_evidence::delivery::contract::Contract;
 use culprit_evidence::delivery::heads::capture_reference;
+use culprit_model::{CaptureIdentity, error_detail::OutboxProblem, plan::digest};
+use culprit_protocol::{
+    DiagnosticAnalysisStatus, DiagnosticLifecycle, OutboxLimits, collector_fleet::DiagnosticAnalysisIssue,
+};
 
 struct Fixture {
     root: tempfile::TempDir,
@@ -491,7 +495,7 @@ async fn restored_input_and_pin_roll_back_together_when_the_transaction_exceeds_
 #[tokio::test]
 async fn caching_an_archived_body_preserves_the_charge_for_reconciled_original_history() {
     let mut fixture = Fixture::new().await;
-    let shared = culprit_core::evidence::test_support::shared_investigation_fixture();
+    let shared = crate::capture_fixtures::investigations::shared::shared_investigation_fixture();
     let capture = super::shared::seal(
         &mut fixture.files,
         CollectionRequest {

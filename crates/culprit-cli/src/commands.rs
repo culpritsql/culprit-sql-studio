@@ -2,8 +2,14 @@
 
 use std::path::PathBuf;
 
-use culprit_core::{Error, ExplainMode, LockedCheck, ResolvedEngine, ResolvedServer, Result, ServerInfo, Severity, t};
-use culprit_workspace::Workspace;
+use culprit_model::{
+    ResolvedEngine, ResolvedServer, ServerInfo, Severity,
+    error::{Error, Result},
+    finding::LockedCheck,
+    interactive::ExplainMode,
+    t,
+};
+use culprit_workspace::{Workspace, presentation::mask::IdentityMasker};
 
 use crate::output::Out;
 use crate::{
@@ -12,9 +18,7 @@ use crate::{
 };
 
 pub(super) async fn doctor(ws: &Workspace, connection: &str, out: &Out) -> Result<u8> {
-    let observation = ws.begin_provider_read(culprit_core::ProviderReadKind::Probe)?;
-    let (info, call) = ws.probe_connection_in(connection, observation.operation()?).await?;
-    let attempt = culprit_workspace::project_probe_attempt_in(observation.finish_call(Ok(call)), ws.roster())?;
+    let (info, attempt) = ws.observed_connection_probe(connection).await?;
     let server = match attempt.require_connected() {
         Ok(server) => server,
         Err(error) => {
@@ -41,27 +45,28 @@ fn doctor_checks(
 
 pub(super) async fn scan(ws: &Workspace, args: ScanArgs, out: &Out) -> Result<u8> {
     out.progress(&t!("cli.scanning", connection = &args.connection));
-    let observation = ws.begin_provider_read(culprit_core::ProviderReadKind::Scan)?;
-    let result = crate::scan_capture::scan(ws, &args, observation.operation()?).await;
-    let attempt = observation.finish_call(result);
-    let current = attempt.acquisition().map(culprit_workspace::explain_provider_acquisition);
-    let report = match attempt.into_result() {
-        Ok(report) => report,
-        Err(error) => {
-            if let Some(current) = &current {
-                out.acquisition_failure(current, &error);
-            }
-            return Err(error);
-        }
-    };
+    let attempt = ws.scan_attempt(|operation| crate::scan_capture::scan(ws, &args, operation)).await?;
+    let (report, _) = finish_scan(attempt, out)?;
     let admitted = culprit_workspace::resolve_report(&report, ws.roster())?;
-    out.scan(&admitted, args.full, &ws.connection_reports_dir(&args.connection))?;
+    out.scan(&admitted, args.full, &ws.reports().directory(&args.connection)?)?;
     Ok(fail_code(&report, args.fail_on))
+}
+
+pub(super) fn finish_scan<T>(
+    attempt: culprit_workspace::ProjectedRead<T>,
+    out: &Out,
+) -> Result<(T, Option<culprit_core::ProviderAcquisitionReport>)> {
+    let result = attempt.result.inspect_err(|error| {
+        if let Some(current) = &attempt.acquisition {
+            out.acquisition_failure(current, error);
+        }
+    })?;
+    Ok((result, attempt.acquisition))
 }
 
 pub(super) fn findings(ws: &Workspace, args: FindingsArgs, out: &Out) -> Result<u8> {
     let report = load(ws, &args.connection, args.report.as_ref())?;
-    let min: Severity = args.min_severity.map(Into::into).unwrap_or(Severity::Low);
+    let min = args.min_severity.unwrap_or(Severity::Low);
     out.findings(&culprit_workspace::resolve_report(&report, ws.roster())?, min)?;
     Ok(0)
 }
@@ -80,11 +85,12 @@ pub(super) fn show(
         })
     };
     let (report, index) = match crate::select_report_source(ws, &connection, report.as_deref())? {
-        ReportSource::File(path) => ws.select_from_file(path, select)?,
+        ReportSource::File(path) => ws.reports().select_from_file(path, select)?,
         ReportSource::Saved(source) => source.select(select)?.ok_or_else(|| crate::no_saved_report(&connection))?,
-        ReportSource::Alias => {
-            ws.select_from_latest(&connection, None, select)?.ok_or_else(|| crate::no_saved_report(&connection))?
-        }
+        ReportSource::Alias => ws
+            .reports()
+            .select_from_latest(&connection, Default::default(), select)?
+            .ok_or_else(|| crate::no_saved_report(&connection))?,
     };
     let admitted = culprit_workspace::resolve_report(&report, ws.roster())?;
     out.show_in(&admitted, &report.findings[index])?;
@@ -99,30 +105,30 @@ pub(super) fn top(ws: &Workspace, args: TopArgs, out: &Out) -> Result<u8> {
 }
 
 pub(super) async fn run_query(ws: &Workspace, args: RunArgs, out: &Out) -> Result<u8> {
-    let rs = ws.run(&args.connection, &args.sql, args.limit, args.yes_execute_on_production).await?;
+    let rs = ws.execution().run(&args.connection, &args.sql, args.limit, args.yes_execute_on_production).await?;
     out.result_set(&rs);
     Ok(0)
 }
 
 pub(super) async fn saved(ws: &Workspace, command: SavedCommand, out: &Out) -> Result<u8> {
     match command {
-        SavedCommand::List => out.saved_queries(&ws.saved_queries()?),
-        SavedCommand::Show { name } => out.saved_query(&ws.saved_query(&name)?),
+        SavedCommand::List => out.saved_queries(&ws.queries().list()?),
+        SavedCommand::Show { name } => out.saved_query(&ws.queries().get(&name)?),
         SavedCommand::Add { name, sql, file, connection, description } => {
             let sql = match (sql, file) {
                 (Some(sql), _) => sql,
                 (None, Some(path)) => crate::input::sql(&path)?,
-                (None, None) => return Err(culprit_core::Error::invalid(t!("cli.saved.pass_sql"))),
+                (None, None) => return Err(culprit_model::error::Error::invalid(t!("cli.saved.pass_sql"))),
             };
             let query = culprit_workspace::saved::SaveQuery { name, sql, connection, description, previous_name: None };
-            out.saved_query(&ws.save_query(query)?);
+            out.saved_query(&ws.queries().put(query)?);
         }
         SavedCommand::Rm { name } => {
-            ws.delete_saved_query(&name)?;
+            ws.queries().delete(&name)?;
             out.done(&t!("cli.saved.forgot", name = &name));
         }
         SavedCommand::Run { name, connection, limit, yes_execute_on_production } => {
-            let rs = ws.run_saved(&name, connection.as_deref(), limit, yes_execute_on_production).await?;
+            let rs = ws.execution().run_saved(&name, connection.as_deref(), limit, yes_execute_on_production).await?;
             out.result_set(&rs);
         }
     }
@@ -130,7 +136,7 @@ pub(super) async fn saved(ws: &Workspace, command: SavedCommand, out: &Out) -> R
 }
 
 pub(super) async fn catalog(ws: &Workspace, connection: &str, out: &Out) -> Result<u8> {
-    out.catalog(&ws.catalog(connection).await?);
+    out.catalog(&ws.execution().catalog(connection).await?);
     Ok(0)
 }
 
@@ -144,32 +150,30 @@ pub(super) fn drift(ws: &Workspace, a: String, b: String, out: &Out) -> Result<u
         }
         Ok(report)
     };
-    let drift = culprit_workspace::drift_reports_in(&side(&a)?, &side(&b)?, ws.roster())?;
-    out.drift(&drift)?;
+    let left = side(&a)?;
+    let right = side(&b)?;
+    let drift = culprit_workspace::drift_reports_in(&left, &right, ws.roster())?;
+    out.drift(&drift, &IdentityMasker::for_report(&left), &IdentityMasker::for_report(&right))?;
     Ok(0)
 }
 
 pub(super) async fn changes(ws: &Workspace, args: ChangesArgs, out: &Out) -> Result<u8> {
-    out.changes(&ws.changes(&args.connection, &args.request()).await?)?;
+    let source = ws.require_local_saved_report(&args.connection)?;
+    let changes = source.changes(&args.request()).await?;
+    out.changes(&changes, &source.identity_masker()?)?;
     Ok(0)
 }
 
 pub(super) fn indexes(ws: &Workspace, connection: String, out: &Out) -> Result<u8> {
-    let advice = match select_report_source(ws, &connection, None)? {
-        ReportSource::File(path) => {
-            let report = ws.analyze_file(path)?;
-            let admitted = culprit_workspace::resolve_report(&report, ws.roster())?;
-            culprit_workspace::index_advice_in(&admitted)?
-        }
-        ReportSource::Saved(source) => source.index_advice()?,
-        ReportSource::Alias => ws.index_advice(&connection)?,
-    };
-    out.index_advice(&advice)?;
+    let report = load(ws, &connection, None)?;
+    let admitted = culprit_workspace::resolve_report(&report, ws.roster())?;
+    let advice = culprit_workspace::index_advice_in(&admitted)?;
+    out.index_advice(&advice, &report)?;
     Ok(0)
 }
 
 pub(super) fn analyze(ws: &Workspace, file: PathBuf, connection: Option<String>, out: &Out) -> Result<u8> {
-    let mut report = ws.analyze_file(&file)?;
+    let mut report = ws.reports().analyze_file(&file)?;
     if let Some(name) = connection {
         report.snapshot.connection = name;
     }
@@ -180,20 +184,23 @@ pub(super) fn analyze(ws: &Workspace, file: PathBuf, connection: Option<String>,
 pub(super) async fn explain(ws: &Workspace, args: ExplainArgs, out: &Out) -> Result<u8> {
     if args.last_actual || args.query_id.is_some() && !args.analyze && args.with_index.is_empty() {
         let query_id = args.query_id.as_deref().unwrap_or_default();
+        let request =
+            culprit_workspace::QueryPlanRequest { query_id, plan_id: args.plan_id.as_deref(), report_id: None };
+        let execution = ws.execution();
         let plan = if args.last_actual {
-            ws.last_actual_plan_for_display(&args.connection, query_id, args.plan_id.as_deref()).await?
+            execution.last_actual_plan(&args.connection, request).await?
         } else {
-            ws.query_plan_for_display(&args.connection, query_id, args.plan_id.as_deref()).await?
+            execution.query_plan(&args.connection, request).await?
         };
         out.prepared_plan(&plan)?;
         return Ok(0);
     }
     let sql = explain_sql(ws, &args)?;
     let plan = if !args.with_index.is_empty() {
-        ws.explain_hypothetical(&args.connection, &sql, &args.with_index).await?
+        ws.execution().explain_hypothetical(&args.connection, &sql, &args.with_index).await?
     } else {
         let mode = if args.analyze { ExplainMode::Analyze } else { ExplainMode::Estimated };
-        ws.explain(&args.connection, &sql, mode, args.yes_execute_on_production).await?
+        ws.execution().explain(&args.connection, &sql, mode, args.yes_execute_on_production).await?
     };
     out.plan_in(ws.plan_view(&plan)?)?;
     Ok(0)
@@ -221,6 +228,8 @@ fn explain_sql(ws: &Workspace, args: &ExplainArgs) -> Result<String> {
 
 #[cfg(test)]
 mod doctor_tests {
+    use culprit_model::{ResolvedServer, ServerInfo};
+
     use super::*;
     use culprit_portable_roster::builtin_roster;
 
@@ -230,7 +239,7 @@ mod doctor_tests {
             serde_json::from_str(include_str!("../../../fixtures/postgres-demo.json")).unwrap();
         let server: ServerInfo = serde_json::from_value(wire["server"].clone()).unwrap();
         let roster = builtin_roster();
-        let wrong = roster.require(&culprit_core::engine_ids::MYSQL).unwrap();
+        let wrong = roster.require(&culprit_portable_roster::engine_ids::MYSQL).unwrap();
         let expected = ResolvedServer::open(&server, wrong).err().unwrap();
         let error = doctor_checks(&server, wrong, |_| panic!("checks ran for an unadmitted server")).err().unwrap();
         assert_eq!(serde_json::to_value(error).unwrap(), serde_json::to_value(expected).unwrap());

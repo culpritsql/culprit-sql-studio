@@ -1,10 +1,12 @@
 use super::*;
-use culprit_core::evidence::test_support::current_request_work_evidence_cases;
-use culprit_core::evidence::test_support::focused_request_memory_evidence;
-use culprit_core::evidence::test_support::request_memory_evidence_cases;
-use culprit_core::evidence::test_support::reservation_demand_evidence_cases;
-use culprit_core::evidence::test_support::task_space_evidence_cases;
+use culprit_model::{coverage::StateSourceCoverage, identity::FocusedRequestBinding, plan::DefinitionPayload};
+use culprit_mssql_portable::reports::admission::GrantStatementRelationship;
 use culprit_workspace::LocalCaptureAnalysisKind;
+use culprit_workspace::fixture_admission::recorded::current_request_work_evidence_cases;
+use culprit_workspace::fixture_admission::recorded::focused_request_memory_evidence;
+use culprit_workspace::fixture_admission::recorded::request_memory_evidence_cases;
+use culprit_workspace::fixture_admission::recorded::reservation_demand_evidence_cases;
+use culprit_workspace::fixture_admission::recorded::task_space_evidence_cases;
 
 #[tokio::test]
 async fn grant_participants_keep_native_amounts_and_checked_request_context_without_transferring_a_statement() {
@@ -45,7 +47,7 @@ async fn grant_participants_keep_native_amounts_and_checked_request_context_with
                 observations: &observations,
             },
             None,
-            culprit_core::EngineAccess::admitted(
+            culprit_model::engine_access::EngineAccess::admitted(
                 culprit_portable_roster::builtin_roster().require(&source.target.engine()).unwrap(),
             ),
         )
@@ -138,7 +140,7 @@ async fn focused_memory_keeps_the_exact_original_and_later_participant_clocks_in
             snapshot.records = 0;
             snapshot.sources = vec![StateSourceCoverage::unavailable(
                 snapshot.sources[0].source.clone(),
-                culprit_core::ErrorCode::PermissionDenied,
+                culprit_model::error::ErrorCode::PermissionDenied,
                 None,
             )];
             rows.clear();
@@ -218,7 +220,7 @@ async fn task_participant_context_requires_both_original_checks_and_preserves_ex
             assert_eq!(native["request_context"], json!(point.request_context()));
             let context = &entry["current_request"];
             assert!(entry.get("participant_context").is_none());
-            if point.request_context() == TaskRequestContext::CheckedAtBounds {
+            if json!(point.request_context()) == "checked-at-bounds" {
                 let request = point.request.as_ref().unwrap();
                 assert_eq!(context["request"], json!(request.key));
                 assert_eq!(context["client"], json!(request.client));
@@ -246,21 +248,8 @@ async fn focused_work_keeps_original_client_context_separate_from_the_native_poi
             .iter()
             .filter_map(|row| {
                 let TelemetryRecord::Operational(row) = row else { return None };
-                match &row.body {
-                    culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                        culprit_core::facts::MssqlFact::CurrentRequestWork(point),
-                    )) => Some(point.statement.clone()),
-                    culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
-                        culprit_core::facts::PostgresFact::CurrentRequestWork(point),
-                    )) => Some(point.statement.clone()),
-                    culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mysql(
-                        culprit_core::facts::MysqlFact::CurrentRequestWork(point),
-                    )) => Some(point.statement.clone()),
-                    culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Clickhouse(
-                        culprit_core::facts::ClickhouseFact::CurrentRequestWork(point),
-                    )) => Some(point.statement.clone()),
-                    _ => None,
-                }
+                let culprit_core::ObservationBody::Engine(fact) = &row.body else { return None };
+                fact.current_request_statement().cloned()
             })
             .collect::<Vec<_>>();
         let mut fixture = LocalCaptureFixture::snapshot(source, rows).await;
@@ -323,12 +312,12 @@ async fn reservation_demand_mcp_replays_canonical_original_waiter_advice_without
                 context: &context,
                 observations: &observations,
             },
-            Some(&culprit_core::SourceOutcome {
-                source: culprit_core::coverage::SourceId::parse(&native.source).expect("a valid source identifier"),
+            Some(&culprit_model::coverage::SourceOutcome {
+                source: culprit_model::SourceId::parse(&native.source).expect("a valid source identifier"),
                 state: native.state,
                 reason: None,
             }),
-            culprit_core::EngineAccess::admitted(
+            culprit_model::engine_access::EngineAccess::admitted(
                 culprit_portable_roster::builtin_roster().require(&source.target.engine()).unwrap(),
             ),
         )
@@ -348,9 +337,9 @@ async fn reservation_demand_mcp_replays_canonical_original_waiter_advice_without
         assert!(!error, "{value}");
         let report = &value["request_memory"];
         let entry = &report["entries"][0];
-        assert_eq!(entry["explanation"], expected_waiter.explanation);
-        assert_eq!(entry["investigation"], expected_waiter.investigation);
-        assert_eq!(entry["verify"], expected_waiter.verify);
+        assert_eq!(entry["explanation"], expected_waiter.explanation.as_str());
+        assert_eq!(entry["investigation"], expected_waiter.investigation.as_str());
+        assert_eq!(entry["verify"], expected_waiter.verify.as_str());
         assert_eq!(entry["qualified_request"], json!(expected_waiter.qualified_request));
         assert_eq!(entry["native_observation"]["state"], "waiting");
         assert_eq!(entry["native_observation"]["resource_observation"]["grantee_count"], "4");
@@ -360,7 +349,7 @@ async fn reservation_demand_mcp_replays_canonical_original_waiter_advice_without
             report["limitations"]
                 .as_array()
                 .unwrap()
-                .contains(&json!(culprit_core::t!("view.request_memory.demand.limit")))
+                .contains(&json!(culprit_model::t!("view.request_memory.demand.limit")))
         );
         assert!(!entry["explanation"].as_str().unwrap().contains("9007199254740993"));
         assert!(!entry["explanation"].as_str().unwrap().contains("9264"));
@@ -371,7 +360,7 @@ async fn reservation_demand_mcp_replays_canonical_original_waiter_advice_without
 
 #[tokio::test]
 async fn mssql_current_request_work_mcp_uses_canonical_words_and_no_database_reader_or_native_plan_authority() {
-    for (source, rows) in culprit_core::evidence::test_support::mssql_current_work_evidence_cases() {
+    for (source, rows) in culprit_workspace::fixture_admission::recorded::mssql_current_work_evidence_cases() {
         let mut fixture = LocalCaptureFixture::snapshot(source, rows).await;
         drop(fixture.outbox.take());
         let calls = Arc::new(AtomicUsize::new(0));
@@ -385,7 +374,7 @@ async fn mssql_current_request_work_mcp_uses_canonical_words_and_no_database_rea
             report["limitations"]
                 .as_array()
                 .unwrap()
-                .contains(&json!(culprit_core::t!("view.current_request_work.mssql.limit.plan")))
+                .contains(&json!(culprit_model::t!("view.current_request_work.mssql.limit.plan")))
         );
         for entry in report["entries"].as_array().unwrap() {
             let reads = entry["metrics"]
@@ -394,7 +383,7 @@ async fn mssql_current_request_work_mcp_uses_canonical_words_and_no_database_rea
                 .iter()
                 .find(|m| m["key"] == "view.current_request_work.mssql.metric.reads")
                 .unwrap();
-            assert_eq!(reads["text"], json!(culprit_core::format::digits("9007199254740993".into())));
+            assert_eq!(reads["text"], json!(culprit_model::format::digits("9007199254740993".into())));
         }
         for private in
             ["private-current-request-secret", "plan_handle", "sql_handle", "native_database_id", "statement_identity"]

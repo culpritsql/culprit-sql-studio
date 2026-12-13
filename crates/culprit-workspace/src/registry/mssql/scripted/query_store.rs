@@ -1,10 +1,12 @@
 //! Exercise Query Store tuning, history, and settings captures end to end through `MssqlBinding`.
+
+use culprit_mssql_portable::capture::MssqlDataset;
+
 use super::*;
-use culprit_core::{
-    MeasurementScope, SourceState,
-    facts::{EngineFact, MssqlFact},
-};
+use culprit_core::facts::{EngineFact, MssqlFact};
+use culprit_model::CaptureIdentity;
 use culprit_model::runtime_measurement::{MeasurementValue, RuntimeMetricKey};
+use culprit_model::{MeasurementScope, coverage::SourceState};
 use culprit_mssql::{
     catalog::settings::SettingsCatalog,
     query_store::{
@@ -13,6 +15,7 @@ use culprit_mssql::{
     },
     workload_advice::{QueryStoreScope, capture::TuningSource},
 };
+use culprit_protocol::{CollectionBudget, CollectionSubject, SourceShutdown, TelemetryStream};
 
 pub(super) fn clock_row(metadata: bool, at: &str) -> NativeRow {
     NativeRow::of(&[("observed_at", Val::Text(at.into())), ("metadata_visibility", Val::Int(i64::from(metadata)))])

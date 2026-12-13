@@ -4,29 +4,14 @@ use crate::operations::change_capture::{
     ChangeCapturePoint, ChangeCaptureRead, ChangeCaptureRow, MssqlChangeCaptureFamily,
 };
 use culprit_model::{
-    ErrorCode, Result, SourceState, StateSourceCoverage, format,
+    ErrorCode, Result, SourceState, format,
     i18n::Message,
     sections::change_capture::{ChangeCaptureEntry, ChangeCaptureEntryKind, ChangeCaptureField},
     t,
 };
-use culprit_protocol::NativeReadContext;
-use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
-use ts_rs::TS;
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
-#[engine_owners(api = culprit_model, fixed = crate::ID)]
-pub struct CdcReport {
-    pub context: Option<NativeReadContext>,
-    pub sources: Vec<StateSourceCoverage>,
-    pub source_state: SourceState,
-    pub read_complete: bool,
-    pub enabled: Option<bool>,
-    pub title: String,
-    pub summary: String,
-    pub limitations: Vec<String>,
-    pub entries: Vec<ChangeCaptureEntry>,
-}
+pub type CdcReport = culprit_mssql_portable::reports::change_capture::CdcReport<culprit_protocol::NativeReadContext>;
 
 pub fn explain(read: ChangeCaptureRead<'_>, rows: &[ChangeCaptureRow<'_, MssqlCdcObservation>]) -> Result<CdcReport> {
     let context = read.qualify(MssqlChangeCaptureFamily::Cdc, rows, ChangeCapturePoint::Cdc)?;

@@ -2,19 +2,29 @@ use super::{
     ActivityKey, LiveState, NativeIdentity, NativeReadContext, SessionAction, SessionActionRequest, SessionActionRoute,
     SessionActionTarget,
 };
-use crate::DatabaseIdentity;
-use crate::Session;
-use crate::telemetry::{NativeActivityIdentity, SharedResourceIdentity, SharedResourceKind, SourcePartition};
+use culprit_model::identity::DatabaseIdentity;
+use culprit_model::{
+    NativeActivityIdentity,
+    identity::{SharedResourceIdentity, SharedResourceKind},
+};
+use culprit_protocol::Session;
 use culprit_protocol::SessionActionOutcome;
+use culprit_protocol::SourcePartition;
 
 fn target() -> SessionActionTarget {
     SessionActionTarget {
         context: NativeReadContext {
-            target: DatabaseIdentity::server(crate::engine_ids::POSTGRES, "orders", "fixture.invalid", 5432, None)
-                .into(),
+            target: DatabaseIdentity::server(
+                culprit_portable_roster::engine_ids::POSTGRES,
+                "orders",
+                "fixture.invalid",
+                5432,
+                None,
+            )
+            .into(),
             partition: SourcePartition::InstanceLocal {
                 member: Some(SharedResourceIdentity {
-                    engine: crate::engine_ids::POSTGRES,
+                    engine: culprit_portable_roster::engine_ids::POSTGRES,
                     kind: SharedResourceKind::Instance,
                     namespace: NativeIdentity::new("native-cluster"),
                     native: NativeIdentity::new("native-member"),
@@ -57,8 +67,14 @@ fn recycled_sessions_and_changed_native_authority_refuse_both_actions() {
             0 => current.activity.session.generation = "replacement-backend".into(),
             1 => current.activity.session.id = "43".into(),
             2 => {
-                current.context.target =
-                    DatabaseIdentity::server(crate::engine_ids::POSTGRES, "other", "fixture.invalid", 5432, None).into()
+                current.context.target = DatabaseIdentity::server(
+                    culprit_portable_roster::engine_ids::POSTGRES,
+                    "other",
+                    "fixture.invalid",
+                    5432,
+                    None,
+                )
+                .into()
             }
             3 => current.context.database_writable = Some(false),
             4 => {
@@ -76,7 +92,7 @@ fn recycled_sessions_and_changed_native_authority_refuse_both_actions() {
             assert!(!original.matches_action(&current, action), "change {change}, {action:?}");
             assert_eq!(
                 original.require_current(&current, action).unwrap_err().detail,
-                Some(crate::ErrorDetail::SessionActionChanged)
+                Some(culprit_model::error::ErrorDetail::SessionActionChanged)
             );
         }
     }
@@ -148,14 +164,17 @@ fn unknown_updateability_is_preserved_without_substituting_for_native_actor_iden
 fn request_requires_an_original_named_route_and_signal_result_does_not_claim_completion() {
     let roster = culprit_portable_roster::builtin_roster();
     let mut request = SessionActionRequest {
-        route: SessionActionRoute { connection: "staging".into(), revision: crate::telemetry::digest(b"saved-route") },
+        route: SessionActionRoute {
+            connection: "staging".into(),
+            revision: culprit_model::plan::digest(b"saved-route"),
+        },
         target: target(),
         action: SessionAction::Cancel,
     };
     request.validate_in(&roster).unwrap();
     request.route.revision = "a-connection-name-is-not-a-route-revision".into();
     assert!(request.validate_in(&roster).is_err());
-    request.route.revision = crate::telemetry::digest(b"saved-route");
+    request.route.revision = culprit_model::plan::digest(b"saved-route");
     request.route.connection.clear();
     assert!(request.validate_in(&roster).is_err());
     assert_eq!(serde_json::to_string(&SessionActionOutcome::SignalSent).unwrap(), "\"signal-sent\"");
@@ -164,7 +183,7 @@ fn request_requires_an_original_named_route_and_signal_result_does_not_claim_com
 #[test]
 fn selecting_from_live_preserves_the_original_route_and_refuses_ambiguous_or_unqualified_rows() {
     let roster = culprit_portable_roster::builtin_roster();
-    let route = SessionActionRoute { connection: "staging".into(), revision: crate::telemetry::digest(b"route") };
+    let route = SessionActionRoute { connection: "staging".into(), revision: culprit_model::plan::digest(b"route") };
     let row: Session = serde_json::from_value(serde_json::json!({
         "id": "42", "state": "active", "action_target": target()
     }))

@@ -1,20 +1,23 @@
 use super::fixture::Fixture;
-use culprit_core::evidence::test_support::JobsCase;
-use culprit_core::evidence::test_support::assert_jobs_capture;
-use culprit_core::evidence::test_support::jobs_evidence;
-use culprit_core::evidence::test_support::jobs_evidence_cases;
-use culprit_core::{SourceState, telemetry::*};
+use crate::capture_fixtures::jobs::JobsCase;
+use crate::capture_fixtures::jobs::assert_jobs_capture;
+use crate::capture_fixtures::jobs::jobs_evidence;
+use crate::capture_fixtures::jobs::jobs_evidence_cases;
+use culprit_core::telemetry::*;
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_evidence::analytical::evidence::EvidenceGapReason;
 use culprit_model::SectionStatus;
+use culprit_model::coverage::SourceState;
+use culprit_mysql_knowledge::jobs::SOURCE as MYSQL_SCHEDULED_EVENTS_SOURCE;
+use culprit_protocol::TelemetryStream;
 use culprit_workspace::collected_resources;
 const FAMILY: &[EvidenceFamily] = &[EvidenceFamily::OperationalSamples];
 #[tokio::test]
 async fn original_job_capabilities_outcomes_counts_and_receipts_reuse_the_same_pure_view_without_recovery() {
     for (source, records) in jobs_evidence_cases()
         .into_iter()
-        .chain(culprit_core::evidence::test_support::mssql_agent_jobs_evidence_cases())
-        .chain(culprit_core::evidence::test_support::mysql_events_evidence_cases())
+        .chain(crate::capture_fixtures::mssql_agent_jobs::mssql_agent_jobs_evidence_cases())
+        .chain(crate::capture_fixtures::mysql_events::mysql_events_evidence_cases())
     {
         let engine = source.target.engine();
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine)).unwrap();
@@ -28,7 +31,7 @@ async fn original_job_capabilities_outcomes_counts_and_receipts_reuse_the_same_p
         let snapshot = culprit_core::facts::EngineFact::jobs_from_source(&source, rows, true).unwrap();
         let expected = culprit_core::analysis::jobs::explain(
             &snapshot,
-            culprit_core::EngineAccess::admitted(roster.require(&source.target.engine()).unwrap()),
+            culprit_model::engine_access::EngineAccess::admitted(roster.require(&source.target.engine()).unwrap()),
             &roster,
         )
         .unwrap();
@@ -52,7 +55,7 @@ async fn original_job_capabilities_outcomes_counts_and_receipts_reuse_the_same_p
             assert_eq!(row.state, native.row.state);
             assert!(row.metrics.iter().all(|metric| native.row.metrics.contains(metric)));
         }
-        let excluded = culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::SQLITE]).unwrap();
+        let excluded = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::SQLITE]).unwrap();
         let expected = excluded.require(&engine).unwrap_err();
         let refused = collected_resources::jobs_in(&capture, &excluded).unwrap_err();
         assert_eq!((refused.code, refused.hint), (expected.code, expected.hint));
@@ -100,7 +103,7 @@ async fn missing_archive_rows_do_not_become_healthy_empty_history_and_original_n
 }
 #[tokio::test]
 async fn retained_jobs_distinguish_denial_bounded_history_measured_empty_and_absent_extension() {
-    use culprit_core::evidence::test_support::{MysqlEventsCase, mysql_events_evidence};
+    use crate::capture_fixtures::mysql_events::{MysqlEventsCase, mysql_events_evidence};
 
     for (read, expected, rows) in [
         (jobs_evidence(JobsCase::Unavailable), SectionStatus::Unavailable, None),
@@ -137,7 +140,7 @@ async fn native_nulls_and_duplicate_job_ids_never_gain_worker_current_definition
         let analysis = collected_resources::jobs_in(&capture, &culprit_portable_roster::builtin_roster()).unwrap();
         if matches!(case, JobsCase::Unfinished | JobsCase::ErrorsOnly) {
             assert!(analysis.report.entries.iter().all(|entry| entry.row.entry.title.text()
-                == culprit_core::t!("view.jobs.run.unverified_title", job = "1000")));
+                == culprit_model::t!("view.jobs.run.unverified_title", job = "1000")));
             assert!(
                 analysis
                     .report
@@ -185,7 +188,11 @@ async fn current_validation_function_survives_authenticated_readback_without_att
         {
             assert!(run.row.metrics.iter().all(|metric| !metric.is("view.jobs.metric.configuration_check")));
             assert!(
-                !run.row.entry.explanation.text().contains(&culprit_core::t!("view.jobs.configuration_check.recorded"))
+                !run.row
+                    .entry
+                    .explanation
+                    .text()
+                    .contains(&culprit_model::t!("view.jobs.configuration_check.recorded"))
             );
         }
         let state = analysis
@@ -212,8 +219,8 @@ async fn current_validation_function_survives_authenticated_readback_without_att
 
 #[tokio::test]
 async fn scheduled_events_preserve_original_unknown_results_body_gaps_and_withhold_private_catalog_binding_for_share() {
-    use culprit_core::evidence::test_support::MysqlEventsCase;
-    use culprit_core::evidence::test_support::mysql_events_evidence;
+    use crate::capture_fixtures::mysql_events::MysqlEventsCase;
+    use crate::capture_fixtures::mysql_events::mysql_events_evidence;
     let (source, records) = mysql_events_evidence(MysqlEventsCase::Disabled);
     let fixture = Fixture::new(source.clone(), records.clone()).await;
     let opened = fixture.recovery_object_reads();

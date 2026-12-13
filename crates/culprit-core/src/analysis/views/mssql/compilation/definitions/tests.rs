@@ -1,9 +1,21 @@
 use super::{QueryStoreDefinitionEvidence, Result};
-use crate::CompilationReport;
 use crate::analysis::views::compilation::tests::{native, observation};
 use crate::analysis::views::mssql::compilation::{CompilationEvidence, QueryStoreDefinitionRecord};
-use crate::{SourceOutcome, SourceState, query_store_statement_report::*, telemetry::*};
+use crate::telemetry::*;
+use culprit_model::coverage::{SourceOutcome, SourceState};
+use culprit_model::{
+    CaptureIdentity, CaptureRevision,
+    plan::{DefinitionPayload, PayloadUnavailable, digest},
+    time::{SourceContinuity, TelemetryInterval},
+    workload::StatementOrigin,
+};
 use culprit_model::{DatabaseIdentity, DatabaseLocation, t};
+use culprit_mssql::query_store::compilation::report::CompilationReport;
+use culprit_mssql_portable::reports::compilation::{QueryStoreDefinitionNamespace, QueryStoreStatementBinding};
+use culprit_protocol::{
+    CollectionTarget, DiagnosticEvidenceRef, NativeReadContext, QueryHistoryDescription, QueryHistoryPopulationBinding,
+    SourcePartition, TelemetryStream,
+};
 
 struct Fixture {
     context: NativeReadContext,
@@ -13,7 +25,8 @@ struct Fixture {
 
 impl Fixture {
     fn new(row: &crate::Observation) -> Self {
-        let mut database = DatabaseIdentity::server(crate::engine_ids::MSSQL, "db", "fixture.invalid", 1433, None);
+        let mut database =
+            DatabaseIdentity::server(culprit_portable_roster::engine_ids::MSSQL, "db", "fixture.invalid", 1433, None);
         database.incarnation = Some("native-query-store-database".into());
         let context = NativeReadContext {
             target: database.into(),
@@ -62,10 +75,10 @@ impl Fixture {
                 context_available: true,
                 source_text_bytes: Some((sql.encode_utf16().count() * 2).to_string()),
                 sql: {
-                    let engine_id = crate::engine_ids::MSSQL;
+                    let engine_id = culprit_portable_roster::engine_ids::MSSQL;
                     let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
                     let owner = roster.require(&engine_id).unwrap();
-                    crate::telemetry::DefinitionPayload::sql_with_grammar(sql, owner.grammar())
+                    culprit_model::plan::DefinitionPayload::sql_with_grammar(sql, owner.grammar())
                 },
             }],
         };
@@ -154,7 +167,7 @@ fn explained(
         vec![CapturedStreamRows { stream: TelemetryStream::QueryDefinitions, rows: selected_rows }],
     )?;
     super::super::explain(CompilationEvidence {
-        engine: crate::analysis::test_access(&crate::engine_ids::MSSQL),
+        engine: crate::analysis::test_access(&culprit_portable_roster::engine_ids::MSSQL),
         context,
         observations: &[row],
         source: Some(&outcome),
@@ -186,7 +199,7 @@ fn an_exact_original_definition_supplies_policy_without_rewriting_counter_origin
     assert!(!statement.preview.as_ref().unwrap().contains("81724"));
     assert_eq!(
         entry.title,
-        crate::t!(
+        culprit_model::t!(
             "view.compilation.entry.recompile_title",
             statement = "SELECT id FROM dbo.original_compile_input WHERE tenant_id=? …"
         )
@@ -306,7 +319,7 @@ fn warehouse_gaps_and_recorded_payload_restrictions_remain_distinct_from_zero_or
     let fixture = Fixture::new(&row);
     let partial = explained(&row, Some(&fixture.context), &fixture.source, &[], 1, false).unwrap();
     assert_eq!(partial.entries[0].statement.as_ref().unwrap().binding, QueryStoreStatementBinding::NotObserved);
-    assert!(partial.limitations.contains(&t!("view.compilation.statement.limit.partial")));
+    assert!(partial.limitations.iter().any(|text| text.as_str() == t!("view.compilation.statement.limit.partial")));
     assert!(!partial.definition_read.unwrap().read_complete);
     assert!(explained(&row, Some(&fixture.context), &fixture.source, &[], 1, true).is_err());
     let mut restricted = Fixture::new(&row);
@@ -316,7 +329,7 @@ fn warehouse_gaps_and_recorded_payload_restrictions_remain_distinct_from_zero_or
     assert_eq!(statement.binding, QueryStoreStatementBinding::Matched);
     assert_eq!(statement.unavailable, Some(PayloadUnavailable::Restricted));
     assert!(statement.preview.is_none());
-    assert!(report.limitations.contains(&t!("view.compilation.limit.statement")));
+    assert!(report.limitations.iter().any(|text| text.as_str() == t!("view.compilation.limit.statement")));
 }
 
 #[test]
@@ -326,10 +339,10 @@ fn receipt_body_tampering_and_conflicting_original_complete_sql_are_integrity_fa
     let rows = fixture.rows();
     let mut changed = fixture.definitions[0].clone();
     changed.sql = {
-        let engine_id = crate::engine_ids::MSSQL;
+        let engine_id = culprit_portable_roster::engine_ids::MSSQL;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
         let owner = roster.require(&engine_id).unwrap();
-        crate::telemetry::DefinitionPayload::sql_with_grammar(
+        culprit_model::plan::DefinitionPayload::sql_with_grammar(
             "SELECT unrelated FROM dbo.other_table OPTION(RECOMPILE)",
             owner.grammar(),
         )

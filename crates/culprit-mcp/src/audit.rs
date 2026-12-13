@@ -1,6 +1,6 @@
 //! One row joins the effect owner's receipt with the disposition of the response.
 use crate::tools::AuditFields;
-use culprit_core::{Error, t};
+use culprit_model::{error::Error, t};
 use culprit_workspace::{AuditEntry, AuditOutcome, EffectReceipt, RequestOperation, RequestSettlement, Workspace};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
@@ -11,18 +11,18 @@ struct Failure {
     message: String,
 }
 
-fn error_code_str(code: culprit_core::ErrorCode) -> &'static str {
+fn error_code_str(code: culprit_model::error::ErrorCode) -> &'static str {
     match code {
-        culprit_core::ErrorCode::InvalidInput => "invalid_input",
-        culprit_core::ErrorCode::NotFound => "not_found",
-        culprit_core::ErrorCode::ConnectionFailed => "connection_failed",
-        culprit_core::ErrorCode::AuthFailed => "auth_failed",
-        culprit_core::ErrorCode::PermissionDenied => "permission_denied",
-        culprit_core::ErrorCode::Timeout => "timeout",
-        culprit_core::ErrorCode::Unsupported => "unsupported",
-        culprit_core::ErrorCode::QueryFailed => "query_failed",
-        culprit_core::ErrorCode::Internal => "internal",
-        culprit_core::ErrorCode::ConfirmationRequired => "confirmation_required",
+        culprit_model::error::ErrorCode::InvalidInput => "invalid_input",
+        culprit_model::error::ErrorCode::NotFound => "not_found",
+        culprit_model::error::ErrorCode::ConnectionFailed => "connection_failed",
+        culprit_model::error::ErrorCode::AuthFailed => "auth_failed",
+        culprit_model::error::ErrorCode::PermissionDenied => "permission_denied",
+        culprit_model::error::ErrorCode::Timeout => "timeout",
+        culprit_model::error::ErrorCode::Unsupported => "unsupported",
+        culprit_model::error::ErrorCode::QueryFailed => "query_failed",
+        culprit_model::error::ErrorCode::Internal => "internal",
+        culprit_model::error::ErrorCode::ConfirmationRequired => "confirmation_required",
     }
 }
 
@@ -39,7 +39,7 @@ fn safe_audit_error_message(error: &Error) -> String {
 
 impl From<&Error> for Failure {
     fn from(error: &Error) -> Self {
-        let outcome = if error.code == culprit_core::ErrorCode::PermissionDenied {
+        let outcome = if error.code == culprit_model::error::ErrorCode::PermissionDenied {
             AuditOutcome::Denied
         } else {
             AuditOutcome::Error
@@ -101,7 +101,7 @@ impl ResponseState {
         let message = if settlement.commit_started {
             t!("mcp.audit.interrupted")
         } else {
-            culprit_core::telemetry::CollectionStop::Cancelled.error().message
+            culprit_model::error_detail::CollectionStop::Cancelled.error().message
         };
         (AuditOutcome::Error, Some(message))
     }
@@ -126,7 +126,7 @@ impl RequestAudit {
             staged.close();
             let admitted = settlement.workers_admitted;
             let response = std::mem::take(&mut *state.lock().unwrap_or_else(std::sync::PoisonError::into_inner));
-            let (outcome, message) = culprit_core::i18n::scope("en", || response.disposition(settlement));
+            let (outcome, message) = culprit_model::i18n::scope("en", || response.disposition(settlement));
             let mut entry = AuditEntry {
                 ts: chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
                 client,
@@ -174,13 +174,15 @@ fn warn_audit_unavailable() {
     static WARNED: std::sync::Once = std::sync::Once::new();
     WARNED.call_once(|| {
         use std::io::Write;
-        let message = culprit_core::i18n::scope("en", || t!("mcp.audit.write_failed"));
+        let message = culprit_model::i18n::scope("en", || t!("mcp.audit.write_failed"));
         let _ = writeln!(std::io::stderr().lock(), "{message}");
     });
 }
 
 #[cfg(test)]
 mod tests {
+    use culprit_model::error::Error;
+
     use super::*;
 
     #[test]
@@ -203,7 +205,7 @@ mod tests {
     #[test]
     fn safe_audit_error_message_rejects_unregistered_catalog_keys() {
         let forged = Error::new(
-            culprit_core::ErrorCode::InvalidInput,
+            culprit_model::error::ErrorCode::InvalidInput,
             culprit_model::i18n::Message::catalog("SELECT 'audit-secret-canary'", &[]),
         );
         let logged = safe_audit_error_message(&forged);

@@ -1,11 +1,17 @@
 //! Verify the original backup history through the installed SQL Server registration.
+
+use culprit_mssql_portable::capture::MssqlDataset;
+
 use super::{Captured, OwnedCaptures};
-use culprit_core::{Result, SourceState, telemetry::*};
+use culprit_core::telemetry::*;
+use culprit_model::error_detail::CollectionStop;
+use culprit_model::{coverage::SourceState, error::Result};
 use culprit_mssql::{
     backup_history::{MssqlBackupHistoryProfile, MssqlBackupHistoryScope, MssqlBackupRecord, MssqlBackupType},
     row::invalid_data,
 };
 use culprit_mssql_provider::native_test_support::{OwnedSourceFixture, finish_case};
+use culprit_protocol::CollectionStatus;
 use culprit_read::cancellation::CollectionCancellation;
 use std::time::Duration;
 use tokio::time::Instant;
@@ -44,7 +50,7 @@ async fn owned_copy_only_backup_is_original_registered_history_and_empty_does_no
         captures.verify_retained(&empty).await?;
         captures.verify_retained(&populated).await?;
         captures.verify_retained(&later).await?;
-        Ok::<_, culprit_core::Error>((empty, populated, later, command))
+        Ok::<_, culprit_model::error::Error>((empty, populated, later, command))
     })
     .await;
     // All original source/fixture command owners have already settled before assertions or panic reporting.

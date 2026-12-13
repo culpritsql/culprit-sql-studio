@@ -1,5 +1,5 @@
 //! Original/current views share one bounded canonical projection; no selected table is inferred from names.
-use culprit_core::IndexedViewsReport;
+use crate::reports::mssql::IndexedViewsReport;
 use culprit_model::{SensitiveKind, disclosure::SqlDisclosure};
 use serde_json::{Value, json};
 
@@ -99,7 +99,7 @@ pub(crate) fn local_operator_value(report: &IndexedViewsReport) -> Value {
     render(report, &report.source, entries)
 }
 
-fn render(report: &IndexedViewsReport, source: &culprit_core::SourceOutcome, entries: Vec<Value>) -> Value {
+fn render(report: &IndexedViewsReport, source: &culprit_model::coverage::SourceOutcome, entries: Vec<Value>) -> Value {
     json!({"title":report.title,"summary":report.summary,"qualification":report.qualification,
         "historical_context":report.context.is_some(),"read_bounds":report.context.as_ref().map(|context|json!({"from":context.observed_from,"until":context.observed_until})),
         "source":source,"read_complete":report.read_complete,"native_index_rows":report.native_index_rows,

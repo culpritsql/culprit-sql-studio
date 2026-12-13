@@ -1,6 +1,7 @@
 //! Original catalog rows use the same interpreter as scan fields; no live query or inferred name join is performed.
-use super::super::{CapturedState, DeliveryProblem, EvidenceCapture, Result, SnapshotDataset, invalid, read_outcome};
+use super::super::{CapturedState, DeliveryProblem, EvidenceCapture, Result, SnapshotDataset, invalid};
 use crate::collected_resource_analysis::CollectedIndexConfigurationAnalysis;
+use culprit_model::coverage::read_outcome;
 use culprit_model::locate_error;
 pub fn index_configuration(capture: &EvidenceCapture) -> Result<CollectedIndexConfigurationAnalysis> {
     let dataset = capture.source().observation.snapshot().ok_or_else(|| locate_error!(invalid()))?.dataset;
@@ -19,7 +20,7 @@ pub fn index_configuration(capture: &EvidenceCapture) -> Result<CollectedIndexCo
         },
     )?;
     Ok(CollectedIndexConfigurationAnalysis {
-        context: crate::retained_synthesis::collected_context::from_capture(capture),
+        context: culprit_evidence::original_projection::context::from_capture(capture),
         report: Box::new(report),
     })
 }

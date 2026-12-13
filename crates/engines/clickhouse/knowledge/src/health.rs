@@ -1,4 +1,5 @@
 //! Health verdicts and native dashboard contributions shared by capture and replay.
+use culprit_model::{i18n::ReportText, message};
 pub mod check;
 pub mod original;
 
@@ -187,10 +188,10 @@ pub fn word_request_work(row: &CurrentRequestWork) -> culprit_model::Result<Requ
             .as_ref()
             .map(|request| t!("view.current_request_work.clickhouse.query", request = &request.id)),
         details: RequestWorkDetails {
-            explanation: t!("view.current_request_work.clickhouse.observed"),
+            explanation: ReportText::from(message!("view.current_request_work.clickhouse.observed")),
             metrics,
-            investigation: t!("view.current_request_work.clickhouse.investigate"),
-            verify: t!("view.current_request_work.clickhouse.verify"),
+            investigation: ReportText::from(message!("view.current_request_work.clickhouse.investigate")),
+            verify: ReportText::from(message!("view.current_request_work.clickhouse.verify")),
         },
     })
 }

@@ -1,4 +1,10 @@
 use super::{test_support::*, *};
+use culprit_model::{
+    error_detail::CollectionStop,
+    identity::{FocusedRequestBinding, FocusedRequestMembership},
+};
+use culprit_postgres_knowledge::maintenance_progress::PostgresMaintenanceWork;
+use culprit_protocol::CollectionBudget;
 
 async fn capture(reader: &mut Reader, original: &ActivityRequestFocus) -> Result<MaintenanceProgressSnapshot> {
     capture_from(reader, "fixture.invalid", 9, "42", Some(original), &bounded_budget(&CollectionBudget::default()))

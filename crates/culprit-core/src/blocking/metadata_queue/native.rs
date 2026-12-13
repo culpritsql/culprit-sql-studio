@@ -1,10 +1,10 @@
 //! One closed native-to-neutral projection. Native mode conflict owners remain with their original typed models.
-use super::{
-    ActivityKey, ActivityObservation, ActivityWaitOwner, MAX_BLOCKING_PARTICIPANTS, MetadataQueueIssue,
-    MetadataQueueResource, NativeRelationLockEdge,
-};
-use crate::blocking::{MssqlObjectLockAvailability, MssqlObjectLockPoint, NativeLockEvidence};
+use super::{ActivityObservation, MetadataQueueResource, NativeRelationLockEdge};
+use crate::blocking::NativeLockEvidence;
+use culprit_model::{ActivityKey, blocking::MetadataQueueIssue};
+use culprit_mssql::activity::locks::{MssqlObjectLockAvailability, MssqlObjectLockPoint};
 use culprit_postgres_knowledge::relation_locks::PostgresLockPoint;
+use culprit_protocol::{ActivityWaitOwner, MAX_BLOCKING_PARTICIPANTS};
 pub(super) struct QueuePoint {
     pub observed_at: String,
     pub object_label: Option<String>,

@@ -1,6 +1,12 @@
 use super::{CompilerAdmissionSnapshot, SourceOutcome, explain};
-use crate::{SourceState, telemetry::*};
+use crate::telemetry::*;
+use culprit_model::coverage::SourceState;
 use culprit_model::{DatabaseIdentity, MeasurementScope, format, t};
+use culprit_model::{
+    identity::NativeIdentity,
+    native_counters::{CounterUnit, NativeCounterSample, NativeCounterSet},
+};
+use culprit_protocol::{NativeReadContext, SourcePartition};
 
 fn gateway(pool: &str, waiting: u64) -> crate::Observation {
     let object = "sys.dm_exec_query_optimizer_memory_gateways";
@@ -70,8 +76,8 @@ fn raw_shared_counts_remain_exact_independent_gate_context_without_a_memory_tota
     assert!(report.waiters.is_empty());
     assert_eq!(report.gateways[0].observation_key, raw.observations[0].key);
     assert!(report.gateways[0].explanation.contains(&format::digits("9007199254740993".into())));
-    assert!(report.limitations.contains(&t!("view.compiler_admission.limit.context")));
-    assert!(report.limitations.contains(&t!("view.compiler_admission.limit.ownership")));
+    assert!(report.limitations.iter().any(|text| text.as_str() == t!("view.compiler_admission.limit.context")));
+    assert!(report.limitations.iter().any(|text| text.as_str() == t!("view.compiler_admission.limit.ownership")));
     let json = serde_json::to_value(&report).unwrap();
     for absent in ["memory_total", "workload", "fix_sql", "snapshot", "observations"] {
         assert!(json.get(absent).is_none());
@@ -82,7 +88,14 @@ fn raw_shared_counts_remain_exact_independent_gate_context_without_a_memory_tota
 fn an_exact_affected_request_is_retained_with_partial_source_coverage_and_never_assigned_a_pool() {
     let mut raw = snapshot();
     raw.context = Some(NativeReadContext {
-        target: DatabaseIdentity::server(crate::engine_ids::MSSQL, "app", "synthetic.invalid", 1433, None).into(),
+        target: DatabaseIdentity::server(
+            culprit_portable_roster::engine_ids::MSSQL,
+            "app",
+            "synthetic.invalid",
+            1433,
+            None,
+        )
+        .into(),
         partition: SourcePartition::InstanceLocal { member: None, epoch: None },
         observed_from: "2020-01-01T00:00:00Z".into(),
         observed_until: "2020-01-01T00:00:01Z".into(),
@@ -92,7 +105,7 @@ fn an_exact_affected_request_is_retained_with_partial_source_coverage_and_never_
     let source = SourceOutcome {
         source: culprit_model::SourceId::parse(&raw.source).unwrap(),
         state: SourceState::Partial,
-        reason: Some(crate::LocalizedText::raw("synthetic partial native read")),
+        reason: Some(culprit_model::LocalizedText::raw("synthetic partial native read")),
     };
     let report = explain(&raw, Some(&source)).unwrap();
     assert_eq!(report.source_state, Some(SourceState::Partial));

@@ -2,8 +2,14 @@ use super::*;
 use crate::NewConnection;
 use crate::collector::analytical::test_support::QualificationFixture;
 use crate::collector::analytical::test_support::QualificationFixtureCase;
-use culprit_core::engine_ids;
-use culprit_core::{AuthKind, Error, ErrorCode, RecipeQualificationState};
+use culprit_core::RecipeQualificationState;
+use culprit_model::error_detail::CollectionStop;
+use culprit_model::{
+    AuthKind,
+    error::{Error, ErrorCode},
+};
+use culprit_portable_roster::engine_ids;
+use culprit_protocol::OutboxCaptureState;
 use std::{path::Path, sync::Arc};
 
 fn registration(fixture: &QualificationFixture, verifier: bool) -> ProviderRegistration {
@@ -37,7 +43,8 @@ fn workspace(root: &Path, fixture: &QualificationFixture, verifier: bool) -> Wor
 }
 fn saved(workspace: &Workspace, name: &str) {
     workspace
-        .add_connection(NewConnection {
+        .connections()
+        .add(NewConnection {
             name: name.into(),
             input: "mssql://reader@fixture.invalid/sample".into(),
             auth: Some(AuthKind::PASSWORD),
@@ -46,7 +53,7 @@ fn saved(workspace: &Workspace, name: &str) {
         .unwrap();
 }
 fn measured(workspace: &Workspace, name: &str) -> bool {
-    matches!(workspace.telemetry_recipes(name).unwrap()[0].admission, RecipeAdmission::Measured(_))
+    matches!(workspace.connections().telemetry_recipes(name).unwrap()[0].admission, RecipeAdmission::Measured(_))
 }
 async fn install(workspace: &Workspace, outbox: &mut Outbox, fixture: &QualificationFixture) {
     let report = workspace
@@ -65,20 +72,20 @@ async fn live_issuance_changes_only_the_original_saved_connection_and_restart_re
     saved(&ws, "same-engine");
     let mut outbox =
         Outbox::create(crate::capture_fixture_roster(), &root.path().join("outbox"), Default::default()).unwrap();
-    let before = ws.connection_service().saved_route("measured").unwrap();
+    let before = ws.connections().saved_route("measured").unwrap();
     install(&ws, &mut outbox, &fixture).await;
     assert!(fixture.closed());
     assert_eq!((fixture.opens(), fixture.assessments()), (1, 1));
     assert!(measured(&ws, "measured"));
     assert!(!measured(&ws, "same-engine"));
-    assert!(ws.connection_service().require_current_route(&before).is_err());
-    let routes = ws.connection_service().durable_routes();
+    assert!(ws.connections().require_current_route(&before).is_err());
+    let routes = ws.connections().durable_routes();
     assert_eq!(ws.store.get("measured").unwrap().generation, before.stored.generation);
     assert!(routes.lock_current(&before).is_err(), "a qualification-only change must fence durable publication");
-    let approved = ws.connection_service().saved_route("measured").unwrap();
+    let approved = ws.connections().saved_route("measured").unwrap();
     assert!(routes.lock_current(&approved).is_ok());
     drop(routes);
-    let receipt = match &ws.telemetry_recipes("measured").unwrap()[0].admission {
+    let receipt = match &ws.connections().telemetry_recipes("measured").unwrap()[0].admission {
         RecipeAdmission::Measured(receipt) => receipt.as_ref().clone(),
         _ => panic!(),
     };
@@ -103,7 +110,7 @@ async fn live_issuance_changes_only_the_original_saved_connection_and_restart_re
         .unwrap();
     assert!(measured(&ws, "measured"));
     assert!(!measured(&ws, "same-engine"));
-    assert_eq!(ws.connection_service().saved_route("measured").unwrap().revision, approved.revision);
+    assert_eq!(ws.connections().saved_route("measured").unwrap().revision, approved.revision);
     assert_eq!(fixture.opens(), 1, "cold activation performs no native/provider work");
 }
 
@@ -120,15 +127,15 @@ async fn revoke_between_verified_restore_and_cache_publish_fences_the_old_route_
         .read_qualification_bindings(&outbox.delivery(), Default::default(), &CollectionCancellation::default())
         .await
         .unwrap();
-    let old = ws.connection_service().saved_route("measured").unwrap();
+    let old = ws.connections().saved_route("measured").unwrap();
     outbox.revoke_qualification("measured", &fixture.recipe.id).await.unwrap();
     ws.qualification_bindings.replace(ready).unwrap();
     assert!(!measured(&ws, "measured"));
-    assert!(ws.connection_service().provider_at_route(&old).await.is_err());
+    assert!(ws.connections().provider_at_route(&old).await.is_err());
     assert_eq!(fixture.opens(), 1);
     install(&ws, &mut outbox, &fixture).await;
-    assert_ne!(ws.connection_service().saved_route("measured").unwrap().revision, old.revision);
-    assert!(ws.connection_service().provider_at_route(&old).await.is_err());
+    assert_ne!(ws.connections().saved_route("measured").unwrap().revision, old.revision);
+    assert!(ws.connections().provider_at_route(&old).await.is_err());
     assert!(measured(&ws, "measured"));
 }
 
@@ -155,7 +162,7 @@ async fn changed_saved_route_or_selected_component_cannot_borrow_another_native_
         .await
         .unwrap();
     assert_eq!(summary[0].state, RecipeQualificationState::Refused);
-    assert!(summary[0].gaps.contains(&culprit_core::RecipeQualificationGap::ConnectionChanged));
+    assert!(summary[0].gaps.contains(&culprit_protocol::RecipeQualificationGap::ConnectionChanged));
     ws.store.put("measured", original).unwrap();
     let mut another = fixture.clone();
     another.component.revision = Some("another-native-build".into());
@@ -177,14 +184,14 @@ async fn removed_or_renamed_connections_still_allow_inspection_and_revoke_withou
     let mut outbox =
         Outbox::create(crate::capture_fixture_roster(), &root.path().join("outbox"), Default::default()).unwrap();
     install(&ws, &mut outbox, &fixture).await;
-    ws.rename_connection("measured", "renamed").unwrap();
+    ws.connections().rename("measured", "renamed").unwrap();
     assert!(!measured(&ws, "renamed"));
     let summary = ws
         .recipe_qualification_status("measured", &outbox.delivery(), &CollectionCancellation::default())
         .await
         .unwrap();
     assert_eq!(summary[0].state, RecipeQualificationState::Refused);
-    ws.remove_connection("renamed").unwrap().report_retirement.unwrap();
+    ws.connections().remove("renamed").unwrap().report_retirement.unwrap();
     assert!(ws.revoke_recipe_qualification("measured", &fixture.recipe.id, &outbox.delivery()).await.unwrap());
     assert_eq!(
         ws.recipe_qualification_status("measured", &outbox.delivery(), &CollectionCancellation::default())
@@ -316,10 +323,11 @@ fn harden_tls_on_next_snapshot(ws: &std::rc::Rc<Workspace>) {
     let writer = ws.clone();
     crate::connection::route_change_test::change_once(move || {
         writer
-            .set_connection_settings(
+            .connections()
+            .set_settings(
                 "measured",
                 &crate::ConnectionSettings {
-                    environment: culprit_core::Environment::Development,
+                    environment: culprit_model::Environment::Development,
                     security: Some(culprit_core::ConnectionSecurity {
                         mode: Some("strict".into()),
                         ..Default::default()
@@ -334,12 +342,8 @@ fn harden_tls_on_next_snapshot(ws: &std::rc::Rc<Workspace>) {
 async fn measured_profile_refuses_tls_hardening_after_profile_validation() {
     let root = tempfile::tempdir().unwrap();
     let fixture = QualificationFixture::baseline(QualificationFixtureCase::Approve);
-    let registration = registration(&fixture, true)
-        .with_profile_source(
-            vec![fixture.recipe.selector.clone()],
-            Arc::new(|_, _, _| panic!("the binding check must not open a source")),
-        )
-        .unwrap();
+    let registration =
+        registration(&fixture, true).with_profile_selectors(vec![fixture.recipe.selector.clone()]).unwrap();
     let ws = std::rc::Rc::new(
         Workspace::open_in(root.path(), std::sync::Arc::new(culprit_portable_roster::builtin_roster()))
             .with_provider(engine_ids::MSSQL, registration)
@@ -349,8 +353,9 @@ async fn measured_profile_refuses_tls_hardening_after_profile_validation() {
     let mut outbox =
         Outbox::create(crate::capture_fixture_roster(), &root.path().join("outbox"), Default::default()).unwrap();
     install(&ws, &mut outbox, &fixture).await;
-    let connections = ws.connection_service();
-    let RecipeAdmission::Measured(receipt) = &ws.telemetry_recipes("measured").unwrap()[0].admission else {
+    let connections = ws.connections();
+    let RecipeAdmission::Measured(receipt) = &ws.connections().telemetry_recipes("measured").unwrap()[0].admission
+    else {
         panic!("the original route must have an active measured receipt");
     };
     let request = fixture.request();

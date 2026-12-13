@@ -1,5 +1,7 @@
 //! Positive provider verdicts from a sealed source. Classification never opens a connection.
-use crate::telemetry::{MARIADB_GALERA_SOURCE, MSSQL_AGENT_HISTORY_SOURCE, MYSQL_GROUP_MEMBERS_SOURCE, valid_key};
+use crate::telemetry::valid_key;
+use culprit_mssql::agent_jobs::HISTORY as MSSQL_AGENT_HISTORY_SOURCE;
+use culprit_mysql_knowledge::{galera::MARIADB_GALERA_SOURCE, group_replication::MYSQL_GROUP_MEMBERS_SOURCE};
 mod mssql;
 mod postgres;
 mod recovery;
@@ -9,16 +11,11 @@ use super::{
     CollectionDescription, CounterIncidentInterval, Deserialize, NativeRecordIdentity, ObservationBounds,
     ReplicationPressureTrigger, Serialize, TS, TelemetryRecord,
 };
+use crate::telemetry::StorageWaitObservation;
 use crate::telemetry::diagnostics::positive;
 use crate::telemetry::replication_trends::ReplicationMemberReceipt;
-use crate::telemetry::{
-    MARIADB_THREAD_POOL_GROUPS, PostgresErrorInterval, ReplicationMemberInterval, StorageWaitObservation,
-    TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE, TIMESCALE_JOB_RUNS_SOURCE, TimescaleRelationLabel,
-    YB_SERVERS_METRICS_SOURCE, YB_TERMINATED_QUERIES_SOURCE, YSQL_ASH_SOURCE, YsqlStorageRequest,
-    YsqlStorageWaitEvidence,
-};
-use crate::{EngineId, MeasurementScope, TerminationReason};
 use culprit_model::valid_digest;
+use culprit_model::{EngineId, MeasurementScope};
 use culprit_mysql_knowledge::{
     admission_history::MysqlConnectionRefusalInterval,
     digest_history::{MYSQL_DIGEST_SOURCE, MysqlDigestRegression},
@@ -26,15 +23,27 @@ use culprit_mysql_knowledge::{
     innodb_waits::InnodbWaitInterval,
     operations::INNODB_METRICS,
 };
+use culprit_mysql_knowledge::{member_history::ReplicationMemberInterval, thread_pool::MARIADB_THREAD_POOL_GROUPS};
 use culprit_postgres_knowledge::{
     incident_history::counter_events::{CounterFailure, FailurePopulation, qualified_sequence, recorded_failure},
     timescale::jobs::evidence::SchedulerIncident,
 };
+use culprit_postgres_knowledge::{
+    replication_errors::PostgresErrorInterval,
+    timescale::jobs::evidence::{
+        TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE, TIMESCALE_JOB_RUNS_SOURCE, TimescaleRelationLabel,
+    },
+};
 use culprit_protocol::canonical_time;
 use culprit_yugabyte_knowledge::evidence::incidents::node_at_hard_limit;
+use culprit_yugabyte_knowledge::{
+    evidence::{YB_SERVERS_METRICS_SOURCE, YB_TERMINATED_QUERIES_SOURCE},
+    storage_wait::{YSQL_ASH_SOURCE, YsqlStorageRequest, YsqlStorageWaitEvidence},
+};
+use culprit_yugabyte_portable::reports::TerminationReason;
 pub use postgres::PostgresCleanupPin;
 pub(in crate::telemetry) use postgres::PostgresCleanupRoster;
-pub use replication::{MysqlPurgedGtids, ReplicationIncident, mysql_purged_gtids_from_observation};
+pub use replication::{ReplicationIncident, mysql_purged_gtids_from_observation};
 mod verdict;
 pub use verdict::OriginalObservationVerdict;
 
@@ -43,7 +52,7 @@ pub use source::ProviderIncidentSource;
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 #[engine_owners(owner = Self::admission_owner)]
 pub enum ProviderIncident {
     MysqlDigestRegression {
@@ -134,7 +143,7 @@ pub enum ProviderIncident {
 }
 
 impl ProviderIncident {
-    fn admission_owner(&self) -> Option<crate::EngineId> {
+    fn admission_owner(&self) -> Option<culprit_model::EngineId> {
         match self {
             Self::MysqlDigestRegression { .. }
             | Self::ConnectionRefusals { .. }
@@ -226,8 +235,9 @@ impl ProviderIncident {
             Self::SequenceBoundary { sequence: name, remaining_steps }
             | Self::AutoIncrementBoundary { column: name, remaining_steps } => {
                 valid_key(name)
-                    && remaining_steps
-                        .is_none_or(|steps| steps.get() <= crate::operations::LowSequenceHeadroom::FEW_STEPS_LIMIT)
+                    && remaining_steps.is_none_or(|steps| {
+                        steps.get() <= culprit_model::resources::LowSequenceHeadroom::FEW_STEPS_LIMIT
+                    })
             }
             Self::ChecksumFailure { at } => canonical_time(at).is_ok(),
             Self::PostgresCleanupHorizon { pin } => pin.is_valid(),

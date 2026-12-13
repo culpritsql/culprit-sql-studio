@@ -1,6 +1,6 @@
 //! One escaped, bounded rendering of native client labels; these labels do not establish service ownership.
 use super::statement;
-use culprit_core::{t, telemetry::ActivityClient};
+use culprit_model::{plan::ActivityClient, t};
 
 pub(super) fn client(client: Option<&ActivityClient>) -> String {
     t!(

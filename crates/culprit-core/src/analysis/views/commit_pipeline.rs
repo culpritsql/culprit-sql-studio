@@ -1,6 +1,19 @@
 //! One pure point interpretation over supplied originals. Source authentication and acquisition remain upstream.
+
 use crate::{telemetry::*, *};
 use culprit_model::locate_error;
+use culprit_model::{
+    ActivityScopeBasis,
+    coverage::SourceState,
+    engine_access::EngineAccess,
+    error::{Error, ErrorCode, Result},
+    error_detail::CollectionStop,
+    t,
+};
+use culprit_protocol::{
+    ActivityWaitClass, CollectionTarget, DiagnosticCaptureRef, DiagnosticEvidenceRef,
+    MAX_SYNTHESIS_CAPTURES as MAX_DERIVED_CAPTURES, NativeReadContext, SourcePartition,
+};
 use std::collections::BTreeSet;
 mod facts;
 mod increases;
@@ -158,16 +171,16 @@ fn explain_with(
         examined_rows: 0,
         facts_limited: false,
         title: t!("view.commit_pipeline.title"),
-        summary: String::new(),
+        summary: words::summary(stage, qualified),
         mechanism: None,
-        investigation: String::new(),
-        verify: t!("view.commit_pipeline.verify"),
+        investigation: words::investigation(stage),
+        verify: culprit_model::message!("view.commit_pipeline.verify").into(),
         limitations: vec![],
     };
     facts::append(originals, &mut report, owner)?;
     increases::append(originals, &mut report)?;
     intervals::append(originals, &mut report, owner)?;
-    words::render(&mut report, qualified);
+    words::render(&mut report);
     Ok(report)
 }
 fn context_binding(context: &NativeReadContext, primary: &NativeReadContext) -> CommitPipelineContextBinding {

@@ -1,4 +1,6 @@
 use super::*;
+use culprit_model::{error_detail::CollectionStop, plan::DefinitionPayload};
+use culprit_protocol::{SourceShutdown, TelemetryStream};
 
 fn reference() -> NativeRow {
     let mut fields = summary_identity_fields();

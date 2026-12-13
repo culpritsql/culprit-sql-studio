@@ -1,7 +1,12 @@
 use super::*;
-use culprit_core::evidence::test_support::CacheEntryMemoryCase;
-use culprit_core::evidence::test_support::cache_entry_memory_evidence;
+use crate::capture_fixtures::cache_entry_memory::CacheEntryMemoryCase;
+use crate::capture_fixtures::cache_entry_memory::cache_entry_memory_evidence;
 use culprit_core::telemetry::*;
+use culprit_model::{
+    coverage::{SourceOutcome, SourceState},
+    t,
+};
+use culprit_mssql_portable::reports::cache_memory::CacheEntryMemoryReport;
 
 fn report(case: CacheEntryMemoryCase) -> CacheEntryMemoryReport {
     let (source, records) = cache_entry_memory_evidence(case);
@@ -12,7 +17,7 @@ fn explain(source: &CollectionDescription, records: &[TelemetryRecord]) -> Cache
     let context = source.snapshot_read_context().unwrap();
     let coverage = &source.observation.snapshot().unwrap().sources[0];
     let source = SourceOutcome {
-        source: culprit_core::coverage::SourceId::parse(&coverage.source).expect("a valid source identifier"),
+        source: culprit_model::SourceId::parse(&coverage.source).expect("a valid source identifier"),
         state: coverage.state,
         reason: None,
     };
@@ -36,7 +41,7 @@ fn assert_no_original_sql(text: &str) {
 
 fn population_report() -> CacheEntryMemoryReport {
     let [(before_source, before_records), (after_source, after_records)] =
-        culprit_core::evidence::test_support::cache_entry_memory_comparison_evidence();
+        crate::capture_fixtures::cache_entry_memory::cache_entry_memory_comparison_evidence();
     let evidence = |source: &CollectionDescription| {
         let mut context = source.snapshot_read_context().unwrap();
         let SourceObservation::Snapshot {
@@ -52,8 +57,7 @@ fn population_report() -> CacheEntryMemoryReport {
         };
         context.database_writable = focus.context.database_writable;
         let source = SourceOutcome {
-            source: culprit_core::coverage::SourceId::parse(&snapshot.sources[0].source)
-                .expect("a valid source identifier"),
+            source: culprit_model::SourceId::parse(&snapshot.sources[0].source).expect("a valid source identifier"),
             state: snapshot.sources[0].state,
             reason: None,
         };

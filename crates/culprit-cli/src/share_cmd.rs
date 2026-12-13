@@ -4,7 +4,11 @@ use std::io::{IsTerminal, Write};
 use std::path::PathBuf;
 
 use clap::Args;
-use culprit_core::{Error, Result, VerifyStatus, t};
+use culprit_core::VerifyStatus;
+use culprit_model::{
+    error::{Error, Result},
+    t,
+};
 use culprit_workspace::Workspace;
 use culprit_workspace::export::{self, ExportFile, ExportFormat, ExportOptions};
 
@@ -58,23 +62,34 @@ pub struct ExportArgs {
 
 /// Always JSON: the digest is data for a consumer (a pipeline, a bot) that decides how to show it.
 pub fn digest(ws: &Workspace, args: DigestArgs, out: &Out) -> Result<u8> {
-    let digest = ws.report_service().digest_json(
-        args.connection.as_deref(),
-        args.report.as_deref(),
-        args.since.as_deref(),
-        args.top,
-        args.top_queries,
-    )?;
+    let digest = ws.reports().digest_json(culprit_workspace::DigestOptions {
+        name: args.connection.as_deref(),
+        report: args.report.as_deref(),
+        since: args.since.as_deref(),
+        top: args.top,
+        top_queries: args.top_queries,
+    })?;
     out.value(&digest);
     Ok(0)
 }
 
-/// JSON and SARIF body for `culprit verify`. `--no-redact` keeps the verification; the default redacts it.
-pub(crate) fn verification_json_body(
-    source: &culprit_core::Verification,
+impl VerifyArgs {
+    fn redact(&self, format: Format) -> bool {
+        format != Format::Text && !self.no_redact
+    }
+}
+
+pub(crate) async fn verification_for_output(
+    ws: &Workspace,
     args: &VerifyArgs,
-) -> culprit_core::Verification {
-    if args.no_redact { source.clone() } else { crate::output::disclosure::verification(source) }
+    format: Format,
+) -> Result<culprit_core::Verification> {
+    let options = culprit_workspace::VerifyOptions { finding_ids: &args.ids, ..Default::default() };
+    if args.redact(format) {
+        ws.verify_redacted(&args.connection, options).await
+    } else {
+        ws.verify(&args.connection, options).await
+    }
 }
 
 /// Re-scan and report each finding as fixed, still present or can't tell, plus new findings.
@@ -83,14 +98,16 @@ pub async fn verify(ws: &Workspace, args: VerifyArgs, out: &Out) -> Result<u8> {
     if out.format() == Format::Text {
         eprintln!("{}", t!("cli.verify.rescanning", connection = &args.connection));
     }
-    let v = ws.verify(&args.connection, &args.ids).await?;
-    let options = ExportOptions { redact: !args.no_redact, notes: Vec::new() };
+    let v = verification_for_output(ws, &args, out.format()).await?;
     match out.format() {
         Format::Json | Format::Sarif => {
-            let published = verification_json_body(&v, &args);
-            out.value(&serde_json::to_value(&published).map_err(|e| Error::internal(e.to_string()))?)
+            out.value(&serde_json::to_value(&v).map_err(|e| Error::internal(e.to_string()))?)
         }
-        Format::Md => print!("{}", export::verification_markdown(&v, &options)),
+        Format::Md => {
+            // Workspace already applied the requested disclosure using the selected report identities.
+            let rendered = export::verification_markdown(&v, &ExportOptions { redact: false, ..Default::default() });
+            print!("{rendered}");
+        }
         Format::Text => {
             let color = std::io::stdout().is_terminal() && std::env::var_os("NO_COLOR").is_none();
             let paint =
@@ -114,33 +131,38 @@ pub async fn verify(ws: &Workspace, args: VerifyArgs, out: &Out) -> Result<u8> {
                     println!("              {}", paint("2", note));
                 }
             }
-            let (before, after) = culprit_core::changes::range_times(&v.before_taken_at, &v.after_taken_at);
+            let (before, after) = culprit_model::changes::range_times(&v.before_taken_at, &v.after_taken_at);
             println!("{}", paint("2", &t!("cli.verify.scans", before = before, after = after)));
         }
     }
-    let still = v
-        .findings
-        .iter()
-        .any(|f| f.status == VerifyStatus::StillPresent && (args.ids.is_empty() || args.ids.contains(&f.id)));
-    Ok(verification_exit(still, !args.ids.is_empty()))
+    Ok(verification_exit(&v, &args.ids))
 }
 
-fn verification_exit(still_present: bool, selected: bool) -> u8 {
-    if still_present && selected { crate::EXIT_FINDINGS } else { 0 }
+fn verification_exit(verification: &culprit_core::Verification, requested: &[String]) -> u8 {
+    // Comparison already resolved each selector and reports only those targets in findings.
+    // The projected identifier can differ from the selector in either direction.
+    if !requested.is_empty() && verification.findings.iter().any(|finding| finding.status == VerifyStatus::StillPresent)
+    {
+        crate::EXIT_FINDINGS
+    } else {
+        0
+    }
 }
 
 #[cfg(test)]
 #[test]
 fn targeted_verify_uses_the_same_findings_exit_as_scan_and_lint() {
-    assert_eq!(verification_exit(true, true), 3);
-    assert_eq!(verification_exit(true, false), 0);
-    assert_eq!(verification_exit(false, true), 0);
+    let mut verified = verification_fixture();
+    let selector = vec!["missing-index:public-selector".into()];
+    assert_eq!(verification_exit(&verified, &selector), 0);
+    verified.findings[0].status = VerifyStatus::StillPresent;
+    assert_eq!(verification_exit(&verified, &selector), 3);
+    assert_eq!(verification_exit(&verified, &[]), 0);
 }
 
 #[cfg(test)]
-#[test]
-fn verify_json_redacts_report_and_finding_ids_unless_no_redact() {
-    let source = culprit_core::Verification {
+fn verification_fixture() -> culprit_core::Verification {
+    culprit_core::Verification {
         connection: "shop".into(),
         before_report_id: Some("canary-before-report-id".into()),
         after_report_id: Some("canary-after-report-id".into()),
@@ -156,24 +178,34 @@ fn verify_json_redacts_report_and_finding_ids_unless_no_redact() {
             note: None,
         }],
         new_findings: Vec::new(),
-    };
-    let disclosed = crate::output::disclosure::verification(&source);
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn verify_json_redacts_report_and_finding_ids_unless_no_redact() {
+    let mut disclosed = verification_fixture();
+    let masker = culprit_workspace::presentation::mask::IdentityMasker::unstamped();
+    culprit_workspace::presentation::disclosure::redact_verification(&mut disclosed, None, &masker);
     assert_eq!(disclosed.before_report_id.as_deref(), Some(culprit_model::REDACTED_PLACEHOLDER));
     assert_eq!(disclosed.after_report_id.as_deref(), Some(culprit_model::REDACTED_PLACEHOLDER));
     assert_eq!(disclosed.findings[0].id, "[unknown]");
     assert_eq!(disclosed.before_taken_at, "…");
     assert_eq!(disclosed.after_taken_at, "2026-10-11T14:00:00Z");
     let redacted_args = VerifyArgs { connection: "shop".into(), ids: Vec::new(), no_redact: false };
-    let published = verification_json_body(&source, &redacted_args);
-    let json = serde_json::to_string(&published).unwrap();
+    for format in [Format::Json, Format::Sarif, Format::Md] {
+        assert!(redacted_args.redact(format));
+    }
+    assert!(!redacted_args.redact(Format::Text));
+    let json = serde_json::to_string(&disclosed).unwrap();
     assert!(!json.contains("canary-before-report-id"), "{json}");
     assert!(!json.contains("canary-after-report-id"), "{json}");
     assert!(!json.contains("CANARY_FIXED_TITLE"), "{json}");
     assert!(!json.contains("CANARY_BAD_BEFORE_TIME"), "{json}");
-    assert_eq!(published.findings[0].id, "[unknown]");
 
     let granted = VerifyArgs { connection: "shop".into(), ids: Vec::new(), no_redact: true };
-    let raw = verification_json_body(&source, &granted);
+    assert!(!granted.redact(Format::Json));
+    let raw = verification_fixture();
     assert_eq!(raw.before_report_id.as_deref(), Some("canary-before-report-id"));
     assert_eq!(raw.after_report_id.as_deref(), Some("canary-after-report-id"));
     assert_eq!(raw.findings[0].id, "missing-index:canary_db.shop.orders(secret_col)");
@@ -187,8 +219,8 @@ pub fn export(ws: &Workspace, args: ExportArgs) -> Result<u8> {
     let options = ExportOptions { redact: !args.no_redact, notes: Vec::new() };
     let format = if args.html { ExportFormat::Html } else { ExportFormat::Markdown };
     let file = match &args.finding {
-        Some(id) => ws.export_finding(&args.connection, id, format, &options)?,
-        None => ws.export_report(&args.connection, format, &options)?,
+        Some(id) => ws.reports().export_finding(&args.connection, Default::default(), id, format, &options)?,
+        None => ws.reports().export_report(&args.connection, format, &options)?,
     };
     write_file(&file, args.out.as_ref(), args.no_redact)
 }

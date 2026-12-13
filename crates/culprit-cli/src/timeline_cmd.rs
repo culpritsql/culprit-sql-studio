@@ -3,8 +3,14 @@
 //! measured and when it held the server back.
 
 use clap::Args;
-use culprit_core::changes::short_time;
-use culprit_core::{ChangeEvent, CloudSignals, CloudUnit, Error, EventKind, EventSource, Result, format, t};
+use culprit_core::ChangeEvent;
+use culprit_model::changes::short_time;
+use culprit_model::{
+    cloud::{CloudSignals, CloudUnit},
+    error::{Error, Result},
+    events::{EventKind, EventSource},
+    format, t,
+};
 use culprit_workspace::{EventLog, EventsRequest, Workspace};
 use serde_json::json;
 
@@ -62,7 +68,7 @@ impl PeriodArgs {
 
 pub fn mark(ws: &Workspace, args: MarkArgs, out: &Out) -> Result<u8> {
     if args.list {
-        let marks = ws.marks(&args.connection)?;
+        let marks = ws.timeline().marks(&args.connection)?;
         if out.format() == Format::Json {
             out.value(&json!(marks));
         } else if marks.is_empty() {
@@ -79,7 +85,7 @@ pub fn mark(ws: &Workspace, args: MarkArgs, out: &Out) -> Result<u8> {
         return Ok(0);
     }
     if let Some(id) = &args.remove {
-        let removed = ws.unmark(&args.connection, id)?;
+        let removed = ws.timeline().unmark(&args.connection, id)?;
         if out.format() == Format::Json {
             out.value(&json!({ "removed": removed }));
         } else {
@@ -91,7 +97,7 @@ pub fn mark(ws: &Workspace, args: MarkArgs, out: &Out) -> Result<u8> {
     if text.trim().is_empty() {
         return Err(Error::invalid(t!("cli.mark.say_what")));
     }
-    let mark = ws.mark(&args.connection, &text, args.at.as_deref(), "cli")?;
+    let mark = ws.timeline().mark(&args.connection, &text, args.at.as_deref(), "cli")?;
     if out.format() == Format::Json {
         out.value(&json!(mark));
     } else {
@@ -107,7 +113,7 @@ pub fn mark(ws: &Workspace, args: MarkArgs, out: &Out) -> Result<u8> {
 }
 
 pub async fn events(ws: &Workspace, args: PeriodArgs, out: &Out) -> Result<u8> {
-    let log = ws.events(&args.connection, &args.request()).await?;
+    let log = ws.timeline().events(&args.connection, &args.request()).await?;
     if out.format() == Format::Json {
         out.value(&json!(log));
         return Ok(0);
@@ -117,7 +123,7 @@ pub async fn events(ws: &Workspace, args: PeriodArgs, out: &Out) -> Result<u8> {
 }
 
 fn print_events(log: &EventLog, out: &Out) {
-    let (from, to) = culprit_core::changes::range_times(&log.start, &log.end);
+    let (from, to) = culprit_model::changes::range_times(&log.start, &log.end);
     println!("{}", out.bold(&t!("cli.events.title", connection = &log.connection, from = from, to = to)));
     if log.events.is_empty() {
         println!("{}", t!("cli.events.nothing"));
@@ -172,7 +178,7 @@ pub async fn cloud(ws: &Workspace, args: PeriodArgs, out: &Out) -> Result<u8> {
     if request.start.is_none() && request.hours.is_none() {
         request.hours = Some(24.0);
     }
-    let signals = ws.cloud(&args.connection, &request).await?;
+    let signals = ws.timeline().cloud(&args.connection, &request).await?;
     if out.format() == Format::Json {
         out.value(&json!(signals));
         return Ok(0);

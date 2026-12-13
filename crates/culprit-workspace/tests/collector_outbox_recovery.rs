@@ -22,7 +22,7 @@ pub async fn verify_recovery_contract(transport: Arc<dyn ObjectTransport>) {
     let temp = tempfile::NamedTempFile::new().unwrap();
     let bytes = vec![b'x'; 2 * DOWNLOAD_CHUNK_BYTES + 7];
     std::fs::write(temp.path(), &bytes).unwrap();
-    let hash = culprit_core::telemetry::digest(&bytes);
+    let hash = culprit_model::plan::digest(&bytes);
     let payload = culprit_evidence::delivery::recovery::PayloadObject {
         object: format!("payloads/{hash}.ndjson"),
         sha256: hash,
@@ -69,7 +69,7 @@ fn fixture_contract() -> culprit_evidence::delivery::contract::Contract {
         "pipeline".into(),
         "shard-0".into(),
         "adx:test".into(),
-        culprit_core::telemetry::digest(b"schema"),
+        culprit_model::plan::digest(b"schema"),
     )
     .unwrap()
 }
@@ -80,6 +80,8 @@ fn empty_range(
 ) -> culprit_core::evidence::RangeManifest {
     use culprit_core::telemetry::*;
     use culprit_evidence::delivery::evidence::*;
+    use culprit_model::{CaptureIdentity, CaptureRevision, plan::digest, time::SourceContinuity};
+    use culprit_protocol::{SampleHistoryDescription, batch_id};
     let capture = CaptureIdentity {
         observation_id: "object-observation".into(),
         revision: Some(CaptureRevision {
@@ -89,9 +91,9 @@ fn empty_range(
         }),
     };
     let source = CollectionDescription {
-        partition: culprit_core::telemetry::SourcePartition::Target,
+        partition: culprit_protocol::SourcePartition::Target,
         target: culprit_model::DatabaseIdentity::server(
-            culprit_core::engine_ids::MSSQL,
+            culprit_portable_roster::engine_ids::MSSQL,
             "db",
             "fixture.invalid",
             1433,
@@ -130,7 +132,7 @@ fn empty_range(
         .collect();
     let range_id = digest(&serde_json::to_vec(&(&contract, &capture)).unwrap());
     RangeManifest {
-        capture_manifest_sha256: culprit_core::telemetry::digest(b"fixture-manifest"),
+        capture_manifest_sha256: culprit_model::plan::digest(b"fixture-manifest"),
         investigation: None,
         contract,
         range_id,

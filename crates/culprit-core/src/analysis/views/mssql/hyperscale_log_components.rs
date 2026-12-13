@@ -1,6 +1,7 @@
 //! A pure explanation of native per-component reports, independent of waits, throughput and statement causes.
-use crate::{HyperscaleLogComponentReport, SnapshotDraft as Snapshot, telemetry::*};
+use crate::{SnapshotDraft as Snapshot, telemetry::*};
 use culprit_model::{Result, locate_error};
+use culprit_mssql::resources::hyperscale_log_components::HyperscaleLogComponentReport;
 
 pub fn explain_snapshot(snapshot: &Snapshot) -> Result<Option<HyperscaleLogComponentReport>> {
     let Some(read) = crate::facts::mssql::hyperscale_log_components(snapshot) else { return Ok(None) };
@@ -29,7 +30,7 @@ pub fn explain(read: &HyperscaleLogComponentRead) -> Result<HyperscaleLogCompone
     culprit_mssql::resources::hyperscale_log_components::explain(&read.native()?)
 }
 
-fn invalid() -> crate::Error {
+fn invalid() -> culprit_model::error::Error {
     culprit_mssql::resources::hyperscale_log_components::invalid_read()
 }
 

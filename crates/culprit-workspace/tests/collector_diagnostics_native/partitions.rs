@@ -1,9 +1,14 @@
 use super::*;
+use culprit_model::{
+    coverage::StateSourceCoverage,
+    identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
+};
+use culprit_protocol::{DiagnosticLifecycle, SourcePartition};
 use culprit_workspace::collector::outbox::DiagnosticInputState;
 
 fn member() -> SharedResourceIdentity {
     SharedResourceIdentity {
-        engine: culprit_core::engine_ids::MSSQL,
+        engine: culprit_portable_roster::engine_ids::MSSQL,
         kind: SharedResourceKind::Node,
         namespace: NativeIdentity::new("native-database-namespace"),
         native: NativeIdentity::new("native-compute-member"),

@@ -1,10 +1,17 @@
 //! Select retained wait drill-downs for the shared presentation boundary.
 
+use crate::reports::mssql::CompletedSpillReport;
+use crate::reports::mssql::PageWaitReport;
+use crate::reports::mssql::{CompilationReport, InstanceResourceReport};
 use culprit_core::{
-    CleanupReport, CompilationReport, CompilerAdmissionReport, CompletedSpillReport, ConnectionOutcomeReport,
-    InstanceResourceReport, PageWaitReport, PerformanceCounterReport, Report, ResolvedReport, SourceOutcome,
-    StatementWorkReport, TaskSpaceReport, WaitCounterReport, facts, source_id, t,
-    telemetry::{CACHED_RUNTIME_READ_SOURCE, INSTANCE_RESOURCES_SOURCE, StatementCounterSnapshot},
+    PerformanceCounterReport, Report, ResolvedReport, StatementWorkReport, facts, source_id,
+    telemetry::StatementCounterSnapshot,
+};
+use culprit_model::{cleanup_report::CleanupReport, coverage::SourceOutcome, t};
+use culprit_mssql_portable::reports::admission::CompilerAdmissionReport;
+use culprit_mssql_portable::reports::task_space::TaskSpaceReport;
+use culprit_protocol::reports::{
+    connection_outcome_report::ConnectionOutcomeReport, wait_counter_report::WaitCounterReport,
 };
 
 /// The precomputed drill-downs with the same authority on both saved routes.
@@ -60,7 +67,7 @@ fn statement_work(report: &Report) -> Result<Option<StatementWork<'_>>, String> 
 }
 
 fn connection_outcomes(report: &Report) -> Result<Option<ConnectionOutcomeReport>, String> {
-    match crate::explain_connection_outcomes(&report.snapshot) {
+    match culprit_core::analysis::connection_outcomes::explain_snapshot(&report.snapshot) {
         Ok(Some(view)) => Ok(Some(view)),
         Ok(None) => match report.snapshot.source_problem(&[source_id::SESSIONS]) {
             Some(reason) => Err(reason),
@@ -76,7 +83,7 @@ struct CompletedSpillsUnavailable {
 }
 
 fn completed_spills(report: &Report) -> Result<Option<CompletedSpillReport>, CompletedSpillsUnavailable> {
-    match crate::explain_completed_spills(&report.snapshot) {
+    match culprit_core::analysis::completed_spills::explain_snapshot(&report.snapshot) {
         Ok(Some(view)) => Ok(Some(view)),
         Ok(None) | Err(_) => match completed_spills_unavailable(report) {
             Some(gap) => Err(gap),
@@ -86,8 +93,7 @@ fn completed_spills(report: &Report) -> Result<Option<CompletedSpillReport>, Com
 }
 
 fn completed_spills_unavailable(report: &Report) -> Option<CompletedSpillsUnavailable> {
-    let sources: Vec<_> =
-        report.snapshot.sources.iter().filter(|source| source.source == CACHED_RUNTIME_READ_SOURCE).cloned().collect();
+    let sources: Vec<_> = facts::mssql::cached_runtime_sources(&report.snapshot).cloned().collect();
     (facts::mssql::cached_runtime(&report.snapshot).is_some()
         || report.sections.completed_spills().is_some()
         || !sources.is_empty())
@@ -119,14 +125,7 @@ fn performance_counters(report: &Report) -> Result<Option<&[PerformanceCounterRe
 fn instance_resources(report: &Report) -> Result<Option<&InstanceResourceReport>, String> {
     if let Some(view) = report.sections.instance_resources() {
         Ok(Some(view))
-    } else if !facts::mssql::process_cpu_originals(&report.snapshot).is_empty()
-        || report.snapshot.pressure.as_ref().is_some_and(|pressure| pressure.native.instance_resources.is_some())
-        || report
-            .snapshot
-            .sources
-            .iter()
-            .any(|source| matches!(source.source.as_str(), INSTANCE_RESOURCES_SOURCE | source_id::SCHEDULERS))
-    {
+    } else if facts::mssql::has_instance_resource_inputs(&report.snapshot) {
         Err(t!("view.instance_resources.invalid"))
     } else {
         Ok(None)

@@ -1,28 +1,36 @@
-use crate::Result;
 use crate::telemetry::NativeQueryIdentityExt;
-use crate::telemetry::QueryHistoryDescription;
 use crate::telemetry::{
-    CollectionDescription, ExportedRecord, NativeDefinitionReference, NativeMeasurementKey, NativeSourceReadScope,
-    NativeWaitMeaning, QueryDefinition, QueryHistoryPopulationBinding, QueryWaitSemantics, RuntimeMeasurement,
-    RuntimeMetric, SourceCompletion, SourceObservation, StatementOrigin, StatementReferences, TelemetryRecord,
-    WaitCaptureCoverage, WaitCaptureState, WaitDisposition,
+    CollectionDescription, ExportedRecord, QueryDefinition, RuntimeMeasurement, SourceCompletion, SourceObservation,
+    TelemetryRecord,
 };
-use crate::telemetry::{QueryHistoryPopulationBindingEntry, RuntimeMetricKey, RuntimeMetricUnit};
-use crate::{DatabaseIdentity, RuntimePopulationMembership};
+use culprit_model::error::Result;
+use culprit_model::runtime_measurement::{RuntimeMetricKey, RuntimeMetricUnit};
 use culprit_model::{
     CaptureIdentity, NativeIdentity, NativeQueryIdentity, SharedResourceIdentity, SharedResourceKind, SourceContinuity,
     TelemetryInterval,
 };
+use culprit_model::{identity::DatabaseIdentity, workload::RuntimePopulationMembership};
+use culprit_model::{
+    runtime_measurement::{NativeDefinitionReference, NativeMeasurementKey, RuntimeMetric, StatementReferences},
+    workload::StatementOrigin,
+};
+use culprit_protocol::QueryHistoryDescription;
+use culprit_protocol::QueryHistoryPopulationBindingEntry;
 use culprit_protocol::{CollectionTarget, NativeReadContext, SourcePartition};
+use culprit_protocol::{
+    NativeSourceReadScope, QueryHistoryPopulationBinding,
+    wait_semantics::{NativeWaitMeaning, QueryWaitSemantics, WaitCaptureCoverage, WaitCaptureState, WaitDisposition},
+};
 
 fn source() -> CollectionDescription {
     let target: CollectionTarget =
-        DatabaseIdentity::server(crate::engine_ids::MSSQL, "history", "owned.invalid", 1433, None).into();
+        DatabaseIdentity::server(culprit_portable_roster::engine_ids::MSSQL, "history", "owned.invalid", 1433, None)
+            .into();
     let owner = NativeReadContext {
         target: target.clone(),
         partition: SourcePartition::InstanceLocal {
             member: Some(SharedResourceIdentity {
-                engine: crate::engine_ids::MSSQL,
+                engine: culprit_portable_roster::engine_ids::MSSQL,
                 kind: SharedResourceKind::Instance,
                 namespace: NativeIdentity::new("native-machine"),
                 native: NativeIdentity::new("native-instance"),
@@ -63,11 +71,11 @@ fn completed(before: &CollectionDescription) -> QueryHistoryDescription {
 }
 fn observed(before: &CollectionDescription) -> QueryHistoryDescription {
     let mut after = completed(before);
-    let population = crate::NativeRuntimePopulation {
+    let population = culprit_protocol::runtime_population::NativeRuntimePopulation {
         identity: NativeIdentity::new("7"),
         native_properties: [("replica_group_id".into(), "7".into())].into(),
     };
-    after.population_catalog = Some(crate::NativeRuntimePopulationCatalog {
+    after.population_catalog = Some(culprit_protocol::runtime_population::NativeRuntimePopulationCatalog {
         source: crate::source_id::QUERY_STORE.into(),
         membership: RuntimePopulationMembership::ObservedWindow {
             from: culprit_model::UtcInstant::parse(&after.interval.from.clone()).unwrap(),
@@ -155,8 +163,14 @@ fn no_unknown_or_changed_original_owner_can_become_completion_authority() {
                 *epoch = Some("other-process-or-recovery".into());
             }
             "target" => {
-                after.acquisition_owner.as_mut().unwrap().target =
-                    DatabaseIdentity::server(crate::engine_ids::MSSQL, "other", "owned.invalid", 1433, None).into()
+                after.acquisition_owner.as_mut().unwrap().target = DatabaseIdentity::server(
+                    culprit_portable_roster::engine_ids::MSSQL,
+                    "other",
+                    "owned.invalid",
+                    1433,
+                    None,
+                )
+                .into()
             }
             "updateability" => after.acquisition_owner.as_mut().unwrap().database_writable = Some(true),
             "unknown-updateability" => {
@@ -265,9 +279,9 @@ fn native_record_ids_payload_hashes_and_original_canonical_rows_survive_only_hea
         context_available: false,
         source_text_bytes: None,
         variant_family: None,
-        sql: crate::telemetry::DefinitionPayload::sql_with_grammar(
+        sql: culprit_model::plan::DefinitionPayload::sql_with_grammar(
             "SELECT count_value FROM dbo.native_table",
-            crate::test_support::engine(&roster, &crate::engine_ids::MSSQL).grammar(),
+            crate::test_support::engine(&roster, &culprit_portable_roster::engine_ids::MSSQL).grammar(),
         ),
     });
     let runtime = TelemetryRecord::QueryRuntime(RuntimeMeasurement {

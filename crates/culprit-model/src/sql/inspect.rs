@@ -80,6 +80,94 @@ fn table_refs_for_grammar(text: &str, grammar: &GrammarProfile) -> Vec<(String, 
     let Some(tokens) = grammar.modes.iter().find_map(|m| lex_for_grammar(text, grammar, *m).ok()) else {
         return Vec::new();
     };
+    let mut out = Vec::new();
+    visit_table_refs(&tokens, grammar, |name, alias| {
+        // Display labels keep two parts, but all components have to be decodable.
+        let Some(parts) =
+            name.iter().step_by(2).map(|token| identifier_without_escapes(token, grammar)).collect::<Option<Vec<_>>>()
+        else {
+            return;
+        };
+        let table = parts[parts.len().saturating_sub(2)..].join(".").to_ascii_lowercase();
+        out.push((table, alias.map(str::to_ascii_lowercase)));
+    });
+    out
+}
+
+/// Require relation evidence in every valid reading. A database qualifier must
+/// identify this database. More distant locations cannot be resolved locally.
+pub fn references_table_for_grammar(
+    text: &str,
+    grammar: &GrammarProfile,
+    database: &str,
+    schema: &str,
+    table: &str,
+    unambiguous: bool,
+) -> bool {
+    let Ok(readings) = readings_for_grammar(text, grammar) else { return false };
+    let names = |token: &Token<'_>, name: &str| catalog_spelling_matches(token, name, grammar);
+    readings.iter().all(|tokens| {
+        tokens.split(|token| matches!(token, Token::Semicolon(_))).any(|statement| {
+            let bare = unambiguous && !shadows_table(statement, table, grammar);
+            let mut found = false;
+            visit_table_refs(statement, grammar, |name, _| {
+                found |= match name {
+                    [t] => bare && names(t, table),
+                    [s, _, t] => names(s, schema) && names(t, table),
+                    [db, _, s, _, t] => names(db, database) && names(s, schema) && names(t, table),
+                    _ => false,
+                };
+            });
+            found
+        })
+    })
+}
+
+fn catalog_spelling_matches(token: &Token<'_>, target: &str, grammar: &GrammarProfile) -> bool {
+    let Some(name) = identifier_without_escapes(token, grammar) else { return false };
+    if grammar.lowercase_bare_catalog_identifiers && matches!(token, Token::Word(_)) {
+        return name.to_ascii_lowercase() == target;
+    }
+    name == target || (grammar.catalog_identifier_case_may_be_ambiguous && name.eq_ignore_ascii_case(target))
+}
+
+/// A bare reference may resolve to a named common table expression in this statement.
+/// Explicitly schema-qualified names, including those in its body, remain observable.
+fn shadows_table(tokens: &[Token<'_>], table: &str, grammar: &GrammarProfile) -> bool {
+    let word =
+        |i: usize, expected: &str| matches!(tokens.get(i), Some(Token::Word(w)) if w.eq_ignore_ascii_case(expected));
+    let Some(first) = (0..tokens.len()).find(|&i| word(i, "with")) else { return false };
+    (first..tokens.len()).any(|i| {
+        let start = if word(i, "with") {
+            i + 1 + usize::from(word(i + 1, "recursive"))
+        } else if tokens[i] == Token::Punct(',') {
+            i + 1
+        } else {
+            return false;
+        };
+        if !tokens.get(start).is_some_and(|t| catalog_spelling_matches(t, table, grammar)) {
+            return false;
+        }
+        let mut at = crate::dialect::maintenance::group_end(tokens, start + 1).unwrap_or(start + 1);
+        if !word(at, "as") {
+            return false;
+        }
+        at += 1;
+        if word(at, "not") {
+            at += 1;
+        }
+        if word(at, "materialized") {
+            at += 1;
+        }
+        tokens.get(at) == Some(&Token::Punct('('))
+    })
+}
+
+fn visit_table_refs<'a>(
+    tokens: &[Token<'a>],
+    grammar: &GrammarProfile,
+    mut visit: impl FnMut(&[Token<'a>], Option<&'a str>),
+) {
     let word = |i: usize| match tokens.get(i) {
         Some(Token::Word(w)) => Some((*w, false)),
         Some(Token::Quoted(w, _)) => Some((*w, true)),
@@ -88,7 +176,7 @@ fn table_refs_for_grammar(text: &str, grammar: &GrammarProfile) -> Vec<(String, 
     };
     let keyword = |i: usize, list: &[&str]| matches!(tokens.get(i), Some(Token::Word(w)) if list.iter().any(|k| w.eq_ignore_ascii_case(k)));
     // Find the whole reference even if we can't report its name, so inspection can continue after it.
-    let name_at = |mut i: usize| -> Option<(Option<String>, usize)> {
+    let name_at = |mut i: usize| {
         let start = i;
         loop {
             let (w, quoted) = word(i)?;
@@ -102,16 +190,8 @@ fn table_refs_for_grammar(text: &str, grammar: &GrammarProfile) -> Vec<(String, 
                 break;
             }
         }
-        // Check every component before retaining only the last two.
-        let name = tokens[start..i]
-            .iter()
-            .step_by(2)
-            .map(|token| identifier_without_escapes(token, grammar))
-            .collect::<Option<Vec<_>>>()
-            .map(|parts| parts[parts.len().saturating_sub(2)..].join(".").to_ascii_lowercase());
-        Some((name, i))
+        Some((&tokens[start..i], i))
     };
-    let mut out: Vec<(String, Option<String>)> = Vec::new();
     let mut i = 0;
     while i < tokens.len() {
         let into = keyword(i, &["into", "update", "table", "insert", "delete", "merge"]);
@@ -140,15 +220,13 @@ fn table_refs_for_grammar(text: &str, grammar: &GrammarProfile) -> Vec<(String, 
             let alias = if let Some((a, quoted)) = word(i)
                 && (quoted || !NOT_NAMES.iter().any(|k| a.eq_ignore_ascii_case(k)))
             {
-                let alias = identifier_without_escapes(&tokens[i], grammar).map(str::to_ascii_lowercase);
+                let alias = identifier_without_escapes(&tokens[i], grammar);
                 i += 1;
                 alias
             } else {
                 None
             };
-            if let Some(name) = name {
-                out.push((name, alias));
-            }
+            visit(name, alias);
             if tokens.get(i) == Some(&Token::Punct(',')) {
                 i += 1;
                 continue;
@@ -156,7 +234,6 @@ fn table_refs_for_grammar(text: &str, grammar: &GrammarProfile) -> Vec<(String, 
             break;
         }
     }
-    out
 }
 
 /// Whether suggested SQL creates an index under the supplied grammar.

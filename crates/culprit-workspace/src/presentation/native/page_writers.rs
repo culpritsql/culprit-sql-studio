@@ -1,6 +1,9 @@
 //! Render the shared writer report without acquiring SQL or revising its original native relationships.
+
 use super::{blocking::line, request_labels, request_labels::optional as label, statement, *};
-use culprit_core::{PageWaitWriterExplanation, PageWaitWriterReport, telemetry::MappedPageTarget};
+use crate::reports::mssql::MappedPageTarget;
+use culprit_core::{PageWaitWriterExplanation, PageWaitWriterReport};
+use culprit_model::{format, t};
 
 const MAX_WRITER_LIMITATIONS: usize = 8;
 
@@ -11,7 +14,7 @@ pub fn page_wait_writers(report: &PageWaitWriterReport) -> String {
             title: &report.title,
             summary: &report.summary,
             source: SourceQualification::Single { state: report.source_state, reason: reason.as_deref() },
-            limitations: &[],
+            limitations: &[] as &[String],
         },
         |text| {
             line(text, &t!("evidence.cli.page_holders.original_page", record = &report.original_page.record_id));

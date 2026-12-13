@@ -1,7 +1,13 @@
-use culprit_core::engines::ids;
+use culprit_model::{
+    PortablePlanRule, format,
+    plan::{NodeKind, PlanKind, PlanNode},
+    t,
+};
+use culprit_portable_roster::BuiltinPlan as Plan;
+use culprit_portable_roster::engine_ids as ids;
 
 use super::*;
-use culprit_core::plan_facts::{
+use culprit_model::plan::facts::{
     PlanAccessRows, PlanScanCompletion, PlanScanThread, RelationalInput, RelationalInputKind, RelationalInputProvenance,
 };
 
@@ -170,7 +176,8 @@ fn deferred_scalar_endpoints_and_every_supplied_population_must_remain_qualified
                 "scalar-serial" => scalar.facts_mut().serial_execution_count = Some("1".into()),
                 "scalar-parallel" => scalar.facts_mut().parallel_threads = Some(1),
                 "scalar-runtime" => {
-                    scalar.runtime = Some(culprit_core::actual::NodeRuntime { cpu_ms: Some(1.0), ..Default::default() })
+                    scalar.runtime =
+                        Some(culprit_model::actual::NodeRuntime { cpu_ms: Some(1.0), ..Default::default() })
                 }
                 "scalar-time" => scalar.act_time_ms = Some(1.0),
                 "scalar-access" => scalar.rows_read = Some(10_000.0),
@@ -420,15 +427,15 @@ fn efficient_seeks_and_healthy_large_tvp_estimates_are_not_loop_faults() {
         healthy.root.children[0].facts_mut().access_rows = PlanAccessRows::new(Some(20_000.0), Some(20_000.0));
     });
     assert_no_loop(&healthy, "large, accurately estimated input");
-    healthy.facts_mut().parameter_context = Some(culprit_core::plan_facts::PlanParameterContext {
+    healthy.facts_mut().parameter_context = Some(culprit_model::plan::facts::PlanParameterContext {
         retrieved_from_cache: None,
-        parameters: vec![culprit_core::plan_facts::PlanParameter {
+        parameters: vec![culprit_model::plan::facts::PlanParameter {
             integer_values_equal: None,
             name: Some("@filter".into()),
             data_type: Some("int".into()),
-            compiled: culprit_core::plan_facts::PlanParameterValueState::Recorded,
-            runtime: culprit_core::plan_facts::PlanParameterValueState::Recorded,
-            comparison: culprit_core::plan_facts::PlanParameterComparison::DifferentRepresentation,
+            compiled: culprit_model::plan::facts::PlanParameterValueState::Recorded,
+            runtime: culprit_model::plan::facts::PlanParameterValueState::Recorded,
+            comparison: culprit_model::plan::facts::PlanParameterComparison::DifferentRepresentation,
         }],
         uses: vec![],
         issues: vec![],
@@ -561,7 +568,7 @@ fn absent_parallel_repeated_or_inexact_execution_scope_cannot_authorize_the_case
             "duplicate-id" => {
                 let mut invalid = plan.portable().clone();
                 invalid.root.children[1].id = 1;
-                assert!(culprit_core::Plan::new(invalid).is_err());
+                assert!(culprit_portable_roster::BuiltinPlan::new(invalid).is_err());
                 continue;
             }
             _ => unreachable!(),

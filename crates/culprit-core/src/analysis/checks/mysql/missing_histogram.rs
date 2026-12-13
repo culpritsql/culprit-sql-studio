@@ -1,9 +1,11 @@
 //! Bind the histogram owner's typed plan evidence to this admitted acquisition.
 
-use crate::analysis::evidence::{QueryMeasure, Requirement as Evidence};
+use crate::analysis::evidence::Requirement as Evidence;
 use crate::analysis::support::{app_queries_in, check_query_plan, query_handle_of};
-use crate::{EngineAccess, Finding, SnapshotDraft as Snapshot};
+use crate::{Finding, SnapshotDraft as Snapshot};
+use culprit_check_kit::evidence::requirements::QueryMeasure;
 use culprit_check_kit::{Contributed, Scan};
+use culprit_model::engine_access::EngineAccess;
 use culprit_model::{
     SnapshotBase,
     finding::{Category, CheckInfo},
@@ -16,7 +18,7 @@ pub fn missing_histogram_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
         id: culprit_model::CheckId::parse("missing-histogram").expect("declared check ID"),
         title: t!("check.missing_histogram.info.title"),
         category: Category::Maintenance,
-        engines: vec![crate::engine_ids::MYSQL],
+        engines: vec![culprit_portable_roster::engine_ids::MYSQL],
         requires: vec![],
         description: t!("check.missing_histogram.info.description"),
     })
@@ -38,7 +40,7 @@ pub(crate) fn bind(source: crate::ResolvedSnapshot<'_>, base: &SnapshotBase) -> 
     )
 }
 
-fn run(source: crate::ResolvedSnapshot<'_>, scan: &Scan<'_>) -> crate::Result<Vec<Finding>> {
+fn run(source: crate::ResolvedSnapshot<'_>, scan: &Scan<'_>) -> culprit_model::error::Result<Vec<Finding>> {
     crate::analysis::checks::findings_from_diagnosis(source, scan, &bind(source, scan.base()))
 }
 
@@ -46,7 +48,7 @@ fn histogram_queries(
     snapshot: &Snapshot,
     base: &SnapshotBase,
     access: EngineAccess,
-    plans: crate::CheckPlans<'_>,
+    plans: culprit_model::engine_access::CheckPlans<'_>,
 ) -> Vec<HistogramQuery> {
     let queries = snapshot.queries();
     app_queries_in(snapshot, access)
@@ -66,7 +68,7 @@ fn histogram_queries(
 #[cfg(test)]
 #[test]
 fn refused_plan_neither_supplies_histogram_evidence_nor_takes_a_slot() {
-    let mut snapshot = crate::analysis::waits::snapshot_with(crate::engine_ids::MYSQL);
+    let mut snapshot = crate::analysis::waits::snapshot_with(culprit_portable_roster::engine_ids::MYSQL);
     snapshot.histograms = Some(Vec::new());
     let table = snapshot.tables.iter().find(|t| t.rows.unwrap_or_default() >= 1_000.0).unwrap().qualified();
     let queries = &mut snapshot.workload.as_mut().unwrap().queries;
@@ -75,7 +77,7 @@ fn refused_plan_neither_supplies_histogram_evidence_nor_takes_a_slot() {
     let plan = query.plan.as_mut().unwrap();
     crate::analysis::plan_fixture::edit(plan, |plan| {
         plan.root.object = Some(table);
-        plan.root.kind = crate::NodeKind::Seek;
+        plan.root.kind = culprit_model::plan::NodeKind::Seek;
         plan.root.children.clear();
         plan.root.predicate = Some("shipped = 1".into());
         plan.root.facts_mut().estimated_filtered_percent = Some(10.0);
@@ -85,7 +87,7 @@ fn refused_plan_neither_supplies_histogram_evidence_nor_takes_a_slot() {
     excluded.id = "excluded".into();
     excluded.total_time_ms = 100_000.0;
     let foreign = excluded.plan.as_mut().unwrap();
-    *foreign = crate::analysis::plan_fixture::for_owner(foreign, culprit_core::engine_ids::POSTGRES);
+    *foreign = crate::analysis::plan_fixture::for_owner(foreign, culprit_portable_roster::engine_ids::POSTGRES);
     crate::analysis::plan_fixture::edit(foreign, |foreign| {
         foreign.root.predicate = Some("refunded = 1".into());
     });
@@ -102,8 +104,8 @@ fn refused_plan_neither_supplies_histogram_evidence_nor_takes_a_slot() {
         filler
     }));
     queries.push(query);
-    let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MYSQL]).unwrap();
-    let access = EngineAccess::admitted(roster.require(&crate::engine_ids::MYSQL).unwrap());
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MYSQL]).unwrap();
+    let access = EngineAccess::admitted(roster.require(&culprit_portable_roster::engine_ids::MYSQL).unwrap());
     let paired = snapshot.checked_pair().unwrap();
     let readings = histogram_queries(&snapshot, paired.base(), access, crate::CheckEngines::Admitted(&roster).plans());
     assert_eq!(readings.len(), 20);

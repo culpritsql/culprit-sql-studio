@@ -1,15 +1,17 @@
 use super::{ReadWorkMetrics, SourceWorkState};
-use crate::telemetry::{
-    MAX_READ_CONNECTION_ATTEMPTS, MAX_READ_CONNECTION_PHASES, MssqlQualificationReadWork, MssqlSessionReadInterval,
-    MssqlSessionReadPoint, MssqlSessionReadWork, NativeReadSettlement, NativeReadWorkIssue, NativeSessionReadWork,
-    ReadConnectionRecorder, ReadMetricsRecorder, ReadPhaseAccounting, ReadProgress, ReadTaskOutcome, digest,
-};
+use crate::telemetry::{MssqlQualificationReadWork, MssqlSessionReadWork, NativeSessionReadWork, ReadPhaseAccounting};
 use culprit_model::NativeActivityIdentity;
+use culprit_model::plan::digest;
+use culprit_mssql::resources::session_read::{
+    MssqlSessionReadInterval, MssqlSessionReadPoint, NativeReadSettlement, NativeReadWorkIssue,
+};
 use culprit_protocol::{CollectionBudget, CollectionStop};
+use culprit_protocol::{MAX_READ_CONNECTION_ATTEMPTS, MAX_READ_CONNECTION_PHASES};
 use culprit_protocol::{ReadConnectionAttempt, ReadConnectionOutcome, ReadConnectionStage, ReadConnectionUse};
+use culprit_read::{ReadConnectionRecorder, ReadMetricsRecorder, ReadProgress, ReadTaskOutcome};
 
 fn failure() -> ReadConnectionOutcome {
-    ReadConnectionOutcome::Failed { code: crate::ErrorCode::ConnectionFailed, native_code: None }
+    ReadConnectionOutcome::Failed { code: culprit_model::error::ErrorCode::ConnectionFailed, native_code: None }
 }
 fn failed_roster(count: usize) -> ReadWorkMetrics {
     let recorder = ReadConnectionRecorder::default();
@@ -22,7 +24,10 @@ fn failed_roster(count: usize) -> ReadWorkMetrics {
         acquire.finish(failure());
     }
     let mut metrics: ReadWorkMetrics = ReadMetricsRecorder::with_grammar(
-        culprit_portable_roster::builtin_roster().require(&crate::engine_ids::MSSQL).unwrap().grammar(),
+        culprit_portable_roster::builtin_roster()
+            .require(&culprit_portable_roster::engine_ids::MSSQL)
+            .unwrap()
+            .grammar(),
     )
     .snapshot()
     .unwrap()
@@ -171,7 +176,10 @@ fn any_dispatched_active_or_untracked_read_work_withholds_the_proof() {
     untracked.untracked_tasks = 1;
     assert!(!untracked.proves_pre_dispatch_connection_failure(SourceWorkState::Quiescent));
     let recorder = ReadMetricsRecorder::with_grammar(
-        culprit_portable_roster::builtin_roster().require(&crate::engine_ids::MSSQL).unwrap().grammar(),
+        culprit_portable_roster::builtin_roster()
+            .require(&culprit_portable_roster::engine_ids::MSSQL)
+            .unwrap()
+            .grammar(),
     );
     let template = recorder.begin("SELECT /* culprit */ 1");
     recorder.finish(
@@ -257,7 +265,10 @@ fn unavailable_native_work_must_not_hide_intervals_qualification_or_another_unkn
     assert!(!metrics.proves_pre_dispatch_connection_failure(SourceWorkState::Quiescent));
 
     let empty: ReadWorkMetrics = ReadMetricsRecorder::with_grammar(
-        culprit_portable_roster::builtin_roster().require(&crate::engine_ids::MSSQL).unwrap().grammar(),
+        culprit_portable_roster::builtin_roster()
+            .require(&culprit_portable_roster::engine_ids::MSSQL)
+            .unwrap()
+            .grammar(),
     )
     .snapshot()
     .unwrap()

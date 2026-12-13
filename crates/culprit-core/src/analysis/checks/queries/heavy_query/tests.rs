@@ -4,7 +4,6 @@ use super::{
     late_filter_rewrite_in, query_handle_of, slow_log_only, statement_kind,
 };
 use crate::SnapshotDraft as Snapshot;
-use crate::{PlanKind, Properties};
 use culprit_checks::heavy_query as portable;
 use culprit_checks::heavy_query::{
     Context, DominantWait, Expect, HeavyCase, IdleKind, Lead, Remedy, RunsLever, TitleForm, Verify, WaitOn, WaitWords,
@@ -14,6 +13,7 @@ use culprit_model::fix::Fix;
 use culprit_model::format;
 use culprit_model::plan::{NodeKind, PlanNode};
 use culprit_model::plan_leaves::Severity;
+use culprit_model::{Properties, plan::PlanKind};
 use culprit_portable_roster::BuiltinPlan as Plan;
 
 fn test_access(snapshot: &Snapshot) -> EngineAccess {
@@ -85,7 +85,7 @@ fn worded_query(snapshot: &Snapshot, query: &QueryStat) -> Finding {
     })
 }
 
-fn wait_words<'a>(s: &'a Snapshot, q: &QueryStat, profile: &'a crate::Profile) -> WaitWords<'a> {
+fn wait_words<'a>(s: &'a Snapshot, q: &QueryStat, profile: &'a culprit_model::Profile) -> WaitWords<'a> {
     WaitWords::new(
         profile,
         profile.server_name(&s.server),
@@ -114,7 +114,7 @@ fn verify_line(snapshot: &Snapshot, q: &QueryStat, expect: Expect) -> String {
         history: crate::native_spec(access.resolved()).interval_history_policy(),
         complete: snapshot.workload_absence_problem().is_none(),
     };
-    portable::verify_line(&cx, expect, crate::sql::is_session_statement(&q.text))
+    portable::verify_line(&cx, expect, culprit_model::sql::is_session_statement(&q.text))
 }
 
 fn kind_of(q: &QueryStat) -> StatementKind {
@@ -155,7 +155,7 @@ fn apps_plan() -> Plan {
     let mut apps = node(7, "Seq Scan", NodeKind::Scan, vec![]);
     apps.object = Some("public.apps".into());
     apps.names.relation = crate::analysis::plan_fixture::relation("public.apps");
-    apps.names.alias = Some(culprit_core::SqlIdent::new("a").unwrap());
+    apps.names.alias = Some(culprit_model::SqlIdent::new("a").unwrap());
     apps.facts_mut().table_alias = Some("a".into());
     apps.predicate = Some("(a.deleted_at IS NULL)".into());
     (apps.est_rows, apps.rows_read, apps.table_rows) = (5_880.0, Some(6_285.0), Some(6_285.0));
@@ -163,7 +163,7 @@ fn apps_plan() -> Plan {
     let mut shares = node(5, "Seq Scan", NodeKind::Scan, vec![]);
     shares.object = Some("public.app_shares".into());
     shares.names.relation = crate::analysis::plan_fixture::relation("public.app_shares");
-    shares.names.alias = Some(culprit_core::SqlIdent::new("s").unwrap());
+    shares.names.alias = Some(culprit_model::SqlIdent::new("s").unwrap());
     shares.facts_mut().table_alias = Some("s".into());
     (shares.est_rows, shares.rows_read, shares.table_rows) = (845.0, Some(845.0), Some(845.0));
     (shares.self_cost, shares.subtree_cost) = (19.45, 19.45);
@@ -173,10 +173,10 @@ fn apps_plan() -> Plan {
     (join.est_rows, join.self_cost, join.subtree_cost) = (11.0, 75.72, 281.6);
     let mut root = node(0, "Sort", NodeKind::Sort, vec![join]);
     (root.est_rows, root.self_cost, root.subtree_cost) = (11.0, 0.21, 286.19);
-    crate::Plan::new(crate::PortablePlan {
+    culprit_portable_roster::BuiltinPlan::new(culprit_model::plan::PortablePlan {
         facts: Default::default(),
         view: None,
-        engine: crate::engine_ids::POSTGRES,
+        engine: culprit_portable_roster::engine_ids::POSTGRES,
         kind: PlanKind::Generic,
         statement: None,
         total_cost: 286.19,
@@ -250,7 +250,7 @@ fn rewrite_observation_is_shared_without_premature_index_sql() {
     let p = q.plan.as_ref().unwrap();
     let insight = {
         let snapshot: &crate::SnapshotDraft = &s;
-        let plan: &crate::Plan = p;
+        let plan: &culprit_portable_roster::BuiltinPlan = p;
         let roster = if snapshot.server.engine == plan.engine.clone() {
             culprit_portable_roster::builtin_subset(std::slice::from_ref(&plan.engine)).unwrap()
         } else {
@@ -262,19 +262,19 @@ fn rewrite_observation_is_shared_without_premature_index_sql() {
             snapshot,
             &q,
             crate::analysis::plan_presentation::PlanInput::from_view(view),
-            Some(crate::EngineAccess::admitted(owner)),
+            Some(culprit_model::engine_access::EngineAccess::admitted(owner)),
         )
     }
     .items
     .into_iter()
-    .find(|i| i.rule == crate::plan::PortablePlanRule::CrossTableOr.id())
+    .find(|i| i.rule == culprit_model::PortablePlanRule::CrossTableOr.id())
     .unwrap();
     assert_eq!(insight.area, culprit_plans::insights::InsightArea::Query);
     assert_eq!(insight.severity, Severity::Low);
     assert!(insight.fix_sql.is_none());
     assert!(insight.fix.contains("permission checks") && insight.verify.contains("selectivity"));
     let f = worded_query(&s, &q);
-    assert_eq!(f.actionability, crate::Actionability::Information);
+    assert_eq!(f.actionability, culprit_model::finding::Actionability::Information);
     assert!(f.fix.as_ref().unwrap().sql.is_none());
     assert_eq!(f.queries[0].plan_node, insight.nodes.first().copied());
     for text in [format!("{APPS_QUERY} FOR UPDATE"), "UPDATE apps SET name = $1".into()] {
@@ -300,7 +300,7 @@ fn rewrite_observation_is_shared_without_premature_index_sql() {
         let owner = roster.require(&report.snapshot.server.engine).unwrap();
         crate::analysis::index_advice_in(
             report,
-            crate::EngineAccess::admitted(owner),
+            culprit_model::engine_access::EngineAccess::admitted(owner),
             crate::CheckEngines::Admitted(&roster).plans(),
         )
         .unwrap()
@@ -344,16 +344,16 @@ fn fetched_plan_requires_application_evidence_for_rewrite_advice() {
         join.predicate = Some("(a.owner_id = $1 OR s.relname = $2)".into());
     });
 
-    let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::POSTGRES]).unwrap();
-    let owner = roster.require(&crate::engine_ids::POSTGRES).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::POSTGRES]).unwrap();
+    let owner = roster.require(&culprit_portable_roster::engine_ids::POSTGRES).unwrap();
     let view = crate::engines::PlanView::resolve(&plan, &roster).unwrap();
     let scoped = crate::analysis::query_plan_insights_in(
         &snapshot,
         &query,
         crate::analysis::plan_presentation::PlanInput::from_view(view),
-        Some(crate::EngineAccess::admitted(owner)),
+        Some(culprit_model::engine_access::EngineAccess::admitted(owner)),
     );
-    assert!(!scoped.items.iter().any(|item| item.rule == crate::plan::PortablePlanRule::CrossTableOr.id()));
+    assert!(!scoped.items.iter().any(|item| item.rule == culprit_model::PortablePlanRule::CrossTableOr.id()));
 
     query.text = APPS_QUERY.into();
     crate::analysis::plan_fixture::edit(&mut plan, |plan| {
@@ -365,9 +365,9 @@ fn fetched_plan_requires_application_evidence_for_rewrite_advice() {
         &snapshot,
         &query,
         crate::analysis::plan_presentation::PlanInput::from_view(view),
-        Some(crate::EngineAccess::admitted(owner)),
+        Some(culprit_model::engine_access::EngineAccess::admitted(owner)),
     );
-    assert!(scoped.items.iter().any(|item| item.rule == crate::plan::PortablePlanRule::CrossTableOr.id()));
+    assert!(scoped.items.iter().any(|item| item.rule == culprit_model::PortablePlanRule::CrossTableOr.id()));
 }
 
 fn with_rewrite_query(mut snapshot: Snapshot, rows: Option<f64>) -> Snapshot {
@@ -388,7 +388,10 @@ fn with_rewrite_query(mut snapshot: Snapshot, rows: Option<f64>) -> Snapshot {
     snapshot
 }
 
-fn replay_saved_input(snapshot: &Snapshot, roster: &crate::Roster) -> crate::Result<crate::Report> {
+fn replay_saved_input(
+    snapshot: &Snapshot,
+    roster: &culprit_model::Roster,
+) -> culprit_model::error::Result<crate::Report> {
     let saved = serde_json::to_vec(snapshot).unwrap();
     let input = serde_json::from_slice(&saved).unwrap();
     // Keep replay preparation and annotation; the fixture isolates plan advice from the other checks.
@@ -401,13 +404,13 @@ fn replay_saved_input(snapshot: &Snapshot, roster: &crate::Roster) -> crate::Res
 
 fn rewrite_from_replay(report: &crate::Report) -> &culprit_plans::insights::PlanInsight {
     let plan = report.snapshot.queries()[0].plan.as_ref().unwrap();
-    assert_eq!(plan.engine, crate::engine_ids::POSTGRES);
+    assert_eq!(plan.engine, culprit_portable_roster::engine_ids::POSTGRES);
     plan.insights
         .as_ref()
         .unwrap()
         .items
         .iter()
-        .find(|item| item.rule == crate::plan::PortablePlanRule::CrossTableOr.id())
+        .find(|item| item.rule == culprit_model::PortablePlanRule::CrossTableOr.id())
         .unwrap()
 }
 
@@ -432,11 +435,11 @@ fn admitted_replay_binds_a_nested_plan_to_its_own_engine() {
     let snapshot = with_rewrite_query(sqlite, None);
     let full = culprit_portable_roster::builtin_roster();
     let report = replay_saved_input(&snapshot, &full).unwrap();
-    assert_eq!(report.snapshot.server.engine, crate::engine_ids::SQLITE);
+    assert_eq!(report.snapshot.server.engine, culprit_portable_roster::engine_ids::SQLITE);
     assert!(rewrite_from_replay(&report).fix.contains("permission checks"));
 
-    let sqlite_only = culprit_portable_roster::builtin_subset(&[crate::engine_ids::SQLITE]).unwrap();
-    let expected = sqlite_only.require(&crate::engine_ids::POSTGRES).unwrap_err();
+    let sqlite_only = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::SQLITE]).unwrap();
+    let expected = sqlite_only.require(&culprit_portable_roster::engine_ids::POSTGRES).unwrap_err();
     let actual = replay_saved_input(&snapshot, &sqlite_only).unwrap_err();
     assert_eq!(serde_json::to_value(actual).unwrap(), serde_json::to_value(expected).unwrap());
 }
@@ -485,11 +488,12 @@ fn each_side_of_a_union_names_the_index_it_has_or_the_one_it_needs() {
     assert!(fix.sql.is_none(), "measure branch selectivity after a rewrite before proposing DDL");
     assert!(fix.summary.contains("Preserve the original joins, permission checks"));
     let mut unavailable = snapshot.clone();
-    unavailable.sources.retain(|o| o.source != crate::source_id::INDEXES);
-    unavailable.sources.push(crate::SourceOutcome {
-        source: crate::coverage::SourceId::parse(crate::source_id::INDEXES).expect("a valid source identifier"),
-        state: crate::SourceState::Unavailable,
-        reason: Some(crate::LocalizedText::raw("permission denied for pg_index")),
+    unavailable.sources.retain(|o| o.source != culprit_model::coverage::sources::INDEXES);
+    unavailable.sources.push(culprit_model::coverage::SourceOutcome {
+        source: culprit_model::SourceId::parse(culprit_model::coverage::sources::INDEXES)
+            .expect("a valid source identifier"),
+        state: culprit_model::coverage::SourceState::Unavailable,
+        reason: Some(culprit_model::LocalizedText::raw("permission denied for pg_index")),
     });
     let unknown = scan_fix_on(&unavailable, 2.0);
     assert!(!unknown.summary.contains("has no index"), "unavailable definitions do not prove absence");
@@ -545,7 +549,7 @@ fn a_plan_that_reads_a_whole_table_is_not_called_cheap() {
     (q.mean_time_ms, q.logical_reads, q.rows) = (1.0, Some(20.0 * q.executions), Some(2.0 * q.executions));
     let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
     let unit = roster.require(&snapshot.server.engine).unwrap().plan_policy().read_unit();
-    let runs_cheaply = |plan: &crate::Plan| {
+    let runs_cheaply = |plan: &culprit_portable_roster::BuiltinPlan| {
         let view = crate::engines::PlanView::resolve(plan, &roster).unwrap();
         crate::analysis::plan_runs::runs_cheaply_in(
             crate::analysis::plan_presentation::PlanInput::from_view(view),
@@ -581,7 +585,7 @@ fn a_pools_statements_get_the_pools_own_lever() {
     // PostgreSQL's DISCARD ALL is the pool's reset: its setting, not transactions or pings.
     let discard = session_fix(
         {
-            let engine_id = crate::engine_ids::POSTGRES;
+            let engine_id = culprit_portable_roster::engine_ids::POSTGRES;
             let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
             let owner = roster.require(&engine_id).unwrap();
             owner.spec()
@@ -594,7 +598,7 @@ fn a_pools_statements_get_the_pools_own_lever() {
     );
     assert!(!discard.contains("sp_reset_connection"), "{discard}");
     assert!(discard.contains("Npgsql") && discard.contains("PgBouncer") && discard.contains("benchmark"), "{discard}");
-    for engine in [crate::engine_ids::POSTGRES, crate::engine_ids::YUGABYTE] {
+    for engine in [culprit_portable_roster::engine_ids::POSTGRES, culprit_portable_roster::engine_ids::YUGABYTE] {
         for reset in ["DISCARD ALL", "RESET ALL", "/* pooled */ DISCARD ALL"] {
             let advice = session_fix(
                 {
@@ -611,7 +615,7 @@ fn a_pools_statements_get_the_pools_own_lever() {
     // sp_reset_connection is SQL Server's.
     let set = session_fix(
         {
-            let engine_id = crate::engine_ids::MSSQL;
+            let engine_id = culprit_portable_roster::engine_ids::MSSQL;
             let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
             let owner = roster.require(&engine_id).unwrap();
             owner.spec()
@@ -621,7 +625,7 @@ fn a_pools_statements_get_the_pools_own_lever() {
     assert!(set.contains("sp_reset_connection"), "{set}");
     let commit = session_fix(
         {
-            let engine_id = crate::engine_ids::POSTGRES;
+            let engine_id = culprit_portable_roster::engine_ids::POSTGRES;
             let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
             let owner = roster.require(&engine_id).unwrap();
             owner.spec()
@@ -631,7 +635,7 @@ fn a_pools_statements_get_the_pools_own_lever() {
     assert!(commit.contains("transaction of its own") && !commit.contains("sp_reset_connection"), "{commit}");
     let ping = session_fix(
         {
-            let engine_id = crate::engine_ids::MYSQL;
+            let engine_id = culprit_portable_roster::engine_ids::MYSQL;
             let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
             let owner = roster.require(&engine_id).unwrap();
             owner.spec()
@@ -644,10 +648,10 @@ fn a_pools_statements_get_the_pools_own_lever() {
 #[test]
 fn write_row_labels_use_the_declared_counter_meaning() {
     for (engine, expected) in [
-        (crate::engine_ids::POSTGRES, Some("Rows changed per run")),
-        (crate::engine_ids::YUGABYTE, Some("Rows changed per run")),
-        (crate::engine_ids::MSSQL, Some("Rows per run")),
-        (crate::engine_ids::MYSQL, None),
+        (culprit_portable_roster::engine_ids::POSTGRES, Some("Rows changed per run")),
+        (culprit_portable_roster::engine_ids::YUGABYTE, Some("Rows changed per run")),
+        (culprit_portable_roster::engine_ids::MSSQL, Some("Rows per run")),
+        (culprit_portable_roster::engine_ids::MYSQL, None),
     ] {
         let label = |kind| {
             rows_labels(
@@ -664,7 +668,7 @@ fn write_row_labels_use_the_declared_counter_meaning() {
         assert_eq!(label(StatementKind::Read).as_deref(), Some("Rows returned per run"));
     }
     // All runs' rows are the engine's own words in every language, not a run's with English's "per run" cut off.
-    let totals = |engine: crate::EngineId| {
+    let totals = |engine: culprit_model::EngineId| {
         rows_labels(
             {
                 let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine)).unwrap();
@@ -675,15 +679,15 @@ fn write_row_labels_use_the_declared_counter_meaning() {
         )
         .map(|(_, total)| total)
     };
-    assert_eq!(totals(crate::engine_ids::POSTGRES).as_deref(), Some("Rows changed"));
-    assert_eq!(totals(crate::engine_ids::MSSQL).as_deref(), Some("Rows"));
-    crate::i18n::scope("de", || {
-        assert_eq!(totals(crate::engine_ids::POSTGRES).as_deref(), Some("Geänderte Zeilen"));
+    assert_eq!(totals(culprit_portable_roster::engine_ids::POSTGRES).as_deref(), Some("Rows changed"));
+    assert_eq!(totals(culprit_portable_roster::engine_ids::MSSQL).as_deref(), Some("Rows"));
+    culprit_model::i18n::scope("de", || {
+        assert_eq!(totals(culprit_portable_roster::engine_ids::POSTGRES).as_deref(), Some("Geänderte Zeilen"));
         assert_ne!(
-            totals(crate::engine_ids::MSSQL),
+            totals(culprit_portable_roster::engine_ids::MSSQL),
             rows_labels(
                 {
-                    let engine_id = crate::engine_ids::MSSQL;
+                    let engine_id = culprit_portable_roster::engine_ids::MSSQL;
                     let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
                     let owner = roster.require(&engine_id).unwrap();
                     owner.spec()
@@ -753,12 +757,12 @@ fn a_late_filter_rewrite_overrides_the_remedy_and_the_step() {
     q.plan = Some(apps_plan());
     with_query(&s, &q, |_, _, case| {
         assert!(
-            matches!(&case.remedy, Remedy::Rewrite(i) if i.rule == crate::plan::PortablePlanRule::CrossTableOr.id())
+            matches!(&case.remedy, Remedy::Rewrite(i) if i.rule == culprit_model::PortablePlanRule::CrossTableOr.id())
         );
         assert!(matches!(&case.verify, Verify::Quoted(line) if line.contains("rewritten query")));
         assert_eq!(case.plan_node, Some(7), "the scan of apps the OR across tables narrows");
         // Index work this small is not worth acting on: the rewrite is information.
-        assert_eq!(case.actionability, crate::Actionability::Information);
+        assert_eq!(case.actionability, culprit_model::finding::Actionability::Information);
     });
 }
 
@@ -876,8 +880,8 @@ fn wait(category: &str, wait_type: &str, ms: f64) -> crate::WaitStat {
 /// A PostgreSQL plan that inserts the values it is given into `object`.
 fn insert_plan_into(object: &str) -> Plan {
     let (plan_facts, node_facts) = (
-        serde_json::to_value(crate::PlanFacts::default()).unwrap(),
-        serde_json::to_value(crate::PlanNodeFacts::default()).unwrap(),
+        serde_json::to_value(culprit_model::plan::facts::PlanFacts::default()).unwrap(),
+        serde_json::to_value(culprit_model::plan::facts::PlanNodeFacts::default()).unwrap(),
     );
     serde_json::from_value(serde_json::json!({
         "plan_version": 1, "engine": "postgres", "kind": "generic", "total_cost": 0.01, "warnings": [], "index_hints": [], "props": {},
@@ -898,8 +902,8 @@ fn insert_plan_into(object: &str) -> Plan {
 
 /// A plan that sorts 400K rows of orders: the sort, the scan and a grouping between them cost `costs` (in that
 /// order). MySQL puts no cost on a grouping it gives none.
-fn sort_plan(engine: crate::EngineId, [sort, scan, group]: [f64; 3]) -> Plan {
-    let node_facts = serde_json::to_value(crate::PlanNodeFacts::default()).unwrap();
+fn sort_plan(engine: culprit_model::EngineId, [sort, scan, group]: [f64; 3]) -> Plan {
+    let node_facts = serde_json::to_value(culprit_model::plan::facts::PlanNodeFacts::default()).unwrap();
     let step = |id: u32,
                 op: &str,
                 kind: &str,
@@ -918,7 +922,7 @@ fn sort_plan(engine: crate::EngineId, [sort, scan, group]: [f64; 3]) -> Plan {
     let root = step(0, "Sort", "sort", None, sort, scan + group, serde_json::json!([grouped]));
     serde_json::from_value(serde_json::json!({
         "plan_version": 1, "engine": engine, "kind": "estimated", "total_cost": sort + scan + group, "warnings": [], "index_hints": [],
-        "props": {}, "facts": serde_json::to_value(crate::PlanFacts::default()).unwrap(), "root": root
+        "props": {}, "facts": serde_json::to_value(culprit_model::plan::facts::PlanFacts::default()).unwrap(), "root": root
     }))
     .expect("plan")
 }
@@ -971,7 +975,7 @@ fn with_scans_of(mut s: Snapshot, id: &str, runs: f64, time_ms: f64) -> Snapshot
         .expect("timeline"),
     );
     query_mut(&mut s, id).trend =
-        Some(crate::QueryTrend { time_ms: vec![Some(time_ms); 3], executions: vec![Some(runs); 3] });
+        Some(culprit_model::workload::QueryTrend { time_ms: vec![Some(time_ms); 3], executions: vec![Some(runs); 3] });
     s
 }
 
@@ -993,7 +997,7 @@ fn pg_update_with(text: &str, change: impl FnOnce(&mut QueryStat)) -> Snapshot {
 }
 
 /// Plant one measured statement in a capture belonging to the selected engine.
-fn measured_query_on(engine: &crate::EngineId, original: Snapshot, id: &str) -> Snapshot {
+fn measured_query_on(engine: &culprit_model::EngineId, original: Snapshot, id: &str) -> Snapshot {
     if original.server.engine == *engine {
         return original;
     }
@@ -1075,7 +1079,7 @@ fn few_reads_and_missing_cpu_do_not_establish_waiting_or_a_row_lock_cause() {
         query.cpu_time_ms = None;
         query.logical_reads = Some(query.executions);
         query.waits.clear();
-        query.spread = Some(crate::Spread { lock_ms: Some(0.0), ..Default::default() });
+        query.spread = Some(culprit_model::workload::Spread { lock_ms: Some(0.0), ..Default::default() });
         query.plan = None;
     });
     let query = snapshot.queries().iter().find(|query| query.id == MYSQL_LOOKUP).unwrap();
@@ -1134,7 +1138,8 @@ fn recorded_waits_and_recorded_low_cpu_remain_independent_positive_evidence() {
         query.mean_time_ms = 2000.0;
         query.total_time_ms = query.mean_time_ms * query.executions;
         query.cpu_time_ms = None;
-        query.spread = Some(crate::Spread { lock_ms: Some(query.total_time_ms * 0.8), ..Default::default() });
+        query.spread =
+            Some(culprit_model::workload::Spread { lock_ms: Some(query.total_time_ms * 0.8), ..Default::default() });
     });
     let query = snapshot.queries().iter().find(|query| query.id == MYSQL_LOOKUP).unwrap();
     assert!(matches!(
@@ -1161,7 +1166,8 @@ fn embedded_native_timers_and_declared_read_units_do_not_require_a_provider_iden
         let mut snapshot = measured_query_on(&engine, query_store_wait("Lock", "Native.ParallelLock", 2.0), "10");
         let query = query_mut(&mut snapshot, "10");
         query.cpu_time_ms = None;
-        query.spread = Some(crate::Spread { lock_ms: Some(query.total_time_ms * 0.8), ..Default::default() });
+        query.spread =
+            Some(culprit_model::workload::Spread { lock_ms: Some(query.total_time_ms * 0.8), ..Default::default() });
         let query = snapshot.queries().iter().find(|query| query.id == "10").unwrap();
         let scalar = idle_time(
             &snapshot,
@@ -1293,8 +1299,10 @@ fn recorded_waits_remain_totals_even_when_parallel_waits_exceed_execution_time()
         query.total_time_ms = 1000.0;
         query.cpu_time_ms = Some(20.0);
         query.waits[0].wait_ms = Some(wait_ms);
-        query.waits_coverage =
-            Some(crate::QueryWaitCoverage { classes: vec![crate::telemetry::WaitClass::Lock], complete: false });
+        query.waits_coverage = Some(culprit_model::waits::QueryWaitCoverage {
+            classes: vec![culprit_model::waits::WaitClass::Lock],
+            complete: false,
+        });
         let query = snapshot.queries().iter().find(|query| query.id == "10").unwrap();
         let idle = idle_time(
             &snapshot,
@@ -1385,8 +1393,8 @@ fn invalid_wait_totals_do_not_become_material_positive_evidence() {
 
 #[test]
 fn portable_wait_classes_use_declared_source_wording_and_localized_names_without_native_types() {
-    crate::i18n::scope("es", || {
-        let expected = crate::t!("core.waits.category.network.label");
+    culprit_model::i18n::scope("es", || {
+        let expected = culprit_model::t!("core.waits.category.network.label");
         for engine in culprit_portable_roster::builtin_roster().engines().map(|owner| owner.id()) {
             let mut snapshot =
                 measured_query_on(&engine, query_store_wait("Network", "native-client-event", 0.8), "10");
@@ -1439,7 +1447,7 @@ fn portable_wait_classes_use_declared_source_wording_and_localized_names_without
 
 #[test]
 fn actual_native_wait_names_remain_unchanged_when_findings_are_localized() {
-    crate::i18n::scope("de", || {
+    culprit_model::i18n::scope("de", || {
         let snapshot = query_store_wait("Network", "Native.ClientWait_17", 0.8);
         let query = snapshot.queries().iter().find(|query| query.id == "10").unwrap();
         let idle = idle_time(
@@ -1492,10 +1500,10 @@ fn with_triggers(mut s: Snapshot, triggers: &[&str]) -> Snapshot {
 fn slow_log(mut s: Snapshot) -> Snapshot {
     let w = s.workload.as_mut().unwrap();
     w.source = "slow query log".into();
-    w.kind = Some(crate::WorkloadKind::SlowLog);
+    w.kind = Some(culprit_model::WorkloadKind::SlowLog);
     w.windowed = true;
     s.settings.retain(|x| !x.name.eq_ignore_ascii_case("long_query_time"));
-    s.settings.push(crate::Setting {
+    s.settings.push(culprit_model::catalog::Setting {
         name: "long_query_time".into(),
         value: "0.100000".into(),
         default_value: None,
@@ -1715,7 +1723,7 @@ fn lead_scenarios(add: &mut impl FnMut(&'static str, Snapshot, &str)) {
     let mut s = postgres_demo();
     let plan = query_mut(&mut s, "5308963031944094559").plan.as_mut().expect("plan");
     let hot = {
-        let plan: &crate::Plan = plan;
+        let plan: &culprit_portable_roster::BuiltinPlan = plan;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&plan.engine)).unwrap();
         let view = crate::engines::PlanView::resolve(plan, &roster).unwrap();
         culprit_plans::insights::working_step_in(
@@ -1733,7 +1741,7 @@ fn lead_scenarios(add: &mut impl FnMut(&'static str, Snapshot, &str)) {
     crate::analysis::plan_fixture::edit(plan, |plan| guess(&mut plan.root, hot));
     add("lead/step-costed-highest", s, "5308963031944094559");
     add("lead/lookups-looks-up", lookups_for_nothing(), "7");
-    let s = measured_query_on(&crate::engine_ids::MYSQL, lookups_for_nothing(), "7");
+    let s = measured_query_on(&culprit_portable_roster::engine_ids::MYSQL, lookups_for_nothing(), "7");
     add("lead/lookups-rows-examined", s, "7");
     let mut s = lookups_for_nothing();
     crate::analysis::plan_fixture::edit(query_mut(&mut s, "7").plan.as_mut().expect("plan"), |plan| {
@@ -1975,11 +1983,26 @@ fn fix_scenarios(add: &mut impl FnMut(&'static str, Snapshot, &str)) {
     // Fixes for a statement's kind, its runs or its plan.
     add("fix/key-lookups", point_lookup(20_000.0, 40.0), "7");
     for (name, engine, id, costs) in [
-        ("fix/big-sort-most", crate::engine_ids::POSTGRES, "9065391607317686058", [90_000.0, 10_000.0, 0.0]),
-        ("fix/big-sort-largest", crate::engine_ids::POSTGRES, "9065391607317686058", [40_000.0, 35_000.0, 25_000.0]),
-        ("fix/big-sort-costed-highest", crate::engine_ids::MYSQL, "19bd4ff468839ea3", [80_000.0, 20_000.0, 0.0]),
+        (
+            "fix/big-sort-most",
+            culprit_portable_roster::engine_ids::POSTGRES,
+            "9065391607317686058",
+            [90_000.0, 10_000.0, 0.0],
+        ),
+        (
+            "fix/big-sort-largest",
+            culprit_portable_roster::engine_ids::POSTGRES,
+            "9065391607317686058",
+            [40_000.0, 35_000.0, 25_000.0],
+        ),
+        (
+            "fix/big-sort-costed-highest",
+            culprit_portable_roster::engine_ids::MYSQL,
+            "19bd4ff468839ea3",
+            [80_000.0, 20_000.0, 0.0],
+        ),
     ] {
-        let mut s = if engine == crate::engine_ids::MYSQL { mysql_demo() } else { postgres_demo() };
+        let mut s = if engine == culprit_portable_roster::engine_ids::MYSQL { mysql_demo() } else { postgres_demo() };
         query_mut(&mut s, id).plan = Some(sort_plan(engine, costs));
         add(name, s, id);
     }
@@ -2027,8 +2050,8 @@ fn fix_scenarios(add: &mut impl FnMut(&'static str, Snapshot, &str)) {
     q.plan = Some(apps_plan());
     add("fix/rewrite", s, INSERT_ID);
     for (engine, name) in [
-        (crate::engine_ids::MSSQL, "fix/counter-windowed"),
-        (crate::engine_ids::POSTGRES, "fix/counter-running-totals"),
+        (culprit_portable_roster::engine_ids::MSSQL, "fix/counter-windowed"),
+        (culprit_portable_roster::engine_ids::POSTGRES, "fix/counter-running-totals"),
     ] {
         let original = mssql_demo();
         let id = original.queries()[0].id.clone();
@@ -2042,7 +2065,8 @@ fn fix_scenarios(add: &mut impl FnMut(&'static str, Snapshot, &str)) {
         q.waits.clear();
         (q.executions, q.mean_time_ms, q.total_time_ms) = (100_000.0, 1.0, 100_000.0);
         (q.rows, q.logical_reads) = (Some(q.executions), Some(3.0 * q.executions));
-        (w.windowed, w.window_hours, w.hourly_time_ms) = (engine == crate::engine_ids::MSSQL, Some(24.0), None);
+        (w.windowed, w.window_hours, w.hourly_time_ms) =
+            (engine == culprit_portable_roster::engine_ids::MSSQL, Some(24.0), None);
         (w.total_time_ms, w.total_executions) = (q.total_time_ms, q.executions);
         w.queries = vec![q];
         add(name, s, "compound-counter");
@@ -2137,11 +2161,15 @@ fn other_scenarios() -> Vec<(&'static str, String)> {
     ));
     // The pool's statements.
     for (name, engine, text) in [
-        ("session/transaction", crate::engine_ids::POSTGRES, "BEGIN"),
-        ("session/ping", crate::engine_ids::MYSQL, "/* ping */ SELECT 1"),
-        ("session/settings", crate::engine_ids::MYSQL, "SET NAMES utf8mb4"),
-        ("session/engine", crate::engine_ids::MSSQL, "SET TRANSACTION ISOLATION LEVEL READ COMMITTED"),
-        ("session/reset", crate::engine_ids::POSTGRES, "DISCARD ALL"),
+        ("session/transaction", culprit_portable_roster::engine_ids::POSTGRES, "BEGIN"),
+        ("session/ping", culprit_portable_roster::engine_ids::MYSQL, "/* ping */ SELECT 1"),
+        ("session/settings", culprit_portable_roster::engine_ids::MYSQL, "SET NAMES utf8mb4"),
+        (
+            "session/engine",
+            culprit_portable_roster::engine_ids::MSSQL,
+            "SET TRANSACTION ISOLATION LEVEL READ COMMITTED",
+        ),
+        ("session/reset", culprit_portable_roster::engine_ids::POSTGRES, "DISCARD ALL"),
     ] {
         out.push((
             name,
@@ -2159,9 +2187,10 @@ fn other_scenarios() -> Vec<(&'static str, String)> {
         ));
     }
     // What to measure first, on an engine that keeps the last actual plan and on one that doesn't.
-    for (name, engine) in
-        [("measure/sql-server", crate::engine_ids::MSSQL), ("measure/postgres", crate::engine_ids::POSTGRES)]
-    {
+    for (name, engine) in [
+        ("measure/sql-server", culprit_portable_roster::engine_ids::MSSQL),
+        ("measure/postgres", culprit_portable_roster::engine_ids::POSTGRES),
+    ] {
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine)).unwrap();
         out.push((name, fix(portable::measure_fix(roster.require(&engine).unwrap().spec(), "shop", "customers"))));
     }
@@ -3755,7 +3784,7 @@ fn refused_plan_whole_scan_matches_missing_plan() {
     crate::analysis::plan_fixture::edit(&mut plan, |plan| {
         (plan.total_cost, plan.root.subtree_cost) = (177.44, 177.44);
     });
-    plan = crate::analysis::plan_fixture::for_owner(&plan, culprit_core::engine_ids::MYSQL);
+    plan = crate::analysis::plan_fixture::for_owner(&plan, culprit_portable_roster::engine_ids::MYSQL);
     let q = &mut snapshot.workload.as_mut().unwrap().queries[0];
     q.text = APPS_QUERY.into();
     (q.mean_time_ms, q.executions) = (1.44, q.total_time_ms / 1.44);
@@ -3791,7 +3820,7 @@ fn rewrite_for_fixture(
         snapshot,
         query,
         crate::analysis::plan_presentation::PlanInput::from_view(view),
-        Some(crate::EngineAccess::admitted(owner)),
+        Some(culprit_model::engine_access::EngineAccess::admitted(owner)),
     )
 }
 

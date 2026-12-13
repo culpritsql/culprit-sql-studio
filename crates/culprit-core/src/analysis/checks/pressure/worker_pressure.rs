@@ -33,13 +33,13 @@ check!(
     WorkerPressureCheck: worker_pressure_info,
     kit = run,
     evidence = &[Evidence::Pressure {
-        signal: Some(crate::signal_id::CONNECTIONS),
+        signal: Some(culprit_model::resources::signal_id::CONNECTIONS),
         timed_files: false,
         complete: true,
     }],
 );
 
-pub(crate) fn bind(source: crate::ResolvedSnapshot<'_>) -> crate::Result<WorkerPressureDiagnosis> {
+pub(crate) fn bind(source: crate::ResolvedSnapshot<'_>) -> culprit_model::error::Result<WorkerPressureDiagnosis> {
     let snapshot = source.wire();
     let engine = source.engine();
     let origin = SectionProvenance {
@@ -64,7 +64,7 @@ pub(crate) fn bind(source: crate::ResolvedSnapshot<'_>) -> crate::Result<WorkerP
     Ok(WorkerPressureDiagnosis::new(declared_id(), queue, policy))
 }
 
-fn run(source: crate::ResolvedSnapshot<'_>, scan: &Scan<'_>) -> crate::Result<Vec<Finding>> {
+fn run(source: crate::ResolvedSnapshot<'_>, scan: &Scan<'_>) -> culprit_model::error::Result<Vec<Finding>> {
     Ok(culprit_checks::analyze(scan, source.roster(), &[&bind(source)?])?.into_iter().map(Finding::from).collect())
 }
 

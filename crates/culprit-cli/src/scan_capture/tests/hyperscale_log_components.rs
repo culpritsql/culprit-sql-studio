@@ -1,5 +1,6 @@
 use super::*;
-use culprit_core::evidence::test_support::hyperscale_log_component_evidence_cases;
+use culprit_model::error_detail::CollectionStop;
+use culprit_workspace::fixture_admission::recorded::hyperscale_log_component_evidence_cases;
 
 #[test]
 fn component_attachment_requires_exactly_one_explicit_original_and_a_local_outbox() {
@@ -32,7 +33,7 @@ fn component_attachment_requires_exactly_one_explicit_original_and_a_local_outbo
     );
     assert_eq!(parsed.captured.hyperscale_log_components_capture.as_deref(), Some("original"));
     assert!(!parsed.snapshot_options().collect_shared_resources);
-    assert_eq!(parsed.snapshot_options().window_minutes, 360);
+    assert_eq!(parsed.snapshot_options().window_in_minutes(), 360);
 }
 #[tokio::test]
 async fn real_cli_component_attachment_saves_exact_originals_and_reloads_without_outbox_or_provider() {
@@ -60,15 +61,15 @@ async fn real_cli_component_attachment_saves_exact_originals_and_reloads_without
     let view = report.sections.hyperscale_log_components().unwrap();
     assert_eq!(view.entries[0].current_max_log_rate_bps, "9007199254740993");
     assert_eq!(view.entries[0].last_reported_time_without_offset.as_deref(), Some("2026-11-18T12:00:00.003"));
-    let path = workspace.connection_reports_dir("local-evidence").join(format!("{}.json", report.snapshot.id));
+    let path = workspace.reports().directory("local-evidence").unwrap().join(format!("{}.json", report.snapshot.id));
     let offline = Workspace::open_in(
         fixture.directory.parent().unwrap().join("offline-workspace"),
         std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
     )
     .with_provider(
-        culprit_core::engine_ids::MSSQL,
+        culprit_portable_roster::engine_ids::MSSQL,
         ProviderRegistration::new(
-            culprit_core::engine_ids::MSSQL,
+            culprit_portable_roster::engine_ids::MSSQL,
             Arc::new(|_, _context| panic!("offline reanalysis opens no provider")),
             culprit_workspace::ProviderConstructionPolicy::DeferredNativeWork,
             vec![],
@@ -76,7 +77,7 @@ async fn real_cli_component_attachment_saves_exact_originals_and_reloads_without
         .unwrap(),
     )
     .unwrap();
-    let reopened = offline.analyze_file(&path).unwrap();
+    let reopened = offline.reports().analyze_file(&path).unwrap();
     assert_eq!(culprit_core::facts::mssql::hyperscale_log_components(&reopened.snapshot), Some(read));
     assert_eq!(
         serde_json::to_value(reopened.sections.hyperscale_log_components()).unwrap(),

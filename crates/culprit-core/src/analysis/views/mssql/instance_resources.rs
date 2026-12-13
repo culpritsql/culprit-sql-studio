@@ -1,12 +1,15 @@
 //! Bind retained native shared-instance resource facts to the owner's pure interpretation.
-use crate::telemetry::MssqlDataset;
+
+use culprit_mssql::resources::instance::INSTANCE_RESOURCES_SOURCE;
+
 use crate::{SnapshotDraft as Snapshot, telemetry::*};
+use culprit_model::error_detail::CollectionStop;
 use culprit_model::{Result, locate_error};
+use culprit_mssql::resources::instance::report::explain;
 use culprit_mssql::resources::instance::report::{
     self as owner, InstanceResourceReport, ProcessCpuIntervalReport, ProcessCpuReport,
 };
-// bridge(core-cut): removed by the Core re-export sweep
-pub use owner::explain;
+use culprit_mssql_portable::capture::MssqlDataset;
 
 mod numa_nodes;
 mod process_cpu;

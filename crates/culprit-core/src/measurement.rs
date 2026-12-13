@@ -4,17 +4,12 @@
 
 use crate::SnapshotDraft as Snapshot;
 
-pub use culprit_model::MeasurementScope;
-pub use culprit_model::identity::{DatabaseIdentity, DatabaseLocation};
-pub use culprit_model::time::{
-    Comparison, ComparisonReason, CounterTransition, MeasurementContext, MeasurementPeriod, MeasurementSource,
-    ResetMarker,
-};
-
 mod telemetry_measurement {
-    use super::{
-        Comparison, ComparisonReason, DatabaseIdentity, DatabaseLocation, MeasurementContext, MeasurementScope,
-        Snapshot,
+    use super::Snapshot;
+    use culprit_model::{
+        MeasurementScope,
+        identity::{DatabaseIdentity, DatabaseLocation},
+        time::{Comparison, ComparisonReason, MeasurementContext},
     };
     impl Snapshot {
         pub fn database_identity(&self) -> DatabaseIdentity {
@@ -135,17 +130,21 @@ mod telemetry_measurement {
             Comparison, ComparisonReason, DatabaseIdentity, DatabaseLocation, MeasurementContext, MeasurementScope,
             Snapshot,
         };
-        use crate::{CounterTransition, MeasurementPeriod, MeasurementSource, Period, ResetMarker, WorkloadKind};
+        use culprit_model::{
+            WorkloadKind,
+            changes::Period,
+            time::{CounterTransition, MeasurementPeriod, MeasurementSource, ResetMarker},
+        };
         #[test]
         fn distributed_counter_sets_survive_identity_binding_and_compare_each_native_epoch() {
             let mut before: Snapshot =
                 serde_json::from_str(include_str!("../../../fixtures/postgres-demo.json")).unwrap();
-            before.server.engine = crate::engine_ids::YUGABYTE;
+            before.server.engine = culprit_portable_roster::engine_ids::YUGABYTE;
             before.taken_at = "2026-10-23T00:00:00Z".into();
             let w = before.workload.as_mut().unwrap();
             w.source = "YSQL cluster statements".into();
-            w.counter_set = Some(crate::CounterSet {
-                scope: crate::CounterScope::Cluster,
+            w.counter_set = Some(culprit_model::workload::CounterSet {
+                scope: culprit_model::workload::CounterScope::Cluster,
                 complete: true,
                 members: [
                     ("node-a".into(), Some(culprit_model::UtcInstant::parse("2026-10-01T00:00:00Z").unwrap())),
@@ -154,7 +153,7 @@ mod telemetry_measurement {
                 .into(),
             });
             let identity = DatabaseIdentity::server(
-                crate::engine_ids::YUGABYTE,
+                culprit_portable_roster::engine_ids::YUGABYTE,
                 &before.server.database,
                 "cluster.example",
                 5433,
@@ -190,7 +189,7 @@ mod telemetry_measurement {
             assert_eq!(context.period.hours(), None);
         }
         fn database(host: &str) -> DatabaseIdentity {
-            DatabaseIdentity::server(crate::engine_ids::POSTGRES, "shop", host, 5432, None)
+            DatabaseIdentity::server(culprit_portable_roster::engine_ids::POSTGRES, "shop", host, 5432, None)
         }
         fn context(at: &str, reset: ResetMarker) -> MeasurementContext {
             MeasurementContext {
@@ -205,7 +204,7 @@ mod telemetry_measurement {
         #[test]
         fn execution_populations_cannot_verify_or_subtract_each_other() {
             let mut first = context("2026-11-01T12:00:00Z", ResetMarker::At("2026-10-30T00:00:00Z".into()));
-            first.population = Some(crate::telemetry::NativeIdentity::new("17"));
+            first.population = Some(culprit_model::identity::NativeIdentity::new("17"));
             let mut later = first.clone();
             later.period =
                 MeasurementPeriod::Cumulative { observed_at: "2026-11-01T13:00:00Z".into(), hours: Some(25.0) };
@@ -213,8 +212,8 @@ mod telemetry_measurement {
             assert!(first.report_comparison(&later).allows_comparison());
             for population in [
                 None,
-                Some(crate::telemetry::NativeIdentity::new("18")),
-                Some(crate::telemetry::NativeIdentity::new("")),
+                Some(culprit_model::identity::NativeIdentity::new("18")),
+                Some(culprit_model::identity::NativeIdentity::new("")),
             ] {
                 later.population = population;
                 assert_eq!(first.series_comparison(&later), Comparison::Incompatible(ComparisonReason::DifferentScope));
@@ -246,14 +245,34 @@ mod telemetry_measurement {
             let mut b = a.clone();
             b.incarnation = Some("replacement".into());
             assert!(!a.comparison(&b).allows_comparison());
-            let a = DatabaseIdentity::file(crate::engine_ids::SQLITE, "shop", "/apps/one/shop.sqlite".into());
-            let b = DatabaseIdentity::file(crate::engine_ids::SQLITE, "shop", "/apps/two/shop.sqlite".into());
+            let a = DatabaseIdentity::file(
+                culprit_portable_roster::engine_ids::SQLITE,
+                "shop",
+                "/apps/one/shop.sqlite".into(),
+            );
+            let b = DatabaseIdentity::file(
+                culprit_portable_roster::engine_ids::SQLITE,
+                "shop",
+                "/apps/two/shop.sqlite".into(),
+            );
             assert!(!a.comparison(&b).allows_comparison());
         }
         #[test]
         fn socket_paths_are_not_normalized_as_dns_names() {
-            let a = DatabaseIdentity::server(crate::engine_ids::POSTGRES, "shop", "/tmp/Socket", 5432, None);
-            let b = DatabaseIdentity::server(crate::engine_ids::POSTGRES, "shop", "/tmp/socket", 5432, None);
+            let a = DatabaseIdentity::server(
+                culprit_portable_roster::engine_ids::POSTGRES,
+                "shop",
+                "/tmp/Socket",
+                5432,
+                None,
+            );
+            let b = DatabaseIdentity::server(
+                culprit_portable_roster::engine_ids::POSTGRES,
+                "shop",
+                "/tmp/socket",
+                5432,
+                None,
+            );
             assert!(!a.comparison(&b).allows_comparison());
         }
         #[test]

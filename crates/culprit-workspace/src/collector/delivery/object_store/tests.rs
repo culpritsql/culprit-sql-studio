@@ -3,6 +3,7 @@ pub(crate) use super::memory_fixture::MemoryBlobs;
 use super::memory_fixture::Pause;
 use super::*;
 use culprit_core::telemetry::DIAGNOSTIC_CONTROLLER_VERSION;
+use culprit_model::{error_detail::DeliveryProblem, plan::digest};
 
 #[tokio::test]
 async fn publication_retirement_is_fenced_atomic_and_recovers_a_lost_acknowledgement_without_erasing_history() {
@@ -89,7 +90,7 @@ async fn diagnostic_recovery_heads_follow_the_same_root_cas_even_when_index_writ
     let reference = culprit_evidence::delivery::heads::capture_reference(parent.manifest()).unwrap();
     assert!(store.diagnostic_input_pending(&reference, DIAGNOSTIC_CONTROLLER_VERSION).await.unwrap());
     let mut wrong = reference.clone();
-    wrong.manifest_sha256 = culprit_core::telemetry::digest(b"wrong-original-manifest");
+    wrong.manifest_sha256 = culprit_model::plan::digest(b"wrong-original-manifest");
     assert_eq!(
         failure(store.diagnostic_input_pending(&wrong, DIAGNOSTIC_CONTROLLER_VERSION).await),
         DeliveryProblem::Integrity

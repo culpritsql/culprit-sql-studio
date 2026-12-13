@@ -1,6 +1,8 @@
 //! The shared composition owns every relationship. Text keeps its historical and later native points separate.
+
 use super::*;
 use culprit_core::MaintenanceBlockingReport;
+use culprit_model::{format, t};
 
 const MAX_COMPOSITION_LIMITATIONS: usize = crate::presentation::text::BRIEF_FINDING_LIMIT;
 

@@ -1,8 +1,13 @@
 //! Exercise the full advertised roster, including optional delegations, through the MCP admission and publication paths.
+
 use super::incidents::tests::{Host, body, report};
 use super::*;
 use crate::CompletedTool;
-use culprit_core::telemetry::DeliveryProblem;
+use culprit_model::error_detail::DeliveryProblem;
+use culprit_model::{
+    error::{Error, Result},
+    snapshot_options::SnapshotOptions,
+};
 use culprit_workspace::{AuditOutcome, NewConnection};
 use rmcp::model::{CallToolResult, JsonObject};
 
@@ -174,7 +179,10 @@ async fn cancellation_before_dispatch_and_refused_worker_admission_audit_only_th
     assert_eq!(body(&cancelled)["error"]["detail"]["collection-stopped"], "cancelled");
     assert_eq!(body(&cancelled)["provider_acquisition"]["evidence"]["native_disposition"], "not-started");
     let refused = server.handle("contract", LOCAL_CAPTURE_TOOL, input).await;
-    assert_eq!(body(&refused)["error"], json!(culprit_core::limits::OperationGuard::new(Duration::MAX).err().unwrap()));
+    assert_eq!(
+        body(&refused)["error"],
+        json!(culprit_model::limits::OperationGuard::new(Duration::MAX).err().unwrap())
+    );
     let entries = server.ws.audit_log(2).unwrap();
     assert_eq!(entries.len(), 2);
     assert_eq!(entries[0].tool, "scan");
@@ -188,7 +196,7 @@ async fn cancellation_before_dispatch_and_refused_worker_admission_audit_only_th
 
 #[test]
 fn an_original_file_failure_obeys_the_same_path_policy_as_the_primary_error() {
-    use culprit_core::error::{FailureClass, IoFailure};
+    use culprit_model::error::{FailureClass, IoFailure};
 
     let source = Error::invalid(PRIVATE)
         .with_hint(PRIVATE)
@@ -266,11 +274,12 @@ fn closed_schemas_and_decoders_agree_about_required_optional_and_duplicate_alias
 fn add_shop(server: &CulpritMcp) {
     server
         .ws
-        .add_connection(NewConnection {
+        .connections()
+        .add(NewConnection {
             name: "shop".into(),
             input: "Server=localhost;Database=shop".into(),
-            engine: Some(culprit_core::engine_ids::MSSQL),
-            auth: Some(culprit_core::AuthKind::PASSWORD),
+            engine: Some(culprit_portable_roster::engine_ids::MSSQL),
+            auth: Some(culprit_model::AuthKind::PASSWORD),
             ..Default::default()
         })
         .unwrap();
@@ -300,11 +309,12 @@ async fn saved_waits_projects_both_query_lists_and_rechecks_the_route() {
     let name = "activity-demo";
     server
         .ws
-        .add_connection(NewConnection {
+        .connections()
+        .add(NewConnection {
             name: name.into(),
             input: "postgres://reader@fixture.invalid:5433/culprit_yugabyte".into(),
-            engine: Some(culprit_core::engine_ids::YUGABYTE),
-            auth: Some(culprit_core::AuthKind::NONE),
+            engine: Some(culprit_portable_roster::engine_ids::YUGABYTE),
+            auth: Some(culprit_model::AuthKind::NONE),
             ..Default::default()
         })
         .unwrap();
@@ -326,21 +336,21 @@ async fn saved_waits_projects_both_query_lists_and_rechecks_the_route() {
     let id = query.id.clone();
     culprit_core::facts::yugabyte::set_activity_history(
         &mut saved.snapshot,
-        Some(culprit_core::ActivityHistory {
-            period: culprit_core::ActivityPeriod {
-                source: culprit_core::LocalizedText::raw("Fixture activity"),
+        Some(culprit_model::waits::ActivityHistory {
+            period: culprit_model::waits::ActivityPeriod {
+                source: culprit_model::LocalizedText::raw("Fixture activity"),
                 requested_start: "2026-10-24T05:00:00Z".into(),
                 requested_end: "2026-10-24T06:00:00Z".into(),
                 first_sample: None,
                 last_sample: None,
-                scope: culprit_core::CounterScope::Node,
+                scope: culprit_model::workload::CounterScope::Node,
                 nodes: vec![],
                 observations: 1.0,
                 weighted_observations: 2.0,
                 partial: false,
                 notes: vec![],
             },
-            events: vec![culprit_core::ActivityEvent {
+            events: vec![culprit_model::waits::ActivityEvent {
                 category: "CPU".into(),
                 component: "YSQL".into(),
                 wait_event: "OnCpu_Active".into(),
@@ -352,7 +362,7 @@ async fn saved_waits_projects_both_query_lists_and_rechecks_the_route() {
         }),
     );
     culprit_workspace::reports::save_for_connection(&server.ws, name, &saved).unwrap();
-    let path = server.ws.connection_reports_dir(name).join(format!("{}.json", saved.snapshot.id));
+    let path = server.ws.reports().directory(name).unwrap().join(format!("{}.json", saved.snapshot.id));
     let original_bytes = std::fs::read(&path).unwrap();
     let args = json!({"connection": name, "report_id": saved.snapshot.id}).as_object().unwrap().clone();
 
@@ -396,11 +406,12 @@ fn save_postgres_waits(host: &Host, report: &Report) -> (CulpritMcp, JsonObject)
     let name = "saved-waits";
     server
         .ws
-        .add_connection(NewConnection {
+        .connections()
+        .add(NewConnection {
             name: name.into(),
             input: "postgres://reader@fixture.invalid:55432/demo".into(),
-            engine: Some(culprit_core::engine_ids::POSTGRES),
-            auth: Some(culprit_core::AuthKind::NONE),
+            engine: Some(culprit_portable_roster::engine_ids::POSTGRES),
+            auth: Some(culprit_model::AuthKind::NONE),
             ..Default::default()
         })
         .unwrap();
@@ -413,7 +424,7 @@ fn save_postgres_waits(host: &Host, report: &Report) -> (CulpritMcp, JsonObject)
 #[tokio::test]
 async fn saved_waits_publishes_measured_waits_with_unavailable_jobs() {
     let host = Host::new();
-    let mut report = culprit_core::evidence::test_support::saved_waits_with_unavailable_jobs();
+    let mut report = culprit_workspace::fixture_admission::recorded::saved_waits_with_unavailable_jobs();
     let (server, args) = save_postgres_waits(&host, &report);
     let reply = server.handle("contract", "waits", args.clone()).await;
     let available_waits = body(&reply);
@@ -421,10 +432,10 @@ async fn saved_waits_publishes_measured_waits_with_unavailable_jobs() {
     let wait = &available_waits["categories"][0];
     assert_eq!(wait["top_wait"], "data file reads and writes");
     let original_ms = report.snapshot.waits[0].wait_ms.unwrap();
-    assert_eq!(wait["time"], culprit_core::format::duration(original_ms));
+    assert_eq!(wait["time"], culprit_model::format::duration(original_ms));
     let jobs = &available_waits["job_section"];
     assert_eq!(jobs["header"]["status"], "unavailable");
-    assert_eq!(jobs["header"]["unavailable_reasons"][0]["message"]["text"], culprit_core::t!("view.jobs.invalid"));
+    assert_eq!(jobs["header"]["unavailable_reasons"][0]["message"]["text"], culprit_model::t!("view.jobs.invalid"));
     assert!(jobs["header"]["observed_rows"].is_null());
     assert_eq!(jobs["rows"], json!([]));
 
@@ -445,7 +456,7 @@ async fn saved_waits_rechecks_grant_and_route_after_projection() {
 
     for revoke_grant in [true, false] {
         let host = Host::new();
-        let report = culprit_core::evidence::test_support::saved_waits_with_unavailable_jobs();
+        let report = culprit_workspace::fixture_admission::recorded::saved_waits_with_unavailable_jobs();
         let (mut server, args) = save_postgres_waits(&host, &report);
         let connection = args["connection"].as_str().unwrap();
         let visible = server.handle("contract", "waits", args.clone()).await;
@@ -461,7 +472,7 @@ async fn saved_waits_rechecks_grant_and_route_after_projection() {
             if revoke_grant {
                 workspace.set_agent_access(&name, AgentAccess::Off).unwrap();
             } else {
-                workspace.set_environment(&name, culprit_core::Environment::Production).unwrap();
+                workspace.connections().set_environment(&name, culprit_model::Environment::Production).unwrap();
             }
         }));
         let refused = server.handle("contract", "waits", args.clone()).await;
@@ -527,8 +538,9 @@ async fn supplied_event_tool_withholds_native_context_and_statement_values() {
     host.assert_source_free();
 }
 
-fn save_marked_report(server: &CulpritMcp, engine: &culprit_core::EngineId) -> Report {
-    use culprit_core::{AuthKind, engine_ids};
+fn save_marked_report(server: &CulpritMcp, engine: &culprit_model::EngineId) -> Report {
+    use culprit_model::AuthKind;
+    use culprit_portable_roster::engine_ids;
     let (input, auth) = if engine == &engine_ids::SQLITE {
         ("sqlite:///offline/fixture.sqlite".to_owned(), AuthKind::NONE)
     } else {
@@ -536,7 +548,8 @@ fn save_marked_report(server: &CulpritMcp, engine: &culprit_core::EngineId) -> R
     };
     server
         .ws
-        .add_connection(NewConnection {
+        .connections()
+        .add(NewConnection {
             name: "shop".into(),
             input: input.into(),
             engine: Some(engine.clone()),
@@ -620,9 +633,9 @@ async fn saved_tools_publish_the_same_evidence_after_query_access_is_removed() {
         column.default = Some(format!("'{CANARY}'"));
         format!("{}.{}", column.schema, column.table)
     };
-    culprit_workspace::reports::save(&server.ws.connection_reports_dir("shop"), &report).unwrap();
+    culprit_workspace::reports::save(&server.ws.reports().directory("shop").unwrap(), &report).unwrap();
 
-    let saved = server.ws.latest_report("shop", None).unwrap().unwrap();
+    let saved = server.ws.reports().latest("shop", Default::default()).unwrap().unwrap();
     let finding_id = saved.findings.iter().filter(|f| f.check == "missing-index").nth(1).unwrap().id.clone();
     let public_id = "missing-index:[redacted]-2";
     let tools = [
@@ -674,12 +687,12 @@ async fn saved_tools_publish_the_same_evidence_after_query_access_is_removed() {
                     let id = public["id"].as_str().unwrap();
                     assert!(unique.insert(id), "ambiguous public id {id}");
                     match finding.subject.kind {
-                        culprit_core::SubjectKind::Query | culprit_core::SubjectKind::Setting => {
+                        culprit_model::finding::SubjectKind::Query | culprit_model::finding::SubjectKind::Setting => {
                             assert_eq!(public["id"], raw["id"])
                         }
-                        culprit_core::SubjectKind::Database
-                        | culprit_core::SubjectKind::Table
-                        | culprit_core::SubjectKind::Index => {
+                        culprit_model::finding::SubjectKind::Database
+                        | culprit_model::finding::SubjectKind::Table
+                        | culprit_model::finding::SubjectKind::Index => {
                             assert_ne!(public["id"], raw["id"]);
                             assert!(id.starts_with(&format!("{}:[redacted]", finding.check)), "{id}");
                         }
@@ -744,17 +757,18 @@ async fn assert_replacement_is_never_opened(
     let selected = Arc::new(AtomicUsize::new(0));
     let calls = selected.clone();
     let ws = server.ws.clone();
-    let original = ws.connection("shop").unwrap();
+    let original = ws.connections().get("shop").unwrap();
     server.after_agent_route_selected = Some(Arc::new(move || {
         assert_eq!(calls.fetch_add(1, Ordering::SeqCst), 0);
-        ws.replace_connection(NewConnection {
-            name: "shop".into(),
-            input: "Server=replacement.invalid;Database=culprit_demo".into(),
-            // SQL Server does not admit a connection with no sign-in method.
-            auth: Some(culprit_core::AuthKind::PASSWORD),
-            ..Default::default()
-        })
-        .unwrap();
+        ws.connections()
+            .replace(NewConnection {
+                name: "shop".into(),
+                input: "Server=replacement.invalid;Database=culprit_demo".into(),
+                // SQL Server does not admit a connection with no sign-in method.
+                auth: Some(culprit_model::AuthKind::PASSWORD),
+                ..Default::default()
+            })
+            .unwrap();
         ws.set_agent_access("shop", AgentAccess::Off).unwrap();
         prepare_replacement(&ws);
     }));
@@ -762,7 +776,7 @@ async fn assert_replacement_is_never_opened(
     assert_eq!(body(&stale), body(&missing), "{tool}");
     assert_eq!(stale.is_error, missing.is_error);
     assert_eq!(selected.load(Ordering::SeqCst), 1);
-    assert_ne!(server.ws.connection("shop").unwrap().host, original.host);
+    assert_ne!(server.ws.connections().get("shop").unwrap().host, original.host);
     host.assert_source_free();
 }
 
@@ -771,15 +785,15 @@ async fn dashboard_does_not_open_the_replacement_with_a_saved_report() {
     let host = Host::new();
     assert_replacement_is_never_opened(&host, "dashboard", json!({"connection":"shop", "live":true}), |ws| {
         let report: Report = serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.report.json")).unwrap();
-        let directory = ws.connection_reports_dir("shop");
+        let directory = ws.reports().directory("shop").unwrap();
         // Seed the replacement's report outside the running tool's effect scope.
         std::thread::spawn(move || culprit_workspace::reports::save(&directory, &report).unwrap()).join().unwrap();
-        assert!(ws.latest_report("shop", None).unwrap().is_some());
+        assert!(ws.reports().latest("shop", Default::default()).unwrap().is_some());
     })
     .await;
     let workspace = &host.server.ws;
     assert_eq!(workspace.agent_access("shop").unwrap(), AgentAccess::Off);
-    workspace.dashboard("shop", None, true).await.unwrap();
+    workspace.execution().dashboard("shop", None, true).await.unwrap();
     assert_eq!(host.factory_calls(), 1);
 }
 
@@ -818,7 +832,7 @@ async fn timeline_tools_do_not_open_a_replacement_or_resolve_its_cloud_target() 
             self.0.fetch_add(1, Ordering::SeqCst);
             Err(Error::internal("fixture attempted a cloud lookup"))
         }
-        async fn read(&self, _: &Value, _: f64, _: f64) -> Result<culprit_core::CloudSignals> {
+        async fn read(&self, _: &Value, _: f64, _: f64) -> Result<culprit_model::cloud::CloudSignals> {
             unreachable!("resolution must succeed before a cloud read")
         }
     }
@@ -920,7 +934,7 @@ async fn ready_cancellation_precedes_mark_and_capture_work_and_receipt() {
         ),
     ] {
         let reply = server.handle_cancellable("contract", name, input.as_object().unwrap().clone(), async {}).await;
-        assert!(server.ws.marks("shop").unwrap().is_empty());
+        assert!(server.ws.timeline().marks("shop").unwrap().is_empty());
         assert_eq!(body(&reply)["error"]["detail"]["collection-stopped"], "cancelled", "{name}");
         assert!(server.ws.audit_log(1).unwrap()[0].connection.is_none(), "{name}");
     }
@@ -931,13 +945,14 @@ async fn with_saturated_pool(name: &str, future: impl std::future::Future<Output
     let started = std::time::Instant::now();
     while started.elapsed() < Duration::from_secs(8) {
         tokio::select! { biased; reply = &mut future => return reply, _ = tokio::task::yield_now() => () }
-        tokio::time::advance(culprit_core::limits::QUERY_TIMEOUT + Duration::from_secs(1)).await;
+        tokio::time::advance(culprit_model::limits::QUERY_TIMEOUT + Duration::from_secs(1)).await;
     }
     panic!("{name} did not settle with both workers occupied");
 }
 
 #[derive(Default)]
 struct TwoWorkerReads {
+    blocking: culprit_workspace::BlockingPool,
     first_complete: tokio::sync::Notify,
     next: tokio::sync::Notify,
 }
@@ -948,10 +963,10 @@ impl culprit_workspace::LocalCaptureReader for TwoWorkerReads {
     }
     fn analyze<'a>(&'a self, _: culprit_workspace::LocalCaptureRequest<'a>) -> culprit_workspace::LocalCaptureTask<'a> {
         Box::pin(async move {
-            culprit_workspace::run_blocking(|| Ok(())).await?;
+            self.blocking.run(|| Ok(())).await?;
             self.first_complete.notify_one();
             self.next.notified().await;
-            culprit_workspace::run_blocking(|| Err(DeliveryProblem::Integrity.error())).await
+            self.blocking.run(|| Err(DeliveryProblem::Integrity.error())).await
         })
     }
 }
@@ -963,7 +978,7 @@ async fn round_three_worker_refusals_precede_receipts() {
     add_shop(&server);
     // The test reader takes an original observation ID. Stats accepts only a scoped token.
     server.ws.set_agent_access("shop", AgentAccess::Query).unwrap();
-    let reader = std::sync::Arc::new(TwoWorkerReads::default());
+    let reader = std::sync::Arc::new(TwoWorkerReads { blocking: server.blocking.clone(), ..Default::default() });
     let nested_server = server.clone().with_local_captures(reader.clone());
     let args = json!({"connection":"shop","analysis":"page_server_reads","observation_id":"a".repeat(32)});
     let mut nested = Box::pin(nested_server.handle("nested", LOCAL_CAPTURE_TOOL, args.as_object().unwrap().clone()));
@@ -972,7 +987,7 @@ async fn round_three_worker_refusals_precede_receipts() {
     for _ in 0..2 {
         let (entered, started) = tokio::sync::oneshot::channel();
         let (release, wait) = std::sync::mpsc::channel::<()>();
-        let task = tokio::spawn(culprit_workspace::run_blocking(move || {
+        let task = tokio::spawn(server.blocking.run(move || {
             entered.send(()).unwrap();
             let _ = wait.recv();
             Ok(())
@@ -983,7 +998,7 @@ async fn round_three_worker_refusals_precede_receipts() {
     tokio::time::pause();
     reader.next.notify_one();
     let reply = with_saturated_pool(LOCAL_CAPTURE_TOOL, nested).await;
-    assert_eq!(body(&reply)["error"]["message"], culprit_core::t!("engine.operation.busy"));
+    assert_eq!(body(&reply)["error"]["message"], culprit_model::t!("engine.operation.busy"));
     let rows = server.ws.audit_log(2).unwrap();
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].connection.as_deref(), Some("shop"), "the first real worker already released the receipt");
@@ -1002,7 +1017,7 @@ async fn round_three_worker_refusals_precede_receipts() {
         let row = server.ws.audit_log(1).unwrap().pop().unwrap();
         assert_eq!(row.tool, name);
         assert_eq!(row.client, "pool");
-        if body(&reply).to_string().contains(&culprit_core::t!("engine.operation.busy")) {
+        if body(&reply).to_string().contains(&culprit_model::t!("engine.operation.busy")) {
             refused.insert(name.to_owned());
             assert!(row.connection.is_none() && row.sql.is_none() && row.with_indexes.is_none(), "{name}");
         }
@@ -1045,7 +1060,7 @@ async fn warehouse_optional_fields_and_supported_engines_are_advertised() {
         fleet.input_schema["properties"]["engine"]["anyOf"][1]["enum"],
         json!(["mssql", "postgres", "yugabyte", "mysql", "sqlite", "clickhouse"]),
     );
-    let narrow = culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::POSTGRES]).unwrap();
+    let narrow = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::POSTGRES]).unwrap();
     let narrowed = fleet::definition(&narrow);
     assert_eq!(narrowed.input_schema["properties"]["engine"]["anyOf"][1]["enum"], json!(["postgres"]));
     let host = Host::new();
@@ -1091,16 +1106,44 @@ async fn dialect_checks_only_admit_sql_for_the_actual_visible_engine() {
 }
 
 #[tokio::test]
+async fn admitted_sql_requires_the_key_before_approval_or_provider_work() {
+    let host = Host::unprovisioned();
+    let server = host.standard_server_with_warehouse();
+    add_shop(&server);
+    server.ws.set_agent_access("shop", AgentAccess::Query).unwrap();
+
+    for tool in ["explain", "plan_insights", "run_query"] {
+        let args = json!({"connection":"shop", "sql":format!("SELECT '{PRIVATE}'")});
+        let reply = server.handle("contract", tool, args.as_object().unwrap().clone()).await;
+        assert_eq!(reply.is_error, Some(true), "{tool}");
+        let error = &body(&reply)["error"];
+        assert_eq!(error["code"], "permission_denied", "{tool}");
+        assert_eq!(error["message"], culprit_model::t!("engine.secrets.redaction_key_unavailable"), "{tool}");
+        let row = server.ws.audit_log(1).unwrap().pop().unwrap();
+        assert_eq!(row.outcome, AuditOutcome::Denied);
+        assert_eq!(row.tool, tool);
+        assert_eq!(row.connection.as_deref(), Some("shop"));
+        assert_eq!(row.message.as_deref(), Some("permission_denied: engine.secrets.redaction_key_unavailable"));
+        assert!(row.sql.is_none() && row.sql_len.is_none() && row.sql_fingerprint.is_none());
+        assert!(row.with_indexes.is_none());
+        assert!(!serde_json::to_string(&row).unwrap().contains(PRIVATE));
+        assert!(!serde_json::to_string(&reply).unwrap().contains(PRIVATE));
+    }
+    assert!(server.ws.pending_approvals().unwrap().is_empty());
+    host.assert_source_free();
+}
+
+#[tokio::test]
 async fn excluded_visible_sql_never_reaches_dialect_validation_or_audit_statement() {
-    use culprit_workspace::Workspace;
     use std::sync::Arc;
 
     let host = Host::new();
     let full = host.standard_server_with_warehouse();
     add_shop(&full);
     let args = json!({"connection":"shop","sql":"SELECT 1; SELECT 2"}).as_object().unwrap().clone();
-    let roster = Arc::new(culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::SQLITE]).unwrap());
-    let ws = Workspace::open_in(full.ws.paths().config.clone(), roster);
+    let roster =
+        Arc::new(culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::SQLITE]).unwrap());
+    let ws = host.reopen(roster);
     let restricted = CulpritMcp::new(Arc::new(ws), crate::Options::default());
     let invalid = full.handle("contract", "explain", args.clone()).await;
     assert_ne!(body(&invalid)["error"]["hint"], "mssql");
@@ -1122,24 +1165,24 @@ async fn excluded_visible_sql_never_reaches_dialect_validation_or_audit_statemen
 
 #[tokio::test]
 async fn session_and_connection_replies_admit_owners_after_grants() {
-    use culprit_workspace::Workspace;
     use std::sync::Arc;
 
     let host = Host::new();
     let full_server = host.standard_server_with_warehouse();
     let full = &full_server.ws;
-    full.add_connection(NewConnection {
-        name: "shop".into(),
-        input: "postgres://reader@database.invalid/orders".into(),
-        ..Default::default()
-    })
-    .unwrap();
+    full.connections()
+        .add(NewConnection {
+            name: "shop".into(),
+            input: "postgres://reader@database.invalid/orders".into(),
+            ..Default::default()
+        })
+        .unwrap();
     full.set_agent_access("shop", AgentAccess::Query).unwrap();
 
     let args = json!({"connection":"shop","session":"invalid session"}).as_object().unwrap().clone();
     let legacy = validate_argument(
         full.roster()
-            .require(&culprit_core::engine_ids::POSTGRES)
+            .require(&culprit_portable_roster::engine_ids::POSTGRES)
             .unwrap()
             .spec()
             .validate_session_id("invalid session"),
@@ -1158,10 +1201,9 @@ async fn session_and_connection_replies_admit_owners_after_grants() {
     }
     host.assert_source_free();
 
-    let excluded = Arc::new(Workspace::open_in(
-        full.paths().config.clone(),
-        Arc::new(culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::SQLITE]).unwrap()),
-    ));
+    let excluded = Arc::new(host.reopen(Arc::new(
+        culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::SQLITE]).unwrap(),
+    )));
     let server = CulpritMcp::new(excluded, crate::Options::default());
     let malformed = json!({"connection":"shop","session":42}).as_object().unwrap().clone();
     let legacy = full_server.handle("contract", "query_progress", malformed.clone()).await;
@@ -1194,8 +1236,8 @@ fn embedding_hosts_can_trace_the_unvalidated_peer_request() {
 
 #[tokio::test]
 async fn progress_never_reopens_a_replacement_after_grant_selection() {
-    use culprit_core::{AuthKind, Environment};
-    use culprit_workspace::{ProviderConstructionPolicy, ProviderRegistration, Workspace, store::Store};
+    use culprit_model::{AuthKind, Environment};
+    use culprit_workspace::{ProviderConstructionPolicy, ProviderRegistration, store::Store};
     use std::sync::{
         Arc,
         atomic::{AtomicUsize, Ordering},
@@ -1205,7 +1247,8 @@ async fn progress_never_reopens_a_replacement_after_grant_selection() {
     let alias = "shop";
     host.server
         .ws
-        .add_connection(NewConnection {
+        .connections()
+        .add(NewConnection {
             name: alias.into(),
             input: "postgres://reader@original.invalid/shop".into(),
             environment: Environment::Development,
@@ -1216,20 +1259,20 @@ async fn progress_never_reopens_a_replacement_after_grant_selection() {
     let original = store.get(alias).unwrap();
     let mut replacement = original.clone();
     replacement.id = "replacement".into();
-    replacement.engine = culprit_core::engine_ids::MSSQL;
+    replacement.engine = culprit_portable_roster::engine_ids::MSSQL;
     replacement.host = "replacement.invalid".into();
     replacement.auth = AuthKind::PASSWORD;
     replacement.agent = Some(AgentAccess::Off);
 
     let mut outcomes = Vec::new();
     for roster in [
-        culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::POSTGRES]).unwrap(),
+        culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::POSTGRES]).unwrap(),
         culprit_portable_roster::builtin_roster(),
     ] {
         store.put(alias, original.clone()).unwrap();
         let opens = Arc::new(AtomicUsize::new(0));
         let counted = opens.clone();
-        let mut ws = Workspace::open_in(host.server.ws.paths().config.clone(), Arc::new(roster));
+        let mut ws = host.reopen(Arc::new(roster));
         let replacement_engine = &replacement.engine;
         if ws.roster().resolve(replacement_engine).is_ok() {
             let provider = ProviderRegistration::new(
@@ -1261,21 +1304,21 @@ async fn progress_never_reopens_a_replacement_after_grant_selection() {
         assert_eq!(body(&tool)["error"], json!(hidden_connection(alias)));
         assert_eq!(opens.load(Ordering::SeqCst), outcomes.last().unwrap().2);
     }
-    let missing = (culprit_core::ErrorCode::NotFound, hidden_connection(alias).hint, 0);
+    let missing = (culprit_model::error::ErrorCode::NotFound, hidden_connection(alias).hint, 0);
     assert_eq!(outcomes, [missing.clone(), missing]);
     host.assert_source_free();
 }
 
 #[test]
 fn progress_without_a_plan_rejects_an_excluded_typed_context_before_projection() {
-    use culprit_core::{QueryProgress, SessionProgressContext, telemetry};
+    use culprit_core::{QueryProgress, telemetry};
+    use culprit_protocol::activity::SessionProgressContext;
     use std::sync::Arc;
 
     let host = Host::new();
-    let ws = culprit_workspace::Workspace::open_in(
-        host.server.ws.paths().config.clone(),
-        Arc::new(culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::POSTGRES]).unwrap()),
-    );
+    let ws = host.reopen(Arc::new(
+        culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::POSTGRES]).unwrap(),
+    ));
     let server = CulpritMcp::new(Arc::new(ws), crate::Options::default());
     let census: telemetry::ActivityCensusRead = serde_json::from_str(include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
@@ -1285,7 +1328,8 @@ fn progress_without_a_plan_rejects_an_excluded_typed_context_before_projection()
     let context = census.source.activity_read_context().unwrap();
     let database = context.target.database().unwrap().database.clone();
     let observed_at = context.observed_until.clone();
-    let mut progress = QueryProgress::unobserved("42", culprit_core::engine_ids::POSTGRES, observed_at.clone());
+    let mut progress =
+        QueryProgress::unobserved("42", culprit_portable_roster::engine_ids::POSTGRES, observed_at.clone());
     progress.session_context = Some(Box::new(SessionProgressContext {
         source: census.source.source,
         context,
@@ -1293,16 +1337,23 @@ fn progress_without_a_plan_rejects_an_excluded_typed_context_before_projection()
         observed_at,
         session: "42".into(),
     }));
-    let result =
-        culprit_workspace::admit_progress_reply(server.roster(), culprit_core::engine_ids::POSTGRES, &progress);
+    let result = culprit_workspace::admit_progress_reply(
+        server.roster(),
+        culprit_portable_roster::engine_ids::POSTGRES,
+        &progress,
+    );
     host.assert_source_free();
     let error = result.unwrap_err();
     assert_eq!(error.message, "Can't tell which database engine this is");
     assert_eq!(error.hint.as_deref(), Some("mssql"));
     let full = host.standard_server_with_warehouse();
-    let error = culprit_workspace::admit_progress_reply(full.roster(), culprit_core::engine_ids::POSTGRES, &progress)
-        .unwrap_err();
-    assert_eq!(error.message, culprit_core::t!("collection.invalid_source"));
+    let error = culprit_workspace::admit_progress_reply(
+        full.roster(),
+        culprit_portable_roster::engine_ids::POSTGRES,
+        &progress,
+    )
+    .unwrap_err();
+    assert_eq!(error.message, culprit_model::t!("collection.invalid_source"));
     assert!(error.hint.is_none());
 }
 
@@ -1315,11 +1366,12 @@ async fn oversized_list_connections_is_refused_at_the_call_entry_point() {
         added += 1;
         server
             .ws
-            .add_connection(NewConnection {
+            .connections()
+            .add(NewConnection {
                 name: format!("shop{added:04}"),
                 input: "Server=localhost;Database=shop".into(),
-                engine: Some(culprit_core::engine_ids::MSSQL),
-                auth: Some(culprit_core::AuthKind::PASSWORD),
+                engine: Some(culprit_portable_roster::engine_ids::MSSQL),
+                auth: Some(culprit_model::AuthKind::PASSWORD),
                 ..Default::default()
             })
             .unwrap();
@@ -1412,7 +1464,7 @@ async fn opaque_tokens_are_described_and_tampered_arguments_never_reach_the_read
                 token[0]["manifest_sha256"] = json!(PRIVATE);
             } else if field == "reference" {
                 // A valid digest with the wrong capture/stream binding passes type decoding.
-                token["batch_id"] = json!(culprit_core::telemetry::digest(PRIVATE.as_bytes()));
+                token["batch_id"] = json!(culprit_model::plan::digest(PRIVATE.as_bytes()));
             } else {
                 token["manifest_sha256"] = json!(PRIVATE);
             }
@@ -1424,7 +1476,7 @@ async fn opaque_tokens_are_described_and_tampered_arguments_never_reach_the_read
             assert_eq!(rejected.is_error, Some(true), "{} {field}", tool.name);
             let row = server.ws.audit_log(1).unwrap().pop().unwrap();
             assert!(row.connection.is_none() && row.sql.is_none() && row.with_indexes.is_none());
-            for marker in [PRIVATE.to_owned(), culprit_core::telemetry::digest(PRIVATE.as_bytes())] {
+            for marker in [PRIVATE.to_owned(), culprit_model::plan::digest(PRIVATE.as_bytes())] {
                 assert!(!serde_json::to_string(&rejected).unwrap().contains(&marker));
                 assert!(!serde_json::to_string(&row).unwrap().contains(&marker));
             }
@@ -1503,7 +1555,7 @@ async fn saved_tools_refuse_a_same_engine_replacement_after_the_grant() {
         let replacement_path = server.ws.paths().reports_dir(&replacement.id);
         let original_path = server.ws.paths().reports_dir(&original_id);
         let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/mssql-demo.report.json");
-        let report = server.ws.analyze_file(&fixture).unwrap();
+        let report = server.ws.reports().analyze_file(&fixture).unwrap();
         reports::save(&replacement_path, &report).unwrap();
 
         let workspace = server.ws.clone();
@@ -1533,8 +1585,13 @@ async fn saved_tools_refuse_a_same_engine_replacement_after_the_grant() {
 
 #[tokio::test]
 async fn by_name_waits_never_publish_after_the_native_call_replaces_the_alias() {
-    use culprit_core::{ExplainMode, LiveState, Plan, Provider, ResultSet, ServerInfo, WaitSample};
-    use culprit_workspace::{ProviderConstructionPolicy, ProviderRegistration, Workspace, store::Store};
+    use culprit_core::{LiveState, Provider, WaitSample};
+    use culprit_model::{
+        ServerInfo,
+        interactive::{ExplainMode, ResultSet},
+    };
+    use culprit_portable_roster::BuiltinPlan as Plan;
+    use culprit_workspace::{ProviderConstructionPolicy, ProviderRegistration, store::Store};
     use std::sync::{
         Arc,
         atomic::{AtomicUsize, Ordering},
@@ -1547,8 +1604,8 @@ async fn by_name_waits_never_publish_after_the_native_call_replaces_the_alias() 
 
     #[async_trait::async_trait]
     impl Provider for WaitReader {
-        fn engine(&self) -> culprit_core::ResolvedEngine {
-            culprit_portable_roster::builtin_roster().require(&(culprit_core::engine_ids::MSSQL)).unwrap()
+        fn engine(&self) -> culprit_model::ResolvedEngine {
+            culprit_portable_roster::builtin_roster().require(&(culprit_portable_roster::engine_ids::MSSQL)).unwrap()
         }
         async fn probe(&self) -> Result<ServerInfo> {
             unreachable!()
@@ -1572,7 +1629,7 @@ async fn by_name_waits_never_publish_after_the_native_call_replaces_the_alias() 
             row.agent = Some(AgentAccess::Off);
             self.store.put("shop", row)?;
             Ok(WaitSample {
-                engine: culprit_core::engine_ids::MSSQL,
+                engine: culprit_portable_roster::engine_ids::MSSQL,
                 taken_at: "2026-01-01T00:00:00Z".into(),
                 seconds: 1.0,
                 method: "native sample marker".into(),
@@ -1591,11 +1648,12 @@ async fn by_name_waits_never_publish_after_the_native_call_replaces_the_alias() 
     let calls = Arc::new(AtomicUsize::new(0));
     let factory_calls = calls.clone();
     let store_path = directory.clone();
-    let ws = Workspace::open_in(&directory, Arc::new(culprit_portable_roster::builtin_roster()))
+    let ws = host
+        .reopen(Arc::new(culprit_portable_roster::builtin_roster()))
         .with_provider(
-            culprit_core::engine_ids::MSSQL,
+            culprit_portable_roster::engine_ids::MSSQL,
             ProviderRegistration::new(
-                culprit_core::engine_ids::MSSQL,
+                culprit_portable_roster::engine_ids::MSSQL,
                 Arc::new(move |_, _| {
                     Ok(Box::new(WaitReader {
                         store: Store::new(&culprit_workspace::store::Paths {
@@ -1655,7 +1713,7 @@ async fn revoked_snapshot_grants_hide_early_query_and_progress_policy_refusals()
             let ws = server.ws.clone();
             server.after_store_snapshot = Some(std::sync::Arc::new(move || {
                 if remove {
-                    ws.remove_connection("shop").unwrap().report_retirement.unwrap();
+                    ws.connections().remove("shop").unwrap().report_retirement.unwrap();
                 } else {
                     ws.set_agent_access("shop", AgentAccess::Off).unwrap();
                 }
@@ -1669,9 +1727,14 @@ async fn revoked_snapshot_grants_hide_early_query_and_progress_policy_refusals()
 
 #[tokio::test]
 async fn scan_and_progress_publish_the_same_plain_refusal_for_late_store_damage() {
-    use culprit_core::telemetry::SourceShutdown;
-    use culprit_core::{ExplainMode, LiveState, Plan, Provider, QueryProgress, ResultSet, ServerInfo};
-    use culprit_workspace::{ProviderConstructionPolicy, ProviderRegistration, Workspace};
+    use culprit_core::{LiveState, Provider, QueryProgress};
+    use culprit_model::{
+        ServerInfo,
+        interactive::{ExplainMode, ResultSet},
+    };
+    use culprit_portable_roster::BuiltinPlan as Plan;
+    use culprit_protocol::SourceShutdown;
+    use culprit_workspace::{ProviderConstructionPolicy, ProviderRegistration};
     use std::sync::{
         Arc,
         atomic::{AtomicUsize, Ordering},
@@ -1693,8 +1756,8 @@ async fn scan_and_progress_publish_the_same_plain_refusal_for_late_store_damage(
 
     #[async_trait::async_trait]
     impl Provider for StoreDamage {
-        fn engine(&self) -> culprit_core::ResolvedEngine {
-            culprit_portable_roster::builtin_roster().require(&(culprit_core::engine_ids::MSSQL)).unwrap()
+        fn engine(&self) -> culprit_model::ResolvedEngine {
+            culprit_portable_roster::builtin_roster().require(&(culprit_portable_roster::engine_ids::MSSQL)).unwrap()
         }
         fn source_shutdown(&self) -> SourceShutdown {
             self.shutdown
@@ -1729,21 +1792,21 @@ async fn scan_and_progress_publish_the_same_plain_refusal_for_late_store_damage(
         let calls = Arc::new(AtomicUsize::new(0));
         let counter = calls.clone();
         let provider_path = path.clone();
-        let ws =
-            Workspace::open_in(&host.server.ws.paths().config, Arc::new(culprit_portable_roster::builtin_roster()))
-                .with_provider(
-                    culprit_core::engine_ids::MSSQL,
-                    ProviderRegistration::new(
-                        culprit_core::engine_ids::MSSQL,
-                        Arc::new(move |_, _| {
-                            Ok(Box::new(StoreDamage { path: provider_path.clone(), calls: counter.clone(), shutdown }))
-                        }),
-                        ProviderConstructionPolicy::DeferredNativeWork,
-                        Vec::new(),
-                    )
-                    .unwrap(),
+        let ws = host
+            .reopen(Arc::new(culprit_portable_roster::builtin_roster()))
+            .with_provider(
+                culprit_portable_roster::engine_ids::MSSQL,
+                ProviderRegistration::new(
+                    culprit_portable_roster::engine_ids::MSSQL,
+                    Arc::new(move |_, _| {
+                        Ok(Box::new(StoreDamage { path: provider_path.clone(), calls: counter.clone(), shutdown }))
+                    }),
+                    ProviderConstructionPolicy::DeferredNativeWork,
+                    Vec::new(),
                 )
-                .unwrap();
+                .unwrap(),
+            )
+            .unwrap();
         let mut server = CulpritMcp::new(Arc::new(ws), Default::default());
         add_shop(&server);
         server.ws.set_agent_access("shop", AgentAccess::Query).unwrap();
@@ -1807,7 +1870,7 @@ async fn corrupt_store_does_not_disclose_a_path_or_publish_a_mark() {
     server.ws.set_agent_access("shop", AgentAccess::Stats).unwrap();
     let healthy = std::fs::read_to_string(&file).unwrap();
     let duplicate = format!("{healthy}\n{}", healthy.replace("[connections.shop]", "[connections.other]"));
-    let report_dir = server.ws.connection_reports_dir("shop");
+    let report_dir = server.ws.reports().directory("shop").unwrap();
     server.mark_probe = Some(std::sync::Arc::new(move |after_write| {
         std::fs::write(&file, if after_write { &healthy } else { &duplicate }).unwrap();
     }));
@@ -1824,7 +1887,7 @@ async fn round_three_mark_owner_settles_after_cancel_or_drop() {
             let host = Host::new();
             let mut server = host.standard_server_with_warehouse();
             add_shop(&server);
-            let dir = server.ws.connection_reports_dir("shop");
+            let dir = server.ws.reports().directory("shop").unwrap();
             std::fs::create_dir_all(&dir).unwrap();
             let lock = culprit_admission::durable_fs::create_file(&dir.join("marks.json.lock")).unwrap();
             if !committed {
@@ -1895,7 +1958,7 @@ async fn round_three_mark_owner_settles_after_cancel_or_drop() {
             let rows = server.ws.audit_log(2).unwrap();
             assert_eq!(rows.len(), 1);
             assert_eq!(rows[0].outcome, if committed { AuditOutcome::Ok } else { AuditOutcome::Error });
-            assert_eq!(server.ws.marks("shop").unwrap().len(), usize::from(committed));
+            assert_eq!(server.ws.timeline().marks("shop").unwrap().len(), usize::from(committed));
         }
     }
 }
@@ -1936,7 +1999,7 @@ fn with_advertised_field(tool: &Tool, host: &Host, key: &str) -> JsonObject {
         | "label_a"
         | "label_b"
         | "environment" => json!("test"),
-        "engine" => json!(culprit_core::engine_ids::MSSQL),
+        "engine" => json!(culprit_portable_roster::engine_ids::MSSQL),
         "at" | "since" | "until" | "as_of" => json!(time),
         "view" => json!("published-answers"),
         "sort" => json!("resource"),
@@ -1989,15 +2052,15 @@ async fn contract_violations(host: &Host, tool: &Tool) -> Vec<String> {
         let malformed = match key.as_str() {
             "sql" => {
                 let text = format!("SELECT $$one;{PRIVATE}$$");
-                let postgres = server.roster().require(&culprit_core::engine_ids::POSTGRES).unwrap();
-                let mssql = server.roster().require(&culprit_core::engine_ids::MSSQL).unwrap();
-                assert!(sql::single_statement_for_grammar(&text, postgres.grammar()).is_ok());
-                assert!(sql::single_statement_for_grammar(&text, mssql.grammar()).is_err());
+                let postgres = server.roster().require(&culprit_portable_roster::engine_ids::POSTGRES).unwrap();
+                let mssql = server.roster().require(&culprit_portable_roster::engine_ids::MSSQL).unwrap();
+                assert!(culprit_model::sql::single_statement_for_grammar(&text, postgres.grammar()).is_ok());
+                assert!(culprit_model::sql::single_statement_for_grammar(&text, mssql.grammar()).is_err());
                 json!(text)
             }
             "with_indexes" => json!([format!("SELECT '{PRIVATE}'")]),
             _ => {
-                let engine = server.roster().require(&culprit_core::engine_ids::CLICKHOUSE).unwrap();
+                let engine = server.roster().require(&culprit_portable_roster::engine_ids::CLICKHOUSE).unwrap();
                 assert!(engine.spec().validate_session_id(PRIVATE).is_ok());
                 json!(PRIVATE)
             }
@@ -2049,7 +2112,7 @@ async fn round_four_publication_panic_preserves_the_written_mark() {
     let args = json!({"connection":"shop","text":"deploy"});
     let reply = server.handle("contract", "mark", args.as_object().unwrap().clone()).await;
     assert_eq!(body(&reply)["error"], json!(DeliveryProblem::Integrity.error()));
-    assert_eq!(server.ws.marks("shop").unwrap().len(), 1);
+    assert_eq!(server.ws.timeline().marks("shop").unwrap().len(), 1);
     let rows = server.ws.audit_log(2).unwrap();
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].outcome, AuditOutcome::Ok);
@@ -2058,8 +2121,9 @@ async fn round_four_publication_panic_preserves_the_written_mark() {
 
 #[tokio::test]
 async fn list_connections_publishes_all_rows_from_one_final_grant_snapshot() {
-    use culprit_core::{AuthKind, Report};
-    use culprit_workspace::{Workspace, reports};
+    use culprit_core::Report;
+    use culprit_model::AuthKind;
+    use culprit_workspace::reports;
     use std::sync::{
         Arc,
         atomic::{AtomicUsize, Ordering},
@@ -2069,14 +2133,15 @@ async fn list_connections_publishes_all_rows_from_one_final_grant_snapshot() {
         let host = Host::new();
         let original = host.standard_server_with_warehouse();
         let roster = if change == "excluded" {
-            culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::POSTGRES]).unwrap()
+            culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::POSTGRES]).unwrap()
         } else {
             culprit_portable_roster::builtin_roster()
         };
         add_shop(&original);
         original
             .ws
-            .add_connection(NewConnection {
+            .connections()
+            .add(NewConnection {
                 name: "spare".into(),
                 input: "postgres://reader@fixture.invalid/orders".into(),
                 auth: Some(AuthKind::NONE),
@@ -2090,10 +2155,10 @@ async fn list_connections_publishes_all_rows_from_one_final_grant_snapshot() {
             let mut report: Report = serde_json::from_str(fixture).unwrap();
             report.summary.headline = title.into();
             report.summary.headline_message = None;
-            reports::save(&original.ws.connection_reports_dir(alias), &report).unwrap();
+            reports::save(&original.ws.reports().directory(alias).unwrap(), &report).unwrap();
         }
         original.ws.set_agent_access("shop", AgentAccess::Off).unwrap();
-        let ws = Arc::new(Workspace::open_in(original.ws.paths().config.clone(), Arc::new(roster)));
+        let ws = Arc::new(host.reopen(Arc::new(roster)));
         let mut server = CulpritMcp::new(ws.clone(), crate::Options::default());
         let ws = original.ws.clone();
         let hidden = server.handle("contract", "list_connections", Default::default()).await;
@@ -2117,17 +2182,18 @@ async fn list_connections_publishes_all_rows_from_one_final_grant_snapshot() {
                     ws.set_agent_access("shop", AgentAccess::Off).unwrap();
                 }
                 "rename" => {
-                    ws.rename_connection("shop", "renamed").unwrap();
+                    ws.connections().rename("shop", "renamed").unwrap();
                 }
                 "replace" => {
-                    ws.replace_connection(NewConnection {
-                        name: "shop".into(),
-                        input: "Server=replacement.invalid;Database=shop".into(),
-                        engine: Some(culprit_core::engine_ids::MSSQL),
-                        auth: Some(AuthKind::PASSWORD),
-                        ..Default::default()
-                    })
-                    .unwrap();
+                    ws.connections()
+                        .replace(NewConnection {
+                            name: "shop".into(),
+                            input: "Server=replacement.invalid;Database=shop".into(),
+                            engine: Some(culprit_portable_roster::engine_ids::MSSQL),
+                            auth: Some(AuthKind::PASSWORD),
+                            ..Default::default()
+                        })
+                        .unwrap();
                 }
                 _ => unreachable!(),
             }
@@ -2183,7 +2249,7 @@ async fn lint_sql_rejects_replaced_retargeted_or_revoked_rows_before_publication
         add_shop(&server);
         server.ws.set_agent_access("shop", AgentAccess::Query).unwrap();
         let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/mssql-demo.report.json");
-        let report = server.ws.analyze_file(&fixture).unwrap();
+        let report = server.ws.reports().analyze_file(&fixture).unwrap();
         reports::save_for_connection(&server.ws, "shop", &report).unwrap();
         let ws = server.ws.clone();
         let mut row = Store::new(ws.paths()).get("shop").unwrap();
@@ -2213,14 +2279,14 @@ async fn lint_sql_rejects_replaced_retargeted_or_revoked_rows_before_publication
 }
 
 #[tokio::test]
-async fn lint_sql_recomputes_on_redacted_snapshot_when_grant_downgrades_from_query_to_stats() {
+async fn lint_sql_preserves_decisions_and_masks_output_when_query_access_is_downgraded() {
     use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, Ordering};
 
     let host = Host::new();
     let mut server = host.standard_server_with_warehouse();
     let roster = culprit_portable_roster::builtin_roster();
-    let pg = roster.require(&culprit_core::engine_ids::POSTGRES).unwrap();
+    let pg = roster.require(&culprit_portable_roster::engine_ids::POSTGRES).unwrap();
 
     let mut snap: culprit_core::SnapshotDraft =
         serde_json::from_str(include_str!("../../../../fixtures/postgres-demo.json")).unwrap();
@@ -2228,14 +2294,15 @@ async fn lint_sql_recomputes_on_redacted_snapshot_when_grant_downgrades_from_que
     let query = snap.workload.as_mut().and_then(|w| w.queries.first_mut()).expect("demo workload query");
     query.text = format!("SELECT {hex_canary}, note FROM orders WHERE id = 1");
     query.plan = None;
-    let analyzed = culprit_core::analysis::analyze_admitted(snap, &[], &roster, pg).unwrap();
+    let analyzed = culprit_core::analysis::analyze_admitted(snap.clone(), &[], &roster, pg).unwrap();
 
     server
         .ws
-        .add_connection(NewConnection {
+        .connections()
+        .add(NewConnection {
             name: "pg-toctou".into(),
             input: "postgres://reader@localhost/demo".into(),
-            engine: Some(culprit_core::engine_ids::POSTGRES),
+            engine: Some(culprit_portable_roster::engine_ids::POSTGRES),
             ..Default::default()
         })
         .unwrap();
@@ -2257,20 +2324,31 @@ async fn lint_sql_recomputes_on_redacted_snapshot_when_grant_downgrades_from_que
         body(&on_query)
     );
 
-    // 2. Clean Stats baseline: redacted snapshot masks the hex token, so no workload-break finding is emitted.
+    // The private identifier is necessary to decide whether the migration breaks the workload.
     server.ws.set_agent_access("pg-toctou", AgentAccess::Stats).unwrap();
     let clean_stats = server.handle("contract", "lint_sql", args.as_object().unwrap().clone()).await;
     assert_ne!(clean_stats.is_error, Some(true), "{}", body(&clean_stats));
     let clean_stats_body = body(&clean_stats);
     let clean_stats_findings = clean_stats_body["findings"].as_array().expect("stats findings");
-    assert!(
-        clean_stats_findings.len() < query_findings.len(),
-        "Clean Stats lint_sql must drop the workload-break finding compared to Query: {clean_stats_body}"
-    );
-    assert!(
-        !clean_stats_findings.iter().any(|f| f["category"] == "queries"),
-        "Clean Stats lint_sql must not report any category=queries (workload-break) finding for redacted token: {clean_stats_body}"
-    );
+    assert_eq!(clean_stats_body["total"], body(&on_query)["total"]);
+    assert_eq!(clean_stats_findings.len(), query_findings.len());
+    assert!(body(&on_query).to_string().contains(hex_canary));
+    assert!(!clean_stats_body.to_string().contains(hex_canary));
+    for (index, (original, projected)) in query_findings.iter().zip(clean_stats_findings).enumerate() {
+        for field in ["category", "severity", "confidence"] {
+            assert_eq!(original[field], projected[field], "{field} at {index}");
+        }
+        assert_eq!(original["fix"].is_object(), projected["fix"].is_object());
+        assert_eq!(original["verify"].as_array().unwrap().len(), projected["verify"].as_array().unwrap().len());
+        assert_eq!(projected["id"], format!("lint:sql-lint:{}", index + 1));
+        assert!(projected["fix_sql"].is_null());
+        assert!(projected["fix"]["sql"].is_null());
+        for field in ["title", "summary", "impact"] {
+            if original[field].as_str().is_some_and(|text| !text.is_empty()) {
+                assert_eq!(projected[field], "…");
+            }
+        }
+    }
 
     // 3. TOCTOU downgrade: start at Query, downgrade to Stats via saved_report_probe before publication.
     server.ws.set_agent_access("pg-toctou", AgentAccess::Query).unwrap();
@@ -2284,9 +2362,23 @@ async fn lint_sql_recomputes_on_redacted_snapshot_when_grant_downgrades_from_que
     let after_downgrade = server.handle("contract", "lint_sql", args.as_object().unwrap().clone()).await;
     assert!(downgraded.load(Ordering::SeqCst), "lint_sql must execute saved_report_probe before publication");
     assert_ne!(after_downgrade.is_error, Some(true), "{}", body(&after_downgrade));
-    assert_eq!(
-        body(&after_downgrade)["findings"],
-        clean_stats_body["findings"],
-        "lint_sql downgraded Query -> Stats must recompute on redacted snapshot and match clean Stats"
-    );
+    assert_eq!(body(&after_downgrade), clean_stats_body);
+
+    // Replacing the saved observation during a grant edit invalidates the first
+    // analysis. A fresh report without the reference cannot support the finding.
+    server.ws.set_agent_access("pg-toctou", AgentAccess::Query).unwrap();
+    snap.workload.as_mut().unwrap().queries[0].text = "SELECT note FROM orders WHERE id = 1".into();
+    let fresh = culprit_core::analysis::analyze_admitted(snap, &[], &roster, pg).unwrap();
+    let ws = server.ws.clone();
+    server.saved_report_probe = Some(Arc::new(move || {
+        ws.set_agent_access("pg-toctou", AgentAccess::Stats).unwrap();
+        culprit_workspace::reports::save_for_connection(&ws, "pg-toctou", &fresh).unwrap();
+    }));
+    let replaced = server.handle("contract", "lint_sql", args.as_object().unwrap().clone()).await;
+    assert_ne!(replaced.is_error, Some(true), "{}", body(&replaced));
+    let fresh_body = body(&replaced);
+    assert!(!fresh_body.to_string().contains(hex_canary));
+    assert!(!fresh_body["findings"].as_array().unwrap().iter().any(|row| row["category"] == "queries"));
+    assert!(fresh_body["total"].as_u64().unwrap() < clean_stats_body["total"].as_u64().unwrap());
+    host.assert_source_free();
 }

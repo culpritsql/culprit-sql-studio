@@ -2,32 +2,19 @@
 mod html;
 mod markdown;
 use crate::presentation::mask::{IdentityMasker, mask_finding_id_for_redaction};
-pub use culprit_core::export::{ExportFile, ExportFormat, ExportNote, ExportOptions};
-use culprit_core::{
-    Confidence, Environment, Finding, Plan, Report, ResolvedSnapshot, Result, Severity, engines::PlanView, t,
-};
+use culprit_core::{Finding, Report, ResolvedSnapshot, engines::PlanView};
+pub use culprit_model::plan::export::{ExportFile, ExportFormat, ExportNote, ExportOptions};
+use culprit_model::{Severity, error::Result, finding::Confidence, t};
 pub use culprit_plans::export::{file_stem, native_extension};
 pub(crate) use culprit_plans::export::{node_label_for_grammar, rows_phrase};
+use culprit_portable_roster::BuiltinPlan as Plan;
 pub use html::{finding_html_in, report_html_in};
 pub(crate) use markdown::finding_detail_shared_in;
 pub use markdown::{finding_detail_in, finding_markdown_in, report_markdown_in, verification_markdown};
 use std::borrow::Cow;
 
-fn keep_rechecked_fix(mut redacted: Finding, rechecked: Option<&Finding>) -> Finding {
-    // Rechecked fixes were generated from already redacted evidence. Keep their safe SQL constants and syntax;
-    // masking them again would turn executable settings and diagnostic scripts into placeholder SQL.
-    // A plugin finding the recheck cannot reproduce retains the full fallback redaction, including its fix SQL.
-    if let Some(source) = rechecked
-        && let (Some(fix), Some(original)) = (&mut redacted.fix, &source.fix)
-    {
-        fix.sql = original.sql.clone();
-    }
-    redacted
-}
-
 struct ReportExport<'a> {
     report: &'a Report,
-    shared: Option<Report>,
     identities: Option<IdentityMasker<'a>>,
     snapshot: ResolvedSnapshot<'a>,
     options: &'a ExportOptions,
@@ -35,22 +22,11 @@ struct ReportExport<'a> {
 
 impl<'a> ReportExport<'a> {
     fn new(report: &'a Report, snapshot: ResolvedSnapshot<'a>, options: &'a ExportOptions) -> Result<Self> {
-        let shared = if options.redact {
-            Some(crate::analysis::shared_in(
-                report.clone().into(),
-                &[],
-                snapshot.roster(),
-                snapshot.roster().require(&report.analysis_input().server.engine)?,
-            )?)
-        } else {
-            None
-        };
+        if options.redact {
+            crate::analysis::validate_export_input(report, snapshot.roster())?;
+        }
         let identities = options.redact.then(|| IdentityMasker::for_report(report));
-        Ok(Self { report, shared, identities, snapshot, options })
-    }
-
-    fn published_report(&self) -> &Report {
-        self.shared.as_ref().unwrap_or(self.report)
+        Ok(Self { report, identities, snapshot, options })
     }
 
     fn finding_id(&self, finding: &Finding) -> String {
@@ -61,10 +37,11 @@ impl<'a> ReportExport<'a> {
     }
 
     fn finding<'f>(&self, finding: &'f Finding) -> Result<Cow<'f, Finding>> {
-        let Some(shared) = &self.shared else { return Ok(Cow::Borrowed(finding)) };
-        let rechecked = shared.findings.iter().find(|f| f.id == finding.id);
-        let redacted = culprit_core::redact::redact_finding_in(rechecked.unwrap_or(finding), &self.snapshot)?;
-        Ok(Cow::Owned(keep_rechecked_fix(redacted, rechecked)))
+        if self.options.redact {
+            culprit_core::redact::redact_finding_in(finding, &self.snapshot).map(Cow::Owned)
+        } else {
+            Ok(Cow::Borrowed(finding))
+        }
     }
 
     fn plan_view<'p>(&self, plan: &'p Plan) -> Result<PlanView<'p>> {
@@ -107,12 +84,15 @@ pub(crate) fn finding_file_in(
 ) -> Result<ExportFile> {
     let export = ReportExport::new(report.wire(), *report.snapshot(), options)?;
     let stem = if options.redact {
-        // The built-in recheck establishes the producer independently of the saved check field.
-        export
-            .shared
-            .as_ref()
-            .and_then(|report| report.findings.iter().find(|f| f.id == finding.id && f.check == finding.check))
-            .map_or_else(|| "finding".into(), |finding| file_stem(&finding.check))
+        // A filename may use a registered check identifier, never an arbitrary saved label.
+        if culprit_core::analysis::is_builtin_check_id(&finding.check)
+            && finding.id.split_once(':').is_some_and(|(check, _)| finding.check == check)
+            && report.wire().findings.iter().any(|member| member.id == finding.id && member.check == finding.check)
+        {
+            file_stem(&finding.check)
+        } else {
+            "finding".into()
+        }
     } else {
         file_stem(&finding.title)
     };
@@ -130,7 +110,7 @@ pub(crate) fn finding_file_in(
 
 fn finding_no_share_reason(
     export: &ReportExport<'_>,
-    node: &culprit_core::PlanNode,
+    node: &culprit_model::plan::PlanNode,
     query: &culprit_core::QueryStat,
 ) -> Option<String> {
     let snapshot = export.snapshot;
@@ -142,10 +122,6 @@ fn finding_no_share_reason(
         node.id,
         export.options.redact,
     )
-}
-
-fn environment_id(environment: Environment) -> String {
-    format!("{environment:?}").to_lowercase()
 }
 
 fn severity_id(severity: Severity) -> &'static str {
@@ -180,19 +156,19 @@ fn finding_line(export: &ReportExport<'_>, finding: &Finding, impact: String) ->
 pub(crate) fn stats_line(workload: &culprit_core::Workload, q: &culprit_core::QueryStat) -> String {
     let cost = workload.cost_of(q);
     // One run or two far apart: what they took, never an average that hides it (`QueryStat::few_runs`).
-    let share = culprit_core::format::percent(cost.share);
+    let share = culprit_model::format::percent(cost.share);
     match (q.few_runs_took(), cost.totals) {
         (None, None) => t!(
             "engine.export.stats.average",
             share = share,
             runs = cost.runs,
-            mean = culprit_core::format::duration(cost.mean_ms)
+            mean = culprit_model::format::duration(cost.mean_ms)
         ),
         (None, Some(totals)) => t!(
             "engine.export.stats.average_totals",
             share = share,
             runs = cost.runs,
-            mean = culprit_core::format::duration(cost.mean_ms),
+            mean = culprit_model::format::duration(cost.mean_ms),
             totals = totals
         ),
         (Some(took), None) => t!("engine.export.stats.took", share = share, runs = cost.runs, took = took),
@@ -207,8 +183,13 @@ pub(crate) fn exported_at() -> String {
 }
 
 fn server_line(export: &ReportExport<'_>) -> String {
-    let s = &export.published_report().snapshot;
-    t!("engine.export.server_line", product = &s.server.product, environment = environment_id(s.environment))
+    let snapshot = &export.report.snapshot;
+    let product = if export.options.redact {
+        crate::presentation::disclosure::sanitize_product_label(&snapshot.server.product, export.snapshot.engine())
+    } else {
+        snapshot.server.product.clone()
+    };
+    t!("engine.export.server_line", product = &product, environment = snapshot.environment.as_str())
 }
 
 #[cfg(test)]

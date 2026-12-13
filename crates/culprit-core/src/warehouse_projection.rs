@@ -1,13 +1,29 @@
 //! Built-in native projections for archive replay. This adapter cannot open a reader.
+
 use crate::{
-    IncidentReadReport, Plan, WarehouseWindowReport, WindowNativeClock, WindowSchemaCatalog,
+    IncidentReadReport, WarehouseWindowReport, WindowSchemaCatalog,
     telemetry::{CollectionDescription, SnapshotDataset, TelemetryCollection, TelemetryRecord},
 };
+use culprit_mssql::warehouse_replay::WarehouseDataset;
+use culprit_portable_roster::BuiltinPlan as Plan;
+use culprit_protocol::WindowNativeClock;
 use culprit_protocol::{OperationalWindowRead, WarehouseIncidentReplies, WarehouseProjection};
 
+mod archive;
 mod mssql;
 mod mysql;
-pub mod replay;
+mod operational;
+mod published;
+mod telemetry;
+
+pub type WarehouseIncidentTask<'a> =
+    culprit_evidence::reader_contract::WarehouseIncidentTask<'a, crate::IncidentReadReport>;
+pub type WarehouseResourcesTask<'a> =
+    culprit_evidence::reader_contract::WarehouseResourcesTask<'a, crate::telemetry::TelemetryCollection>;
+pub type WarehouseWindowTask<'a> =
+    culprit_evidence::reader_contract::WarehouseWindowTask<'a, crate::WarehouseWindowReport>;
+pub type WarehouseArtifactsTask<'a> =
+    culprit_evidence::reader_contract::WarehouseArtifactsTask<'a, culprit_portable_roster::BuiltinPlan>;
 
 pub struct BuiltinWarehouseReplies;
 

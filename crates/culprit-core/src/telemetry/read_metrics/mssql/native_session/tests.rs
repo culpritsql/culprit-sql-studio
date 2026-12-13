@@ -1,14 +1,15 @@
-use super::{
-    MssqlSessionReadInterval, MssqlSessionReadPoint, MssqlSessionReadWork, NativeReadOwnerBinding,
-    NativeReadSettlement, NativeReadWorkIssue, NativeReadWorkState, NativeSessionIntervalSummary,
-    NativeSessionReadSummary, NativeSessionReadWork, SessionReadSource,
-};
-use crate::telemetry::MssqlDataset;
+use super::{MssqlSessionReadWork, NativeSessionReadWork, SessionReadSource};
 use crate::telemetry::{
-    CollectionDescription, DefinitionPayload, REDACTION_VERSION, ReadQueryMetrics, ReadWorkMetrics, SnapshotDataset,
-    SourceObservation, StateSnapshotDescription, digest,
+    CollectionDescription, ReadWorkMetrics, SnapshotDataset, SourceObservation, StateSnapshotDescription,
 };
+use culprit_model::plan::{DefinitionPayload, REDACTION_VERSION, digest};
 use culprit_model::{NativeActivityIdentity, SourceContinuity, StateSourceCoverage};
+use culprit_mssql::resources::session_read::{
+    MssqlSessionReadInterval, MssqlSessionReadPoint, NativeReadOwnerBinding, NativeReadSettlement, NativeReadWorkIssue,
+    NativeReadWorkState, NativeSessionIntervalSummary, NativeSessionReadSummary,
+};
+use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_protocol::ReadQueryMetrics;
 use culprit_protocol::{CollectionTarget, SourcePartition};
 
 pub(super) fn work() -> NativeSessionReadWork {
@@ -296,7 +297,7 @@ fn known_foreign_member_or_same_scope_epoch_withholds_native_values_without_rewr
             }
             "engine" => {
                 let CollectionTarget::Database(database) = &mut original.target else { panic!() };
-                database.engine = crate::engine_ids::POSTGRES;
+                database.engine = culprit_portable_roster::engine_ids::POSTGRES;
             }
             _ => unreachable!(),
         }
@@ -401,7 +402,7 @@ fn session_role_is_checked_only_after_the_original_member_and_partition_match() 
     assert_eq!(interval.binding(Some(read), || contrary_role), NativeReadOwnerBinding::Contradictory);
     let mut foreign_target = source.target.clone();
     let CollectionTarget::Database(database) = &mut foreign_target else { unreachable!() };
-    database.engine = crate::engine_ids::POSTGRES;
+    database.engine = culprit_portable_roster::engine_ids::POSTGRES;
     let read = SessionReadSource { target: &foreign_target, partition: &source.partition };
     assert_eq!(
         interval.binding(Some(read), || panic!("a foreign source cannot establish the native request role")),

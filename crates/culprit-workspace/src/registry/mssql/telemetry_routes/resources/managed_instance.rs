@@ -1,7 +1,10 @@
 use super::*;
 use culprit_core::facts::{EngineFact, MssqlFact};
 use culprit_model::{NativeIdentity, SharedResourceIdentity, SharedResourceKind};
+use culprit_model::{coverage::SourceState, error::ErrorCode, error_detail::CollectionStop, time::SourceContinuity};
 use culprit_mssql::resources::managed_instance::{MssqlManagedInstanceResourceHistory, layout};
+use culprit_portable_roster::engine_ids;
+use culprit_protocol::{CollectionBudget, CollectionSubject, SourcePartition, SourceShutdown, TelemetryStream};
 use culprit_read::ReadBatch;
 
 fn mi_metadata(at: &str) -> NativeRow {
@@ -314,7 +317,7 @@ fn three_hour_managed_instance_window_is_rejected_by_installed_route() {
         until: "2020-01-01T09:00:00Z".into(),
     };
     let (driver, _) = StreamScript::default().provider("fixture.invalid", 1433).unwrap();
-    assert!(MssqlBinding(driver).telemetry_source(&request).is_err());
+    assert!(MssqlBinding(driver).telemetry_source(culprit_core::TelemetryRequest::Ordinary(&request)).is_err());
 }
 
 #[tokio::test]

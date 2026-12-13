@@ -1,13 +1,22 @@
 //! Controlled presentation cases through the canonical native-history interpreters, never native qualification.
-use culprit_core::evidence::test_support::CdcCase;
-use culprit_core::evidence::test_support::ChangeFeedCase;
-use culprit_core::evidence::test_support::cdc_evidence;
-use culprit_core::evidence::test_support::change_capture_multiple_errors;
-use culprit_core::evidence::test_support::change_feed_evidence;
-use culprit_core::{Result, telemetry::*};
+
+use culprit_mssql_portable::capture::MssqlChangeCaptureFamily;
+
+use culprit_workspace::fixture_admission;
+#[path = "../tests/common/capture_fixtures/mod.rs"]
+pub mod capture_fixtures;
+
+use crate::capture_fixtures::cdc::CdcCase;
+use crate::capture_fixtures::cdc::cdc_evidence;
+use crate::capture_fixtures::change_capture::multiple_errors as change_capture_multiple_errors;
+use crate::capture_fixtures::change_feed::ChangeFeedCase;
+use crate::capture_fixtures::change_feed::change_feed_evidence;
+use culprit_core::telemetry::*;
+use culprit_model::error::Result;
+use culprit_model::error_detail::DeliveryProblem;
 use std::{collections::BTreeMap, path::PathBuf};
 fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
-    culprit_core::i18n::scope("en", generate)
+    culprit_model::i18n::scope("en", generate)
 }
 fn generate() -> std::result::Result<(), Box<dyn std::error::Error>> {
     let mut cases = BTreeMap::new();
@@ -35,7 +44,7 @@ fn generate() -> std::result::Result<(), Box<dyn std::error::Error>> {
     {
         cases.insert(name, explain(family, change_capture_multiple_errors(family, 13))?);
     }
-    let reason = culprit_core::message!("view.change_capture.history.sharing_withheld");
+    let reason = culprit_model::message!("view.change_capture.history.sharing_withheld");
     cases.insert("withdrawn",serde_json::json!({"marker":RecordedOperationalRead::Unavailable {reason:reason.clone()},"report":culprit_mssql::operations::cdc::unavailable(&reason)}));
     let path = std::env::args_os()
         .nth(1)

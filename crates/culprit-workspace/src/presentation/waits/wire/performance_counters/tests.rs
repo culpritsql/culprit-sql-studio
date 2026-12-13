@@ -1,8 +1,11 @@
 use super::*;
-use culprit_core::{
-    MeasurementScope, Metric, PerformanceCounterAvailability, PerformanceCounterEntry, PerformanceCounterReport,
-    ResetMarker, SourceState, telemetry::*,
-};
+use crate::reports::fixtures::ReportFixture;
+use culprit_core::{PerformanceCounterReport, telemetry::*};
+use culprit_model::native_counters::{CounterNature, CounterUnit};
+use culprit_model::{MeasurementScope, Metric, coverage::SourceState, time::ResetMarker};
+use culprit_mssql::resources::performance::PerformanceCounterFamily;
+use culprit_mssql::resources::performance::report::{PerformanceCounterAvailability, PerformanceCounterEntry};
+use culprit_protocol::{NativeReadContext, ObservationReadContext, SourcePartition};
 
 fn saved_report() -> Report {
     let mut report: Report = serde_json::from_str(include_str!(concat!(
@@ -10,8 +13,8 @@ fn saved_report() -> Report {
         "/../../fixtures/mssql-demo.report.json"
     )))
     .unwrap();
-    report.set_performance_counters(vec![PerformanceCounterReport {
-        population: culprit_core::PerformanceCounterPopulation::SharedServer,
+    report.put_native_fixture(culprit_core::NativeDetail::PerformanceCounters(vec![PerformanceCounterReport {
+        population: culprit_mssql_portable::reports::performance::PerformanceCounterPopulation::SharedServer,
         native_database_id: None,
         database: None,
         context: None,
@@ -54,7 +57,7 @@ fn saved_report() -> Report {
                 explanation: "not pressure".into(),
             })
             .collect(),
-    }]);
+    }]));
     report
 }
 
@@ -74,10 +77,10 @@ fn compact_output_keeps_counts_and_exact_display_text_without_native_labels_or_r
     assert!(text.contains("9007199254740993 KiB"));
     assert!(!text.contains("private-native"));
     assert!(!text.contains("native_type"));
-    report.set_performance_counters(Vec::new());
+    report.put_native_fixture(culprit_core::NativeDetail::PerformanceCounters(Vec::new()));
     report.snapshot.record_unavailable_evidence(
         culprit_core::source_id::PERFORMANCE_COUNTERS,
-        culprit_core::message!("view.performance_counters.invalid"),
+        culprit_model::message!("view.performance_counters.invalid"),
     );
     let mut response = json!({});
     attach(&mut response, &report);
@@ -89,9 +92,9 @@ fn compact_output_keeps_counts_and_exact_display_text_without_native_labels_or_r
 fn saved_counter_collection_keeps_independent_qualifications_and_withdrawn_selected_scope() {
     let mut report = saved_report();
     let mut selected = report.sections.performance_counters().unwrap_or_default()[0].clone();
-    selected.population = culprit_core::PerformanceCounterPopulation::SelectedDatabase;
+    selected.population = culprit_mssql_portable::reports::performance::PerformanceCounterPopulation::SelectedDatabase;
     selected.source_state = Some(SourceState::Unavailable);
-    selected.summary = culprit_core::t!("view.performance_counters.sharing_withheld");
+    selected.summary = culprit_model::t!("view.performance_counters.sharing_withheld");
     selected.source_reason = Some(selected.summary.clone());
     selected.native_observations = None;
     selected.native_counter_rows = None;
@@ -101,7 +104,7 @@ fn saved_counter_collection_keeps_independent_qualifications_and_withdrawn_selec
     selected.entries.clear();
     let mut both = report.sections.performance_counters().unwrap_or_default().to_vec();
     both.push(selected);
-    report.set_performance_counters(both);
+    report.put_native_fixture(culprit_core::NativeDetail::PerformanceCounters(both));
     let mut response = json!({});
     attach(&mut response, &report);
     let populations = response["performance_counters"].as_array().unwrap();
@@ -120,15 +123,14 @@ fn saved_counter_collection_keeps_independent_qualifications_and_withdrawn_selec
 
 #[test]
 fn selected_report_read_bounds_survive_compact_projection_without_native_owner_proof() {
-    let mut report = saved_report();
-    let counters = &mut report.sections.performance_counters_mut().unwrap()[0];
-    counters.population = culprit_core::PerformanceCounterPopulation::SelectedDatabase;
+    let mut counters = saved_report().sections.performance_counters().unwrap()[0].clone();
+    counters.population = culprit_mssql_portable::reports::performance::PerformanceCounterPopulation::SelectedDatabase;
     counters.database = Some("original-database".into());
     counters.native_database_id = Some("7".into());
     counters.context = Some(ObservationReadContext::Native {
         context: Box::new(NativeReadContext {
-            target: culprit_core::DatabaseIdentity::server(
-                culprit_core::engine_ids::MSSQL,
+            target: culprit_model::identity::DatabaseIdentity::server(
+                culprit_portable_roster::engine_ids::MSSQL,
                 "original-database",
                 "private-native-host",
                 1433,
@@ -141,7 +143,7 @@ fn selected_report_read_bounds_survive_compact_projection_without_native_owner_p
             database_writable: Some(true),
         }),
     });
-    let value = value(counters);
+    let value = value(&counters);
     assert_eq!(value["population"], "selected-database");
     assert_eq!(value["database"], "original-database");
     assert_eq!(value["read_bounds"]["observed_from"], "2020-01-01T12:00:00Z");
@@ -151,8 +153,8 @@ fn selected_report_read_bounds_survive_compact_projection_without_native_owner_p
 
 #[test]
 fn compact_common_counters_include_the_canonical_fraction_without_raw_native_labels_or_receipts() {
-    use culprit_core::evidence::test_support::CommonPerformanceCounterCase as Case;
-    use culprit_core::evidence::test_support::common_performance_counter_evidence;
+    use crate::capture_fixtures::performance_counters::common::CommonPerformanceCounterCase as Case;
+    use crate::capture_fixtures::performance_counters::common::common_performance_counter_evidence;
     for case in Case::ALL {
         let (source, records) = common_performance_counter_evidence(case);
         let coverage = &source.observation.snapshot().unwrap().sources[0];
@@ -168,8 +170,8 @@ fn compact_common_counters_include_the_canonical_fraction_without_raw_native_lab
             coverage,
             &rows,
             true,
-            culprit_core::EngineAccess::admitted(
-                culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap(),
+            culprit_model::engine_access::EngineAccess::admitted(
+                culprit_portable_roster::builtin_roster().require(&culprit_portable_roster::engine_ids::MSSQL).unwrap(),
             ),
         )
         .unwrap();

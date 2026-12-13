@@ -1,6 +1,6 @@
-use super::{SessionMemoryContext, SessionMemoryObservation, SessionMemorySnapshot};
 use crate::telemetry::TelemetryRecord;
 use culprit_model::{NativeActivityIdentity, NativeIdentity, SharedResourceIdentity, SharedResourceKind};
+use culprit_mysql_knowledge::session_memory::{SessionMemoryContext, SessionMemoryObservation, SessionMemorySnapshot};
 
 const SOURCE: &str = crate::source_id::SESSION_MEMORY;
 const INSTANCE_UUID: &str = "b4571c74-3001-4000-8000-000000000001";
@@ -34,7 +34,7 @@ fn snapshot() -> SessionMemorySnapshot {
         observed_from: "2026-11-13T10:00:00.100000Z".into(),
         observed_until: "2026-11-13T10:00:00.900000Z".into(),
         resource: SharedResourceIdentity {
-            engine: crate::engine_ids::MYSQL,
+            engine: culprit_portable_roster::engine_ids::MYSQL,
             kind: SharedResourceKind::Instance,
             namespace: NativeIdentity::new("mysql-server").qualified("server_uuid", INSTANCE_UUID),
             native: NativeIdentity::new(INSTANCE_UUID),
@@ -51,7 +51,7 @@ fn exact_native_allocations_zero_and_unknown_survive_the_operational_wire_contra
         value.key().unwrap(),
         crate::facts::EngineFact::Mysql(crate::facts::MysqlFact::SessionMemory(Box::new(value.clone()))),
     );
-    assert_eq!(obs.scope, crate::MeasurementScope::Server);
+    assert_eq!(obs.scope, culprit_model::MeasurementScope::Server);
     let record = TelemetryRecord::Operational(obs);
     assert!(record.is_valid());
     let encoded = serde_json::to_string(&record).unwrap();
@@ -209,6 +209,6 @@ fn sharing_session_allocations_sanitizes_physical_identity_in_both_resource_and_
 fn mysql_session_memory_refuses_another_engines_instance() {
     let mut batch = snapshot();
     assert!(batch.is_valid());
-    batch.resource.engine = crate::engine_ids::POSTGRES;
+    batch.resource.engine = culprit_portable_roster::engine_ids::POSTGRES;
     assert!(!batch.is_valid());
 }

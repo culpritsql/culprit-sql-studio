@@ -1,11 +1,17 @@
-use culprit_core::{AuthKind, ConnectionSpec, Error, ExplainMode, Result, SnapshotOptions};
+use culprit_model::{
+    AuthKind,
+    error::{Error, Result},
+    interactive::ExplainMode,
+    snapshot_options::SnapshotOptions,
+};
+use culprit_protocol::connection::ConnectionSpec;
 use culprit_yugabyte_provider::{YugabyteProvider, native_test_support as native};
 
 use culprit_core::coverage::CoverageExt as _;
-use culprit_core::engine_ids;
 use culprit_pgwire::rows::tagged;
 use culprit_pgwire_host::{BorrowedRead, COLLECTOR};
 use culprit_pgwire_host::{INTERACTIVE, query_one};
+use culprit_portable_roster::engine_ids;
 
 #[async_trait::async_trait]
 pub(super) trait AcquireSnapshot {
@@ -30,12 +36,19 @@ impl AcquireSnapshot for YugabyteProvider {
 // serialize fixture mutations instead of adding production retries for an artificial cross-test race.
 static LIVE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
-fn unqualified_action_target() -> culprit_core::SessionActionTarget {
-    use culprit_core::telemetry::*;
-    culprit_core::SessionActionTarget {
+fn unqualified_action_target() -> culprit_protocol::SessionActionTarget {
+    use culprit_model::{ActivityKey, NativeActivityIdentity};
+    use culprit_protocol::{NativeReadContext, SourcePartition};
+    culprit_protocol::SessionActionTarget {
         context: NativeReadContext {
-            target: culprit_core::DatabaseIdentity::server(engine_ids::YUGABYTE, "shop", "invalid.example", 5433, None)
-                .into(),
+            target: culprit_model::identity::DatabaseIdentity::server(
+                engine_ids::YUGABYTE,
+                "shop",
+                "invalid.example",
+                5433,
+                None,
+            )
+            .into(),
             partition: SourcePartition::Target,
             observed_from: "2020-01-01T00:00:00Z".into(),
             observed_until: "2020-01-01T00:00:00Z".into(),
@@ -79,7 +92,7 @@ async fn live_partitioned_indexes_preserve_physical_catalog_and_cluster_usage() 
             .await
             .map_err(culprit_pgwire_host::map_error)?;
         let probe = native::read_probe(global.fixture_client()).await?;
-        let mut coverage = culprit_core::Coverage::default();
+        let mut coverage = culprit_model::coverage::Coverage::default();
         let mut indexes = snapshot.checked_pair()?.base().fields().indexes.clone();
         native::read_index_usage(&mut BorrowedRead::new(&global), &probe, &mut indexes, &mut coverage).await;
         for (index, reading) in snapshot.indexes.iter_mut().zip(indexes) {
@@ -97,7 +110,7 @@ async fn live_partitioned_indexes_preserve_physical_catalog_and_cluster_usage() 
     assert_eq!(indexes[0].table, "events_one");
     assert_eq!(indexes[0].partition_of.as_deref(), Some(format!("{schema}.events_id").as_str()));
     assert!(snapshot.indexes.iter().all(|i| i.docdb.is_some()));
-    assert!(snapshot.server.has(culprit_core::Capability::IndexUsage));
+    assert!(snapshot.server.has(culprit_model::Capability::IndexUsage));
     assert!(indexes[0].reads.is_some());
 }
 
@@ -120,7 +133,7 @@ async fn live_hypothetical_indexes_use_native_plans_without_persistent_indexes_o
             )
             .await
             .unwrap_err();
-        assert_eq!(missing.code, culprit_core::ErrorCode::Unsupported);
+        assert_eq!(missing.code, culprit_model::error::ErrorCode::Unsupported);
         assert!(missing.hint.as_deref().unwrap().contains("CREATE EXTENSION hypopg"));
         admin.batch_execute(&tagged(&format!("CREATE EXTENSION hypopg WITH SCHEMA {schema}"))).await.unwrap();
     }
@@ -136,7 +149,7 @@ async fn live_hypothetical_indexes_use_native_plans_without_persistent_indexes_o
         let sql_error = provider
             .explain_hypothetical("SELECT missing_column FROM public.orders", std::slice::from_ref(&index))
             .await;
-        let unmodified = provider.explain(sql, culprit_core::ExplainMode::Estimated).await?;
+        let unmodified = provider.explain(sql, culprit_model::interactive::ExplainMode::Estimated).await?;
         let persistent =
             query_one(&admin, "SELECT to_regclass('public.culprit_virtual_customer') IS NOT NULL AS found")
                 .await?
@@ -152,7 +165,7 @@ async fn live_hypothetical_indexes_use_native_plans_without_persistent_indexes_o
     let (plan, parameterized, invalid, multiple, sql_error, unmodified, persistent) = observed.unwrap();
     assert_eq!(plan.engine, engine_ids::YUGABYTE);
     assert_eq!(parameterized.engine, engine_ids::YUGABYTE);
-    assert_eq!(parameterized.kind, culprit_core::PlanKind::Generic);
+    assert_eq!(parameterized.kind, culprit_model::plan::PlanKind::Generic);
     assert!(plan.props.get("VirtualIndexes").is_some_and(|names| names.contains("hypo") || names.contains("lsm")));
     assert!(plan.nodes().iter().any(|n| n.index.as_deref().is_some_and(|i| i.contains("lsm"))));
     assert!(
@@ -350,8 +363,8 @@ async fn live_node_resources_are_shared_native_samples_with_their_own_admin_perm
     assert!(memory.tracked_bytes.is_some_and(|n| n >= 0.0));
     assert!(memory.hard_limit.is_some() && memory.soft_limit.is_some());
     assert!(
-        culprit_core::format::epoch_seconds(&resources.observed_until)
-            >= culprit_core::format::epoch_seconds(&resources.observed_from)
+        culprit_model::format::epoch_seconds(&resources.observed_until)
+            >= culprit_model::format::epoch_seconds(&resources.observed_from)
     );
     assert!(resources.notes.iter().any(|n| n.text().contains("container")));
     let pid =
@@ -390,7 +403,7 @@ async fn live_node_resources_are_shared_native_samples_with_their_own_admin_perm
     let (denied, monitor_denied, permitted, revoked) = access.unwrap();
     for result in [denied, monitor_denied, revoked] {
         let error = result.unwrap_err();
-        assert_eq!(error.code, culprit_core::ErrorCode::PermissionDenied);
+        assert_eq!(error.code, culprit_model::error::ErrorCode::PermissionDenied);
         assert!(error.hint.unwrap().contains("pg_read_all_stats alone does not grant access"));
     }
     assert!(permitted.unwrap().nodes.iter().any(|n| n.available));
@@ -408,7 +421,7 @@ async fn live_terminations_preserve_visibility_period_nodes_and_omit_raw_sql() {
     // Aliases do not change the native fingerprint; PGSS can retain the first alias seen for the same shape.
     let query_id=query_one(session.fixture_client(),"SELECT queryid::text AS id FROM pg_stat_statements WHERE query LIKE 'SELECT count(*) FROM (SELECT generate_series%' AND userid=(SELECT oid FROM pg_roles WHERE rolname=current_user) LIMIT 1").await.unwrap().unwrap().string("id");
     let began = native::read_probe(session.fixture_client()).await.unwrap();
-    let began = culprit_core::format::epoch_seconds(&began.now).unwrap();
+    let began = culprit_model::format::epoch_seconds(&began.now).unwrap();
     let mut foreign_spec = local_spec();
     foreign_spec.database = Some("yugabyte".into());
     let foreign = YugabyteProvider::new(&foreign_spec)
@@ -425,7 +438,7 @@ async fn live_terminations_preserve_visibility_period_nodes_and_omit_raw_sql() {
         assert_eq!(error.as_db_error().unwrap().code().code(), "53400");
     }
     // The collector's shared buffer refresh is asynchronous; wait for these owned records, not a fixed long delay.
-    let options = SnapshotOptions { window_minutes: 60, ..Default::default() };
+    let options = SnapshotOptions::default().with_window_minutes(60).unwrap();
     let mut observed = None;
     for _ in 0..50 {
         let p = native::read_probe(session.fixture_client()).await.unwrap();
@@ -433,8 +446,8 @@ async fn live_terminations_preserve_visibility_period_nodes_and_omit_raw_sql() {
         if h.events
             .iter()
             .filter(|e| {
-                e.reason == culprit_core::TerminationReason::TempFileLimit
-                    && culprit_core::format::epoch_seconds(&e.ended_at).unwrap() >= began
+                e.reason == culprit_yugabyte_portable::reports::TerminationReason::TempFileLimit
+                    && culprit_model::format::epoch_seconds(&e.ended_at).unwrap() >= began
             })
             .count()
             >= 2
@@ -451,7 +464,7 @@ async fn live_terminations_preserve_visibility_period_nodes_and_omit_raw_sql() {
             .events
             .iter()
             .filter(|e| e.query_id.as_deref() == Some(query_id.as_str())
-                && culprit_core::format::epoch_seconds(&e.ended_at).unwrap() >= began)
+                && culprit_model::format::epoch_seconds(&e.ended_at).unwrap() >= began)
             .count()
             >= 2
     );
@@ -472,7 +485,7 @@ async fn live_terminations_preserve_visibility_period_nodes_and_omit_raw_sql() {
     global_probe.now = probe.now.clone();
     let global = native::read_terminations(&session, &global_probe, &options, 1000).await.unwrap();
     assert_eq!(global.events, local.events);
-    assert_eq!(global.scope, culprit_core::CounterScope::Cluster);
+    assert_eq!(global.scope, culprit_model::workload::CounterScope::Cluster);
     assert!(!global.partial);
     let pid = query_one(session.fixture_client(), "SELECT pg_backend_pid()::text AS pid")
         .await
@@ -530,16 +543,16 @@ async fn live_terminations_preserve_visibility_period_nodes_and_omit_raw_sql() {
     session.fixture_client().batch_execute(&tagged(&format!("DROP ROLE {role}"))).await.unwrap();
     let (before, retained, monitored, widened, narrowed) = own.unwrap();
     assert!(before.events.is_empty(), "foreign roles' records entered a new login's native visibility");
-    assert_eq!(before.scope, culprit_core::CounterScope::Node);
+    assert_eq!(before.scope, culprit_model::workload::CounterScope::Node);
     assert!(before.notes.iter().any(|n| n.text().contains("Global termination reads require")));
     assert_eq!(retained.unwrap().events.len(), 1);
     assert!(
         monitored.events.len() > local.events.len(),
         "an effective monitoring grant should include other logins' records and the new own record"
     );
-    assert_eq!(monitored.scope, culprit_core::CounterScope::Cluster);
-    assert_eq!(widened.unwrap_err().code, culprit_core::ErrorCode::PermissionDenied);
-    assert_eq!(narrowed.unwrap_err().code, culprit_core::ErrorCode::PermissionDenied);
+    assert_eq!(monitored.scope, culprit_model::workload::CounterScope::Cluster);
+    assert_eq!(widened.unwrap_err().code, culprit_model::error::ErrorCode::PermissionDenied);
+    assert_eq!(narrowed.unwrap_err().code, culprit_model::error::ErrorCode::PermissionDenied);
 }
 
 #[tokio::test]
@@ -551,7 +564,10 @@ async fn invalid_retained_plan_identifiers_are_rejected_before_connecting() {
     })
     .unwrap();
     for (query, plan) in [("1; SELECT 1", "2"), ("1", ""), ("1", "9223372036854775808")] {
-        assert_eq!(provider.stored_plan(query, plan).await.unwrap_err().code, culprit_core::ErrorCode::InvalidInput);
+        assert_eq!(
+            provider.stored_plan(query, plan).await.unwrap_err().code,
+            culprit_model::error::ErrorCode::InvalidInput
+        );
     }
 }
 
@@ -579,14 +595,14 @@ async fn live_qpm_history_retains_independent_periods_and_redacted_plans() {
     let q = snapshot.queries().iter().find(|q| q.text.contains("native_plan_history_test")).unwrap();
     assert!(q.plans.len() >= 2, "two engine-selected plans should be retained: {:?}", snapshot.notes);
     let history = q.plan_history.as_ref().unwrap();
-    assert_eq!(history.kind, culprit_core::PlanHistoryKind::Cache);
+    assert_eq!(history.kind, culprit_model::workload::PlanHistoryKind::Cache);
     assert!(history.captured_plan.is_none() && q.plan.is_none(), "plans=0 retains metadata without fetching bodies");
     assert!(q.workload_plans().is_empty());
     assert!(q.plans.iter().all(|p| p.executions > 0.0 && p.first_seen.is_some() && p.last_seen.is_some()));
     for variant in &q.plans {
         let plan = provider.stored_plan(&q.id, &variant.id).await.unwrap().unwrap();
         assert_eq!(plan.engine, engine_ids::YUGABYTE);
-        assert_eq!(plan.kind, culprit_core::PlanKind::Estimated);
+        assert_eq!(plan.kind, culprit_model::plan::PlanKind::Estimated);
         assert!(plan.facts().constants_redacted);
         assert!(plan.nodes().iter().all(|n| n.act_rows.is_none() && n.act_time_ms.is_none()));
     }
@@ -604,8 +620,8 @@ async fn live_qpm_history_retains_independent_periods_and_redacted_plans() {
     admin.batch_execute(&tagged(&format!("ALTER ROLE {role} INHERIT"))).await.unwrap();
     let visible = limited.stored_plan(&q.id, &q.plans[0].id).await;
     admin.batch_execute(&tagged(&format!("DROP ROLE {role}"))).await.unwrap();
-    assert_eq!(hidden.unwrap_err().code, culprit_core::ErrorCode::PermissionDenied);
-    assert_eq!(unprivileged_member.unwrap_err().code, culprit_core::ErrorCode::PermissionDenied);
+    assert_eq!(hidden.unwrap_err().code, culprit_model::error::ErrorCode::PermissionDenied);
+    assert_eq!(unprivileged_member.unwrap_err().code, culprit_model::error::ErrorCode::PermissionDenied);
     assert!(
         visible.unwrap().unwrap().facts().constants_redacted,
         "the monitoring grant permits safe cache reads without superuser"
@@ -645,7 +661,7 @@ async fn live_qpm_history_retains_independent_periods_and_redacted_plans() {
     .await
     .unwrap();
     workload.queries.retain(|entry| entry.id == q.id);
-    let mut coverage = culprit_core::Coverage::default();
+    let mut coverage = culprit_model::coverage::Coverage::default();
     native::capture_plans(&provider, &mut BorrowedRead::new(&session), &probe, &mut workload, 1, &mut coverage).await;
     let captured = workload.queries[0].plan_history.as_ref().unwrap();
     assert!(captured.captured_plan.is_some(), "a retained body should be captured alongside the current estimate");
@@ -667,7 +683,7 @@ fn local_spec() -> ConnectionSpec {
         port: Some(std::env::var("CULPRIT_YSQL_TEST_PORT").expect("set CULPRIT_YSQL_TEST_PORT").parse().unwrap()),
         user: Some("yugabyte".into()),
         database: Some("culprit_yugabyte".into()),
-        environment: culprit_core::Environment::Local,
+        environment: culprit_model::Environment::Local,
         ..Default::default()
     };
     spec.options.insert("sslmode".into(), "disable".into());
@@ -683,7 +699,7 @@ async fn live_ash_history_has_its_own_weights_period_bounds_and_role_scope() {
     // Disposable application stimulus: a long enough query to cross several native sampling ticks.
     session.fixture_client().simple_query("SELECT pg_sleep(2.2),891 AS native_ash_history_test").await.unwrap();
     let probe = native::read_probe(session.fixture_client()).await.unwrap();
-    let options = SnapshotOptions { window_minutes: 60, ..Default::default() };
+    let options = SnapshotOptions::default().with_window_minutes(60).unwrap();
     let local = native::read_activity_history(&session, &probe, &options, 10_000).await.unwrap();
     assert!(local.period.observations >= 2.0 && local.period.weighted_observations >= local.period.observations);
     let query = query_one(
@@ -702,7 +718,7 @@ async fn live_ash_history_has_its_own_weights_period_bounds_and_role_scope() {
             && e.query_id.as_deref() == Some(query.as_str()))
     );
     assert!(local.events.iter().all(|e| e.observations > 0.0 && e.weighted_observations > 0.0));
-    assert_eq!(local.period.scope, culprit_core::CounterScope::Node);
+    assert_eq!(local.period.scope, culprit_model::workload::CounterScope::Node);
     assert!(local.events.iter().all(|e| e.node == probe.node));
     assert!(!local.period.partial);
     let short = native::read_activity_history(&session, &probe, &options, 1).await.unwrap();
@@ -711,7 +727,7 @@ async fn live_ash_history_has_its_own_weights_period_bounds_and_role_scope() {
     let mut global_probe = native::read_probe(session.fixture_client()).await.unwrap();
     global_probe.now = probe.now.clone(); // Compare the same closed range, despite work since the first read.
     let global = native::read_activity_history(&session, &global_probe, &options, 10_000).await.unwrap();
-    assert_eq!(global.period.scope, culprit_core::CounterScope::Cluster);
+    assert_eq!(global.period.scope, culprit_model::workload::CounterScope::Cluster);
     assert!(global.events.iter().all(|e| e.node == probe.node));
     assert_eq!(global.period.observations, local.period.observations, "one-node views retain the same observations");
     assert_eq!(global.period.weighted_observations, local.period.weighted_observations);
@@ -731,7 +747,7 @@ async fn live_ash_history_has_its_own_weights_period_bounds_and_role_scope() {
         own.fixture_client().simple_query("SELECT pg_sleep(2.2) /* native_ash_role_test */").await.map_err(culprit_pgwire_host::map_error)?;
         let p=native::read_probe(own.fixture_client()).await?;
         let history=native::read_activity_history(&own,&p,&options,10_000).await?;
-        let id=p.statement_role.ok_or_else(||culprit_core::Error::invalid("The test role unexpectedly has full statistics access"))?;
+        let id=p.statement_role.ok_or_else(||culprit_model::error::Error::invalid("The test role unexpectedly has full statistics access"))?;
         let expected=query_one(own.fixture_client(),&format!(
             "SELECT count(*)::text AS n FROM pg_catalog.yb_active_session_history
             WHERE ysql_dbid={} AND ysql_userid={id} AND sample_time>='{}'::timestamptz AND sample_time<'{}'::timestamptz",
@@ -739,20 +755,20 @@ async fn live_ash_history_has_its_own_weights_period_bounds_and_role_scope() {
         )).await?.unwrap().string("n").parse::<f64>().unwrap();
         session.fixture_client().batch_execute(&tagged(&format!("GRANT pg_read_all_stats TO {role}"))).await.map_err(culprit_pgwire_host::map_error)?;
         let stale=native::read_probe(own.fixture_client()).await?;
-        if stale.statement_role.is_some(){return Err(culprit_core::Error::invalid("The test monitoring grant did not apply"));}
+        if stale.statement_role.is_some(){return Err(culprit_model::error::Error::invalid("The test monitoring grant did not apply"));}
         session.fixture_client().batch_execute(&tagged(&format!("REVOKE pg_read_all_stats FROM {role}"))).await.map_err(culprit_pgwire_host::map_error)?;
         let denied_activity=native::read_activity_history(&own,&stale,&options,10_000).await;
         // A stale probe must not enter QPM's native foreign-role redaction path, which crashes this release.
         let denied_cache=native::read_stored_plan(&mut BorrowedRead::new(&own),&stale,"1","1").await;
-        Ok::<_,culprit_core::Error>((history,expected,id,denied_activity,denied_cache))
+        Ok::<_,culprit_model::error::Error>((history,expected,id,denied_activity,denied_cache))
     }.await;
     session.fixture_client().batch_execute(&tagged(&format!("DROP ROLE {role}"))).await.unwrap();
     let (history, expected, id, denied_activity, denied_cache) = own.unwrap();
     assert!(history.period.source.text().ends_with(&format!("role {id} only")));
     assert!(history.period.observations >= 2.0);
     assert_eq!(history.period.observations, expected, "other roles' observations must not enter this history");
-    assert_eq!(denied_activity.unwrap_err().code, culprit_core::ErrorCode::PermissionDenied);
-    assert_eq!(denied_cache.unwrap_err().code, culprit_core::ErrorCode::PermissionDenied);
+    assert_eq!(denied_activity.unwrap_err().code, culprit_model::error::ErrorCode::PermissionDenied);
+    assert_eq!(denied_cache.unwrap_err().code, culprit_model::error::ErrorCode::PermissionDenied);
 }
 
 // What the provider says when it refuses before connecting, word for word.
@@ -781,7 +797,7 @@ async fn refusals_before_connecting_in_english() {
         local.preview("DELETE FROM orders", 10).await.unwrap_err().message,
         "This YSQL preview is not proven read-only"
     );
-    spec.environment = culprit_core::Environment::Production;
+    spec.environment = culprit_model::Environment::Production;
     let production = YugabyteProvider::new(&spec).unwrap();
     assert_eq!(
         production.explain("UPDATE orders SET total=0", ExplainMode::Analyze).await.unwrap_err().message,
@@ -789,7 +805,7 @@ async fn refusals_before_connecting_in_english() {
     );
     assert_eq!(
         production
-            .interrupt_session(&unqualified_action_target(), culprit_core::SessionAction::Cancel)
+            .interrupt_session(&unqualified_action_target(), culprit_model::SessionAction::Cancel)
             .await
             .unwrap_err()
             .message,
@@ -802,14 +818,14 @@ async fn production_measurements_reject_native_mutations_before_connecting() {
     let provider = YugabyteProvider::new(&ConnectionSpec {
         engine: Some(engine_ids::YUGABYTE),
         host: "invalid.example".into(),
-        environment: culprit_core::Environment::Production,
+        environment: culprit_model::Environment::Production,
         ..Default::default()
     })
     .unwrap();
     for statement in ["SELECT yb_create_global_view('public','pg_settings')", "UPDATE orders SET total=0"] {
         assert_eq!(
             provider.explain(statement, ExplainMode::Analyze).await.unwrap_err().code,
-            culprit_core::ErrorCode::PermissionDenied
+            culprit_model::error::ErrorCode::PermissionDenied
         );
     }
 }
@@ -835,19 +851,19 @@ async fn live_native_catalog_workload_sessions_and_stale_identity_guards() {
         .iter()
         .find(|source| source.source == culprit_core::source_id::SHARED_RESOURCE_DETAILS)
         .unwrap();
-    assert_eq!(unsupported.state, culprit_core::SourceState::Unavailable);
-    assert!(unsupported.reason.as_ref().and_then(culprit_core::LocalizedText::source).is_some());
+    assert_eq!(unsupported.state, culprit_model::coverage::SourceState::Unavailable);
+    assert!(unsupported.reason.as_ref().and_then(culprit_model::LocalizedText::source).is_some());
     let unsupported = snapshot
         .sources
         .iter()
         .find(|source| source.source == culprit_core::source_id::CURRENT_REQUEST_MEMORY)
         .unwrap();
-    assert_eq!(unsupported.state, culprit_core::SourceState::Unavailable);
-    assert!(unsupported.reason.as_ref().and_then(culprit_core::LocalizedText::source).is_some());
+    assert_eq!(unsupported.state, culprit_model::coverage::SourceState::Unavailable);
+    assert!(unsupported.reason.as_ref().and_then(culprit_model::LocalizedText::source).is_some());
     assert!(snapshot.pressure.as_ref().is_none_or(|pressure| pressure.native.resource_counters.is_none()));
     assert_eq!(snapshot.identity.as_ref().unwrap().engine, engine_ids::YUGABYTE);
     assert!(matches!(snapshot.workload_measurement().unwrap().database.location,
-        culprit_core::DatabaseLocation::Server { port, .. } if port == provider.fixture_connector().port));
+        culprit_model::identity::DatabaseLocation::Server { port, .. } if port == provider.fixture_connector().port));
     let orders = snapshot.tables.iter().find(|t| t.name == "orders").unwrap();
     assert_eq!(orders.rows, Some(20_000.0));
     assert!(orders.data_bytes.is_some_and(|n| n > 0.0));
@@ -857,8 +873,8 @@ async fn live_native_catalog_workload_sessions_and_stale_identity_guards() {
     assert_eq!(index.docdb.as_ref().unwrap().hash_columns, vec!["created_at"]);
     assert!(index.size_bytes.is_some_and(|n| n > 0.0));
     let workload = snapshot.workload.as_ref().unwrap();
-    assert!(snapshot.server.has(culprit_core::Capability::StatementStats));
-    assert!(!snapshot.server.has(culprit_core::Capability::IndexUsage));
+    assert!(snapshot.server.has(culprit_model::Capability::StatementStats));
+    assert!(!snapshot.server.has(culprit_model::Capability::IndexUsage));
     assert!(workload.counter_set.as_ref().unwrap().epochs_known());
     assert!(workload.queries.iter().any(|q| q.plan.as_ref().is_some_and(|p| p.engine == engine_ids::YUGABYTE)));
     assert!(
@@ -874,12 +890,12 @@ async fn live_native_catalog_workload_sessions_and_stale_identity_guards() {
     let probe = native::read_probe(global.fixture_client()).await.unwrap();
     let mut context = snapshot.clone();
     context.sources.retain(|source| source.source != culprit_core::source_id::DOCDB_INDEX_USAGE);
-    let mut coverage = culprit_core::Coverage::default();
+    let mut coverage = culprit_model::coverage::Coverage::default();
     let mut indexes = context.checked_pair().unwrap().base().fields().indexes.clone();
     native::read_index_usage(&mut BorrowedRead::new(&global), &probe, &mut indexes, &mut coverage).await;
     coverage.append_to(&mut context);
-    assert!(context.server.has(culprit_core::Capability::IndexUsage));
-    assert!(context.server.missing.iter().all(|missing| missing.capability != culprit_core::Capability::IndexUsage));
+    assert!(context.server.has(culprit_model::Capability::IndexUsage));
+    assert!(context.server.missing.iter().all(|missing| missing.capability != culprit_model::Capability::IndexUsage));
     assert!(indexes.iter().all(|index| index.reads.is_some() && index.counters_since.is_none()));
 
     let client = provider.fixture_connector().connect_unsettled_for_test(INTERACTIVE).await.unwrap();
@@ -889,7 +905,7 @@ async fn live_native_catalog_workload_sessions_and_stale_identity_guards() {
     assert!(truncated);
     let oversized = format!(
         "SELECT CASE WHEN n=1 THEN repeat('x',{}) ELSE 'small' END FROM generate_series(1,2) n",
-        culprit_core::limits::MAX_RESULT_BYTES + 1
+        culprit_model::limits::MAX_RESULT_BYTES + 1
     );
     let (bounded, truncated) = culprit_pgwire_host::query_bounded(&client, &oversized, 10).await.unwrap();
     assert!(bounded.is_empty() && truncated, "a small row after a rejected large row must not break prefix retention");
@@ -909,11 +925,11 @@ async fn live_native_catalog_workload_sessions_and_stale_identity_guards() {
     let original = observed.action_target.as_ref().expect("qualified original native session");
     let mut stale = original.clone();
     stale.activity.session.generation = "2000-01-01T00:00:00.000000Z".into();
-    assert!(provider.interrupt_session(&stale, culprit_core::SessionAction::Terminate).await.is_err());
+    assert!(provider.interrupt_session(&stale, culprit_model::SessionAction::Terminate).await.is_err());
     stale.activity.session.id = format!("00000000000000000000000000000000/{own}");
-    assert!(provider.interrupt_session(&stale, culprit_core::SessionAction::Terminate).await.is_err());
+    assert!(provider.interrupt_session(&stale, culprit_model::SessionAction::Terminate).await.is_err());
     client.batch_execute(&tagged("SET application_name='culprit'")).await.unwrap();
-    assert!(provider.interrupt_session(original, culprit_core::SessionAction::Terminate).await.is_err());
+    assert!(provider.interrupt_session(original, culprit_model::SessionAction::Terminate).await.is_err());
     assert!(query_one(&client, "SELECT 1 AS monitor_still_alive").await.unwrap().is_some());
     client.batch_execute(&tagged("SET application_name='culprit_native_session_test'")).await.unwrap();
     assert!(query_one(&client, "SELECT 1 AS still_alive").await.unwrap().is_some());
@@ -934,10 +950,9 @@ async fn live_native_catalog_workload_sessions_and_stale_identity_guards() {
         provider.query_progress(&running.id, true).await.map(culprit_core::facts::yugabyte::bind_progress).unwrap();
     assert!(progress.running == Some(true) && progress.elapsed_ms.is_some());
     assert!(
-        progress
-            .plan
-            .as_ref()
-            .is_some_and(|plan| plan.engine == engine_ids::YUGABYTE && plan.kind != culprit_core::PlanKind::Actual)
+        progress.plan.as_ref().is_some_and(
+            |plan| plan.engine == engine_ids::YUGABYTE && plan.kind != culprit_model::plan::PlanKind::Actual
+        )
     );
     assert!(progress.nodes.is_empty() && progress.percent.is_none());
     let sample = provider.wait_sample(1).await.unwrap();
@@ -947,20 +962,20 @@ async fn live_native_catalog_workload_sessions_and_stale_identity_guards() {
         provider
             .interrupt_session(
                 running.action_target.as_ref().expect("qualified original request"),
-                culprit_core::SessionAction::Cancel
+                culprit_model::SessionAction::Cancel
             )
             .await
             .unwrap(),
-        culprit_core::SessionActionOutcome::SignalSent
+        culprit_protocol::SessionActionOutcome::SignalSent
     );
     assert!(sleeper.await.unwrap().is_err(), "only this test's verified sleeping backend is canceled");
     let mut production = local_spec();
-    production.environment = culprit_core::Environment::Production;
+    production.environment = culprit_model::Environment::Production;
     let production = YugabyteProvider::new(&production).unwrap();
     assert!(production.live().await.unwrap().session_actions.is_empty());
     assert_eq!(
-        production.interrupt_session(original, culprit_core::SessionAction::Cancel).await.unwrap_err().code,
-        culprit_core::ErrorCode::PermissionDenied
+        production.interrupt_session(original, culprit_model::SessionAction::Cancel).await.unwrap_err().code,
+        culprit_model::error::ErrorCode::PermissionDenied
     );
 }
 
@@ -999,7 +1014,7 @@ async fn live_limited_login_aggregates_its_own_visible_role_without_hidden_query
     }
     let snapshot = observed.unwrap();
     assert!(snapshot.sources.iter().any(|source| source.source == culprit_core::source_id::DOCDB_PLAN_HISTORY
-        && source.state == culprit_core::SourceState::Unavailable));
+        && source.state == culprit_model::coverage::SourceState::Unavailable));
     let workload = snapshot.workload.unwrap();
     assert!(workload.source.contains("role ") && workload.source.ends_with(" only"));
     assert!(!workload.queries.is_empty());
@@ -1144,14 +1159,19 @@ async fn live_deferred_checks_and_foreign_keys_are_collected_until_validation() 
     assert!(invalid_rows, "NOT VALID must not be treated as proof that existing rows satisfy the constraint");
     let constraints: Vec<_> = before.constraints.iter().filter(|c| c.schema == schema).collect();
     assert_eq!(constraints.len(), 2);
-    assert!(constraints.iter().any(|c| c.kind == culprit_core::ConstraintKind::Check && c.name == "Positive amount"));
-    assert!(constraints.iter().any(|c| c.kind == culprit_core::ConstraintKind::ForeignKey && c.name == "Parent FK"));
-    assert!(constraints.iter().all(|c| !c.disabled && !c.inheritance_child));
     assert!(
-        before.sources.iter().any(
-            |s| s.source == culprit_core::source_id::CONSTRAINTS && s.state == culprit_core::SourceState::Collected
-        )
+        constraints
+            .iter()
+            .any(|c| c.kind == culprit_model::catalog::ConstraintKind::Check && c.name == "Positive amount")
     );
+    assert!(
+        constraints
+            .iter()
+            .any(|c| c.kind == culprit_model::catalog::ConstraintKind::ForeignKey && c.name == "Parent FK")
+    );
+    assert!(constraints.iter().all(|c| !c.disabled && !c.inheritance_child));
+    assert!(before.sources.iter().any(|s| s.source == culprit_core::source_id::CONSTRAINTS
+        && s.state == culprit_model::coverage::SourceState::Collected));
     assert!(
         !after.constraints.iter().any(|c| c.schema == schema),
         "validated constraints must disappear on the next scan"

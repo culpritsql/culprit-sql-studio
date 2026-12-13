@@ -1,8 +1,16 @@
 use super::fixture::Fixture;
-use culprit_core::evidence::test_support::completed_spill_evidence_cases;
-use culprit_core::{CompletedSpillState, CompletedSpillStatementBinding, SourceState, telemetry::*};
+use crate::capture_fixtures::completed_spills::completed_spill_evidence_cases;
+use culprit_core::telemetry::*;
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_evidence::analytical::evidence::RecoveryPayloadBudget;
+use culprit_model::coverage::SourceState;
+use culprit_model::{
+    plan::{DefinitionPayload, PayloadUnavailable, digest},
+    workload::StatementOrigin,
+};
+use culprit_mssql::plan_cache::runtime::CachedRuntimeMetric;
+use culprit_mssql_portable::reports::statements::{CompletedSpillState, CompletedSpillStatementBinding};
+use culprit_protocol::TelemetryStream;
 use culprit_workspace::collected_resources;
 
 const RUNTIME: &[EvidenceFamily] = &[EvidenceFamily::OperationalSamples];

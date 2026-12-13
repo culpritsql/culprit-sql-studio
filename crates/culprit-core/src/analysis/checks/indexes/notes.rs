@@ -3,8 +3,8 @@
 //! `Summary::foreign_key_indexes`).
 
 use crate::SnapshotDraft as Snapshot;
-use crate::{ForeignKeyIndex, IndexNote};
 use culprit_checks::indexes::notes::{self as portable, IndexNoteContext, IndexNoteRow};
+use culprit_model::finding::{ForeignKeyIndex, IndexNote};
 #[cfg(test)]
 use culprit_model::{IndexState, t};
 
@@ -17,7 +17,11 @@ use super::{
 use super::{IndexStat, Severity};
 
 /// The notes for every index the scan read, in catalog order.
-pub(crate) fn index_notes(snapshot: &Snapshot, findings: &[Finding], engine: crate::EngineAccess) -> Vec<IndexNote> {
+pub(crate) fn index_notes(
+    snapshot: &Snapshot,
+    findings: &[Finding],
+    engine: culprit_model::engine_access::EngineAccess,
+) -> Vec<IndexNote> {
     let unused = super::unused_index::unused_indexes_in(snapshot, engine);
     let covered = redundant_indexes_in(snapshot, engine);
     let since = crate::analysis::support::since_phrase_in(snapshot, engine);
@@ -67,7 +71,7 @@ pub(crate) fn index_notes(snapshot: &Snapshot, findings: &[Finding], engine: cra
 }
 
 /// The period the index usage counters cover, as the notes say it; empty when the scan read no index usage.
-pub(crate) fn index_counting(snapshot: &Snapshot, engine: crate::EngineAccess) -> String {
+pub(crate) fn index_counting(snapshot: &Snapshot, engine: culprit_model::engine_access::EngineAccess) -> String {
     portable::index_counting(snapshot.indexes.iter().any(|i| i.reads.is_some() || i.writes.is_some()), || {
         crate::analysis::support::since_phrase_in(snapshot, engine)
     })
@@ -75,7 +79,10 @@ pub(crate) fn index_counting(snapshot: &Snapshot, engine: crate::EngineAccess) -
 
 /// Whether an index can serve each foreign key, as the unindexed-foreign-key check decides it; unknown where the
 /// catalog of the key's table can't establish absence.
-pub(crate) fn foreign_key_indexes(snapshot: &Snapshot, engine: crate::EngineAccess) -> Vec<ForeignKeyIndex> {
+pub(crate) fn foreign_key_indexes(
+    snapshot: &Snapshot,
+    engine: culprit_model::engine_access::EngineAccess,
+) -> Vec<ForeignKeyIndex> {
     portable::foreign_key_indexes(
         &snapshot.foreign_keys,
         |fk| fk_is_indexed(snapshot, fk),
@@ -88,9 +95,9 @@ mod tests {
     use super::{IndexStat, IndexState, Severity, foreign_key_indexes, index_notes, t};
     use crate::SnapshotDraft as Snapshot;
 
-    fn access(snapshot: &Snapshot) -> crate::EngineAccess {
+    fn access(snapshot: &Snapshot) -> culprit_model::engine_access::EngineAccess {
         let engine = culprit_portable_roster::builtin_roster().resolve(&snapshot.server.engine).unwrap();
-        crate::EngineAccess::admitted(engine)
+        culprit_model::engine_access::EngineAccess::admitted(engine)
     }
 
     /// The SQL Server demo with its indexes and keys cleared, and counters started `days` before the scan.
@@ -192,7 +199,7 @@ mod tests {
                 let engine_id = s.server.engine.clone();
                 let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
                 let owner = roster.require(&engine_id).unwrap();
-                crate::EngineAccess::admitted(owner)
+                culprit_model::engine_access::EngineAccess::admitted(owner)
             })
             .into_iter()
             .find(|n| n.index == name)
@@ -209,7 +216,7 @@ mod tests {
     #[test]
     fn an_index_a_foreign_key_relies_on_says_so_and_innodb_requires_it() {
         let mut s = snapshot(10);
-        s.foreign_keys = vec![crate::ForeignKey {
+        s.foreign_keys = vec![culprit_model::catalog::ForeignKey {
             name: "fk_orders_customer".into(),
             schema: "shop".into(),
             table: "orders".into(),
@@ -241,13 +248,13 @@ mod tests {
             "it also backs foreign key fk_orders_customer, so deletes and updates of customers rows rely on it"
         ));
 
-        s.server.engine = crate::engine_ids::MYSQL;
+        s.server.engine = culprit_portable_roster::engine_ids::MYSQL;
         assert!(
             index_notes(&s, &[], {
                 let engine_id = s.server.engine.clone();
                 let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
                 let owner = roster.require(&engine_id).unwrap();
-                crate::EngineAccess::admitted(owner)
+                culprit_model::engine_access::EngineAccess::admitted(owner)
             })[0]
                 .text
                 .ends_with("fk_orders_customer: InnoDB requires it")
@@ -273,20 +280,26 @@ mod tests {
                 .map(|n| (n.tone, n.text))
                 .collect::<Vec<_>>()
         };
-        let disabled =
-            disabled_on(crate::engine_ids::MSSQL, include_str!("../../../../../../fixtures/mssql-demo.json"));
+        let disabled = disabled_on(
+            culprit_portable_roster::engine_ids::MSSQL,
+            include_str!("../../../../../../fixtures/mssql-demo.json"),
+        );
         assert_eq!(disabled, [(Severity::Medium, "Disabled: unavailable to the optimizer and not maintained".into())]);
-        let invisible =
-            disabled_on(crate::engine_ids::MYSQL, include_str!("../../../../../../fixtures/mysql-demo.json"));
+        let invisible = disabled_on(
+            culprit_portable_roster::engine_ids::MYSQL,
+            include_str!("../../../../../../fixtures/mysql-demo.json"),
+        );
         assert_eq!(invisible[0].1, "Invisible to the optimizer; still maintained by writes");
-        let invalid =
-            disabled_on(crate::engine_ids::POSTGRES, include_str!("../../../../../../fixtures/postgres-demo.json"));
+        let invalid = disabled_on(
+            culprit_portable_roster::engine_ids::POSTGRES,
+            include_str!("../../../../../../fixtures/postgres-demo.json"),
+        );
         assert_eq!(invalid[0].1, "Invalid: unavailable to the optimizer; maintenance state was not recorded");
     }
 
     #[test]
     fn disabled_index_evidence_does_not_admit_a_relabelled_snapshot() {
-        for owner in [crate::engine_ids::MYSQL, crate::engine_ids::POSTGRES] {
+        for owner in [culprit_portable_roster::engine_ids::MYSQL, culprit_portable_roster::engine_ids::POSTGRES] {
             let mut s = snapshot(10);
             s.server.engine = owner.clone();
             let mut off = index("ix_off", &["channel"]);
@@ -295,7 +308,7 @@ mod tests {
             let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&owner)).unwrap();
             assert_eq!(
                 crate::ResolvedSnapshot::resolve(&s, &roster).err(),
-                Some(crate::EngineRefusal::InvalidSource),
+                Some(culprit_model::EngineRefusal::InvalidSource),
                 "{owner:?}"
             );
         }
@@ -330,7 +343,7 @@ mod tests {
     /// said when it wrote them itself.
     #[test]
     fn every_note_says_what_it_said() {
-        let fk = |table: &str| crate::ForeignKey {
+        let fk = |table: &str| culprit_model::catalog::ForeignKey {
             name: format!("fk_{table}_customer"),
             schema: "shop".into(),
             table: table.into(),
@@ -346,7 +359,7 @@ mod tests {
                 let engine_id = s.server.engine.clone();
                 let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
                 let owner = roster.require(&engine_id).unwrap();
-                crate::EngineAccess::admitted(owner)
+                culprit_model::engine_access::EngineAccess::admitted(owner)
             }) {
                 out.push(format!("{label} {} {:?}: {}", n.index, n.tone, n.text));
             }
@@ -382,7 +395,7 @@ mod tests {
         say("unused", &s);
         s.indexes = vec![small_fk];
         say("fk", &s);
-        s.server.engine = crate::engine_ids::MYSQL;
+        s.server.engine = culprit_portable_roster::engine_ids::MYSQL;
         say("fk mysql", &s);
 
         let mut s = snapshot(10);
@@ -407,7 +420,7 @@ mod tests {
         let mut s = snapshot(2);
         s.indexes = vec![index("ix_orders_status", &["status"])];
         say("short", &s);
-        s.server.engine = crate::engine_ids::YUGABYTE;
+        s.server.engine = culprit_portable_roster::engine_ids::YUGABYTE;
         s.pressure.as_mut().unwrap().uptime_hours = None;
         say("unknown", &s);
 
@@ -439,9 +452,9 @@ unknown ix_orders_status Low: No reads recorded over a period the counters don't
     #[test]
     fn yugabyte_counters_without_a_known_period_and_a_catalog_without_sharding_say_unknown() {
         let mut s = snapshot(10);
-        s.server.engine = crate::engine_ids::YUGABYTE;
+        s.server.engine = culprit_portable_roster::engine_ids::YUGABYTE;
         s.pressure.as_mut().unwrap().uptime_hours = None;
-        s.foreign_keys = vec![crate::ForeignKey {
+        s.foreign_keys = vec![culprit_model::catalog::ForeignKey {
             name: "fk_orders_customer".into(),
             schema: "shop".into(),
             table: "orders".into(),
@@ -456,7 +469,7 @@ unknown ix_orders_status Low: No reads recorded over a period the counters don't
             let engine_id = s.server.engine.clone();
             let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
             let owner = roster.require(&engine_id).unwrap();
-            crate::EngineAccess::admitted(owner)
+            culprit_model::engine_access::EngineAccess::admitted(owner)
         });
         assert_eq!(notes[0].tone, Severity::Low);
         assert!(
@@ -469,7 +482,10 @@ unknown ix_orders_status Low: No reads recorded over a period the counters don't
             None,
             "no sharding metadata: absence isn't established"
         );
-        s.indexes[0].docdb = Some(crate::signals::DocdbIndex { hash_columns: vec!["status".into()], tablets: Some(3) });
+        s.indexes[0].docdb = Some(culprit_yugabyte_knowledge::catalog_scan::DocdbIndex {
+            hash_columns: vec!["status".into()],
+            tablets: Some(3),
+        });
         let mut elsewhere = index("ix_customers_email", &["email"]);
         elsewhere.table = "customers".into();
         s.indexes.push(elsewhere);
@@ -478,7 +494,7 @@ unknown ix_orders_status Low: No reads recorded over a period the counters don't
             Some(false),
             "another table's missing metadata says nothing here"
         );
-        s.server.engine = crate::engine_ids::POSTGRES;
+        s.server.engine = culprit_portable_roster::engine_ids::POSTGRES;
         assert_eq!(foreign_key_indexes(&s, access(&s))[0].indexed, Some(false), "a complete catalog establishes it");
     }
 }

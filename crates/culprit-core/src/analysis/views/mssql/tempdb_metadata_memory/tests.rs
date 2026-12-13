@@ -1,11 +1,21 @@
 use super::{TempdbMetadataMemoryEvidence, TempdbMetadataMemoryReport, explain};
-use crate::{SourceState, telemetry::*};
+use culprit_model::coverage::SourceState;
 use culprit_model::{ErrorCode, MeasurementScope, t};
+use culprit_model::{
+    coverage::StateSourceCoverage,
+    error_detail::CollectionStop,
+    identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
+    native_counters::{CounterNature, CounterUnit, NativeCounterSample, NativeCounterSet},
+};
+use culprit_mssql::resources::tempdb_metadata_memory::{
+    MSSQL_TEMPDB_METADATA_CONSUMER_KIND, MSSQL_TEMPDB_METADATA_CONSUMERS, MSSQL_TEMPDB_METADATA_FEATURE_KIND,
+};
+use culprit_protocol::{CollectionTarget, NativeReadContext, SourcePartition};
 use std::collections::BTreeMap;
 
 fn context() -> NativeReadContext {
     let owner = SharedResourceIdentity {
-        engine: crate::engine_ids::MSSQL,
+        engine: culprit_portable_roster::engine_ids::MSSQL,
         kind: SharedResourceKind::Instance,
         namespace: NativeIdentity::new("native-machine"),
         native: NativeIdentity::new("native-instance"),
@@ -123,7 +133,7 @@ fn actual_feature_and_consumer_points_distinguish_reservation_usage_and_zero_wit
         assert_eq!(report.entries[0].observed_at, "2020-01-01T06:02:00.5Z");
         assert_eq!(report.entries[0].allocated_bytes, Some(allocated.to_string()));
         assert_eq!(report.entries[0].used_bytes, Some(used.to_string()));
-        assert_eq!(report.entries[0].explanation, crate::i18n::t(key, &[]));
+        assert_eq!(report.entries[0].explanation, culprit_model::i18n::t(key, &[]));
         assert_eq!(report.entries[0].observation_key, rows[1].key);
         assert_eq!(serde_json::to_value(&rows).unwrap(), original);
         let json = serde_json::to_value(&report).unwrap();
@@ -289,9 +299,14 @@ fn database_routes_foreign_members_and_unknown_epochs_cannot_acquire_shared_temp
         let mut context = context();
         match missing {
             "target" => {
-                context.target =
-                    crate::DatabaseIdentity::server(crate::engine_ids::MSSQL, "tempdb", "native.invalid", 1433, None)
-                        .into()
+                context.target = culprit_model::identity::DatabaseIdentity::server(
+                    culprit_portable_roster::engine_ids::MSSQL,
+                    "tempdb",
+                    "native.invalid",
+                    1433,
+                    None,
+                )
+                .into()
             }
             "member" => {
                 context.partition =
@@ -306,7 +321,7 @@ fn database_routes_foreign_members_and_unknown_epochs_cannot_acquire_shared_temp
             }
             "engine" => {
                 let CollectionTarget::Shared(owner) = &mut context.target else { panic!() };
-                owner.engine = crate::engine_ids::MYSQL;
+                owner.engine = culprit_portable_roster::engine_ids::MYSQL;
             }
             _ => unreachable!(),
         }

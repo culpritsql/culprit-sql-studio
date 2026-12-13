@@ -1,12 +1,13 @@
 use super::member_replication;
+use crate::capture_fixtures::group_replication::GroupReplicationCase;
+use crate::capture_fixtures::group_replication::group_replication_evidence;
 use crate::presentation::waits::wire::member_replication::value as public_json;
-use culprit_core::GroupReplicationReport;
-use culprit_core::evidence::test_support::GroupReplicationCase;
-use culprit_core::evidence::test_support::group_replication_evidence;
 use culprit_model::disclosure::SqlDisclosure;
+use culprit_mysql_knowledge::replication_reports::group_replication::GroupReplicationReport;
 
 fn redacted_policy() -> SqlDisclosure {
-    let engine = culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MYSQL).unwrap();
+    let engine =
+        culprit_portable_roster::builtin_roster().require(&culprit_portable_roster::engine_ids::MYSQL).unwrap();
     SqlDisclosure::redacted(engine)
 }
 fn report(case: GroupReplicationCase) -> GroupReplicationReport {
@@ -32,8 +33,8 @@ fn canonical_member_state_exact_wide_totals_queues_and_next_steps_are_bounded_wi
     let report = report(GroupReplicationCase::Queued);
     let text = member_replication(report.public_view());
     assert!(text.contains(&report.title));
-    assert!(text.contains(&report.entries[0].explanation));
-    assert!(text.contains(&culprit_core::format::digits("9007199254740993".into())));
+    assert!(text.contains(report.entries[0].explanation.as_str()));
+    assert!(text.contains(&culprit_model::format::digits("9007199254740993".into())));
     for limitation in &report.limitations {
         assert!(text.contains(limitation));
     }
@@ -43,7 +44,7 @@ fn canonical_member_state_exact_wide_totals_queues_and_next_steps_are_bounded_wi
     assert_eq!(value["native_rows"], 2);
     assert_eq!(
         value["entries"][0]["groups"][1]["fields"][0]["value"],
-        culprit_core::format::digits("9007199254740993".into())
+        culprit_model::format::digits("9007199254740993".into())
     );
     for private in [
         "aaaaaaaa-0000-4000-8000-000000000001",

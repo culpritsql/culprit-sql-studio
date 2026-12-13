@@ -1,12 +1,13 @@
 //! Supply admitted statement and timing facts to the portable table scan diagnosis.
 use super::{
     Capability, Category, CheckInfo, Finding, QueryStat, counter_days_for_rate, counters_measure_a_day_in,
-    mentions_word, query_impact, scan_groups_in, severity_for_statement_share,
+    query_impact, scan_groups_in, severity_for_statement_share,
 };
 use crate::SnapshotDraft as Snapshot;
 use crate::analysis::checks::indexes::{IndexWriteCost, index_write_cost};
 use crate::analysis::evidence::Requirement as Evidence;
 use crate::analysis::support::{check_monitoring_query, check_queries_touching, query_handle_of};
+use culprit_check_kit::statement_handle::mentions_word;
 use culprit_checks::indexes::scan_heavy as portable;
 use culprit_model::catalog::TableStat as PortableTable;
 use culprit_model::t;
@@ -30,10 +31,13 @@ pub fn scan_heavy_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
 check!(
     ScanHeavyCheck: scan_heavy_info,
     kit = run,
-    evidence = &[Evidence::Tables(crate::analysis::evidence::TableMeasure::Scans)],
+    evidence = &[Evidence::Tables(culprit_check_kit::evidence::requirements::TableMeasure::Scans)],
 );
 
-fn run(source: crate::ResolvedSnapshot<'_>, scan: &culprit_check_kit::Scan<'_>) -> crate::Result<Vec<Finding>> {
+fn run(
+    source: crate::ResolvedSnapshot<'_>,
+    scan: &culprit_check_kit::Scan<'_>,
+) -> culprit_model::error::Result<Vec<Finding>> {
     let diagnosis = bind(source, scan.base())?;
     Ok(culprit_checks::analyze(scan, source.roster(), &[&diagnosis])?.into_iter().map(Finding::from).collect())
 }
@@ -44,10 +48,10 @@ pub(crate) fn full_scans_measured(snapshot: &Snapshot, table: &crate::TableStat)
 
 pub(crate) fn bind<'a>(
     source: crate::ResolvedSnapshot<'a>,
-    base: &'a crate::SnapshotBase,
-) -> crate::Result<portable::ScanHeavyCheck<'a, impl portable::Measurements<'a>>> {
+    base: &'a culprit_model::SnapshotBase,
+) -> culprit_model::error::Result<portable::ScanHeavyCheck<'a, impl portable::Measurements<'a>>> {
     let snapshot = source.wire();
-    let access = crate::EngineAccess::admitted(source.engine());
+    let access = culprit_model::engine_access::EngineAccess::admitted(source.engine());
     let plans = crate::CheckEngines::Admitted(source.roster()).plans();
     let days = counter_days_for_rate(snapshot);
     let origin = culprit_model::SectionProvenance {
@@ -79,9 +83,9 @@ pub(crate) fn bind<'a>(
 
 struct Measurements<'a> {
     snapshot: &'a Snapshot,
-    access: crate::EngineAccess,
-    plans: crate::CheckPlans<'a>,
-    base: &'a crate::SnapshotBase,
+    access: culprit_model::engine_access::EngineAccess,
+    plans: culprit_model::engine_access::CheckPlans<'a>,
+    base: &'a culprit_model::SnapshotBase,
     planned: Vec<(String, String)>,
 }
 
@@ -108,7 +112,7 @@ impl<'a> portable::Measurements<'a> for Measurements<'a> {
                     query: self.base.queries().get(position)?,
                     plan: plan.map(|plan| plan.wire().portable()),
                     has_where: mentions_word(&query.text, "where"),
-                    single_table: crate::sql::tables_in_for_grammar(&query.text, grammar).len() == 1,
+                    single_table: culprit_model::sql::tables_in_for_grammar(&query.text, grammar).len() == 1,
                 })
             })
             .collect()
@@ -146,11 +150,12 @@ impl<'a> portable::Measurements<'a> for Measurements<'a> {
 #[cfg(test)]
 mod tests {
     use super::ID;
-    use crate::{CheckEngines, EngineAccess, NodeKind};
+    use crate::CheckEngines;
+    use culprit_model::{engine_access::EngineAccess, plan::NodeKind};
 
     #[test]
     fn a_registered_check_refuses_an_excluded_plan_but_accepts_absent_plan_evidence() {
-        let mut snapshot = crate::analysis::waits::snapshot_with(crate::engine_ids::POSTGRES);
+        let mut snapshot = crate::analysis::waits::snapshot_with(culprit_portable_roster::engine_ids::POSTGRES);
         snapshot.pressure.get_or_insert_with(Default::default).uptime_hours = Some(240.0);
         snapshot.tables.retain(|table| table.name == "orders");
         let table = &mut snapshot.tables[0];
@@ -162,7 +167,7 @@ mod tests {
         query.text = "SELECT * FROM public.orders JOIN pg_class ON true WHERE customer_id = $1".into();
         let plan = query.plan.as_mut().unwrap();
         crate::analysis::plan_fixture::edit(plan, |plan| {
-            plan.engine = crate::engine_ids::YUGABYTE;
+            plan.engine = culprit_portable_roster::engine_ids::YUGABYTE;
             plan.root.kind = NodeKind::Scan;
             plan.root.object = Some("public.orders".into());
             plan.root.children.clear();
@@ -182,8 +187,8 @@ mod tests {
         });
         snapshot.workload.as_mut().unwrap().queries = vec![query];
 
-        let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::POSTGRES]).unwrap();
-        let access = EngineAccess::admitted(roster.require(&crate::engine_ids::POSTGRES).unwrap());
+        let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::POSTGRES]).unwrap();
+        let access = EngineAccess::admitted(roster.require(&culprit_portable_roster::engine_ids::POSTGRES).unwrap());
         let plans = CheckEngines::Admitted(&roster).plans();
         let check = crate::analysis::all()
             .into_iter()

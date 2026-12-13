@@ -1,9 +1,14 @@
 //! Real enrollment/Fleet/Outbox/CAS over controlled originals; these fixtures qualify no production cost.
+
 use super::*;
+use crate::capture_fixtures::object_definitions::tvp_loops::TvpLoopCase;
+use crate::capture_fixtures::relational_input_question::relational_input_question_fixture;
 use crate::collector::fleet::scheduler::FocusStatus;
-use culprit_core::evidence::test_support::TvpLoopCase;
-use culprit_core::evidence::test_support::relational_input_question_fixture;
-use culprit_core::telemetry::MssqlQuestion;
+use culprit_mssql_portable::capture::MssqlQuestion;
+use culprit_protocol::{
+    ActivityCondition, DiagnosticCaptureRef, DiagnosticLifecycle, SourceReadHeader,
+    collector_fleet::DiagnosticAnalysisIssue,
+};
 
 async fn prepared(qualified: bool) -> Runtime {
     prepared_with_fence(qualified, None).await

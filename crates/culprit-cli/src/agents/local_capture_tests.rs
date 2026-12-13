@@ -1,4 +1,7 @@
 //! Startup composition reaches canonical saved originals without constructing a native provider or a warehouse.
+
+use culprit_model::{coverage::StateSourceCoverage, error::Error, identity::NativeIdentity, plan::digest};
+use culprit_protocol::{CollectionStatus, CollectionTarget, SourcePartition, TelemetryStream};
 mod blocking;
 mod cdc;
 mod change_feed;
@@ -14,10 +17,11 @@ mod table_memory;
 mod tempdb_metadata_memory;
 use super::*;
 use clap::Parser;
-use culprit_core::evidence::test_support::page_server_read_evidence_cases;
-use culprit_core::{AuthKind, SourceState, telemetry::*};
+use culprit_core::telemetry::*;
+use culprit_model::{AuthKind, coverage::SourceState};
 use culprit_workspace::collector::analytical::test_support::LocalCaptureFixture;
 use culprit_workspace::collector::outbox::CompletedCaptureBudget;
+use culprit_workspace::fixture_admission::recorded::page_server_read_evidence_cases;
 use culprit_workspace::{LocalCaptureAnalysisKind, NewConnection, OutboxCaptureReader, ProviderRegistration};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -41,6 +45,53 @@ fn local_originals_require_one_explicit_startup_directory_and_never_per_tool_sou
 }
 
 /// These cases submit original observation IDs and compare the original bounded fields.
+/// Extend the recorded change capture while preserving its exact source identity and row keys.
+fn repeat_change_errors(
+    source: &mut CollectionDescription,
+    mut records: Vec<TelemetryRecord>,
+    count: u32,
+) -> Vec<TelemetryRecord> {
+    use culprit_core::{
+        ObservationBody,
+        facts::{EngineFact, MssqlFact},
+    };
+    let template = records
+        .iter()
+        .find_map(|record| {
+            let TelemetryRecord::Operational(row) = record else { return None };
+            let ObservationBody::Engine(EngineFact::Mssql(fact)) = &row.body else { return None };
+            let error = match fact {
+                MssqlFact::MssqlCdc(point) => json!(point.data)["kind"] == "error",
+                MssqlFact::MssqlChangeFeed(point) => json!(point.data)["kind"] == "error",
+                _ => false,
+            };
+            error.then_some(row)
+        })
+        .expect("one recorded processing error")
+        .clone();
+    records.retain(|record| !matches!(record,TelemetryRecord::Operational(row) if row.source==template.source));
+    for position in 1..=count {
+        let mut row = template.clone();
+        let ObservationBody::Engine(EngineFact::Mssql(fact)) = &mut row.body else { unreachable!() };
+        row.key = match fact {
+            MssqlFact::MssqlCdc(point) => {
+                point.position = position;
+                point.key().unwrap()
+            }
+            MssqlFact::MssqlChangeFeed(point) => {
+                point.position = position;
+                point.key().unwrap()
+            }
+            _ => unreachable!(),
+        };
+        records.push(TelemetryRecord::Operational(row));
+    }
+    let SourceObservation::Snapshot { snapshot: header, .. } = &mut source.observation else { unreachable!() };
+    header.records = records.len().try_into().unwrap();
+    header.sources.iter_mut().find(|source| source.source == template.source.as_str()).unwrap().records = count;
+    records
+}
+
 fn server(fixture: &LocalCaptureFixture, native_calls: Arc<AtomicUsize>) -> culprit_mcp::CulpritMcp {
     server_and_workspace(fixture, native_calls, Arc::new(culprit_portable_roster::builtin_roster()), AgentAccess::Query)
         .0
@@ -49,11 +100,14 @@ fn server(fixture: &LocalCaptureFixture, native_calls: Arc<AtomicUsize>) -> culp
 fn server_and_workspace(
     fixture: &LocalCaptureFixture,
     native_calls: Arc<AtomicUsize>,
-    roster: Arc<culprit_core::Roster>,
+    roster: Arc<culprit_model::Roster>,
     access: AgentAccess,
 ) -> (culprit_mcp::CulpritMcp, Arc<Workspace>) {
-    let engine =
-        fixture.manifest.description.as_ref().map_or(culprit_core::engine_ids::MSSQL, |source| source.target.engine());
+    let engine = fixture
+        .manifest
+        .description
+        .as_ref()
+        .map_or(culprit_portable_roster::engine_ids::MSSQL, |source| source.target.engine());
     let input = match engine.as_str() {
         "mssql" => "Server=localhost,14333;Database=fixture",
         "postgres" => "postgres://reader@localhost/fixture",
@@ -81,7 +135,8 @@ fn server_and_workspace(
     )
     .unwrap();
     workspace
-        .add_connection(NewConnection {
+        .connections()
+        .add(NewConnection {
             name: "local-evidence".into(),
             input: input.into(),
             engine: Some(engine),
@@ -163,9 +218,9 @@ async fn genuine_ready_originals_reach_mcp_with_exact_counts_folded_definitions_
         let until = history.interval.until.clone();
         if name == "native_fragment" {
             history.population_catalog.as_mut().unwrap().membership =
-                culprit_core::RuntimePopulationMembership::ObservedWindow {
-                    from: culprit_core::UtcInstant::parse(&from).unwrap(),
-                    until: culprit_core::UtcInstant::parse(&until).unwrap(),
+                culprit_model::workload::RuntimePopulationMembership::ObservedWindow {
+                    from: culprit_model::UtcInstant::parse(&from).unwrap(),
+                    until: culprit_model::UtcInstant::parse(&until).unwrap(),
                 };
         }
         let membership = history.population_catalog.as_ref().map(|catalog| catalog.membership.clone());
@@ -175,10 +230,13 @@ async fn genuine_ready_originals_reach_mcp_with_exact_counts_folded_definitions_
         let native_calls = Arc::new(AtomicUsize::new(0));
         let server = server(&fixture, native_calls.clone());
         let (error, result) =
-            culprit_core::i18n::scope_async("fr", call(&server, &fixture.manifest.capture.observation_id)).await;
+            culprit_model::i18n::scope_async("fr", call(&server, &fixture.manifest.capture.observation_id)).await;
         assert!(!error, "{name}: {result}");
         let view = &result["page_server_reads"];
-        assert_eq!(view["title"], culprit_core::i18n::scope("en", || culprit_core::t!("view.page_server_reads.title")));
+        assert_eq!(
+            view["title"],
+            culprit_model::i18n::scope("en", || culprit_model::t!("view.page_server_reads.title"))
+        );
         let rows =
             fixture.manifest.files.iter().find(|file| file.stream == TelemetryStream::QueryRuntime).unwrap().rows;
         assert_eq!(view["selected_rows"], rows, "{name}");
@@ -249,8 +307,8 @@ async fn corrupted_originals_never_fall_back_to_cached_reports_or_open_a_native_
 }
 
 fn clerk_originals(groups: usize, state: SourceState) -> (CollectionDescription, Vec<TelemetryRecord>) {
-    use culprit_core::evidence::test_support::MemoryClerkCase;
-    use culprit_core::evidence::test_support::memory_clerk_evidence;
+    use culprit_workspace::fixture_admission::cases::MemoryClerkCase;
+    use culprit_workspace::fixture_admission::recorded::memory_clerk_evidence;
     let (mut source, mut originals) = memory_clerk_evidence(MemoryClerkCase::SharedInstance);
     let unrelated = originals.pop().unwrap();
     let TelemetryRecord::Operational(original) = &originals[0] else { panic!() };
@@ -276,7 +334,7 @@ fn clerk_originals(groups: usize, state: SourceState) -> (CollectionDescription,
     header.sources[0] = if state == SourceState::Unavailable {
         StateSourceCoverage::unavailable(
             culprit_core::source_id::MEMORY_CLERKS.into(),
-            culprit_core::ErrorCode::PermissionDenied,
+            culprit_model::error::ErrorCode::PermissionDenied,
             None,
         )
     } else {
@@ -299,7 +357,7 @@ async fn one_local_tool_explains_real_shared_clerk_captures_with_exact_values_co
         drop(fixture.outbox.take());
         let calls = Arc::new(AtomicUsize::new(0));
         let server = server(&fixture, calls.clone());
-        let (error, value) = culprit_core::i18n::scope_async(
+        let (error, value) = culprit_model::i18n::scope_async(
             "fr",
             analyze(
                 &server,
@@ -315,7 +373,7 @@ async fn one_local_tool_explains_real_shared_clerk_captures_with_exact_values_co
         let view = &value["memory_clerks"];
         assert_eq!(
             view["title"],
-            culprit_core::i18n::scope("en", || culprit_core::t!("collected.memory_clerks.title"))
+            culprit_model::i18n::scope("en", || culprit_model::t!("collected.memory_clerks.title"))
         );
         assert_eq!(view["native_rows"], groups);
         assert_eq!(view["observed_rows"], groups);
@@ -336,7 +394,7 @@ async fn one_local_tool_explains_real_shared_clerk_captures_with_exact_values_co
             assert_eq!(field("pages_kb")["value"], "9007199254740993");
             assert_eq!(field("awe_allocated_kb")["value"], "0");
             assert_eq!(field("shared_memory_reserved_kb")["value"], serde_json::Value::Null);
-            assert_eq!(view["entries"][0]["scope"], json!(culprit_core::MeasurementScope::Server));
+            assert_eq!(view["entries"][0]["scope"], json!(culprit_model::MeasurementScope::Server));
         } else {
             assert!(view["entries"].as_array().unwrap().is_empty());
             assert!(view["source_reason"].is_string());
@@ -399,8 +457,8 @@ mod managed_instance_resources;
 
 #[tokio::test]
 async fn temporal_table_configuration_uses_original_local_action_and_canonical_fields_without_a_provider() {
-    use culprit_core::evidence::test_support::TableTemporalCase;
-    use culprit_core::evidence::test_support::table_temporal_evidence;
+    use culprit_workspace::fixture_admission::cases::TableTemporalCase;
+    use culprit_workspace::fixture_admission::recorded::table_temporal_evidence;
     for case in TableTemporalCase::ALL {
         let (source, records) = table_temporal_evidence(case);
         let mut fixture = LocalCaptureFixture::snapshot(source.clone(), records.clone()).await;
@@ -418,7 +476,7 @@ async fn temporal_table_configuration_uses_original_local_action_and_canonical_f
         let report = &value["table_temporal"];
         assert_eq!(report["native_rows"], records.len());
         assert_eq!(report["observed_rows"], records.len());
-        assert_eq!(report["qualification"], culprit_core::t!("view.table_temporal.qualification"));
+        assert_eq!(report["qualification"], culprit_model::t!("view.table_temporal.qualification"));
         if let Some(entry) = report["entries"].as_array().unwrap().first() {
             assert_eq!(entry["fields"].as_array().unwrap().len(), 6);
         }

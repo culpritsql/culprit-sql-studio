@@ -1,8 +1,9 @@
 //! Admit native retry rows before their owner interprets the counters.
 
 use crate::Finding;
-use crate::analysis::evidence::{QueryMeasure, Requirement as Evidence};
+use crate::analysis::evidence::Requirement as Evidence;
 use culprit_check_kit::Scan;
+use culprit_check_kit::evidence::requirements::QueryMeasure;
 use culprit_model::finding::CheckInfo;
 use culprit_model::t;
 use culprit_yugabyte_knowledge::retry_check::InternalRetriesDiagnosis;
@@ -17,8 +18,8 @@ pub fn internal_retries_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
 
 check!(InternalRetriesCheck: internal_retries_info, kit = run, evidence = &[Evidence::Query(QueryMeasure::InternalRetries)]);
 
-fn run(source: crate::ResolvedSnapshot<'_>, scan: &Scan<'_>) -> crate::Result<Vec<Finding>> {
-    if source.engine().id() != crate::engine_ids::YUGABYTE {
+fn run(source: crate::ResolvedSnapshot<'_>, scan: &Scan<'_>) -> culprit_model::error::Result<Vec<Finding>> {
+    if source.engine().id() != culprit_portable_roster::engine_ids::YUGABYTE {
         return Ok(Vec::new());
     }
     let diagnosis = crate::engines::yugabyte::retry_diagnosis(source, scan.base());
@@ -28,7 +29,8 @@ fn run(source: crate::ResolvedSnapshot<'_>, scan: &Scan<'_>) -> crate::Result<Ve
 #[cfg(test)]
 mod tests {
     use super::{Finding, InternalRetriesDiagnosis, run};
-    use crate::{signals::DocdbStatementMetrics, telemetry::NativeQueryIdentity};
+    use culprit_model::identity::NativeQueryIdentity;
+    use culprit_yugabyte_knowledge::statement_metrics::DocdbStatementMetrics;
 
     #[test]
     fn frequent_recorded_retries_require_an_exact_local_query_and_sufficient_attempts_and_calls() {
@@ -54,7 +56,7 @@ mod tests {
                 docdb: Some(DocdbStatementMetrics { retries: total, ..Default::default() }),
                 ..Default::default()
             });
-            let mut snapshot = crate::analysis::waits::snapshot_with(crate::engine_ids::YUGABYTE);
+            let mut snapshot = crate::analysis::waits::snapshot_with(culprit_portable_roster::engine_ids::YUGABYTE);
             snapshot.workload.as_mut().unwrap().queries = vec![query.clone()];
             let live = evaluate_retries(&snapshot);
             assert_eq!(!live.is_empty(), expected, "{calls} / {total:?}");
@@ -72,7 +74,7 @@ mod tests {
             snapshot.workload.as_mut().unwrap().queries[0].native_identity = None;
             assert!(evaluate_retries(&snapshot).is_empty());
             snapshot.workload.as_mut().unwrap().queries = vec![query.clone()];
-            snapshot.server.engine = crate::engine_ids::POSTGRES;
+            snapshot.server.engine = culprit_portable_roster::engine_ids::POSTGRES;
             let roster = culprit_portable_roster::builtin_roster();
             assert!(crate::ResolvedSnapshot::resolve(&snapshot, &roster).is_err());
         }

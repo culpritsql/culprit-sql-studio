@@ -1,6 +1,18 @@
 use super::*;
 use culprit_core::facts::{EngineFact, MssqlFact};
 use culprit_model::plan::{DefinitionPayload, PayloadUnavailable};
+use culprit_model::{
+    CaptureIdentity, CaptureRevision,
+    coverage::SourceState,
+    error::{Error, ErrorCode},
+    error_detail::CollectionStop,
+    plan::digest,
+};
+use culprit_mssql::request_work::page_waits::{
+    PageWaitRelation, holders::PageTaskHolderRelation, writers::PageWriterTargetState,
+};
+use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_protocol::{CollectionBudget, CollectionSubject, DiagnosticEvidenceRef, SourceShutdown, TelemetryStream};
 
 fn task_row() -> NativeRow {
     replace(
@@ -143,12 +155,12 @@ async fn holder_request() -> CollectionRequest {
 async fn holder_recipe_is_selector_required_investigation_only_and_lazy() {
     let mut request = holder_request().await;
     let (driver, _) = scripted::provider("fixture.invalid", 1433, None, vec![]).unwrap();
-    let source = MssqlBinding(driver).telemetry_source(&request).unwrap();
+    let source = MssqlBinding(driver).telemetry_source(culprit_core::TelemetryRequest::Ordinary(&request)).unwrap();
     assert_eq!(source.query_count(), 0);
     request.selection = CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::PageTaskHolders));
     assert!(request.validate().is_err());
     let (driver, _) = scripted::provider("fixture.invalid", 1433, None, vec![]).unwrap();
-    assert!(MssqlBinding(driver).telemetry_source(&request).is_err());
+    assert!(MssqlBinding(driver).telemetry_source(culprit_core::TelemetryRequest::Ordinary(&request)).is_err());
 }
 
 #[tokio::test]

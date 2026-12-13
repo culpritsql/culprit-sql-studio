@@ -1,23 +1,35 @@
 use super::{
-    CollectionDescription, CollectionTarget, CounterNature, CounterRatioKind, CounterRatioSupport, CounterUnit,
-    DATABASE_PERFORMANCE_COUNTER_PROFILE, DATABASE_PERFORMANCE_NAME_PROPERTY, MSSQL_RESOURCE_GOVERNOR_COUNTER_KIND,
-    MSSQL_RESOURCE_GOVERNOR_COUNTER_PROFILE, MSSQL_RESOURCE_GOVERNOR_REQUEST_PROPERTY, MeasurementValue,
-    NativeCounterRatio, NativeCounterSample, NativeCounterSet, NativeIdentity, NativeReadContext,
-    PERFORMANCE_COUNTER_CLOCK_PROPERTY, PERFORMANCE_COUNTER_PROFILE, PERFORMANCE_COUNTER_PROFILE_PROPERTY,
-    PERFORMANCE_COUNTER_ROWS_PROPERTY, PerformanceCounterEvidence, PerformanceCounterReport, Result,
-    SharedResourceIdentity, SharedResourceKind, Snapshot, SnapshotDataset, SourceContinuity, SourceObservation,
-    SourceOutcome, SourcePartition, StateSnapshotDescription, StateSourceCoverage, digest, explain_in,
-    explain_snapshot_in,
+    CollectionDescription, PerformanceCounterEvidence, PerformanceCounterReport, Result, Snapshot, SnapshotDataset,
+    SourceObservation, SourceOutcome, StateSnapshotDescription, explain_in, explain_snapshot_in,
 };
-use crate::telemetry::MssqlDataset;
-use crate::{PerformanceCounterAvailability, ResetMarker, SourceState, t};
 use culprit_model::MeasurementScope;
+use culprit_model::{coverage::SourceState, t, time::ResetMarker};
+use culprit_model::{
+    coverage::StateSourceCoverage,
+    identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
+    native_counters::{
+        CounterNature, CounterRatioKind, CounterRatioSupport, CounterUnit, NativeCounterRatio, NativeCounterSample,
+        NativeCounterSet,
+    },
+    plan::digest,
+    runtime_measurement::MeasurementValue,
+    time::SourceContinuity,
+};
+use culprit_mssql::resources::performance::report::PerformanceCounterAvailability;
+use culprit_mssql::resources::performance::{
+    DATABASE_PERFORMANCE_COUNTER_PROFILE, DATABASE_PERFORMANCE_NAME_PROPERTY, MSSQL_RESOURCE_GOVERNOR_COUNTER_KIND,
+    MSSQL_RESOURCE_GOVERNOR_COUNTER_PROFILE, MSSQL_RESOURCE_GOVERNOR_REQUEST_PROPERTY,
+    PERFORMANCE_COUNTER_CLOCK_PROPERTY, PERFORMANCE_COUNTER_PROFILE, PERFORMANCE_COUNTER_PROFILE_PROPERTY,
+    PERFORMANCE_COUNTER_ROWS_PROPERTY,
+};
+use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_protocol::{CollectionTarget, NativeReadContext, SourcePartition};
 use std::collections::BTreeMap;
 
 #[test]
 fn original_governor_rows_and_request_marker_refuse_another_member_process_or_clock() {
     let member = SharedResourceIdentity {
-        engine: crate::engine_ids::MSSQL,
+        engine: culprit_portable_roster::engine_ids::MSSQL,
         kind: SharedResourceKind::Instance,
         namespace: NativeIdentity::new("native-network"),
         native: NativeIdentity::new("native-instance"),
@@ -68,7 +80,7 @@ fn original_governor_rows_and_request_marker_refuse_another_member_process_or_cl
                     observations: &[&row],
                     read_complete: true,
                 },
-                crate::analysis::test_access(&crate::engine_ids::MSSQL),
+                crate::analysis::test_access(&culprit_portable_roster::engine_ids::MSSQL),
             )
         };
         let report = interpret(&context).unwrap();
@@ -89,9 +101,14 @@ fn original_governor_rows_and_request_marker_refuse_another_member_process_or_cl
                 }
                 "clock" => other.observed_until = "2020-01-01T12:00:00Z".into(),
                 _ => {
-                    other.target =
-                        crate::DatabaseIdentity::server(crate::engine_ids::MSSQL, name, "fixture.invalid", 1433, None)
-                            .into();
+                    other.target = culprit_model::identity::DatabaseIdentity::server(
+                        culprit_portable_roster::engine_ids::MSSQL,
+                        name,
+                        "fixture.invalid",
+                        1433,
+                        None,
+                    )
+                    .into();
                     other.partition = SourcePartition::Target;
                 }
             }
@@ -132,7 +149,7 @@ fn sample() -> NativeCounterSet {
 }
 fn outcome(state: SourceState) -> SourceOutcome {
     SourceOutcome {
-        source: crate::coverage::SourceId::parse(crate::source_id::PERFORMANCE_COUNTERS)
+        source: culprit_model::SourceId::parse(crate::source_id::PERFORMANCE_COUNTERS)
             .expect("a valid source identifier"),
         state,
         reason: None,
@@ -141,11 +158,11 @@ fn outcome(state: SourceState) -> SourceOutcome {
 fn explain_sample(set: &NativeCounterSet) -> Result<PerformanceCounterReport> {
     explain_in(
         PerformanceCounterEvidence::Snapshot {
-            engine: crate::analysis::test_access(&crate::engine_ids::MSSQL).resolved(),
+            engine: crate::analysis::test_access(&culprit_portable_roster::engine_ids::MSSQL).resolved(),
             samples: &[set],
             source: Some(&outcome(SourceState::Collected)),
         },
-        crate::analysis::test_access(&crate::engine_ids::MSSQL),
+        crate::analysis::test_access(&culprit_portable_roster::engine_ids::MSSQL),
     )
 }
 
@@ -185,7 +202,14 @@ fn unknown_native_type_retains_integer_but_never_inherits_unit_or_lifetime_from_
 #[test]
 fn native_partial_source_and_missing_warehouse_body_keep_original_counts_and_no_healthy_empty() {
     let context = NativeReadContext {
-        target: crate::DatabaseIdentity::server(crate::engine_ids::MSSQL, "app", "fixture.invalid", 1433, None).into(),
+        target: culprit_model::identity::DatabaseIdentity::server(
+            culprit_portable_roster::engine_ids::MSSQL,
+            "app",
+            "fixture.invalid",
+            1433,
+            None,
+        )
+        .into(),
         partition: SourcePartition::Target,
         observed_from: "2020-01-01T12:00:00Z".into(),
         observed_until: "2020-01-01T12:00:01Z".into(),
@@ -201,7 +225,7 @@ fn native_partial_source_and_missing_warehouse_body_keep_original_counts_and_no_
             observations: &[&row],
             read_complete: true,
         },
-        crate::analysis::test_access(&crate::engine_ids::MSSQL),
+        crate::analysis::test_access(&culprit_portable_roster::engine_ids::MSSQL),
     )
     .unwrap();
     assert_eq!(report.native_observations, Some(1));
@@ -216,7 +240,7 @@ fn native_partial_source_and_missing_warehouse_body_keep_original_counts_and_no_
             observations: &[],
             read_complete: false,
         },
-        crate::analysis::test_access(&crate::engine_ids::MSSQL),
+        crate::analysis::test_access(&culprit_portable_roster::engine_ids::MSSQL),
     )
     .unwrap();
     assert_eq!(missing.native_observations, Some(1));
@@ -235,7 +259,7 @@ fn native_partial_source_and_missing_warehouse_body_keep_original_counts_and_no_
                 observations: &[&future],
                 read_complete: true
             },
-            crate::analysis::test_access(&crate::engine_ids::MSSQL)
+            crate::analysis::test_access(&culprit_portable_roster::engine_ids::MSSQL)
         )
         .is_err()
     );
@@ -401,9 +425,9 @@ fn scalar_descriptor_withholding_preserves_existing_same_read_fraction_relations
 #[test]
 fn localized_reports_reword_labels_without_changing_native_identity_value_unit_or_clock() {
     let set = sample();
-    let english = crate::i18n::scope("en", || explain_sample(&set).unwrap());
+    let english = culprit_model::i18n::scope("en", || explain_sample(&set).unwrap());
     for code in ["es", "fr", "de"] {
-        let report = crate::i18n::scope(code, || explain_sample(&set).unwrap());
+        let report = culprit_model::i18n::scope(code, || explain_sample(&set).unwrap());
         assert_ne!(report.title, english.title);
         assert_ne!(report.entries[0].metric.label, english.entries[0].metric.label);
         assert_eq!(report.entries[0].raw_value, english.entries[0].raw_value);
@@ -439,10 +463,17 @@ fn database_evidence() -> (CollectionDescription, crate::Observation) {
     set.properties.insert("catalog_visibility".into(), "complete".into());
     set.properties.insert("catalog_name_matches".into(), "1".into());
     let source = CollectionDescription {
-        target: crate::DatabaseIdentity::server(crate::engine_ids::MSSQL, "app", "fixture.invalid", 1433, None).into(),
+        target: culprit_model::identity::DatabaseIdentity::server(
+            culprit_portable_roster::engine_ids::MSSQL,
+            "app",
+            "fixture.invalid",
+            1433,
+            None,
+        )
+        .into(),
         partition: SourcePartition::InstanceLocal {
             member: Some(SharedResourceIdentity {
-                engine: crate::engine_ids::MSSQL,
+                engine: culprit_portable_roster::engine_ids::MSSQL,
                 kind: SharedResourceKind::Instance,
                 namespace: NativeIdentity::new("host"),
                 native: NativeIdentity::new("instance"),
@@ -475,7 +506,7 @@ fn selected_database_report_keeps_only_its_three_fields_and_never_infers_a_rate_
     let coverage = &source.observation.snapshot().unwrap().sources[0];
     let report = explain_in(
         PerformanceCounterEvidence::Database { source: &source, coverage, observations: &[&row], read_complete: true },
-        crate::analysis::test_access(&crate::engine_ids::MSSQL),
+        crate::analysis::test_access(&culprit_portable_roster::engine_ids::MSSQL),
     )
     .unwrap();
     assert_eq!(report.database.as_deref(), Some("app"));
@@ -524,7 +555,7 @@ fn selected_report_refuses_foreign_source_counter_clock_or_native_database_befor
                     observations: &[&row],
                     read_complete: true
                 },
-                crate::analysis::test_access(&crate::engine_ids::MSSQL)
+                crate::analysis::test_access(&culprit_portable_roster::engine_ids::MSSQL)
             )
             .is_err(),
             "{cause}"

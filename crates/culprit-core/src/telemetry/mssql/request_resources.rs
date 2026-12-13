@@ -1,12 +1,7 @@
 //! SQL Server native request-memory rows tied to the host capture and its authenticated context.
 use super::{CollectionDescription, NativeReadContext, Result, SnapshotDataset};
-use crate::telemetry::MssqlDataset;
 use crate::telemetry::{ActivityObservation, SourceReadExecutionScope};
-pub use culprit_mssql::request_work::memory::{
-    ExecutionGrantQueue, ExecutionGrantResourceObservation, ExecutionGrantState, GrantStatementRelationship,
-    MAX_REQUEST_MEMORY_OBSERVATIONS, MssqlStoredTempdbDataLimits, MssqlWorkloadGroupTempdbObservation,
-    RequestGrantAssociation,
-};
+use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::CollectionStop;
 pub type ExecutionGrantObservation =
     culprit_mssql::request_work::memory::ExecutionGrantObservation<ActivityObservation>;
@@ -19,7 +14,7 @@ pub fn request_memory_acquisition_context(source: &CollectionDescription) -> Res
         .snapshot()
         .is_none_or(|header| header.dataset != SnapshotDataset::Mssql(MssqlDataset::CurrentRequestMemory))
     {
-        return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
+        return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
     }
     if source.observation.source_read_header().is_some() {
         SourceReadExecutionScope::context_from_source(source)

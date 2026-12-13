@@ -1,7 +1,10 @@
-use super::{
-    DefinitionPayload, NativePlanIdentity, NativeQueryIdentity, PayloadUnavailable, QueryDefinition, StatementOrigin,
-};
+use super::QueryDefinition;
 use culprit_model::plan::digest;
+use culprit_model::{
+    identity::{NativePlanIdentity, NativeQueryIdentity},
+    plan::{DefinitionPayload, PayloadUnavailable},
+    workload::StatementOrigin,
+};
 use std::collections::BTreeMap;
 
 fn definition() -> QueryDefinition {
@@ -16,7 +19,7 @@ fn definition() -> QueryDefinition {
         origin: StatementOrigin::Application,
         monitoring_template_id: None,
         identity: identity.clone(),
-        variant_family: Some(crate::QueryVariantFamily {
+        variant_family: Some(culprit_model::workload::QueryVariantFamily {
             variant: identity,
             parent: parent.clone(),
             dispatcher: NativePlanIdentity { plan_id: "2".into(), query: parent, qualifiers: BTreeMap::new() },

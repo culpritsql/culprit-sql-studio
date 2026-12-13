@@ -10,6 +10,8 @@ publish.workspace = true
 doctest = false
 
 [dependencies]
+culprit-model = { path = "../culprit-model", default-features = false }
+culprit-portable-roster = { path = "../culprit-portable-roster", default-features = false }
 culprit-auth.workspace = true
 culprit-core.workspace = true
 async-trait.workspace = true
@@ -20,6 +22,5 @@ tokio.workspace = true
 ts-rs.workspace = true
 
 [dev-dependencies]
-culprit-portable-roster = { path = "../culprit-portable-roster", default-features = false }
 tempfile.workspace = true
 tokio = { workspace = true, features = ["test-util"] }

@@ -1,37 +1,47 @@
 //! Source-free HTTP handler for shared browser access to telemetry archives.
 //! Contains zero database drivers, zero collector schedulers and zero write-store features.
 #[cfg(test)]
-use culprit_core::{WarehouseAzureProfile, engines::ids};
+use culprit_core::WarehouseAzureProfile;
 
 mod disclosure;
 mod request_policy;
 pub use request_policy::{PublicOrigin, RequestRefusal};
 
-use culprit_core::warehouse_projection::replay::{
-    BuiltinWarehouseReplay, BuiltinWarehouseReplies, WarehouseFleetReader, WarehouseIncidentReader,
-};
+use culprit_core::warehouse_projection::BuiltinWarehouseReplies;
+use culprit_evidence::reader_contract::{WarehouseFleetReader, WarehouseIncidentReader};
+
+type BuiltinWarehouseReplay = culprit_warehouse::replay::ArchiveReplay<culprit_core::evidence::NativeRange>;
 use culprit_core::{
-    Error, ErrorCode, Plan, PublishedResourceRequest, PublishedResourceSelector, Result, WarehouseArtifactQuery,
     WarehouseConnectionInfo, WarehouseConnectionRef, WarehouseConnectionSettings, WarehouseEndpoint,
-    WarehouseFleetRequest, WarehouseIncidentView, WarehouseRecovery, WarehouseWindowQuery,
-    export::{ExportFile, ExportFormat, ExportOptions},
-    limits::{OperationGuard, QUERY_TIMEOUT},
-    t,
-    telemetry::digest,
+    WarehouseIncidentView, WarehouseRecovery,
 };
 use culprit_evidence::reader_contract::FleetReadFailure;
 #[cfg(test)]
 use culprit_model::plan::WireDepth;
 use culprit_model::plan::WireShape;
+use culprit_model::{
+    error::{Error, ErrorCode, Result},
+    limits::{OperationGuard, QUERY_TIMEOUT},
+    plan::{
+        digest,
+        export::{ExportFile, ExportFormat, ExportOptions},
+    },
+    t,
+};
 use culprit_plans::PlanDiff;
 use culprit_plans::{PlanReadError, PlanScope, PlanSource};
+use culprit_portable_roster::BuiltinPlan as Plan;
 use culprit_portable_roster::{AnyNativePlan, ExtendedEventsBatch, PLAN_REGISTRATIONS};
+use culprit_protocol::{
+    PublishedResourceRequest, PublishedResourceSelector, WarehouseArtifactQuery, WarehouseFleetRequest,
+    WarehouseWindowQuery,
+};
 use culprit_read::cancellation::CollectionCancellation;
 pub use culprit_warehouse::evidence::EvidenceConfig;
 pub type EvidenceRuntime = culprit_warehouse::evidence::EvidenceRuntime<BuiltinWarehouseReplay>;
 
 /// Install only the read-only adapters shipped by this archive process.
-pub fn evidence_runtime(roster: Arc<culprit_core::Roster>) -> EvidenceRuntime {
+pub fn evidence_runtime(roster: Arc<culprit_model::Roster>) -> EvidenceRuntime {
     EvidenceRuntime::new(
         roster,
         BuiltinWarehouseReplay::default(),
@@ -86,7 +96,7 @@ pub struct HttpResponse {
 }
 
 pub struct ArchiveWebApp {
-    roster: Arc<culprit_core::Roster>,
+    roster: Arc<culprit_model::Roster>,
     connection: WarehouseConnectionInfo,
     incidents: Arc<dyn WarehouseIncidentReader<BuiltinWarehouseReplies>>,
     fleet: Arc<dyn WarehouseFleetReader>,
@@ -101,7 +111,7 @@ impl ArchiveWebApp {
         incidents: Arc<dyn WarehouseIncidentReader<BuiltinWarehouseReplies>>,
         fleet: Arc<dyn WarehouseFleetReader>,
         options: ArchiveWebOptions,
-        roster: Arc<culprit_core::Roster>,
+        roster: Arc<culprit_model::Roster>,
     ) -> Self {
         Self {
             roster,
@@ -186,10 +196,10 @@ impl ArchiveWebApp {
         let lang = headers
             .get("x-culprit-lang")
             .map(String::as_str)
-            .filter(|code| culprit_core::i18n::language(code).is_some())
+            .filter(|code| culprit_model::i18n::language(code).is_some())
             .unwrap_or("en");
 
-        culprit_core::i18n::scope_async(lang, async {
+        culprit_model::i18n::scope_async(lang, async {
             match (method, path) {
                 ("GET", "/api/archive/mode") => json_ok(&serde_json::json!({ "kind": "archive-web" })),
                 ("GET", "/api/archive/connections") => json_ok(&vec![self.connection.clone()]),
@@ -279,12 +289,13 @@ impl ArchiveWebApp {
                                         .flat_map(|telemetry| &telemetry.activity)
                                         .filter_map(|activity| activity.blocking.as_ref());
                                     for blocking in blocking {
-                                        if !culprit_core::derived_diagnosis::IncidentDatabaseSelector::matches_target(
+                                        if !culprit_protocol::IncidentDatabaseSelector::matches_target(
                                             &database,
                                             &blocking.context.target,
                                         ) {
                                             return Err(
-                                                culprit_core::telemetry::DeliveryProblem::DestinationChanged.error()
+                                                culprit_model::error_detail::DeliveryProblem::DestinationChanged
+                                                    .error(),
                                             );
                                         }
                                     }
@@ -546,8 +557,8 @@ fn parse_json<T: serde::de::DeserializeOwned>(body: &[u8]) -> Result<T> {
 
 fn parse_plan_json<T: serde::de::DeserializeOwned>(body: &[u8], lang: &str) -> Result<T> {
     serde_json::from_slice(body).map_err(|error| {
-        culprit_core::i18n::scope(lang, || {
-            Error::invalid(culprit_core::message!(
+        culprit_model::i18n::scope(lang, || {
+            Error::invalid(culprit_model::message!(
                 "archive_web.plan.invalid_request",
                 reason = culprit_plans::json_parse_message(&error, Some(body))
             ))
@@ -573,7 +584,7 @@ fn archive_reader_failure() -> HttpResponse {
 }
 
 fn archive_reader_error(error: &Error) -> HttpResponse {
-    use culprit_core::{ErrorDetail, telemetry::CollectionStop};
+    use culprit_model::{error::ErrorDetail, error_detail::CollectionStop};
 
     if error.detail == Some(ErrorDetail::CollectionStopped(CollectionStop::TimedOut)) {
         return json_error(504, &CollectionStop::TimedOut.error());
@@ -602,7 +613,7 @@ static BLOCKING_TASKS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_ne
 
 type ArchivePlanScope<'a> = PlanScope<'a, AnyNativePlan, ExtendedEventsBatch>;
 
-fn plan_scope(roster: &culprit_core::Roster) -> ArchivePlanScope<'_> {
+fn plan_scope(roster: &culprit_model::Roster) -> ArchivePlanScope<'_> {
     PlanScope { registrations: PLAN_REGISTRATIONS, admission: Some(roster) }
 }
 
@@ -625,7 +636,7 @@ async fn run_blocking<T: Send + 'static>(work: impl FnOnce() -> Result<T> + Send
         .await
         .map_err(|_| Error::new(ErrorCode::Timeout, t!("engine.operation.busy")))?
         .map_err(|_| Error::internal(t!("engine.operation.unavailable")))?;
-    let language = culprit_core::i18n::LanguageContext::current();
+    let language = culprit_model::i18n::LanguageContext::current();
     tokio::task::spawn_blocking(move || {
         language.run(move || {
             let _permit = permit;
@@ -639,16 +650,24 @@ async fn run_blocking<T: Send + 'static>(work: impl FnOnce() -> Result<T> + Send
 
 #[cfg(test)]
 mod tests {
+    use culprit_model::error::{Error, ErrorCode, Result};
+    use culprit_portable_roster::{AnyNativePlan, BuiltinPlan as Plan, engine_ids as ids};
+    use culprit_protocol::{
+        PublishedResourceRequest, PublishedResourceSelector, WarehouseArtifactQuery, WarehouseFleetRequest,
+        WarehouseWindowQuery,
+    };
+
+    mod fleet_fixture;
+
     use super::*;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
-    use culprit_core::warehouse_projection::replay::{
-        WarehouseArtifactsTask, WarehouseFleetTask, WarehouseIncidentTask, WarehouseResourcesTask, WarehouseWindowTask,
+    use culprit_core::warehouse_projection::{
+        WarehouseArtifactsTask, WarehouseIncidentTask, WarehouseResourcesTask, WarehouseWindowTask,
     };
-    use culprit_core::{
-        IncidentReadReport, PublishedResources, WarehouseArtifactReport, WarehouseFleetReport, WarehouseFleetSummary,
-        WarehouseWindowReport, collected_analysis::CollectedEvidenceMetrics,
-    };
+    use culprit_core::{IncidentReadReport, PublishedResources, WarehouseArtifactReport, WarehouseWindowReport};
+    use culprit_evidence::reader_contract::WarehouseFleetTask;
+    use culprit_protocol::{CollectedEvidenceMetrics, WarehouseFleetReport, WarehouseFleetSummary};
 
     fn zero_metrics() -> CollectedEvidenceMetrics {
         CollectedEvidenceMetrics {
@@ -665,7 +684,7 @@ mod tests {
 
     #[derive(Default)]
     struct StubReader {
-        collector_target: Option<culprit_core::WarehouseCollectorTarget>,
+        collector_target: Option<culprit_protocol::WarehouseCollectorTarget>,
         fleet_reads: AtomicUsize,
         fleet_error: Option<fn() -> Error>,
     }
@@ -811,7 +830,7 @@ mod tests {
     const CONNECTIONS: &str = "/api/archive/connections";
 
     fn maximum_depth_saved_plan() -> String {
-        let native = (0..culprit_core::MAX_PLAN_DEPTH)
+        let native = (0..culprit_model::plan::MAX_PLAN_DEPTH)
             .map(|level| format!("{}-> Sort", "    ".repeat(level)))
             .collect::<Vec<_>>()
             .join("\n");
@@ -829,8 +848,8 @@ mod tests {
                 let roster = culprit_portable_roster::builtin_roster();
                 let plans = plan_scope(&roster);
                 let [a, b] = decode_plan_pair(&plans, &request.a, &request.b).unwrap();
-                assert_eq!(a.depth(), culprit_core::MAX_PLAN_DEPTH);
-                assert_eq!(b.depth(), culprit_core::MAX_PLAN_DEPTH);
+                assert_eq!(a.depth(), culprit_model::plan::MAX_PLAN_DEPTH);
+                assert_eq!(b.depth(), culprit_model::plan::MAX_PLAN_DEPTH);
             })
             .unwrap()
             .join()
@@ -887,7 +906,7 @@ mod tests {
                 );
             } else {
                 let text = plan.to_string();
-                let error = culprit_core::i18n::scope("fr", || {
+                let error = culprit_model::i18n::scope("fr", || {
                     WireShape::new(text.as_bytes(), WireDepth::Saved).err().unwrap()
                 });
                 assert_eq!(value, serde_json::to_value(error).unwrap(), "{endpoint}");
@@ -899,7 +918,7 @@ mod tests {
     async fn plan_import_refuses_an_excluded_engine_before_its_native_codec() {
         let reader = Arc::new(StubReader::default());
         let roster = Arc::new(culprit_portable_roster::builtin_subset(&[ids::SQLITE]).unwrap());
-        let expected = culprit_core::i18n::scope("en", || roster.require(&ids::POSTGRES).unwrap_err());
+        let expected = culprit_model::i18n::scope("en", || roster.require(&ids::POSTGRES).unwrap_err());
         let options = ArchiveWebOptions { require_auth_header: Some("X-User".into()), ..test_options() };
         let app = ArchiveWebApp::new(test_connection(), reader.clone(), reader, options, roster);
         let headers = BTreeMap::from([
@@ -1019,10 +1038,9 @@ mod tests {
 
     #[test]
     fn archive_artifact_plans_render_under_their_own_record_owner() {
-        use culprit_core::{
-            WarehouseArtifactText, WarehouseDefinitionArtifact,
-            telemetry::{DefinitionContentKind, DefinitionPayload},
-        };
+        use culprit_core::WarehouseDefinitionArtifact;
+        use culprit_model::plan::DefinitionPayload;
+        use culprit_protocol::{DefinitionContentKind, WarehouseArtifactText};
 
         let app = test_app(test_options());
         let text = FILTERED_SCAN.replace("archive_private_value", "?");
@@ -1037,7 +1055,7 @@ mod tests {
             limitations: vec![],
         }];
         let mismatch = disclosure::artifact_plans(&mut artifacts, &ids::SQLITE, &app.roster).unwrap_err();
-        let expected: Error = culprit_core::EngineRefusal::InvalidSource.into();
+        let expected: Error = culprit_model::EngineRefusal::InvalidSource.into();
         assert_eq!(serde_json::to_value(mismatch).unwrap(), serde_json::to_value(expected).unwrap());
         let restricted = culprit_portable_roster::builtin_subset(&[ids::SQLITE]).unwrap();
         let excluded = disclosure::artifact_plans(&mut artifacts, &ids::POSTGRES, &restricted).unwrap_err();
@@ -1163,7 +1181,7 @@ mod tests {
             .await;
         assert_eq!(response.status, 200);
         let reopened: Plan = serde_json::from_slice(&response.body).unwrap();
-        assert_eq!(reopened.depth(), culprit_core::MAX_PLAN_DEPTH);
+        assert_eq!(reopened.depth(), culprit_model::plan::MAX_PLAN_DEPTH);
     }
 
     #[tokio::test]
@@ -1321,7 +1339,7 @@ mod tests {
 
     #[tokio::test]
     async fn archive_fleet_reader_failures_do_not_become_client_refusals() {
-        use culprit_core::telemetry::DeliveryProblem;
+        use culprit_model::error_detail::DeliveryProblem;
 
         let failures: [fn() -> Error; 6] = [
             || DeliveryProblem::InvalidContract.error(),
@@ -1341,7 +1359,7 @@ mod tests {
             assert_eq!(reply.body, archive_reader_failure().body);
         }
         let reader = Arc::new(StubReader {
-            fleet_error: Some(|| culprit_core::telemetry::CollectionStop::TimedOut.error()),
+            fleet_error: Some(|| culprit_model::error_detail::CollectionStop::TimedOut.error()),
             ..Default::default()
         });
         let app = ArchiveWebApp::new(
@@ -1363,15 +1381,14 @@ mod tests {
     #[tokio::test]
     async fn archive_fleet_validates_the_issued_cursor_before_the_warehouse_query() {
         use culprit_auth::CredentialProfile;
-        use culprit_core::evidence::test_support::ReadOnlyFixture;
-        use culprit_core::evidence::test_support::derived_diagnosis_evidence_cases;
-        use culprit_core::{WarehouseFleetCursor, WarehouseFleetSort};
         use culprit_evidence::analytical::read_store::AnalyticalReadStore;
         use culprit_evidence::delivery::object_store::transport::ObjectReadTransport;
+        use culprit_protocol::{WarehouseFleetCursor, WarehouseFleetSort};
         use culprit_warehouse::{
             evidence::{EvidenceRecoveryProvider, EvidenceStoreConfig, EvidenceStoreProvider},
             recovery_config::{RecoveryConfig, RecoveryOptions},
         };
+        use fleet_fixture::ReadOnlyFixture;
 
         struct FixtureAdapters(ReadOnlyFixture);
         impl EvidenceRecoveryProvider for FixtureAdapters {
@@ -1401,9 +1418,7 @@ mod tests {
             }
         }
 
-        let (source, rows) = derived_diagnosis_evidence_cases().remove(0);
-        let fixture =
-            ReadOnlyFixture::capture_at(source, rows, 880_001, "2020-01-01T12:05:00Z", "2020-01-01T12:05:05Z").await;
+        let fixture = fleet_fixture::retained_finding().await;
         let adapters = Arc::new(FixtureAdapters(fixture.with_fleet_lookahead()));
         let roster = Arc::new(culprit_portable_roster::builtin_roster());
         let runtime = EvidenceRuntime::empty(roster.clone(), BuiltinWarehouseReplay::default())
@@ -1463,7 +1478,7 @@ mod tests {
 
     #[tokio::test]
     async fn archive_fleet_refuses_an_excluded_collector_target_in_a_nonempty_reply() {
-        use culprit_core::{WarehouseCollectorTarget, telemetry::CollectorConnectionOutcome};
+        use culprit_protocol::{CollectorConnectionOutcome, WarehouseCollectorTarget};
 
         let reader = Arc::new(StubReader {
             collector_target: Some(WarehouseCollectorTarget {
@@ -1508,7 +1523,7 @@ mod tests {
 
     #[tokio::test]
     async fn archive_plan_rendering_refuses_foreign_companions() {
-        use culprit_core::EngineRefusal;
+        use culprit_model::EngineRefusal;
         use serde_json::json;
 
         let full = test_app(test_options());

@@ -1,8 +1,10 @@
-use super::{
+use crate::telemetry::ReadWorkMetrics;
+use culprit_model::plan::digest;
+use culprit_protocol::{
     MAX_READ_CONNECTION_ATTEMPTS, MAX_READ_CONNECTION_PHASES, ReadConnectionOutcome, ReadConnectionStage,
     ReadConnectionUse, ReadConnectionWork,
 };
-use crate::telemetry::{ReadConnectionRecorder, ReadMetricsRecorder, ReadWorkMetrics, digest};
+use culprit_read::{ReadConnectionRecorder, ReadMetricsRecorder};
 fn completed() -> ReadConnectionWork {
     let recorder = ReadConnectionRecorder::default();
     let attempt = recorder.begin();
@@ -10,9 +12,9 @@ fn completed() -> ReadConnectionWork {
     attempt.connection_use(ReadConnectionUse::AuthenticatedReuse);
     attempt.acquired(1);
     acquire.finish(ReadConnectionOutcome::Completed);
-    attempt
-        .phase(ReadConnectionStage::FirstQuery, Some(digest(b"private original SQL")))
-        .finish(ReadConnectionOutcome::Failed { code: crate::ErrorCode::PermissionDenied, native_code: None });
+    attempt.phase(ReadConnectionStage::FirstQuery, Some(digest(b"private original SQL"))).finish(
+        ReadConnectionOutcome::Failed { code: culprit_model::error::ErrorCode::PermissionDenied, native_code: None },
+    );
     let work = recorder.snapshot().unwrap();
     assert!(work.is_valid());
     work
@@ -25,7 +27,7 @@ fn reused_session_and_failed_first_query_remain_separate_from_a_fresh_login_or_d
     assert_eq!(work.attempts[0].phases[0].outcome, ReadConnectionOutcome::Completed);
     assert!(matches!(
         work.attempts[0].phases[1].outcome,
-        ReadConnectionOutcome::Failed { code: crate::ErrorCode::PermissionDenied, .. }
+        ReadConnectionOutcome::Failed { code: culprit_model::error::ErrorCode::PermissionDenied, .. }
     ));
     let mut missing = serde_json::to_value(&work).unwrap();
     missing["attempts"][0].as_object_mut().unwrap().remove("reader_generation");
@@ -59,9 +61,10 @@ fn bounded_retention_preserves_omission_counts_and_unconfirmed_unretained_work()
     let recorder = ReadConnectionRecorder::default();
     for _ in 0..MAX_READ_CONNECTION_ATTEMPTS + 2 {
         let attempt = recorder.begin();
-        attempt
-            .phase(ReadConnectionStage::Acquire, None)
-            .finish(ReadConnectionOutcome::Failed { code: crate::ErrorCode::ConnectionFailed, native_code: None });
+        attempt.phase(ReadConnectionStage::Acquire, None).finish(ReadConnectionOutcome::Failed {
+            code: culprit_model::error::ErrorCode::ConnectionFailed,
+            native_code: None,
+        });
     }
     let attempt = recorder.begin();
     drop(attempt.phase(ReadConnectionStage::Acquire, None));
@@ -75,9 +78,10 @@ fn bounded_retention_preserves_omission_counts_and_unconfirmed_unretained_work()
     assert!(!work.has_complete_observation_roster());
     let recorder = ReadConnectionRecorder::default();
     let attempt = recorder.begin();
-    attempt
-        .phase(ReadConnectionStage::Acquire, None)
-        .finish(ReadConnectionOutcome::Failed { code: crate::ErrorCode::ConnectionFailed, native_code: None });
+    attempt.phase(ReadConnectionStage::Acquire, None).finish(ReadConnectionOutcome::Failed {
+        code: culprit_model::error::ErrorCode::ConnectionFailed,
+        native_code: None,
+    });
     for _ in 0..MAX_READ_CONNECTION_PHASES + 1 {
         attempt.phase(ReadConnectionStage::RouteSelection, None).finish(ReadConnectionOutcome::Completed);
     }
@@ -107,7 +111,10 @@ fn malformed_counts_clocks_generation_and_reuse_cannot_claim_a_valid_original() 
 #[test]
 fn explicit_nullable_acquisition_field_and_curated_summary_preserve_codes_without_native_authority() {
     let recorder = ReadMetricsRecorder::with_grammar(
-        culprit_portable_roster::builtin_roster().require(&crate::engine_ids::MSSQL).unwrap().grammar(),
+        culprit_portable_roster::builtin_roster()
+            .require(&culprit_portable_roster::engine_ids::MSSQL)
+            .unwrap()
+            .grammar(),
     );
     let mut metrics = ReadWorkMetrics::from(recorder.snapshot().unwrap());
     metrics.connection_work = Some(Box::new(completed()));
@@ -134,7 +141,10 @@ fn ledger_progression_completes_pending_phases_and_preserves_original_completed_
     let query = attempt.phase(ReadConnectionStage::FirstQuery, Some(digest(b"original")));
     let running = recorder.snapshot().unwrap();
     assert!(running.follows(&acquired));
-    query.finish(ReadConnectionOutcome::Failed { code: crate::ErrorCode::PermissionDenied, native_code: Some(229) });
+    query.finish(ReadConnectionOutcome::Failed {
+        code: culprit_model::error::ErrorCode::PermissionDenied,
+        native_code: Some(229),
+    });
     let completed = recorder.snapshot().unwrap();
     assert!(completed.follows(&running));
     assert!(!running.follows(&completed));

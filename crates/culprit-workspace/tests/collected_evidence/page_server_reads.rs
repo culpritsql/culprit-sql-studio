@@ -1,8 +1,13 @@
 use super::fixture::Fixture;
-use culprit_core::evidence::test_support::assert_page_server_read_capture;
-use culprit_core::evidence::test_support::page_server_read_evidence_cases;
-use culprit_core::{SourceState, page_server_read_report::PageServerReadEntryIdentity, telemetry::*};
+use crate::capture_fixtures::page_server_reads::assert_page_server_read_capture;
+use crate::capture_fixtures::page_server_reads::page_server_read_evidence_cases;
+use culprit_core::{page_server_read_report::PageServerReadEntryIdentity, telemetry::*};
 use culprit_evidence::analytical::evidence::EvidenceFamily;
+use culprit_model::coverage::SourceState;
+use culprit_model::identity::NativeIdentity;
+use culprit_mssql::query_store::page_server_reads::PageServerProperty;
+use culprit_mssql::query_store::page_server_reads::{PageServerReadAvailability, PageServerReadStatistics};
+use culprit_protocol::TelemetryStream;
 use culprit_workspace::collected_resources;
 
 #[tokio::test]
@@ -66,7 +71,7 @@ async fn original_runtime_fragments_reuse_the_pure_explanation_with_no_definitio
                     .as_deref(),
                 Some("9007199254740993")
             );
-            assert!(entry.explanation.limitations.contains(&culprit_core::t!("view.page_server_reads.limit.origin")));
+            assert!(entry.explanation.limitations.contains(&culprit_model::t!("view.page_server_reads.limit.origin")));
         }
     }
 }
@@ -83,7 +88,7 @@ async fn exact_one_fragment_plan_projection_retains_the_same_pure_statistics_wit
     let before = fixture.recovery_object_reads();
     let capture = fixture.read().await;
     assert!(capture.is_read_complete(), "{:?}", capture.gaps());
-    let analysis = culprit_workspace::collected_evidence::analyze(&capture, Some(&NativeIdentity::new("1"))).unwrap();
+    let analysis = crate::collected_evidence::analyze_capture(&capture, Some(&NativeIdentity::new("1"))).unwrap();
     let workload = analysis.analyses[0].workload.as_ref().unwrap();
     let plan = &workload.queries[0].plans[0];
     assert_ne!(plan.id, plan.native_identity.as_ref().unwrap().plan_id, "archive display labels remain definition ids");
@@ -116,14 +121,14 @@ async fn generic_multi_fragment_plan_projection_discloses_omission_while_raw_exp
     let fixture = Fixture::new(case.source, case.records).await;
     let before = fixture.recovery_object_reads();
     let capture = fixture.read().await;
-    let analysis = culprit_workspace::collected_evidence::analyze(&capture, Some(&NativeIdentity::new("1"))).unwrap();
+    let analysis = crate::collected_evidence::analyze_capture(&capture, Some(&NativeIdentity::new("1"))).unwrap();
     let selected = &analysis.analyses[0];
     assert!(selected.workload.as_ref().unwrap().queries[0].plans[0].page_server_reads.is_none());
     assert!(
         selected
             .limitations
             .iter()
-            .any(|limit| limit.reason == culprit_core::collected_analysis::CollectedAnalysisLimit::MetricNotProjected)
+            .any(|limit| limit.reason == culprit_model::derived_diagnosis::CollectedAnalysisLimit::MetricNotProjected)
     );
     let runtime = fixture.read_families(&[EvidenceFamily::QueryRuntime]).await;
     let original = collected_resources::page_server_reads(&runtime, None).unwrap();
@@ -195,7 +200,7 @@ async fn missing_rows_or_publication_keep_the_original_selection_as_an_explicit_
         assert_eq!(analysis.context.source, case.source);
         assert!(analysis.report.entries.is_empty());
         assert_eq!(analysis.report.source_state, Some(SourceState::Partial));
-        assert!(analysis.report.limitations.contains(&culprit_core::t!("view.page_server_reads.limit.read")));
+        assert!(analysis.report.limitations.contains(&culprit_model::t!("view.page_server_reads.limit.read")));
         assert_eq!(fixture.recovery_object_reads(), before);
     }
 }

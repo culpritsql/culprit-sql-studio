@@ -1,6 +1,10 @@
 //! Original Activity bodies qualify recorded request context independently from later task rechecks.
-use crate::telemetry::MssqlDataset;
-use crate::{Result, telemetry::*};
+
+use crate::telemetry::*;
+use culprit_model::error::Result;
+use culprit_model::{ActivityKey, ActivityScopeBasis, error_detail::CollectionStop, time::ObservationBounds};
+use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_protocol::DiagnosticCaptureRef;
 
 #[derive(Clone, Copy)]
 pub enum PageWaitActivityEvidence<'a> {
@@ -110,7 +114,7 @@ fn validate_tasks(source: &CollectionDescription, frame: &ActivityFrameEvidence<
     let context = source.snapshot_read_context()?;
     if !original.is_valid()
         || snapshot.dataset != SnapshotDataset::Mssql(MssqlDataset::PageWaitTargets)
-        || source.target.engine() != crate::engine_ids::MSSQL
+        || source.target.engine() != culprit_portable_roster::engine_ids::MSSQL
         || source.target.database().is_none()
         || !source.observation.covers_request()
         || frame.source().captured_range()?.scope_id != original.source_scope_id

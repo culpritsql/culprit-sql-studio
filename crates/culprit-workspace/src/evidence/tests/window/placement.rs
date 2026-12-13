@@ -1,10 +1,20 @@
 //! Canonical archived rows retain per-row original/native clocks, independently from the synthesis envelope.
+
 use super::*;
+use culprit_model::{
+    derived_diagnosis::{DerivedDiagnosisCounts, DerivedDisplayContext, DerivedInputRole, DerivedOutputCoverage},
+    events::{EventKind, EventSource},
+    time::{SourceContinuity, canonical_time},
+};
+use culprit_protocol::{
+    PublishedResourceWindow, WarehouseWindowQuery, WarehouseWindowView, WindowNativeClock, WindowRowTime,
+    derived_diagnosis::DERIVED_DIAGNOSIS_SOURCE,
+};
 use std::sync::Arc;
 
 async fn two_original_diagnosis() -> (Fixture, WarehouseWindowQuery, DerivedDiagnosis) {
     let (fixture, mut request) = fixture().await;
-    let (source, rows) = crate::collected_evidence::window_test_original(12, Some("window-original-epoch"));
+    let (source, rows) = crate::capture_fixtures::window::case(12, Some("window-original-epoch"));
     let other = fixture.append_capture(source, rows, 100_001).await;
     let token = CollectionCancellation::default();
     let mut session = fixture.service.session(EvidenceReadBudget::default(), &token).unwrap();

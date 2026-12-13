@@ -1,21 +1,26 @@
 use super::fixture::Fixture;
-use culprit_core::engine_ids;
-use culprit_core::evidence::test_support;
-use culprit_core::evidence::test_support::WaitCounterCase;
-use culprit_core::{SnapshotDraft as Snapshot, SourceState, telemetry::*};
+use culprit_model::waits::{LogRateGovernanceReason, WaitMechanism};
+use culprit_portable_roster::engine_ids;
+use culprit_protocol::{ObservationReadContext, TelemetryStream};
+
+use crate::capture_fixtures::wait_counters::WaitCounterCase;
+use culprit_core::{SnapshotDraft as Snapshot, telemetry::*};
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_evidence::analytical::evidence::EvidenceGapReason;
+use culprit_model::coverage::SourceState;
 use culprit_workspace::collected_resources;
 
 #[tokio::test]
 async fn replayed_database_waits_keep_their_native_categories_and_mechanisms() {
-    let (source, records) = test_support::wait_counter_evidence(WaitCounterCase::Exact);
+    let (source, records) = crate::capture_fixtures::wait_counters::wait_counter_evidence(WaitCounterCase::Exact);
     let fixture = Fixture::new(source, records).await;
     let capture = fixture.read_families(&[EvidenceFamily::WaitCounterSamples]).await;
-    let analysis = culprit_workspace::collected_evidence::analyze_operational_original(
+    let analysis = culprit_workspace::collected_evidence::analyze_operational_original_in(
         &capture.verified_original().unwrap(),
         &Default::default(),
         &culprit_core::analysis::Pipeline::builtin(),
+        crate::fixture_admission::fixture_roster(),
+        crate::fixture_admission::fixture_engine(capture.source().target.engine()),
     )
     .unwrap();
     let waits = &analysis.report.snapshot.waits;
@@ -39,7 +44,7 @@ async fn authentic_wait_captures_and_saved_scans_share_exact_rows_counts_clocks_
     let roster = culprit_portable_roster::builtin_subset(&[engine_ids::MSSQL]).unwrap();
     let owner = roster.require(&engine_ids::MSSQL).unwrap();
     for case in WaitCounterCase::ALL {
-        let (source, records) = test_support::wait_counter_evidence(case);
+        let (source, records) = crate::capture_fixtures::wait_counters::wait_counter_evidence(case);
         let fixture = Fixture::new(source.clone(), records.clone()).await;
         let opened = fixture.recovery_object_reads();
         let capture = fixture.read_families(&[EvidenceFamily::WaitCounterSamples]).await;
@@ -102,7 +107,7 @@ async fn authentic_wait_captures_and_saved_scans_share_exact_rows_counts_clocks_
 
 #[tokio::test]
 async fn missing_warehouse_wait_rows_keep_original_native_counts_and_read_gap_without_hydration() {
-    let (source, rows) = test_support::wait_counter_evidence(WaitCounterCase::Exact);
+    let (source, rows) = crate::capture_fixtures::wait_counters::wait_counter_evidence(WaitCounterCase::Exact);
     let expected = rows.len();
     let fixture = Fixture::new(source.clone(), rows).await;
     fixture.remove_first_row(TelemetryStream::WaitCounterSamples);
@@ -123,8 +128,8 @@ async fn missing_warehouse_wait_rows_keep_original_native_counts_and_read_gap_wi
 async fn pool_current_originals_and_saved_reports_keep_scope_tier_visibility_and_unknown_reset_after_recovery() {
     let roster = culprit_portable_roster::builtin_subset(&[engine_ids::MSSQL]).unwrap();
     let owner = roster.require(&engine_ids::MSSQL).unwrap();
-    for case in test_support::PoolWaitCounterCase::ALL {
-        let (source, records) = test_support::pool_wait_counter_evidence(case);
+    for case in crate::capture_fixtures::wait_counters::PoolWaitCounterCase::ALL {
+        let (source, records) = crate::capture_fixtures::wait_counters::pool_wait_counter_evidence(case);
         let fixture = Fixture::new(source.clone(), records.clone()).await;
         let capture = fixture.read_families(&[EvidenceFamily::WaitCounterSamples]).await;
         let analysis = collected_resources::wait_counters(&capture).unwrap();
@@ -146,14 +151,14 @@ async fn pool_current_originals_and_saved_reports_keep_scope_tier_visibility_and
         snapshot.pressure.get_or_insert_with(Default::default).native.wait_counters = Some(Box::new(read.clone()));
         assert_eq!(
             culprit_core::ResolvedSnapshot::resolve(&snapshot, &roster).err(),
-            Some(culprit_core::EngineRefusal::InvalidSource),
+            Some(culprit_model::EngineRefusal::InvalidSource),
         );
         snapshot.identity.as_mut().unwrap().database = "different-current-database".into();
         let saved = culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap();
         let expected = saved.sections.wait_counters().unwrap();
         assert_eq!(serde_json::to_value(expected).unwrap(), serde_json::to_value(&analysis.report).unwrap());
-        assert!(expected.entries.iter().all(|entry| entry.observation.scope == culprit_core::MeasurementScope::Pool
-            && entry.observation.reset == culprit_core::ResetMarker::Unknown));
+        assert!(expected.entries.iter().all(|entry| entry.observation.scope == culprit_model::MeasurementScope::Pool
+            && entry.observation.reset == culprit_model::time::ResetMarker::Unknown));
         let directory = tempfile::tempdir().unwrap();
         culprit_workspace::reports::save(directory.path(), &saved).unwrap();
         let reloaded = culprit_workspace::reports::latest(directory.path(), None).unwrap().unwrap();
@@ -169,14 +174,14 @@ async fn pool_current_originals_and_saved_reports_keep_scope_tier_visibility_and
         }
         if matches!(
             case,
-            test_support::PoolWaitCounterCase::Hyperscale
-                | test_support::PoolWaitCounterCase::UnknownTier
-                | test_support::PoolWaitCounterCase::VisibilityUnknown
-                | test_support::PoolWaitCounterCase::Denied
+            crate::capture_fixtures::wait_counters::PoolWaitCounterCase::Hyperscale
+                | crate::capture_fixtures::wait_counters::PoolWaitCounterCase::UnknownTier
+                | crate::capture_fixtures::wait_counters::PoolWaitCounterCase::VisibilityUnknown
+                | crate::capture_fixtures::wait_counters::PoolWaitCounterCase::Denied
         ) {
             assert_eq!(expected.sources[0].state, SourceState::Unavailable);
             assert!(expected.entries.is_empty());
-            assert_ne!(expected.summary, culprit_core::t!("view.wait_counters.summary.empty"));
+            assert_ne!(expected.summary, culprit_model::t!("view.wait_counters.summary.empty"));
         }
         let shared = culprit_core::redact::redact_snapshot_in(
             &culprit_core::ResolvedSnapshot::open(&saved.snapshot, &roster, owner).unwrap(),

@@ -1,5 +1,8 @@
-use super::{FileIoContext, IoAccounting};
-use crate::{FileIo, FileKind, FileScope};
+use culprit_model::resources::{FileIoContext, IoAccounting};
+use culprit_model::{
+    FileKind,
+    resources::{FileIo, FileScope},
+};
 
 fn log(context: FileIoContext) -> FileIo {
     FileIo {
@@ -60,32 +63,27 @@ fn logs_from_different_accounting_domains_or_replicas_never_merge() {
     for context in contexts {
         let other = log(context);
         let files = [physical.clone(), other.clone()];
-        let merged = crate::signals::merge_logs(&files);
+        let merged = culprit_model::signals::merge_logs(&files);
         assert_eq!(merged.len(), 2);
-        assert_eq!(crate::signals::merged_from(&merged[0], &files), [physical.reference()]);
-        assert_eq!(crate::signals::merged_from(&merged[1], &files), [other.reference()]);
-        assert_ne!(
-            crate::signals::file_reference_key(&physical.reference()).unwrap(),
-            crate::signals::file_reference_key(&other.reference()).unwrap()
-        );
+        assert_eq!(culprit_model::resources::merged_from(&merged[0], &files), [physical.reference()]);
+        assert_eq!(culprit_model::resources::merged_from(&merged[1], &files), [other.reference()]);
+        let stamps = culprit_model::resources::StorageIdentities::fixture_stamps("shop", &files);
+        let identities = culprit_model::resources::StorageIdentities::new("shop", Some(&stamps));
+        assert_ne!(identities.key(&physical.reference()).unwrap(), identities.key(&other.reference()).unwrap());
     }
 }
 
 #[test]
 fn source_reference_identity_excludes_counters_but_keeps_native_period_and_replica() {
     let original = log(FileIoContext::STORAGE);
+    let stamps = culprit_model::resources::StorageIdentities::fixture_stamps("shop", std::slice::from_ref(&original));
+    let identities = culprit_model::resources::StorageIdentities::new("shop", Some(&stamps));
     let mut later = original.clone();
     later.writes = 5000.0;
     later.write_ms = Some(30001.0);
-    assert_eq!(
-        crate::signals::file_reference_key(&original.reference()).unwrap(),
-        crate::signals::file_reference_key(&later.reference()).unwrap()
-    );
+    assert_eq!(identities.key(&original.reference()).unwrap(), identities.key(&later.reference()).unwrap());
     later.stats_reset = None;
-    assert_ne!(
-        crate::signals::file_reference_key(&original.reference()).unwrap(),
-        crate::signals::file_reference_key(&later.reference()).unwrap()
-    );
+    assert_ne!(identities.key(&original.reference()).unwrap(), identities.key(&later.reference()).unwrap());
     let mut changed = serde_json::to_value(original).unwrap();
     changed.as_object_mut().unwrap().remove("context");
     assert!(serde_json::from_value::<FileIo>(changed).is_err(), "unknown old semantics are not upgraded to storage");
@@ -102,7 +100,7 @@ fn file_coverage_uses_its_own_period_and_localizes_independently_of_engine() {
         let mut snapshot = report.snapshot.clone();
         snapshot.server.engine = engine;
         assert_eq!(file.coverage(&snapshot.server.database), "shop, over an unknown statistics period");
-        let translated = crate::i18n::scope("fr", || file.coverage(&snapshot.server.database));
+        let translated = culprit_model::i18n::scope("fr", || file.coverage(&snapshot.server.database));
         assert_ne!(translated, file.coverage(&snapshot.server.database));
     }
 }

@@ -1,6 +1,21 @@
-//! Explicit native retention fixtures shared by unit and integration tests.
-use crate::{CleanupHolder, OpenTransaction, SnapshotDraft as Snapshot, SourceState, telemetry::*};
+//! Native retention controls for the analysis unit tests.
+
+use culprit_postgres_knowledge::retention::{
+    CleanupHorizon, RetentionCoverage, RetentionHorizon, RetentionObservation, RetentionSnapshot,
+    RetentionSourceCoverage,
+};
+
+use crate::SnapshotDraft as Snapshot;
 use culprit_model::MeasurementScope;
+use culprit_model::{
+    NativeActivityIdentity,
+    identity::NativeIdentity,
+    plan::{ActivityClient, PayloadUnavailable},
+};
+use culprit_model::{
+    coverage::SourceState,
+    resources::{CleanupHolder, OpenTransaction},
+};
 
 pub(crate) fn observation(snapshot: &Snapshot, display: &OpenTransaction) -> RetentionObservation {
     let source = match display.holder {

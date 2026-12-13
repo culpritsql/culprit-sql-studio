@@ -1,10 +1,20 @@
 //! Composed SQL Server CDC and Change Feed tests driven through the installed SQL Server binding.
+
+use culprit_mssql_portable::capture::MssqlDataset;
+
 use super::*;
 use culprit_core::facts::{EngineFact, MssqlFact};
+use culprit_model::{
+    coverage::SourceState,
+    error::{Error, ErrorCode},
+    error_detail::CollectionStop,
+    time::{ResetMarker, SourceContinuity},
+};
 use culprit_mssql::operations::{
     cdc::{MAX_MSSQL_CDC_ERROR_ROWS, MssqlCdcData, MssqlCdcPermission},
     change_feed::MAX_MSSQL_CHANGE_FEED_ERROR_ROWS,
 };
+use culprit_protocol::{CollectionBudget, CollectionSubject, SourceShutdown, TelemetryStream};
 
 fn request(dataset: MssqlDataset) -> CollectionRequest {
     CollectionRequest {
@@ -501,5 +511,5 @@ async fn change_feed_reuses_original_lifecycle_permissions_partial_tails_and_set
     let mut too_small = selected;
     too_small.budget.max_queries = 1;
     let (driver, _) = scripted::provider("fixture.invalid", 1433, Some(1), vec![]).unwrap();
-    assert!(MssqlBinding(driver).telemetry_source(&too_small).is_err());
+    assert!(MssqlBinding(driver).telemetry_source(culprit_core::TelemetryRequest::Ordinary(&too_small)).is_err());
 }

@@ -23,8 +23,10 @@ impl MysqlOperationalFrame {
         source: &CollectionDescription,
         rows: &[DiagnosticOriginalRow<'_>],
     ) -> Result<Self> {
-        let snapshot =
-            source.observation.snapshot().ok_or_else(|| crate::locate_error!(CollectionStop::InvalidPage.error()))?;
+        let snapshot = source
+            .observation
+            .snapshot()
+            .ok_or_else(|| culprit_model::locate_error!(CollectionStop::InvalidPage.error()))?;
         let counters = |source: &'static str| {
             rows.iter().filter_map(move |row| {
                 let set = row.record.operational()?.plain_counter_sample(source)?;

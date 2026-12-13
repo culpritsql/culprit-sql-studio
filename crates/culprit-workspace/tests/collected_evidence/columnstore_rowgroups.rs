@@ -1,9 +1,11 @@
 use super::fixture::Fixture;
-use culprit_core::evidence::test_support::ColumnstoreRowgroupCase;
-use culprit_core::evidence::test_support::assert_operational_capture;
-use culprit_core::evidence::test_support::columnstore_rowgroup_evidence;
+use crate::capture_fixtures::assert_operational_capture;
+use crate::capture_fixtures::columnstore_rowgroups::ColumnstoreRowgroupCase;
+use crate::capture_fixtures::columnstore_rowgroups::columnstore_rowgroup_evidence;
 use culprit_core::telemetry::*;
 use culprit_evidence::analytical::evidence::EvidenceFamily;
+use culprit_model::CaptureIdentity;
+use culprit_protocol::SourcePartition;
 #[tokio::test]
 async fn selected_rowgroups_replay_original_owner_exact_quantities_and_one_canonical_explanation() {
     for case in ColumnstoreRowgroupCase::ALL {

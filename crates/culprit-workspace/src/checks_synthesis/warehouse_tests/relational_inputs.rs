@@ -1,9 +1,27 @@
 //! Genuine canonical readers supply all four originals before the pure synthesizer runs.
+
+use culprit_mssql::plan_cache::definitions::{MssqlCachedPayload, MssqlRelationalInputBinding};
+
 use super::*;
-use culprit_core::collected_analysis::EvidenceGapReason;
+use crate::capture_fixtures::{
+    object_definitions::tvp_loops::TvpLoopCase, relational_input_question::relational_input_question_fixture,
+};
 use culprit_core::evidence::EvidenceCapture;
-use culprit_core::telemetry::MssqlQuestion;
-use test_support::{TvpLoopCase, relational_input_question_fixture};
+use culprit_model::plan::digest;
+use culprit_model::{
+    coverage::StateSourceCoverage,
+    derived_diagnosis::DerivedAttributionStatus,
+    error::{ErrorDetail, Result},
+    error_detail::DeliveryProblem,
+    plan::DefinitionPayload,
+    t,
+    time::SourceContinuity,
+};
+use culprit_mssql_portable::capture::MssqlQuestion;
+use culprit_protocol::EvidenceGapReason;
+use culprit_protocol::{
+    DiagnosticAnalysisStatus, DiagnosticEvidenceRef, DiagnosticLifecycle, SourcePartition, SourceReadHeader,
+};
 
 struct Captures {
     activity: EvidenceCapture,
@@ -241,7 +259,7 @@ async fn exact_tvp_answer_uses_existing_native_insights_and_keeps_original_victi
     assert!(matches!(&candidate.identity, Some(DerivedQueryIdentity::CachedStatement(_))));
     assert!(candidate.caller.is_none() && candidate.causal_role.is_none());
     assert!(incident.mechanism.as_ref().unwrap().contains(&t!("view.relational_input_question.retained_context")));
-    assert!(incident.entry.reasons.contains(&t!("view.relational_input_question.gap.plan")));
+    assert!(incident.entry.reasons.iter().any(|text| text.as_str() == t!("view.relational_input_question.gap.plan")));
     assert_eq!(c.warehouses.iter().map(Warehouse::work).collect::<Vec<_>>(), before);
     assert!(output.description.input_read_complete);
     output.validate().unwrap();
@@ -255,12 +273,22 @@ async fn missing_binding_or_estimated_type_never_creates_a_harmful_reuse_or_culp
         let output = run(&c).unwrap_or_else(|error| panic!("legitimate retained context {case:?}: {error:?}"));
         let [incident] = output.incidents.as_slice() else { panic!() };
         assert!(incident.culprit_queries.is_empty());
-        assert!(incident.entry.reasons.contains(&t!("view.relational_input_question.execution_limit")));
+        assert!(
+            incident
+                .entry
+                .reasons
+                .iter()
+                .any(|text| text.as_str() == t!("view.relational_input_question.execution_limit"))
+        );
         if case == TvpLoopCase::MissingBinding || !cfg!(feature = "mssql") {
             assert!(incident.candidate_queries.is_empty());
         }
-        assert!(incident.entry.reasons.contains(&t!("view.relational_input_question.gap.values")));
-        assert!(incident.entry.reasons.contains(&t!("view.relational_input_question.gap.work")));
+        assert!(
+            incident.entry.reasons.iter().any(|text| text.as_str() == t!("view.relational_input_question.gap.values"))
+        );
+        assert!(
+            incident.entry.reasons.iter().any(|text| text.as_str() == t!("view.relational_input_question.gap.work"))
+        );
     }
 }
 
@@ -355,7 +383,7 @@ async fn custom_retained_gold(
     retained.statement = MssqlCachedPayload {
         payload: DefinitionPayload::sql_with_grammar(
             &padded_sql,
-            crate::fixture_admission::fixture_engine(culprit_core::engine_ids::MSSQL).grammar(),
+            crate::fixture_admission::fixture_engine(culprit_portable_roster::engine_ids::MSSQL).grammar(),
         ),
         source_utf16_bytes: Some((padded_sql.encode_utf16().count() * 2).to_string()),
         native_sha256: Some(digest(padded_sql.as_bytes())),
@@ -373,7 +401,7 @@ async fn custom_retained_gold(
     retained.batch_plan = MssqlCachedPayload {
         payload: culprit_core::telemetry::plan_in(
             &padded_xml,
-            crate::fixture_admission::fixture_engine(culprit_core::engine_ids::MSSQL).plan_policy(),
+            crate::fixture_admission::fixture_engine(culprit_portable_roster::engine_ids::MSSQL).plan_policy(),
         ),
         source_utf16_bytes: Some((padded_xml.encode_utf16().count() * 2).to_string()),
         native_sha256: Some(digest(padded_xml.as_bytes())),
@@ -504,7 +532,7 @@ async fn custom_retained_gold(
 #[cfg(feature = "mssql")]
 async fn tvp_vs_local_table_variable_accurate_estimates_skew_and_large_to_small_grants_preserve_distinct_gold_remedies()
 {
-    use culprit_core::plan_facts::{RelationalInput, RelationalInputKind, RelationalInputProvenance};
+    use culprit_model::plan::facts::{RelationalInput, RelationalInputKind, RelationalInputProvenance};
 
     // 1. Small-to-large TVP loop gives TVP-specific advice (explicitly rejecting local table-variable deferred compilation).
     let tvp_c = captures(TvpLoopCase::RepeatedAccess).await;
@@ -636,7 +664,7 @@ async fn tvp_vs_local_table_variable_accurate_estimates_skew_and_large_to_small_
 #[tokio::test]
 #[cfg(feature = "mssql")]
 async fn competing_implicit_conversion_other_table_spill_reused_handles_and_resolved_tvp_episodes_stay_honest() {
-    use culprit_core::plan_facts::{RelationalInput, RelationalInputKind, RelationalInputProvenance};
+    use culprit_model::plan::facts::{RelationalInput, RelationalInputKind, RelationalInputProvenance};
 
     // 1. Implicit conversion + spill caused by dbo.Items (while @Rows estimate 10 == actual 10) surfaces competing causes without blaming @Rows.
     let comp_sql = "SELECT r.value, i.code FROM @Rows AS r JOIN dbo.Items AS i ON r.value = i.id WHERE i.code = N'A'";
@@ -705,7 +733,7 @@ async fn competing_implicit_conversion_other_table_spill_reused_handles_and_reso
     .await;
     let [reused_inc] = reused_out.incidents.as_slice() else { panic!() };
     assert!(reused_inc.candidate_queries.is_empty() && reused_inc.culprit_queries.is_empty());
-    assert!(reused_inc.entry.reasons.contains(&t!("view.relational_input_question.changed")));
+    assert!(reused_inc.entry.reasons.iter().any(|text| text.as_str() == t!("view.relational_input_question.changed")));
 
     // 3. Resolved TVP episode preserves original victim, retained plan candidate, and TVP mechanism after recovery.
     let resolved_out = custom_retained_gold(

@@ -49,7 +49,7 @@ impl RecoveryStore<NativeRange> for CrashStore {
     }
     async fn diagnostic_input_pending(
         &self,
-        input: &culprit_core::telemetry::DiagnosticCaptureRef,
+        input: &culprit_protocol::DiagnosticCaptureRef,
         version: u32,
     ) -> Result<bool> {
         self.inner.diagnostic_input_pending(input, version).await

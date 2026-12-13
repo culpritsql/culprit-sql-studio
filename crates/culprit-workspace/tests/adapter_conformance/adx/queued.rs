@@ -1,6 +1,7 @@
-use super::test_support::{Blobs, Queries, Recovery, Reply, returned};
+use super::test_support::{Queries, Reply, returned};
 use async_trait::async_trait;
 use base64::{Engine, engine::general_purpose::STANDARD};
+use culprit_evidence::analytical::test_support::Blobs;
 use culprit_evidence::delivery::recovery::reopen;
 use culprit_model::{
     Result,
@@ -26,7 +27,7 @@ use std::{
 struct Tokens(StdMutex<Vec<String>>);
 #[async_trait]
 impl TokenProvider for Tokens {
-    async fn bearer_token(&self, resource: &str) -> Result<culprit_core::Secret> {
+    async fn bearer_token(&self, resource: &str) -> Result<culprit_model::Secret> {
         self.0.lock().unwrap().push(resource.into());
         Ok("synthetic-bearer-canary".into())
     }
@@ -105,7 +106,7 @@ async fn queued_batches_and_publication_share_exact_readback_and_never_trust_que
     let queued = Arc::new(dispatcher(&server.origin));
     let scratch = tempfile::tempdir().unwrap();
     let catalog = SchemaCatalog::new().unwrap();
-    let recovery = Arc::new(Recovery::new("adx:test", catalog.digest()));
+    let recovery = Arc::new(crate::adapter_conformance::sample_recovery("adx:test", catalog.digest()));
     let range = reopen(recovery.as_ref(), &recovery.manifest.range_id).await.unwrap();
     let queries = Arc::new(Queries::default());
     let sink = culprit_workspace::collector::analytical::sink::AnalyticalSink::new(
@@ -176,7 +177,7 @@ async fn a_failed_upload_never_enqueues_and_a_failed_enqueue_invalidates_its_res
             let queued = dispatcher(&server.origin);
             let scratch = tempfile::tempdir().unwrap();
             let catalog = Arc::new(SchemaCatalog::new().unwrap());
-            let recovery = Arc::new(Recovery::new("adx:test", catalog.digest()));
+            let recovery = Arc::new(crate::adapter_conformance::sample_recovery("adx:test", catalog.digest()));
             let range = reopen(recovery.as_ref(), &recovery.manifest.range_id).await.unwrap();
             let encoder = BatchEncoder::new(
                 catalog,
@@ -216,7 +217,7 @@ async fn cancellation_keeps_the_native_upload_owner_and_batch_until_queue_comple
     let queued = Arc::new(dispatcher(&origin));
     let scratch = tempfile::tempdir().unwrap();
     let catalog = Arc::new(SchemaCatalog::new().unwrap());
-    let recovery = Arc::new(Recovery::new("adx:test", catalog.digest()));
+    let recovery = Arc::new(crate::adapter_conformance::sample_recovery("adx:test", catalog.digest()));
     let range = reopen(recovery.as_ref(), &recovery.manifest.range_id).await.unwrap();
     let encoder = BatchEncoder::new(
         catalog,
@@ -255,7 +256,7 @@ fn http_failures() -> [(u16, HttpFailure); 4] {
     ]
 }
 
-fn assert_http_failure(error: &culprit_core::Error, failure: HttpFailure) {
+fn assert_http_failure(error: &culprit_model::error::Error, failure: HttpFailure) {
     assert_eq!(error.diagnostic().unwrap().class, Some(FailureClass::Http(failure)));
     assert!(!format!("{error:?}").contains("synthetic-sas-canary"));
 }

@@ -1,11 +1,15 @@
 use super::{CompilationPolicyCheck, source_id, t};
+use crate::SnapshotDraft as Snapshot;
 use crate::analysis::views::compilation::{policy::tests::measured_recompile, tests::native};
-use crate::{Actionability, Severity, SnapshotDraft as Snapshot, Unit};
-use crate::{QueryCosts, SourceOutcome, SourceState, telemetry::*};
+use crate::{QueryCosts, telemetry::*};
+use culprit_model::coverage::{SourceOutcome, SourceState};
 use culprit_model::finding::{VerificationBasis, WorkloadDependency};
+use culprit_model::plan::{DefinitionPayload, PayloadUnavailable};
+use culprit_model::{Severity, Unit, finding::Actionability};
+use culprit_protocol::{CollectionTarget, NativeReadContext, SourcePartition};
 
 fn recorded() -> Snapshot {
-    let mut snapshot = crate::analysis::waits::snapshot_with(crate::engine_ids::MSSQL);
+    let mut snapshot = crate::analysis::waits::snapshot_with(culprit_portable_roster::engine_ids::MSSQL);
     snapshot.workload = None;
     let mut database = snapshot.database_identity();
     database.incarnation = Some("synthetic-query-store-namespace".into());
@@ -29,7 +33,7 @@ fn recorded() -> Snapshot {
         }),
     );
     snapshot.sources.push(SourceOutcome {
-        source: crate::coverage::SourceId::parse(source_id::QUERY_COMPILATION).expect("a valid source identifier"),
+        source: culprit_model::SourceId::parse(source_id::QUERY_COMPILATION).expect("a valid source identifier"),
         state: SourceState::Collected,
         reason: None,
     });
@@ -69,7 +73,7 @@ fn comparable_material_compilation_keeps_its_supported_severity_and_impact_inste
     let raw = crate::facts::mssql::query_compilation_mut(&mut snapshot).unwrap();
     native(&mut raw.observations[0]).average_duration_us = 10_000_000.0;
     let identity = native(&mut raw.observations[0]).identity.clone();
-    let template = crate::analysis::waits::snapshot_with(crate::engine_ids::MSSQL).workload.unwrap();
+    let template = crate::analysis::waits::snapshot_with(culprit_portable_roster::engine_ids::MSSQL).workload.unwrap();
     let mut workload = template;
     workload.window_start = Some("2020-01-01T06:00:00Z".into());
     workload.window_end = Some("2020-01-01T12:00:00Z".into());
@@ -149,7 +153,8 @@ fn unknown_or_foreign_database_namespace_cannot_lend_a_query_link_or_comparable_
         )) => row.identity.clone(),
         _ => panic!(),
     };
-    let mut workload = crate::analysis::waits::snapshot_with(crate::engine_ids::MSSQL).workload.unwrap();
+    let mut workload =
+        crate::analysis::waits::snapshot_with(culprit_portable_roster::engine_ids::MSSQL).workload.unwrap();
     workload.queries.truncate(1);
     let query = &mut workload.queries[0];
     query.native_identity = Some(identity);

@@ -1,15 +1,14 @@
-use crate::telemetry::{
-    CollectionDescription, ExportedRecord, NativeMeasurementKey, RuntimeMeasurement, RuntimeMetric, SourceObservation,
-    StatementReferences, TelemetryRecord,
-};
-use crate::telemetry::{
-    MAX_NATIVE_QUALIFIERS, NativeIdentity, QueryExecutionPopulation, QueryHistoryDescription,
-    QueryHistoryPopulationBinding, QueryHistoryPopulationBindingEntry,
-};
-use crate::telemetry::{RuntimeMetricKey, RuntimeMetricUnit};
-use crate::{NativeRuntimePopulation, NativeRuntimePopulationCatalog};
+use crate::telemetry::{CollectionDescription, ExportedRecord, RuntimeMeasurement, SourceObservation, TelemetryRecord};
+use culprit_model::identity::{MAX_NATIVE_QUALIFIERS, NativeIdentity};
+use culprit_model::runtime_measurement::{NativeMeasurementKey, RuntimeMetric, StatementReferences};
+use culprit_model::runtime_measurement::{RuntimeMetricKey, RuntimeMetricUnit};
 use culprit_model::{CaptureIdentity, SourceContinuity, TelemetryInterval};
 use culprit_protocol::SourcePartition;
+use culprit_protocol::runtime_population::{NativeRuntimePopulation, NativeRuntimePopulationCatalog};
+use culprit_protocol::{
+    QueryExecutionPopulation, QueryHistoryDescription, QueryHistoryPopulationBinding,
+    QueryHistoryPopulationBindingEntry,
+};
 use std::collections::BTreeMap;
 
 fn history() -> QueryHistoryDescription {
@@ -25,7 +24,7 @@ fn history() -> QueryHistoryDescription {
             until: "2026-11-01T01:00:00Z".into(),
         },
         population_catalog: Some(NativeRuntimePopulationCatalog {
-            membership: crate::RuntimePopulationMembership::NativeCatalog,
+            membership: culprit_model::workload::RuntimePopulationMembership::NativeCatalog,
             source: "arbitrary-native-source".into(),
             partitioned: true,
             requires_selection: true,
@@ -90,8 +89,14 @@ fn admissible_individual_values_do_not_authorize_an_undeclared_native_tuple() {
     let history = history();
     assert!(history.is_valid());
     let source = CollectionDescription {
-        target: crate::DatabaseIdentity::server(crate::engine_ids::POSTGRES, "fixture", "fixture.invalid", 5432, None)
-            .into(),
+        target: culprit_model::identity::DatabaseIdentity::server(
+            culprit_portable_roster::engine_ids::POSTGRES,
+            "fixture",
+            "fixture.invalid",
+            5432,
+            None,
+        )
+        .into(),
         partition: SourcePartition::Target,
         source: "arbitrary-native-source".into(),
         observation: SourceObservation::QueryHistory(history),
@@ -142,7 +147,7 @@ fn unknown_and_positively_unpartitioned_membership_remain_distinct() {
     history.population_binding = QueryHistoryPopulationBinding::Unpartitioned;
     assert!(!history.is_valid(), "missing metadata cannot establish an unpartitioned workload");
     history.population_catalog = Some(NativeRuntimePopulationCatalog {
-        membership: crate::RuntimePopulationMembership::NativeCatalog,
+        membership: culprit_model::workload::RuntimePopulationMembership::NativeCatalog,
         source: "arbitrary-native-source".into(),
         partitioned: false,
         requires_selection: false,
@@ -234,10 +239,11 @@ fn required_bindings_round_trip_and_are_not_invented_for_older_metadata() {
 #[test]
 fn observed_native_population_membership_cannot_be_transferred_to_another_history_interval() {
     let mut history = history();
-    history.population_catalog.as_mut().unwrap().membership = crate::RuntimePopulationMembership::ObservedWindow {
-        from: culprit_model::UtcInstant::parse(&history.interval.from.clone()).unwrap(),
-        until: culprit_model::UtcInstant::parse(&history.interval.until.clone()).unwrap(),
-    };
+    history.population_catalog.as_mut().unwrap().membership =
+        culprit_model::workload::RuntimePopulationMembership::ObservedWindow {
+            from: culprit_model::UtcInstant::parse(&history.interval.from.clone()).unwrap(),
+            until: culprit_model::UtcInstant::parse(&history.interval.until.clone()).unwrap(),
+        };
     assert!(history.is_valid());
     history.interval.until = "2026-11-01T02:00:00Z".into();
     assert!(!history.is_valid());

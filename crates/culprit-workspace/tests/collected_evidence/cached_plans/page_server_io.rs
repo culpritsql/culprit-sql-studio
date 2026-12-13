@@ -1,7 +1,10 @@
 use super::*;
-use culprit_core::BuiltinPlanExt;
-use culprit_core::evidence::test_support::PageServerIoCase as Case;
-use culprit_core::evidence::test_support::page_server_io_evidence;
+use crate::capture_fixtures::object_definitions::page_server_io::PageServerIoCase as Case;
+use crate::capture_fixtures::object_definitions::page_server_io::page_server_io_evidence;
+use culprit_model::{coverage::SourceState, plan::PlanKind};
+use culprit_mssql::plan_cache::definitions::MssqlRetainedPlanDefinition;
+use culprit_portable_roster::BuiltinPlanExt;
+use culprit_protocol::TelemetryStream;
 
 const FAMILY: &[EvidenceFamily] = &[EvidenceFamily::ObjectDefinitions];
 
@@ -11,8 +14,9 @@ async fn exact_page_server_corpus_keeps_original_definition_identity_scope_and_n
         let (source, records) = page_server_io_evidence(case);
         let fixture = Fixture::new(source.clone(), records.clone()).await;
         let capture = fixture.read_families_with_recovery(FAMILY, RecoveryPayloadBudget::default()).await;
-        culprit_core::evidence::test_support::assert_object_definition_capture(&capture, &source, &records);
-        let analysis = collected_resources::cached_plans(&capture).unwrap();
+        crate::capture_fixtures::object_definitions::assert_object_definition_capture(&capture, &source, &records);
+        let analysis =
+            collected_resources::cached_plans_in(&capture, crate::fixture_admission::fixture_roster()).unwrap();
         assert_eq!(analysis.context.source, source, "{case:?}");
         assert_eq!(analysis.context.capture_manifest_sha256, capture.capture_manifest_sha256());
         assert_eq!(
@@ -59,7 +63,7 @@ fn verify_plan(
     }
     let direct = culprit_core::analysis::mssql_plan_capture::parse_retained_definition(native, source).unwrap();
     let plan = entry.plan.as_ref().unwrap();
-    let io = |plan: &culprit_core::Plan| {
+    let io = |plan: &culprit_portable_roster::BuiltinPlan| {
         plan.mssql_facts().and_then(|facts| facts.page_server_io.get(&plan.root.id)).cloned()
     };
     assert_eq!(io(plan), io(&direct), "same parser and exact original body: {case:?}");
@@ -80,10 +84,10 @@ fn verify_plan(
     let operator = plan.view.as_ref().unwrap().nodes.iter().find(|node| node.id == 7).unwrap();
     let presented = operator.page_server_io.as_ref().unwrap();
     assert_eq!(presented.metrics.len(), 4);
-    assert!(presented.metrics.iter().all(|metric| metric.unit == culprit_core::Unit::Text));
+    assert!(presented.metrics.iter().all(|metric| metric.unit == culprit_model::Unit::Text));
     assert_eq!(
         presented.metrics[0].text,
-        Some(io.reads.clone().unwrap_or_else(|| culprit_core::t!("view.plan_page_server_io.unknown")))
+        Some(io.reads.clone().unwrap_or_else(|| culprit_model::t!("view.plan_page_server_io.unknown")))
     );
     match case {
         Case::Complete | Case::UnqualifiedOwner | Case::PartialSource => {
@@ -117,18 +121,18 @@ async fn remote_counts_wait_for_exact_native_hydration_and_never_repair_missing_
     assert!(preview.records().is_empty());
     assert_eq!(preview.gaps()[0].reason, EvidenceGapReason::DetailInRecovery);
     assert_eq!(fixture.recovery_object_reads(), opens);
-    let analysis = collected_resources::cached_plans(&preview).unwrap();
+    let analysis = collected_resources::cached_plans_in(&preview, crate::fixture_admission::fixture_roster()).unwrap();
     assert!(analysis.report.entries.is_empty());
     assert_eq!(analysis.report.sources[0].state, SourceState::Partial);
     let capture = fixture.read_families_with_recovery(FAMILY, RecoveryPayloadBudget::default()).await;
-    culprit_core::evidence::test_support::assert_object_definition_capture(&capture, &source, &records);
+    crate::capture_fixtures::object_definitions::assert_object_definition_capture(&capture, &source, &records);
     assert_eq!(fixture.recovery_object_reads() - opens, 1);
     assert_eq!(capture.metrics().recovery_objects, 1);
     fixture.remove_first_row(TelemetryStream::ObjectDefinitions);
     let opens = fixture.recovery_object_reads();
     let missing = fixture.read_families_with_recovery(FAMILY, RecoveryPayloadBudget::default()).await;
     assert_eq!(fixture.recovery_object_reads(), opens);
-    let analysis = collected_resources::cached_plans(&missing).unwrap();
+    let analysis = collected_resources::cached_plans_in(&missing, crate::fixture_admission::fixture_roster()).unwrap();
     assert!(analysis.report.entries.is_empty());
     assert_eq!(analysis.report.sources[0].state, SourceState::Partial);
     assert_eq!(analysis.context.read_gaps[0].reason, EvidenceGapReason::MissingRows);

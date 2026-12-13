@@ -1,11 +1,14 @@
 //! Bind the original MI history and charge the complete retained archive representation.
+
 use crate::{
-    Result,
     read_adapter::{BoundFrozenReader, FrozenObservation, FrozenSource},
     telemetry::*,
 };
+use culprit_model::error::Result;
+use culprit_model::time::SourceContinuity;
 use culprit_mssql::resources::managed_instance::{ManagedInstanceHistoryFrame, bounded_budget, owns_target};
 use culprit_mssql::row::invalid_data;
+use culprit_protocol::{CollectionSubject, CollectionTarget, SourcePartition};
 
 pub fn bind_managed_instance_capture<W: Send + 'static>(
     reader: Box<dyn culprit_read::NativeFrozenCapture<Frame = ManagedInstanceHistoryFrame, Work = W>>,

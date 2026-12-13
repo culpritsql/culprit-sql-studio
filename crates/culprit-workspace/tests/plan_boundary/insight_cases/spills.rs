@@ -1,12 +1,19 @@
-use culprit_core::engines::ids;
+use culprit_model::i18n::ReportText;
+use culprit_model::{
+    PortablePlanRule,
+    plan::{NodeKind, PlanKind, PlanWarning},
+    t,
+};
+use culprit_portable_roster::BuiltinPlan as Plan;
+use culprit_portable_roster::engine_ids as ids;
 
 use super::*;
-use culprit_core::plan_facts::{RelationalInput, RelationalInputKind, RelationalInputProvenance};
+use culprit_model::plan::facts::{RelationalInput, RelationalInputKind, RelationalInputProvenance};
 
 fn spilling_plan(kind: NodeKind, op: &str) -> Plan {
     let mut operator = measured(1, op, kind, 10_000.0, 10_000.0, 1.0);
     operator.warnings.push(PlanWarning::Spill);
-    operator.runtime = Some(culprit_core::actual::NodeRuntime { spill_pages: Some(640.0), ..Default::default() });
+    operator.runtime = Some(culprit_model::actual::NodeRuntime { spill_pages: Some(640.0), ..Default::default() });
     actual(ids::MSSQL, operator, 500.0)
 }
 
@@ -30,7 +37,7 @@ fn accurate_or_unknown_estimates_preserve_the_native_spill_without_a_cause() {
         assert!(insight.fix.contains("applicable limits and concurrent demand"));
         assert!(!insight.fix.contains("statistics"));
         assert!(insight.fix_sql.is_none());
-        assert_eq!(culprit_core::plan_facts::spill_pages(&plan.root), Some(640.0));
+        assert_eq!(culprit_model::plan::facts::spill_pages(&plan.root), Some(640.0));
     }
 }
 
@@ -192,7 +199,11 @@ fn actual_spills_distinguish_statement_grants_below_equal_and_above_the_request(
         let mut expected = spill_insight(&plan);
         plan.facts_mut().memory_requested_kb = Some(8192.0);
         plan.facts_mut().memory_granted_kb = Some(granted);
-        expected.detail = format!("{} {explanation} {}", expected.detail, t!("insight.spill.tempdb.grant.scope"));
+        expected.detail = ReportText::display_only(format!(
+            "{} {explanation} {}",
+            expected.detail,
+            t!("insight.spill.tempdb.grant.scope")
+        ));
         assert_eq!(spill_insight(&plan), expected, "grant {granted} changes only the same-plan explanation");
         assert_eq!(plan.facts().memory_requested_kb, Some(8192.0));
         assert_eq!(plan.facts().memory_granted_kb, Some(granted));
@@ -339,8 +350,8 @@ fn multiple_spilling_operators_keep_the_whole_statement_grant_separate_from_each
         assert!(insight.fix_sql.is_none());
     }
     assert_eq!(plan.facts().memory_granted_kb, Some(4096.0));
-    assert_eq!(culprit_core::plan_facts::spill_pages(&plan.root.children[0]), Some(640.0));
-    assert_eq!(culprit_core::plan_facts::spill_pages(&plan.root.children[1]), Some(320.0));
+    assert_eq!(culprit_model::plan::facts::spill_pages(&plan.root.children[0]), Some(640.0));
+    assert_eq!(culprit_model::plan::facts::spill_pages(&plan.root.children[1]), Some(320.0));
 }
 
 #[test]

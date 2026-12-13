@@ -1,16 +1,25 @@
-use super::{
-    CollectedAnalysisLimit, CollectedAnalysisLimitation, CollectedQueryPopulation, Result, invalid, limit, validation,
-};
+use super::{Result, invalid, limit, validation};
 use crate::evidence::NativeProjection;
-use crate::{
-    Plan, PlanHistory, PlanHistoryKind, PlanVariant, QueryStat, Spread, collected_analysis::CollectedQueryInput,
-    locate_error, telemetry::*,
-};
+use crate::{PlanHistory, PlanVariant, QueryStat, telemetry::*};
 use culprit_evidence::original_projection::OriginalProjection;
+use culprit_model::derived_diagnosis::{CollectedAnalysisLimit, CollectedAnalysisLimitation, CollectedQueryPopulation};
+use culprit_model::{
+    derived_diagnosis::CollectedQueryInput,
+    locate_error,
+    workload::{PlanHistoryKind, Spread},
+};
 use culprit_model::{
     derived_diagnosis::runtime::{CapturedTotals, RuntimeSummary},
     native_counters::exact_count,
 };
+use culprit_model::{
+    plan::DefinitionPayload,
+    runtime_measurement::{NativeMeasurementKey, RuntimeMetricKey, StatementReferences},
+    workload::StatementOrigin,
+};
+use culprit_mssql::query_store::page_server_reads::PageServerReadSummary;
+use culprit_portable_roster::BuiltinPlan as Plan;
+use culprit_protocol::TelemetryStream;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Unresolved original references or missing runtime withhold the denominator. If original references closed but
@@ -249,9 +258,9 @@ fn query(
         .sort_by(|left, right| right.total_time_ms.total_cmp(&left.total_time_ms).then_with(|| left.id.cmp(&right.id)));
     let (plan_id, plan) = captured.map(|(_, id, plan)| (Some(id), plan)).unwrap_or_default();
     let history = (!variants.is_empty()).then(|| PlanHistory {
-        source: crate::LocalizedText::raw(capture.source().source.clone()),
+        source: culprit_model::LocalizedText::raw(capture.source().source.clone()),
         kind: PlanHistoryKind::Workload,
-        note: crate::LocalizedText::new(crate::message!("engine.collected_analysis.plan_population")),
+        note: culprit_model::LocalizedText::new(culprit_model::message!("engine.collected_analysis.plan_population")),
         captured_plan_id: plan_id.clone(),
         captured_plan: None,
     });

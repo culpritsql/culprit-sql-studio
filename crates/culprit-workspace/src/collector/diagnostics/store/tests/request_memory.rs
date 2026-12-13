@@ -1,8 +1,14 @@
 //! Synthetic sealed native evidence exercises the actual local CAS writer, never a native cost qualification.
+
 use super::*;
-use culprit_core::evidence::test_support::focused_request_memory_evidence_with_peers;
-use culprit_core::evidence::test_support::request_memory_investigation_fixture;
-use culprit_core::telemetry::MssqlDataset;
+use crate::capture_fixtures::investigations::memory::focused_request_memory_evidence_with_peers;
+use crate::capture_fixtures::investigations::memory::request_memory_investigation_fixture;
+use culprit_model::{CaptureIdentity, error_detail::OutboxProblem, plan::digest};
+use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_protocol::{
+    CollectionBudget, CollectionStatus, CollectionSubject, DiagnosticAnalysisStatus, DiagnosticLifecycle, OutboxLimits,
+    SourceWorkState, collector_fleet::ActivityPolicy,
+};
 
 struct MemoryInvestigation {
     _root: tempfile::TempDir,

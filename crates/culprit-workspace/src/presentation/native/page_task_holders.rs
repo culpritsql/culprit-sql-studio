@@ -1,9 +1,10 @@
 //! Native endpoints and the final mapping stay independent; this renderer adds no relationship or verdict.
+
 use super::{blocking::line, statement::sql, *};
-use culprit_core::{
-    page_wait_report::{PageTaskHolderExplanation, PageTaskHolderReport},
-    telemetry::PageTaskHolderTargetCheck,
-};
+use crate::reports::mssql::PageTaskHolderReport;
+use crate::reports::mssql::PageTaskHolderTargetCheck;
+use culprit_model::{format, t};
+use culprit_mssql_portable::reports::page_holders::PageTaskHolderExplanation;
 
 const MAX_HOLDER_LIMITATIONS: usize = 8;
 
@@ -13,7 +14,7 @@ pub fn page_task_holders(report: &PageTaskHolderReport) -> String {
             title: &report.title,
             summary: &report.summary,
             source: SourceQualification::Single { state: report.source_state, reason: report.source_reason.as_deref() },
-            limitations: &[],
+            limitations: &[] as &[String],
         },
         |text| {
             line(text, &t!("evidence.cli.page_holders.original_page", record = &report.original_page.record_id));

@@ -12,7 +12,12 @@ pub(super) fn Rule(policy: Policy) -> PolicyRule {
     PolicyRule(RefinePolicy::Queries(policy))
 }
 
-fn timeline(s: &Snapshot, source: &Finding, named: bool, access: crate::EngineAccess) -> Option<String> {
+fn timeline(
+    s: &Snapshot,
+    source: &Finding,
+    named: bool,
+    access: culprit_model::engine_access::EngineAccess,
+) -> Option<String> {
     with_context(s, access.profile(), Some(access), None, |cx| {
         culprit_checks::refine::queries::timeline(cx, source, named)
     })
@@ -42,7 +47,7 @@ mod tests {
     // Metrics keep their declared identity independently of their translated labels.
     #[test]
     fn translated_metrics_keep_their_units_and_native_keys() {
-        crate::i18n::scope("fr", || {
+        culprit_model::i18n::scope("fr", || {
             let subject = support::subject(SubjectKind::Query, "q1");
             let mut source = support::finding("big-result", "q1", Category::Queries, subject.clone());
             source.metrics = vec![
@@ -66,19 +71,22 @@ mod scope_tests {
         FindingPlanChange, FindingRole, Policy, RefineFixture, Rule, Severity, SubjectKind, support, timeline,
     };
     use crate::SnapshotDraft as Snapshot;
-    use crate::{QueryStoreScope, RuntimePopulationCatalog, TuningAdvice};
     use culprit_model::finding::{PlanTimelineWording, QueryRef};
+    use culprit_model::workload::RuntimePopulationCatalog;
+    use culprit_mssql::workload_advice::TuningAdvice;
+    use culprit_mssql_portable::reports::tuning::QueryStoreScope;
 
     #[test]
     fn plan_story_consumes_only_narration_for_the_same_query_and_plan_change() {
         let snapshot: Snapshot = serde_json::from_str(include_str!("../../../../../fixtures/mssql-demo.json")).unwrap();
-        let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MSSQL]).unwrap();
-        let access = crate::EngineAccess::admitted(roster.require(&snapshot.server.engine).unwrap());
+        let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
+        let access =
+            culprit_model::engine_access::EngineAccess::admitted(roster.require(&snapshot.server.engine).unwrap());
         let query = &snapshot.queries()[0].id;
         let mut finding = support::finding(
             "extension-regression",
             query,
-            crate::Category::Queries,
+            culprit_model::finding::Category::Queries,
             support::subject(SubjectKind::Query, query),
         );
         finding.queries = vec![QueryRef { id: query.clone(), plan_node: None, note: None }];
@@ -102,7 +110,7 @@ mod scope_tests {
         let mut snapshot: Snapshot =
             serde_json::from_str(include_str!("../../../../../fixtures/mssql-demo.json")).unwrap();
         snapshot.workload.as_mut().unwrap().population_catalog = Some(RuntimePopulationCatalog {
-            membership: crate::RuntimePopulationMembership::NativeCatalog,
+            membership: culprit_model::workload::RuntimePopulationMembership::NativeCatalog,
             source: crate::source_id::QUERY_STORE.into(),
             partitioned: false,
             requires_selection: false,
@@ -113,12 +121,12 @@ mod scope_tests {
         let mut native = support::finding(
             "tuning-advice",
             "force",
-            crate::Category::Queries,
+            culprit_model::finding::Category::Queries,
             support::subject(SubjectKind::Query, &query.id),
         );
         native.queries = vec![QueryRef { id: query.id.clone(), plan_node: None, note: None }];
         native.facts.recommended_plan =
-            Some(crate::FindingPlanRecommendation { plan: "8".into(), cpu_saved_share: Some(0.8) });
+            Some(culprit_model::finding::FindingPlanRecommendation { plan: "8".into(), cpu_saved_share: Some(0.8) });
         native.impact.db_time_share = Some(0.9);
         native.severity = Severity::Medium;
         let mut timeline = native.clone();
@@ -153,7 +161,7 @@ mod scope_tests {
         let mut snapshot: Snapshot =
             serde_json::from_str(include_str!("../../../../../fixtures/mssql-demo.json")).unwrap();
         snapshot.workload.as_mut().unwrap().population_catalog = Some(RuntimePopulationCatalog {
-            membership: crate::RuntimePopulationMembership::NativeCatalog,
+            membership: culprit_model::workload::RuntimePopulationMembership::NativeCatalog,
             source: crate::source_id::QUERY_STORE.into(),
             partitioned: false,
             requires_selection: false,
@@ -164,12 +172,12 @@ mod scope_tests {
         let mut native = support::finding(
             "tuning-advice",
             "force",
-            crate::Category::Queries,
+            culprit_model::finding::Category::Queries,
             support::subject(SubjectKind::Query, &query.id),
         );
         native.queries = vec![QueryRef { id: query.id.clone(), plan_node: None, note: None }];
         native.facts.recommended_plan =
-            Some(crate::FindingPlanRecommendation { plan: "8".into(), cpu_saved_share: Some(0.8) });
+            Some(culprit_model::finding::FindingPlanRecommendation { plan: "8".into(), cpu_saved_share: Some(0.8) });
         native.impact.db_time_share = Some(0.9);
         native.severity = Severity::Medium;
         native.verify = vec!["Confirm the forced plan stays active.".into()];

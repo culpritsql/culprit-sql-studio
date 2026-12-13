@@ -1,8 +1,14 @@
 use super::*;
-use culprit_core::{
-    InstanceResourceReport, SchedulerEntry, SchedulerField, SchedulerFieldAvailability, SchedulerReport, SourceState,
-    telemetry::*,
+use crate::reports::mssql::{InstanceResourceReport, SchedulerReport};
+use culprit_model::coverage::SourceState;
+use culprit_model::{
+    CaptureIdentity,
+    coverage::StateSourceCoverage,
+    native_counters::{CounterNature, CounterUnit},
 };
+use culprit_mssql::resources::processor::MSSQL_CPU_POOLS_SOURCE;
+use culprit_mssql_portable::reports::instance::{SchedulerEntry, SchedulerField, SchedulerFieldAvailability};
+use culprit_protocol::{DiagnosticCaptureRef, ObservationReadContext};
 
 fn report() -> InstanceResourceReport {
     let field = SchedulerField {
@@ -14,7 +20,7 @@ fn report() -> InstanceResourceReport {
         explanation: None,
         unit: Some(CounterUnit::Count),
         nature: Some(CounterNature::Gauge),
-        reset: Some(culprit_core::ResetMarker::Unknown),
+        reset: Some(culprit_model::time::ResetMarker::Unknown),
     };
     InstanceResourceReport {
         numa_nodes: None,
@@ -32,7 +38,7 @@ fn report() -> InstanceResourceReport {
         limitations: vec![],
         groups: vec![],
         schedulers: Some(Box::new(SchedulerReport {
-            scope: culprit_core::MeasurementScope::Server,
+            scope: culprit_model::MeasurementScope::Server,
             population: "population".into(),
             context: Some(ObservationReadContext::Collector {
                 observed_from: "2020-01-01T00:00:00Z".into(),
@@ -62,12 +68,14 @@ fn report() -> InstanceResourceReport {
 }
 
 fn granted_policy() -> SqlDisclosure {
-    let engine = culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap();
+    let engine =
+        culprit_portable_roster::builtin_roster().require(&culprit_portable_roster::engine_ids::MSSQL).unwrap();
     super::super::granted_policy_for(engine)
 }
 
 fn redacted_policy() -> SqlDisclosure {
-    let engine = culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap();
+    let engine =
+        culprit_portable_roster::builtin_roster().require(&culprit_portable_roster::engine_ids::MSSQL).unwrap();
     SqlDisclosure::redacted(engine)
 }
 
@@ -95,7 +103,7 @@ fn compact_scheduler_values_preserve_exact_inputs_typed_unknowns_and_original_co
         explanation: None,
         unit: Some(CounterUnit::Count),
         nature: Some(CounterNature::Gauge),
-        reset: Some(culprit_core::ResetMarker::Unknown),
+        reset: Some(culprit_model::time::ResetMarker::Unknown),
     });
     let value = value(&report, granted_policy());
     let schedulers = &value["schedulers"];
@@ -142,8 +150,10 @@ fn compact_spinlock_diagnostics_keep_the_raw_value_but_withhold_the_measurement_
     field.native_name = "spinlock_wait_count".into();
     field.value = None;
     field.availability = SchedulerFieldAvailability::InstrumentationUnqualified;
-    field.unqualified =
-        Some(culprit_core::SchedulerUnqualifiedValue { native_value: "0".into(), required_global_trace_flag: 8134 });
+    field.unqualified = Some(culprit_mssql_portable::reports::instance::SchedulerUnqualifiedValue {
+        native_value: "0".into(),
+        required_global_trace_flag: 8134,
+    });
     report.schedulers.as_mut().unwrap().entries[0].fields.push(field);
     let value = value(&report, granted_policy());
     let field = &value["schedulers"]["entries"][0]["fields"][1];
@@ -155,8 +165,8 @@ fn compact_spinlock_diagnostics_keep_the_raw_value_but_withhold_the_measurement_
 
 #[test]
 fn original_numa_child_preserves_independent_coverage_bounds_nulls_and_bounded_native_fields() {
-    use culprit_core::evidence::test_support::NumaNodeCase;
-    use culprit_core::evidence::test_support::numa_node_evidence;
+    use crate::capture_fixtures::numa_nodes::NumaNodeCase;
+    use crate::capture_fixtures::numa_nodes::numa_node_evidence;
     for case in [NumaNodeCase::Exact, NumaNodeCase::NativeNull, NumaNodeCase::CpuDenied, NumaNodeCase::Limited] {
         let (source, rows) = numa_node_evidence(case);
         let rows = rows
@@ -187,12 +197,12 @@ fn original_numa_child_preserves_independent_coverage_bounds_nulls_and_bounded_n
 #[test]
 fn compact_cpu_populations_bound_fields_and_hide_manifest_and_native_owner_from_retained_originals() {
     let mut report = report();
-    let fields = vec![culprit_core::InstanceResourceField {
+    let fields = vec![culprit_mssql_portable::reports::instance::InstanceResourceField {
         key: "total_cpu_usage_ms".into(),
         label: "native CPU milliseconds".into(),
         value: Some("9007199254740993".into()),
     }];
-    let population = culprit_core::ProcessCpuPopulationReport {
+    let population = culprit_mssql_portable::reports::instance::ProcessCpuPopulationReport {
         native_source: StateSourceCoverage::collected(MSSQL_CPU_POOLS_SOURCE.into(), 7),
         source_state: SourceState::Collected,
         read_complete: true,
@@ -203,14 +213,14 @@ fn compact_cpu_populations_bound_fields_and_hide_manifest_and_native_owner_from_
         summary: "original point".into(),
         limitations: vec!["no query ownership".into()],
         entries: (0..7)
-            .map(|id| culprit_core::InstanceResourceGroup {
+            .map(|id| culprit_mssql_portable::reports::instance::InstanceResourceGroup {
                 key: id.to_string(),
                 title: format!("pool {id}"),
                 fields: fields.clone(),
             })
             .collect(),
     };
-    let cpu = culprit_core::ProcessCpuReport {
+    let cpu = crate::reports::mssql::ProcessCpuReport {
         capture: Some(DiagnosticCaptureRef {
             capture: CaptureIdentity { observation_id: "original".into(), revision: None },
             manifest_sha256: "private-manifest".into(),

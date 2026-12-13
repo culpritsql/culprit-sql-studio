@@ -18,7 +18,7 @@ pub fn memory_clerks(capture: &EvidenceCapture) -> Result<CollectedMemoryClerkAn
     )
     .map_err(|cause| remap_integrity(&cause, |error| locate_error!(error)))?;
     Ok(CollectedMemoryClerkAnalysis {
-        context: crate::retained_synthesis::collected_context::from_capture(capture),
+        context: culprit_evidence::original_projection::context::from_capture(capture),
         report: Box::new(report),
     })
 }

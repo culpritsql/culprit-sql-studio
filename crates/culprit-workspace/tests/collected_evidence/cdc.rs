@@ -1,7 +1,9 @@
 use super::*;
-use culprit_core::evidence::test_support::CdcCase;
-use culprit_core::evidence::test_support::assert_operational_capture;
-use culprit_core::evidence::test_support::cdc_evidence;
+use crate::capture_fixtures::assert_operational_capture;
+use crate::capture_fixtures::cdc::CdcCase;
+use crate::capture_fixtures::cdc::cdc_evidence;
+use culprit_model::CaptureIdentity;
+use culprit_protocol::{CollectionTarget, SourcePartition};
 use culprit_workspace::collected_resources;
 #[tokio::test]
 async fn cdc_originals_keep_all_native_outcomes_and_one_canonical_explanation_without_recovery() {
@@ -41,7 +43,7 @@ async fn cdc_originals_keep_all_native_outcomes_and_one_canonical_explanation_wi
                     culprit_core::facts::MssqlFact::MssqlCdc(point),
                 )) = &row.body
             {
-                assert_eq!(point.reset, culprit_core::ResetMarker::Unknown);
+                assert_eq!(point.reset, culprit_model::time::ResetMarker::Unknown);
                 assert!(culprit_core::telemetry::cdc_point_fits_source(point, &source));
             }
         }
@@ -54,11 +56,11 @@ async fn cdc_sdk_refuses_coherent_foreign_vendor_wrong_dataset_and_altered_origi
         match change {
             "vendor" => {
                 let CollectionTarget::Database(database) = &mut source.target else { unreachable!() };
-                database.engine = culprit_core::engine_ids::POSTGRES;
+                database.engine = culprit_portable_roster::engine_ids::POSTGRES;
                 let SourcePartition::InstanceLocal { member: Some(member), .. } = &mut source.partition else {
                     unreachable!()
                 };
-                member.engine = culprit_core::engine_ids::POSTGRES;
+                member.engine = culprit_portable_roster::engine_ids::POSTGRES;
             }
             "dataset" => {
                 let SourceObservation::Snapshot { snapshot: header, header: None, scope: None } =

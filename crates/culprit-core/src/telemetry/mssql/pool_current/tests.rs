@@ -1,19 +1,20 @@
-use super::{
-    CollectionDescription, MSSQL_POOL_CURRENT_SOURCE, MssqlPoolCurrentAuthority, MssqlPoolCurrentPoint,
-    MssqlPoolScopeQualification, SharedResourceKind, SnapshotDataset,
-};
-use crate::telemetry::MssqlDataset;
+use super::{CollectionDescription, SharedResourceKind, SnapshotDataset};
 use crate::telemetry::WaitCounterBinding;
-use crate::telemetry::{CollectionRequest, SourceObservation, StateSnapshotDescription, WaitCounterObservation};
+use crate::telemetry::{CollectionRequest, SourceObservation, StateSnapshotDescription};
 use crate::telemetry::{CollectionSelection, WaitCounterSnapshot};
-use crate::{MeasurementScope, ResetMarker, SourceState};
+use culprit_model::{MeasurementScope, coverage::SourceState, time::ResetMarker};
 use culprit_model::{NativeIdentity, SharedResourceIdentity, SourceContinuity, StateSourceCoverage};
+use culprit_mssql::resources::pool::{
+    MSSQL_POOL_CURRENT_SOURCE, MssqlPoolCurrentAuthority, MssqlPoolCurrentPoint, MssqlPoolScopeQualification,
+};
+use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::CollectionSubject;
+use culprit_protocol::wait_semantics::WaitCounterObservation;
 use culprit_protocol::{CollectionTarget, ObservationReadContext, SourcePartition};
 fn point(at: &str) -> MssqlPoolCurrentPoint {
     MssqlPoolCurrentPoint {
         pool: SharedResourceIdentity {
-            engine: crate::engine_ids::MSSQL,
+            engine: culprit_portable_roster::engine_ids::MSSQL,
             kind: SharedResourceKind::Pool,
             namespace: NativeIdentity::new("logical-server").qualified("kind", "azure-sql-logical-server"),
             native: NativeIdentity::new("elastic-pool"),
@@ -82,7 +83,7 @@ fn original_membership_brackets_current_data_without_claiming_process_incarnatio
             .is_ok()
     );
     let read = WaitCounterSnapshot::from_source(&source, vec![row()], true).unwrap();
-    assert!(read.is_valid_for(crate::engine_ids::MSSQL));
+    assert!(read.is_valid_for(culprit_portable_roster::engine_ids::MSSQL));
     let context = read.context.as_ref().unwrap().native().unwrap();
     assert_eq!(context.database_writable, Some(true));
     assert_eq!(context.partition, SourcePartition::Target);
@@ -134,7 +135,7 @@ fn unqualified_pool_visibility_must_be_unavailable_and_cannot_publish_rows_or_he
         snapshot.records = 0;
         snapshot.sources = vec![StateSourceCoverage::unavailable(
             crate::source_id::WAITS.into(),
-            crate::ErrorCode::PermissionDenied,
+            culprit_model::error::ErrorCode::PermissionDenied,
             None,
         )];
         assert!(source.partition_is_consistent());
@@ -196,7 +197,7 @@ fn generic_pool_snapshot_foreign_engine_and_wrong_scope_reset_cannot_launder_poo
     assert!(!row().fits_source(&generic));
     let mut foreign = source.clone();
     let CollectionTarget::Shared(pool) = &mut foreign.target else { panic!() };
-    pool.engine = crate::engine_ids::POSTGRES;
+    pool.engine = culprit_portable_roster::engine_ids::POSTGRES;
     assert!(!foreign.partition_is_consistent());
 }
 #[test]
@@ -227,7 +228,7 @@ fn collector_clock_cannot_replace_pool_native_scope_authority() {
         observed_from: "2026-11-21T00:00:01Z".into(),
         observed_until: "2026-11-21T00:00:02Z".into(),
     });
-    assert!(!read.is_valid_for(crate::engine_ids::MSSQL));
+    assert!(!read.is_valid_for(culprit_portable_roster::engine_ids::MSSQL));
 }
 
 #[test]

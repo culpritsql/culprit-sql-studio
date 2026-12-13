@@ -21,7 +21,7 @@ fn comparison_exports_rebuild_scenarios_from_redacted_plans() {
             crate::fixture_admission::fixture_diff_file(
                 (&a, "A"),
                 (&b, "B"),
-                culprit_core::export::ExportFormat::Html,
+                culprit_model::plan::export::ExportFormat::Html,
                 &options,
                 EXPORTED_AT,
             )
@@ -30,7 +30,7 @@ fn comparison_exports_rebuild_scenarios_from_redacted_plans() {
             crate::fixture_admission::fixture_diff_file(
                 (&a, "A"),
                 (&b, "B"),
-                culprit_core::export::ExportFormat::Markdown,
+                culprit_model::plan::export::ExportFormat::Markdown,
                 &options,
                 EXPORTED_AT,
             )
@@ -63,7 +63,7 @@ fn a_plan_file_never_puts_markup_into_an_html_page() {
     let page = crate::fixture_admission::fixture_plan_file(
         &plan,
         "Plan",
-        culprit_core::export::ExportFormat::Html,
+        culprit_model::plan::export::ExportFormat::Html,
         &options,
         EXPORTED_AT,
     )
@@ -74,7 +74,7 @@ fn a_plan_file_never_puts_markup_into_an_html_page() {
         !crate::fixture_admission::fixture_diff_file(
             (&plan, "A"),
             (&plan, "B"),
-            culprit_core::export::ExportFormat::Html,
+            culprit_model::plan::export::ExportFormat::Html,
             &options,
             EXPORTED_AT
         )
@@ -118,7 +118,7 @@ fn caller_owned_clock_makes_plan_and_comparison_exports_deterministic_without_to
             .unwrap();
     assert_eq!(
         native.contents,
-        culprit_core::redact::redact_native_in(
+        culprit_plans::redact::redact_native_in(
             plan.raw.as_deref().unwrap(),
             crate::fixture_admission::admit_plan(&plan).policy()
         )
@@ -134,7 +134,7 @@ fn an_explicit_footer_clock_is_text_in_html_and_markdown() {
         crate::fixture_admission::fixture_plan_file(
             &plan,
             "Plan",
-            culprit_core::export::ExportFormat::Html,
+            culprit_model::plan::export::ExportFormat::Html,
             &ExportOptions::default(),
             supplied_time,
         )
@@ -143,7 +143,7 @@ fn an_explicit_footer_clock_is_text_in_html_and_markdown() {
         crate::fixture_admission::fixture_plan_file(
             &plan,
             "Plan",
-            culprit_core::export::ExportFormat::Markdown,
+            culprit_model::plan::export::ExportFormat::Markdown,
             &ExportOptions::default(),
             supplied_time,
         )
@@ -157,7 +157,7 @@ fn an_explicit_footer_clock_is_text_in_html_and_markdown() {
 
 mod redact_plan_tests {
     use crate::fixture_admission::admit_plan;
-    use culprit_core::t;
+    use culprit_model::t;
 
     #[test]
     fn plan_redaction_keeps_scan_restrictions_from_facts_even_when_the_prose_matches() {
@@ -176,7 +176,7 @@ mod redact_plan_tests {
                 .unwrap()
                 .items
                 .iter()
-                .any(|i| i.area == culprit_core::InsightArea::Index)
+                .any(|i| i.area == culprit_model::plan::InsightArea::Index)
             })
             .expect("a plan with index advice");
         let mut source =
@@ -184,7 +184,7 @@ mod redact_plan_tests {
         source.scan_context = Some(true);
         for item in &mut source.items {
             item.scan_context = Some(true);
-            item.severity = culprit_core::Severity::Low;
+            item.severity = culprit_model::Severity::Low;
             item.fix_sql = None;
         }
         plan.edit_portable(|plan| {
@@ -193,16 +193,16 @@ mod redact_plan_tests {
         })
         .unwrap();
         for language in ["en", "fr", "de"] {
-            culprit_core::i18n::scope(language, || {
+            culprit_model::i18n::scope(language, || {
                 let redacted = culprit_core::analysis::plan_presentation::redact_plan_in(admit_plan(&plan)).unwrap();
                 let insights = redacted.insights.as_ref().unwrap();
                 assert_eq!(insights.scan_context, Some(true));
                 assert!(insights.note.as_deref().unwrap().contains(&t!("core.redact.plan.scan_context")));
                 for item in &insights.items {
-                    assert_eq!(item.severity, culprit_core::Severity::Low);
+                    assert_eq!(item.severity, culprit_model::Severity::Low);
                     assert!(item.fix_sql.is_none());
                     assert_eq!(item.verify, t!("core.redact.plan.verify_context"));
-                    if item.area == culprit_core::InsightArea::Index {
+                    if item.area == culprit_model::plan::InsightArea::Index {
                         assert_eq!(item.fix, t!("core.redact.plan.index_context"));
                     }
                 }

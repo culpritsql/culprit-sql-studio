@@ -1,7 +1,7 @@
 use super::*;
 #[test]
 fn every_materialized_gold_family_is_an_explicit_shared_read_selection_with_one_caller_budget() {
-    let range = culprit_core::telemetry::digest(b"selected original Gold capture");
+    let range = culprit_model::plan::digest(b"selected original Gold capture");
     let parsed = crate::Cli::try_parse_from([
         "culprit",
         "collect",
@@ -25,7 +25,7 @@ fn every_materialized_gold_family_is_an_explicit_shared_read_selection_with_one_
     else {
         panic!("read all existing Gold outputs")
     };
-    let request = args.common.request(args.families.into_iter().map(Into::into).collect(), Format::Json).unwrap();
+    let request = args.common.request(args.families, Format::Json).unwrap();
     assert_eq!(
         request.families,
         [EvidenceFamily::DerivedIncidents, EvidenceFamily::DerivedFindings, EvidenceFamily::DerivedChanges]

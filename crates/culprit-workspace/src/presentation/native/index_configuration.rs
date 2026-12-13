@@ -1,6 +1,7 @@
 //! Human output renders the canonical fields with explicit presentation bounds and existing terminal escaping.
 use super::{SourceQualification, Summary, render_summary, statement::preview};
-use culprit_core::{IndexConfigurationReport, format, t};
+use culprit_core::IndexConfigurationReport;
+use culprit_model::{format, t};
 const ENTRY_LIMIT: usize = 3;
 const PARTITION_LIMIT: usize = 8;
 pub fn index_configuration(report: &IndexConfigurationReport) -> String {
@@ -40,7 +41,10 @@ pub fn index_configuration(report: &IndexConfigurationReport) -> String {
     }
     output
 }
-pub(super) fn append_entry(output: &mut String, entry: &culprit_core::IndexConfigurationEntry) {
+pub(super) fn append_entry(
+    output: &mut String,
+    entry: &culprit_mssql_portable::reports::catalog::IndexConfigurationEntry,
+) {
     output.push_str("\n\n");
     output.push_str(&t!(
         "view.index_configuration.entry",

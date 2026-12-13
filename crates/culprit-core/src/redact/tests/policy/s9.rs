@@ -1,8 +1,8 @@
 //! Rule S9 failing-first corpus: expression entry point (no statement lead required).
 
 use super::{all_engines, assert_expr_clean, grammar_of};
-use crate::redact::{RedactLimit, redact_expression_checked, redact_expression_for_grammar};
 use culprit_model::sql::{MAX_REDACT_INPUT_BYTES, MAX_REDACT_PAREN_DEPTH, MAX_REDACT_TOKENS};
+use culprit_model::sql::{RedactLimit, redact_expression_checked, redact_expression_for_grammar};
 
 #[test]
 fn s9_expressions_mask_values_allow_parenthesized_subqueries_and_withhold_cut_clauses_or_semicolons() {
@@ -62,7 +62,7 @@ fn s9_expressions_mask_values_allow_parenthesized_subqueries_and_withhold_cut_cl
     }
 
     // MSSQL bracketed expression, implicit EXEC cut, and OPENQUERY external function cut.
-    let mssql = crate::engine_ids::MSSQL;
+    let mssql = culprit_portable_roster::engine_ids::MSSQL;
     assert_eq!(
         assert_expr_clean(&mssql, "[private_db].[dbo].[orders].[status] = N'open'", &["open", "private_db"]),
         "….[dbo].[orders].[status] = '?'"
@@ -74,7 +74,11 @@ fn s9_expressions_mask_values_allow_parenthesized_subqueries_and_withhold_cut_cl
     assert_expr_clean(&mssql, "(CREDENTIAL = prod_secret_cred)", &["prod_secret_cred"]);
 
     // Backslash mode disagreement withholds from the ambiguous span.
-    for engine in [crate::engine_ids::POSTGRES, crate::engine_ids::YUGABYTE, crate::engine_ids::MYSQL] {
+    for engine in [
+        culprit_portable_roster::engine_ids::POSTGRES,
+        culprit_portable_roster::engine_ids::YUGABYTE,
+        culprit_portable_roster::engine_ids::MYSQL,
+    ] {
         assert_eq!(assert_expr_clean(&engine, r"x = 'a\'b' AND y = 'SECRET'", &["SECRET"]), "x = …", "{engine:?}");
     }
 }
@@ -98,22 +102,26 @@ fn s9_round43b_c2_parenthesized_non_template_statements_and_copy_withhold_while_
     }
 
     // Exact R43b-C2 repros on their declaring engines.
-    assert_expr_clean(&crate::engine_ids::MSSQL, "(EXEC sp_secret secret_arg)", &["sp_secret", "secret_arg"]);
-    assert_expr_clean(&crate::engine_ids::SQLITE, "(PRAGMA key = secret_key)", &["secret_key"]);
+    assert_expr_clean(
+        &culprit_portable_roster::engine_ids::MSSQL,
+        "(EXEC sp_secret secret_arg)",
+        &["sp_secret", "secret_arg"],
+    );
+    assert_expr_clean(&culprit_portable_roster::engine_ids::SQLITE, "(PRAGMA key = secret_key)", &["secret_key"]);
 
     for engine in [
-        crate::engine_ids::POSTGRES,
-        crate::engine_ids::YUGABYTE,
-        crate::engine_ids::MYSQL,
-        crate::engine_ids::MSSQL,
-        crate::engine_ids::CLICKHOUSE,
+        culprit_portable_roster::engine_ids::POSTGRES,
+        culprit_portable_roster::engine_ids::YUGABYTE,
+        culprit_portable_roster::engine_ids::MYSQL,
+        culprit_portable_roster::engine_ids::MSSQL,
+        culprit_portable_roster::engine_ids::CLICKHOUSE,
     ] {
         assert_expr_clean(&engine, "(GRANT ALL ON orders TO secret_role)", &["secret_role"]);
         assert_expr_clean(&engine, "(SET search_path = secret_schema)", &["secret_schema"]);
         assert_expr_clean(&engine, "(a = 1 AND (SET search_path = secret_schema))", &["secret_schema"]);
     }
 
-    for engine in [crate::engine_ids::POSTGRES, crate::engine_ids::YUGABYTE] {
+    for engine in [culprit_portable_roster::engine_ids::POSTGRES, culprit_portable_roster::engine_ids::YUGABYTE] {
         assert_expr_clean(&engine, "COPY (SELECT id FROM t) TO secret_dest", &["secret_dest"]);
         assert_expr_clean(&engine, "COPY FROM secret_file", &["secret_file"]);
     }

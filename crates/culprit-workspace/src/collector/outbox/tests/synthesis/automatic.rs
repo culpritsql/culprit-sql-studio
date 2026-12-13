@@ -1,7 +1,27 @@
 use super::*;
 use crate::collector::synthesis::{AutomaticSynthesis, SynthesisContextIssue, SynthesisDeferral, SynthesisTurn};
-use culprit_core::DerivedFindingEvaluations;
-use culprit_core::engine_ids;
+use culprit_model::{
+    ComponentVersion,
+    analysis_provenance::AnalysisOrigin,
+    coverage::StateSourceCoverage,
+    derived_diagnosis::{
+        DerivedAttributionStatus, DerivedDiagnosisCounts, DerivedInputRole, DerivedOutputCoverage,
+        DerivedOutputCoverageSet, DerivedOutputGap,
+    },
+    error_detail::{DeliveryProblem, OutboxProblem},
+    limits::OperationGuard,
+    plan::digest,
+};
+use culprit_mysql_knowledge::session_context::MysqlSessionContext;
+use culprit_portable_roster::engine_ids;
+use culprit_protocol::derived_diagnosis::DerivedFindingEvaluations;
+use culprit_protocol::{
+    ActivityPopulation, CollectionBudget, CollectionStatus, CollectionSubject, CollectionTarget, DiagnosticCaptureRef,
+    IncidentDatabaseSelector, NativeRecordIdentity, OutboxCaptureState, OutboxLimits, SourceShutdown, SourceWorkState,
+    TelemetryStream,
+    collector_fleet::ActivityPolicy,
+    derived_diagnosis::{DerivedDiagnosisDescription, DerivedInputReference},
+};
 
 #[derive(Clone, Debug)]
 struct Seen {
@@ -106,9 +126,11 @@ impl Synthesizer for JobChangeAnalysis {
     }
 
     fn synthesize(&self, input: &SynthesisInput) -> Result<DerivedDiagnosis> {
-        use culprit_core::{
-            ChangeEvent, EventKind, EventSource, JobAcquisitionReference, JobExecutionEvent, JobExecutionIdentity,
-            JobExecutionReference, JobExecutionStatus,
+        use culprit_core::{ChangeEvent, JobExecutionEvent, JobExecutionIdentity, JobExecutionReference};
+        use culprit_model::{
+            JobExecutionStatus,
+            events::{EventKind, EventSource},
+            reports::jobs::JobAcquisitionReference,
         };
         let ordinary = QueueAnalysis { seen: Arc::default(), cancel: None };
         let mut output = ordinary.synthesize(input)?;
@@ -178,8 +200,8 @@ impl Synthesizer for JobChangeAnalysis {
 
 #[tokio::test]
 async fn scoped_worker_rejects_a_foreign_analyzer_reply_before_reserving_output() {
-    use culprit_core::evidence::test_support::JobExecutionCase;
-    use culprit_core::evidence::test_support::job_execution_evidence;
+    use crate::capture_fixtures::job_executions::JobExecutionCase;
+    use crate::capture_fixtures::job_executions::job_execution_evidence;
     for foreign in [true, false] {
         let temp = tempfile::tempdir().unwrap();
         let (root, mut outbox) = box_at(&temp);
@@ -245,8 +267,21 @@ impl Synthesizer for IncidentCallerAnalysis {
         }
         let TelemetryRecord::Operational(row) = &primary.records()[0].record else { panic!("revision") };
         let culprit_core::ObservationBody::DiagnosticRevision(revision) = &row.body else { panic!("revision") };
-        let episode = &revision.episode;
         let reference = primary.reference(0)?;
+        let entry = culprit_core::analysis::incident_history::explain(
+            &[culprit_core::analysis::incident_history::HistoryRevision { revision, original: Some(&reference) }],
+            culprit_protocol::reports::incident_history_report::IncidentHistoryProvenance::AuthenticatedCapture,
+            true,
+        )?
+        .entries
+        .remove(0);
+        let messages = culprit_core::DerivedIncidentMessages::for_entry(
+            &entry,
+            None,
+            None,
+            None,
+            culprit_model::message!("view.synthesis.verify"),
+        );
         let description = &mut output.description;
         description.counts.incidents = 1;
         description.output_coverage.incidents = DerivedOutputCoverage::Evaluated;
@@ -255,38 +290,10 @@ impl Synthesizer for IncidentCallerAnalysis {
             analysis_id: description.analysis_id.clone(),
             database: primary.source().target.database().map(IncidentDatabaseSelector::from_route).transpose()?,
             display: description.display.clone(),
-            entry: culprit_core::IncidentHistoryEntry {
-                controller_version: revision.controller_version,
-                revision_id: revision.id.clone(),
-                episode_id: episode.id.clone(),
-                target_id: episode.scope.target.telemetry_id()?,
-                target_scope: episode.scope.target.measurement_scope(),
-                scope_id: episode.scope.key()?,
-                source: episode.scope.source.clone(),
-                scope: episode.scope.measurement_scope,
-                scope_label: "Recorded database activity".into(),
-                revision: episode.revision.clone(),
-                previous_revision: revision.previous_revision.clone(),
-                predecessor_selected: false,
-                lifecycle: episode.lifecycle,
-                analysis: episode.analysis,
-                title: "Long-running request".into(),
-                phase: "Observed".into(),
-                first_seen_at: episode.first_seen_at.clone(),
-                last_seen_at: episode.last_seen_at.clone(),
-                recorded_at: revision.analyzed_at.clone(),
-                original: Some(reference.clone()),
-                evidence: vec![],
-                input_references: 1,
-                followup_recipe: None,
-                followup_recipe_version: None,
-                issue: None,
-                reasons: vec![],
-                next_step: "Review the recorded request".into(),
-            },
+            entry,
             original_interval: None,
             revision_reference: reference,
-            victim_summary: "Recorded request".into(),
+            victim_summary: messages.victim_summary.render(),
             affected_queries: vec![DerivedIncidentQuery {
                 causal_role: None,
                 identity: Some(DerivedQueryIdentity::Activity {
@@ -301,10 +308,10 @@ impl Synthesizer for IncidentCallerAnalysis {
             candidate_queries: vec![],
             attribution_status: DerivedAttributionStatus::Unestablished,
             mechanism: None,
-            developer_action: "Review the recorded request".into(),
-            verification: "Compare activity at the next read".into(),
+            developer_action: messages.developer_action.render(),
+            verification: messages.verification.render(),
             caller: Some(caller),
-            messages: culprit_core::DerivedIncidentMessages::default(),
+            messages,
         });
         output.validate()?;
         Ok(output)
@@ -313,7 +320,7 @@ impl Synthesizer for IncidentCallerAnalysis {
 
 #[tokio::test]
 async fn scoped_worker_binds_incident_callers_to_authenticated_activity() {
-    use culprit_core::evidence::test_support::blocking_evidence_with_backend_context;
+    use crate::capture_fixtures::blocking::blocking_evidence_with_backend_context;
     use culprit_model::EngineRefusal;
 
     for (narrow, mismatched) in [(false, false), (true, false), (false, true), (true, true)] {
@@ -659,9 +666,9 @@ fn history_rows(source: &CollectionDescription) -> Vec<TelemetryRecord> {
 }
 
 fn catalog_with_native_incarnation(
-    case: culprit_core::evidence::test_support::TableTemporalCase,
+    case: crate::capture_fixtures::table_temporal::TableTemporalCase,
 ) -> (CollectionDescription, Vec<TelemetryRecord>) {
-    let (mut source, rows) = culprit_core::evidence::test_support::table_temporal_evidence(case);
+    let (mut source, rows) = crate::capture_fixtures::table_temporal::table_temporal_evidence(case);
     let CollectionTarget::Database(database) = &mut source.target else { panic!() };
     database.incarnation = Some("recorded-native-catalog-generation".into());
     (source, rows)
@@ -669,7 +676,7 @@ fn catalog_with_native_incarnation(
 
 #[tokio::test]
 async fn selected_catalog_context_keeps_exact_incarnation_partial_coverage_and_its_own_acquisition_clock() {
-    use culprit_core::evidence::test_support::TableTemporalCase;
+    use crate::capture_fixtures::table_temporal::TableTemporalCase;
     let temp = tempfile::tempdir().unwrap();
     let (root, mut outbox) = box_at(&temp);
     let seen = Arc::new(Mutex::new(vec![]));
@@ -699,7 +706,7 @@ async fn selected_catalog_context_keeps_exact_incarnation_partial_coverage_and_i
 
 #[tokio::test]
 async fn newer_catalogs_and_changed_native_database_generations_are_not_substituted_for_missing_context() {
-    use culprit_core::evidence::test_support::TableTemporalCase;
+    use crate::capture_fixtures::table_temporal::TableTemporalCase;
     let temp = tempfile::tempdir().unwrap();
     let (_, mut outbox) = box_at(&temp);
     let seen = Arc::new(Mutex::new(vec![]));
@@ -835,8 +842,8 @@ async fn a_real_pending_diagnostic_follows_exact_native_ancestry_and_missing_arc
                 })
                 .unwrap();
             assert!(revision.referenced_evidence()?.iter().any(|link| match link.target {
-                culprit_core::DiagnosticAncestryTarget::Record(row) => row.capture_ref() == expected,
-                culprit_core::DiagnosticAncestryTarget::Capture(capture) => *capture == expected,
+                culprit_protocol::DiagnosticAncestryTarget::Record(row) => row.capture_ref() == expected,
+                culprit_protocol::DiagnosticAncestryTarget::Capture(capture) => *capture == expected,
             }));
             Ok(())
         })

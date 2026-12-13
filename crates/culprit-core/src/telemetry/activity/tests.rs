@@ -1,10 +1,14 @@
 use super::{
-    ActivityBlockingStatus, ActivityCondition, ActivityCounters, ActivityEvidence, ActivityKey, ActivityObservation,
-    ActivityPolicy, ActivityProgress, ActivityScopeBasis, ActivitySessionContext, ActivityWait, ActivityWaitOwner,
-    DefinitionPayload, MssqlSessionContext, MssqlSessionTimeTokens, NativeActivityIdentity, SessionNativeContext,
-    UnknownWaitOwner,
+    ActivityEvidence, ActivityObservation, ActivitySessionContext, ActivityWait, DefinitionPayload,
+    SessionNativeContext,
 };
-use crate::telemetry::PayloadUnavailable;
+use culprit_model::plan::PayloadUnavailable;
+use culprit_model::{ActivityKey, ActivityScopeBasis, NativeActivityIdentity};
+use culprit_mssql::activity::session_context::{MssqlSessionContext, MssqlSessionTimeTokens};
+use culprit_protocol::{
+    ActivityBlockingStatus, ActivityCondition, ActivityProgress, ActivityWaitOwner, UnknownWaitOwner,
+    activity::ActivityCounters, collector_fleet::ActivityPolicy,
+};
 mod session_authority;
 
 pub(crate) fn native_session_context(row: &mut ActivityObservation, state: &str, login: &str) {
@@ -64,7 +68,7 @@ const MSSQL_LOGIN: &str = "2020-01-01T07:00:00.1533333";
 pub(crate) fn request(id: &str) -> ActivityObservation {
     ActivityObservation {
         session_context: None,
-        blocking_status: crate::telemetry::ActivityBlockingStatus::Known,
+        blocking_status: culprit_protocol::ActivityBlockingStatus::Known,
         waiting_on_lock: None,
         key: ActivityKey {
             session: NativeActivityIdentity { id: id.into(), generation: MSSQL_LOGIN.into() },
@@ -129,7 +133,7 @@ fn healthy_sessions_are_not_retained_and_idle_transactions_need_real_blocking_ev
     let evidence = ActivityEvidence::select_for_engine(
         &[healthy, idle("2")],
         &ActivityPolicy::default(),
-        &crate::engine_ids::MSSQL,
+        &culprit_portable_roster::engine_ids::MSSQL,
     )
     .unwrap();
     assert!(evidence.observations.is_empty());
@@ -145,7 +149,7 @@ fn multiple_owners_and_a_cycle_retain_bounded_context_without_recursive_growth()
     let evidence = ActivityEvidence::select_for_engine(
         &[waiter, middle, idle("3")],
         &ActivityPolicy::default(),
-        &crate::engine_ids::MSSQL,
+        &culprit_portable_roster::engine_ids::MSSQL,
     )
     .unwrap();
     assert_eq!(evidence.observations.len(), 3);
@@ -161,14 +165,22 @@ fn untracked_wait_owners_and_unobserved_sessions_are_not_invented_blocker_nodes(
         vec![ActivityWaitOwner::Unknown { native_id: "-5".into(), reason: UnknownWaitOwner::UntrackedLatch }],
     );
     assert!(
-        ActivityEvidence::select_for_engine(&[waiter.clone()], &ActivityPolicy::default(), &crate::engine_ids::MSSQL)
-            .unwrap()
-            .observations
-            .is_empty()
+        ActivityEvidence::select_for_engine(
+            &[waiter.clone()],
+            &ActivityPolicy::default(),
+            &culprit_portable_roster::engine_ids::MSSQL
+        )
+        .unwrap()
+        .observations
+        .is_empty()
     );
     blocked(&mut waiter, vec![owner("missing")]);
-    let evidence =
-        ActivityEvidence::select_for_engine(&[waiter], &ActivityPolicy::default(), &crate::engine_ids::MSSQL).unwrap();
+    let evidence = ActivityEvidence::select_for_engine(
+        &[waiter],
+        &ActivityPolicy::default(),
+        &culprit_portable_roster::engine_ids::MSSQL,
+    )
+    .unwrap();
     assert_eq!(evidence.observations.len(), 1);
     assert_eq!(evidence.blocking.len(), 1);
     assert!(!evidence.blocking[0].owner_observed);
@@ -182,7 +194,7 @@ fn reused_sessions_inside_a_read_and_duplicate_request_identities_invalidate_the
         ActivityEvidence::select_for_engine(
             &[first.clone(), reused],
             &ActivityPolicy::default(),
-            &crate::engine_ids::MSSQL
+            &culprit_portable_roster::engine_ids::MSSQL
         )
         .is_err()
     );
@@ -190,17 +202,21 @@ fn reused_sessions_inside_a_read_and_duplicate_request_identities_invalidate_the
         ActivityEvidence::select_for_engine(
             &[first.clone(), first.clone()],
             &ActivityPolicy::default(),
-            &crate::engine_ids::MSSQL
+            &culprit_portable_roster::engine_ids::MSSQL
         )
         .is_err()
     );
     let mut parallel = first.clone();
     parallel.key.request.as_mut().unwrap().id = "1".into();
     assert_eq!(
-        ActivityEvidence::select_for_engine(&[first, parallel], &ActivityPolicy::default(), &crate::engine_ids::MSSQL)
-            .unwrap()
-            .observations
-            .len(),
+        ActivityEvidence::select_for_engine(
+            &[first, parallel],
+            &ActivityPolicy::default(),
+            &culprit_portable_roster::engine_ids::MSSQL
+        )
+        .unwrap()
+        .observations
+        .len(),
         2
     );
 }
@@ -231,19 +247,27 @@ fn native_lock_wait_without_visible_owner_needs_measured_wait_duration_for_thres
         resources: None,
     });
     assert!(row.is_valid());
-    assert!(row.conditions_for_engine(&ActivityPolicy::default(), &crate::engine_ids::MSSQL).is_empty());
+    assert!(
+        row.conditions_for_engine(&ActivityPolicy::default(), &culprit_portable_roster::engine_ids::MSSQL).is_empty()
+    );
     row.wait.as_mut().unwrap().elapsed_ms = Some("29999".into());
-    assert!(row.conditions_for_engine(&ActivityPolicy::default(), &crate::engine_ids::MSSQL).is_empty());
+    assert!(
+        row.conditions_for_engine(&ActivityPolicy::default(), &culprit_portable_roster::engine_ids::MSSQL).is_empty()
+    );
     row.wait.as_mut().unwrap().elapsed_ms = Some("30000".into());
     assert_eq!(
-        row.conditions_for_engine(&ActivityPolicy::default(), &crate::engine_ids::MSSQL),
+        row.conditions_for_engine(&ActivityPolicy::default(), &culprit_portable_roster::engine_ids::MSSQL),
         [ActivityCondition::Blocked]
     );
     assert!(
-        ActivityEvidence::select_for_engine(&[row], &ActivityPolicy::default(), &crate::engine_ids::MSSQL)
-            .unwrap()
-            .blocking
-            .is_empty()
+        ActivityEvidence::select_for_engine(
+            &[row],
+            &ActivityPolicy::default(),
+            &culprit_portable_roster::engine_ids::MSSQL
+        )
+        .unwrap()
+        .blocking
+        .is_empty()
     );
 }
 
@@ -261,15 +285,18 @@ fn request_age_never_supplies_wait_duration_and_unknown_lock_measurements_stay_u
         resources: None,
     });
     let policy = ActivityPolicy::default();
-    assert!(row.conditions_for_engine(&policy, &crate::engine_ids::MSSQL).is_empty());
+    assert!(row.conditions_for_engine(&policy, &culprit_portable_roster::engine_ids::MSSQL).is_empty());
     assert!(row.blocking_uncertain(&policy));
     row.wait.as_mut().unwrap().elapsed_ms = Some("1".into());
-    assert!(row.conditions_for_engine(&policy, &crate::engine_ids::MSSQL).is_empty());
+    assert!(row.conditions_for_engine(&policy, &culprit_portable_roster::engine_ids::MSSQL).is_empty());
     row.wait.as_mut().unwrap().elapsed_ms = Some("30000".into());
-    assert_eq!(row.conditions_for_engine(&policy, &crate::engine_ids::MSSQL), [ActivityCondition::Blocked]);
+    assert_eq!(
+        row.conditions_for_engine(&policy, &culprit_portable_roster::engine_ids::MSSQL),
+        [ActivityCondition::Blocked]
+    );
     row.wait.as_mut().unwrap().owners.clear();
     assert!(
-        row.conditions_for_engine(&policy, &crate::engine_ids::MSSQL).is_empty(),
+        row.conditions_for_engine(&policy, &culprit_portable_roster::engine_ids::MSSQL).is_empty(),
         "an unidentified long native wait is not a lock verdict"
     );
 }

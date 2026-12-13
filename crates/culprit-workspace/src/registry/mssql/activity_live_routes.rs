@@ -1,4 +1,7 @@
 //! Composed SQL Server activity and live-read tests routed through the installed `MssqlBinding`.
+
+use culprit_model::{CaptureIdentity, CaptureRevision, plan::digest};
+use culprit_protocol::{CollectionBudget, CollectionSubject, DiagnosticEvidenceRef, SourceShutdown, TelemetryStream};
 mod activity;
 mod blocking;
 mod current_execution_profile;
@@ -30,7 +33,7 @@ fn open_source(
     generation: Option<u64>,
 ) -> (Box<dyn TelemetrySource>, Arc<ReadTrace>) {
     let (driver, trace) = scripted::provider("fixture.invalid", 1433, generation, replies).unwrap();
-    (MssqlBinding(driver).telemetry_source(request).unwrap(), trace)
+    (MssqlBinding(driver).telemetry_source(culprit_core::TelemetryRequest::Ordinary(request)).unwrap(), trace)
 }
 
 async fn drain(source: &mut dyn TelemetrySource, stream: TelemetryStream) -> Vec<TelemetryRecord> {

@@ -1,6 +1,7 @@
 use super::*;
 use culprit_auth::CredentialResolver;
 use culprit_evidence::analytical::read_store::AnalyticalReadStore;
+use culprit_model::error::Result;
 use serde_json::json;
 
 fn config(warehouse: &str, recovery: &str) -> EvidenceConfig {
@@ -52,7 +53,7 @@ impl EvidenceRecoveryProvider for PublicProjection {
 fn archive_settings_use_the_selected_read_registrations_without_credentials() {
     let runtime = EvidenceRuntime::empty(
         Arc::new(culprit_portable_roster::builtin_roster()),
-        culprit_core::warehouse_projection::replay::BuiltinWarehouseReplay::default(),
+        culprit_workspace::evidence::BuiltinWarehouseReplay::default(),
     )
     .with_evidence_store_provider(Arc::new(PublicProjection))
     .unwrap()
@@ -72,9 +73,9 @@ fn archive_settings_use_the_selected_read_registrations_without_credentials() {
 #[cfg(all(feature = "warehouse-adx", feature = "warehouse-clickhouse"))]
 #[test]
 fn adx_and_clickhouse_operator_packs_share_gold_views_freshness_stages_and_paused_alerts_without_rule_duplication() {
-    use culprit_core::ComponentVersion;
     use culprit_evidence::analytical::query_helpers::{QueryHelperBinding, QueryHelperPolicy};
     use culprit_evidence::delivery::contract::Contract;
+    use culprit_model::ComponentVersion;
     use std::collections::BTreeSet;
 
     let policy = QueryHelperPolicy {

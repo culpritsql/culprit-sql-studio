@@ -6,12 +6,17 @@ mod tests;
 use std::sync::LazyLock;
 
 use crate::analysis::plan_presentation::PlanInput;
-use crate::{CheckId, CheckPlans, EngineAccess, Error, Finding, SnapshotDraft as Snapshot};
+use crate::{Finding, SnapshotDraft as Snapshot};
 use culprit_check_kit::sql_lint::{
     LintIndex, LintTable, MAX_LINT_SQL_BYTES, SqlLintCatalog, SqlLintLimitation, SqlLintRefusal, SqlLintWorkload,
     try_contains_identifier,
 };
 use culprit_checks::sql_lint::{try_apply_sql_fixes_with, try_lint_sql_with};
+use culprit_model::{
+    CheckId,
+    engine_access::{CheckPlans, EngineAccess},
+    error::Error,
+};
 #[cfg(test)]
 mod alter_table {
     pub(super) use culprit_checks::sql_lint::normalized_base_type;
@@ -48,8 +53,7 @@ impl SqlLintWorkload for SnapshotWorkload<'_> {
         limitations: &mut Vec<SqlLintLimitation>,
     ) -> Vec<QueryRef> {
         let grammar = self.profile.grammar();
-        let qualified = format!("{schema}.{table}").to_ascii_lowercase();
-        let table_lower = table.to_ascii_lowercase();
+        let target = crate::analysis::support::table_target(self.snapshot, schema, table);
         let mut active = Vec::new();
         for q in self.snapshot.queries() {
             let plan = crate::analysis::support::check_query_plan(q, self.plans);
@@ -65,13 +69,7 @@ impl SqlLintWorkload for SnapshotWorkload<'_> {
                 });
                 continue;
             }
-            if !culprit_check_kit::statement_handle::touches_table(
-                q,
-                plan.map(PlanInput::wire),
-                &qualified,
-                &table_lower,
-                grammar,
-            ) {
+            if !target.touched_by(q, plan.map(PlanInput::wire), grammar) {
                 continue;
             }
             match column {
@@ -88,7 +86,7 @@ impl SqlLintWorkload for SnapshotWorkload<'_> {
                 },
             }
         }
-        crate::analysis::support::query_refs(&active)
+        culprit_check_kit::workload_finding::query_refs(&active)
     }
 }
 
@@ -134,7 +132,7 @@ pub fn lint_sql_outcome_in(
     sql: &str,
     engine: EngineAccess,
     plans: CheckPlans<'_>,
-) -> crate::Result<CoreSqlLintOutcome> {
+) -> culprit_model::error::Result<CoreSqlLintOutcome> {
     engine.require_owner(snapshot.server.engine.clone())?;
     let profile = engine.profile();
     let contribution = crate::engines::native_spec(engine.resolved()).sql_lint_contribution();
@@ -153,7 +151,7 @@ pub fn lint_sql_in(
     sql: &str,
     engine: EngineAccess,
     plans: CheckPlans<'_>,
-) -> crate::Result<Vec<Finding>> {
+) -> culprit_model::error::Result<Vec<Finding>> {
     let outcome = lint_sql_outcome_in(snapshot, sql, engine, plans)?;
     if let Some(limitation) = outcome.limitations.first() {
         return Err(Error::invalid(limitation.to_string()));
@@ -166,7 +164,7 @@ pub fn apply_sql_fixes_in(
     sql: &str,
     engine: EngineAccess,
     plans: CheckPlans<'_>,
-) -> crate::Result<(String, usize)> {
+) -> culprit_model::error::Result<(String, usize)> {
     engine.require_owner(snapshot.server.engine.clone())?;
     let profile = engine.profile();
     let contribution = crate::engines::native_spec(engine.resolved()).sql_lint_contribution();

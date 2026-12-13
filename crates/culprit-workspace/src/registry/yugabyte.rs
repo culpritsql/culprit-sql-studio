@@ -1,8 +1,15 @@
 //! Bind settled Yugabyte operations and owner-native plans at provider registration.
 use culprit_core::{
-    ExplainMode, LiveState, Plan, Provider, Result, ResultSet, ServerInfo, SnapshotAcquisition, SnapshotOptions,
+    LiveState, Provider, SnapshotAcquisition,
     facts::yugabyte::{bind_plan, bind_progress, bind_sessions},
 };
+use culprit_model::{
+    ServerInfo,
+    error::Result,
+    interactive::{ExplainMode, ResultSet},
+    snapshot_options::SnapshotOptions,
+};
+use culprit_portable_roster::BuiltinPlan as Plan;
 use culprit_yugabyte_provider::{YugabyteProvider, component_version};
 
 pub(super) struct YugabyteBinding(pub(super) YugabyteProvider);
@@ -13,15 +20,15 @@ impl Provider for YugabyteBinding {
         Some(self)
     }
 
-    fn engine(&self) -> culprit_core::ResolvedEngine {
+    fn engine(&self) -> culprit_model::ResolvedEngine {
         self.0.engine()
     }
 
-    fn collector_version(&self) -> culprit_core::ComponentVersion {
+    fn collector_version(&self) -> culprit_model::ComponentVersion {
         component_version()
     }
 
-    fn source_shutdown(&self) -> culprit_core::telemetry::SourceShutdown {
+    fn source_shutdown(&self) -> culprit_protocol::SourceShutdown {
         self.0.source_shutdown()
     }
 
@@ -41,7 +48,7 @@ impl Provider for YugabyteBinding {
         bind_plan(self.0.explain_hypothetical(sql, indexes).await?)
     }
 
-    async fn explain_recorded(&self, statement: culprit_core::RecordedStatement<'_>) -> Result<Plan> {
+    async fn explain_recorded(&self, statement: culprit_protocol::RecordedStatement<'_>) -> Result<Plan> {
         bind_plan(self.0.explain_recorded(statement).await?)
     }
 
@@ -75,9 +82,9 @@ impl Provider for YugabyteBinding {
 
     async fn interrupt_session(
         &self,
-        target: &culprit_core::SessionActionTarget,
-        action: culprit_core::SessionAction,
-    ) -> Result<culprit_core::SessionActionOutcome> {
+        target: &culprit_protocol::SessionActionTarget,
+        action: culprit_model::SessionAction,
+    ) -> Result<culprit_protocol::SessionActionOutcome> {
         self.0.interrupt_session(target, action).await
     }
 }
@@ -88,8 +95,9 @@ pub(super) use recipes::declarations;
 impl culprit_core::TelemetryProvider for YugabyteBinding {
     fn telemetry_source(
         &self,
-        request: &culprit_core::telemetry::CollectionRequest,
+        input: culprit_core::TelemetryRequest<'_>,
     ) -> Result<Box<dyn culprit_core::telemetry::TelemetrySource>> {
+        let request = input.require_ordinary()?;
         recipes::open(&self.0, request)
     }
 }

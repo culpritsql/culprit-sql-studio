@@ -1,7 +1,7 @@
 //! Rules P1 & P2 failing-first corpus: prose is never SQL-parsed; every quoted span is masked whole.
 
 use super::{all_engines, assert_prose_clean};
-use crate::redact::ProseSource;
+use culprit_model::sql::ProseSource;
 
 #[test]
 fn p2_masks_all_quoted_and_fenced_spans_whole_across_every_grammar() {

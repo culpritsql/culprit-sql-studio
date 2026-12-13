@@ -1,6 +1,10 @@
 use std::sync::Mutex;
 
-use culprit_core::{Environment, Error, Result, t};
+use culprit_model::{
+    Environment,
+    error::{Error, Result},
+    t,
+};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 

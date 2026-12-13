@@ -1,15 +1,22 @@
 //! Original Activity headers and rows retained for informational session census and offline reanalysis.
-use super::{
-    ActivityFrameEvidence, ActivityFrameRow, ActivityObservation, CollectionDescription, CollectionStop, Deserialize,
-    Error, MAX_ACTIVITY_FRAME_OBSERVATIONS, Result, Serialize, TS,
-};
 #[cfg(test)]
-use super::{CollectionTarget, SessionNativeContext, SourcePartition};
+export_bindings!(ActivityCensusRead,);
+
+use super::{
+    ActivityFrameEvidence, ActivityFrameRow, ActivityObservation, CollectionDescription, Deserialize, Error, Result,
+    Serialize, TS,
+};
+use culprit_model::error_detail::CollectionStop;
+use culprit_protocol::activity::MAX_ACTIVITY_FRAME_OBSERVATIONS;
+#[cfg(test)]
+use {
+    super::SessionNativeContext,
+    culprit_protocol::{CollectionTarget, SourcePartition},
+};
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 #[engine_owners(owner = Self::admission_owner)]
 pub struct ActivityCensusRead {
     pub source: CollectionDescription,
@@ -18,7 +25,7 @@ pub struct ActivityCensusRead {
 }
 
 impl ActivityCensusRead {
-    fn admission_owner(&self) -> Option<crate::EngineId> {
+    fn admission_owner(&self) -> Option<culprit_model::EngineId> {
         Some(self.source.target.engine())
     }
 
@@ -37,12 +44,12 @@ impl ActivityCensusRead {
 
     /// Check the entire frame shape before binding the rows to their native source.
     pub fn live_frame(&self) -> Result<ActivityFrameEvidence<'_>> {
-        self.frame_with_context_error(|| crate::EngineRefusal::InvalidSource.into())
+        self.frame_with_context_error(|| culprit_model::EngineRefusal::InvalidSource.into())
     }
 
     fn frame_with_context_error(&self, context_error: fn() -> Error) -> Result<ActivityFrameEvidence<'_>> {
         if self.observations.len() > MAX_ACTIVITY_FRAME_OBSERVATIONS {
-            return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
+            return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
         }
         let rows = self
             .observations
@@ -59,7 +66,7 @@ impl ActivityCensusRead {
 #[cfg(test)]
 mod reply_admission_tests {
     use super::{ActivityCensusRead, CollectionTarget, SessionNativeContext, SourcePartition};
-    use crate::engines::ValueAdmissionError;
+    use culprit_model::ValueAdmissionError;
 
     fn census(name: &str) -> ActivityCensusRead {
         let fixtures: serde_json::Value =
@@ -71,8 +78,11 @@ mod reply_admission_tests {
     fn activity_census_binds_native_context_to_its_source() {
         let mut postgres = census("postgres-worker");
         let mssql = census("mars");
-        let roster =
-            culprit_portable_roster::builtin_subset(&[crate::engine_ids::MSSQL, crate::engine_ids::POSTGRES]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[
+            culprit_portable_roster::engine_ids::MSSQL,
+            culprit_portable_roster::engine_ids::POSTGRES,
+        ])
+        .unwrap();
 
         assert_eq!(roster.admit_value(&postgres), Ok(()));
         assert_eq!(roster.admit_value(&mssql), Ok(()));
@@ -87,12 +97,12 @@ mod reply_admission_tests {
         let CollectionTarget::Database(target) = &mut read.source.target else {
             panic!("expected a database-scoped fixture");
         };
-        target.engine = crate::engine_ids::YUGABYTE;
+        target.engine = culprit_portable_roster::engine_ids::YUGABYTE;
         let SourcePartition::InstanceLocal { member: Some(member), .. } = &mut read.source.partition else {
             panic!("expected an instance-owned fixture");
         };
         member.engine = target.engine.clone();
-        let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::YUGABYTE]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::YUGABYTE]).unwrap();
         assert_eq!(roster.admit_value(&read), Ok(()));
     }
 
@@ -110,17 +120,22 @@ mod reply_admission_tests {
         let empty = culprit_portable_roster::builtin_subset(&[]).unwrap();
 
         assert_eq!(empty.admit_value(pg), Err(ValueAdmissionError::InvalidValue));
-        for (engine, result) in
-            [(crate::engine_ids::MSSQL, empty.admit_value(mssql)), (crate::engine_ids::MYSQL, empty.admit_value(mysql))]
-        {
+        for (engine, result) in [
+            (culprit_portable_roster::engine_ids::MSSQL, empty.admit_value(mssql)),
+            (culprit_portable_roster::engine_ids::MYSQL, empty.admit_value(mysql)),
+        ] {
             assert_eq!(result, Err(ValueAdmissionError::Refused(empty.resolve(&engine).unwrap_err())));
         }
         assert_eq!(
-            culprit_portable_roster::builtin_subset(&[crate::engine_ids::MSSQL]).unwrap().admit_value(mssql),
+            culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL])
+                .unwrap()
+                .admit_value(mssql),
             Ok(())
         );
         assert_eq!(
-            culprit_portable_roster::builtin_subset(&[crate::engine_ids::MYSQL]).unwrap().admit_value(mysql),
+            culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MYSQL])
+                .unwrap()
+                .admit_value(mysql),
             Ok(())
         );
     }
@@ -128,12 +143,13 @@ mod reply_admission_tests {
     #[test]
     fn progress_admission_reaches_the_independent_session_context() {
         let postgres = census("postgres-worker");
-        let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MSSQL]).unwrap();
-        let mut progress = crate::QueryProgress::unobserved("51", crate::engine_ids::MSSQL, String::new());
+        let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
+        let mut progress =
+            crate::QueryProgress::unobserved("51", culprit_portable_roster::engine_ids::MSSQL, String::new());
         assert_eq!(roster.admit_value(&progress), Ok(()));
 
         let context = postgres.source.activity_read_context().unwrap();
-        progress.session_context = Some(Box::new(crate::actual::SessionProgressContext {
+        progress.session_context = Some(Box::new(culprit_protocol::activity::SessionProgressContext {
             source: "fixture".into(),
             observed_at: context.observed_until.clone(),
             context,
@@ -142,7 +158,9 @@ mod reply_admission_tests {
         }));
         assert_eq!(
             roster.admit_value(&progress),
-            Err(ValueAdmissionError::Refused(roster.resolve(&crate::engine_ids::POSTGRES).unwrap_err()))
+            Err(ValueAdmissionError::Refused(
+                roster.resolve(&culprit_portable_roster::engine_ids::POSTGRES).unwrap_err()
+            ))
         );
     }
 }

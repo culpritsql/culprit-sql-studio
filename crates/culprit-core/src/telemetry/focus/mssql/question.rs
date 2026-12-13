@@ -1,19 +1,24 @@
+#[cfg(test)]
+export_bindings!(MssqlDiagnosticFocus,);
+
 use super::super::{
     ActivityRequestFocus, ActivityWaitFocus, CollectionDescription, Deserialize, DiagnosticEvidenceRef,
-    DiagnosticFocus, MssqlFocusedRecipeKind, Serialize, SourcePartition, TS,
+    DiagnosticFocus, Serialize, SourcePartition, TS,
 };
 use crate::telemetry::{
-    CollectionSelection, DiagnosticEpisode, FocusedRecipeKind, MssqlDataset, PageTaskHolderFocus, PageWaitWriterFocus,
+    CollectionSelection, DiagnosticEpisode, FocusedRecipeKind, PageTaskHolderFocus, PageWaitWriterFocus,
     RecipeSelector, SnapshotDataset, SnapshotSelectionFocus,
 };
+use culprit_mssql::request_work::page_waits::capture::ActivityPageRoster;
 use culprit_mssql::request_work::page_waits::capture::ActivityRequestSelector;
+use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_mssql_portable::capture::MssqlFocusedRecipeKind;
 use culprit_protocol::NativeReadContext;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-#[engine_owners(fixed = crate::engines::mssql::ID)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(fixed = culprit_mssql_portable::ID)]
 pub enum MssqlDiagnosticFocus {
     PageWait {
         focus: Box<ActivityWaitFocus>,

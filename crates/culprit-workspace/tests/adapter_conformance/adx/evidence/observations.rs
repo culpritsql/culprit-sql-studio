@@ -1,13 +1,21 @@
 use super::*;
+use culprit_model::{
+    error_detail::DeliveryProblem,
+    identity::SharedResourceKind,
+    plan::{DefinitionPayload, PayloadUnavailable, digest},
+};
+use culprit_mssql::{memory_failures::MemoryFailureJsonQualification, request_work::memory::RequestGrantAssociation};
+use culprit_postgres_knowledge::retention::{CleanupHorizon, RetentionCoverage};
+use culprit_protocol::{CollectionTarget, TelemetryStream};
 
-fn mssql_fixture_grammar() -> &'static culprit_core::dialect::GrammarProfile {
-    let id = culprit_core::engine_ids::MSSQL;
+fn mssql_fixture_grammar() -> &'static culprit_model::dialect::grammar::GrammarProfile {
+    let id = culprit_portable_roster::engine_ids::MSSQL;
     culprit_portable_roster::builtin_subset(std::slice::from_ref(&id)).unwrap().require(&id).unwrap().grammar()
 }
 
 #[tokio::test]
 async fn runtime_distributions_preserve_native_bounds_independent_clocks_and_per_source_coverage() {
-    for (source, records) in test_support::runtime_distribution_evidence_cases() {
+    for (source, records) in crate::common::runtime_distributions::runtime_distribution_evidence_cases() {
         let fixture = Fixture::new(source.clone(), records.clone()).await;
         fixture.replies(fixture.rows.iter().map(|row| vec![row.clone()]).collect());
         let capture = fixture
@@ -20,7 +28,7 @@ async fn runtime_distributions_preserve_native_bounds_independent_clocks_and_per
             )
             .await
             .unwrap();
-        test_support::assert_runtime_distribution_capture(&capture, &source, &records);
+        crate::common::adapter::assert_runtime_distribution_capture(&capture, &source, &records);
         assert!(matches!(*fixture.recovery.fault.lock().unwrap(), Fault::Stall));
         if let Some(first) = fixture.rows.first() {
             let schema = fixture.catalog.get(TelemetryStream::OperationalSamples).unwrap();
@@ -40,7 +48,7 @@ async fn runtime_distributions_preserve_native_bounds_independent_clocks_and_per
                     .read_capture(&fixture.range, &[EvidenceFamily::OperationalSamples], budget(), None)
                     .await
                     .unwrap_err();
-                assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
+                assert_eq!(error.detail, Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
                 assert!(matches!(*fixture.recovery.fault.lock().unwrap(), Fault::Stall));
             }
         }
@@ -49,7 +57,7 @@ async fn runtime_distributions_preserve_native_bounds_independent_clocks_and_per
 
 #[tokio::test]
 async fn task_space_reads_preserve_exact_counters_context_checks_and_empty_source_coverage() {
-    for (source, records) in test_support::task_space_evidence_cases() {
+    for (source, records) in crate::capture_fixtures::task_space::task_space_evidence_cases() {
         let fixture = Fixture::new(source.clone(), records.clone()).await;
         fixture.replies(fixture.rows.iter().map(|row| vec![row.clone()]).collect());
         let result = fixture
@@ -62,7 +70,7 @@ async fn task_space_reads_preserve_exact_counters_context_checks_and_empty_sourc
             )
             .await
             .unwrap();
-        test_support::assert_task_space_capture(&result, &source, &records);
+        crate::capture_fixtures::task_space::assert_task_space_capture(&result, &source, &records);
         assert_eq!(result.metrics().pages as usize, records.len());
         assert!(matches!(*fixture.recovery.fault.lock().unwrap(), Fault::Stall));
         let schema = fixture.catalog.get(TelemetryStream::OperationalSamples).unwrap();
@@ -82,7 +90,7 @@ async fn task_space_reads_preserve_exact_counters_context_checks_and_empty_sourc
                     .read_capture(&fixture.range, &[EvidenceFamily::OperationalSamples], budget(), None)
                     .await
                     .unwrap_err();
-                assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
+                assert_eq!(error.detail, Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
                 assert!(matches!(*fixture.recovery.fault.lock().unwrap(), Fault::Stall));
             }
         }
@@ -91,7 +99,7 @@ async fn task_space_reads_preserve_exact_counters_context_checks_and_empty_sourc
 
 #[tokio::test]
 async fn statement_work_points_preserve_typed_native_counts_zeros_and_read_coverage() {
-    for (source, records) in test_support::statement_work_evidence_cases() {
+    for (source, records) in crate::capture_fixtures::statement_work::statement_work_evidence_cases() {
         let fixture = Fixture::new(source.clone(), records.clone()).await;
         fixture.replies(fixture.rows.iter().map(|row| vec![row.clone()]).collect());
         let result = fixture
@@ -104,7 +112,7 @@ async fn statement_work_points_preserve_typed_native_counts_zeros_and_read_cover
             )
             .await
             .unwrap();
-        test_support::assert_statement_work_capture(&result, &source, &records);
+        crate::capture_fixtures::assert_statement_work_capture(&result, &source, &records);
         assert_eq!(result.metrics().pages as usize, records.len());
         assert!(matches!(*fixture.recovery.fault.lock().unwrap(), Fault::Stall));
         if let Some(first) = fixture.rows.first() {
@@ -120,14 +128,14 @@ async fn statement_work_points_preserve_typed_native_counts_zeros_and_read_cover
                 .read_capture(&fixture.range, &[EvidenceFamily::OperationalSamples], budget(), None)
                 .await
                 .unwrap_err();
-            assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
+            assert_eq!(error.detail, Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
         }
     }
 }
 
 #[tokio::test]
 async fn page_wait_reads_preserve_original_requests_mapping_failures_and_exact_native_references() {
-    for (source, records) in test_support::page_wait_evidence_cases() {
+    for (source, records) in crate::capture_fixtures::page_waits::page_wait_evidence_cases() {
         let fixture = Fixture::new(source.clone(), records.clone()).await;
         fixture.replies(fixture.rows.iter().map(|row| vec![row.clone()]).collect());
         let result = fixture
@@ -140,7 +148,7 @@ async fn page_wait_reads_preserve_original_requests_mapping_failures_and_exact_n
             )
             .await
             .unwrap();
-        test_support::assert_page_wait_capture(&result, &source, &records);
+        crate::common::adapter::assert_page_wait_capture(&result, &source, &records);
         let published = serde_json::to_string(&fixture.rows).unwrap();
         assert!(!published.contains("private-tempdb-machine-canary"));
         assert!(!published.contains("private-tempdb-instance-canary"));
@@ -151,8 +159,8 @@ async fn page_wait_reads_preserve_original_requests_mapping_failures_and_exact_n
         if let Some(first) = fixture.rows.first() {
             let column = schema.columns().iter().position(|column| column.name == "Details").unwrap();
             let original: Value = serde_json::from_str(first[column].as_str().unwrap()).unwrap();
-            test_support::assert_page_wait_scope_projection(&original, &source);
-            for details in test_support::page_wait_tamper_cases(&original) {
+            crate::common::adapter::assert_page_wait_scope_projection(&original, &source);
+            for details in crate::capture_fixtures::page_waits::page_wait_tamper_cases(&original) {
                 let mut tampered = first.clone();
                 tampered[column] = json!(serde_json::to_string(&details).unwrap());
                 fixture.replies(vec![vec![tampered]]);
@@ -161,7 +169,7 @@ async fn page_wait_reads_preserve_original_requests_mapping_failures_and_exact_n
                     .read_capture(&fixture.range, &[EvidenceFamily::OperationalSamples], budget(), None)
                     .await
                     .unwrap_err();
-                assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
+                assert_eq!(error.detail, Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
             }
         }
     }
@@ -169,10 +177,10 @@ async fn page_wait_reads_preserve_original_requests_mapping_failures_and_exact_n
 
 #[tokio::test]
 async fn memory_participants_preserve_scope_exact_values_unknowns_and_zero_row_coverage() {
-    for (source, records) in test_support::request_memory_evidence_cases()
+    for (source, records) in crate::capture_fixtures::request_memory::request_memory_evidence_cases()
         .into_iter()
-        .chain(test_support::session_memory_evidence_cases())
-        .chain([test_support::scalar_grant_pressure_evidence()])
+        .chain(crate::capture_fixtures::session_memory::session_memory_evidence_cases())
+        .chain([crate::capture_fixtures::request_memory::scalar_grant_pressure_evidence()])
     {
         let fixture = Fixture::new(source.clone(), records.clone()).await;
         fixture.replies(fixture.rows.iter().map(|row| vec![row.clone()]).collect());
@@ -186,7 +194,7 @@ async fn memory_participants_preserve_scope_exact_values_unknowns_and_zero_row_c
             )
             .await
             .unwrap();
-        test_support::assert_memory_participants_capture(&result, &source, &records);
+        crate::capture_fixtures::assert_memory_participants_capture(&result, &source, &records);
         assert_eq!(result.metrics().pages as usize, records.len());
         assert!(matches!(*fixture.recovery.fault.lock().unwrap(), Fault::Stall));
         let schema = fixture.catalog.get(TelemetryStream::OperationalSamples).unwrap();
@@ -201,14 +209,14 @@ async fn memory_participants_preserve_scope_exact_values_unknowns_and_zero_row_c
                 .read_capture(&fixture.range, &[EvidenceFamily::OperationalSamples], budget(), None)
                 .await
                 .unwrap_err();
-            assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
+            assert_eq!(error.detail, Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
         }
     }
 }
 
 #[tokio::test]
 async fn native_failure_formats_keep_exact_context_partial_coverage_and_proof_membership() {
-    for (source, records) in test_support::native_failure_evidence_cases() {
+    for (source, records) in crate::capture_fixtures::native_failures::native_failure_evidence_cases() {
         let fixture = Fixture::new(source.clone(), records.clone()).await;
         fixture.replies(fixture.rows.iter().map(|row| vec![row.clone()]).collect());
         let result = fixture
@@ -248,13 +256,13 @@ async fn native_failure_formats_keep_exact_context_partial_coverage_and_proof_me
             .read_capture(&fixture.range, &[EvidenceFamily::OperationalSamples], budget(), None)
             .await
             .unwrap_err();
-        assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
+        assert_eq!(error.detail, Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
     }
 }
 
 #[tokio::test]
 async fn retained_memory_failures_keep_duplicate_native_rows_signed_values_and_unparsed_documents() {
-    let (source, records) = test_support::memory_failure_evidence();
+    let (source, records) = crate::capture_fixtures::observations::memory_failure_evidence();
     let fixture = Fixture::new(source.clone(), records.clone()).await;
     let schema = fixture.catalog.get(TelemetryStream::OperationalSamples).unwrap();
     assert_eq!(schema.table(), "CulpritOperationalV1");
@@ -316,7 +324,7 @@ async fn retained_memory_failures_keep_duplicate_native_rows_signed_values_and_u
         .read_capture(&fixture.range, &[EvidenceFamily::OperationalSamples], budget(), None)
         .await
         .unwrap_err();
-    assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
+    assert_eq!(error.detail, Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
 }
 
 #[tokio::test]
@@ -326,18 +334,21 @@ async fn exact_operational_reads_keep_nested_request_sql_grant_unknowns_and_rete
         mssql_fixture_grammar(),
     );
     for (source, records) in [
-        test_support::request_memory_evidence(sql, true),
-        test_support::request_memory_evidence(
+        crate::capture_fixtures::observations::request_memory_evidence(sql, true),
+        crate::capture_fixtures::observations::request_memory_evidence(
             DefinitionPayload::Unavailable { reason: PayloadUnavailable::Restricted },
             true,
         ),
-        test_support::request_memory_evidence(
+        crate::capture_fixtures::observations::request_memory_evidence(
             DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected },
             false,
         ),
-        test_support::retention_evidence(),
-        test_support::retention_coverage_only_evidence(vec![CleanupHorizon::Data, CleanupHorizon::Catalog]),
-        test_support::retention_coverage_only_evidence(vec![]),
+        crate::capture_fixtures::observations::retention_evidence(),
+        crate::capture_fixtures::observations::retention_coverage_only_evidence(vec![
+            CleanupHorizon::Data,
+            CleanupHorizon::Catalog,
+        ]),
+        crate::capture_fixtures::observations::retention_coverage_only_evidence(vec![]),
     ] {
         let fixture = Fixture::new(source.clone(), records.clone()).await;
         fixture.replies(vec![fixture.rows.clone()]);
@@ -376,7 +387,7 @@ async fn exact_operational_reads_keep_nested_request_sql_grant_unknowns_and_rete
                 culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
                     culprit_core::facts::PostgresFact::Retention(holder),
                 )) => {
-                    assert_eq!(holder.scope, culprit_core::MeasurementScope::Server);
+                    assert_eq!(holder.scope, culprit_model::MeasurementScope::Server);
                     assert_eq!(holder.unresolved_session_id.as_deref(), Some("99"));
                     assert!(holder.session.is_none() && holder.age_seconds.is_none());
                     assert_eq!(holder.code_ownership, PayloadUnavailable::NotCollected);
@@ -404,14 +415,14 @@ async fn exact_operational_reads_keep_nested_request_sql_grant_unknowns_and_rete
                         snapshot.sources.iter().find(|source| source.source == RetentionCoverage::SOURCE).unwrap();
                     assert_eq!(metadata.records, 1);
                     assert!(metadata.complete_scope);
-                    assert_eq!(metadata.state, culprit_core::SourceState::Collected);
+                    assert_eq!(metadata.state, culprit_model::coverage::SourceState::Collected);
                     assert_eq!(snapshot.records as usize, records.len());
                     assert_eq!(coverage.native_sources, vec!["pg_replication_slots"]);
                     if records.len() == 1 {
                         let native_source =
                             snapshot.sources.iter().find(|source| source.source == "pg_replication_slots").unwrap();
                         assert_eq!(native_source.records, 0);
-                        assert_eq!(native_source.state, culprit_core::SourceState::Empty);
+                        assert_eq!(native_source.state, culprit_model::coverage::SourceState::Empty);
                     }
                 }
                 _ => panic!("unexpected native fact"),
@@ -424,8 +435,10 @@ async fn exact_operational_reads_keep_nested_request_sql_grant_unknowns_and_rete
 #[tokio::test]
 async fn a_truncated_nested_request_statement_requires_recovery_without_fetching_native_payloads() {
     let sql = format!("SELECT {}last_column FROM dbo.orders", "column_name,".repeat(200));
-    let (source, records) =
-        test_support::request_memory_evidence(DefinitionPayload::sql_with_grammar(&sql, mssql_fixture_grammar()), true);
+    let (source, records) = crate::capture_fixtures::observations::request_memory_evidence(
+        DefinitionPayload::sql_with_grammar(&sql, mssql_fixture_grammar()),
+        true,
+    );
     let fixture = Fixture::new(source, records).await;
     fixture.replies(vec![fixture.rows.clone()]);
     let result = fixture
@@ -441,7 +454,7 @@ async fn a_truncated_nested_request_statement_requires_recovery_without_fetching
 
 #[tokio::test]
 async fn changed_payload_inventory_pointer_type_or_digest_cannot_hide_behind_a_native_hash() {
-    let (source, records) = test_support::request_memory_evidence(
+    let (source, records) = crate::capture_fixtures::observations::request_memory_evidence(
         DefinitionPayload::sql_with_grammar("SELECT payload FROM dbo.orders", mssql_fixture_grammar()),
         true,
     );
@@ -463,6 +476,6 @@ async fn changed_payload_inventory_pointer_type_or_digest_cannot_hide_behind_a_n
             .read_capture(&fixture.range, &[EvidenceFamily::OperationalSamples], budget(), None)
             .await
             .unwrap_err();
-        assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
+        assert_eq!(error.detail, Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
     }
 }

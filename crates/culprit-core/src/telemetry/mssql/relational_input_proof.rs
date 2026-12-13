@@ -1,17 +1,13 @@
 //! Match native content bindings against the authenticated host collection.
 use super::cached_definitions::binding::{definition_dataset, definition_scope};
-use super::{
-    CollectionDescription, MssqlCachedDefinition, MssqlCurrentTypeSchema, MssqlRetainedPlanDefinition, Result,
-    SnapshotDataset, parameter_context_matches_source,
-};
-use crate::telemetry::MssqlDataset;
+use super::{CollectionDescription, Result, SnapshotDataset, parameter_context_matches_source};
 use crate::telemetry::{ObjectDefinitionFact, PagedCaptureHeader, SnapshotCaptureHeader, SourceObservation};
 use culprit_model::ObservationBounds;
 use culprit_mssql::plan_cache::definitions::MSSQL_RELATIONAL_INPUT_SCOPE_DOMAIN as SCOPE_DOMAIN;
-pub use culprit_mssql::plan_cache::definitions::{
-    MAX_MSSQL_RELATIONAL_INPUT_BINDINGS, MAX_MSSQL_RELATIONAL_INPUT_PROOF_BYTES, MssqlRelationalInputBinding,
-    MssqlRelationalInputProof,
-};
+use culprit_mssql::plan_cache::definitions::{MssqlCachedDefinition, MssqlRetainedPlanDefinition};
+use culprit_mssql::plan_cache::definitions::{MssqlRelationalInputBinding, MssqlRelationalInputProof};
+use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_mssql_portable::plan::MssqlCurrentTypeSchema;
 use culprit_protocol::CollectionStop;
 
 pub fn source_supports_relational_inputs(source: &CollectionDescription) -> bool {
@@ -24,7 +20,7 @@ pub fn bind_cached_relational_inputs(
     bindings: Vec<MssqlRelationalInputBinding>,
 ) -> Result<MssqlRelationalInputProof> {
     if definition_dataset(source) != Some(SnapshotDataset::Mssql(MssqlDataset::CachedDefinitions)) {
-        return Err(crate::locate_error!(invalid()));
+        return Err(culprit_model::locate_error!(invalid()));
     }
     MssqlRelationalInputProof::for_cached_scope(scope(source)?, definition, bindings)
 }
@@ -35,7 +31,7 @@ pub fn bind_retained_relational_inputs(
     bindings: Vec<MssqlRelationalInputBinding>,
 ) -> Result<MssqlRelationalInputProof> {
     if definition_dataset(source) != Some(SnapshotDataset::RetainedPlans) {
-        return Err(crate::locate_error!(invalid()));
+        return Err(culprit_model::locate_error!(invalid()));
     }
     MssqlRelationalInputProof::for_retained_scope(scope(source)?, definition, bindings)
 }
@@ -127,7 +123,7 @@ fn scope(source: &CollectionDescription) -> Result<String> {
     definition_scope(source, SCOPE_DOMAIN)
 }
 
-fn invalid() -> crate::Error {
+fn invalid() -> culprit_model::error::Error {
     CollectionStop::InvalidPage.error()
 }
 

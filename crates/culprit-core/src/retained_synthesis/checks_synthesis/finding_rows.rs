@@ -4,7 +4,7 @@ use super::SubjectKind;
 use super::{DerivedFinding, Finding, OutputBudget, ResolvedSnapshot, Result, RetainedAccess, invalid};
 use crate::SnapshotDraft as Snapshot;
 #[cfg(test)]
-use crate::{CatalogObjectRef, Subject};
+use culprit_model::finding::{CatalogObjectRef, Subject};
 use culprit_model::locate_error;
 use std::collections::BTreeMap;
 
@@ -58,7 +58,7 @@ impl<'a> FindingRows<'a> {
 mod tests {
     use super::{CatalogObjectRef, FindingRows, OutputBudget, RetainedAccess, Subject, SubjectKind};
     use crate::SnapshotDraft as Snapshot;
-    use crate::evidence::test_support::derived_diagnosis_output;
+    use crate::test_support::captures;
     use serde_json::json;
 
     #[test]
@@ -74,8 +74,12 @@ mod tests {
             .find(|row| row.table == "customers" && row.name == "ix_customers_region")
             .unwrap()
             .name = name.into();
-        let (_, mut envelope) = derived_diagnosis_output(false, false);
-        let mut row = envelope.findings.remove(0);
+        let (source, mut row) = captures::finding();
+        let crate::telemetry::SourceObservation::DerivedDiagnosis(description) = source.observation else {
+            panic!("expected a retained diagnosis")
+        };
+        let envelope =
+            crate::DerivedDiagnosis { description: *description, incidents: vec![], findings: vec![], changes: vec![] };
         row.finding.subject = Subject { kind: SubjectKind::Index, name: name.into() };
         row.finding.facts.catalog_refs = vec![
             CatalogObjectRef::Column { schema: "shop".into(), table: "orders".into(), column: "status".into() },
@@ -84,10 +88,10 @@ mod tests {
         row.finding.facts.histogram_columns = vec![name.into()];
         row.finding.facts.index_keys = vec![name.into()];
         for roster in [
-            culprit_portable_roster::builtin_subset(&[crate::engine_ids::MYSQL]).unwrap(),
+            culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MYSQL]).unwrap(),
             culprit_portable_roster::builtin_roster(),
         ] {
-            let access = RetainedAccess::resolve(&roster, crate::engine_ids::MYSQL).unwrap();
+            let access = RetainedAccess::resolve(&roster, culprit_portable_roster::engine_ids::MYSQL).unwrap();
             let mut rows = FindingRows::new();
             let mut budget = OutputBudget::for_replay(&envelope).unwrap();
             rows.admit_from_snapshot(&row.finding, row.clone(), &snapshot, access, &mut budget).unwrap();

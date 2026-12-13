@@ -1,4 +1,5 @@
 //! Selected trusted native execution, exact local issuance and per-connection restoration share existing owners.
+
 use super::*;
 use crate::collector::outbox::{
     CompletedCaptureBudget, NativeQualificationDecision, NativeQualificationEvidence, NativeQualificationRequest,
@@ -6,6 +7,8 @@ use crate::collector::outbox::{
 };
 use crate::{ProviderRegistration, RecipeQualificationIssuer};
 use culprit_core::{RecipeQualificationSummary, telemetry::*};
+use culprit_model::{CaptureIdentity, error::Result, error_detail::CollectionStop};
+use culprit_protocol::collector_fleet::DiagnosticAttemptReceipt;
 use std::time::Instant;
 
 impl Workspace {
@@ -20,7 +23,7 @@ impl Workspace {
         cancellation: &CollectionCancellation,
     ) -> Result<RecipeQualificationSummary> {
         request.validate()?;
-        let connections = self.connection_service();
+        let connections = self.connections();
         let route = connections.saved_route(name)?;
         let route_revision = crate::connection::native_revision_for(&route.stored)?;
         let engine = self.roster().require(&route.stored.engine)?;
@@ -99,7 +102,7 @@ impl Workspace {
             };
             #[cfg(test)]
             crate::connection::route_change_test::after_snapshot();
-            let connections = self.connection_service();
+            let connections = self.connections();
             let saved = crate::connection::native_revision_for(&stored)?;
             let current = connections.native_route_revision(binding.connection())?;
             if saved != binding.route_revision() || current != saved {
@@ -156,7 +159,7 @@ impl Workspace {
         cancellation: &CollectionCancellation,
     ) -> Result<Vec<RecipeQualificationSummary>> {
         // Removed/renamed connections still expose their original issuance so the operator can release its pin.
-        let route = self.connection_service().native_route_revision(name).ok();
+        let route = self.connections().native_route_revision(name).ok();
         delivery
             .issued_qualifications(CompletedCaptureBudget::default(), cancellation)
             .await?
@@ -167,7 +170,7 @@ impl Workspace {
                 let mut summary = binding.summary()?;
                 if binding.is_active() && Some(binding.route_revision()) != route.as_deref() {
                     summary.state = culprit_core::RecipeQualificationState::Refused;
-                    summary.gaps.push(culprit_core::RecipeQualificationGap::ConnectionChanged);
+                    summary.gaps.push(culprit_protocol::RecipeQualificationGap::ConnectionChanged);
                 }
                 Ok(summary)
             })
@@ -214,7 +217,7 @@ impl NativeQualificationSource for LiveIssuer<'_> {
         })
     }
     fn assess(&self, evidence: NativeQualificationEvidence<'_>) -> Result<NativeQualificationDecision> {
-        self.workspace.connection_service().require_current_route(&self.route)?;
+        self.workspace.connections().require_current_route(&self.route)?;
         let decision =
             (self.issuer)(NativeQualificationEvidence { manifest: evidence.manifest, captured: evidence.captured })?;
         if let NativeQualificationDecision::Approve(receipt) = &decision {
@@ -235,8 +238,8 @@ impl NativeQualificationSource for LiveIssuer<'_> {
         Ok(decision)
     }
 }
-fn invalid() -> culprit_core::Error {
-    culprit_core::Error::invalid(culprit_core::t!("engine.registry.invalid_qualification"))
+fn invalid() -> culprit_model::error::Error {
+    culprit_model::error::Error::invalid(culprit_model::t!("engine.registry.invalid_qualification"))
 }
 #[cfg(test)]
 mod tests;

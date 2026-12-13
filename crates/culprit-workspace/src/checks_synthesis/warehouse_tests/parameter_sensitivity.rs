@@ -1,23 +1,42 @@
 //! Canonical warehouse originals exercise Track 6.1 parameter sensitivity, healthy PSP variants,
 //! competing causes, recycled incarnations and Query Store compilation follow-ups into Gold.
+
+use culprit_mssql::plan_cache::definitions::{MssqlCachedPayload, MssqlRetainedPlanDefinition};
+
 use super::*;
-use culprit_core::engine_ids;
+use crate::capture_fixtures::{
+    object_definitions::{
+        parameters::{ParameterEvidenceCase, parameter_evidence},
+        tvp_loops::TvpLoopCase,
+    },
+    query_cohorts::{QueryCohortCase, query_cohort_evidence},
+    query_compilation_followup::{
+        QueryCompilationFollowupCase, query_compilation_followup_original, query_compilation_followup_result,
+    },
+    relational_input_question::relational_input_question_fixture,
+};
 use culprit_core::evidence::EvidenceCapture;
-use culprit_core::telemetry::MssqlQuestion;
-use culprit_core::{
-    Actionability, FindingRuntimeVariation, Severity,
-    collected_analysis::EvidenceGapReason,
-    plan_facts::{
+use culprit_model::plan::digest;
+use culprit_model::{
+    Severity,
+    finding::{Actionability, FindingRuntimeVariation},
+    plan::facts::{
         PlanParameter, PlanParameterComparison, PlanParameterContext, PlanParameterIssue, PlanParameterUse,
         PlanParameterUseKind, PlanParameterValueState,
     },
 };
-use culprit_plans::{ScenarioKind, plan_compare::NativeRuntimeInputRelation};
-use test_support::{
-    ParameterEvidenceCase, QueryCohortCase, QueryCompilationFollowupCase, TvpLoopCase, parameter_evidence,
-    query_cohort_evidence, query_compilation_followup_original, query_compilation_followup_result,
-    relational_input_question_fixture,
+use culprit_model::{
+    coverage::StateSourceCoverage,
+    derived_diagnosis::{DerivedAttributionStatus, DerivedOutputCoverage},
+    plan::DefinitionPayload,
+    t,
+    time::SourceContinuity,
 };
+use culprit_mssql_portable::capture::MssqlQuestion;
+use culprit_plans::{ScenarioKind, plan_compare::NativeRuntimeInputRelation};
+use culprit_portable_roster::engine_ids;
+use culprit_protocol::EvidenceGapReason;
+use culprit_protocol::{DiagnosticAnalysisStatus, DiagnosticEvidenceRef, SourcePartition, SourceReadHeader};
 
 fn reference(capture: &EvidenceCapture, position: usize) -> DiagnosticEvidenceRef {
     capture.verified_original().unwrap().reference(position).unwrap()
@@ -267,7 +286,7 @@ fn build_scalar_retained(
             Some(culprit_core::telemetry::bind_retained_parameter_context(source, &retained, proof.context).unwrap());
     }
     let record = ObjectDefinitionRecord::new(
-        culprit_core::source_id::RETAINED_PLANS.into(),
+        culprit_mssql::plan_capture::cache::RETAINED_PLANS_SOURCE.into(),
         ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
             culprit_core::facts::MssqlFact::MssqlRetainedPlan(Box::new(retained)),
         )),
@@ -356,13 +375,13 @@ async fn synthesize_scalar_episode(case: ScalarCase, seq_base: u64) -> DerivedDi
         let state_complete = case != ScalarCase::Evidence(ParameterEvidenceCase::PartialSource);
         snapshot.sources = vec![if case == ScalarCase::Evidence(ParameterEvidenceCase::SourceUnavailable) {
             StateSourceCoverage::unavailable(
-                culprit_core::source_id::RETAINED_PLANS.into(),
-                culprit_core::ErrorCode::PermissionDenied,
+                culprit_mssql::plan_capture::cache::RETAINED_PLANS_SOURCE.into(),
+                culprit_model::error::ErrorCode::PermissionDenied,
                 None,
             )
         } else {
             StateSourceCoverage::observed(
-                culprit_core::source_id::RETAINED_PLANS.into(),
+                culprit_mssql::plan_capture::cache::RETAINED_PLANS_SOURCE.into(),
                 built.len() as u32,
                 state_complete,
             )
@@ -486,7 +505,9 @@ async fn small_to_large_and_large_to_small_cached_scalar_plans_reach_gold_as_can
     assert!(mech.contains(&t!("insight.parameter_lookup.limit")));
     assert!(!incident.developer_action.contains(&t!("insight.parameter_lookup.verify")));
     assert!(incident.verification.contains(&t!("insight.parameter_lookup.verify")));
-    assert!(incident.entry.reasons.contains(&t!("view.relational_input_question.execution_limit")));
+    assert!(
+        incident.entry.reasons.iter().any(|text| text.as_str() == t!("view.relational_input_question.execution_limit"))
+    );
     let encoded = serde_json::to_string(&lookup_out).unwrap();
     assert!(!encoded.contains("private-9264"));
 
@@ -583,7 +604,7 @@ async fn recycled_incarnations_vanished_plans_and_compilation_followups_preserve
         let [incident] = out.incidents.as_slice() else { panic!() };
         assert_eq!(incident.affected_queries.len(), 1, "resolved/transient incident preserves original victim");
         assert!(incident.candidate_queries.is_empty() && incident.culprit_queries.is_empty());
-        assert!(incident.entry.reasons.contains(&expected_reason));
+        assert!(incident.entry.reasons.iter().any(|text| text.as_str() == expected_reason));
     }
 
     for (idx, case) in QueryCompilationFollowupCase::ALL.iter().copied().enumerate() {
@@ -726,7 +747,7 @@ async fn recycled_incarnations_vanished_plans_and_compilation_followups_preserve
         assert!(incident.original_interval.is_some());
         if matches!(case, QueryCompilationFollowupCase::Exact | QueryCompilationFollowupCase::Partial) {
             assert!(incident.mechanism.is_some(), "{case:?}");
-            assert!(incident.entry.reasons.contains(&t!("view.compilation.limit.lifetime")));
+            assert!(incident.entry.reasons.iter().any(|text| text.as_str() == t!("view.compilation.limit.lifetime")));
         } else {
             assert!(incident.mechanism.is_none(), "changed/missing/unavailable {case:?} attaches no foreign entry");
         }

@@ -1,14 +1,30 @@
 use super::{
-    CaptureIdentity, CatalogExpression, CollectionDescription, CollectionStop, CollectionTarget, DataIoAccounting,
-    DeadlockEvent, DefinitionPayload, EventHistoryDescription, ExportedRecord, MeasurementValue, MssqlCheckConstraint,
-    MssqlDataset, MssqlObjectIdentity, NativeCatalogDefinition, NativeDefinitionReference, NativeIdentity,
-    NativeMeasurementKey, NativePlanIdentity, NativePlanIdentityExt, NativeQueryIdentity, NativeQueryIdentityExt,
-    NativeReadContext, NativeSettingsContext, NativeSettingsFormat, ObjectDefinitionFact, ObjectDefinitionRecord,
-    PlanDefinition, QueryDefinition, QueryHistoryDescription, QueryHistoryPopulationBinding, ResourceMeasurement,
-    RuntimeMeasurement, RuntimeMetric, RuntimeMetricKey, RuntimeMetricUnit, SampleHistoryDescription,
-    SnapshotCaptureHeader, SnapshotDataset, SourceContinuity, SourceObservation, SourcePartition,
-    StateSnapshotDescription, StateSourceCoverage, StatementCounter, StatementCounterSample, StatementOrigin,
-    StatementReferences, TelemetryInterval, TelemetryRecord, WaitMeasurement, digest,
+    CollectionDescription, ExportedRecord, NativePlanIdentityExt, NativeQueryIdentityExt, NativeSettingsContext,
+    NativeSettingsFormat, ObjectDefinitionFact, ObjectDefinitionRecord, PlanDefinition, QueryDefinition,
+    ResourceMeasurement, RuntimeMeasurement, SnapshotCaptureHeader, SnapshotDataset, SourceObservation,
+    StateSnapshotDescription, TelemetryRecord,
+};
+use culprit_model::{
+    CaptureIdentity,
+    catalog::{CatalogExpression, NativeCatalogDefinition},
+    coverage::StateSourceCoverage,
+    error_detail::CollectionStop,
+    identity::{NativeIdentity, NativePlanIdentity, NativeQueryIdentity},
+    plan::{DefinitionPayload, digest},
+    resources::DataIoAccounting,
+    runtime_measurement::{
+        MeasurementValue, NativeDefinitionReference, NativeMeasurementKey, RuntimeMetric, RuntimeMetricKey,
+        RuntimeMetricUnit, StatementReferences, WaitMeasurement,
+    },
+    time::{SourceContinuity, TelemetryInterval},
+    workload::StatementOrigin,
+};
+use culprit_mssql::catalog::check_constraints::MssqlCheckConstraint;
+use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_mssql_portable::plan::MssqlObjectIdentity;
+use culprit_protocol::{
+    CollectionTarget, DeadlockEvent, EventHistoryDescription, NativeReadContext, QueryHistoryDescription,
+    QueryHistoryPopulationBinding, SampleHistoryDescription, SourcePartition, StatementCounter, StatementCounterSample,
 };
 
 fn reference(id: &str) -> NativeDefinitionReference {
@@ -78,7 +94,7 @@ fn native_identity_is_canonical_but_its_qualifiers_are_not_interpreted() {
 fn source_dimensions_are_explicit_and_do_not_require_replica_groups() {
     let mut history = QueryHistoryDescription {
         acquisition_owner: None,
-        population_binding: crate::telemetry::QueryHistoryPopulationBinding::Unknown,
+        population_binding: culprit_protocol::QueryHistoryPopulationBinding::Unknown,
         population_catalog: None,
         waits: None,
         interval: TelemetryInterval {
@@ -92,9 +108,15 @@ fn source_dimensions_are_explicit_and_do_not_require_replica_groups() {
     assert!(history.is_valid());
     history.dimensions.insert("node".into(), vec!["primary".into(), "secondary".into()]);
     let source = CollectionDescription {
-        partition: crate::telemetry::SourcePartition::Target,
-        target: crate::DatabaseIdentity::server(crate::engine_ids::POSTGRES, "sample", "fixture.invalid", 5432, None)
-            .into(),
+        partition: culprit_protocol::SourcePartition::Target,
+        target: culprit_model::identity::DatabaseIdentity::server(
+            culprit_portable_roster::engine_ids::POSTGRES,
+            "sample",
+            "fixture.invalid",
+            5432,
+            None,
+        )
+        .into(),
         source: "fixture".into(),
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::QueryHistory(history.clone()),
@@ -112,14 +134,20 @@ fn source_dimensions_are_explicit_and_do_not_require_replica_groups() {
 fn query_only_records_get_stable_native_ids_but_unresolved_queries_do_not() {
     let roster = culprit_portable_roster::builtin_roster();
     let source = CollectionDescription {
-        partition: crate::telemetry::SourcePartition::Target,
-        target: crate::DatabaseIdentity::server(crate::engine_ids::POSTGRES, "sample", "fixture.invalid", 5432, None)
-            .into(),
+        partition: culprit_protocol::SourcePartition::Target,
+        target: culprit_model::identity::DatabaseIdentity::server(
+            culprit_portable_roster::engine_ids::POSTGRES,
+            "sample",
+            "fixture.invalid",
+            5432,
+            None,
+        )
+        .into(),
         source: "fixture".into(),
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::QueryHistory(QueryHistoryDescription {
             acquisition_owner: None,
-            population_binding: crate::telemetry::QueryHistoryPopulationBinding::Unknown,
+            population_binding: culprit_protocol::QueryHistoryPopulationBinding::Unknown,
             population_catalog: None,
             waits: None,
             interval: TelemetryInterval {
@@ -173,14 +201,14 @@ fn query_only_records_get_stable_native_ids_but_unresolved_queries_do_not() {
 fn cumulative_statement_counters_preserve_exact_values_and_reset_uncertainty() {
     let sample = StatementCounterSample {
         member: None,
-        scope: crate::MeasurementScope::Database,
+        scope: culprit_model::MeasurementScope::Database,
         distributions: vec![],
         identity: NativeQueryIdentity {
             query_id: "fingerprint".into(),
             qualifiers: [("userid".into(), "17".into())].into(),
         },
         observed_at: "2020-01-01T00:00:00Z".into(),
-        reset: crate::ResetMarker::Unknown,
+        reset: culprit_model::time::ResetMarker::Unknown,
         totals: vec![
             StatementCounter {
                 key: RuntimeMetricKey::Executions,
@@ -199,7 +227,7 @@ fn cumulative_statement_counters_preserve_exact_values_and_reset_uncertainty() {
     assert_eq!(encoded["totals"][0]["total"]["value"], "9007199254740993");
     assert_eq!(serde_json::from_value::<StatementCounterSample>(encoded).unwrap(), sample);
     let mut reset = sample.clone();
-    reset.reset = crate::ResetMarker::Generation("new-epoch".into());
+    reset.reset = culprit_model::time::ResetMarker::Generation("new-epoch".into());
     assert!(reset.is_valid());
     assert_eq!(sample.key().unwrap(), reset.key().unwrap(), "reset evidence changes the sample, not its native query");
     reset.totals[0].total = MeasurementValue::Real(1.5);
@@ -211,9 +239,9 @@ fn native_picosecond_totals_keep_exact_precision_and_node_scope() {
     let sample = StatementCounterSample {
         member: culprit_yugabyte_knowledge::statements::node_member("0123456789abcdef0123456789abcdef"),
         identity: NativeQueryIdentity { query_id: "digest".into(), qualifiers: Default::default() },
-        scope: crate::MeasurementScope::Node,
+        scope: culprit_model::MeasurementScope::Node,
         observed_at: "2026-11-11T00:00:00Z".into(),
-        reset: crate::ResetMarker::Unknown,
+        reset: culprit_model::time::ResetMarker::Unknown,
         totals: vec![StatementCounter {
             key: RuntimeMetricKey::Duration,
             unit: RuntimeMetricUnit::Picoseconds,
@@ -232,7 +260,11 @@ fn native_picosecond_totals_keep_exact_precision_and_node_scope() {
 #[test]
 fn sql_markers_in_literals_never_change_statement_provenance() {
     let roster = culprit_portable_roster::builtin_roster();
-    for id in [crate::engine_ids::POSTGRES, crate::engine_ids::MYSQL, crate::engine_ids::YUGABYTE] {
+    for id in [
+        culprit_portable_roster::engine_ids::POSTGRES,
+        culprit_portable_roster::engine_ids::MYSQL,
+        culprit_portable_roster::engine_ids::YUGABYTE,
+    ] {
         let grammar = crate::test_support::engine(&roster, &id).grammar();
         assert_eq!(
             StatementOrigin::from_sql_for_grammar("SELECT '/* culprit:monitor */'", grammar).0,
@@ -284,8 +316,14 @@ fn validation_precedence_export_rejects_foreign_stream_before_reading_row_instan
     let roster = culprit_portable_roster::builtin_roster();
     let source = CollectionDescription {
         partition: SourcePartition::Target,
-        target: crate::DatabaseIdentity::server(crate::engine_ids::POSTGRES, "shop", "fixture.invalid", 5432, None)
-            .into(),
+        target: culprit_model::identity::DatabaseIdentity::server(
+            culprit_portable_roster::engine_ids::POSTGRES,
+            "shop",
+            "fixture.invalid",
+            5432,
+            None,
+        )
+        .into(),
         source: "fixture".into(),
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::plain_snapshot(StateSnapshotDescription {
@@ -312,7 +350,7 @@ fn validation_precedence_export_rejects_foreign_stream_before_reading_row_instan
 #[test]
 fn export_refusals_distinguish_payload_identity_and_normalized_row() {
     let fixture_roster = culprit_portable_roster::builtin_roster();
-    let postgres = crate::test_support::engine(&fixture_roster, &crate::engine_ids::POSTGRES);
+    let postgres = crate::test_support::engine(&fixture_roster, &culprit_portable_roster::engine_ids::POSTGRES);
     let mut expected = [
         "2ae611badc9117a86336f2c7a38437f90b97eb2d377e263362a547df21276f22",
         "5b840cc003ccd4657e44f6970896fc7f8849672c8efd30ca21261d016af5281e",
@@ -321,8 +359,14 @@ fn export_refusals_distinguish_payload_identity_and_normalized_row() {
     let identity = NativeQueryIdentity { query_id: "query".into(), qualifiers: Default::default() };
     let source = CollectionDescription {
         partition: SourcePartition::Target,
-        target: crate::DatabaseIdentity::server(crate::engine_ids::POSTGRES, "shop", "fixture.invalid", 5432, None)
-            .into(),
+        target: culprit_model::identity::DatabaseIdentity::server(
+            culprit_portable_roster::engine_ids::POSTGRES,
+            "shop",
+            "fixture.invalid",
+            5432,
+            None,
+        )
+        .into(),
         source: "fixture".into(),
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::QueryHistory(QueryHistoryDescription {
@@ -348,7 +392,7 @@ fn export_refusals_distinguish_payload_identity_and_normalized_row() {
         context: Default::default(),
         context_available: false,
         source_text_bytes: None,
-        sql: crate::telemetry::DefinitionPayload::sql_with_grammar("select 1", postgres.grammar()),
+        sql: culprit_model::plan::DefinitionPayload::sql_with_grammar("select 1", postgres.grammar()),
     };
     let mut corrupt = definition.clone();
     let DefinitionPayload::Available { sha256, .. } = &mut corrupt.sql else { unreachable!() };
@@ -378,11 +422,11 @@ fn export_refusals_distinguish_payload_identity_and_normalized_row() {
 
     let roster = culprit_portable_roster::builtin_roster();
     let owner = roster.require(&source.target.engine()).unwrap();
-    let foreign = roster.require(&crate::engine_ids::MYSQL).unwrap();
+    let foreign = roster.require(&culprit_portable_roster::engine_ids::MYSQL).unwrap();
     let capture = CaptureIdentity { observation_id: "capture".into(), revision: None };
     for record in [TelemetryRecord::QueryDefinition(definition), TelemetryRecord::PlanDefinition(plan)] {
         let scoped = ExportedRecord::new_in(&source, &capture, record.clone(), owner).unwrap();
-        assert_eq!(crate::telemetry::digest(&serde_json::to_vec(&scoped).unwrap()), expected.next().unwrap());
+        assert_eq!(culprit_model::plan::digest(&serde_json::to_vec(&scoped).unwrap()), expected.next().unwrap());
         assert!(ExportedRecord::new_in(&source, &capture, record, foreign).is_err());
     }
     let mut invalid_instants = runtime();
@@ -434,7 +478,14 @@ fn export_checks_history_instants_before_native_history_membership() {
     let roster = culprit_portable_roster::builtin_roster();
     let source = CollectionDescription {
         partition: SourcePartition::Target,
-        target: crate::DatabaseIdentity::server(crate::engine_ids::MSSQL, "shop", "fixture.invalid", 1433, None).into(),
+        target: culprit_model::identity::DatabaseIdentity::server(
+            culprit_portable_roster::engine_ids::MSSQL,
+            "shop",
+            "fixture.invalid",
+            1433,
+            None,
+        )
+        .into(),
         source: "fixture".into(),
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::EventHistory {
@@ -457,7 +508,7 @@ fn export_checks_history_instants_before_native_history_membership() {
         at: "2020-01-01T01:00:00Z".into(),
         processes: vec![],
         resources: vec![],
-        pattern: crate::deadlock::DeadlockPattern::Cycle,
+        pattern: culprit_model::deadlock::DeadlockPattern::Cycle,
     };
     let invalid_time = DeadlockEvent { at: "unparseable".into(), ..event.clone() };
     let sample_source = CollectionDescription {
@@ -506,13 +557,14 @@ fn scoped_export_checks_the_dataset_and_record_owner_before_normalizing() {
         object_id,
         created_without_offset: "2026-10-11T12:00:00".into(),
     };
-    let mssql_roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MSSQL]).unwrap();
-    let mssql = mssql_roster.require(&crate::engine_ids::MSSQL).unwrap();
-    let pg_roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::POSTGRES]).unwrap();
-    let pg = pg_roster.require(&crate::engine_ids::POSTGRES).unwrap();
+    let mssql_roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
+    let mssql = mssql_roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap();
+    let pg_roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::POSTGRES]).unwrap();
+    let pg = pg_roster.require(&culprit_portable_roster::engine_ids::POSTGRES).unwrap();
     let source_name = "sample-constraints";
-    let source = |owner: crate::ResolvedEngine, dataset| CollectionDescription {
-        target: crate::DatabaseIdentity::server(owner.id(), "sample", "fixture.invalid", 1234, None).into(),
+    let source = |owner: culprit_model::ResolvedEngine, dataset| CollectionDescription {
+        target: culprit_model::identity::DatabaseIdentity::server(owner.id(), "sample", "fixture.invalid", 1234, None)
+            .into(),
         partition: SourcePartition::Target,
         source: source_name.into(),
         continuity: SourceContinuity::Unverified,
@@ -584,13 +636,19 @@ fn scoped_export_checks_the_dataset_and_record_owner_before_normalizing() {
 fn export_checks_conflicting_observation_carriers_before_admitting_owners() {
     use crate::facts::{EngineFact, MssqlFact};
 
-    let postgres = culprit_portable_roster::builtin_subset(&[crate::engine_ids::POSTGRES])
+    let postgres = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::POSTGRES])
         .unwrap()
-        .require(&crate::engine_ids::POSTGRES)
+        .require(&culprit_portable_roster::engine_ids::POSTGRES)
         .unwrap();
-    let mssql = culprit_portable_roster::builtin_roster().require(&crate::engine_ids::MSSQL).unwrap();
-    let target: CollectionTarget =
-        crate::DatabaseIdentity::server(crate::engine_ids::POSTGRES, "fixture", "fixture.invalid", 5432, None).into();
+    let mssql = culprit_portable_roster::builtin_roster().require(&culprit_portable_roster::engine_ids::MSSQL).unwrap();
+    let target: CollectionTarget = culprit_model::identity::DatabaseIdentity::server(
+        culprit_portable_roster::engine_ids::POSTGRES,
+        "fixture",
+        "fixture.invalid",
+        5432,
+        None,
+    )
+    .into();
     let at = "2026-10-11T12:00:00Z";
     let until = "2026-10-11T12:00:01Z";
     let snapshot = StateSnapshotDescription {

@@ -1,0 +1,95 @@
+[
+  {
+    "target": {
+      "scope": "database",
+      "identity": {
+        "engine": "mssql",
+        "database": "sample",
+        "location": {
+          "kind": "server",
+          "host": "fixture.invalid",
+          "port": 1433,
+          "instance": "native-logical-database"
+        },
+        "incarnation": null
+      }
+    },
+    "partition": {
+      "kind": "target"
+    },
+    "source": "controlled-check_constraints-catalog",
+    "observation": {
+      "kind": "snapshot",
+      "data": {
+        "snapshot": {
+          "dataset": "check-constraints",
+          "observed_from": "2020-01-01T10:00:00Z",
+          "observed_until": "2020-01-01T10:00:01Z",
+          "records": 1,
+          "sources": [
+            {
+              "source": "check_constraints",
+              "state": "collected",
+              "records": 1,
+              "complete_scope": true,
+              "error_code": null,
+              "stopped": null
+            }
+          ]
+        }
+      }
+    },
+    "continuity": "unverified"
+  },
+  [
+    {
+      "stream": "object-definitions",
+      "data": {
+        "source": "check_constraints",
+        "key": "12405d642e536192ed9bff45e8429c4372377a21b9a57ec83f0179f84b94a0fd",
+        "version": "e04f47b50f6e5a670d2fa8c0b6a04a1eef3d50402b51b5d678de8db414b40945",
+        "fact": {
+          "kind": "engine",
+          "data": {
+            "engine": "mssql",
+            "fact": {
+              "kind": "mssql-check-constraint",
+              "data": {
+                "identity": {
+                  "database_id": 7,
+                  "object_id": 102,
+                  "created_without_offset": "2020-01-01T09:00:00.030"
+                },
+                "schema": "dbo",
+                "name": "CK_Documents_Status",
+                "modified_without_offset": "2020-01-01T09:00:00.040",
+                "parent": {
+                  "database_id": 7,
+                  "object_id": 100,
+                  "created_without_offset": "2020-01-01T09:00:00.003"
+                },
+                "parent_schema": "dbo",
+                "parent_table": "Documents",
+                "parent_column_id": 0,
+                "definition": {
+                  "native_sha256": "bc197661c485eb7842ec9096c8ffe5100482e8b19605195e74e1b7074f75aee4",
+                  "payload": {
+                    "state": "available",
+                    "text": "CONVERT(nvarchar(?),[status]) <> '?'",
+                    "sha256": "b4b1f833feaff98fa20633af0324e6d135c5cb84f52564858b2bfbd9a57b347a",
+                    "redaction_version": 2
+                  }
+                },
+                "disabled": false,
+                "trusted": false,
+                "not_for_replication": false,
+                "system_named": false,
+                "uses_database_collation": false
+              }
+            }
+          }
+        }
+      }
+    }
+  ]
+]

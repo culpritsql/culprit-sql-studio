@@ -5,11 +5,11 @@ use ts_rs::TS;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub struct TemporaryWorkExplanation {
     pub title: String,
     pub summary: String,
-    pub metrics: Vec<crate::Metric>,
+    pub metrics: Vec<culprit_model::Metric>,
     pub limitations: Vec<String>,
     pub investigation: String,
     pub verify: String,
@@ -18,7 +18,7 @@ pub struct TemporaryWorkExplanation {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub enum StatementTemporaryWork {
     /// Statement resource totals can include planning and execution. Reported zero timings do not establish
     /// complete historical timing coverage, and parallel I/O time is not an exclusive elapsed-time component.

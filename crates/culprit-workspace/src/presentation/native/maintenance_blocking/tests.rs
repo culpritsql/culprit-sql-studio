@@ -1,8 +1,11 @@
 use super::*;
+use crate::capture_fixtures::maintenance_blocking::MaintenanceBlockingCase;
+use crate::capture_fixtures::maintenance_blocking::maintenance_blocking_evidence;
 use culprit_core::analysis::maintenance_blocking::{MaintenanceProgressEvidence, explain};
-use culprit_core::evidence::test_support::MaintenanceBlockingCase;
-use culprit_core::evidence::test_support::maintenance_blocking_evidence;
 use culprit_core::telemetry::*;
+use culprit_model::i18n::ReportText;
+use culprit_model::{CaptureIdentity, CaptureRevision, identity::FocusedRequestBinding, plan::digest, t};
+use culprit_protocol::DiagnosticEvidenceRef;
 
 // The native source relationships come from the shared corpus. These canonical refs exercise the pure report;
 // the SDK replay tests separately authenticate the actual archive manifests and rows.
@@ -97,9 +100,9 @@ fn text_separates_historical_native_phase_from_later_relationships_and_keeps_bot
     assert!(text.contains(&report.maintenance_observation.as_ref().unwrap().record_id));
     assert!(text.contains(&report.original.record_id));
     assert!(text.contains(&report.maintenance.entries[0].phase));
-    assert!(text.contains(&report.maintenance.entries[0].explanation));
-    assert!(text.contains(&report.maintenance.entries[0].investigation));
-    assert!(text.contains(&report.maintenance.entries[0].verify));
+    assert!(text.contains(report.maintenance.entries[0].explanation.as_str()));
+    assert!(text.contains(report.maintenance.entries[0].investigation.as_str()));
+    assert!(text.contains(report.maintenance.entries[0].verify.as_str()));
     assert!(text.contains(&super::super::blocking(&report.blocking)));
     assert!(text.len() < 32 * 1024);
 }
@@ -138,7 +141,7 @@ fn text_preserves_backend_formatted_exact_values_and_bounds_long_presentation_wi
     let mut report = report(MaintenanceBlockingCase::Matched, true, true);
     // Presentation-only expansion: diagnosis and native relationships were produced by the shared view above.
     assert!(maintenance_blocking(&report).contains("9007199254740993"));
-    report.maintenance.entries[0].explanation = "é".repeat(4096);
+    report.maintenance.entries[0].explanation = ReportText::display_only("é".repeat(4096));
     report.limitations = (0..100).map(|_| "λ".repeat(4096)).collect();
     let text = maintenance_blocking(&report);
     assert!(text.contains("9007199254740993"));

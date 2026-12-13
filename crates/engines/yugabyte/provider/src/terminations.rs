@@ -6,11 +6,11 @@ use culprit_pgwire::ObservedSession;
 #[cfg(any(test, feature = "native-test-support"))]
 use culprit_pgwire_host::BorrowedRead;
 use culprit_pgwire_host::{ArrayParameter, NoticeRead};
-use culprit_yugabyte_knowledge::evidence::{QueryTermination, TerminationHistory};
 use culprit_yugabyte_knowledge::{
     DocdbRead, YugabyteRow,
     docdb::{NodeId, Population, Visibility, Window, termination_bounds_sql, terminations_sql},
 };
+use culprit_yugabyte_portable::reports::{QueryTermination, TerminationHistory};
 use std::collections::BTreeSet;
 
 const MAX_RECORDS: usize = 1000;
@@ -54,7 +54,7 @@ pub(crate) async fn read_from(
 ) -> Result<TerminationHistory> {
     let end = culprit_model::format::epoch_seconds(&probe.now)
         .ok_or_else(|| Error::invalid(culprit_model::message!("provider.yugabyte.error.invalid_termination_time")))?;
-    let minutes = options.clone().with_window_minutes(options.window_minutes)?.window_minutes;
+    let minutes = options.window_in_minutes();
     let start = end - f64::from(minutes) * 60.0;
     let before = session.notices();
     // Global views cannot filter an owner id for these records. Preserve native local visibility for restricted
@@ -212,11 +212,13 @@ mod tests {
             statement_role: None,
         };
         for invalid_minutes in [0, culprit_model::window::MAX_WINDOW_MINUTES + 1] {
-            let options = SnapshotOptions { window_minutes: invalid_minutes, ..SnapshotOptions::default() };
             let mut io = UnusedRead;
-            let err = read_from(&mut io, &probe, &options, 10)
-                .await
-                .expect_err("out-of-range window must be refused without clamping");
+            let err = async {
+                let options = SnapshotOptions::default().with_window_minutes(invalid_minutes)?;
+                read_from(&mut io, &probe, &options, 10).await
+            }
+            .await
+            .expect_err("out-of-range window must be refused without clamping");
             assert_eq!(err.code, culprit_model::ErrorCode::InvalidInput, "minutes={invalid_minutes}");
         }
     }

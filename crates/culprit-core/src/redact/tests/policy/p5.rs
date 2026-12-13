@@ -1,7 +1,7 @@
 //! Rule P5 failing-first corpus: Product prose masks IPv4, IPv6, UUIDs, hex, hyphenated digits, currency, bare >=3 digits; keeps unit measurements.
 
 use super::{all_engines, assert_prose_clean, grammar_of};
-use crate::redact::{ProseSource, redact_prose_for_grammar};
+use culprit_model::sql::{ProseSource, redact_prose_for_grammar};
 
 #[test]
 fn p5_product_prose_masks_pii_and_bare_large_numbers_while_keeping_unit_measurements() {

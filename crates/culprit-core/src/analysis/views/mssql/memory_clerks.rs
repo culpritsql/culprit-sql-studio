@@ -1,15 +1,18 @@
 //! Bind original memory-clerk observations to the owner's pure memory-clerk interpretation.
 use crate::{
-    SnapshotDraft as Snapshot, SourceOutcome,
-    telemetry::{
-        CapturedOperationalRead, NativeCounterSet, NativeReadContext, StateSourceCoverage, memory_clerk_candidate,
-        memory_clerk_source_is_valid, pool_accepts_operational,
-    },
+    SnapshotDraft as Snapshot,
+    telemetry::{CapturedOperationalRead, pool_accepts_operational},
 };
 use culprit_model::{Result, locate_error};
+use culprit_model::{
+    coverage::{SourceOutcome, StateSourceCoverage},
+    native_counters::NativeCounterSet,
+};
+use culprit_mssql::resources::memory_clerks::memory_clerk_source_is_valid;
 use culprit_mssql::resources::memory_clerks::report::{
     self as owner, MemoryClerkReport, explain_captured_samples, explain_snapshot_samples,
 };
+use culprit_protocol::NativeReadContext;
 
 /// Acquisition domains remain explicit; a saved snapshot cannot invent original read clocks or counts.
 pub enum MemoryClerkEvidence<'a> {
@@ -26,12 +29,7 @@ pub enum MemoryClerkEvidence<'a> {
 }
 
 pub fn explain_snapshot(snapshot: &Snapshot) -> Result<Option<MemoryClerkReport>> {
-    let samples = snapshot
-        .pressure
-        .as_ref()
-        .and_then(|pressure| pressure.native.resource_counters.as_deref())
-        .unwrap_or_default();
-    let samples = samples.iter().filter(|sample| memory_clerk_candidate(sample)).collect::<Vec<_>>();
+    let samples = crate::facts::mssql::memory_clerk_samples(snapshot).collect::<Vec<_>>();
     if let Some(captured) = crate::facts::mssql::memory_clerks(snapshot) {
         if !samples.is_empty() {
             return Err(locate_error!(owner::invalid()));
@@ -59,8 +57,8 @@ pub fn explain_source(
     read_complete: bool,
 ) -> Result<MemoryClerkReport> {
     let pool = crate::telemetry::mssql_pool_current_authority(source)?.filter(|authority| authority.native.is_some());
-    if !matches!(&source.target, crate::telemetry::CollectionTarget::Shared(resource)
-            if resource.kind == crate::telemetry::SharedResourceKind::Instance)
+    if !matches!(&source.target, culprit_protocol::CollectionTarget::Shared(resource)
+            if resource.kind == culprit_model::identity::SharedResourceKind::Instance)
         && pool.is_none()
     {
         return Err(locate_error!(owner::invalid()));

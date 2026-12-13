@@ -1,10 +1,13 @@
 use super::harness::{binding, compose_populations, denied, extend, route_probe};
-use culprit_core::{DatabaseIdentity, Provider, SnapshotOptions, engine_ids, telemetry::SourceShutdown};
+use culprit_core::Provider;
+use culprit_model::{identity::DatabaseIdentity, snapshot_options::SnapshotOptions};
 use culprit_mssql::{
     query_store::identity::query_identity,
     row::{NativeRow, Val},
 };
 use culprit_mssql_provider::native_test_support::scripted::{self, compilation_row, replace};
+use culprit_portable_roster::engine_ids;
+use culprit_protocol::SourceShutdown;
 use std::{
     collections::VecDeque,
     sync::{Arc, Mutex},
@@ -139,7 +142,7 @@ fn qs_definition_row(sql: &str) -> NativeRow {
 
 #[tokio::test]
 async fn completed_query_store_identity_replaces_endpoint_only_snapshot_identity_for_every_exact_group() {
-    let options = SnapshotOptions { window_minutes: 60, top_queries: 1, plans: 0, ..Default::default() };
+    let options = SnapshotOptions { top_queries: 1, plans: 0, ..Default::default() }.with_window_minutes(60).unwrap();
     let window = azure_window_row();
     let final_window = replace(&window, &[("window_clock", Val::Text("2020-01-01T07:01:00.0000002Z".into()))]);
     let layout = extend(

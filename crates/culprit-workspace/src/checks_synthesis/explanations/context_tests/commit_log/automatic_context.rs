@@ -1,11 +1,22 @@
 //! The real automatic queue uses the normal pure synthesizer and canonical zero-native-work writer.
+
 use super::*;
 use crate::collector::{
     analytical::test_support::LocalCaptureFixture,
     outbox::{CompletedCaptureBudget, DiagnosticInput, DiagnosticUpdate, Outbox},
     synthesis::{AutomaticSynthesis, SynthesisTurn},
 };
-use culprit_core::limits::OperationGuard;
+use culprit_model::limits::OperationGuard;
+use culprit_model::plan::digest;
+use culprit_model::{
+    CaptureIdentity,
+    derived_diagnosis::{DerivedCausalRoleKind, DerivedContextIssue},
+    t,
+};
+use culprit_protocol::{
+    ActivityCondition, CollectionStatus, CollectionTarget, DiagnosticCaptureRef, TelemetryStream,
+    collector_fleet::ActivityPolicy, derived_diagnosis::DerivedDiagnosisDescription,
+};
 
 fn automatic() -> AutomaticSynthesis {
     AutomaticSynthesis::new(
@@ -161,7 +172,10 @@ async fn automatic_log_context_reaches_real_gold_with_candidates_and_an_independ
         assert!(incident.culprit_queries.is_empty());
         assert_eq!(incident.candidate_queries.len(), if case == Case::Exact { 1 } else { 0 });
         assert!(description.context_issues.contains(&DerivedContextIssue::IndependentPointRole));
-        assert!(incident.entry.reasons.contains(&t!("view.commit_pipeline.limit.growth")), "{case:?}");
+        assert!(
+            incident.entry.reasons.iter().any(|text| text.as_str() == t!("view.commit_pipeline.limit.growth")),
+            "{case:?}"
+        );
         assert!(!serde_json::to_string(incident).unwrap().contains("commit-private-canary"));
     }
 }
@@ -188,7 +202,9 @@ async fn automatic_partial_log_context_keeps_original_gaps_without_a_producer_or
 
 #[tokio::test]
 async fn automatic_output_lock_gold_follows_exact_focused_ancestry_and_never_blames_a_mars_output_sibling() {
-    use test_support::{OutputBlockingCaseFixture as BlockingCase, output_blocking_fixture};
+    use crate::capture_fixtures::output_blocking::{
+        OutputBlockingCaseFixture as BlockingCase, output_blocking_fixture,
+    };
     for case in [BlockingCase::Mssql, BlockingCase::PgRelation, BlockingCase::Mars] {
         let automatic = automatic();
         let scenario = output_blocking_fixture(case);
@@ -256,8 +272,8 @@ async fn automatic_output_lock_gold_follows_exact_focused_ancestry_and_never_bla
         );
         if let Some((mechanism, action, verify)) = expected {
             assert_eq!(incident.mechanism.as_deref(), Some(mechanism.as_str()), "{case:?}");
-            assert_eq!(incident.developer_action, action);
-            assert_eq!(incident.verification, verify);
+            assert_eq!(incident.developer_action, action.as_str());
+            assert_eq!(incident.verification, verify.as_str());
         } else {
             assert_eq!(
                 incident.mechanism.as_deref(),

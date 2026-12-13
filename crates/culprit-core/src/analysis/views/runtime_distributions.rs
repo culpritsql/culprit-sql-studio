@@ -1,6 +1,10 @@
 //! Recorded quantiles describe their own populations, never a parameter cause, complete workload or safe delta.
-use crate::{RuntimeDistributionExplanation, RuntimeDistributionReport, RuntimeQuantile, SourceOutcome, SourceState};
 use culprit_model::{Error, MeasurementScope, Metric, Result, format, key, locate_error, t};
+use culprit_model::{
+    coverage::{SourceOutcome, SourceState},
+    workload::RuntimeQuantile,
+};
+use culprit_mysql_portable::reports::{RuntimeDistributionExplanation, RuntimeDistributionReport};
 use std::collections::{BTreeMap, BTreeSet};
 
 const MAX_OBSERVATIONS: usize = 256;

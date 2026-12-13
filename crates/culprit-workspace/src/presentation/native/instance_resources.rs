@@ -1,8 +1,10 @@
 use super::{OBSERVATION_DETAIL_CHARS, SourceQualification, Summary, native_work_summary, render_summary, statement};
-use culprit_core::{InstanceResourceReport, SchedulerFieldAvailability, SchedulerReport, format, t};
+use crate::reports::mssql::{InstanceResourceReport, SchedulerReport};
+use culprit_model::{format, t};
+use culprit_mssql_portable::reports::instance::SchedulerEntry;
+use culprit_mssql_portable::reports::instance::SchedulerFieldAvailability;
 
 const NUMA_FIELD_LIMIT: usize = 13;
-const MAX_SCHEDULER_FIELDS: usize = culprit_core::telemetry::MSSQL_SCHEDULER_FIELDS.len() - 1;
 const MAX_SCHEDULER_LIMITATIONS: usize = 8;
 
 pub fn instance_resources(report: &InstanceResourceReport) -> String {
@@ -60,14 +62,14 @@ pub fn instance_resources(report: &InstanceResourceReport) -> String {
                                         "view.counter_ratios.cli.metric",
                                         label = &field.label,
                                         value = match field.availability {
-                                            culprit_core::NumaNodeFieldAvailability::Observed => field
+                                            culprit_mssql_portable::reports::instance::NumaNodeFieldAvailability::Observed => field
                                                 .value
                                                 .as_deref()
                                                 .map(statement::preview)
                                                 .unwrap_or_else(|| t!("view.database_properties.unknown")),
-                                            culprit_core::NumaNodeFieldAvailability::NativeNull =>
+                                            culprit_mssql_portable::reports::instance::NumaNodeFieldAvailability::NativeNull =>
                                                 t!("view.schedulers.value.null"),
-                                            culprit_core::NumaNodeFieldAvailability::ColumnUnavailable =>
+                                            culprit_mssql_portable::reports::instance::NumaNodeFieldAvailability::ColumnUnavailable =>
                                                 t!("view.schedulers.value.unavailable"),
                                         }
                                     )
@@ -100,9 +102,9 @@ pub fn instance_resources(report: &InstanceResourceReport) -> String {
                         summary: &interval.summary,
                         source: SourceQualification::Single {
                             state: Some(if interval.available {
-                                culprit_core::SourceState::Collected
+                                culprit_model::coverage::SourceState::Collected
                             } else {
-                                culprit_core::SourceState::Unavailable
+                                culprit_model::coverage::SourceState::Unavailable
                             }),
                             reason: None,
                         },
@@ -147,7 +149,7 @@ fn scheduler_text(report: &SchedulerReport) -> String {
             let fields = entry
                 .fields
                 .iter()
-                .take(MAX_SCHEDULER_FIELDS)
+                .take(SchedulerEntry::MAX_FIELDS)
                 .map(|field| {
                     let value = match field.availability {
                         SchedulerFieldAvailability::Observed => field
@@ -170,7 +172,7 @@ fn scheduler_text(report: &SchedulerReport) -> String {
                     if let Some(explanation) = &field.explanation {
                         line.push(' ');
                         line.push_str(
-                            &culprit_core::format::escaped_preview(explanation, OBSERVATION_DETAIL_CHARS).text,
+                            &culprit_model::format::escaped_preview(explanation, OBSERVATION_DETAIL_CHARS).text,
                         );
                     }
                     line
@@ -194,7 +196,7 @@ fn scheduler_text(report: &SchedulerReport) -> String {
     ));
     for limitation in report.limitations.iter().skip(1).take(MAX_SCHEDULER_LIMITATIONS - 1) {
         text.push('\n');
-        text.push_str(&culprit_core::format::escaped_preview(limitation, OBSERVATION_DETAIL_CHARS).text);
+        text.push_str(&culprit_model::format::escaped_preview(limitation, OBSERVATION_DETAIL_CHARS).text);
     }
     text
 }
@@ -205,11 +207,11 @@ const CPU_LIMITATION_LIMIT: usize = 3;
 fn append_cpu_qualifications(text: &mut String, limitations: &[String]) {
     for limitation in limitations.iter().skip(1).take(CPU_LIMITATION_LIMIT - 1) {
         text.push('\n');
-        text.push_str(&culprit_core::format::escaped_preview(limitation, OBSERVATION_DETAIL_CHARS).text);
+        text.push_str(&culprit_model::format::escaped_preview(limitation, OBSERVATION_DETAIL_CHARS).text);
     }
 }
 
-fn cpu_field(field: &culprit_core::InstanceResourceField) -> String {
+fn cpu_field(field: &culprit_mssql_portable::reports::instance::InstanceResourceField) -> String {
     t!(
         "view.counter_ratios.cli.metric",
         label = statement::preview(&field.label),
@@ -217,7 +219,7 @@ fn cpu_field(field: &culprit_core::InstanceResourceField) -> String {
             field.value.as_deref().map(statement::preview).unwrap_or_else(|| t!("view.database_properties.unknown"))
     )
 }
-fn cpu_text(cpu: &culprit_core::ProcessCpuReport) -> String {
+fn cpu_text(cpu: &crate::reports::mssql::ProcessCpuReport) -> String {
     render_summary(
         Summary {
             title: &cpu.title,

@@ -4,10 +4,12 @@ use super::{
     PostgresTransactionMetadata, TransactionActor, TransactionMetadataAnswer, TransactionMetadataWait, invalid,
 };
 use crate::retention::RetentionObservation;
+use culprit_model::i18n::ReportText;
 use culprit_model::{
     MeasurementScope, NativeActivityIdentity, ObservationBounds, Result, SourceState, identity::BlockingRequestState,
-    locate_error, resources::CleanupHorizon, t,
+    locate_error, resources::CleanupHorizon,
 };
+use culprit_model::{i18n::Message, message};
 use culprit_protocol::NativeRecordIdentity;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -17,9 +19,9 @@ use ts_rs::TS;
 pub struct TransactionMetadataReport {
     pub mechanism: TransactionMetadataWait,
     pub source_state: SourceState,
-    pub summary: String,
-    pub investigation: String,
-    pub verify: String,
+    pub summary: ReportText,
+    pub investigation: ReportText,
+    pub verify: ReportText,
     pub observed_overflows: Vec<NativeActivityIdentity>,
     pub slru_changes: Vec<PostgresSlruChange>,
     pub observed_xmin_sources: Vec<RetentionObservation>,
@@ -46,19 +48,20 @@ pub fn explain_with_slrus<Actor: TransactionActor>(
     }
     let (summary, investigation) = match answer.mechanism {
         TransactionMetadataWait::Subtransaction => (
-            t!("view.transaction_metadata.subtransaction.mechanism"),
-            t!("view.transaction_metadata.subtransaction.action"),
+            ReportText::from(message!("view.transaction_metadata.subtransaction.mechanism")),
+            ReportText::from(message!("view.transaction_metadata.subtransaction.action")),
         ),
-        TransactionMetadataWait::MultiXact => {
-            (t!("view.transaction_metadata.multixact.mechanism"), t!("view.transaction_metadata.multixact.action"))
-        }
+        TransactionMetadataWait::MultiXact => (
+            ReportText::from(message!("view.transaction_metadata.multixact.mechanism")),
+            ReportText::from(message!("view.transaction_metadata.multixact.action")),
+        ),
     };
     let mut report = TransactionMetadataReport {
         mechanism: answer.mechanism,
         source_state: answer.source_state,
         summary,
         investigation,
-        verify: t!("view.transaction_metadata.verify"),
+        verify: ReportText::from(message!("view.transaction_metadata.verify")),
         observed_overflows: vec![],
         slru_changes: Vec::new(),
         observed_xmin_sources: vec![],
@@ -134,7 +137,11 @@ pub fn explain_with_slrus<Actor: TransactionActor>(
         for horizon in holder.horizons.iter().filter(|horizon| horizon.protects.contains(&CleanupHorizon::Data)) {
             retainers.push(culprit_model::message!(
                 "view.transaction_metadata.retainer",
-                scope = if holder.scope == MeasurementScope::Server { "server" } else { "database" },
+                scope = culprit_model::i18n::MessageValue::keyword(if holder.scope == MeasurementScope::Server {
+                    "server"
+                } else {
+                    "database"
+                }),
                 source = holder.source.as_str(),
                 name = holder.name.as_str(),
                 field = horizon.native_name.as_str(),
@@ -147,10 +154,16 @@ pub fn explain_with_slrus<Actor: TransactionActor>(
         report.push_limit(message);
     }
     if report.observed_xmin_sources.iter().any(|holder| point.xmin_retaining_session(holder).is_some()) {
-        report.investigation.push_str("\n\n");
-        report.investigation.push_str(&t!("view.transaction_metadata.xmin_session.action"));
-        report.verify.push_str("\n\n");
-        report.verify.push_str(&t!("view.transaction_metadata.xmin_session.verify"));
+        report.investigation = Message::sequence(
+            vec![report.investigation.message(), message!("view.transaction_metadata.xmin_session.action")],
+            "\n\n",
+        )
+        .into();
+        report.verify = Message::sequence(
+            vec![report.verify.message(), message!("view.transaction_metadata.xmin_session.verify")],
+            "\n\n",
+        )
+        .into();
     }
     report.slru_changes = slru_changes(true)?;
     append_slru_words(&mut report);
@@ -167,7 +180,7 @@ fn append_slru_words(report: &mut TransactionMetadataReport) {
             PostgresSlruChange::Unavailable { kind, reason } => slru_lines.push(culprit_model::message!(
                 "view.transaction_metadata.slru.unavailable",
                 family = family(*kind),
-                reason = gap(*reason)
+                reason = culprit_model::i18n::MessageValue::keyword(gap(*reason))
             )),
             PostgresSlruChange::Observed {
                 native_name, observed_from, observed_until, stats_reset, counters, ..

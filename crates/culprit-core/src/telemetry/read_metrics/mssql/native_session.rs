@@ -1,6 +1,10 @@
 //! Private source-session proof and a public numerical projection. Neither is a native-cost approval.
-use crate::Result;
-use crate::telemetry::{CollectionDescription, DeliveryProblem, digest};
+#[cfg(test)]
+export_bindings!(NativeSessionReadWork,);
+
+use crate::telemetry::CollectionDescription;
+use culprit_model::error::Result;
+use culprit_model::{error_detail::DeliveryProblem, plan::digest};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -8,18 +12,16 @@ mod qualification;
 pub use qualification::{MssqlQualificationReadWork, ReadPhaseAccounting};
 
 use culprit_mssql::resources::session_read::{MAX_NATIVE_SESSION_WORK_BYTES, SessionReadSource};
-pub use culprit_mssql::resources::session_read::{
-    MssqlSessionReadInterval, MssqlSessionReadPoint, NativeReadOwnerBinding, NativeReadSettlement, NativeReadWorkIssue,
-    NativeReadWorkState, NativeSessionIntervalSummary, NativeSessionReadSummary,
+use culprit_mssql::resources::session_read::{
+    NativeReadOwnerBinding, NativeReadSettlement, NativeReadWorkIssue, NativeReadWorkState, NativeSessionReadSummary,
 };
 
 /// Concrete accounting is recursive through the host's read-metrics and observation union.
 pub type MssqlSessionReadWork =
     culprit_mssql::resources::session_read::MssqlSessionReadWork<MssqlQualificationReadWork>;
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, crate::EngineOwners)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, culprit_model::EngineOwners)]
 #[serde(tag = "profile", content = "observation", rename_all = "kebab-case")]
-#[ts(export)]
 pub enum NativeSessionReadWork {
     Engine(crate::facts::EngineFact),
 }

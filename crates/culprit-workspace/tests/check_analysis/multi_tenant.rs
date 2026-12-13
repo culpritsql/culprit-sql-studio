@@ -2,10 +2,14 @@
 //! every index, polling workers, document columns and a week of history spanning several deploys. Each test plants one
 //! condition on the SQL Server demo snapshot.
 
-use culprit_core::{
-    CandidateSource, Finding, MissingIndex, Pressure, Severity, Signal, SignalScope, SignalUnit,
-    SnapshotDraft as Snapshot, TuningAdvice, TuningRecommendation,
+use culprit_core::{CandidateSource, Finding, Pressure, SnapshotDraft as Snapshot};
+use culprit_model::{
+    Severity,
+    catalog::MissingIndex,
+    resources::{Signal, SignalUnit},
+    waits::SignalScope,
 };
+use culprit_mssql::workload_advice::{TuningAdvice, TuningRecommendation};
 use serde_json::json;
 
 fn snapshot() -> Snapshot {
@@ -34,7 +38,7 @@ fn advice_about_a_query_that_stopped_running_is_marked_inactive() {
     w.queries[0].last_seen = Some("2026-10-11T08:00:00Z".into());
     let quiet = s.clone();
     s.tuning = Some(TuningAdvice {
-        plan_scope: culprit_core::QueryStoreScope::Local,
+        plan_scope: culprit_mssql_portable::reports::tuning::QueryStoreScope::Local,
         recommendations: vec![TuningRecommendation {
             name: "PR_1".into(),
             kind: "FORCE_LAST_GOOD_PLAN".into(),
@@ -93,7 +97,7 @@ fn a_burst_inside_the_window_is_not_a_query_that_stopped() {
     w.queries[0].executions = 3_000.0;
     w.queries[0].trend = None;
     s.tuning = Some(TuningAdvice {
-        plan_scope: culprit_core::QueryStoreScope::Local,
+        plan_scope: culprit_mssql_portable::reports::tuning::QueryStoreScope::Local,
         recommendations: vec![TuningRecommendation {
             name: "PR_1".into(),
             kind: "FORCE_LAST_GOOD_PLAN".into(),
@@ -219,7 +223,7 @@ fn an_index_added_this_week_is_not_unused_yet() {
             let owner = roster.require(&report.snapshot.server.engine).unwrap();
             culprit_core::analysis::index_advice_in(
                 report,
-                culprit_core::EngineAccess::admitted(owner),
+                culprit_model::engine_access::EngineAccess::admitted(owner),
                 culprit_core::CheckEngines::Admitted(&roster).plans(),
             )
             .unwrap()
@@ -374,7 +378,7 @@ fn document_columns_stay_out_of_suggested_includes() {
         let owner = roster.require(&report.snapshot.server.engine).unwrap();
         culprit_core::analysis::index_advice_in(
             report,
-            culprit_core::EngineAccess::admitted(owner),
+            culprit_model::engine_access::EngineAccess::admitted(owner),
             culprit_core::CheckEngines::Admitted(&roster).plans(),
         )
         .unwrap()
@@ -398,7 +402,7 @@ fn a_foreign_key_index_does_not_claim_the_database_time_of_queries_that_name_the
         let owner = roster.require(&report.snapshot.server.engine).unwrap();
         culprit_core::analysis::index_advice_in(
             report,
-            culprit_core::EngineAccess::admitted(owner),
+            culprit_model::engine_access::EngineAccess::admitted(owner),
             culprit_core::CheckEngines::Admitted(&roster).plans(),
         )
         .unwrap()
@@ -410,7 +414,7 @@ fn a_foreign_key_index_does_not_claim_the_database_time_of_queries_that_name_the
         let owner = roster.require(&report.snapshot.server.engine).unwrap();
         culprit_core::analysis::dashboard_in(
             report,
-            culprit_core::EngineAccess::admitted(owner),
+            culprit_model::engine_access::EngineAccess::admitted(owner),
             culprit_core::CheckEngines::Admitted(&roster).plans(),
         )
         .unwrap()
@@ -482,7 +486,7 @@ fn a_query_that_runs_in_bursts_is_not_taken_for_one_that_stopped() {
         trend.time_ms = trend.executions.clone();
         w.queries[0].last_seen = Some(last_seen.into());
         s.tuning = Some(TuningAdvice {
-            plan_scope: culprit_core::QueryStoreScope::Local,
+            plan_scope: culprit_mssql_portable::reports::tuning::QueryStoreScope::Local,
             recommendations: vec![TuningRecommendation {
                 name: "PR_1".into(),
                 kind: "FORCE_LAST_GOOD_PLAN".into(),
@@ -513,7 +517,7 @@ fn a_query_that_runs_in_bursts_is_not_taken_for_one_that_stopped() {
 fn advice_for_a_query_outside_the_window_that_has_not_run_for_days_is_marked_inactive() {
     let mut s = snapshot();
     s.tuning = Some(TuningAdvice {
-        plan_scope: culprit_core::QueryStoreScope::Local,
+        plan_scope: culprit_mssql_portable::reports::tuning::QueryStoreScope::Local,
         recommendations: vec![TuningRecommendation {
             name: "PR_9".into(),
             kind: "FORCE_LAST_GOOD_PLAN".into(),
@@ -602,7 +606,7 @@ fn most_foreign_keys_without_an_index_are_reported_as_a_habit() {
         let owner = roster.require(&report.snapshot.server.engine).unwrap();
         culprit_core::analysis::index_advice_in(
             report,
-            culprit_core::EngineAccess::admitted(owner),
+            culprit_model::engine_access::EngineAccess::admitted(owner),
             culprit_core::CheckEngines::Admitted(&roster).plans(),
         )
         .unwrap()

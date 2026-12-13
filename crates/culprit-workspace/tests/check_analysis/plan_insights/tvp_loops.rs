@@ -1,16 +1,19 @@
 use super::*;
-use culprit_core::{
-    NodeKind, PlanKind, PlanNode, Properties,
-    plan_facts::{
-        PlanAccessRows, PlanScanCompletion, PlanScanThread, RelationalInput, RelationalInputKind,
-        RelationalInputProvenance,
+use culprit_model::{
+    Properties,
+    plan::{
+        NodeKind, PlanKind, PlanNode,
+        facts::{
+            PlanAccessRows, PlanScanCompletion, PlanScanThread, RelationalInput, RelationalInputKind,
+            RelationalInputProvenance,
+        },
     },
 };
 
 fn operator(id: u32, kind: NodeKind, op: &str, estimate: f64, actual: f64, executions: u64) -> PlanNode {
     PlanNode {
         names: Default::default(),
-        facts: culprit_core::PlanNodeFacts {
+        facts: culprit_model::plan::facts::PlanNodeFacts {
             serial_execution_count: Some(executions.to_string()),
             ..Default::default()
         },
@@ -62,10 +65,10 @@ fn snapshot() -> Snapshot {
     let mut join = operator(0, NodeKind::Join, "Nested Loops", 100.0, 10_000.0, 1);
     join.facts_mut().inner_join = Some(true);
     join.children = vec![outer, inner];
-    let plan = culprit_core::Plan::new(culprit_core::PortablePlan {
+    let plan = culprit_portable_roster::BuiltinPlan::new(culprit_model::plan::PortablePlan {
         facts: Default::default(),
         view: None,
-        engine: culprit_core::engine_ids::MSSQL,
+        engine: culprit_portable_roster::engine_ids::MSSQL,
         kind: PlanKind::Actual,
         statement: Some("SELECT r.id FROM @Rows r JOIN shop.orders o ON r.id = o.id".into()),
         total_cost: 100.0,
@@ -96,11 +99,11 @@ fn the_shared_plan_insight_check_preserves_exact_tvp_loop_evidence_and_nonexecut
     assert_eq!(finding.queries.len(), 1);
     assert_eq!(finding.queries[0].id, snapshot.workload.as_ref().unwrap().queries[0].id);
     assert_eq!(finding.queries[0].plan_node, Some(0));
-    assert!(finding.summary.contains(&culprit_core::t!("insight.nested_loops.tvp.limit")));
+    assert!(finding.summary.contains(&culprit_model::t!("insight.nested_loops.tvp.limit")));
     let fix = finding.fix.as_ref().unwrap();
-    assert_eq!(fix.summary, culprit_core::t!("insight.misestimate.fix.tvp", table = "@Rows"));
+    assert_eq!(fix.summary, culprit_model::t!("insight.misestimate.fix.tvp", table = "@Rows"));
     assert!(fix.sql.is_none());
-    assert!(finding.verify.contains(&culprit_core::t!("insight.nested_loops.tvp.verify")));
+    assert!(finding.verify.contains(&culprit_model::t!("insight.nested_loops.tvp.verify")));
 }
 
 #[test]
@@ -152,17 +155,18 @@ fn a_count_aggregate_reports_consumed_tvp_rows_separately_from_filtered_rows_and
         plan.root = operator(3, NodeKind::Aggregate, "Stream Aggregate", 1.0, 1.0, 1);
         plan.root.children = vec![input];
     });
-    let counts = culprit_core::t!("insight.relational_input.completed_input_counts", estimated = "100", actual = "20K");
+    let counts =
+        culprit_model::t!("insight.relational_input.completed_input_counts", estimated = "100", actual = "20K");
     let findings = plan_insights(&snapshot);
     let finding = findings.iter().find(|finding| finding.summary.contains(&counts)).expect("qualified consumed input");
-    assert!(finding.summary.contains(&culprit_core::t!("insight.relational_input.root_output", actual = "1")));
+    assert!(finding.summary.contains(&culprit_model::t!("insight.relational_input.root_output", actual = "1")));
     assert_eq!(finding.queries[0].plan_node, Some(1));
     assert!(finding.fix.as_ref().unwrap().sql.is_none());
     let plan = snapshot.workload.as_mut().unwrap().queries[0].plan.as_mut().unwrap();
     crate::check_analysis::plan_fixture::edit(plan, |plan| plan.root.facts_mut().serial_execution_count = None);
     let findings = plan_insights(&snapshot);
     assert!(findings.iter().all(|finding| !finding.summary.contains(&counts)));
-    assert!(findings.iter().any(|finding| finding.summary.contains(&culprit_core::t!(
+    assert!(findings.iter().any(|finding| finding.summary.contains(&culprit_model::t!(
         "insight.relational_input.access_counts",
         estimated = "100",
         actual = "20K"

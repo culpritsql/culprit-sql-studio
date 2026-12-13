@@ -1,18 +1,22 @@
 use super::fixture::Fixture;
-use culprit_core::evidence::test_support;
-use culprit_core::evidence::test_support::SessionCensusCase;
-use culprit_core::{SourceState, telemetry::*};
+use culprit_model::plan::{DefinitionPayload, PayloadUnavailable};
+use culprit_mssql::activity::session_context::MssqlIdleSessionConnection;
+use culprit_protocol::{CollectionTarget, TelemetryStream, collector_fleet::ActivityPolicy};
+
+use crate::capture_fixtures::session_census::SessionCensusCase;
+use culprit_core::telemetry::*;
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_evidence::analytical::evidence::EvidenceGapReason;
+use culprit_model::coverage::SourceState;
 
 #[tokio::test]
 async fn original_idle_dormant_mars_unknown_and_source_gaps_reuse_the_same_census_without_a_native_query() {
     for case in SessionCensusCase::ALL {
-        let (source, rows) = test_support::session_census_evidence(case);
+        let (source, rows) = crate::capture_fixtures::session_census::session_census_evidence(case);
         let fixture = Fixture::new(source.clone(), rows.clone()).await;
         let opened = fixture.recovery_object_reads();
         let capture = fixture.read_families(&[EvidenceFamily::ActivityObservations]).await;
-        test_support::assert_activity_capture(&capture, &source, &rows);
+        crate::capture_fixtures::activity::assert_activity_capture(&capture, &source, &rows);
         let analysis = culprit_workspace::collected_resources::session_census(&capture).unwrap();
         let original = ActivityCensusRead::new(
             source.clone(),
@@ -48,7 +52,7 @@ async fn original_idle_dormant_mars_unknown_and_source_gaps_reuse_the_same_censu
 
 #[tokio::test]
 async fn missing_mars_request_body_preserves_original_native_population_and_does_not_hydrate_or_sum_session_totals() {
-    let (source, rows) = test_support::session_census_evidence(SessionCensusCase::Mars);
+    let (source, rows) = crate::capture_fixtures::session_census::session_census_evidence(SessionCensusCase::Mars);
     let fixture = Fixture::new(source.clone(), rows).await;
     fixture.remove_first_row(TelemetryStream::ActivityObservations);
     let opened = fixture.recovery_object_reads();
@@ -74,15 +78,16 @@ async fn missing_mars_request_body_preserves_original_native_population_and_does
 
 #[tokio::test]
 async fn shared_postgres_caller_labels_keep_distinct_native_receipts_and_idle_last_sql_without_business_ownership() {
-    let (source, rows) = test_support::session_census_evidence(SessionCensusCase::PostgresSharedLabels);
+    let (source, rows) =
+        crate::capture_fixtures::session_census::session_census_evidence(SessionCensusCase::PostgresSharedLabels);
     let fixture = Fixture::new(source.clone(), rows).await;
     let before = fixture.recovery_object_reads();
     let capture = fixture.read_families(&[EvidenceFamily::ActivityObservations]).await;
     let analysis = culprit_workspace::collected_resources::session_census(&capture).unwrap();
     let report = &analysis.report;
     assert_eq!((report.observed_sessions, report.observed_requests), (3, 2));
-    assert_eq!(report.context.target.engine(), culprit_core::engine_ids::POSTGRES);
-    assert!(report.limitations.contains(&culprit_core::t!("view.session_census.limit.client")));
+    assert_eq!(report.context.target.engine(), culprit_portable_roster::engine_ids::POSTGRES);
+    assert!(report.limitations.contains(&culprit_model::t!("view.session_census.limit.client")));
     let mut references = std::collections::BTreeSet::new();
     for entry in &report.entries {
         let field = |name: &str| entry.fields.iter().find(|field| field.key == name).unwrap().value.as_deref();
@@ -123,7 +128,7 @@ async fn original_native_session_database_facts_survive_replay_without_becoming_
         (SessionCensusCase::Unknown, None, None, None),
         (SessionCensusCase::PostgresSharedLabels, Some("42"), Some("db"), None),
     ] {
-        let (source, rows) = test_support::session_census_evidence(case);
+        let (source, rows) = crate::capture_fixtures::session_census::session_census_evidence(case);
         let fixture = Fixture::new(source.clone(), rows.clone()).await;
         let opened = fixture.recovery_object_reads();
         let capture = fixture.read_families(&[EvidenceFamily::ActivityObservations]).await;
@@ -145,7 +150,9 @@ async fn original_native_session_database_facts_survive_replay_without_becoming_
                     assert!(original.statement_identity.is_none());
                     let mut another_source = source.clone();
                     let CollectionTarget::Database(database) = &mut another_source.target else { panic!() };
-                    let culprit_core::DatabaseLocation::Server { host, .. } = &mut database.location else { panic!() };
+                    let culprit_model::identity::DatabaseLocation::Server { host, .. } = &mut database.location else {
+                        panic!()
+                    };
                     *host = "another-native-owner.invalid".into();
                     assert!(
                         reference.validate_canonical_record(&another_source, native_row).is_err(),
@@ -175,7 +182,7 @@ async fn original_observed_client_groups_keep_exact_native_session_age_and_confl
         (SessionCensusCase::ContradictoryMars, 0, 0),
         (SessionCensusCase::NativeSignedElapsed, 2, 3),
     ] {
-        let (source, rows) = test_support::session_census_evidence(case);
+        let (source, rows) = crate::capture_fixtures::session_census::session_census_evidence(case);
         let fixture = Fixture::new(source.clone(), rows.clone()).await;
         let opened = fixture.recovery_object_reads();
         let capture = fixture.read_families(&[EvidenceFamily::ActivityObservations]).await;
@@ -196,7 +203,7 @@ async fn original_observed_client_groups_keep_exact_native_session_age_and_confl
                 assert_eq!(value("session_age_ms"), None);
                 assert_eq!(value("session_logical_reads"), Some("9007199254741000"));
                 assert_eq!(value("session_writes"), Some("5"));
-                assert!(group.limitations.contains(&culprit_core::t!("view.session_census.groups.limit.elapsed")));
+                assert!(group.limitations.contains(&culprit_model::t!("view.session_census.groups.limit.elapsed")));
                 assert_eq!(
                     analysis
                         .report
@@ -237,7 +244,7 @@ async fn native_backend_and_mutable_default_groups_replay_original_scope_kind_an
         (SessionCensusCase::MysqlSwitched, 2, 1),
         (SessionCensusCase::MysqlWorker, 1, 0),
     ] {
-        let (source, rows) = test_support::session_census_evidence(case);
+        let (source, rows) = crate::capture_fixtures::session_census::session_census_evidence(case);
         let fixture = Fixture::new(source.clone(), rows.clone()).await;
         let opened = fixture.recovery_object_reads();
         let captured = fixture.read_families(&[EvidenceFamily::ActivityObservations]).await;
@@ -251,7 +258,7 @@ async fn native_backend_and_mutable_default_groups_replay_original_scope_kind_an
             match case {
                 SessionCensusCase::PostgresSharedLabels | SessionCensusCase::PostgresWorker => {
                     assert!(
-                        matches!(&group.key.database, culprit_core::SessionClientDatabase::Backend { native_id, .. } if native_id=="42")
+                        matches!(&group.key.database, culprit_protocol::reports::session_census_report::SessionClientDatabase::Backend { native_id, .. } if native_id=="42")
                     );
                     assert!(
                         group
@@ -267,7 +274,7 @@ async fn native_backend_and_mutable_default_groups_replay_original_scope_kind_an
                 }
                 _ => assert_eq!(
                     group.key.database,
-                    culprit_core::SessionClientDatabase::CurrentDefault {
+                    culprit_protocol::reports::session_census_report::SessionClientDatabase::CurrentDefault {
                         name: if matches!(case, SessionCensusCase::MysqlSwitched) { "other" } else { "db" }.into()
                     }
                 ),
@@ -293,7 +300,7 @@ async fn idle_primary_connection_uses_original_receipts_without_becoming_request
         SessionCensusCase::IdleConnectionVisibilityUnknown,
         SessionCensusCase::IdleConnectionVisibilityDenied,
     ] {
-        let (source, rows) = test_support::session_census_evidence(case);
+        let (source, rows) = crate::capture_fixtures::session_census::session_census_evidence(case);
         let fixture = Fixture::new(source.clone(), rows.clone()).await;
         let before = fixture.recovery_object_reads();
         let capture = fixture.read_families(&[EvidenceFamily::ActivityObservations]).await;
@@ -312,7 +319,12 @@ async fn idle_primary_connection_uses_original_receipts_without_becoming_request
             }
         );
         let TelemetryRecord::Activity(original) = &rows[0] else { panic!() };
-        assert!(original.statement_identity.is_none() && original.conditions(&ActivityPolicy::default()).is_empty());
+        assert!(
+            original.statement_identity.is_none()
+                && original
+                    .conditions_for_engine(&ActivityPolicy::default(), &culprit_portable_roster::engine_ids::MSSQL)
+                    .is_empty()
+        );
         if matches!(case, SessionCensusCase::IdleConnection) {
             let mut changed = original.as_ref().clone();
             let Some(SessionNativeContext::Mssql(native)) =
@@ -336,7 +348,7 @@ async fn idle_primary_connection_uses_original_receipts_without_becoming_request
             let mut exported = original.as_ref().clone();
             let key = exported.key.clone();
             exported.redact_for_grammar(
-                crate::fixture_admission::fixture_engine(culprit_core::engine_ids::MSSQL).grammar(),
+                crate::fixture_admission::fixture_engine(culprit_portable_roster::engine_ids::MSSQL).grammar(),
             );
             assert!(exported.is_valid());
             assert_eq!(exported.key, key);
@@ -351,8 +363,8 @@ async fn idle_primary_connection_uses_original_receipts_without_becoming_request
 
 #[tokio::test]
 async fn recent_clients_reuse_the_authenticated_activity_original_and_native_population_without_more_recovery_reads() {
-    use culprit_core::RecentClientPopulationCoverage;
-    use test_support::{RecentClientCase, recent_client_evidence};
+    use crate::capture_fixtures::session_census::recent::{RecentClientCase, recent_client_evidence};
+    use culprit_protocol::reports::session_census_report::RecentClientPopulationCoverage;
     for case in RecentClientCase::ALL {
         let (source, rows) = recent_client_evidence(case);
         let fixture = Fixture::new(source.clone(), rows.clone()).await;

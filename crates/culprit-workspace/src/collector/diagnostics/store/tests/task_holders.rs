@@ -1,7 +1,19 @@
 use super::shared::seal;
 use super::*;
-use culprit_core::evidence::test_support::PageTaskHolderCase;
-use culprit_core::evidence::test_support::page_task_holder_fixture;
+use crate::capture_fixtures::page_task_holders::PageTaskHolderCase;
+use crate::capture_fixtures::page_task_holders::page_task_holder_fixture;
+use culprit_model::{
+    coverage::StateSourceCoverage,
+    error_detail::{CollectionStop, OutboxProblem},
+    identity::NativeIdentity,
+    plan::digest,
+};
+use culprit_mssql::request_work::page_waits::capture::ActivityPageRoster;
+use culprit_mssql::request_work::page_waits::capture::ActivityRequestSelector;
+use culprit_protocol::{
+    CollectionBudget, CollectionSubject, CollectionTarget, DiagnosticCaptureRef, NativeReadContext, OutboxLimits,
+    SourcePartition, SourceWorkState, activity::MAX_ACTIVITY_FRAME_OBSERVATIONS,
+};
 
 fn request(
     activity: DiagnosticCaptureRef,

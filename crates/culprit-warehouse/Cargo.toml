@@ -11,8 +11,13 @@ doctest = false
 
 [features]
 default = []
+test-support = []
 
 [dependencies]
+async-trait.workspace = true
+chrono.workspace = true
+culprit-read.workspace = true
+tokio.workspace = true
 culprit-protocol.workspace = true
 culprit-admission.workspace = true
 culprit-model = { path = "../culprit-model", default-features = false, features = ["native-profile"] }
@@ -23,5 +28,4 @@ serde_json.workspace = true
 
 [dev-dependencies]
 culprit-admission = { workspace = true, features = ["test-support"] }
-async-trait.workspace = true
 tokio = { workspace = true, features = ["test-util"] }

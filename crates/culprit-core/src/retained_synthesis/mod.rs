@@ -1,9 +1,7 @@
 //! Concrete retained-evidence interpretation for the native composition roots.
 use culprit_model::{Error, error_detail::DeliveryProblem};
 
-pub mod archived_advice;
 pub mod checks_synthesis;
-pub use culprit_evidence::original_projection::context as collected_context;
 pub mod collected_evidence;
 pub mod collected_resources;
 pub mod incident_history;

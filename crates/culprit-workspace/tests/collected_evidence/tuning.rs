@@ -1,14 +1,16 @@
 use super::*;
-use culprit_core::evidence::test_support;
-use culprit_core::evidence::test_support::TuningCase;
-use culprit_core::{ErrorDetail, SourceState};
+use culprit_model::{error_detail::DeliveryProblem, identity::SharedResourceKind, time::ObservationBounds};
+use culprit_protocol::{CollectionTarget, SourcePartition, TelemetryStream};
+
+use crate::capture_fixtures::tuning::TuningCase;
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_evidence::analytical::evidence::RecoveryPayloadBudget;
+use culprit_model::{coverage::SourceState, error::ErrorDetail};
 use culprit_workspace::collected_resources;
 
 #[tokio::test]
 async fn authenticated_tuning_points_reuse_the_pure_view_without_inventing_query_or_management_authority() {
-    for (_, source, records) in test_support::tuning_evidence_cases() {
+    for (_, source, records) in crate::capture_fixtures::tuning::tuning_evidence_cases() {
         let fixture = Fixture::new(source.clone(), records.clone()).await;
         let capture = fixture.read_families(&[EvidenceFamily::TuningObservations]).await;
         let analysis = collected_resources::tuning(&capture).unwrap();
@@ -35,7 +37,7 @@ async fn authenticated_tuning_points_reuse_the_pure_view_without_inventing_query
 
 #[tokio::test]
 async fn missing_warehouse_rows_do_not_erase_native_failure_or_scope_context() {
-    let (source, records) = test_support::tuning_evidence(TuningCase::Complete);
+    let (source, records) = crate::capture_fixtures::tuning::tuning_evidence(TuningCase::Complete);
     let fixture = Fixture::new(source, records).await;
     fixture.remove_first_row(TelemetryStream::TuningObservations);
     let capture = fixture.read_families(&[EvidenceFamily::TuningObservations]).await;
@@ -43,18 +45,13 @@ async fn missing_warehouse_rows_do_not_erase_native_failure_or_scope_context() {
     assert_eq!(analysis.report.entries.len(), 3);
     assert!(!analysis.context.read_gaps.is_empty());
     assert!(analysis.report.sources.iter().all(|source| source.state == SourceState::Partial));
-    assert!(
-        analysis
-            .report
-            .entries
-            .iter()
-            .any(|entry| entry.scope == Some(culprit_core::QueryStoreScope::ReplicaGroup { id: "7".into() }))
-    );
+    assert!(analysis.report.entries.iter().any(|entry| entry.scope
+        == Some(culprit_mssql_portable::reports::tuning::QueryStoreScope::ReplicaGroup { id: "7".into() })));
 }
 
 #[tokio::test]
 async fn large_tuning_bodies_require_explicit_bounded_recovery_and_never_become_commands() {
-    let (source, records) = test_support::tuning_evidence(TuningCase::LargeDefinition);
+    let (source, records) = crate::capture_fixtures::tuning::tuning_evidence(TuningCase::LargeDefinition);
     let fixture = Fixture::new(source.clone(), records.clone()).await;
     let before = fixture.recovery_object_reads();
     let preview = fixture.read_families(&[EvidenceFamily::TuningObservations]).await;
@@ -65,7 +62,7 @@ async fn large_tuning_bodies_require_explicit_bounded_recovery_and_never_become_
     let full = fixture
         .read_families_with_recovery(&[EvidenceFamily::TuningObservations], RecoveryPayloadBudget::default())
         .await;
-    test_support::assert_tuning_capture(&full, &source, &records);
+    crate::capture_fixtures::tuning::assert_tuning_capture(&full, &source, &records);
     let complete = collected_resources::tuning(&full).unwrap();
     assert_eq!(complete.report.entries.len(), records.len());
     assert_eq!(full.metrics().recovery_objects, 1);
@@ -75,7 +72,7 @@ async fn large_tuning_bodies_require_explicit_bounded_recovery_and_never_become_
 
 #[tokio::test]
 async fn wrong_dataset_family_or_shared_subject_cannot_be_reinterpreted_as_tuning() {
-    let (source, records) = test_support::tuning_evidence(TuningCase::Complete);
+    let (source, records) = crate::capture_fixtures::tuning::tuning_evidence(TuningCase::Complete);
     let fixture = Fixture::new(source, records).await;
     let right = fixture.read_families(&[EvidenceFamily::TuningObservations]).await;
     assert!(!collected_resources::tuning(&right).unwrap().report.entries.is_empty());
@@ -84,15 +81,15 @@ async fn wrong_dataset_family_or_shared_subject_cannot_be_reinterpreted_as_tunin
         collected_resources::tuning(&wrong).unwrap_err().detail,
         Some(ErrorDetail::Delivery(DeliveryProblem::UnsupportedSchema))
     );
-    let (source, records) = test_support::object_definition_evidence_cases().remove(0);
+    let (source, records) = crate::capture_fixtures::object_definitions::object_definition_evidence_cases().remove(0);
     let fixture = Fixture::new(source, records).await;
     let wrong = fixture.read_families(&[EvidenceFamily::ObjectDefinitions]).await;
     assert_eq!(
         collected_resources::tuning(&wrong).unwrap_err().detail,
         Some(ErrorDetail::Delivery(DeliveryProblem::UnsupportedSchema))
     );
-    let (mut source, records) = test_support::tuning_evidence(TuningCase::Complete);
-    let (shared, _) = test_support::shared_resource(SharedResourceKind::Instance, "native-instance");
+    let (mut source, records) = crate::capture_fixtures::tuning::tuning_evidence(TuningCase::Complete);
+    let (shared, _) = crate::common::collector::shared_resource(SharedResourceKind::Instance, "native-instance");
     source.target = shared.target;
     let fixture = Fixture::for_foreign_owner_refusal(source, records).await;
     let wrong = fixture.read_families(&[EvidenceFamily::TuningObservations]).await;
@@ -104,18 +101,18 @@ async fn wrong_dataset_family_or_shared_subject_cannot_be_reinterpreted_as_tunin
 
 #[tokio::test]
 async fn original_local_forcing_and_scalar_work_replay_as_independent_context_after_recovery() {
-    use culprit_core::evidence::test_support::ParameterEvidenceCase;
-    use culprit_core::evidence::test_support::parameter_evidence;
-    let (source, records) = test_support::tuning_evidence(TuningCase::LocalForcedRecovery);
+    use crate::capture_fixtures::object_definitions::parameters::ParameterEvidenceCase;
+    use crate::capture_fixtures::object_definitions::parameters::parameter_evidence;
+    let (source, records) = crate::capture_fixtures::tuning::tuning_evidence(TuningCase::LocalForcedRecovery);
     assert_eq!(source.target.database().unwrap().incarnation, None);
     let fixture = Fixture::new(source.clone(), records.clone()).await;
     let capture = fixture
         .read_families_with_recovery(&[EvidenceFamily::TuningObservations], RecoveryPayloadBudget::default())
         .await;
-    test_support::assert_tuning_capture(&capture, &source, &records);
+    crate::capture_fixtures::tuning::assert_tuning_capture(&capture, &source, &records);
     let tuning = collected_resources::tuning(&capture).unwrap();
-    assert!(tuning.report.limitations.contains(&culprit_core::message!("view.tuning.limit.execution")));
-    assert!(tuning.report.limitations.contains(&culprit_core::message!("view.tuning.limit.management")));
+    assert!(tuning.report.limitations.contains(&culprit_model::message!("view.tuning.limit.execution")));
+    assert!(tuning.report.limitations.contains(&culprit_model::message!("view.tuning.limit.management")));
     let original_forcing = records
         .iter()
         .find_map(|record| match record {
@@ -129,9 +126,9 @@ async fn original_local_forcing_and_scalar_work_replay_as_independent_context_af
             _ => None,
         })
         .unwrap();
-    assert_eq!(original_forcing.plan_scope, culprit_core::QueryStoreScope::Local);
+    assert_eq!(original_forcing.plan_scope, culprit_mssql_portable::reports::tuning::QueryStoreScope::Local);
     assert_eq!(original_forcing.forcing.as_deref(), Some("MANUAL"));
-    assert_eq!(original_forcing.reset, culprit_core::ResetMarker::Unknown);
+    assert_eq!(original_forcing.reset, culprit_model::time::ResetMarker::Unknown);
     let (plan_source, plan_records) = parameter_evidence(ParameterEvidenceCase::AccessMismatch);
     assert_eq!(plan_source.target, source.target);
     assert_eq!(plan_source.partition, source.partition);
@@ -145,7 +142,7 @@ async fn original_local_forcing_and_scalar_work_replay_as_independent_context_af
     let plans = Fixture::new(plan_source, plan_records).await;
     let plan_capture =
         plans.read_families_with_recovery(&[EvidenceFamily::ObjectDefinitions], RecoveryPayloadBudget::default()).await;
-    let plan = collected_resources::cached_plans(&plan_capture).unwrap();
+    let plan = collected_resources::cached_plans_in(&plan_capture, crate::fixture_admission::fixture_roster()).unwrap();
     #[cfg(feature = "mssql")]
     {
         let plan = plan.report.entries[0].plan.as_ref().unwrap();
@@ -157,17 +154,23 @@ async fn original_local_forcing_and_scalar_work_replay_as_independent_context_af
             .iter()
             .find(|insight| insight.rule.as_str() == "parameter-context")
             .unwrap();
-        assert_eq!(parameter.severity, culprit_core::Severity::Low);
+        assert_eq!(parameter.severity, culprit_model::Severity::Low);
         assert_eq!(parameter.impact, 0.0);
         assert!(parameter.fix_sql.is_none());
-        assert_eq!(parameter.fix, culprit_core::t!("insight.parameter_context.fix"));
+        assert_eq!(parameter.fix, culprit_model::t!("insight.parameter_context.fix"));
     }
     let expected_tuning = serde_json::to_value(&tuning).unwrap();
     let expected_plan = serde_json::to_value(&plan).unwrap();
     fixture.unpublish();
     plans.unpublish();
     assert_eq!(serde_json::to_value(collected_resources::tuning(&capture).unwrap()).unwrap(), expected_tuning);
-    assert_eq!(serde_json::to_value(collected_resources::cached_plans(&plan_capture).unwrap()).unwrap(), expected_plan);
+    assert_eq!(
+        serde_json::to_value(
+            collected_resources::cached_plans_in(&plan_capture, crate::fixture_admission::fixture_roster()).unwrap()
+        )
+        .unwrap(),
+        expected_plan
+    );
     let rendered = serde_json::to_string(&tuning.report).unwrap() + &serde_json::to_string(&plan.report).unwrap();
     for private in [
         "private-original-compiled-canary",
@@ -183,19 +186,19 @@ async fn original_local_forcing_and_scalar_work_replay_as_independent_context_af
 
 #[tokio::test]
 async fn local_tuning_requires_its_vendor_and_complete_original_instance_owner() {
-    let (source, records) = test_support::tuning_evidence(TuningCase::LocalForcedPlan);
+    let (source, records) = crate::capture_fixtures::tuning::tuning_evidence(TuningCase::LocalForcedPlan);
     let fixture = Fixture::new(source, records).await;
     let right = fixture.read_families(&[EvidenceFamily::TuningObservations]).await;
     assert!(!collected_resources::tuning(&right).unwrap().report.entries.is_empty());
     for wrong in ["foreign-engine", "node", "unknown-epoch"] {
-        let (mut source, records) = test_support::tuning_evidence(TuningCase::LocalForcedPlan);
+        let (mut source, records) = crate::capture_fixtures::tuning::tuning_evidence(TuningCase::LocalForcedPlan);
         if wrong == "foreign-engine" {
             let CollectionTarget::Database(database) = &mut source.target else { unreachable!() };
-            database.engine = culprit_core::engine_ids::POSTGRES;
+            database.engine = culprit_portable_roster::engine_ids::POSTGRES;
         }
         let SourcePartition::InstanceLocal { member, epoch } = &mut source.partition else { unreachable!() };
         match wrong {
-            "foreign-engine" => member.as_mut().unwrap().engine = culprit_core::engine_ids::POSTGRES,
+            "foreign-engine" => member.as_mut().unwrap().engine = culprit_portable_roster::engine_ids::POSTGRES,
             "node" => member.as_mut().unwrap().kind = SharedResourceKind::Node,
             "unknown-epoch" => *epoch = None,
             _ => unreachable!(),
@@ -206,7 +209,7 @@ async fn local_tuning_requires_its_vendor_and_complete_original_instance_owner()
             };
             for coverage in &mut snapshot.sources {
                 coverage.complete_scope = false;
-                coverage.state = culprit_core::SourceState::Partial;
+                coverage.state = culprit_model::coverage::SourceState::Partial;
             }
         }
         assert!(source.partition_is_consistent(), "{wrong} must reach the SDK as a coherent original source");

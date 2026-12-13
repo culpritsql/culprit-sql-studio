@@ -1,7 +1,21 @@
+use culprit_clickhouse_knowledge::{
+    evidence::{ClickHouseIncident, ClickHouseInvestigation, ClickHouseObservation, ClickHousePressureEvent},
+    health::original::ClickHouseOriginalCondition,
+};
+use culprit_model::{
+    error_detail::CollectionStop,
+    interactive::ExplainMode,
+    plan::{DefinitionPayload, digest},
+    snapshot_options::SnapshotOptions,
+};
+use culprit_portable_roster::{AnyNativePlan, BuiltinPlan as Plan};
+use culprit_protocol::{CollectionSubject, SourceShutdown, TelemetryStream, connection::ConnectionSpec};
 use std::collections::BTreeSet;
 
 use super::*;
-use culprit_core::{Capability, SnapshotDraft as Snapshot, WorkloadKind, engine_ids, telemetry::*};
+use culprit_core::{SnapshotDraft as Snapshot, telemetry::*};
+use culprit_model::{Capability, WorkloadKind};
+use culprit_portable_roster::engine_ids;
 
 #[test]
 fn collector_declares_valid_database_recipes() {
@@ -20,7 +34,7 @@ async fn disposable_http_source() {
         user: Some("source_reader".into()),
         database: Some("orders".into()),
         password: Some(env::var("CULPRIT_TEST_CLICKHOUSE_PASSWORD").unwrap().into()),
-        auth: culprit_core::AuthKind::PASSWORD,
+        auth: culprit_model::AuthKind::PASSWORD,
         options: [("sslmode".into(), "disable".into())].into(),
         ..Default::default()
     };
@@ -34,7 +48,10 @@ async fn disposable_http_source() {
         .unwrap();
     assert!(catalog_only.tables.iter().any(|t| t.name == "events"), "{:?}", catalog_only.notes);
     assert!(catalog_only.workload.is_none(), "{:?}", catalog_only.workload.as_ref().map(|w| w.query_count));
-    assert_eq!(catalog_only.source_outcome("workload").unwrap().state, culprit_core::SourceState::Unavailable);
+    assert_eq!(
+        catalog_only.source_outcome("workload").unwrap().state,
+        culprit_model::coverage::SourceState::Unavailable
+    );
     assert!(catalog_only.server.missing.iter().any(|entry| entry.capability == Capability::TerminalQueryLog));
     assert!(!catalog_only.server.missing.iter().any(|entry| entry.capability == Capability::QueryLog));
     assert_eq!(restricted.source_shutdown(), SourceShutdown::Quiescent);
@@ -100,7 +117,7 @@ async fn disposable_http_source() {
         );
     }
     let workload = snapshot.workload.as_ref().unwrap();
-    let period = culprit_core::changes::Period {
+    let period = culprit_model::changes::Period {
         start: workload.window_start.clone().unwrap(),
         end: workload.window_end.clone().unwrap(),
     };
@@ -139,7 +156,9 @@ async fn disposable_http_source() {
             flag.load(std::sync::atomic::Ordering::Acquire)
         })
         .unwrap();
-    let mut source = provider.telemetry_source_for_safety(&request, &admission).unwrap();
+    let mut source = provider
+        .telemetry_source(culprit_core::TelemetryRequest::Profiled { request: &request, profile: &admission })
+        .unwrap();
     let description = source.describe().await.unwrap();
     assert!(description.matches_request(&request).is_ok());
     assert_eq!(diagnostic_original_source_kind(&description), Some(DiagnosticSourceKind::ClickHouseOperational));
@@ -154,7 +173,7 @@ async fn disposable_http_source() {
                     if let TelemetryRecord::Operational(culprit_core::Observation {
                         body:
                             culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Clickhouse(
-                                culprit_core::facts::ClickhouseFact::Observation(point),
+                                culprit_clickhouse_knowledge::evidence::ClickhouseFact::Observation(point),
                             )),
                         ..
                     }) = &record
@@ -166,7 +185,7 @@ async fn disposable_http_source() {
                         assert!(family.population.executions >= family.executions);
                         saw_redacted_sample = true;
                     }
-                    if matches!(&record,TelemetryRecord::Operational(culprit_core::Observation { body:culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Clickhouse(culprit_core::facts::ClickhouseFact::Observation(fact))), .. }) if matches!(fact.as_ref(),ClickHouseObservation::Failure(row) if row.exception_code==252))
+                    if matches!(&record,TelemetryRecord::Operational(culprit_core::Observation { body:culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Clickhouse(culprit_clickhouse_knowledge::evidence::ClickhouseFact::Observation(fact))), .. }) if matches!(fact.as_ref(),ClickHouseObservation::Failure(row) if row.exception_code==252))
                     {
                         assert!(matches!(
                             DiagnosticOriginalCondition::from_record(&description, &record),
@@ -187,7 +206,7 @@ async fn disposable_http_source() {
                         );
                         spill_request = Some(pressure.request.clone());
                     }
-                    if matches!(record,TelemetryRecord::Operational(culprit_core::Observation { body:culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Clickhouse(culprit_core::facts::ClickhouseFact::Observation(ref fact))), .. }) if matches!(fact.as_ref(),ClickHouseObservation::Failure(_)))
+                    if matches!(record,TelemetryRecord::Operational(culprit_core::Observation { body:culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Clickhouse(culprit_clickhouse_knowledge::evidence::ClickhouseFact::Observation(ref fact))), .. }) if matches!(fact.as_ref(),ClickHouseObservation::Failure(_)))
                     {
                         failures += 1;
                     }
@@ -211,10 +230,10 @@ async fn disposable_http_source() {
         table: None,
     };
     let mut focused = provider
-        .telemetry_source(&CollectionRequest {
+        .telemetry_source(culprit_core::TelemetryRequest::Ordinary(&CollectionRequest {
             selection: culprit_core::facts::clickhouse::investigation_selection(Box::new(pressure_focus.clone())),
             ..request.clone()
-        })
+        }))
         .unwrap();
     focused.describe().await.unwrap();
     let CollectionRead::Page { records, .. } =
@@ -227,9 +246,15 @@ async fn disposable_http_source() {
             && row.profile.get("ExternalAggregationCompressedBytes").is_some_and(|bytes| *bytes >= 64 << 20))));
     focused.finish().await.unwrap();
     assert_eq!(focused.close().await, SourceShutdown::Quiescent);
-    let mut retired = provider.telemetry_source_for_safety(&request, &admission).unwrap();
+    let mut retired = provider
+        .telemetry_source(culprit_core::TelemetryRequest::Profiled { request: &request, profile: &admission })
+        .unwrap();
     active.store(false, std::sync::atomic::Ordering::Release);
-    assert!(provider.telemetry_source_for_safety(&request, &admission).is_err());
+    assert!(
+        provider
+            .telemetry_source(culprit_core::TelemetryRequest::Profiled { request: &request, profile: &admission })
+            .is_err()
+    );
     assert!(retired.describe().await.is_err());
     assert_eq!(retired.close().await, SourceShutdown::Quiescent);
     let (position, _) = snapshot.queries().iter().enumerate().find(|(_, q)| q.text.contains("SELECT sum(n)")).unwrap();
@@ -243,7 +268,9 @@ async fn disposable_http_source() {
         earlier_request: None,
         table: None,
     }));
-    let mut reader = provider.telemetry_source(&CollectionRequest { selection, ..request.clone() }).unwrap();
+    let mut reader = provider
+        .telemetry_source(culprit_core::TelemetryRequest::Ordinary(&CollectionRequest { selection, ..request.clone() }))
+        .unwrap();
     reader.describe().await.unwrap();
     let CollectionRead::Page { records, .. } =
         reader.read_page(TelemetryStream::OperationalSamples, None).await.unwrap()
@@ -251,7 +278,7 @@ async fn disposable_http_source() {
         panic!()
     };
     assert!(
-        matches!(records.as_slice(),[TelemetryRecord::Operational(row)] if matches!(&row.body,culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Clickhouse(culprit_core::facts::ClickhouseFact::Observation(point))) if matches!(point.as_ref(), ClickHouseObservation::Execution(e) if e == sample)))
+        matches!(records.as_slice(),[TelemetryRecord::Operational(row)] if matches!(&row.body,culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Clickhouse(culprit_clickhouse_knowledge::evidence::ClickhouseFact::Observation(point))) if matches!(point.as_ref(), ClickHouseObservation::Execution(e) if e == sample)))
     );
     reader.finish().await.unwrap();
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
@@ -283,7 +310,9 @@ async fn disposable_http_source() {
         || true,
     )
     .unwrap();
-    let mut focused = provider.telemetry_source_for_safety(&request, &profile).unwrap();
+    let mut focused = provider
+        .telemetry_source(culprit_core::TelemetryRequest::Profiled { request: &request, profile: &profile })
+        .unwrap();
     let detail = focused.describe().await.unwrap();
     assert!(detail.matches_request(&request).is_ok());
     let CollectionRead::Page { records, .. } =
@@ -291,15 +320,15 @@ async fn disposable_http_source() {
     else {
         panic!()
     };
-    assert!(records.iter().any(|r| matches!(r,TelemetryRecord::Operational(row) if matches!(&row.body,culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Clickhouse(culprit_core::facts::ClickhouseFact::Observation(o))) if matches!(o.as_ref(),ClickHouseObservation::Execution(_))))));
-    assert!(records.iter().any(|r| matches!(r,TelemetryRecord::Operational(row) if matches!(&row.body,culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Clickhouse(culprit_core::facts::ClickhouseFact::Observation(o))) if matches!(o.as_ref(),ClickHouseObservation::PartEvent(_))))));
+    assert!(records.iter().any(|r| matches!(r,TelemetryRecord::Operational(row) if matches!(&row.body,culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Clickhouse(culprit_clickhouse_knowledge::evidence::ClickhouseFact::Observation(o))) if matches!(o.as_ref(),ClickHouseObservation::Execution(_))))));
+    assert!(records.iter().any(|r| matches!(r,TelemetryRecord::Operational(row) if matches!(&row.body,culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Clickhouse(culprit_clickhouse_knowledge::evidence::ClickhouseFact::Observation(o))) if matches!(o.as_ref(),ClickHouseObservation::PartEvent(_))))));
     assert!(focused.finish().await.is_ok());
     assert_eq!(focused.close().await, SourceShutdown::Quiescent);
 
     // A caller with the previous five-query ceiling still gets its original execution and table history.
     let mut request = request;
     request.budget.max_queries = 5;
-    let mut focused = provider.telemetry_source(&request).unwrap();
+    let mut focused = provider.telemetry_source(culprit_core::TelemetryRequest::Ordinary(&request)).unwrap();
     let description = focused.describe().await.unwrap();
     let sources = &description.observation.snapshot().unwrap().sources;
     assert!(
@@ -332,7 +361,7 @@ async fn verify_sampled_plans(provider: &ClickHouseBinding, restricted: &ClickHo
     let plan = provider.sampled_execution_plan(target, query).await.unwrap();
     assert_eq!(plan.is_some(), expected);
     if let Some(plan) = plan {
-        assert_eq!(plan.kind, culprit_core::PlanKind::Actual);
+        assert_eq!(plan.kind, culprit_model::plan::PlanKind::Actual);
         assert!(plan.nodes().iter().any(|node| node.act_rows.is_some_and(|n| n > 0.)));
         let period = plan.facts().recorded_execution.as_ref().unwrap();
         let examples = &resources.examples;

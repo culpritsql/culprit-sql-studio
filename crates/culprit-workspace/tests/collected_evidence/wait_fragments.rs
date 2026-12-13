@@ -1,8 +1,9 @@
 use super::fixture::Fixture;
-use culprit_core::evidence::test_support::query_wait_evidence_cases;
-use culprit_core::evidence::test_support::query_wait_fragment_evidence;
+use crate::capture_fixtures::queries::query_wait_evidence_cases;
+use crate::capture_fixtures::queries::query_wait_fragment_evidence;
 use culprit_core::telemetry::*;
 use culprit_evidence::analytical::evidence::EvidenceFamily;
+use culprit_protocol::TelemetryStream;
 #[tokio::test]
 async fn original_wait_fragment_details_replay_from_the_canonical_family_without_provider_or_recovery_reads() {
     for (source, records) in query_wait_evidence_cases() {
@@ -45,7 +46,7 @@ async fn missing_wait_body_keeps_original_selected_count_and_never_becomes_a_zer
     assert_eq!(report.selected_rows, Some(2));
     assert_eq!(report.observed_rows, 1);
     assert!(!report.read_complete);
-    assert_eq!(report.source_state, culprit_core::SourceState::Partial);
+    assert_eq!(report.source_state, culprit_model::coverage::SourceState::Partial);
 }
 #[tokio::test]
 async fn wrong_native_family_cannot_supply_wait_fragment_identity_or_details() {

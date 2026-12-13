@@ -1,10 +1,15 @@
 use super::*;
 use culprit_core::evidence::CommittedRange;
-use culprit_core::telemetry::MssqlQuestion;
 use culprit_core::telemetry::original_revision;
-use culprit_core::telemetry::protocol::ArchiveOutbox;
 use culprit_evidence::delivery::contract::Contract;
 use culprit_evidence::delivery::recovery::RecoveryRead;
+use culprit_model::{CaptureIdentity, error_detail::DeliveryProblem, plan::digest};
+use culprit_mssql_portable::capture::MssqlQuestion;
+use culprit_protocol::ArchiveOutbox;
+use culprit_protocol::{
+    CollectionBudget, CollectionSubject, DiagnosticEvidenceRef, DiagnosticLifecycle, MAX_DIAGNOSTIC_EPISODES,
+    TelemetryStream, collector_fleet::ActivityPolicy,
+};
 use culprit_read::cancellation::CollectionCancellation;
 use culprit_workspace::collector::delivery::diagnostic_recovery::authenticate_original_history;
 use culprit_workspace::collector::delivery::file_store::FileOwnership;
@@ -269,9 +274,9 @@ async fn unavailable_missing_tampered_or_partial_history_defers_without_new_epis
 }
 #[test]
 fn canonical_answered_question_is_unchanged_after_reobserving_its_original_without_new_question_or_recovery() {
-    use culprit_core::evidence::test_support::QueryCompilationFollowupCase;
-    use culprit_core::evidence::test_support::query_compilation_followup_evidence;
-    use culprit_core::evidence::test_support::query_compilation_followup_original;
+    use crate::capture_fixtures::query_compilation_followup::QueryCompilationFollowupCase;
+    use crate::capture_fixtures::query_compilation_followup::query_compilation_followup_evidence;
+    use crate::capture_fixtures::query_compilation_followup::query_compilation_followup_original;
     let basis = query_compilation_followup_original();
     let (_, rows) = query_compilation_followup_evidence(QueryCompilationFollowupCase::Exact);
     let terminal = rows.iter().find_map(original_revision).unwrap().episode.clone();
@@ -309,7 +314,7 @@ fn canonical_answered_question_is_unchanged_after_reobserving_its_original_witho
 }
 #[test]
 fn an_owed_original_question_stays_working_and_cannot_be_installed_as_retired_history() {
-    use culprit_core::evidence::test_support::query_compilation_followup_original;
+    use crate::capture_fixtures::query_compilation_followup::query_compilation_followup_original;
     let basis = query_compilation_followup_original();
     let owed = basis
         .episode

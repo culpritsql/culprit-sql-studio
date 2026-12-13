@@ -1,6 +1,19 @@
 //! Standard policy resolves the selected native declarations into the existing fleet, without source work.
+
 use super::*;
 use crate::collector::fleet::{FleetBackend, FleetCaptureOutcome, FleetSourceAdmission, minimum_collection_slot};
+use culprit_model::{
+    error::Result,
+    error_detail::{CollectionStop, DeliveryProblem},
+    plan::digest,
+};
+use culprit_protocol::{
+    CollectionBudget, CollectionSubject, MonitoringEnrollmentSummary, MonitoringGap, MonitoringGapReason,
+    MonitoringScheduleSummary, SourcePartition, SourceWorkState,
+    collector_fleet::{
+        ActivityPolicy, IntervalDiscoveryPage, IntervalDiscoveryRequest, MAX_TARGET_SCHEDULES, MonitoringPolicy,
+    },
+};
 use std::collections::{BTreeMap, BTreeSet};
 
 const STANDARD_PERIOD_SECONDS: u32 = 300;
@@ -84,10 +97,9 @@ impl Enrollment {
         budget: &CollectionBudget,
         candidates: &mut Vec<Candidate>,
     ) -> Result<()> {
-        let connections = workspace.connection_service();
+        let connections = workspace.connections();
         let saved = connections.saved_route(&target.connection)?;
-        let registration =
-            connections.connection_registration_at_in(&target.connection, &saved.stored, Some(workspace.roster()))?;
+        let registration = connections.connection_registration_at(&target.connection, &saved.stored)?;
         let eligible = registration
             .telemetry_recipes()
             .iter()
@@ -355,7 +367,7 @@ fn feasible_period(explicit: &[&FleetSchedule], candidates: &[Candidate]) -> Res
     let period = (seconds * CAPACITY_UNITS).div_ceil(available).max(u64::from(STANDARD_PERIOD_SECONDS));
     Ok((period <= u64::from(MAX_STANDARD_PERIOD_SECONDS)).then_some(period as u32))
 }
-fn invalid() -> culprit_core::Error {
+fn invalid() -> culprit_model::error::Error {
     DeliveryProblem::InvalidContract.error()
 }
 
@@ -392,7 +404,7 @@ impl FleetBackend<BuiltinCaptureFiles> for EnrolledBackend<'_> {
         // Only an actually enrolled exact key retains this caller ceiling. No explicit/foreign schedule inherits it.
         Ok(self.followup_budgets.get(&key).cloned())
     }
-    fn qualification_component(&self, connection: &str) -> Result<Option<culprit_core::ComponentVersion>> {
+    fn qualification_component(&self, connection: &str) -> Result<Option<culprit_model::ComponentVersion>> {
         FleetBackend::qualification_component(self.workspace, connection)
     }
     fn verify_builtin_safety(&self, connection: &str, policy: &BuiltinRecipeSafety) -> Result<bool> {
@@ -405,7 +417,7 @@ impl FleetBackend<BuiltinCaptureFiles> for EnrolledBackend<'_> {
         source: &CollectionDescription,
         row: &ExportedRecord,
     ) -> Result<bool> {
-        self.workspace.verify_telemetry_cost(connection, receipt, source, row)
+        self.workspace.connections().verify_telemetry_cost(connection, receipt, source, row)
     }
     async fn discover(
         &self,

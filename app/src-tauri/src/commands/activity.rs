@@ -4,7 +4,9 @@ use super::operation_error::{DesktopError, DesktopResult};
 use super::presentation::granted;
 use super::reports::requested_window;
 use super::workspace::{Ws, blocking_workspace};
-use culprit_core::{LiveState, Result, SessionActionOutcome, SessionActionRequest};
+use culprit_core::{LiveState, SessionActionRequest};
+use culprit_model::error::Result;
+use culprit_protocol::SessionActionOutcome;
 
 #[tauri::command]
 pub(crate) async fn live(
@@ -21,7 +23,11 @@ pub(super) async fn read_live(
     name: &str,
     asked_for: Option<bool>,
 ) -> DesktopResult<LiveState> {
-    ws.live(name).await.map_err(DesktopError::for_call(asked_for))
+    ws.execution()
+        .live(name)
+        .await
+        .map(culprit_workspace::PreparedLive::into_live)
+        .map_err(DesktopError::for_call(asked_for))
 }
 #[tauri::command]
 pub(crate) async fn dashboard_live(
@@ -33,14 +39,14 @@ pub(crate) async fn dashboard_live(
 ) -> Result<culprit_model::PresentedJson> {
     lang.current()
         .run_async(async {
-            let reply = ws.dashboard_live(&name, &report_id, &binding).await?;
+            let reply = ws.execution().dashboard_live(&name, &report_id, &binding).await?;
             dashboard_live_reply(ws.roster(), reply)
         })
         .await
 }
 
 fn dashboard_live_reply(
-    roster: &culprit_core::Roster,
+    roster: &culprit_model::Roster,
     reply: culprit_core::DashboardLive,
 ) -> Result<culprit_model::PresentedJson> {
     roster.admit_value(&reply)?;
@@ -51,7 +57,7 @@ fn dashboard_live_reply(
             live.session_census.as_ref().map(|census| &census.context.target),
         ];
         if targets.into_iter().flatten().any(|target| &target.engine() != expected) {
-            return Err(culprit_core::Error::invalid(culprit_core::t!("collection.invalid_source")));
+            return Err(culprit_model::error::Error::invalid(culprit_model::t!("collection.invalid_source")));
         }
     }
     granted(roster, &reply)
@@ -64,9 +70,12 @@ pub(crate) async fn waits(
     name: String,
     window_minutes: Option<u32>,
     report_id: Option<String>,
-) -> Result<Option<culprit_core::WaitsReport>> {
+) -> Result<Option<culprit_model::waits::WaitsReport>> {
     blocking_workspace(ws.inner().clone(), lang.current(), move |ws| {
-        ws.waits_for(&name, requested_window(window_minutes)?, report_id.as_deref())
+        ws.reports().waits(
+            &name,
+            culprit_workspace::ReportTarget::displayed(report_id.as_deref(), requested_window(window_minutes)?),
+        )
     })
     .await
 }
@@ -82,7 +91,7 @@ pub(crate) async fn wait_sample(
     lang.current()
         .run_async(async {
             let reject = DesktopError::for_call(asked_for);
-            let sample = ws.wait_sample(&name, seconds).await.map_err(reject)?;
+            let sample = ws.execution().wait_sample(&name, seconds).await.map_err(reject)?;
             ws.roster().require(&sample.engine).map_err(reject)?;
             Ok(sample)
         })
@@ -95,7 +104,10 @@ pub(crate) async fn interrupt_session(
     request: SessionActionRequest,
     asked_for: Option<bool>,
 ) -> DesktopResult<SessionActionOutcome> {
-    lang.current().run_async(ws.interrupt_session(&request)).await.map_err(DesktopError::for_call(asked_for))
+    lang.current()
+        .run_async(ws.execution().interrupt_session(&request))
+        .await
+        .map_err(DesktopError::for_call(asked_for))
 }
 /// Recent deadlocks on a connection, explained (pattern, statements, fixes).
 #[tauri::command]
@@ -111,7 +123,7 @@ pub(crate) async fn deadlocks(
     let reject = DesktopError::for_call(asked_for);
     lang.current()
         .run_async(async {
-            let report = ws.deadlocks(&name, since_hours).await.map_err(reject)?;
+            let report = ws.execution().deadlocks(&name, since_hours).await.map_err(reject)?;
             granted(ws.roster(), &report).map_err(reject)
         })
         .await
@@ -125,14 +137,15 @@ pub(crate) async fn parse_deadlock(
 ) -> Result<culprit_model::PresentedJson> {
     let ws = ws.inner().clone();
     let language = lang.current();
-    culprit_workspace::run_blocking(move || {
-        language.run(|| {
-            let (deadlocks, policy) = culprit_workspace::plan_io::deadlocks_with_policy(&text, ws.roster())?;
-            let presentation = culprit_model::AdvicePresentation::granted_for(*policy);
-            culprit_model::present_json_value(&deadlocks, presentation).map(culprit_model::PresentedJson)
+    ws.blocking()
+        .run(move || {
+            language.run(|| {
+                let (deadlocks, policy) = culprit_workspace::plan_io::deadlocks_with_policy(&text, ws.roster())?;
+                let presentation = culprit_model::AdvicePresentation::granted_for(*policy);
+                culprit_model::present_json_value(&deadlocks, presentation).map(culprit_model::PresentedJson)
+            })
         })
-    })
-    .await
+        .await
 }
 
 #[cfg(test)]
@@ -168,13 +181,14 @@ mod tests {
             blocking: None,
         };
         let reply = DashboardLive { dashboard, live: Some(live), error: None };
-        let excluded = culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::POSTGRES]).unwrap();
+        let excluded =
+            culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::POSTGRES]).unwrap();
         let error = dashboard_live_reply(&excluded, reply.clone()).unwrap_err();
         assert_eq!(error.message, "Can't tell which database engine this is");
         assert_eq!(error.hint.as_deref(), Some("mssql"));
         let full = culprit_portable_roster::builtin_roster();
         let mismatched = dashboard_live_reply(&full, reply).unwrap_err();
-        assert_eq!(mismatched.message, culprit_core::t!("collection.invalid_source"));
+        assert_eq!(mismatched.message, culprit_model::t!("collection.invalid_source"));
         assert!(mismatched.hint.is_none());
     }
 
@@ -184,16 +198,21 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         let ws =
             culprit_workspace::Workspace::open_in(&dir, std::sync::Arc::new(culprit_portable_roster::builtin_roster()));
-        ws.add_connection(culprit_workspace::NewConnection {
-            name: "shop".into(),
-            input: "postgres://reader@fixture.invalid/shop".into(),
-            auth: Some(culprit_core::AuthKind::NONE),
-            ..Default::default()
-        })
-        .unwrap();
+        ws.connections()
+            .add(culprit_workspace::NewConnection {
+                name: "shop".into(),
+                input: "postgres://reader@fixture.invalid/shop".into(),
+                auth: Some(culprit_model::AuthKind::NONE),
+                ..Default::default()
+            })
+            .unwrap();
         for bad in [0.0, 0.001, -1.0, f64::NAN, f64::INFINITY, 2161.0] {
-            let err = ws.deadlocks("shop", bad).await.unwrap_err();
-            assert_eq!(err.code, culprit_core::ErrorCode::InvalidInput, "desktop deadlocks since_hours={bad}: {err:?}");
+            let err = ws.execution().deadlocks("shop", bad).await.unwrap_err();
+            assert_eq!(
+                err.code,
+                culprit_model::error::ErrorCode::InvalidInput,
+                "desktop deadlocks since_hours={bad}: {err:?}"
+            );
         }
         let _ = std::fs::remove_dir_all(&dir);
     }

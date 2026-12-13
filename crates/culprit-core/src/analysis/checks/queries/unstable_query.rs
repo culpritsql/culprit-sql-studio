@@ -5,7 +5,8 @@ use super::{
     log_lock_waits, main_statement, names_table, query_handle_of, squeeze, t, write_targets_with,
 };
 use crate::SnapshotDraft as Snapshot;
-use crate::analysis::evidence::{QueryMeasure, Requirement as Evidence};
+use crate::analysis::evidence::Requirement as Evidence;
+use culprit_check_kit::evidence::requirements::QueryMeasure;
 use culprit_check_kit::{Contributed, Scan};
 use culprit_checks::unstable_query::{UnstableDiagnosis, WriteReading};
 use culprit_portable_roster::BuiltinPlan as Plan;
@@ -14,7 +15,7 @@ const ID: &str = "unstable-query";
 
 pub fn unstable_query_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
     CheckInfo {
-        id: crate::CheckId::parse(ID).expect("declared check ID"),
+        id: culprit_model::CheckId::parse(ID).expect("declared check ID"),
         title: t!("check.unstable_query.info.title"),
         category: Category::Queries,
         engines: engines.where_supported(|_| true),
@@ -29,9 +30,9 @@ check!(
     evidence = &[Evidence::Query(QueryMeasure::Variance)],
 );
 
-pub(crate) fn bind(source: crate::ResolvedSnapshot<'_>, base: &crate::SnapshotBase) -> UnstableDiagnosis {
+pub(crate) fn bind(source: crate::ResolvedSnapshot<'_>, base: &culprit_model::SnapshotBase) -> UnstableDiagnosis {
     let snapshot = source.wire();
-    let access = crate::EngineAccess::admitted(source.engine());
+    let access = culprit_model::engine_access::EngineAccess::admitted(source.engine());
     let plans = crate::CheckEngines::Admitted(source.roster()).plans();
     let readings = crate::analysis::portable::application_query_positions(source)
         .into_iter()
@@ -48,7 +49,7 @@ pub(crate) fn bind(source: crate::ResolvedSnapshot<'_>, base: &crate::SnapshotBa
     )
 }
 
-fn run(source: crate::ResolvedSnapshot<'_>, scan: &Scan<'_>) -> crate::Result<Vec<Finding>> {
+fn run(source: crate::ResolvedSnapshot<'_>, scan: &Scan<'_>) -> culprit_model::error::Result<Vec<Finding>> {
     crate::analysis::checks::findings_from_diagnosis(source, scan, &bind(source, scan.base()))
 }
 
@@ -60,8 +61,8 @@ pub(crate) fn unstable_query(snapshot: &Snapshot) -> Vec<Finding> {
 fn write_reading(
     snapshot: &Snapshot,
     query: &QueryStat,
-    access: crate::EngineAccess,
-    plans: crate::CheckPlans<'_>,
+    access: culprit_model::engine_access::EngineAccess,
+    plans: culprit_model::engine_access::CheckPlans<'_>,
 ) -> Option<WriteReading> {
     let plan = check_query_plan(query, Some(plans)).map(|input| input.wire())?;
     if !access.profile().abilities().sessions || !writes_without_reading(plan) {
@@ -166,10 +167,12 @@ mod tests {
         let queries = &mut snapshot.workload.as_mut().unwrap().queries;
         queries.retain(|q| q.id == "3432126458605143571");
         crate::analysis::plan_fixture::edit(queries[0].plan.as_mut().unwrap(), |plan| {
-            plan.engine = crate::engine_ids::MYSQL
+            plan.engine = culprit_portable_roster::engine_ids::MYSQL
         });
-        let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::POSTGRES]).unwrap();
-        let access = crate::EngineAccess::admitted(roster.require(&crate::engine_ids::POSTGRES).unwrap());
+        let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::POSTGRES]).unwrap();
+        let access = culprit_model::engine_access::EngineAccess::admitted(
+            roster.require(&culprit_portable_roster::engine_ids::POSTGRES).unwrap(),
+        );
         let plans = crate::CheckEngines::Admitted(&roster).plans();
         assert!(write_reading(&snapshot, &snapshot.queries()[0], access, plans).is_none());
         snapshot.workload.as_mut().unwrap().queries[0].plan = None;
@@ -191,8 +194,8 @@ mod tests {
         (q.stddev_time_ms, q.max_time_ms, q.rows) = (Some(variance.sqrt()), Some(5_000.0), Some(runs * 0.25));
         // A plan states its facts; these state nothing is known beyond the plan's shape.
         let (plan_facts, node_facts) = (
-            serde_json::to_value(crate::PlanFacts::default()).unwrap(),
-            serde_json::to_value(crate::PlanNodeFacts::default()).unwrap(),
+            serde_json::to_value(culprit_model::plan::facts::PlanFacts::default()).unwrap(),
+            serde_json::to_value(culprit_model::plan::facts::PlanNodeFacts::default()).unwrap(),
         );
         q.plan = Some(
             serde_json::from_value(serde_json::json!({
@@ -244,9 +247,9 @@ mod tests {
     #[test]
     fn run_variation_caveat_and_referenced_key_wording_follow_the_original_engine() {
         for (engine, file, key_share, label) in [
-            (crate::engine_ids::POSTGRES, "postgres-demo.json", true, "PostgreSQL"),
-            (crate::engine_ids::YUGABYTE, "yugabyte-demo.json", true, "YugabyteDB"),
-            (crate::engine_ids::MSSQL, "mssql-demo.json", false, "SQL Server"),
+            (culprit_portable_roster::engine_ids::POSTGRES, "postgres-demo.json", true, "PostgreSQL"),
+            (culprit_portable_roster::engine_ids::YUGABYTE, "yugabyte-demo.json", true, "YugabyteDB"),
+            (culprit_portable_roster::engine_ids::MSSQL, "mssql-demo.json", false, "SQL Server"),
         ] {
             let mut snapshot = fixture(file);
             let workload = snapshot.workload.as_mut().unwrap();
@@ -284,7 +287,7 @@ mod tests {
                 crate::native_spec(admitted.engine()).local_wait_words(),
                 crate::native_spec(admitted.engine()).interval_history_policy(),
             );
-            let finding = crate::i18n::scope("en", || {
+            let finding = culprit_model::i18n::scope("en", || {
                 crate::analysis::checks::findings_from_diagnosis(admitted, &scan, &diagnosis)
             })
             .unwrap()
@@ -306,15 +309,21 @@ mod tests {
     #[test]
     fn a_postgres_values_insert_cannot_supply_another_engines_run_variation_evidence() {
         for (id, engines) in [
-            (crate::engine_ids::MSSQL, [crate::engine_ids::MSSQL, crate::engine_ids::POSTGRES]),
-            (crate::engine_ids::YUGABYTE, [crate::engine_ids::POSTGRES, crate::engine_ids::YUGABYTE]),
+            (
+                culprit_portable_roster::engine_ids::MSSQL,
+                [culprit_portable_roster::engine_ids::MSSQL, culprit_portable_roster::engine_ids::POSTGRES],
+            ),
+            (
+                culprit_portable_roster::engine_ids::YUGABYTE,
+                [culprit_portable_roster::engine_ids::POSTGRES, culprit_portable_roster::engine_ids::YUGABYTE],
+            ),
         ] {
             let mut relabelled = unstable_insert(SKIPS_EXISTING);
             relabelled.server.engine = id.clone();
             let roster = culprit_portable_roster::builtin_subset(&engines).unwrap();
             assert_eq!(
                 crate::ResolvedSnapshot::resolve(&relabelled, &roster).err(),
-                Some(crate::EngineRefusal::InvalidSource),
+                Some(culprit_model::EngineRefusal::InvalidSource),
                 "{id:?}"
             );
         }
@@ -362,7 +371,7 @@ mod tests {
         assert!(fix.summary.starts_with("Find what the slow runs wait for while they happen (Live"), "{}", fix.summary);
         assert_eq!(fix.sql, None);
         // The same runs over three and a half years of counters.
-        let rare = |platform: Option<crate::Platform>| {
+        let rare = |platform: Option<culprit_model::platform::Platform>| {
             let mut s = unstable_insert(SKIPS_EXISTING);
             s.workload.as_mut().unwrap().window_hours = Some(30_000.0);
             {
@@ -383,13 +392,13 @@ mod tests {
         );
         assert!(fix.summary.contains("with the process holding the lock"), "{}", fix.summary);
         let sql = crate::test_support::granted_suggested(
-            crate::analysis::test_access(&crate::engine_ids::POSTGRES).profile(),
+            crate::analysis::test_access(&culprit_portable_roster::engine_ids::POSTGRES).profile(),
             fix.sql.as_ref(),
         )
         .unwrap();
         assert!(sql.contains("ALTER SYSTEM SET log_lock_waits") && sql.contains("pg_reload_conf()"), "{sql}");
         // A managed server sets them in its own control.
-        let fix = rare(Some(crate::Platform::AmazonRds));
+        let fix = rare(Some(culprit_model::platform::Platform::AmazonRds));
         assert!(fix.summary.contains("DB parameter group"), "{}", fix.summary);
         assert_eq!(fix.sql, None);
     }
@@ -421,7 +430,7 @@ mod tests {
     }
 
     fn unstable_read() -> Snapshot {
-        let mut s = crate::analysis::waits::snapshot_with(crate::engine_ids::MSSQL);
+        let mut s = crate::analysis::waits::snapshot_with(culprit_portable_roster::engine_ids::MSSQL);
         let w = s.workload.as_mut().unwrap();
         let q = w.queries.iter_mut().find(|q| q.id == "10").expect("the demo's read of support_tickets");
         let (runs, slow) = (8_000.0, 10.0);
@@ -442,12 +451,12 @@ mod tests {
         let mut s = unstable_read();
         let w = s.workload.as_mut().unwrap();
         let q = w.queries.iter_mut().find(|q| q.id == "10").unwrap();
-        q.waits_coverage = Some(crate::QueryWaitCoverage {
+        q.waits_coverage = Some(culprit_model::waits::QueryWaitCoverage {
             classes: vec![
-                crate::telemetry::WaitClass::Lock,
-                crate::telemetry::WaitClass::Network,
-                crate::telemetry::WaitClass::Memory,
-                crate::telemetry::WaitClass::Cpu,
+                culprit_model::waits::WaitClass::Lock,
+                culprit_model::waits::WaitClass::Network,
+                culprit_model::waits::WaitClass::Memory,
+                culprit_model::waits::WaitClass::Cpu,
             ],
             complete: true,
         });
@@ -492,7 +501,7 @@ mod tests {
 
     #[test]
     fn incomplete_undeclared_and_malformed_wait_coverage_never_rule_out_locks() {
-        use crate::{QueryWaitCoverage, telemetry::WaitClass};
+        use culprit_model::waits::{QueryWaitCoverage, WaitClass};
         for coverage in [
             None,
             Some(QueryWaitCoverage { classes: vec![WaitClass::Io], complete: true }),
@@ -518,7 +527,7 @@ mod tests {
 
     #[test]
     fn positive_partial_waits_keep_both_investigations_and_source_wording_follows_explicit_kind() {
-        use crate::{QueryWaitCoverage, telemetry::WaitClass};
+        use culprit_model::waits::{QueryWaitCoverage, WaitClass};
         for coverage in [
             None,
             Some(QueryWaitCoverage { classes: vec![WaitClass::Lock], complete: false }),
@@ -596,7 +605,7 @@ mod tests {
         assert!(step.contains("equal Query Store windows") && step.contains("only runs after it"), "{step}");
         assert!(step.contains("lock waits per run where recorded"), "{step}");
         let workload = s.workload.as_mut().unwrap();
-        workload.kind = Some(crate::WorkloadKind::PlanCache);
+        workload.kind = Some(culprit_model::WorkloadKind::PlanCache);
         workload.source = "Plan cache".into();
         workload.windowed = false;
         let step = {
@@ -622,7 +631,7 @@ mod tests {
         assert!(step.contains("equal-length query-log samples") && step.contains("timestamps"), "{step}");
         assert!(!step.contains("server log") && !step.contains("keeps running totals"), "{step}");
         let mut s = fixture("mysql-demo.json");
-        s.workload.as_mut().unwrap().kind = Some(crate::WorkloadKind::SlowLog);
+        s.workload.as_mut().unwrap().kind = Some(culprit_model::WorkloadKind::SlowLog);
         assert!(
             {
                 let base = s.checked_pair().unwrap();

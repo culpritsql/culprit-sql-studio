@@ -1,6 +1,6 @@
 use super::fixture::Fixture;
-use culprit_core::evidence::test_support::assert_operational_capture;
-use culprit_core::evidence::test_support::columnstore_configuration_evidence_cases;
+use crate::capture_fixtures::assert_operational_capture;
+use crate::capture_fixtures::columnstore::columnstore_configuration_evidence_cases;
 use culprit_core::telemetry::*;
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 

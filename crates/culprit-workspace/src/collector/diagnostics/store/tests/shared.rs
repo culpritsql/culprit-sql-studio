@@ -1,9 +1,17 @@
 use super::*;
-use culprit_core::evidence::test_support::shared_investigation_fixture;
-use culprit_core::telemetry::MssqlDataset;
+use crate::capture_fixtures::investigations::shared::shared_investigation_fixture;
 use culprit_evidence::delivery::heads::{DiagnosticHead, DiagnosticHeadPage};
 use culprit_evidence::delivery::mutations::Fence;
 use culprit_evidence::delivery::recovery::RecoveryRead;
+use culprit_model::{
+    CaptureIdentity, coverage::StateSourceCoverage, error_detail::OutboxProblem, plan::digest, time::SourceContinuity,
+};
+use culprit_mssql::request_work::page_waits::{PageWaitRelation, PageWaitRequestState, PageWaitResolution};
+use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_protocol::{
+    CollectionBudget, CollectionStatus, CollectionSubject, CollectionTarget, OutboxLimits, SourcePartition,
+    SourceWorkState, collector_fleet::ActivityPolicy,
+};
 
 const ANALYZED_AT: &str = "2020-01-01T12:00:01Z";
 
@@ -472,7 +480,7 @@ fn zero_or_unknown_shared_native_owners_do_not_become_positive_admission_referen
 #[test]
 fn a_shared_page_snapshot_is_retained_without_becoming_an_operational_owner_binding() {
     let mut fixture = SharedInvestigation::new();
-    let (source, rows) = culprit_core::evidence::test_support::shared_page_wait_evidence_cases().remove(0);
+    let (source, rows) = crate::capture_fixtures::page_waits::shared_page_wait_evidence_cases().remove(0);
     assert!(!rows.is_empty());
     let CollectionTarget::Shared(resource) = &source.target else { unreachable!() };
     let request = CollectionRequest {

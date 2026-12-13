@@ -1,9 +1,13 @@
 use super::*;
-use culprit_core::evidence::test_support::BackupHistoryCase;
-use culprit_core::evidence::test_support::ColumnstoreRowgroupCase;
-use culprit_core::evidence::test_support::backup_history_evidence;
-use culprit_core::evidence::test_support::columnstore_rowgroup_evidence;
+use culprit_model::{coverage::SourceState, plan::digest};
+use culprit_mssql_portable::reports::backup::{MssqlBackupHistoryScope, MssqlBackupRecord};
+use culprit_mssql_portable::reports::columnstore::MssqlColumnstoreTarget;
+use culprit_protocol::TelemetryStream;
 use culprit_workspace::LocalCaptureAnalysisKind;
+use culprit_workspace::fixture_admission::cases::BackupHistoryCase;
+use culprit_workspace::fixture_admission::cases::ColumnstoreRowgroupCase;
+use culprit_workspace::fixture_admission::recorded::backup_history_evidence;
+use culprit_workspace::fixture_admission::recorded::columnstore_rowgroup_evidence;
 use serde_json::Value;
 
 fn cases() -> Vec<(LocalCaptureAnalysisKind, CollectionDescription, Vec<TelemetryRecord>)> {
@@ -159,15 +163,15 @@ fn assert_rowgroups(
             .as_array()
             .unwrap()
             .iter()
-            .find(|metric| metric["label"] == culprit_core::t!("view.columnstore_rowgroups.bytes"))
+            .find(|metric| metric["label"] == culprit_model::t!("view.columnstore_rowgroups.bytes"))
             .unwrap();
         assert_eq!(
             metric["text"],
             point
                 .size_bytes
                 .as_ref()
-                .map(|value| culprit_core::format::digits(value.clone()))
-                .unwrap_or_else(|| culprit_core::t!("view.columnstore_rowgroups.unknown"))
+                .map(|value| culprit_model::format::digits(value.clone()))
+                .unwrap_or_else(|| culprit_model::t!("view.columnstore_rowgroups.unknown"))
         );
     }
 }

@@ -1,10 +1,13 @@
 //! Reuse the stored native-shaped corpus and canonical capture owner; no native cache mutation is claimed.
+
 use super::*;
+use culprit_model::{error::ErrorDetail, error_detail::DeliveryProblem, plan::digest};
+use culprit_protocol::{SourcePartition, TelemetryStream};
 
 #[tokio::test]
 async fn original_selected_populations_explain_additional_set_context_without_creation_or_execution_claims() {
     let [(before_source, before_rows), (after_source, after_rows)] =
-        test_support::cache_entry_memory_comparison_evidence();
+        crate::capture_fixtures::cache_entry_memory::cache_entry_memory_comparison_evidence();
     let before = Fixture::with_sequence(before_source.clone(), before_rows.clone(), 100_201).await;
     let after = Fixture::with_sequence(after_source.clone(), after_rows.clone(), 100_202).await;
     let recovery_reads = (before.recovery_object_reads(), after.recovery_object_reads());
@@ -40,7 +43,8 @@ async fn original_selected_populations_explain_additional_set_context_without_cr
 #[tokio::test]
 async fn missing_or_unpublished_baseline_body_and_foreign_native_process_never_lend_a_selected_population() {
     for (index, gap) in ["missing", "unpublished", "process", "role"].into_iter().enumerate() {
-        let [(mut source, rows), (after_source, after_rows)] = test_support::cache_entry_memory_comparison_evidence();
+        let [(mut source, rows), (after_source, after_rows)] =
+            crate::capture_fixtures::cache_entry_memory::cache_entry_memory_comparison_evidence();
         if gap == "process" {
             let SourcePartition::InstanceLocal { epoch, .. } = &mut source.partition else { panic!() };
             *epoch = Some(digest(b"another-native-process"));
@@ -97,7 +101,7 @@ async fn missing_or_unpublished_baseline_body_and_foreign_native_process_never_l
 
 #[tokio::test]
 async fn a_baseline_is_explicit_distinct_and_of_the_original_cache_entry_dataset() {
-    let [_, (source, rows)] = test_support::cache_entry_memory_comparison_evidence();
+    let [_, (source, rows)] = crate::capture_fixtures::cache_entry_memory::cache_entry_memory_comparison_evidence();
     let fixture = Fixture::new(source, rows).await;
     let current = fixture.read_families(FAMILY).await;
     let ordinary = collected_resources::cache_entry_memory(&current, None).unwrap();
@@ -106,7 +110,9 @@ async fn a_baseline_is_explicit_distinct_and_of_the_original_cache_entry_dataset
         collected_resources::cache_entry_memory(&current, Some(&current)).unwrap_err().detail,
         Some(ErrorDetail::Delivery(DeliveryProblem::InvalidContract))
     );
-    let (source, rows) = test_support::statement_grant_evidence(test_support::StatementGrantCase::Complete);
+    let (source, rows) = crate::capture_fixtures::statement_grants::statement_grant_evidence(
+        crate::capture_fixtures::statement_grants::StatementGrantCase::Complete,
+    );
     let unrelated = Fixture::with_sequence(source, rows, 100_230).await;
     let baseline = unrelated.read_families(FAMILY).await;
     assert_eq!(

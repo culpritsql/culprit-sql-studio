@@ -1,8 +1,14 @@
-use crate::telemetry::PERFORMANCE_COUNTER_PROFILE_PROPERTY;
-use crate::telemetry::{
-    CounterNature, CounterRatioKind, CounterRatioSupport, CounterUnit, DATABASE_PERFORMANCE_COUNTER_PROFILE,
-    MeasurementValue, NativeCounterRatio, NativeCounterSample, NativeCounterSet, PERFORMANCE_COUNTER_CLOCK_PROPERTY,
-    PERFORMANCE_COUNTER_PROFILE, PERFORMANCE_COUNTER_ROWS_PROPERTY, PerformanceCounterFamily,
+use culprit_model::{
+    native_counters::{
+        CounterNature, CounterRatioKind, CounterRatioSupport, CounterUnit, NativeCounterRatio, NativeCounterSample,
+        NativeCounterSet,
+    },
+    runtime_measurement::MeasurementValue,
+};
+use culprit_mssql::resources::performance::PERFORMANCE_COUNTER_PROFILE_PROPERTY;
+use culprit_mssql::resources::performance::{
+    DATABASE_PERFORMANCE_COUNTER_PROFILE, PERFORMANCE_COUNTER_CLOCK_PROPERTY, PERFORMANCE_COUNTER_PROFILE,
+    PERFORMANCE_COUNTER_ROWS_PROPERTY, PerformanceCounterFamily,
 };
 fn sample() -> NativeCounterSet {
     let mut point = super::common::sample();
@@ -23,8 +29,8 @@ fn sample() -> NativeCounterSet {
                 value: MeasurementValue::Integer("3".into()),
                 unit: field.unit,
                 nature: field.nature,
-                scope: crate::MeasurementScope::Server,
-                reset: crate::ResetMarker::Unknown,
+                scope: culprit_model::MeasurementScope::Server,
+                reset: culprit_model::time::ResetMarker::Unknown,
                 native_object: "SQLServer:Locks".into(),
                 native_name: field.native_name.into(),
                 native_instance: Some("_Total".into()),
@@ -98,7 +104,7 @@ fn an_average_declaration_cannot_borrow_a_percentage_base_or_ordinary_database_p
                     .insert(PERFORMANCE_COUNTER_PROFILE_PROPERTY.into(), DATABASE_PERFORMANCE_COUNTER_PROFILE.into());
             }
             "scope" => {
-                point.scope = crate::MeasurementScope::Database;
+                point.scope = culprit_model::MeasurementScope::Database;
                 point.counters.iter_mut().for_each(|row| row.scope = point.scope);
             }
             _ => unreachable!(),

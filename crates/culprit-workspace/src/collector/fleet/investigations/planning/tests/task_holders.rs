@@ -1,5 +1,6 @@
 use super::*;
 use crate::collector::fleet::investigations::tests::page_task_holders::{paired_harness, task_episode};
+use culprit_protocol::batch_id;
 use culprit_read::cancellation::CollectionCancellation;
 
 #[tokio::test]
@@ -9,7 +10,7 @@ async fn a_task_point_prepares_only_its_holder_question_from_the_two_exact_origi
     assert_eq!(
         possible_questions(&episode),
         [EpisodeQuestion::Primary(RecipeSelector::Focused(FocusedRecipeKind::Mssql(
-            culprit_core::telemetry::MssqlFocusedRecipeKind::PageTaskHolders
+            culprit_mssql_portable::capture::MssqlFocusedRecipeKind::PageTaskHolders
         )))]
     );
     let before = harness.backend.calls.opened.load(Ordering::SeqCst);
@@ -71,7 +72,7 @@ async fn missing_original_task_page_never_chooses_a_current_actor_or_opens_a_sou
                 &episode,
                 harness.bindings.get("target").unwrap(),
                 EpisodeQuestion::Primary(RecipeSelector::Focused(FocusedRecipeKind::Mssql(
-                    culprit_core::telemetry::MssqlFocusedRecipeKind::PageTaskHolders
+                    culprit_mssql_portable::capture::MssqlFocusedRecipeKind::PageTaskHolders
                 ))),
             )
             .await

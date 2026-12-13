@@ -11,6 +11,14 @@ use chrono::{DateTime, Utc};
 use culprit_core::telemetry::*;
 use culprit_model::locate_error;
 use culprit_model::{Error, ErrorCode, ErrorDetail, Result};
+use culprit_model::{
+    error_detail::{CollectionStop, OutboxProblem},
+    plan::digest,
+};
+use culprit_protocol::{
+    CollectionStatus, CollectionTarget, FleetCollectionEvent, FleetGap, FleetGapReason, FleetWork, SourceWorkState,
+    TelemetryRange,
+};
 use culprit_read::cancellation::CollectionCancellation;
 use serde::{Deserialize, Serialize};
 
@@ -312,6 +320,13 @@ pub(super) fn parse_time(value: &str) -> Result<DateTime<Utc>> {
 
 #[cfg(test)]
 mod tests {
+    use culprit_model::{
+        error_detail::CollectionStop,
+        identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
+        locate_error,
+    };
+    use culprit_protocol::{CollectionStatus, CollectionTarget, FleetWork, SourceWorkState};
+
     use super::*;
 
     #[test]

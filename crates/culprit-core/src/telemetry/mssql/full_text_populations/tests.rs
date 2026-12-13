@@ -1,16 +1,16 @@
 use super::{
-    CollectionDescription, MSSQL_FULL_TEXT_POPULATIONS_SOURCE, MssqlFullTextPopulation,
-    MssqlFullTextPopulationMetadata, MssqlFullTextPopulationTarget, NativeReadContext, SnapshotDataset,
-    SourceContinuity, SourceObservation, StateSnapshotDescription, full_text_point_fits_source,
-    full_text_population_context,
+    CollectionDescription, NativeReadContext, SnapshotDataset, SourceContinuity, SourceObservation,
+    StateSnapshotDescription, full_text_point_fits_source, full_text_population_context,
 };
-use crate::telemetry::MssqlDataset;
 use crate::telemetry::{
-    CollectionRequest, CollectionSelection, ExportedRecord, MssqlObjectIdentity, RecipeSelector, TelemetryCollection,
-    TelemetryRecord,
+    CollectionRequest, CollectionSelection, ExportedRecord, RecipeSelector, TelemetryCollection, TelemetryRecord,
 };
-use crate::{DatabaseIdentity, ErrorCode};
 use culprit_model::{CaptureIdentity, NativeIdentity, SharedResourceIdentity, SharedResourceKind, StateSourceCoverage};
+use culprit_model::{error::ErrorCode, identity::DatabaseIdentity};
+use culprit_mssql::operations::full_text_populations::{MSSQL_FULL_TEXT_POPULATIONS_SOURCE, MssqlFullTextPopulation};
+use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_mssql_portable::plan::MssqlObjectIdentity;
+use culprit_mssql_portable::reports::full_text::{MssqlFullTextPopulationMetadata, MssqlFullTextPopulationTarget};
 use culprit_protocol::{CollectionBudget, CollectionSubject, SourcePartition};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -41,7 +41,7 @@ impl FullTextPopulationCase {
 pub fn full_text_population_evidence(case: FullTextPopulationCase) -> (CollectionDescription, Vec<TelemetryRecord>) {
     let context = NativeReadContext {
         target: DatabaseIdentity::server(
-            crate::engine_ids::MSSQL,
+            culprit_portable_roster::engine_ids::MSSQL,
             "original-search-db",
             "original.invalid",
             1433,
@@ -50,7 +50,7 @@ pub fn full_text_population_evidence(case: FullTextPopulationCase) -> (Collectio
         .into(),
         partition: SourcePartition::InstanceLocal {
             member: Some(SharedResourceIdentity {
-                engine: crate::engine_ids::MSSQL,
+                engine: culprit_portable_roster::engine_ids::MSSQL,
                 kind: SharedResourceKind::Instance,
                 namespace: NativeIdentity::new("native-machine"),
                 native: NativeIdentity::new("native-member"),
@@ -196,12 +196,18 @@ fn foreign_source_changed_target_member_clock_and_read_only_rows_never_acquire_o
             "clock" => point.observed_at = "2020-01-01T00:00:02Z".into(),
             "read-only" => point.context.database_writable = Some(false),
             "foreign" => {
-                point.context.target =
-                    DatabaseIdentity::server(crate::engine_ids::POSTGRES, "db", "original.invalid", 5432, None).into();
+                point.context.target = DatabaseIdentity::server(
+                    culprit_portable_roster::engine_ids::POSTGRES,
+                    "db",
+                    "original.invalid",
+                    5432,
+                    None,
+                )
+                .into();
                 let SourcePartition::InstanceLocal { member: Some(member), .. } = &mut point.context.partition else {
                     panic!()
                 };
-                member.engine = crate::engine_ids::POSTGRES;
+                member.engine = culprit_portable_roster::engine_ids::POSTGRES;
             }
             "source" => {}
             _ => unreachable!(),

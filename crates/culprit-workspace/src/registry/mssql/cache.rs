@@ -1,9 +1,9 @@
 use super::{MssqlBinding, bind_source_metrics, builtin_guard};
 use culprit_core::{
-    Result,
     read_adapter::{GuardedTelemetrySource, SourceProfileGuard},
     telemetry::{CollectionRequest, SourceProfileAdmission, TelemetrySource},
 };
+use culprit_model::error::Result;
 use culprit_mssql_provider::{CacheRead, require_retained_cache_budget};
 impl MssqlBinding {
     pub(super) fn cache_source(

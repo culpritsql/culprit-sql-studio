@@ -1,5 +1,6 @@
 //! Owned native TABLE tickets -> production deep reader -> unchanged canonical originals -> builtin Gold.
 //! The answer is recorded manually because the new37 recipe remains Unqualified; no admission is fabricated.
+
 use super::*;
 use crate::collector::{
     analytical::test_support::native_capture::{Captured, OwnedCaptures},
@@ -9,10 +10,20 @@ use crate::collector::{
 };
 use culprit_core::Provider;
 use culprit_core::evidence::NativeProjection;
-use culprit_core::telemetry::{MetadataLockContextReceipt, MysqlQuestion};
-use culprit_core::{blocking::*, limits::OperationGuard};
+use culprit_core::telemetry::MetadataLockContextReceipt;
 use culprit_evidence::original_projection::OriginalProjection;
+use culprit_model::limits::OperationGuard;
+use culprit_model::{
+    blocking::{MetadataQueueIssue, MetadataQueueStatus},
+    derived_diagnosis::DerivedAttributionStatus,
+    error::Result,
+    error_detail::{CollectionStop, DeliveryProblem},
+};
+use culprit_mysql_knowledge::source_question::MysqlQuestion;
 use culprit_mysql_provider::native_test_support::{self as owned, BlockingFixture};
+use culprit_protocol::{
+    CollectionBudget, CollectionStatus, CollectionSubject, DiagnosticLifecycle, collector_fleet::ActivityPolicy,
+};
 use culprit_read::cancellation::CollectionCancellation;
 use std::{
     future::Future,
@@ -29,7 +40,7 @@ impl SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for Factory {
     }
 
     async fn open(&self, request: &CollectionRequest) -> Result<Box<dyn TelemetrySource>> {
-        self.0.as_telemetry().ok_or_else(invalid)?.telemetry_source(request)
+        self.0.as_telemetry().ok_or_else(invalid)?.telemetry_source(culprit_core::TelemetryRequest::Ordinary(request))
     }
 }
 #[tokio::test]
@@ -377,7 +388,12 @@ fn verify_gold(
     {
         return Err(invalid());
     }
-    if !incident.entry.reasons.contains(&culprit_core::t!("view.metadata_queue.issue.pending_native")) {
+    if !incident
+        .entry
+        .reasons
+        .iter()
+        .any(|reason| reason == &culprit_model::t!("view.metadata_queue.issue.pending_native"))
+    {
         return Err(invalid());
     }
     Ok(())
@@ -385,7 +401,7 @@ fn verify_gold(
 fn active(cancellation: &CollectionCancellation) -> Result<()> {
     if cancellation.is_cancelled() { Err(CollectionStop::Cancelled.error()) } else { Ok(()) }
 }
-fn invalid() -> culprit_core::Error {
+fn invalid() -> culprit_model::error::Error {
     DeliveryProblem::Integrity.error()
 }
 #[test]

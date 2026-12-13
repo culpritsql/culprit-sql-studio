@@ -1,9 +1,11 @@
 use super::fixture::Fixture;
-use culprit_core::evidence::test_support;
-use culprit_core::evidence::test_support::StorageCase;
-use culprit_core::{SourceState, telemetry::*};
+use culprit_protocol::{CollectionTarget, TelemetryStream};
+
+use crate::capture_fixtures::storage::StorageCase;
+use culprit_core::telemetry::*;
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_evidence::analytical::evidence::EvidenceGapReason;
+use culprit_model::coverage::SourceState;
 #[tokio::test]
 async fn original_shared_tempdb_log_replay_preserves_data_separation_exact_free_bytes_and_independent_missingness() {
     for case in [
@@ -12,13 +14,13 @@ async fn original_shared_tempdb_log_replay_preserves_data_separation_exact_free_
         StorageCase::SharedTempdbLogPartial,
         StorageCase::SharedTempdbLogDenied,
     ] {
-        let (source, rows) = test_support::storage_evidence(case);
+        let (source, rows) = crate::capture_fixtures::storage::storage_evidence(case);
         let fixture = Fixture::new(source.clone(), rows).await;
         let capture = fixture.read_families(&[EvidenceFamily::OperationalSamples]).await;
         let analysis = culprit_workspace::collected_resources::storage(&capture).unwrap();
         assert_eq!(analysis.context.source, source);
         assert!(matches!(analysis.report.target, CollectionTarget::Shared(_)));
-        assert!(analysis.report.entries.iter().all(|entry| entry.scope == culprit_core::FileScope::Server));
+        assert!(analysis.report.entries.iter().all(|entry| entry.scope == culprit_model::resources::FileScope::Server));
         let data = analysis
             .report
             .entries
@@ -46,9 +48,9 @@ async fn original_shared_tempdb_log_replay_preserves_data_separation_exact_free_
             assert_eq!(log.observation_key, "shared-tempdb-log");
             let free = log.fields.iter().find(|field| field.key == "allocated_free_bytes").unwrap().value.as_deref();
             assert_eq!(free, (case != StorageCase::SharedTempdbLogUnknown).then_some("9007199254740992"));
-            assert!(log.explanation.contains(&culprit_core::t!("view.storage.temp_log.limit")));
+            assert!(log.explanation.contains(&culprit_model::t!("view.storage.temp_log.limit")));
             if case != StorageCase::SharedTempdbLogUnknown {
-                assert!(log.explanation.contains(&culprit_core::t!("view.storage.temp_log.active")));
+                assert!(log.explanation.contains(&culprit_model::t!("view.storage.temp_log.active")));
             }
             if case == StorageCase::SharedTempdbLogPartial {
                 assert_eq!(analysis.report.source_state, SourceState::Partial);
@@ -60,11 +62,11 @@ async fn original_shared_tempdb_log_replay_preserves_data_separation_exact_free_
 #[tokio::test]
 async fn authentic_storage_capture_keeps_exact_quantities_populations_file_meanings_and_original_receipts() {
     for case in StorageCase::ALL {
-        let (source, rows) = test_support::storage_evidence(case);
+        let (source, rows) = crate::capture_fixtures::storage::storage_evidence(case);
         let fixture = Fixture::new(source.clone(), rows.clone()).await;
         let opened = fixture.recovery_object_reads();
         let capture = fixture.read_families(&[EvidenceFamily::OperationalSamples]).await;
-        test_support::assert_operational_capture(&capture, &source, &rows);
+        crate::capture_fixtures::assert_operational_capture(&capture, &source, &rows);
         let analysis = culprit_workspace::collected_resources::storage(&capture).unwrap();
         assert_eq!(analysis.context.source, source);
         let read = StorageRead::from_source(
@@ -79,14 +81,14 @@ async fn authentic_storage_capture_keeps_exact_quantities_populations_file_meani
         )
         .unwrap();
         let expected = culprit_core::analysis::storage::explain(&read).unwrap();
-        test_support::assert_storage_file_summary(&analysis.report, case);
+        crate::capture_fixtures::storage::file_summary::assert_storage_file_summary(&analysis.report, case);
         assert_eq!(serde_json::to_value(analysis.report).unwrap(), serde_json::to_value(expected).unwrap());
         assert_eq!(fixture.recovery_object_reads(), opened);
     }
 }
 #[tokio::test]
 async fn missing_file_body_preserves_original_count_with_no_recovery_hydration_or_healthy_zero() {
-    let (source, rows) = test_support::storage_evidence(StorageCase::Exact);
+    let (source, rows) = crate::capture_fixtures::storage::storage_evidence(StorageCase::Exact);
     let fixture = Fixture::new(source.clone(), rows).await;
     fixture.remove_first_row(TelemetryStream::OperationalSamples);
     let opened = fixture.recovery_object_reads();
@@ -103,9 +105,9 @@ async fn missing_file_body_preserves_original_count_with_no_recovery_hydration_o
 
 #[tokio::test]
 async fn saved_storage_reanalysis_retains_the_original_census_and_withdraws_it_indivisibly_for_sharing() {
-    let roster = culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::MSSQL]).unwrap();
-    let owner = roster.require(&culprit_core::engine_ids::MSSQL).unwrap();
-    let (source, rows) = test_support::storage_evidence(StorageCase::FileCensus);
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
+    let owner = roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap();
+    let (source, rows) = crate::capture_fixtures::storage::storage_evidence(StorageCase::FileCensus);
     let fixture = Fixture::new(source.clone(), rows.clone()).await;
     let capture = fixture.read_families(&[EvidenceFamily::OperationalSamples]).await;
     let expected = culprit_workspace::collected_resources::storage(&capture).unwrap();
@@ -135,7 +137,7 @@ async fn saved_storage_reanalysis_retains_the_original_census_and_withdraws_it_i
     restored.server.database = "later-scan-database".into();
     assert_eq!(
         culprit_core::ResolvedSnapshot::resolve(&restored, &roster).err(),
-        Some(culprit_core::EngineRefusal::InvalidSource),
+        Some(culprit_model::EngineRefusal::InvalidSource),
     );
     restored.identity.as_mut().unwrap().database = "later-scan-database".into();
     let report = culprit_core::analysis::analyze_admitted(restored.clone(), &[], &roster, owner)

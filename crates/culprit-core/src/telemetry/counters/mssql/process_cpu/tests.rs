@@ -1,16 +1,23 @@
-use super::{MSSQL_PROCESS_CPU_COUNTERS, MSSQL_PROCESS_CPU_KIND, MSSQL_PROCESS_CPU_OBJECT, MssqlProcessCpuPoint};
 use crate::telemetry::{
-    CollectionDescription, CounterNature, CounterUnit, ExportedRecord, MeasurementValue, NativeCounterSample,
-    NativeCounterSet, SnapshotDataset, SourceObservation, StateSnapshotDescription, TelemetryRecord, digest,
+    CollectionDescription, ExportedRecord, SnapshotDataset, SourceObservation, StateSnapshotDescription,
+    TelemetryRecord,
 };
 use culprit_model::{
     CaptureIdentity, NativeIdentity, SharedResourceIdentity, SharedResourceKind, SourceContinuity, StateSourceCoverage,
+};
+use culprit_model::{
+    native_counters::{CounterNature, CounterUnit, NativeCounterSample, NativeCounterSet},
+    plan::digest,
+    runtime_measurement::MeasurementValue,
+};
+use culprit_mssql::resources::processor::{
+    MSSQL_PROCESS_CPU_COUNTERS, MSSQL_PROCESS_CPU_KIND, MSSQL_PROCESS_CPU_OBJECT, MssqlProcessCpuPoint,
 };
 use culprit_protocol::{CollectionTarget, NativeReadContext, SourcePartition};
 
 fn original() -> (NativeReadContext, NativeCounterSet) {
     let owner = SharedResourceIdentity {
-        engine: crate::engine_ids::MSSQL,
+        engine: culprit_portable_roster::engine_ids::MSSQL,
         kind: SharedResourceKind::Instance,
         namespace: NativeIdentity::new("native-machine"),
         native: NativeIdentity::new("native-instance"),
@@ -29,7 +36,7 @@ fn original() -> (NativeReadContext, NativeCounterSet) {
             .qualified("native_object", MSSQL_PROCESS_CPU_OBJECT)
             .qualified("instance_id", owner.telemetry_id().unwrap())
             .qualified("instance_epoch", &epoch),
-        scope: crate::MeasurementScope::Server,
+        scope: culprit_model::MeasurementScope::Server,
         counters: MSSQL_PROCESS_CPU_COUNTERS
             .into_iter()
             .zip(["9007199254740993", "0"])
@@ -38,8 +45,8 @@ fn original() -> (NativeReadContext, NativeCounterSet) {
                 value: MeasurementValue::Integer(value.into()),
                 unit: CounterUnit::Milliseconds,
                 nature: CounterNature::Cumulative,
-                scope: crate::MeasurementScope::Server,
-                reset: crate::ResetMarker::Generation(epoch.clone()),
+                scope: culprit_model::MeasurementScope::Server,
+                reset: culprit_model::time::ResetMarker::Generation(epoch.clone()),
                 native_object: MSSQL_PROCESS_CPU_OBJECT.into(),
                 native_name: name.into(),
                 native_instance: None,
@@ -98,7 +105,7 @@ fn wrong_units_gauge_reset_duplicate_negative_and_inverted_ticks_never_become_cp
         match case {
             0 => bad.counters[0].unit = CounterUnit::Ratio,
             1 => bad.counters[0].nature = CounterNature::Gauge,
-            2 => bad.counters[0].reset = crate::ResetMarker::Unknown,
+            2 => bad.counters[0].reset = culprit_model::time::ResetMarker::Unknown,
             3 => bad.counters.push(bad.counters[0].clone()),
             4 => bad.counters[0].value = MeasurementValue::Integer("-1".into()),
             5 => {

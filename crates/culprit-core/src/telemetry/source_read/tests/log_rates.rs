@@ -5,10 +5,12 @@ use super::{
     SourceObservation, SourceReadPrerequisite, SourceReadQuestion, SourceReadStageState, TelemetryRecord, description,
     digest, original, recipe, result_capture,
 };
-use crate::telemetry::MssqlDataset;
-use crate::telemetry::MssqlQuestion;
-use crate::telemetry::{ActivityPolicy, DiagnosticActivityRow, observe_diagnostic_activity};
-use crate::telemetry::{ActivityWaitClass, DiagnosticFocusPlan};
+use crate::telemetry::DiagnosticFocusPlan;
+use crate::telemetry::{DiagnosticActivityRow, observe_diagnostic_activity};
+use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_mssql_portable::capture::MssqlQuestion;
+use culprit_protocol::ActivityWaitClass;
+use culprit_protocol::collector_fleet::ActivityPolicy;
 
 pub(super) fn original_log_wait() -> Original {
     let roster = culprit_portable_roster::builtin_roster();
@@ -158,7 +160,7 @@ fn actual_wait_survives_resolution_and_completion_retires_the_single_owed_questi
     else {
         panic!()
     };
-    *scope = (value.focus.question).snapshot_scope(crate::engine_ids::MSSQL);
+    *scope = (value.focus.question).snapshot_scope(culprit_portable_roster::engine_ids::MSSQL);
     snapshot.dataset = SnapshotDataset::Mssql(MssqlDataset::HyperscaleLogComponents);
     let mut capture = result_capture(&value);
     capture.source_scope_id = source.captured_range().unwrap().scope_id;

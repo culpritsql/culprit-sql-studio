@@ -1,35 +1,36 @@
 //! Retained Query Store compilation totals have their own lifetime, independent of runtime intervals.
+#[cfg(test)]
+export_bindings!(CompilationSnapshot,);
+
 use super::NativeReadContext;
 use crate::telemetry::DatabaseIdentityExt;
-#[cfg(test)]
-use crate::telemetry::NativeCounterSet;
 use crate::telemetry::valid_key;
 #[cfg(test)]
-use crate::telemetry::{
-    CounterUnit, DefinitionPayload, NativeCounterSample, PayloadUnavailable, StatementOrigin, TelemetryRecord, digest,
-};
+use culprit_model::native_counters::NativeCounterSet;
 #[cfg(test)]
 use culprit_model::{NativeIdentity, NativeQueryIdentity};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use ts_rs::TS;
+#[cfg(test)]
+use {
+    crate::telemetry::TelemetryRecord,
+    culprit_model::{
+        native_counters::{CounterUnit, NativeCounterSample},
+        plan::{DefinitionPayload, PayloadUnavailable, digest},
+        workload::StatementOrigin,
+    },
+};
 mod comparison;
 pub use comparison::{
     compilation_baseline_from_observations, compilation_baseline_from_snapshot, compilation_counter_point,
 };
-pub use culprit_mssql::query_store::compilation::{
-    MssqlCompilationStage, MssqlCompilationTimings, MssqlQueryCompilation, compilation_namespace,
-};
+use culprit_mssql::query_store::compilation::compilation_namespace;
 
-pub use culprit_mssql::query_store::compilation::baseline::{
-    CompilationBaseline, CompilationCounterPoint, MAX_COMPILATION_BASELINE_BYTES, MAX_QUERY_COMPILATION_OBSERVATIONS,
-};
 use culprit_mssql::query_store::compilation::{baseline::native_context_fits_database, capture::valid_read_bounds};
 
 /// A read of retained query compilation entries. Acquisition bounds do not replace the entries' native lifetimes.
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, culprit_model::EngineOwners)]
 pub struct CompilationSnapshot {
     pub source: String,
     /// Query Store's native logical database namespace and acquisition clocks, when the held reader acquired them.
@@ -43,7 +44,7 @@ pub struct CompilationSnapshot {
 }
 
 impl CompilationSnapshot {
-    pub fn matches_database_namespace(&self, database: &crate::DatabaseIdentity) -> bool {
+    pub fn matches_database_namespace(&self, database: &culprit_model::identity::DatabaseIdentity) -> bool {
         database.incarnation.is_some()
             && self
                 .context
@@ -53,7 +54,7 @@ impl CompilationSnapshot {
                 .is_some_and(|(observed, current)| observed == current)
     }
 
-    pub fn fits_database(&self, database: &crate::DatabaseIdentity) -> bool {
+    pub fn fits_database(&self, database: &culprit_model::identity::DatabaseIdentity) -> bool {
         self.context.as_ref().is_none_or(|context| native_context_fits_database(context, database))
     }
     pub fn is_valid(&self) -> bool {
@@ -81,9 +82,11 @@ impl CompilationSnapshot {
 #[cfg(test)]
 mod tests {
     use super::{
-        CompilationSnapshot, CounterUnit, DefinitionPayload, MAX_QUERY_COMPILATION_OBSERVATIONS,
-        MssqlCompilationTimings, MssqlQueryCompilation, NativeCounterSample, NativeCounterSet, NativeIdentity,
+        CompilationSnapshot, CounterUnit, DefinitionPayload, NativeCounterSample, NativeCounterSet, NativeIdentity,
         NativeQueryIdentity, PayloadUnavailable, StatementOrigin, TelemetryRecord, digest,
+    };
+    use culprit_mssql::query_store::compilation::{
+        MssqlCompilationTimings, MssqlQueryCompilation, baseline::MAX_QUERY_COMPILATION_OBSERVATIONS,
     };
     pub(super) fn observation() -> MssqlQueryCompilation {
         MssqlQueryCompilation {
@@ -103,13 +106,13 @@ mod tests {
             compilations: "9007199254740993".into(),
             average_duration_us: 1500.5,
             timings: MssqlCompilationTimings::default(),
-            memory: Some(crate::CompilationMemory {
+            memory: Some(culprit_model::resources::CompilationMemory {
                 average_kb: Some(4096.5),
                 last_kb: Some(8192.0),
                 maximum_kb: Some(16384.0),
             }),
             seconds_since_first_compile: -1,
-            reset: crate::ResetMarker::Unknown,
+            reset: culprit_model::time::ResetMarker::Unknown,
         }
     }
 
@@ -187,18 +190,18 @@ mod tests {
 
     #[test]
     fn compilation_statement_has_one_payload_path_and_redaction_preserves_native_origin_and_identity() {
-        let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MSSQL]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
         let mut native = observation();
         native.origin = StatementOrigin::Application;
-        native.statement = crate::telemetry::DefinitionPayload::sql_with_grammar(
+        native.statement = culprit_model::plan::DefinitionPayload::sql_with_grammar(
             "SELECT id FROM dbo.orders WHERE id=912345 OPTION (RECOMPILE)",
-            crate::test_support::engine(&roster, &crate::engine_ids::MSSQL).grammar(),
+            crate::test_support::engine(&roster, &culprit_portable_roster::engine_ids::MSSQL).grammar(),
         );
         let key = native.key().unwrap();
         let mut fact = crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
             crate::facts::MssqlFact::MssqlQueryCompilation(Box::new(native)),
         ));
-        fact.redact_sample(roster.require(&crate::engine_ids::MSSQL).unwrap().spec());
+        fact.redact_sample(roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap().spec());
         let record = TelemetryRecord::Operational(crate::Observation::sample("query-compilation", key.clone(), fact));
         let fields = record.definition_payloads().collect::<Vec<_>>();
         assert_eq!(fields.len(), 1);
@@ -241,6 +244,98 @@ mod tests {
                 )),
             )],
         }
+    }
+
+    #[test]
+    fn compiled_read_source_joins_are_scoped_once_and_survive_publication() {
+        use crate::facts::mssql::{
+            compiler_admission, query_compilation, set_compiler_admission, set_query_compilation,
+        };
+
+        const PRIVATE: &str = "private_compilation_source_71d";
+        let roster = culprit_portable_roster::builtin_roster();
+        for keyed in [false, true] {
+            let mut original: crate::SnapshotDraft = serde_json::from_str(include_str!(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../fixtures/mssql-demo.json"
+            )))
+            .unwrap();
+            let mut read = captured();
+            read.source = PRIVATE.to_owned();
+            let key = read.observations[0].key.clone();
+            read.observations[0].source = PRIVATE.into();
+            read.observations[0].coverage = Some(culprit_model::coverage::SourceOutcome {
+                source: culprit_model::SourceId::parse(PRIVATE).unwrap(),
+                state: culprit_model::coverage::SourceState::Partial,
+                reason: Some(culprit_model::LocalizedText::raw(PRIVATE)),
+            });
+            assert!(read.is_valid());
+            let admission = crate::telemetry::CompilerAdmissionSnapshot {
+                source: PRIVATE.to_owned(),
+                context: None,
+                observations: Vec::new(),
+            };
+            assert!(admission.is_valid());
+            set_query_compilation(&mut original, Some(read));
+            set_compiler_admission(&mut original, Some(admission));
+            if keyed {
+                crate::redact::stamp_snapshot_for_test(&mut original);
+            }
+
+            let share =
+                |input| crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, input)).unwrap();
+            let public = share(&original);
+            assert!(!serde_json::to_string(&public).unwrap().contains(PRIVATE));
+            let read = query_compilation(&public).unwrap();
+            assert!(read.is_valid());
+            let row = &read.observations[0];
+            assert_eq!(row.key, key);
+            assert_eq!(row.source.as_str(), read.source);
+            assert_eq!(row.coverage.as_ref().unwrap().source.as_str(), row.source.as_str());
+            assert_eq!(compiler_admission(&public).unwrap().source, read.source);
+            assert_eq!(culprit_model::RedactionToken::try_from(read.source.clone()).is_ok(), keyed);
+            let projected = share(&public);
+            assert_eq!(query_compilation(&projected), Some(read));
+            assert_eq!(compiler_admission(&projected), compiler_admission(&public));
+            assert_eq!(query_compilation(&original).unwrap().source, PRIVATE);
+        }
+    }
+
+    #[test]
+    fn publication_withdraws_foreign_compilation_samples_before_projecting_any_source_names() {
+        use crate::facts::mssql::{
+            compiler_admission, query_compilation, set_compiler_admission, set_query_compilation,
+        };
+        let roster = culprit_portable_roster::builtin_roster();
+        let mut original: crate::SnapshotDraft =
+            serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/mssql-demo.json")))
+                .unwrap();
+        let mut read = captured();
+        read.source = "private-compilation-foreign-source".into();
+        assert!(!read.is_valid());
+        let admission = crate::telemetry::CompilerAdmissionSnapshot {
+            source: read.observations[0].source.as_str().into(),
+            context: None,
+            observations: read.observations.clone(),
+        };
+        assert!(!admission.is_valid());
+        set_query_compilation(&mut original, Some(read));
+        set_compiler_admission(&mut original, Some(admission));
+        let share = |input| crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, input)).unwrap();
+        let shared = share(&original);
+        assert!(query_compilation(&shared).is_none());
+        assert!(compiler_admission(&shared).is_none());
+        assert!(!serde_json::to_string(&shared).unwrap().contains("private-compilation-foreign-source"));
+        for (source, reason) in [
+            (crate::source_id::QUERY_COMPILATION, culprit_model::t!("view.compilation.invalid")),
+            (crate::source_id::COMPILATION_GATEWAYS, culprit_model::t!("view.compiler_admission.invalid")),
+        ] {
+            let gap = shared.sources.iter().find(|outcome| outcome.source == source).unwrap();
+            assert_eq!(gap.state, culprit_model::coverage::SourceState::Unavailable);
+            assert_eq!(gap.reason_text(), Some(reason.as_str()));
+            assert_eq!(shared.notes.iter().filter(|note| note.collector == source).count(), 1);
+        }
+        assert_eq!(serde_json::to_value(&shared).unwrap(), serde_json::to_value(share(&shared)).unwrap());
     }
 
     #[test]
@@ -293,12 +388,12 @@ mod tests {
             ratios: Vec::new(),
             ratio_gaps: Vec::new(),
             identity: NativeIdentity::new("compiler gateway"),
-            scope: crate::MeasurementScope::Server,
+            scope: culprit_model::MeasurementScope::Server,
             counters: vec![NativeCounterSample::gauge(
                 "waiting",
                 2,
                 CounterUnit::Count,
-                crate::MeasurementScope::Server,
+                culprit_model::MeasurementScope::Server,
                 "gateway",
                 "waiter_count",
             )],

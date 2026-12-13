@@ -1,10 +1,14 @@
 //! Optimizer admission is shared context. Gateway counts do not identify a request's pool or a memory holder.
+#[cfg(test)]
+export_bindings!(CompilerAdmissionSnapshot,);
+
 use super::{CollectionDescription, NativeReadContext, Result};
-use crate::Error;
 use crate::telemetry::valid_key;
-use crate::telemetry::{ActivityObservation, ActivityWaitClass, CompilationAdmissionMembership, SourceObservation};
+use crate::telemetry::{ActivityObservation, CompilationAdmissionMembership, SourceObservation};
 use culprit_model::ObservationBounds;
+use culprit_model::error::Error;
 use culprit_mssql::request_work::compiler::CompilerParticipants;
+use culprit_protocol::ActivityWaitClass;
 use culprit_protocol::CollectionStop;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -12,9 +16,7 @@ use ts_rs::TS;
 
 #[cfg(test)]
 use culprit_mssql::request_work::compiler::GATEWAY_OBJECT;
-pub use culprit_mssql::request_work::compiler::{
-    CompilerGatewayFacts, MAX_COMPILER_GATEWAYS, MAX_FOCUSED_COMPILER_GATEWAYS,
-};
+use culprit_mssql::request_work::compiler::{CompilerGatewayFacts, MAX_COMPILER_GATEWAYS};
 
 pub type CompilerWaiterObservation =
     culprit_mssql::request_work::compiler::CompilerWaiterObservation<ActivityObservation>;
@@ -27,17 +29,15 @@ impl culprit_mssql::request_work::compiler::CompilationWaitRequest for ActivityO
 
 pub fn compiler_gateway_facts(row: &crate::Observation) -> Result<CompilerGatewayFacts<'_>> {
     let crate::ObservationBody::CounterSet(counters) = &row.body else {
-        return Err(crate::locate_error!(invalid()));
+        return Err(culprit_model::locate_error!(invalid()));
     };
     if row.source != crate::source_id::COMPILATION_GATEWAYS || counters.key()? != row.key {
-        return Err(crate::locate_error!(invalid()));
+        return Err(culprit_model::locate_error!(invalid()));
     }
     CompilerGatewayFacts::from_counters(counters)
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, culprit_model::EngineOwners)]
 pub struct CompilerAdmissionSnapshot {
     pub source: String,
     /// None when the existing reader acquired neither native clocks nor member authority. Host clocks and a
@@ -47,6 +47,15 @@ pub struct CompilerAdmissionSnapshot {
 }
 
 impl CompilerAdmissionSnapshot {
+    pub(crate) fn fits_database(&self, database: &str) -> bool {
+        self.observations.iter().all(|row| match &row.body {
+            crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
+                crate::facts::MssqlFact::CompilerWaiter(waiter),
+            )) => waiter.request.database_context_is_consistent(database),
+            _ => true,
+        })
+    }
+
     pub fn is_valid(&self) -> bool {
         let mut keys = BTreeSet::new();
         valid_key(&self.source)

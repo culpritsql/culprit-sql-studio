@@ -1,9 +1,14 @@
 //! Exact native ancestry and bounded catalog hints share the original EOF verifier and cumulative read allowance.
+
 use super::*;
 use crate::collector::outbox::repository::JournalRead;
-use culprit_core::DiagnosticAncestryTarget;
 use culprit_model::locate_error;
+use culprit_model::time::canonical_time;
 use culprit_model::{ResolvedEngine, Roster};
+use culprit_protocol::DiagnosticAncestryTarget;
+use culprit_protocol::{
+    CapturedRange, DiagnosticCaptureRef, DiagnosticEvidenceRef, OutboxCaptureState, SourceWorkState,
+};
 use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
@@ -92,7 +97,7 @@ fn references(capture: &SynthesisCapture) -> Result<ReferencedTargets<'_>> {
         let TelemetryRecord::Operational(sample) = &row.record else { continue };
         let culprit_core::ObservationBody::DiagnosticRevision(revision) = &sample.body else { continue };
         for reference in revision.referenced_evidence()? {
-            if references.len() >= culprit_core::MAX_DIAGNOSTIC_ANCESTRY_LINKS {
+            if references.len() >= culprit_protocol::MAX_DIAGNOSTIC_ANCESTRY_LINKS {
                 return Ok(ReferencedTargets { values: references, limited: true });
             }
             references.push(reference.target);
@@ -191,7 +196,7 @@ impl Files {
                 selection.issue(SynthesisContextIssue::ContextLimit);
             }
             for reference in found.values {
-                if pending.len() >= culprit_core::MAX_DIAGNOSTIC_ANCESTRY_LINKS {
+                if pending.len() >= culprit_protocol::MAX_DIAGNOSTIC_ANCESTRY_LINKS {
                     selection.issue(SynthesisContextIssue::ContextLimit);
                     break;
                 }

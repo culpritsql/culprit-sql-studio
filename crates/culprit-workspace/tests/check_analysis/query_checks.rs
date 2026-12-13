@@ -2,10 +2,15 @@
 //! can't explain, native temporary work whose cost remains unknown, a wait that reads can't explain, and fixes the server can run. Each test
 //! plants one condition on a demo snapshot, with the case that must be flagged next to the ones that must not.
 
-use culprit_core::{
-    Finding, ForcedPlan, NodeKind, Plan, PlanVariant, PlanWarning, QueryFamily, QueryStat, Setting, Severity,
-    SnapshotDraft as Snapshot, Spread, TuningAdvice, TuningRecommendation, Unit, WaitStat,
+use culprit_core::{Finding, PlanVariant, QueryStat, SnapshotDraft as Snapshot, WaitStat};
+use culprit_model::{
+    Severity, Unit,
+    catalog::Setting,
+    plan::{NodeKind, PlanWarning},
+    workload::{QueryFamily, Spread},
 };
+use culprit_mssql::workload_advice::{ForcedPlan, TuningAdvice, TuningRecommendation};
+use culprit_portable_roster::BuiltinPlan as Plan;
 
 fn snapshot(name: &str) -> Snapshot {
     let text =
@@ -187,11 +192,11 @@ fn overlapping_plan_populations_are_observed_variation_without_a_parameter_cause
     };
     assert!(find(&report.findings, "plan-regression:8").is_none(), "plans that overlap aren't a plan change");
     let f = find(&report.findings, "parameter-sensitive:8").expect("recorded plan averages differ");
-    assert_eq!(f.actionability, culprit_core::Actionability::Information);
-    assert_eq!(f.confidence, culprit_core::Confidence::Medium);
+    assert_eq!(f.actionability, culprit_model::finding::Actionability::Information);
+    assert_eq!(f.confidence, culprit_model::finding::Confidence::Medium);
     assert!(matches!(
         &f.facts.runtime_variation,
-        Some(culprit_core::FindingRuntimeVariation::PlanAverages { faster_plan, slower_plan })
+        Some(culprit_model::finding::FindingRuntimeVariation::PlanAverages { faster_plan, slower_plan })
             if faster_plan == "8" && slower_plan == "47"
     ));
     assert_eq!(f.queries[0].id, "8");
@@ -203,6 +208,33 @@ fn overlapping_plan_populations_are_observed_variation_without_a_parameter_cause
     let fix = f.fix.as_ref().unwrap();
     assert!(fix.sql.is_none());
     assert!(fix.cost.is_none());
+}
+
+#[test]
+fn sharing_preserves_compilation_context_evidence_without_the_compiled_literal() {
+    use culprit_workspace::export::{ExportOptions, finding_detail_in, finding_html_in, finding_markdown_in};
+
+    let mut fast = plan("8", 900.0, 9.0, "2026-10-11T07:44:00Z", "2026-10-11T12:12:00Z");
+    fast.compiled = Some("@tenant = N'compile-selector-62fc84'".into());
+    let source = with_plans(vec![fast, plan("47", 100.0, 300.0, "2026-10-11T07:50:00Z", "2026-10-11T12:13:00Z")]);
+    let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&source.server.engine)).unwrap();
+    let owner = roster.require(&source.server.engine).unwrap();
+    let report = culprit_core::analysis::analyze_admitted(source, &[], &roster, owner).unwrap();
+    let original = find(&report.findings, "parameter-sensitive:8").unwrap();
+    assert!(original.caveats.iter().any(|text| text.contains("compile-selector-62fc84")));
+    let admitted = culprit_core::ResolvedReport::resolve(&report, &roster).unwrap();
+    let options = ExportOptions::default();
+    let detail = finding_detail_in(&admitted, original).unwrap();
+    assert_eq!(detail.caveats.len(), original.caveats.len());
+    assert!(detail.fix.as_ref().unwrap().sql.is_none());
+    for text in [
+        finding_markdown_in(&admitted, original, &options).unwrap(),
+        finding_html_in(&admitted, original, &options).unwrap(),
+        serde_json::to_string(&detail).unwrap(),
+    ] {
+        assert!(text.contains("recorded compilation context"), "{text}");
+        assert!(!text.contains("compile-selector-62fc84"), "{text}");
+    }
 }
 
 #[test]
@@ -338,8 +370,8 @@ fn a_plan_regression_says_what_changed_in_english() {
     gone.tables.retain(|t| t.name != "orders");
     let mut automatic = running();
     automatic.tuning = Some(TuningAdvice {
-        plan_scope: culprit_core::QueryStoreScope::Local,
-        automatic_tuning: vec![culprit_core::AutomaticTuningOption {
+        plan_scope: culprit_mssql_portable::reports::tuning::QueryStoreScope::Local,
+        automatic_tuning: vec![culprit_mssql::workload_advice::AutomaticTuningOption {
             name: "FORCE_LAST_GOOD_PLAN".into(),
             desired: "ON".into(),
             actual: "ON".into(),
@@ -426,7 +458,7 @@ fn a_plan_regression_says_what_changed_in_english() {
 /// The SQL Server demo with its Query Store timeline's 15-minute buckets made `hours` long: query 8 gets slower at
 /// the start of bucket 13, and its plan 47 first runs a minute into it, after plan 8.
 fn stretched(hours: f64) -> Snapshot {
-    use culprit_core::format::{epoch_seconds, iso_from_epoch};
+    use culprit_model::format::{epoch_seconds, iso_from_epoch};
     let mut s = snapshot("mssql-demo.json");
     let w = s.workload.as_mut().unwrap();
     let t = w.timeline.as_mut().unwrap();
@@ -462,8 +494,8 @@ fn a_regression_says_when_and_how_much_in_english() {
     );
     let mut automatic = stretched(4.0);
     automatic.tuning = Some(TuningAdvice {
-        plan_scope: culprit_core::QueryStoreScope::Local,
-        automatic_tuning: vec![culprit_core::AutomaticTuningOption {
+        plan_scope: culprit_mssql_portable::reports::tuning::QueryStoreScope::Local,
+        automatic_tuning: vec![culprit_mssql::workload_advice::AutomaticTuningOption {
             name: "FORCE_LAST_GOOD_PLAN".into(),
             desired: "ON".into(),
             actual: "ON".into(),
@@ -479,10 +511,11 @@ fn a_regression_says_when_and_how_much_in_english() {
     no_new_plan.server.started_at = Some("2026-10-11T10:00:00Z".into());
     let mut one_plan = snapshot("mssql-demo.json");
     query(&mut one_plan, "8").plans.retain(|p| p.id == "8");
-    one_plan.workload.as_mut().unwrap().timeline.as_mut().unwrap().source = culprit_core::TimelineSource::Scans;
+    one_plan.workload.as_mut().unwrap().timeline.as_mut().unwrap().source =
+        culprit_model::workload::TimelineSource::Scans;
     let mut with_logging_floor = snapshot("mssql-demo.json");
     with_logging_floor.workload.as_mut().unwrap().min_logged_ms = Some(100.0);
-    assert_eq!(with_logging_floor.workload.as_ref().unwrap().kind, Some(culprit_core::WorkloadKind::IntervalHistory));
+    assert_eq!(with_logging_floor.workload.as_ref().unwrap().kind, Some(culprit_model::WorkloadKind::IntervalHistory));
     let said = |s: Snapshot| {
         let found = crate::check_analysis::run("regression", &s);
         crate::check_analysis::words(
@@ -571,7 +604,7 @@ verify: Re-scan after the fix: this query's trend in Queries should drop back to
 
 fn recommend(query: &str, good: &str, bad: &str) -> TuningAdvice {
     TuningAdvice {
-        plan_scope: culprit_core::QueryStoreScope::Local,
+        plan_scope: culprit_mssql_portable::reports::tuning::QueryStoreScope::Local,
         recommendations: vec![TuningRecommendation {
             name: "PR_1".into(),
             kind: "FORCE_LAST_GOOD_PLAN".into(),
@@ -629,7 +662,7 @@ fn sql_servers_recommendation_carries_the_regression_of_its_query() {
 fn sql_servers_recommendation_tells_the_regression_in_another_language() {
     let mut s = snapshot("mssql-demo.json");
     s.tuning = Some(recommend("8", "8", "47"));
-    let report = culprit_core::i18n::scope("fr", || {
+    let report = culprit_model::i18n::scope("fr", || {
         let snapshot = s;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
@@ -648,7 +681,7 @@ fn a_heavy_statements_title_says_its_cost_in_another_language() {
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };
-    let french = culprit_core::i18n::scope("fr", || {
+    let french = culprit_model::i18n::scope("fr", || {
         let snapshot = snapshot("postgres-demo.json");
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
@@ -679,12 +712,12 @@ fn native_plan_recommendations_keep_their_authorized_fix_beside_an_unresolved_va
     assert_eq!(recommendation.queries[0].id, "8");
     assert_eq!(recommendation.facts.recommended_plan.as_ref().unwrap().plan, "47");
     assert!(super::granted_fix(&report.snapshot.server.engine, recommendation).unwrap().contains("@plan_id = 47"));
-    assert_eq!(recommendation.actionability, culprit_core::Actionability::NeedsAttention);
+    assert_eq!(recommendation.actionability, culprit_model::finding::Actionability::NeedsAttention);
     let candidate = find(&report.findings, "parameter-sensitive:8").expect("observed populations remain visible");
-    assert_eq!(candidate.actionability, culprit_core::Actionability::Information);
+    assert_eq!(candidate.actionability, culprit_model::finding::Actionability::Information);
     assert!(candidate.fix.as_ref().unwrap().sql.is_none());
     assert!(
-        matches!(&candidate.facts.runtime_variation, Some(culprit_core::FindingRuntimeVariation::PlanAverages { faster_plan, slower_plan }) if faster_plan == "8" && slower_plan == "47")
+        matches!(&candidate.facts.runtime_variation, Some(culprit_model::finding::FindingRuntimeVariation::PlanAverages { faster_plan, slower_plan }) if faster_plan == "8" && slower_plan == "47")
     );
 }
 
@@ -765,8 +798,8 @@ fn many_slow_runs_are_an_unstable_query_rated_by_their_time() {
 /// A PostgreSQL plan of an INSERT of the values it is given: a ModifyTable over a Result, no table or index read.
 fn insert_values_plan() -> Plan {
     let (plan_facts, node_facts) = (
-        serde_json::to_value(culprit_core::PlanFacts::default()).unwrap(),
-        serde_json::to_value(culprit_core::PlanNodeFacts::default()).unwrap(),
+        serde_json::to_value(culprit_model::plan::facts::PlanFacts::default()).unwrap(),
+        serde_json::to_value(culprit_model::plan::facts::PlanNodeFacts::default()).unwrap(),
     );
     serde_json::from_value(serde_json::json!({
         "plan_version": 1, "engine": "postgres", "kind": "generic", "total_cost": 0.01, "warnings": [], "index_hints": [], "props": {},
@@ -824,7 +857,7 @@ fn an_unstable_querys_share_is_its_slow_runs_time() {
     };
     let f = find(&report.findings, "unstable-query:3432126458605143571").expect("an unstable query");
     let share = f.impact.db_time_share.expect("the slow runs' share");
-    assert_eq!(f.impact.label, format!("{} of DB time in slow runs", culprit_core::format::percent(share)));
+    assert_eq!(f.impact.label, format!("{} of DB time in slow runs", culprit_model::format::percent(share)));
     let extra = f.metrics.iter().find(|m| m.label.starts_with("Slow runs' extra time")).unwrap().value;
     let w = report.snapshot.workload.as_ref().unwrap();
     let q = w.query("3432126458605143571").unwrap();
@@ -1022,8 +1055,8 @@ fn an_unstable_insert_on_sql_server_can_wait_on_its_commit() {
         (n, mean, mean * n, Some(sd), Some(max));
     q.text = "INSERT INTO [shop].[products] ([name]) VALUES (@P1)".into();
     let (plan_facts, node_facts) = (
-        serde_json::to_value(culprit_core::PlanFacts::default()).unwrap(),
-        serde_json::to_value(culprit_core::PlanNodeFacts::default()).unwrap(),
+        serde_json::to_value(culprit_model::plan::facts::PlanFacts::default()).unwrap(),
+        serde_json::to_value(culprit_model::plan::facts::PlanNodeFacts::default()).unwrap(),
     );
     q.plan = Some(
         serde_json::from_value(serde_json::json!({
@@ -1074,7 +1107,7 @@ fn swinging(mut s: Snapshot, id: &str, (fast, fast_ms): (f64, f64), (slow, slow_
 // scalar lock timer, unknown lock time and the slow query log), YugabyteDB and SQLite.
 #[test]
 fn unstable_queries_say_what_their_slow_runs_waited_for_in_english() {
-    use culprit_core::format::{epoch_seconds, iso_from_epoch};
+    use culprit_model::format::{epoch_seconds, iso_from_epoch};
     assert_eq!(
         crate::check_analysis::info("unstable-query"),
         "Unstable queries\n\
@@ -1176,13 +1209,14 @@ fn unstable_queries_say_what_their_slow_runs_waited_for_in_english() {
     };
     let mut plan_cache = mssql(Vec::new());
     let w = plan_cache.workload.as_mut().unwrap();
-    (w.kind, w.source, w.windowed) = (Some(culprit_core::WorkloadKind::PlanCache), "Plan cache".into(), false);
+    (w.kind, w.source, w.windowed) = (Some(culprit_model::WorkloadKind::PlanCache), "Plan cache".into(), false);
     let mut commit = swinging(snapshot("mssql-demo.json"), "6", (9_900.0, 2.0), (100.0, 5_000.0));
     let q = query(&mut commit, "6");
     q.text = "INSERT INTO [shop].[order_items] ([order_id], [product_id]) VALUES (@P1, @P2)".into();
     let mut plan = insert_values_plan();
     crate::check_analysis::plan_fixture::edit(&mut plan, |plan| {
-        (plan.engine, plan.root.object) = (culprit_core::engine_ids::MSSQL, Some("[shop].[order_items]".into()));
+        (plan.engine, plan.root.object) =
+            (culprit_portable_roster::engine_ids::MSSQL, Some("[shop].[order_items]".into()));
     });
     q.plan = Some(plan);
     let mut rare_commit = commit.clone();
@@ -1226,7 +1260,7 @@ fn unstable_queries_say_what_their_slow_runs_waited_for_in_english() {
     q.text = "INSERT INTO [shop].[orders] ([customer_id], [status]) VALUES (@P1, @P2)".into();
     let mut plan = insert_values_plan();
     crate::check_analysis::plan_fixture::edit(&mut plan, |plan| {
-        (plan.engine, plan.root.object) = (culprit_core::engine_ids::MSSQL, Some("[shop].[orders]".into()));
+        (plan.engine, plan.root.object) = (culprit_portable_roster::engine_ids::MSSQL, Some("[shop].[orders]".into()));
     });
     q.plan = Some(plan);
     actual.extend([said(one_key, "6"), said(mssql(vec![wait("CPU", "CPU", 500.0)]), "10")]);
@@ -1623,7 +1657,7 @@ fn temporary_source_metadata_does_not_complete_an_unmeasured_check() {
         culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };
     let assessment = report.assessments.iter().find(|assessment| assessment.check == "temp-spill").unwrap();
-    assert_eq!(assessment.status, culprit_core::CheckStatus::InsufficientEvidence);
+    assert_eq!(assessment.status, culprit_model::check_evidence::CheckStatus::InsufficientEvidence);
     assert!(assessment.assessed_queries.is_empty());
     for q in &mut s.workload.as_mut().unwrap().queries {
         if let Some(culprit_core::StatementTemporaryWork::BlockIo { written_blocks, .. }) = &mut q.temporary_work {
@@ -1638,7 +1672,7 @@ fn temporary_source_metadata_does_not_complete_an_unmeasured_check() {
     };
     assert_eq!(
         report.assessments.iter().find(|assessment| assessment.check == "temp-spill").unwrap().status,
-        culprit_core::CheckStatus::Assessed
+        culprit_model::check_evidence::CheckStatus::Assessed
     );
 }
 
@@ -1663,7 +1697,7 @@ fn temporary_work_does_not_estimate_delay_from_an_assumed_disk_speed() {
         culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };
     let f = find(&report.findings, &format!("temp-spill:{ORDERS_SORT}")).unwrap();
-    assert_eq!(f.actionability, culprit_core::Actionability::Information);
+    assert_eq!(f.actionability, culprit_model::finding::Actionability::Information);
     assert_eq!(f.severity, Severity::Low);
     assert!(f.impact.db_time_share.is_none() && f.impact.time_ms_per_day.is_none());
     assert!(f.fix.as_ref().unwrap().sql.is_none());
@@ -1683,8 +1717,8 @@ fn temporary_totals_do_not_size_application_memory_from_average_written_bytes() 
         };
         let f = find(&report.findings, &format!("temp-spill:{ORDERS_SORT}")).unwrap();
         assert!(f.fix.as_ref().unwrap().sql.is_none());
-        assert_eq!(f.confidence, culprit_core::Confidence::High);
-        assert_eq!(f.actionability, culprit_core::Actionability::Information);
+        assert_eq!(f.confidence, culprit_model::finding::Confidence::High);
+        assert_eq!(f.actionability, culprit_model::finding::Actionability::Information);
         assert!(f.caveats.iter().any(|text| text.contains("without establishing memory exhaustion")));
     }
 }
@@ -1762,7 +1796,7 @@ fn native_table_and_sort_pass_counts_preserve_exact_values_without_time_allocati
 
 /// `s` with statement `id` stopped: it ran for a day, two days before the data ends.
 fn stopped(mut s: Snapshot, id: &str) -> Snapshot {
-    use culprit_core::format::{epoch_seconds, iso_from_epoch};
+    use culprit_model::format::{epoch_seconds, iso_from_epoch};
     let end = s.workload.as_ref().and_then(|w| w.window_end.as_deref()).and_then(epoch_seconds).expect("an end");
     let q = query(&mut s, id);
     (q.first_seen, q.last_seen) =
@@ -1776,13 +1810,13 @@ fn measured_by_scans(name: &str, id: &str, runs: f64, time_ms: f64) -> Snapshot 
     let mut s = snapshot(name);
     let w = s.workload.as_mut().unwrap();
     let end = w.window_end.clone().expect("an end");
-    let start = culprit_core::format::epoch_seconds(&end).unwrap() - 40.0 * 86_400.0;
-    (w.window_start, w.window_hours) = (Some(culprit_core::format::iso_from_epoch(start)), Some(40.0 * 24.0));
+    let start = culprit_model::format::epoch_seconds(&end).unwrap() - 40.0 * 86_400.0;
+    (w.window_start, w.window_hours) = (Some(culprit_model::format::iso_from_epoch(start)), Some(40.0 * 24.0));
     let at = |hours: f64| {
-        culprit_core::format::iso_from_epoch(culprit_core::format::epoch_seconds(&end).unwrap() - hours * 3600.0)
+        culprit_model::format::iso_from_epoch(culprit_model::format::epoch_seconds(&end).unwrap() - hours * 3600.0)
     };
-    w.timeline = Some(culprit_core::Timeline {
-        source: culprit_core::TimelineSource::Scans,
+    w.timeline = Some(culprit_model::workload::Timeline {
+        source: culprit_model::workload::TimelineSource::Scans,
         starts: vec![at(36.0), at(24.0), at(12.0)],
         end: end.clone(),
         time_ms: vec![Some(10_000.0); 3],
@@ -1790,7 +1824,7 @@ fn measured_by_scans(name: &str, id: &str, runs: f64, time_ms: f64) -> Snapshot 
         unknown: None,
     });
     query(&mut s, id).trend =
-        Some(culprit_core::QueryTrend { time_ms: vec![Some(time_ms); 3], executions: vec![Some(runs); 3] });
+        Some(culprit_model::workload::QueryTrend { time_ms: vec![Some(time_ms); 3], executions: vec![Some(runs); 3] });
     s
 }
 
@@ -1831,7 +1865,7 @@ fn temporary_work_states_its_native_meaning_and_unknown_cause_in_english() {
     };
     assert_eq!(
         find(&history.findings, &format!("temp-spill:{ORDERS_SORT}")).unwrap().actionability,
-        culprit_core::Actionability::History
+        culprit_model::finding::Actionability::History
     );
     let compared = {
         let snapshot = measured_by_scans("postgres-demo.json", ORDERS_SORT, 10.0, 2000.0);
@@ -1974,7 +2008,7 @@ fn with_scans(id: &str, runs: f64, time_ms: f64) -> Snapshot {
         .expect("timeline"),
     );
     query(&mut s, id).trend =
-        Some(culprit_core::QueryTrend { time_ms: vec![Some(time_ms); 3], executions: vec![Some(runs); 3] });
+        Some(culprit_model::workload::QueryTrend { time_ms: vec![Some(time_ms); 3], executions: vec![Some(runs); 3] });
     s
 }
 
@@ -2178,7 +2212,7 @@ fn heavy_queries(s: &Snapshot) -> Vec<culprit_core::Finding> {
         check
             .run_in(
                 snapshot,
-                culprit_core::EngineAccess::admitted(owner),
+                culprit_model::engine_access::EngineAccess::admitted(owner),
                 culprit_core::CheckEngines::Admitted(&roster).plans(),
             )
             .unwrap()
@@ -2207,7 +2241,7 @@ fn a_stopped_statement_never_takes_a_heavy_place_of_one_that_runs() {
     for (i, id) in running.iter().enumerate() {
         let q = query(&mut s, id);
         q.executions = q.executions.max(30.0);
-        q.trend = Some(culprit_core::QueryTrend {
+        q.trend = Some(culprit_model::workload::QueryTrend {
             time_ms: vec![Some(2_000.0 - 100.0 * i as f64); 3],
             executions: vec![Some(10.0); 3],
         });
@@ -2216,7 +2250,8 @@ fn a_stopped_statement_never_takes_a_heavy_place_of_one_that_runs() {
     let stopped = query(&mut s, "4911431806993420100");
     (stopped.executions, stopped.total_time_ms, stopped.mean_time_ms) = (100_000.0, 10_000_000.0, 100.0);
     (stopped.first_seen, stopped.last_seen) = (None, Some("2026-10-09T00:00:00Z".into()));
-    stopped.trend = Some(culprit_core::QueryTrend { time_ms: vec![Some(0.0); 3], executions: vec![Some(0.0); 3] });
+    stopped.trend =
+        Some(culprit_model::workload::QueryTrend { time_ms: vec![Some(0.0); 3], executions: vec![Some(0.0); 3] });
     let total: f64 = s.workload.as_ref().unwrap().queries.iter().map(|q| q.total_time_ms).sum();
     s.workload.as_mut().unwrap().total_time_ms = total;
 
@@ -2259,7 +2294,7 @@ fn an_aggregate_is_not_titled_by_rows_read_per_row_returned() {
 // ── the costliest step of a cheap plan ───────────────────────────────────────────────────────────
 
 fn clear_conversion_facts(plan: &mut Plan) {
-    fn clear_node(node: &mut culprit_core::PlanNode) {
+    fn clear_node(node: &mut culprit_model::plan::PlanNode) {
         node.facts_mut().conversions.clear();
         for child in &mut node.children {
             clear_node(child);
@@ -2674,7 +2709,7 @@ fn a_lock_wait_too_rare_to_catch_live_is_logged_next_time() {
     assert!(rare.summary.contains("logs each lock wait longer than deadlock_timeout"), "{}", rare.summary);
     assert!(!rare.summary.contains("Live shows"), "{}", rare.summary);
     assert!(
-        super::granted_suggested(&culprit_core::engine_ids::POSTGRES, rare.sql.as_ref())
+        super::granted_suggested(&culprit_portable_roster::engine_ids::POSTGRES, rare.sql.as_ref())
             .is_some_and(|sql| sql.contains("ALTER SYSTEM SET log_lock_waits = 'on'")),
         "{:?}",
         rare.sql
@@ -3086,7 +3121,7 @@ fn mysqls_rows_examined_are_rows_and_measured_where_the_plan_reads_one_table() {
 fn slow_log(mut s: Snapshot) -> Snapshot {
     let w = s.workload.as_mut().unwrap();
     w.source = "slow query log".into();
-    w.kind = Some(culprit_core::WorkloadKind::SlowLog);
+    w.kind = Some(culprit_model::WorkloadKind::SlowLog);
     w.windowed = true;
     set(&mut s, "long_query_time", "0.100000");
     s
@@ -3124,8 +3159,13 @@ fn slow_log_shares_remain_of_logged_runs_even_with_a_current_zero_threshold() {
     assert!(!f.title.contains("of database time"));
 }
 
-fn retained_distribution(median: f64, p99: f64, samples: u64, bins: &[[f64; 3]]) -> culprit_core::RuntimeDistribution {
-    use culprit_core::{
+fn retained_distribution(
+    median: f64,
+    p99: f64,
+    samples: u64,
+    bins: &[[f64; 3]],
+) -> culprit_model::workload::RuntimeDistribution {
+    use culprit_model::workload::{
         DistributionPopulation, RuntimeDistribution, RuntimeDistributionOrigin, RuntimeDuration,
         RuntimeHistogramBucket, RuntimeQuantile,
     };
@@ -3210,7 +3250,7 @@ fn a_slow_log_tail_says_it_is_of_logged_runs_and_needs_several() {
 // engine versions, native lock totals and compile costs alone do not authorize a mutation or identify the cause.
 #[test]
 fn recorded_runtime_variation_words_preserve_populations_and_keep_causes_unresolved() {
-    use culprit_core::format::{epoch_seconds, iso_from_epoch};
+    use culprit_model::format::{epoch_seconds, iso_from_epoch};
     assert_eq!(
         crate::check_analysis::info("parameter-sensitive"),
         "Recorded query runtime differences\n\
@@ -3220,8 +3260,8 @@ fn recorded_runtime_variation_words_preserve_populations_and_keep_causes_unresol
         let findings = crate::check_analysis::run("parameter-sensitive", &s);
         let finding =
             findings.iter().find(|f| f.id.as_str() == format!("parameter-sensitive:{id}")).expect("recorded variation");
-        assert_eq!(finding.actionability, culprit_core::Actionability::Information);
-        assert_eq!(finding.confidence, culprit_core::Confidence::Medium);
+        assert_eq!(finding.actionability, culprit_model::finding::Actionability::Information);
+        assert_eq!(finding.confidence, culprit_model::finding::Confidence::Medium);
         assert!(finding.facts.runtime_variation.is_some());
         assert_eq!(finding.queries[0].id, id);
         let fix = finding.fix.as_ref().expect("bounded investigation");
@@ -3247,8 +3287,8 @@ fn recorded_runtime_variation_words_preserve_populations_and_keep_causes_unresol
         plan.compiled = Some(format!("@P1 = ({})", plan.id));
     }
     costly.tuning = Some(TuningAdvice {
-        plan_scope: culprit_core::QueryStoreScope::Local,
-        automatic_tuning: vec![culprit_core::AutomaticTuningOption {
+        plan_scope: culprit_mssql_portable::reports::tuning::QueryStoreScope::Local,
+        automatic_tuning: vec![culprit_mssql::workload_advice::AutomaticTuningOption {
             name: "FORCE_LAST_GOOD_PLAN".into(),
             desired: "ON".into(),
             actual: "ON".into(),
@@ -3357,11 +3397,11 @@ caveat: Different input sizes or distributions, statistics or schema changes, ca
 
     const ID: &str = "c7b5ac9bb4bcecfe";
     let tail = |mut s: Snapshot, runs: f64, histogram: bool| {
-        use culprit_core::{
+        use culprit_model::workload::{
             DistributionPopulation, RuntimeDistribution, RuntimeDistributionOrigin, RuntimeDuration,
             RuntimeHistogramBucket, RuntimeQuantile,
         };
-        let captured = s.workload.as_ref().unwrap().kind == Some(culprit_core::WorkloadKind::SlowLog);
+        let captured = s.workload.as_ref().unwrap().kind == Some(culprit_model::WorkloadKind::SlowLog);
         let bins = if histogram {
             vec![[0.0, 2.0, runs * 0.6], [2.0, 4.0, runs * 0.37], [500.0, 1000.0, runs * 0.03]]
         } else {
@@ -3709,7 +3749,7 @@ fn ysql_unstable_writes_describe_key_share_locks_and_cumulative_spreads() {
     q.text = "INSERT INTO public.orders (id, customer_id) VALUES ($1, $2)".into();
     let mut p = insert_plan_into("public.orders");
     crate::check_analysis::plan_fixture::edit(&mut p, |p| {
-        p.engine = culprit_core::engine_ids::YUGABYTE;
+        p.engine = culprit_portable_roster::engine_ids::YUGABYTE;
     });
     q.plan = Some(p);
     q.plans.clear();
@@ -3739,7 +3779,7 @@ fn ysql_unstable_writes_describe_key_share_locks_and_cumulative_spreads() {
 fn forced_scan(kept: f64, include: &[&str], created_at_latest: Option<&str>) -> Option<Finding> {
     let mut s = snapshot("mssql-demo.json");
     s.tuning = Some(TuningAdvice {
-        plan_scope: culprit_core::QueryStoreScope::Local,
+        plan_scope: culprit_mssql_portable::reports::tuning::QueryStoreScope::Local,
         recommendations: vec![TuningRecommendation {
             name: "PR_9".into(),
             kind: "FORCE_LAST_GOOD_PLAN".into(),
@@ -3836,22 +3876,22 @@ fn statistics_maintenance_is_not_told_to_batch_application_updates() {
 fn heavy_counter_advice_preserves_compound_updates_on_all_engines_and_windows() {
     for (engine, fixture, sql) in [
         (
-            culprit_core::engine_ids::MSSQL,
+            culprit_portable_roster::engine_ids::MSSQL,
             "mssql-demo.json",
             "UPDATE shop.counters SET n = n + 1, updated_at = SYSUTCDATETIME() OUTPUT INSERTED.n WHERE id = @id",
         ),
         (
-            culprit_core::engine_ids::POSTGRES,
+            culprit_portable_roster::engine_ids::POSTGRES,
             "postgres-demo.json",
             "UPDATE shop.counters SET n = n + 1, updated_at = now() WHERE id = $1 RETURNING n",
         ),
         (
-            culprit_core::engine_ids::MYSQL,
+            culprit_portable_roster::engine_ids::MYSQL,
             "mysql-demo.json",
             "UPDATE shop.counters SET n = LAST_INSERT_ID(n + 1), updated_at = NOW() WHERE id = ?",
         ),
         (
-            culprit_core::engine_ids::SQLITE,
+            culprit_portable_roster::engine_ids::SQLITE,
             "sqlite-demo.json",
             "UPDATE counters SET n = n + 1, updated_at = CURRENT_TIMESTAMP WHERE id = ? RETURNING n",
         ),
@@ -3929,7 +3969,8 @@ fn frequent_empty_results_do_not_establish_a_timer_or_multiple_pollers() {
 
 #[test]
 fn a_single_recovered_plan_verifies_against_the_retained_baseline() {
-    use culprit_core::{SourceState, VerifyStatus};
+    use culprit_core::VerifyStatus;
+    use culprit_model::coverage::SourceState;
     let before = {
         let snapshot = with_plans(vec![
             plan("8", 200.0, 9.0, "2026-10-11T07:44:00Z", "2026-10-11T10:44:00Z"),
@@ -3950,7 +3991,7 @@ fn a_single_recovered_plan_verifies_against_the_retained_baseline() {
             None,
             100,
             0,
-            culprit_core::EngineAccess::admitted(owner),
+            culprit_model::engine_access::EngineAccess::admitted(owner),
             culprit_core::CheckEngines::Admitted(&roster).plans(),
         )
         .unwrap()
@@ -3985,7 +4026,7 @@ fn a_single_recovered_plan_verifies_against_the_retained_baseline() {
                     Some(&before),
                     100,
                     0,
-                    culprit_core::EngineAccess::admitted(owner),
+                    culprit_model::engine_access::EngineAccess::admitted(owner),
                     culprit_core::CheckEngines::Admitted(&roster).plans(),
                 )
                 .unwrap()
@@ -4003,7 +4044,7 @@ fn a_single_recovered_plan_verifies_against_the_retained_baseline() {
                     &previous,
                     100,
                     0,
-                    culprit_core::EngineAccess::admitted(owner),
+                    culprit_model::engine_access::EngineAccess::admitted(owner),
                     culprit_core::CheckEngines::Admitted(&roster).plans(),
                 )
                 .unwrap()
@@ -4034,7 +4075,7 @@ fn a_single_recovered_plan_verifies_against_the_retained_baseline() {
                         &previous,
                         100,
                         0,
-                        culprit_core::EngineAccess::admitted(owner),
+                        culprit_model::engine_access::EngineAccess::admitted(owner),
                         culprit_core::CheckEngines::Admitted(&roster).plans(),
                     )
                     .unwrap()
@@ -4047,10 +4088,10 @@ fn a_single_recovered_plan_verifies_against_the_retained_baseline() {
             );
         };
         let mut absorbed = after.clone();
-        absorbed.refinement.push(culprit_core::RefinementDecision {
+        absorbed.refinement.push(culprit_model::refinement::RefinementDecision {
             rule: "another cause explains this observation".into(),
             finding: Some(finding.id.to_string()),
-            outcome: culprit_core::RefinementOutcome::Absorbed { into: "another-finding".into() },
+            outcome: culprit_model::refinement::RefinementOutcome::Absorbed { into: "another-finding".into() },
             queries: vec![],
             tables: vec![],
         });

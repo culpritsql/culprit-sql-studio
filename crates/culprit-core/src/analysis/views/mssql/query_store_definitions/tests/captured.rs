@@ -5,8 +5,9 @@ use super::{
 };
 use crate::analysis::views::mssql::query_store_definitions::MAX_DEFINITION_RECORDS;
 use crate::page_server_read_report::PageServerReadReport;
-use crate::reports::query_store_statement_report::{QueryStoreDefinitionNamespace, QueryStoreStatementExplanation};
 use culprit_mssql::query_store::identity::query_store_database_namespace;
+use culprit_mssql::query_store::statement_report::QueryStoreStatementExplanation;
+use culprit_mssql_portable::reports::compilation::QueryStoreDefinitionNamespace;
 
 fn captured_fixture() -> Fixture {
     let mut fixture = Fixture::new();
@@ -77,8 +78,8 @@ fn an_original_capture_supplies_its_exact_statement_without_qualifying_cross_cap
     assert_eq!(fixture.runtime, original);
     assert_eq!(report.entries[0].executions, "9007199254740993");
     assert!(report.read_complete);
-    assert!(report.limitations.contains(&crate::t!("view.page_server_reads.statement.limit.captured")));
-    assert!(!report.limitations.contains(&crate::t!("view.page_server_reads.statement.unverified")));
+    assert!(report.limitations.contains(&culprit_model::t!("view.page_server_reads.statement.limit.captured")));
+    assert!(!report.limitations.contains(&culprit_model::t!("view.page_server_reads.statement.unverified")));
     assert!(!statement.explanation.contains("compiler"));
     let compiler = fixture.compiler_report(&rows, 1, true).unwrap();
     assert_eq!(compiler.entries[0].statement.as_ref().unwrap().binding, QueryStoreStatementBinding::SourceUnverified);
@@ -211,7 +212,9 @@ fn missing_bodies_and_unavailable_payloads_keep_binding_completeness_and_native_
     assert!(partial.read_complete);
     let definitions = partial.definition_read.as_ref().unwrap();
     assert_eq!((definitions.selected_rows, definitions.observed_rows, definitions.read_complete), (1, 0, false));
-    assert!(partial.limitations.contains(&crate::t!("view.page_server_reads.statement.limit.captured_partial")));
+    assert!(
+        partial.limitations.contains(&culprit_model::t!("view.page_server_reads.statement.limit.captured_partial"))
+    );
     for reason in [PayloadUnavailable::Missing, PayloadUnavailable::Restricted, PayloadUnavailable::RedactionFailed] {
         let mut fixture = captured_fixture();
         fixture.definitions[0].sql = DefinitionPayload::Unavailable { reason };

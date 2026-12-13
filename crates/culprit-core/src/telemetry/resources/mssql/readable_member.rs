@@ -1,9 +1,7 @@
 //! Bind the owner-declared history to the live or saved collection envelope.
 use super::SourceObservation;
 use crate::telemetry::{NativeResourceReplicaRole, ResourceMeasurement};
-pub use culprit_mssql::resources::readable_history::{
-    MSSQL_READABLE_RESOURCE_HISTORY_SOURCE, MssqlReadableResourceHistory, MssqlReadableResourceLimitation,
-};
+use culprit_mssql::resources::readable_history::MssqlReadableResourceHistory;
 
 pub fn readable_resource_observation(history: MssqlReadableResourceHistory) -> SourceObservation {
     SourceObservation::engine_retained_samples(

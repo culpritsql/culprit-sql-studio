@@ -1,23 +1,27 @@
 //! Imported artifact placement is separate from native feed authority and query causality.
+
 use super::*;
-use culprit_core::{
-    ImportedEventDeadlock, ImportedNativeEvents,
-    events::{ChangeEvent, EventKind, EventSource},
-    format, message,
-    telemetry::MssqlExtendedEventKind,
+use culprit_core::{ImportedNativeEvents, events::ChangeEvent};
+use culprit_model::plan::{NativeLogLimits, digest};
+use culprit_model::{
+    events::{EventKind, EventSource},
+    i18n::MessageValue,
+    message,
 };
+use culprit_mssql_portable::plan::ImportedEventDeadlock;
+use culprit_mssql_portable::plan::MssqlExtendedEventKind;
 
 pub(super) fn decode(input: &[u8], limits: NativeLogLimits, artifact: &str) -> DecodedLog {
     match culprit_mssql_portable::plan::events::parse_xml(input, limits) {
         Ok(batch) => project_batch(batch, artifact, false),
-        Err(problem) => DecodedLog::stopped(problem, DecodedObservations::Mssql(vec![])),
+        Err(problem) => DecodedLog::stopped(problem, ImportedLogRows::Mssql(vec![])),
     }
 }
 
 pub(super) fn decode_xel(input: &[u8], limits: NativeLogLimits, artifact: &str) -> DecodedLog {
     match culprit_mssql_portable::plan::events::parse_xel(input, limits) {
         Ok(batch) => project_batch(batch, artifact, true),
-        Err(problem) => DecodedLog::stopped(problem, DecodedObservations::Mssql(vec![])),
+        Err(problem) => DecodedLog::stopped(problem, ImportedLogRows::Mssql(vec![])),
     }
 }
 
@@ -41,8 +45,8 @@ fn project_batch(
                         MssqlExtendedEventKind::Attention { .. } => message!("native_logs.mssql.attention.title"),
                         MssqlExtendedEventKind::ErrorReported { number, severity, .. } => message!(
                             "native_logs.mssql.error.title",
-                            number = number.to_string(),
-                            severity = format::count(severity as f64)
+                            number = MessageValue::Digits(number.to_string()),
+                            severity = MessageValue::Count(severity as f64)
                         ),
                         MssqlExtendedEventKind::DeadlockReport { .. } => message!("native_logs.mssql.deadlock.title"),
                     },
@@ -68,7 +72,7 @@ fn project_batch(
         })
         .collect();
     DecodedLog {
-        observations: DecodedObservations::Mssql(batch.records),
+        observations: ImportedLogRows::Mssql(batch.records),
         issues: batch.issues,
         stopped: batch.stopped,
         records_examined: batch.records_examined,
@@ -85,7 +89,7 @@ fn project_batch(
 pub(super) fn project(
     evidence: &mut culprit_core::facts::EngineFact,
     disclosure: culprit_model::AdviceDisclosure,
-) -> culprit_core::Result<()> {
+) -> culprit_model::error::Result<()> {
     use culprit_core::facts::{EngineFact, MssqlFact};
     let EngineFact::Mssql(MssqlFact::ExtendedEvents(input)) = evidence else {
         return Err(super::invalid_capture());
@@ -97,23 +101,4 @@ pub(super) fn project(
         input.redact_for_sharing();
     }
     Ok(())
-}
-
-pub(super) fn into_fact(
-    observations: Vec<culprit_core::telemetry::MssqlExtendedEventObservation>,
-    source: String,
-    observed_from: String,
-    observed_until: String,
-) -> culprit_core::facts::EngineFact {
-    use culprit_core::{
-        facts::{EngineFact, MssqlFact},
-        telemetry::MssqlExtendedEventsSnapshot,
-    };
-    EngineFact::Mssql(MssqlFact::ExtendedEvents(Box::new(MssqlExtendedEventsSnapshot {
-        source,
-        observed_from,
-        observed_until,
-        resource: None,
-        observations,
-    })))
 }

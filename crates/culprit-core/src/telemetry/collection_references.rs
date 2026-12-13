@@ -2,9 +2,10 @@
 mod memory;
 use super::{
     CollectionDescription, CompilerAdmissionReferences, DIAGNOSTICS_SOURCE, DiagnosticCheckpoint,
-    DiagnosticCheckpointPart, DiagnosticRevision, NativeDefinitionReference, SourceObservation, TelemetryRecord,
+    DiagnosticCheckpointPart, DiagnosticRevision, SourceObservation, TelemetryRecord,
 };
 use culprit_model::NativeIdentity;
+use culprit_model::runtime_measurement::NativeDefinitionReference;
 use culprit_protocol::{DefinitionCoverage, ReferenceCoverage};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -48,6 +49,16 @@ pub struct ObservationReferences {
     memory: memory::GrantReferences,
     compiler_admission: CompilerAdmissionReferences,
 }
+impl<'a> FromIterator<&'a TelemetryRecord> for ObservationReferences {
+    fn from_iter<T: IntoIterator<Item = &'a TelemetryRecord>>(rows: T) -> Self {
+        let mut references = Self::default();
+        for row in rows {
+            references.record(row);
+        }
+        references
+    }
+}
+
 impl ObservationReferences {
     pub fn accepts_page(&self, records: &[TelemetryRecord]) -> bool {
         let mut queries = RequiredDefinitions::default();

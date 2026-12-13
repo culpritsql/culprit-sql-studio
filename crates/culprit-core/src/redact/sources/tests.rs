@@ -1,8 +1,11 @@
 use super::SourceLabels;
 use crate::{
-    CollectorNote, LocalizedText, Observation, ObservationBody, RecordedSourceAcquisition, SnapshotDraft,
-    SourceOutcome, SourceState,
+    Observation, ObservationBody, RecordedSourceAcquisition, SnapshotDraft,
     redact::{redact_snapshot_in, stamp_snapshot_for_test},
+};
+use culprit_model::{
+    CollectorNote, LocalizedText,
+    coverage::{SourceOutcome, SourceState},
 };
 use culprit_model::{NativeIdentity, RedactionToken, SourceId, StampLookup};
 
@@ -21,7 +24,7 @@ fn outcome(name: &str) -> SourceOutcome {
 }
 
 fn observation(name: &str) -> Observation {
-    let source = RecordedSourceAcquisition::Unavailable { reason: crate::message!("view.cleanup.invalid") };
+    let source = RecordedSourceAcquisition::Unavailable { reason: culprit_model::message!("view.cleanup.invalid") };
     let mut observation = Observation::database(name, ObservationBody::SourceAcquisition(source))
         .with_coverage(outcome(name))
         .with_identity(NativeIdentity::new(PRIVATE).qualified(PRIVATE, PRIVATE));
@@ -83,7 +86,7 @@ fn public_coverage_keeps_source_joins_states_and_only_the_authorized_table_suffi
 
 #[test]
 fn registered_sources_and_their_coverage_spellings_remain_readable() {
-    let owner = crate::engine_ids::POSTGRES;
+    let owner = culprit_portable_roster::engine_ids::POSTGRES;
     let lookup = StampLookup::unstamped();
     let mut labels = SourceLabels::new(&owner, &lookup);
     for id in crate::source_id::ALL {
@@ -93,8 +96,8 @@ fn registered_sources_and_their_coverage_spellings_remain_readable() {
         owner.as_str(),
         crate::observation::PROVIDER_ACQUISITION,
         crate::observation::SOURCE_ACQUISITION,
-        crate::telemetry::POSTGRES_CLEANUP_SOURCE,
-        crate::telemetry::POSTGRES_TRANSACTION_METADATA_SOURCE,
+        culprit_postgres_knowledge::paged_capture::POSTGRES_CLEANUP_SOURCE,
+        culprit_postgres_knowledge::transaction_metadata::POSTGRES_TRANSACTION_METADATA_SOURCE,
         "Foreign Keys",
     ] {
         assert_eq!(labels.name(id), id);
@@ -112,7 +115,7 @@ fn two_part_relation_owners_remove_the_database_from_a_collector_note() {
         let profile = owner.spec();
         let mut labels = SourceLabels::new(profile.id, &lookup);
         let mut note = CollectorNote {
-            collector: crate::source_id::TABLES.into(),
+            collector: culprit_model::coverage::sources::TABLES.into(),
             table: Some("commerce.orders".into()),
             message: LocalizedText::raw(PRIVATE),
         };
@@ -120,13 +123,14 @@ fn two_part_relation_owners_remove_the_database_from_a_collector_note() {
         let expected =
             if profile.grammar().two_part_relation_leads_with_database { "….orders" } else { "commerce.orders" };
         assert_eq!(note.table.as_deref(), Some(expected), "{}", profile.id);
-        assert_eq!(note.collector, crate::source_id::TABLES);
+        assert_eq!(note.collector, culprit_model::coverage::sources::TABLES);
     }
 }
 
 #[test]
 fn shared_envelopes_keep_valid_sample_coordinates_without_accepting_arbitrary_slot_metadata() {
-    use crate::operations::{IndexUsageScope, SequenceCapacity};
+    use crate::operations::IndexUsageScope;
+    use culprit_model::resources::SequenceCapacity;
     let mut slot = observation(PRIVATE);
     slot.body = ObservationBody::IndexUsageScope(IndexUsageScope::AllReadMembers);
     let mut sample = observation(PRIVATE);
@@ -145,7 +149,7 @@ fn shared_envelopes_keep_valid_sample_coordinates_without_accepting_arbitrary_sl
     assert!(!slot.is_valid_sample());
     assert!(!invalid.is_valid_sample());
     assert!(sample.is_valid_sample());
-    let owner = crate::engine_ids::POSTGRES;
+    let owner = culprit_portable_roster::engine_ids::POSTGRES;
     let lookup = StampLookup::unstamped();
     let mut labels = SourceLabels::new(&owner, &lookup);
     for row in [&mut slot, &mut sample, &mut invalid] {
@@ -157,4 +161,43 @@ fn shared_envelopes_keep_valid_sample_coordinates_without_accepting_arbitrary_sl
     assert!(sample.is_valid_sample());
     assert!(!invalid.is_valid_sample());
     assert_eq!(sample.source, invalid.source);
+}
+
+#[test]
+fn public_native_gaps_replay_only_for_the_admitted_source_owner_and_argument_free_reason() {
+    use culprit_model::i18n::{Message, MessageValue};
+    let owner = culprit_portable_roster::engine_ids::MYSQL;
+    let other = culprit_portable_roster::engine_ids::POSTGRES;
+    let lookup = StampLookup::unstamped();
+    let mut labels = SourceLabels::new(&owner, &lookup);
+    let source = culprit_mysql_knowledge::jobs::SOURCE;
+    let reason = culprit_model::message!("view.mysql_events.sharing_withheld");
+    let mut read = outcome(source);
+    read.state = SourceState::Unavailable;
+    let mut forged = serde_json::to_value(LocalizedText::new(reason.clone())).unwrap();
+    forged["text"] = PRIVATE.into();
+    read.reason = Some(serde_json::from_value(forged).unwrap());
+    labels.outcome(&mut read);
+    assert_eq!(read.source, source);
+    assert_eq!(read.reason_text(), Some(reason.render().as_str()));
+    let mut replayed = read.clone();
+    SourceLabels::new(&owner, &StampLookup::shared()).outcome(&mut replayed);
+    assert_eq!(replayed, read);
+
+    let omitted = culprit_model::message!("core.redact.collection_omitted");
+    let mut foreign = read.clone();
+    SourceLabels::new(&other, &lookup).outcome(&mut foreign);
+    assert_eq!(foreign.reason_text(), Some(omitted.render().as_str()));
+    let mut wrong_source = read.clone();
+    wrong_source.source = culprit_model::SourceId::parse(culprit_model::coverage::sources::TABLES).unwrap();
+    labels.outcome(&mut wrong_source);
+    assert_eq!(wrong_source.reason_text(), Some(omitted.render().as_str()));
+
+    let mut injected = reason;
+    let Message::Catalog { arguments, .. } = &mut injected else { unreachable!() };
+    arguments.insert("source".into(), MessageValue::Text(PRIVATE.into()));
+    read.reason = Some(LocalizedText::new(injected));
+    labels.outcome(&mut read);
+    assert!(!serde_json::to_string(&read).unwrap().contains(PRIVATE));
+    assert_eq!(read.reason_text(), Some(omitted.render().as_str()));
 }

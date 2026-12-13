@@ -1,6 +1,6 @@
-use super::StatementRuntimeDistribution;
-use crate::RuntimeDistribution;
-use crate::{RuntimeDistributionOrigin, RuntimeDuration, RuntimeHistogramBucket};
+use culprit_model::workload::RuntimeDistribution;
+use culprit_model::workload::StatementRuntimeDistribution;
+use culprit_model::workload::{RuntimeDistributionOrigin, RuntimeDuration, RuntimeHistogramBucket};
 use culprit_model::{MeasurementScope, NativeIdentity, ResetMarker};
 
 fn sample() -> StatementRuntimeDistribution {
@@ -81,8 +81,9 @@ fn invalid_clocks_identities_and_populations_cannot_authorize_export() {
             "identity" => point.identity.id.clear(),
             "reset" => point.reset = ResetMarker::At("unknown".into()),
             "population" => {
-                point.distribution.population =
-                    crate::DistributionPopulation::NativeCounters { sample_count: Some(culprit_model::Counter::new(1)) }
+                point.distribution.population = culprit_model::workload::DistributionPopulation::NativeCounters {
+                    sample_count: Some(culprit_model::Counter::new(1)),
+                }
             }
             "bounds" => {
                 point.distribution.histogram[0].upper =

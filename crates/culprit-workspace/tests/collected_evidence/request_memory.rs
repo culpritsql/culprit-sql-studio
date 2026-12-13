@@ -1,13 +1,22 @@
 use super::fixture::Fixture;
-use culprit_core::engine_ids;
-use culprit_core::evidence::test_support::focused_request_memory_evidence_with_peers;
-use culprit_core::evidence::test_support::maintenance_memory_evidence_cases;
-use culprit_core::evidence::test_support::request_memory_evidence;
-use culprit_core::evidence::test_support::request_memory_evidence_cases;
-use culprit_core::evidence::test_support::reservation_demand_evidence_cases;
-use culprit_core::{SnapshotDraft as Snapshot, SourceOutcome, SourceState, telemetry::*};
+use crate::capture_fixtures::investigations::memory::focused_request_memory_evidence_with_peers;
+use crate::capture_fixtures::observations::request_memory_evidence;
+use crate::capture_fixtures::request_memory::maintenance_memory_evidence_cases;
+use crate::capture_fixtures::request_memory::request_memory_evidence_cases;
+use crate::capture_fixtures::request_memory::reservation_demand_evidence_cases;
+use culprit_core::{SnapshotDraft as Snapshot, telemetry::*};
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_evidence::analytical::evidence::EvidenceGapReason;
+use culprit_model::coverage::{SourceOutcome, SourceState};
+use culprit_model::{
+    error_detail::DeliveryProblem,
+    identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
+    plan::{DefinitionPayload, PayloadUnavailable},
+};
+use culprit_mssql::request_work::memory::ExecutionGrantState;
+use culprit_mssql_portable::reports::admission::GrantStatementRelationship;
+use culprit_portable_roster::engine_ids;
+use culprit_protocol::{CollectionTarget, SourcePartition, TelemetryStream};
 use culprit_workspace::collected_resources;
 
 fn observations(rows: &[TelemetryRecord]) -> Vec<&ExecutionGrantObservation> {
@@ -51,17 +60,23 @@ async fn authenticated_workload_group_tempdb_replays_shared_history_without_a_qu
     assert_eq!(result.report, expected);
     assert_eq!(result.report.entries.len(), 2);
     for entry in &result.report.entries {
-        assert!(entry.explanation.contains(&culprit_core::t!("view.request_memory.tempdb.current", value = "0")));
+        assert!(entry.explanation.contains(&culprit_model::t!("view.request_memory.tempdb.current", value = "0")));
         assert!(
             entry
                 .explanation
-                .contains(&culprit_core::t!("view.request_memory.tempdb.peak", value = "9007199254740993"))
+                .contains(&culprit_model::t!("view.request_memory.tempdb.peak", value = "9007199254740993"))
         );
-        assert!(entry.explanation.contains(&culprit_core::t!("view.request_memory.tempdb.violations", count = "3")));
-        assert!(!entry.explanation.contains(&culprit_core::t!("view.request_memory.tempdb.violations", count = "6")));
+        assert!(entry.explanation.contains(&culprit_model::t!("view.request_memory.tempdb.violations", count = "3")));
+        assert!(!entry.explanation.contains(&culprit_model::t!("view.request_memory.tempdb.violations", count = "6")));
         assert!(entry.qualified_request.is_some());
     }
-    assert!(result.report.limitations.contains(&culprit_core::t!("view.request_memory.tempdb.limit")));
+    assert!(
+        result
+            .report
+            .limitations
+            .iter()
+            .any(|text| text.as_str() == culprit_model::t!("view.request_memory.tempdb.limit"))
+    );
     for record in &rows {
         let exported = ExportedRecord::new(&source, capture.capture(), record.clone()).unwrap();
         assert!(result.context.records.iter().any(|row| row.row == exported));
@@ -88,7 +103,7 @@ fn scan(source: &CollectionDescription, rows: &[TelemetryRecord]) -> Snapshot {
     let coverage = &native.sources[0];
     scan.sources.retain(|source| source.source.as_str() != coverage.source);
     scan.sources.push(SourceOutcome {
-        source: culprit_core::coverage::SourceId::parse(&coverage.source).expect("a valid source identifier"),
+        source: culprit_model::SourceId::parse(&coverage.source).expect("a valid source identifier"),
         state: coverage.state,
         reason: None,
     });
@@ -187,13 +202,13 @@ async fn authenticated_admission_condition_keeps_original_shared_counters_and_ac
     let result = collected_resources::request_memory_in(&capture, &culprit_portable_roster::builtin_roster()).unwrap();
     let entry =
         result.report.entries.iter().find(|entry| entry.observation_identity == original_waiter.identity).unwrap();
-    assert!(entry.explanation.contains(&culprit_core::t!(
+    assert!(entry.explanation.contains(&culprit_model::t!(
         "view.request_memory.resource.below_required",
         available = "-64",
         required = "64",
         requested = "1024"
     )));
-    assert!(entry.explanation.contains(&culprit_core::t!("view.request_memory.resource.limit")));
+    assert!(entry.explanation.contains(&culprit_model::t!("view.request_memory.resource.limit")));
     assert!(entry.mechanism.is_none());
     let original = result
         .context
@@ -225,7 +240,13 @@ async fn authenticated_admission_condition_keeps_original_shared_counters_and_ac
         .cloned()
         .unwrap()
     );
-    assert!(result.report.limitations.contains(&culprit_core::t!("view.request_memory.limit.population")));
+    assert!(
+        result
+            .report
+            .limitations
+            .iter()
+            .any(|text| text.as_str() == culprit_model::t!("view.request_memory.limit.population"))
+    );
 }
 
 #[tokio::test]
@@ -246,7 +267,7 @@ async fn a_missing_focused_subject_or_peer_remains_partial_without_completing_th
         assert_eq!(result.report.source_state, Some(SourceState::Partial));
         assert_eq!(
             result.report.source_reason.as_deref(),
-            Some(culprit_core::t!("engine.collected_resources.incomplete_read").as_str())
+            Some(culprit_model::t!("engine.collected_resources.incomplete_read").as_str())
         );
         assert_eq!(result.context.records.len(), 3);
         assert_eq!(result.report.entries.len(), 3);
@@ -290,7 +311,13 @@ async fn a_missing_focused_subject_or_peer_remains_partial_without_completing_th
             3,
             "the view references only the readable subset"
         );
-        assert!(result.report.limitations.contains(&culprit_core::t!("view.request_memory.limit.population")));
+        assert!(
+            result
+                .report
+                .limitations
+                .iter()
+                .any(|text| text.as_str() == culprit_model::t!("view.request_memory.limit.population"))
+        );
         assert_eq!(capture.metrics().recovery_objects, 0);
         assert_eq!(fixture.recovery_object_reads(), recovery_before);
     }
@@ -371,7 +398,7 @@ async fn restricted_and_recovery_only_statements_do_not_invent_an_allocator_or_b
                 } else {
                     "view.request_memory.request.unqualified"
                 };
-                assert!(entry.explanation.contains(&culprit_core::i18n::t(message, &[])));
+                assert!(entry.explanation.contains(&culprit_model::i18n::t(message, &[])));
                 let TelemetryRecord::Operational(culprit_core::Observation {
                     body:
                         culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
@@ -423,7 +450,7 @@ async fn wrong_scope_database_dataset_and_observation_bounds_cannot_acquire_requ
             }
             "dataset" => native(&mut source).dataset = SnapshotDataset::Operational,
             "database" => grant.request.as_mut().unwrap().database = Some("another-db".into()),
-            "scope" => grant.scope = Some(culprit_core::MeasurementScope::Server),
+            "scope" => grant.scope = Some(culprit_model::MeasurementScope::Server),
             "outside-observation" => grant.observed_at = "2020-01-01T12:00:02Z".into(),
             "wrong-family" => {}
             "mixed-points" => grant.observed_at = "2020-01-01T12:00:00.500Z".into(),
@@ -440,7 +467,7 @@ async fn wrong_scope_database_dataset_and_observation_bounds_cannot_acquire_requ
         } else {
             DeliveryProblem::Integrity
         };
-        assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(problem)), "{shape}");
+        assert_eq!(error.detail, Some(culprit_model::error::ErrorDetail::Delivery(problem)), "{shape}");
     }
 }
 
@@ -463,7 +490,13 @@ async fn native_local_request_times_remain_independent_from_authenticated_utc_ob
     let capture = fixture.read_families(&[EvidenceFamily::OperationalSamples]).await;
     let result = collected_resources::request_memory_in(&capture, &culprit_portable_roster::builtin_roster()).unwrap();
     assert_eq!(result.report.entries.len(), 1);
-    assert!(result.report.limitations.contains(&culprit_core::t!("view.request_memory.limit.clock")));
+    assert!(
+        result
+            .report
+            .limitations
+            .iter()
+            .any(|text| text.as_str() == culprit_model::t!("view.request_memory.limit.clock"))
+    );
     assert_eq!(
         result.context.records[0].row,
         ExportedRecord::new(capture.source(), capture.capture(), rows[0].clone()).unwrap()
@@ -497,20 +530,36 @@ async fn authenticated_reservation_sizes_replay_the_original_waiter_without_glob
         let waiter = observations(&rows).into_iter().find(|row| row.state == ExecutionGrantState::Waiting).unwrap();
         let entry = result.report.entries.iter().find(|entry| entry.observation_identity == waiter.identity).unwrap();
         let investigation = if index == 0 {
-            culprit_core::t!("view.request_memory.demand.larger_investigation")
+            culprit_model::t!("view.request_memory.demand.larger_investigation")
         } else {
-            culprit_core::t!("view.request_memory.demand.several_investigation")
+            culprit_model::t!("view.request_memory.demand.several_investigation")
         };
         assert!(entry.investigation.starts_with(&investigation));
         assert_eq!(entry.qualified_request.as_ref(), waiter.request.as_ref().map(|request| &request.key));
-        assert_eq!(entry.verify, culprit_core::t!("view.request_memory.resource.verify"));
-        assert!(result.report.limitations.contains(&culprit_core::t!("view.request_memory.demand.limit")));
-        assert!(result.report.limitations.contains(&culprit_core::t!("view.request_memory.limit.population")));
+        assert_eq!(entry.verify, culprit_model::t!("view.request_memory.resource.verify"));
+        assert!(
+            result
+                .report
+                .limitations
+                .iter()
+                .any(|text| text.as_str() == culprit_model::t!("view.request_memory.demand.limit"))
+        );
+        assert!(
+            result
+                .report
+                .limitations
+                .iter()
+                .any(|text| text.as_str() == culprit_model::t!("view.request_memory.limit.population"))
+        );
         assert_eq!(entry.mechanism, None);
         if index == 2 {
             assert_eq!(result.report.source_state, Some(SourceState::Partial));
             assert!(
-                result.report.limitations.contains(&culprit_core::t!("view.memory_participants.limit.source_partial"))
+                result
+                    .report
+                    .limitations
+                    .iter()
+                    .any(|text| text.as_str() == culprit_model::t!("view.memory_participants.limit.source_partial"))
             );
         }
         for row in &rows {
@@ -549,19 +598,23 @@ async fn authenticated_memory_rebuild_roles_keep_the_original_request_and_reserv
         let waiter = native.iter().find(|row| row.state == ExecutionGrantState::Waiting).unwrap();
         let entry = result.report.entries.iter().find(|entry| entry.observation_identity == waiter.identity).unwrap();
         let expected = if index == 1 {
-            culprit_core::t!("view.request_memory.maintenance.waiting")
+            culprit_model::t!("view.request_memory.maintenance.waiting")
         } else {
-            culprit_core::t!("view.request_memory.maintenance.same_resource")
+            culprit_model::t!("view.request_memory.maintenance.same_resource")
         };
         assert!(entry.explanation.contains(&expected));
         assert_eq!(entry.qualified_request.as_ref(), waiter.request.as_ref().map(|request| &request.key));
-        assert!(entry.investigation.ends_with(&culprit_core::t!("view.request_memory.maintenance.investigate")));
-        assert!(entry.verify.ends_with(&culprit_core::t!("view.request_memory.maintenance.verify")));
+        assert!(entry.investigation.ends_with(&culprit_model::t!("view.request_memory.maintenance.investigate")));
+        assert!(entry.verify.ends_with(&culprit_model::t!("view.request_memory.maintenance.verify")));
         assert_eq!(entry.mechanism, None);
         if index == 2 {
             assert_eq!(result.report.source_state, Some(SourceState::Partial));
             assert!(
-                result.report.limitations.contains(&culprit_core::t!("view.memory_participants.limit.source_partial"))
+                result
+                    .report
+                    .limitations
+                    .iter()
+                    .any(|text| text.as_str() == culprit_model::t!("view.memory_participants.limit.source_partial"))
             );
         }
         for row in &rows {

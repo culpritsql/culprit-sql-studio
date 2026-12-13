@@ -1,6 +1,21 @@
 //! Composed SQL Server task-space snapshot and temporary-space-contributors tests driven through the installed binding.
+
+use culprit_mssql_portable::capture::{MssqlDataset, MssqlQuestion};
+
 use super::*;
 use culprit_core::facts::{EngineFact, MssqlFact};
+use culprit_model::{
+    CaptureIdentity, CaptureRevision,
+    coverage::SourceState,
+    error::ErrorCode,
+    error_detail::CollectionStop,
+    identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
+    plan::digest,
+};
+use culprit_portable_roster::engine_ids;
+use culprit_protocol::{
+    CollectionBudget, CollectionSubject, DiagnosticEvidenceRef, SourcePartition, SourceShutdown, TelemetryStream,
+};
 
 const MAX_BOXED_QUERIES: u32 = 13;
 const MAX_AZURE_QUERIES: u32 = 8;
@@ -436,7 +451,7 @@ async fn wrong_or_focused_selections_and_expanded_subjects_do_not_enter_the_task
     focused.selection =
         CollectionSelection::focused_request_snapshot(SnapshotDataset::Mssql(MssqlDataset::TaskSpace), Box::new(focus));
     let (driver, _) = scripted::provider("fixture.invalid", 1433, Some(1), vec![]).unwrap();
-    assert!(MssqlBinding(driver).telemetry_source(&focused).is_err());
+    assert!(MssqlBinding(driver).telemetry_source(culprit_core::TelemetryRequest::Ordinary(&focused)).is_err());
 
     let mut shared = request();
     shared.subject = CollectionSubject::Shared {
@@ -448,7 +463,7 @@ async fn wrong_or_focused_selections_and_expanded_subjects_do_not_enter_the_task
         },
     };
     let (driver, _) = scripted::provider("fixture.invalid", 1433, Some(1), vec![]).unwrap();
-    assert!(MssqlBinding(driver).telemetry_source(&shared).is_err());
+    assert!(MssqlBinding(driver).telemetry_source(culprit_core::TelemetryRequest::Ordinary(&shared)).is_err());
 
     let selector =
         RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Mssql(MssqlDataset::TaskSpace)));

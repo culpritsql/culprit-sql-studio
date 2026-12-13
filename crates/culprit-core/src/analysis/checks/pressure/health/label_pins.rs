@@ -1,19 +1,20 @@
 use super::grade_on_evidence;
-use crate::{Pressure, Signal, SignalStatus, SignalUnit};
+use crate::Pressure;
+use culprit_model::resources::{Signal, SignalStatus, SignalUnit};
 use culprit_model::{MeasurementScope, SignalScope};
 
 #[test]
 fn scoped_pressure_labels_keep_sampled_native_labels_and_qualified_source_labels() {
-    crate::i18n::scope("en", || {
+    culprit_model::i18n::scope("en", || {
         for (engine, key, sampled, historical) in [
             (
-                crate::engine_ids::MSSQL,
+                culprit_portable_roster::engine_ids::MSSQL,
                 "compiles-per-batch",
                 "Plans compiled (whole instance)",
                 "Plans compiled (whole server)",
             ),
             (
-                crate::engine_ids::MYSQL,
+                culprit_portable_roster::engine_ids::MYSQL,
                 "row-lock-waits",
                 "Row-lock waits during sample (whole server)",
                 "Original counter (whole server)",

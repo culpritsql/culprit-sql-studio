@@ -1,6 +1,11 @@
 use super::*;
-use culprit_core::evidence::test_support::PoolWaitCounterCase;
-use culprit_core::evidence::test_support::pool_wait_counter_evidence;
+use crate::capture_fixtures::wait_counters::PoolWaitCounterCase;
+use crate::capture_fixtures::wait_counters::pool_wait_counter_evidence;
+use culprit_model::coverage::StateSourceCoverage;
+use culprit_mssql::resources::pool::{
+    MSSQL_POOL_OPERATIONAL_SOURCE, MSSQL_POOL_OPERATIONAL_SOURCES, MssqlPoolNativeAuthority, MssqlPoolNativeMember,
+    MssqlPoolNativeScope,
+};
 #[test]
 fn public_pool_coverage_keeps_dataset_and_gaps_without_minting_native_member_or_process_authority() {
     let (mut source, _) = pool_wait_counter_evidence(PoolWaitCounterCase::GeneralPurpose);

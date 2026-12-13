@@ -1,12 +1,12 @@
-use super::{
-    ClickHouseObservation, CollectionDescription, CollectionStop, EngineFact, SnapshotDataset, TelemetryRecord,
-};
-use crate::Result;
+use super::{CollectionDescription, EngineFact, SnapshotDataset, TelemetryRecord};
+use culprit_clickhouse_knowledge::evidence::ClickHouseObservation;
 use culprit_clickhouse_knowledge::reads::{self, NativeRow, Operational, QualifiedOperationalPoint, ReadScope};
 use culprit_model::SourceId;
+use culprit_model::error::Result;
+use culprit_model::error_detail::CollectionStop;
 use culprit_protocol::{CapturedRead, CollectionDescriptionFields};
 
-fn invalid() -> crate::Error {
+fn invalid() -> culprit_model::error::Error {
     CollectionStop::InvalidPage.error()
 }
 
@@ -32,7 +32,7 @@ pub(crate) fn check_record(source: &CollectionDescription, record: &TelemetryRec
 
 fn observation(row: &crate::Observation) -> Result<&ClickHouseObservation> {
     let crate::ObservationBody::Engine(crate::facts::EngineFact::Clickhouse(
-        crate::facts::ClickhouseFact::Observation(point),
+        culprit_clickhouse_knowledge::evidence::ClickhouseFact::Observation(point),
     )) = &row.body
     else {
         return Err(invalid());
@@ -57,7 +57,7 @@ pub(crate) fn point_fits(point: &ClickHouseObservation, source: &CollectionDescr
 pub fn check_capture(
     source: &CollectionDescription,
     records: &[TelemetryRecord],
-    roster: &crate::Roster,
+    roster: &culprit_model::Roster,
 ) -> Result<()> {
     checked_rows(source, operational_rows(records)?, true, roster).map(drop)
 }
@@ -80,7 +80,7 @@ pub(crate) fn checked_rows<'a>(
     source: &CollectionDescription,
     observations: impl IntoIterator<Item = &'a crate::Observation>,
     read_complete: bool,
-    roster: &crate::Roster,
+    roster: &culprit_model::Roster,
 ) -> Result<Vec<ClickHouseObservation>> {
     let read = capture_read(source, observations, read_complete)?;
     reads::check_operational(&read, &read.description.target, &read.description.partition, roster)?;

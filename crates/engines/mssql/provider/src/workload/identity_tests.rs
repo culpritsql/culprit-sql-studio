@@ -45,7 +45,7 @@ async fn already_read_complete_native_definition_supplies_private_compilation_po
 }
 
 pub(super) fn options() -> SnapshotOptions {
-    SnapshotOptions { window_minutes: 60, plans: 1, ..Default::default() }
+    SnapshotOptions { plans: 1, ..Default::default() }.with_window_minutes(60).unwrap()
 }
 
 fn unavailable_waits_window() -> Rec {
@@ -134,9 +134,12 @@ async fn query_store_records_incomplete_statement_buckets_with_the_available_tot
     replies[totals_read] = Ok(vec![total]);
     replies.insert(totals_read + 1, Ok(vec![query]));
     let mut reader = Reader::new(FakeRead::new(replies));
-    let result = from_query_store(&mut reader, &SnapshotOptions { window_minutes: 60, plans: 0, ..Default::default() })
-        .await
-        .unwrap();
+    let result = from_query_store(
+        &mut reader,
+        &SnapshotOptions { plans: 0, ..Default::default() }.with_window_minutes(60).unwrap(),
+    )
+    .await
+    .unwrap();
     let notes = result.coverage.finish().2;
     let reason = culprit_model::message!("provider.mssql.query_store.timeline_incomplete");
     assert!(

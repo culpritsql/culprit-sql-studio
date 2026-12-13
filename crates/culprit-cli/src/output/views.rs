@@ -1,7 +1,9 @@
+use culprit_core::LiveState;
 use culprit_core::analysis::plan_presentation::PlanInput;
-use culprit_core::{LiveState, PlanNode, ResultSet, Severity, format, t};
 use culprit_model::disclosure::{SqlDisclosure, project_insights, publish_plan};
+use culprit_model::{Severity, format, interactive::ResultSet, plan::PlanNode, t};
 use culprit_plans::view::{StepShare, hottest_step_in};
+use culprit_workspace::presentation::mask::IdentityMasker;
 use serde_json::{Value, json};
 
 use super::{BLUE, BOLD, DIM, Format, GREEN, Out, RED, YELLOW, bar, kb, plan_kind};
@@ -9,8 +11,8 @@ use std::fmt::Write as _;
 
 fn plan_json(
     view: culprit_core::engines::PlanView<'_>,
-    found: &culprit_core::PlanInsights,
-) -> culprit_core::Result<Value> {
+    found: &culprit_model::plan::PlanInsights,
+) -> culprit_model::error::Result<Value> {
     let presentation = SqlDisclosure::redacted(view.policy()).advice_presentation();
     let mut value = culprit_model::present_json_value(view.wire(), presentation)?;
     value["raw"] = Value::Null;
@@ -21,8 +23,12 @@ fn plan_json(
     Ok(value)
 }
 
-pub(super) fn query_progress_json(progress: &culprit_core::QueryProgress, again: bool) -> culprit_core::Result<Value> {
-    let projected = super::disclosure::query_progress(progress)?;
+pub(super) fn query_progress_json(
+    progress: &culprit_core::QueryProgress,
+    again: bool,
+    masker: &IdentityMasker<'_>,
+) -> culprit_model::error::Result<Value> {
+    let projected = super::disclosure::query_progress(progress, masker)?;
     let mut value = json!(projected);
     if again {
         value["plan"] = Value::Null;
@@ -30,8 +36,11 @@ pub(super) fn query_progress_json(progress: &culprit_core::QueryProgress, again:
     Ok(value)
 }
 
-pub(super) fn index_advice_json(a: &culprit_core::IndexAdvice) -> culprit_core::Result<Value> {
-    let projected = super::disclosure::index_advice(a)?;
+pub(super) fn index_advice_json(
+    a: &culprit_core::IndexAdvice,
+    report: &culprit_core::Report,
+) -> culprit_model::error::Result<Value> {
+    let projected = super::disclosure::index_advice(a, report)?;
     culprit_model::present_json_for_owners(
         &projected,
         &culprit_portable_roster::builtin_roster(),
@@ -40,21 +49,21 @@ pub(super) fn index_advice_json(a: &culprit_core::IndexAdvice) -> culprit_core::
 }
 
 impl Out {
-    pub fn plan_in(&self, view: culprit_core::engines::PlanView<'_>) -> culprit_core::Result<()> {
+    pub fn plan_in(&self, view: culprit_core::engines::PlanView<'_>) -> culprit_model::error::Result<()> {
         let found = culprit_core::analysis::plan_presentation::insight_set_in(view)?;
         self.render_plan(view, found.insights(), |insight| found.stated_share(insight))
     }
 
-    pub fn prepared_plan(&self, plan: &culprit_workspace::PreparedPlan) -> culprit_core::Result<()> {
+    pub fn prepared_plan(&self, plan: &culprit_workspace::PreparedPlan) -> culprit_model::error::Result<()> {
         self.render_plan(plan.view(), plan.insights(), |insight| plan.stated_share(insight))
     }
 
     fn render_plan(
         &self,
         view: culprit_core::engines::PlanView<'_>,
-        source: &culprit_core::PlanInsights,
-        stated_share: impl Fn(&culprit_core::PlanInsight) -> Option<f64>,
-    ) -> culprit_core::Result<()> {
+        source: &culprit_model::plan::PlanInsights,
+        stated_share: impl Fn(&culprit_model::plan::PlanInsight) -> Option<f64>,
+    ) -> culprit_model::error::Result<()> {
         let policy = SqlDisclosure::redacted(view.policy());
         let published = publish_plan(view.wire(), policy)?;
         let view = culprit_core::engines::PlanView::open(&published, view.policy())?;
@@ -69,10 +78,10 @@ impl Out {
         let input = PlanInput::from_view(view);
         let plan = view.wire();
         let summary = culprit_core::actual::actual_summary_in(view);
-        let own = culprit_core::self_times(plan);
+        let own = culprit_model::plan::actual::self_times(plan);
         match (&summary, &own) {
             (Some(s), Some(_)) => {
-                let mut parts = vec![plan_kind(culprit_core::PlanKind::Actual)];
+                let mut parts = vec![plan_kind(culprit_model::plan::PlanKind::Actual)];
                 if let Some(ms) = s.elapsed_ms {
                     parts.push(t!("cli.plan.elapsed", duration = format::duration(ms)));
                 }
@@ -166,10 +175,10 @@ impl Out {
     /// Insights under the tree: what's wrong, how to fix it, how to check, most important first.
     fn plan_insights_text(
         &self,
-        found: &culprit_core::PlanInsights,
+        found: &culprit_model::plan::PlanInsights,
         policy: SqlDisclosure,
         stated_share: impl Fn(usize) -> Option<f64>,
-    ) -> culprit_core::Result<String> {
+    ) -> culprit_model::error::Result<String> {
         let mut text = String::from("\n");
         if found.items.is_empty() {
             let _ = writeln!(text, "{}", self.paint(BOLD, &t!("cli.plan.no_problems")));
@@ -215,7 +224,7 @@ impl Out {
     pub(crate) fn prepared_insight_output(
         &self,
         plan: &culprit_workspace::PreparedPlan,
-    ) -> culprit_core::Result<(Value, String)> {
+    ) -> culprit_model::error::Result<(Value, String)> {
         let policy = SqlDisclosure::redacted(plan.view().policy());
         Ok((
             plan_json(plan.view(), plan.insights())?,
@@ -283,14 +292,21 @@ impl Out {
     }
 
     /// A running statement. With `again`, a refresh under `--watch` (text mode reprints compactly).
-    pub fn query_progress(&self, progress: &culprit_core::QueryProgress, again: bool) {
+    pub fn query_progress(
+        &self,
+        progress: &culprit_core::QueryProgress,
+        again: bool,
+        publication_masker: impl FnOnce() -> culprit_model::Result<IdentityMasker<'static>>,
+    ) -> culprit_model::Result<()> {
         if self.format == Format::Json {
-            let value = match query_progress_json(progress, again) {
-                Ok(value) => value,
-                Err(error) => return self.error(&error),
-            };
-            return self.json(&value);
+            self.json(&query_progress_json(progress, again, &publication_masker()?)?);
+        } else {
+            self.progress_text(progress);
         }
+        Ok(())
+    }
+
+    fn progress_text(&self, progress: &culprit_core::QueryProgress) {
         if progress.running != Some(true) {
             let message = if progress.running == Some(false) {
                 t!("cli.progress.idle", session = &progress.session)
@@ -337,7 +353,7 @@ impl Out {
             }
             return;
         };
-        let by_id: std::collections::HashMap<u32, &culprit_core::NodeProgress> =
+        let by_id: std::collections::HashMap<u32, &culprit_model::actual::NodeProgress> =
             progress.nodes.iter().map(|n| (n.node_id, n)).collect();
         if let Some(hot) = progress.hot_node.and_then(|id| plan.nodes().into_iter().find(|n| n.id == id)) {
             let label = format!("{}{}", hot.op, hot.object.as_deref().map(|o| format!(" {o}")).unwrap_or_default());
@@ -347,15 +363,17 @@ impl Out {
             out: &Out,
             node: &PlanNode,
             depth: usize,
-            by_id: &std::collections::HashMap<u32, &culprit_core::NodeProgress>,
+            by_id: &std::collections::HashMap<u32, &culprit_model::actual::NodeProgress>,
         ) {
             let label = format!("{}{}", node.op, node.object.as_deref().map(|o| format!(" {o}")).unwrap_or_default());
             let line = match by_id.get(&node.id) {
                 Some(p) => {
                     let state = match p.state {
-                        culprit_core::NodeState::Pending => out.paint(DIM, &t!("cli.progress.state.waiting")),
-                        culprit_core::NodeState::Running => out.paint(GREEN, &t!("cli.progress.state.running")),
-                        culprit_core::NodeState::Done => out.paint(DIM, &t!("cli.progress.state.done")),
+                        culprit_model::actual::NodeState::Pending => out.paint(DIM, &t!("cli.progress.state.waiting")),
+                        culprit_model::actual::NodeState::Running => {
+                            out.paint(GREEN, &t!("cli.progress.state.running"))
+                        }
+                        culprit_model::actual::NodeState::Done => out.paint(DIM, &t!("cli.progress.state.done")),
                     };
                     let fraction = p.fraction().unwrap_or(0.0);
                     let over = if let Some((rows, estimate)) =
@@ -530,15 +548,19 @@ impl Out {
         println!("{}", query.sql.trim());
     }
 
-    pub fn index_advice(&self, a: &culprit_core::IndexAdvice) -> culprit_core::Result<()> {
+    pub fn index_advice(
+        &self,
+        a: &culprit_core::IndexAdvice,
+        report: &culprit_core::Report,
+    ) -> culprit_model::error::Result<()> {
         if self.format == Format::Json {
-            self.json(&index_advice_json(a)?);
+            self.json(&index_advice_json(a, report)?);
             return Ok(());
         }
-        let a = &super::disclosure::index_advice(a)?;
+        let a = &super::disclosure::index_advice(a, report)?;
         let roster = culprit_portable_roster::builtin_roster();
         let owner =
-            a.engine.as_ref().ok_or_else(|| culprit_core::telemetry::DeliveryProblem::InvalidContract.error())?;
+            a.engine.as_ref().ok_or_else(|| culprit_model::error_detail::DeliveryProblem::InvalidContract.error())?;
         let policy = SqlDisclosure::redacted(roster.require(owner)?);
         let indent =
             |text: &str, prefix: &str| text.lines().map(|l| format!("{prefix}{l}")).collect::<Vec<_>>().join("\n");
@@ -653,7 +675,7 @@ mod tests {
             InsightDraft::new(PlanRuleId::from_static("missing-index"), InsightArea::Index, 0.5, vec![plan.root.id]);
         item.fix_sql = owner.index_advice(&["CANARY_CATALOG", "shop", "orders"], &["customer_id".into()], &[], None);
         let mut found = PlanInsights { items: vec![item.finish(&plan, &owner)], ..Default::default() };
-        let wire = culprit_core::Plan::new(plan).unwrap();
+        let wire = culprit_portable_roster::BuiltinPlan::new(plan).unwrap();
         let published = publish_plan(&wire, policy).unwrap();
         project_insights(&mut found, policy).unwrap();
         let view = culprit_core::engines::PlanView::open(&published, owner).unwrap();

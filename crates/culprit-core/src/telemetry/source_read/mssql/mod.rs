@@ -1,7 +1,6 @@
 use super::TelemetryRecord;
-use crate::telemetry::MssqlCleanupTransaction;
 use culprit_model::NativeQueryIdentity;
-pub use culprit_mssql::source_read::{MssqlQuestion, SharedResourceReadScope};
+use culprit_mssql::operations::transactions::MssqlCleanupTransaction;
 
 mod execution_profile;
 mod output_grant;
@@ -12,9 +11,7 @@ mod workers;
 
 pub use execution_profile::{CurrentExecutionPrerequisite, CurrentExecutionProfileAnswer};
 pub use output_grant::{OutputGrantRetentionAnswer, OutputGrantRetentionReport, OutputGrantRetentionStatus};
-pub use query_compilation::{QueryCompilationAnswer, QueryCompilationGap, QueryCompilationSelection};
 pub use relational_input::{RelationalInputAnswer, RelationalInputGap, RelationalInputSelection};
-pub use temporary::{TemporaryResourceAnswer, TemporaryResourceContribution, TemporaryResourceMechanism};
 pub use workers::WorkerStarvationAnswer;
 
 /// Validate both the canonical native record and the envelope actually supplied for this receipt.
@@ -22,16 +19,16 @@ fn original_point<'a>(
     source: &crate::telemetry::CollectionDescription,
     receipt: &culprit_protocol::DiagnosticEvidenceRef,
     row: &'a crate::telemetry::ExportedRecord,
-) -> crate::Result<&'a crate::Observation> {
+) -> culprit_model::error::Result<&'a crate::Observation> {
     receipt.validate_canonical_record(source, &row.record)?;
     if receipt.capture != row.capture
         || receipt.batch_id != row.batch_id
         || receipt.payload_sha256 != row.payload_sha256()?
     {
-        return Err(crate::locate_error!(super::invalid()));
+        return Err(culprit_model::locate_error!(super::invalid()));
     }
     let TelemetryRecord::Operational(point) = &row.record else {
-        return Err(crate::locate_error!(super::invalid()));
+        return Err(culprit_model::locate_error!(super::invalid()));
     };
     Ok(point)
 }

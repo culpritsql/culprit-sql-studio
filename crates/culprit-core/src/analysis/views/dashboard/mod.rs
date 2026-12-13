@@ -13,7 +13,8 @@ use culprit_checks::views::dashboard::{
 use culprit_model::Severity;
 use culprit_model::{Capability, Profile, t};
 
-use crate::analysis::support::{app_queries_with_profile, check_query_plan, top_findings_share, window_phrase};
+use crate::analysis::support::{app_queries_with_profile, check_query_plan, top_findings_share};
+use culprit_check_kit::workload_finding::window_phrase;
 
 mod deadlocks;
 mod health;
@@ -28,12 +29,10 @@ use culprit_checks::views::dashboard::database_time::{Trend, trend, trend_spans}
 use culprit_checks::views::dashboard::waits::in_sentence;
 #[cfg(test)]
 use culprit_model::finding::DashboardSignalSlot;
-// bridge(core-cut): removed by the Core re-export sweep
-pub use culprit_checks::views::dashboard::{family_in, signal_value};
 pub(crate) use signal_tiles::worst_finding;
 
 /// Choose the native evidence projection once, including the meaning of an empty replica list.
-fn operational_tiles(report: &Report, owner: crate::ResolvedEngine, profile: &Profile) -> (Tile, Tile) {
+fn operational_tiles(report: &Report, owner: culprit_model::ResolvedEngine, profile: &Profile) -> (Tile, Tile) {
     use crate::engines::OperationalDashboard;
     let spec = crate::native_spec(owner);
     if let Some(tiles) = spec.native_operational_tiles(report, profile) {
@@ -45,18 +44,18 @@ fn operational_tiles(report: &Report, owner: crate::ResolvedEngine, profile: &Pr
 
 pub fn dashboard_in(
     report: &Report,
-    engine: crate::EngineAccess,
-    plans: crate::CheckPlans<'_>,
-) -> crate::Result<Dashboard> {
+    engine: culprit_model::engine_access::EngineAccess,
+    plans: culprit_model::engine_access::CheckPlans<'_>,
+) -> culprit_model::error::Result<Dashboard> {
     dashboard_with_policies(report, engine, plans, crate::engines::builtin_analysis_policies())
 }
 
 pub fn dashboard_with_policies(
     report: &Report,
-    engine: crate::EngineAccess,
-    plans: crate::CheckPlans<'_>,
-    policies: &crate::AnalysisPolicies,
-) -> crate::Result<Dashboard> {
+    engine: culprit_model::engine_access::EngineAccess,
+    plans: culprit_model::engine_access::CheckPlans<'_>,
+    policies: &culprit_check_kit::engine_policy::AnalysisPolicies,
+) -> culprit_model::error::Result<Dashboard> {
     let advice = crate::analysis::advisor::index_advice_in(report, engine, plans)?;
     Ok(dashboard_with(
         report,
@@ -71,12 +70,12 @@ pub fn dashboard_with_policies(
 
 fn dashboard_with(
     report: &Report,
-    owner: crate::ResolvedEngine,
+    owner: culprit_model::ResolvedEngine,
     profile: &Profile,
     advice: &crate::IndexAdvice,
-    admitted: Option<(crate::EngineAccess, crate::CheckPlans<'_>)>,
-    policies: &crate::AnalysisPolicies,
-    refusal: impl Fn(crate::Ability) -> crate::Error,
+    admitted: Option<(culprit_model::engine_access::EngineAccess, culprit_model::engine_access::CheckPlans<'_>)>,
+    policies: &culprit_check_kit::engine_policy::AnalysisPolicies,
+    refusal: impl Fn(culprit_model::Ability) -> culprit_model::error::Error,
 ) -> Dashboard {
     let s = &report.snapshot;
     let (health_tile, replication_tile) = operational_tiles(report, owner, profile);
@@ -117,13 +116,14 @@ fn dashboard_with(
 }
 
 /// Sessions right now: blocking first, then an idle open transaction, then what runs.
-pub fn now(live: &LiveState) -> Tile {
+pub fn now(profile: &Profile, live: &LiveState) -> Tile {
     let sessions: Vec<portable_now::LiveSessionInput<'_>> = live
         .sessions
         .iter()
         .map(|s| portable_now::LiveSessionInput {
             id: &s.id,
             state: &s.state,
+            activity: s.activity_in(profile),
             command: s.command.as_deref(),
             sql: s.sql.as_deref(),
             elapsed_ms: s.elapsed_ms,
@@ -158,8 +158,8 @@ pub fn now(live: &LiveState) -> Tile {
 }
 
 /// Put a live read into the dashboard and re-rank what needs a look.
-pub fn with_now(d: &mut Dashboard, live: &LiveState) {
-    let tile = now(live);
+pub fn with_now(profile: &Profile, d: &mut Dashboard, live: &LiveState) {
+    let tile = now(profile, live);
     match d.tiles.iter_mut().find(|t| t.key == TileKey::Now) {
         Some(slot) => *slot = tile,
         None => d.tiles.push(tile),
@@ -178,10 +178,14 @@ pub fn without_now(d: &mut Dashboard, reason: &str) {
 }
 
 /// One shared projection for desktop polling, CLI reads and offline/demo consumers.
-pub fn refresh(mut dashboard: Dashboard, result: crate::Result<LiveState>) -> crate::DashboardLive {
+pub fn refresh(
+    profile: &Profile,
+    mut dashboard: Dashboard,
+    result: culprit_model::error::Result<LiveState>,
+) -> crate::DashboardLive {
     let (live, error) = match result {
         Ok(live) => {
-            with_now(&mut dashboard, &live);
+            with_now(profile, &mut dashboard, &live);
             (Some(live), None)
         }
         Err(error) => {
@@ -276,10 +280,10 @@ fn indexes_tile(report: &Report, advice: &crate::IndexAdvice) -> Tile {
 
 fn plans_tile(
     s: &Snapshot,
-    owner: crate::ResolvedEngine,
+    owner: culprit_model::ResolvedEngine,
     profile: &Profile,
-    admitted: Option<(crate::EngineAccess, crate::CheckPlans<'_>)>,
-    policies: &crate::AnalysisPolicies,
+    admitted: Option<(culprit_model::engine_access::EngineAccess, culprit_model::engine_access::CheckPlans<'_>)>,
+    policies: &culprit_check_kit::engine_policy::AnalysisPolicies,
 ) -> Tile {
     let Some(w) = &s.workload else {
         return map_tile(portable::no_workload(TileKeyOutput::Plans, t!("view.dashboard.no_workload.plans")));
@@ -326,7 +330,7 @@ pub(crate) fn severity_status(s: Severity) -> TileStatus {
     map_status(portable::severity_status(s))
 }
 
-pub(super) fn missing_reason(s: &Snapshot, capability: Capability) -> Option<&crate::MissingCapability> {
+pub(super) fn missing_reason(s: &Snapshot, capability: Capability) -> Option<&culprit_model::MissingCapability> {
     s.server.missing.iter().find(|m| m.capability == capability)
 }
 

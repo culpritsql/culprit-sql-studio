@@ -1,3 +1,5 @@
+use culprit_model::{error_detail::DeliveryProblem, format, identity::NativeIdentity, t};
+use culprit_protocol::runtime_population::NativeRuntimePopulationCatalog;
 mod cdc;
 mod change_feed;
 mod rowgroups_backup;
@@ -20,10 +22,45 @@ mod storage;
 
 #[test]
 fn cli_exposes_every_verified_evidence_family() {
-    let actual = Family::value_variants().iter().copied().map(EvidenceFamily::from).collect::<Vec<_>>();
-    assert_eq!(actual.len(), EvidenceFamily::ALL.len());
-    for family in EvidenceFamily::ALL {
-        assert_eq!(actual.iter().filter(|candidate| *candidate == family).count(), 1);
+    let names = EvidenceFamily::ALL
+        .iter()
+        .map(|family| {
+            let wire_name = serde_json::to_value(family.stream()).unwrap();
+            assert_eq!(serde_json::to_value(family).unwrap(), wire_name);
+            assert_eq!(Some(family.name()), wire_name.as_str());
+            assert_eq!(EvidenceFamily::from_stream(family.stream()), Some(*family));
+            family.name()
+        })
+        .collect::<Vec<_>>()
+        .join(",");
+    let range = culprit_model::plan::digest(b"all-declared-families");
+    let parsed = crate::Cli::try_parse_from([
+        "culprit",
+        "collect",
+        "evidence",
+        "read",
+        "--config",
+        "archive.json",
+        "--range",
+        &range,
+        "--family",
+        &names,
+    ])
+    .unwrap();
+    let crate::Command::Collect(crate::collect_cmd::CollectCommand::Evidence(EvidenceCommand::Read(args))) =
+        parsed.command
+    else {
+        panic!("all public archive families")
+    };
+    let request = args.common.request(args.families, Format::Json).unwrap();
+    assert_eq!(request.families, EvidenceFamily::ALL);
+    for stream in culprit_protocol::TelemetryStream::ALL {
+        let excluded = matches!(
+            stream,
+            culprit_protocol::TelemetryStream::DiagnosticCheckpoints
+                | culprit_protocol::TelemetryStream::DeadlockEvents
+        );
+        assert_eq!(EvidenceFamily::from_stream(stream).is_none(), excluded);
     }
 }
 
@@ -37,7 +74,7 @@ fn replication_analysis_and_explicit_reads_select_only_the_replication_stream() 
         assert_eq!(request.families, [EvidenceFamily::ReplicationSamples]);
         assert!(request.budget.recovery_payloads.is_none());
     }
-    let range = culprit_core::telemetry::digest(b"replication-capture");
+    let range = culprit_model::plan::digest(b"replication-capture");
     let parsed = crate::Cli::try_parse_from([
         "culprit",
         "collect",
@@ -57,7 +94,7 @@ fn replication_analysis_and_explicit_reads_select_only_the_replication_stream() 
     else {
         panic!("replication archive read")
     };
-    let families = args.families.into_iter().map(Into::into).collect();
+    let families = args.families;
     assert_eq!(args.common.request(families, Format::Json).unwrap().families, [EvidenceFamily::ReplicationSamples]);
 }
 
@@ -95,8 +132,8 @@ async fn blocking_rejects_unrelated_population_and_activity_range_selectors_befo
         )
         .await
         .unwrap_err();
-        assert_eq!(error.code, culprit_core::ErrorCode::InvalidInput);
-        assert_eq!(error.message, culprit_core::i18n::t(key, &[]));
+        assert_eq!(error.code, culprit_model::error::ErrorCode::InvalidInput);
+        assert_eq!(error.message, culprit_model::i18n::t(key, &[]));
     }
     let mut args = analyze_args("blocking", &[]);
     args.common.range = "../capture".into();
@@ -107,12 +144,12 @@ async fn blocking_rejects_unrelated_population_and_activity_range_selectors_befo
     )
     .await
     .unwrap_err();
-    assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::InvalidContract)));
+    assert_eq!(error.detail, Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::InvalidContract)));
 }
 
 #[test]
 fn archive_commands_need_only_query_configuration_exact_capture_and_explicit_selection() {
-    let range = culprit_core::telemetry::digest(b"capture");
+    let range = culprit_model::plan::digest(b"capture");
     let base = ["culprit", "collect", "evidence", "read", "--config", "archive.json", "--range", &range];
     assert!(crate::Cli::try_parse_from(base).is_err());
     let parsed =
@@ -123,7 +160,7 @@ fn archive_commands_need_only_query_configuration_exact_capture_and_explicit_sel
         panic!()
     };
     assert_eq!(
-        args.common.request(args.families.into_iter().map(Into::into).collect(), Format::Json).unwrap().families,
+        args.common.request(args.families, Format::Json).unwrap().families,
         [EvidenceFamily::OperationalSamples]
     );
     let parsed = crate::Cli::try_parse_from([
@@ -220,7 +257,7 @@ fn invalid_selection_budgets_ranges_and_output_limits_fail_before_opening_config
         panic!()
     };
     assert!(args.common.request(vec![EvidenceFamily::OperationalSamples], Format::Text).is_err());
-    args.common.range = culprit_core::telemetry::digest(b"capture");
+    args.common.range = culprit_model::plan::digest(b"capture");
     assert!(args.common.request(vec![EvidenceFamily::OperationalSamples], Format::Md).is_err());
     assert!(args.common.request(vec![EvidenceFamily::OperationalSamples; 2], Format::Json).is_err());
     args.common.budget.page_rows = 0;
@@ -231,7 +268,7 @@ fn invalid_selection_budgets_ranges_and_output_limits_fail_before_opening_config
 }
 
 fn recovery_read_args(options: &[&str]) -> ReadArgs {
-    let range = culprit_core::telemetry::digest(b"capture");
+    let range = culprit_model::plan::digest(b"capture");
     let parsed = crate::Cli::try_parse_from(
         [
             "culprit",
@@ -294,7 +331,7 @@ fn raw_recovery_reads_require_explicit_opt_in_and_keep_separate_object_and_byte_
         .unwrap();
     assert_eq!((limits.max_objects, limits.max_bytes), (2, 16384));
     for option in ["--max-recovery-objects", "--max-recovery-bytes"] {
-        let range = culprit_core::telemetry::digest(b"capture");
+        let range = culprit_model::plan::digest(b"capture");
         assert!(
             crate::Cli::try_parse_from([
                 "culprit",
@@ -335,7 +372,7 @@ async fn invalid_recovery_limits_fail_before_the_missing_configuration_is_opened
         .unwrap_err();
         assert_eq!(
             error.detail,
-            Some(culprit_core::ErrorDetail::Delivery(culprit_core::telemetry::DeliveryProblem::Capacity))
+            Some(culprit_model::error::ErrorDetail::Delivery(culprit_model::error_detail::DeliveryProblem::Capacity))
         );
     }
 }
@@ -356,14 +393,21 @@ fn human_summaries_bound_the_number_and_length_of_finding_titles() {
 
 #[test]
 fn maintenance_text_retains_native_phase_and_exact_counters_without_private_read_context() {
-    use culprit_core::{MaintenanceProgressEntry, MaintenanceProgressReport, Metric, SourceState, telemetry::*};
+    use culprit_core::{MaintenanceProgressEntry, MaintenanceProgressReport};
+    use culprit_model::{
+        ActivityKey, Metric, NativeActivityIdentity,
+        coverage::SourceState,
+        identity::{FocusedRequestBinding, FocusedRequestMembership},
+        plan::digest,
+    };
+    use culprit_protocol::{NativeReadContext, SourcePartition};
     let exact = format::digits("9007199254740993".into());
     let phase = "building index: scanning table";
     let report = MaintenanceProgressReport {
         source: "pg_stat_progress_create_index".into(),
         context: NativeReadContext {
-            target: culprit_core::DatabaseIdentity::server(
-                culprit_core::engine_ids::POSTGRES,
+            target: culprit_model::identity::DatabaseIdentity::server(
+                culprit_portable_roster::engine_ids::POSTGRES,
                 "db",
                 "private-maintenance-cli-route.invalid",
                 5432,
@@ -395,17 +439,17 @@ fn maintenance_text_retains_native_phase_and_exact_counters_without_private_read
             database_oid: "16384".into(),
             relation: None,
             index: None,
-            command: MaintenanceCommand::CreateIndex,
+            command: serde_json::from_value(serde_json::json!("create-index")).unwrap(),
             phase: phase.into(),
             wait: None,
             title: t!("view.maintenance_progress.entry.title", session = "61"),
-            explanation: t!("view.maintenance_progress.entry.postgres"),
+            explanation: culprit_model::message!("view.maintenance_progress.entry.postgres").into(),
             metrics: vec![Metric::said_text(
-                culprit_core::key!("view.maintenance_progress.metric.blocks_total"),
+                culprit_model::key!("view.maintenance_progress.metric.blocks_total"),
                 exact.clone(),
             )],
-            investigation: t!("view.maintenance_progress.investigate"),
-            verify: t!("view.maintenance_progress.verify"),
+            investigation: culprit_model::message!("view.maintenance_progress.investigate").into(),
+            verify: culprit_model::message!("view.maintenance_progress.verify").into(),
         }],
     };
     let text = native::maintenance_progress(&report);
@@ -417,7 +461,7 @@ fn maintenance_text_retains_native_phase_and_exact_counters_without_private_read
 
 #[test]
 fn tuning_uses_the_existing_archive_route_and_selects_only_its_typed_stream() {
-    let range = culprit_core::telemetry::digest(b"tuning-capture");
+    let range = culprit_model::plan::digest(b"tuning-capture");
     for (mode, selection, value) in [("read", "--family", "tuning-observations"), ("analyze", "--analysis", "tuning")] {
         let parsed = crate::Cli::try_parse_from([
             "culprit",
@@ -437,7 +481,7 @@ fn tuning_uses_the_existing_archive_route_and_selects_only_its_typed_stream() {
             panic!("archive command")
         };
         let (common, families) = match command {
-            EvidenceCommand::Read(args) => (args.common, args.families.into_iter().map(Into::into).collect()),
+            EvidenceCommand::Read(args) => (args.common, args.families),
             EvidenceCommand::Analyze(args) => (args.common, args.analysis.families()),
         };
         let request = common.request(families, Format::Json).unwrap();
@@ -448,7 +492,11 @@ fn tuning_uses_the_existing_archive_route_and_selects_only_its_typed_stream() {
 
 #[test]
 fn tuning_text_uses_existing_source_qualification_and_bounded_titles_without_payload_bodies() {
-    use culprit_core::{QueryStoreScope, SourceOutcome, SourceState, TuningExplanation, TuningReport, i18n::Message};
+    use culprit_model::{
+        coverage::{SourceOutcome, SourceState},
+        i18n::Message,
+    };
+    use culprit_mssql_portable::reports::tuning::{QueryStoreScope, TuningExplanation, TuningReport};
     let entry = TuningExplanation {
         source: "native-source".into(),
         observation_key: "forced:3:9:unknown".into(),
@@ -460,7 +508,7 @@ fn tuning_text_uses_existing_source_qualification_and_bounded_titles_without_pay
     };
     let report = TuningReport {
         sources: vec![SourceOutcome {
-            source: culprit_core::coverage::SourceId::parse("native-source").expect("a valid source identifier"),
+            source: culprit_model::SourceId::parse("native-source").expect("a valid source identifier"),
             state: SourceState::Partial,
             reason: None,
         }],
@@ -493,8 +541,9 @@ fn cached_statement_grants_use_operational_archive_reads_with_explicit_recovery_
 
 #[test]
 fn cached_grant_text_preserves_independent_qualification_and_bounds_entry_explanations() {
-    use culprit_core::{
-        StatementGrantExplanation, StatementGrantReport, i18n::Message, telemetry::CachedStatementIdentity,
+    use culprit_model::i18n::Message;
+    use culprit_mssql_portable::reports::statements::{
+        CachedStatementIdentity, StatementGrantExplanation, StatementGrantReport,
     };
     let entry = StatementGrantExplanation {
         snapshot_key: "read-key".into(),
@@ -514,9 +563,9 @@ fn cached_grant_text_preserves_independent_qualification_and_bounds_entry_explan
         verify: Message::from("compare representative work"),
     };
     let report = StatementGrantReport {
-        sources: vec![culprit_core::SourceOutcome {
-            source: culprit_core::coverage::SourceId::parse("native-grants").expect("a valid source identifier"),
-            state: culprit_core::SourceState::Partial,
+        sources: vec![culprit_model::coverage::SourceOutcome {
+            source: culprit_model::SourceId::parse("native-grants").expect("a valid source identifier"),
+            state: culprit_model::coverage::SourceState::Partial,
             reason: None,
         }],
         reads: vec![],
@@ -539,7 +588,7 @@ fn cached_grant_text_preserves_independent_qualification_and_bounds_entry_explan
 }
 
 fn analyze_args(analysis: &str, options: &[&str]) -> AnalyzeArgs {
-    let range = culprit_core::telemetry::digest(b"archive-population-capture");
+    let range = culprit_model::plan::digest(b"archive-population-capture");
     let parsed = crate::Cli::try_parse_from(
         [
             "culprit",
@@ -567,19 +616,19 @@ fn analyze_args(analysis: &str, options: &[&str]) -> AnalyzeArgs {
 
 #[test]
 fn compiler_baseline_selects_one_distinct_authenticated_range_and_rejects_other_analysis_kinds() {
-    let baseline = culprit_core::telemetry::digest(b"earlier-native-compilation-read");
+    let baseline = culprit_model::plan::digest(b"earlier-native-compilation-read");
     let args = analyze_args("compilation", &["--compilation-baseline", &baseline]);
     assert!(args.validate_selection().is_ok());
     assert_eq!(args.compilation_baseline.as_deref(), Some(baseline.as_str()));
     assert!(analyze_args("queries", &["--compilation-baseline", &baseline]).validate_selection().is_err());
     assert!(analyze_args("compilation", &["--compilation-baseline", "not-a-capture"]).validate_selection().is_err());
-    let current = culprit_core::telemetry::digest(b"archive-population-capture");
+    let current = culprit_model::plan::digest(b"archive-population-capture");
     assert!(analyze_args("compilation", &["--compilation-baseline", &current]).validate_selection().is_err());
 }
 
 #[test]
 fn cache_baseline_selects_only_the_original_operational_family_with_one_shared_action_budget() {
-    let baseline = culprit_core::telemetry::digest(b"earlier-selected-cache-population");
+    let baseline = culprit_model::plan::digest(b"earlier-selected-cache-population");
     let args = analyze_args(
         "cache-entry-memory",
         &["--cache-baseline", &baseline, "--max-queries", "7", "--max-rows", "3", "--page-rows", "1"],
@@ -598,7 +647,7 @@ fn cache_baseline_selects_only_the_original_operational_family_with_one_shared_a
 
 #[tokio::test]
 async fn invalid_or_foreign_cache_baselines_fail_before_configuration_and_credentials() {
-    let baseline = culprit_core::telemetry::digest(b"earlier-selected-cache-population");
+    let baseline = culprit_model::plan::digest(b"earlier-selected-cache-population");
     for analysis in ["compilation", "queries", "request-memory"] {
         let mut args = analyze_args(analysis, &["--cache-baseline", &baseline]);
         args.common.config = std::env::temp_dir().join("cache-baseline-config-must-not-be-opened.json");
@@ -611,7 +660,7 @@ async fn invalid_or_foreign_cache_baselines_fail_before_configuration_and_creden
         .unwrap_err();
         assert_eq!(error.message, t!("evidence.cli.cache_baseline_only"));
     }
-    let original = culprit_core::telemetry::digest(b"archive-population-capture");
+    let original = culprit_model::plan::digest(b"archive-population-capture");
     for invalid in ["../outside", "", original.as_str()] {
         let mut args = analyze_args("cache-entry-memory", &["--cache-baseline", invalid]);
         args.common.config = std::env::temp_dir().join("cache-baseline-config-must-not-be-opened.json");
@@ -622,13 +671,13 @@ async fn invalid_or_foreign_cache_baselines_fail_before_configuration_and_creden
         )
         .await
         .unwrap_err();
-        assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::InvalidContract)));
+        assert_eq!(error.detail, Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::InvalidContract)));
     }
 }
 
 #[test]
 fn original_activity_selection_is_an_independent_exact_archive_range() {
-    let parent = culprit_core::telemetry::digest(b"original-activity-capture");
+    let parent = culprit_model::plan::digest(b"original-activity-capture");
     let args = analyze_args("page-waits", &["--activity-range", &parent]);
     args.validate_selection().unwrap();
     assert_eq!(args.activity_range.as_deref(), Some(parent.as_str()));
@@ -638,7 +687,7 @@ fn original_activity_selection_is_an_independent_exact_archive_range() {
 
 #[tokio::test]
 async fn unrelated_or_invalid_activity_ranges_fail_before_configuration_and_credentials() {
-    let parent = culprit_core::telemetry::digest(b"original-activity-capture");
+    let parent = culprit_model::plan::digest(b"original-activity-capture");
     for analysis in ["queries", "maintenance", "request-memory", "page-wait-writers"] {
         let args = analyze_args(analysis, &["--activity-range", &parent]);
         let error = run(
@@ -650,7 +699,7 @@ async fn unrelated_or_invalid_activity_ranges_fail_before_configuration_and_cred
         .unwrap_err();
         assert_eq!(error.message, t!("evidence.cli.activity_page_waits_only"));
     }
-    let same = culprit_core::telemetry::digest(b"archive-population-capture");
+    let same = culprit_model::plan::digest(b"archive-population-capture");
     for range in ["../range", "", same.as_str()] {
         let args = analyze_args("page-waits", &["--activity-range", range]);
         let error = run(
@@ -660,19 +709,22 @@ async fn unrelated_or_invalid_activity_ranges_fail_before_configuration_and_cred
         )
         .await
         .unwrap_err();
-        assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::InvalidContract)));
+        assert_eq!(error.detail, Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::InvalidContract)));
     }
 }
 
 fn population_catalog(identities: Vec<NativeIdentity>) -> NativeRuntimePopulationCatalog {
     NativeRuntimePopulationCatalog {
-        membership: culprit_core::RuntimePopulationMembership::NativeCatalog,
+        membership: culprit_model::workload::RuntimePopulationMembership::NativeCatalog,
         source: "native-query-history".into(),
         partitioned: true,
         requires_selection: identities.len() > 1,
         populations: identities
             .into_iter()
-            .map(|identity| culprit_core::NativeRuntimePopulation { identity, native_properties: Default::default() })
+            .map(|identity| culprit_protocol::runtime_population::NativeRuntimePopulation {
+                identity,
+                native_properties: Default::default(),
+            })
             .collect(),
     }
 }
@@ -694,7 +746,7 @@ fn query_analysis_defaults_to_all_independent_sections_and_accepts_an_exact_nati
 
 #[test]
 fn invalid_archive_group_ids_are_rejected_by_argument_parsing_without_configuration_access() {
-    let range = culprit_core::telemetry::digest(b"archive-population-capture");
+    let range = culprit_model::plan::digest(b"archive-population-capture");
     let base = [
         "culprit",
         "collect",
@@ -773,7 +825,7 @@ async fn group_selection_on_non_query_analysis_stops_before_opening_configuratio
         )
         .await
         .unwrap_err();
-        assert_eq!(error.code, culprit_core::ErrorCode::InvalidInput);
+        assert_eq!(error.code, culprit_model::error::ErrorCode::InvalidInput);
         assert_eq!(error.message, t!("evidence.cli.population_queries_only"));
     }
     let mut args = analyze_args("queries", &[]);
@@ -798,7 +850,7 @@ fn archive_group_resolution_rejects_missing_unknown_and_ambiguous_identities_wit
         assert_eq!(error.message, t!("evidence.cli.population_missing", id = "17"));
     }
     let catalog = NativeRuntimePopulationCatalog {
-        membership: culprit_core::RuntimePopulationMembership::NativeCatalog,
+        membership: culprit_model::workload::RuntimePopulationMembership::NativeCatalog,
         source: "native-query-history".into(),
         partitioned: false,
         requires_selection: false,
@@ -821,7 +873,7 @@ fn archive_group_resolution_rejects_missing_unknown_and_ambiguous_identities_wit
 
 #[test]
 fn native_wait_counter_read_selects_its_canonical_family_without_automatic_recovery_or_analysis() {
-    let range = culprit_core::telemetry::digest(b"native-wait-counter-capture");
+    let range = culprit_model::plan::digest(b"native-wait-counter-capture");
     let parsed = crate::Cli::try_parse_from([
         "culprit",
         "collect",
@@ -841,7 +893,7 @@ fn native_wait_counter_read_selects_its_canonical_family_without_automatic_recov
     else {
         panic!("native wait counter archive read")
     };
-    let request = args.common.request(args.families.into_iter().map(Into::into).collect(), Format::Json).unwrap();
+    let request = args.common.request(args.families, Format::Json).unwrap();
     assert_eq!(request.families, [EvidenceFamily::WaitCounterSamples]);
     assert!(request.budget.recovery_payloads.is_none());
 }
@@ -877,6 +929,8 @@ mod instance_resources;
 #[test]
 fn paired_page_tasks_use_the_explicit_activity_range_and_the_existing_shared_archive_budget() {
     use culprit_core::telemetry::*;
+    use culprit_model::{CaptureIdentity, plan::digest};
+    use culprit_protocol::DiagnosticCaptureRef;
     let range = digest(b"original native activity range");
     let args = analyze_args("page-waits", &["--activity-range", &range, "--max-queries", "7"]);
     let selected = selection::EvidenceSelection::from_command(EvidenceCommand::Analyze(args)).unwrap();
@@ -885,7 +939,7 @@ fn paired_page_tasks_use_the_explicit_activity_range_and_the_existing_shared_arc
     let request = selected.common.request(selected.plan.families, Format::Json).unwrap();
     assert_eq!(request.budget.max_queries, 7);
     assert!(request.budget.recovery_payloads.is_none());
-    let (mut source, _) = culprit_core::evidence::test_support::page_wait_evidence_cases().remove(0);
+    let (mut source, _) = culprit_workspace::fixture_admission::recorded::page_wait_evidence_cases().remove(0);
     assert!(culprit_core::PageWaitActivityEvidence::declared_parent(&source).is_none());
     let original = DiagnosticCaptureRef {
         capture: CaptureIdentity { observation_id: "original-native-activity".into(), revision: None },

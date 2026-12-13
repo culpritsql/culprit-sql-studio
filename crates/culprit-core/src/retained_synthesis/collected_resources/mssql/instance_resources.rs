@@ -1,11 +1,12 @@
 use super::super::{
-    CapturedState, DeliveryProblem, EvidenceCapture, INSTANCE_RESOURCES_SOURCE, Result, SharedResourceKind,
-    SnapshotDataset, invalid, mssql_pool_current_authority,
+    CapturedState, DeliveryProblem, EvidenceCapture, Result, SnapshotDataset, invalid, mssql_pool_current_authority,
 };
 use crate::collected_resource_analysis::CollectedInstanceResourceAnalysis;
 use crate::retained_synthesis::remap_integrity;
-use crate::telemetry::MssqlDataset;
+use culprit_model::identity::SharedResourceKind;
 use culprit_model::locate_error;
+use culprit_mssql::resources::instance::INSTANCE_RESOURCES_SOURCE;
+use culprit_mssql_portable::capture::MssqlDataset;
 
 pub fn instance_resources(capture: &EvidenceCapture) -> Result<CollectedInstanceResourceAnalysis> {
     let dataset = capture.source().observation.snapshot().ok_or_else(|| locate_error!(invalid()))?.dataset;
@@ -13,7 +14,7 @@ pub fn instance_resources(capture: &EvidenceCapture) -> Result<CollectedInstance
         let original = crate::retained_synthesis::collected_resources::references::operational_read(capture, dataset)?;
         let report = culprit_core::analysis::instance_resources::explain_captured(&original)?;
         return Ok(CollectedInstanceResourceAnalysis {
-            context: crate::retained_synthesis::collected_context::from_capture(capture),
+            context: culprit_evidence::original_projection::context::from_capture(capture),
             report: Box::new(report),
         });
     }
@@ -36,7 +37,7 @@ pub fn instance_resources(capture: &EvidenceCapture) -> Result<CollectedInstance
             capture.is_read_complete(),
         )?;
         return Ok(CollectedInstanceResourceAnalysis {
-            context: crate::retained_synthesis::collected_context::from_capture(capture),
+            context: culprit_evidence::original_projection::context::from_capture(capture),
             report: Box::new(report),
         });
     }
@@ -59,7 +60,7 @@ pub fn instance_resources(capture: &EvidenceCapture) -> Result<CollectedInstance
         )
         .map_err(|cause| remap_integrity(&cause, |error| locate_error!(error)))?;
         return Ok(CollectedInstanceResourceAnalysis {
-            context: crate::retained_synthesis::collected_context::from_capture(capture),
+            context: culprit_evidence::original_projection::context::from_capture(capture),
             report: Box::new(report),
         });
     }
@@ -81,7 +82,7 @@ pub fn instance_resources(capture: &EvidenceCapture) -> Result<CollectedInstance
         culprit_core::analysis::instance_resources::explain_source(capture.source(), &rows, capture.is_read_complete())
             .map_err(|cause| remap_integrity(&cause, |error| locate_error!(error)))?;
     Ok(CollectedInstanceResourceAnalysis {
-        context: crate::retained_synthesis::collected_context::from_capture(capture),
+        context: culprit_evidence::original_projection::context::from_capture(capture),
         report: Box::new(report),
     })
 }
@@ -90,7 +91,7 @@ pub fn instance_resources(capture: &EvidenceCapture) -> Result<CollectedInstance
 pub fn process_cpu_interval(
     first: &EvidenceCapture,
     second: &EvidenceCapture,
-) -> Result<crate::ProcessCpuIntervalReport> {
+) -> Result<culprit_mssql::resources::instance::report::ProcessCpuIntervalReport> {
     let first = crate::retained_synthesis::collected_resources::references::operational_read(
         first,
         SnapshotDataset::Mssql(MssqlDataset::ProcessCpu),

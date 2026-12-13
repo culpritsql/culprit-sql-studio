@@ -36,3 +36,9 @@ pub const ID: EngineId = EngineId::from_static("mssql");
 pub fn is_established_login_time(value: &str) -> bool {
     (19..=27).contains(&value.len()) && culprit_model::time::valid_local_time(value) && !value.starts_with("1900-01-01")
 }
+
+#[cfg(not(target_arch = "wasm32"))]
+pub mod reports;
+
+#[cfg(not(target_arch = "wasm32"))]
+pub mod capture;

@@ -1,11 +1,22 @@
-use crate::adapter_conformance::adx::test_support::{Blobs, Fault, Queries, Recovery, Reply, returned};
+use crate::adapter_conformance::adx::test_support::{Queries, Reply, returned};
 use culprit_core::evidence::CommittedRange;
-use culprit_core::evidence::test_support;
+use culprit_model::{
+    coverage::StateSourceCoverage,
+    error_detail::{CollectionStop, DeliveryProblem},
+    native_counters::{CounterUnit, NativeCounterSample},
+    resources::{ResourceLimitBasis, ResourceUnit},
+    runtime_measurement::MeasurementValue,
+};
+use culprit_protocol::TelemetryStream;
+
+use crate::capture_fixtures::Recovery;
 use culprit_core::telemetry::*;
 use culprit_evidence::analytical::evidence::*;
 use culprit_evidence::analytical::indexes::{ProjectionIndexWriter, ProjectionIndexes};
 use culprit_evidence::analytical::publication;
 use culprit_evidence::analytical::read_store::AnalyticalReadStore;
+use culprit_evidence::analytical::test_support::Blobs;
+use culprit_evidence::analytical::test_support::retained::Fault;
 use culprit_evidence::delivery::recovery::reopen;
 use culprit_model::Result;
 use culprit_store_adx::catalog::SchemaCatalog;
@@ -121,7 +132,7 @@ fn budget() -> EvidenceReadBudget {
 
 #[tokio::test]
 async fn read_only_pool_evidence_preserves_unknowns_and_never_rereads_native_payloads() {
-    let (source, record) = test_support::pool_history();
+    let (source, record) = crate::common::collector::pool_history();
     let fixture = Fixture::new(source, vec![record]).await;
     fixture.replies(vec![fixture.rows.clone()]);
     let result = fixture
@@ -143,7 +154,7 @@ async fn read_only_pool_evidence_preserves_unknowns_and_never_rereads_native_pay
     assert_eq!(sample.metrics[0].value, Some(0.0));
     assert!(sample.metrics[1].value.is_none());
     assert_eq!(sample.metrics[2].unit, ResourceUnit::Bytes);
-    assert_eq!(sample.metrics[3].scope, culprit_core::MeasurementScope::Server);
+    assert_eq!(sample.metrics[3].scope, culprit_model::MeasurementScope::Server);
     assert_eq!(sample.metrics[3].limit_basis, ResourceLimitBasis::InstanceLimit);
     assert!(matches!(*fixture.recovery.fault.lock().unwrap(), Fault::Stall));
     let requests = fixture.query.requests.lock().unwrap();
@@ -154,7 +165,7 @@ async fn read_only_pool_evidence_preserves_unknowns_and_never_rereads_native_pay
 
 #[tokio::test]
 async fn native_counter_pages_keep_exact_values_reset_epochs_and_nullable_field_evidence() {
-    let (source, records) = test_support::native_counter_sets();
+    let (source, records) = crate::common::native_counter_sets();
     let fixture = Fixture::new(source, records).await;
     fixture.replies(fixture.rows.iter().map(|row| vec![row.clone()]).collect());
     let result = fixture
@@ -173,10 +184,13 @@ async fn native_counter_pages_keep_exact_values_reset_epochs_and_nullable_field_
     for record in result.records() {
         let TelemetryRecord::Operational(observation) = &record.row().record else { panic!() };
         let culprit_core::ObservationBody::CounterSet(set) = &observation.body else { panic!() };
-        assert_eq!(set.scope, culprit_core::MeasurementScope::Server);
+        assert_eq!(set.scope, culprit_model::MeasurementScope::Server);
         assert_eq!(set.counters[0].value, MeasurementValue::Integer("0".into()));
         assert_eq!(set.counters[1].value, MeasurementValue::Integer("9007199254740993".into()));
-        assert_eq!(set.counters[1].reset, culprit_core::ResetMarker::At("2020-01-01T01:00:00.000000001Z".into()));
+        assert_eq!(
+            set.counters[1].reset,
+            culprit_model::time::ResetMarker::At("2020-01-01T01:00:00.000000001Z".into())
+        );
         assert_eq!(set.properties["native_nulls"], "committed_kb");
         assert_eq!(set.properties["unavailable_columns"], "target_kb");
     }
@@ -184,13 +198,13 @@ async fn native_counter_pages_keep_exact_values_reset_epochs_and_nullable_field_
 
 #[tokio::test]
 async fn complete_readback_preserves_partial_and_unavailable_native_source_coverage() {
-    let (mut source, records) = test_support::native_counter_sets();
+    let (mut source, records) = crate::common::native_counter_sets();
     let SourceObservation::Snapshot { snapshot, .. } = &mut source.observation else { panic!() };
     let source_name = snapshot.sources[0].source.clone();
     snapshot.sources[0] = StateSourceCoverage::observed(source_name, records.len() as u32, false);
     snapshot.sources.push(StateSourceCoverage::unavailable(
         "native-restricted-source".into(),
-        culprit_core::ErrorCode::PermissionDenied,
+        culprit_model::error::ErrorCode::PermissionDenied,
         None,
     ));
     let expected_source = source.clone();
@@ -205,15 +219,15 @@ async fn complete_readback_preserves_partial_and_unavailable_native_source_cover
     assert_eq!(result.records().len(), 2);
     assert_eq!(result.source(), &expected_source);
     let SourceObservation::Snapshot { snapshot, .. } = &result.source().observation else { panic!() };
-    assert_eq!(snapshot.sources[0].state, culprit_core::SourceState::Partial);
+    assert_eq!(snapshot.sources[0].state, culprit_model::coverage::SourceState::Partial);
     assert!(!snapshot.sources[0].complete_scope);
-    assert_eq!(snapshot.sources[1].state, culprit_core::SourceState::Unavailable);
-    assert_eq!(snapshot.sources[1].error_code, Some(culprit_core::ErrorCode::PermissionDenied));
+    assert_eq!(snapshot.sources[1].state, culprit_model::coverage::SourceState::Unavailable);
+    assert_eq!(snapshot.sources[1].error_code, Some(culprit_model::error::ErrorCode::PermissionDenied));
 }
 
 #[tokio::test]
 async fn shared_operational_reads_reconstruct_counter_sets_scalars_and_unknown_temp_space_together() {
-    let (source, records) = test_support::shared_operational();
+    let (source, records) = crate::common::shared_operational();
     let fixture = Fixture::new(source, records).await;
     fixture.replies(vec![fixture.rows.clone()]);
     let result = fixture
@@ -229,17 +243,17 @@ async fn shared_operational_reads_reconstruct_counter_sets_scalars_and_unknown_t
         match &observation.body {
             culprit_core::ObservationBody::CounterSet(set) => {
                 kinds.insert("counter-set");
-                assert_eq!(set.scope, culprit_core::MeasurementScope::Server);
+                assert_eq!(set.scope, culprit_model::MeasurementScope::Server);
             }
             culprit_core::ObservationBody::CounterSample(counter) => {
                 kinds.insert("counter");
                 assert_eq!(counter.value, MeasurementValue::Integer("0".into()));
                 assert_eq!(counter.unit, CounterUnit::Count);
-                assert_eq!(counter.scope, culprit_core::MeasurementScope::Server);
+                assert_eq!(counter.scope, culprit_model::MeasurementScope::Server);
             }
             culprit_core::ObservationBody::OperationalSpace(space) => {
                 kinds.insert("space");
-                assert_eq!(space.scope, culprit_core::FileScope::Server);
+                assert_eq!(space.scope, culprit_model::resources::FileScope::Server);
                 assert!(space.used_bytes.is_none());
                 assert_eq!(space.total_bytes.as_deref(), Some("1024"));
                 assert_eq!(space.parts[0].bytes.as_deref(), Some("0"));
@@ -253,7 +267,7 @@ async fn shared_operational_reads_reconstruct_counter_sets_scalars_and_unknown_t
 
 #[tokio::test]
 async fn corrupt_operational_shapes_or_counter_units_cannot_hide_behind_the_native_payload_digest() {
-    let (source, records) = test_support::shared_operational();
+    let (source, records) = crate::common::shared_operational();
     let fixture = Fixture::new(source, records).await;
     let schema = fixture.catalog.get(TelemetryStream::OperationalSamples).unwrap();
     let kind = schema.columns().iter().position(|column| column.name == "FactKind").unwrap();
@@ -276,13 +290,13 @@ async fn corrupt_operational_shapes_or_counter_units_cannot_hide_behind_the_nati
             .read_capture(&fixture.range, &[EvidenceFamily::OperationalSamples], budget(), None)
             .await
             .unwrap_err();
-        assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
+        assert_eq!(error.detail, Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
     }
 }
 
 #[tokio::test]
 async fn conflicting_rows_or_completion_heads_are_rejected_but_identical_retries_collapse() {
-    let (source, record) = test_support::pool_history();
+    let (source, record) = crate::common::collector::pool_history();
     let fixture = Fixture::new(source, vec![record]).await;
     fixture.replies(vec![vec![fixture.rows[0].clone(), fixture.rows[0].clone()]]);
     let result = fixture
@@ -302,7 +316,7 @@ async fn conflicting_rows_or_completion_heads_are_rejected_but_identical_retries
         .read_capture(&fixture.range, &[EvidenceFamily::ResourceSamples], budget(), None)
         .await
         .unwrap_err();
-    assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
+    assert_eq!(error.detail, Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
     let mut wrong = fixture.publication.clone();
     let sequence =
         fixture.catalog.publication().columns().iter().position(|column| column.name == "CaptureSequence").unwrap();
@@ -319,7 +333,7 @@ async fn conflicting_rows_or_completion_heads_are_rejected_but_identical_retries
 
 #[tokio::test]
 async fn missing_rows_proofs_and_publication_are_explicit_unavailability() {
-    let (source, record) = test_support::pool_history();
+    let (source, record) = crate::common::collector::pool_history();
     let fixture = Fixture::new(source, vec![record]).await;
     fixture.query.replies.lock().unwrap().push_back(Reply::Rows(vec![]));
     let result = fixture
@@ -348,7 +362,7 @@ async fn missing_rows_proofs_and_publication_are_explicit_unavailability() {
 
 #[tokio::test]
 async fn native_nanosecond_precision_cannot_be_reconstructed_from_a_verified_rounded_projection() {
-    let (source, mut record) = test_support::pool_history();
+    let (source, mut record) = crate::common::collector::pool_history();
     let TelemetryRecord::ResourceSample(culprit_core::telemetry::ResourceSampleRecord::Portable(sample)) = &mut record
     else {
         panic!()
@@ -368,7 +382,7 @@ async fn native_nanosecond_precision_cannot_be_reconstructed_from_a_verified_rou
 
 #[tokio::test]
 async fn row_budgets_are_checked_before_querying_and_query_failures_never_become_empty_success() {
-    let (source, records) = test_support::native_counter_sets();
+    let (source, records) = crate::common::native_counter_sets();
     let fixture = Fixture::new(source, records).await;
     let error = fixture
         .reader()
@@ -380,7 +394,7 @@ async fn row_budgets_are_checked_before_querying_and_query_failures_never_become
         )
         .await
         .unwrap_err();
-    assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Capacity)));
+    assert_eq!(error.detail, Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Capacity)));
     assert!(fixture.query.requests.lock().unwrap().is_empty());
     fixture.query.replies.lock().unwrap().push_back(Reply::Failure);
     assert!(
@@ -394,7 +408,7 @@ async fn row_budgets_are_checked_before_querying_and_query_failures_never_become
 
 #[tokio::test]
 async fn verified_large_details_require_recovery_instead_of_silently_dropping_counter_fields() {
-    let (mut source, mut records) = test_support::native_counter_sets();
+    let (mut source, mut records) = crate::common::native_counter_sets();
     records.truncate(1);
     let SourceObservation::Snapshot { snapshot, .. } = &mut source.observation else { panic!() };
     snapshot.records = 1;
@@ -407,7 +421,7 @@ async fn verified_large_details_require_recovery_instead_of_silently_dropping_co
                 &format!("field_{index}"),
                 0,
                 CounterUnit::Count,
-                culprit_core::MeasurementScope::Server,
+                culprit_model::MeasurementScope::Server,
                 &"o".repeat(512),
                 &"n".repeat(512),
             )
@@ -440,7 +454,7 @@ async fn a_stalled_read_has_a_whole_operation_deadline_and_cannot_claim_empty_co
             std::future::pending().await
         }
     }
-    let (source, record) = test_support::pool_history();
+    let (source, record) = crate::common::collector::pool_history();
     let fixture = Fixture::new(source, vec![record]).await;
     let reader = culprit_store_adx::evidence::new(Arc::new(PendingQuery), fixture.indexes.clone()).unwrap();
     let error = reader
@@ -457,7 +471,7 @@ async fn a_stalled_read_has_a_whole_operation_deadline_and_cannot_claim_empty_co
 
 #[tokio::test]
 async fn publication_audit_and_data_queries_share_one_cumulative_wire_budget() {
-    let (source, record) = test_support::pool_history();
+    let (source, record) = crate::common::collector::pool_history();
     let fixture = Fixture::new(source, vec![record]).await;
     let publication_bytes = serde_json::to_vec(&vec![fixture.publication.clone()]).unwrap().len();
     let audit_bytes = serde_json::to_vec(&vec![vec![json!(0)]]).unwrap().len();
@@ -485,7 +499,7 @@ async fn publication_audit_and_data_queries_share_one_cumulative_wire_budget() {
 
 #[tokio::test]
 async fn an_oversized_decoded_response_is_rejected_even_if_a_transport_ignores_its_limit() {
-    let (source, record) = test_support::pool_history();
+    let (source, record) = crate::common::collector::pool_history();
     let fixture = Fixture::new(source, vec![record]).await;
     let mut oversized = fixture.publication.clone();
     let details =
@@ -502,7 +516,7 @@ async fn an_oversized_decoded_response_is_rejected_even_if_a_transport_ignores_i
         )
         .await
         .unwrap_err();
-    assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Capacity)));
+    assert_eq!(error.detail, Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Capacity)));
     let requests = fixture.query.requests.lock().unwrap();
     assert_eq!(requests.len(), 1);
     assert_eq!(requests[0].byte_limit, 1024 * 1024);
@@ -515,7 +529,7 @@ mod query_store_statements;
 mod resource_discovery;
 
 struct AdxMockReplies(Arc<Queries>);
-impl culprit_workspace::collector::analytical::test_support::store_conformance::StoreMockReplies for AdxMockReplies {
+impl crate::adapter_conformance::store_conformance::StoreMockReplies for AdxMockReplies {
     fn push(&self, publication: Vec<Value>, pages: Vec<Vec<Vec<Value>>>) {
         let mut replies = self.0.replies.lock().unwrap();
         replies.push_back(Reply::Rows(vec![publication]));
@@ -525,7 +539,7 @@ impl culprit_workspace::collector::analytical::test_support::store_conformance::
 }
 
 struct StoreHarness;
-impl culprit_workspace::collector::analytical::test_support::store_conformance::StoreEvidenceHarness for StoreHarness {
+impl crate::adapter_conformance::store_conformance::StoreEvidenceHarness for StoreHarness {
     const DESTINATION: &'static str = "adx:test";
     const CAPTURE_BUDGET_BYTES: u64 = 50_000;
 
@@ -558,10 +572,7 @@ impl culprit_workspace::collector::analytical::test_support::store_conformance::
 
     fn new_reader(
         indexes: Arc<ProjectionIndexes>,
-    ) -> (
-        Box<dyn culprit_workspace::collector::analytical::test_support::store_conformance::StoreMockReplies>,
-        EvidenceReader,
-    ) {
+    ) -> (Box<dyn crate::adapter_conformance::store_conformance::StoreMockReplies>, EvidenceReader) {
         let query = Arc::new(Queries::default());
         let reader = culprit_store_adx::evidence::new(query.clone(), indexes).unwrap();
         (Box::new(AdxMockReplies(query)), reader)
@@ -569,7 +580,7 @@ impl culprit_workspace::collector::analytical::test_support::store_conformance::
 }
 
 mod shared_contract {
-    culprit_workspace::collector::analytical_store_conformance_tests!(
+    crate::adapter_conformance::store_conformance::analytical_store_conformance_tests!(
         crate::adapter_conformance::adx::evidence::StoreHarness
     );
 }

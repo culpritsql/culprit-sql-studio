@@ -1,10 +1,11 @@
 use super::*;
+use culprit_clickhouse_knowledge::{evidence::ClickHouseIncident, health::original::ClickHouseOriginalCondition};
 
 #[tokio::test]
 async fn clickhouse_failure_round_trips_through_the_warehouse_with_its_original_identity() {
     let roster = culprit_portable_roster::builtin_roster();
     let catalog = LogicalCatalog::new().unwrap();
-    let (source, record) = test_support::clickhouse_failure();
+    let (source, record) = crate::capture_fixtures::clickhouse::clickhouse_failure();
     assert!(matches!(
         DiagnosticOriginalCondition::from_record(&source, &record),
         Some(DiagnosticOriginalCondition::ClickHouse(ClickHouseOriginalCondition {
@@ -12,8 +13,13 @@ async fn clickhouse_failure_round_trips_through_the_warehouse_with_its_original_
             ..
         }))
     ));
-    let recovery =
-        test_support::Recovery::capture("clickhouse:ops", catalog.digest(), source, vec![record.clone()], 90000);
+    let recovery = crate::capture_fixtures::Recovery::capture(
+        "clickhouse:ops",
+        catalog.digest(),
+        source,
+        vec![record.clone()],
+        90000,
+    );
     let range = reopen(&recovery, &recovery.manifest.range_id).await.unwrap();
     let batch = &range.manifest().batches[0];
     let schema = catalog.get(batch.stream).unwrap();
@@ -39,7 +45,7 @@ async fn clickhouse_failure_round_trips_through_the_warehouse_with_its_original_
 
 #[test]
 fn relabelling_a_current_clickhouse_original_as_retired_version_one_is_refused() {
-    let (mut source, record) = test_support::clickhouse_failure();
+    let (mut source, record) = crate::capture_fixtures::clickhouse::clickhouse_failure();
     assert!(matches!(
         DiagnosticOriginalCondition::from_record(&source, &record),
         Some(DiagnosticOriginalCondition::ClickHouse(ClickHouseOriginalCondition {

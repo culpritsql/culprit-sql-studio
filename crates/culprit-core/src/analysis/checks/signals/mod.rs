@@ -4,16 +4,18 @@
 //! table bloat. Pure functions of the snapshot; each says plainly what its engine measures.
 
 pub(crate) use crate::analysis::support::{
-    check_monitoring_query, check_queries_touching, first_verb, log_lock_waits, main_statement, mentions_word,
-    names_table, query_handle_of, writes_table_in,
+    check_monitoring_query, check_queries_touching, log_lock_waits, query_handle_of,
 };
-pub(crate) use crate::{EngineAccess, Finding, QueryStat, SnapshotDraft as Snapshot};
-#[cfg(test)]
-pub(crate) use crate::{FileIo, FileKind};
+pub(crate) use crate::{Finding, QueryStat, SnapshotDraft as Snapshot};
+pub(crate) use culprit_check_kit::statement_handle::{first_verb, names_table};
 #[cfg(test)]
 pub(crate) use culprit_model::Severity;
+pub(crate) use culprit_model::engine_access::EngineAccess;
 pub(crate) use culprit_model::finding::{Category, CheckInfo};
+pub(crate) use culprit_model::sql::main_statement;
 pub(crate) use culprit_model::t;
+#[cfg(test)]
+pub(crate) use culprit_model::{FileKind, resources::FileIo};
 
 pub(crate) mod big_result;
 pub(crate) mod connection_churn;
@@ -36,7 +38,6 @@ pub(crate) use crate::analysis::checks::mssql::lock_escalations::LockEscalations
 pub(crate) use crate::analysis::checks::mysql::missing_histogram::MissingHistogramCheck;
 pub(crate) use crate::analysis::checks::postgres::hot_updates::HotUpdatesCheck;
 pub(crate) use crate::analysis::checks::postgres::jit_overhead::JitOverheadCheck;
-pub use crate::analysis::checks::postgres::table_bloat::DEAD_EXPLAINS_BLOAT;
 pub(crate) use crate::analysis::checks::postgres::table_bloat::TableBloatCheck;
 pub(crate) use big_result::BigResultCheck;
 pub(crate) use connection_churn::ConnectionChurnCheck;
@@ -143,8 +144,8 @@ pub(crate) fn is_write(q: &QueryStat) -> bool {
 }
 
 pub(crate) fn lock_ms(q: &QueryStat) -> f64 {
-    q.observed_wait_ms(crate::telemetry::WaitClass::Lock).unwrap_or(0.0)
+    q.observed_wait_ms(culprit_model::waits::WaitClass::Lock).unwrap_or(0.0)
 }
 
 /// The metric `lock-escalations` (and `hot-rows`) report escalations under; the digest reads it back.
-pub(crate) const ESCALATIONS_METRIC: &str = crate::key!("check.lock_escalations.metric.escalations");
+pub(crate) const ESCALATIONS_METRIC: &str = culprit_model::key!("check.lock_escalations.metric.escalations");

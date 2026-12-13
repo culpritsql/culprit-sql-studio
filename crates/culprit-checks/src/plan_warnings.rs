@@ -307,9 +307,9 @@ fn words(wording: &Wording<'_>, case: &WarningCase<'_>, handle: fn(&QueryStat) -
                     query = capitalize(&query),
                     observation = &insight.title
                 );
-                f.summary = insight.detail.clone();
-                f.verify = vec![insight.verify.clone()];
-                insight.fix.clone()
+                f.summary = insight.detail.to_string();
+                f.verify = vec![insight.verify.to_string()];
+                insight.fix.to_string()
             } else {
                 f.title = t!("check.plan_warnings.title.spill", query = capitalize(&query), tense = tense);
                 f.summary = t!("check.plan_warnings.summary.spill");
@@ -323,7 +323,7 @@ fn words(wording: &Wording<'_>, case: &WarningCase<'_>, handle: fn(&QueryStat) -
                     feedback = t!("insight.memory_grant_feedback.detail")
                 );
                 f.metric_labels.push(t!("check.plan_warnings.metric.memory_feedback"));
-                f.verify.push(feedback.verify.clone());
+                f.verify.push(feedback.verify.to_string());
             }
             f.fix = Some(Fix { summary: fix, sql: None, cost: None });
         }

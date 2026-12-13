@@ -1,8 +1,11 @@
 use super::fixture::Fixture;
-use culprit_core::evidence::test_support::assert_query_cohort_capture;
-use culprit_core::evidence::test_support::boxed_query_history_evidence;
+use crate::capture_fixtures::query_cohorts::assert_query_cohort_capture;
+use crate::common::boxed_query_history::boxed_query_history_evidence;
 use culprit_core::telemetry::*;
 use culprit_evidence::analytical::evidence::EvidenceFamily;
+use culprit_model::plan::DefinitionPayload;
+use culprit_mssql::query_store::identity::{query_store_database_namespace, query_store_query_identity_is_complete};
+use culprit_protocol::{DiagnosticEvidenceRef, NativeSourceReadScope, SourcePartition, TelemetryStream};
 use culprit_workspace::collected_resources;
 #[tokio::test]
 async fn boxed_history_sdk_keeps_query_global_data_local_acquisition_and_original_definition_binding() {
@@ -50,7 +53,7 @@ async fn boxed_history_sdk_keeps_query_global_data_local_acquisition_and_origina
     let entry = &analysis.report.entries[0];
     assert_eq!(entry.executions, "9007199254740993");
     let statement = entry.statement.as_ref().unwrap();
-    assert_eq!(statement.binding, culprit_core::query_store_statement_report::QueryStoreStatementBinding::Captured);
+    assert_eq!(statement.binding, culprit_mssql_portable::reports::compilation::QueryStoreStatementBinding::Captured);
     assert!(
         statement.definition.is_some() && statement.preview.as_deref().is_some_and(|sql| !sql.is_empty()),
         "one original capture may bind its own SQL without qualifying a global DATA namespace"
@@ -67,7 +70,7 @@ async fn boxed_history_sdk_keeps_query_global_data_local_acquisition_and_origina
     let definition_read = analysis.report.definition_read.as_ref().unwrap();
     assert_eq!(
         definition_read.namespace,
-        culprit_core::query_store_statement_report::QueryStoreDefinitionNamespace::Unverified
+        culprit_mssql_portable::reports::compilation::QueryStoreDefinitionNamespace::Unverified
     );
     assert_eq!(definition_read.selected_rows, 1);
     assert_eq!(definition_read.observed_rows, 1);
@@ -109,12 +112,12 @@ async fn an_independently_captured_boxed_companion_cannot_borrow_sql_from_a_qual
     let statement = analysis.report.entries[0].statement.as_ref().unwrap();
     assert_eq!(
         statement.binding,
-        culprit_core::query_store_statement_report::QueryStoreStatementBinding::SourceUnverified
+        culprit_mssql_portable::reports::compilation::QueryStoreStatementBinding::SourceUnverified
     );
     assert!(statement.preview.is_none() && statement.definition.is_none());
     assert_eq!(
         analysis.report.definition_read.as_ref().unwrap().namespace,
-        culprit_core::query_store_statement_report::QueryStoreDefinitionNamespace::Unverified
+        culprit_mssql_portable::reports::compilation::QueryStoreDefinitionNamespace::Unverified
     );
     assert_eq!(analysis.context.source, source);
     assert!(

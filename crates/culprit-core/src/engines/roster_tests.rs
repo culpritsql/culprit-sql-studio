@@ -1,4 +1,4 @@
-use super::{EngineRefusal, Profile, ResolvedEngine, Roster, RosterBuildError};
+use culprit_model::{EngineRefusal, Profile, ResolvedEngine, Roster, RosterBuildError};
 use std::{
     collections::HashSet,
     hash::{DefaultHasher, Hash, Hasher},
@@ -25,7 +25,7 @@ assert_not_implemented!(Ord);
 
 #[test]
 fn unknown_engine_refusal_strips_controls_and_bounds_the_raw_input() {
-    let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::SQLITE]).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::SQLITE]).unwrap();
     let tag = "x\n\u{001b}[31m\u{0085}\\y\u{061c}\u{200e}\u{200f}\u{2028}\u{2029}\u{202a}\u{202e}\u{2066}\u{2069}";
     assert_eq!(roster.resolve_tag(tag), Err(EngineRefusal::UnknownEngine { tag: "x[31my".into() }));
     let hostile_prefix = format!("{}extra", "\u{202e}".repeat(64));
@@ -34,11 +34,11 @@ fn unknown_engine_refusal_strips_controls_and_bounds_the_raw_input() {
 
 #[test]
 fn disjoint_rosters_admit_only_their_own_ids() {
-    let sqlite = culprit_portable_roster::builtin_subset(&[crate::engine_ids::SQLITE]).unwrap();
-    let postgres = culprit_portable_roster::builtin_subset(&[crate::engine_ids::POSTGRES]).unwrap();
+    let sqlite = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::SQLITE]).unwrap();
+    let postgres = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::POSTGRES]).unwrap();
     for (admitted, excluded, id, tag) in [
-        (&sqlite, &postgres, crate::engine_ids::SQLITE, "sqlite"),
-        (&postgres, &sqlite, crate::engine_ids::POSTGRES, "postgres"),
+        (&sqlite, &postgres, culprit_portable_roster::engine_ids::SQLITE, "sqlite"),
+        (&postgres, &sqlite, culprit_portable_roster::engine_ids::POSTGRES, "postgres"),
     ] {
         let handle = admitted.resolve(&id).unwrap();
         assert_eq!(handle, admitted.resolve_tag(tag).unwrap());
@@ -54,12 +54,12 @@ fn disjoint_rosters_admit_only_their_own_ids() {
 fn builtins_preserve_tags_labels_and_both_orders() {
     let roster = culprit_portable_roster::builtin_roster();
     let expected = [
-        (crate::engine_ids::MSSQL, "mssql", "SQL Server", "Mssql"),
-        (crate::engine_ids::POSTGRES, "postgres", "PostgreSQL", "Postgres"),
-        (crate::engine_ids::YUGABYTE, "yugabyte", "YugabyteDB", "Yugabyte"),
-        (crate::engine_ids::MYSQL, "mysql", "MySQL", "Mysql"),
-        (crate::engine_ids::SQLITE, "sqlite", "SQLite", "Sqlite"),
-        (crate::engine_ids::CLICKHOUSE, "clickhouse", "ClickHouse", "Clickhouse"),
+        (culprit_portable_roster::engine_ids::MSSQL, "mssql", "SQL Server", "Mssql"),
+        (culprit_portable_roster::engine_ids::POSTGRES, "postgres", "PostgreSQL", "Postgres"),
+        (culprit_portable_roster::engine_ids::YUGABYTE, "yugabyte", "YugabyteDB", "Yugabyte"),
+        (culprit_portable_roster::engine_ids::MYSQL, "mysql", "MySQL", "Mysql"),
+        (culprit_portable_roster::engine_ids::SQLITE, "sqlite", "SQLite", "Sqlite"),
+        (culprit_portable_roster::engine_ids::CLICKHOUSE, "clickhouse", "ClickHouse", "Clickhouse"),
     ];
     assert_eq!(roster.engines().len(), expected.len());
     for (engine, (id, tag, label, debug)) in roster.engines().zip(expected.clone()) {
@@ -70,14 +70,14 @@ fn builtins_preserve_tags_labels_and_both_orders() {
         assert_eq!(format!("{engine:?}"), debug);
     }
     let sorted = [
-        crate::engine_ids::CLICKHOUSE,
-        crate::engine_ids::MSSQL,
-        crate::engine_ids::POSTGRES,
-        crate::engine_ids::YUGABYTE,
-        crate::engine_ids::MYSQL,
-        crate::engine_ids::SQLITE,
+        culprit_portable_roster::engine_ids::CLICKHOUSE,
+        culprit_portable_roster::engine_ids::MSSQL,
+        culprit_portable_roster::engine_ids::POSTGRES,
+        culprit_portable_roster::engine_ids::YUGABYTE,
+        culprit_portable_roster::engine_ids::MYSQL,
+        culprit_portable_roster::engine_ids::SQLITE,
     ];
-    let subset = culprit_portable_roster::builtin_subset(&[crate::engine_ids::SQLITE]).unwrap();
+    let subset = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::SQLITE]).unwrap();
     for (left_rank, left) in sorted.iter().enumerate() {
         for (right_rank, right) in sorted.iter().enumerate() {
             let order = left_rank.cmp(&right_rank);
@@ -87,15 +87,16 @@ fn builtins_preserve_tags_labels_and_both_orders() {
     }
     assert_eq!(roster.engines_where(|_| true), expected.map(|(id, ..)| id));
     assert!(matches!(
-        culprit_portable_roster::builtin_subset(&[crate::engine_ids::SQLITE, crate::engine_ids::MSSQL, crate::engine_ids::SQLITE]).err(),
+        culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::SQLITE, culprit_portable_roster::engine_ids::MSSQL, culprit_portable_roster::engine_ids::SQLITE]).err(),
         Some(culprit_portable_roster::BuiltinSubsetError::InvalidRoster(RosterBuildError::DuplicateId(id)))
-            if id == crate::engine_ids::SQLITE
+            if id == culprit_portable_roster::engine_ids::SQLITE
     ));
 }
 
 #[test]
 fn handle_equality_and_hash_use_only_the_id() {
-    let handle = culprit_portable_roster::builtin_roster().resolve(&crate::engine_ids::SQLITE).unwrap();
+    let handle =
+        culprit_portable_roster::builtin_roster().resolve(&culprit_portable_roster::engine_ids::SQLITE).unwrap();
     let copied = handle;
     let other = Box::leak(Box::new(Profile { debug_name: "Other fixture profile", ..*handle.spec() }));
     let separate = Roster::new([&*other], &[]).unwrap();
@@ -109,5 +110,8 @@ fn handle_equality_and_hash_use_only_the_id() {
         state.finish()
     };
     assert_eq!(hash(handle), hash(other_profile));
-    assert_ne!(handle, culprit_portable_roster::builtin_roster().resolve(&crate::engine_ids::MYSQL).unwrap());
+    assert_ne!(
+        handle,
+        culprit_portable_roster::builtin_roster().resolve(&culprit_portable_roster::engine_ids::MYSQL).unwrap()
+    );
 }

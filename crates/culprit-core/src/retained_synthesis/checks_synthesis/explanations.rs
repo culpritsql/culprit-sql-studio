@@ -1,8 +1,11 @@
 //! Existing native interpreters own qualification and wording; this adapter only selects their exact original.
 use crate::evidence::NativeProjection;
 use crate::facts::EngineFact;
-use crate::format;
-use crate::t;
+use culprit_model::{
+    i18n::{Message, MessageValue, ReportText},
+    message,
+};
+
 pub mod mssql;
 pub(crate) use mssql::MssqlRetainedExplanation;
 mod postgres;
@@ -10,57 +13,45 @@ use mssql::agent_steps;
 mod job_history;
 use super::incidents::resolve;
 use super::{
-    ActivityFrameRow, ActivityWaitOwner, Blocking, CapturedOperationalRead, DefinitionPayload,
-    DerivedAttributionStatus, DerivedCaller, DerivedIncidentQuery, DiagnosticEpisode, DiagnosticLifecycle,
-    DiagnosticOriginalCondition, DiagnosticReport, DiagnosticSignal, EngineId, FocusedRequestBinding,
-    FocusedRequestMembership, IncidentHistoryEvidence, MAX_DERIVED_SQL_BYTES, NativeReadContext, ResolvedEngine,
+    ActivityFrameRow, Blocking, CapturedOperationalRead, DerivedCaller, DerivedIncidentQuery, DiagnosticEpisode,
+    DiagnosticOriginalCondition, DiagnosticReport, DiagnosticSignal, EngineId, IncidentHistoryEvidence, ResolvedEngine,
     Result, RetainedAccess, Roster, SnapshotDataset, SourceOutcome, TelemetryRecord, invalid,
 };
 use crate::retained_synthesis::collected_evidence::native_operations::declared_meaning;
-use crate::{LocalCaptureAnalysisKind as Kind, LocalSnapshotReport, locate_error};
+use crate::{LocalCaptureAnalysisKind as Kind, LocalSnapshotReport};
 use culprit_evidence::original_projection::{OriginalOwners, OriginalProjection};
+use culprit_model::locate_error;
+use culprit_model::{
+    derived_diagnosis::DerivedAttributionStatus,
+    identity::{FocusedRequestBinding, FocusedRequestMembership},
+    plan::DefinitionPayload,
+};
+use culprit_protocol::{
+    ActivityWaitOwner, DiagnosticLifecycle, NativeReadContext, derived_diagnosis::MAX_DERIVED_SQL_BYTES,
+};
 use postgres::timescale;
 #[derive(Default)]
 pub struct Explanation {
-    pub victim_summary: Option<String>,
-    pub mechanism: Option<String>,
-    pub action: Option<String>,
-    pub verify: Option<String>,
-    /// Catalog message whose render is `victim_summary`, when that prose is product wording.
-    pub victim_message: Option<crate::i18n::Message>,
-    /// Catalog message whose render is `mechanism`.
-    pub mechanism_message: Option<crate::i18n::Message>,
-    /// Catalog message whose render is `action`.
-    pub action_message: Option<crate::i18n::Message>,
-    /// Recorded limitations are rendered only when attached to their reason slots.
-    pub limitation_messages: Vec<crate::i18n::Message>,
+    pub victim_summary: Option<Message>,
+    pub mechanism: Option<Message>,
+    pub action: Option<Message>,
+    pub verify: Option<Message>,
     pub affected: Vec<DerivedIncidentQuery>,
     pub candidates: Vec<DerivedIncidentQuery>,
     pub culprits: Vec<DerivedIncidentQuery>,
-    pub limitations: Vec<String>,
+    pub limitations: Vec<Message>,
     pub context_evidence: Vec<IncidentHistoryEvidence>,
 }
 impl Explanation {
     fn merge_followup(&mut self, followup: Self) {
         append_paragraph(&mut self.victim_summary, followup.victim_summary);
         append_paragraph(&mut self.mechanism, followup.mechanism);
-        let previous_action = self.action.clone();
         append_paragraph(&mut self.action, followup.action);
         append_paragraph(&mut self.verify, followup.verify);
-        append_message(&mut self.victim_message, followup.victim_message);
-        append_message(&mut self.mechanism_message, followup.mechanism_message);
-        if self.action_message.is_none()
-            && followup.action_message.is_some()
-            && let Some(previous) = previous_action.filter(|text| !text.is_empty())
-        {
-            self.action_message = Some(crate::i18n::Message::Text { text: previous });
-        }
-        append_message(&mut self.action_message, followup.action_message);
         self.affected.extend(followup.affected);
         self.candidates.extend(followup.candidates);
         self.culprits.extend(followup.culprits);
         self.limitations.extend(followup.limitations);
-        self.limitation_messages.extend(followup.limitation_messages);
         self.context_evidence.extend(followup.context_evidence);
     }
 
@@ -73,53 +64,33 @@ impl Explanation {
             DerivedAttributionStatus::Unestablished
         }
     }
-    fn words(explanation: &str, action: &str, verify: &str) -> Self {
-        Self {
-            victim_summary: None,
-            mechanism: Some(explanation.into()),
-            action: Some(action.into()),
-            verify: Some(verify.into()),
-            victim_message: None,
-            mechanism_message: None,
-            action_message: None,
-            limitation_messages: vec![],
-            affected: vec![],
-            candidates: vec![],
-            culprits: vec![],
-            limitations: vec![],
-            context_evidence: vec![],
+    fn words(explanation: &ReportText, action: &ReportText, verify: &ReportText) -> Self {
+        Self::from_messages(explanation.message(), action.message(), verify.message())
+    }
+
+    fn from_messages(explanation: Message, action: Message, verify: Message) -> Self {
+        Self { mechanism: Some(explanation), action: Some(action), verify: Some(verify), ..Self::default() }
+    }
+
+    pub fn append_mechanism_message(&mut self, message: Message) {
+        append_paragraph(&mut self.mechanism, Some(message));
+    }
+
+    fn add_limitation(&mut self, message: Message) {
+        if !self.limitations.contains(&message) {
+            self.limitations.push(message);
         }
     }
 
-    /// Append a recorded mechanism sentence. The stored prose stays the render of the recorded message.
-    pub fn append_mechanism_message(&mut self, message: crate::i18n::Message) {
-        let text = message.render();
-        let previous = self.mechanism.clone();
-        append_paragraph(&mut self.mechanism, Some(text));
-        if self.mechanism_message.is_none()
-            && let Some(previous) = previous.filter(|text| !text.is_empty())
-        {
-            self.mechanism_message = Some(previous.into());
-        }
-        append_message(&mut self.mechanism_message, Some(message));
+    fn add_limits(&mut self, limits: Vec<ReportText>) {
+        self.limitations.extend(limits.into_iter().map(ReportText::into_message));
     }
 }
 
-fn append_paragraph(existing: &mut Option<String>, additional: Option<String>) {
-    let Some(additional) = additional else { return };
-    match existing {
-        Some(existing) => {
-            existing.push_str("\n\n");
-            existing.push_str(&additional);
-        }
-        None => *existing = Some(additional),
-    }
-}
-
-fn append_message(existing: &mut Option<crate::i18n::Message>, additional: Option<crate::i18n::Message>) {
+fn append_paragraph(existing: &mut Option<Message>, additional: Option<Message>) {
     let Some(additional) = additional else { return };
     *existing = Some(match existing.take() {
-        Some(current) => crate::i18n::Message::sequence(vec![current, additional], "\n\n"),
+        Some(current) => Message::append_section(current, additional),
         None => additional,
     });
 }
@@ -136,11 +107,6 @@ pub struct IncidentExplanations<'a> {
 impl<'a> IncidentExplanations<'a> {
     pub fn new(originals: &'a [&'a dyn OriginalProjection<NativeProjection>]) -> Self {
         Self { originals, jobs: std::sync::OnceLock::new() }
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn for_episode(&self, episode: &DiagnosticEpisode) -> Result<Explanation> {
-        self.for_episode_impl(episode, &culprit_portable_roster::builtin_roster())
     }
 
     pub fn for_episode_in(&self, episode: &DiagnosticEpisode, roster: &Roster) -> Result<Explanation> {
@@ -231,10 +197,10 @@ fn from_report(
                 ..
             } = &episode.signal
             {
-                let mut explanation = Explanation::words(
-                    &incident.title(),
-                    &incident.next_step(episode.lifecycle),
-                    &incident.verification(),
+                let mut explanation = Explanation::from_messages(
+                    incident.title(),
+                    incident.next_step(episode.lifecycle),
+                    incident.verification(),
                 );
                 if let Some(detail) =
                     incident.describe_original(original.source(), &original.records()[position].row().record)
@@ -265,7 +231,7 @@ pub fn native_rows(original: &dyn OriginalProjection<NativeProjection>) -> Resul
 fn source(read: &CapturedOperationalRead, name: &str) -> Result<SourceOutcome> {
     let coverage = read.source_coverage(name).ok_or_else(|| locate_error!(invalid()))?;
     let rows = read.observations.iter().filter(|row| row.source == name).count();
-    crate::retained_synthesis::collected_resources::read_outcome(coverage, rows, read.read_complete)
+    culprit_model::coverage::read_outcome(coverage, rows, read.read_complete)
 }
 pub fn current_work(
     original: &dyn OriginalProjection<NativeProjection>,
@@ -293,19 +259,24 @@ pub fn current_work(
         .find(|entry| entry.observation_key == point.key)
         .map(|entry| Explanation::words(&entry.explanation, &entry.investigation, &entry.verify))
         .unwrap_or_default();
-    explanation.limitations = report.limitations;
+    explanation.add_limits(report.limitations);
     Ok(explanation)
 }
 
-fn push_unique(values: &mut Vec<String>, value: String) {
-    if !value.is_empty() && !values.contains(&value) {
+fn push_unique(values: &mut Vec<Message>, value: Message) {
+    if !values.contains(&value) {
         values.push(value);
     }
 }
-#[cfg(any(test, feature = "test-support"))]
-pub fn blocking(original: &dyn OriginalProjection<NativeProjection>) -> Result<Explanation> {
-    let fixture_roster = culprit_portable_roster::builtin_roster();
-    blocking_impl(original, RetainedAccess::resolve(&fixture_roster, original.source().target.engine())?)
+
+pub fn blocking_in(original: &dyn OriginalProjection<NativeProjection>, roster: &Roster) -> Result<Explanation> {
+    let source = original.source();
+    culprit_evidence::original_projection::admit_records_in(
+        source,
+        original.records().iter().map(|record| record.row()),
+        roster,
+    )?;
+    blocking_impl(original, RetainedAccess::resolve(roster, source.target.engine())?)
 }
 
 fn blocking_rows(original: &dyn OriginalProjection<NativeProjection>) -> Vec<ActivityFrameRow<'_>> {
@@ -339,10 +310,10 @@ fn blocking_impl(
             .find(|case| case.affected.iter().any(|affected| affected.actor == result.focus.original.key))
         && let Some(words) = report.metadata_queue.explanations.iter().find(|words| words.key == case.key)
     {
-        explanation.victim_summary = Some(words.victim_summary.clone());
-        explanation.mechanism = Some(words.mechanism.clone());
-        explanation.action = Some(words.investigation.clone());
-        explanation.verify = Some(words.verify.clone());
+        explanation.victim_summary = Some(words.victim_summary.message());
+        explanation.mechanism = Some(words.mechanism.message());
+        explanation.action = Some(words.investigation.message());
+        explanation.verify = Some(words.verify.message());
         specialized = true;
     }
     if let Some((_, result)) = original.source().observation.focused_blocking_result()
@@ -350,10 +321,10 @@ fn blocking_impl(
             report.output_retention.evidence.cases.iter().find(|case| case.waiter == result.focus.original.key)
         && let Some(words) = report.output_retention.explanations.iter().find(|words| words.key == case.key)
     {
-        explanation.victim_summary = Some(words.victim_summary.clone());
-        explanation.mechanism = Some(words.mechanism.clone());
-        explanation.action = Some(words.investigation.clone());
-        explanation.verify = Some(words.verify.clone());
+        explanation.victim_summary = Some(words.victim_summary.message());
+        explanation.mechanism = Some(words.mechanism.message());
+        explanation.action = Some(words.investigation.message());
+        explanation.verify = Some(words.verify.message());
         specialized = true;
     }
     if !specialized && let Some(blocking) = &report.blocking {
@@ -368,9 +339,9 @@ fn blocking_impl(
     }
     explanation.culprits = actors.culprits;
     explanation.candidates = actors.candidates;
-    explanation.limitations = report.limitations;
-    explanation.limitations.extend(report.metadata_queue.limitations);
-    explanation.limitations.extend(report.output_retention.limitations);
+    explanation.add_limits(report.limitations);
+    explanation.add_limits(report.metadata_queue.limitations);
+    explanation.add_limits(report.output_retention.limitations);
     Ok(explanation)
 }
 
@@ -387,7 +358,7 @@ fn enrich_blocking_root_cause(
     }
     let chain = match original.source().observation.focused_blocking_result() {
         Some((snapshot, result)) => {
-            if snapshot.coverage.error_code == Some(crate::ErrorCode::PermissionDenied)
+            if snapshot.coverage.error_code == Some(culprit_model::error::ErrorCode::PermissionDenied)
                 || result.binding != FocusedRequestBinding::Matched
                 || result.membership != FocusedRequestMembership::Observed
             {
@@ -405,7 +376,7 @@ fn enrich_blocking_root_cause(
         let first = matches.next()?;
         matches.next().is_none().then_some(first.observation)
     });
-    let idle_with_open_tx = chain.head_kind == crate::blocking::HeadKind::IdleInTransaction
+    let idle_with_open_tx = chain.head_kind == culprit_protocol::blocking::HeadKind::IdleInTransaction
         || head_obs.is_some_and(|obs| {
             let state = obs.state.to_ascii_lowercase();
             (obs.idle || state == "sleeping" || state.contains("idle in transaction"))
@@ -417,31 +388,31 @@ fn enrich_blocking_root_cause(
             .transaction_ms
             .or_else(|| head_obs.and_then(|obs| obs.transaction_age_ms.as_deref()?.parse::<f64>().ok()));
         let (has_age, duration) = match tx_ms.filter(|ms| ms.is_finite() && *ms >= 0.0) {
-            Some(ms) => ("yes", format::duration(ms)),
-            None => ("no", String::new()),
+            Some(ms) => ("yes", MessageValue::Duration(ms)),
+            None => ("no", MessageValue::Text(String::new())),
         };
-        explanation.victim_summary = Some(t!(
+        explanation.victim_summary = Some(message!(
             "view.blocking.synthesis.idle_transaction.victim",
             head = chain.head.as_str(),
-            has_age = has_age,
-            duration = duration.as_str()
+            has_age = MessageValue::keyword(has_age),
+            duration = duration
         ));
         append_paragraph(
             &mut explanation.mechanism,
-            Some(t!(
+            Some(message!(
                 "view.blocking.synthesis.idle_transaction.mechanism",
                 head = chain.head.as_str(),
                 n = chain.waiters,
-                count = format::digits(chain.waiters.to_string())
+                count = MessageValue::Digits(chain.waiters.to_string())
             )),
         );
         append_paragraph(
             &mut explanation.action,
-            Some(t!("view.blocking.synthesis.idle_transaction.action", head = chain.head.as_str())),
+            Some(message!("view.blocking.synthesis.idle_transaction.action", head = chain.head.as_str())),
         );
     }
 
-    let is_object_data_lock = engine == crate::engine_ids::MSSQL
+    let is_object_data_lock = engine == culprit_portable_roster::engine_ids::MSSQL
         && chain
             .lock
             .as_ref()
@@ -453,33 +424,20 @@ fn enrich_blocking_root_cause(
         let has_object = if object.is_empty() { "no" } else { "yes" };
         append_paragraph(
             &mut explanation.mechanism,
-            Some(t!(
+            Some(message!(
                 "view.blocking.synthesis.object_escalation.mechanism",
                 head = chain.head.as_str(),
-                has_object = has_object,
+                has_object = MessageValue::keyword(has_object),
                 object = object
             )),
         );
-        append_paragraph(&mut explanation.action, Some(t!("view.blocking.synthesis.object_escalation.action")));
+        append_paragraph(&mut explanation.action, Some(message!("view.blocking.synthesis.object_escalation.action")));
     }
 }
 
 fn chain_contains_session(node: &crate::blocking::BlockNode, session_id: &str) -> bool {
     node.session == session_id || node.children.iter().any(|child| chain_contains_session(child, session_id))
 }
-#[cfg(any(test, feature = "test-support"))]
-pub fn original_observation(
-    original: &dyn OriginalProjection<NativeProjection>,
-    position: usize,
-) -> Result<Explanation> {
-    let fixture_roster = culprit_portable_roster::builtin_roster();
-    original_observation_impl(
-        original,
-        position,
-        RetainedAccess::resolve(&fixture_roster, original.source().target.engine())?,
-    )
-}
-
 pub fn original_observation_in(
     original: &dyn OriginalProjection<NativeProjection>,
     position: usize,
@@ -572,18 +530,21 @@ fn deadlock_observation(
     let mut actions = Vec::new();
     let target = culprit_model::AdvicePresentation::redacted_for(engine.owner());
     for (fix, sql) in graph.present_fixes(target)? {
+        let title = fix.messages.title.clone().ok_or_else(|| locate_error!(invalid()))?;
+        let detail = fix.messages.detail.clone().ok_or_else(|| locate_error!(invalid()))?;
+        let action = Message::sequence(vec![title, detail], ": ");
         let entry = match sql {
-            Some(sql) if !sql.trim().is_empty() => format!("{}: {}\n{}", fix.title, fix.detail, sql),
-            _ => format!("{}: {}", fix.title, fix.detail),
+            Some(sql) if !sql.trim().is_empty() => message!("view.synthesis.action_sql", action = action, sql = sql),
+            _ => action,
         };
         push_unique(&mut actions, entry);
     }
     let reference = original.reference(position)?;
     let mut explanation = Explanation {
-        victim_summary: (!graph.headline.trim().is_empty()).then_some(graph.headline),
-        mechanism: (!graph.explanation.trim().is_empty()).then_some(graph.explanation),
-        action: (!actions.is_empty()).then(|| actions.join("\n\n")),
-        verify: Some(t!("check.deadlocks.verify.graph")),
+        victim_summary: graph.messages.headline,
+        mechanism: graph.messages.explanation,
+        action: (!actions.is_empty()).then(|| Message::sequence(actions, "\n\n")),
+        verify: Some(message!("check.deadlocks.verify.graph")),
         ..Default::default()
     };
     for process in &graph.processes {
@@ -626,9 +587,8 @@ fn native_failure_observation(
         return Ok(Explanation::default());
     };
     let mut explanation = Explanation::words(&entry.explanation, &entry.investigation, &entry.verify);
-    explanation.victim_summary = Some(entry.title.clone());
-    explanation.victim_message = entry.title_message.clone();
-    explanation.limitations = report.limitations;
+    explanation.victim_summary = Some(entry.title.message());
+    explanation.add_limits(report.limitations);
     if candidate_sql.is_available() || candidate_client.is_some() {
         let reference = original.reference(position)?;
         let caller = candidate_client

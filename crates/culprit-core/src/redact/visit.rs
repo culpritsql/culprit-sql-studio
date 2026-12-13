@@ -2,20 +2,23 @@
 //! Workspace ingress uses this walker to stamp domain-separated HMAC tokens once at entry;
 //! Core and Knowledge never hash sensitive labels.
 
+use culprit_protocol::ObservationReadContext;
+
 use culprit_model::SensitiveKind;
 pub(crate) use culprit_model::redact::{
     visit_baseline_sensitive, visit_identity, visit_if_path, visit_localized_text, visit_measurement,
-    visit_native_identity, visit_native_qualifiers, visit_native_replication_sample, visit_reference,
-    visit_resource_counter_set, visit_resource_identity, visit_resource_measurement_fields, visit_scope,
+    visit_native_identity, visit_native_replication_sample, visit_reference, visit_resource_counter_set,
+    visit_resource_identity, visit_resource_measurement_fields, visit_scope,
 };
 pub(crate) use culprit_protocol::redact::{
     visit_partition, visit_read_context, visit_statement_counter_sample, visit_target,
 };
 
+use crate::ConnectionOutcomeSnapshot;
 use crate::facts::EngineFact;
 use crate::model::SnapshotDraft as Snapshot;
 use crate::telemetry::*;
-use crate::{ConnectionOutcomeSnapshot, ResetMarker};
+use culprit_model::time::ResetMarker;
 
 /// Visit every sensitive `(kind, raw)` label in `snapshot` so workspace ingress stamps the exact set.
 pub fn visit_snapshot_sensitive(snapshot: &Snapshot, visit: &mut dyn FnMut(SensitiveKind, &str)) {
@@ -61,7 +64,7 @@ pub fn visit_snapshot_sensitive(snapshot: &Snapshot, visit: &mut dyn FnMut(Sensi
             visit_connection_outcomes(connections, visit);
         }
         if let Some(grants) = &pressure.native.request_memory {
-            visit_read_context(&grants.context, visit);
+            grants.visit_sensitive(visit, visit_activity_context);
         }
         for read in &pressure.native.grants {
             visit_target(&read.description.target, visit);
@@ -81,12 +84,16 @@ pub fn visit_snapshot_sensitive(snapshot: &Snapshot, visit: &mut dyn FnMut(Sensi
     if let Some(read) = snapshot.statement_work() {
         visit_statement_work(read, visit);
     }
-    if let Some(context) = snapshot.compilations_before.as_ref().and_then(|baseline| baseline.context.as_ref()) {
-        visit_read_context(context, visit);
+    if let Some(baseline) = &snapshot.compilations_before {
+        visit(SensitiveKind::SourceName, &baseline.source);
+        if let Some(context) = &baseline.context {
+            visit_read_context(context, visit);
+        }
     }
     if let Some(evidence) = snapshot.maintenance_progress() {
         visit_read_context(&evidence.context, visit);
         if let Some(focus) = &evidence.result.focus {
+            visit_activity_context(&focus.original, visit);
             visit_target(&focus.target, visit);
             visit_partition(&focus.partition, visit);
             visit(SensitiveKind::Epoch, &focus.epoch);
@@ -168,6 +175,13 @@ pub fn visit_snapshot_sensitive(snapshot: &Snapshot, visit: &mut dyn FnMut(Sensi
         for part in &space.parts {
             visit_if_path(&part.name, visit);
         }
+    }
+}
+
+pub(crate) fn visit_activity_context(observation: &ActivityObservation, visit: &mut dyn FnMut(SensitiveKind, &str)) {
+    culprit_model::redact::visit_database_name(observation.database.as_deref(), visit);
+    if let Some(native) = observation.session_context.as_deref().and_then(|session| session.native.as_deref()) {
+        native.visit_sensitive(visit);
     }
 }
 

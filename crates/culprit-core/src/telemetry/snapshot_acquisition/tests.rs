@@ -4,19 +4,26 @@ use super::{
 };
 use crate::telemetry::{
     CollectionRequest, CollectionSelection, NativeSettingsFormat, PagedSnapshotDescription, SettingDefaultSource,
-    SettingNature, SettingObservation, SnapshotCompletionHeader, SourceCompletion, TelemetryRecord, digest,
+    SettingNature, SettingObservation, SnapshotCompletionHeader, SourceCompletion, TelemetryRecord,
 };
-use crate::{DatabaseIdentity, MeasurementScope};
+use culprit_model::plan::digest;
+use culprit_model::{MeasurementScope, identity::DatabaseIdentity};
 use culprit_model::{NativeIdentity, SharedResourceIdentity, SourceContinuity, StateSourceCoverage};
 use culprit_protocol::{CollectionBudget, CollectionSubject, CollectionTarget, TelemetryStream};
 
 fn execution(writable: bool) -> NativeReadContext {
     NativeReadContext {
-        target: DatabaseIdentity::server(crate::engine_ids::POSTGRES, "shop", "private-route.invalid", 5432, None)
-            .into(),
+        target: DatabaseIdentity::server(
+            culprit_portable_roster::engine_ids::POSTGRES,
+            "shop",
+            "private-route.invalid",
+            5432,
+            None,
+        )
+        .into(),
         partition: SourcePartition::InstanceLocal {
             member: Some(SharedResourceIdentity {
-                engine: crate::engine_ids::POSTGRES,
+                engine: culprit_portable_roster::engine_ids::POSTGRES,
                 kind: SharedResourceKind::Instance,
                 namespace: NativeIdentity::new("42").qualified("kind", "postgres-system-identifier"),
                 native: NativeIdentity::new("127.0.0.1").qualified("port", "5432"),

@@ -1,5 +1,7 @@
 //! Documented native wait and existing performance-spec semantics; unsupported internal names stay unknown.
-use crate::{CommitPipelineCounterKind as Kind, CommitPipelineStage as Stage, telemetry::*};
+
+use crate::{CommitPipelineCounterKind as Kind, CommitPipelineStage as Stage};
+use culprit_model::native_counters::{CounterNature, NativeCounterSample, NativeCounterSet};
 pub(super) fn wait_stage(native: &str) -> Option<Stage> {
     Some(match native {
         "WRITELOG" => Stage::LocalLogFlush,

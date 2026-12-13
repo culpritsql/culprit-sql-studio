@@ -1,6 +1,12 @@
 //! Runtime composition owns credentials and adapters; capture, recovery and delivery retain their own lifecycles.
+
 use culprit_core::evidence::NativeRange;
 use culprit_evidence::delivery::recovery::RecoveryRead as _;
+use culprit_model::error_detail::{CollectionStop, DeliveryProblem};
+use culprit_protocol::{
+    DeliveryEntry, FleetCollectionEvent, FleetSummary, MAX_CURSOR_BYTES, MonitoringEnrollmentSummary,
+    collector_fleet::MAX_FLEET_TARGETS,
+};
 pub mod config;
 mod destination;
 pub use destination::{deployment_assets, installed_store_kinds};
@@ -35,9 +41,10 @@ use crate::collector::service::CollectorService;
 use crate::collector::service::ServiceReporter;
 use crate::collector::service::run_delivery;
 use config::*;
-use culprit_core::{Result, telemetry::*};
+use culprit_core::telemetry::*;
 use culprit_evidence::analytical::write_store::StoreWriteDestination;
 use culprit_evidence::delivery::contract::Contract;
+use culprit_model::error::Result;
 use culprit_read::cancellation::CollectionCancellation;
 use std::{collections::BTreeSet, path::Path, sync::Arc};
 
@@ -239,10 +246,7 @@ async fn run_configured(
         let enrollment = monitoring::Enrollment::resolve(&adapters.workspace, config)?;
         enrollment.file_feeds.restore(&mut outbox, &adapters.recovery, cancellation).await?;
         health.enrollment(
-            enrollment
-                .inventory
-                .as_ref()
-                .map(|inventory| inventory as &dyn culprit_core::telemetry::protocol::FleetHealthInventory),
+            enrollment.inventory.as_ref().map(|inventory| inventory as &dyn culprit_protocol::FleetHealthInventory),
             &config.shard,
             &enrollment.summary,
         )?;
@@ -333,7 +337,7 @@ impl ServiceReporter for ObservedReporter<'_> {
     fn synthesis(&self, turn: &crate::collector::synthesis::SynthesisTurn) -> Result<()> {
         self.delegate.synthesis(turn)
     }
-    fn source_paused(&self, error: &culprit_core::Error) -> Result<()> {
+    fn source_paused(&self, error: &culprit_model::error::Error) -> Result<()> {
         self.health.source_refused(error)?;
         self.delegate.source_paused(error)
     }
@@ -443,6 +447,6 @@ fn private_state(path: &Path) -> Result<()> {
     }
     crate::private_fs::create_dir(path).map_err(|_| storage())
 }
-fn storage() -> culprit_core::Error {
+fn storage() -> culprit_model::error::Error {
     DeliveryProblem::Storage.error()
 }

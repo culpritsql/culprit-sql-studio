@@ -1,11 +1,10 @@
 //! Project qualified original compilation rows and their exact workload links to SQL Server knowledge.
 
 use crate::analysis::evidence::Requirement as Evidence;
-use crate::{
-    Finding, QueryStat, ResolvedSnapshot, SnapshotBase, SnapshotDraft as Snapshot, SourceOutcome, key, source_id, t,
-};
+use crate::{Finding, QueryStat, ResolvedSnapshot, SnapshotDraft as Snapshot, source_id};
 use culprit_check_kit::{Contributed, Scan};
 use culprit_model::finding::{Category, CheckInfo};
+use culprit_model::{SnapshotBase, coverage::SourceOutcome, key, t};
 use culprit_mssql::pressure_checks::compilation_policy::{
     CompilationPolicyDiagnosis, CompileStage, CompileTimings, PolicyEvidence, RecompileReading,
 };
@@ -21,7 +20,7 @@ pub fn compilation_policy_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
         id: culprit_model::CheckId::parse(ID).expect("declared check ID"),
         title: t!("check.compilation_policy.info.title"),
         category: Category::Queries,
-        engines: vec![crate::engine_ids::MSSQL],
+        engines: vec![culprit_portable_roster::engine_ids::MSSQL],
         requires: vec![],
         description: t!("check.compilation_policy.info.description"),
     })
@@ -82,7 +81,7 @@ fn evidence(source: ResolvedSnapshot<'_>) -> Option<PolicyEvidence> {
             let statement = case.recompile.as_ref()?.statement.to_owned();
             let row = case.native;
             let query = workload_query(snapshot, read, row);
-            let stage = |stage: &crate::telemetry::MssqlCompilationStage| CompileStage {
+            let stage = |stage: &culprit_mssql::query_store::compilation::MssqlCompilationStage| CompileStage {
                 average_duration_us: stage.average_duration_us,
                 last_duration_us: stage.last_duration_us.clone(),
                 average_cpu_us: stage.average_cpu_us,
@@ -117,7 +116,7 @@ pub(crate) fn bind(source: ResolvedSnapshot<'_>, base: &SnapshotBase) -> Compila
     ))
 }
 
-fn run(source: ResolvedSnapshot<'_>, scan: &Scan<'_>) -> crate::Result<Vec<Finding>> {
+fn run(source: ResolvedSnapshot<'_>, scan: &Scan<'_>) -> culprit_model::error::Result<Vec<Finding>> {
     crate::analysis::checks::findings_from_diagnosis(source, scan, &bind(source, scan.base()))
 }
 

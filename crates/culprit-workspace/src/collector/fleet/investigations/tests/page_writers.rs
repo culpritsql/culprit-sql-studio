@@ -1,15 +1,30 @@
 //! Sealed native fixture facts exercise two-stage ownership; no receipt here qualifies production query cost.
+
+use culprit_mssql::request_work::page_waits::{
+    PageWaitRelation, PageWaitRequestState, PageWaitResolution,
+    writers::{MssqlPageWritePlanProof, PageWriterRelation},
+};
+
 use super::{
     runtime::Runtime,
     support::{Frame, Harness, seal},
 };
+use crate::capture_fixtures::investigations::investigation_fixture;
+use crate::capture_fixtures::page_writers::PageWriterCase;
+use crate::capture_fixtures::page_writers::page_writer_fixture;
 use crate::collector::diagnostics::drain_pending;
 use crate::collector::fleet::journal::FocusedStage;
 use crate::collector::fleet::scheduler::Outcome;
-use culprit_core::evidence::test_support::PageWriterCase;
-use culprit_core::evidence::test_support::investigation_fixture;
-use culprit_core::evidence::test_support::page_writer_fixture;
 use culprit_core::telemetry::*;
+use culprit_model::{
+    coverage::StateSourceCoverage,
+    identity::SharedResourceKind,
+    plan::{DefinitionPayload, PayloadUnavailable},
+};
+use culprit_protocol::{
+    CollectionBudget, CollectionStatus, CollectionSubject, DiagnosticAnalysisStatus, DiagnosticLifecycle,
+    collector_fleet::DiagnosticAnalysisIssue,
+};
 use culprit_read::cancellation::CollectionCancellation;
 
 pub(in crate::collector::fleet::investigations) fn mapped_frame(focus: &ActivityWaitFocus) -> Frame {
@@ -154,7 +169,7 @@ pub(in crate::collector::fleet::investigations) async fn fixture() -> Harness {
     let mut writer = harness.backend.recipe.clone();
     writer.id = "fixture.page-wait-writers".into();
     writer.selector = RecipeSelector::Focused(FocusedRecipeKind::Mssql(
-        culprit_core::telemetry::MssqlFocusedRecipeKind::PageWaitWriters,
+        culprit_mssql_portable::capture::MssqlFocusedRecipeKind::PageWaitWriters,
     ));
     let RecipeAdmission::Measured(receipt) = &mut writer.admission else { panic!() };
     receipt.recipe_id = writer.id.clone();
@@ -259,7 +274,7 @@ async fn a_shared_page_question_keeps_its_native_limit_instead_of_acquiring_unqu
         version: 1,
         purpose: RecipePurpose::Investigation,
         selector: RecipeSelector::Focused(FocusedRecipeKind::Mssql(
-            culprit_core::telemetry::MssqlFocusedRecipeKind::PageWaitWriters,
+            culprit_mssql_portable::capture::MssqlFocusedRecipeKind::PageWaitWriters,
         )),
         subjects: vec![RecipeSubject::Shared(SharedResourceKind::Instance)],
         budget: CollectionBudget::default(),

@@ -1,11 +1,15 @@
 //! Verify the failed step's original warehouse receipt through incident synthesis.
+
 use super::*;
 use culprit_core::evidence::NativeProjection;
 use culprit_evidence::original_projection::OriginalProjection;
+use culprit_mssql::agent_jobs::HISTORY as MSSQL_AGENT_HISTORY_SOURCE;
 
 #[tokio::test]
 async fn failed_agent_summary_cites_the_recorded_step_without_reopening_the_database() {
-    let (mut source, mut records) = test_support::mssql_agent_jobs_evidence(test_support::MssqlAgentJobsCase::Failed);
+    let (mut source, mut records) = crate::capture_fixtures::mssql_agent_jobs::mssql_agent_jobs_evidence(
+        crate::capture_fixtures::mssql_agent_jobs::MssqlAgentJobsCase::Failed,
+    );
     let mut summary = None;
     for record in &mut records {
         let TelemetryRecord::Operational(row) = record else { continue };
@@ -63,8 +67,10 @@ async fn failed_agent_summary_cites_the_recorded_step_without_reopening_the_data
     assert_eq!(update.revisions.len(), 1);
     let episode = update.revisions[0].episode.finish_original_observation_planning().unwrap();
     let originals: &[&dyn OriginalProjection<NativeProjection>] = &[&original];
-    let result = explanations::IncidentExplanations::new(originals).for_episode(&episode).unwrap();
-    assert!(result.mechanism.unwrap().contains("Original recorded step"));
+    let result = explanations::IncidentExplanations::new(originals)
+        .for_episode_in(&episode, crate::fixture_admission::fixture_roster())
+        .unwrap();
+    assert!(result.mechanism.unwrap().render().contains("Original recorded step"));
     let [receipt] = result.context_evidence.as_slice() else { panic!("expected a single failed step") };
     let (owner, p) = incidents::resolve(originals, receipt.reference.as_ref().unwrap()).unwrap().unwrap();
     assert!(

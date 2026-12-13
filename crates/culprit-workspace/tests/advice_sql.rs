@@ -5,11 +5,14 @@
 //! 3. Byte-identical granted SQL pins across all six engines before migrating producers.
 //! 4. Redacted-level preservation of product SQL/schema names and withholding of sensitive/value/expression canaries.
 
-use culprit_core::{
-    Deadlock, DeadlockPattern, DeadlockProcess, EngineId, Report, ResolvedReport, Setting, SnapshotDraft as Snapshot,
-    engine_ids,
-};
+use culprit_core::{Report, ResolvedReport, SnapshotDraft as Snapshot};
 use culprit_model::dialect::{NewIndex, Online};
+use culprit_model::{
+    EngineId,
+    catalog::Setting,
+    deadlock::{Deadlock, DeadlockPattern, DeadlockProcess},
+};
+use culprit_portable_roster::engine_ids;
 
 fn snapshot(name: &str) -> Snapshot {
     let text =
@@ -529,7 +532,7 @@ fn fixtures_reports_are_typed_wire_and_demo_sidecars_match_presentation() {
             let engine = roster.require(&report.snapshot.server.engine).unwrap();
             culprit_core::analysis::annotate_plans_in(
                 &mut report.snapshot,
-                culprit_core::EngineAccess::admitted(engine),
+                culprit_model::engine_access::EngineAccess::admitted(engine),
                 culprit_core::CheckEngines::Admitted(&roster).plans(),
             )
             .unwrap();
@@ -877,7 +880,7 @@ fn every_engine_advice_builder_fragment_round_trips_through_wire_json() {
         .unwrap();
         ddl_snap.tables.push(table);
         ddl_snap.columns.extend([
-            culprit_core::ColumnInfo {
+            culprit_model::catalog::ColumnInfo {
                 schema: "app".into(),
                 table: "r42a_roundtrip".into(),
                 name: "id".into(),
@@ -887,7 +890,7 @@ fn every_engine_advice_builder_fragment_round_trips_through_wire_json() {
                 default: None,
                 generated: true,
             },
-            culprit_core::ColumnInfo {
+            culprit_model::catalog::ColumnInfo {
                 schema: "app".into(),
                 table: "r42a_roundtrip".into(),
                 name: "seq_id".into(),
@@ -897,7 +900,7 @@ fn every_engine_advice_builder_fragment_round_trips_through_wire_json() {
                 default: Some("nextval('app.r42a_seq')".into()),
                 generated: true,
             },
-            culprit_core::ColumnInfo {
+            culprit_model::catalog::ColumnInfo {
                 schema: "app".into(),
                 table: "r42a_roundtrip".into(),
                 name: "total".into(),
@@ -907,7 +910,7 @@ fn every_engine_advice_builder_fragment_round_trips_through_wire_json() {
                 default: Some("price * qty".into()),
                 generated: true,
             },
-            culprit_core::ColumnInfo {
+            culprit_model::catalog::ColumnInfo {
                 schema: "app".into(),
                 table: "r42a_roundtrip".into(),
                 name: "status".into(),
@@ -929,7 +932,7 @@ fn every_engine_advice_builder_fragment_round_trips_through_wire_json() {
             ..ddl_index("app", "r42a_roundtrip", "ix_r42a_status", "status DESC")
         };
         ddl_snap.indexes.extend([pk_index, ix_status]);
-        ddl_snap.foreign_keys.push(culprit_core::ForeignKey {
+        ddl_snap.foreign_keys.push(culprit_model::catalog::ForeignKey {
             schema: "app".into(),
             table: "r42a_roundtrip".into(),
             name: "fk_r42a_parent".into(),
@@ -939,9 +942,10 @@ fn every_engine_advice_builder_fragment_round_trips_through_wire_json() {
             ref_columns: vec!["id".into()],
             delete_rule: None,
         });
-        for ddl in
-            culprit_core::dialect::snapshot_table_ddls_for(&ddl_snap, culprit_core::EngineAccess::admitted(engine))
-        {
+        for ddl in culprit_core::dialect::snapshot_table_ddls_for(
+            &ddl_snap,
+            culprit_model::engine_access::EngineAccess::admitted(engine),
+        ) {
             for item in ddl.items {
                 if let Some(culprit_model::SuggestedSql::Advice(sql)) = item.sql {
                     advice_samples.push(sql);
@@ -1179,12 +1183,12 @@ fn deadlock_redaction_uses_one_path_scrubbing_fix_sql_and_process_database_acros
 
 #[test]
 fn sql_disclosure_for_owner_and_redacted_always_pair_same_owner_dialect_and_grammar() {
-    use culprit_core::engine_ids::{MSSQL, POSTGRES};
     use culprit_model::{
         AdviceRelation, NewIndexSpec, Online, Properties,
         disclosure::{QueryAccess, SqlDisclosure, publish_plan},
         plan::{NodeKind, PlanFacts, PlanKind, PlanNode, PlanNodeFacts, PlanNodeNames, PortablePlan},
     };
+    use culprit_portable_roster::engine_ids::{MSSQL, POSTGRES};
 
     struct GrantAll;
     impl QueryAccess for GrantAll {
@@ -1250,7 +1254,7 @@ fn sql_disclosure_for_owner_and_redacted_always_pair_same_owner_dialect_and_gram
 
     // 3. publish_plan must refuse a SqlDisclosure belonging to a different engine rather than
     // silently redacting under the wrong owner's grammar.
-    let mssql_plan = culprit_core::Plan::from_parts(
+    let mssql_plan = culprit_portable_roster::BuiltinPlan::from_parts(
         PortablePlan {
             engine: mssql.id(),
             kind: PlanKind::Estimated,
@@ -1301,12 +1305,10 @@ fn sql_disclosure_for_owner_and_redacted_always_pair_same_owner_dialect_and_gram
 
 #[test]
 fn present_json_for_owners_presents_classified_deadlocks_with_zero_or_multiple_owners_and_refuses_unadmitted() {
-    use culprit_core::{
-        WindowTelemetry,
-        deadlock::{Deadlock, DeadlockProcess, DeadlockResource, LockHolder},
-        engine_ids::{MSSQL, POSTGRES},
-    };
+    use culprit_core::WindowTelemetry;
+    use culprit_model::deadlock::{Deadlock, DeadlockProcess, DeadlockResource, LockHolder};
     use culprit_model::{AdviceDisclosure, EngineId, EngineOwners};
+    use culprit_portable_roster::engine_ids::{MSSQL, POSTGRES};
 
     let roster = culprit_portable_roster::builtin_roster();
     let mssql = roster.require(&MSSQL).unwrap();
@@ -1359,7 +1361,7 @@ fn present_json_for_owners_presents_classified_deadlocks_with_zero_or_multiple_o
             },
         ],
     );
-    culprit_core::deadlock::classify_in(mssql.spec(), &mut dl);
+    culprit_model::deadlock::classify_in(mssql.spec(), &mut dl);
     assert!(dl.fixes.iter().any(|f| f.sql.is_some()), "classified MSSQL key-lookup deadlock has RCSI fix SQL");
 
     // 1. WindowTelemetry with zero other engine-tagged fields (only the classified deadlock).
@@ -1415,8 +1417,8 @@ fn present_json_for_owners_presents_classified_deadlocks_with_zero_or_multiple_o
 
 #[test]
 fn deadlock_redaction_strips_database_qualifiers_from_objects_procedures_and_prose() {
-    use culprit_core::engine_ids::{MSSQL, MYSQL, POSTGRES};
     use culprit_model::deadlock::{DeadlockResource, LockHolder};
+    use culprit_portable_roster::engine_ids::{MSSQL, MYSQL, POSTGRES};
 
     let roster = culprit_portable_roster::builtin_roster();
     let mysql = roster.require(&MYSQL).unwrap();
@@ -1778,9 +1780,9 @@ fn deadlock_redaction_strips_database_qualifiers_from_objects_procedures_and_pro
 
 #[test]
 fn deadlock_redaction_does_not_classify_and_is_idempotent_across_every_fix_kind() {
-    use culprit_core::engine_ids::{MSSQL, MYSQL, POSTGRES};
     use culprit_model::AdviceDisclosure;
     use culprit_model::deadlock::{DeadlockFixKind, DeadlockResource, LockHolder};
+    use culprit_portable_roster::engine_ids::{MSSQL, MYSQL, POSTGRES};
     use std::collections::BTreeSet;
 
     let roster = culprit_portable_roster::builtin_roster();
@@ -2090,161 +2092,12 @@ fn deadlock_redaction_does_not_classify_and_is_idempotent_across_every_fix_kind(
     assert_eq!(unclassified.resources[0].object.as_deref(), Some("….dbo.orders"));
 }
 
-#[cfg(feature = "evidence")]
-#[test]
-fn warehouse_deadlock_replay_routes_projected_deadlocks_through_redaction() {
-    use culprit_core::{
-        WindowTelemetry,
-        deadlock::{DeadlockFixKind, DeadlockPattern, DeadlockProcess, DeadlockResource, LockHolder},
-        engine_ids::{MSSQL, MYSQL},
-    };
-    use culprit_model::AdviceDisclosure;
-    use culprit_workspace::evidence::EvidenceService;
-
-    let roster = culprit_portable_roster::builtin_roster();
-    let mssql = roster.require(&MSSQL).unwrap();
-    let mysql = roster.require(&MYSQL).unwrap();
-    let expected_rcsi = format!(
-        "{}{}{}",
-        culprit_mssql_portable::advice_fragments::ALTER_DATABASE.as_str(),
-        culprit_model::SensitiveKind::DatabaseName.sql_placeholder(),
-        culprit_mssql_portable::advice_fragments::SET_RCSI_WITH_ROLLBACK.as_str(),
-    );
-
-    // 1. MSSQL key-lookup canary DeadlockEvent projected through warehouse window telemetry replay.
-    let mssql_event = culprit_protocol::DeadlockEvent {
-        position: culprit_model::plan::digest(b"replay-mssql-pos"),
-        file_id: culprit_model::plan::digest(b"replay-mssql-file"),
-        file_offset: "42".into(),
-        graph_ordinal: 0,
-        at: "2026-10-25T03:30:00Z".into(),
-        processes: vec![
-            DeadlockProcess {
-                id: "p1".into(),
-                session: Some("61".into()),
-                victim: true,
-                statement: Some("SELECT id FROM dbo.orders WHERE note = N'CANARY_REPLAY_VAL'".into()),
-                procedure: Some("canary_replay_db.dbo.sp_replay".into()),
-                login: Some("canary_replay_login".into()),
-                database: Some("canary_replay_db".into()),
-                ..Default::default()
-            },
-            DeadlockProcess {
-                id: "p2".into(),
-                session: Some("64".into()),
-                victim: false,
-                database: Some("canary_replay_db".into()),
-                ..Default::default()
-            },
-        ],
-        resources: vec![
-            DeadlockResource {
-                id: "r1".into(),
-                kind: "keylock".into(),
-                object: Some("canary_replay_db.dbo.orders".into()),
-                index: Some("ix_orders_status".into()),
-                holders: vec![LockHolder { process: "p1".into(), mode: Some("S".into()) }],
-                waiters: vec![LockHolder { process: "p2".into(), mode: Some("X".into()) }],
-            },
-            DeadlockResource {
-                id: "r2".into(),
-                kind: "keylock".into(),
-                object: Some("canary_replay_db.dbo.orders".into()),
-                index: Some("PK_orders".into()),
-                holders: vec![LockHolder { process: "p2".into(), mode: Some("X".into()) }],
-                waiters: vec![LockHolder { process: "p1".into(), mode: Some("S".into()) }],
-            },
-        ],
-        pattern: DeadlockPattern::KeyLookup,
-    };
-    let projected = EvidenceService::project_deadlock_for_test(
-        "system_health",
-        culprit_model::MeasurementScope::Database,
-        &mssql_event,
-        mssql,
-    );
-    assert_eq!(projected.advice_engine(), Some(&MSSQL));
-    assert!(projected.processes.iter().all(|p| p.database.is_none() && p.login.is_none()));
-    assert_eq!(projected.resources[0].object.as_deref(), Some("….dbo.orders"));
-    assert_eq!(projected.processes[0].procedure.as_deref(), Some("….dbo.sp_replay"));
-    assert_eq!(projected.objects, vec!["….dbo.orders"]);
-    let rcsi = projected
-        .fixes
-        .iter()
-        .find(|f| f.kind == Some(DeadlockFixKind::ReadCommittedSnapshot))
-        .expect("replayed MSSQL deadlock retains RCSI fix");
-    assert_eq!(
-        rcsi.sql.as_ref().unwrap().render(AdviceDisclosure::Granted, mssql.dialect(), mssql.grammar()).unwrap(),
-        expected_rcsi
-    );
-    let telemetry = WindowTelemetry { deadlocks: vec![projected.clone()], ..Default::default() };
-    let presented = culprit_model::present_json_for_owners(&telemetry, &roster, AdviceDisclosure::Redacted).unwrap();
-    let presented_json = serde_json::to_string(&presented).unwrap();
-    for canary in ["canary_replay_db", "CANARY_REPLAY_VAL", "canary_replay_login"] {
-        assert!(!presented_json.contains(canary), "warehouse replay leaked `{canary}`: {presented_json}");
-    }
-    assert!(presented_json.contains(&expected_rcsi), "warehouse replay lost RCSI SQL: {presented_json}");
-    assert!(presented_json.contains("….dbo.orders"), "warehouse replay lost placeholder table: {presented_json}");
-
-    // 2. MySQL 2-part canary DeadlockEvent projected through warehouse window telemetry replay.
-    let mysql_event = culprit_protocol::DeadlockEvent {
-        position: culprit_model::plan::digest(b"replay-mysql-pos"),
-        file_id: culprit_model::plan::digest(b"replay-mysql-file"),
-        file_offset: "10".into(),
-        graph_ordinal: 0,
-        at: "2026-10-25T03:30:00Z".into(),
-        processes: vec![
-            DeadlockProcess {
-                id: "1".into(),
-                session: Some("101".into()),
-                victim: true,
-                statement: Some("UPDATE orders SET note = 'CANARY_MYSQL_REPLAY_VAL'".into()),
-                procedure: Some("canary_mysql_replay_db.sp_replay".into()),
-                database: Some("canary_mysql_replay_db".into()),
-                ..Default::default()
-            },
-            DeadlockProcess {
-                id: "2".into(),
-                session: Some("102".into()),
-                victim: false,
-                database: Some("canary_mysql_replay_db".into()),
-                ..Default::default()
-            },
-        ],
-        resources: vec![DeadlockResource {
-            id: "r1".into(),
-            kind: "RECORD".into(),
-            object: Some("canary_mysql_replay_db.orders".into()),
-            index: Some("PRIMARY".into()),
-            holders: vec![LockHolder { process: "1".into(), mode: Some("X".into()) }],
-            waiters: vec![LockHolder { process: "2".into(), mode: Some("X".into()) }],
-        }],
-        pattern: DeadlockPattern::Cycle,
-    };
-    let mysql_projected = EvidenceService::project_deadlock_for_test(
-        "InnoDB status",
-        culprit_model::MeasurementScope::Server,
-        &mysql_event,
-        mysql,
-    );
-    assert_eq!(mysql_projected.advice_engine(), Some(&MYSQL));
-    assert_eq!(mysql_projected.resources[0].object.as_deref(), Some("….orders"));
-    assert_eq!(mysql_projected.processes[0].procedure.as_deref(), Some("….sp_replay"));
-    assert_eq!(mysql_projected.objects, vec!["….orders"]);
-    assert!(mysql_projected.processes.iter().all(|p| p.database.is_none()));
-    let mysql_wire = serde_json::to_string(&mysql_projected).unwrap();
-    assert!(!mysql_wire.contains("canary_mysql_replay_db"), "MySQL replay leaked db: {mysql_wire}");
-    assert!(!mysql_wire.contains("CANARY_MYSQL_REPLAY_VAL"), "MySQL replay leaked val: {mysql_wire}");
-}
-
 #[test]
 fn deadlock_advice_engine_persists_on_wire_validates_on_read_and_survives_round_trip() {
-    use culprit_core::{
-        WindowTelemetry,
-        deadlock::{Deadlock, DeadlockProcess, DeadlockResource, LockHolder},
-        engine_ids::{MSSQL, POSTGRES},
-    };
+    use culprit_core::WindowTelemetry;
+    use culprit_model::deadlock::{Deadlock, DeadlockProcess, DeadlockResource, LockHolder};
     use culprit_model::{AdviceDisclosure, EngineId, EngineOwners};
+    use culprit_portable_roster::engine_ids::{MSSQL, POSTGRES};
 
     let roster = culprit_portable_roster::builtin_roster();
     let pg_only = culprit_portable_roster::builtin_subset(&[POSTGRES]).unwrap();
@@ -2296,7 +2149,7 @@ fn deadlock_advice_engine_persists_on_wire_validates_on_read_and_survives_round_
             },
         ],
     );
-    culprit_core::deadlock::classify_in(mssql.spec(), &mut dl);
+    culprit_model::deadlock::classify_in(mssql.spec(), &mut dl);
 
     // 1. Wire JSON persists `advice_engine` and round-trips cleanly inside an admitted roster.
     let wire = serde_json::to_string(&dl).unwrap();
@@ -2408,12 +2261,10 @@ fn deadlock_advice_engine_persists_on_wire_validates_on_read_and_survives_round_
 
 #[test]
 fn deadlock_story_redacts_recorded_messages_across_every_locale_and_withholds_unrecorded_prose() {
-    use culprit_core::{
-        deadlock::{Deadlock, DeadlockProcess, DeadlockResource, LockHolder},
-        engine_ids::POSTGRES,
-    };
     use culprit_model::AdviceDisclosure;
+    use culprit_model::deadlock::{Deadlock, DeadlockProcess, DeadlockResource, LockHolder};
     use culprit_model::i18n::{LanguageContext, languages};
+    use culprit_portable_roster::engine_ids::POSTGRES;
     use std::collections::BTreeSet;
 
     let roster = culprit_portable_roster::builtin_roster();
@@ -2562,7 +2413,7 @@ fn deadlock_story_redacts_recorded_messages_across_every_locale_and_withholds_un
 
     // 2b. Deadlock statements route through the one SQL entry only (R48b-H3): no blind dot-stripper
     // may corrupt `alias.column` on 1-part-keep engines or `schema.table.column` on 2-part-keep engines.
-    let mysql = roster.require(&culprit_core::engine_ids::MYSQL).unwrap();
+    let mysql = roster.require(&culprit_portable_roster::engine_ids::MYSQL).unwrap();
     let mut mysql_alias_dl = make_opposite_order(
         "SELECT o.id FROM orders o WHERE o.status = 'CANARY_ALIAS_A'",
         "UPDATE orders o SET o.note = 'CANARY_ALIAS_B' WHERE o.id = 7",
@@ -2651,12 +2502,10 @@ fn deadlock_story_redacts_recorded_messages_across_every_locale_and_withholds_un
 
 #[test]
 fn deadlock_pinned_engine_refuses_foreign_owner_under_roster_and_redacted_presentation_fails_closed_on_advice_error() {
-    use culprit_core::{
-        Report, Snapshot,
-        deadlock::{Deadlock, DeadlockProcess, DeadlockReport, DeadlockResource, LockHolder},
-        engine_ids::{MSSQL, POSTGRES},
-    };
+    use culprit_core::{Report, Snapshot};
+    use culprit_model::deadlock::{Deadlock, DeadlockProcess, DeadlockReport, DeadlockResource, LockHolder};
     use culprit_model::{AdviceDisclosure, AdviceIdentifierQuote, AdviceSql, MeasurementScope, SensitiveKind};
+    use culprit_portable_roster::engine_ids::{MSSQL, POSTGRES};
 
     let roster = culprit_portable_roster::builtin_roster();
     let mssql_only = culprit_portable_roster::builtin_subset(&[MSSQL]).unwrap();
@@ -2701,7 +2550,7 @@ fn deadlock_pinned_engine_refuses_foreign_owner_under_roster_and_redacted_presen
             },
         ],
     );
-    culprit_core::deadlock::classify_in(mssql.spec(), &mut mssql_dl);
+    culprit_model::deadlock::classify_in(mssql.spec(), &mut mssql_dl);
     let mssql_wire = serde_json::to_string(&mssql_dl).unwrap();
 
     // 1. R48a-H1: Single-engine container (Report, Snapshot, or nested with_engine_advice_fragments)
@@ -2784,8 +2633,8 @@ fn deadlock_pinned_engine_refuses_foreign_owner_under_roster_and_redacted_presen
 
 #[test]
 fn real_engines_relation_advice_follows_one_chain_rule_with_collapsed_database_placeholder() {
-    use culprit_core::engine_ids::{CLICKHOUSE, MSSQL, MYSQL, POSTGRES, SQLITE, YUGABYTE};
     use culprit_model::{AdviceDisclosure, AdviceRelation, AdviceSql, NewIndexSpec, Online, SuggestedSql};
+    use culprit_portable_roster::engine_ids::{CLICKHOUSE, MSSQL, MYSQL, POSTGRES, SQLITE, YUGABYTE};
 
     let roster = culprit_portable_roster::builtin_roster();
     let engines = [
@@ -3000,7 +2849,7 @@ fn real_engines_relation_advice_follows_one_chain_rule_with_collapsed_database_p
             }))
             .unwrap();
             ddl_snap.tables.push(table);
-            ddl_snap.columns.push(culprit_core::ColumnInfo {
+            ddl_snap.columns.push(culprit_model::catalog::ColumnInfo {
                 schema: two_part_lead.into(),
                 table: "orders".into(),
                 name: "parent_id".into(),
@@ -3010,7 +2859,7 @@ fn real_engines_relation_advice_follows_one_chain_rule_with_collapsed_database_p
                 default: None,
                 generated: false,
             });
-            ddl_snap.foreign_keys.push(culprit_core::ForeignKey {
+            ddl_snap.foreign_keys.push(culprit_model::catalog::ForeignKey {
                 schema: two_part_lead.into(),
                 table: "orders".into(),
                 name: "fk_orders_parent".into(),
@@ -3021,8 +2870,10 @@ fn real_engines_relation_advice_follows_one_chain_rule_with_collapsed_database_p
                 delete_rule: None,
             });
             ddl_snap.indexes.push(ddl_index(two_part_lead, "orders", "ix_orders_parent", "parent_id"));
-            let ddls =
-                culprit_core::dialect::snapshot_table_ddls_for(&ddl_snap, culprit_core::EngineAccess::admitted(engine));
+            let ddls = culprit_core::dialect::snapshot_table_ddls_for(
+                &ddl_snap,
+                culprit_model::engine_access::EngineAccess::admitted(engine),
+            );
             let advice_ddls: Vec<AdviceSql> = ddls
                 .into_iter()
                 .flat_map(|d| d.items)
@@ -3093,8 +2944,8 @@ fn real_engines_relation_advice_follows_one_chain_rule_with_collapsed_database_p
 /// `cat_secret.main.*`/`cat_secret.temp.*` still collapse to ONE `[database]` placeholder.
 #[test]
 fn sqlite_advice_preserves_builtin_main_and_temp_qualifiers_when_declared_in_grammar() {
-    use culprit_core::engine_ids::SQLITE;
     use culprit_model::{AdviceDisclosure, AdviceRelation, NewIndexSpec, Online, SuggestedSql};
+    use culprit_portable_roster::engine_ids::SQLITE;
 
     let roster = culprit_portable_roster::builtin_roster();
     let sqlite = roster.require(&SQLITE).unwrap();
@@ -3148,7 +2999,7 @@ fn sqlite_advice_preserves_builtin_main_and_temp_qualifiers_when_declared_in_gra
             }))
             .unwrap(),
         );
-        ddl_snap.columns.push(culprit_core::ColumnInfo {
+        ddl_snap.columns.push(culprit_model::catalog::ColumnInfo {
             schema: builtin.into(),
             table: "orders".into(),
             name: "id".into(),
@@ -3158,8 +3009,10 @@ fn sqlite_advice_preserves_builtin_main_and_temp_qualifiers_when_declared_in_gra
             default: None,
             generated: false,
         });
-        let ddl =
-            culprit_core::dialect::snapshot_table_ddls_for(&ddl_snap, culprit_core::EngineAccess::admitted(sqlite));
+        let ddl = culprit_core::dialect::snapshot_table_ddls_for(
+            &ddl_snap,
+            culprit_model::engine_access::EngineAccess::admitted(sqlite),
+        );
         let SuggestedSql::Advice(create_table) = ddl[0].items[0].sql.as_ref().unwrap() else {
             panic!("expected generated AdviceSql for SQLite table DDL");
         };

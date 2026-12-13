@@ -1,8 +1,10 @@
 use super::*;
+use culprit_postgres_knowledge::secondary_recovery::postgres_activity_epoch;
+use culprit_protocol::SourcePartition;
 
 #[tokio::test]
 async fn retained_settings_keep_the_native_version_and_project_the_legacy_patch_version() {
-    let (mut source, records) = test_support::settings_finding_evidence(Case::Disabled);
+    let (mut source, records) = crate::capture_fixtures::settings_findings::settings_finding_evidence(Case::Disabled);
     let SourceObservation::Snapshot {
         header: Some(SnapshotCaptureHeader::Acquisition { execution, settings_context: Some(settings) }),
         ..
@@ -18,9 +20,12 @@ async fn retained_settings_keep_the_native_version_and_project_the_legacy_patch_
 
     let capture = read(source, records, EvidenceFamily::SettingObservations).await;
     let original = capture.verified_original().unwrap();
-    let retained =
-        crate::collected_evidence::analyze_settings_original(&original, &culprit_core::analysis::Pipeline::builtin())
-            .unwrap();
+    let retained = crate::collected_evidence::settings::analyze_settings_original_in(
+        &original,
+        &culprit_core::analysis::Pipeline::builtin(),
+        crate::fixture_admission::fixture_roster(),
+    )
+    .unwrap();
     let snapshot = &retained.report.snapshot;
     assert_eq!(snapshot.server.version, "9.6.24");
     assert_eq!(snapshot.server.product, "PostgreSQL 9.6.24");

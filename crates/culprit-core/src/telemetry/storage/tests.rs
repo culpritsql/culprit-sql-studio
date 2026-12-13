@@ -1,13 +1,17 @@
 use super::{
     CollectionDescription, CollectionTarget, FileKind, ObservationReadContext, SnapshotDataset, SourceObservation,
-    StateSourceCoverage, StoragePopulation, StorageRead,
+    StateSourceCoverage, StorageRead,
 };
-use crate::telemetry::SpaceAllocationKind;
 use crate::telemetry::{
-    ExportedRecord, MssqlDatabaseFile, PagedSnapshotDescription, SourceCompletion, SpaceAllocation,
-    StateSnapshotDescription, StorageFileSizeBasis, TelemetryRecord,
+    ExportedRecord, PagedSnapshotDescription, SourceCompletion, StateSnapshotDescription, TelemetryRecord,
 };
 use culprit_model::{CaptureIdentity, NativeIdentity, SharedResourceIdentity, SharedResourceKind, SourceContinuity};
+use culprit_mssql::resources::space::SpaceAllocationKind;
+use culprit_mssql::resources::space::StoragePopulation;
+use culprit_mssql::resources::{
+    files::{MssqlDatabaseFile, StorageFileSizeBasis},
+    space::SpaceAllocation,
+};
 use culprit_protocol::SourcePartition;
 mod shared_tempdb_log;
 fn rows() -> Vec<crate::Observation> {
@@ -33,8 +37,14 @@ fn rows() -> Vec<crate::Observation> {
 }
 fn read() -> StorageRead {
     StorageRead {
-        target: crate::DatabaseIdentity::server(crate::engine_ids::MSSQL, "sample", "fixture.invalid", 1433, None)
-            .into(),
+        target: culprit_model::identity::DatabaseIdentity::server(
+            culprit_portable_roster::engine_ids::MSSQL,
+            "sample",
+            "fixture.invalid",
+            1433,
+            None,
+        )
+        .into(),
         context: ObservationReadContext::Collector {
             observed_from: "2020-01-01T12:00:00Z".into(),
             observed_until: "2020-01-01T12:00:01Z".into(),
@@ -167,9 +177,13 @@ fn a_retained_native_file_stays_bound_to_the_database_that_exposed_it() {
     let retained: StorageRead = serde_json::from_slice(&serde_json::to_vec(&original).unwrap()).unwrap();
     assert_eq!(retained, original);
     assert!(retained.is_valid());
-    for (engine, database) in [(crate::engine_ids::MSSQL, "other"), (crate::engine_ids::POSTGRES, "sample")] {
+    for (engine, database) in [
+        (culprit_portable_roster::engine_ids::MSSQL, "other"),
+        (culprit_portable_roster::engine_ids::POSTGRES, "sample"),
+    ] {
         let mut changed = source.clone();
-        changed.target = crate::DatabaseIdentity::server(engine, database, "fixture.invalid", 1433, None).into();
+        changed.target =
+            culprit_model::identity::DatabaseIdentity::server(engine, database, "fixture.invalid", 1433, None).into();
         assert!(StorageRead::from_source(&changed, rows(), true).is_err());
     }
 }
@@ -224,9 +238,14 @@ fn paged_storage_refuses_points_before_start_foreign_databases_and_wrong_or_inva
             "invalid-start" => header.observed_from = "2020-01-01T12:00:00.0000000001Z".into(),
             "undeclared-source" => header.sources = vec![crate::source_id::LOG_CAPACITY.into()],
             _ => {
-                source.target =
-                    crate::DatabaseIdentity::server(crate::engine_ids::MSSQL, "foreign", "fixture.invalid", 1433, None)
-                        .into();
+                source.target = culprit_model::identity::DatabaseIdentity::server(
+                    culprit_portable_roster::engine_ids::MSSQL,
+                    "foreign",
+                    "fixture.invalid",
+                    1433,
+                    None,
+                )
+                .into();
             }
         }
         for point in rows() {
@@ -266,7 +285,7 @@ fn unknown_values_incomplete_bodies_and_unavailable_sources_are_distinct_from_me
     read.observations.clear();
     read.sources[0] = StateSourceCoverage::unavailable(
         crate::source_id::FILE_CAPACITY.into(),
-        crate::ErrorCode::PermissionDenied,
+        culprit_model::error::ErrorCode::PermissionDenied,
         None,
     );
     assert!(read.is_valid());
@@ -355,7 +374,7 @@ fn canonical_export_refuses_contradictory_native_file_meanings_before_any_seal_o
         match change {
             "filestream_allocation" => {
                 file.native_type = "2".into();
-                file.kind = crate::FileKind::Other;
+                file.kind = culprit_model::FileKind::Other;
                 file.used_pages = None;
             }
             "snapshot_allocation" => file.database_is_snapshot = Some(true),
@@ -366,7 +385,7 @@ fn canonical_export_refuses_contradictory_native_file_meanings_before_any_seal_o
                 file.size_basis = StorageFileSizeBasis::SnapshotMaximum;
             }
             "offline_used" => file.native_state = "6".into(),
-            _ => file.kind = crate::FileKind::Log,
+            _ => file.kind = culprit_model::FileKind::Log,
         }
         assert!(
             ExportedRecord::new_in(
@@ -402,7 +421,7 @@ fn sparse_and_missing_snapshot_flags_remain_independent_and_never_repair_native_
     assert!(file.is_valid(), "offline snapshot filegroups need not have sparse files");
     file.database_is_snapshot = Some(false);
     file.native_type = "2".into();
-    file.kind = crate::FileKind::Other;
+    file.kind = culprit_model::FileKind::Other;
     file.size_basis = StorageFileSizeBasis::ContainerUsed;
     assert!(file.is_valid());
 }
@@ -411,10 +430,16 @@ fn sparse_and_missing_snapshot_flags_remain_independent_and_never_repair_native_
 fn native_database_file_rows_cannot_acquire_foreign_engine_or_shared_target_authority() {
     let roster = culprit_portable_roster::builtin_roster();
     let capture = CaptureIdentity { observation_id: "storage-vendor-owner".into(), revision: None };
-    for engine in [crate::engine_ids::POSTGRES, crate::engine_ids::MYSQL, crate::engine_ids::YUGABYTE] {
+    for engine in [
+        culprit_portable_roster::engine_ids::POSTGRES,
+        culprit_portable_roster::engine_ids::MYSQL,
+        culprit_portable_roster::engine_ids::YUGABYTE,
+    ] {
         let mut read = read();
         let mut source = snapshot_source();
-        read.target = crate::DatabaseIdentity::server(engine.clone(), "sample", "fixture.invalid", 1433, None).into();
+        read.target =
+            culprit_model::identity::DatabaseIdentity::server(engine.clone(), "sample", "fixture.invalid", 1433, None)
+                .into();
         source.target = read.target.clone();
         assert!(read.target.is_valid(), "the foreign target is coherent before native-family admission");
         assert!(!read.is_valid(), "{engine:?}");
@@ -431,7 +456,7 @@ fn native_database_file_rows_cannot_acquire_foreign_engine_or_shared_target_auth
     }
     let mut read = read();
     read.target = CollectionTarget::Shared(SharedResourceIdentity {
-        engine: crate::engine_ids::MSSQL,
+        engine: culprit_portable_roster::engine_ids::MSSQL,
         kind: SharedResourceKind::Instance,
         namespace: NativeIdentity::new("original-machine"),
         native: NativeIdentity::new("original-instance"),

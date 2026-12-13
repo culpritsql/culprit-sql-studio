@@ -1,7 +1,8 @@
 use super::*;
 use clap::Parser;
-use culprit_core::telemetry::MysqlDataset;
 use culprit_core::telemetry::*;
+use culprit_model::identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind};
+use culprit_protocol::CollectionSubject;
 #[test]
 fn galera_collection_requires_explicit_native_instance_and_keeps_bounded_point_selection() {
     let directory = std::env::temp_dir().join(format!(
@@ -12,7 +13,7 @@ fn galera_collection_requires_explicit_native_instance_and_keeps_bounded_point_s
     std::fs::create_dir(&directory).unwrap();
     let path = directory.join("resource.json");
     let resource = SharedResourceIdentity {
-        engine: culprit_core::engine_ids::MYSQL,
+        engine: culprit_portable_roster::engine_ids::MYSQL,
         kind: SharedResourceKind::Instance,
         namespace: NativeIdentity::new("native-server"),
         native: NativeIdentity::new("original-observer"),
@@ -23,7 +24,7 @@ fn galera_collection_requires_explicit_native_instance_and_keeps_bounded_point_s
     let crate::Command::Collect(CollectCommand::Once(args)) = cli.command else { panic!() };
     let request = args.request(test_recipes()).unwrap();
     assert_eq!(request.subject, CollectionSubject::Shared { resource });
-    assert_eq!(request.selection, CollectionSelection::plain_snapshot(SnapshotDataset::Mysql(MysqlDataset::Galera)));
+    assert_eq!(request.selection, CollectionSelection::plain_snapshot(super::tests::mysql_dataset("galera")));
     let cli = crate::Cli::try_parse_from(base).unwrap();
     let crate::Command::Collect(CollectCommand::Once(args)) = cli.command else { panic!() };
     assert!(args.request(test_recipes()).is_err());

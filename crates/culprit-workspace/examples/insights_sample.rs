@@ -2,7 +2,7 @@
 use std::{collections::BTreeMap, path::PathBuf};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    culprit_core::i18n::scope("en", generate)
+    culprit_model::i18n::scope("en", generate)
 }
 
 fn generate() -> Result<(), Box<dyn std::error::Error>> {
@@ -20,13 +20,13 @@ fn generate() -> Result<(), Box<dyn std::error::Error>> {
         let mut queries = BTreeMap::new();
         for query in report.snapshot.workload.iter().flat_map(|workload| &workload.queries) {
             if let Some(plan) = &query.plan {
-                let view =
-                    culprit_core::engines::PlanView::resolve(plan, &roster).map_err(culprit_core::Error::from)?;
+                let view = culprit_core::engines::PlanView::resolve(plan, &roster)
+                    .map_err(culprit_model::error::Error::from)?;
                 let set = culprit_core::analysis::query_plan_insights_in(
                     &report.snapshot,
                     query,
                     culprit_core::analysis::plan_presentation::PlanInput::from_view(view),
-                    Some(culprit_core::EngineAccess::admitted(report_owner)),
+                    Some(culprit_model::engine_access::EngineAccess::admitted(report_owner)),
                 );
                 let presented = culprit_model::present_json_for_engine(
                     &set,

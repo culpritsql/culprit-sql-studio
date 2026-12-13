@@ -1,4 +1,6 @@
 //! First-party diagnostics from authenticated native replication and allocator observations.
+use culprit_model::i18n::MessageValue;
+use culprit_model::{i18n::Message, message};
 use std::collections::BTreeMap;
 
 use culprit_model::SharedResourceKind;
@@ -98,37 +100,37 @@ pub fn valid_channel_failure(channel: &str, receiver: Option<u32>, applier: Opti
         && applier != Some(0)
 }
 
-pub fn channel_display_name(channel: &str) -> String {
-    if channel.is_empty() { culprit_model::t!("incident.native.channel.default") } else { channel.into() }
+pub(crate) fn channel_label(channel: &str) -> MessageValue {
+    if channel.is_empty() { message!("incident.native.channel.default").into() } else { channel.into() }
 }
 
-pub fn channel_failure_title(channel: &str, receiver: Option<u32>, applier: Option<u32>) -> String {
-    let name = channel_display_name(channel);
+pub fn channel_failure_title(channel: &str, receiver: Option<u32>, applier: Option<u32>) -> Message {
+    let name = channel_label(channel);
     match (receiver, applier) {
         (Some(r), Some(a)) => {
-            culprit_model::t!(
+            message!(
                 "incident.native.channel.both",
                 channel = name,
-                receiver = r.to_string(),
-                applier = a.to_string()
+                receiver = MessageValue::Digits(r.to_string()),
+                applier = MessageValue::Digits(a.to_string())
             )
         }
         (Some(code), _) => {
-            culprit_model::t!("incident.native.channel.receiver", channel = name, code = code.to_string())
+            message!("incident.native.channel.receiver", channel = name, code = MessageValue::Digits(code.to_string()))
         }
         (_, Some(code)) => {
-            culprit_model::t!("incident.native.channel.applier", channel = name, code = code.to_string())
+            message!("incident.native.channel.applier", channel = name, code = MessageValue::Digits(code.to_string()))
         }
-        _ => culprit_model::t!("incident.native.channel.unknown", channel = name),
+        _ => message!("incident.native.channel.unknown", channel = name),
     }
 }
 
-pub fn channel_failure_guidance(receiver: Option<u32>, applier: Option<u32>) -> String {
+pub fn channel_failure_guidance(receiver: Option<u32>, applier: Option<u32>) -> Message {
     match (receiver, applier) {
-        (_, Some(1062)) => culprit_model::t!("incident.native.channel.duplicate"),
-        (_, Some(1032)) => culprit_model::t!("incident.native.channel.missing"),
-        (Some(1045), _) => culprit_model::t!("incident.native.channel.denied"),
-        _ => culprit_model::t!("incident.native.channel.next"),
+        (_, Some(1062)) => message!("incident.native.channel.duplicate"),
+        (_, Some(1032)) => message!("incident.native.channel.missing"),
+        (Some(1045), _) => message!("incident.native.channel.denied"),
+        _ => message!("incident.native.channel.next"),
     }
 }
 
@@ -155,12 +157,12 @@ impl<'a> MysqlPurgedGtids<'a> {
         matches!(code, Some(1236 | 13114)).then_some(Self { channel })
     }
 
-    pub fn explanation(&self) -> String {
-        culprit_model::t!("incident.mysql.purged_gtids.receiver", channel = channel_display_name(self.channel))
+    pub fn explanation(&self) -> Message {
+        message!("incident.mysql.purged_gtids.receiver", channel = channel_label(self.channel))
     }
 
-    pub fn investigation(&self) -> String {
-        culprit_model::t!("incident.mysql.purged_gtids.investigate")
+    pub fn investigation(&self) -> Message {
+        message!("incident.mysql.purged_gtids.investigate")
     }
 }
 
@@ -171,19 +173,19 @@ pub enum GaleraFailure {
 }
 
 impl GaleraFailure {
-    pub fn title(self) -> String {
+    pub fn title(self) -> Message {
         match self {
-            Self::NonPrimary => culprit_model::t!("incident.native.galera.non_primary"),
-            Self::Disconnected => culprit_model::t!("incident.native.galera.disconnected"),
+            Self::NonPrimary => message!("incident.native.galera.non_primary"),
+            Self::Disconnected => message!("incident.native.galera.disconnected"),
         }
     }
 
-    pub fn guidance() -> String {
-        culprit_model::t!("incident.native.galera.next")
+    pub fn guidance() -> Message {
+        message!("incident.native.galera.next")
     }
 
-    pub fn verification() -> String {
-        culprit_model::t!("incident.native.galera.verify")
+    pub fn verification() -> Message {
+        message!("incident.native.galera.verify")
     }
 }
 
@@ -211,22 +213,22 @@ pub enum GroupMemberFailure {
 }
 
 impl GroupMemberFailure {
-    pub fn title(self, member: &str) -> String {
+    pub fn title(self, member: &str) -> Message {
         match self {
-            Self::Error => culprit_model::t!("incident.native.group.error", member = member),
-            Self::Unreachable => culprit_model::t!("incident.native.group.unreachable", member = member),
+            Self::Error => message!("incident.native.group.error", member = member),
+            Self::Unreachable => message!("incident.native.group.unreachable", member = member),
         }
     }
 
-    pub fn guidance(self) -> String {
+    pub fn guidance(self) -> Message {
         match self {
-            Self::Error => culprit_model::t!("incident.native.group.next"),
-            Self::Unreachable => culprit_model::t!("incident.native.group.reachability"),
+            Self::Error => message!("incident.native.group.next"),
+            Self::Unreachable => message!("incident.native.group.reachability"),
         }
     }
 
-    pub fn verification() -> String {
-        culprit_model::t!("incident.native.group.verify")
+    pub fn verification() -> Message {
+        message!("incident.native.group.verify")
     }
 }
 
@@ -280,8 +282,8 @@ fn allocator_capacity(
     )
 }
 
-pub fn channel_failure_verification() -> String {
-    culprit_model::t!("incident.native.channel.verify")
+pub fn channel_failure_verification() -> Message {
+    message!("incident.native.channel.verify")
 }
 
 #[cfg(test)]

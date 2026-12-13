@@ -1,10 +1,11 @@
 //! Bind retained interpretation to the authenticated original and the operation's roster.
 use crate::retained_synthesis::report_parts::{ReportInput, ReportPartsBuilder};
 use crate::retained_synthesis::retained_plan::RetainedPlans;
-use crate::{Plan, Report, SnapshotDraft as Snapshot, synthesis_report::RetainedReportParts};
+use crate::{Report, SnapshotDraft as Snapshot, synthesis_report::RetainedReportParts};
 use culprit_check_kit::Contributions;
 use culprit_model::{EngineId, PlanPolicy, ResolvedEngine, Result, Roster, error_detail::DeliveryProblem};
 use culprit_plans::PlanReadStep;
+use culprit_portable_roster::BuiltinPlan as Plan;
 
 #[derive(Clone, Copy)]
 pub(crate) struct RetainedAccess<'a> {
@@ -87,8 +88,8 @@ mod tests {
 
     #[test]
     fn retained_report_builder_consumes_bound_injected_query_store_cases() {
-        let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MSSQL]).unwrap();
-        let mut snapshot = crate::analysis::waits::snapshot_with(crate::engine_ids::MSSQL);
+        let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
+        let mut snapshot = crate::analysis::waits::snapshot_with(culprit_portable_roster::engine_ids::MSSQL);
         snapshot
             .settings
             .retain(|setting| !setting.name.eq_ignore_ascii_case(culprit_mssql::agent_jobs::query_store::ACTUAL_STATE));
@@ -96,7 +97,7 @@ mod tests {
             engine: snapshot.server.engine.clone(),
             scan_id: Some(snapshot.id.clone()),
             database: snapshot.identity.clone(),
-            taken_at: crate::UtcInstant::parse(&snapshot.taken_at).unwrap(),
+            taken_at: culprit_model::UtcInstant::parse(&snapshot.taken_at).unwrap(),
         };
         let contribution = |origin| Contributions {
             config_cases: Some(culprit_check_kit::Contributed::new(
@@ -113,21 +114,26 @@ mod tests {
 
         let stale = culprit_model::SectionProvenance { scan_id: Some("different-scan".into()), ..origin };
         let error = access.run_with_contributions(&pipeline, snapshot, &contribution(stale)).unwrap_err();
-        assert_eq!(error.message, crate::Error::from(crate::EngineRefusal::InvalidSource).message);
+        assert_eq!(
+            error.message,
+            culprit_model::error::Error::from(culprit_model::EngineRefusal::InvalidSource).message
+        );
     }
 
     #[test]
     fn mysql_configuration_uses_the_same_kit_check_on_live_and_retained_scans() {
-        let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MYSQL]).unwrap();
-        let mut snapshot = crate::analysis::waits::snapshot_with(crate::engine_ids::MYSQL);
+        let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MYSQL]).unwrap();
+        let mut snapshot = crate::analysis::waits::snapshot_with(culprit_portable_roster::engine_ids::MYSQL);
         snapshot.settings.retain(|setting| !["performance_schema", "slow_query_log"].contains(&setting.name.as_str()));
-        snapshot.settings.extend(["performance_schema", "slow_query_log"].map(|name| crate::Setting {
-            name: name.into(),
-            value: "OFF".into(),
-            default_value: None,
-            scope: "server".into(),
+        snapshot.settings.extend(["performance_schema", "slow_query_log"].map(|name| {
+            culprit_model::catalog::Setting {
+                name: name.into(),
+                value: "OFF".into(),
+                default_value: None,
+                scope: "server".into(),
+            }
         }));
-        let owner = roster.require(&crate::engine_ids::MYSQL).unwrap();
+        let owner = roster.require(&culprit_portable_roster::engine_ids::MYSQL).unwrap();
         let replay = RetainedAccess::resolve(&roster, owner.id()).unwrap();
         let pipeline = crate::analysis::Pipeline::builtin();
         let config = |report: Report| {
@@ -138,8 +144,8 @@ mod tests {
         let retained = config(replay.run(&pipeline, snapshot.clone()).unwrap());
         assert_eq!(serde_json::to_value(&retained).unwrap(), serde_json::to_value(&live).unwrap());
         let disabled = live.iter().find(|finding| finding.id == "config:performance_schema").unwrap();
-        assert_eq!(disabled.severity, crate::Severity::High);
-        assert_eq!(disabled.facts.cause, Some(crate::FindingCause::StatisticsCapture));
+        assert_eq!(disabled.severity, culprit_model::Severity::High);
+        assert_eq!(disabled.facts.cause, Some(culprit_model::finding::FindingCause::StatisticsCapture));
         assert!(
             crate::test_support::granted_fix(&snapshot, disabled.fix.as_ref().unwrap())
                 .unwrap()
@@ -147,8 +153,12 @@ mod tests {
         );
         assert!(!live.iter().any(|finding| finding.id == "config:slow_query_log"));
 
-        let settings = snapshot.sources.iter_mut().find(|source| source.source == crate::source_id::SETTINGS).unwrap();
-        settings.state = crate::SourceState::Unavailable;
+        let settings = snapshot
+            .sources
+            .iter_mut()
+            .find(|source| source.source == culprit_model::coverage::sources::SETTINGS)
+            .unwrap();
+        settings.state = culprit_model::coverage::SourceState::Unavailable;
         snapshot.settings.clear();
         assert!(config(crate::analysis::analyze_admitted(snapshot.clone(), &[], &roster, owner).unwrap()).is_empty());
         assert!(config(replay.run(&pipeline, snapshot).unwrap()).is_empty());
@@ -171,20 +181,20 @@ mod tests {
         let snapshot: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/sqlite-demo.json")).unwrap();
         let access = RetainedAccess::resolve(&roster, snapshot.server.engine.clone()).unwrap();
         let error = access.run(&ReplaceId(culprit_core::analysis::Pipeline::builtin()), snapshot).unwrap_err();
-        assert_eq!(error.detail, Some(crate::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
+        assert_eq!(error.detail, Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
     }
 
     #[test]
     fn retained_reads_use_the_admitted_owner_format() {
-        let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::POSTGRES]).unwrap();
-        let reader = RetainedAccess::resolve(&roster, crate::engine_ids::POSTGRES).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::POSTGRES]).unwrap();
+        let reader = RetainedAccess::resolve(&roster, culprit_portable_roster::engine_ids::POSTGRES).unwrap();
         let postgres = r#"{"Plan":{"Node Type":"Seq Scan","Relation Name":"orders"}}"#;
         let mysql = r#"{"query_block":{"select_id":1,"table":{"table_name":"orders","access_type":"ALL","rows_examined_per_scan":10}}}"#;
         let mut steps = Vec::new();
         let plan = reader.parse_observing(postgres, |step, owner| steps.push((step, owner.id()))).unwrap().unwrap();
-        assert_eq!(plan.engine, crate::engine_ids::POSTGRES);
+        assert_eq!(plan.engine, culprit_portable_roster::engine_ids::POSTGRES);
         assert!(!steps.is_empty());
-        assert!(steps.iter().all(|(_, id)| *id == crate::engine_ids::POSTGRES));
+        assert!(steps.iter().all(|(_, id)| *id == culprit_portable_roster::engine_ids::POSTGRES));
         assert!(
             reader.parse_observing(mysql, |step, _| panic!("a foreign format reached {step:?}")).unwrap().is_none()
         );

@@ -1,11 +1,21 @@
 use super::*;
+use culprit_model::{
+    error_detail::DeliveryProblem,
+    plan::{DefinitionPayload, PayloadUnavailable},
+};
+use culprit_mssql::plan_cache::memory::MAX_CACHE_ENTRY_STATEMENTS;
+use culprit_protocol::TelemetryStream;
 mod comparison;
-use culprit_core::evidence::test_support;
-use culprit_core::evidence::test_support::CacheEntryMemoryCase;
-use culprit_core::{ErrorDetail, SourceOutcome, SourceState, t};
+
+use crate::capture_fixtures::cache_entry_memory::CacheEntryMemoryCase;
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_evidence::analytical::evidence::EvidenceGapReason;
 use culprit_evidence::analytical::evidence::RecoveryPayloadBudget;
+use culprit_model::{
+    coverage::{SourceOutcome, SourceState},
+    error::ErrorDetail,
+    t,
+};
 use culprit_workspace::collected_resources;
 
 const FAMILY: &[EvidenceFamily] = &[EvidenceFamily::OperationalSamples];
@@ -22,11 +32,10 @@ fn observations(records: &[TelemetryRecord]) -> Vec<&culprit_core::Observation> 
 
 #[tokio::test]
 async fn authenticated_cache_objects_reuse_the_pure_view_and_preserve_exact_focus_and_original_coverage() {
-    for (_, source, records) in test_support::cache_entry_memory_evidence_cases() {
+    for (_, source, records) in crate::capture_fixtures::cache_entry_memory::cache_entry_memory_evidence_cases() {
         let native = source.observation.snapshot().unwrap();
         let outcome = SourceOutcome {
-            source: culprit_core::coverage::SourceId::parse(&native.sources[0].source)
-                .expect("a valid source identifier"),
+            source: culprit_model::SourceId::parse(&native.sources[0].source).expect("a valid source identifier"),
             state: native.sources[0].state,
             reason: None,
         };
@@ -37,7 +46,7 @@ async fn authenticated_cache_objects_reuse_the_pure_view_and_preserve_exact_focu
         let fixture = Fixture::new(source.clone(), records.clone()).await;
         let before = fixture.recovery_object_reads();
         let capture = fixture.read_families(FAMILY).await;
-        test_support::assert_cache_entry_memory_capture(&capture, &source, &records);
+        crate::capture_fixtures::cache_entry_memory::assert_cache_entry_memory_capture(&capture, &source, &records);
         let analysis = collected_resources::cache_entry_memory(&capture, None).unwrap();
         assert_eq!(serde_json::to_value(&analysis.report).unwrap(), serde_json::to_value(expected).unwrap());
         assert_eq!(analysis.context.source, source);
@@ -56,7 +65,8 @@ async fn authenticated_cache_objects_reuse_the_pure_view_and_preserve_exact_focu
 
 #[tokio::test]
 async fn a_multi_statement_object_reports_one_whole_footprint_without_charging_each_statement() {
-    let (source, records) = test_support::cache_entry_memory_evidence(CacheEntryMemoryCase::Complete);
+    let (source, records) =
+        crate::capture_fixtures::cache_entry_memory::cache_entry_memory_evidence(CacheEntryMemoryCase::Complete);
     let fixture = Fixture::new(source, records).await;
     let capture = fixture.read_families(FAMILY).await;
     let analysis = collected_resources::cache_entry_memory(&capture, None).unwrap();
@@ -95,11 +105,11 @@ async fn authenticated_set_options_keep_native_pair_roles_exact_bytes_and_safe_v
         CacheEntryMemoryCase::MissingPairSql,
         CacheEntryMemoryCase::LiteralFragmentation,
     ] {
-        let (source, records) = test_support::cache_entry_memory_evidence(case);
+        let (source, records) = crate::capture_fixtures::cache_entry_memory::cache_entry_memory_evidence(case);
         let fixture = Fixture::new(source.clone(), records.clone()).await;
         let before = fixture.recovery_object_reads();
         let capture = fixture.read_families(FAMILY).await;
-        test_support::assert_cache_entry_memory_capture(&capture, &source, &records);
+        crate::capture_fixtures::cache_entry_memory::assert_cache_entry_memory_capture(&capture, &source, &records);
         let analysis = collected_resources::cache_entry_memory(&capture, None).unwrap();
         assert_eq!(analysis.report.entries.len(), 2);
         assert_eq!(analysis.context.records.len(), 2);
@@ -182,7 +192,7 @@ async fn authenticated_set_options_keep_native_pair_roles_exact_bytes_and_safe_v
 #[tokio::test]
 async fn unknown_cache_keys_and_unavailable_sql_keep_the_original_positive_object_without_a_context_claim() {
     for case in [CacheEntryMemoryCase::UnknownCacheKeys, CacheEntryMemoryCase::MissingSql] {
-        let (source, records) = test_support::cache_entry_memory_evidence(case);
+        let (source, records) = crate::capture_fixtures::cache_entry_memory::cache_entry_memory_evidence(case);
         let fixture = Fixture::new(source.clone(), records).await;
         let capture = fixture.read_families(FAMILY).await;
         let analysis = collected_resources::cache_entry_memory(&capture, None).unwrap();
@@ -223,7 +233,7 @@ async fn partial_empty_and_unavailable_native_coverage_remain_distinct_from_read
         (CacheEntryMemoryCase::Empty, SourceState::Empty),
         (CacheEntryMemoryCase::UnavailableSource, SourceState::Unavailable),
     ] {
-        let (source, records) = test_support::cache_entry_memory_evidence(case);
+        let (source, records) = crate::capture_fixtures::cache_entry_memory::cache_entry_memory_evidence(case);
         let fixture = Fixture::new(source.clone(), records.clone()).await;
         let capture = fixture.read_families(FAMILY).await;
         assert!(capture.is_read_complete());
@@ -234,7 +244,7 @@ async fn partial_empty_and_unavailable_native_coverage_remain_distinct_from_read
         if case == CacheEntryMemoryCase::UnavailableSource {
             assert_eq!(
                 analysis.context.source.observation.snapshot().unwrap().sources[0].error_code,
-                Some(culprit_core::ErrorCode::PermissionDenied)
+                Some(culprit_model::error::ErrorCode::PermissionDenied)
             );
         }
         assert!(!analysis.report.limitations.is_empty(), "a selected cache read never proves workload absence");
@@ -244,7 +254,8 @@ async fn partial_empty_and_unavailable_native_coverage_remain_distinct_from_read
 #[tokio::test]
 async fn a_lost_row_or_unpublished_capture_cannot_turn_selected_cache_context_into_a_complete_empty_result() {
     for unpublished in [false, true] {
-        let (source, records) = test_support::cache_entry_memory_evidence(CacheEntryMemoryCase::Complete);
+        let (source, records) =
+            crate::capture_fixtures::cache_entry_memory::cache_entry_memory_evidence(CacheEntryMemoryCase::Complete);
         let fixture = Fixture::new(source.clone(), records).await;
         if unpublished {
             fixture.unpublish();
@@ -266,7 +277,8 @@ async fn a_lost_row_or_unpublished_capture_cannot_turn_selected_cache_context_in
 
 #[tokio::test]
 async fn explicit_recovery_restores_eight_sql_payloads_and_one_whole_entry_without_new_scope_authority() {
-    let (source, records) = test_support::cache_entry_memory_evidence(CacheEntryMemoryCase::EightStatements);
+    let (source, records) =
+        crate::capture_fixtures::cache_entry_memory::cache_entry_memory_evidence(CacheEntryMemoryCase::EightStatements);
     let fixture = Fixture::new(source.clone(), records.clone()).await;
     let before = fixture.recovery_object_reads();
     let capture = fixture.read_families(FAMILY).await;
@@ -276,7 +288,7 @@ async fn explicit_recovery_restores_eight_sql_payloads_and_one_whole_entry_witho
     assert!(preview.context.read_gaps.iter().any(|gap| gap.reason == EvidenceGapReason::DetailInRecovery));
     assert_eq!(fixture.recovery_object_reads(), before);
     let capture = fixture.read_families_with_recovery(FAMILY, RecoveryPayloadBudget::default()).await;
-    test_support::assert_cache_entry_memory_capture(&capture, &source, &records);
+    crate::capture_fixtures::cache_entry_memory::assert_cache_entry_memory_capture(&capture, &source, &records);
     let restored = collected_resources::cache_entry_memory(&capture, None).unwrap();
     assert_eq!(restored.report.entries.len(), 1);
     assert_eq!(restored.report.source_state, Some(SourceState::Collected));
@@ -290,14 +302,17 @@ async fn explicit_recovery_restores_eight_sql_payloads_and_one_whole_entry_witho
 
 #[tokio::test]
 async fn unrelated_native_datasets_and_missing_selected_family_cannot_be_read_as_cache_memory() {
-    let (source, records) = test_support::statement_grant_evidence(test_support::StatementGrantCase::Complete);
+    let (source, records) = crate::capture_fixtures::statement_grants::statement_grant_evidence(
+        crate::capture_fixtures::statement_grants::StatementGrantCase::Complete,
+    );
     let fixture = Fixture::new(source, records).await;
     let wrong = fixture.read_families(FAMILY).await;
     assert_eq!(
         collected_resources::cache_entry_memory(&wrong, None).unwrap_err().detail,
         Some(ErrorDetail::Delivery(DeliveryProblem::UnsupportedSchema))
     );
-    let (source, records) = test_support::cache_entry_memory_evidence(CacheEntryMemoryCase::Complete);
+    let (source, records) =
+        crate::capture_fixtures::cache_entry_memory::cache_entry_memory_evidence(CacheEntryMemoryCase::Complete);
     let fixture = Fixture::new(source, records).await;
     let wrong = fixture.read_families(&[EvidenceFamily::TuningObservations]).await;
     assert_eq!(

@@ -12,7 +12,8 @@ mod saved;
 mod scoped;
 mod shares;
 
-use culprit_core::{Plan, PortablePlan};
+use culprit_model::plan::PortablePlan;
+use culprit_portable_roster::BuiltinPlan as Plan;
 pub(super) fn edit<T>(plan: &mut Plan, update: impl FnOnce(&mut PortablePlan) -> T) -> T {
     let mut portable = plan.portable().clone();
     let result = update(&mut portable);
@@ -32,7 +33,7 @@ pub(super) fn portable_input(plan: &Plan) -> culprit_plans::insights::PlanInput<
 
 mod availability;
 
-fn insight_items(plan: &Plan) -> Vec<culprit_core::PlanInsight> {
+fn insight_items(plan: &Plan) -> Vec<culprit_model::plan::PlanInsight> {
     let checked = crate::fixture_admission::admit_plan(plan);
     let input = culprit_core::analysis::plan_presentation::PlanInput::from_view(checked);
     culprit_core::analysis::plan_presentation::insights_in(input).unwrap().items

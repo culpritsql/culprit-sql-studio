@@ -1,5 +1,14 @@
 use super::*;
-use culprit_core::{MeasurementScope, Metric, ResetMarker, SourceOutcome, SourceState, WaitCounterEntry, telemetry::*};
+use crate::reports::fixtures::{ReportFixture, set_section};
+use culprit_model::{
+    MeasurementScope, Metric,
+    coverage::{SourceOutcome, SourceState},
+    time::ResetMarker,
+};
+use culprit_protocol::reports::wait_counter_report::WaitCounterEntry;
+use culprit_protocol::{
+    ObservationReadContext, reports::wait_counter_report::WaitCounterReport, wait_semantics::WaitCounterObservation,
+};
 fn wait_report() -> WaitCounterReport {
     WaitCounterReport {
         context: Some(ObservationReadContext::Collector {
@@ -7,7 +16,7 @@ fn wait_report() -> WaitCounterReport {
             observed_until: "2026-11-21T00:00:02.000000009Z".into(),
         }),
         sources: vec![SourceOutcome {
-            source: culprit_core::coverage::SourceId::parse("waits").expect("a valid source identifier"),
+            source: culprit_model::SourceId::parse("waits").expect("a valid source identifier"),
             state: SourceState::Partial,
             reason: None,
         }],
@@ -16,9 +25,9 @@ fn wait_report() -> WaitCounterReport {
         observed_rows: 30,
         presented_rows: 30,
         entries_limited: false,
-        title: culprit_core::t!("view.wait_counters.title"),
-        summary: culprit_core::t!("view.wait_counters.summary.partial"),
-        limitations: vec![culprit_core::t!("view.pool_waits.original")],
+        title: culprit_model::t!("view.wait_counters.title"),
+        summary: culprit_model::t!("view.wait_counters.summary.partial"),
+        limitations: vec![culprit_model::t!("view.pool_waits.original")],
         entries: (0..30)
             .map(|index| WaitCounterEntry {
                 observation: WaitCounterObservation {
@@ -35,7 +44,7 @@ fn wait_report() -> WaitCounterReport {
                 resource_wait_time_ms: Some("5".into()),
                 issues: vec![],
                 title: format!("NATIVE_{index}"),
-                explanation: culprit_core::t!("view.wait_counters.entry.explanation"),
+                explanation: culprit_model::t!("view.wait_counters.entry.explanation"),
                 metrics: vec![Metric::text("native", "9007199254740993")],
             })
             .collect(),
@@ -65,17 +74,17 @@ fn missing_wait_explanation_retains_unavailable_marker_in_normal_mcp_waits_inste
         "/../../fixtures/mssql-demo.report.json"
     )))
     .unwrap();
-    report.set_wait_counters(Some(Box::new(wait_report())));
+    report.put_shared_fixture(culprit_core::SharedDetail::WaitCounters(Box::new(wait_report())));
     let mut response = json!({});
     attach(&mut response, &report);
     assert!(response["wait_counters"].is_object());
-    report.set_wait_counters(None);
+    set_section!(report, Shared::WaitCounters, None);
     report.snapshot.record_unavailable_evidence(
         culprit_core::source_id::WAITS,
-        culprit_core::message!("view.wait_counters.invalid"),
+        culprit_model::message!("view.wait_counters.invalid"),
     );
     let mut response = json!({});
     attach(&mut response, &report);
-    assert_eq!(response["wait_counters_unavailable"], culprit_core::t!("view.wait_counters.invalid"));
+    assert_eq!(response["wait_counters_unavailable"], culprit_model::t!("view.wait_counters.invalid"));
     assert!(response["wait_counters"].is_null());
 }

@@ -6,12 +6,14 @@ use culprit_core::analysis::{
     plan_catalog::{mark_report_plan_in, mark_snapshot_in, mark_snapshot_index_kinds, mark_snapshot_keys_in},
     plan_runs::runs_cheaply_in,
 };
-use culprit_core::engine_ids;
-use culprit_core::{
-    EngineId, NodeKind, Plan, PlanKind, PlanNode, PlanNodeFacts, PlanRelationKind, PlanRelationName, PortablePlan,
-    Properties, QueryStat, SnapshotDraft as Snapshot, SqlIdent,
+use culprit_core::{QueryStat, SnapshotDraft as Snapshot};
+use culprit_model::{
+    EngineId, PlanRelationKind, PlanRelationName, Properties, SqlIdent,
+    plan::{NodeKind, PlanKind, PlanNode, PortablePlan, facts::PlanNodeFacts},
 };
 use culprit_plans::insights::*;
+use culprit_portable_roster::BuiltinPlan as Plan;
+use culprit_portable_roster::engine_ids;
 
 use super::mark_fixture_plans;
 use crate::fixture_admission::{admit_plan, admit_snapshot};
@@ -102,8 +104,8 @@ fn timescale_chunk_advice_targets_the_hypertable_with_native_ddl() {
     let parent = relation(&table.schema, &table.name);
     table.kind = Some("hypertable".into());
     table.storage = Some(culprit_core::TableStorage {
-        hypertable: Some(culprit_core::signals::HypertableStorage {
-            chunk_details: Some(vec![culprit_core::signals::HypertableChunk {
+        hypertable: Some(culprit_postgres_knowledge::timescale::HypertableStorage {
+            chunk_details: Some(vec![culprit_postgres_knowledge::timescale::HypertableChunk {
                 schema: "_timescaledb_internal".into(),
                 name: "_hyper_1_1_chunk".into(),
                 rows: Some(100000.0),
@@ -413,7 +415,7 @@ fn index_methods_require_one_catalog_identity_and_stale_marks_are_withdrawn() {
     culprit_core::analysis::plan_catalog::mark_snapshot_index_kinds(&mut s);
     let child = &s.queries()[0].plan.as_ref().unwrap().root.children[0];
     assert_eq!(child.facts().index_method, None);
-    assert!(!child.props.contains_key(culprit_core::plan::INDEX_KIND));
+    assert!(!child.props.contains_key(culprit_model::plan::INDEX_KIND));
     s.indexes.clear();
     culprit_core::analysis::plan_catalog::mark_snapshot_index_kinds(&mut s);
     assert_eq!(s.queries()[0].plan.as_ref().unwrap().root.children[0].facts().index_method, None);
@@ -529,7 +531,7 @@ fn slow_query(runs: f64, total: f64, mean: f64, maximum: Option<f64>) -> QuerySt
 
 #[test]
 fn measured_read_units_follow_existing_native_metric_facts_and_keep_current_english() {
-    culprit_core::i18n::scope("en", || {
+    culprit_model::i18n::scope("en", || {
         let mut query = query();
         query.logical_reads = Some(200.0);
         for (engine, unit) in
@@ -548,7 +550,7 @@ fn measured_read_units_follow_existing_native_metric_facts_and_keep_current_engl
 
 #[test]
 fn selected_completed_plan_timing_does_not_borrow_overall_or_unselected_variant_means() {
-    culprit_core::i18n::scope("en", || {
+    culprit_model::i18n::scope("en", || {
         let plan = share_plan(engine_ids::MSSQL, 0.01);
         let mut query = slow_query(100.0, 100000.0, 1000.0, Some(90000.0));
         query.plan_id = Some("selected".into());

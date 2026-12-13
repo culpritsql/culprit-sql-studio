@@ -1,12 +1,14 @@
 use super::{
-    CollectionDescription, ObservationReadContext, ResetMarker, SnapshotDataset, SourceContinuity, SourceObservation,
-    SourcePartition, StateSnapshotDescription, StateSourceCoverage, WaitCounterObservation, WaitCounterSnapshot,
-    redact,
+    CollectionDescription, ResetMarker, SnapshotDataset, SourceObservation, StateSnapshotDescription,
+    WaitCounterSnapshot, redact,
 };
+use crate::SnapshotDraft as Snapshot;
 use crate::redact::SourceLabels;
-use crate::telemetry::MssqlDataset;
-use crate::{SnapshotDraft as Snapshot, SourceOutcome, SourceState};
+use culprit_model::coverage::{SourceOutcome, SourceState};
 use culprit_model::{RedactionStamps, RedactionToken, SensitiveKind, StampLookup};
+use culprit_model::{coverage::StateSourceCoverage, time::SourceContinuity};
+use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_protocol::{ObservationReadContext, SourcePartition, wait_semantics::WaitCounterObservation};
 use std::collections::BTreeMap;
 
 fn read() -> Box<WaitCounterSnapshot> {
@@ -14,7 +16,7 @@ fn read() -> Box<WaitCounterSnapshot> {
         source: "private-source-canary".into(),
         wait_type: "private-wait-canary".into(),
         mechanism: None,
-        scope: crate::MeasurementScope::Server,
+        scope: culprit_model::MeasurementScope::Server,
         reset: ResetMarker::Generation("private-reset-canary".into()),
         waiting_tasks_count: "9007199254740993".into(),
         wait_time_ms: "9007199254740994".into(),
@@ -39,7 +41,7 @@ fn sharing_preserves_exact_counter_semantics_counts_and_partial_body_while_maski
     let row = WaitCounterObservation {
         source: crate::source_id::WAITS.into(),
         wait_type: "RBIO_RG_STORAGE".into(),
-        mechanism: crate::engines::native_spec_for_id(&crate::engine_ids::MSSQL)
+        mechanism: crate::engines::native_spec_for_id(&culprit_portable_roster::engine_ids::MSSQL)
             .native_wait_mechanism("RBIO_RG_STORAGE"),
         ..original.observations[0].clone()
     };
@@ -58,7 +60,7 @@ fn sharing_preserves_exact_counter_semantics_counts_and_partial_body_while_maski
         &mut SourceLabels::new(&snapshot.server.engine, &stamps.lookup()),
     )
     .unwrap();
-    assert!(shared.is_valid_for(crate::engine_ids::MSSQL));
+    assert!(shared.is_valid_for(culprit_portable_roster::engine_ids::MSSQL));
     assert_eq!(
         shared.observations.iter().map(WaitCounterObservation::resource_wait_time_ms).collect::<Vec<_>>(),
         before
@@ -100,7 +102,7 @@ fn invalid_originals_and_masking_collisions_are_withheld_with_a_stable_explicit_
             another.wait_type = "private-wait-canary-second".into();
             read.observations.push(another);
             read.sources[0].records = 2;
-            assert!(read.is_valid_for(crate::engine_ids::MSSQL));
+            assert!(read.is_valid_for(culprit_portable_roster::engine_ids::MSSQL));
             let shared_token = RedactionToken::parse(&format!("redacted-{}", "e".repeat(64))).unwrap();
             colliding_stamps = Some(RedactionStamps::from_entries(BTreeMap::from([
                 ((SensitiveKind::WaitType, "private-wait-canary".into()), shared_token.clone()),
@@ -126,8 +128,8 @@ fn invalid_originals_and_masking_collisions_are_withheld_with_a_stable_explicit_
         let gap = shared.sources.iter().find(|source| source.source == crate::source_id::WAITS).unwrap();
         assert_eq!(gap.state, SourceState::Unavailable);
         assert_eq!(
-            gap.reason.as_ref().and_then(crate::LocalizedText::source).cloned(),
-            Some(crate::message!("view.wait_counters.invalid"))
+            gap.reason.as_ref().and_then(culprit_model::LocalizedText::source).cloned(),
+            Some(culprit_model::message!("view.wait_counters.invalid"))
         );
         let encoded = serde_json::to_string(&shared).unwrap();
         assert!(!encoded.contains("private-source-canary"));
@@ -149,8 +151,8 @@ fn source_outcomes_and_native_context_use_existing_snapshot_privacy_policy() {
     let mut snapshot: Snapshot = serde_json::from_str(include_str!("../../../../../fixtures/mssql-demo.json")).unwrap();
     let mut read = read();
     let source = CollectionDescription {
-        target: crate::DatabaseIdentity::server(
-            crate::engine_ids::MSSQL,
+        target: culprit_model::identity::DatabaseIdentity::server(
+            culprit_portable_roster::engine_ids::MSSQL,
             "db",
             "private-host-canary",
             1433,
@@ -170,7 +172,7 @@ fn source_outcomes_and_native_context_use_existing_snapshot_privacy_policy() {
     };
     read.context = Some(ObservationReadContext::Native { context: Box::new(source.snapshot_read_context().unwrap()) });
     snapshot.sources.push(SourceOutcome {
-        source: crate::coverage::SourceId::parse("private-source-canary").expect("a valid source identifier"),
+        source: culprit_model::SourceId::parse("private-source-canary").expect("a valid source identifier"),
         state: SourceState::Collected,
         reason: None,
     });
@@ -178,7 +180,7 @@ fn source_outcomes_and_native_context_use_existing_snapshot_privacy_policy() {
     crate::redact::stamp_snapshot_for_test(&mut snapshot);
     let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &snapshot)).unwrap();
     let read = shared.pressure.as_ref().unwrap().native.wait_counters.as_ref().unwrap();
-    assert!(read.is_valid_for(crate::engine_ids::MSSQL));
+    assert!(read.is_valid_for(culprit_portable_roster::engine_ids::MSSQL));
     assert!(shared.sources.iter().any(|source| *source.source == *read.sources[0].source));
     let encoded = serde_json::to_string(&shared).unwrap();
     assert!(!encoded.contains("private-host-canary"));
@@ -224,7 +226,7 @@ fn wait_display_labels_are_exact_localized_and_owned_but_never_mechanisms() {
     let postgres = &culprit_postgres_portable::PROFILE;
     let native = crate::engines::native_spec_for_id(postgres.id);
     for language in ["en", "de"] {
-        let label = culprit_model::i18n::scope(language, || crate::t!("provider.postgres.wait.data_files"));
+        let label = culprit_model::i18n::scope(language, || culprit_model::t!("provider.postgres.wait.data_files"));
         let mut row = crate::WaitStat {
             category: "IO".into(),
             wait_type: Some(label.clone()),

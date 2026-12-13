@@ -2,8 +2,8 @@ use culprit_core::telemetry::*;
 use serde_json::json;
 #[test]
 fn public_recovery_context_keeps_values_without_copying_private_request_or_source_authority() {
-    use culprit_core::evidence::test_support::ReadableSecondaryCase as Case;
-    use culprit_core::evidence::test_support::readable_secondary_evidence;
+    use crate::capture_fixtures::readable_secondary_recovery::ReadableSecondaryCase as Case;
+    use crate::capture_fixtures::readable_secondary_recovery::readable_secondary_evidence;
     for case in [Case::PostgresRelation, Case::MssqlRedo] {
         let (source, records) = readable_secondary_evidence(case);
         let original = serde_json::to_value(&records[0]).unwrap();
@@ -26,7 +26,7 @@ fn public_recovery_context_keeps_values_without_copying_private_request_or_sourc
 #[test]
 fn public_worker_details_retain_values_and_clocks_without_native_target_member_or_authority() {
     for shared in [false, true] {
-        let (source, records) = culprit_core::evidence::test_support::worker_starvation_evidence(shared);
+        let (source, records) = crate::capture_fixtures::worker_starvation::worker_starvation_evidence(shared);
         let TelemetryRecord::Operational(culprit_core::Observation {
             body:
                 culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(

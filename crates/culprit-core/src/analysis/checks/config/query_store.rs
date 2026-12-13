@@ -2,8 +2,10 @@
 
 use culprit_check_kit::{ConfigCase, Contributed};
 
+use crate::SnapshotDraft as Snapshot;
 use crate::analysis::checks::config::kit::Bound;
-use crate::{EngineAccess, SnapshotDraft as Snapshot, engine_ids};
+use culprit_model::engine_access::EngineAccess;
+use culprit_portable_roster::engine_ids;
 
 pub fn query_store_contribution(
     snapshot: &Snapshot,

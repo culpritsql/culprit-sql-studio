@@ -2,17 +2,9 @@
 //! binary) for all of them, where a binary per file relinks every one after each change. A new file in `tests/` is
 //! listed here, or `every_test_file_is_listed` fails.
 
-#[path = "../../culprit-core/src/analysis/plan_fixture.rs"]
-mod plan_fixture;
+use culprit_model::plan::fixture as plan_fixture;
 
-#[path = "support/admission.rs"]
-mod fixture_admission;
-use culprit_core::{
-    CleanupHolder, OpenTransaction, Plan, PlanNode, PlanRelationName, ResetMarker, SnapshotDraft, SourceOutcome,
-    SourceState, coverage, engine_ids, facts, source_id, sql, telemetry,
-};
-use culprit_model::{LocalizedText, SqlIdent};
-use culprit_workspace::plan_io;
+use culprit_workspace::{fixture_admission, plan_io};
 
 mod advice_sql;
 mod analysis_evidence;
@@ -37,6 +29,8 @@ mod collector_outbox_file_custody;
 mod collector_outbox_manifest;
 #[cfg(feature = "adapter-conformance")]
 mod collector_outbox_recovery;
+mod common;
+pub use common::capture_fixtures;
 mod connection_security;
 mod dashboard;
 mod demo_sidecars;
@@ -62,7 +56,8 @@ mod population_scans;
 mod provenance;
 #[cfg(any(feature = "mssql", feature = "postgres", feature = "mysql"))]
 mod provider_reads;
-#[cfg(feature = "evidence")]
+mod recorded_captures;
+mod retained_originals;
 mod retained_synthesis;
 mod services;
 mod session_actions;

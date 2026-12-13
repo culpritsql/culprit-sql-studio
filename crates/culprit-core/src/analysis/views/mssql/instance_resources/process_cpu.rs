@@ -1,6 +1,10 @@
 //! Bind process-CPU observation rows to the owner's pure CPU interpreters.
+
+use culprit_mssql::resources::processor::MSSQL_PROCESS_CPU_KIND;
+
 use crate::{SnapshotDraft as Snapshot, telemetry::*};
 use culprit_model::{Result, locate_error};
+use culprit_model::{coverage::StateSourceCoverage, error_detail::CollectionStop};
 use culprit_mssql::resources::instance::report::{ProcessCpuReport, process_cpu as owner};
 
 mod interval;
@@ -47,7 +51,7 @@ pub(super) fn explain_snapshot(snapshot: &Snapshot) -> Result<Option<ProcessCpuR
     if samples.is_empty() && source.is_none() {
         return Ok(None);
     }
-    if snapshot.server.engine != crate::engine_ids::MSSQL {
+    if snapshot.server.engine != culprit_portable_roster::engine_ids::MSSQL {
         return if samples.is_empty() { Ok(None) } else { Err(locate_error!(CollectionStop::InvalidPage.error())) };
     }
     owner::explain_snapshot_samples(&samples, source).map(Some)

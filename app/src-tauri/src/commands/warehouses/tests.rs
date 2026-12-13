@@ -1,4 +1,5 @@
 use super::*;
+use culprit_model::error::Result;
 use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},

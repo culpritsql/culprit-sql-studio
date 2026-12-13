@@ -99,8 +99,8 @@ pub mod statement_metrics;
 #[cfg(not(culprit_browser_catalog))]
 pub mod storage_summary;
 pub mod time;
-#[cfg(not(culprit_browser_catalog))]
-pub mod ts_exports;
+#[cfg(all(test, not(culprit_browser_catalog)))]
+mod ts_exports;
 #[cfg(not(culprit_browser_catalog))]
 pub mod wait_categories;
 pub mod wait_resources;
@@ -214,3 +214,12 @@ fn invalid_source() -> Error {
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
 pub mod lookup_observer;
+
+/// Shares the native lookup witness with roster and profile probes. Production
+/// builds have no counters, and the empty call inlines away.
+#[doc(hidden)]
+#[inline]
+pub fn record_native_lookup() {
+    #[cfg(feature = "test-support")]
+    lookup_observer::native();
+}

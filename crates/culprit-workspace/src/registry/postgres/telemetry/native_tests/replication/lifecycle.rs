@@ -1,5 +1,5 @@
 use super::support::*;
-use culprit_core::telemetry::CollectionStop;
+use culprit_model::error_detail::CollectionStop;
 use futures_util::FutureExt;
 
 #[tokio::test]

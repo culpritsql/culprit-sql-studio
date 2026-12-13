@@ -1,6 +1,7 @@
 use super::*;
-use culprit_core::evidence::test_support::query_population_evidence;
-use culprit_core::{RuntimePopulationMembership, collected_analysis::CollectedQueryPopulation};
+use crate::capture_fixtures::query_populations::query_population_evidence;
+use culprit_model::check_evidence::CheckStatus;
+use culprit_model::{derived_diagnosis::CollectedQueryPopulation, workload::RuntimePopulationMembership};
 
 #[tokio::test]
 async fn physically_complete_archived_observed_groups_keep_exact_denominators_but_never_clean_absence() {
@@ -17,7 +18,7 @@ async fn physically_complete_archived_observed_groups_keep_exact_denominators_bu
         let fixture = Fixture::new(source, records.clone()).await;
         let capture = fixture.read().await;
         assert!(capture.is_read_complete() && capture.reference_coverage().complete);
-        let analysis = collected_evidence::analyze(&capture, None).unwrap();
+        let analysis = crate::collected_evidence::analyze_capture(&capture, None).unwrap();
         assert_eq!(analysis.context.source, original);
         assert_eq!(analysis.context.records.len(), records.len());
         assert_eq!(
@@ -62,7 +63,7 @@ async fn physically_complete_archived_observed_groups_keep_exact_denominators_bu
                     "an overall membership gap is not a per-query clean result"
                 );
             }
-            let selected = collected_evidence::analyze(&capture, Some(identity)).unwrap();
+            let selected = crate::collected_evidence::analyze_capture(&capture, Some(identity)).unwrap();
             assert_eq!(
                 serde_json::to_value(&selected.analyses[0].workload).unwrap(),
                 serde_json::to_value(&result.workload).unwrap()

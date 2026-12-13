@@ -3,6 +3,8 @@
 //! complete parallel-task population. The exact focused route checks its original coordinator only.
 //! Header calls can perform I/O/latching, so this profile is opt-in and still requires native cost qualification.
 //! https://learn.microsoft.com/sql/relational-databases/system-dynamic-management-objects/sys-dm-db-page-info-transact-sql
+
+use culprit_mssql_knowledge::request_work::page_waits::capture::ActivityPageRoster;
 mod context;
 mod fields;
 mod file_epoch;
@@ -41,6 +43,7 @@ use culprit_mssql_knowledge::request_work::page_waits::{
     holders::{MAX_PAGE_TASK_HOLDER_ROWS, MssqlPageTaskIdentity, PageTaskHolderRelation, PageTaskHolderTargetCheck},
     writers::{MssqlPageWritePlanProof, PageWriterRelation, PageWriterTargetState},
 };
+use culprit_mssql_knowledge::request_work::page_waits::{MappedPageIdentity, PageScopeAdmission};
 use culprit_mssql_knowledge::request_work::page_waits::{NativePageWait, NativePageWaitSnapshot};
 use culprit_protocol::{
     CollectionBudget, CollectionStop, CollectionTarget, NativeReadContext, SourcePartition,

@@ -1,6 +1,7 @@
 //! Compact canonical historical intervals; no original receipts/current member proof or unrelated pressure.
-use culprit_core::{ManagedInstanceResourceReport, SourceState};
+use culprit_model::coverage::SourceState;
 use culprit_model::disclosure::SqlDisclosure;
+use culprit_mssql_portable::reports::managed_instance::ManagedInstanceResourceReport;
 use serde_json::{Value, json};
 
 use crate::presentation::mask::{is_exact_measurement, is_timestamp};

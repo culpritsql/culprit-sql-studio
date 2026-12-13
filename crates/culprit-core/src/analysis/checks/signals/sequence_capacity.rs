@@ -1,7 +1,8 @@
 //! Supply observed sequence and partition evidence to the portable capacity diagnosis.
 
 use crate::Finding;
-use crate::analysis::evidence::{Observation, Requirement as Evidence};
+use crate::analysis::evidence::Requirement as Evidence;
+use culprit_check_kit::evidence::requirements::Observation;
 use culprit_check_kit::{Contributed, Scan};
 use culprit_checks::sequence_capacity::{CapacityEvidence, SequenceCapacityDiagnosis};
 use culprit_model::finding::{Category, CheckInfo};
@@ -9,7 +10,7 @@ use culprit_model::{CheckId, SnapshotBase, t};
 
 pub fn sequence_capacity_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
     CheckInfo {
-        id: crate::CheckId::parse("sequence-capacity").expect("declared check ID"),
+        id: culprit_model::CheckId::parse("sequence-capacity").expect("declared check ID"),
         title: t!("check.sequence_capacity.info.title"),
         category: Category::Maintenance,
         engines: engines.where_supported(|s| s.operational_signals),
@@ -26,7 +27,7 @@ check!(
 
 pub(crate) fn bind(source: crate::ResolvedSnapshot<'_>, base: &SnapshotBase) -> SequenceCapacityDiagnosis {
     let snapshot = source.wire();
-    let access = crate::EngineAccess::admitted(source.engine());
+    let access = culprit_model::engine_access::EngineAccess::admitted(source.engine());
     let partitions = if access.profile().supports_vacuum_and_not_valid_constraints() {
         Vec::new()
     } else {
@@ -43,6 +44,6 @@ pub(crate) fn bind(source: crate::ResolvedSnapshot<'_>, base: &SnapshotBase) -> 
     )
 }
 
-fn run(source: crate::ResolvedSnapshot<'_>, scan: &Scan<'_>) -> crate::Result<Vec<Finding>> {
+fn run(source: crate::ResolvedSnapshot<'_>, scan: &Scan<'_>) -> culprit_model::error::Result<Vec<Finding>> {
     crate::analysis::checks::findings_from_diagnosis(source, scan, &bind(source, scan.base()))
 }

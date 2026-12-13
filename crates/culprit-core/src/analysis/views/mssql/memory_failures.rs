@@ -1,11 +1,12 @@
 //! Assemble common retained failure output after the owner's native interpretation.
-use crate::operations::MemoryFailureSnapshot;
-use crate::{RetainedFailureReport, SourceOutcome};
+use crate::RetainedFailureReport;
+use culprit_model::coverage::SourceOutcome;
+use culprit_mssql::memory_failures::MemoryFailureSnapshot;
 
 pub fn explain(
     evidence: &MemoryFailureSnapshot,
     source: Option<&SourceOutcome>,
-) -> crate::Result<RetainedFailureReport> {
+) -> culprit_model::error::Result<RetainedFailureReport> {
     let meaning = culprit_mssql::memory_failures::explain(evidence, source)?;
     let incident_input = crate::telemetry::diagnostic_original_input_qualification(None);
     Ok(RetainedFailureReport {

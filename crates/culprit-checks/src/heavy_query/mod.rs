@@ -513,7 +513,7 @@ pub fn decide<'a>(
         input.and_then(|plan| late_filter_rewrite(&catalog(cx), q.rows_handled_per_execution(), plan, kind))
     {
         plan_node = rewrite.nodes.first().copied();
-        verify = Verify::Quoted(rewrite.verify.clone());
+        verify = Verify::Quoted(rewrite.verify.to_string());
         remedy = Remedy::Rewrite(rewrite);
         if !proof.material_index_work {
             actionability = Actionability::Information;

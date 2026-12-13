@@ -1,8 +1,14 @@
-use culprit_core::engines::ids;
+use culprit_model::{
+    PortablePlanRule, Severity,
+    plan::{NodeKind, PlanKind},
+    t,
+};
+use culprit_portable_roster::BuiltinPlan as Plan;
+use culprit_portable_roster::engine_ids as ids;
 
 use super::*;
-use culprit_core::{EngineRefusal, i18n};
 use culprit_model::{DateCastIndexUse, catalog_key};
+use culprit_model::{EngineRefusal, i18n};
 use culprit_plans::{PlanReadError, PlanReadStep, PlanSource, read_plan_in};
 
 fn with_inputs(plan: &Plan, check: impl Fn(PlanInput<'_>)) {
@@ -121,7 +127,7 @@ fn plan_policy_parallel_worker_matrix() {
             );
         });
         crate::plan_boundary::fixture::edit(&mut plan, |plan| {
-            plan.root.runtime = Some(culprit_core::NodeRuntime {
+            plan.root.runtime = Some(culprit_model::actual::NodeRuntime {
                 thread_rows: vec![98_000.0, 1000.0, 1000.0, 0.0],
                 ..Default::default()
             })
@@ -153,8 +159,10 @@ fn plan_policy_parallel_worker_matrix() {
 fn plan_policy_declining_worker_rows_withholds_skew_advice() {
     let mut step = node(0, "Parallel Scan", NodeKind::Parallelism);
     step.act_rows = Some(100_000.0);
-    step.runtime =
-        Some(culprit_core::NodeRuntime { thread_rows: vec![98_000.0, 1000.0, 1000.0, 0.0], ..Default::default() });
+    step.runtime = Some(culprit_model::actual::NodeRuntime {
+        thread_rows: vec![98_000.0, 1000.0, 1000.0, 0.0],
+        ..Default::default()
+    });
     let plan = actual(ids::MSSQL, step, 1000.0);
     assert!(insight_items(&plan).iter().any(|item| item.rule == PortablePlanRule::ParallelSkew.id()));
     let policy = fixture_policy(&plan, None, true);
@@ -291,7 +299,7 @@ fn assert_foreign_facts_are_refused(plan: &Plan) {
         .unwrap_err();
         assert!(matches!(&error, PlanReadError::Invalid(_)));
         let error = error.into_error();
-        assert_eq!(error.code, culprit_core::ErrorCode::InvalidInput);
+        assert_eq!(error.code, culprit_model::error::ErrorCode::InvalidInput);
         assert!(error.diagnostic().and_then(|diagnostic| diagnostic.locator()).is_none());
     }
 }
@@ -303,7 +311,7 @@ fn replay_registered(plan: &Plan) -> Vec<PlanInsight> {
     result.insights.as_ref().unwrap().items.clone()
 }
 
-fn fixed_owner_sql(plan: &Plan, items: &[culprit_core::PlanInsight], rule: &str) -> String {
+fn fixed_owner_sql(plan: &Plan, items: &[culprit_model::plan::PlanInsight], rule: &str) -> String {
     let item =
         items.iter().find(|item| item.rule.as_str() == rule).unwrap_or_else(|| panic!("missing {rule}: {items:?}"));
     granted_advice(plan.engine_id(), item.fix_sql.as_ref()).unwrap()
@@ -315,11 +323,11 @@ fn plan_policy_f64_missing_index_hint() {
     scan.object = Some("app.orders".into());
     let mut plan = plan(ids::MSSQL, scan);
     crate::plan_boundary::fixture::edit(&mut plan, |plan| {
-        plan.index_hints.push(culprit_core::plan::PlanIndexHint {
+        plan.index_hints.push(culprit_model::plan::PlanIndexHint {
             target: crate::plan_boundary::fixture::relation("app.orders"),
-            equality: vec![culprit_core::SqlIdent::new("customer_id").unwrap()],
+            equality: vec![culprit_model::SqlIdent::new("customer_id").unwrap()],
             inequality: vec![],
-            include: vec![culprit_core::SqlIdent::new("status").unwrap()],
+            include: vec![culprit_model::SqlIdent::new("status").unwrap()],
             impact_pct: 75.0,
         })
     });
@@ -360,7 +368,7 @@ fn plan_policy_f64_eager_spool() {
     );
     crate::plan_boundary::fixture::edit(&mut plan, |plan| {
         plan.engine = ids::MSSQL;
-        plan.root.facts_mut().index_spool = Some(culprit_core::plan_facts::PlanIndexSpool::Eager);
+        plan.root.facts_mut().index_spool = Some(culprit_model::plan::facts::PlanIndexSpool::Eager);
     });
     assert_excluded_owner(&plan);
     assert_foreign_facts_are_refused(&plan);
@@ -392,8 +400,8 @@ fn native_eager_index_spool_preserves_its_advice_bytes() {
         let reader = crate::plan_io::scope(&roster);
         let plan = read_plan_in(SHOWPLAN, PlanSource::Detect, true, reader, |_, _| {}).unwrap();
         assert_eq!(plan.root.kind, NodeKind::Spool);
-        assert_eq!(plan.root.facts().index_spool, Some(culprit_core::plan_facts::PlanIndexSpool::Eager));
-        let expected = culprit_core::PlanInsight {
+        assert_eq!(plan.root.facts().index_spool, Some(culprit_model::plan::facts::PlanIndexSpool::Eager));
+        let expected = culprit_model::plan::PlanInsight {
             rule: MssqlPlanRule::EagerSpool.id(),
             area: InsightArea::Index,
             severity: Severity::Low,
@@ -401,20 +409,22 @@ fn native_eager_index_spool_preserves_its_advice_bytes() {
             fixed_weight: false,
             nodes: vec![0],
             title: "SQL Server builds a temporary index on orders every time this runs".into(),
-            detail: concat!(
+            detail: culprit_model::i18n::ReportText::display_only(concat!(
                 "The Index Spool copies 100 rows of orders into a temporary index in tempdb on each run ",
                 "and drops it afterwards, because no index fits the lookup on customer_id."
-            )
-            .into(),
-            fix: "Create that index permanently, so the work happens once instead of on every run.".into(),
-            fix_message: None,
+            )),
+            fix: culprit_model::i18n::ReportText::display_only(
+                "Create that index permanently, so the work happens once instead of on every run.",
+            ),
             fix_sql: roster.require(plan.engine_id()).unwrap().plan_policy().index_advice(
                 &["app", "orders"],
                 &["customer_id".into()],
                 &[],
                 None,
             ),
-            verify: "Explain again: the Index Spool is gone and the lookup seeks the new index.".into(),
+            verify: culprit_model::i18n::ReportText::display_only(
+                "Explain again: the Index Spool is gone and the lookup seeks the new index.",
+            ),
             index_hint: None,
             scan_context: Some(false),
         };
@@ -494,7 +504,7 @@ fn fixture_policy(
     plan: &Plan,
     date_cast: Option<DateCastIndexUse>,
     decline_worker_rows: bool,
-) -> culprit_core::PlanPolicy {
+) -> culprit_model::PlanPolicy {
     let base = crate::fixture_admission::admit_plan(plan).policy();
     let plan = Box::leak(Box::new(culprit_model::PlanProfile {
         system_relation: base.plan.system_relation,
@@ -536,8 +546,8 @@ fn fixture_policy(
         redact_database_qualifiers: base.plan.redact_database_qualifiers,
         preserve_subplan_references: base.plan.preserve_subplan_references,
         redact_function_to_two_parts: base.plan.redact_function_to_two_parts,
-        redact_parameter_type_schema: base.plan.redact_parameter_type_schema,
-        redact_xml_plan: base.plan.redact_xml_plan,
+        redact_parameter_type: base.plan.redact_parameter_type,
+        xml_plan_redaction: base.plan.xml_plan_redaction,
         plan_operators: base.plan.plan_operators,
         plan_text_labels: base.plan.plan_text_labels,
         plan_text_measures: base.plan.plan_text_measures,
@@ -556,5 +566,5 @@ fn fixture_policy(
         plan_safe_descriptions: base.plan.plan_safe_descriptions,
         plan_object_labels: base.plan.plan_object_labels,
     }));
-    culprit_core::PlanPolicy { plan, ..base }
+    culprit_model::PlanPolicy { plan, ..base }
 }

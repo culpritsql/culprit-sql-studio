@@ -1,10 +1,25 @@
 use super::fixture::Fixture;
-use culprit_core::engine_ids;
-use culprit_core::evidence::test_support::page_wait_evidence_cases;
-use culprit_core::evidence::test_support::shared_page_wait_evidence_cases;
-use culprit_core::{SnapshotDraft as Snapshot, SourceOutcome, SourceState, telemetry::*};
+use crate::capture_fixtures::page_waits::page_wait_evidence_cases;
+use crate::capture_fixtures::page_waits::shared_page_wait_evidence_cases;
+use culprit_core::{SnapshotDraft as Snapshot, telemetry::*};
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_evidence::analytical::evidence::EvidenceGapReason;
+use culprit_model::coverage::{SourceOutcome, SourceState};
+use culprit_model::{
+    ActivityScopeBasis, CaptureIdentity,
+    coverage::StateSourceCoverage,
+    error_detail::{CollectionStop, DeliveryProblem},
+    identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
+    plan::{DefinitionPayload, PayloadUnavailable},
+};
+use culprit_mssql::request_work::page_waits::PageTargetScope;
+use culprit_mssql::request_work::page_waits::{
+    MSSQL_SHARED_TEMPDB_DATABASE_KIND, MSSQL_TEMPDB_PRIMARY_FILE_KIND, PageIndexOperationRelation, PageIndexOperations,
+    PageWaitAddress, PageWaitRelation, PageWaitRequestState, PageWaitResolution,
+};
+use culprit_mssql_portable::reports::page_waits::PageTargetIdentityBasis;
+use culprit_portable_roster::engine_ids;
+use culprit_protocol::{ActivityWaitOwner, CollectionTarget, SourcePartition, TelemetryStream};
 use culprit_workspace::collected_resources;
 
 mod participation;
@@ -43,7 +58,7 @@ fn scan(source: &CollectionDescription, rows: &[TelemetryRecord]) -> Snapshot {
     let coverage = &native.sources[0];
     scan.sources.retain(|source| source.source.as_str() != coverage.source);
     scan.sources.push(SourceOutcome {
-        source: culprit_core::coverage::SourceId::parse(&coverage.source).expect("a valid source identifier"),
+        source: culprit_model::SourceId::parse(&coverage.source).expect("a valid source identifier"),
         state: coverage.state,
         reason: None,
     });
@@ -74,7 +89,7 @@ async fn authenticated_page_targets_reuse_scan_explanations_and_reference_origin
         } else {
             let coverage = &source.observation.snapshot().unwrap().sources[0];
             let outcome = SourceOutcome {
-                source: culprit_core::coverage::SourceId::parse(&coverage.source).expect("a valid source identifier"),
+                source: culprit_model::SourceId::parse(&coverage.source).expect("a valid source identifier"),
                 state: coverage.state,
                 reason: None,
             };
@@ -82,8 +97,10 @@ async fn authenticated_page_targets_reuse_scan_explanations_and_reference_origin
                 &observations(&rows),
                 Some(&outcome),
                 None,
-                culprit_core::EngineAccess::admitted(
-                    culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap(),
+                culprit_model::engine_access::EngineAccess::admitted(
+                    culprit_portable_roster::builtin_roster()
+                        .require(&culprit_portable_roster::engine_ids::MSSQL)
+                        .unwrap(),
                 ),
             )
             .unwrap()
@@ -100,7 +117,10 @@ async fn authenticated_page_targets_reuse_scan_explanations_and_reference_origin
             let entry = result.report.entries.iter().find(|entry| entry.observation_key == row.key().unwrap()).unwrap();
             assert_eq!(entry.request_key, row.request.key);
             assert_eq!(entry.resource, row.resource);
-            assert_eq!(entry.task, row.task_wait.as_ref().map(culprit_core::PageWaitTaskReference::from));
+            assert_eq!(
+                entry.task,
+                row.task_wait.as_ref().map(culprit_mssql_portable::reports::page_waits::PageWaitTaskReference::from)
+            );
         }
         for row in &rows {
             let expected = ExportedRecord::new(&source, capture.capture(), row.clone()).unwrap();
@@ -141,8 +161,8 @@ async fn changed_original_index_points_survive_recovery_without_becoming_a_curre
         assert_eq!(fixture.recovery_object_reads(), before, "analysis must use only its authenticated original");
         assert_eq!(analysis.report.entries.len(), 1);
         let entry = &analysis.report.entries[0];
-        assert_eq!(entry.investigation, culprit_core::t!("view.page_waits.investigation.unresolved"));
-        assert!(entry.explanation.contains(&culprit_core::t!("view.page_waits.unresolved.changed_metadata")));
+        assert_eq!(entry.investigation, culprit_model::t!("view.page_waits.investigation.unresolved"));
+        assert!(entry.explanation.contains(&culprit_model::t!("view.page_waits.unresolved.changed_metadata")));
         assert_eq!(entry.request_key, original.request.key);
         assert_eq!(entry.resource, original.resource);
         let retained = &analysis.context.records[0].row;
@@ -168,7 +188,9 @@ fn task_cases() -> impl Iterator<Item = (CollectionDescription, Vec<TelemetryRec
 async fn parallel_page_workers_survive_unrelated_or_absent_coordinator_waits_without_collapsing_the_request() {
     let (source, rows) = task_cases()
         .find(|(_, rows)| {
-            observations(rows).iter().any(|row| row.resource.kind == culprit_core::WaitResourceKind::PageIo)
+            observations(rows)
+                .iter()
+                .any(|row| row.resource.kind == culprit_model::wait_resources::WaitResourceKind::PageIo)
         })
         .unwrap();
     let expected = observations(&rows);
@@ -197,13 +219,13 @@ async fn parallel_page_workers_survive_unrelated_or_absent_coordinator_waits_wit
         let task = row.task_wait.as_ref().unwrap();
         let entry = result.report.entries.iter().find(|entry| entry.observation_key == row.key().unwrap()).unwrap();
         assert_eq!(entry.request_key, row.request.key);
-        assert_eq!(entry.task, Some(culprit_core::PageWaitTaskReference::from(task)));
+        assert_eq!(entry.task, Some(culprit_mssql_portable::reports::page_waits::PageWaitTaskReference::from(task)));
         assert_eq!(entry.resource, task.resource);
         assert_eq!(row.observed_wait().elapsed_ms, task.wait_duration_ms.as_deref());
         let title = if task.wait_type.starts_with("PAGEIOLATCH_") {
-            culprit_core::t!("view.page_waits.io.title")
+            culprit_model::t!("view.page_waits.io.title")
         } else {
-            culprit_core::t!("view.page_waits.memory.title")
+            culprit_model::t!("view.page_waits.memory.title")
         };
         assert_eq!(entry.title, title);
     }
@@ -235,7 +257,13 @@ async fn native_task_owner_sentinels_and_addresses_stay_raw_without_becoming_own
     for entry in &result.report.entries {
         assert_eq!(entry.request_key.session.id, "72", "the waiter does not inherit a blocking session's identity");
     }
-    assert!(result.report.limitations.contains(&culprit_core::t!("view.page_waits.limit.ownership")));
+    assert!(
+        result
+            .report
+            .limitations
+            .iter()
+            .any(|text| text.as_str() == culprit_model::t!("view.page_waits.limit.ownership"))
+    );
     let rendered = serde_json::to_string(&result.report).unwrap();
     for private_native_field in ["blocking_session_id", "blocking_task_address", "INSERT INTO", "native-sql-"] {
         assert!(!rendered.contains(private_native_field), "{private_native_field}");
@@ -493,7 +521,7 @@ async fn an_unrelated_archive_family_cannot_acquire_page_target_semantics() {
         collected_resources::page_waits_in(&capture, None, &culprit_portable_roster::builtin_roster())
             .unwrap_err()
             .detail,
-        Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::UnsupportedSchema))
+        Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::UnsupportedSchema))
     );
 }
 
@@ -637,13 +665,25 @@ async fn archived_primary_tempdb_maps_retain_the_guarded_basis_without_manufactu
         assert_eq!(context.target, source.target);
         assert_eq!(context.partition, source.partition);
         assert_eq!(context.database_writable, None);
-        assert!(analyzed.report.limitations.contains(&culprit_core::t!("view.page_waits.limit.ownership")));
-        assert!(analyzed.report.limitations.contains(&culprit_core::t!("view.page_waits.limit.bounds")));
+        assert!(
+            analyzed
+                .report
+                .limitations
+                .iter()
+                .any(|text| text.as_str() == culprit_model::t!("view.page_waits.limit.ownership"))
+        );
+        assert!(
+            analyzed
+                .report
+                .limitations
+                .iter()
+                .any(|text| text.as_str() == culprit_model::t!("view.page_waits.limit.bounds"))
+        );
         assert_eq!(analyzed.report.entries.len(), 1);
         assert!(
             analyzed.report.entries[0]
                 .explanation
-                .contains(&culprit_core::t!("view.page_waits.target.primary_file_epoch")),
+                .contains(&culprit_model::t!("view.page_waits.target.primary_file_epoch")),
             "the same qualified basis reaches the compact CLI and MCP explanations"
         );
         assert!(
@@ -716,7 +756,7 @@ async fn an_empty_shared_focused_result_still_requires_the_original_native_membe
             collected_resources::page_waits_in(&captured, None, &culprit_portable_roster::builtin_roster())
                 .unwrap_err()
                 .detail,
-            Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Integrity)),
+            Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Integrity)),
             "{change}"
         );
     }

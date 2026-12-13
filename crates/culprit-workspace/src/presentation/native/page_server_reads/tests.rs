@@ -1,5 +1,20 @@
 use super::*;
-use culprit_core::{Metric, page_server_read_report::*, telemetry::*};
+use crate::reports::mssql::QueryStoreStatementExplanation;
+use culprit_core::{page_server_read_report::*, telemetry::*};
+use culprit_model::Metric;
+use culprit_model::{
+    CaptureIdentity, CaptureRevision,
+    coverage::SourceState,
+    identity::{NativeIdentity, NativePlanIdentity, NativeQueryIdentity},
+    plan::{PayloadUnavailable, digest},
+    t,
+    workload::StatementOrigin,
+};
+use culprit_mssql_portable::reports::compilation::{
+    QueryStoreDefinitionNamespace, QueryStoreDefinitionRead, QueryStoreStatementBinding,
+};
+use culprit_mssql_portable::reports::page_reads::{PageServerReadAvailability, PageServerReadExplanation};
+use culprit_protocol::{DefinitionCoverage, ReferenceCoverage, TelemetryStream};
 
 fn report() -> PageServerReadReport {
     let entry = PageServerReadEntry {
@@ -112,7 +127,7 @@ fn empty_unavailable_statistics_remain_qualified_without_counterfeit_numeric_obs
 
 #[test]
 fn original_archive_fragment_renders_its_native_ids_without_definition_or_sql_lookup() {
-    let case = culprit_core::evidence::test_support::page_server_read_evidence_cases()
+    let case = crate::capture_fixtures::page_server_reads::page_server_read_evidence_cases()
         .into_iter()
         .find(|case| case.name == "native_fragment")
         .unwrap();
@@ -177,7 +192,6 @@ fn original_archive_fragment_renders_its_native_ids_without_definition_or_sql_lo
 
 #[test]
 fn partial_unverified_statement_evidence_stays_visible_with_native_counts_and_no_invented_sql() {
-    use culprit_core::query_store_statement_report::*;
     let mut report = report();
     report.definition_read = Some(Box::new(QueryStoreDefinitionRead {
         namespace: QueryStoreDefinitionNamespace::Unverified,
@@ -219,7 +233,6 @@ fn partial_unverified_statement_evidence_stays_visible_with_native_counts_and_no
 
 #[test]
 fn captured_statement_text_and_json_keep_the_binders_preview_while_namespace_remains_unverified() {
-    use culprit_core::query_store_statement_report::*;
     let mut report = report();
     report.definition_read = Some(Box::new(QueryStoreDefinitionRead {
         namespace: QueryStoreDefinitionNamespace::Unverified,

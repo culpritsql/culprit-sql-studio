@@ -1,18 +1,21 @@
 use super::{CollectionStatus, DeliveryProblem, SourceOverheadEvidence, explain, format, t};
-use crate::telemetry::{
-    CaptureIdentity, CollectionStop, DefinitionPayload, MAX_READ_TEMPLATES, PayloadUnavailable, REDACTION_VERSION,
-    ReadQueryMetrics, ReadWorkMetrics, digest,
-};
+use crate::telemetry::ReadWorkMetrics;
 use culprit_model::ErrorDetail;
+use culprit_model::{
+    CaptureIdentity,
+    error_detail::CollectionStop,
+    plan::{DefinitionPayload, PayloadUnavailable, REDACTION_VERSION, digest},
+};
+use culprit_protocol::{MAX_READ_TEMPLATES, ReadQueryMetrics};
 
 fn metric(seed: &str, elapsed: f64) -> ReadQueryMetrics {
     ReadQueryMetrics {
         template_id: digest(seed.as_bytes()),
         statement: {
-            let engine_id = crate::engine_ids::POSTGRES;
+            let engine_id = culprit_portable_roster::engine_ids::POSTGRES;
             let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
             let owner = roster.require(&engine_id).unwrap();
-            crate::telemetry::DefinitionPayload::sql_with_grammar(
+            culprit_model::plan::DefinitionPayload::sql_with_grammar(
                 "SELECT value FROM native_catalog WHERE id=9561",
                 owner.grammar(),
             )
@@ -31,7 +34,7 @@ fn metric(seed: &str, elapsed: f64) -> ReadQueryMetrics {
 fn evidence() -> SourceOverheadEvidence {
     SourceOverheadEvidence {
         capture: CaptureIdentity { observation_id: "capture".into(), revision: None },
-        engine: Some(crate::engine_ids::POSTGRES),
+        engine: Some(culprit_portable_roster::engine_ids::POSTGRES),
         source: None,
         status: CollectionStatus::Complete,
         started_at: "2026-11-17T12:00:00.000000001Z".into(),
@@ -242,11 +245,19 @@ fn valid_custom_source_credentials_and_paths_are_never_public_preview_authority(
 fn native_evidence() -> SourceOverheadEvidence {
     use crate::telemetry::*;
     use culprit_model::DatabaseIdentity;
+    use culprit_model::{
+        NativeActivityIdentity,
+        identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
+    };
+    use culprit_mssql::resources::session_read::{
+        MssqlSessionReadInterval, MssqlSessionReadPoint, NativeReadSettlement,
+    };
+    use culprit_protocol::{NativeReadContext, SourcePartition};
     let mut input = evidence();
     input.engine = None;
     let context = NativeReadContext {
         target: DatabaseIdentity::server(
-            crate::engine_ids::MSSQL,
+            culprit_portable_roster::engine_ids::MSSQL,
             "private-reader-db",
             "private-reader-host.invalid",
             1433,
@@ -255,7 +266,7 @@ fn native_evidence() -> SourceOverheadEvidence {
         .into(),
         partition: SourcePartition::InstanceLocal {
             member: Some(SharedResourceIdentity {
-                engine: crate::engine_ids::MSSQL,
+                engine: culprit_portable_roster::engine_ids::MSSQL,
                 kind: SharedResourceKind::Instance,
                 namespace: NativeIdentity::new("private-reader-machine"),
                 native: NativeIdentity::new("private-reader-instance"),
@@ -335,7 +346,7 @@ fn recorded_profile_explains_exact_session_values_without_cost_attribution_or_pr
 
 #[test]
 fn native_provisional_shutdown_and_poison_states_withhold_all_numeric_deltas() {
-    use crate::telemetry::*;
+    use culprit_mssql::resources::session_read::{NativeReadSettlement, NativeReadWorkIssue, NativeSessionReadSummary};
     for (settlement, issue) in [
         (NativeReadSettlement::Pending, None),
         (NativeReadSettlement::Unconfirmed, None),
@@ -395,11 +406,11 @@ fn failed_route_acquisition_requires_original_client_bounds_and_cannot_borrow_na
     input.source = None;
     input.engine = None;
     input.read_metrics = Some(metrics);
-    let recorder = crate::telemetry::ReadConnectionRecorder::default();
+    let recorder = culprit_read::ReadConnectionRecorder::default();
     let attempt = recorder.begin();
-    let phase = attempt.phase(crate::telemetry::ReadConnectionStage::Acquire, None);
-    phase.finish(crate::telemetry::ReadConnectionOutcome::Failed {
-        code: crate::ErrorCode::AuthFailed,
+    let phase = attempt.phase(culprit_protocol::ReadConnectionStage::Acquire, None);
+    phase.finish(culprit_protocol::ReadConnectionOutcome::Failed {
+        code: culprit_model::error::ErrorCode::AuthFailed,
         native_code: Some(18456),
     });
     input.started_at = "2000-01-01T00:00:00Z".into();
@@ -418,7 +429,8 @@ fn failed_route_acquisition_requires_original_client_bounds_and_cannot_borrow_na
 
 #[test]
 fn pending_original_acquisition_is_explicitly_unconfirmed_and_never_a_login_success() {
-    use crate::telemetry::*;
+    use culprit_protocol::{ReadConnectionOutcome, ReadConnectionStage, ReadConnectionUse};
+    use culprit_read::ReadConnectionRecorder;
     let recorder = ReadConnectionRecorder::default();
     let attempt = recorder.begin();
     let phase = attempt.phase(ReadConnectionStage::Acquire, None);
@@ -447,12 +459,13 @@ fn pending_original_acquisition_is_explicitly_unconfirmed_and_never_a_login_succ
 }
 #[test]
 fn reversed_client_clock_keeps_monotonic_duration_without_manufacturing_native_bounds() {
-    use crate::telemetry::*;
+    use culprit_protocol::{ReadConnectionOutcome, ReadConnectionStage};
+    use culprit_read::ReadConnectionRecorder;
     let recorder = ReadConnectionRecorder::default();
     let attempt = recorder.begin();
     attempt
         .phase(ReadConnectionStage::Acquire, None)
-        .finish(ReadConnectionOutcome::Failed { code: crate::ErrorCode::Timeout, native_code: None });
+        .finish(ReadConnectionOutcome::Failed { code: culprit_model::error::ErrorCode::Timeout, native_code: None });
     let mut work = recorder.snapshot().unwrap();
     let phase = &mut work.attempts[0].phases[0];
     phase.client_started_at = "2020-01-01T12:00:01Z".into();

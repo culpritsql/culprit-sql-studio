@@ -1,12 +1,23 @@
 //! Actual canonical capture/publication/index/body proofs exercise details; no source/native connection runs.
+
 use super::*;
-use crate::collected_resources::references;
 use crate::evidence::EvidenceService;
-use culprit_core::telemetry::{StatementReferencesExt, digest};
+use culprit_core::telemetry::StatementReferencesExt;
 use culprit_evidence::analytical::evidence::RecoveryPayloadBudget;
+use culprit_model::plan::digest;
+use culprit_model::{
+    error::ErrorDetail,
+    error_detail::{CollectionStop, DeliveryProblem},
+    plan::DefinitionPayload,
+};
+use culprit_protocol::{
+    CollectionTarget, DefinitionContentKind, MAX_WAREHOUSE_ARTIFACT_CHUNK_CHARS, PublishedResourceRequest,
+    PublishedResourceWindow, WarehouseArtifactGap, WarehouseArtifactQuery, WarehouseArtifactText,
+    WarehouseArtifactTextRead, WarehouseWindowView, derived_diagnosis::DERIVED_DIAGNOSIS_SOURCE,
+};
 
 async fn long_sql() -> (Fixture, WarehouseArtifactQuery, String) {
-    let (source, mut rows) = crate::collected_evidence::window_test_original(6, Some("artifact-native-epoch"));
+    let (source, mut rows) = crate::capture_fixtures::window::case(6, Some("artifact-native-epoch"));
     let sql =
         format!("SELECT {} FROM orders", (0..350).map(|index| format!("field_é{index}")).collect::<Vec<_>>().join(","));
     let definition = rows
@@ -31,7 +42,7 @@ async fn long_sql() -> (Fixture, WarehouseArtifactQuery, String) {
     let capture = session.read(&fixture.request.range_id, &[EvidenceFamily::QueryRuntime]).await.unwrap();
     let row =
         capture.records().iter().find(|row| matches!(row.row().record, TelemetryRecord::QueryRuntime(_))).unwrap();
-    let reference = references::from_record(&capture, row).unwrap();
+    let reference = culprit_evidence::original_projection::references::from_record(&capture, row).unwrap();
     let resources = fixture
         .service
         .resources(&PublishedResourceRequest::default(), EvidenceReadBudget::default(), &token)
@@ -216,7 +227,7 @@ async fn artifact_whole_object_budget_and_cancellation_keep_the_same_existing_ow
 
 #[test]
 fn native_definition_binding_preserves_scope_parent_incarnation_and_independent_cache_meaning() {
-    let (source, rows) = crate::collected_evidence::window_test_original(6, Some("native-binding-epoch"));
+    let (source, rows) = crate::capture_fixtures::window::case(6, Some("native-binding-epoch"));
     let key = rows.iter().find_map(|row| row.measurement_key()).unwrap();
     let query = rows
         .iter()
@@ -282,7 +293,7 @@ async fn a_missing_original_stays_partial_and_manifest_tampering_never_publishes
     // Move the authoritative head through the real archive writer first. A missing NON-head exact index
     // now cannot establish this original as committed; a valid neighboring capture is not a substitute.
     let (fixture, query, _) = long_sql().await;
-    let (source, rows) = crate::collected_evidence::window_test_original(7, Some("artifact-native-epoch"));
+    let (source, rows) = crate::capture_fixtures::window::case(7, Some("artifact-native-epoch"));
     let neighbor = fixture.append_capture(source, rows, 100_001).await;
     assert_ne!(neighbor.manifest().capture, query.references[0].capture);
     fixture.objects.remove_range_index(&fixture.request.range_id);

@@ -1,4 +1,4 @@
-//! Local encoding lifecycle controls. Shared native corpora belong to culprit-evidence.
+//! Local encoding lifecycle controls. Native originals use the Workspace capture fixtures.
 use culprit_evidence::{analytical::ProjectionCatalog, delivery::recovery::RecoveryRead};
 use std::path::Path;
 /// Wait for native completion to release the scratch lock, including destructors on another worker thread.
@@ -24,7 +24,6 @@ pub async fn released_spool(
     .expect("native completion did not release its spool owner")
 }
 
-use culprit_core::evidence::test_support::*;
 use culprit_core::telemetry::*;
 mod local_capture;
 pub use local_capture::{
@@ -39,4 +38,3 @@ pub use qualification::{QualificationFixture, QualificationFixtureCase};
 
 /// Actual source captures retained by one fixture journal and the production canonical verifier.
 pub mod native_capture;
-pub mod store_conformance;

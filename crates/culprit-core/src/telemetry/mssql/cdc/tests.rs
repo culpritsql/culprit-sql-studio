@@ -1,10 +1,11 @@
-use super::{
-    CollectionDescription, MSSQL_CDC_ERRORS_SOURCE, MSSQL_CDC_SCANS_SOURCE, MSSQL_CDC_STATUS_SOURCE, MssqlCdcData,
-    MssqlCdcError, MssqlCdcObservation, MssqlCdcPermission, MssqlCdcStatus, SourceContinuity, StateSnapshotDescription,
-};
-use crate::telemetry::MssqlDataset;
+use super::{CollectionDescription, SourceContinuity, StateSnapshotDescription};
 use crate::telemetry::{ExportedRecord, SnapshotDataset, SourceObservation, TelemetryRecord};
 use culprit_model::{CaptureIdentity, StateSourceCoverage};
+use culprit_mssql::operations::cdc::{
+    MSSQL_CDC_ERRORS_SOURCE, MSSQL_CDC_SCANS_SOURCE, MSSQL_CDC_STATUS_SOURCE, MssqlCdcData, MssqlCdcError,
+    MssqlCdcObservation, MssqlCdcPermission, MssqlCdcStatus,
+};
+use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::{CollectionTarget, SourcePartition};
 fn point() -> MssqlCdcObservation {
     MssqlCdcObservation {
@@ -12,7 +13,7 @@ fn point() -> MssqlCdcObservation {
         database_id: 5,
         observed_at: "2020-01-01T12:00:00.500Z".into(),
         position: 1,
-        reset: crate::ResetMarker::Unknown,
+        reset: culprit_model::time::ResetMarker::Unknown,
         data: MssqlCdcData::Status(MssqlCdcStatus {
             native_major: 16,
             native_edition: 3,
@@ -41,7 +42,11 @@ fn description(point: &MssqlCdcObservation) -> CollectionDescription {
                     if name == point.source() {
                         StateSourceCoverage::collected(name.into(), 1)
                     } else {
-                        StateSourceCoverage::unavailable(name.into(), crate::ErrorCode::QueryFailed, None)
+                        StateSourceCoverage::unavailable(
+                            name.into(),
+                            culprit_model::error::ErrorCode::QueryFailed,
+                            None,
+                        )
                     }
                 })
                 .collect(),
@@ -126,11 +131,11 @@ fn raw_export_binds_vendor_dataset_original_owner_and_native_bounds() {
     }
     let mut foreign = original.clone();
     let CollectionTarget::Database(database) = &mut foreign.context.target else { unreachable!() };
-    database.engine = crate::engine_ids::POSTGRES;
+    database.engine = culprit_portable_roster::engine_ids::POSTGRES;
     let SourcePartition::InstanceLocal { member: Some(member), .. } = &mut foreign.context.partition else {
         unreachable!()
     };
-    member.engine = crate::engine_ids::POSTGRES;
+    member.engine = culprit_portable_roster::engine_ids::POSTGRES;
     assert!(foreign.context.has_qualified_local_owner());
     assert!(!foreign.is_valid(), "coherent local ownership is not SQL Server evidence");
     let mut unknown = original.clone();
@@ -140,7 +145,7 @@ fn raw_export_binds_vendor_dataset_original_owner_and_native_bounds() {
     unknown.observed_at = "2020-01-01T12:00:02Z".into();
     assert!(!unknown.is_valid());
     unknown = original;
-    unknown.reset = crate::ResetMarker::Generation("process-is-not-cdc-reset".into());
+    unknown.reset = culprit_model::time::ResetMarker::Generation("process-is-not-cdc-reset".into());
     assert!(!unknown.is_valid());
 }
 #[test]

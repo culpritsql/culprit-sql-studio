@@ -2,8 +2,9 @@
 use super::super::{Explanation, OriginalProjection, Result, TelemetryRecord, invalid, resolve};
 use crate::evidence::NativeProjection;
 use crate::retained_synthesis::checks_synthesis::queries;
-use crate::telemetry::{CurrentExecutionProfileAnswer, FocusedRequestBinding, FocusedRequestMembership};
+use crate::telemetry::CurrentExecutionProfileAnswer;
 use crate::{DerivedIncidentQuery, DerivedQueryIdentity};
+use culprit_model::identity::{FocusedRequestBinding, FocusedRequestMembership};
 use culprit_model::locate_error;
 pub fn append(
     originals: &[&dyn OriginalProjection<NativeProjection>],
@@ -27,11 +28,10 @@ pub fn append(
         return Err(locate_error!(invalid()));
     };
     let (report, mechanism) = culprit_core::analysis::current_execution_profile::explain_recorded(answer, point)?;
-    explanation.mechanism = Some(mechanism.render());
-    explanation.mechanism_message = Some(mechanism);
-    explanation.action = Some(report.investigation);
-    explanation.verify = Some(report.verify);
-    explanation.limitations.extend(report.limitations);
+    explanation.mechanism = Some(mechanism);
+    explanation.action = Some(report.investigation.into_message());
+    explanation.verify = Some(report.verify.into_message());
+    explanation.add_limits(report.limitations);
     if point.binding == FocusedRequestBinding::Matched && point.membership == FocusedRequestMembership::Observed {
         let candidate = DerivedIncidentQuery {
             causal_role: None,

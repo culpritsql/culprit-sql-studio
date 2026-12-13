@@ -1,7 +1,8 @@
 //! Offline report profiling against a repeatable workload. See docs/ARCHITECTURE.md for commands.
 use std::{path::Path, time::Instant};
 
-use culprit_core::{CollectorNote, Report, ReportEvidence};
+use culprit_core::{Report, ReportEvidence};
+use culprit_model::CollectorNote;
 use culprit_workspace::{Workspace, reports};
 
 fn prepare(dir: &Path, count: usize) -> Result<(), Box<dyn std::error::Error>> {
@@ -22,13 +23,13 @@ fn prepare(dir: &Path, count: usize) -> Result<(), Box<dyn std::error::Error>> {
     let mut input = report.snapshot.clone();
     input.notes.push(CollectorNote {
         collector: "profile".into(),
-        message: culprit_core::LocalizedText::raw("Retained input"),
+        message: culprit_model::LocalizedText::raw("Retained input"),
         table: None,
     });
     let mut collected = input.clone();
     collected.notes.push(CollectorNote {
         collector: "profile".into(),
-        message: culprit_core::LocalizedText::raw("Original collection"),
+        message: culprit_model::LocalizedText::raw("Original collection"),
         table: None,
     });
     report.evidence = Some(ReportEvidence {
@@ -71,12 +72,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 std::hint::black_box(report);
             }
             "snapshot" => {
-                let snapshot = workspace.latest_snapshot("profile")?.ok_or("no snapshot")?;
+                let snapshot = workspace.reports().latest_snapshot("profile")?.ok_or("no snapshot")?;
                 queries = snapshot.queries().len();
                 std::hint::black_box(snapshot);
             }
             "replay" => {
-                let report = workspace.analyze_file(&path)?;
+                let report = workspace.reports().analyze_file(&path)?;
                 queries = report.snapshot.queries().len();
                 assert!(report.analysis_input().notes.iter().any(|n| n.message.text() == "Retained input"));
                 std::hint::black_box(report);

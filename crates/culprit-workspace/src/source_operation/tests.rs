@@ -1,12 +1,21 @@
 use super::*;
 use crate::{NewConnection, Workspace};
 use async_trait::async_trait;
-use culprit_core::engine_ids;
 use culprit_core::{
-    AuthKind, EngineId, Error, ErrorCode, ExplainMode, LiveState, Plan, Provider, ResultSet, ServerInfo,
-    SnapshotDraft as Snapshot, SnapshotOptions,
-    telemetry::{CollectionRequest, CollectionSelection, SnapshotDataset, SourceAdmissionRoute},
+    LiveState, Provider, SnapshotDraft as Snapshot,
+    telemetry::{CollectionRequest, CollectionSelection, SnapshotDataset},
 };
+use culprit_model::{
+    AuthKind, EngineId, ServerInfo,
+    error::{Error, ErrorCode},
+    interactive::{ExplainMode, ResultSet},
+    snapshot_options::SnapshotOptions,
+};
+use culprit_model::{error::Result, error_detail::CollectionStop};
+use culprit_portable_roster::BuiltinPlan as Plan;
+use culprit_portable_roster::engine_ids;
+use culprit_protocol::SourceAdmissionRoute;
+use culprit_protocol::SourceShutdown;
 use culprit_read::cancellation::CollectionCancellation;
 use std::sync::{
     Arc,
@@ -47,8 +56,8 @@ struct FixtureProvider(Arc<State>);
 impl culprit_core::TelemetryProvider for FixtureProvider {
     async fn telemetry_intervals(
         &self,
-        _: &culprit_core::telemetry::IntervalDiscoveryRequest,
-    ) -> Result<culprit_core::telemetry::IntervalDiscoveryPage> {
+        _: &culprit_protocol::collector_fleet::IntervalDiscoveryRequest,
+    ) -> Result<culprit_protocol::collector_fleet::IntervalDiscoveryPage> {
         self.0.entered.notify_one();
         if self.0.stop_discovery.load(Ordering::Acquire) {
             std::future::pending::<()>().await;
@@ -61,13 +70,19 @@ impl culprit_core::TelemetryProvider for FixtureProvider {
         } else {
             "2026-11-10T06:00:00Z"
         };
-        Ok(culprit_core::telemetry::IntervalDiscoveryPage {
-            partition: culprit_core::telemetry::SourcePartition::Target,
-            database: culprit_core::DatabaseIdentity::server(engine_ids::POSTGRES, "db", "fixture.invalid", 5432, None),
+        Ok(culprit_protocol::collector_fleet::IntervalDiscoveryPage {
+            partition: culprit_protocol::SourcePartition::Target,
+            database: culprit_model::identity::DatabaseIdentity::server(
+                engine_ids::POSTGRES,
+                "db",
+                "fixture.invalid",
+                5432,
+                None,
+            ),
             source: "native-history".into(),
             observed_at: "2026-11-10T08:01:00Z".into(),
             metadata_from: None,
-            intervals: vec![culprit_core::telemetry::TelemetryInterval {
+            intervals: vec![culprit_model::time::TelemetryInterval {
                 native_id: "native-interval-1".into(),
                 from: from.into(),
                 until: "2026-11-10T07:00:00Z".into(),
@@ -81,7 +96,7 @@ impl Provider for FixtureProvider {
     fn as_telemetry(&self) -> Option<&dyn culprit_core::TelemetryProvider> {
         Some(self)
     }
-    fn engine(&self) -> culprit_core::ResolvedEngine {
+    fn engine(&self) -> culprit_model::ResolvedEngine {
         culprit_portable_roster::builtin_roster()
             .require(&(self.0.engine.clone().unwrap_or(engine_ids::POSTGRES)))
             .unwrap()
@@ -102,7 +117,7 @@ impl Provider for FixtureProvider {
     async fn recorded_changes_in(
         &self,
         _: &str,
-        _engine: culprit_core::EngineAccess,
+        _engine: culprit_model::engine_access::EngineAccess,
     ) -> Result<Vec<culprit_core::ChangeEvent>> {
         self.0.enrichments.fetch_add(1, Ordering::Relaxed);
         if self.0.poison_enrichment.load(Ordering::Acquire) {
@@ -189,12 +204,13 @@ async fn settled_production_write_does_not_deliver_or_rotate_a_lost_route_approv
         let state = Arc::new(State::default());
         state.pause_write.store(true, Ordering::Release);
         let ws = configured(home.path(), &state);
-        ws.set_environment("pilot", culprit_core::Environment::Production).unwrap();
+        ws.connections().set_environment("pilot", culprit_model::Environment::Production).unwrap();
         let sql = "UPDATE orders SET status = 1";
-        let token = ws.prepare_run_approval("pilot", &[sql.into(), "SELECT 1".into()]).unwrap().unwrap();
+        let token = ws.execution().prepare_run_approval("pilot", &[sql.into(), "SELECT 1".into()]).unwrap().unwrap();
+        let execution = ws.execution();
         let mut run = Box::pin(tokio::time::timeout(
             std::time::Duration::from_secs(60),
-            ws.run_editor_statement("pilot", sql, 100, Some(&token)),
+            execution.run_editor_statement("pilot", sql, 100, Some(&token)),
         ));
         tokio::select! {
             _ = state.write_entered.notified() => {}
@@ -202,16 +218,17 @@ async fn settled_production_write_does_not_deliver_or_rotate_a_lost_route_approv
         }
         match edit {
             Some(false) => {
-                ws.remove_connection("pilot").unwrap().report_retirement.unwrap();
+                ws.connections().remove("pilot").unwrap().report_retirement.unwrap();
             }
             Some(true) => {
-                ws.replace_connection_in(NewConnection {
-                    name: "pilot".into(),
-                    input: "postgres://reader@replacement.example.test/orders".into(),
-                    auth: Some(AuthKind::NONE),
-                    ..Default::default()
-                })
-                .unwrap();
+                ws.connections()
+                    .replace(NewConnection {
+                        name: "pilot".into(),
+                        input: "postgres://reader@replacement.example.test/orders".into(),
+                        auth: Some(AuthKind::NONE),
+                        ..Default::default()
+                    })
+                    .unwrap();
             }
             None => {}
         }
@@ -235,22 +252,23 @@ async fn production_approval_refused_before_dispatch_does_not_claim_a_write_was_
     let home = tempfile::tempdir().unwrap();
     let state = Arc::new(State::default());
     let ws = configured(home.path(), &state);
-    ws.set_environment("pilot", culprit_core::Environment::Production).unwrap();
+    ws.connections().set_environment("pilot", culprit_model::Environment::Production).unwrap();
     let sql = "UPDATE orders SET status = 1";
-    let token = ws.prepare_run_approval("pilot", &[sql.into()]).unwrap().unwrap();
+    let token = ws.execution().prepare_run_approval("pilot", &[sql.into()]).unwrap().unwrap();
     let gate = ws.source_gate_for("pilot");
     let permit = gate.acquire().await.unwrap();
     let entered = Arc::new(tokio::sync::Notify::new());
     BEFORE_SOURCE_GATE.set(Some(entered.clone()));
+    let execution = ws.execution();
     let mut run = Box::pin(tokio::time::timeout(
         std::time::Duration::from_secs(60),
-        ws.run_editor_statement("pilot", sql, 100, Some(&token)),
+        execution.run_editor_statement("pilot", sql, 100, Some(&token)),
     ));
     tokio::select! {
         _ = entered.notified() => {}
         _ = &mut run => panic!("the write did not reach the held source gate"),
     }
-    ws.remove_connection("pilot").unwrap().report_retirement.unwrap();
+    ws.connections().remove("pilot").unwrap().report_retirement.unwrap();
     drop(permit);
     let error = run.await.expect("the write did not settle").unwrap_err();
     assert_same_refusal(error, &crate::execution::approval::refused(), "queued production write");
@@ -274,11 +292,13 @@ async fn hypothetical_verification_does_not_explain_a_replacement_route() {
     *state.after_hypothetical.lock().unwrap() = Some(Box::new(move || {
         store.insert_or_replace("pilot", replacement, true).unwrap();
     }));
-    let result =
-        workspace.verify_index("pilot", "SELECT * FROM orders", &["CREATE INDEX ix ON orders (id)".into()]).await;
+    let result = workspace
+        .execution()
+        .verify_index("pilot", "SELECT * FROM orders", &["CREATE INDEX ix ON orders (id)".into()])
+        .await;
     assert_eq!(state.explains.load(Ordering::Relaxed), 0);
     let error = result.expect_err("verification opened another connection");
-    assert_eq!(error.message, culprit_core::SessionActionTarget::changed().message);
+    assert_eq!(error.message, culprit_protocol::SessionActionTarget::changed().message);
 }
 fn unused() -> Error {
     Error::new(ErrorCode::Unsupported, "unused fixture operation")
@@ -287,7 +307,7 @@ fn workspace(home: &std::path::Path, state: &Arc<State>) -> Workspace {
     workspace_with_roster(home, state, culprit_portable_roster::builtin_roster())
 }
 
-fn provisioned_workspace(home: &std::path::Path, roster: culprit_core::Roster) -> Workspace {
+fn provisioned_workspace(home: &std::path::Path, roster: culprit_model::Roster) -> Workspace {
     use std::{
         collections::HashMap,
         path::PathBuf,
@@ -306,7 +326,7 @@ fn provisioned_workspace(home: &std::path::Path, roster: culprit_core::Roster) -
     }
 }
 
-fn workspace_with_roster(home: &std::path::Path, state: &Arc<State>, roster: culprit_core::Roster) -> Workspace {
+fn workspace_with_roster(home: &std::path::Path, state: &Arc<State>, roster: culprit_model::Roster) -> Workspace {
     let state = state.clone();
     let engine = state.engine.clone().unwrap_or(engine_ids::POSTGRES);
     let admitted = roster.resolve(&engine).is_ok();
@@ -338,7 +358,8 @@ fn configured(home: &std::path::Path, state: &Arc<State>) -> Workspace {
 
 fn add_pilot(workspace: &Workspace) {
     workspace
-        .add_connection(NewConnection {
+        .connections()
+        .add(NewConnection {
             name: "pilot".into(),
             input: "postgres://reader@fixture.invalid/demo".into(),
             auth: Some(AuthKind::NONE),
@@ -352,13 +373,14 @@ async fn historical_plan_keeps_catalog_marks_without_borrowing_workload_timing()
     let home = tempfile::tempdir().unwrap();
     let state = Arc::new(State { engine: Some(engine_ids::MSSQL), ..Default::default() });
     let ws = workspace(home.path(), &state);
-    ws.add_connection(NewConnection {
-        name: "history".into(),
-        input: "mssql://reader@fixture.invalid/orders".into(),
-        auth: Some(AuthKind::PASSWORD),
-        ..Default::default()
-    })
-    .unwrap();
+    ws.connections()
+        .add(NewConnection {
+            name: "history".into(),
+            input: "mssql://reader@fixture.invalid/orders".into(),
+            auth: Some(AuthKind::PASSWORD),
+            ..Default::default()
+        })
+        .unwrap();
     let mut snapshot: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.json")).unwrap();
     let query = &mut snapshot.workload.as_mut().unwrap().queries[0];
     query.plan_id = Some("101".into());
@@ -372,8 +394,8 @@ async fn historical_plan_keeps_catalog_marks_without_borrowing_workload_timing()
     *state.plan.lock().unwrap() = Some(native);
     let mut report = crate::fixture_admission::analyze_fixture(snapshot.clone());
     report.snapshot = snapshot;
-    let route = ws.connection_service().saved_route("history").unwrap();
-    let (plan, _) = ws.execution_service().query_plan_on(&route, Some(&report), &query_id, Some("99")).await.unwrap();
+    let route = ws.connections().saved_route("history").unwrap();
+    let plan = ws.execution().select_query_plan_on(&route, Some(&report), &query_id, Some("99")).await.unwrap().plan;
     assert_eq!(plan.facts.server_maxdop, Some(0));
     assert_eq!(plan.facts.cost_threshold_for_parallelism, Some(5.0));
     let props = serde_json::to_value(&plan.props).unwrap();
@@ -384,8 +406,8 @@ async fn historical_plan_keeps_catalog_marks_without_borrowing_workload_timing()
         plan.insights.as_ref().unwrap().note.as_deref().unwrap(),
         format!(
             "{} {}",
-            culprit_core::t!("engine.execution.retained.no_match"),
-            culprit_core::t!("engine.execution.retained.structural")
+            culprit_model::t!("engine.execution.retained.no_match"),
+            culprit_model::t!("engine.execution.retained.structural")
         ),
     );
 }
@@ -408,19 +430,39 @@ async fn fetched_plan_is_admitted_before_contextual_presentation() {
     let full = workspace(home.path(), &state);
     use crate::fixture_admission::{plan_with_owner, unary_plan_fields};
     let foreign_root = plan_with_owner(&plan, engine_ids::MYSQL);
-    let deep = Plan::new(unary_plan_fields(&foreign_root, usize::from(culprit_core::MAX_OWNER_DEPTH))).unwrap();
-    let mismatch = Error::invalid(culprit_core::t!("collection.invalid_source"));
-    for (response, expected) in [(foreign_root, mismatch), (deep, culprit_core::too_deep())] {
+    let deep = Plan::new(unary_plan_fields(&foreign_root, usize::from(culprit_model::engine_owners::MAX_OWNER_DEPTH)))
+        .unwrap();
+    let mismatch = Error::invalid(culprit_model::t!("collection.invalid_source"));
+    for (response, expected) in [(foreign_root, mismatch), (deep, culprit_model::plan::too_deep())] {
         *state.plan.lock().unwrap() = Some(response);
         for selected in [&narrow, &full] {
             CONTEXTUAL_PLAN_ENTERED.set(false);
-            let error = selected.query_plan("pilot", "orders", Some("current")).await.unwrap_err();
+            let error = selected
+                .execution()
+                .query_plan(
+                    "pilot",
+                    crate::QueryPlanRequest { query_id: "orders", plan_id: Some("current"), report_id: None },
+                )
+                .await
+                .unwrap_err();
             assert_same_refusal(error, &expected, "fetched plan");
             assert!(!CONTEXTUAL_PLAN_ENTERED.get());
         }
     }
     *state.plan.lock().unwrap() = Some(plan);
-    assert!(narrow.query_plan("pilot", "orders", Some("current")).await.unwrap().view.is_some());
+    assert!(
+        narrow
+            .execution()
+            .query_plan(
+                "pilot",
+                crate::QueryPlanRequest { query_id: "orders", plan_id: Some("current"), report_id: None }
+            )
+            .await
+            .unwrap()
+            .into_plan()
+            .view
+            .is_some()
+    );
     assert!(CONTEXTUAL_PLAN_ENTERED.get());
 }
 
@@ -436,9 +478,9 @@ async fn progress_refuses_a_foreign_reply_and_omits_an_excluded_optional_plan() 
     add_pilot(&workspace);
     let progress = |engine| culprit_core::QueryProgress::unobserved("42", engine, "2026-01-01T00:00:00Z".into());
     *state.progress.lock().unwrap() = Some(progress(engine_ids::MYSQL));
-    let error = workspace.query_progress("pilot", "42", true).await.unwrap_err();
+    let error = workspace.execution().query_progress("pilot", "42", true).await.unwrap_err();
     assert_eq!(error.code, ErrorCode::InvalidInput);
-    assert_eq!(error.message, culprit_core::t!("collection.invalid_source"));
+    assert_eq!(error.message, culprit_model::t!("collection.invalid_source"));
 
     let mut reply = progress(engine_ids::POSTGRES);
     reply.running = Some(true);
@@ -449,13 +491,13 @@ async fn progress_refuses_a_foreign_reply_and_omits_an_excluded_optional_plan() 
     let foreign = crate::fixture_admission::plan_with_owner(&plan, engine_ids::MYSQL);
     reply.plan = Some(foreign);
     *state.progress.lock().unwrap() = Some(reply.clone());
-    let shown = workspace.query_progress("pilot", "42", true).await.unwrap();
+    let shown = workspace.execution().query_progress("pilot", "42", true).await.unwrap();
     assert!(shown.plan.is_none());
     assert_eq!((shown.running, shown.elapsed_ms), (Some(true), Some(12.0)));
 
     reply.plan = Some(plan);
     *state.progress.lock().unwrap() = Some(reply);
-    assert!(workspace.query_progress("pilot", "42", true).await.unwrap().plan.unwrap().view.is_some());
+    assert!(workspace.execution().query_progress("pilot", "42", true).await.unwrap().plan.unwrap().view.is_some());
 }
 
 #[tokio::test]
@@ -471,12 +513,18 @@ async fn progress_validates_the_original_shape_and_the_requested_session() {
     let at = "2026-01-01T00:00:01Z";
     let mut reply = culprit_core::QueryProgress::unobserved("42", engine_ids::POSTGRES, at.into());
     reply.running = Some(true);
-    reply.session_context = Some(Box::new(culprit_core::SessionProgressContext {
+    reply.session_context = Some(Box::new(culprit_protocol::activity::SessionProgressContext {
         source: "fixture-sessions".into(),
-        context: culprit_core::telemetry::NativeReadContext {
-            target: culprit_core::DatabaseIdentity::server(engine_ids::POSTGRES, "demo", "fixture.invalid", 5432, None)
-                .into(),
-            partition: culprit_core::telemetry::SourcePartition::InstanceLocal { member: None, epoch: None },
+        context: culprit_protocol::NativeReadContext {
+            target: culprit_model::identity::DatabaseIdentity::server(
+                engine_ids::POSTGRES,
+                "demo",
+                "fixture.invalid",
+                5432,
+                None,
+            )
+            .into(),
+            partition: culprit_protocol::SourcePartition::InstanceLocal { member: None, epoch: None },
             observed_from: "2026-01-01T00:00:00Z".into(),
             observed_until: at.into(),
             database_writable: None,
@@ -492,20 +540,20 @@ async fn progress_validates_the_original_shape_and_the_requested_session() {
     reply.plan = Some(crate::fixture_admission::plan_with_owner(&plan, engine_ids::MYSQL));
     *state.progress.lock().unwrap() = Some(reply.clone());
     for workspace in [&full, &narrow] {
-        let error = workspace.query_progress("pilot", "42", true).await.unwrap_err();
+        let error = workspace.execution().query_progress("pilot", "42", true).await.unwrap_err();
         assert_eq!(error.code, ErrorCode::InvalidInput);
-        assert_eq!(error.message, culprit_core::t!("collection.invalid_source"));
+        assert_eq!(error.message, culprit_model::t!("collection.invalid_source"));
     }
 
     reply.session_context = None;
     *state.progress.lock().unwrap() = Some(reply);
-    assert!(narrow.query_progress("pilot", "42", true).await.unwrap().plan.is_none());
+    assert!(narrow.execution().query_progress("pilot", "42", true).await.unwrap().plan.is_none());
 
     *state.progress.lock().unwrap() =
         Some(culprit_core::QueryProgress::unobserved("43", engine_ids::POSTGRES, at.into()));
-    let error = full.query_progress("pilot", "42", false).await.unwrap_err();
+    let error = full.execution().query_progress("pilot", "42", false).await.unwrap_err();
     assert_eq!(error.code, ErrorCode::InvalidInput);
-    assert_eq!(error.message, culprit_core::t!("collection.invalid_source"));
+    assert_eq!(error.message, culprit_model::t!("collection.invalid_source"));
 }
 
 #[tokio::test]
@@ -514,11 +562,11 @@ async fn wait_sampling_requires_the_saved_route_owner_even_under_the_full_roster
     let state = Arc::new(State::default());
     let workspace = configured(home.path(), &state);
     *state.wait_engine.lock().unwrap() = Some(engine_ids::MSSQL);
-    let error = workspace.wait_sample("pilot", 1).await.unwrap_err();
+    let error = workspace.execution().wait_sample("pilot", 1).await.unwrap_err();
     assert_eq!(error.code, ErrorCode::InvalidInput);
-    assert_eq!(error.message, culprit_core::t!("collection.invalid_source"));
+    assert_eq!(error.message, culprit_model::t!("collection.invalid_source"));
     *state.wait_engine.lock().unwrap() = Some(engine_ids::POSTGRES);
-    assert_eq!(workspace.wait_sample("pilot", 1).await.unwrap().engine, engine_ids::POSTGRES);
+    assert_eq!(workspace.execution().wait_sample("pilot", 1).await.unwrap().engine, engine_ids::POSTGRES);
 }
 
 #[tokio::test]
@@ -531,11 +579,12 @@ async fn replacing_a_development_alias_while_waiting_to_write_refuses_the_change
     let home = tempfile::tempdir().unwrap();
     let state = Arc::new(State::default());
     let workspace = configured(home.path(), &state);
-    workspace.store.update("pilot", |row| row.environment = culprit_core::Environment::Development).unwrap();
+    workspace.store.update("pilot", |row| row.environment = culprit_model::Environment::Development).unwrap();
     let original = workspace.store.get("pilot").unwrap();
     let gate = workspace.source_gate_for("pilot");
     let occupied = gate.acquire().await.unwrap();
-    let write = workspace.run("pilot", "DELETE FROM orders", 1, false);
+    let execution = workspace.execution();
+    let write = execution.run("pilot", "DELETE FROM orders", 1, false);
     tokio::pin!(write);
     poll_fn(|cx| match write.as_mut().poll(cx) {
         Poll::Pending => Poll::Ready(()),
@@ -543,32 +592,33 @@ async fn replacing_a_development_alias_while_waiting_to_write_refuses_the_change
     })
     .await;
     workspace
-        .replace_connection(NewConnection {
+        .connections()
+        .replace(NewConnection {
             name: "pilot".into(),
             input: "postgres://reader@replacement.invalid/orders".into(),
             auth: Some(AuthKind::NONE),
-            environment: culprit_core::Environment::Production,
+            environment: culprit_model::Environment::Production,
             ..Default::default()
         })
         .unwrap();
     assert_ne!(workspace.store.get("pilot").unwrap().id, original.id);
     drop(occupied);
     let error = write.await.unwrap_err();
-    let expected = culprit_core::SessionActionTarget::changed();
+    let expected = culprit_protocol::SessionActionTarget::changed();
     assert_eq!((error.code, error.message, error.hint), (expected.code, expected.message, expected.hint));
     assert_eq!(state.factories.load(Ordering::Relaxed), 0);
     assert_eq!(state.writes.load(Ordering::Relaxed), 0);
 }
 fn request() -> CollectionRequest {
     CollectionRequest {
-        subject: culprit_core::telemetry::CollectionSubject::Database,
+        subject: culprit_protocol::CollectionSubject::Database,
         selection: CollectionSelection::plain_snapshot(SnapshotDataset::Operational),
         budget: Default::default(),
     }
 }
 
-fn discovery_request() -> culprit_core::telemetry::IntervalDiscoveryRequest {
-    culprit_core::telemetry::IntervalDiscoveryRequest {
+fn discovery_request() -> culprit_protocol::collector_fleet::IntervalDiscoveryRequest {
+    culprit_protocol::collector_fleet::IntervalDiscoveryRequest {
         from: "2026-11-10T06:30:00Z".into(),
         until: "2026-11-10T08:00:00Z".into(),
         cursor: None,
@@ -632,7 +682,7 @@ async fn admitted_discovery_times_out_on_an_occupied_permit_without_authenticati
             &Default::default(),
         )
         .unwrap(),
-        route_revision: Some(workspace.connection_service().route_revision("pilot").unwrap()),
+        route_revision: Some(workspace.connections().route_revision("pilot").unwrap()),
         investigation: None,
         profile: None,
     };
@@ -661,7 +711,7 @@ async fn admitted_discovery_times_out_on_an_occupied_permit_without_authenticati
     journal
         .started(
             original.observation_id.clone(),
-            OperationRoute::saved(&workspace.connection_service().saved_route("pilot").unwrap()).start(),
+            OperationRoute::saved(&workspace.connections().saved_route("pilot").unwrap()).start(),
         )
         .await
         .unwrap();
@@ -672,7 +722,7 @@ async fn admitted_discovery_times_out_on_an_occupied_permit_without_authenticati
             &Default::default(),
         )
         .unwrap(),
-        route_revision: Some(workspace.connection_service().route_revision("pilot").unwrap()),
+        route_revision: Some(workspace.connections().route_revision("pilot").unwrap()),
         investigation: None,
         profile: None,
     };
@@ -747,7 +797,7 @@ async fn uncertain_primary_scan_stops_enrichment_and_blocks_capture_before_and_a
     .await;
     assert_eq!(CollectionStop::from_error(&result.err().unwrap()), CollectionStop::CancellationUnconfirmed);
     assert_eq!(state.enrichments.load(Ordering::Relaxed), 0);
-    assert!(ws.latest_report("pilot", None).unwrap().is_none());
+    assert!(ws.reports().latest("pilot", Default::default()).unwrap().is_none());
     assert!(ws.collection_admission_status().await.unwrap().source_quiescence_required);
     let capture = home.path().join("capture");
     assert!(ws.collect_once("pilot", request(), &capture, &CollectionCancellation::default()).await.is_err());
@@ -820,7 +870,7 @@ async fn a_failed_optional_read_keeps_the_rest_of_the_report_and_leaves_scanning
     .unwrap();
     assert!(report.snapshot.notes.iter().any(|note| note.collector == "changes"));
     assert!(!report.findings.is_empty());
-    assert_eq!(ws.latest_report("pilot", None).unwrap().unwrap().snapshot.id, report.snapshot.id);
+    assert_eq!(ws.reports().latest("pilot", Default::default()).unwrap().unwrap().snapshot.id, report.snapshot.id);
     assert!(!ws.collection_admission_status().await.unwrap().source_quiescence_required);
     assert!(!gate.is_closed());
 }
@@ -838,7 +888,7 @@ async fn uncertain_enrichment_cannot_save_a_successful_report_or_clear_source_ow
         .await
         .is_err()
     );
-    assert!(ws.latest_report("pilot", None).unwrap().is_none());
+    assert!(ws.reports().latest("pilot", Default::default()).unwrap().is_none());
     assert!(ws.collection_admission_status().await.unwrap().source_quiescence_required);
 }
 #[tokio::test]
@@ -869,12 +919,12 @@ struct BlockingAnalysis {
     wake: std::sync::Condvar,
 }
 impl culprit_core::Check for BlockingAnalysis {
-    fn info_in(&self, _engines: culprit_core::CheckEngines<'_>) -> culprit_core::CheckInfo {
-        culprit_core::CheckInfo {
-            id: culprit_core::CheckId::parse("test.offline-analysis").expect("declared check ID"),
+    fn info_in(&self, _engines: culprit_core::CheckEngines<'_>) -> culprit_model::finding::CheckInfo {
+        culprit_model::finding::CheckInfo {
+            id: culprit_model::CheckId::parse("test.offline-analysis").expect("declared check ID"),
             title: "offline fixture".into(),
             description: "blocks offline analysis".into(),
-            category: culprit_core::Category::Configuration,
+            category: culprit_model::finding::Category::Configuration,
             engines: vec![engine_ids::POSTGRES],
             requires: vec![],
         }
@@ -882,8 +932,8 @@ impl culprit_core::Check for BlockingAnalysis {
     fn run_in(
         &self,
         _: &Snapshot,
-        _engine: culprit_core::EngineAccess,
-        _plans: culprit_core::CheckPlans<'_>,
+        _engine: culprit_model::engine_access::EngineAccess,
+        _plans: culprit_model::engine_access::CheckPlans<'_>,
     ) -> Vec<culprit_core::Finding> {
         self.entered.notify_one();
         let release = self.released.lock().unwrap();
@@ -940,16 +990,17 @@ async fn unsettled_scan_also_blocks_automatic_live_probe_and_progress_before_pro
         .await
         .is_err()
     );
-    assert!(ws.live("pilot").await.is_err());
+    assert!(ws.execution().live("pilot").await.is_err());
     assert!(
         crate::tests::observe_provider(&ws, culprit_core::ProviderReadKind::Probe, async |operation| ws
-            .probe("pilot", operation)
+            .connections()
+            .probe(crate::ProbeRequest::Saved("pilot"), operation)
             .await)
         .await
         .is_err()
     );
-    assert!(ws.query_progress("pilot", "42", false).await.is_err());
-    assert!(ws.wait_sample("pilot", 1).await.is_err());
+    assert!(ws.execution().query_progress("pilot", "42", false).await.is_err());
+    assert!(ws.execution().wait_sample("pilot", 1).await.is_err());
     assert_eq!(state.factories.load(Ordering::Relaxed), 1);
 }
 #[tokio::test]
@@ -958,7 +1009,7 @@ async fn an_untyped_observation_timeout_cannot_clear_native_ownership() {
     let state = Arc::new(State::default());
     state.live_timeout.store(true, Ordering::Relaxed);
     let ws = configured(home.path(), &state);
-    let error = ws.live("pilot").await.unwrap_err();
+    let error = ws.execution().live("pilot").await.unwrap_err();
     assert_eq!(CollectionStop::from_error(&error), CollectionStop::CancellationUnconfirmed);
     assert!(ws.collection_admission_status().await.unwrap().source_quiescence_required);
     assert!(
@@ -973,10 +1024,8 @@ async fn an_untyped_observation_timeout_cannot_clear_native_ownership() {
 
 #[tokio::test]
 async fn admission_preserves_the_original_route_of_each_probe_kind() {
-    use culprit_core::{
-        ProviderReadKind, ProviderReadObservation,
-        telemetry::{ConnectionTestKind, SourceAdmissionRoute},
-    };
+    use culprit_core::{ProviderReadKind, ProviderReadObservation};
+    use culprit_protocol::{ConnectionTestKind, SourceAdmissionRoute};
     for variant in 0..4 {
         let home = tempfile::tempdir().unwrap();
         let state = Arc::new(State::default());
@@ -989,7 +1038,7 @@ async fn admission_preserves_the_original_route_of_each_probe_kind() {
             2 => SourceAdmissionRoute::SavedConnectionTest { name: "pilot".into(), test: ConnectionTestKind::Settings },
             _ => SourceAdmissionRoute::SavedConnectionTest { name: "pilot".into(), test: ConnectionTestKind::Ssh },
         };
-        let connections = ws.connection_service();
+        let connections = ws.connections();
         let saved = connections.saved_route("pilot").unwrap();
         let route = match &association {
             SourceAdmissionRoute::SavedConnection { .. } => OperationRoute::saved(&saved),
@@ -1028,7 +1077,7 @@ async fn canceled_normal_probe_owner_cannot_claim_quiet_from_a_finished_reader_s
     let id = culprit_admission::observation_identity().unwrap().observation_id;
     let owner = ProviderReadObservation::begin(id, ProviderReadKind::Probe).unwrap();
     let context = owner.context();
-    let connections = ws.connection_service();
+    let connections = ws.connections();
     let saved = connections.saved_route("pilot").unwrap();
     let mut operation = connections.source_operation_on(&saved, owner.operation().unwrap()).await.unwrap();
     operation.native_started();
@@ -1053,7 +1102,7 @@ async fn normal_probe_retains_original_failure_when_the_real_owner_refuses_shutd
     let gate = ws.source_gate_for("pilot");
     let id = culprit_admission::observation_identity().unwrap().observation_id;
     let owner = ProviderReadObservation::begin(id, ProviderReadKind::Probe).unwrap();
-    let connections = ws.connection_service();
+    let connections = ws.connections();
     let saved = connections.saved_route("pilot").unwrap();
     let mut operation = connections.source_operation_on(&saved, owner.operation().unwrap()).await.unwrap();
     operation.native_started();
@@ -1081,7 +1130,7 @@ async fn successful_native_probe_value_is_retained_when_durable_finalization_fai
     let gate = ws.source_gate_for("pilot");
     let id = culprit_admission::observation_identity().unwrap().observation_id;
     let owner = ProviderReadObservation::begin(id, ProviderReadKind::Probe).unwrap();
-    let connections = ws.connection_service();
+    let connections = ws.connections();
     let saved = connections.saved_route("pilot").unwrap();
     let mut operation = connections.source_operation_on(&saved, owner.operation().unwrap()).await.unwrap();
     operation.native_started();
@@ -1121,7 +1170,8 @@ async fn scan_does_not_open_a_replacement_while_queued() {
     .await;
     assert_eq!(state.factories.load(Ordering::SeqCst), 0);
     let (replacement, _) = ws
-        .replace_connection_in(NewConnection {
+        .connections()
+        .replace(NewConnection {
             name: "pilot".into(),
             input: "postgres://reader@replacement.example.test/demo".into(),
             auth: Some(AuthKind::NONE),
@@ -1132,7 +1182,7 @@ async fn scan_does_not_open_a_replacement_while_queued() {
     let result = observation.finish_call(scan.await).into_result();
     assert_eq!(state.factories.load(Ordering::SeqCst), 0, "replacement provider opened");
     assert!(result.is_err());
-    assert!(ws.report_history(&replacement.name).unwrap().is_empty());
+    assert!(ws.reports().history(&replacement.name).unwrap().is_empty());
 }
 
 #[tokio::test]
@@ -1144,7 +1194,7 @@ async fn a_queued_saved_read_cannot_open_an_alias_replacement() {
     let permit = gate.acquire().await.unwrap();
     let entered = Arc::new(tokio::sync::Notify::new());
     BEFORE_SOURCE_GATE.set(Some(entered.clone()));
-    let connections = ws.connection_service();
+    let connections = ws.connections();
     let mut reading = Box::pin(tokio::time::timeout(
         std::time::Duration::from_secs(60),
         connections.observed_provider_in("pilot", ws.roster()),
@@ -1153,11 +1203,11 @@ async fn a_queued_saved_read_cannot_open_an_alias_replacement() {
         _ = entered.notified() => {}
         _ = &mut reading => panic!("read did not reach the held source gate"),
     }
-    ws.remove_connection("pilot").unwrap().report_retirement.unwrap();
+    ws.connections().remove("pilot").unwrap().report_retirement.unwrap();
     add_pilot(&ws);
     drop(permit);
     let error = reading.await.expect("read did not settle").err().expect("replacement was opened");
-    assert_same_refusal(error, &culprit_core::SessionActionTarget::changed(), "queued saved read");
+    assert_same_refusal(error, &culprit_protocol::SessionActionTarget::changed(), "queued saved read");
     assert_eq!(state.factories.load(Ordering::SeqCst), 0);
     assert!(!ws.collection_admission_status().await.unwrap().source_quiescence_required);
 }
@@ -1207,13 +1257,13 @@ fn lint_cache_does_not_hide_disputed_report_ownership() {
     let report = culprit_core::analysis::analyze_admitted(snapshot, &[], roster, owner).unwrap();
     let path = ws.paths().reports_dir("pilot");
     crate::reports::save(&path, &report).unwrap();
-    ws.lint_sql_for_connection("pilot", "SELECT 1").unwrap();
+    ws.lint_sql("pilot", "SELECT 1").unwrap();
     let file = ws.paths().connections_file();
     let original = std::fs::read_to_string(&file).unwrap();
     let row = original.split("[connections.pilot]\n").nth(1).unwrap();
     std::fs::write(&file, format!("{original}\n[connections.duplicate]\n{row}")).unwrap();
 
-    let result = ws.lint_sql_for_connection("pilot", "SELECT 1");
+    let result = ws.lint_sql("pilot", "SELECT 1");
     assert_eq!(result.unwrap_err().code, ErrorCode::InvalidInput);
 }
 
@@ -1224,7 +1274,7 @@ fn saved_lint_publishes_only_an_admitted_snapshot_under_its_current_route() {
     let ws = configured(home.path(), &state);
     let snapshot: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/postgres-demo.json")).unwrap();
     let report = crate::fixture_admission::analyze_fixture(snapshot);
-    let directory = ws.connection_reports_dir("pilot");
+    let directory = ws.reports().directory("pilot").unwrap();
     crate::reports::save(&directory, &report).unwrap();
     let path = directory.join(format!("{}.json", report.snapshot.id));
     let bytes = std::fs::read(&path).unwrap();
@@ -1232,7 +1282,7 @@ fn saved_lint_publishes_only_an_admitted_snapshot_under_its_current_route() {
     foreign["snapshot"]["server"]["engine"] = serde_json::json!("mysql");
     std::fs::write(&path, serde_json::to_vec(&foreign).unwrap()).unwrap();
 
-    let lint = || ws.lint_sql_for_connection("pilot", "ALTER TABLE orders DROP COLUMN status");
+    let lint = || ws.lint_sql("pilot", "ALTER TABLE orders DROP COLUMN status");
     assert!(lint().is_err());
     assert!(ws.lint_cache.lock().unwrap().is_none());
     std::fs::write(&path, &bytes).unwrap();
@@ -1257,7 +1307,7 @@ fn a_saved_report_refuses_an_invalid_selection_before_engine_admission() {
         &state,
         culprit_portable_roster::builtin_subset(&[engine_ids::SQLITE]).unwrap(),
     );
-    let directory = full.connection_reports_dir("pilot");
+    let directory = full.reports().directory("pilot").unwrap();
     let snapshot: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/postgres-demo.json")).unwrap();
     let report = crate::fixture_admission::analyze_fixture(snapshot);
     crate::reports::save(&directory, &report).unwrap();
@@ -1279,7 +1329,7 @@ fn a_saved_report_selection_requires_its_granted_owner_and_target() {
     let id = own.snapshot.id.as_str();
     let finding = own.findings[0].id.as_str();
     let select = |read: &crate::agent::AgentRead<'_>| {
-        read.select_report_finding(None, Some(id), finding, culprit_core::Error::not_found("fixture finding"))
+        read.select_report_finding(None, Some(id), finding, culprit_model::error::Error::not_found("fixture finding"))
     };
 
     let store = crate::store::Store::new(ws.paths());
@@ -1288,8 +1338,8 @@ fn a_saved_report_selection_requires_its_granted_owner_and_target() {
     other.host = "other.example.test".into();
     store.put("other", other).unwrap();
     crate::reports::save_for_connection(&ws, "other", &own).unwrap();
-    let from = ws.connection_reports_dir("other");
-    let to = ws.connection_reports_dir("pilot");
+    let from = ws.reports().directory("other").unwrap();
+    let to = ws.reports().directory("pilot").unwrap();
     crate::private_fs::create_dir(&to).unwrap();
     std::fs::copy(from.join(format!("{id}.json")), to.join(format!("{id}.json"))).unwrap();
     crate::agent::REPORT_SELECTIONS.set(0);
@@ -1302,7 +1352,7 @@ fn a_saved_report_selection_requires_its_granted_owner_and_target() {
 
     crate::reports::save_for_connection(&ws, "pilot", &own).unwrap();
     assert!(select(&ws.agent_read("pilot").unwrap()).unwrap().is_some());
-    ws.rename_connection("pilot", "renamed").unwrap();
+    ws.connections().rename("pilot", "renamed").unwrap();
     assert!(select(&ws.agent_read("renamed").unwrap()).unwrap().is_some());
     store.update("renamed", |row| row.host = "replacement.example.test".into()).unwrap();
     assert_same_refusal(
@@ -1320,7 +1370,7 @@ fn format_63_and_atomic_owned_replacements_are_readable_under_the_same_grant() {
     let mut report: culprit_core::Report =
         serde_json::from_str(include_str!("../../../../fixtures/pg-demo.report.json")).unwrap();
     let id = report.snapshot.id.clone();
-    let directory = ws.connection_reports_dir("pilot");
+    let directory = ws.reports().directory("pilot").unwrap();
     let read = ws.agent_read("pilot").unwrap();
     let read_exact = || read.report(None, Some(&id)).unwrap().unwrap().snapshot.taken_at;
     let original_time = report.analysis_input().taken_at.clone();
@@ -1369,7 +1419,7 @@ fn report_selection_never_enters_after_a_concurrent_revocation() {
             None,
             Some(&report.snapshot.id),
             &report.findings[0].id,
-            culprit_core::Error::not_found("fixture finding"),
+            culprit_model::error::Error::not_found("fixture finding"),
         )
         .unwrap_err();
     assert_same_refusal(error, &crate::store::connection_not_found("pilot"), "revoked before selection");
@@ -1386,14 +1436,15 @@ async fn stale_plan_grant_does_not_open_the_replacement_provider() {
         crate::fixture_admission::parse_plan_fixture(r#"{"Plan":{"Node Type":"Seq Scan","Relation Name":"orders"}}"#)
             .unwrap(),
     );
-    ws.replace_connection_in(NewConnection {
-        name: "pilot".into(),
-        input: "postgres://reader@replacement.example.test/demo".into(),
-        auth: Some(AuthKind::NONE),
-        ..Default::default()
-    })
-    .unwrap();
-    assert_ne!(ws.connection_id("pilot").unwrap(), read.local_capture_route().id);
+    ws.connections()
+        .replace(NewConnection {
+            name: "pilot".into(),
+            input: "postgres://reader@replacement.example.test/demo".into(),
+            auth: Some(AuthKind::NONE),
+            ..Default::default()
+        })
+        .unwrap();
+    assert_ne!(ws.connections().id("pilot").unwrap(), read.local_capture_route().id);
 
     let result = read.query_plan("orders", Some("current")).await;
     assert_eq!(state.factories.load(Ordering::SeqCst), 0, "replacement provider opened");
@@ -1413,15 +1464,16 @@ async fn linking_a_discovered_log_supplies_the_scan_successor_but_a_later_edit_r
         let ws = provisioned_workspace(home.path(), culprit_portable_roster::builtin_roster());
         let file = home.path().join("orders.sqlite3");
         std::fs::write(&file, b"").unwrap();
-        ws.add_connection_in(NewConnection {
-            name: "orders".into(),
-            input: file.to_string_lossy().into_owned().into(),
-            engine: Some(engine_ids::SQLITE),
-            auth: Some(AuthKind::NONE),
-            ..Default::default()
-        })
-        .unwrap();
-        let route = ws.connection_service().saved_route("orders").unwrap();
+        ws.connections()
+            .add(NewConnection {
+                name: "orders".into(),
+                input: file.to_string_lossy().into_owned().into(),
+                engine: Some(engine_ids::SQLITE),
+                auth: Some(AuthKind::NONE),
+                ..Default::default()
+            })
+            .unwrap();
+        let route = ws.connections().saved_route("orders").unwrap();
         let log = home.path().join("orders.jsonl");
         std::fs::write(&log, br#"{"sql":"SELECT 1","ms":1}"#).unwrap();
         let observation = ws.begin_provider_read(culprit_core::ProviderReadKind::Scan).unwrap();
@@ -1435,22 +1487,22 @@ async fn linking_a_discovered_log_supplies_the_scan_successor_but_a_later_edit_r
             Poll::Ready(())
         })
         .await;
-        let successor = ws.connection_service().saved_route("orders").unwrap();
+        let successor = ws.connections().saved_route("orders").unwrap();
         assert_eq!(successor.stored.id, route.stored.id);
         assert_ne!(successor.stored.generation, route.stored.generation);
         assert_eq!(successor.stored.query_log.as_deref(), log.to_str());
         if concurrent_edit {
-            ws.set_environment("orders", culprit_core::Environment::Production).unwrap();
+            ws.connections().set_environment("orders", culprit_model::Environment::Production).unwrap();
         }
         drop(permit);
         let result = observation.finish_call(scan.await).into_result();
-        let history = ws.report_history("orders").unwrap();
+        let history = ws.reports().history("orders").unwrap();
         if concurrent_edit {
             assert!(result.is_err());
             assert!(history.is_empty());
         } else {
             assert_eq!(history[0].id, result.unwrap().snapshot.id);
-            ws.connection_service().require_current_route(&successor).unwrap();
+            ws.connections().require_current_route(&successor).unwrap();
         }
     }
 }
@@ -1466,10 +1518,10 @@ async fn downgrading_query_access_during_classification_refuses_the_read() {
     let state = Arc::new(State::default());
     let ws = configured(home.path(), &state);
     ws.set_agent_access("pilot", crate::AgentAccess::Query).unwrap();
-    let mut route = ws.connection_service().agent_route("pilot").unwrap();
+    let mut route = ws.connections().agent_route("pilot").unwrap();
     route.require_query();
     state.pause_classification.store(true, Ordering::Release);
-    let execution = ws.execution_service();
+    let execution = ws.execution();
     let read = execution.read_on("pilot", Some(&route), "SELECT 1", 1, false);
     tokio::pin!(read);
     tokio::select! {
@@ -1485,11 +1537,11 @@ async fn downgrading_query_access_during_classification_refuses_the_read() {
 struct RevokeDuringAnalysis(crate::store::Store);
 
 impl culprit_core::Check for RevokeDuringAnalysis {
-    fn info_in(&self, _: culprit_core::CheckEngines<'_>) -> culprit_core::CheckInfo {
-        culprit_core::CheckInfo {
-            id: culprit_core::CheckId::parse("fixture.revoke").expect("declared check ID"),
+    fn info_in(&self, _: culprit_core::CheckEngines<'_>) -> culprit_model::finding::CheckInfo {
+        culprit_model::finding::CheckInfo {
+            id: culprit_model::CheckId::parse("fixture.revoke").expect("declared check ID"),
             title: "Revoke access".into(),
-            category: culprit_core::Category::Configuration,
+            category: culprit_model::finding::Category::Configuration,
             engines: vec![engine_ids::POSTGRES],
             requires: Vec::new(),
             description: "Revokes the saved route during analysis.".into(),
@@ -1499,8 +1551,8 @@ impl culprit_core::Check for RevokeDuringAnalysis {
     fn run_in(
         &self,
         _: &Snapshot,
-        _: culprit_core::EngineAccess,
-        _: culprit_core::CheckPlans<'_>,
+        _: culprit_model::engine_access::EngineAccess,
+        _: culprit_model::engine_access::CheckPlans<'_>,
     ) -> Vec<culprit_core::Finding> {
         self.0.update("pilot", |row| row.agent = Some(crate::AgentAccess::Off)).unwrap();
         Vec::new()
@@ -1514,7 +1566,7 @@ async fn revoking_access_during_analysis_does_not_publish_a_report() {
     let ws = configured(home.path(), &state);
     let store = crate::store::Store::new(ws.paths());
     let ws = ws.with_check(Arc::new(RevokeDuringAnalysis(store)));
-    let route = ws.connection_service().agent_route("pilot").unwrap();
+    let route = ws.connections().agent_route("pilot").unwrap();
     let directory = ws.paths().reports_dir(&route.stored.id);
     let observation = ws.begin_provider_read(culprit_core::ProviderReadKind::Scan).unwrap();
     let result = ws.scan_on(&route, &SnapshotOptions::default(), observation.operation().unwrap()).await;
@@ -1536,15 +1588,16 @@ async fn captured_tool_reads_refuse_changed_and_reassigned_rows() {
         let ws = configured(home.path(), &state);
         let source = ws.agent_read("pilot").unwrap();
         if replace {
-            ws.replace_connection_in(NewConnection {
-                name: "pilot".into(),
-                input: "postgres://reader@replacement.example.test/demo".into(),
-                auth: Some(AuthKind::NONE),
-                ..Default::default()
-            })
-            .unwrap();
+            ws.connections()
+                .replace(NewConnection {
+                    name: "pilot".into(),
+                    input: "postgres://reader@replacement.example.test/demo".into(),
+                    auth: Some(AuthKind::NONE),
+                    ..Default::default()
+                })
+                .unwrap();
         } else {
-            ws.set_environment("pilot", culprit_core::Environment::Production).unwrap();
+            ws.connections().set_environment("pilot", culprit_model::Environment::Production).unwrap();
         }
         let hidden = crate::store::connection_not_found("pilot");
         let observation = ws.begin_provider_read(culprit_core::ProviderReadKind::Scan).unwrap();
@@ -1569,7 +1622,7 @@ async fn captured_tool_reads_refuse_changed_and_reassigned_rows() {
         assert_same_refusal(source.deadlocks(24.0).await.err().unwrap(), &hidden, "deadlocks");
         assert_same_refusal(source.query_progress("1").await.err().unwrap(), &hidden, "query_progress");
         assert_eq!(state.factories.load(Ordering::Acquire), 0);
-        assert!(ws.report_history("pilot").unwrap().is_empty());
+        assert!(ws.reports().history("pilot").unwrap().is_empty());
     }
 }
 
@@ -1581,14 +1634,15 @@ async fn scan_and_verify_return_a_grant_for_the_exact_query_log_successor() {
         let ws = provisioned_workspace(home.path(), culprit_portable_roster::builtin_roster());
         let path = home.path().join("orders.sqlite3");
         std::fs::write(&path, b"").unwrap();
-        ws.add_connection_in(NewConnection {
-            name: "orders".into(),
-            input: path.to_string_lossy().into_owned().into(),
-            engine: Some(engine_ids::SQLITE),
-            auth: Some(AuthKind::NONE),
-            ..Default::default()
-        })
-        .unwrap();
+        ws.connections()
+            .add(NewConnection {
+                name: "orders".into(),
+                input: path.to_string_lossy().into_owned().into(),
+                engine: Some(engine_ids::SQLITE),
+                auth: Some(AuthKind::NONE),
+                ..Default::default()
+            })
+            .unwrap();
         let options = SnapshotOptions::default();
         if verify {
             let observation = ws.begin_provider_read(culprit_core::ProviderReadKind::Scan).unwrap();
@@ -1636,10 +1690,10 @@ fn standalone_saved_report_lint_keeps_findings_and_empty_answers() {
         culprit_portable_roster::builtin_subset(&[engine_ids::SQLITE]).unwrap(),
     );
     let sql = "DROP TABLE public.orders";
-    assert!(full.lint_sql_for_connection("offline", sql).unwrap().is_empty());
-    assert!(narrow.lint_sql_for_connection("offline", sql).unwrap().is_empty());
+    assert!(full.lint_sql("offline", sql).unwrap().is_none());
+    assert!(narrow.lint_sql("offline", sql).unwrap().is_none());
     add_pilot(&full);
-    assert!(narrow.lint_sql_for_connection("pilot", sql).unwrap().is_empty());
+    assert!(narrow.lint_sql("pilot", sql).unwrap().is_none());
 
     let mut snapshot: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/postgres-demo.json")).unwrap();
     let query = &mut snapshot.workload.as_mut().unwrap().queries[0];
@@ -1652,9 +1706,10 @@ fn standalone_saved_report_lint_keeps_findings_and_empty_answers() {
     let saved = crate::reports::load_snapshot(&directory.join(format!("{}.json", report.snapshot.id))).unwrap();
     let expected = crate::lint_sql_in(&crate::fixture_admission::admit_snapshot(&saved), sql).unwrap();
     assert!(!expected.is_empty());
-    let actual = full.lint_sql_for_connection("offline", sql).unwrap();
+    let (owner, actual) = full.lint_sql("offline", sql).unwrap().unwrap();
+    assert_eq!(owner.id(), engine_ids::POSTGRES);
     assert_eq!(serde_json::to_vec(&actual).unwrap(), serde_json::to_vec(&expected).unwrap());
-    assert_eq!(narrow.lint_sql_for_connection("offline", sql).unwrap_err().hint.as_deref(), Some("postgres"));
+    assert_eq!(narrow.lint_sql("offline", sql).unwrap_err().hint.as_deref(), Some("postgres"));
     assert!(full.lint_cache.lock().unwrap().is_none());
 }
 
@@ -1668,11 +1723,11 @@ fn lint_checks_the_saved_owner_even_after_warming_the_cache() {
         culprit_portable_roster::builtin_subset(&[engine_ids::POSTGRES]).unwrap(),
     );
     add_pilot(&ws);
-    let id = ws.connection_id("pilot").unwrap();
+    let id = ws.connections().id("pilot").unwrap();
     let snapshot: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/postgres-demo.json")).unwrap();
     crate::reports::save(&ws.paths().reports_dir(&id), &crate::fixture_admission::analyze_fixture(snapshot)).unwrap();
 
-    ws.lint_sql_for_connection("pilot", "SELECT 1").unwrap();
+    ws.lint_sql("pilot", "SELECT 1").unwrap();
     ws.store.update("pilot", |row| row.engine = engine_ids::MYSQL).unwrap();
     for ws in [
         ws,
@@ -1682,7 +1737,7 @@ fn lint_checks_the_saved_owner_even_after_warming_the_cache() {
             culprit_portable_roster::builtin_subset(&[engine_ids::POSTGRES]).unwrap(),
         ),
     ] {
-        assert_eq!(ws.lint_sql_for_connection("pilot", "SELECT 1").unwrap_err().hint.as_deref(), Some("mysql"));
+        assert_eq!(ws.lint_sql("pilot", "SELECT 1").unwrap_err().hint.as_deref(), Some("mysql"));
         assert_eq!(state.factories.load(Ordering::Acquire), 0);
     }
 }
@@ -1693,8 +1748,11 @@ fn lint_refuses_a_replacement_after_selecting_the_summary() {
     let state = Arc::new(State::default());
     let ws = configured(home.path(), &state);
     let snapshot: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/postgres-demo.json")).unwrap();
-    crate::reports::save(&ws.connection_reports_dir("pilot"), &crate::fixture_admission::analyze_fixture(snapshot))
-        .unwrap();
+    crate::reports::save(
+        &ws.reports().directory("pilot").unwrap(),
+        &crate::fixture_admission::analyze_fixture(snapshot),
+    )
+    .unwrap();
     let store = crate::store::Store::new(ws.paths());
     let mut replacement = store.get("pilot").unwrap();
     replacement.id = crate::store::new_connection_id().unwrap();
@@ -1702,8 +1760,8 @@ fn lint_refuses_a_replacement_after_selecting_the_summary() {
         store.insert_or_replace("pilot", replacement, true).unwrap();
     })));
     assert_same_refusal(
-        ws.lint_sql_for_connection("pilot", "SELECT 1").unwrap_err(),
-        &culprit_core::SessionActionTarget::changed(),
+        ws.lint_sql("pilot", "SELECT 1").unwrap_err(),
+        &culprit_protocol::SessionActionTarget::changed(),
         "lint",
     );
 }
@@ -1715,12 +1773,15 @@ fn a_missing_alias_cannot_select_another_rows_report_key() {
     let ws = configured(home.path(), &state);
     ws.store.update("pilot", |row| row.id = "orders".into()).unwrap();
     let snapshot: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/postgres-demo.json")).unwrap();
-    crate::reports::save(&ws.connection_reports_dir("pilot"), &crate::fixture_admission::analyze_fixture(snapshot))
-        .unwrap();
+    crate::reports::save(
+        &ws.reports().directory("pilot").unwrap(),
+        &crate::fixture_admission::analyze_fixture(snapshot),
+    )
+    .unwrap();
 
-    assert!(ws.latest_report("pilot", None).unwrap().is_some());
+    assert!(ws.reports().latest("pilot", Default::default()).unwrap().is_some());
     assert_same_refusal(
-        ws.latest_report("orders", None).err().unwrap(),
+        ws.reports().latest("orders", Default::default()).err().unwrap(),
         &crate::store::connection_not_found("orders"),
         "report",
     );
@@ -1733,7 +1794,7 @@ fn lint_reports_corrupt_snapshot_before_admitting_its_saved_engine() {
     let ws = configured(home.path(), &state);
     let snapshot: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/postgres-demo.json")).unwrap();
     let report = crate::fixture_admission::analyze_fixture(snapshot);
-    let directory = ws.connection_reports_dir("pilot");
+    let directory = ws.reports().directory("pilot").unwrap();
     crate::reports::save(&directory, &report).unwrap();
     let path = directory.join(format!("{}.json", report.snapshot.id));
     std::fs::write(&path, b"{").unwrap();
@@ -1744,7 +1805,7 @@ fn lint_reports_corrupt_snapshot_before_admitting_its_saved_engine() {
         culprit_portable_roster::builtin_subset(&[engine_ids::SQLITE]).unwrap(),
     );
     for workspace in [ws, excluding] {
-        assert_same_refusal(workspace.lint_sql_for_connection("pilot", "SELECT 1").err().unwrap(), &expected, "lint");
+        assert_same_refusal(workspace.lint_sql("pilot", "SELECT 1").err().unwrap(), &expected, "lint");
         assert!(workspace.lint_cache.lock().unwrap().is_none());
     }
 }
@@ -1755,11 +1816,11 @@ fn local_mark_cycle_works_when_agent_access_is_off() {
     let ws = configured(home.path(), &Arc::new(State::default()));
     let former = ws.agent_read("pilot").unwrap();
     ws.set_agent_access("pilot", crate::AgentAccess::Off).unwrap();
-    let mark = ws.mark("pilot", "fixture note", None, "owner").unwrap();
-    assert_eq!(ws.marks("pilot").unwrap().iter().map(|mark| &mark.id).collect::<Vec<_>>(), [&mark.id]);
+    let mark = ws.timeline().mark("pilot", "fixture note", None, "owner").unwrap();
+    assert_eq!(ws.timeline().marks("pilot").unwrap().iter().map(|mark| &mark.id).collect::<Vec<_>>(), [&mark.id]);
     assert!(former.mark("an agent note", None, "agent").is_err());
-    assert_eq!(ws.unmark("pilot", &mark.id).unwrap().id, mark.id);
-    assert!(ws.marks("pilot").unwrap().is_empty());
+    assert_eq!(ws.timeline().unmark("pilot", &mark.id).unwrap().id, mark.id);
+    assert!(ws.timeline().marks("pilot").unwrap().is_empty());
 }
 
 #[tokio::test]
@@ -1768,34 +1829,39 @@ async fn immediate_consent_withholds_a_dispatched_write_after_route_loss() {
         let home = tempfile::tempdir().unwrap();
         let state = Arc::new(State::default());
         let ws = configured(home.path(), &state);
-        ws.set_environment("pilot", culprit_core::Environment::Production).unwrap();
+        ws.connections().set_environment("pilot", culprit_model::Environment::Production).unwrap();
         state.pause_write.store(true, Ordering::Release);
         let sql = "UPDATE orders SET status = 1";
         if saved {
-            ws.save_query(crate::saved::SaveQuery {
-                name: "fixture".into(),
-                sql: sql.into(),
-                connection: Some("pilot".into()),
-                description: None,
-                previous_name: None,
-            })
-            .unwrap();
+            ws.queries()
+                .put(crate::saved::SaveQuery {
+                    name: "fixture".into(),
+                    sql: sql.into(),
+                    connection: Some("pilot".into()),
+                    description: None,
+                    previous_name: None,
+                })
+                .unwrap();
         }
         let mut run = Box::pin(tokio::time::timeout(std::time::Duration::from_secs(60), async {
-            if saved { ws.run_saved("fixture", None, 100, true).await } else { ws.run("pilot", sql, 100, true).await }
+            if saved {
+                ws.execution().run_saved("fixture", None, 100, true).await
+            } else {
+                ws.execution().run("pilot", sql, 100, true).await
+            }
         }));
         tokio::select! {
             _ = state.write_entered.notified() => {}
             _ = &mut run => panic!("the production write did not reach the provider"),
         }
-        ws.remove_connection("pilot").unwrap().report_retirement.unwrap();
+        ws.connections().remove("pilot").unwrap().report_retirement.unwrap();
         state.write_release.notify_one();
         let error = run.await.unwrap().unwrap_err();
         assert_same_refusal(error, &crate::execution::approval::result_withheld(), "local production write");
         assert_eq!(state.writes.load(Ordering::SeqCst), 1);
         assert_eq!(state.factories.load(Ordering::SeqCst), 1);
         if saved {
-            assert!(ws.saved_query("fixture").unwrap().last_run_at.is_none());
+            assert!(ws.queries().get("fixture").unwrap().last_run_at.is_none());
         }
     }
 }
@@ -1805,20 +1871,20 @@ async fn failing_to_issue_the_next_approval_reports_the_completed_statement() {
     let home = tempfile::tempdir().unwrap();
     let state = Arc::new(State::default());
     let ws = configured(home.path(), &state);
-    ws.set_environment("pilot", culprit_core::Environment::Production).unwrap();
+    ws.connections().set_environment("pilot", culprit_model::Environment::Production).unwrap();
     let sql = "UPDATE orders SET status = 1";
     let statements = [sql.to_string(), "DELETE FROM orders".into()];
-    let token = ws.prepare_run_approval("pilot", &statements).unwrap().unwrap();
+    let token = ws.execution().prepare_run_approval("pilot", &statements).unwrap().unwrap();
     state.pause_write.store(true, Ordering::Release);
     state.write_release.notify_one();
     crate::execution::approval::FAIL_NEXT_APPROVAL.set(true);
-    let error = ws.run_editor_statement("pilot", sql, 100, Some(&token)).await.unwrap_err();
+    let error = ws.execution().run_editor_statement("pilot", sql, 100, Some(&token)).await.unwrap_err();
     assert_eq!(
         error.message,
         "The statement completed, but approval for the remaining statements could not be issued, so check the database before running the batch again."
     );
     assert_ne!(error.message, crate::execution::approval::refused().message);
-    assert!(ws.run_editor_statement("pilot", &statements[1], 100, Some(&token)).await.is_err());
+    assert!(ws.execution().run_editor_statement("pilot", &statements[1], 100, Some(&token)).await.is_err());
     assert_eq!(state.writes.load(Ordering::SeqCst), 1);
 }
 
@@ -1853,12 +1919,13 @@ fn report_structure_is_identical_before_roster_admission() {
         for ws in [&full, &narrow] {
             let read = ws.agent_read("pilot").unwrap();
             let id = Some(report.snapshot.id.as_str());
-            let expected = culprit_core::EngineRefusal::InvalidSource.into();
+            let expected = culprit_model::EngineRefusal::InvalidSource.into();
             crate::agent::REPORT_SELECTIONS.set(0);
             let error = read.report(None, id).unwrap_err();
             assert_same_refusal(error, &expected, "malformed saved report");
-            let error =
-                read.select_report_finding(None, id, "unused", culprit_core::Error::not_found("missing")).unwrap_err();
+            let error = read
+                .select_report_finding(None, id, "unused", culprit_model::error::Error::not_found("missing"))
+                .unwrap_err();
             assert_same_refusal(error, &expected, "malformed saved report selection");
             assert_eq!(crate::agent::REPORT_SELECTIONS.get(), 0);
         }
@@ -1872,13 +1939,14 @@ async fn saved_route_debt_survives_rename_and_reopen_without_fencing_another_rou
     state.stop_snapshot.store(true, Ordering::SeqCst);
     *state.wait_engine.lock().unwrap() = Some(engine_ids::POSTGRES);
     let ws = Arc::new(configured(home.path(), &state));
-    ws.add_connection(NewConnection {
-        name: "other".into(),
-        input: "postgres://reader@other.example.test/shop".into(),
-        auth: Some(AuthKind::NONE),
-        ..Default::default()
-    })
-    .unwrap();
+    ws.connections()
+        .add(NewConnection {
+            name: "other".into(),
+            input: "postgres://reader@other.example.test/shop".into(),
+            auth: Some(AuthKind::NONE),
+            ..Default::default()
+        })
+        .unwrap();
     let original = ws.store.get("pilot").unwrap();
     let scanning = ws.clone();
     let task = tokio::spawn(async move {
@@ -1890,12 +1958,13 @@ async fn saved_route_debt_survives_rename_and_reopen_without_fencing_another_rou
     tokio::time::timeout(std::time::Duration::from_secs(60), state.entered.notified()).await.unwrap();
 
     let peer = workspace(home.path(), &state);
-    let busy = peer.wait_sample("pilot", 1).await.unwrap_err();
-    assert_eq!(busy.detail, Some(culprit_core::ErrorDetail::SourceAdmissionBusy));
+    let busy = peer.execution().wait_sample("pilot", 1).await.unwrap_err();
+    assert_eq!(busy.detail, Some(culprit_model::error::ErrorDetail::SourceAdmissionBusy));
     let busy_preview = peer
+        .execution()
         .preview_table(
             "pilot",
-            &culprit_core::TablePreviewOptions {
+            &culprit_model::sql::TablePreviewOptions {
                 schema: "public".into(),
                 table: "orders".into(),
                 filter: None,
@@ -1905,32 +1974,32 @@ async fn saved_route_debt_survives_rename_and_reopen_without_fencing_another_rou
         )
         .await
         .unwrap_err();
-    assert_eq!(busy_preview.detail, Some(culprit_core::ErrorDetail::SourceAdmissionBusy));
-    assert_eq!(peer.wait_sample("other", 1).await.unwrap().engine, engine_ids::POSTGRES);
+    assert_eq!(busy_preview.detail, Some(culprit_model::error::ErrorDetail::SourceAdmissionBusy));
+    assert_eq!(peer.execution().wait_sample("other", 1).await.unwrap().engine, engine_ids::POSTGRES);
     let observation = ws.collection_admission_status().await.unwrap().observation_id.unwrap();
     assert!(peer.acknowledge_collection_quiescence(&observation).await.is_err());
     assert_eq!(state.factories.load(Ordering::SeqCst), 2);
     task.abort();
     assert!(task.await.unwrap_err().is_cancelled());
 
-    ws.set_environment("pilot", culprit_core::Environment::Staging).unwrap();
-    let edited = ws.wait_sample("pilot", 1).await.unwrap_err();
+    ws.connections().set_environment("pilot", culprit_model::Environment::Staging).unwrap();
+    let edited = ws.execution().wait_sample("pilot", 1).await.unwrap_err();
     assert_eq!(CollectionStop::from_error(&edited), CollectionStop::CancellationUnconfirmed);
-    ws.rename_connection("pilot", "moved").unwrap();
+    ws.connections().rename("pilot", "moved").unwrap();
     assert_eq!(ws.store.get("moved").unwrap().id, original.id);
     add_pilot(&ws);
     assert_ne!(ws.store.get("pilot").unwrap().id, original.id);
     drop(ws);
     drop(peer);
     let restarted = workspace(home.path(), &state);
-    let fenced = restarted.wait_sample("moved", 1).await.unwrap_err();
+    let fenced = restarted.execution().wait_sample("moved", 1).await.unwrap_err();
     assert_eq!(CollectionStop::from_error(&fenced), CollectionStop::CancellationUnconfirmed);
-    assert_eq!(restarted.wait_sample("pilot", 1).await.unwrap().engine, engine_ids::POSTGRES);
+    assert_eq!(restarted.execution().wait_sample("pilot", 1).await.unwrap().engine, engine_ids::POSTGRES);
     let pending = restarted.collection_admission_status().await.unwrap();
     assert_eq!(pending.observation_id.as_deref(), Some(observation.as_str()));
     assert_eq!(pending.route.as_ref().and_then(SourceAdmissionRoute::saved_connection), Some("pilot"));
     restarted.acknowledge_collection_quiescence(&observation).await.unwrap();
-    assert_eq!(restarted.wait_sample("moved", 1).await.unwrap().engine, engine_ids::POSTGRES);
+    assert_eq!(restarted.execution().wait_sample("moved", 1).await.unwrap().engine, engine_ids::POSTGRES);
     assert!(!restarted.collection_admission_status().await.unwrap().source_quiescence_required);
 }
 
@@ -1941,14 +2010,15 @@ async fn scan_recovery_selects_its_own_debt_and_refuses_retry_after_alias_reuse(
     let home = tempfile::tempdir().unwrap();
     let state = Arc::new(State::default());
     let ws = configured(home.path(), &state);
-    ws.add_connection(NewConnection {
-        name: "orders".into(),
-        input: "postgres://reader@fixture.invalid/orders".into(),
-        auth: Some(AuthKind::NONE),
-        ..Default::default()
-    })
-    .unwrap();
-    let connections = ws.connection_service();
+    ws.connections()
+        .add(NewConnection {
+            name: "orders".into(),
+            input: "postgres://reader@fixture.invalid/orders".into(),
+            auth: Some(AuthKind::NONE),
+            ..Default::default()
+        })
+        .unwrap();
+    let connections = ws.connections();
     let first = connections.saved_route("pilot").unwrap();
     let second = connections.saved_route("orders").unwrap();
     let first_target = scan_recovery_route(&first);
@@ -1965,11 +2035,10 @@ async fn scan_recovery_selects_its_own_debt_and_refuses_retry_after_alias_reuse(
     let second_start = second_record.original_target.unwrap();
     assert_ne!(first_id, second_id);
     let busy = ws.acknowledge_scan_quiescence(&second_start, &second_id).await.unwrap_err();
-    assert_eq!(busy.detail, Some(culprit_core::ErrorDetail::SourceAdmissionBusy));
+    assert_eq!(busy.detail, Some(culprit_model::error::ErrorDetail::SourceAdmissionBusy));
     drop(owning_second);
 
-    let (attempt, target) =
-        ws.observed_scan_with_recovery("orders", &SnapshotOptions::default(), None, None).await.unwrap();
+    let (attempt, target) = ws.observed_scan("orders", &SnapshotOptions::default(), None).await.unwrap();
     let error = match attempt {
         ObservedScanAttempt::Failed { error, .. } | ObservedScanAttempt::NativeWorkUnconfirmed { error, .. } => error,
         _ => panic!("a fenced route cannot start a scan"),
@@ -1983,14 +2052,15 @@ async fn scan_recovery_selects_its_own_debt_and_refuses_retry_after_alias_reuse(
     assert_eq!(ws.collection_admission_summary().await.unwrap().len(), 2);
     assert!(ws.acknowledge_scan_quiescence(&second_start, &first_id).await.is_err());
 
-    ws.rename_connection("orders", "moved").unwrap();
-    ws.add_connection(NewConnection {
-        name: "orders".into(),
-        input: "postgres://reader@fixture.invalid/other".into(),
-        auth: Some(AuthKind::NONE),
-        ..Default::default()
-    })
-    .unwrap();
+    ws.connections().rename("orders", "moved").unwrap();
+    ws.connections()
+        .add(NewConnection {
+            name: "orders".into(),
+            input: "postgres://reader@fixture.invalid/other".into(),
+            auth: Some(AuthKind::NONE),
+            ..Default::default()
+        })
+        .unwrap();
     drop(ws);
     let ws = workspace(home.path(), &state);
     let status = ws.scan_recovery_status(&target).await.unwrap();
@@ -1998,7 +2068,7 @@ async fn scan_recovery_selects_its_own_debt_and_refuses_retry_after_alias_reuse(
     assert!(!status.can_retry);
     assert_eq!(status.record.status.route.as_ref().and_then(SourceAdmissionRoute::saved_connection), Some("orders"));
     assert_eq!(status.record.status.observation_id.as_deref(), Some(second_id.as_str()));
-    let replacement = scan_recovery_route(&ws.connection_service().saved_route("orders").unwrap());
+    let replacement = scan_recovery_route(&ws.connections().saved_route("orders").unwrap());
     assert!(ws.scan_recovery_status(&replacement).await.unwrap().can_retry);
     assert!(ws.scan_recovery_status(&replacement).await.unwrap().record.status.observation_id.is_none());
     ws.acknowledge_scan_quiescence(&second_start, &second_id).await.unwrap();
@@ -2006,8 +2076,7 @@ async fn scan_recovery_selects_its_own_debt_and_refuses_retry_after_alias_reuse(
     assert_eq!(pending.len(), 1);
     assert_eq!(pending[0].status.observation_id.as_deref(), Some(first_id.as_str()));
     for name in ["orders", "moved"] {
-        let (attempt, retry) =
-            ws.observed_scan_with_recovery(name, &SnapshotOptions::default(), None, Some(&target)).await.unwrap();
+        let (attempt, retry) = ws.observed_scan(name, &SnapshotOptions::default(), Some(&target)).await.unwrap();
         let ObservedScanAttempt::Failed { error, .. } = attempt else {
             panic!("a stale recovery action must refuse before provider setup");
         };
@@ -2016,7 +2085,7 @@ async fn scan_recovery_selects_its_own_debt_and_refuses_retry_after_alias_reuse(
     }
     assert_eq!(state.factories.load(Ordering::SeqCst), 0);
     *state.wait_engine.lock().unwrap() = Some(engine_ids::POSTGRES);
-    assert_eq!(ws.wait_sample("orders", 1).await.unwrap().engine, engine_ids::POSTGRES);
+    assert_eq!(ws.execution().wait_sample("orders", 1).await.unwrap().engine, engine_ids::POSTGRES);
     assert_eq!(ws.collection_admission_summary().await.unwrap().len(), 1);
     ws.acknowledge_scan_quiescence(&first_start, &first_id).await.unwrap();
     assert!(ws.collection_admission_summary().await.unwrap().is_empty());
@@ -2038,9 +2107,9 @@ async fn retargeted_scan_keeps_the_original_start_and_requires_a_fresh_action() 
             row.options.insert("region".into(), "fixture-private-option".into());
         })
         .unwrap();
-    let first = ws.connection_service().saved_route("pilot").unwrap();
+    let first = ws.connections().saved_route("pilot").unwrap();
     let first_binding = scan_recovery_route(&first);
-    let connections = ws.connection_service();
+    let connections = ws.connections();
     let mut op = connections.source_operation_on(&first, ProviderOperationObservation::unobserved()).await.unwrap();
     op.native_started();
     drop(op);
@@ -2063,7 +2132,7 @@ async fn retargeted_scan_keeps_the_original_start_and_requires_a_fresh_action() 
     drop(ws);
     let ws = workspace(home.path(), &state);
     let options = SnapshotOptions::default();
-    let (fenced, target) = ws.observed_scan_with_recovery("pilot", &options, None, None).await.unwrap();
+    let (fenced, target) = ws.observed_scan("pilot", &options, None).await.unwrap();
     let error = match fenced {
         ObservedScanAttempt::Failed { error, .. } | ObservedScanAttempt::NativeWorkUnconfirmed { error, .. } => error,
         _ => panic!("a retargeted route with outstanding work must stay fenced"),
@@ -2094,14 +2163,14 @@ async fn retargeted_scan_keeps_the_original_start_and_requires_a_fresh_action() 
     assert!(!verified.record.status.source_quiescence_required);
     assert!(!verified.can_retry);
 
-    let (stale, _) = ws.observed_scan_with_recovery("pilot", &options, None, Some(&first_binding)).await.unwrap();
+    let (stale, _) = ws.observed_scan("pilot", &options, Some(&first_binding)).await.unwrap();
     let ObservedScanAttempt::Failed { error, .. } = stale else {
         panic!("an outdated retry must fail before provider setup");
     };
     assert_eq!(CollectionStop::from_error(&error), CollectionStop::SourceChanged);
     assert_eq!(state.factories.load(Ordering::SeqCst), 0);
 
-    let (fresh, captured) = ws.observed_scan_with_recovery("pilot", &options, None, None).await.unwrap();
+    let (fresh, captured) = ws.observed_scan("pilot", &options, None).await.unwrap();
     assert!(matches!(fresh, ObservedScanAttempt::Complete { .. }), "{fresh:?}");
     assert_eq!(captured.as_ref(), Some(&latest));
     assert_eq!(state.factories.load(Ordering::SeqCst), 1);
@@ -2112,14 +2181,15 @@ async fn retargeted_scan_keeps_the_original_start_and_requires_a_fresh_action() 
 async fn file_route_recovery_records_the_database_without_inventing_a_host() {
     let home = tempfile::tempdir().unwrap();
     let ws = configured(home.path(), &Arc::new(State::default()));
-    ws.add_connection(NewConnection {
-        name: "local".into(),
-        input: "sqlite:orders.db".into(),
-        auth: Some(AuthKind::NONE),
-        ..Default::default()
-    })
-    .unwrap();
-    let connections = ws.connection_service();
+    ws.connections()
+        .add(NewConnection {
+            name: "local".into(),
+            input: "sqlite:orders.db".into(),
+            auth: Some(AuthKind::NONE),
+            ..Default::default()
+        })
+        .unwrap();
+    let connections = ws.connections();
     let route = connections.saved_route("local").unwrap();
     let operation = connections.source_operation_on(&route, ProviderOperationObservation::unobserved()).await.unwrap();
     drop(operation);
@@ -2154,16 +2224,20 @@ async fn opaque_database_names_reach_the_provider_and_stay_masked_on_reopen() {
         .unwrap();
     let databases = ["lab://archive", "postgres://reader:fixture-private@other.invalid/orders?sslmode=verify-full"];
     for (name, database) in ["opaque", "masked"].into_iter().zip(databases) {
-        ws.add_connection(NewConnection {
-            name: name.into(),
-            input: "postgres://reader@fixture.invalid:5432".into(),
-            database: Some(database.into()),
-            auth: Some(AuthKind::NONE),
-            ..Default::default()
-        })
-        .unwrap();
+        ws.connections()
+            .add(NewConnection {
+                name: name.into(),
+                input: "postgres://reader@fixture.invalid:5432".into(),
+                database: Some(database.into()),
+                auth: Some(AuthKind::NONE),
+                ..Default::default()
+            })
+            .unwrap();
         let (_, probe) = ws.observed_connection_probe(name).await.unwrap();
-        assert!(matches!(probe.outcome, culprit_core::ProbeOutcome::NativeWorkUnconfirmed { .. }));
+        assert!(matches!(
+            probe.outcome,
+            culprit_model::reports::provider_acquisition::ProbeOutcome::NativeWorkUnconfirmed { .. }
+        ));
         let bytes = std::fs::read_to_string(ws.route_admission_path(name).join("state.json")).unwrap();
         assert!(!bytes.contains(database));
         assert!(!bytes.contains("fixture-private"));
@@ -2188,7 +2262,7 @@ async fn recovery_keeps_the_journal_visible_and_owned_when_current_declarations_
         let home = tempfile::tempdir().unwrap();
         let state = Arc::new(State::default());
         let ws = configured(home.path(), &state);
-        let connections = ws.connection_service();
+        let connections = ws.connections();
         let route = connections.saved_route("pilot").unwrap();
         let binding = scan_recovery_route(&route);
         let owner = connections.source_operation_on(&route, ProviderOperationObservation::unobserved()).await.unwrap();
@@ -2212,7 +2286,7 @@ async fn recovery_keeps_the_journal_visible_and_owned_when_current_declarations_
         assert_eq!(blocked.record.status.observation_id.as_deref(), Some(id.as_str()));
         assert_eq!(
             ws.acknowledge_scan_quiescence(&original, &id).await.unwrap_err().detail,
-            Some(culprit_core::ErrorDetail::SourceAdmissionBusy)
+            Some(culprit_model::error::ErrorDetail::SourceAdmissionBusy)
         );
         drop(owner);
         drop(ws);
@@ -2239,7 +2313,7 @@ async fn recovery_keeps_the_journal_visible_and_owned_when_current_declarations_
         }
         std::fs::write(&store, prior).unwrap();
         assert!(ws.scan_recovery_status(&binding).await.unwrap().can_retry);
-        let removed = ws.remove_connection("pilot").unwrap();
+        let removed = ws.connections().remove("pilot").unwrap();
         assert!(removed.warning.is_none());
         removed.report_retirement.unwrap();
         let absent = ws.scan_recovery_status(&binding).await.unwrap();
@@ -2253,14 +2327,15 @@ async fn a_fenced_saved_route_cannot_run_scheduled_discovery_but_another_route_c
     let home = tempfile::tempdir().unwrap();
     let state = Arc::new(State::default());
     let ws = configured(home.path(), &state);
-    ws.add_connection(NewConnection {
-        name: "other".into(),
-        input: "postgres://reader@other.example.test/shop".into(),
-        auth: Some(AuthKind::NONE),
-        ..Default::default()
-    })
-    .unwrap();
-    let connections = ws.connection_service();
+    ws.connections()
+        .add(NewConnection {
+            name: "other".into(),
+            input: "postgres://reader@other.example.test/shop".into(),
+            auth: Some(AuthKind::NONE),
+            ..Default::default()
+        })
+        .unwrap();
+    let connections = ws.connections();
     let route = connections.saved_route("pilot").unwrap();
     let operation = connections.source_operation_on(&route, ProviderOperationObservation::unobserved()).await.unwrap();
     drop(operation);
@@ -2293,7 +2368,7 @@ async fn draft_probes_share_a_fence_without_blocking_a_saved_read() {
     let observation = owner.operation().unwrap();
     let invocation_id = observation.observation_id().unwrap();
     let operation = ws
-        .connection_service()
+        .connections()
         .begin_source_operation(&OperationRoute::Draft { invocation_id }, None, observation)
         .await
         .unwrap();
@@ -2305,10 +2380,11 @@ async fn draft_probes_share_a_fence_without_blocking_a_saved_read() {
         auth: Some(AuthKind::NONE),
         ..Default::default()
     };
-    let error = ws.test_connection_in(&draft, next.operation().unwrap()).await.err().unwrap();
+    let error =
+        ws.connections().probe(crate::ProbeRequest::Draft(&draft), next.operation().unwrap()).await.err().unwrap();
     assert_eq!(CollectionStop::from_error(&error), CollectionStop::CancellationUnconfirmed);
     assert_eq!(state.factories.load(Ordering::SeqCst), 0);
-    assert_eq!(ws.wait_sample("pilot", 1).await.unwrap().engine, engine_ids::POSTGRES);
+    assert_eq!(ws.execution().wait_sample("pilot", 1).await.unwrap().engine, engine_ids::POSTGRES);
 }
 
 #[tokio::test]
@@ -2322,7 +2398,7 @@ async fn a_peer_acknowledgement_cannot_reuse_a_cached_provider_with_uncertain_sh
             &Default::default(),
         )
         .unwrap(),
-        route_revision: Some(ws.connection_service().route_revision("pilot").unwrap()),
+        route_revision: Some(ws.connections().route_revision("pilot").unwrap()),
         investigation: None,
         profile: None,
     };

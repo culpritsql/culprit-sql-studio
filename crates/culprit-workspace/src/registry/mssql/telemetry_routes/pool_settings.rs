@@ -1,5 +1,18 @@
 //! Composed SQL Server pool-settings tests driven through the installed SQL Server binding.
+
+use culprit_mssql::resources::pool::settings::MSSQL_POOL_SETTING_NAMES;
+
 use super::*;
+use culprit_model::{
+    coverage::SourceState,
+    error::{Error, ErrorCode},
+    error_detail::CollectionStop,
+    identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
+};
+use culprit_portable_roster::engine_ids;
+use culprit_protocol::{
+    CollectionBudget, CollectionSubject, CollectionTarget, SourcePartition, SourceShutdown, TelemetryStream,
+};
 
 const MEMBER: &str = "2020-01-01T06:00:00Z";
 const FROM: &str = "2020-01-01T06:00:01Z";
@@ -262,7 +275,7 @@ async fn denied_layout_budget_eight_final_changes_clock_subjects_and_cancellatio
     let CollectionSubject::Shared { resource } = &mut wrong.subject else { panic!() };
     resource.kind = SharedResourceKind::Instance;
     let (driver, _) = scripted::provider("fixture.invalid", 1433, None, vec![]).unwrap();
-    assert!(MssqlBinding(driver).telemetry_source(&wrong).is_err());
+    assert!(MssqlBinding(driver).telemetry_source(culprit_core::TelemetryRequest::Ordinary(&wrong)).is_err());
 
     for unpooled in [false, true] {
         let mut rows = replies();

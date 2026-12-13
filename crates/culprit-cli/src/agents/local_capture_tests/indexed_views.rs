@@ -1,6 +1,6 @@
 use super::*;
-use culprit_core::evidence::test_support::IndexedViewsCase;
-use culprit_core::evidence::test_support::indexed_views_evidence;
+use culprit_workspace::fixture_admission::cases::IndexedViewsCase;
+use culprit_workspace::fixture_admission::recorded::indexed_views_evidence;
 #[tokio::test]
 async fn original_indexed_view_action_preserves_scope_and_never_constructs_a_native_provider() {
     for case in IndexedViewsCase::ALL {
@@ -18,8 +18,8 @@ async fn original_indexed_view_action_preserves_scope_and_never_constructs_a_nat
         assert!(!error, "{case:?}: {value}");
         let report = &value["indexed_views"];
         assert_eq!(report["historical_context"], true);
-        assert_eq!(report["source"]["source"], culprit_core::source_id::INDEXES);
-        assert_eq!(report["qualification"], culprit_core::t!("view.indexed_views.qualification"));
+        assert_eq!(report["source"]["source"], culprit_model::coverage::sources::INDEXES);
+        assert_eq!(report["qualification"], culprit_model::t!("view.indexed_views.qualification"));
         assert_eq!(native.load(Ordering::SeqCst), 0);
         if case == IndexedViewsCase::Denied {
             assert_eq!(report["source"]["state"], "unavailable");

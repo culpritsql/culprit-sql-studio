@@ -2,11 +2,20 @@ use super::*;
 use culprit_core::evidence::NativeRange;
 use culprit_core::evidence::RangeManifest;
 use culprit_core::evidence::{CommittedRange, RecoveryPage};
-use culprit_core::telemetry::protocol::ArchiveOutbox;
 use culprit_evidence::delivery::contract::Contract;
 use culprit_evidence::delivery::heads::DiagnosticHeadPage;
 use culprit_evidence::delivery::{mutations::*, recovery::*};
+use culprit_model::{
+    CaptureIdentity,
+    coverage::StateSourceCoverage,
+    error_detail::{DeliveryProblem, OutboxProblem},
+    plan::digest,
+};
 use culprit_model::{ErrorCode, ErrorDetail};
+use culprit_protocol::ArchiveOutbox;
+use culprit_protocol::{
+    CapturedRange, DiagnosticAnalysisStatus, DiagnosticCaptureRef, DiagnosticEvidenceRef, NativeRecordIdentity,
+};
 use culprit_read::cancellation::CollectionCancellation;
 use culprit_workspace::collector::delivery::diagnostic_recovery::load_diagnostic_checkpoint;
 use culprit_workspace::collector::delivery::diagnostic_recovery::load_diagnostic_input;
@@ -376,7 +385,7 @@ impl ArchivedCost {
         .unwrap();
         let store = Arc::new(FileRecoveryStore::create(&archive.path().join("recovery"), contract.clone()).unwrap());
         let owner = store.acquire().await.unwrap();
-        let proof = culprit_core::evidence::test_support::investigation_fixture();
+        let proof = crate::capture_fixtures::investigations::investigation_fixture();
         let first = proof.record.record;
         let mut second = first.clone();
         let TelemetryRecord::Operational(observation) = &mut second else { panic!() };
@@ -503,7 +512,7 @@ async fn a_recovered_activity_parent_can_be_pinned_without_becoming_consumed_or_
     );
     assert_eq!(cold.harness.outbox.status(10, None).await.unwrap().captures, 0);
     let episode = &cold.checkpoint.episodes[0];
-    let mut intent = culprit_core::evidence::test_support::investigation_fixture().intent;
+    let mut intent = crate::capture_fixtures::investigations::investigation_fixture().intent;
     intent.focus = cold.focus.clone().into();
     intent.episode_id = episode.id.clone();
     intent.episode_revision = episode.revision.clone();

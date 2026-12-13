@@ -1,9 +1,13 @@
 //! A later execution-grant point can explain a retained request, never absence of that request or its cause.
+#[cfg(test)]
+export_bindings!(RequestMemoryMembership, ActivityRequestMemoryFocusResult,);
+
 use super::{
     ActivityRequestFocus, ActivityScopeBasis, Deserialize, FocusSourceState, NativeIdentity, ObservationBounds,
     Serialize, TS,
 };
-use crate::telemetry::{ActivityWaitClass, WaitMechanism};
+use culprit_model::waits::WaitMechanism;
+use culprit_protocol::ActivityWaitClass;
 
 use culprit_mssql::request_work::{
     memory::{
@@ -15,8 +19,7 @@ use culprit_mssql::request_work::{
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub enum RequestMemoryMembership {
     Observed,
     /// No matching qualified grant row. This grants-driven source does not prove request disappearance.
@@ -26,8 +29,7 @@ pub enum RequestMemoryMembership {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub struct ActivityRequestMemoryFocusResult {
     pub focus: ActivityRequestFocus,
     pub observed_from: String,
@@ -61,7 +63,7 @@ impl ActivityRequestFocus {
         })
     }
 
-    pub(in crate::telemetry) fn is_output_memory_focus_in(&self, owner: crate::ResolvedEngine) -> bool {
+    pub(in crate::telemetry) fn is_output_memory_focus_in(&self, owner: culprit_model::ResolvedEngine) -> bool {
         self.output_memory_wait().is_some_and(|wait| {
             crate::native_spec(owner).native_wait_mechanism(wait) == Some(WaitMechanism::ClientResultOutput)
         })

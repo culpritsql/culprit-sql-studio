@@ -131,7 +131,7 @@ static PLAN: PlanProfile = PlanProfile {
     plan_export_flavor_labels: &[],
     coverage_wording: PlanCoverageWording { generic_override: None, regular: None },
     leading_wildcard_advice: None,
-    non_sargable_advice: |_| String::new(),
+    non_sargable_advice: |_| culprit_model::i18n::Message::from(""),
     statistics_advice: None,
     spill_advice: None,
     query_work: &culprit_model::PlanQueryWork::NONE,
@@ -159,8 +159,8 @@ static PLAN: PlanProfile = PlanProfile {
     redact_database_qualifiers: false,
     preserve_subplan_references: false,
     redact_function_to_two_parts: false,
-    redact_parameter_type_schema: false,
-    redact_xml_plan: false,
+    redact_parameter_type: None,
+    xml_plan_redaction: None,
     plan_operators: &[],
     plan_text_labels: &[],
     plan_text_measures: &[],
@@ -326,7 +326,7 @@ static REPORTING: ReportingProfile = ReportingProfile {
     session_wait_reports_lock_type: true,
     idle_in_transaction_prevention_advice: TextSpec { key: FIXTURE_KEY, args: &[] },
     reader_lock_rcsi_advice: None,
-    blocking_head_kind: |_, _| 0,
+    session_activity: |_, _| culprit_model::profile::SessionActivity::Running,
     blocking_lock_kind: |_, _, _| None,
     is_lock_wait_type: |_| false,
     is_reader_lock_wait: |_| false,
@@ -575,6 +575,30 @@ fn empty_unquoted_identifier_skips_with_limitation_instead_of_emitting_empty_sub
     let alter = lint("ALTER TABLE public.orders ADD COLUMN \"\" INT NOT NULL;");
     assert!(alter.findings.is_empty());
     assert_eq!(alter.limitations, vec![SqlLintLimitation::EmptySubject { rule: "not-null-without-default" }]);
+}
+
+#[test]
+fn workload_column_references_require_an_unambiguous_name() {
+    let sql = r#"SELECT public.orders.id, nickname, "maybe_column", 'literal', /* comment */ total
+                 FROM public.orders WHERE note = 'canary' -- hidden"#;
+    for name in ["ID", "nickname", "total", "note"] {
+        assert!(contains_identifier(sql, name, &GRAMMAR), "{name}");
+    }
+    for name in ["public", "nick", "maybe_column", "literal", "comment", "canary", "hidden"] {
+        assert!(!contains_identifier(sql, name, &GRAMMAR), "{name}");
+    }
+    let grammar = make_grammar(
+        &[SqlMode { backslash: Backslash::Literal, double_quote: DoubleQuote::Identifier }],
+        true,
+        false,
+        DollarQuote::Disabled,
+        HashLineComment::Disabled,
+    );
+    let quoted = r#"SELECT [db].[records]."actual column" FROM records"#;
+    assert!(contains_identifier(quoted, "actual column", &grammar));
+    for name in ["db", "actual", "column"] {
+        assert!(!contains_identifier(quoted, name, &grammar), "{name}");
+    }
 }
 
 #[test]

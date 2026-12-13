@@ -1,6 +1,15 @@
 //! Recipe declarations explain withheld native questions; they never open a source or grant admission.
+
 use super::*;
 use culprit_model::locate_error;
+use culprit_model::{
+    error_detail::{CollectionStop, DeliveryProblem},
+    plan::digest,
+};
+use culprit_protocol::{
+    ActivityCondition, CollectionBudget, CollectionSubject, DiagnosticAnalysisStatus,
+    collector_fleet::DiagnosticAnalysisIssue,
+};
 use std::collections::BTreeMap;
 pub(super) mod source_read;
 pub(crate) use source_read::continuation_due;

@@ -1,11 +1,23 @@
 //! Genuine owned direct-API correctness, not a manufactured SLRU wait, controller admission or cost receipt.
+
+use culprit_postgres_knowledge::{
+    retention::MAX_TRANSACTION_METADATA_RETAINERS, transaction_metadata::MAX_TRANSACTION_METADATA_BACKENDS,
+};
+
 use super::*;
-use culprit_core::engine_ids;
+use culprit_model::{
+    NativeActivityIdentity,
+    error::Result,
+    error_detail::CollectionStop,
+    time::{ObservationBounds, canonical_time},
+};
 use culprit_pgwire_host::QueryRead;
+use culprit_portable_roster::engine_ids;
 use culprit_postgres_provider::native_test_support::inspection::local_context::{self, Context, SameConnection};
 use culprit_postgres_provider::native_test_support::{
     self as owned, MaintenanceFixture, TransactionMetadataRole as Role, case,
 };
+use culprit_protocol::{CollectionBudget, NativeReadContext, SourceShutdown};
 use culprit_read::cancellation::CollectionCancellation;
 use std::future::Future;
 
@@ -55,7 +67,7 @@ struct Captured {
 /// Native leaves, the original SameConnection wrapper and original completion witness are reused unchanged.
 async fn observe_phase(
     reader: &mut ReadSession,
-    specification: &culprit_core::ConnectionSpec,
+    specification: &culprit_protocol::connection::ConnectionSpec,
     phase: &Phase,
     cancellation: &CollectionCancellation,
 ) -> Result<Box<Observed>> {
@@ -301,7 +313,7 @@ fn actual_underlying_owned_native_futures_and_construction_are_bounded_without_p
     let (storage, output) = sizes(
         |(reader, specification, phase, cancellation): (
             &'static mut ReadSession,
-            &'static culprit_core::ConnectionSpec,
+            &'static culprit_protocol::connection::ConnectionSpec,
             &'static Phase,
             &'static CollectionCancellation,
         )| observe_phase(reader, specification, phase, cancellation),

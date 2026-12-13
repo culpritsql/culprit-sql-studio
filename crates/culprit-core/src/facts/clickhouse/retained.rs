@@ -1,24 +1,28 @@
 //! Replay the exact operational capture with the owner facts it recorded.
 use super::{
-    CapturedOperationalRead, ClickHouseObservation, CollectionDescription, CollectionStop, DiagnosticCaptureRef,
-    DiagnosticOriginalCondition, TelemetryRecord,
+    CapturedOperationalRead, CollectionDescription, DiagnosticOriginalCondition, TelemetryRecord,
     validation::{checked_rows, qualify_captured_observations},
 };
 use crate::SnapshotDraft as Snapshot;
 use crate::{
-    DerivedQuery, Finding, IncidentHistoryEvidence, Result, WindowClickHouseCapture,
+    Finding,
     evidence::{EvidenceCapture, NativeProjection},
-    locate_error,
     retained_synthesis::{
         checks_synthesis::explanations::Explanation,
         collected_evidence::native_operations::{OperationalProjection, QualifiedWindowProjection},
     },
-    t,
 };
+use culprit_clickhouse_knowledge::evidence::ClickHouseObservation;
 use culprit_clickhouse_knowledge::health::original as meaning;
+use culprit_clickhouse_knowledge::health::original::WindowClickHouseCapture;
 use culprit_clickhouse_knowledge::reads::{DeclaredRead, WorkloadLog};
 use culprit_evidence::original_projection::OriginalProjection;
+use culprit_model::error_detail::CollectionStop;
+use culprit_model::message;
 use culprit_model::{Roster, error_detail::DeliveryProblem};
+use culprit_model::{error::Result, locate_error};
+use culprit_protocol::DiagnosticCaptureRef;
+use culprit_protocol::{derived_diagnosis::DerivedQuery, reports::incident_history_report::IncidentHistoryEvidence};
 
 pub(crate) struct Projection;
 
@@ -95,14 +99,13 @@ impl OperationalProjection for Projection {
                     label: context.label,
                     capture: reference.capture_ref(),
                     reference: Some(reference),
-                    availability: t!("view.incident_history.evidence.referenced"),
+                    availability: message!("view.incident_history.evidence.referenced").into(),
                 })
             })
             .collect::<Result<_>>()?;
         Ok(Some(Explanation {
             victim_summary: Some(incident.words.title),
-            mechanism: Some(incident.words.mechanism.render()),
-            mechanism_message: Some(incident.words.mechanism),
+            mechanism: Some(incident.words.mechanism),
             action: Some(incident.words.action),
             verify: Some(incident.words.verify),
             context_evidence,

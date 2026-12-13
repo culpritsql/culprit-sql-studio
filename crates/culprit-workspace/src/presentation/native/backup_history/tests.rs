@@ -1,6 +1,7 @@
 use super::*;
-use culprit_core::evidence::test_support::BackupHistoryCase;
-use culprit_core::evidence::test_support::backup_history_evidence;
+use crate::capture_fixtures::backup_history::BackupHistoryCase;
+use crate::capture_fixtures::backup_history::backup_history_evidence;
+use crate::reports::mssql::BackupHistoryReport;
 use culprit_core::telemetry::TelemetryRecord;
 fn report(case: BackupHistoryCase) -> BackupHistoryReport {
     let (source, records) = backup_history_evidence(case);

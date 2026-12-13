@@ -1,9 +1,10 @@
 use super::{CollectionDescription, MAX_WAIT_COUNTER_OBSERVATIONS, SnapshotDataset, WaitCounterSnapshot};
-use crate::telemetry::MssqlDataset;
-use crate::telemetry::{SourceObservation, StateSnapshotDescription, WaitCounterObservation};
-use crate::{DatabaseIdentity, ErrorCode};
-use crate::{MeasurementScope, ResetMarker, SourceState};
+use crate::telemetry::{SourceObservation, StateSnapshotDescription};
+use culprit_model::{MeasurementScope, coverage::SourceState, time::ResetMarker};
 use culprit_model::{SourceContinuity, StateSourceCoverage};
+use culprit_model::{error::ErrorCode, identity::DatabaseIdentity};
+use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_protocol::wait_semantics::WaitCounterObservation;
 use culprit_protocol::{ObservationReadContext, SourcePartition};
 use std::time::{Duration, SystemTime};
 
@@ -34,7 +35,8 @@ fn read() -> WaitCounterSnapshot {
 }
 fn source() -> CollectionDescription {
     CollectionDescription {
-        target: DatabaseIdentity::server(crate::engine_ids::MSSQL, "db", "owned.invalid", 1433, None).into(),
+        target: DatabaseIdentity::server(culprit_portable_roster::engine_ids::MSSQL, "db", "owned.invalid", 1433, None)
+            .into(),
         source: "logical-wait-recipe".into(),
         partition: SourcePartition::Target,
         continuity: SourceContinuity::Unverified,
@@ -51,7 +53,7 @@ fn source() -> CollectionDescription {
 #[test]
 fn exact_counts_and_checked_resource_time_survive_roundtrip_without_a_native_clock_or_lifetime() {
     let original = read();
-    assert!(original.is_valid_for(crate::engine_ids::MSSQL));
+    assert!(original.is_valid_for(culprit_portable_roster::engine_ids::MSSQL));
     assert!(original.context.as_ref().unwrap().native().is_none());
     let decoded: WaitCounterSnapshot = serde_json::from_slice(&serde_json::to_vec(&original).unwrap()).unwrap();
     assert_eq!(original, decoded);
@@ -81,7 +83,7 @@ fn duplicate_canonical_source_and_wait_type_cannot_gain_identity_from_changed_sc
             "scope" => another.scope = MeasurementScope::Database,
             "reset" => another.reset = ResetMarker::Generation("other".into()),
             _ => {
-                another.mechanism = crate::engines::native_spec_for_id(&crate::engine_ids::MSSQL)
+                another.mechanism = crate::engines::native_spec_for_id(&culprit_portable_roster::engine_ids::MSSQL)
                     .native_wait_mechanism("RBIO_RG_STORAGE")
             }
         }
@@ -124,11 +126,11 @@ fn foreign_headers_sources_and_native_mechanisms_fail_without_repair() {
     assert!(!read.is_valid());
     read.observations[0] = row();
     read.observations[0].wait_type = "RBIO_RG_STORAGE".into();
-    assert!(!read.is_valid_for(crate::engine_ids::MSSQL));
-    read.observations[0].mechanism =
-        crate::engines::native_spec_for_id(&crate::engine_ids::MSSQL).native_wait_mechanism("RBIO_RG_STORAGE");
-    assert!(read.is_valid_for(crate::engine_ids::MSSQL));
-    assert!(!read.is_valid_for(crate::engine_ids::POSTGRES));
+    assert!(!read.is_valid_for(culprit_portable_roster::engine_ids::MSSQL));
+    read.observations[0].mechanism = crate::engines::native_spec_for_id(&culprit_portable_roster::engine_ids::MSSQL)
+        .native_wait_mechanism("RBIO_RG_STORAGE");
+    assert!(read.is_valid_for(culprit_portable_roster::engine_ids::MSSQL));
+    assert!(!read.is_valid_for(culprit_portable_roster::engine_ids::POSTGRES));
     read.sources.push(read.sources[0].clone());
     assert!(!read.is_valid());
 }

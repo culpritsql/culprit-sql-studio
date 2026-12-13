@@ -1,29 +1,58 @@
 //! One cancellation boundary for interactive provider futures. Dropping the operation drops the driver/session;
 //! providers that launch native work keep an OperationGuard in their caller and pass its handle to that work.
 
-use culprit_core::{
-    Result,
+use culprit_model::{
+    error::Result,
     limits::{QUERY_TIMEOUT, timeout_error},
 };
-use std::{future::Future, time::Duration};
+use std::{future::Future, sync::Arc, time::Duration};
+use tokio::sync::Semaphore;
 
-static BLOCKING_TASKS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
+const BLOCKING_WORKERS_PER_WORKSPACE: usize = 2;
 
-/// Run disk/CPU work in the shared bounded pool. Cancellation retires queued work before it can touch state.
-pub async fn run_blocking<T: Send + 'static>(work: impl FnOnce() -> Result<T> + Send + 'static) -> Result<T> {
+/// Bounds disk and CPU work for one workspace. All handles cloned from it share the same queue.
+#[derive(Clone)]
+pub struct BlockingPool {
+    permits: Arc<Semaphore>,
+}
+
+impl Default for BlockingPool {
+    fn default() -> Self {
+        Self { permits: Arc::new(Semaphore::new(BLOCKING_WORKERS_PER_WORKSPACE)) }
+    }
+}
+
+impl BlockingPool {
+    /// A queued request can be cancelled. A worker that already started owns its permit until it returns.
+    pub fn run<T, W>(&self, work: W) -> impl Future<Output = Result<T>> + Send + use<T, W>
+    where
+        T: Send + 'static,
+        W: FnOnce() -> Result<T> + Send + 'static,
+    {
+        run_blocking(Arc::clone(&self.permits), work)
+    }
+}
+
+async fn run_blocking<T: Send + 'static>(
+    permits: Arc<Semaphore>,
+    work: impl FnOnce() -> Result<T> + Send + 'static,
+) -> Result<T> {
     let request = crate::RequestOperation::current();
     if let Some(request) = &request {
         request.require_worker();
     }
-    let guard = culprit_core::limits::OperationGuard::new(QUERY_TIMEOUT)?;
+    let guard = culprit_model::limits::OperationGuard::new(QUERY_TIMEOUT)?;
     let handle = guard.handle();
-    let permit = tokio::time::timeout(handle.remaining(), BLOCKING_TASKS.acquire())
+    let permit = tokio::time::timeout(handle.remaining(), permits.acquire_owned())
         .await
         .map_err(|_| {
-            culprit_core::Error::new(culprit_core::ErrorCode::Timeout, culprit_core::t!("engine.operation.busy"))
+            culprit_model::error::Error::new(
+                culprit_model::error::ErrorCode::Timeout,
+                culprit_model::t!("engine.operation.busy"),
+            )
         })?
-        .map_err(|_| culprit_core::Error::internal(culprit_core::t!("engine.operation.unavailable")))?;
-    let language = culprit_core::i18n::LanguageContext::current();
+        .map_err(|_| culprit_model::error::Error::internal(culprit_model::t!("engine.operation.unavailable")))?;
+    let language = culprit_model::i18n::LanguageContext::current();
     tokio::task::spawn_blocking(move || {
         language.run(move || {
             let _permit = permit;
@@ -36,7 +65,7 @@ pub async fn run_blocking<T: Send + 'static>(work: impl FnOnce() -> Result<T> + 
         })
     })
     .await
-    .map_err(|_| culprit_core::Error::internal(culprit_core::t!("engine.operation.stopped")))?
+    .map_err(|_| culprit_model::error::Error::internal(culprit_model::t!("engine.operation.stopped")))?
 }
 
 pub(crate) async fn run<T>(future: impl Future<Output = Result<T>>) -> Result<T> {
@@ -49,6 +78,8 @@ pub(crate) async fn within<T>(timeout: Duration, future: impl Future<Output = Re
 
 #[cfg(test)]
 mod tests {
+    use culprit_model::error::Result;
+
     use super::*;
     use std::sync::{
         Arc,
@@ -71,10 +102,11 @@ mod tests {
         })
         .await
         .unwrap_err();
-        assert_eq!(error.code, culprit_core::ErrorCode::Timeout);
+        assert_eq!(error.code, culprit_model::error::ErrorCode::Timeout);
         assert!(dropped.load(Ordering::Acquire));
-        let error = run(async { Err::<(), _>(culprit_core::Error::invalid("bad statement")) }).await.unwrap_err();
-        assert_eq!(error.code, culprit_core::ErrorCode::InvalidInput);
+        let error =
+            run(async { Err::<(), _>(culprit_model::error::Error::invalid("bad statement")) }).await.unwrap_err();
+        assert_eq!(error.code, culprit_model::error::ErrorCode::InvalidInput);
     }
 
     #[tokio::test]
@@ -98,22 +130,23 @@ mod tests {
         let error = within(Duration::from_millis(20), async {
             tokio::time::sleep(Duration::from_millis(12)).await;
             tokio::time::sleep(Duration::from_millis(12)).await;
-            Ok::<_, culprit_core::Error>(())
+            Ok::<_, culprit_model::error::Error>(())
         })
         .await
         .unwrap_err();
-        assert_eq!(error.code, culprit_core::ErrorCode::Timeout);
+        assert_eq!(error.code, culprit_model::error::ErrorCode::Timeout);
     }
 
     #[tokio::test(flavor = "current_thread")]
     async fn blocking_work_leaves_the_async_executor_responsive() {
+        let pool = BlockingPool::default();
         let (release, waiting) = std::sync::mpsc::channel();
         let (started, ready) = tokio::sync::oneshot::channel();
-        let task = tokio::spawn(run_blocking(move || {
+        let task = tokio::spawn(pool.run(move || {
             let _ = started.send(());
             waiting
                 .recv_timeout(Duration::from_secs(2))
-                .map_err(|_| culprit_core::Error::internal("worker release timed out"))?;
+                .map_err(|_| culprit_model::error::Error::internal("worker release timed out"))?;
             Ok(7)
         }));
         ready.await.unwrap();
@@ -124,10 +157,58 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn cancelled_queued_work_never_starts() {
-        let held = BLOCKING_TASKS.acquire_many(2).await.unwrap();
+    async fn running_work_keeps_its_slot_after_caller_cancellation() {
+        let pool = BlockingPool::default();
+        let (release, waiting) = std::sync::mpsc::channel::<()>();
         let (started, ready) = tokio::sync::oneshot::channel();
-        let task = tokio::spawn(run_blocking(move || {
+        let task = tokio::spawn(pool.run(move || {
+            started.send(()).unwrap();
+            waiting.recv_timeout(Duration::from_secs(5)).unwrap();
+            Ok(())
+        }));
+        ready.await.unwrap();
+        task.abort();
+        assert!(task.await.unwrap_err().is_cancelled());
+        assert_eq!(pool.permits.available_permits(), BLOCKING_WORKERS_PER_WORKSPACE - 1);
+        release.send(()).unwrap();
+        let _all = tokio::time::timeout(
+            Duration::from_secs(2),
+            pool.permits.acquire_many(BLOCKING_WORKERS_PER_WORKSPACE as u32),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    }
+
+    #[tokio::test]
+    async fn busy_workspaces_do_not_delay_each_other() {
+        let home = tempfile::tempdir().unwrap();
+        let first =
+            crate::Workspace::open_in(home.path().join("first"), Arc::new(culprit_portable_roster::builtin_roster()));
+        let second =
+            crate::Workspace::open_in(home.path().join("second"), Arc::new(culprit_portable_roster::builtin_roster()));
+        let held = first.blocking().permits.acquire_many(BLOCKING_WORKERS_PER_WORKSPACE as u32).await.unwrap();
+        let first_reports = first.reports();
+        let second_reports = second.reports();
+        let waiting = first_reports.background(|_| Ok(11));
+        tokio::pin!(waiting);
+        tokio::select! {
+            biased;
+            result = &mut waiting => panic!("a saturated workspace started another read: {result:?}"),
+            result = tokio::time::timeout(Duration::from_secs(2), second_reports.background(|_| Ok(7))) => {
+                assert_eq!(result.unwrap().unwrap(), 7);
+            }
+        }
+        drop(held);
+        assert_eq!(waiting.await.unwrap(), 11);
+    }
+
+    #[tokio::test]
+    async fn cancelled_queued_work_never_starts() {
+        let pool = BlockingPool::default();
+        let held = pool.permits.acquire_many(BLOCKING_WORKERS_PER_WORKSPACE as u32).await.unwrap();
+        let (started, ready) = tokio::sync::oneshot::channel();
+        let task = tokio::spawn(pool.run(move || {
             let _ = started.send(());
             Ok(())
         }));

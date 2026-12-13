@@ -2,11 +2,13 @@
 //! MySQL demo databases: every engine gets the same treatment.
 
 use crate::fixture_admission::parse_plan_fixture as parse_plan;
-use culprit_core::engine_ids;
+use culprit_portable_roster::engine_ids;
 use std::collections::HashSet;
 
-use culprit_core::{EngineId, Plan, Report, VerifyStatus, compare_reports};
+use culprit_core::{Report, VerifyStatus, compare_reports};
+use culprit_model::EngineId;
 use culprit_plans::{ChangeKind, ScenarioKind};
+use culprit_portable_roster::BuiltinPlan as Plan;
 use culprit_workspace::export::{self, ExportFormat, ExportNote, ExportOptions};
 
 fn fixture(name: &str) -> String {
@@ -19,7 +21,8 @@ fn plan(name: &str) -> Plan {
 
 #[tokio::test]
 async fn saved_query_export_keeps_the_plan_bytes_and_requires_its_own_engine() {
-    use culprit_core::{LocalizedText, PlanHistory, PlanHistoryKind, SnapshotDraft as Snapshot};
+    use culprit_core::{PlanHistory, SnapshotDraft as Snapshot};
+    use culprit_model::{LocalizedText, workload::PlanHistoryKind};
     use culprit_workspace::{NewConnection, Workspace, reports};
     use std::sync::Arc;
 
@@ -28,12 +31,13 @@ async fn saved_query_export_keeps_the_plan_bytes_and_requires_its_own_engine() {
         home.path(),
         Arc::new(culprit_portable_roster::builtin_subset(&[engine_ids::MSSQL, engine_ids::POSTGRES]).unwrap()),
     );
-    ws.add_connection(NewConnection {
-        name: "shop".into(),
-        input: "mssql://reader@shop.example.test/shop".into(),
-        ..Default::default()
-    })
-    .unwrap();
+    ws.connections()
+        .add(NewConnection {
+            name: "shop".into(),
+            input: "mssql://reader@shop.example.test/shop".into(),
+            ..Default::default()
+        })
+        .unwrap();
     let mut snapshot: Snapshot = serde_json::from_str(include_str!("../../../fixtures/mssql-demo.json")).unwrap();
     snapshot.connection = "shop".into();
     let query = &mut snapshot.workload.as_mut().unwrap().queries[0];
@@ -49,10 +53,22 @@ async fn saved_query_export_keeps_the_plan_bytes_and_requires_its_own_engine() {
     let roster = ws.roster();
     let owner = roster.require(&engine_ids::MSSQL).unwrap();
     let report = culprit_core::analysis::analyze_admitted(snapshot, &[], roster, owner).unwrap();
-    reports::save(&ws.connection_reports_dir("shop"), &report).unwrap();
+    reports::save(&ws.reports().directory("shop").unwrap(), &report).unwrap();
     let report_id = &report.snapshot.id;
     let options = ExportOptions::default();
-    let retained = ws.query_plan_at("shop", &query_id, Some("retained"), Some(report_id)).await.unwrap();
+    let retained = ws
+        .execution()
+        .query_plan(
+            "shop",
+            culprit_workspace::QueryPlanRequest {
+                query_id: &query_id,
+                plan_id: Some("retained"),
+                report_id: Some(report_id),
+            },
+        )
+        .await
+        .unwrap()
+        .into_plan();
     let title = format!("Plan retained of query {query_id}");
     let expected = crate::fixture_admission::fixture_plan_file(
         &retained,
@@ -63,7 +79,16 @@ async fn saved_query_export_keeps_the_plan_bytes_and_requires_its_own_engine() {
     )
     .unwrap();
     let actual = ws
-        .export_query_plan_at("shop", report_id, &query_id, Some("retained"), ExportFormat::Native, &options)
+        .export_query_plan(
+            "shop",
+            culprit_workspace::QueryPlanRequest {
+                query_id: &query_id,
+                plan_id: Some("retained"),
+                report_id: Some(report_id),
+            },
+            ExportFormat::Native,
+            &options,
+        )
         .await
         .unwrap();
     assert_eq!(serde_json::to_vec(&actual).unwrap(), serde_json::to_vec(&expected).unwrap());
@@ -73,18 +98,38 @@ async fn saved_query_export_keeps_the_plan_bytes_and_requires_its_own_engine() {
         Some(plan("pg-index.json"));
     let foreign = culprit_core::analysis::analyze_admitted(foreign_snapshot, &[], roster, owner).unwrap();
     let report_id = &foreign.snapshot.id;
-    reports::save(&ws.connection_reports_dir("shop"), &foreign).unwrap();
-    let Err(mismatch) = ws.query_plan_at("shop", &query_id, Some("retained"), Some(report_id)).await else {
+    reports::save(&ws.reports().directory("shop").unwrap(), &foreign).unwrap();
+    let Err(mismatch) = ws
+        .execution()
+        .query_plan(
+            "shop",
+            culprit_workspace::QueryPlanRequest {
+                query_id: &query_id,
+                plan_id: Some("retained"),
+                report_id: Some(report_id),
+            },
+        )
+        .await
+    else {
         panic!("an admitted plan must still belong to the saved route");
     };
-    assert_eq!(mismatch.message, culprit_core::t!("collection.invalid_source"));
+    assert_eq!(mismatch.message, culprit_model::t!("collection.invalid_source"));
 
     let excluded = Workspace::open_in(
         home.path(),
         Arc::new(culprit_portable_roster::builtin_subset(&[engine_ids::MSSQL]).unwrap()),
     );
     let refusal = excluded
-        .export_query_plan_at("shop", report_id, &query_id, Some("retained"), ExportFormat::Native, &options)
+        .export_query_plan(
+            "shop",
+            culprit_workspace::QueryPlanRequest {
+                query_id: &query_id,
+                plan_id: Some("retained"),
+                report_id: Some(report_id),
+            },
+            ExportFormat::Native,
+            &options,
+        )
         .await
         .unwrap_err();
     assert_eq!(refusal.message, "Can't tell which database engine this is");
@@ -256,14 +301,14 @@ fn mysql_tree_keeps_declared_index_descriptions_only_after_masking_the_predicate
     let source = plan("mysql-analyze.txt");
     let policy = crate::fixture_admission::admit_plan(&source).policy();
     let raw = source.raw.as_deref().unwrap();
-    let masked = culprit_core::redact::redact_native_in(raw, policy);
+    let masked = culprit_plans::redact::redact_native_in(raw, policy);
     assert!(masked.contains("using ix_orders_status_created"));
     assert!(masked.contains("(reverse)  (cost=26622 rows=217916)"));
     assert!(!masked.contains("shipped"));
-    assert_eq!(culprit_core::redact::redact_native_in(&masked, policy), masked);
+    assert_eq!(culprit_plans::redact::redact_native_in(&masked, policy), masked);
     for suffix in ["(reverse) (secret)", "(reverse secret)", "(secret)", "(reverse) secret"] {
         let malformed = raw.replace("(reverse)", suffix);
-        let refused = culprit_core::redact::redact_native_in(&malformed, policy);
+        let refused = culprit_plans::redact::redact_native_in(&malformed, policy);
         assert!(!refused.contains("secret"), "{suffix}");
         assert!(!refused.contains("ix_orders_status_created"), "{suffix}");
         assert!(refused.contains("Single-row index lookup"));
@@ -385,20 +430,17 @@ fn finding_exports_never_name_the_connection_and_redact_query_text() {
         ("pg-demo.report.json", engine_ids::POSTGRES),
         ("mysql-demo.report.json", engine_ids::MYSQL),
     ] {
-        // Read the way a saved report is opened now: with today's checks, which the export runs too.
+        // A saved scan is analysed once. An export must preserve those exact decisions.
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine)).unwrap();
         let owner = roster.require(&engine).unwrap();
         let report = culprit_core::analysis::analyze_admitted(report(file).snapshot, &[], &roster, owner).unwrap();
         let admitted = crate::fixture_admission::admit_report(&report);
-        let shared_input = culprit_core::redact::redact_snapshot_in(admitted.snapshot()).unwrap();
-        let shared = crate::fixture_admission::analyze_fixture(shared_input);
         let masker = culprit_workspace::presentation::mask::IdentityMasker::for_report(&report);
         for finding in &report.findings {
             use culprit_plans::export::{markdown::text, svg::escape};
             use culprit_workspace::presentation::mask::mask_finding_id_for_redaction;
 
-            let checked = shared.findings.iter().find(|f| f.id == finding.id).unwrap_or(finding);
-            let public = culprit_core::redact::redact_finding_in(checked, admitted.snapshot()).unwrap();
+            let public = culprit_core::redact::redact_finding_in(finding, admitted.snapshot()).unwrap();
             let public_id = mask_finding_id_for_redaction(finding, &masker);
             let options = ExportOptions::default();
             let markdown = export::finding_markdown_in(&admitted, finding, &options).unwrap();
@@ -412,13 +454,13 @@ fn finding_exports_never_name_the_connection_and_redact_query_text() {
             assert!(markdown.starts_with(&format!("## {}\n", text(&public.title))), "{file}: {}", finding.id);
             assert!(html.contains(&format!("<h1>{}</h1>", escape(&public.title))), "{file}: {}", finding.id);
             for query in public.queries.iter().filter_map(|r| report.snapshot.workload.as_ref()?.query(&r.id)).take(3) {
-                let template = culprit_core::redact::redact_sql_for_grammar(query.text.trim(), owner.grammar());
+                let template = culprit_model::sql::redact_sql_for_grammar(query.text.trim(), owner.grammar());
                 assert!(markdown.contains(&format!("sql\n{}\n", template.trim_end())), "{file}: {}", finding.id);
                 assert!(html.contains(&format!("<pre>{}</pre>", escape(&template))), "{file}: {}", finding.id);
             }
 
             // Only a subsequent scan that can establish resolution gets a verification command.
-            let expected = !public.verify.is_empty() && culprit_core::analysis::gone_after_rescan(&shared, &public);
+            let expected = !public.verify.is_empty() && culprit_core::analysis::gone_after_rescan(&report, finding);
             assert_eq!(
                 markdown.contains(&format!("`culprit verify <connection> {public_id}`")),
                 expected,
@@ -462,10 +504,10 @@ fn verification_reads_fixed_still_present_and_new_for_every_engine() {
         after.snapshot.taken_at = at.to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
         let gone = after.findings.remove(0);
         let assessed = after.assessments.iter_mut().find(|a| a.check == gone.check.as_str()).unwrap();
-        assessed.status = culprit_core::CheckStatus::Assessed;
+        assessed.status = culprit_model::check_evidence::CheckStatus::Assessed;
         assessed.reason = None;
         let mut added = after.findings[0].clone();
-        added.id = culprit_core::FindingId::parse("missing-index:shop.brand_new(col)").expect("fixture finding ID");
+        added.id = culprit_model::FindingId::parse("missing-index:shop.brand_new(col)").expect("fixture finding ID");
         added.title = "A new finding".into();
         after.findings.push(added);
         let v = compare_reports(&before, &after, &[]);
@@ -707,8 +749,12 @@ fn demo_findings_redacted_recorded_messages_match_granted_sentences_and_ids() {
 
 #[test]
 fn workspace_finding_export_notes_quote_and_escape_hostile_plan_names_across_all_six_engines() {
-    use culprit_core::{
-        NodeKind, PlanFacts, PlanKind, PlanNode, PlanNodeFacts, PlanNodeNames, PlanRelationName, PortablePlan, SqlIdent,
+    use culprit_model::{
+        PlanNodeNames, PlanRelationName, SqlIdent,
+        plan::{
+            NodeKind, PlanKind, PlanNode, PortablePlan,
+            facts::{PlanFacts, PlanNodeFacts},
+        },
     };
 
     let roster = culprit_portable_roster::builtin_roster();
@@ -809,7 +855,8 @@ fn workspace_finding_export_notes_quote_and_escape_hostile_plan_names_across_all
             }
 
             let mut finding = base_finding.clone();
-            finding.queries = vec![culprit_core::QueryRef { id: "q-hostile".into(), note: None, plan_node: Some(1) }];
+            finding.queries =
+                vec![culprit_model::finding::QueryRef { id: "q-hostile".into(), note: None, plan_node: Some(1) }];
             r.findings = vec![finding.clone()];
             let resolved = crate::fixture_admission::admit_report(&r);
             let options = ExportOptions {
@@ -861,8 +908,12 @@ fn workspace_finding_export_notes_quote_and_escape_hostile_plan_names_across_all
 
 #[test]
 fn workspace_finding_markdown_step_escapes_table_name_not_structural_bold() {
-    use culprit_core::{
-        NodeKind, PlanFacts, PlanKind, PlanNode, PlanNodeFacts, PlanNodeNames, PlanRelationName, PortablePlan, SqlIdent,
+    use culprit_model::{
+        PlanNodeNames, PlanRelationName, SqlIdent,
+        plan::{
+            NodeKind, PlanKind, PlanNode, PortablePlan,
+            facts::{PlanFacts, PlanNodeFacts},
+        },
     };
 
     let base_report = report("pg-demo.report.json");
@@ -952,7 +1003,8 @@ fn workspace_finding_markdown_step_escapes_table_name_not_structural_bold() {
             w.queries = vec![query];
         }
         let mut finding = base_finding.clone();
-        finding.queries = vec![culprit_core::QueryRef { id: "q-step".into(), note: None, plan_node: Some(1) }];
+        finding.queries =
+            vec![culprit_model::finding::QueryRef { id: "q-step".into(), note: None, plan_node: Some(1) }];
         r.findings = vec![finding.clone()];
 
         let resolved = crate::fixture_admission::admit_report(&r);

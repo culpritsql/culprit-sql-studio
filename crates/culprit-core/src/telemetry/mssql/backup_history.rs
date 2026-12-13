@@ -1,15 +1,14 @@
 //! Retained database-native backup metadata is not collector recovery, an event feed or a restore guarantee.
+
 use super::{CollectionDescription, NativeReadContext, Result, SnapshotDataset};
-use crate::telemetry::MssqlDataset;
 use crate::telemetry::{SourceObservation, StateSnapshotDescription};
 use culprit_model::{SourceContinuity, StateSourceCoverage};
+use culprit_mssql::backup_history::BackupHistoryCoverage;
+use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::CollectionStop;
 
-pub use culprit_mssql::backup_history::{
-    MAX_ROWS as MAX_MSSQL_BACKUP_HISTORY_ROWS, MssqlAzureSqlBackup, MssqlBackupFlags, MssqlBackupHistoryObservation,
-    MssqlBackupHistoryProfile, MssqlBackupHistoryScope, MssqlBackupLsns, MssqlBackupRecord, MssqlBackupSoftware,
-    MssqlBackupType, MssqlMsdbBackup, SOURCE as MSSQL_BACKUP_HISTORY_SOURCE,
-};
+use culprit_mssql::backup_history::{MssqlBackupHistoryObservation, SOURCE as MSSQL_BACKUP_HISTORY_SOURCE};
+use culprit_mssql_portable::reports::backup::MssqlBackupHistoryScope;
 
 pub(crate) fn backup_history_point_fits_source(
     point: &MssqlBackupHistoryObservation,
@@ -40,7 +39,7 @@ pub(crate) fn qualified_backup_original(
             Some(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::BackupHistoryScope { scope, database_writable })),
     } = &source.observation
     else {
-        return Err(crate::locate_error!(invalid()));
+        return Err(culprit_model::locate_error!(invalid()));
     };
     let context = NativeReadContext {
         target: source.target.clone(),
@@ -54,17 +53,17 @@ pub(crate) fn qualified_backup_original(
         || !backup_history_header_is_valid(snapshot)
         || !scope.matches_context(&context)
     {
-        return Err(crate::locate_error!(invalid()));
+        return Err(culprit_model::locate_error!(invalid()));
     }
     let [coverage] = snapshot.sources.as_slice() else {
-        return Err(crate::locate_error!(invalid()));
+        return Err(culprit_model::locate_error!(invalid()));
     };
     if !scope.accepts_coverage(coverage, snapshot.records) {
-        return Err(crate::locate_error!(invalid()));
+        return Err(culprit_model::locate_error!(invalid()));
     }
     Ok((context, scope, coverage))
 }
-fn invalid() -> crate::Error {
+fn invalid() -> culprit_model::error::Error {
     CollectionStop::InvalidPage.error()
 }
 #[cfg(test)]

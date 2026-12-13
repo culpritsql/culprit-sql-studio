@@ -1,8 +1,11 @@
 use super::super::tests::open;
 use super::*;
 use culprit_core::TelemetryProvider;
-use culprit_core::telemetry::MssqlDataset;
-use culprit_core::{ConnectionSpec, ErrorCode};
+use culprit_model::error::ErrorCode;
+use culprit_model::identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind};
+use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_protocol::connection::ConnectionSpec;
+use culprit_protocol::{CollectionBudget, CollectionSubject};
 use std::path::PathBuf;
 
 fn unopened_path(label: &str) -> PathBuf {
@@ -37,7 +40,7 @@ fn the_file_catalog_drives_every_constructor_without_opening_or_creating_a_file(
         assert!(recipe.accepts(&request));
         assert_eq!(select(&request).unwrap().id, recipe.id);
         assert_eq!(registrations().filter(|entry| entry.selector().matches(&request)).count(), 1);
-        let source = provider.telemetry_source(&request).unwrap();
+        let source = provider.telemetry_source(culprit_core::TelemetryRequest::Ordinary(&request)).unwrap();
         assert_eq!(source.query_count(), 0);
         assert!(source.read_metrics().is_none_or(|metrics| metrics.active_tasks == 0));
         assert!(!path.exists());
@@ -53,7 +56,7 @@ fn unsupported_native_scope_and_sources_never_borrow_a_file_recipe() {
     let mut shared = request(SnapshotDataset::Settings, CollectionBudget::default());
     shared.subject = CollectionSubject::Shared {
         resource: SharedResourceIdentity {
-            engine: culprit_core::engine_ids::SQLITE,
+            engine: culprit_portable_roster::engine_ids::SQLITE,
             kind: SharedResourceKind::Instance,
             namespace: NativeIdentity::new("file-namespace"),
             native: NativeIdentity::new("not-a-server"),
@@ -66,7 +69,10 @@ fn unsupported_native_scope_and_sources_never_borrow_a_file_recipe() {
     {
         assert!(select(&request).is_none());
         assert!(declarations().iter().all(|recipe| !recipe.accepts(&request)));
-        assert_eq!(provider.telemetry_source(&request).err().unwrap().code, ErrorCode::Unsupported);
+        assert_eq!(
+            provider.telemetry_source(culprit_core::TelemetryRequest::Ordinary(&request)).err().unwrap().code,
+            ErrorCode::Unsupported
+        );
         assert!(!path.exists());
     }
 }

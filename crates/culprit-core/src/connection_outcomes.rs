@@ -1,21 +1,23 @@
 //! Native connection and session counters retain their source meaning, population and independent reset proof.
+
+use crate::telemetry::*;
+use culprit_model::error::Result;
 #[cfg(test)]
-use crate::{MeasurementScope, ResetMarker};
-use crate::{Result, telemetry::*};
+use culprit_model::{MeasurementScope, time::ResetMarker};
+use culprit_model::{coverage::StateSourceCoverage, error_detail::CollectionStop};
+use culprit_protocol::{CollectionTarget, ObservationReadContext};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use ts_rs::TS;
 
 use culprit_protocol::connection_outcomes::ConnectionOutcomeRead;
-pub use culprit_protocol::connection_outcomes::MAX_CONNECTION_OUTCOME_ROWS;
 
-pub use culprit_model::resources::{
-    ConnectionOutcomeAvailability, ConnectionOutcomeMetricKind, ConnectionOutcomeMetricSpec,
-    ConnectionOutcomeObservation, ConnectionOutcomeProfile, ConnectionOutcomeRate,
+use culprit_model::resources::{
+    ConnectionOutcomeMetricKind, ConnectionOutcomeObservation, ConnectionOutcomeProfile, ConnectionOutcomeRate,
 };
 
 impl TryFrom<&crate::Observation> for ConnectionOutcomeObservation {
-    type Error = crate::Error;
+    type Error = culprit_model::error::Error;
     fn try_from(row: &crate::Observation) -> Result<Self> {
         let crate::ObservationBody::CounterSet(counters) = &row.body else { return Err(invalid()) };
         if !row.is_valid() {
@@ -27,7 +29,7 @@ impl TryFrom<&crate::Observation> for ConnectionOutcomeObservation {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub struct ConnectionOutcomeSnapshot {
     /// The configured or source-owned namespace. It does not attribute server-wide counters to this database.
     pub target: CollectionTarget,
@@ -45,7 +47,7 @@ impl ConnectionOutcomeSnapshot {
     pub fn from_source_in(
         source: &CollectionDescription,
         observations: Vec<crate::Observation>,
-        engine: crate::ResolvedEngine,
+        engine: culprit_model::ResolvedEngine,
     ) -> Result<Self> {
         let id = engine.id();
         if source.target.engine() != id {
@@ -57,7 +59,7 @@ impl ConnectionOutcomeSnapshot {
     fn from_source_for_owner(
         source: &CollectionDescription,
         observations: Vec<crate::Observation>,
-        id: crate::EngineId,
+        id: culprit_model::EngineId,
     ) -> Result<Self> {
         let native = source.observation.snapshot().ok_or_else(invalid)?;
         if native.dataset != SnapshotDataset::Operational || !source.partition_is_consistent() {
@@ -76,7 +78,7 @@ impl ConnectionOutcomeSnapshot {
         self.is_valid_read(true)
     }
 
-    pub fn is_valid_in(&self, engine: crate::ResolvedEngine) -> bool {
+    pub fn is_valid_in(&self, engine: culprit_model::ResolvedEngine) -> bool {
         self.is_valid_read_in(true, engine)
     }
 
@@ -84,7 +86,7 @@ impl ConnectionOutcomeSnapshot {
         self.is_valid_read_for_owner(read_complete, self.target.engine())
     }
 
-    pub fn is_valid_read_in(&self, read_complete: bool, engine: crate::ResolvedEngine) -> bool {
+    pub fn is_valid_read_in(&self, read_complete: bool, engine: culprit_model::ResolvedEngine) -> bool {
         let id = engine.id();
         self.target.engine() == id && self.is_valid_read_for_owner(read_complete, id.clone())
     }
@@ -97,7 +99,7 @@ impl ConnectionOutcomeSnapshot {
             observations: &self.observations,
         }
     }
-    fn is_valid_read_for_owner(&self, read_complete: bool, id: crate::EngineId) -> bool {
+    fn is_valid_read_for_owner(&self, read_complete: bool, id: culprit_model::EngineId) -> bool {
         self.originals().is_valid(read_complete, |row| profile_for_owner(row, id.clone()))
     }
     pub fn profile(&self, row: &ConnectionOutcomeObservation) -> Option<ConnectionOutcomeProfile> {
@@ -107,7 +109,7 @@ impl ConnectionOutcomeSnapshot {
     pub fn profile_in(
         &self,
         row: &ConnectionOutcomeObservation,
-        engine: crate::ResolvedEngine,
+        engine: culprit_model::ResolvedEngine,
     ) -> Option<ConnectionOutcomeProfile> {
         let id = engine.id();
         if self.target.engine() != id {
@@ -125,7 +127,7 @@ impl ConnectionOutcomeSnapshot {
     pub fn rate_in(
         &self,
         kind: ConnectionOutcomeMetricKind,
-        engine: crate::ResolvedEngine,
+        engine: culprit_model::ResolvedEngine,
     ) -> Option<ConnectionOutcomeRate> {
         self.rates_in(engine).remove(&kind)
     }
@@ -137,7 +139,7 @@ impl ConnectionOutcomeSnapshot {
 
     pub fn rates_in(
         &self,
-        engine: crate::ResolvedEngine,
+        engine: culprit_model::ResolvedEngine,
     ) -> BTreeMap<ConnectionOutcomeMetricKind, ConnectionOutcomeRate> {
         let id = engine.id();
         if self.target.engine() != id {
@@ -146,16 +148,22 @@ impl ConnectionOutcomeSnapshot {
         self.rates_for_owner(id.clone())
     }
 
-    fn rates_for_owner(&self, id: crate::EngineId) -> BTreeMap<ConnectionOutcomeMetricKind, ConnectionOutcomeRate> {
+    fn rates_for_owner(
+        &self,
+        id: culprit_model::EngineId,
+    ) -> BTreeMap<ConnectionOutcomeMetricKind, ConnectionOutcomeRate> {
         self.originals().rates(|row| profile_for_owner(row, id.clone()))
     }
 }
 
-fn profile_for_owner(row: &ConnectionOutcomeObservation, id: crate::EngineId) -> Option<ConnectionOutcomeProfile> {
+fn profile_for_owner(
+    row: &ConnectionOutcomeObservation,
+    id: culprit_model::EngineId,
+) -> Option<ConnectionOutcomeProfile> {
     crate::engines::native_spec_for_id(&id).connection_outcome_profile(&row.source, &row.counters)
 }
 
-fn invalid() -> crate::Error {
+fn invalid() -> culprit_model::error::Error {
     CollectionStop::InvalidPage.error()
 }
 

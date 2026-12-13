@@ -1,9 +1,13 @@
 //! Bind boxed database points without losing the source's native identity or its unavailable read.
+
+use culprit_mssql_portable::capture::MssqlDataset;
+
 use crate::{
-    Result,
     read_adapter::{BoundFrozenReader, FrozenObservation, FrozenSource},
     telemetry::*,
 };
+use culprit_model::error::Result;
+use culprit_model::time::SourceContinuity;
 use culprit_mssql::local_point::{LocalPoint, LocalPointFrame, LocalPointSample};
 
 pub fn bind_local_point<W: Send + 'static>(

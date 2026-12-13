@@ -1,9 +1,21 @@
 use super::{MAX_RECORDED_OPERATIONAL_READS, Message, RecordedOperationalRead, Result, explain};
 use crate::telemetry::*;
 use culprit_model::DatabaseIdentity;
+use culprit_model::{
+    CaptureIdentity, CaptureRevision, coverage::StateSourceCoverage, error_detail::CollectionStop, plan::digest,
+    time::SourceContinuity,
+};
+use culprit_protocol::{DiagnosticCaptureRef, SourcePartition};
 fn read(id: &str) -> CapturedOperationalRead {
     let source = CollectionDescription {
-        target: DatabaseIdentity::server(crate::engine_ids::MSSQL, "db", "original.invalid", 1433, None).into(),
+        target: DatabaseIdentity::server(
+            culprit_portable_roster::engine_ids::MSSQL,
+            "db",
+            "original.invalid",
+            1433,
+            None,
+        )
+        .into(),
         partition: SourcePartition::Target,
         source: "unit-original".into(),
         continuity: SourceContinuity::Unverified,
@@ -39,15 +51,26 @@ fn unavailable(_: &Message) -> usize {
     0
 }
 fn run(originals: &[RecordedOperationalRead]) -> Vec<usize> {
-    explain(originals, interpreted, unavailable, crate::message!("view.table_memory.invalid"), |shown, total| {
-        crate::message!("view.table_memory.presentation_limited", shown = shown.to_string(), total = total.to_string())
-    })
+    explain(
+        originals,
+        interpreted,
+        unavailable,
+        culprit_model::message!("view.table_memory.invalid"),
+        |shown, total| {
+            culprit_model::message!(
+                "view.table_memory.presentation_limited",
+                shown = shown.to_string(),
+                total = total.to_string()
+            )
+        },
+    )
     .unwrap()
 }
 #[test]
 fn imported_exact_repeats_are_idempotent_and_explicit_unavailable_markers_remain_independent() {
     let captured = RecordedOperationalRead::Captured { read: Box::new(read("original")) };
-    let marker = RecordedOperationalRead::Unavailable { reason: crate::message!("view.table_memory.sharing_withheld") };
+    let marker =
+        RecordedOperationalRead::Unavailable { reason: culprit_model::message!("view.table_memory.sharing_withheld") };
     let raw = vec![captured.clone(), marker.clone(), captured, marker];
     let raw: Vec<RecordedOperationalRead> = serde_json::from_slice(&serde_json::to_vec(&raw).unwrap()).unwrap();
     assert_eq!(run(&raw), vec![1, 0, 0]);
@@ -58,7 +81,8 @@ fn conflicts_after_the_presentation_cap_withdraw_every_measured_copy_and_preserv
     let mut contradictory = first.clone();
     contradictory.origin.capture.manifest_sha256 = digest(b"other-manifest");
     assert!(contradictory.is_valid());
-    let marker = RecordedOperationalRead::Unavailable { reason: crate::message!("view.table_memory.sharing_withheld") };
+    let marker =
+        RecordedOperationalRead::Unavailable { reason: culprit_model::message!("view.table_memory.sharing_withheld") };
     let mut raw = vec![RecordedOperationalRead::Captured { read: Box::new(first) }];
     raw.extend(std::iter::repeat_n(marker, MAX_RECORDED_OPERATIONAL_READS + 1));
     raw.push(RecordedOperationalRead::Captured { read: Box::new(contradictory) });
@@ -76,8 +100,8 @@ fn a_family_refusal_never_mutates_the_raw_original_or_creates_another_identity_f
     }
     let raw = vec![RecordedOperationalRead::Captured { read: Box::new(read("original")) }];
     let before = serde_json::to_value(&raw).unwrap();
-    let output = explain(&raw, refuse, unavailable, crate::message!("view.table_memory.invalid"), |_, _| {
-        crate::message!("view.table_memory.invalid")
+    let output = explain(&raw, refuse, unavailable, culprit_model::message!("view.table_memory.invalid"), |_, _| {
+        culprit_model::message!("view.table_memory.invalid")
     })
     .unwrap();
     assert_eq!(output, vec![0]);

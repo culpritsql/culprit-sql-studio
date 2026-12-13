@@ -1,6 +1,6 @@
 //! Desktop updates capability; native work remains with the existing Workspace owner.
 use super::localization::AppLang;
-use culprit_core::{Error, ErrorCode, Result};
+use culprit_model::error::{Error, ErrorCode, Result};
 use std::sync::Mutex;
 use std::time::Duration;
 use tauri::Emitter;
@@ -30,13 +30,13 @@ fn updater(app: &AppHandle) -> Result<tauri_plugin_updater::Updater> {
     let failed = |e: tauri_plugin_updater::Error| {
         Error::new(
             ErrorCode::ConnectionFailed,
-            culprit_core::message!("ui.updates.check_failed", error = e.to_string()),
+            culprit_model::message!("ui.updates.check_failed", error = e.to_string()),
         )
     };
     let mut builder = app.updater_builder().timeout(Duration::from_secs(30));
     if let Ok(endpoint) = std::env::var("CULPRIT_UPDATE_ENDPOINT") {
         let url =
-            endpoint.parse().map_err(|_| Error::invalid(culprit_core::message!("ui.updates.endpoint_invalid")))?;
+            endpoint.parse().map_err(|_| Error::invalid(culprit_model::message!("ui.updates.endpoint_invalid")))?;
         builder = builder.endpoints(vec![url]).map_err(failed)?;
     }
     builder.build().map_err(failed)
@@ -53,7 +53,7 @@ pub(crate) async fn check_update(
             let update = updater(&app)?.check().await.map_err(|e| {
                 Error::new(
                     ErrorCode::ConnectionFailed,
-                    culprit_core::message!("ui.updates.check_failed", error = e.to_string()),
+                    culprit_model::message!("ui.updates.check_failed", error = e.to_string()),
                 )
             })?;
             let info = update.as_ref().map(|u| UpdateInfo {
@@ -77,7 +77,7 @@ pub(crate) async fn install_update(app: AppHandle, lang: AppLang<'_>, pending: S
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
                 .clone()
-                .ok_or_else(|| Error::not_found(culprit_core::message!("ui.updates.no_pending")))?;
+                .ok_or_else(|| Error::not_found(culprit_model::message!("ui.updates.no_pending")))?;
             let mut downloaded = 0u64;
             let mut reported = 0u64;
             update
@@ -97,7 +97,7 @@ pub(crate) async fn install_update(app: AppHandle, lang: AppLang<'_>, pending: S
                 .map_err(|e| {
                     Error::new(
                         ErrorCode::Internal,
-                        culprit_core::message!("ui.updates.install_failed", error = e.to_string()),
+                        culprit_model::message!("ui.updates.install_failed", error = e.to_string()),
                     )
                 })?;
             Ok(())

@@ -1,7 +1,10 @@
 use super::*;
-use culprit_core::evidence::test_support::IncidentHistoryCase;
-use culprit_core::evidence::test_support::incident_history_evidence;
-use culprit_core::{limits::OperationGuard, telemetry::*};
+use crate::capture_fixtures::incident_history::IncidentHistoryCase;
+use crate::capture_fixtures::incident_history::incident_history_evidence;
+use culprit_core::telemetry::*;
+use culprit_model::limits::OperationGuard;
+use culprit_model::{CaptureIdentity, CaptureRevision, t};
+use culprit_protocol::{TelemetryStream, reports::incident_history_report::IncidentHistoryReport};
 fn report() -> IncidentHistoryReport {
     let (source, rows) = incident_history_evidence(IncidentHistoryCase::Many);
     let capture = CaptureIdentity {
@@ -25,12 +28,12 @@ fn selected_history_text_has_qualified_phases_clocks_evidence_and_a_bounded_esca
     let mut report = report();
     report.entries[0].source = "source\n\u{1b}[31m".into();
     let text = incident_history(&report);
-    assert!(text.contains(&report.entries[0].phase));
+    assert!(text.contains(report.entries[0].phase.as_str()));
     assert!(text.contains(&report.entries[0].first_seen_at));
     assert!(text.contains("source\\n\\u{1b}"));
     assert!(!text.contains('\u{1b}'));
     assert!(text.contains(&t!("view.incident_history.cli.omitted", shown = "10", total = "13")));
-    assert!(!text.contains(&report.entries[10].title));
+    assert!(!text.contains(report.entries[10].title.as_str()));
     assert!(text.contains(&t!("view.incident_history.limit.imported")));
 }
 
@@ -53,13 +56,16 @@ fn canonical_tempdb_answer_text_keeps_observed_context_unresolved_causes_and_ind
     assert!(text.contains(&t!("view.tempdb_question.spill")));
     assert!(text.contains(&t!("view.tempdb_question.coverage", state = "partial")));
     assert!(text.contains("2020-01-01T12:00:10Z"));
-    assert_eq!(report.provenance, culprit_core::IncidentHistoryProvenance::ImportedArtifact);
+    assert_eq!(
+        report.provenance,
+        culprit_protocol::reports::incident_history_report::IncidentHistoryProvenance::ImportedArtifact
+    );
 }
 
 #[test]
 fn actual_artifact_intake_and_terminal_history_keep_original_compilation_context_and_competing_gaps() {
-    use culprit_core::evidence::test_support::QueryCompilationFollowupCase;
-    use culprit_core::evidence::test_support::query_compilation_followup_evidence;
+    use crate::capture_fixtures::query_compilation_followup::QueryCompilationFollowupCase;
+    use crate::capture_fixtures::query_compilation_followup::query_compilation_followup_evidence;
     let (source, rows) = query_compilation_followup_evidence(QueryCompilationFollowupCase::Exact);
     let capture = CaptureIdentity {
         observation_id: "compilation-history".into(),

@@ -1,9 +1,15 @@
 //! Inventory is consumed in bounded pages. Only matched rows survive the current provider page.
-use culprit_core::Secret;
-use culprit_core::engine_ids;
+
+use culprit_model::Secret;
+use culprit_model::{
+    AuthKind, EngineId, Profile,
+    cloud::aws,
+    error::{Error, ErrorCode, Result},
+};
+use culprit_portable_roster::engine_ids;
 use std::{collections::BTreeSet, future::Future, time::Duration};
 
-use culprit_core::{error::FailureClass, locate_error, t};
+use culprit_model::{error::FailureClass, locate_error, t};
 use serde_json::{Value, json};
 use tokio::{sync::Semaphore, time::Instant};
 

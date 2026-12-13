@@ -11,6 +11,7 @@ pub(crate) mod checks;
 mod declared_check;
 pub(crate) use declared_check::DeclaredScanCheck;
 pub mod evidence;
+pub mod history;
 pub(crate) mod partition_tail;
 pub mod pipeline;
 use culprit_checks as plugin_scan;
@@ -20,7 +21,6 @@ mod portable;
 mod postgres_settings_fixture;
 #[cfg(test)]
 mod provenance_tests;
-mod query_ranking;
 mod refine;
 mod registry;
 #[cfg(test)]
@@ -63,7 +63,7 @@ pub use brief::{
     agent_brief_in, finding_step_in, finding_step_share_in, gone_after_rescan, metric_text, metric_text_in, query_share,
 };
 pub use dashboard::{dashboard_in, dashboard_with_policies};
-pub use digest::{digest_in, digest_since_in};
+pub use digest::{DigestView, digest_in, digest_since_in};
 pub use drift::{drift_in, drift_with_policies};
 pub use pipeline::{Pipeline, Prepare, Refine};
 pub use plan_advice::annotate_admitted_plans as annotate_plans_in;
@@ -73,7 +73,6 @@ pub use plan_advice::{
 };
 pub use portable::{analyze_portable_snapshot, grade_portable_dashboard};
 pub(crate) use portable::{application_query_positions, scan_origin};
-pub use query_ranking::QueryOrder;
 pub(crate) use refine::{all_stopped, query_is_history, query_stopped};
 pub use registry::RegisteredCheck;
 pub use summary::summarize_in;
@@ -91,24 +90,24 @@ pub fn is_builtin_check_id(id: &str) -> bool {
     use std::collections::BTreeSet;
     use std::sync::LazyLock;
     static BUILTIN_CHECK_IDS: LazyLock<BTreeSet<String>> = LazyLock::new(|| {
-        let empty = crate::Roster::new(std::iter::empty(), &[]).expect("empty roster");
+        let empty = culprit_model::Roster::new(std::iter::empty(), &[]).expect("empty roster");
         let engines = crate::CheckEngines::Admitted(&empty);
         checks::builtins().into_iter().map(|check| check.info_in(engines).id.into_string()).collect()
     });
     BUILTIN_CHECK_IDS.contains(id)
 }
 
-pub fn pipeline_in(extra: &[Arc<dyn Check>], roster: &crate::Roster) -> Pipeline {
+pub fn pipeline_in(extra: &[Arc<dyn Check>], roster: &culprit_model::Roster) -> Pipeline {
     let engines = crate::CheckEngines::Admitted(roster);
     extra.iter().fold(Pipeline::builtin(), |pipeline, check| pipeline.with_check_in(check.clone(), engines))
 }
 
-pub fn infos_in(extra: &[Arc<dyn Check>], roster: &crate::Roster) -> Vec<CheckInfo> {
+pub fn infos_in(extra: &[Arc<dyn Check>], roster: &culprit_model::Roster) -> Vec<CheckInfo> {
     let engines = crate::CheckEngines::Admitted(roster);
     pipeline_in(extra, roster).checks().iter().map(|check| check.info_in(engines)).collect()
 }
 
-pub fn locked_in(server: &ServerInfo, extra: &[Arc<dyn Check>], roster: &crate::Roster) -> Vec<LockedCheck> {
+pub fn locked_in(server: &ServerInfo, extra: &[Arc<dyn Check>], roster: &culprit_model::Roster) -> Vec<LockedCheck> {
     infos_in(extra, roster)
         .into_iter()
         .filter(|info| info.engines.contains(&server.engine))
@@ -126,21 +125,21 @@ fn missing_for(info: &CheckInfo, server: &ServerInfo) -> Vec<Capability> {
 pub fn analyze_admitted(
     snapshot: Snapshot,
     extra: &[Arc<dyn Check>],
-    roster: &crate::Roster,
-    engine: crate::ResolvedEngine,
-) -> crate::Result<Report> {
+    roster: &culprit_model::Roster,
+    engine: culprit_model::ResolvedEngine,
+) -> culprit_model::error::Result<Report> {
     Pipeline::analyze_admitted(snapshot, extra, roster, engine)
 }
 
 #[cfg(test)]
-fn test_engine_access(snapshot: &Snapshot) -> crate::EngineAccess {
+fn test_engine_access(snapshot: &Snapshot) -> culprit_model::engine_access::EngineAccess {
     test_access(&snapshot.server.engine)
 }
 
 #[cfg(test)]
-fn test_access(id: &crate::EngineId) -> crate::EngineAccess {
+fn test_access(id: &culprit_model::EngineId) -> culprit_model::engine_access::EngineAccess {
     let owner = culprit_portable_roster::builtin_roster().resolve(id).unwrap();
-    crate::EngineAccess::admitted(owner)
+    culprit_model::engine_access::EngineAccess::admitted(owner)
 }
 
 pub use views::group_replication;
@@ -168,18 +167,22 @@ mod tests {
     use super::{
         Snapshot, agent_brief_in, analyze_admitted, dashboard_in, digest_in, index_advice_in, lint_sql_in, waits,
     };
-    use crate::{CheckEngines, EngineAccess, ResolvedReport, ResolvedSnapshot};
+    use crate::{CheckEngines, ResolvedReport, ResolvedSnapshot};
     use culprit_model::EngineRefusal;
+    use culprit_model::engine_access::EngineAccess;
 
     #[test]
     fn pipeline_and_views_execute_across_all_engines() {
         let fixtures = [
-            (crate::engine_ids::MSSQL, include_str!("../../../../fixtures/mssql-demo.json")),
-            (crate::engine_ids::POSTGRES, include_str!("../../../../fixtures/postgres-demo.json")),
-            (crate::engine_ids::YUGABYTE, include_str!("../../../../fixtures/yugabyte-demo.json")),
-            (crate::engine_ids::MYSQL, include_str!("../../../../fixtures/mysql-demo.json")),
-            (crate::engine_ids::SQLITE, include_str!("../../../../fixtures/sqlite-demo.json")),
-            (crate::engine_ids::CLICKHOUSE, include_str!("../../../../fixtures/clickhouse-demo.json")),
+            (culprit_portable_roster::engine_ids::MSSQL, include_str!("../../../../fixtures/mssql-demo.json")),
+            (culprit_portable_roster::engine_ids::POSTGRES, include_str!("../../../../fixtures/postgres-demo.json")),
+            (culprit_portable_roster::engine_ids::YUGABYTE, include_str!("../../../../fixtures/yugabyte-demo.json")),
+            (culprit_portable_roster::engine_ids::MYSQL, include_str!("../../../../fixtures/mysql-demo.json")),
+            (culprit_portable_roster::engine_ids::SQLITE, include_str!("../../../../fixtures/sqlite-demo.json")),
+            (
+                culprit_portable_roster::engine_ids::CLICKHOUSE,
+                include_str!("../../../../fixtures/clickhouse-demo.json"),
+            ),
         ];
         let builtins = culprit_portable_roster::builtin_roster();
         assert_eq!(
@@ -216,11 +219,11 @@ mod tests {
     fn a_relabelled_postgres_snapshot_is_not_valid_under_any_other_owner() {
         let snapshot: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/postgres-demo.json")).unwrap();
         for id in [
-            crate::engine_ids::MSSQL,
-            crate::engine_ids::YUGABYTE,
-            crate::engine_ids::MYSQL,
-            crate::engine_ids::SQLITE,
-            crate::engine_ids::CLICKHOUSE,
+            culprit_portable_roster::engine_ids::MSSQL,
+            culprit_portable_roster::engine_ids::YUGABYTE,
+            culprit_portable_roster::engine_ids::MYSQL,
+            culprit_portable_roster::engine_ids::SQLITE,
+            culprit_portable_roster::engine_ids::CLICKHOUSE,
         ] {
             let mut relabelled = snapshot.clone();
             let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&id)).unwrap();
@@ -237,7 +240,7 @@ mod tests {
 }
 
 #[cfg(test)]
-mod plan_fixture;
+use culprit_model::plan::fixture as plan_fixture;
 
 #[cfg(any(test, feature = "native-plan-codecs"))]
 #[path = "mssql/plan_capture/mod.rs"]

@@ -20,6 +20,7 @@ mod index_words;
 mod localization;
 mod mariadb;
 mod multi_tenant;
+mod native_inputs;
 mod old_versions;
 mod one_off;
 mod partitions;
@@ -30,20 +31,14 @@ mod plan_insights;
 mod plan_warnings;
 mod plugin;
 mod portable_scan;
-#[path = "../../../culprit-core/src/analysis/test_fixtures/postgres_settings_fixture.rs"]
-mod postgres_settings_fixture;
 mod pressure_config_maintenance;
 mod provider_audit;
 mod query_checks;
 mod registry;
-#[path = "../../../culprit-core/src/analysis/test_fixtures/retention_fixture.rs"]
-mod retention_fixture;
 mod signal_false_flags;
 mod signal_words;
 mod sql_lint_words;
 mod sqlite;
-#[path = "../../../culprit-core/src/analysis/test_fixtures/statement_grant_fixture.rs"]
-mod statement_grant_fixture;
 mod tuning_words;
 mod view_words;
 mod waits_words;
@@ -52,9 +47,10 @@ use crate::fixture_admission::granted_suggested;
 
 /// The sample is a presentation document. Reclassify its recorded graph under its
 /// owner and verify every projected SQL field before using it as typed evidence.
-fn mssql_deadlock_sample() -> culprit_core::DeadlockReport {
+fn mssql_deadlock_sample() -> culprit_model::deadlock::DeadlockReport {
     use crate::fixture_admission::{fixture_engine, granted_advice};
-    use culprit_core::{Deadlock, DeadlockReport, engine_ids::MSSQL};
+    use culprit_model::deadlock::{Deadlock, DeadlockReport};
+    use culprit_portable_roster::engine_ids::MSSQL;
     let mut sample: serde_json::Value =
         serde_json::from_str(include_str!("../../../../fixtures/deadlocks.sample.json")).unwrap();
     let graphs = std::mem::replace(&mut sample["mssql"]["deadlocks"], serde_json::json!([]));
@@ -67,7 +63,7 @@ fn mssql_deadlock_sample() -> culprit_core::DeadlockReport {
             serde_json::from_value(graph["processes"].clone()).unwrap(),
             serde_json::from_value(graph["resources"].clone()).unwrap(),
         );
-        culprit_core::deadlock::classify_in(owner.spec(), &mut recorded);
+        culprit_model::deadlock::classify_in(owner.spec(), &mut recorded);
         assert_eq!(graph["id"], recorded.id);
         assert_eq!(graph["pattern"], serde_json::json!(recorded.pattern));
         let fixes = graph["fixes"].as_array().unwrap();
@@ -93,7 +89,7 @@ fn record_compilation_policy(engine: &culprit_model::EngineId, query: &mut culpr
 
 /// Stand in for a file identity already stamped by the workspace on live intake.
 fn fixture_file_token(name: &str) -> culprit_model::RedactionToken {
-    let digest = culprit_core::telemetry::digest(name.as_bytes());
+    let digest = culprit_model::plan::digest(name.as_bytes());
     culprit_model::RedactionToken::parse(&format!("redacted-{digest}")).unwrap()
 }
 
@@ -101,21 +97,21 @@ fn fixture_file_token(name: &str) -> culprit_model::RedactionToken {
 pub fn record(
     s: &mut culprit_core::SnapshotDraft,
     source: &str,
-    state: culprit_core::SourceState,
+    state: culprit_model::coverage::SourceState,
     reason: Option<&str>,
 ) {
     s.sources.retain(|o| o.source != source);
-    s.sources.push(culprit_core::SourceOutcome {
-        source: culprit_core::coverage::SourceId::parse(source).unwrap(),
+    s.sources.push(culprit_model::coverage::SourceOutcome {
+        source: culprit_model::SourceId::parse(source).unwrap(),
         state,
-        reason: (reason.map(str::to_string)).map(culprit_core::LocalizedText::raw),
+        reason: (reason.map(str::to_string)).map(culprit_model::LocalizedText::raw),
     });
 }
 
 /// Make `w` a window of the last `hours`: its length, and a start that agrees with its end (a window whose bounds and
 /// length disagree has no length Culprit stands behind).
 pub fn last_hours(w: &mut culprit_core::Workload, hours: f64) {
-    use culprit_core::format::{epoch_seconds, iso_from_epoch};
+    use culprit_model::format::{epoch_seconds, iso_from_epoch};
     (w.windowed, w.window_hours) = (true, Some(hours));
     w.window_start = w.window_end.as_deref().and_then(epoch_seconds).map(|end| iso_from_epoch(end - hours * 3600.0));
 }
@@ -185,7 +181,7 @@ fn run_with_roster(
         .into_iter()
         .find(|check| check.info_in(engines).id == id)
         .expect("a built-in check")
-        .run_in(s, culprit_core::EngineAccess::admitted(owner), engines.plans())
+        .run_in(s, culprit_model::engine_access::EngineAccess::admitted(owner), engines.plans())
         .unwrap()
 }
 

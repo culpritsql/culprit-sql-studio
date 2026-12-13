@@ -6,14 +6,40 @@
 //! 5. Direct parallel-task holder attribution vs task-only / sentinel / changing holders.
 //! 6. Shared tempdb PFS/GAM/SGAM vs application index leaf keeping the waiter in its application database.
 //! 7. Resolved contention before enrichment/publication and cross-provider wait boundaries (PG, MySQL, Yugabyte).
+
+use culprit_mssql::request_work::page_waits::{
+    PageWaitRelation, PageWaitRequestState, PageWaitResolution,
+    writers::{MssqlPageWriteAccess, MssqlPageWritePlanProof, PageWriteOperation, PageWriterRelation},
+};
+
+use culprit_mssql_portable::reports::page_waits::PageWaitTargetKind;
+
 use super::*;
-use culprit_core::WaitResourceKind;
-#[cfg(test)]
-use culprit_core::engine_ids;
+use crate::capture_fixtures::{
+    page_task_holders::{PageTaskHolderCase, page_task_holder_fixture},
+    page_waits::shared_page_wait_evidence_cases,
+    page_writers::{PageWriterCase, page_writer_fixture},
+};
 use culprit_core::evidence::EvidenceCapture;
-use culprit_core::telemetry::MssqlDataset;
-use test_support::{
-    PageTaskHolderCase, PageWriterCase, page_task_holder_fixture, page_writer_fixture, shared_page_wait_evidence_cases,
+use culprit_model::plan::digest;
+use culprit_model::wait_resources::WaitResourceKind;
+use culprit_model::{
+    NativeActivityIdentity,
+    coverage::StateSourceCoverage,
+    derived_diagnosis::{DerivedAttributionStatus, DerivedCausalRoleKind},
+    identity::{DatabaseIdentity, NativeIdentity},
+    key,
+    plan::DefinitionPayload,
+    t,
+    time::SourceContinuity,
+};
+use culprit_mssql_portable::capture::MssqlDataset;
+#[cfg(test)]
+use culprit_portable_roster::engine_ids;
+use culprit_protocol::{
+    ActivityCondition, DiagnosticAnalysisStatus, DiagnosticEvidenceRef, DiagnosticLifecycle, SourcePartition,
+    activity::ActivityCounters,
+    collector_fleet::{ActivityPolicy, DiagnosticAnalysisIssue},
 };
 
 fn reference(capture: &EvidenceCapture, position: usize) -> DiagnosticEvidenceRef {
@@ -804,7 +830,7 @@ async fn sequential_leaf_inserts_multiple_writers_and_non_rightmost_or_non_leaf_
         )
         .await;
         let [inc] = out.incidents.as_slice() else { panic!() };
-        assert!(inc.developer_action.contains(&culprit_core::i18n::t(expected_action, &[])));
+        assert!(inc.developer_action.contains(&culprit_model::i18n::t(expected_action, &[])));
         assert!(!inc.developer_action.contains(&t!("view.page_writers.insert_hotspot.investigate")));
     }
 }
@@ -836,7 +862,7 @@ async fn allocation_pages_physical_io_shared_tempdb_and_reused_or_unmapped_targe
         )
         .await;
         let [inc] = out.incidents.as_slice() else { panic!() };
-        assert!(inc.developer_action.contains(&culprit_core::i18n::t(inv_key, &[])));
+        assert!(inc.developer_action.contains(&culprit_model::i18n::t(inv_key, &[])));
         assert!(inc.verification.contains(&t!("view.page_waits.verify.allocation")));
         assert!(!inc.developer_action.contains(&t!("view.page_writers.insert_hotspot.investigate")));
     }
@@ -988,7 +1014,7 @@ async fn direct_task_holders_resolved_episodes_and_non_mssql_provider_waits_neve
     .into_iter()
     .enumerate()
     {
-        let (mut act_source, _) = test_support::activity_evidence_cases().remove(0);
+        let (mut act_source, _) = crate::capture_fixtures::activity::activity_evidence_cases().remove(0);
         act_source.target = DatabaseIdentity::server(engine.clone(), "db", "fixture.invalid", 5432, None).into();
         act_source.partition = SourcePartition::Target;
         let SourceObservation::Activity { snapshot: frame, header: None, scope: None } = &mut act_source.observation
@@ -1000,7 +1026,7 @@ async fn direct_task_holders_resolved_episodes_and_non_mssql_provider_waits_neve
         frame.native_rows = 1;
         frame.observations = 1;
         frame.coverage = StateSourceCoverage::observed(act_source.source.clone(), 1, false);
-        let mut obs = test_support::activity_observation(DefinitionPayload::sql_with_grammar(
+        let mut obs = crate::capture_fixtures::activity::activity_observation(DefinitionPayload::sql_with_grammar(
             "SELECT id FROM orders WHERE id = 9264",
             crate::fixture_admission::fixture_engine(engine.clone()).grammar(),
         ));

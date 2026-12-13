@@ -1,10 +1,11 @@
 //! The shared report owns native meaning; this formatter bounds and escapes its six configuration fields.
 use super::{SourceQualification, Summary, append_remaining_limitations, native_work_summary};
-use culprit_core::{PoolSettingsReport, t};
+use crate::reports::mssql::PoolSettingsReport;
+use culprit_model::t;
 const FIELD_LIMIT: usize = 6;
 const TEXT_LIMIT: usize = 1024;
 fn text(value: &str) -> String {
-    culprit_core::format::escaped_preview(value, TEXT_LIMIT).text
+    culprit_model::format::escaped_preview(value, TEXT_LIMIT).text
 }
 pub fn pool_settings(report: &PoolSettingsReport) -> String {
     let title = text(&report.title);

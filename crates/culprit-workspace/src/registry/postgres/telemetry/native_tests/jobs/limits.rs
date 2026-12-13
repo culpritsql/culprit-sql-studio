@@ -1,6 +1,12 @@
 use super::support::*;
 use culprit_core::TelemetryProvider;
-use culprit_core::{SourceState, telemetry::*};
+use culprit_core::telemetry::*;
+use culprit_model::coverage::SourceState;
+use culprit_model::error_detail::CollectionStop;
+use culprit_postgres_knowledge::timescale::jobs::evidence::{
+    MAX_TIMESCALE_JOB_OBSERVATIONS, TIMESCALE_JOB_RUNS_SOURCE, TIMESCALE_JOBS_SOURCE,
+};
+use culprit_protocol::{SourceShutdown, TelemetryStream};
 
 #[tokio::test]
 #[ignore = "requires nonce-owned paused Timescale jobs fixture; see dev/timescale/jobs.md"]
@@ -46,7 +52,7 @@ async fn native_query_and_byte_failures_close_before_returning_without_a_success
         }
         selected.validate().unwrap();
         let provider = crate::registry::postgres::PostgresBinding::new(&fixture.admin).unwrap();
-        let mut source = provider.telemetry_source(&selected).unwrap();
+        let mut source = provider.telemetry_source(culprit_core::TelemetryRequest::Ordinary(&selected)).unwrap();
         assert_eq!(source.query_count(), 0);
         let result = tokio::time::timeout(CASE_TIMEOUT, source.describe()).await;
         assert_eq!(source.close().await, SourceShutdown::Quiescent);
@@ -72,7 +78,7 @@ async fn frozen_paging_finish_and_retirement_never_repeat_the_native_job_acquisi
     let provider = crate::registry::postgres::PostgresBinding::new(&fixture.admin).unwrap();
     let mut selected = request();
     selected.budget.page_rows = 1;
-    let mut source = provider.telemetry_source(&selected).unwrap();
+    let mut source = provider.telemetry_source(culprit_core::TelemetryRequest::Ordinary(&selected)).unwrap();
     let description = source.describe().await.unwrap();
     let queries = source.query_count();
     assert_eq!(queries, 8);
@@ -111,7 +117,7 @@ async fn retirement_between_frozen_pages_closes_the_owner_without_a_final_native
     let provider = crate::registry::postgres::PostgresBinding::new(&fixture.admin).unwrap();
     let mut selected = request();
     selected.budget.page_rows = 1;
-    let mut source = provider.telemetry_source(&selected).unwrap();
+    let mut source = provider.telemetry_source(culprit_core::TelemetryRequest::Ordinary(&selected)).unwrap();
     source.describe().await.unwrap();
     let queries = source.query_count();
     assert!(matches!(

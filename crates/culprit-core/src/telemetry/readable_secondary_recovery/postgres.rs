@@ -4,13 +4,10 @@ use super::{
     RecoveryReaderEvidence, RecoveryReaderRole, Result, SourceReadFocus, TelemetryRecord, dedup_readers,
     into_recovery_source_read, recovery_envelope_bounds, recovery_fits_source, recovery_point_key,
 };
-use crate::telemetry::{NativeCounterSet, NativeReplicationSample, ReadableSecondaryRecoveryAnswer};
+use crate::telemetry::ReadableSecondaryRecoveryAnswer;
+use culprit_model::{native_counters::NativeCounterSet, replication::NativeReplicationSample};
 
 use culprit_postgres_knowledge::secondary_recovery::{self as native, RecoveryFocus, RecoveryPointScope};
-pub use culprit_postgres_knowledge::secondary_recovery::{
-    MAX_RECOVERY_PROCESSES, MAX_RECOVERY_RELATION_EDGES, PostgresRecoveryConflictKind, PostgresRecoveryProcess,
-    PostgresRecoveryRelationEdge,
-};
 
 pub type PostgresRecoveryEndpoint = native::PostgresRecoveryEndpoint<NativeCounterSet, NativeReplicationSample>;
 pub type PostgresReadableSecondaryRecoveryPoint =
@@ -86,11 +83,4 @@ pub fn postgres_recovery_source_read(
         key,
         crate::facts::EngineFact::Postgres(crate::facts::PostgresFact::ReadableSecondaryRecovery(Box::new(point))),
     )
-}
-
-pub(crate) fn redact_postgres_recovery(
-    point: &mut PostgresReadableSecondaryRecoveryPoint,
-    grammar: &crate::dialect::GrammarProfile,
-) {
-    point.focus.original.redact_for_grammar(grammar);
 }

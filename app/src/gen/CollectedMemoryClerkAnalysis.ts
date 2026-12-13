@@ -3,6 +3,7 @@ import type { CollectedEvidenceContext } from "./CollectedEvidenceContext";
 import type { CollectionDescription } from "./CollectionDescription";
 import type { ExportedRecord } from "./ExportedRecord";
 import type { MemoryClerkReport } from "./MemoryClerkReport";
+import type { ObservationReadContext } from "./ObservationReadContext";
 import type { TelemetryRecord } from "./TelemetryRecord";
 
-export type CollectedMemoryClerkAnalysis = { context: CollectedEvidenceContext<CollectionDescription, ExportedRecord<TelemetryRecord>>, report: MemoryClerkReport, };
+export type CollectedMemoryClerkAnalysis = { context: CollectedEvidenceContext<CollectionDescription, ExportedRecord<TelemetryRecord>>, report: MemoryClerkReport<ObservationReadContext>, };

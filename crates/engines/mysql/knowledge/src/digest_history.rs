@@ -1,5 +1,9 @@
 //! Continuity and regression thresholds for one native statement digest lifetime.
 use culprit_model::{Counter, NativeQueryIdentity, ObservationBounds, StateSourceCoverage, parse_utc_instant};
+use culprit_model::{
+    i18n::{Message, MessageValue},
+    message,
+};
 use culprit_protocol::{DiagnosticEvidenceRef, NativeRecordIdentity};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -105,18 +109,18 @@ impl DigestWork {
         })
     }
 
-    fn mean_time(&self) -> String {
-        culprit_model::format::duration(self.elapsed_ps as f64 / self.executions as f64 / 1e9)
+    fn mean_time(&self) -> MessageValue {
+        MessageValue::Duration(self.elapsed_ps as f64 / self.executions as f64 / 1e9)
     }
 }
 
 impl MysqlDigestRegression {
-    pub fn guidance(&self) -> String {
-        culprit_model::t!("incident.mysql.digest.action")
+    pub fn guidance(&self) -> Message {
+        message!("incident.mysql.digest.action")
     }
 
-    pub fn verification(&self) -> String {
-        culprit_model::t!("incident.mysql.digest.verify")
+    pub fn verification(&self) -> Message {
+        message!("incident.mysql.digest.verify")
     }
 
     fn windows(&self) -> Option<(DigestWork, DigestWork)> {
@@ -139,50 +143,43 @@ impl MysqlDigestRegression {
         self.windows().is_some()
     }
 
-    pub fn title(&self) -> String {
-        let Some((baseline, recent)) = self.windows() else { return String::new() };
+    pub fn title(&self) -> Message {
+        let Some((baseline, recent)) = self.windows() else { return Message::paragraph(Vec::new()) };
         let before = baseline.mean_time();
         let after = recent.mean_time();
         if recent.more_disk_tables_per_call(&baseline) {
-            culprit_model::t!(
+            message!(
                 "incident.mysql.digest.regression.disk",
                 digest = &self.digest.query_id,
                 before = before,
                 after = after
             )
         } else {
-            culprit_model::t!(
-                "incident.mysql.digest.regression",
-                digest = &self.digest.query_id,
-                before = before,
-                after = after
-            )
+            message!("incident.mysql.digest.regression", digest = &self.digest.query_id, before = before, after = after)
         }
     }
 
-    pub fn recorded_details(&self) -> Vec<String> {
+    pub fn recorded_details(&self) -> Vec<Message> {
         let Some((base, recent)) = self.windows() else { return vec![] };
-        let mut details = vec![culprit_model::t!(
+        let mut details = vec![message!(
             "incident.mysql.digest.windows",
-            from = &self.start.observed_at,
-            middle = &self.middle.observed_at,
-            until = &self.end.observed_at,
-            baseline_calls = culprit_model::format::digits(base.executions.to_string()),
-            recent_calls = culprit_model::format::digits(recent.executions.to_string())
+            from = MessageValue::Timestamp(self.start.observed_at.clone()),
+            middle = MessageValue::Timestamp(self.middle.observed_at.clone()),
+            until = MessageValue::Timestamp(self.end.observed_at.clone()),
+            baseline_calls = MessageValue::Digits(base.executions.to_string()),
+            recent_calls = MessageValue::Digits(recent.executions.to_string())
         )];
         let counts = |a: Option<u64>, b: Option<u64>| {
-            a.zip(b).map(|(a, b)| {
-                (culprit_model::format::digits(a.to_string()), culprit_model::format::digits(b.to_string()))
-            })
+            a.zip(b).map(|(a, b)| (MessageValue::Digits(a.to_string()), MessageValue::Digits(b.to_string())))
         };
         if let Some((a, b)) = counts(base.disk_tables, recent.disk_tables) {
-            details.push(culprit_model::t!("incident.mysql.digest.disk_tables", before = a, after = b));
+            details.push(message!("incident.mysql.digest.disk_tables", before = a, after = b));
         }
         if let Some((a, b)) = counts(base.rows_examined, recent.rows_examined) {
-            details.push(culprit_model::t!("incident.mysql.digest.rows_examined", before = a, after = b));
+            details.push(message!("incident.mysql.digest.rows_examined", before = a, after = b));
         }
         if let Some((a, b)) = counts(base.sort_merge_passes, recent.sort_merge_passes) {
-            details.push(culprit_model::t!("incident.mysql.digest.sort_merge_passes", before = a, after = b));
+            details.push(message!("incident.mysql.digest.sort_merge_passes", before = a, after = b));
         }
         details
     }
