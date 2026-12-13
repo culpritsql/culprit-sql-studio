@@ -1006,16 +1006,47 @@ impl<
             .ok_or_else(|| culprit_model::error_detail::DeliveryProblem::Integrity.error())
     }
 
-    /// The host binds only its own request-focus types. Declared captures are published
-    /// through their selected registration, never through an unattached native scope.
+    /// Only explicitly published fields may cross from a private capture into analytical coverage.
+    /// Selected operations publish through their registration instead of an unattached scope.
     pub fn published_snapshot<'a, D: Serialize>(
         &'a self,
         snapshot: &'a culprit_protocol::StateSnapshotDescription<D>,
-    ) -> culprit_model::Result<Option<impl Serialize + 'a>> {
+    ) -> culprit_model::Result<Option<impl Serialize + 'a>>
+    where
+        RequestPoint<NativeSession, Lock>: Serialize,
+    {
         use crate::columnstore_rowgroups::ColumnstoreSelection;
         use crate::operations::full_text_populations::FullTextSelection;
         use crate::publication::{LocalPointKind, PublishedSnapshot};
         Ok(Some(match self {
+            Self::FocusedRequestMemoryScope { result } => PublishedSnapshot::FocusedRequestMemoryContext {
+                snapshot,
+                focus_key: result.focus.key()?,
+                source: result.source,
+                membership: result.membership,
+            },
+            Self::PageWaitWritersScope { focus, database_writable } => PublishedSnapshot::PageWaitWritersContext {
+                snapshot,
+                focus_key: focus.key()?,
+                database_writable: *database_writable,
+            },
+            Self::PageTaskHoldersScope { focus, database_writable } => PublishedSnapshot::PageTaskHoldersContext {
+                snapshot,
+                focus_key: focus.key()?,
+                database_writable: *database_writable,
+            },
+            Self::FocusedCompilationAdmissionScope { result } => {
+                PublishedSnapshot::FocusedCompilationAdmissionContext {
+                    snapshot,
+                    focus_key: result.focus.key()?,
+                    source: result.source,
+                    membership: result.membership,
+                }
+            }
+            Self::FocusedPageWaitScope { result } => PublishedSnapshot::FocusedPageWaitContext {
+                snapshot,
+                result: Box::new(crate::publication::PublishedPageWait::from_result(result)?),
+            },
             Self::PageWaitTargetsScope { database_writable, original_activity } => {
                 PublishedSnapshot::PageWaitTargetsContext {
                     snapshot,

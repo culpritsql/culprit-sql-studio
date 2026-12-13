@@ -14,8 +14,6 @@ use culprit_protocol::{
 use serde::Serialize;
 use serde_json::Value;
 
-mod mssql;
-pub(crate) use mssql::MssqlPublicationContext;
 mod mysql;
 pub(crate) use mysql::project_mysql_observation;
 mod postgres;
