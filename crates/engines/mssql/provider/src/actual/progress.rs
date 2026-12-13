@@ -30,4 +30,6 @@ pub(crate) async fn query_progress(pool: &Arc<Pool>, session: &str) -> Result<Ms
 mod operator_tests;
 
 #[cfg(test)]
+mod selected;
+#[cfg(test)]
 mod tests;

@@ -52,7 +52,7 @@ pub async fn read<R: SqlServerSession>(
     }
     decode(owner, original, limit, rows)
 }
-fn decode(owner: &Context, original: &Check, limit: usize, rows: Vec<NativeRow>) -> Result<SelectedProfiles> {
+pub fn decode(owner: &Context, original: &Check, limit: usize, rows: Vec<NativeRow>) -> Result<SelectedProfiles> {
     let mut guard = None;
     let mut profiles = Vec::new();
     for row in rows {
@@ -161,6 +161,3 @@ fn decode_profile(row: &NativeRow) -> Result<MssqlOperatorThreadProfile> {
     }
     Ok(profile)
 }
-
-#[cfg(test)]
-mod tests;
