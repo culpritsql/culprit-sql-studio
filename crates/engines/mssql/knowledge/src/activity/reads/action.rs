@@ -8,6 +8,26 @@ use crate::sql_parameter::SqlParameter;
 use culprit_model::{ActivityKey, Error, ErrorCode, NativeActivityIdentity, Result, SessionAction};
 use culprit_protocol::{CollectionStop, NativeReadContext, SessionActionOutcome, SessionActionTarget};
 
+const ACTION_QUERIES: u32 = 8;
+const ACTION_BYTES: u32 = 128 * 1024;
+const ACTION_STATEMENT_TIMEOUT_MS: u32 = 2_000;
+const ACTION_TOTAL_TIMEOUT_MS: u32 = 10_000;
+
+/// An administrative operation can only use the original short-lived session.
+pub fn budget() -> Result<culprit_protocol::CollectionBudget> {
+    use culprit_protocol::CollectionBudget;
+    let budget = CollectionBudget {
+        max_queries: ACTION_QUERIES,
+        page_bytes: ACTION_BYTES,
+        total_bytes: ACTION_BYTES,
+        statement_timeout_ms: ACTION_STATEMENT_TIMEOUT_MS,
+        total_timeout_ms: ACTION_TOTAL_TIMEOUT_MS,
+        ..Default::default()
+    };
+    budget.validate()?;
+    Ok(budget)
+}
+
 fn target_sql() -> String {
     format!(
         r#"SELECT TOP (2) /* culprit */ s.session_id,

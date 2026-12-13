@@ -5,12 +5,8 @@ use crate::{
 };
 use culprit_model::{Result, SessionAction};
 use culprit_mssql_knowledge::activity::reads::{action, session_context::ESTABLISHED_SESSION_SQL};
-use culprit_protocol::{CollectionBudget, CollectionStop, SessionActionOutcome, SessionActionTarget, SourceShutdown};
+use culprit_protocol::{SessionActionOutcome, SessionActionTarget};
 
-const ACTION_QUERIES: u32 = 8;
-const ACTION_BYTES: u32 = 128 * 1024;
-const ACTION_STATEMENT_TIMEOUT_MS: u32 = 2_000;
-const ACTION_TOTAL_TIMEOUT_MS: u32 = 10_000;
 pub(crate) async fn interrupt(
     pool: &std::sync::Arc<Pool>,
     host: &str,
@@ -19,15 +15,7 @@ pub(crate) async fn interrupt(
     action: SessionAction,
 ) -> Result<SessionActionOutcome> {
     action::validate(target, action)?;
-    let budget = CollectionBudget {
-        max_queries: ACTION_QUERIES,
-        page_bytes: ACTION_BYTES,
-        total_bytes: ACTION_BYTES,
-        statement_timeout_ms: ACTION_STATEMENT_TIMEOUT_MS,
-        total_timeout_ms: ACTION_TOTAL_TIMEOUT_MS,
-        ..Default::default()
-    };
-    budget.validate()?;
+    let budget = action::budget()?;
     let mut reader = ReadSession::new(pool.clone(), budget);
     interrupt_from(&mut reader, host, port, target, action).await
 }
@@ -40,10 +28,7 @@ async fn interrupt_from<R: NativeRead>(
     action: SessionAction,
 ) -> Result<SessionActionOutcome> {
     let result = signal(reader, host, port, target, action).await;
-    if reader.close().await == SourceShutdown::Unconfirmed {
-        return Err(CollectionStop::CancellationUnconfirmed.error());
-    }
-    result
+    culprit_mssql_knowledge::session::finish(reader, result).await
 }
 
 async fn signal<R: NativeRead>(
