@@ -213,3 +213,13 @@ pub fn shutdown_state(shutdown: culprit_protocol::SourceShutdown) -> &'static st
         culprit_protocol::SourceShutdown::Unconfirmed => "unconfirmed",
     }
 }
+
+#[cfg(test)]
+pub(crate) fn scan_provider(pool: std::sync::Arc<crate::conn::Pool>, host: &str, port: u16) -> crate::MssqlProvider {
+    crate::MssqlProvider {
+        pool,
+        endpoint_host: host.into(),
+        endpoint_port: port,
+        environment: culprit_model::Environment::Development,
+    }
+}

@@ -12,6 +12,11 @@ pub(crate) struct FrozenReader<R, D> {
 }
 
 impl<R: NativeRead, D: FrozenDeclaration> FrozenReader<R, D> {
+    #[cfg(test)]
+    pub(crate) fn session(&self) -> &R {
+        &self.io
+    }
+
     pub(crate) fn bind(io: R, declaration: D) -> Self {
         Self { io, declaration }
     }

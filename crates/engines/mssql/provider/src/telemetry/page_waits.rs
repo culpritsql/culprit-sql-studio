@@ -3,7 +3,10 @@ use crate::read::ReadSession;
 use culprit_protocol::CollectionBudget;
 
 pub fn bounded_budget(requested: &CollectionBudget) -> CollectionBudget {
-    ReadSession::budget_including_setup(requested, crate::page_waits::bounded_budget(requested))
+    ReadSession::budget_including_setup(
+        requested,
+        culprit_mssql_knowledge::request_work::page_waits::budget::bounded_budget(requested),
+    )
 }
 pub fn holder_budget(requested: &CollectionBudget) -> CollectionBudget {
     ReadSession::budget_including_setup(requested, crate::activity::page_targets::holders::bounded_budget(requested))

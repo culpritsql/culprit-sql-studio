@@ -21,7 +21,7 @@ use std::{sync::Arc, time::Duration};
 use culprit_model::ErrorCode;
 use culprit_model::{Error, Result};
 pub(crate) use culprit_mssql_knowledge::session::SqlServerSession;
-pub(crate) use culprit_mssql_knowledge::session::{ReadError, ReadResult, one, source_failure, stops_remaining_reads};
+pub(crate) use culprit_mssql_knowledge::session::{ReadError, ReadResult, one, stops_remaining_reads};
 use culprit_protocol::{CollectionBudget, CollectionStop};
 use futures_util::TryStreamExt;
 use tiberius::{Query, QueryItem};
@@ -96,20 +96,6 @@ pub(crate) trait NativeRead: SqlServerSession {
     /// Final independent measurement belongs to the successful cancellable finish path, never cleanup.
     async fn finish_measurement(&mut self) -> ReadResult<()> {
         Ok(())
-    }
-}
-
-/// Adapt the provider's existing close fence to the lower read contract.
-pub(crate) struct ReadSettlement<'a, R>(pub(crate) &'a mut R);
-
-#[async_trait::async_trait]
-impl<R: NativeRead> culprit_protocol::SettledSession for ReadSettlement<'_, R> {
-    fn generation(&self) -> Option<u64> {
-        self.0.connection_generation()
-    }
-
-    async fn settle_session(&mut self) -> culprit_protocol::SourceShutdown {
-        self.0.close().await
     }
 }
 
@@ -517,10 +503,7 @@ impl ReadSession {
     }
 
     pub(crate) async fn finish<T>(&mut self, result: Result<T>) -> Result<T> {
-        if self.close().await == culprit_protocol::SourceShutdown::Unconfirmed {
-            return Err(CollectionStop::CancellationUnconfirmed.error());
-        }
-        result
+        culprit_mssql_knowledge::session::finish(self, result).await
     }
 }
 
@@ -786,10 +769,13 @@ mod tests {
     fn collection_profile_totals_intersect_the_original_caller_and_reserve_setup_once() {
         for maximum in [1, 2, 9, 10, 11] {
             let caller = CollectionBudget { max_queries: maximum, ..Default::default() };
-            let native = crate::request_memory::bounded_budget(&caller);
+            let native = culprit_mssql_knowledge::scan::areas::request_memory::bounded_budget(&caller);
             let total = ReadSession::budget_including_setup(&caller, native);
             assert_eq!(total.max_queries, maximum.min(10));
-            let rebound = ReadSession::budget_including_setup(&total, crate::request_memory::bounded_budget(&total));
+            let rebound = ReadSession::budget_including_setup(
+                &total,
+                culprit_mssql_knowledge::scan::areas::request_memory::bounded_budget(&total),
+            );
             assert_eq!(rebound, total, "repeated recipe/source clamping cannot renew the setup allowance");
             if maximum > 1 {
                 let reader =
