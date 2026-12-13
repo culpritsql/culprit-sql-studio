@@ -17,11 +17,7 @@ pub(super) enum MessageSlot {
 
 impl MessageSlot {
     pub(super) fn matches_prose(self, prose: &str, message: &Message) -> bool {
-        self.admits(message)
-            && (message.render() == prose
-                || crate::i18n::languages()
-                    .iter()
-                    .any(|lang| message.render_in(&crate::i18n::LanguageContext::new(&lang.code)) == prose))
+        self.admits(message) && message.renders_as(prose)
     }
 
     pub(super) fn admits(self, message: &Message) -> bool {
