@@ -40,6 +40,27 @@ fn read() -> CapturedRead<SuspectPages> {
 }
 
 #[test]
+fn version_admission_suspect_pages_scans_require_an_instance_and_selection_remains_narrower() {
+    for (edition, major, scan, selected) in [
+        (1, 16, false, false),
+        (2, 15, true, false),
+        (2, 16, true, true),
+        (3, 16, true, true),
+        (4, 16, true, true),
+        (5, 12, false, false),
+        (6, 16, false, false),
+        (8, 16, true, false),
+        (11, 16, false, false),
+        (73, 16, false, false),
+    ] {
+        let version = SqlServerVersion::from_native(edition, major).unwrap();
+        assert_eq!(READ.available_on(version, ReadRoute::Scan), scan, "{edition}/{major}");
+        assert_eq!(READ.available_on(version, ReadRoute::OptInScan), scan, "{edition}/{major}");
+        assert_eq!(READ.available_on(version, ReadRoute::Selected), selected, "{edition}/{major}");
+    }
+}
+
+#[test]
 fn routes_use_the_original_scan_and_selected_availability() {
     let azure = SqlServerVersion { edition: 5, major: 16 };
     let mi = SqlServerVersion { edition: 8, major: 16 };

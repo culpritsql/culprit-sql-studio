@@ -41,6 +41,32 @@ fn row() -> ColumnstoreRowgroup {
 }
 
 #[test]
+fn version_admission_selected_columnstore_requires_the_catalog_edition_and_grammar() {
+    for (edition, major, selected) in [
+        (1, 16, false),
+        (2, 12, false),
+        (2, 13, true),
+        (3, 16, true),
+        (4, 16, true),
+        (5, 12, true),
+        (6, 16, false),
+        (8, 12, true),
+        (11, 16, false),
+        (73, 16, false),
+    ] {
+        let version = SqlServerVersion::from_native(edition, major).unwrap();
+        assert!(!available(version, ReadRoute::Scan));
+        assert!(!available(version, ReadRoute::OptInScan));
+        assert_eq!(available(version, ReadRoute::Selected), selected, "{edition}/{major}");
+        if !selected {
+            let (owner, _) = local();
+            let original = probe();
+            assert!(ColumnstoreWitness::bind(version, owner, 7, &original.target, original.clone()).is_err());
+        }
+    }
+}
+
+#[test]
 fn catalog_owner_and_selected_metadata_must_match_exactly() {
     assert!(!available(VERSION, ReadRoute::Scan));
     assert!(!available(VERSION, ReadRoute::OptInScan));

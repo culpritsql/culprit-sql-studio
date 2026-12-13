@@ -346,6 +346,44 @@ mod tests {
     }
 
     #[test]
+    fn version_admission_native_and_retained_values_require_both_positive_components() {
+        for (edition, major) in [(0, 16), (3, 0), (5, 0), (8, 0)] {
+            let encoded = serde_json::json!({ "edition": edition, "major": major });
+            assert!(serde_json::from_value::<SqlServerVersion>(encoded.clone()).is_err(), "{encoded}");
+            assert!(SqlServerVersion::from_native(edition, major).is_err(), "{encoded}");
+        }
+        let unknown = SqlServerVersion::from_native(73, 16).unwrap();
+        let encoded = serde_json::json!({ "edition": 73, "major": 16 });
+        assert_eq!(serde_json::to_value(unknown).unwrap(), encoded);
+        assert_eq!(serde_json::from_value::<SqlServerVersion>(encoded).unwrap(), unknown);
+        assert!(!unknown.supports_catalog());
+    }
+
+    #[test]
+    fn version_admission_current_schema_needs_a_qualified_platform() {
+        for (edition, major, allowed) in [
+            (0, 16, false),
+            (1, 16, false),
+            (2, 12, false),
+            (2, 13, true),
+            (3, 16, true),
+            (4, 17, true),
+            (5, 0, false),
+            (5, 12, true),
+            (6, 16, false),
+            (8, 0, false),
+            (8, 12, true),
+            (11, 16, false),
+            (73, 16, false),
+        ] {
+            assert_eq!(supports_current_type_schema(edition, major), allowed, "{edition}/{major}");
+        }
+        for edition in [ENGINE_EDITION_AZURE_SQL_DATABASE, ENGINE_EDITION_MANAGED_INSTANCE] {
+            assert!(EngineEdition::from_native(edition).unwrap().supports_current_type_schema(None));
+        }
+    }
+
+    #[test]
     fn missing_engine_edition_cannot_create_a_platform_or_enable_catalog_reads() {
         let row = NativeRow::of(&[
             ("engine_edition", Val::Null),
