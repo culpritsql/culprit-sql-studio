@@ -3,7 +3,7 @@
 
 use super::{Context, QueryProof, TriggerEvent, admitted_plan};
 use crate::indexes::insert::{Conflict, Insert};
-use crate::refine::TableCatalogIndex;
+use crate::table_catalog::TableCatalogIndex;
 use culprit_model::{catalog::TableStat, workload::QueryStat};
 use culprit_plans::insights::PlanInput;
 
