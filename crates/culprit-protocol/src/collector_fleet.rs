@@ -8,8 +8,8 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use crate::{
-    CollectionBudget, CollectionStop, CollectionSubject, CollectionTarget, FleetHealthInventory, FleetHealthSchedule,
-    MAX_CURSOR_BYTES, MAX_HISTORY_WINDOW_SECONDS, SourcePartition,
+    CollectionBudget, CollectionStop, CollectionSubject, FleetHealthInventory, FleetHealthSchedule, MAX_CURSOR_BYTES,
+    MAX_HISTORY_WINDOW_SECONDS, SourcePartition,
 };
 
 pub const MIN_ACTIVITY_POLL_SECONDS: u32 = 60;
@@ -53,7 +53,7 @@ impl Default for MonitoringPolicy {
     }
 }
 impl MonitoringPolicy {
-    pub fn validate<D: Eq, S: FleetSubject>(&self, inventory: &FleetInventory<D, S>, shard: &str) -> Result<()> {
+    pub fn validate<D: Eq>(&self, inventory: &FleetInventory<D>, shard: &str) -> Result<()> {
         match self {
             Self::Explicit => inventory.validate(shard),
             Self::Standard { budget } => {
@@ -142,7 +142,7 @@ impl IntervalDiscoveryPage {
                     && end <= observed
                     && ordered
             })
-            && serde_json::to_vec(self).is_ok_and(|bytes| bytes.len() <= request.budget.page_bytes as usize)
+            && culprit_model::serialization::json_size(self, request.budget.page_bytes as usize).is_ok()
     }
 }
 
@@ -155,18 +155,18 @@ pub const MAX_HISTORY_LOOKBACK_SECONDS: u32 = MAX_INTERVAL_DISCOVERY_SECONDS;
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[serde(deny_unknown_fields)]
 #[ts(rename = "FleetInventoryFields", export_to = "protocol/")]
-pub struct FleetInventory<D, S> {
-    pub targets: Vec<FleetTarget<D, S>>,
+pub struct FleetInventory<D> {
+    pub targets: Vec<FleetTarget<D>>,
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[serde(deny_unknown_fields)]
 #[ts(rename = "FleetTargetFields", export_to = "protocol/")]
-pub struct FleetTarget<D, S> {
+pub struct FleetTarget<D> {
     /// Stable logical assignment, separate from its connection route and native resource identity.
     pub id: String,
     pub connection: String,
-    pub subject: S,
+    pub subject: CollectionSubject,
     pub shard: String,
     /// Configured physical-resource group. All members must belong to the same static shard.
     /// This is an admission policy, never evidence that a native measurement has this scope.
@@ -227,39 +227,6 @@ impl<D: Copy> ScheduledCollection<D> {
     }
 }
 
-/// Assignment metadata needs only a route kind and its stable key.
-pub trait FleetSubject {
-    fn validate(&self) -> Result<()>;
-    fn is_configured_connection(&self) -> bool;
-    fn is_shared(&self) -> bool;
-    fn assignment_key(&self, connection: &str) -> Result<String>;
-}
-
-impl FleetSubject for CollectionSubject {
-    fn validate(&self) -> Result<()> {
-        CollectionSubject::validate(self)
-    }
-
-    fn is_configured_connection(&self) -> bool {
-        matches!(self, Self::ConfiguredConnection { .. })
-    }
-
-    fn is_shared(&self) -> bool {
-        matches!(self, Self::Shared { .. })
-    }
-
-    fn assignment_key(&self, connection: &str) -> Result<String> {
-        self.validate()?;
-        match self {
-            Self::Database => serde_json::to_vec(&("database-route", connection))
-                .map(|wire| culprit_model::plan::digest(&wire))
-                .map_err(|_| culprit_model::locate_error!(CollectionStop::InvalidPage.error())),
-            Self::Shared { resource } => CollectionTarget::Shared(resource.clone()).telemetry_id(),
-            Self::ConfiguredConnection { connection } => Ok(connection.id.as_str().to_owned()),
-        }
-    }
-}
-
 #[derive(PartialEq, Eq)]
 enum ScheduleKind<'a, D> {
     QueryHistory,
@@ -281,7 +248,7 @@ impl<D> ScheduledCollection<D> {
     }
 }
 
-impl<D: Eq, S: FleetSubject> FleetInventory<D, S> {
+impl<D: Eq> FleetInventory<D> {
     pub fn validate(&self, shard: &str) -> Result<()> {
         self.validate_assignments(shard)?;
         if self.targets.iter().any(|target| target.schedules.is_empty()) {
@@ -302,8 +269,8 @@ impl<D: Eq, S: FleetSubject> FleetInventory<D, S> {
         }
         let mut selected = false;
         for target in &self.targets {
-            target.subject.validate()?;
-            if target.subject.is_configured_connection() {
+            let owner = target.subject.assignment_key(&target.connection)?;
+            if matches!(target.subject, CollectionSubject::ConfiguredConnection { .. }) {
                 return Err(invalid_inventory());
             }
             let assignment = (&target.shard, &target.admission_group);
@@ -312,7 +279,7 @@ impl<D: Eq, S: FleetSubject> FleetInventory<D, S> {
                 || !identifier(&target.shard)
                 || !identifier(&target.admission_group)
                 || !targets.insert(&target.id)
-                || !owners.insert(target.subject.assignment_key(&target.connection)?)
+                || !owners.insert(owner)
                 || target.schedules.len() > MAX_TARGET_SCHEDULES
                 || groups.insert(&target.admission_group, &target.shard).is_some_and(|owner| owner != &target.shard)
                 || routes.insert(&target.connection, assignment).is_some_and(|owner| owner != assignment)
@@ -329,7 +296,9 @@ impl<D: Eq, S: FleetSubject> FleetInventory<D, S> {
                     return Err(invalid_inventory());
                 }
                 // Native interval discovery is explicitly a database API. Shared histories require their own route.
-                if collection == ScheduleKind::QueryHistory && target.subject.is_shared() {
+                if collection == ScheduleKind::QueryHistory
+                    && matches!(target.subject, CollectionSubject::Shared { .. })
+                {
                     return Err(invalid_inventory());
                 }
                 collections.push(collection);
@@ -382,7 +351,7 @@ fn invalid_inventory() -> Error {
     Error::invalid(t!("fleet.invalid_inventory"))
 }
 
-impl<D: Eq, S: FleetSubject> FleetHealthInventory for FleetInventory<D, S> {
+impl<D: Eq> FleetHealthInventory for FleetInventory<D> {
     fn visit_health_schedules(
         &self,
         shard: &str,

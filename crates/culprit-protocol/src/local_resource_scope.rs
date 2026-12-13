@@ -41,9 +41,7 @@ impl LocalResourceReadScope {
             return Err(culprit_model::locate_error!(crate::invalid_page()));
         }
         let tag = crate::database_resource_id(&self.target)?;
-        serde_json::to_vec(&("local-resource-read-scope-v1", tag, &self.partition, self.database_writable))
-            .map(|wire| culprit_model::plan::digest(&wire))
-            .map_err(|_| culprit_model::locate_error!(crate::invalid_page()))
+        crate::capture_digest(&("local-resource-read-scope-v1", tag, &self.partition, self.database_writable))
     }
     pub fn matches_context(&self, context: &NativeReadContext) -> bool {
         self.matches_original_context(context) && context.database_writable == Some(self.database_writable)
@@ -89,9 +87,7 @@ impl NativeSourceReadScope {
             return Err(culprit_model::locate_error!(crate::invalid_page()));
         }
         let target = crate::database_resource_id(&self.target)?;
-        serde_json::to_vec(&("native-source-read-scope-v1", target, &self.partition, self.database_writable))
-            .map(|wire| culprit_model::plan::digest(&wire))
-            .map_err(|_| culprit_model::locate_error!(crate::invalid_page()))
+        crate::capture_digest(&("native-source-read-scope-v1", target, &self.partition, self.database_writable))
     }
     pub fn matches_context(&self, context: &NativeReadContext) -> bool {
         Self::from_context(context).is_ok_and(|actual| {

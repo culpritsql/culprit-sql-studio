@@ -1,7 +1,6 @@
 //! Native execution cost has a resource scope; a shared snapshot never invents an activity population.
 use super::{
-    CollectionDescription, CollectionTarget, Deserialize, Result, Serialize, SourceReadExecutionScope, TS, hash,
-    invalid,
+    CollectionDescription, CollectionTarget, Deserialize, Result, Serialize, SourceReadExecutionScope, TS, invalid,
 };
 use crate::telemetry::valid_key;
 use crate::telemetry::{DiagnosticScope, RecordedExecutionFocus, SnapshotDataset, SourceObservation};
@@ -64,7 +63,7 @@ impl RecipeCostScope {
         if !self.is_valid() {
             return Err(culprit_model::locate_error!(invalid()));
         }
-        hash(&("recipe-cost-scope-v1", self))
+        culprit_protocol::capture_digest(&("recipe-cost-scope-v1", self))
     }
 
     pub fn target(&self) -> CollectionTarget {

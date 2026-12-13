@@ -1,5 +1,7 @@
-//! Size retained projections without allocating another copy of their encoded content.
+//! Count and fingerprint compact JSON without keeping a second copy of native data.
+use crate::Digest;
 use serde::Serialize;
+use sha2::{Digest as _, Sha256};
 use std::io::{self, Write};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -38,9 +40,45 @@ pub fn json_size(value: &impl Serialize, limit: usize) -> Result<usize, JsonSize
     Ok(writer.count)
 }
 
+/// Serialization errors may contain private native data. Only the failure crosses this boundary.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct JsonEncodingError;
+
+#[derive(Default)]
+struct HashWriter(Sha256);
+
+impl Write for HashWriter {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.0.update(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+impl Digest {
+    /// Hash the exact compact JSON representation, without a line terminator.
+    pub fn json(value: &(impl Serialize + ?Sized)) -> Result<Self, JsonEncodingError> {
+        let mut writer = HashWriter::default();
+        serde_json::to_writer(&mut writer, value).map_err(|_| JsonEncodingError)?;
+        Ok(Self::from_sha256(writer.0.finalize()))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn streamed_fingerprints_preserve_the_exact_json_representation_and_numeric_sign() {
+        let fields = ["é", "line\n\"\\", "日本語", &"x".repeat(8193)];
+        let value = (&fields, 9_007_199_254_740_993_u64, -0.0, Some(false), Option::<()>::None);
+        assert_eq!(Digest::json(&value).unwrap(), Digest::sha256(&serde_json::to_vec(&value).unwrap()));
+        assert_ne!(Digest::json(&-0.0).unwrap(), Digest::json(&0.0).unwrap());
+        assert_eq!(Digest::sha256(b"abc").as_str(), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+    }
 
     #[test]
     fn encoded_bytes_include_utf8_escaping_and_collection_delimiters() {
@@ -78,6 +116,7 @@ mod tests {
                 Err(serde::ser::Error::custom("private-native-serialization-error-canary"))
             }
         }
+        assert_eq!(Digest::json(&Invalid), Err(JsonEncodingError));
         let error = json_size(&Invalid, 1024).unwrap_err();
         assert_eq!(error, JsonSizeError::Serialization);
         assert!(!format!("{error:?}").contains("canary"));

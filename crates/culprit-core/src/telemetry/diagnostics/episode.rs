@@ -2,7 +2,7 @@
 use super::{
     ActivityCondition, ActivityRequestFocus, ActivityWaitFocus, CollectionTarget, DiagnosticEpisode, DiagnosticFocus,
     DiagnosticRecoveryProof, DiagnosticReport, DiagnosticScope, DiagnosticSignal, ObservationBounds,
-    PageWaitWriterFocus, Result, SourceReadStages, SourceState, digest_value, invalid, valid_digest,
+    PageWaitWriterFocus, Result, SourceReadStages, SourceState, invalid, valid_digest,
 };
 use crate::telemetry::MssqlDiagnosticSignal;
 use crate::telemetry::NativeDiagnosticReport;
@@ -12,7 +12,7 @@ use culprit_protocol::diagnostic_revision::{RevisionEpisode, RevisionEvidence};
 use culprit_protocol::{DiagnosticAnalysisStatus, DiagnosticEvidenceRef, DiagnosticLifecycle};
 
 fn episode_id(scope: &DiagnosticScope, signal: &DiagnosticSignal, evidence: &DiagnosticEvidenceRef) -> Result<String> {
-    digest_value(&("diagnostic-episode-v1", scope.key()?, signal, evidence.key()?))
+    culprit_protocol::capture_digest(&("diagnostic-episode-v1", scope.key()?, signal, evidence.key()?))
 }
 
 impl DiagnosticEpisode {

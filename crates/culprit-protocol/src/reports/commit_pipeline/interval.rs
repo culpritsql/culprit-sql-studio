@@ -59,7 +59,7 @@ impl CommitPipelineInterval {
         collection: &str,
         native_source: &str,
     ) -> culprit_model::Result<String> {
-        crate::custody::digest_value(&(target, collection, native_source))
+        crate::capture_digest(&(target, collection, native_source))
     }
 }
 

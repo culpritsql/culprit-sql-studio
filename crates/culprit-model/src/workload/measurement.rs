@@ -4,7 +4,7 @@ use crate::time::{MeasurementContext, MeasurementPeriod, MeasurementSource, Rese
 use crate::{DatabaseIdentity, MeasurementScope, Period, WorkloadKind};
 
 fn counter_generation(value: &impl serde::Serialize) -> Option<String> {
-    serde_json::to_vec(value).ok().map(|bytes| crate::plan::digest(&bytes))
+    crate::Digest::json(value).ok().map(crate::Digest::into_string)
 }
 
 impl MeasurementContext {

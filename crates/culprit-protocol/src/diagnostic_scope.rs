@@ -1,6 +1,6 @@
 //! Stable identity of an observed diagnostic population, including its exact source authority.
 use crate::{
-    ActivityPopulation, CollectionTarget, DiagnosticScopeKey, SourcePartition, TelemetryRange, custody::digest_value,
+    ActivityPopulation, CollectionTarget, DiagnosticScopeKey, SourcePartition, TelemetryRange, capture_digest,
     invalid_page, valid_key,
 };
 use culprit_model::{Result, time::ObservationBounds};
@@ -72,8 +72,8 @@ impl<Source: DiagnosticSource> DiagnosticScope<Source> {
         let native =
             (self.target.telemetry_id()?, &self.source, &self.native_epoch, &self.population, self.measurement_scope);
         match &self.partition {
-            SourcePartition::Target => digest_value(&native),
-            partition => digest_value(&(partition, native)),
+            SourcePartition::Target => capture_digest(&native),
+            partition => capture_digest(&(partition, native)),
         }
     }
     pub fn same_member(&self, other: &Self) -> bool {

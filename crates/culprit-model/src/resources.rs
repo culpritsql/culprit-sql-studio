@@ -789,7 +789,7 @@ pub struct FileReference {
 impl file_identity::ProjectedFile {
     /// Match the canonical wire identity of a fully projected file, excluding measured counters.
     fn key(self) -> Option<String> {
-        serde_json::to_vec(&self).ok().map(|bytes| crate::plan::digest(&bytes))
+        crate::Digest::json(&self).ok().map(crate::Digest::into_string)
     }
 }
 

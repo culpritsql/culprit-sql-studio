@@ -2,7 +2,7 @@ use super::{
     ActivityRequestFocus, CollectionDescription, CollectionTarget, DiagnosticEvidenceRef, ExportedRecord,
     MssqlPrerequisite, NativeReadContext, SourcePartition, SourceReadExecutionScope, SourceReadFocus,
     SourceReadPrerequisite, SourceReadQuestion, SourceReadStage, SourceReadStageState, SourceReadStages,
-    TelemetryRecord, digest,
+    TelemetryRecord,
 };
 use crate::telemetry::DiagnosticFocusPlan;
 use crate::telemetry::MssqlDiagnosticSignal;
@@ -16,6 +16,7 @@ use crate::telemetry::{
     RecipeDescriptor, RecipeSelector, SnapshotCaptureHeader, SnapshotDataset, SourceCompletion, SourceObservation,
     SourceProfileAdmission, StateSnapshotDescription, TelemetryCollection,
 };
+use culprit_model::plan::digest;
 use culprit_model::{CaptureIdentity, CaptureRevision, NativeIdentity, SourceContinuity, StateSourceCoverage};
 use culprit_model::{MeasurementScope, identity::DatabaseIdentity};
 use culprit_model::{

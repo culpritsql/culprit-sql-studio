@@ -70,9 +70,7 @@ impl CollectionSubject {
     pub fn assignment_key(&self, connection: &str) -> Result<String> {
         self.validate()?;
         match self {
-            Self::Database => serde_json::to_vec(&("database-route", connection))
-                .map(|bytes| culprit_model::plan::digest(&bytes))
-                .map_err(|_| culprit_model::locate_error!(invalid_page())),
+            Self::Database => crate::capture_digest(&("database-route", connection)),
             Self::Shared { resource } => resource.telemetry_id(),
             Self::ConfiguredConnection { connection } => Ok(connection.id.as_str().to_owned()),
         }
@@ -128,9 +126,7 @@ impl CollectionTarget {
 
     /// The canonical target key used in immutable records and checkpoint indexes.
     pub fn scoped_id(&self, domain: &str, source: &str, identity: &impl Serialize) -> Result<String> {
-        let bytes = serde_json::to_vec(&(domain, self.telemetry_id()?, source, identity))
-            .map_err(|_| culprit_model::locate_error!(invalid_page()))?;
-        Ok(culprit_model::plan::digest(&bytes))
+        crate::capture_digest(&(domain, self.telemetry_id()?, source, identity))
     }
 
     pub fn telemetry_id(&self) -> Result<String> {
@@ -371,7 +367,7 @@ impl NativeReadContext {
         if !self.has_qualified_local_owner() || !actor.is_valid() || actor.request.is_none() || !statement.is_valid() {
             return None;
         }
-        serde_json::to_vec(&(
+        culprit_model::Digest::json(&(
             self.target.telemetry_id().ok()?,
             &self.partition,
             self.database_writable,
@@ -379,7 +375,7 @@ impl NativeReadContext {
             statement,
         ))
         .ok()
-        .map(|bytes| culprit_model::plan::digest(&bytes))
+        .map(culprit_model::Digest::into_string)
     }
 }
 
@@ -451,9 +447,9 @@ pub fn scoped_id(domain: &str, database: &DatabaseIdentity, source: &str, identi
             Some(incarnation) => DatabaseScope::Native { engine: database.engine.clone(), incarnation },
             None => DatabaseScope::Endpoint(database),
         };
-    let bytes = serde_json::to_vec(&(domain, database, source, identity))
-        .map_err(|_| Error::internal(t!("collection.invalid_source")))?;
-    Ok(culprit_model::plan::digest(&bytes))
+    culprit_model::Digest::json(&(domain, database, source, identity))
+        .map(culprit_model::Digest::into_string)
+        .map_err(|_| Error::internal(t!("collection.invalid_source")))
 }
 
 #[cfg(test)]

@@ -4,7 +4,6 @@ use super::RuntimeDistribution;
 use crate::{
     MeasurementScope, NativeIdentity, ResetMarker, Result, UtcInstant,
     error_detail::CollectionStop,
-    plan::digest,
     time::{canonical_time, valid_reset},
 };
 use serde::{Deserialize, Serialize};
@@ -29,14 +28,14 @@ impl StatementRuntimeDistribution {
         if !self.is_valid() {
             return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
         }
-        serde_json::to_vec(&(
+        crate::Digest::json(&(
             &self.identity,
             self.scope,
             canonical_time(&self.observed_at)?,
             &self.distribution.source,
             self.distribution.origin,
         ))
-        .map(|bytes| digest(&bytes))
+        .map(crate::Digest::into_string)
         .map_err(|_| crate::locate_error!(CollectionStop::InvalidPage.error()))
     }
 
