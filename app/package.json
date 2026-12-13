@@ -9,7 +9,8 @@
     "build": "tsc --noEmit && vite build",
     "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.test.json && tsc --noEmit -p tsconfig.e2e.json",
     "test": "bun test src",
-    "e2e": "playwright test",
+    "test:wasm": "tsc --noEmit -p tsconfig.wasm.json && bun test wasm-test",
+    "e2e": "bun run test:wasm && playwright test",
     "lint": "biome lint",
     "check": "bun run typecheck && bun run test && bun run lint",
     "tauri": "tauri"
