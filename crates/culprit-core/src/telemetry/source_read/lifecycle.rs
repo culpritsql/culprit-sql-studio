@@ -200,17 +200,22 @@ impl DiagnosticEpisode {
         self.transition_source_read(focus, SourceReadStageState::Captured { capture: capture.clone() })
     }
     /// Only an already qualified resolved episode can retire unadmitted questions requiring a live participant.
-    pub(in crate::telemetry) fn recover_source_read_stages(&self) -> Result<Self> {
-        if !self.is_valid() || self.lifecycle != DiagnosticLifecycle::Resolved || self.recovery.is_none() {
+    pub(in crate::telemetry) fn into_recovered_source_reads(mut self) -> Result<Self> {
+        if self.lifecycle != DiagnosticLifecycle::Resolved || self.recovery.is_none() || !self.is_valid() {
             return Err(culprit_model::locate_error!(invalid()));
         }
-        let mut next = self.clone();
-        next.source_reads.recover_pending(self.lifecycle)?;
-        if !next.is_valid() {
+        self.source_reads.recover_pending(self.lifecycle)?;
+        if !self.is_valid() {
             return Err(culprit_model::locate_error!(invalid()));
         }
-        Ok(next)
+        Ok(self)
     }
+
+    #[cfg(test)]
+    pub(super) fn recover_source_read_stages(&self) -> Result<Self> {
+        self.clone().into_recovered_source_reads()
+    }
+
     pub fn source_read_capture(&self, question: SourceReadQuestion) -> Option<&DiagnosticCaptureRef> {
         self.source_reads.get(question).and_then(SourceReadStage::result)
     }
