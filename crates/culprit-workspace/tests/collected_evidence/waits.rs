@@ -12,6 +12,7 @@ use culprit_model::{
     },
     waits::WaitClass,
 };
+use culprit_protocol::query_definitions::{NativeDefinitionIdentity, PlanDefinition};
 use culprit_protocol::{
     CollectionTarget, TelemetryStream,
     wait_semantics::{NativeWaitMeaning, QueryWaitSemantics, WaitCaptureCoverage, WaitCaptureState, WaitDisposition},

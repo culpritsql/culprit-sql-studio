@@ -67,6 +67,32 @@ impl NativeStatementText {
 }
 
 impl StatementDefinition {
+    /// Bind family-owned text and provenance to this exact captured namespace.
+    pub fn bind(
+        self,
+        identity: culprit_model::NativeQueryIdentity,
+        source: &impl culprit_protocol::query_definitions::DefinitionSource,
+        max_sql_bytes: usize,
+        grammar: &GrammarProfile,
+    ) -> Result<culprit_protocol::query_definitions::QueryDefinition> {
+        use culprit_protocol::query_definitions::{NativeDefinitionIdentity, QueryDefinition};
+
+        let source_text_bytes = self.text_bytes.map(String::from);
+        let text = self.bounded_text(max_sql_bytes)?;
+        let (origin, monitoring_template_id) = text.origin(grammar);
+        Ok(QueryDefinition {
+            id: identity.definition_id(source)?,
+            identity,
+            origin,
+            monitoring_template_id,
+            variant_family: None,
+            context: Default::default(),
+            context_available: false,
+            source_text_bytes,
+            sql: text.payload(grammar),
+        })
+    }
+
     pub fn bounded_text(self, limit: usize) -> Result<NativeStatementText> {
         match self.text.as_deref() {
             Some("<insufficient privilege>") => Ok(NativeStatementText::Unavailable(PayloadUnavailable::Restricted)),

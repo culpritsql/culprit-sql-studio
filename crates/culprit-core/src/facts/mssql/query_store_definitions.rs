@@ -11,6 +11,7 @@ use culprit_mssql::query_store::{
     definitions::{ReferencedPlan, StoredDefinition},
     history::{HistoryPage, HistoryRow},
 };
+use culprit_protocol::query_definitions::{NativeDefinitionIdentity, PlanDefinition, QueryDefinition};
 
 pub(super) fn bind_query_store_page(page: HistoryPage, source: &CollectionDescription) -> Result<CollectionRead> {
     let (records, next_cursor) = match page {

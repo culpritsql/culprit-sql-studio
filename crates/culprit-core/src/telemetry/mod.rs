@@ -128,7 +128,6 @@ pub use mysql::{
     galera_point_fits_source, group_point_fits_source, group_replication_context, group_replication_header_is_valid,
 };
 mod native_failures;
-mod native_identity;
 mod native_range;
 pub use native_range::NativeRange;
 mod native_read_context;
@@ -220,6 +219,7 @@ use culprit_mssql::resources::pool::settings::MSSQL_POOL_SETTINGS_SOURCE;
 use culprit_protocol::DeadlockEvent;
 use culprit_protocol::QueryHistoryDescription;
 use culprit_protocol::SourcePartition;
+use culprit_protocol::query_definitions::{PlanDefinition, QueryDefinition};
 use culprit_protocol::wait_semantics::WaitCounterObservation;
 use culprit_protocol::{CollectionSubject, CollectionTarget};
 pub(crate) use current_request_work::request_work_fits_source;
@@ -229,7 +229,7 @@ pub use current_request_work::{
     postgres_copy_fits_source,
 };
 pub(crate) use definitions::plan_for_profile;
-pub use definitions::{NativePlanIdentityExt, NativeQueryIdentityExt, PlanDefinition, QueryDefinition, plan_in};
+pub use definitions::plan_in;
 pub use diagnostic_focus::{
     DiagnosticCompilerRow, DiagnosticCurrentRequestWorkRow, DiagnosticFocusRow, DiagnosticFocusUpdate,
     DiagnosticMemoryRow, DiagnosticPageTaskHolderRow, DiagnosticPageWriterRow, FocusedAnalysis, FocusedAnalysisInput,
@@ -283,7 +283,6 @@ pub(crate) use maintenance_progress::{
     maintenance_fits_source, maintenance_matches_waiter, postgres_maintenance_matches, yugabyte_maintenance_matches,
 };
 pub use monitoring::SourceProfileAdmission;
-pub use native_identity::StatementReferencesExt;
 pub use observation::{
     ActivityCaptureHeader, CollectionDescription, CollectionSelection, DiagnosticCaptureDescription,
     FocusedSnapshotHeader, PagedCaptureHeader, SnapshotCaptureHeader, SnapshotSelectionFocus, SourceObservation,

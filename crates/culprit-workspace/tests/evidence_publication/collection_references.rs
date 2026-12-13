@@ -4,6 +4,7 @@ use culprit_model::{
     runtime_measurement::{NativeDefinitionReference, NativeMeasurementKey, StatementReferences},
     workload::StatementOrigin,
 };
+use culprit_protocol::query_definitions::{PlanDefinition, QueryDefinition};
 mod memory;
 
 use culprit_core::telemetry::*;

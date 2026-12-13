@@ -1,8 +1,7 @@
 use super::{
-    CollectionDescription, ExportedRecord, NativePlanIdentityExt, NativeQueryIdentityExt, NativeSettingsContext,
-    NativeSettingsFormat, ObjectDefinitionFact, ObjectDefinitionRecord, PlanDefinition, QueryDefinition,
-    ResourceMeasurement, RuntimeMeasurement, SnapshotCaptureHeader, SnapshotDataset, SourceObservation,
-    StateSnapshotDescription, TelemetryRecord,
+    CollectionDescription, ExportedRecord, NativeSettingsContext, NativeSettingsFormat, ObjectDefinitionFact,
+    ObjectDefinitionRecord, ResourceMeasurement, RuntimeMeasurement, SnapshotCaptureHeader, SnapshotDataset,
+    SourceObservation, StateSnapshotDescription, TelemetryRecord,
 };
 use crate::telemetry::NativeDataset;
 use culprit_model::{
@@ -23,6 +22,7 @@ use culprit_model::{
 use culprit_mssql::catalog::check_constraints::MssqlCheckConstraint;
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::plan::MssqlObjectIdentity;
+use culprit_protocol::query_definitions::{NativeDefinitionIdentity, PlanDefinition, QueryDefinition};
 use culprit_protocol::{
     CollectionTarget, DeadlockEvent, EventHistoryDescription, NativeReadContext, QueryHistoryDescription,
     QueryHistoryPopulationBinding, SampleHistoryDescription, SourcePartition, StatementCounter, StatementCounterSample,

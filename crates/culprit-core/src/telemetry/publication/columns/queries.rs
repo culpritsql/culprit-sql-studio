@@ -1,8 +1,8 @@
 //! Bind the native statement and plan definitions to their analytical fields.
 use super::cell;
-use crate::telemetry::{PlanDefinition, QueryDefinition};
 use culprit_evidence::analytical::schema::{ProjectedRow, definitions};
 use culprit_model::{Result, plan::DefinitionPayload};
+use culprit_protocol::query_definitions::{PlanDefinition, QueryDefinition};
 use serde_json::{Value, json};
 
 struct PayloadStatus {

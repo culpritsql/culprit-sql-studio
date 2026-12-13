@@ -1,7 +1,6 @@
 use super::{CapturedReadRef, CapturedRecordReference, CapturedStreamRows};
 use crate::telemetry::{
-    CapturedPosition, CollectionDescription, ExportedRecord, NativeQueryIdentityExt, RuntimeMeasurement,
-    SourceObservation, TelemetryRecord,
+    CapturedPosition, CollectionDescription, ExportedRecord, RuntimeMeasurement, SourceObservation, TelemetryRecord,
 };
 use culprit_model::error::Result;
 use culprit_model::{
@@ -14,6 +13,7 @@ use culprit_model::{
     },
     time::{SourceContinuity, TelemetryInterval},
 };
+use culprit_protocol::query_definitions::NativeDefinitionIdentity;
 use culprit_protocol::{
     CollectionTarget, DiagnosticEvidenceRef, QueryHistoryDescription, QueryHistoryPopulationBinding, SourcePartition,
     TelemetryStream,

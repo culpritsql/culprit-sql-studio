@@ -2,7 +2,7 @@
 use super::{PreparedPopulation, Result, RetainedAccess, invalid, validation};
 use crate::{
     evidence::NativeProjection,
-    telemetry::{CollectionDescription, PlanDefinition, TelemetryRecord},
+    telemetry::{CollectionDescription, TelemetryRecord},
 };
 use culprit_evidence::original_projection::{
     OriginalProjection,
@@ -14,6 +14,7 @@ use culprit_evidence::original_projection::{
 };
 use culprit_model::{identity::NativeIdentity, locate_error};
 use culprit_mssql::query_store::page_server_reads::{PageServerReadStatistics, PageServerReadSummary};
+use culprit_protocol::query_definitions::PlanDefinition;
 
 pub(super) fn source(source: &CollectionDescription) -> Result<QuerySource<'_>> {
     let history = source.query_history().ok_or_else(|| locate_error!(invalid()))?;

@@ -5,6 +5,7 @@ use crate::telemetry::*;
 use culprit_evidence::original_projection::{OriginalProjection, window::hours};
 use culprit_model::runtime_measurement::StatementReferences;
 use culprit_model::{identity::DatabaseIdentity, locate_error};
+use culprit_protocol::query_definitions::{PlanDefinition, QueryDefinition, StatementReferencesExt};
 use culprit_protocol::{CapturedRange, CollectionTarget};
 use std::collections::BTreeMap;
 

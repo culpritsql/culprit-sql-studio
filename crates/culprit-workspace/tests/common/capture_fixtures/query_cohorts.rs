@@ -1,8 +1,5 @@
 //! Exact-count native populations for shared transport and pure runtime-analysis conformance.
-use super::{
-    CollectionDescription, ExportedRecord, NativePlanIdentityExt, NativeQueryIdentityExt, PlanDefinition,
-    QueryDefinition, RuntimeMeasurement, SourceObservation, TelemetryRecord,
-};
+use super::{CollectionDescription, ExportedRecord, RuntimeMeasurement, SourceObservation, TelemetryRecord};
 use culprit_core::evidence::EvidenceCapture;
 use culprit_model::workload::QueryVariantFamily;
 use culprit_model::{
@@ -14,6 +11,7 @@ use culprit_model::{
     },
     workload::StatementOrigin,
 };
+use culprit_protocol::query_definitions::{NativeDefinitionIdentity, PlanDefinition, QueryDefinition};
 use culprit_protocol::wait_semantics::WaitCaptureState;
 
 pub use crate::fixture_admission::cases::QueryCohortCase;

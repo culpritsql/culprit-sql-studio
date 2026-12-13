@@ -339,7 +339,7 @@ pub(super) fn invalid() -> culprit_model::error::Error {
 pub fn original_query<'a>(
     capture: &'a dyn OriginalProjection<NativeProjection>,
     references: &culprit_model::runtime_measurement::StatementReferences,
-) -> Result<Option<&'a crate::telemetry::QueryDefinition>> {
+) -> Result<Option<&'a culprit_protocol::query_definitions::QueryDefinition>> {
     Ok(validation::Definitions::new(capture)?.join(references)?.query)
 }
 

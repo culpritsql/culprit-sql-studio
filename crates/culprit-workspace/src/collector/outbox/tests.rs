@@ -14,6 +14,7 @@ use culprit_model::{
     workload::StatementOrigin,
 };
 use culprit_portable_roster::engine_ids;
+use culprit_protocol::query_definitions::{NativeDefinitionIdentity, PlanDefinition, QueryDefinition};
 use culprit_protocol::{
     CollectionBudget, DeliveryEntry, FleetCollectionEvent, OutboxCaptureState, OutboxLimits, QuarantineCounts,
     QueryHistoryDescription, QueryHistoryPopulationBinding, RecoveredQuarantine, SourcePartition, SourceShutdown,

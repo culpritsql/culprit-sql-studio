@@ -15,6 +15,7 @@ use culprit_postgres_knowledge::synthesis::statement_counters::{
     Companion, CompanionSelection, CounterPoint, CounterRow, Definition, Definitions, Population, QueryEvidence,
     StatementWindows, project_population,
 };
+use culprit_protocol::query_definitions::NativeDefinitionIdentity;
 use culprit_protocol::{CollectionTarget, DiagnosticEvidenceRef, NativeReadContext, StatementQueryMetrics};
 use std::collections::{BTreeMap, BTreeSet};
 

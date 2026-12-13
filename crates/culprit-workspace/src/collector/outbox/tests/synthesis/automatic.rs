@@ -15,6 +15,7 @@ use culprit_model::{
 use culprit_mysql_knowledge::session_context::MysqlSessionContext;
 use culprit_portable_roster::engine_ids;
 use culprit_protocol::derived_diagnosis::DerivedFindingEvaluations;
+use culprit_protocol::query_definitions::NativeDefinitionIdentity;
 use culprit_protocol::{
     ActivityPopulation, CollectionBudget, CollectionStatus, CollectionSubject, CollectionTarget, DiagnosticCaptureRef,
     IncidentDatabaseSelector, NativeRecordIdentity, OutboxCaptureState, OutboxLimits, SourceShutdown, SourceWorkState,

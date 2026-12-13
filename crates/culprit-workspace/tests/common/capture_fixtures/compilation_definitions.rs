@@ -1,5 +1,5 @@
 //! Independent native compiler and original Query Store definition selections retain their own capture proofs.
-use super::{CollectionDescription, NativeQueryIdentityExt, QueryDefinition, SourceObservation, TelemetryRecord};
+use super::{CollectionDescription, SourceObservation, TelemetryRecord};
 use culprit_model::{
     plan::{DefinitionPayload, PayloadUnavailable, digest},
     time::TelemetryInterval,
@@ -7,6 +7,7 @@ use culprit_model::{
 };
 use culprit_mssql::query_store::compilation::MssqlQueryCompilation;
 use culprit_mssql_portable::reports::compilation::QueryStoreStatementBinding;
+use culprit_protocol::query_definitions::{NativeDefinitionIdentity, QueryDefinition};
 use culprit_protocol::{CollectionTarget, QueryHistoryDescription, QueryHistoryPopulationBinding};
 
 pub struct CompilationDefinitionCase {

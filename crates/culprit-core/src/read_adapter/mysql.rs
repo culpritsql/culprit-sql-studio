@@ -503,9 +503,9 @@ pub fn bind_mysql_digest_counters(row: DigestCounters) -> Result<culprit_protoco
 pub fn bind_mysql_digest_definition(
     row: DigestDefinition,
     source: &CollectionDescription,
-) -> Result<crate::telemetry::QueryDefinition> {
-    use crate::telemetry::{NativeQueryIdentityExt, QueryDefinition};
+) -> Result<culprit_protocol::query_definitions::QueryDefinition> {
     use culprit_model::workload::StatementOrigin;
+    use culprit_protocol::query_definitions::{NativeDefinitionIdentity, QueryDefinition};
 
     Ok(QueryDefinition {
         id: row.identity.definition_id(source)?,

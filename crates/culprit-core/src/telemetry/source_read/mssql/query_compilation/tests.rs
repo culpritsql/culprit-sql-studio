@@ -6,7 +6,6 @@ use crate::telemetry::{
     SourceReadPrerequisite, SourceReadQuestion, SourceReadStage, SourceReadStageState, StateSnapshotDescription,
     observe_diagnostic_original,
 };
-use crate::telemetry::{NativePlanIdentityExt, NativeQueryIdentityExt};
 use culprit_model::error::Result;
 use culprit_model::{
     CaptureIdentity, CaptureRevision, NativeIdentity, NativePlanIdentity, SourceContinuity, StateSourceCoverage,
@@ -25,6 +24,7 @@ use culprit_mssql::source_read::query_compilation::{
 };
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::capture::MssqlQuestion;
+use culprit_protocol::query_definitions::NativeDefinitionIdentity;
 use culprit_protocol::{CollectionTarget, DiagnosticCaptureRef, DiagnosticEvidenceRef, SourcePartition};
 use culprit_protocol::{QueryHistoryDescription, QueryHistoryPopulationBinding, SourceReadHeader};
 

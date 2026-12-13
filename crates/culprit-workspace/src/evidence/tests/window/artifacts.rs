@@ -2,7 +2,6 @@
 
 use super::*;
 use crate::evidence::EvidenceService;
-use culprit_core::telemetry::StatementReferencesExt;
 use culprit_evidence::analytical::evidence::RecoveryPayloadBudget;
 use culprit_model::plan::digest;
 use culprit_model::{
@@ -10,6 +9,7 @@ use culprit_model::{
     error_detail::{CollectionStop, DeliveryProblem},
     plan::DefinitionPayload,
 };
+use culprit_protocol::query_definitions::StatementReferencesExt;
 use culprit_protocol::{
     CollectionTarget, DefinitionContentKind, MAX_WAREHOUSE_ARTIFACT_CHUNK_CHARS, PublishedResourceRequest,
     PublishedResourceWindow, WarehouseArtifactGap, WarehouseArtifactQuery, WarehouseArtifactText,

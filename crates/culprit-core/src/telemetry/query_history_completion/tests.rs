@@ -1,7 +1,5 @@
-use crate::telemetry::NativeQueryIdentityExt;
 use crate::telemetry::{
-    CollectionDescription, ExportedRecord, QueryDefinition, RuntimeMeasurement, SourceCompletion, SourceObservation,
-    TelemetryRecord,
+    CollectionDescription, ExportedRecord, RuntimeMeasurement, SourceCompletion, SourceObservation, TelemetryRecord,
 };
 use culprit_model::error::Result;
 use culprit_model::runtime_measurement::{RuntimeMetricKey, RuntimeMetricUnit};
@@ -16,6 +14,7 @@ use culprit_model::{
 };
 use culprit_protocol::QueryHistoryDescription;
 use culprit_protocol::QueryHistoryPopulationBindingEntry;
+use culprit_protocol::query_definitions::{NativeDefinitionIdentity, QueryDefinition};
 use culprit_protocol::{CollectionTarget, NativeReadContext, SourcePartition};
 use culprit_protocol::{
     NativeSourceReadScope, QueryHistoryPopulationBinding,
