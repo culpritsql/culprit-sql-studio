@@ -83,6 +83,10 @@ fn an_archive_gap_cannot_rewrite_native_membership_counts_or_permission_failure_
     let report = explain(&input, false).unwrap();
     assert_eq!((report.native_rows, report.observed_rows, report.presented_rows), (1, 0, 0));
     assert_eq!(report.sources[0].state, SourceState::Partial);
+    assert_eq!(
+        report.sources[0].reason.as_ref().unwrap().source(),
+        Some(&culprit_model::message!("view.replication.limit.read"))
+    );
     assert!(report.entries.is_empty() && !report.read_complete);
     input.sources[0] = StateSourceCoverage::unavailable(
         "pg_replication_slots".into(),
@@ -91,6 +95,10 @@ fn an_archive_gap_cannot_rewrite_native_membership_counts_or_permission_failure_
     );
     let unavailable = explain(&input, true).unwrap();
     assert_eq!(unavailable.sources[0].state, SourceState::Unavailable);
+    assert_eq!(
+        unavailable.sources[0].reason.as_ref().unwrap().source(),
+        Some(&culprit_model::message!("view.replication.source_error"))
+    );
     assert!(unavailable.entries.is_empty());
 }
 

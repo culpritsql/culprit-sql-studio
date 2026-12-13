@@ -17,6 +17,10 @@ impl DetailCoverage {
         Self { title: title.into(), sources: SectionCoverage::default(), observed_rows: None }
     }
 
+    fn titled(title: &ReportText, saved: Option<&SectionHeader>) -> Self {
+        Self::new(title.matching_localized(saved.map(|header| &header.title)).clone())
+    }
+
     fn from_reports<T>(reports: &[T], title: impl FnOnce(&T) -> &str) -> Self {
         // Empty retained collections carry no original from which to claim a title or a count.
         Self::new(reports.first().map(title).unwrap_or_default())
@@ -29,11 +33,12 @@ impl DetailCoverage {
 
     fn record(
         &mut self,
+        saved: Option<&SectionHeader>,
         source: &str,
         state: impl Into<Option<SourceState>>,
         reason: Option<&ReportText>,
     ) -> Result<()> {
-        self.sources.record(&SourceId::parse(source)?, state.into(), reason.map(ReportText::localized));
+        self.sources.record_report(&SourceId::parse(source)?, state.into(), reason, saved);
         Ok(())
     }
 
@@ -49,7 +54,7 @@ impl DetailCoverage {
 }
 
 impl SharedDetail {
-    pub(super) fn coverage(&self) -> Result<DetailCoverage> {
+    pub(super) fn coverage(&self, saved: Option<&SectionHeader>) -> Result<DetailCoverage> {
         match self {
             Self::SourceAcquisitions(_) => {
                 Ok(DetailCoverage::new(culprit_model::message!("view.source_overhead.title")))
@@ -64,22 +69,27 @@ impl SharedDetail {
             }
             Self::CounterRatios(item) => {
                 let mut coverage = DetailCoverage::new(item.title.as_str());
-                coverage.record(source_id::PERFORMANCE_COUNTERS, item.source_state, item.source_reason.as_ref())?;
+                coverage.record(
+                    saved,
+                    source_id::PERFORMANCE_COUNTERS,
+                    item.source_state,
+                    item.source_reason.as_ref(),
+                )?;
                 Ok(coverage)
             }
             Self::StatementWork(item) => {
                 let mut coverage = DetailCoverage::new(item.title.as_str());
-                coverage.record(&item.source, item.source_state, item.source_reason.as_ref())?;
+                coverage.record(saved, &item.source, item.source_state, item.source_reason.as_ref())?;
                 Ok(coverage)
             }
             Self::NativeFailures(item) => {
                 let mut coverage = DetailCoverage::new(item.title.as_str());
-                coverage.record(source_id::NATIVE_FAILURES, item.source_state, item.source_reason.as_ref())?;
+                coverage.record(saved, source_id::NATIVE_FAILURES, item.source_state, item.source_reason.as_ref())?;
                 Ok(coverage)
             }
             Self::MaintenanceProgress(item) => {
                 let mut coverage = DetailCoverage::new(item.title.as_str()).measured(item.observed_rows);
-                coverage.record(&item.source, item.source_state, item.source_reason.as_ref())?;
+                coverage.record(saved, &item.source, item.source_state, item.source_reason.as_ref())?;
                 Ok(coverage)
             }
             Self::Replication(item) => {
@@ -95,6 +105,7 @@ impl SharedDetail {
             Self::ConfiguredLogRates(item) => {
                 let mut coverage = DetailCoverage::new(item.title.as_str()).measured(item.observed_rows);
                 coverage.record(
+                    saved,
                     culprit_mssql::resources::log_rates::CONFIGURED_LOG_RATES_SOURCE,
                     item.source_state,
                     item.source_reason.as_ref(),
@@ -107,7 +118,7 @@ impl SharedDetail {
                 Ok(coverage)
             }
             Self::JobHistory(item) => {
-                let mut coverage = DetailCoverage::new(item.title.as_str()).measured(item.observed_rows);
+                let mut coverage = DetailCoverage::titled(&item.title, saved).measured(item.observed_rows);
                 coverage.outcomes(&item.sources);
                 Ok(coverage)
             }
@@ -116,7 +127,7 @@ impl SharedDetail {
 }
 
 impl NativeDetail {
-    pub(super) fn coverage(&self) -> Result<DetailCoverage> {
+    pub(super) fn coverage(&self, saved: Option<&SectionHeader>) -> Result<DetailCoverage> {
         match self {
             Self::IndexConfiguration(items) => {
                 let mut coverage = DetailCoverage::from_reports(items, |item| &item.title);
@@ -126,7 +137,7 @@ impl NativeDetail {
                         Some(telemetry::SnapshotDataset::Indexes) => culprit_model::coverage::sources::INDEXES,
                         _ => continue,
                     };
-                    coverage.record(source, item.source_state, item.source_reason.as_ref())?;
+                    coverage.record(saved, source, item.source_state, item.source_reason.as_ref())?;
                 }
                 Ok(coverage)
             }
@@ -142,10 +153,11 @@ impl NativeDetail {
                 for item in items {
                     if let Some(nodes) = &item.numa_nodes {
                         for population in &nodes.populations {
-                            coverage.record(&population.native_source.source, population.source_state, None)?;
+                            coverage.record(saved, &population.native_source.source, population.source_state, None)?;
                         }
                     } else {
                         coverage.record(
+                            saved,
                             culprit_mssql::resources::numa_nodes::MSSQL_NUMA_NODES_SOURCE,
                             item.source_state,
                             None,
@@ -156,17 +168,18 @@ impl NativeDetail {
             }
             Self::RuntimeFragments(item) => {
                 let mut coverage = DetailCoverage::new(item.title.as_str()).measured(item.observed_rows);
-                coverage.record(&item.source, item.source_state, item.source_reason.as_ref())?;
+                coverage.record(saved, &item.source, item.source_state, item.source_reason.as_ref())?;
                 Ok(coverage)
             }
             Self::QueryWaitFragments(item) => {
                 let mut coverage = DetailCoverage::new(item.title.as_str()).measured(item.observed_rows);
-                coverage.record(&item.source, item.source_state, item.source_reason.as_ref())?;
+                coverage.record(saved, &item.source, item.source_state, item.source_reason.as_ref())?;
                 Ok(coverage)
             }
             Self::TableFullText(item) => {
                 let mut coverage = DetailCoverage::new(item.title.as_str()).measured(item.observed_rows);
                 coverage.record(
+                    saved,
                     culprit_model::coverage::sources::TABLES,
                     item.source_state,
                     item.source_reason.as_ref(),
@@ -176,6 +189,7 @@ impl NativeDetail {
             Self::TableTemporal(item) => {
                 let mut coverage = DetailCoverage::new(item.title.as_str()).measured(item.observed_rows);
                 coverage.record(
+                    saved,
                     culprit_model::coverage::sources::TABLES,
                     item.source_state,
                     item.source_reason.as_ref(),
@@ -185,6 +199,7 @@ impl NativeDetail {
             Self::InstanceResources(item) => {
                 let mut coverage = DetailCoverage::new(item.title.as_str());
                 coverage.record(
+                    saved,
                     item.native_source
                         .as_ref()
                         .map_or(culprit_mssql::resources::instance::INSTANCE_RESOURCES_SOURCE, |source| {
@@ -204,6 +219,7 @@ impl NativeDetail {
                 let mut coverage = DetailCoverage::from_reports(items, |item| &item.title);
                 for item in items {
                     coverage.record(
+                        saved,
                         item.native_source
                             .as_ref()
                             .map_or(source_id::PERFORMANCE_COUNTERS, |source| source.source.as_str()),
@@ -216,6 +232,7 @@ impl NativeDetail {
             Self::MemoryClerks(item) => {
                 let mut coverage = DetailCoverage::new(item.title.as_str()).measured(item.observed_rows);
                 coverage.record(
+                    saved,
                     item.native_source.as_ref().map_or(source_id::MEMORY_CLERKS, |source| source.source.as_str()),
                     item.source_state,
                     item.source_reason.as_ref(),
@@ -224,7 +241,7 @@ impl NativeDetail {
             }
             Self::TempdbMetadataMemory(item) => {
                 let mut coverage = DetailCoverage::new(item.title.as_str()).measured(item.observed_rows);
-                coverage.record(&item.native_source.source, item.source_state, None)?;
+                coverage.record(saved, &item.native_source.source, item.source_state, None)?;
                 Ok(coverage)
             }
             Self::TableMemory(items) => {
@@ -258,6 +275,7 @@ impl NativeDetail {
             Self::DatabaseProperties(item) => {
                 let mut coverage = DetailCoverage::new(item.title.as_str());
                 coverage.record(
+                    saved,
                     item.native_source
                         .as_ref()
                         .map_or(culprit_mssql::catalog::database_properties::DATABASE_PROPERTIES_SOURCE, |source| {
@@ -271,6 +289,7 @@ impl NativeDetail {
             Self::PoolSettings(item) => {
                 let mut coverage = DetailCoverage::new(item.title.as_str()).measured(item.observed_rows);
                 coverage.record(
+                    saved,
                     item.native_source
                         .as_ref()
                         .map_or(culprit_mssql::resources::pool::settings::MSSQL_POOL_SETTINGS_SOURCE, |source| {
@@ -284,6 +303,7 @@ impl NativeDetail {
             Self::ManagedInstanceResources(item) => {
                 let mut coverage = DetailCoverage::new(item.title.as_str()).measured(item.observed_rows);
                 coverage.record(
+                    saved,
                     item.native_source
                         .as_ref()
                         .map_or(telemetry::MSSQL_MANAGED_INSTANCE_RESOURCES_SOURCE, |source| source.source.as_str()),
@@ -299,54 +319,59 @@ impl NativeDetail {
             }
             Self::PageServerReads(item) => {
                 let mut coverage = DetailCoverage::new(item.title.as_str()).measured(item.observed_rows);
-                coverage.record(&item.source, item.source_state, item.source_reason.as_ref())?;
+                coverage.record(saved, &item.source, item.source_state, item.source_reason.as_ref())?;
                 Ok(coverage)
             }
             Self::MemoryFailures(item) => {
                 let mut coverage = DetailCoverage::new(item.title.as_str());
-                coverage.record(source_id::MEMORY_FAILURES, item.source_state, item.source_reason.as_ref())?;
+                coverage.record(saved, source_id::MEMORY_FAILURES, item.source_state, item.source_reason.as_ref())?;
                 Ok(coverage)
             }
             Self::RequestMemory(item) => {
                 let mut coverage = DetailCoverage::new(item.title.as_str());
-                coverage.record(source_id::CURRENT_REQUEST_MEMORY, item.source_state, item.source_reason.as_ref())?;
+                coverage.record(
+                    saved,
+                    source_id::CURRENT_REQUEST_MEMORY,
+                    item.source_state,
+                    item.source_reason.as_ref(),
+                )?;
                 Ok(coverage)
             }
             Self::SessionMemory(item) => {
                 let mut coverage = DetailCoverage::new(item.title.as_str());
-                coverage.record(source_id::SESSION_MEMORY, item.source_state, item.source_reason.as_ref())?;
+                coverage.record(saved, source_id::SESSION_MEMORY, item.source_state, item.source_reason.as_ref())?;
                 Ok(coverage)
             }
             Self::PageWaits(item) => {
                 let mut coverage = DetailCoverage::new(item.title.as_str());
-                coverage.record(source_id::PAGE_WAIT_TARGETS, item.source_state, item.source_reason.as_ref())?;
+                coverage.record(saved, source_id::PAGE_WAIT_TARGETS, item.source_state, item.source_reason.as_ref())?;
                 Ok(coverage)
             }
             Self::TaskSpace(item) => {
-                let mut coverage = DetailCoverage::new(item.title.as_str());
-                coverage.record(source_id::TASK_SPACE, item.source_state, item.source_reason.as_ref())?;
+                let mut coverage = DetailCoverage::titled(&item.title, saved);
+                coverage.record(saved, source_id::TASK_SPACE, item.source_state, item.source_reason.as_ref())?;
                 Ok(coverage)
             }
             Self::QueryCompilation(item) => {
                 let mut coverage = DetailCoverage::new(item.title.as_str());
-                coverage.record(source_id::QUERY_COMPILATION, item.source_state, item.source_reason.as_ref())?;
+                coverage.record(saved, source_id::QUERY_COMPILATION, item.source_state, item.source_reason.as_ref())?;
                 Ok(coverage)
             }
             Self::CompilerAdmission(item) => {
                 let mut coverage = DetailCoverage::new(item.title.as_str());
-                coverage.record(source_id::COMPILATION_QUEUE, item.source_state, item.source_reason.as_ref())?;
+                coverage.record(saved, source_id::COMPILATION_QUEUE, item.source_state, item.source_reason.as_ref())?;
                 Ok(coverage)
             }
             Self::HyperscaleLogComponents(item) => {
                 let mut coverage = DetailCoverage::new(item.title.as_str()).measured(item.observed_rows);
-                coverage.record(&item.native_source.source, item.source_state, item.source_reason.as_ref())?;
+                coverage.record(saved, &item.native_source.source, item.source_state, item.source_reason.as_ref())?;
                 Ok(coverage)
             }
             Self::Cdc(items) => {
                 let mut coverage = DetailCoverage::from_reports(items, |item| &item.title);
                 for item in items {
                     for source in &item.sources {
-                        coverage.record(&source.source, source.state, None)?;
+                        coverage.record(saved, &source.source, source.state, None)?;
                     }
                 }
                 Ok(coverage)
@@ -355,7 +380,7 @@ impl NativeDetail {
                 let mut coverage = DetailCoverage::from_reports(items, |item| &item.title);
                 for item in items {
                     for source in &item.sources {
-                        coverage.record(&source.source, source.state, None)?;
+                        coverage.record(saved, &source.source, source.state, None)?;
                     }
                 }
                 Ok(coverage)
