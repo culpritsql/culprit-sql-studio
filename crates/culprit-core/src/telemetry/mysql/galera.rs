@@ -10,8 +10,7 @@ use culprit_mysql_knowledge::galera::MariadbGaleraPoint;
 
 pub fn galera_point_fits_source(point: &MariadbGaleraPoint, source: &CollectionDescription) -> bool {
     let Some(original) = source.replication_original() else { return false };
-    let ReplicationCaptureScope::Galera(metadata, coverage) = original.scope else { return false };
-    point.matches_capture(&original.context, metadata, coverage)
+    original.scope.accepts_galera_point(&original.context, point)
 }
 
 pub fn galera_header_is_valid(snapshot: &StateSnapshotDescription) -> bool {

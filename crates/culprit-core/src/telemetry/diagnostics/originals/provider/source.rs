@@ -67,7 +67,7 @@ impl ProviderIncidentSource {
                 culprit_mysql_knowledge::replication_trends::ReplicationCaptureScope::Galera(..) => {
                     &[Self::Mysql(MysqlIncidentFamily::Galera)]
                 }
-                culprit_mysql_knowledge::replication_trends::ReplicationCaptureScope::Group(_) => {
+                culprit_mysql_knowledge::replication_trends::ReplicationCaptureScope::Group(..) => {
                     &[Self::Mysql(MysqlIncidentFamily::Group)]
                 }
             },

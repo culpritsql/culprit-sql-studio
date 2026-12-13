@@ -9,8 +9,7 @@ use crate::{
     telemetry::{
         ActivityRequestFocus, CollectionDescription, CollectionRequest, CollectionSelection, ObjectDefinitionFact,
         ObjectDefinitionRecord, SnapshotDataset, SourceObservation, StateSnapshotDescription, TelemetryRecord,
-        bind_event_acquisition, bind_mariadb_thread_group, check_mysql_event_wire_size, galera_context,
-        galera_point_fits_source, group_replication_context,
+        bind_event_acquisition, bind_mariadb_thread_group, check_mysql_event_wire_size,
     },
 };
 use culprit_model::{
@@ -18,21 +17,18 @@ use culprit_model::{
 };
 use culprit_mysql_knowledge::{
     blocking_capture::{BlockingCapture, BlockingDetail},
-    frozen_capture::{FrozenCapture, InstanceCapture, instance::InstanceHeader},
+    frozen_capture::{FrozenCapture, instance::InstanceHeader},
     paged_capture::{MysqlPagedHeader, MysqlSettingsFrame, MysqlSnapshotRow},
     read_request::{BlockingRequest, CaptureSelection, ReadDeclaration, ReadKind},
-    reads::sources,
     request_work::{MysqlCurrentRequestRead, MysqlProgress, valid_current_request_read},
     resource_discovery::DiscoveredInstance,
 };
 use culprit_mysql_knowledge::{
-    capture_dataset::MysqlCaptureDataset as MysqlDataset, galera::MARIADB_GALERA_SOURCE,
-    group_replication::MYSQL_GROUP_REPLICATION_SOURCE, jobs::SOURCE as MYSQL_SCHEDULED_EVENTS_SOURCE,
-    thread_pool::MARIADB_THREAD_POOL_GROUPS,
+    capture_dataset::MysqlCaptureDataset as MysqlDataset, jobs::SOURCE as MYSQL_SCHEDULED_EVENTS_SOURCE,
 };
 use culprit_protocol::SnapshotRecord;
+use culprit_protocol::SourcePartition;
 use culprit_protocol::read_metrics::ClientReadMetrics;
-use culprit_protocol::{CollectionTarget, SourcePartition};
 use culprit_read::NativePagedCapture;
 
 pub fn prepare_mysql_capture(
@@ -518,104 +514,29 @@ pub fn bind_mysql_frozen(capture: FrozenCapture, request: &CollectionRequest) ->
         FrozenCapture::Blocking(frame) => bind_mysql_blocking(*frame, request),
         FrozenCapture::ErrorLog { snapshot, complete_scope } => {
             let header = InstanceHeader::error_log(&request.subject, &snapshot, complete_scope)?;
-            let description = instance_description(header, None);
-            let records = snapshot
-                .observations
-                .into_iter()
-                .map(|row| {
-                    Ok(TelemetryRecord::Operational(Observation::engine_sample(
-                        sources::NATIVE_FAILURES.name,
-                        row.key()?,
-                        EngineFact::Mysql(MysqlFact::MysqlErrorLog(Box::new(row))),
-                    )))
-                })
-                .collect::<Result<_>>()?;
-            Ok(FrozenObservation { description, records })
+            let rows = snapshot.observations.into_iter().map(|row| MysqlFact::MysqlErrorLog(Box::new(row)));
+            bind_instance_rows(header, None, rows)
         }
         FrozenCapture::SessionMemory { snapshot, coverage } => {
             let header = InstanceHeader::session_memory(&request.subject, &snapshot, coverage)?;
-            let description = instance_description(header, None);
-            let records = snapshot
-                .observations
-                .into_iter()
-                .map(|row| {
-                    Ok(TelemetryRecord::Operational(Observation::engine_sample(
-                        sources::SESSION_MEMORY.name,
-                        row.key()?,
-                        EngineFact::Mysql(MysqlFact::SessionMemory(Box::new(row))),
-                    )))
-                })
-                .collect::<Result<_>>()?;
-            Ok(FrozenObservation { description, records })
+            let rows = snapshot.observations.into_iter().map(|row| MysqlFact::SessionMemory(Box::new(row)));
+            bind_instance_rows(header, None, rows)
         }
         FrozenCapture::Galera { owner, metadata, point, coverage } => {
-            let description = instance_snapshot(
-                owner,
-                MARIADB_GALERA_SOURCE,
-                MysqlDataset::Galera,
-                u32::from(point.is_some()),
-                vec![coverage],
-                MysqlFact::GaleraScope { metadata: Box::new(metadata) },
-            );
-            galera_context(&description)?;
-            let records = if let Some(point) = point {
-                let key = point.key()?;
-                if !galera_point_fits_source(&point, &description) {
-                    return Err(CollectionStop::InvalidPage.error());
-                }
-                vec![TelemetryRecord::Operational(Observation::engine_sample(
-                    MARIADB_GALERA_SOURCE,
-                    key,
-                    MysqlFact::MariadbGalera(point).into(),
-                ))]
-            } else {
-                vec![]
-            };
-            Ok(FrozenObservation { description, records })
+            let header = InstanceHeader::galera(&request.subject, owner, &metadata, point.as_deref(), coverage)?;
+            let scope = MysqlFact::GaleraScope { metadata: Box::new(metadata) };
+            bind_instance_rows(header, Some(scope), point.into_iter().map(MysqlFact::MariadbGalera))
         }
         FrozenCapture::GroupReplication { owner, metadata, points, coverage } => {
-            let description = instance_snapshot(
-                owner,
-                MYSQL_GROUP_REPLICATION_SOURCE,
-                MysqlDataset::GroupReplication,
-                points.len() as u32,
-                coverage,
-                MysqlFact::GroupReplicationScope { metadata: Box::new(metadata.clone()) },
-            );
-            let bounds = group_replication_context(&description)?;
-            let records = points
-                .into_iter()
-                .map(|point| {
-                    if !point.fits_capture(&metadata, &bounds.observed_from, &bounds.observed_until) {
-                        return Err(CollectionStop::InvalidPage.error());
-                    }
-                    Ok(TelemetryRecord::Operational(Observation::engine_sample(
-                        point.source(),
-                        point.key()?,
-                        MysqlFact::MysqlGroupReplication(Box::new(point)).into(),
-                    )))
-                })
-                .collect::<Result<_>>()?;
-            Ok(FrozenObservation { description, records })
+            let header = InstanceHeader::group_replication(&request.subject, owner, &metadata, &points, coverage)?;
+            let scope = MysqlFact::GroupReplicationScope { metadata: Box::new(metadata) };
+            let rows = points.into_iter().map(|point| MysqlFact::MysqlGroupReplication(Box::new(point)));
+            bind_instance_rows(header, Some(scope), rows)
         }
         FrozenCapture::ThreadPool { owner, groups, coverage } => {
-            let records = groups.into_iter().map(bind_mariadb_thread_group).collect::<Result<Vec<_>>>()?;
-            let description = CollectionDescription {
-                target: CollectionTarget::Shared(owner.member.clone()),
-                partition: SourcePartition::InstanceLocal {
-                    member: Some(owner.member),
-                    epoch: Some(owner.process_epoch),
-                },
-                source: MARIADB_THREAD_POOL_GROUPS.into(),
-                continuity: SourceContinuity::Unverified,
-                observation: SourceObservation::plain_snapshot(StateSnapshotDescription {
-                    dataset: SnapshotDataset::Operational,
-                    observed_from: owner.observed_from,
-                    observed_until: owner.observed_until,
-                    records: records.len() as u32,
-                    sources: vec![coverage],
-                }),
-            };
+            let header = InstanceHeader::thread_pool(&request.subject, owner, &groups, coverage)?;
+            let description = instance_description(header, None);
+            let records = groups.into_iter().map(bind_mariadb_thread_group).collect::<Result<_>>()?;
             Ok(FrozenObservation { description, records })
         }
         FrozenCapture::ScheduledEvents(acquisition) => {
@@ -719,33 +640,20 @@ fn instance_description(header: InstanceHeader<NativeDataset>, scope: Option<Mys
     }
 }
 
-fn instance_snapshot(
-    owner: InstanceCapture,
-    source: &'static str,
-    dataset: MysqlDataset,
-    records: u32,
-    sources: Vec<StateSourceCoverage>,
-    scope: MysqlFact,
-) -> CollectionDescription {
-    CollectionDescription {
-        partition: SourcePartition::InstanceLocal {
-            member: Some(owner.member.clone()),
-            epoch: Some(owner.process_epoch),
-        },
-        target: CollectionTarget::Shared(owner.member),
-        source: source.into(),
-        continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::engine_snapshot(
-            StateSnapshotDescription {
-                dataset: SnapshotDataset::Native(NativeDataset::Mysql(dataset)),
-                observed_from: owner.observed_from,
-                observed_until: owner.observed_until,
-                records,
-                sources,
-            },
-            scope,
-        ),
-    }
+fn bind_instance_rows(
+    header: InstanceHeader<NativeDataset>,
+    scope: Option<MysqlFact>,
+    rows: impl IntoIterator<Item = MysqlFact>,
+) -> Result<FrozenObservation> {
+    let description = instance_description(header, scope);
+    let records = rows
+        .into_iter()
+        .map(|fact| {
+            let (source, key) = fact.instance_record()?;
+            Ok(TelemetryRecord::Operational(Observation::engine_sample(source, key, EngineFact::Mysql(fact))))
+        })
+        .collect::<Result<_>>()?;
+    Ok(FrozenObservation { description, records })
 }
 
 fn mysql_request_description(snapshot: &crate::telemetry::CurrentRequestWorkSnapshot) -> CollectionDescription {

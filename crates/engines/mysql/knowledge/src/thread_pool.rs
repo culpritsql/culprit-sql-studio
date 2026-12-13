@@ -62,6 +62,23 @@ impl MariadbThreadGroup {
         self.group < self.group_count && self.group_count <= MAX_GROUPS
     }
 
+    /// Native group IDs are local to one configured pool. Partial reads retain
+    /// their subset. A complete census must cover every distinct configured ID.
+    pub(crate) fn matches_population(groups: &[Self], coverage: &StateSourceCoverage) -> bool {
+        if coverage.source != MARIADB_THREAD_POOL_GROUPS
+            || groups.len() != coverage.records as usize
+            || groups.len() > MAX_GROUPS as usize
+        {
+            return false;
+        }
+        let Some(first) = groups.first() else {
+            return !coverage.complete_scope;
+        };
+        let mut seen = std::collections::BTreeSet::new();
+        (!coverage.complete_scope || first.group_count == coverage.records)
+            && groups.iter().all(|row| row.is_valid() && row.group_count == first.group_count && seen.insert(row.group))
+    }
+
     pub fn stalled_with_waiters(&self) -> bool {
         self.stalled && self.queued > 0
     }

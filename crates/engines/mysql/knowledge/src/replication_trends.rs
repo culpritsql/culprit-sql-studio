@@ -191,7 +191,7 @@ pub(crate) fn galera_member(point: &MariadbGaleraPoint) -> Option<(&str, &str)> 
 
 /// Native metadata from a checked snapshot header and matching scope tag.
 pub enum ReplicationCaptureScope<'a> {
-    Group(&'a MysqlGroupReplicationMetadata),
+    Group(&'a MysqlGroupReplicationMetadata, &'a [StateSourceCoverage]),
     Galera(&'a MariadbGaleraMetadata, &'a StateSourceCoverage),
 }
 
@@ -224,18 +224,13 @@ impl ReplicationCaptureScope<'_> {
         if *continuity != SourceContinuity::Unverified || !snapshot.is_valid() {
             return None;
         }
-        let context = NativeReadContext {
-            target: target.clone(),
-            partition: partition.clone(),
-            observed_from: snapshot.observed_from.clone(),
-            observed_until: snapshot.observed_until.clone(),
-            database_writable: None,
-        };
+        let context = snapshot.read_context(target, partition, None);
         let matching = match self {
-            Self::Group(metadata) => {
+            Self::Group(metadata, coverage) => {
                 source == crate::group_replication::MYSQL_GROUP_REPLICATION_SOURCE
-                    && crate::group_replication::describes_population(snapshot.records, &snapshot.sources)
-                    && metadata.admits_context(&context, &snapshot.sources)
+                    && snapshot.sources == *coverage
+                    && crate::group_replication::describes_population(snapshot.records, coverage)
+                    && metadata.admits_context(&context, coverage)
             }
             Self::Galera(metadata, coverage) => {
                 source == MARIADB_GALERA_SOURCE
@@ -247,6 +242,19 @@ impl ReplicationCaptureScope<'_> {
         matching.then_some(context)
     }
 
+    /// Member state and member statistics have independent read outcomes. Neither
+    /// source can lend the other a record, even if the combined total is correct.
+    pub fn accepts_group_point(&self, context: &NativeReadContext, point: &MysqlGroupReplicationPoint) -> bool {
+        let Self::Group(metadata, coverage) = self else { return false };
+        coverage.iter().any(|source| source.source == point.source() && source.admits_row())
+            && point.fits_capture(metadata, &context.observed_from, &context.observed_until)
+    }
+
+    pub fn accepts_galera_point(&self, context: &NativeReadContext, point: &MariadbGaleraPoint) -> bool {
+        let Self::Galera(metadata, coverage) = self else { return false };
+        point.matches_capture(context, metadata, coverage)
+    }
+
     pub fn group<'a>(
         &self,
         context: &NativeReadContext,
@@ -254,18 +262,16 @@ impl ReplicationCaptureScope<'_> {
         source: &str,
         key: &str,
     ) -> Option<RecordedReplicationMember<'a>> {
-        let Self::Group(metadata) = self else { return None };
-        (point.source() == source && point.fits_capture(metadata, &context.observed_from, &context.observed_until))
-            .then(|| RecordedReplicationMember {
-                point: ReplicationMemberPoint::Group {
-                    point,
-                    local_statistics: matches!((&context.target, point),
+        (point.source() == source && self.accepts_group_point(context, point)).then(|| RecordedReplicationMember {
+            point: ReplicationMemberPoint::Group {
+                point,
+                local_statistics: matches!((&context.target, point),
                         (CollectionTarget::Shared(observer), MysqlGroupReplicationPoint::Statistics(stats))
                             if observer.native.id == stats.member_id
                                 && observer.namespace.qualifiers.get("server_uuid") == Some(&stats.member_id)),
-                },
-                canonical_key: point.key().as_deref().is_ok_and(|expected| key == expected),
-            })
+            },
+            canonical_key: point.key().as_deref().is_ok_and(|expected| key == expected),
+        })
     }
 
     pub fn galera<'a>(
@@ -275,12 +281,9 @@ impl ReplicationCaptureScope<'_> {
         source: &str,
         key: &str,
     ) -> Option<RecordedReplicationMember<'a>> {
-        let Self::Galera(metadata, coverage) = self else { return None };
-        (point.source() == source && point.matches_capture(context, metadata, coverage)).then(|| {
-            RecordedReplicationMember {
-                point: ReplicationMemberPoint::Galera(point),
-                canonical_key: point.key().as_deref().is_ok_and(|expected| key == expected),
-            }
+        (point.source() == source && self.accepts_galera_point(context, point)).then(|| RecordedReplicationMember {
+            point: ReplicationMemberPoint::Galera(point),
+            canonical_key: point.key().as_deref().is_ok_and(|expected| key == expected),
         })
     }
 }
