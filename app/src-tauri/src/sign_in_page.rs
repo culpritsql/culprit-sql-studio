@@ -1,78 +1,142 @@
-//! Fixed native browser openers receive only the pending identity-provider page, never a webview command.
-use culprit_auth::DeviceCodePrompt;
+//! Only the address of an active Entra device prompt can reach the operating system.
+use culprit_auth::{DeviceCodePrompt, SignInEvent};
 use culprit_model::{
-    error::{Error, Result},
+    error::{Error, ErrorCode, Result},
     format, message,
 };
-#[allow(clippy::disallowed_types, reason = "synchronous desktop browser launcher for Microsoft device login")]
-use std::process::Command;
+use culprit_process::{
+    Command, StatusError, TIMEOUT, absolute_search_paths, command, is_executable_file, resolve_executable,
+    run_status_within,
+};
+use culprit_workspace::BlockingPool;
 use std::{
     ffi::{OsStr, OsString},
-    io,
-    path::{Path, PathBuf},
-    process::{ExitStatus, Stdio},
-    sync::Mutex,
+    future::Future,
+    path::PathBuf,
+    process::ExitStatus,
+    time::Duration,
+};
+use tokio::{
+    sync::watch,
+    time::{Instant, sleep_until, timeout_at},
 };
 
-/// Microsoft's device-login pages only. Keep this policy independent of platform command execution.
+type LaunchResult = std::result::Result<ExitStatus, StatusError>;
+
+/// Each new prompt, including a repeated address, retires outstanding work for the previous one.
+pub(crate) struct SignIn {
+    pending: watch::Sender<Option<PendingPage>>,
+}
+
+impl Default for SignIn {
+    fn default() -> Self {
+        Self { pending: watch::Sender::new(None) }
+    }
+}
+
+#[derive(Clone)]
+struct PendingPage {
+    address: String,
+    expires_at: Instant,
+}
+
+impl PendingPage {
+    fn attach_to(self, mut opener: Command) -> Command {
+        opener.arg(self.address);
+        opener
+    }
+
+    fn from_prompt(prompt: &DeviceCodePrompt) -> Option<Self> {
+        if prompt.expires_in_secs == 0 || !allowed(&prompt.verification_uri) {
+            return None;
+        }
+        let expires_at = Instant::now().checked_add(Duration::from_secs(prompt.expires_in_secs))?;
+        Some(Self { address: prompt.verification_uri.clone(), expires_at })
+    }
+}
+
+/// A device verification page must never carry a user code, redirect, query or fragment.
+/// Match the entire address, including the fixed path on the short-link host.
 fn allowed(url: &str) -> bool {
     let Some(rest) = url.strip_prefix("https://") else { return false };
-    let host = rest.split(['/', '?', '#']).next().unwrap_or("").to_ascii_lowercase();
-    matches!(
-        host.as_str(),
-        "microsoft.com" | "www.microsoft.com" | "login.microsoftonline.com" | "login.microsoft.com" | "aka.ms"
-    )
-}
-
-pub(super) fn open_pending(prompt: &Mutex<Option<DeviceCodePrompt>>) -> Result<()> {
-    open_with(prompt, launch)
-}
-
-fn open_with(
-    prompt: &Mutex<Option<DeviceCodePrompt>>,
-    launcher: impl FnOnce(&str) -> io::Result<ExitStatus>,
-) -> Result<()> {
-    let url = prompt
-        .lock()
-        .ok()
-        .and_then(|pending| pending.as_ref().map(|pending| pending.verification_uri.clone()))
-        .filter(|url| allowed(url))
-        .ok_or_else(|| Error::not_found(message!("ui.sign_in_dialog.no_pending")))?;
-    opened(launcher(&url))
-}
-
-fn is_executable_file(path: &Path) -> bool {
-    let Ok(metadata) = std::fs::metadata(path) else {
-        return false;
-    };
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        metadata.is_file() && metadata.permissions().mode() & 0o111 != 0
+    let Some((host, path)) = rest.split_once('/') else { return false };
+    match host.to_ascii_lowercase().as_str() {
+        "microsoft.com" | "www.microsoft.com" => matches!(path, "" | "devicelogin" | "devicelogin/"),
+        "login.microsoftonline.com" | "login.microsoft.com" => matches!(path, "" | "common" | "devicelogin"),
+        "aka.ms" => path == "devicelogin",
+        _ => false,
     }
-    #[cfg(not(unix))]
-    {
-        metadata.is_file()
+}
+
+impl SignIn {
+    pub(crate) fn update(&self, event: &SignInEvent) {
+        let next = match event {
+            SignInEvent::Code { prompt } => PendingPage::from_prompt(prompt),
+            SignInEvent::Done | SignInEvent::Failed { .. } => None,
+        };
+        self.pending.send_replace(next);
+    }
+
+    pub(crate) fn cancel(&self) {
+        self.pending.send_replace(None);
+    }
+
+    pub(crate) async fn open_pending(&self, pool: &BlockingPool) -> Result<()> {
+        self.open_with(|request| request.launch(pool.run(|| Ok(browser_command())))).await
+    }
+
+    async fn open_with<F: Future<Output = LaunchResult>>(
+        &self,
+        launcher: impl FnOnce(LaunchRequest) -> F,
+    ) -> Result<()> {
+        let mut changes = self.pending.subscribe();
+        let page = changes
+            .borrow_and_update()
+            .clone()
+            .filter(|page| page.expires_at > Instant::now())
+            .ok_or_else(no_pending)?;
+        opened(launcher(LaunchRequest { page, changes }).await)
+    }
+}
+
+struct LaunchRequest {
+    page: PendingPage,
+    changes: watch::Receiver<Option<PendingPage>>,
+}
+
+impl LaunchRequest {
+    async fn retired(mut changes: watch::Receiver<Option<PendingPage>>, expires_at: Instant) {
+        tokio::select! {
+            _ = changes.changed() => {},
+            () = sleep_until(expires_at) => {},
+        }
+    }
+
+    /// The same deadline covers waiting for the workspace's disk worker and running the opener.
+    /// Queued disk work never owns an address or a child, even if cancellation wins during lookup.
+    async fn launch(self, lookup: impl Future<Output = Result<Option<Command>>>) -> LaunchResult {
+        let deadline = Instant::now() + TIMEOUT;
+        let retired = Self::retired(self.changes, self.page.expires_at);
+        tokio::pin!(retired);
+        let opener = tokio::select! {
+            biased;
+            () = &mut retired => return Err(StatusError::Cancelled),
+            result = timeout_at(deadline, lookup) => result
+                .map_err(|_| StatusError::TimedOut)?
+                .map_err(|_| StatusError::Unavailable)?
+                .ok_or(StatusError::Unavailable)?,
+        };
+        let now = Instant::now();
+        if self.page.expires_at <= now {
+            return Err(StatusError::Cancelled);
+        }
+        run_status_within(self.page.attach_to(opener), deadline.saturating_duration_since(now), retired).await
     }
 }
 
 fn filter_absolute_path(inherited: Option<&OsStr>) -> Option<OsString> {
-    let paths: Vec<PathBuf> =
-        inherited.into_iter().flat_map(std::env::split_paths).filter(|dir| dir.is_absolute()).collect();
+    let paths = absolute_search_paths(inherited, &[]);
     if paths.is_empty() { None } else { std::env::join_paths(paths).ok() }
-}
-
-fn resolve_executable_in(names: &[&str], inherited_path: Option<&OsStr>, extra_dirs: &[PathBuf]) -> Option<PathBuf> {
-    let mut dirs: Vec<PathBuf> =
-        inherited_path.into_iter().flat_map(std::env::split_paths).filter(|dir| dir.is_absolute()).collect();
-    for dir in extra_dirs {
-        if dir.is_absolute() && !dirs.contains(dir) {
-            dirs.push(dir.clone());
-        }
-    }
-    dirs.iter()
-        .flat_map(|dir| names.iter().map(move |name| dir.join(name)))
-        .find(|candidate| is_executable_file(candidate))
 }
 
 fn resolve_browser_opener(inherited_path: Option<&OsStr>, env: impl Fn(&str) -> Option<OsString>) -> Option<PathBuf> {
@@ -89,56 +153,61 @@ fn resolve_browser_opener(inherited_path: Option<&OsStr>, env: impl Fn(&str) -> 
             .find(|candidate| is_executable_file(candidate))
     } else {
         let fixed = [PathBuf::from("/usr/bin"), PathBuf::from("/bin"), PathBuf::from("/usr/local/bin")];
-        resolve_executable_in(&["xdg-open"], inherited_path, &fixed)
+        resolve_executable(&["xdg-open"], inherited_path, &fixed)
     }
 }
 
-#[allow(clippy::disallowed_types, reason = "synchronous desktop browser launcher for Microsoft device login")]
-fn launch(url: &str) -> io::Result<ExitStatus> {
-    let inherited_path = std::env::var_os("PATH");
-    let program = resolve_browser_opener(inherited_path.as_deref(), |name| std::env::var_os(name))
-        .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "browser opener unavailable"))?;
-    // One direct argument, no shell. status owns and waits for the existing launcher; no detached worker or retry.
-    // Browser interaction uses its GUI. Launcher output is not forwarded to Culprit's input/output streams, and
-    // its environment is restricted to non-secret GUI/session variables (with relative PATH entries dropped).
-    let mut command = Command::new(program);
-    command.env_clear();
-    if let Some(safe_path) = filter_absolute_path(inherited_path.as_deref()) {
-        command.env("PATH", safe_path);
+// Deliberately narrower than a CLI environment. In particular no proxy, credential or browser override variables.
+const GUI_ENV: &[&str] = &[
+    "HOME",
+    "USER",
+    "TMPDIR",
+    "TEMP",
+    "TMP",
+    "LANG",
+    "LC_ALL",
+    "DISPLAY",
+    "WAYLAND_DISPLAY",
+    "XAUTHORITY",
+    "DBUS_SESSION_BUS_ADDRESS",
+    "XDG_RUNTIME_DIR",
+    "XDG_DATA_DIRS",
+    "XDG_CONFIG_DIRS",
+    "XDG_CURRENT_DESKTOP",
+    "DESKTOP_SESSION",
+    "SystemRoot",
+    "WINDIR",
+    "USERPROFILE",
+    "APPDATA",
+    "LOCALAPPDATA",
+];
+
+fn browser_command() -> Option<Command> {
+    let path = std::env::var_os("PATH");
+    let program = resolve_browser_opener(path.as_deref(), |name| std::env::var_os(name))?;
+    let mut opener = command(program, GUI_ENV);
+    if let Some(safe_path) = filter_absolute_path(path.as_deref()) {
+        opener.env("PATH", safe_path);
     }
-    for name in [
-        "HOME",
-        "USER",
-        "TMPDIR",
-        "TEMP",
-        "TMP",
-        "LANG",
-        "LC_ALL",
-        "DISPLAY",
-        "WAYLAND_DISPLAY",
-        "XAUTHORITY",
-        "DBUS_SESSION_BUS_ADDRESS",
-        "XDG_RUNTIME_DIR",
-        "XDG_DATA_DIRS",
-        "XDG_CONFIG_DIRS",
-        "XDG_CURRENT_DESKTOP",
-        "DESKTOP_SESSION",
-        "SystemRoot",
-        "WINDIR",
-        "USERPROFILE",
-        "APPDATA",
-        "LOCALAPPDATA",
-    ] {
-        if let Some(value) = std::env::var_os(name) {
-            command.env(name, value);
+    Some(opener)
+}
+
+fn no_pending() -> Error {
+    Error::not_found(message!("ui.sign_in_dialog.no_pending"))
+}
+
+fn opened(result: LaunchResult) -> Result<()> {
+    let status = match result {
+        Ok(status) => status,
+        Err(StatusError::Unavailable) => {
+            return Err(Error::internal(message!("ui.sign_in_dialog.browser_unavailable")));
         }
-    }
-    command.arg(url).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status()
-}
-
-fn opened(result: io::Result<ExitStatus>) -> Result<()> {
-    let status = result
-        .map_err(|error| Error::internal(message!("ui.sign_in_dialog.browser_error", error = error.to_string())))?;
+        Err(StatusError::Stopped) => return Err(Error::internal(message!("ui.sign_in_dialog.browser_stopped"))),
+        Err(StatusError::TimedOut) => {
+            return Err(Error::new(ErrorCode::Timeout, message!("ui.sign_in_dialog.browser_timeout")));
+        }
+        Err(StatusError::Cancelled) => return Err(no_pending()),
+    };
     if status.success() {
         return Ok(());
     }
