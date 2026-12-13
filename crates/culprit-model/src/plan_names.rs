@@ -155,6 +155,15 @@ pub struct PlanNodeNames {
 }
 
 impl PlanNodeNames {
+    /// A shared spelling or index label cannot bind two plan steps. Both must identify
+    /// the same native relation, including the alias when a query uses one.
+    pub fn same_relation_binding(&self, other: &Self) -> bool {
+        self.relation.is_some()
+            && self.relation == other.relation
+            && self.partition_parent == other.partition_parent
+            && self.alias == other.alias
+    }
+
     pub fn is_empty(&self) -> bool {
         self.relation.is_none() && self.index.is_none() && self.alias.is_none() && self.partition_parent.is_none()
     }

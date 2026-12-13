@@ -5,12 +5,8 @@ use culprit_protocol::query_definitions::NativeDefinitionIdentity;
 
 use super::{PageBinding, SnapshotRecord};
 use crate::{Observation, ObservationBody, telemetry::*};
-use culprit_model::MeasurementScope;
 use culprit_model::error::Result;
-use culprit_model::{
-    catalog::NativeCatalogCounters, error_detail::CollectionStop, native_counters::NativeCounterSet,
-    time::SourceContinuity,
-};
+use culprit_model::{error_detail::CollectionStop, time::SourceContinuity};
 use culprit_postgres_knowledge::{
     family::catalog::DefinitionIdentity,
     paged_capture::{PageHeader, PageRead, PageRow},
@@ -116,38 +112,13 @@ fn bind_row(
             ))
         }
         PageRow::Catalog(kind, raw) => {
-            let definition = raw.bind(kind, &header.database_oid)?;
             let source = kind.source();
-            let record = if kind == culprit_protocol::CatalogDefinitionKind::Statistics {
-                let counters = NativeCounterSet {
-                    ratios: vec![],
-                    ratio_gaps: vec![],
-                    identity: definition.identity.clone(),
-                    scope: MeasurementScope::Database,
-                    counters: vec![],
-                    properties: std::collections::BTreeMap::from([("object_type".into(), kind.object_type().into())]),
-                };
-                TelemetryRecord::Operational(Observation::sample(
-                    source,
-                    definition.key()?,
-                    ObservationBody::CatalogCounters(Box::new(NativeCatalogCounters { catalog: definition, counters })),
-                ))
-            } else {
-                TelemetryRecord::ObjectDefinition(ObjectDefinitionRecord::new(
-                    source.into(),
-                    ObjectDefinitionFact::NativeCatalog(Box::new(definition)),
-                )?)
-            };
-            Ok((source.into(), record))
+            Ok((source.into(), TelemetryRecord::from_catalog(source, header.catalog(kind, raw)?)?))
         }
         PageRow::Setting(row) => Ok(("pg_settings".into(), TelemetryRecord::Setting(row.into_observation(None)?))),
         PageRow::CatalogCounters(source, row) => Ok((
             source.into(),
-            TelemetryRecord::Operational(Observation::sample(
-                source,
-                row.catalog.key()?,
-                ObservationBody::CatalogCounters(row),
-            )),
+            TelemetryRecord::from_catalog(source, culprit_model::catalog::CatalogEvidence::Counters(row))?,
         )),
         PageRow::Replication(row) => {
             let point = crate::facts::postgres::bind_replication_point(*row);

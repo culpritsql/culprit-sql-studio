@@ -21,6 +21,18 @@ pub trait ScanCatalog {
     fn database(&self) -> &str;
     fn table_rows(&self, schema: &str, table: &str) -> Option<f64>;
     fn indexes(&self) -> impl Iterator<Item = SearchIndex<'_>>;
+
+    /// A named plan reference cannot choose between competing captured definitions.
+    /// Keep the original position so a writer never needs to resolve a name again.
+    fn named_index(&self, schema: &str, table: &str, name: &str) -> Option<(usize, SearchIndex<'_>)> {
+        let mut candidates = self.indexes().enumerate().filter(|(_, row)| {
+            row.index.schema.eq_ignore_ascii_case(schema)
+                && row.index.table.eq_ignore_ascii_case(table)
+                && row.index.name.eq_ignore_ascii_case(name)
+        });
+        let index = candidates.next()?;
+        candidates.next().is_none().then_some(index)
+    }
 }
 
 pub fn same_keys(left: &[String], right: &[String]) -> bool {

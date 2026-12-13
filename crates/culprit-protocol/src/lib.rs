@@ -50,8 +50,8 @@ mod diagnostic_capture;
 mod diagnostic_inputs;
 pub use diagnostic_capture::{
     CheckpointEpisode, DiagnosticAnalysisStatus, DiagnosticCaptureDescription, DiagnosticCheckpoint,
-    DiagnosticCheckpointPart, DiagnosticInputIneligibility, DiagnosticLifecycle, DiagnosticRecoveryProof,
-    DiagnosticScopeKey,
+    DiagnosticCheckpointPart, DiagnosticInputIneligibility, DiagnosticInputQualification, DiagnosticLifecycle,
+    DiagnosticRecoveryProof, DiagnosticScopeKey,
 };
 pub use diagnostic_inputs::{DiagnosticInputs, MAX_DIAGNOSTIC_INPUTS};
 mod diagnostic_restore;

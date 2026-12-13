@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use culprit_model::{
     Counter, DatabaseIdentity, MeasurementScope, NativeIdentity, Result, StateSourceCoverage, UtcInstant,
-    catalog::{CatalogExpression, NativeCatalogCounters, NativeCatalogDefinition},
+    catalog::{CatalogEvidence, CatalogExpression, NativeCatalogDefinition},
     native_counters::{CounterNature, CounterUnit, NativeCounterSample, NativeCounterSet},
     plan::digest,
 };
@@ -35,8 +35,7 @@ pub struct Selection {
 pub enum SelectedRow {
     Setting(PragmaRow),
     Counters { source: &'static str, counters: Box<NativeCounterSet> },
-    Catalog(Box<NativeCatalogDefinition>),
-    CatalogCounters(Box<NativeCatalogCounters>),
+    Catalog(CatalogEvidence),
 }
 
 fn gauge(name: &str, count: Counter, unit: CounterUnit, source: &str, field: &str) -> NativeCounterSample {
@@ -55,14 +54,11 @@ fn counter_set(identity: NativeIdentity, counters: Vec<NativeCounterSample>) -> 
 }
 
 fn catalog_counters(catalog: NativeCatalogDefinition) -> SelectedRow {
-    let mut counters = counter_set(catalog.identity.clone(), Vec::new());
-    counters.properties.insert(CATALOG_OBJECT_TYPE_PROPERTY.into(), catalog.object_type.clone());
-    SelectedRow::CatalogCounters(Box::new(NativeCatalogCounters { catalog, counters }))
+    SelectedRow::Catalog(catalog.measured(MeasurementScope::Database, vec![]))
 }
 
 pub const SETTINGS_NAMESPACE: &str = "main.file";
 pub const SETTINGS_CONTEXT: &str = "file";
-const CATALOG_OBJECT_TYPE_PROPERTY: &str = "object_type";
 
 impl From<PragmaRow> for SettingObservation {
     fn from(row: PragmaRow) -> Self {
@@ -444,7 +440,7 @@ fn schema(
             out.push(if dataset == FileDataset::Tables {
                 catalog_counters(catalog)
             } else {
-                SelectedRow::Catalog(Box::new(catalog))
+                SelectedRow::Catalog(CatalogEvidence::Definition(Box::new(catalog)))
             });
         }
         if table && dataset == FileDataset::Indexes {
@@ -520,7 +516,9 @@ fn schema(
                     if dataset == FileDataset::ForeignKeys { item.get(1) } else { None },
                 ))
                 .map_err(|_| invalid())?;
-                out.push(SelectedRow::Catalog(Box::new(definition(typ, &id, &item, fields, None))));
+                out.push(SelectedRow::Catalog(CatalogEvidence::Definition(Box::new(definition(
+                    typ, &id, &item, fields, None,
+                )))));
             }
         }
         if out.len() > budget.max_snapshot_rows as usize {
@@ -693,11 +691,11 @@ mod tests {
     fn table_capture_binds_same_object_and_hash_without_carrying_ddl() {
         let ddl = "CREATE TABLE orders (id INTEGER)";
         let catalog = definition("table", "orders", &NativeRow::new(), &[], Some(ddl));
-        let SelectedRow::CatalogCounters(point) = catalog_counters(catalog) else { panic!() };
+        let SelectedRow::Catalog(CatalogEvidence::Counters(point)) = catalog_counters(catalog) else { panic!() };
         assert!(point.is_valid());
         assert_eq!(point.catalog.identity, point.counters.identity);
         assert_eq!(point.catalog.identity.qualifiers["schema"], "main");
-        assert_eq!(point.counters.properties[CATALOG_OBJECT_TYPE_PROPERTY], "table");
+        assert_eq!(point.counters.properties["object_type"], "table");
         assert!(point.counters.counters.is_empty());
         let expression = point.catalog.definition.unwrap();
         assert_eq!(expression.native_sha256, Some(Digest::sha256(ddl.as_bytes())));

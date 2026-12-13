@@ -211,6 +211,31 @@ pub struct MemoryFailureSnapshot {
 }
 
 impl MemoryFailureSnapshot {
+    /// A native buffer belongs to a hosting resource, never the database used to reach it.
+    pub fn retained_resource(target: &culprit_protocol::CollectionTarget) -> Option<&SharedResourceIdentity> {
+        let culprit_protocol::CollectionTarget::Shared(resource) = target else { return None };
+        (resource.engine == ID && matches!(resource.kind, SharedResourceKind::Instance | SharedResourceKind::Pool))
+            .then_some(resource)
+    }
+
+    /// The native position is independent of batch order and the offset-free event clock.
+    pub fn from_observations(
+        source: String,
+        observed_from: String,
+        observed_until: String,
+        resource: SharedResourceIdentity,
+        mut observations: Vec<MssqlOutOfMemoryObservation>,
+    ) -> Result<Self> {
+        observations.sort_by_key(|row| row.position);
+        let scope = match resource.kind {
+            SharedResourceKind::Instance => MeasurementScope::Server,
+            SharedResourceKind::Pool => MeasurementScope::Pool,
+            _ => return Err(CollectionStop::InvalidPage.error()),
+        };
+        let snapshot = Self { source, observed_from, observed_until, scope, resource: Some(resource), observations };
+        snapshot.valid_capture_shape().then_some(snapshot).ok_or_else(|| CollectionStop::InvalidPage.error())
+    }
+
     fn validate_admission(&self, visitor: &mut OwnerVisitor<'_, EngineId>) -> OwnerWalkResult {
         visitor.check_integrity(self.valid_capture_shape())
     }

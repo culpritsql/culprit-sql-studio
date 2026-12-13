@@ -279,9 +279,7 @@ mod tests {
 
     #[test]
     fn retained_catalog_binding_keeps_qualified_identity_and_exact_non_null_gauges() {
-        use culprit_core::{
-            Observation, ObservationBody, read_adapter::bind_mysql_catalog, telemetry::TelemetryRecord,
-        };
+        use culprit_core::{Observation, ObservationBody, telemetry::TelemetryRecord};
         use culprit_model::{Counter, NativeIdentity};
         use culprit_mysql_knowledge::catalog::{CatalogRow, Kind};
         let identity = NativeIdentity::new(r#"["orders"]"#).qualified("schema", "warehouse");
@@ -304,7 +302,7 @@ mod tests {
                 })
             })
             .unwrap();
-        let bound = bind_mysql_catalog(row).unwrap();
+        let bound = TelemetryRecord::from_catalog(Kind::Tables.source(), row).unwrap();
         assert!(bound.is_valid());
         let TelemetryRecord::Operational(Observation { body: ObservationBody::CatalogCounters(bound), .. }) = bound
         else {
@@ -318,23 +316,29 @@ mod tests {
 
     #[test]
     fn retained_routine_binding_keeps_native_namespaces_without_definition_text() {
-        use culprit_core::{
-            read_adapter::bind_mysql_catalog,
-            telemetry::{ObjectDefinitionFact, TelemetryRecord},
-        };
-        use culprit_model::NativeIdentity;
-        use culprit_mysql_knowledge::catalog::{Kind, RetainedCatalogRow};
+        use culprit_core::telemetry::{ObjectDefinitionFact, TelemetryRecord};
+        use culprit_mysql_knowledge::catalog::{CatalogRow, Kind};
         let bind = |routine_type: &str| {
-            let identity = NativeIdentity::new(serde_json::to_string(&["summarize_orders", routine_type]).unwrap())
-                .qualified("schema", "warehouse");
-            let row = RetainedCatalogRow {
-                kind: Kind::Objects,
-                identity,
-                properties: [("name".into(), "summarize_orders".into()), ("routine_type".into(), routine_type.into())]
-                    .into(),
-                counters: None,
+            let routine = CatalogRow::Routine {
+                name: "summarize_orders".into(),
+                routine_type: routine_type.into(),
+                data_type: None,
+                security_type: None,
+                deterministic: None,
+                sql_data_access: None,
             };
-            let TelemetryRecord::ObjectDefinition(record) = bind_mysql_catalog(row).unwrap() else {
+            let row = Kind::Objects
+                .retained_row("warehouse", &routine, |column| {
+                    Ok(match column {
+                        "name" => Some("summarize_orders".into()),
+                        "routine_type" => Some(routine_type.into()),
+                        _ => None,
+                    })
+                })
+                .unwrap();
+            let TelemetryRecord::ObjectDefinition(record) =
+                TelemetryRecord::from_catalog(Kind::Objects.source(), row).unwrap()
+            else {
                 panic!("expected native routine definition metadata")
             };
             let ObjectDefinitionFact::NativeCatalog(catalog) = record.fact else {

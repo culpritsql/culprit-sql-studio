@@ -14,15 +14,10 @@ use crate::{
     },
 };
 use culprit_model::{
-    catalog::{NativeCatalogCounters, NativeCatalogDefinition},
-    coverage::StateSourceCoverage,
-    error::Result,
-    error_detail::CollectionStop,
-    time::SourceContinuity,
+    coverage::StateSourceCoverage, error::Result, error_detail::CollectionStop, time::SourceContinuity,
 };
 use culprit_mysql_knowledge::{
     blocking_capture::{BlockingCapture, BlockingDetail},
-    catalog::RetainedCatalogRow,
     digest_history::{DigestCounters, DigestDefinition},
     frozen_capture::{FrozenCapture, InstanceCapture},
     paged_capture::{MysqlPagedHeader, MysqlSettingsFrame, MysqlSnapshotRow},
@@ -340,7 +335,7 @@ pub fn bind_mysql_snapshot_row(
     use crate::{ObservationBody, telemetry::mysql_channel_observation};
 
     match row {
-        MysqlSnapshotRow::Catalog(row) => bind_mysql_catalog(row),
+        MysqlSnapshotRow::Catalog(kind, row) => TelemetryRecord::from_catalog(kind.source(), row),
         MysqlSnapshotRow::Replication(row) => mysql_channel_observation(row).map(TelemetryRecord::Replication),
         MysqlSnapshotRow::Operational(row) => Ok(TelemetryRecord::Operational(Observation::sample(
             source,
@@ -418,34 +413,6 @@ pub fn bind_mysql_progress(read: MysqlProgress) -> Result<crate::QueryProgress> 
         read.current_work.map(|work| bind_mysql_current_request(*work, None).map(Box::new)).transpose()?;
     progress.session_context = read.session_context;
     Ok(progress)
-}
-
-pub fn bind_mysql_catalog(row: RetainedCatalogRow) -> Result<TelemetryRecord> {
-    let catalog = NativeCatalogDefinition {
-        identity: row.identity,
-        object_type: row.kind.object_type().into(),
-        properties: row.properties,
-        definition: None,
-        predicate: None,
-    };
-    let source = row.kind.source();
-    match row.counters {
-        Some(counters) => {
-            let record = NativeCatalogCounters { catalog, counters };
-            if !record.is_valid() {
-                return Err(CollectionStop::InvalidPage.error());
-            }
-            Ok(TelemetryRecord::Operational(Observation::sample(
-                source,
-                record.catalog.key()?,
-                crate::ObservationBody::CatalogCounters(Box::new(record)),
-            )))
-        }
-        None => Ok(TelemetryRecord::ObjectDefinition(ObjectDefinitionRecord::new(
-            source.into(),
-            ObjectDefinitionFact::NativeCatalog(Box::new(catalog)),
-        )?)),
-    }
 }
 
 pub fn bind_mysql_activity_point(

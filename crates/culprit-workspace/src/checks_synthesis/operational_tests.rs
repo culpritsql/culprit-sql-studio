@@ -403,7 +403,7 @@ async fn retained_cleanup_cites_the_exact_horizon_and_only_a_version_gauge_used_
 #[test]
 fn blocking_explanations_require_distinct_original_positions_for_the_waiter_and_owner() {
     let (source, rows) = crate::capture_fixtures::blocking::blocking_evidence(BlockingCase::IdleOwner);
-    let capture = DeadlockCaptureBuffer::new(source, "blocking-positions", rows);
+    let capture = RetainedCaptureBuffer::new(source, "blocking-positions", rows);
     let mut original = capture.projection();
     let roster = crate::fixture_admission::fixture_roster();
     let admitted = explanations::blocking_in(&original, roster).unwrap();
@@ -616,14 +616,14 @@ async fn retained_object_lock_respects_incomplete_native_settlement_despite_matc
     }
 }
 
-struct DeadlockCaptureBuffer {
+struct RetainedCaptureBuffer {
     source: CollectionDescription,
     original: DiagnosticCaptureRef,
     exported: Vec<ExportedRecord>,
     coverage: ReferenceCoverage,
 }
 
-impl DeadlockCaptureBuffer {
+impl RetainedCaptureBuffer {
     fn new(source: CollectionDescription, observation_id: &str, records: Vec<TelemetryRecord>) -> Self {
         static SEQ: AtomicU64 = AtomicU64::new(9_100_000);
         let capture = CaptureIdentity {
@@ -652,7 +652,7 @@ impl DeadlockCaptureBuffer {
         }
     }
 
-    fn projection(&self) -> RetainedDeadlockProjection<'_> {
+    fn projection(&self) -> RetainedProjection<'_> {
         let mut ordinals = std::collections::BTreeMap::<&'static str, u32>::new();
         let rows = self
             .exported
@@ -664,17 +664,17 @@ impl DeadlockCaptureBuffer {
                 culprit_core::evidence::OriginalProjectionRecord::new(row, current, row.payload_sha256().unwrap())
             })
             .collect();
-        RetainedDeadlockProjection { buffer: self, rows, gaps: vec![] }
+        RetainedProjection { buffer: self, rows, gaps: vec![] }
     }
 }
 
-struct RetainedDeadlockProjection<'a> {
+struct RetainedProjection<'a> {
     gaps: Vec<culprit_protocol::EvidenceGap>,
-    buffer: &'a DeadlockCaptureBuffer,
+    buffer: &'a RetainedCaptureBuffer,
     rows: Vec<culprit_core::evidence::OriginalProjectionRecord<'a>>,
 }
 
-impl OriginalProjection<NativeProjection> for RetainedDeadlockProjection<'_> {
+impl OriginalProjection<NativeProjection> for RetainedProjection<'_> {
     fn source(&self) -> &CollectionDescription {
         &self.buffer.source
     }
@@ -708,6 +708,41 @@ impl OriginalProjection<NativeProjection> for RetainedDeadlockProjection<'_> {
     fn gaps(&self) -> &[culprit_protocol::EvidenceGap] {
         &self.gaps
     }
+}
+
+#[test]
+fn retained_native_failure_reports_refuse_a_different_payload_at_the_original_position() {
+    use crate::capture_fixtures::native_failures::native_failure_evidence_cases;
+    use crate::collected_resources::native_failures_from_original;
+    for (source, rows) in native_failure_evidence_cases() {
+        let capture = RetainedCaptureBuffer::new(source, "native-failure-receipt", rows);
+        let mut original = capture.projection();
+        assert!(!native_failures_from_original(&original).unwrap().entries.is_empty());
+        let first = &original.rows[0];
+        original.rows[0] = culprit_core::evidence::OriginalProjectionRecord::new(
+            first.row(),
+            first.row_ordinal(),
+            digest(b"other native observation"),
+        );
+        assert!(native_failures_from_original(&original).is_err());
+    }
+}
+
+#[test]
+fn retained_memory_failure_reports_refuse_reused_ordinals_despite_distinct_native_positions() {
+    use crate::capture_fixtures::observations::memory_failure_evidence;
+    use crate::collected_resources::memory_failures_from_original;
+    let (source, rows) = memory_failure_evidence();
+    let capture = RetainedCaptureBuffer::new(source, "memory-failure-receipt", rows);
+    let mut original = capture.projection();
+    assert_eq!(memory_failures_from_original(&original).unwrap().entries.len(), 2);
+    let second = &original.rows[1];
+    original.rows[1] = culprit_core::evidence::OriginalProjectionRecord::new(
+        second.row(),
+        original.rows[0].row_ordinal(),
+        second.native_payload_sha256().into(),
+    );
+    assert!(memory_failures_from_original(&original).is_err());
 }
 
 fn sample_deadlock_record() -> TelemetryRecord {
@@ -771,7 +806,7 @@ fn sample_deadlock_record() -> TelemetryRecord {
     TelemetryRecord::Deadlock(event)
 }
 
-fn complete_deadlock_history(until: &str) -> DeadlockCaptureBuffer {
+fn complete_deadlock_history(until: &str) -> RetainedCaptureBuffer {
     let (base, _) = crate::capture_fixtures::cleanup::cleanup_evidence(CleanupCase::LocalLoggedGenerator);
     let from = "2020-01-01T11:55:00Z";
     let source = CollectionDescription {
@@ -790,14 +825,14 @@ fn complete_deadlock_history(until: &str) -> DeadlockCaptureBuffer {
     };
     let TelemetryRecord::Deadlock(mut second) = sample_deadlock_record() else { unreachable!() };
     second.graph_ordinal = 1;
-    DeadlockCaptureBuffer::new(
+    RetainedCaptureBuffer::new(
         source,
         "db-deadlock-complete",
         vec![sample_deadlock_record(), TelemetryRecord::Deadlock(second)],
     )
 }
 
-fn replay_deadlocks(proof: &RetainedDeadlockProjection<'_>) -> culprit_model::deadlock::DeadlockReport {
+fn replay_deadlocks(proof: &RetainedProjection<'_>) -> culprit_model::deadlock::DeadlockReport {
     let roster = crate::fixture_admission::fixture_roster();
     let result = crate::collected_evidence::analyze_operational_original_in(
         proof,
@@ -851,7 +886,7 @@ fn retained_deadlock_groups_do_not_borrow_other_objects_event_receipts() {
         resource.object = Some("dbo.Invoices".into());
     }
     other.redact_in(crate::fixture_admission::fixture_engine(engine_ids::MSSQL).spec());
-    let capture = DeadlockCaptureBuffer::new(
+    let capture = RetainedCaptureBuffer::new(
         source,
         "distinct-deadlock-groups",
         vec![sample_deadlock_record(), TelemetryRecord::Deadlock(other), TelemetryRecord::Deadlock(repeat)],
@@ -921,7 +956,7 @@ fn shared_and_database_deadlock_captures_project_both_gold_incidents_and_databas
         DiagnosticInputQualification::Qualified { source: DiagnosticSourceKind::Deadlocks }
     );
     let shared_buf =
-        DeadlockCaptureBuffer::new(shared_source, "shared-deadlock-capture-1", vec![sample_deadlock_record()]);
+        RetainedCaptureBuffer::new(shared_source, "shared-deadlock-capture-1", vec![sample_deadlock_record()]);
     let shared_basis = shared_buf.projection();
     let shared_ref = shared_basis.reference(0).unwrap();
     let update = observe_diagnostic_original(
@@ -961,7 +996,7 @@ fn shared_and_database_deadlock_captures_project_both_gold_incidents_and_databas
             scope_bindings: [(settled.scope.key().unwrap(), settled.scope.clone())].into(),
         }),
     };
-    let diag_buf = DeadlockCaptureBuffer::new(
+    let diag_buf = RetainedCaptureBuffer::new(
         diag_source,
         "shared-deadlock-diag-1",
         vec![
@@ -1018,7 +1053,7 @@ fn shared_and_database_deadlock_captures_project_both_gold_incidents_and_databas
         diagnostic_original_input_qualification(Some(&db_source)),
         DiagnosticInputQualification::Qualified { source: DiagnosticSourceKind::Deadlocks }
     );
-    let db_buf = DeadlockCaptureBuffer::new(db_source, "db-deadlock-capture-1", vec![sample_deadlock_record()]);
+    let db_buf = RetainedCaptureBuffer::new(db_source, "db-deadlock-capture-1", vec![sample_deadlock_record()]);
     let db_basis = db_buf.projection();
     let finding_gold = policy()
         .analyze_originals(&[&db_basis as &dyn OriginalProjection<NativeProjection>], RECORDED_AT, &display(), vec![])
@@ -1207,7 +1242,7 @@ fn retained_backup_age_links_only_the_latest_eligible_full_backup() {
         dated(1, MssqlBackupType::DifferentialDatabase, "2026-03-24"),
     ];
     for position in [0, 2] {
-        let retained = DeadlockCaptureBuffer::new(source.clone(), "azure-mixed-backup", records.clone());
+        let retained = RetainedCaptureBuffer::new(source.clone(), "azure-mixed-backup", records.clone());
         let original = retained.projection();
         let gold = policy().analyze_originals(&[&original], "2026-03-25T12:02:00Z", &display(), vec![]).unwrap();
         gold.validate().unwrap();
@@ -1224,7 +1259,7 @@ async fn backup_history_and_database_properties_captures_synthesize_posture_find
     // 1. Stale full backup on Azure SQL Database (non-Hyperscale) synthesizes `backup-retention-short`.
     let (azure_db, backup_source, backup_obs) = azure_backup_input(1);
     let backup_row = backup_history_row(backup_obs);
-    let backup_buf = DeadlockCaptureBuffer::new(backup_source, "azure-stale-backup-1", vec![backup_row]);
+    let backup_buf = RetainedCaptureBuffer::new(backup_source, "azure-stale-backup-1", vec![backup_row]);
     let backup_proj = backup_buf.projection();
     let backup_gold = policy()
         .analyze_originals(
@@ -1279,7 +1314,7 @@ async fn backup_history_and_database_properties_captures_synthesize_posture_find
             })),
         },
     };
-    let hs_buf = DeadlockCaptureBuffer::new(hs_source, "azure-hyperscale-backup-1", vec![]);
+    let hs_buf = RetainedCaptureBuffer::new(hs_source, "azure-hyperscale-backup-1", vec![]);
     let hs_proj = hs_buf.projection();
     let hs_gold = policy()
         .analyze_originals(
@@ -1446,7 +1481,7 @@ fn retained_deadlock_synthesis_classifies_once_and_strips_database_qualifiers() 
         ],
         pattern: culprit_model::deadlock::DeadlockPattern::KeyLookup,
     };
-    let db_buf = DeadlockCaptureBuffer::new(db_source, "db-deadlock-canary-1", vec![TelemetryRecord::Deadlock(event)]);
+    let db_buf = RetainedCaptureBuffer::new(db_source, "db-deadlock-canary-1", vec![TelemetryRecord::Deadlock(event)]);
     let TelemetryRecord::Deadlock(retained) = &db_buf.exported[0].record else { panic!("expected retained graph") };
     assert!(retained.processes.iter().all(|process| process.database.is_none()));
     let db_basis = db_buf.projection();

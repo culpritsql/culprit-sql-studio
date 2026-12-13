@@ -70,6 +70,24 @@ pub struct PageHeader {
     pub max_sql_bytes: usize,
 }
 
+impl PageHeader {
+    pub fn catalog(
+        &self,
+        observed: CatalogDefinitionKind,
+        row: CatalogRow,
+    ) -> culprit_model::Result<culprit_model::catalog::CatalogEvidence> {
+        if !matches!(self.read, PageRead::Catalog(selected) if observed == selected) {
+            return Err(culprit_protocol::CollectionStop::InvalidPage.error());
+        }
+        let catalog = row.bind(observed, &self.database_oid)?;
+        Ok(if observed == CatalogDefinitionKind::Statistics {
+            catalog.measured(culprit_model::MeasurementScope::Database, vec![])
+        } else {
+            culprit_model::catalog::CatalogEvidence::Definition(Box::new(catalog))
+        })
+    }
+}
+
 pub enum PageRow {
     StatementCounters(Box<StatementCounterSample>),
     StatementDefinition(NativeQueryIdentity, StatementDefinition),

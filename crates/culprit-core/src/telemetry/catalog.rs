@@ -12,7 +12,25 @@ mod mssql;
 pub(in crate::telemetry) use super::primitives::valid_local_time as local_time;
 pub(crate) use mssql::MssqlDefinitionFact;
 
-use culprit_model::catalog::NativeCatalogDefinition;
+use culprit_model::catalog::{CatalogEvidence, NativeCatalogDefinition};
+
+impl super::TelemetryRecord {
+    /// Preserve the source's choice of a versioned definition or a measured catalog population.
+    pub fn from_catalog(source: &str, evidence: CatalogEvidence) -> Result<Self> {
+        match evidence {
+            CatalogEvidence::Definition(catalog) => Ok(Self::ObjectDefinition(ObjectDefinitionRecord::new(
+                source.into(),
+                ObjectDefinitionFact::NativeCatalog(catalog),
+            )?)),
+            CatalogEvidence::Counters(point) if point.is_valid() => Ok(Self::Operational(crate::Observation::sample(
+                source,
+                point.catalog.key()?,
+                crate::ObservationBody::CatalogCounters(point),
+            ))),
+            CatalogEvidence::Counters(_) => Err(CollectionStop::InvalidPage.error()),
+        }
+    }
+}
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(tag = "kind", content = "data", rename_all = "kebab-case")]

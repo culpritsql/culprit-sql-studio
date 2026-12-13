@@ -136,10 +136,7 @@ mod query_history_completion {
     mod tests;
 }
 mod query_history_read;
-pub use query_history_read::{
-    CapturedQueryHistoryRead, CapturedQueryHistoryRow, MAX_CAPTURED_QUERY_HISTORY_ROWS, QueryHistoryFragment,
-    RecordedQueryHistoryRead,
-};
+pub use query_history_read::{CapturedQueryHistoryRead, RecordedQueryHistoryRead};
 #[cfg(test)]
 mod query_populations {
     mod tests;

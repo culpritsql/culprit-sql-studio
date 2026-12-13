@@ -10,9 +10,7 @@ use culprit_protocol::{
     activity::{ActivityFocusSource, ActivityLock, RequestPoint, RequestSession, SnapshotSelectionFocus},
 };
 
-impl<N: RequestSession, L: ActivityLock, Source, Row, History, Session>
-    MssqlFact<RequestPoint<N, L>, Source, Row, History, Session>
-{
+impl<N: RequestSession, L: ActivityLock, Source, Row, Session> MssqlFact<RequestPoint<N, L>, Source, Row, Session> {
     /// This is part of partition validation. It must not re-enter the enclosing source validator.
     pub fn focused_partition_is_consistent<D: From<MssqlDataset> + PartialEq>(
         &self,

@@ -13,7 +13,7 @@ use culprit_protocol::SourcePartition;
 use culprit_protocol::read_metrics::ClientReadMetrics;
 use culprit_read::NativePagedCapture;
 use culprit_yugabyte_knowledge::paged_capture::{
-    CatalogEvidence, PLAN_CACHE, PageHeader, PageRead, PageRow, PlanBody, RetainedPlanRow, SchemaRead,
+    PLAN_CACHE, PageHeader, PageRead, PageRow, PlanBody, RetainedPlanRow, SchemaRead,
 };
 use std::convert::Infallible;
 
@@ -72,16 +72,9 @@ where
             (PageRead::Schema(SchemaRead::Settings), PageRow::Setting(row)) => {
                 TelemetryRecord::Setting(row.into_observation(Some(&header.node))?)
             }
-            (PageRead::Schema(_), catalog @ (PageRow::Catalog(..) | PageRow::Relation(_))) => match header
-                .catalog(&catalog)?
-            {
-                CatalogEvidence::Definition(catalog) => object(source, ObjectDefinitionFact::NativeCatalog(catalog))?,
-                CatalogEvidence::Counters(evidence) => TelemetryRecord::Operational(Observation::sample(
-                    source,
-                    evidence.catalog.key()?,
-                    ObservationBody::CatalogCounters(evidence),
-                )),
-            },
+            (PageRead::Schema(_), catalog @ (PageRow::Catalog(..) | PageRow::Relation(_))) => {
+                TelemetryRecord::from_catalog(source, header.catalog(catalog)?)?
+            }
             _ => return Err(CollectionStop::InvalidPage.error()),
         };
         Ok(SnapshotRecord { source: source.into(), record, complete_scope: true })

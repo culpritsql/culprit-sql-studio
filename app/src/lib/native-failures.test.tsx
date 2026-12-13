@@ -9,6 +9,7 @@ import type { Observation } from "../gen/Observation";
 import { RetainedNativeFailures } from "../views/report-evidence";
 import { NativeFailureSourceIssue, nativeFailureReadIssue } from "../components/RetainedNativeFailures";
 import type { EngineFact } from "../gen/EngineFact";
+import type { DiagnosticSourceKind } from "../gen/DiagnosticSourceKind";
 import type { RetainedFailureReport } from "../gen/RetainedFailureReport";
 import type { SourceOutcome } from "../gen/SourceOutcome";
 
@@ -36,7 +37,7 @@ function evidence(positions = [0]): EngineFact {
   };
 }
 
-function explanation(positions = [0]): RetainedFailureReport {
+function explanation(positions = [0]): RetainedFailureReport<DiagnosticSourceKind> {
   return {
     title: "Retained native diagnostics",
     summary: `${positions.length} retained diagnostic records; no incident count established.`,

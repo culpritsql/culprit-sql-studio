@@ -405,21 +405,14 @@ mod tests {
                 ))
             })
             .unwrap();
-        let mut sample = NativeCatalogCounters {
-            catalog: NativeCatalogDefinition {
-                identity: retained.identity,
-                properties: retained.properties,
-                object_type: retained.kind.object_type().into(),
-                definition: None,
-                predicate: None,
-            },
-            counters: retained.counters.unwrap(),
+        let culprit_model::catalog::CatalogEvidence::Counters(mut sample) = retained else {
+            panic!("native sequence measurement")
         };
-        let projected = sequences("sales", [Some(&sample)]);
+        let projected = sequences("sales", [Some(sample.as_ref())]);
         let [(_, Row::Sequence(value))] = projected.rows.as_slice() else { panic!("allocation") };
         assert_eq!(value.current, u64::MAX.to_string());
         sample.counters.counters[0].value = MeasurementValue::Real(0.5);
-        let invalid = sequences("sales", [Some(&sample)]);
+        let invalid = sequences("sales", [Some(sample.as_ref())]);
         assert!(!invalid.complete && invalid.rows.is_empty());
     }
 }

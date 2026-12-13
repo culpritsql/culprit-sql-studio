@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { MemoryFailureSourceIssue, RetainedMemoryFailures, memoryFailureReadIssue } from "../views/mssql/RetainedMemoryFailures";
+import type { DiagnosticSourceKind } from "../gen/DiagnosticSourceKind";
 import type { RetainedFailureReport } from "../gen/RetainedFailureReport";
 import type { MemoryFailureSnapshot } from "../gen/MemoryFailureSnapshot";
 import type { SourceOutcome } from "../gen/SourceOutcome";
@@ -37,7 +38,7 @@ function nativeEvidence(positions = [0]): MemoryFailureSnapshot {
   });
 }
 
-function explanation(positions = [0]): RetainedFailureReport {
+function explanation(positions = [0]): RetainedFailureReport<DiagnosticSourceKind> {
   return {
     title: "Retained memory failures",
     summary: `${positions.length} retained observations; no incident count established.`,

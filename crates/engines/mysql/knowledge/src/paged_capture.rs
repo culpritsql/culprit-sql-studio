@@ -1,7 +1,7 @@
 //! One row decoded from the active native snapshot query, before host publication.
 
 use crate::{
-    catalog::{Kind as CatalogKind, RetainedCatalogRow},
+    catalog::Kind as CatalogKind,
     digest_history::{DigestCounters, DigestDefinition},
     reads::Flavor,
     settings::GlobalVariableReading,
@@ -37,7 +37,7 @@ pub struct MysqlSettingsFrame {
 
 #[derive(Clone)]
 pub enum MysqlSnapshotRow {
-    Catalog(RetainedCatalogRow),
+    Catalog(CatalogKind, culprit_model::catalog::CatalogEvidence),
     Replication(NativeCounterSet),
     Operational(NativeCounterSet),
     StatementCounters(DigestCounters),

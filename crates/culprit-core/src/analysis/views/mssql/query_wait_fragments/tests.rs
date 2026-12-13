@@ -14,6 +14,8 @@ use culprit_model::{format, t};
 use culprit_mssql::query_store::fragments::MAX_FRAGMENT_ENTRIES;
 use culprit_mssql::query_store::wait_fragments::unavailable;
 use culprit_mssql_portable::reports::fragments::QueryWaitFragmentEntry;
+use culprit_mssql_portable::reports::page_reads::PageServerReadStatistics;
+use culprit_protocol::captured_snapshot::history::{CapturedQueryHistoryRow, QueryHistoryFragment};
 use culprit_protocol::captured_snapshot::{CapturedReadRef, CapturedRecordReference, CapturedStreamRows};
 use culprit_protocol::{
     QueryHistoryDescription, QueryHistoryPopulationBinding, ReferenceCoverage, SourcePartition, TelemetryStream,
@@ -99,7 +101,7 @@ fn original(count: usize) -> CapturedQueryHistoryRead {
         read,
         ReferenceCoverage::default(),
         ("2020-01-02T06:00:00Z".into(), "2020-01-02T06:00:01Z".into()),
-        records,
+        records.into_iter().map(Ok),
         true,
     )
     .unwrap()
@@ -214,7 +216,7 @@ fn bounded_presentation_validates_the_whole_original_including_a_malformed_suffi
     assert!(explain(&read).is_err());
 }
 
-fn wait_mut(row: &mut CapturedQueryHistoryRow) -> &mut WaitMeasurement {
+fn wait_mut(row: &mut CapturedQueryHistoryRow<PageServerReadStatistics>) -> &mut WaitMeasurement {
     let QueryHistoryFragment::Waits(wait) = &mut row.fragment else { panic!("wait fixture") };
     wait
 }

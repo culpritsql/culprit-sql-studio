@@ -14,6 +14,7 @@ use culprit_model::{format, t};
 use culprit_mssql::query_store::page_server_reads::PageServerProperty;
 use culprit_mssql::query_store::runtime_fragments::unavailable;
 use culprit_mssql_portable::reports::page_reads::{PageServerReadAvailability, PageServerReadStatistics};
+use culprit_protocol::captured_snapshot::history::QueryHistoryFragment;
 use culprit_protocol::captured_snapshot::{CapturedReadRef, CapturedStreamRows};
 use culprit_protocol::{
     QueryHistoryDescription, QueryHistoryPopulationBinding, ReferenceCoverage, SourcePartition, TelemetryStream,
@@ -121,7 +122,7 @@ fn original() -> CapturedQueryHistoryRead {
         read,
         ReferenceCoverage::default(),
         ("2020-01-02T00:00:00Z".into(), "2020-01-02T00:00:01Z".into()),
-        rows,
+        rows.into_iter().map(Ok),
         true,
     )
     .unwrap()
@@ -185,4 +186,59 @@ fn changed_original_bytes_source_clock_and_wrong_family_are_refused_before_rende
     let mut changed = read;
     changed.read.streams[0].stream = TelemetryStream::QueryWaits;
     assert!(explain(&changed).is_err());
+}
+
+#[test]
+fn history_admission_stops_before_an_invalid_stream_and_at_the_first_repeated_position() {
+    let source = original();
+    let roster = culprit_portable_roster::builtin_subset(&[source.description.target.engine()]).unwrap();
+    let row = ExportedRecord::new_in(
+        &source.description,
+        &source.read.capture,
+        TelemetryRecord::QueryRuntime(source.rows[0].fragment.runtime().unwrap().clone()),
+        roster.require(&source.description.target.engine()).unwrap(),
+    )
+    .unwrap();
+    for (stream, expected) in [(TelemetryStream::QueryDefinitions, 0), (TelemetryStream::QueryRuntime, 2)] {
+        let read = CapturedReadRef::new(
+            &source.description,
+            source.read.capture.clone(),
+            source.read.manifest_sha256.clone(),
+            vec![CapturedStreamRows { stream, rows: 4 }],
+        )
+        .unwrap();
+        let visited = std::cell::Cell::new(0);
+        let rows = [0, 0, 1, 2].into_iter().map(|pos| {
+            visited.set(visited.get() + 1);
+            (row.clone(), pos)
+        });
+        let result = CapturedQueryHistoryRead::from_exports(
+            source.description.clone(),
+            read,
+            source.reference_coverage.clone(),
+            (source.collected_from.clone(), source.collected_until.clone()),
+            rows.map(Ok),
+            false,
+        );
+        assert!(result.is_err());
+        assert_eq!(visited.get(), expected, "{stream:?}");
+    }
+}
+
+#[test]
+fn history_admission_preserves_cancellation_without_polling_the_input_again() {
+    use culprit_model::error_detail::CollectionStop;
+    let source = original();
+    let exports = std::iter::once(Err(CollectionStop::Cancelled.error()))
+        .chain(std::iter::once_with(|| panic!("the original owner cancelled the read")));
+    let error = CapturedQueryHistoryRead::from_exports(
+        source.description,
+        source.read,
+        source.reference_coverage,
+        (source.collected_from, source.collected_until),
+        exports,
+        true,
+    )
+    .unwrap_err();
+    assert_eq!(error.detail, CollectionStop::Cancelled.error().detail);
 }

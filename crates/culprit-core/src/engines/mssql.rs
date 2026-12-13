@@ -13,6 +13,7 @@ static PLAN_ANALYSIS_POLICY: culprit_check_kit::engine_policy::PlanAnalysisPolic
     culprit_check_kit::engine_policy::PlanAnalysisPolicy {
         insight_rules: culprit_mssql::plan_labels::PLAN_RULES,
         advice_downgrade_rules: portable::plan::ADVICE_DOWNGRADE_RULES,
+        synthetic_column_prefixes: portable::plan::SYNTHETIC_COLUMN_PREFIXES,
         statistics_maintenance_operation: |statement| {
             portable::mssql_statistics_target(statement).map(|_| portable::plan::STATISTICS_MAINTENANCE_OPERATION)
         },
@@ -93,10 +94,6 @@ impl NativeEngineSpec for Mssql {
 
     fn signal_rules(&self) -> &'static [culprit_model::resources::SignalRule] {
         portable::SIGNAL_RULES
-    }
-
-    fn synthetic_plan_column_prefixes(&self) -> &'static [&'static str] {
-        portable::plan::SYNTHETIC_COLUMN_PREFIXES
     }
 
     fn evidence_policy(&self) -> culprit_check_kit::evidence::requirements::EvidencePolicy {

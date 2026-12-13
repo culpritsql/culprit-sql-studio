@@ -8,7 +8,6 @@ ActivityReferenceCoverage.ts
 AdviceDisposition.ts AdviceFacts.ts
 ApplicationAdvice.ts AutomaticTuningOption.ts
 CachedPlanIdentity.ts
-CapturedQueryHistoryRead.ts CapturedQueryHistoryRow.ts
 CapturedSourceAcquisition.ts
 CatalogObjectRef.ts Category.ts CategoryCount.ts
 CleanupHolder.ts
@@ -52,7 +51,7 @@ DerivedQueryIdentity.ts
 DiagnosticAnalysisIssue.ts DiagnosticAttemptReceipt.ts
 DiagnosticCaptureRef.ts
 DiagnosticEpisode.ts DiagnosticEvidenceRef.ts DiagnosticExecutionBinding.ts DiagnosticFocus.ts
-DiagnosticInputQualification.ts DiagnosticInvestigationEvent.ts
+DiagnosticInvestigationEvent.ts
 DiagnosticInvestigationIntent.ts DiagnosticInvestigationLineage.ts DiagnosticInvestigationOutcome.ts
 DiagnosticOriginalCondition.ts
 DiagnosticReport.ts DiagnosticSignal.ts DiagnosticSourceKind.ts
@@ -100,7 +99,7 @@ Pressure.ts
 ProviderAcquisitionReport.ts
 ProviderIncident.ts ProviderIncidentSource.ts
 QueryCosts.ts
-QueryHint.ts QueryHistoryFragment.ts
+QueryHint.ts
 QueryRef.ts
 QueryStat.ts
 QueryVariantFamily.ts QueryWaitCoverage.ts
@@ -120,7 +119,6 @@ ReplicationReadContext.ts ReplicationSnapshot.ts Report.ts
 ResourceDiscoveryRequest.ts
 ResourceSampleRecord.ts
 RetainedActualPlan.ts
-RetainedFailureReport.ts
 RunsSaid.ts RuntimeDistribution.ts
 RuntimeDistributionIssue.ts RuntimeDistributionOrigin.ts
 RuntimeDuration.ts RuntimeHistogramBucket.ts

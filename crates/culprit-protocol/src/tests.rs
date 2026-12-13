@@ -333,6 +333,9 @@ fn export_protocol_declarations() {
     let config = Config::from_env().with_out_dir(directory);
     crate::capture_history::RecordedRead::<()>::export(&config).unwrap();
     crate::captured_snapshot::CapturedSnapshotRead::<(), ()>::export(&config).unwrap();
+    crate::captured_snapshot::history::CapturedQueryHistoryRead::<(), ()>::export(&config).unwrap();
+    crate::captured_snapshot::history::CapturedQueryHistoryRow::<()>::export(&config).unwrap();
+    crate::captured_snapshot::history::QueryHistoryFragment::<()>::export(&config).unwrap();
     crate::captured_snapshot::CapturedReadRef::export(&config).unwrap();
     crate::captured_snapshot::CapturedStreamRows::export(&config).unwrap();
     crate::captured_snapshot::CapturedPosition::export(&config).unwrap();
@@ -411,6 +414,8 @@ fn export_protocol_declarations() {
     Sample::<()>::export(&config).unwrap();
     ObservationFrame::export(&config).unwrap();
     DiagnosticInputIneligibility::export(&config).unwrap();
+    DiagnosticInputQualification::<()>::export(&config).unwrap();
+    reports::retained_failure_report::RetainedFailureReport::<()>::export(&config).unwrap();
     DiagnosticLifecycle::export(&config).unwrap();
     query_progress::StatementEstimate::export(&config).unwrap();
     query_progress::QueryProgress::<(), (), ()>::export(&config).unwrap();

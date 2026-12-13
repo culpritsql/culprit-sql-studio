@@ -14,7 +14,6 @@ use culprit_model::{
 use culprit_protocol::{CatalogDefinitionKind, SourcePartition, StatementCounterSample};
 
 mod evidence;
-pub use evidence::CatalogEvidence;
 
 pub const PLAN_CACHE: &str = "yb_pg_stat_plans";
 

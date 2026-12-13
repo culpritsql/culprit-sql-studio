@@ -92,7 +92,9 @@ impl Recipe {
         let database = &meta.connection.database_name;
         let flavor = meta.connection.flavor;
         match self {
-            Self::Catalog(kind) => native::catalog::retained(kind, row, database).map(MysqlSnapshotRow::Catalog),
+            Self::Catalog(kind) => {
+                native::catalog::retained(kind, row, database).map(|row| MysqlSnapshotRow::Catalog(kind, row))
+            }
             Self::Replication => native::replication::channel(row, flavor).map(MysqlSnapshotRow::Replication),
             Self::Operational(kind) => {
                 kind.decode(row, database, flavor, meta.member.as_ref()).map(MysqlSnapshotRow::Operational)
