@@ -66,7 +66,7 @@ mod tests {
     #[test]
     fn one_late_invalid_row_rejects_the_read_without_rendering_an_unbounded_prefix() {
         let rendered = Cell::new(0);
-        let rows = (0..=MAX_FRAGMENT_ENTRIES)
+        let rows = (0..MAX_FRAGMENT_ENTRIES + 1)
             .map(|row| (row < MAX_FRAGMENT_ENTRIES).then_some(row).ok_or_else(|| CollectionStop::InvalidPage.error()));
         let result = entries(rows, |row| {
             rendered.set(rendered.get() + 1);
