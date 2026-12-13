@@ -148,20 +148,8 @@ fn populate_operational(
     snapshot: &mut Snapshot,
     measured: &mut OperationalEvidence,
 ) -> Result<()> {
-    let read = crate::retained_synthesis::original_projection::operational_read(original)?;
-    if read
-        .description
-        .observation
-        .snapshot()
-        .is_some_and(|header| header.sources.iter().any(|entry| StorageRead::recognizes(&entry.source)))
-    {
-        let storage = StorageRead::from_source(&read.description, read.observations.clone(), read.read_complete)?;
-        for coverage in &storage.sources {
-            set_source_state(snapshot, &coverage.source, coverage.state, original.is_read_complete());
-        }
-        mssql::install_retained_storage(storage, snapshot);
-    }
-    read.apply_retained_posture(original, snapshot, measured)
+    crate::retained_synthesis::original_projection::operational_read(original)?
+        .apply_retained_posture(original, snapshot, measured)
 }
 
 fn record_posture_collected(snapshot: &mut Snapshot) {

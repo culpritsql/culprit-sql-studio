@@ -37,7 +37,7 @@ fn source_read_public_context_keeps_only_snapshot_and_opaque_question_execution_
     );
     let public = super::super::observation(&source).unwrap();
     assert_eq!(public["kind"], "source-read-context");
-    assert_eq!(public["data"]["snapshot"], serde_json::to_value(snapshot).unwrap());
+    assert_eq!(public["data"]["snapshot"], serde_json::to_value(&snapshot).unwrap());
     assert_eq!(public["data"]["focus_key"], focus_key);
     assert_eq!(public["data"]["execution_key"], scope.key().unwrap());
     assert!(serde_json::from_value::<SourceObservation>(public.clone()).is_err());
