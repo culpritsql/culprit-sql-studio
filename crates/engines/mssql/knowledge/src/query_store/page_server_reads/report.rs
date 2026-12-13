@@ -422,13 +422,6 @@ pub fn explain_request(pages: &str) -> Result<PageServerReadExplanation> {
     })
 }
 
-pub fn explain_live_request(owner: &culprit_model::EngineId, pages: &str) -> Result<PageServerReadExplanation> {
-    if *owner != crate::ID {
-        return Err(culprit_model::locate_error!(invalid()));
-    }
-    explain_request(pages)
-}
-
 pub fn invalid() -> Error {
     Error::invalid(t!("view.page_server_reads.invalid"))
 }

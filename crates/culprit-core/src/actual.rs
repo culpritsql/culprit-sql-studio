@@ -10,8 +10,10 @@ mod page_server_io;
 pub type QueryProgress = culprit_protocol::query_progress::QueryProgress<
     culprit_portable_roster::BuiltinPlan,
     crate::telemetry::CurrentRequestWorkSnapshot,
-    culprit_mssql_portable::reports::page_reads::PageServerReadExplanation,
+    RequestPageReport,
 >;
+
+pub type RequestPageReport = culprit_mssql_portable::reports::page_reads::PageServerReadExplanation;
 
 pub fn actual_summary_in(view: crate::engines::PlanView<'_>) -> Option<ActualSummary> {
     culprit_model::plan::actual::actual_summary_for(view.wire().portable(), || trigger_timings_in(view))

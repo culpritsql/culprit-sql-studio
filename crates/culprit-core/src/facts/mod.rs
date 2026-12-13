@@ -99,13 +99,6 @@ impl From<SqliteFact> for EngineFact {
     }
 }
 
-/// Only native counters admitted under their owner may accompany the portable operator summary.
-pub fn present_progress(progress: &mut crate::QueryProgress) -> culprit_model::Result<()> {
-    mssql::explain_page_server_reads(progress)?;
-    progress.summarize_nodes();
-    Ok(())
-}
-
 fn native_failure_rows<T: Clone>(
     observations: &[crate::Observation],
     point: impl Fn(&EngineFact) -> Option<&T>,
