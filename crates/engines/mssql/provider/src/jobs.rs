@@ -135,11 +135,7 @@ fn source_coverage(read: &AgentInventory) -> Result<Coverage> {
             culprit_model::SourceState::Collected
             | culprit_model::SourceState::Empty
             | culprit_model::SourceState::NotApplicable => coverage.recorded(source, outcome.state, None),
-            _ => coverage.recorded_message(
-                source,
-                outcome.state,
-                culprit_model::message!("view.mssql_agent_jobs.source.gap"),
-            ),
+            _ => coverage.recorded(source, outcome.state, culprit_model::message!("view.mssql_agent_jobs.source.gap")),
         }
     }
     Ok(coverage)

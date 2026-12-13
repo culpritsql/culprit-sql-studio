@@ -105,7 +105,7 @@ pub fn coverage_only(origin: SectionProvenance, source: &SourceOutcome) -> Resul
     let mut coverage = Coverage::default();
     let state = source.state;
     if let Some(reason) = &source.reason {
-        coverage.recorded_message(&READ.source, state, reason.message());
+        coverage.recorded(&READ.source, state, reason.message());
     } else {
         coverage.recorded(&READ.source, state, None);
     }

@@ -201,12 +201,9 @@ impl Coverage {
         Coverage { have, missing, ..Self::default() }
     }
 
-    pub fn recorded(&mut self, source: &Source, state: SourceState, reason: Option<String>) {
-        self.record_named(source.name, state, reason.map(crate::LocalizedText::raw));
-    }
-
-    pub fn recorded_message(&mut self, source: &Source, state: SourceState, message: crate::i18n::Message) {
-        self.record_named(source.name, state, Some(message.into()));
+    /// Record a source outcome with its original message for later readers.
+    pub fn recorded(&mut self, source: &Source, state: SourceState, reason: impl Into<Option<crate::i18n::Message>>) {
+        self.record_named(source.name, state, reason.into().map(crate::LocalizedText::from));
     }
 
     /// Finish decoding a successful read. A previous failure or partial result is never cleared by this update.
@@ -236,7 +233,7 @@ impl Coverage {
     pub fn partial(&mut self, source: &Source, reason: impl Into<crate::i18n::Message>) {
         let reason = reason.into();
         self.note(source.name, reason.clone());
-        self.recorded_message(source, SourceState::Partial, reason);
+        self.recorded(source, SourceState::Partial, reason);
     }
 
     /// The engine or configuration does not have this source. This is different from an unreadable source.
@@ -249,7 +246,7 @@ impl Coverage {
             existing.state = SourceState::NotApplicable;
             existing.reason = Some(reason.into());
         } else {
-            self.recorded_message(source, SourceState::NotApplicable, reason);
+            self.recorded(source, SourceState::NotApplicable, reason);
         }
     }
 
@@ -338,30 +335,7 @@ impl Coverage {
         let mut note = CollectorNote::recorded(source.name, reason.clone());
         note.table = Some(table.into());
         self.notes.push(note);
-        self.recorded_message(source, SourceState::Partial, reason);
-    }
-
-    /// Reading `source` failed: a note with the error, and `capability` locked with why. A permission error says the
-    /// login lacks the permission, and `grant` (the statement that gives it) becomes the fix.
-    pub fn failed(&mut self, source: &str, capability: Capability, error: &Error, grant: Option<String>) {
-        self.record_named(source, SourceState::Unavailable, Some(error.message_source().into()));
-        self.note(source, error.message_source());
-        let denied = error.code == ErrorCode::PermissionDenied;
-        let reason = if denied {
-            crate::message!("model.source.no_permission")
-        } else {
-            crate::message!("model.source.failed", error = error.message_source())
-        };
-        let fix = if denied {
-            grant.map(crate::i18n::Message::from).or_else(|| error.hint_source())
-        } else {
-            error.hint_source()
-        };
-        let mut missing = MissingCapability::new(capability, reason);
-        if let Some(fix) = fix {
-            missing = missing.with_fix(fix);
-        }
-        self.missing_capability(missing);
+        self.recorded(source, SourceState::Partial, reason);
     }
 
     /// What reading `source` gave: its value, or `None` with the failure recorded. A failing source never fails the scan:
@@ -401,7 +375,7 @@ impl Coverage {
 
     /// Preserve a permission repair as structured SQL throughout the source failure path.
     pub fn source_failed_with_action(&mut self, source: &Source, error: &Error, action: Option<crate::AdviceSql>) {
-        self.recorded_message(source, SourceState::Unavailable, error.message_source());
+        self.recorded(source, SourceState::Unavailable, error.message_source());
         self.note(source.name, error.message_source());
         let reason = if error.code == ErrorCode::PermissionDenied {
             crate::message!(
