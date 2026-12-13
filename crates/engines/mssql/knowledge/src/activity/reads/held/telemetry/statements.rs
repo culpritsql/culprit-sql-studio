@@ -30,7 +30,7 @@ pub fn execution_budget(caller: &CollectionBudget) -> CollectionBudget {
 
 #[async_trait::async_trait]
 impl HeldRequest for NativeExecutionFocus {
-    type Frame = NativeExecutionPoint;
+    type Frame = Box<NativeExecutionPoint>;
     type Proof = ();
     async fn observe<S: SqlServerSession>(&self, reader: &mut ActivityReader<S>) -> Result<(Self::Frame, Self::Proof)> {
         Ok((reader.read_current_execution_profile(self).await?, ()))
