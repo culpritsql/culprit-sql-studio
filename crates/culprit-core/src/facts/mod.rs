@@ -19,6 +19,7 @@ pub mod sqlite;
 mod synthesis;
 use culprit_protocol::collection_selection::SelectionTarget;
 use culprit_protocol::source_observation::SampleScope;
+use culprit_protocol::source_read::ReadQuestion;
 pub mod yugabyte;
 
 use crate::telemetry::{MssqlDefinitionFact, MssqlFocusFact};
