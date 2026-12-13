@@ -20,6 +20,9 @@ pub enum SettingUse {
 
 /// Native formats own decoding, applicability to a role, and exclusion of non-configuration rows.
 pub trait SettingSource: CatalogSource {
+    /// Only a completed native acquisition with a supported decoder can feed a standalone report.
+    fn has_settings_acquisition(&self) -> bool;
+
     fn project_setting(&self, value: &SettingObservation, purpose: SettingUse) -> Result<Option<Setting>, Issue>;
 }
 

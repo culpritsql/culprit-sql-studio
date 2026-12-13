@@ -18,6 +18,7 @@ use culprit_model::{Result, Roster, error_detail::DeliveryProblem};
 use culprit_protocol::derived_diagnosis::{DerivedChangeEvaluation, DerivedDiagnosisDescription};
 use culprit_protocol::reports::incident_history_report::IncidentHistoryEvidence;
 
+use crate::retained_synthesis::collected_evidence::settings::SettingsProjection;
 use culprit_evidence::original_projection::{
     OriginalProjection, SelectedOriginals,
     catalog::{CatalogSource, selection::CatalogInputs},
@@ -127,6 +128,7 @@ impl ChecksSynthesizer {
             culprit_protocol::synthesis_catalog::CatalogRole::Companion => (None, context),
         };
         let changes = catalog.changes.compare(&engine.id());
+        let primary_settings = catalog.primary_settings.map(SettingsProjection::prepare).transpose()?.map(Box::new);
         let job_executions = job_executions::JobExecutionPlan::select(primary)?;
         let replication = replication_trends::ReplicationComparison::select(originals)?;
         Ok(NativeReplay {
@@ -136,6 +138,7 @@ impl ChecksSynthesizer {
             native_meaning: &self.native_meaning,
             engine,
             standalone_catalog,
+            primary_settings,
             catalogs,
             changes,
             job_executions,
@@ -165,6 +168,7 @@ pub struct NativeReplay<'a> {
     native_meaning: &'a NativeMeaning,
     engine: RetainedAccess<'a>,
     standalone_catalog: Option<Box<RetainedCatalogAnalysis>>,
+    primary_settings: Option<Box<SettingsProjection<'a>>>,
     catalogs: CatalogContext,
     changes: ComparisonPlan<'a, NativeProjection>,
     job_executions: Option<job_executions::JobExecutionPlan<'a>>,
@@ -181,7 +185,7 @@ impl SynthesisProjection for NativeReplay<'_> {
             .iter()
             .chain(&self.changes.issues)
             .copied()
-            .chain(settings::role_limitation(self.selection.primary()))
+            .chain(self.primary_settings.as_deref().and_then(SettingsProjection::role_limitation))
             .collect()
     }
 
@@ -220,6 +224,7 @@ impl SynthesisProjection for NativeReplay<'_> {
             native_meaning,
             engine,
             standalone_catalog,
+            primary_settings,
             catalogs,
             changes,
             job_executions,
@@ -238,8 +243,8 @@ impl SynthesisProjection for NativeReplay<'_> {
             Some(operational::findings(&selection, &catalogs, meaning, &mut context)?)
         } else if let Some(analysis) = standalone_catalog {
             Some(catalog_findings::project(primary, originals, *analysis, &mut context)?)
-        } else if settings::supports(primary) {
-            Some(settings::findings(primary, &mut context)?)
+        } else if let Some(projection) = primary_settings {
+            Some(settings::findings(*projection, &mut context)?)
         } else {
             None
         };
