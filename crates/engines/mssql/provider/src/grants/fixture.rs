@@ -59,7 +59,7 @@ pub(crate) fn authority(at: &str) -> Rec {
 }
 
 pub(crate) fn layout() -> Layout {
-    Layout { columns: COLUMNS.iter().map(|name| name.to_string()).collect() }
+    Layout::decode(&layout_row(true, &COLUMNS)).unwrap().unwrap()
 }
 
 #[cfg(all(feature = "native-test-support", debug_assertions))]

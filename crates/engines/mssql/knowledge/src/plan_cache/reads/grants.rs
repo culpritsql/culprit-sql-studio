@@ -1,0 +1,178 @@
+//! One native cache relation and decoder retain original statement-grant observations for scans and telemetry.
+use crate::plan_cache::grants::StatementGrantStatistics;
+use crate::row::NativeRow;
+use crate::row::{integer, invalid_data, optional_integer, optional_text};
+use crate::session::{ReadError, SqlServerSession};
+use crate::sql_parameter::SqlParameter;
+use culprit_model::Result;
+use culprit_protocol::CollectionStop;
+
+pub const MAX_APPLICATION_ENTRIES: usize = 10_000;
+use crate::plan_cache::reads::cached_statements::{MAX_HASH_SELECTORS, bind_hashes, hash_placeholders, valid_hash};
+pub const COLUMNS: [&str; 8] = [
+    "total_grant_kb",
+    "total_used_grant_kb",
+    "last_grant_kb",
+    "last_used_grant_kb",
+    "min_grant_kb",
+    "min_used_grant_kb",
+    "max_grant_kb",
+    "max_used_grant_kb",
+];
+
+#[derive(Clone)]
+pub struct Layout {
+    columns: Vec<String>,
+}
+impl Layout {
+    pub async fn read<R: SqlServerSession>(reader: &mut R) -> Result<Option<Self>> {
+        let projection=COLUMNS.iter().map(|column|format!("CASE WHEN EXISTS(SELECT 1 FROM sys.all_columns WHERE object_id=OBJECT_ID(N'sys.dm_exec_query_stats') AND name=N'{column}') THEN 1 ELSE 0 END AS {column}")).collect::<Vec<_>>().join(",");
+        let sql = format!(
+            "SELECT HAS_PERMS_BY_NAME(DB_NAME(),'DATABASE','VIEW DEFINITION') AS metadata_visibility,{projection} OPTION(MAXDOP 1)"
+        );
+        let rows = reader.query(&sql, vec![], 2).await.map_err(ReadError::into_error)?;
+        let [row] = rows.as_slice() else { return Err(invalid_data()) };
+        Self::decode(row)
+    }
+    pub fn decode(row: &NativeRow) -> Result<Option<Self>> {
+        let mut columns = Vec::new();
+        for name in COLUMNS {
+            match integer(row, name)? {
+                1 => columns.push(name.to_string()),
+                0 => {}
+                _ => return Err(invalid_data()),
+            }
+        }
+        if columns.is_empty() {
+            if crate::row::optional_boolean(row, "metadata_visibility")? != Some(true) {
+                return Err(culprit_model::Error::new(
+                    culprit_model::ErrorCode::PermissionDenied,
+                    culprit_model::t!("provider.mssql.grants.metadata_unavailable"),
+                )
+                .with_hint("GRANT VIEW DEFINITION TO [<user>];"));
+            }
+            return Ok(None);
+        }
+        Ok(Some(Self { columns }))
+    }
+    pub fn has(&self, name: &str) -> bool {
+        self.columns.iter().any(|column| column == name)
+    }
+}
+
+pub fn select_sql(layout: &Layout, hash_count: usize) -> String {
+    let fields = COLUMNS
+        .iter()
+        .map(|name| {
+            format!("{} AS {name}", if layout.has(name) { format!("qs.{name}") } else { "CAST(NULL AS bigint)".into() })
+        })
+        .collect::<Vec<_>>()
+        .join(",");
+    let selected = if hash_count == 0 {
+        String::new()
+    } else {
+        format!("qs.query_hash IN ({}) AND ", hash_placeholders(2, hash_count))
+    };
+    format!(
+        r#"WITH owned AS (
+ SELECT TOP (@P1) qs.plan_handle,qs.sql_handle,qs.statement_start_offset,qs.statement_end_offset,
+ qs.creation_time,qs.plan_generation_num,qs.query_hash,CAST(pa.value AS int) AS compilation_database_id,
+ qs.execution_count,qs.last_execution_time,{fields}
+ FROM sys.dm_exec_query_stats qs CROSS APPLY sys.dm_exec_plan_attributes(qs.plan_handle) pa
+ WHERE {selected}{database}
+)
+SELECT {context},o.execution_count,CONVERT(varchar(40),o.last_execution_time,126) AS last_execution,{counters}
+ FROM owned o OUTER APPLY sys.dm_exec_sql_text(o.sql_handle) st OPTION(MAXDOP 1)"#,
+        context =
+            crate::plan_cache::reads::cached_statements::context_columns_from("o", "st", "o.compilation_database_id"),
+        database = crate::plan_cache::reads::cached_statements::DATABASE_PREDICATE,
+        counters = COLUMNS.map(|name| format!("o.{name}")).join(","),
+    )
+}
+
+pub fn decode(row: &NativeRow, layout: &Layout) -> Result<StatementGrantStatistics> {
+    let context = crate::plan_cache::reads::cached_statements::context(row)?;
+    let measured = context.identity.has_plan_handle();
+    let counter = |name| -> Result<Option<String>> {
+        if measured { Ok(optional_integer(row, name)?.map(|value| value.to_string())) } else { Ok(None) }
+    };
+    let value = StatementGrantStatistics {
+        statement: crate::plan_cache::reads::cached_statements::statement_from_prefix(
+            &context,
+            optional_text(row, "text_prefix")?.as_deref(),
+        ),
+        context,
+        available_columns: layout.columns.clone(),
+        executions: measured.then(|| integer(row, "execution_count").map(|value| value.to_string())).transpose()?,
+        last_execution_without_offset: optional_text(row, "last_execution")?
+            .map(|value| crate::sql_time::native_time(&value))
+            .transpose()?,
+        total_grant_kibibytes: counter("total_grant_kb")?,
+        total_used_kibibytes: counter("total_used_grant_kb")?,
+        last_grant_kibibytes: counter("last_grant_kb")?,
+        last_used_kibibytes: counter("last_used_grant_kb")?,
+        min_grant_kibibytes: counter("min_grant_kb")?,
+        min_used_kibibytes: counter("min_used_grant_kb")?,
+        max_grant_kibibytes: counter("max_grant_kb")?,
+        max_used_kibibytes: counter("max_used_grant_kb")?,
+        reset: culprit_model::ResetMarker::Unknown,
+    };
+    if !value.is_valid() {
+        return Err(invalid_data());
+    }
+    Ok(value)
+}
+
+pub fn validate_hashes(hashes: &[String]) -> Result<()> {
+    if hashes.is_empty() {
+        return Err(CollectionStop::SourceUnavailable.error());
+    }
+    if hashes.len() > MAX_APPLICATION_ENTRIES {
+        return Err(CollectionStop::RowLimit.error());
+    }
+    if !hashes.iter().all(|hash| valid_hash(hash)) {
+        return Err(invalid_data());
+    }
+    Ok(())
+}
+pub async fn application<R: SqlServerSession>(
+    reader: &mut R,
+    hashes: &[String],
+) -> Result<Option<Vec<StatementGrantStatistics>>> {
+    validate_hashes(hashes)?;
+    let Some(layout) = Layout::read(reader).await? else { return Ok(None) };
+    Ok(Some(selected_entries(reader, &layout, hashes).await?))
+}
+
+async fn selected_entries<R: SqlServerSession>(
+    reader: &mut R,
+    layout: &Layout,
+    hashes: &[String],
+) -> Result<Vec<StatementGrantStatistics>> {
+    let hashes = hashes
+        .iter()
+        .map(|hash| format!("0x{}", hash[2..].to_ascii_uppercase()))
+        .collect::<std::collections::BTreeSet<_>>()
+        .into_iter()
+        .collect::<Vec<_>>();
+    let mut entries = Vec::new();
+    let mut identities = std::collections::BTreeSet::new();
+    for batch in hashes.chunks(MAX_HASH_SELECTORS) {
+        let limit = MAX_APPLICATION_ENTRIES - entries.len() + 1;
+        let mut parameters = vec![SqlParameter::Integer(limit as i64)];
+        bind_hashes(&mut parameters, batch.iter().map(String::as_str))?;
+        let sql = select_sql(layout, batch.len());
+        let rows = reader.query(&sql, parameters, limit).await.map_err(ReadError::into_error)?;
+        if entries.len() + rows.len() > MAX_APPLICATION_ENTRIES {
+            return Err(CollectionStop::RowLimit.error());
+        }
+        for row in rows {
+            let entry = decode(&row, layout)?;
+            if !identities.insert(entry.context.identity.key()?) {
+                return Err(invalid_data());
+            }
+            entries.push(entry);
+        }
+    }
+    Ok(entries)
+}

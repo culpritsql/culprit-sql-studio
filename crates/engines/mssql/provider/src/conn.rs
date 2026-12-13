@@ -663,9 +663,7 @@ impl Pool {
 }
 
 /// What a login without the monitoring permission is told to ask for.
-pub(crate) fn permission_hint() -> String {
-    t!("provider.mssql.error.permission.hint")
-}
+pub(crate) use culprit_mssql_knowledge::probe::permission_hint;
 
 fn is_firewall_denial(code: u32) -> bool {
     matches!(code, 40615 | 40914)
