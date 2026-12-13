@@ -504,6 +504,25 @@ fn a_native_diagnostic_report_keeps_its_original_wire_shape_and_requires_its_eng
 }
 
 #[test]
+fn a_page_report_cannot_answer_a_grant_question_for_the_same_request() {
+    use crate::telemetry::{DiagnosticSignal, MssqlDiagnosticSignal};
+    let scenario = scenario(2);
+    let mut episode = scenario.mapped.checkpoint.episodes[0].clone();
+    assert!(episode.is_valid());
+    let Some(DiagnosticReport::Native(answer)) = &episode.report else { panic!("expected a mapped page") };
+    let DiagnosticSignal::Mssql(signal) = &episode.signal else { panic!("expected a native wait") };
+    assert!(answer.answers(signal));
+    let MssqlDiagnosticSignal::PageWait { key, statement_identity, .. } = signal else {
+        panic!("expected a page wait")
+    };
+    let grant =
+        MssqlDiagnosticSignal::RequestMemory { key: key.clone(), statement_identity: statement_identity.clone() };
+    assert!(!answer.answers(&grant));
+    episode.signal = DiagnosticSignal::Mssql(grant);
+    assert!(!episode.is_valid());
+}
+
+#[test]
 fn writer_results_retain_page_candidates_and_overlapping_blocker_receipts_once_without_resolving_the_wait() {
     let mut scenario = scenario(2);
     let blocker = scenario.baseline.2[1].0.clone();

@@ -38,6 +38,17 @@ pub enum MssqlDiagnosticReport {
     },
 }
 impl MssqlDiagnosticReport {
+    pub fn answers(&self, signal: &crate::diagnostic_signal::MssqlDiagnosticSignal) -> bool {
+        use crate::diagnostic_signal::MssqlDiagnosticSignal as Signal;
+        matches!(
+            (self, signal),
+            (Self::PageWait { .. } | Self::PageWaitWriters { .. }, Signal::PageWait { .. })
+                | (Self::PageTaskHolders { .. }, Signal::PageTaskWait { .. })
+                | (Self::RequestMemory { .. }, Signal::RequestMemory { .. })
+                | (Self::CompilationAdmission { .. }, Signal::CompilationAdmission { .. })
+        )
+    }
+
     pub fn inputs(&self) -> DiagnosticInputs<'_> {
         match self {
             Self::PageWait { observation, blocking_contexts } => {
