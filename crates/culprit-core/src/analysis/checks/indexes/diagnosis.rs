@@ -10,7 +10,7 @@ pub(crate) fn index_subject_key(index: &IndexStat) -> String {
     format!("{}.{}.{}", index.schema, index.table, index.name)
 }
 
-pub(crate) use culprit_checks::indexes::catalog::{KeyLayout, SearchIndex, Usage};
+use culprit_checks::indexes::catalog::{KeyLayout, SearchIndex, Usage};
 
 fn layout(index: &IndexStat) -> KeyLayout<'_> {
     match index.docdb.as_ref() {
@@ -38,13 +38,12 @@ pub(crate) fn search_index(index: &IndexStat) -> SearchIndex<'_> {
         disabled: index.is_disabled,
         partition: index.partition_of.is_some(),
         reads: index.reads,
+        writes: index.writes,
+        maintained: index.maintained,
+        state: index.state,
         size: index.size_bytes,
         created: index.created_at_latest.as_deref(),
     }
-}
-
-pub(crate) fn search_rows(snapshot: &Snapshot) -> Vec<SearchIndex<'_>> {
-    snapshot.indexes.iter().map(search_index).collect()
 }
 
 pub(crate) fn usage(snapshot: &Snapshot, profile: &culprit_model::Profile) -> Usage {
@@ -52,6 +51,32 @@ pub(crate) fn usage(snapshot: &Snapshot, profile: &culprit_model::Profile) -> Us
         all_read_members: super::index_usage_covers_all_read_members(snapshot),
         watched_days: crate::analysis::support::watched_days_in(snapshot, profile),
     }
+}
+
+pub(crate) fn catalog_finding_id(
+    index: &IndexStat,
+    finding: culprit_checks::indexes::catalog::IndexFinding,
+) -> Option<culprit_model::FindingId> {
+    use culprit_checks::indexes::catalog::IndexFinding;
+    match finding {
+        IndexFinding::Duplicate => super::duplicate_index_finding_id(index),
+        IndexFinding::Overlapping => crate::analysis::index_health::overlapping_index_finding_id(index),
+        IndexFinding::Unused => super::unused_index_finding_id(index),
+        IndexFinding::Invalid => super::invalid_index_finding_id(index),
+    }
+}
+
+pub(crate) fn catalog_review<'a>(
+    snapshot: &'a Snapshot,
+    profile: &'a culprit_model::Profile,
+) -> culprit_checks::indexes::catalog::CatalogReview<'a> {
+    culprit_checks::indexes::catalog::CatalogReview::new(
+        snapshot.indexes.iter().map(search_index).collect(),
+        &snapshot.foreign_keys,
+        usage(snapshot, profile),
+        &snapshot.taken_at,
+        profile,
+    )
 }
 
 pub(super) fn catalog_contribution(

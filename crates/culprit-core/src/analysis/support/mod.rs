@@ -259,17 +259,6 @@ pub fn create_filtered_index_sql_in(
     )
 }
 
-pub fn drop_index_for_snapshot_in(
-    snapshot: &Snapshot,
-    schema: &str,
-    table: &str,
-    index: &str,
-    profile: &culprit_model::Profile,
-) -> Option<culprit_model::AdviceSql> {
-    let kind = snapshot.table(schema, table).and_then(|t| t.kind.as_deref());
-    culprit_check_kit::index_findings::drop_index_for_table_in(kind, schema, table, index, profile)
-}
-
 pub fn counter_days(snapshot: &Snapshot) -> Option<f64> {
     culprit_check_kit::settings::counter_days(snapshot.pressure.as_ref().and_then(|pressure| pressure.uptime_hours))
 }

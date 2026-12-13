@@ -3,16 +3,12 @@
 //! `Summary::foreign_key_indexes`).
 
 use crate::SnapshotDraft as Snapshot;
-use culprit_checks::indexes::notes::{self as portable, IndexNoteContext, IndexNoteRow};
+use culprit_checks::indexes::notes as portable;
 use culprit_model::finding::{ForeignKeyIndex, IndexNote};
 #[cfg(test)]
 use culprit_model::{IndexState, t};
 
-use super::{
-    Finding, backs_foreign_key, duplicate_index_finding_id, fk_is_indexed, index_usage_covers_all_read_members,
-    is_partition_copy, redundant_indexes_in, same_keys, too_new, unused_index_finding_id, watched_days_in,
-    watched_long_enough_in,
-};
+use super::{Finding, diagnosis, fk_is_indexed};
 #[cfg(test)]
 use super::{IndexStat, Severity};
 
@@ -22,52 +18,17 @@ pub(crate) fn index_notes(
     findings: &[Finding],
     engine: culprit_model::engine_access::EngineAccess,
 ) -> Vec<IndexNote> {
-    let unused = super::unused_index::unused_indexes_in(snapshot, engine);
-    let covered = redundant_indexes_in(snapshot, engine);
+    let catalog = diagnosis::catalog_review(snapshot, engine.profile());
     let since = crate::analysis::support::since_phrase_in(snapshot, engine);
-    let context = IndexNoteContext {
-        taken_at: &snapshot.taken_at,
-        since: &since,
-        covers_all_read_members: index_usage_covers_all_read_members(snapshot),
-        required_foreign_key_note: engine
-            .profile()
-            .foreign_key_requires_backing_index()
-            .then(|| crate::native_spec(engine.resolved()).required_foreign_key_index_note())
-            .flatten(),
-        watched_long_enough: watched_long_enough_in(snapshot, engine.profile()),
-        watched_days_known: watched_days_in(snapshot, engine.profile()).is_some(),
-    };
-    let rows: Vec<IndexNoteRow<'_>> = snapshot
-        .indexes
-        .iter()
-        .map(|i| {
-            let covered_by =
-                covered.iter().find(|(a, _)| std::ptr::eq(*a, i)).map(|(_, b)| (b.name.as_str(), same_keys(i, b)));
-            IndexNoteRow {
-                schema: &i.schema,
-                table: &i.table,
-                name: &i.name,
-                is_disabled: i.is_disabled,
-                is_primary_key: i.is_primary_key,
-                is_unique: i.is_unique,
-                is_clustered: i.is_clustered,
-                is_partition_copy: is_partition_copy(i),
-                reads: i.reads,
-                writes: i.writes,
-                size_bytes: i.size_bytes,
-                state: i.state,
-                maintained: i.maintained,
-                created_at_latest: i.created_at_latest.as_deref(),
-                too_new: too_new(snapshot, i),
-                unused: unused.iter().any(|u| std::ptr::eq(*u, i)),
-                unused_finding: unused_index_finding_id(i),
-                covered_by,
-                duplicate_finding: duplicate_index_finding_id(i),
-                backs_foreign_key: backs_foreign_key(snapshot, i),
-            }
-        })
-        .collect();
-    portable::index_notes(&rows, &context, |id| findings.iter().any(|f| &f.id == id))
+    let required = engine
+        .profile()
+        .foreign_key_requires_backing_index()
+        .then(|| crate::native_spec(engine.resolved()).required_foreign_key_index_note())
+        .flatten();
+    portable::index_notes(&catalog, &since, required, |position, kind| {
+        diagnosis::catalog_finding_id(&snapshot.indexes[position], kind)
+            .filter(|id| findings.iter().any(|finding| &finding.id == id))
+    })
 }
 
 /// The period the index usage counters cover, as the notes say it; empty when the scan read no index usage.

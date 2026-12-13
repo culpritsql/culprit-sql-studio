@@ -177,12 +177,12 @@ pub(super) fn cases<'a>(
     base: &'a SnapshotBase,
     profile: &culprit_model::profile::Profile,
     facts: &CatalogFacts<'_>,
-    rows: &[SearchIndex<'_>],
-    redundant: &[(usize, usize)],
-    cleanup: impl Fn(&IndexStat) -> IndexCleanup,
+    catalog: &CatalogReview<'a>,
+    cleanup: impl Fn(usize) -> IndexCleanup,
 ) -> Vec<Decision<IndexCase<OverIndexed<'a>>>> {
     let Some(days) = facts.rate_days else { return Vec::new() };
     let fields = base.fields();
+    let rows = &catalog.rows;
     let accounting = profile.index_write_accounting();
     let invalid = profile
         .server_policy(&fields.server)
@@ -220,9 +220,9 @@ pub(super) fn cases<'a>(
             .iter()
             .filter_map(|(pos, row)| {
                 let since = fields.taken_at.as_str();
-                let redundant = redundant.iter().any(|(i, _)| {
+                let redundant = catalog.covered().iter().any(|(i, _)| {
                     let key = &rows[*i];
-                    (key.schema, key.table, key.name) == (row.schema.as_str(), row.table.as_str(), row.name.as_str())
+                    key.identity() == rows[*pos].identity()
                 });
                 let may_remove = facts.usage.proves_unused(&rows[*pos], since)
                     || redundant
@@ -231,13 +231,13 @@ pub(super) fn cases<'a>(
                         && !row.is_unique
                         && !rows[*pos].too_new(since)
                         && (invalid || row.reads == Some(0.0)));
-                may_remove.then_some(*row)
+                may_remove.then_some(*pos)
             })
             .collect();
         let severity = if idle.is_empty() { Severity::Low } else { Severity::Medium };
         cases.push(decide(OverIndexed {
             period: facts.period,
-            cleanup: idle.iter().map(|row| cleanup(row)).collect(),
+            cleanup: idle.iter().copied().map(&cleanup).collect(),
             table,
             secondary: secondary.len(),
             writes,
@@ -246,7 +246,7 @@ pub(super) fn cases<'a>(
             severity,
             score: severity_score(severity) + (per_day.log10() - 4.0).max(0.0) * 3.0,
             confidence: if idle.is_empty() { Confidence::Low } else { Confidence::Medium },
-            idle,
+            idle: idle.into_iter().map(|position| &fields.indexes[position]).collect(),
         }));
     }
     cases

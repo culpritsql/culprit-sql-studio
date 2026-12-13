@@ -199,10 +199,11 @@ fn local_zero_or_rare_usage_cannot_fall_through_to_overlapping_index_disable_adv
         for scope in [None, Some(IndexUsageScope::ConnectedMember), Some(IndexUsageScope::ObservedMembers)] {
             snapshot.set_index_usage_scope(scope);
             assert!(
-                crate::analysis::index_health::overlapping_pairs_in(
+                crate::analysis::checks::indexes::diagnosis::catalog_review(
                     &snapshot,
-                    crate::analysis::test_engine_access(&snapshot)
+                    crate::analysis::test_engine_access(&snapshot).profile()
                 )
+                .overlapping()
                 .is_empty()
             );
             let report = {
