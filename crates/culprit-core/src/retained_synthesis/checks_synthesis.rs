@@ -204,9 +204,15 @@ impl SynthesisProjection for NativeReplay<'_> {
         budget: &mut OutputBudget,
         evaluations: &mut dyn EvaluationSink,
     ) -> Result<ProjectedEvidence> {
+        let description = &output.description;
+        let mut result = ProjectedEvidence::default();
+        if let Some(revisions) = &self.revisions {
+            output.incidents = incidents::project(&self, revisions, description, budget)?;
+            result.incidents = Some(output.incidents.len());
+        }
         let Self {
             selection,
-            revisions,
+            revisions: _,
             builder,
             native_meaning,
             engine,
@@ -218,12 +224,6 @@ impl SynthesisProjection for NativeReplay<'_> {
         } = self;
         let primary = selection.primary();
         let originals = selection.all();
-        let description = &output.description;
-        let mut result = ProjectedEvidence::default();
-        if let Some(revisions) = revisions {
-            output.incidents = incidents::project(revisions, originals, description, engine, budget)?;
-            result.incidents = Some(output.incidents.len());
-        }
         let mut context = FindingContext { description, pipeline: builder, engine, budget, evaluations };
         let meaning = native_meaning.for_original(primary.source())?;
         let findings = if primary.source().query_history().is_some() {

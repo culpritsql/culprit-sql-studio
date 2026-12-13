@@ -3,10 +3,10 @@ use crate::evidence::NativeProjection;
 use crate::facts::EngineFact;
 use crate::telemetry::NativeDataset;
 use culprit_model::{
-    i18n::{Message, MessageValue, ReportText},
+    i18n::{Message, MessageValue},
     message,
 };
-use culprit_protocol::synthesis_output_budget::incident_queries::{attribution, deduplicate};
+use culprit_protocol::synthesis_output_budget::incident_queries::deduplicate;
 
 pub mod mssql;
 pub(crate) use mssql::MssqlRetainedExplanation;
@@ -22,78 +22,41 @@ use crate::blocking::{BlockNode, BlockingChain};
 use crate::retained_synthesis::collected_evidence::native_operations::declared_meaning;
 use crate::{LocalCaptureAnalysisKind as Kind, LocalSnapshotReport};
 use culprit_evidence::original_projection::references::resolve;
-use culprit_evidence::original_projection::{OriginalOwners, OriginalProjection};
+use culprit_evidence::original_projection::{OriginalProjection, admit_originals_in};
 use culprit_model::{ActivityKey, locate_error};
 use culprit_model::{
-    derived_diagnosis::DerivedAttributionStatus,
     identity::{FocusedRequestBinding, FocusedRequestMembership},
     plan::DefinitionPayload,
 };
 use culprit_protocol::blocking::HeadKind;
 use culprit_protocol::{DiagnosticLifecycle, NativeReadContext, derived_diagnosis::MAX_DERIVED_SQL_BYTES};
 use postgres::timescale;
-#[derive(Default)]
-pub struct Explanation {
-    pub victim_summary: Option<Message>,
-    pub mechanism: Option<Message>,
-    pub action: Option<Message>,
-    pub verify: Option<Message>,
-    pub affected: Vec<DerivedIncidentQuery>,
-    pub candidates: Vec<DerivedIncidentQuery>,
-    pub culprits: Vec<DerivedIncidentQuery>,
-    pub limitations: Vec<Message>,
-    pub context_evidence: Vec<IncidentHistoryEvidence>,
-}
-impl Explanation {
-    fn merge_followup(&mut self, followup: Self) {
-        append_paragraph(&mut self.victim_summary, followup.victim_summary);
-        append_paragraph(&mut self.mechanism, followup.mechanism);
-        append_paragraph(&mut self.action, followup.action);
-        append_paragraph(&mut self.verify, followup.verify);
-        self.affected.extend(followup.affected);
-        self.candidates.extend(followup.candidates);
-        self.culprits.extend(followup.culprits);
-        self.limitations.extend(followup.limitations);
-        self.context_evidence.extend(followup.context_evidence);
-    }
 
-    pub fn attribution_status(&self) -> DerivedAttributionStatus {
-        attribution(&self.culprits, &self.candidates)
-    }
-    fn words(explanation: &ReportText, action: &ReportText, verify: &ReportText) -> Self {
-        Self::from_messages(explanation.message(), action.message(), verify.message())
-    }
+/// The host supplies the query identity union used by the registered engine interpreters.
+pub type Explanation = culprit_protocol::derived_diagnosis::explanation::IncidentExplanation<DerivedIncidentQuery>;
 
-    fn from_messages(explanation: Message, action: Message, verify: Message) -> Self {
-        Self { mechanism: Some(explanation), action: Some(action), verify: Some(verify), ..Self::default() }
-    }
-
-    pub fn append_mechanism_message(&mut self, message: Message) {
-        append_paragraph(&mut self.mechanism, Some(message));
-    }
-
-    fn add_limitation(&mut self, message: Message) {
-        if !self.limitations.contains(&message) {
-            self.limitations.push(message);
-        }
-    }
-
-    fn add_limits(&mut self, limits: Vec<ReportText>) {
-        self.limitations.extend(limits.into_iter().map(ReportText::into_message));
-    }
-}
-
-fn append_paragraph(existing: &mut Option<Message>, additional: Option<Message>) {
-    let Some(additional) = additional else { return };
-    *existing = Some(match existing.take() {
-        Some(current) => Message::append_section(current, additional),
-        None => additional,
-    });
-}
 pub mod commit_pipeline;
 pub(super) mod source_answers;
 #[cfg(test)]
 mod tests;
+
+/// Bound to the exact selection and roster that passed the replay's owner walk.
+/// Individual revisions still resolve their own originals and match their bodies.
+pub(super) struct PreparedExplanations<'a> {
+    selected: IncidentExplanations<'a>,
+    roster: &'a Roster,
+}
+
+impl<'a> PreparedExplanations<'a> {
+    pub(super) fn new(replay: &super::NativeReplay<'a>) -> Self {
+        Self { selected: IncidentExplanations::new(replay.selection.all()), roster: replay.engine.roster() }
+    }
+
+    pub(super) fn for_episode(&self, episode: &DiagnosticEpisode) -> Result<Explanation> {
+        self.selected.validate_selection(episode)?;
+        self.selected.for_episode_impl(episode, self.roster)
+    }
+}
 
 pub struct IncidentExplanations<'a> {
     originals: &'a [&'a dyn OriginalProjection<NativeProjection>],
@@ -108,11 +71,7 @@ impl<'a> IncidentExplanations<'a> {
     pub fn for_episode_in(&self, episode: &DiagnosticEpisode, roster: &Roster) -> Result<Explanation> {
         self.validate_selection(episode)?;
         // Job history and commit context may read beyond the report and the first basis.
-        let mut owners = OriginalOwners::default();
-        for original in self.originals {
-            owners.include(original.source(), original.records().iter().map(|row| row.row()))?;
-        }
-        owners.admit(roster)?;
+        admit_originals_in(self.originals, roster)?;
         self.for_episode_impl(episode, roster)
     }
 
@@ -201,7 +160,7 @@ fn from_report(
                 if let Some(detail) =
                     incident.describe_original(original.source(), &original.records()[position].row().record)
                 {
-                    append_paragraph(&mut explanation.mechanism, Some(detail.explanation));
+                    explanation.append_mechanism_message(detail.explanation);
                     if episode.lifecycle != DiagnosticLifecycle::Resolved
                         && let Some(action) = detail.investigation
                     {
@@ -384,8 +343,8 @@ fn enrich_blocking_root_cause(
         && let Some(wait) = waiter.context.as_ref().and_then(|context| context.wait.as_deref())
         && let Some((mechanism, action)) = crate::engines::native_spec(engine).focused_lock_guidance(head, wait, lock)
     {
-        append_paragraph(&mut explanation.mechanism, Some(mechanism));
-        append_paragraph(&mut explanation.action, Some(action));
+        explanation.append_mechanism_message(mechanism);
+        explanation.append_action_message(action);
     }
 }
 
@@ -423,22 +382,16 @@ fn explain_idle_transaction(chain: &BlockingChain, engine: ResolvedEngine, expla
         has_age = MessageValue::keyword(has_age),
         duration = duration
     ));
-    append_paragraph(
-        &mut explanation.mechanism,
-        Some(message!(
-            "view.blocking.synthesis.idle_transaction.mechanism",
-            head = chain.head.as_str(),
-            n = chain.waiters,
-            count = MessageValue::Digits(chain.waiters.to_string())
-        )),
-    );
-    append_paragraph(
-        &mut explanation.action,
-        Some(Message::paragraph(vec![
-            message!("view.blocking.synthesis.idle_transaction.action", head = chain.head.as_str()),
-            engine.spec().reporting.idle_in_transaction_prevention_advice.to_message(),
-        ])),
-    );
+    explanation.append_mechanism_message(message!(
+        "view.blocking.synthesis.idle_transaction.mechanism",
+        head = chain.head.as_str(),
+        n = chain.waiters,
+        count = MessageValue::Digits(chain.waiters.to_string())
+    ));
+    explanation.append_action_message(Message::paragraph(vec![
+        message!("view.blocking.synthesis.idle_transaction.action", head = chain.head.as_str()),
+        engine.spec().reporting.idle_in_transaction_prevention_advice.to_message(),
+    ]));
 }
 
 pub fn original_observation_in(

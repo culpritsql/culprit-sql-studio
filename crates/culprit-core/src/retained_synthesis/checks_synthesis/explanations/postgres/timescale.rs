@@ -1,7 +1,5 @@
 //! Retained job results and current policy definitions have independent clocks and original receipts.
-use super::super::{
-    Explanation, IncidentHistoryEvidence, OriginalProjection, Result, TelemetryRecord, append_paragraph, invalid,
-};
+use super::super::{Explanation, IncidentHistoryEvidence, OriginalProjection, Result, TelemetryRecord, invalid};
 use crate::evidence::NativeProjection;
 use crate::telemetry::{SourceObservation, timescale_metadata_accepts};
 use culprit_model::locate_error;
@@ -80,7 +78,7 @@ impl<'a> PolicyCatalog<'a> {
         };
         let annotation = self.0.annotate_failed_run(original.capture_manifest_sha256(), run);
         for paragraph in annotation.mechanism_paragraphs {
-            append_paragraph(&mut answer.mechanism, Some(paragraph));
+            answer.append_mechanism_message(paragraph);
         }
         for citation in annotation.citations {
             let reference = original.reference(citation.position)?;

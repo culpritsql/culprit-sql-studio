@@ -1,11 +1,11 @@
 use super::{
     CollectionDescription, DerivedIncident, DerivedIncidentQuery, DiagnosticEpisode, DiagnosticOriginalCondition,
-    DiagnosticPopulation, DiagnosticScope, DiagnosticSignal, DiagnosticSourceKind, ExportedRecord, OutputBudget,
-    Result, RetainedAccess, TelemetryRecord, explanations, invalid, queries,
+    DiagnosticPopulation, DiagnosticScope, DiagnosticSignal, DiagnosticSourceKind, ExportedRecord, NativeReplay,
+    OutputBudget, Result, TelemetryRecord, explanations, invalid, queries,
 };
 use crate::evidence::NativeProjection;
 use crate::telemetry::DiagnosticRevision;
-use culprit_model::{i18n::Message, message};
+use culprit_model::i18n::Message;
 use culprit_protocol::{
     DiagnosticEvidenceRef, IncidentDatabaseSelector, TelemetryRange, derived_diagnosis::DerivedDiagnosisDescription,
 };
@@ -15,8 +15,7 @@ use culprit_evidence::original_projection::{
     references::{ReferencedRows, resolve},
 };
 use culprit_model::locate_error;
-use culprit_protocol::derived_diagnosis::messages::DerivedIncidentMessages;
-use culprit_protocol::synthesis_output_budget::incident_queries::limit_details;
+use culprit_protocol::derived_diagnosis::explanation::ExplainedIncident;
 
 pub(super) fn validate_contributing_originals(
     revisions: &ReferencedRows<'_, DiagnosticRevision>,
@@ -102,12 +101,12 @@ fn contributes_to_episode(
 }
 
 pub(super) fn project(
-    revisions: ReferencedRows<'_, DiagnosticRevision>,
-    originals: &[&dyn OriginalProjection<NativeProjection>],
+    replay: &NativeReplay<'_>,
+    revisions: &ReferencedRows<'_, DiagnosticRevision>,
     description: &DerivedDiagnosisDescription,
-    engine: RetainedAccess<'_>,
     budget: &mut OutputBudget,
 ) -> Result<Vec<DerivedIncident>> {
+    let originals = replay.selection.all();
     let primary = *originals.first().ok_or_else(|| locate_error!(invalid()))?;
     let history = crate::retained_synthesis::incident_history::explain_revisions(
         revisions.entries(),
@@ -115,17 +114,14 @@ pub(super) fn project(
     )?;
     let database = primary.source().target.database().map(IncidentDatabaseSelector::from_route).transpose()?;
     let mut output = Vec::with_capacity(history.entries.len());
-    let explanations = explanations::IncidentExplanations::new(originals);
-    for mut entry in history.entries {
-        append_reasons(&mut entry, description.context_issues.iter().map(|issue| issue.message()));
+    let explanations = explanations::PreparedExplanations::new(replay);
+    for entry in history.entries {
         let original = entry.original.as_ref().ok_or_else(|| locate_error!(invalid()))?;
         let revision = revisions.resolve(original)?;
         let revision_reference = original.clone();
         let episode = &revision.episode;
-        let mut affected_queries = affected(originals, episode)?;
-        let roster = engine.roster();
-        let mut explanation = explanations.for_episode_in(episode, roster)?;
-        affected_queries.append(&mut explanation.affected);
+        let affected_queries = affected(originals, episode)?;
+        let explanation = explanations.for_episode(episode)?;
         let original_interval = match (&episode.signal, &episode.scope.population) {
             (
                 DiagnosticSignal::OriginalObservation {
@@ -139,35 +135,12 @@ pub(super) fn project(
             ) => Some(interval.clone()),
             _ => None,
         };
-        if let Some(reason) =
-            limit_details(&mut affected_queries, &mut explanation.culprits, &mut explanation.candidates)?
-        {
-            explanation.limitations.push(reason);
-        }
+        let ExplainedIncident { entry, messages, affected: affected_queries, culprits, candidates, attribution_status } =
+            explanation.finish(entry, affected_queries, description)?;
         let caller = match affected_queries.as_slice() {
             [only] => only.caller.clone(),
             _ => None,
         };
-        let attribution_status = explanation.attribution_status();
-        append_reasons(&mut entry, explanation.limitations);
-        for evidence in &explanation.context_evidence {
-            let reference = evidence.reference.as_ref().ok_or_else(|| locate_error!(invalid()))?;
-            if !description.contains_capture_for(reference) {
-                return Err(locate_error!(invalid()));
-            }
-            if !entry.evidence.iter().any(|before| before.reference.as_ref() == Some(reference)) {
-                entry.evidence.push(evidence.clone());
-            }
-        }
-        let candidates = explanation.candidates;
-        let culprits = explanation.culprits;
-        let messages = DerivedIncidentMessages::for_entry(
-            &entry,
-            explanation.victim_summary,
-            explanation.mechanism,
-            explanation.action,
-            explanation.verify.unwrap_or_else(|| message!("view.synthesis.verify")),
-        );
         let mut incident = DerivedIncident {
             analysis_id: description.analysis_id.clone(),
             database: database.clone(),
@@ -186,22 +159,11 @@ pub(super) fn project(
             entry,
             messages,
         };
-        incident.redact_for_grammar(engine.owner().grammar())?;
+        incident.redact_for_grammar(replay.engine.owner().grammar())?;
         budget.admit(&incident)?;
         output.push(incident);
     }
     Ok(output)
-}
-
-fn append_reasons(
-    entry: &mut culprit_protocol::reports::incident_history_report::IncidentHistoryEntry,
-    reasons: impl IntoIterator<Item = Message>,
-) {
-    for reason in reasons {
-        if !entry.reasons.iter().any(|existing| existing.source() == Some(&reason)) {
-            entry.reasons.push(reason.into());
-        }
-    }
 }
 
 fn affected(
