@@ -431,16 +431,6 @@ core.waits.category.log.meaning.mysql
 core.waits.category.log.meaning.postgres
 core.waits.category.log.meaning.sqlite
 core.waits.category.log.meaning.yugabyte
-delivery.capacity
-delivery.conflict
-delivery.destination_changed
-delivery.fenced
-delivery.integrity
-delivery.invalid_contract
-delivery.not_ready
-delivery.storage
-delivery.transport
-delivery.unsupported_schema
 engine.connection.unknown_engine
 engine.connstr.sqlite_path
 engine.deadlocks.none_found

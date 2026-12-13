@@ -230,12 +230,13 @@ fn restored_native_cache_verdict_must_match_the_selected_original_even_with_a_me
     let mut context = plan.facts().parameter_context.as_ref().unwrap().clone();
     assert!(plan.edit_portable(|plan| restore(plan, &context)).is_ok());
     context.retrieved_from_cache = Some(false);
-    assert!(plan.edit_portable(|plan| restore(plan, &context)).is_err());
+    let integrity = Some(culprit_model::ErrorDetail::Delivery(culprit_model::error_detail::DeliveryProblem::Integrity));
+    assert_eq!(plan.edit_portable(|plan| restore(plan, &context)).unwrap_err().detail, integrity);
     context.parameters.clear();
     context.uses.clear();
     context.issues = vec![Issue::MetadataLimit];
     assert!(context.is_valid());
-    assert!(plan.edit_portable(|plan| restore(plan, &context)).is_err());
+    assert_eq!(plan.edit_portable(|plan| restore(plan, &context)).unwrap_err().detail, integrity);
     context.retrieved_from_cache = Some(true);
     assert!(plan.edit_portable(|plan| restore(plan, &context)).is_ok());
 }

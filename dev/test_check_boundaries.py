@@ -36,12 +36,14 @@ def check_wasm_catalog_types():
     )
     artifacts = [entry for line in cargo.stdout.splitlines()
                  if (entry := json.loads(line))["reason"] == "compiler-artifact"]
-    model, = (file for entry in artifacts if entry["target"]["name"] == "culprit_model"
-             for file in entry["filenames"] if file.endswith(".rmeta"))
     dependencies = sorted({str(Path(file).parent) for entry in artifacts for file in entry["filenames"]
                            if Path(file).suffix in {".rmeta", ".rlib", ".dylib", ".so", ".dll"}})
     command = ["rustc", "--target", target, "--edition=2024", "--crate-type=lib", "--emit=metadata",
-               "--error-format=json", "--extern", f"culprit_model={model}"]
+               "--error-format=json"]
+    for library in ("culprit_model", "culprit_mssql_portable"):
+        metadata, = (file for entry in artifacts if entry["target"]["name"] == library
+                     for file in entry["filenames"] if file.endswith(".rmeta"))
+        command.extend(["--extern", f"{library}={metadata}"])
     for path in dependencies:
         command.extend(["-L", f"dependency={path}"])
 
@@ -62,6 +64,19 @@ def check_wasm_catalog_types():
     '''
     shadowed_core = 'extern crate self as core;\n#[macro_export]\n' + shadowed_macros
     probes = (
+        ("standalone_statement", '''
+            let _ = culprit_mssql_portable::plan::StatementOrigin::Original { namespace: None };
+            let _ = culprit_mssql_portable::plan::parse;
+        ''', None, None),
+        ("retained_statement", '''
+            let _ = culprit_mssql_portable::plan::StatementOrigin::StoredRedacted { bindings: None };
+        ''', "E0599", "StoredRedacted"),
+        ("retained_parameters", '''
+            let _ = culprit_mssql_portable::plan::restore_parameter_context;
+        ''', "E0425", "restore_parameter_context"),
+        ("native_delivery_error", '''
+            let _ = culprit_model::error_detail::DeliveryProblem::Integrity.error();
+        ''', "E0599", "error"),
         ("checked_literally", '''
             let key = culprit_model::catalog_key!("engine.plans.empty");
             let _ = i18n::t(i18n::CatalogKey::KEY_engine__plans__empty, &[]);

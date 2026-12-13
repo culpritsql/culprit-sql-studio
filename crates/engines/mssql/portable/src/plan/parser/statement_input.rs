@@ -14,8 +14,13 @@ pub struct StatementInput<'a> {
 }
 
 pub enum StatementOrigin<'a> {
-    Original { namespace: Option<OriginalNamespace<'a>> },
-    StoredRedacted { bindings: Option<ExpectedBindings> },
+    Original {
+        namespace: Option<OriginalNamespace<'a>>,
+    },
+    #[cfg(any(feature = "native-profile", test))]
+    StoredRedacted {
+        bindings: Option<ExpectedBindings>,
+    },
 }
 
 pub struct OriginalNamespace<'a> {
@@ -23,6 +28,7 @@ pub struct OriginalNamespace<'a> {
     pub batch_slice: Option<BatchSlice>,
 }
 
+#[cfg(any(feature = "native-profile", test))]
 pub enum ExpectedBindings {
     /// Carry the failed check to the point where the parsed operator bindings are compared.
     Invalid,
@@ -66,6 +72,7 @@ impl StatementInput<'_> {
 
     /// Whether any table-valued parameter of the module could be `name`. Variable names compare by the server's
     /// collation, which a stored plan does not carry, so any case-insensitive match counts (fails closed).
+    #[cfg(any(feature = "native-profile", test))]
     pub(super) fn may_name_table_parameter(&self, name: &str) -> bool {
         let folded = |text: &str| text.chars().flat_map(char::to_lowercase).collect::<Vec<_>>();
         self.table_parameters.is_some_and(|table_parameters| {
