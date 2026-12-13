@@ -663,26 +663,25 @@ mod tests {
         source.reason = None;
         let mut invalid =
             r.snapshot.indexes.iter().find(|index| index.table == "orders" && !index.is_primary_key).unwrap().clone();
-        invalid.schema = "public".into();
-        invalid.table = "orders".into();
         invalid.name = "idx_orders_unfinished_build".into();
         invalid.columns = vec!["status".into()];
-        invalid.is_primary_key = false;
-        invalid.is_unique = false;
+        invalid.definition = None;
+        invalid.docdb = Some(culprit_yugabyte_knowledge::catalog_scan::DocdbIndex::default());
         invalid.is_disabled = true;
+        invalid.state = Some(culprit_model::IndexState::Invalid);
         invalid.maintained = Some(true);
         invalid.size_bytes = Some(8.0 * 1024.0 * 1024.0);
+        invalid.counters_since = Some("2026-10-01T12:00:00Z".into());
         r.snapshot.indexes.push(invalid);
-        for idx in &mut r.snapshot.indexes {
-            idx.docdb = Some(culprit_yugabyte_knowledge::catalog_scan::DocdbIndex::default());
-            idx.counters_since = Some("2026-10-01T12:00:00Z".into());
-        }
-        let advice = {
-            let report: &crate::Report = &r;
-            let roster =
-                culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
-            crate::analysis::index_advice_in(&crate::ResolvedReport::resolve(report, &roster).unwrap())
-        };
+        r.snapshot.set_index_usage_scope(Some(crate::operations::IndexUsageScope::ObservedMembers));
+        r.snapshot.server.missing.retain(|missing| missing.capability != culprit_model::Capability::IndexUsage);
+        r.snapshot.server.capabilities.push(culprit_model::Capability::IndexUsage);
+        assert!(
+            !advice_for(&r).cleanups.iter().any(|c| c.index == "idx_orders_unfinished_build"),
+            "an epoch without observed counters does not establish a week of evidence"
+        );
+        r.snapshot.indexes.last_mut().unwrap().reads = Some(0.0);
+        let advice = advice_for(&r);
         assert!(
             advice.cleanups.iter().any(|c| c.index == "idx_orders_unfinished_build"),
             "YugabyteDB invalid indexes share IndexState::Invalid cleanup with PostgreSQL"

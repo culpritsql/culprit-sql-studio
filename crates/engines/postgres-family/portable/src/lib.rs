@@ -292,7 +292,7 @@ pub const MONITORING: culprit_model::MonitoringProfile = culprit_model::Monitori
     schemas: &["information_schema", "pg_catalog"],
     relation_prefixes: &["pg_stat_"],
     relations: MONITORING_RELATIONS,
-    functions: &["pg_options_to_table"],
+    functions: &["pg_options_to_table", "pg_stat_reset", "pg_stat_statements_reset"],
     bookkeeping_tables: culprit_model::MonitoringProfile::PORTABLE.bookkeeping_tables,
     statement_keywords: &[],
 };
