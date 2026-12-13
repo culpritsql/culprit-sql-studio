@@ -50,7 +50,7 @@ async fn scenario_point(
     let reference = original.reference(0).unwrap();
     let TelemetryRecord::Activity(actor) = &basis.records()[0].row().record else { panic!() };
     let episode = DiagnosticEpisode::start(
-        DiagnosticScope::from_source(basis.source()).unwrap(),
+        basis.source().diagnostic_scope().unwrap(),
         DiagnosticSignal::TransactionMetadataWait {
             key: actor.key.clone(),
             statement_identity: actor.statement_identity.clone(),
@@ -586,7 +586,7 @@ async fn competing_prepared_slot_and_xmin_session_retainers_select_the_actual_ol
         let first_ref = orig.reference(0).unwrap();
         let TelemetryRecord::Activity(actor) = &basis.records()[0].row().record else { panic!() };
         let episode = DiagnosticEpisode::start(
-            DiagnosticScope::from_source(basis.source()).unwrap(),
+            basis.source().diagnostic_scope().unwrap(),
             DiagnosticSignal::TransactionMetadataWait {
                 key: actor.key.clone(),
                 statement_identity: actor.statement_identity.clone(),

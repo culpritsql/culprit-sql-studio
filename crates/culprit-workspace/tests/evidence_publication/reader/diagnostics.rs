@@ -228,7 +228,7 @@ fn every_existing_pointer_stage_is_curated_without_publishing_its_original_targe
         let raw = serde_json::to_vec(&stage).unwrap();
         let TelemetryRecord::Activity(actor) = &original.record else { panic!() };
         let mut episode = DiagnosticEpisode::start(
-            DiagnosticScope::from_source(&source).unwrap(),
+            source.diagnostic_scope().unwrap(),
             DiagnosticSignal::LogRateGovernance {
                 key: actor.key.clone(),
                 statement_identity: actor.statement_identity.clone(),

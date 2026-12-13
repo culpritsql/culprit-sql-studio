@@ -110,14 +110,7 @@ impl<'a, Row, Pages: RuntimePageStatistics> NativeRows<'a, Row, Pages> {
             workload: None,
             query_inputs: vec![],
             partial: !capture.is_read_complete(),
-            limitations: [
-                Limit::MissingCurrentServerMetadata,
-                Limit::MissingSchema,
-                Limit::MissingSettings,
-                Limit::MissingResourceMeasurements,
-            ]
-            .map(|reason| Limitation::new(None, reason))
-            .into(),
+            limitations: Vec::new(),
         };
         let limitations = &mut prepared.limitations;
         if self.population == CollectedQueryPopulation::Unknown {

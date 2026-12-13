@@ -9,7 +9,7 @@ use culprit_checks::views::cleanup::{
 use culprit_model::t;
 use culprit_model::{Result, locate_error};
 use culprit_model::{
-    cleanup_report::{CleanupReference, CleanupReport},
+    cleanup_report::{CleanupExplanation, CleanupReference, CleanupReport},
     coverage::{SourceOutcome, SourceState},
 };
 use culprit_mssql::operations::transactions::MAX_CLEANUP_OBSERVATIONS;
@@ -39,12 +39,8 @@ pub fn explain(evidence: CleanupEvidence<'_>, sources: &[SourceOutcome]) -> Resu
         .iter()
         .map(|row| culprit_postgres_knowledge::cleanup_view::explain(row))
         .collect::<Result<Vec<_>>>()?;
-    for row in &validated.points {
-        let Some(entry) = row.cleanup_point_explanation() else {
-            return Err(locate_error!(invalid()));
-        };
-        entries.push(entry);
-    }
+    let has_points = !validated.points.is_empty();
+    entries.extend(validated.points);
     let boundaries = culprit_postgres_knowledge::cleanup_view::boundaries(
         validated.population.as_deref(),
         &sources,
@@ -57,7 +53,7 @@ pub fn explain(evidence: CleanupEvidence<'_>, sources: &[SourceOutcome]) -> Resu
         sources,
         entries,
         boundaries,
-        has_points: !validated.points.is_empty(),
+        has_points,
         has_retention: validated.has_retention,
         has_population: validated.population.is_some(),
         metadata_complete: validated.metadata_complete,
@@ -99,7 +95,7 @@ pub(crate) fn is_cleanup_source(source: &str) -> bool {
 
 struct Validated<'a> {
     holders: Vec<&'a RetentionObservation>,
-    points: Vec<&'a crate::Observation>,
+    points: Vec<CleanupExplanation>,
     population: Option<Cow<'a, RetentionSnapshot>>,
     metadata_complete: bool,
     has_retention: bool,
@@ -151,7 +147,12 @@ fn validate<'a>(evidence: CleanupEvidence<'a>, sources: &[SourceOutcome]) -> Res
                     return Err(locate_error!(invalid()));
                 }
             }
-            Some(CleanupObservation::Horizon(_) | CleanupObservation::VersionStore) => points.push(*row),
+            Some(CleanupObservation::Horizon(horizon)) => {
+                points.push(horizon.cleanup_explanation(native_reference(row)))
+            }
+            Some(CleanupObservation::VersionStore(store)) => {
+                points.push(store.cleanup_explanation(native_reference(row)))
+            }
             _ => return Err(locate_error!(invalid())),
         }
     }
@@ -225,7 +226,7 @@ fn validate<'a>(evidence: CleanupEvidence<'a>, sources: &[SourceOutcome]) -> Res
     })
 }
 
-pub(crate) fn native_reference(row: &crate::Observation) -> CleanupReference {
+fn native_reference(row: &crate::Observation) -> CleanupReference {
     CleanupReference { source: row.source.to_string(), observation_key: row.key.clone(), identity: None }
 }
 

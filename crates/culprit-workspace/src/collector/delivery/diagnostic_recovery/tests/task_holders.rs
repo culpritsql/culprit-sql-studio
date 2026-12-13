@@ -184,7 +184,7 @@ async fn explicit_manual_unpaired_focus_authenticates_after_cold_reopen_but_cann
     let cold = FileRecoveryStore::open(&fixture.root.path().join("recovery"), fixture.contract.clone()).unwrap();
     super::super::task_holders::authenticate_focus(&cold, &fixture.contract, &fixture.focus).await.unwrap();
     let episode = DiagnosticEpisode::start(
-        DiagnosticScope::from_source(&fixture.original.source).unwrap(),
+        fixture.original.source.diagnostic_scope().unwrap(),
         DiagnosticSignal::PageTaskWait {
             key: fixture.focus.participant.original.key.clone(),
             statement_identity: fixture.focus.participant.statement_identity.clone(),

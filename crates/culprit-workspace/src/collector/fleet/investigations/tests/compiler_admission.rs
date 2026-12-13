@@ -107,7 +107,7 @@ async fn fixture() -> Harness {
         culprit_mssql_portable::capture::MssqlFocusedRecipeKind::CompilationAdmission,
     ));
     receipt.recipe_id = fixture.backend.recipe.id.clone();
-    receipt.scope = DiagnosticScope::from_source(&fixture.backend.activity.source).unwrap().into();
+    receipt.scope = fixture.backend.activity.source.diagnostic_scope().unwrap().into();
     receipt.tested_budget.max_snapshot_rows = 64;
     receipt.tested_budget.page_rows = 64;
     fixture

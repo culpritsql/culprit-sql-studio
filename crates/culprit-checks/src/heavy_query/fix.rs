@@ -1,5 +1,5 @@
 use super::*;
-use culprit_model::sql::main_statement;
+use crate::indexes::insert::Conflict;
 
 /// The advice a heavy statement's evidence permits: chosen with the rest of its finding ([`decide`]), worded by
 /// [`Remedy::fix`].
@@ -335,9 +335,11 @@ enum WriteVerb {
 }
 
 impl WriteVerb {
-    fn of(q: &QueryStat, verb: Option<&str>) -> WriteVerb {
-        match verb {
-            Some("insert") if upsert(q) != Upsert::No => WriteVerb::InsertOrUpdate,
+    fn of(proof: &QueryProof) -> WriteVerb {
+        match proof.verb {
+            Some("insert") if matches!(proof.write.conflict(), Conflict::GetOrCreate | Conflict::Update) => {
+                WriteVerb::InsertOrUpdate
+            }
             Some("insert") => WriteVerb::Insert,
             Some("update") => WriteVerb::Update,
             Some("delete") => WriteVerb::Delete,
@@ -356,47 +358,12 @@ impl WriteVerb {
     }
 }
 
-/// What an INSERT does with a row whose key is already there, where it updates it: PostgreSQL's `ON CONFLICT … DO
-/// UPDATE`. Every such run writes a new version of the row (and its WAL), even one that sets a column to the value it
-/// has, which a get-or-create does only so that RETURNING gives back the row there.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Upsert {
-    /// It inserts, or skips the row (`DO NOTHING`).
-    No,
-    /// `DO UPDATE` with new values (`SET c = EXCLUDED.c`).
-    Update,
-    /// `DO UPDATE` that sets each column to itself (`SET salt = app_salts.salt`): the row is rewritten unchanged.
-    GetOrCreate,
-}
-
-fn upsert(q: &QueryStat) -> Upsert {
-    let text = squeeze(main_statement(&q.text));
-    let Some(at) = text.find(" do update set ").filter(|_| text.contains(" on conflict")) else { return Upsert::No };
-    let rest = &text[at + " do update set ".len()..];
-    let end = [" where ", " returning "].iter().filter_map(|k| rest.find(k)).min().unwrap_or(rest.len());
-    let leaf = |side: &str| side.trim().rsplit('.').next().unwrap_or("").to_string();
-    let to_itself = rest[..end].split(',').all(|assignment| {
-        assignment.split_once('=').is_some_and(|(column, value)| {
-            let value = value.trim();
-            !value.starts_with("excluded.") && !leaf(column).is_empty() && leaf(column) == leaf(value)
-        })
-    });
-    if to_itself { Upsert::GetOrCreate } else { Upsert::Update }
-}
-
-/// Whether an INSERT writes one row of values a run (`INSERT … VALUES (…)`, one list): then the runs that change a row
-/// are exactly as many as the rows it changed.
-fn one_row_a_run(q: &QueryStat) -> bool {
-    let text = squeeze(main_statement(&q.text));
-    text.starts_with("insert") && text.contains(" values(") && !text.contains("),(") && !text.contains(" select ")
-}
-
 /// The share of a write's runs that change nothing, from the rows they change on average: at least 1 − rows a run (a
 /// run that changes something changes a row or more), exactly that where each run writes one row of values; with
 /// whether it is exact. `None` for runs that change half a row or more on average.
-fn runs_changing_nothing(q: &QueryStat) -> Option<(f64, bool)> {
+fn runs_changing_nothing(q: &QueryStat, proof: &QueryProof) -> Option<(f64, bool)> {
     let rows = q.rows_handled_per_execution().filter(|r| *r < 0.5)?;
-    Some((1.0 - rows, one_row_a_run(q)))
+    Some((1.0 - rows, proof.write.inserts_one_row()))
 }
 
 /// What a write's runs cost, from its own counters, for a plan with nothing to make faster: the rows a run changes
@@ -406,8 +373,10 @@ fn runs_changing_nothing(q: &QueryStat) -> Option<(f64, bool)> {
 pub fn write_cost(cx: &Context<'_>, q: &QueryStat, proof: &QueryProof) -> String {
     // A statement that stopped running is told in the past.
     let tense = if is_stopped(cx, q) { "past" } else { "present" };
-    let verb = WriteVerb::of(q, proof.verb).select();
-    let opening = if upsert(q) == Upsert::No && runs_changing_nothing(q).is_some() {
+    let verb = WriteVerb::of(proof).select();
+    let opening = if matches!(proof.write.conflict(), Conflict::None | Conflict::Skip)
+        && runs_changing_nothing(q, proof).is_some()
+    {
         t!("check.heavy_query.write_cost.checking", tense = tense)
     } else {
         t!("check.heavy_query.write_cost.write_itself", tense = tense)
@@ -432,10 +401,10 @@ pub fn write_cost(cx: &Context<'_>, q: &QueryStat, proof: &QueryProof) -> String
             over = if basis.is_some() { "totals" } else { "none" },
             basis = basis.unwrap_or_default()
         )];
-        if upsert(q) == Upsert::GetOrCreate {
+        if proof.write.conflict() == Conflict::GetOrCreate {
             changes.push(t!("check.heavy_query.write_cost.rewrites"));
         }
-        if let Some((share, exact)) = runs_changing_nothing(q) {
+        if let Some((share, exact)) = runs_changing_nothing(q, proof) {
             changes.push(t!(
                 "check.heavy_query.write_cost.nothing",
                 exact = if exact { "yes" } else { "no" },
@@ -524,18 +493,18 @@ fn rows_a_run_shown(rows: f64) -> f64 {
 /// insert the same key (holding it longer makes that one wait longer); and dropping an index only where the table has
 /// one no read uses.
 fn write_lever(q: &QueryStat, proof: &QueryProof) -> WriteLever {
-    let how = match (upsert(q), runs_changing_nothing(q)) {
+    let how = match (proof.write.conflict(), runs_changing_nothing(q, proof)) {
         // A get-or-create rewrites the row it finds on every run that finds one: the levers are not sending it when
         // the application has the row, and not rewriting it when it is there.
-        (Upsert::GetOrCreate, _) => WriteHow::GetOrCreate,
-        (Upsert::Update, _) => WriteHow::UpsertUpdate,
-        (Upsert::No, Some((share, exact))) => WriteHow::SkipNothing { share, exact },
+        (Conflict::GetOrCreate, _) => WriteHow::GetOrCreate,
+        (Conflict::Update, _) => WriteHow::UpsertUpdate,
+        (Conflict::None | Conflict::Skip, Some((share, exact))) => WriteHow::SkipNothing { share, exact },
         // Several rows in one transaction hold their locks until it commits: where another transaction can insert
         // the same key, it waits that much longer.
-        (Upsert::No, None) => WriteHow::Batch { one_transaction: !proof.repeats_insert_key },
+        (Conflict::None | Conflict::Skip, None) => WriteHow::Batch { one_transaction: !proof.write.repeats_insert_key },
     };
-    let unused = proof.unused_indexes.clone();
-    WriteLever { how, verb: WriteVerb::of(q, proof.verb), unused }
+    let unused = proof.write.unused_indexes.clone();
+    WriteLever { how, verb: WriteVerb::of(proof), unused }
 }
 
 /// [`write_lever`] in words. That its plan has nothing to make faster only where a plan measured its runs cheap

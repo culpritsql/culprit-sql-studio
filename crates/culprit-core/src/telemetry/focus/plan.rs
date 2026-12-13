@@ -4,7 +4,7 @@ use super::{
     CollectionStop, DiagnosticEvidenceRef, DiagnosticFocus, ObservationBounds, Result,
 };
 use crate::telemetry::CapturedActivity;
-use crate::telemetry::{DiagnosticActivityRow, DiagnosticEpisode, DiagnosticScope, DiagnosticSignal};
+use crate::telemetry::{DiagnosticActivityRow, DiagnosticEpisode, DiagnosticSignal};
 use culprit_model::error::Error;
 use culprit_protocol::collector_fleet::DiagnosticAnalysisIssue;
 mod mssql;
@@ -60,7 +60,7 @@ impl DiagnosticEpisode {
             .filter(|snapshot| snapshot.is_valid())
             .ok_or_else(|| culprit_model::locate_error!(invalid()))?;
         DiagnosticActivityRow { reference, observation: original }.verify(source, &reference.capture_ref())?;
-        let scope = DiagnosticScope::from_source(source)?;
+        let scope = source.diagnostic_scope()?;
         if self.signal.activity_key() != Some(&original.key)
             || scope.key()? != self.scope.key()?
             || !ObservationBounds::new(&self.first_seen_at, &self.last_seen_at)
@@ -116,7 +116,7 @@ impl DiagnosticEpisode {
             .filter(|snapshot| snapshot.is_valid())
             .ok_or_else(|| culprit_model::locate_error!(invalid()))?;
         DiagnosticActivityRow { reference, observation: original }.verify(source, &reference.capture_ref())?;
-        let scope = DiagnosticScope::from_source(source)?;
+        let scope = source.diagnostic_scope()?;
         if *key != original.key
             || scope.source != self.scope.source
             || scope.target.telemetry_id()? != self.scope.target.telemetry_id()?

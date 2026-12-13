@@ -35,12 +35,14 @@ mod metrics;
 mod rewrite;
 mod shape;
 mod shared;
+mod writes;
 
 pub use fix::{KindAdvice, Remedy, RunsLever, ScanStep, measure_fix, operator_fix, session_fix, write_cost};
 pub use idle::{DominantWait, ExaminedWait, Idle, IdleKind, WaitOn, WaitWords, dominant_wait, idle_time};
 pub use rewrite::{Narrowing, RewriteCatalog, or_across_tables};
 pub use shape::{StatementKind, rows_labels, squeeze, statement_kind};
 pub use shared::{average_metrics, describe_node, reads_table};
+pub use writes::WriteFacts;
 
 use crate::indexes::catalog::{KeyLayout, SearchIndex};
 use crate::indexes::filtered_scan::plan_target_in;
@@ -64,20 +66,19 @@ pub struct QueryProof {
     pub kind: Option<StatementKind>,
     pub key_lookups: Option<PlanInsight>,
     pub indexable_scans: Vec<u32>,
-    pub repeats_insert_key: bool,
-    pub unused_indexes: Vec<String>,
+    pub write: WriteFacts,
     pub counter: Option<bool>,
     pub verb: Option<&'static str>,
     pub material_index_work: bool,
     pub statistics_maintenance: bool,
     pub session_statement: bool,
-    pub triggers: Option<(String, TriggerEvent, Vec<String>)>,
 }
 
 /// Only these queries come from the admitted snapshot. Each read is keyed by its selected row position.
 pub trait Observations: Send + Sync {
     fn read(&self, position: usize) -> QueryProof;
     fn lock_holder(&self, position: usize) -> LockHolder;
+    fn unused_index(&self, position: usize) -> bool;
     fn index_epoch(&self) -> String;
     fn catalog_has_index_evidence(&self) -> bool;
 }
@@ -90,6 +91,19 @@ pub struct Context<'a> {
     pub wait_source: fn(WaitSource, &str) -> String,
     pub history: IntervalHistoryPolicy,
     pub complete: bool,
+    catalog: std::cell::OnceCell<crate::refine::TableCatalogIndex>,
+}
+
+impl Context<'_> {
+    /// Resolve portable observations for one selected row, using only its admitted plan.
+    pub fn read(&self, position: usize, query: &QueryStat) -> QueryProof {
+        let mut proof = self.support.read(position);
+        proof.position = position;
+        if proof.kind == Some(StatementKind::Write) {
+            proof.write = WriteFacts::observe(self, query, &proof);
+        }
+        proof
+    }
 }
 
 pub struct HeavyDiagnosis<'a> {
@@ -118,7 +132,7 @@ impl<'a> HeavyDiagnosis<'a> {
         Self { decl, positions, support, handle, wait_source, history }
     }
 
-    fn context<'s>(&'s self, base: &'s SnapshotBaseFields, profile: &'static Profile, complete: bool) -> Context<'s>
+    pub fn context<'s>(&'s self, base: &'s SnapshotBaseFields, profile: &'static Profile, complete: bool) -> Context<'s>
     where
         'a: 's,
     {
@@ -129,6 +143,7 @@ impl<'a> HeavyDiagnosis<'a> {
             handle: self.handle,
             wait_source: self.wait_source,
             history: self.history,
+            catalog: std::cell::OnceCell::new(),
             complete,
         }
     }
@@ -163,11 +178,7 @@ impl Diagnosis for HeavyDiagnosis<'_> {
             .into_iter()
             .take(HEAVY_QUERIES)
             .chain(history.into_iter().take(HEAVY_QUERIES))
-            .map(|(position, query, _)| {
-                let mut proof = self.support.read(position);
-                proof.position = position;
-                decision(decide(&cx, base, query, proof))
-            })
+            .map(|(position, query, _)| decision(decide(&cx, base, query, cx.read(position, query))))
             .collect())
     }
 
@@ -297,8 +308,6 @@ pub struct HeavyCase<'a> {
     pub lead: Lead<'a>,
     /// The wait that takes most of its time, where the time is not idle.
     pub wait: Option<DominantWait<'a>>,
-    /// The triggers a write fires on its table, whose work runs inside its time: (table, event, names).
-    triggers: Option<(String, TriggerEvent, Vec<String>)>,
     /// It is optimizer statistics maintenance, not an update of application rows.
     statistics_maintenance: bool,
     pub remedy: Remedy<'a>,
@@ -545,7 +554,6 @@ pub fn decide<'a>(
         title,
         lead,
         wait,
-        triggers: (kind == StatementKind::Write).then(|| proof.triggers.clone()).flatten(),
         proof,
         statistics_maintenance,
         remedy,
@@ -764,7 +772,7 @@ fn render(cx: &Context<'_>, case: &HeavyCase<'_>) -> Words {
     if let Some(wait) = &case.wait {
         summary.push(wait.sentence(&waits));
     }
-    if let Some((table, event, names)) = &case.triggers {
+    if let Some((table, event, names)) = &case.proof.write.triggers {
         summary.push(t!(
             "check.heavy_query.summary.triggers",
             table = table,

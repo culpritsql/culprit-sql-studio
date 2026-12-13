@@ -1,6 +1,6 @@
 //! Controlled originals reuse the existing TVP native corpus; only ordinary canonical writers create proof handles.
 use super::{
-    CollectionDescription, DiagnosticEpisode, DiagnosticReport, DiagnosticScope, DiagnosticSignal, ExportedRecord,
+    CollectionDescription, DiagnosticEpisode, DiagnosticReport, DiagnosticSignal, ExportedRecord,
     FocusedSnapshotHeader, ObjectDefinitionFact, ObjectDefinitionRecord, SnapshotCaptureHeader, SnapshotDataset,
     SourceObservation, SourceReadFocus, SourceReadQuestion, StateSnapshotDescription, TelemetryRecord,
 };
@@ -165,7 +165,7 @@ fn fixture(case: TvpLoopCase, owner: Option<&NativeReadContext>) -> RelationalIn
         DiagnosticEvidenceRef::from_export(&work_source, &digest(b"relational-current-work-manifest"), &work_row, 0)
             .unwrap();
     let mut episode = DiagnosticEpisode::start(
-        DiagnosticScope::from_source(&activity_source).unwrap(),
+        activity_source.diagnostic_scope().unwrap(),
         DiagnosticSignal::Activity {
             key: baseline.original.key.clone(),
             condition: ActivityCondition::LongRunning,
@@ -253,7 +253,7 @@ pub fn relational_input_result_evidence_cases() -> Vec<(CollectionDescription, V
         .map(|case| {
             let fixture = relational_input_question_fixture(case);
             // The selected records must still trace back to the captured activity and its follow-up.
-            assert_eq!(fixture.episode.scope, DiagnosticScope::from_source(&fixture.activity_source).unwrap());
+            assert_eq!(fixture.episode.scope, fixture.activity_source.diagnostic_scope().unwrap());
             assert_eq!(fixture.episode.first.capture, fixture.activity_row.capture);
             assert_eq!(fixture.focus.references().collect::<Vec<_>>(), [&fixture.episode.first, &fixture.work_ref]);
             assert!(fixture.focus.matches_original_structure(&fixture.activity_source, &fixture.activity_row));

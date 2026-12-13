@@ -376,7 +376,7 @@ impl CollectionDescription {
     }
 
     fn validate_focused_snapshot_target(&self, focus: &ActivityRequestFocus) -> Result<()> {
-        require_rule(focus.target.telemetry_id().ok() == self.target.telemetry_id().ok(), || {
+        require_rule(focus.target.same_resource(&self.target), || {
             locate_error!(invalid_page(), "telemetry.request.focused_snapshot_target_matches")
         })
     }

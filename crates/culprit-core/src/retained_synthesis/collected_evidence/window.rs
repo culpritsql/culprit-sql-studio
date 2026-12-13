@@ -1,10 +1,7 @@
 //! Whole compatible native intervals become one real workload through the existing preparation/rules owner.
 //! Incompatible/unknown generations, overlapping intervals and ambiguous revisions never become one total.
 
-use super::{
-    AnalysisPolicy, EvidenceCapture, Result, RetainedAccess, Roster, catalogs, finish_population, invalid,
-    output_size_error,
-};
+use super::{AnalysisPolicy, EvidenceCapture, Result, RetainedAccess, Roster, catalogs, finish_population, invalid};
 use crate::evidence::{NativeProjection, NativeRange};
 use crate::{CollectedQueryWindowAnalysis, CollectedWindowSection};
 use culprit_evidence::original_projection::{
@@ -109,7 +106,7 @@ fn analyze_admitted(
         output.gaps.push(CollectedWindowGap::NoNativeIntervals);
     }
     check()?;
-    culprit_model::plan::json_size(&output, MAX_DERIVED_OUTPUT_BYTES).map_err(output_size_error)?;
+    culprit_evidence::original_projection::analysis::output_bytes(&output, MAX_DERIVED_OUTPUT_BYTES)?;
     Ok(output)
 }
 type Part<'a> = WindowPart<'a, NativeRange, crate::Workload, Rc<catalogs::CatalogContext>>;

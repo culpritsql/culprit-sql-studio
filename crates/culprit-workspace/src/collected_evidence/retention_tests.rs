@@ -1,5 +1,6 @@
 use super::*;
 use crate::capture_fixtures::query_populations::query_population_evidence;
+use culprit_evidence::original_projection::analysis::MAX_RETAINED_ANALYSIS_BYTES;
 use culprit_model::error_detail::DeliveryProblem;
 
 // The same sealed recovery/publication/readback fixture serves the public SDK integration tests. Its unrelated

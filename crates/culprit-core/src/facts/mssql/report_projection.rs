@@ -107,7 +107,7 @@ impl MssqlReportFact for MssqlFact {
         use crate::facts::CleanupObservation;
         match self {
             Self::MssqlCleanupHorizon(row) => Some(CleanupObservation::Horizon(row)),
-            Self::MssqlPersistentVersionStore(_) => Some(CleanupObservation::VersionStore),
+            Self::MssqlPersistentVersionStore(store) => Some(CleanupObservation::VersionStore(store)),
             _ => None,
         }
     }

@@ -653,7 +653,7 @@ impl Harness {
         let mut recipe = fixture.recipe;
         let RecipeAdmission::Measured(receipt) = &mut recipe.admission else { panic!() };
         receipt.evidence = cost;
-        receipt.scope = RecipeCostScope::Activity(DiagnosticScope::from_source(&source).unwrap());
+        receipt.scope = RecipeCostScope::Activity(source.diagnostic_scope().unwrap());
         if let Some(shared) = &shared {
             let CollectionTarget::Shared(resource) = &shared.source.target else { panic!() };
             receipt.scope = RecipeCostScope::SharedResource {
@@ -675,7 +675,7 @@ impl Harness {
             database_recipe.subjects = vec![RecipeSubject::Database];
             let RecipeAdmission::Measured(receipt) = &mut database_recipe.admission else { panic!() };
             receipt.recipe_id = database_recipe.id.clone();
-            receipt.scope = RecipeCostScope::Activity(DiagnosticScope::from_source(&source).unwrap());
+            receipt.scope = RecipeCostScope::Activity(source.diagnostic_scope().unwrap());
             receipt.evidence = database_cost;
             additional_recipes.push(database_recipe);
         }

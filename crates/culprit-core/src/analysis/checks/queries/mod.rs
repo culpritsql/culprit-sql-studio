@@ -5,17 +5,17 @@
 pub(crate) use crate::analysis::support::{
     app_queries_in, burst_hours, check_query_plan, find_lock_holder_in, index_work_is_material,
     is_monitoring_query_for_check, is_monitoring_query_in, log_lock_waits, query_handle, query_handle_of, query_impact,
-    severity_for_time_of, since_phrase_in, write_targets_with,
+    severity_for_time_of, since_phrase_in,
 };
 pub(crate) use crate::{Finding, PlanVariant, QueryStat, SnapshotDraft as Snapshot};
 pub(crate) use culprit_check_kit::{
     lock_advice::LockHolder,
-    statement_handle::{first_verb, names_table, write_target_in},
+    statement_handle::{first_verb, write_target_in},
 };
 #[cfg(test)]
 use culprit_model::Metric;
 pub(crate) use culprit_model::finding::{Category, CheckInfo};
-pub(crate) use culprit_model::plan::{NodeKind, PlanWarning};
+pub(crate) use culprit_model::plan::PlanWarning;
 pub(crate) use culprit_model::sql::main_statement;
 pub(crate) use culprit_model::{Capability, t};
 
@@ -79,59 +79,6 @@ pub(crate) fn heavy_share(snapshot: &Snapshot, q: &QueryStat) -> f64 {
 #[cfg(test)]
 pub(crate) fn average_metrics(snapshot: &Snapshot, q: &QueryStat) -> Vec<Metric> {
     culprit_checks::heavy_query::average_metrics(snapshot.workload.as_ref(), q)
-}
-
-/// The columns an INSERT's column list names, unquoted: `INSERT INTO t (a, "b") VALUES …` is `a, b`. `None` without
-/// one (`INSERT INTO t VALUES …`): it sets every column.
-pub(crate) fn insert_columns(text: &str) -> Option<Vec<String>> {
-    let (at, verb) = first_verb(text)?;
-    let rest = text[at + verb.len()..].trim_start();
-    let open = rest.find('(')?;
-    // Only the target before the list: a VALUES, SELECT or OUTPUT first means there is none.
-    if rest[..open]
-        .split_whitespace()
-        .any(|w| ["values", "select", "default", "output"].iter().any(|k| w.eq_ignore_ascii_case(k)))
-    {
-        return None;
-    }
-    let close = open + rest[open..].find(')')?;
-    let columns: Vec<String> = rest[open + 1..close]
-        .split(',')
-        .map(|c| c.trim().trim_matches(|ch| matches!(ch, '"' | '`' | '[' | ']')).to_string())
-        .filter(|c| !c.is_empty())
-        .collect();
-    (verb == "insert" && !columns.is_empty()).then_some(columns)
-}
-
-/// Whether an INSERT sets every column of a unique key of `table` (a key the database generates, an identity or a
-/// sequence, never repeats): another transaction can insert the same key, and waits for this one to commit. Unknown,
-/// with no index listed for the table, is true.
-pub(crate) fn inserts_repeatable_key(snapshot: &Snapshot, q: &QueryStat, table: &crate::TableStat) -> bool {
-    snapshot.indexes_on(&table.schema, &table.name).next().is_none()
-        || inserted_unique_key(snapshot, q, table).is_some()
-}
-
-/// The unique index of `table` (the primary key first) whose every column an INSERT's column list sets, or every one
-/// when it has no list: each run looks its key up there before it writes, and another transaction can insert the same
-/// key. `None` when no enabled unique index has all its columns set by it.
-pub(crate) fn inserted_unique_key<'a>(
-    snapshot: &'a Snapshot,
-    q: &QueryStat,
-    table: &'a crate::TableStat,
-) -> Option<&'a crate::IndexStat> {
-    let columns = insert_columns(main_statement(&q.text));
-    snapshot
-        .indexes_on(&table.schema, &table.name)
-        .filter(|i| (i.is_unique || i.is_primary_key) && !i.is_disabled)
-        .filter(|i| match &columns {
-            // An expression (lower(email)) is of columns the list may name: it can repeat.
-            Some(named) => i.columns.iter().all(|c| {
-                !c.chars().all(|ch| ch.is_alphanumeric() || ch == '_')
-                    || named.iter().any(|n| n.eq_ignore_ascii_case(c))
-            }),
-            None => true,
-        })
-        .min_by_key(|i| !i.is_primary_key)
 }
 
 /// Text lowercased with names unquoted, whitespace collapsed and no space before an opening parenthesis, so `COUNT ( * )`

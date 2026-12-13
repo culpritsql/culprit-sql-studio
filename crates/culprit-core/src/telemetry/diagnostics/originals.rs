@@ -14,12 +14,9 @@ use culprit_model::{
 use culprit_mssql::dataset::DatasetRules;
 use culprit_protocol::{DiagnosticAnalysisStatus, DiagnosticLifecycle, collector_fleet::DiagnosticAnalysisIssue};
 
-use crate::telemetry::valid_key;
 use crate::telemetry::{CounterIncidentInterval, ReplicationPressureTrigger, SnapshotDataset, TelemetryCollection};
 use culprit_model::NativeActivityIdentity;
 use culprit_mssql::query_store::failure::QueryHistoryFailure;
-use culprit_protocol::ActivityPopulation;
-use culprit_protocol::TelemetryRange;
 mod classifier;
 pub(in crate::telemetry) use classifier::OriginalCaptureClassifier;
 use culprit_clickhouse_knowledge::health::original::ClickHouseOriginalCondition;
@@ -85,31 +82,21 @@ impl DiagnosticSourceKind {
         }
     }
 }
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
-#[ts(export)]
-#[derive(culprit_model::EngineOwners)]
-pub enum DiagnosticPopulation {
-    Activity { population: ActivityPopulation },
-    Source { source: DiagnosticSourceKind, range: TelemetryRange },
-}
+pub type DiagnosticPopulation = culprit_protocol::diagnostic_scope::DiagnosticPopulation<DiagnosticSourceKind>;
 
-impl DiagnosticPopulation {
-    pub(super) fn is_valid(&self) -> bool {
+impl culprit_protocol::diagnostic_scope::DiagnosticSource for DiagnosticSourceKind {
+    fn period(&self) -> culprit_protocol::diagnostic_scope::DiagnosticPeriod {
+        use culprit_protocol::diagnostic_scope::DiagnosticPeriod;
         match self {
-            Self::Activity { .. } => true,
-            Self::Source {
-                source: DiagnosticSourceKind::QueryHistory,
-                range: TelemetryRange::NativeInterval { interval },
-            } => valid_key(&interval.native_id) && ObservationBounds::new(&interval.from, &interval.until).is_some(),
-            Self::Source {
-                source: DiagnosticSourceKind::Deadlocks,
-                range: TelemetryRange::TimeWindow { from, until },
-            } => ObservationBounds::new(from, until).is_some(),
-            Self::Source { source, range: TelemetryRange::Current } => {
-                !matches!(source, DiagnosticSourceKind::QueryHistory | DiagnosticSourceKind::Deadlocks)
-            }
-            _ => false,
+            Self::QueryHistory => DiagnosticPeriod::NativeInterval,
+            Self::Deadlocks => DiagnosticPeriod::TimeWindow,
+            Self::Provider(_)
+            | Self::ClickHouseOperational
+            | Self::MemoryFailures
+            | Self::NativeFailures
+            | Self::Cleanup
+            | Self::TaskSpace
+            | Self::WorkerQueues => DiagnosticPeriod::Current,
         }
     }
 }
@@ -387,7 +374,7 @@ impl DiagnosticEpisode {
             DiagnosticSignal::OriginalObservation { condition, .. }
                 if self.signal.is_capture_point() && condition.counter_interval().is_none() =>
             {
-                self.scope.original_group_key(&self.signal).map(Some)
+                self.signal.original_group_key(&self.scope).map(Some)
             }
             _ => Ok(None),
         }
@@ -416,7 +403,7 @@ impl DiagnosticEpisode {
         };
         condition.accepts_identity(&row.native_identity())
             && (condition.groups_originals() || native_key == &row.native_identity())
-            && DiagnosticScope::from_source(source).is_ok_and(|scope| scope.key().ok() == self.scope.key().ok())
+            && source.diagnostic_scope().is_ok_and(|scope| scope.same_scope(&self.scope))
             && match condition {
                 DiagnosticOriginalCondition::Provider { incident } => incident.matches_point(source, row),
                 _ => DiagnosticOriginalCondition::from_record(source, row).as_ref() == Some(condition),
@@ -447,7 +434,7 @@ impl DiagnosticEpisode {
         else {
             return false;
         };
-        DiagnosticScope::from_source(source).is_ok_and(|scope| scope.key().ok() == self.scope.key().ok())
+        source.diagnostic_scope().is_ok_and(|scope| scope.same_scope(&self.scope))
             && diagnostic_original_observed_until(source)
                 .is_some_and(|at| ObservationBounds::new(&self.last_seen_at, at).is_some())
             && source.observation.snapshot().is_some_and(|snapshot| {
@@ -465,12 +452,12 @@ impl DiagnosticEpisode {
     }
 }
 
-impl DiagnosticScope {
-    pub fn original_group_key(&self, signal: &DiagnosticSignal) -> Result<String> {
-        if !self.is_valid() || !matches!(signal, DiagnosticSignal::OriginalObservation { .. }) || !signal.is_valid() {
+impl DiagnosticSignal {
+    pub fn original_group_key(&self, scope: &DiagnosticScope) -> Result<String> {
+        if !matches!(self, Self::OriginalObservation { .. }) || !self.is_valid() {
             return Err(culprit_model::locate_error!(invalid()));
         }
-        digest_value(&("diagnostic-original-group-v1", self.key()?, signal.key()?))
+        digest_value(&("diagnostic-original-group-v1", scope.key()?, self.key()?))
     }
 }
 

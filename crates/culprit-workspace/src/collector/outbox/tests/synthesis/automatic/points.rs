@@ -371,7 +371,7 @@ async fn metadata_point(
     let mechanism =
         actor.wait.as_ref().and_then(|wait| wait.class).and_then(TransactionMetadataWait::from_class).unwrap();
     let episode = DiagnosticEpisode::start(
-        DiagnosticScope::from_source(&original_case.source).unwrap(),
+        original_case.source.diagnostic_scope().unwrap(),
         DiagnosticSignal::TransactionMetadataWait {
             key: actor.key.clone(),
             statement_identity: actor.statement_identity.clone(),
@@ -898,7 +898,7 @@ async fn fresh_context_checks_verified_row_links_before_disclosing_the_primary_o
     absent.row_ordinal = 100;
     assert!(absent.is_valid());
     let episode = DiagnosticEpisode::start(
-        DiagnosticScope::from_source(&source).unwrap(),
+        source.diagnostic_scope().unwrap(),
         DiagnosticSignal::Activity {
             key,
             condition: ActivityCondition::LongRunning,

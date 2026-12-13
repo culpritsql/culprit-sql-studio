@@ -117,7 +117,7 @@ async fn fixture() -> Harness {
         culprit_mssql_portable::capture::MssqlFocusedRecipeKind::RequestMemory,
     ));
     receipt.recipe_id = fixture.backend.recipe.id.clone();
-    receipt.scope = DiagnosticScope::from_source(&activity.source).unwrap().into();
+    receipt.scope = activity.source.diagnostic_scope().unwrap().into();
     fixture
 }
 

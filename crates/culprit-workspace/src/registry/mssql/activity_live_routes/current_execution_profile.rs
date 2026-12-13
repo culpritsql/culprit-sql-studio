@@ -302,7 +302,7 @@ async fn execution_profile_request(writable: bool, begin: u32) -> CollectionRequ
     )
     .unwrap();
     let mut episode = DiagnosticEpisode::start(
-        DiagnosticScope::from_source(&basis_source).unwrap(),
+        basis_source.diagnostic_scope().unwrap(),
         DiagnosticSignal::Activity {
             key: focus.original.key.clone(),
             condition: ActivityCondition::LongRunning,
@@ -933,7 +933,7 @@ async fn source_focus_result(origin: StatementOrigin, defect: Option<&str>) -> R
         assert_eq!(defect, Some("missing-plan"));
     }
     let mut episode = DiagnosticEpisode::start(
-        DiagnosticScope::from_source(&basis_source).unwrap(),
+        basis_source.diagnostic_scope().unwrap(),
         DiagnosticSignal::Activity {
             key: request.original.key.clone(),
             condition: ActivityCondition::LongRunning,

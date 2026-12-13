@@ -146,7 +146,7 @@ pub(super) fn read(
     if let Some(cpu) = q.cpu_time_ms.filter(|_| q.total_time_ms > 0.0) {
         out.push(count(Label::Key(key!("common.metric.cpu_share")), (cpu / q.total_time_ms).min(1.0), Unit::Ratio));
     }
-    if let Some((_, _, names)) = proof.triggers.as_ref().filter(|_| kind == StatementKind::Write) {
+    if let Some((_, _, names)) = proof.write.triggers.as_ref().filter(|_| kind == StatementKind::Write) {
         out.push(Measurement {
             label: Label::Key(key!("check.heavy_query.metric.triggers")),
             value: MetricValue::Text(names.join(", ")),

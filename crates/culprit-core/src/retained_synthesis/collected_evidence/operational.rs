@@ -5,12 +5,14 @@ use crate::evidence::{NativeProjection, NativeRange};
 mod mssql;
 use super::{
     AnalysisOrigin, AnalysisPolicy, OriginalProjection, Result, RetainedAccess, Roster, SourceOutcome, SourceState,
-    catalogs, finish_retained_report, invalid, limit, source_id,
+    catalogs, finish_retained_report, invalid, source_id,
 };
 use crate::{Pressure, Report, telemetry::*};
+use culprit_evidence::original_projection::analysis::report_limitations;
 use culprit_evidence::original_projection::finding::OperationalEvidence;
-use culprit_model::derived_diagnosis::{CollectedAnalysisLimit, CollectedAnalysisLimitation};
+use culprit_model::derived_diagnosis::CollectedAnalysisLimitation;
 use culprit_model::locate_error;
+use culprit_protocol::derived_diagnosis::DerivedFindingScope;
 
 pub struct RetainedOperationalAnalysis {
     pub report: Report,
@@ -79,12 +81,6 @@ pub(crate) fn analyze_operational_original_registered(
     culprit_evidence::original_projection::validate_native_records(source, records())?;
     let engine = RetainedAccess::bind(roster, owner, source.target.engine())?;
     culprit_evidence::original_projection::admit_records_in(source, records(), roster)?;
-    let mut limitations = vec![
-        limit(None, CollectedAnalysisLimit::MissingCurrentServerMetadata),
-        limit(None, CollectedAnalysisLimit::MissingSchema),
-        limit(None, CollectedAnalysisLimit::MissingSettings),
-        limit(None, CollectedAnalysisLimit::MissingResourceMeasurements),
-    ];
     let analysis_key = original.original().key()?;
     let policy = AnalysisPolicy {
         analysis_key: &analysis_key,
@@ -95,9 +91,7 @@ pub(crate) fn analyze_operational_original_registered(
     let mut snapshot = super::snapshot(original, database, None, !original.is_read_complete(), &policy, engine)?;
     snapshot.taken_at = taken_at;
     catalogs.apply(&mut snapshot);
-    if catalogs.settings_complete() {
-        limitations.retain(|limitation| limitation.reason != CollectedAnalysisLimit::MissingSettings);
-    }
+    let mut limitations = report_limitations(&DerivedFindingScope::Operational, catalogs.settings_complete());
 
     let mut contributions = culprit_check_kit::Contributions::default();
     let mut measured = OperationalEvidence::bind(original);

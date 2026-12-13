@@ -51,7 +51,7 @@ pub(super) fn focus_at(input: &DiagnosticInput, ordinal: usize) -> ActivityWaitF
 }
 pub(super) fn page_episode(input: &DiagnosticInput, focus: &ActivityWaitFocus) -> DiagnosticEpisode {
     DiagnosticEpisode::start(
-        DiagnosticScope::from_source(&input.source).unwrap(),
+        input.source.diagnostic_scope().unwrap(),
         DiagnosticSignal::PageWait {
             key: focus.participant().original.key.clone(),
             statement_identity: Some(focus.participant().statement_identity.clone()),

@@ -94,12 +94,14 @@ impl NativeSourceReadScope {
             .map_err(|_| culprit_model::locate_error!(crate::invalid_page()))
     }
     pub fn matches_context(&self, context: &NativeReadContext) -> bool {
-        self.is_valid() && Self::from_context(context).is_ok_and(|actual| actual.key().ok() == self.key().ok())
+        Self::from_context(context).is_ok_and(|actual| {
+            self.matches_target(&context.target)
+                && self.partition == actual.partition
+                && self.database_writable == actual.database_writable
+        })
     }
     pub fn matches_target(&self, target: &CollectionTarget) -> bool {
-        self.is_valid()
-            && target.database().is_some()
-            && target.telemetry_id().ok() == crate::database_resource_id(&self.target).ok()
+        self.is_valid() && target.same_resource(&CollectionTarget::Database(self.target.clone()))
     }
 }
 fn qualified_database_partition(database: &culprit_model::DatabaseIdentity, partition: &SourcePartition) -> bool {

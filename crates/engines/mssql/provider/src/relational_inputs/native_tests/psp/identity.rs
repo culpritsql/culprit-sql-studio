@@ -182,7 +182,7 @@ pub(super) fn bind(
                         "plan_hash_matches": definition.fact.query_plan_hash.as_deref().is_some_and(|hash| hash.eq_ignore_ascii_case(&statement.plan_hash)),
                         "original_cache_key_matches": original.map(|original| {
                             original.database_id == context.database_id
-                                && original.identity.key().ok() == context.identity.key().ok()
+                                && original.identity.same_statement(&context.identity)
                         }),
                     })
                 })

@@ -40,7 +40,7 @@ impl DiagnosticExecutionBinding {
                 scope.source == participant.source
                     && scope.native_epoch.as_deref() == Some(participant.epoch.as_str())
                     && scope.partition == participant.partition
-                    && scope.target.telemetry_id().ok() == participant.target.telemetry_id().ok()
+                    && scope.target.same_resource(&participant.target)
             }
             (Self::Shared { owner }, RecipeCostScope::SharedResource { target, .. }) => {
                 let Some(participant) = focus.activity_participant() else {
@@ -54,7 +54,7 @@ impl DiagnosticExecutionBinding {
             }
             (Self::NativeRead { execution }, RecipeCostScope::NativeRead(scope)) => {
                 execution.is_valid()
-                    && execution.key().ok() == scope.key().ok()
+                    && execution.as_ref() == scope
                     && matches!(focus, DiagnosticFocus::SourceRead { focus }
                         if execution.accepts_question(focus.question) && execution.matches_target(&focus.target))
             }
@@ -135,7 +135,7 @@ impl DiagnosticInvestigationIntent {
             && episode.matches_focus(&self.focus)
             && match self.qualification.scope() {
                 RecipeCostScope::Activity(scope) | RecipeCostScope::RecordedExecution(scope) => {
-                    scope.key().ok() == episode.scope.key().ok()
+                    scope.same_scope(&episode.scope)
                 }
                 RecipeCostScope::SharedResource { .. } | RecipeCostScope::NativeRead(_) => true,
             }
