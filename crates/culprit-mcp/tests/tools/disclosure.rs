@@ -19,13 +19,14 @@ const FIX_CONNECTION: &str = "local-orders";
 const UNBOUND_FIX_SQL: &str = "SELECT $label$fixture_literal$label$";
 
 #[derive(Clone, Copy, PartialEq)]
-enum LivePause {
+enum ReadPause {
+    Replay,
     Provider,
     Shutdown,
 }
 
 struct ReadGate {
-    live_pause: LivePause,
+    pause_at: ReadPause,
     started: mpsc::Sender<()>,
     resume: Mutex<mpsc::Receiver<()>>,
 }
@@ -64,13 +65,13 @@ impl Provider for LiveReplay {
     }
     fn source_shutdown(&self) -> culprit_protocol::SourceShutdown {
         // Live has already validated the native route. Finalization still precedes MCP publication.
-        if let Some(gate) = self.gate.as_ref().filter(|gate| gate.live_pause == LivePause::Shutdown) {
+        if let Some(gate) = self.gate.as_ref().filter(|gate| gate.pause_at == ReadPause::Shutdown) {
             gate.pause();
         }
         self.inner.source_shutdown()
     }
     async fn live(&self) -> Result<LiveState> {
-        if let Some(gate) = self.gate.as_ref().filter(|gate| gate.live_pause == LivePause::Provider) {
+        if let Some(gate) = self.gate.as_ref().filter(|gate| gate.pause_at == ReadPause::Provider) {
             gate.pause();
         }
         let mut live = self.inner.live().await?;
@@ -102,9 +103,13 @@ fn disclosure_fixture_with_plan(tag: &str, gate: Option<Arc<ReadGate>>, edit: im
     edit(query.plan.as_mut().unwrap());
     let saved = Arc::new(saved);
     let replay = saved.clone();
+    let replay_gate = gate.as_ref().filter(|gate| gate.pause_at == ReadPause::Replay).cloned();
     let factory: culprit_workspace::ProviderFactory =
         Arc::new(move |_, _| Ok(Box::new(LiveReplay { inner: Replay { report: replay.clone() }, gate: gate.clone() })));
-    let f = fixture_with_factory(tag, Some(factory));
+    let f = fixture_configured(tag, Some(factory), |ws| match replay_gate {
+        Some(gate) => ws.with_check(gate),
+        None => ws,
+    });
     reports::save_for_connection(&f.ws, CONNECTION, &saved).unwrap();
     f
 }
@@ -712,7 +717,7 @@ async fn paused_read(
         tool,
         tag,
         options,
-        LivePause::Shutdown,
+        ReadPause::Shutdown,
         |ws| {
             ws.set_agent_access(CONNECTION, initial).unwrap();
         },
@@ -727,20 +732,20 @@ async fn gated_read(
     tool: &str,
     tag: &str,
     options: Options,
-    live_pause: LivePause,
+    pause_at: ReadPause,
     setup: impl FnOnce(&Workspace),
     edit: impl FnOnce(&Workspace) + Send + 'static,
 ) -> ((bool, Value), bool) {
     let (started, reached) = mpsc::channel();
     let (resume, receiver) = mpsc::channel();
-    let gate = Arc::new(ReadGate { live_pause, started, resume: Mutex::new(receiver) });
+    let pause_at = if tool == "query" { ReadPause::Replay } else { pause_at };
+    let gate = Arc::new(ReadGate { pause_at, started, resume: Mutex::new(receiver) });
     let f = disclosure_fixture(&format!("{tag}-{tool}"), Some(gate.clone()));
-    let (s, args) = if tool == "query" {
-        let workspace = Workspace::open_in(&f.dir, std::sync::Arc::new(culprit_portable_roster::builtin_roster()))
-            .with_check(gate.clone());
-        (CulpritMcp::new(Arc::new(workspace), options), json!({"connection":CONNECTION,"query_id":QUERY_ID}))
+    let s = server(&f, options);
+    let args = if tool == "query" {
+        json!({"connection":CONNECTION,"query_id":QUERY_ID})
     } else {
-        (server(&f, options), json!({"connection":CONNECTION}))
+        json!({"connection":CONNECTION})
     };
     setup(&f.ws);
     let writer = Workspace::open_in(&f.dir, std::sync::Arc::new(culprit_portable_roster::builtin_roster()));
@@ -846,7 +851,7 @@ async fn identity_ambiguity_refuses_before_reading_any_source() {
             tool,
             "duplicate-id",
             Options::default(),
-            LivePause::Shutdown,
+            ReadPause::Shutdown,
             |ws| {
                 ws.set_agent_access("replay-hidden", AgentAccess::Query).unwrap();
                 let path = ws.paths().connections_file();
@@ -879,7 +884,7 @@ async fn identity_refusals_hide_whether_the_old_alias_was_reassigned_during_live
                 tool,
                 "moved-during-read",
                 Options::default(),
-                LivePause::Provider,
+                ReadPause::Provider,
                 |_| {},
                 move |ws| {
                     ws.connections().rename(CONNECTION, "original-source").unwrap();
