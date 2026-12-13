@@ -241,7 +241,10 @@ async fn caller_query_row_and_page_limits_are_not_replaced_by_the_native_envelop
         ..Default::default()
     };
     assert_eq!(bounded_budget(&requested), requested);
-    assert_eq!(bounded_budget(&CollectionBudget::upper_limits()).max_queries, MAX_QUERIES);
+    assert_eq!(
+        bounded_budget(&CollectionBudget::upper_limits()).max_queries,
+        culprit_mssql_knowledge::operations::reads::cleanup::MAX_READER_QUERIES + ReadSession::SESSION_SETUP_QUERIES
+    );
     let limited = CollectionBudget { max_queries: 10, ..Default::default() };
     let (mut capture, _) = capture(replies(false), &limited);
     capture.observe().await.unwrap();

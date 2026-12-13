@@ -6,29 +6,13 @@ use crate::{
     read::{FrozenReader, NativeRead, ReadSession},
 };
 use culprit_model::Result;
-use culprit_mssql_knowledge::{
-    cleanup::capture::CleanupRead,
-    operations::reads::cleanup::{Capture, MAX_READER_QUERIES, MAX_RECORDS},
-};
+use culprit_mssql_knowledge::{cleanup::capture::CleanupRead, operations::reads::cleanup::Capture};
 use culprit_protocol::CollectionBudget;
 use culprit_read::NativeFrozenCapture;
 use std::sync::Arc;
 
-pub(super) const MAX_QUERIES: u32 = MAX_READER_QUERIES + ReadSession::SESSION_SETUP_QUERIES;
-const MAX_PAGE_BYTES: u32 = 32 * 1024;
-
 pub fn bounded_budget(requested: &CollectionBudget) -> CollectionBudget {
-    CollectionBudget {
-        max_snapshot_rows: requested.max_snapshot_rows.min(MAX_RECORDS),
-        page_rows: requested.page_rows.min(MAX_RECORDS),
-        page_bytes: requested.page_bytes.min(MAX_PAGE_BYTES),
-        total_bytes: requested.total_bytes.min(MAX_PAGE_BYTES),
-        max_pages: requested.max_pages.min(MAX_RECORDS),
-        max_queries: requested.max_queries.min(MAX_QUERIES),
-        statement_timeout_ms: requested.statement_timeout_ms.min(1_000),
-        total_timeout_ms: requested.total_timeout_ms.min(15_000),
-        ..requested.clone()
-    }
+    crate::capture_budgets::bind(culprit_mssql_knowledge::capture_recipes::limits::CLEANUP, requested)
 }
 
 pub type CleanupCapture = Box<dyn NativeFrozenCapture<Frame = CleanupRead, Work = SourceReadMetrics>>;

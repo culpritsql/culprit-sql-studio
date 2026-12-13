@@ -10,10 +10,7 @@ use std::sync::Arc;
 pub type ExecutionProfileCapture =
     Box<dyn NativeFrozenCapture<Frame = Box<NativeExecutionPoint>, Work = SourceReadMetrics>>;
 pub fn bounded_budget(requested: &CollectionBudget) -> CollectionBudget {
-    crate::read::ReadSession::budget_including_setup(
-        requested,
-        culprit_mssql_knowledge::activity::reads::held::telemetry::statements::execution_budget(requested),
-    )
+    crate::capture_budgets::bind(culprit_mssql_knowledge::capture_recipes::limits::CURRENT_EXECUTION_PROFILE, requested)
 }
 pub(crate) fn open(
     pool: Arc<Pool>,

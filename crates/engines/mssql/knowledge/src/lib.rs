@@ -11,6 +11,8 @@ mod bindings;
 pub mod activity;
 pub mod agent_jobs;
 pub mod backup_history;
+#[cfg(feature = "plan-codecs")]
+pub mod capture_recipes;
 pub mod catalog;
 pub mod columnstore_rowgroups;
 pub mod commit_evidence;

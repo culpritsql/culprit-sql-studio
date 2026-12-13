@@ -53,17 +53,7 @@ pub(super) mod tests;
 #[cfg(test)]
 mod numa_node_tests;
 pub fn operational_budget(requested: &CollectionBudget) -> CollectionBudget {
-    CollectionBudget {
-        max_queries: requested.max_queries.min(36),
-        max_snapshot_rows: requested.max_snapshot_rows.min(512),
-        page_rows: requested.page_rows.min(128),
-        page_bytes: requested.page_bytes.min(256 * 1024),
-        total_bytes: requested.total_bytes.min(4 * 1024 * 1024),
-        max_pages: requested.max_pages.min(64),
-        statement_timeout_ms: requested.statement_timeout_ms.min(1_000),
-        total_timeout_ms: requested.total_timeout_ms.min(15_000),
-        ..requested.clone()
-    }
+    crate::capture_budgets::bind(culprit_mssql_knowledge::capture_recipes::limits::OPERATIONAL, requested)
 }
 
 #[cfg(test)]
