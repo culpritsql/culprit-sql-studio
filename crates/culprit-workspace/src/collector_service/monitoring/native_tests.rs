@@ -100,7 +100,8 @@ fn configured_workspace(
                 "postgres://postgres@127.0.0.1:{}/{}?sslmode=disable",
                 source.port.unwrap(),
                 source.database.as_ref().unwrap()
-            ),
+            )
+            .into(),
             engine: Some(culprit_portable_roster::engine_ids::POSTGRES),
             environment: Environment::Local,
             auth: Some(AuthKind::PASSWORD),

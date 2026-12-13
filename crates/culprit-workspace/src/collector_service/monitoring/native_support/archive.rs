@@ -238,7 +238,7 @@ mod tests {
         assert_eq!(*history.latest, *episode);
         assert_eq!(history.first.first, history.latest.first);
         let original = captured.iter().find(|capture| capture.original == episode.first.capture_ref()).unwrap();
-        assert!(matches!(original.source.observation, SourceObservation::plain_activity(_)));
+        assert!(matches!(&original.source.observation, SourceObservation::Activity { header: None, scope: None, .. }));
         let proof = episode.recovery.as_ref().unwrap();
         let recovery = captured.iter().find(|capture| &capture.original == proof.capture()).unwrap();
         assert!(proof.matches_source(episode, &recovery.source, &recovery.original));

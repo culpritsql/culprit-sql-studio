@@ -371,7 +371,6 @@ fn pool_history_keeps_absent_replica_storage_units_and_broader_host_context_in_e
 
 #[test]
 fn wait_counter_projection_preserves_unknown_reset_and_exact_cumulative_totals() {
-    use culprit_core::telemetry::*;
     use culprit_protocol::wait_semantics::WaitCounterObservation;
     let native = WaitCounterObservation {
         mechanism: None,

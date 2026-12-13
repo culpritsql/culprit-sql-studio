@@ -18,7 +18,7 @@ use culprit_model::{
     error::Result,
     error_detail::{CollectionStop, DeliveryProblem},
     identity::{FocusedRequestBinding, FocusedRequestMembership},
-    key, t,
+    t,
 };
 use culprit_model::{limits::OperationGuard, plan::facts::RelationalInputKind};
 use culprit_mssql_portable::capture::MssqlQuestion;
@@ -435,9 +435,9 @@ fn verify_gold(
     };
     let report = culprit_core::analysis::current_execution_profile::explain(answer, point)?;
     if report.mechanisms.iter().any(|line| !incident.mechanism.as_ref().unwrap().contains(line))
-        || !incident.developer_action.contains(&report.investigation)
-        || !incident.verification.contains(&report.verify)
-        || !incident.entry.reasons.contains(&t!("view.execution_profile.input.causality"))
+        || !incident.developer_action.contains(report.investigation.as_str())
+        || !incident.verification.contains(report.verify.as_str())
+        || !incident.entry.reasons.iter().any(|reason| reason == &t!("view.execution_profile.input.causality"))
     {
         return Err(invalid());
     }

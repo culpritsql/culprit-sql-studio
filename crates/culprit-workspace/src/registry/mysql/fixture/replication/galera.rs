@@ -4,7 +4,6 @@ use culprit_mysql_knowledge::capture_dataset::MysqlCaptureDataset as MysqlDatase
 
 use super::*;
 use culprit_model::ObservationBounds;
-use culprit_model::identity::SharedResourceIdentity;
 use culprit_protocol::{CollectionStatus, CollectionTarget};
 
 const MAX_FUTURE_BYTES: usize = 4096;
