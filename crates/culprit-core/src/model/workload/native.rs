@@ -136,7 +136,7 @@ impl WorkloadNative {
             let row = workload.queries.get(position).ok_or_else(invalid_slot)?;
             if (native.costs.is_some() && row.costs.is_none())
                 || native.variant_page_server_reads.keys().any(|slot| *slot >= row.plans.len())
-                || native.wait_categories.keys().any(|slot| *slot >= row.waits.len())
+                || !culprit_model::waits::WaitStat::labels_match(&row.waits, &native.wait_categories)
             {
                 return Err(invalid_slot());
             }

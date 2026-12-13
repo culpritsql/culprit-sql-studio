@@ -146,6 +146,7 @@ MODEL = PLAN_MODEL | frozenset(name + ".ts" for name in """
     ConnectionOutcomeRate CompilationMemory
     ResourceLimitBasis ResourceMetricSample ResourceStatistic ResourceUnit
     ActivityCategory ActivityQuery ActivityReport WaitCategory WaitMechanismSummary WaitQuery WaitsReport
+    WaitStat WaitSample
     DatabaseFailure ErrorDiagnostic FailureClass HttpFailure IoFailure StorageCode
     CloudLimitKind CloudPoint CloudSeries CloudSignals CloudUnit ThrottleEpisode ThrottleKind
     PreparedEditorSql CapturedEditorQuery EditorPreview

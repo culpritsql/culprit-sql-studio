@@ -162,22 +162,10 @@ async fn acquire_with_event_validation(
     }
     let settings_out = coverage.read_rows(&sources::SETTINGS, settings_result).unwrap_or_default();
     let pressure_out = Some(pressure);
-    let mut wait_categories = std::collections::BTreeMap::new();
-    let waits = if waits_out.is_empty() {
-        source_waits
+    let (waits, wait_categories) = if waits_out.is_empty() {
+        (source_waits, std::collections::BTreeMap::new())
     } else {
-        waits_out
-            .into_iter()
-            .enumerate()
-            .map(|(index, wait)| {
-                let label = wait.category;
-                let portable = wait.into_portable();
-                if portable.category.is_none_or(|class| class.category() != label) {
-                    wait_categories.insert(index, label.into());
-                }
-                portable
-            })
-            .collect()
+        culprit_model::waits::NamedWait::split(waits_out.into_iter().map(Into::into))
     };
 
     let sources = coverage.outcomes();

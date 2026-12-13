@@ -860,15 +860,3 @@ fn mysql_request_description(snapshot: &crate::telemetry::CurrentRequestWorkSnap
         ),
     }
 }
-
-impl From<culprit_mysql_knowledge::scan::pressure::WaitReading> for crate::WaitStat {
-    fn from(wait: culprit_mysql_knowledge::scan::pressure::WaitReading) -> Self {
-        Self {
-            mechanism: None,
-            category: wait.category.into(),
-            wait_type: Some(wait.top_wait),
-            wait_ms: Some(wait.milliseconds),
-            tasks: Some(wait.tasks),
-        }
-    }
-}

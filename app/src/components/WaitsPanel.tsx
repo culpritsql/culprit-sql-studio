@@ -2,7 +2,7 @@ import { ArrowUpRight, Info, Lightbulb, Radio, RotateCw, X } from "lucide-react"
 import { Fragment, useEffect, useMemo, useRef, useState, type ComponentType } from "react";
 import type { Report } from "../gen/Report";
 import type { WaitCategory } from "../gen/WaitCategory";
-import type { WaitSample } from "../gen/WaitSample";
+import type { WaitSample } from "../lib/api/activity";
 import type { WaitsReport } from "../gen/WaitsReport";
 import { api, errorMessage, type ApiError } from "../lib/api";
 import { count, dateFormat, duration, percent } from "../lib/format";

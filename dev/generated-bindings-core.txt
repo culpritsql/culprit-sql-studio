@@ -188,7 +188,7 @@ TuningAdvice.ts TuningFact.ts TuningObservation.ts
 TuningRecommendation.ts
 VerificationBasis.ts WaitClass.ts
 WaitCounterSnapshot.ts
-WaitMechanism.ts WaitSample.ts WaitStat.ts
+WaitMechanism.ts
 WarehouseAnalysisLimitations.ts WarehouseAwsProfile.ts WarehouseAzureProfile.ts WarehouseConnectionInfo.ts
 WarehouseConnectionRef.ts WarehouseConnectionSettings.ts WarehouseEndpoint.ts WarehouseIncidentView.ts
 WarehouseRecovery.ts WindowJobsPoint.ts

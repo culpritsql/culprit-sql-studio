@@ -121,7 +121,7 @@ impl SnapshotNative {
     }
 
     pub fn record_waits(&mut self, rows: Vec<crate::WaitStat>) -> Vec<portable_waits::WaitStat> {
-        let (portable, native) = split_waits(rows);
+        let (portable, native) = crate::WaitStat::split(rows);
         self.wait_categories = native;
         portable
     }
@@ -184,7 +184,7 @@ impl Snapshot {
             || native.resource_measurements.iter().any(|(i, facts)| {
                 fields.resources.get(*i).is_none_or(|row| !catalog_rows::matches_resource(row, facts))
             })
-            || native.wait_categories.keys().any(|i| *i >= fields.waits.len())
+            || !portable_waits::WaitStat::labels_match(&fields.waits, &native.wait_categories)
         {
             return Err(invalid_pair());
         }
@@ -287,7 +287,7 @@ impl TryFrom<SnapshotDraft> for Snapshot {
         let (tables, native_tables) = catalog_rows::split_tables(draft.tables);
         let (indexes, native_indexes) = catalog_rows::split_indexes(draft.indexes);
         let (resources, resource_measurements) = catalog_rows::split_resources(draft.resources);
-        let (waits, wait_categories) = split_waits(draft.waits);
+        let (waits, wait_categories) = crate::WaitStat::split(draft.waits);
         let (workload, workload_native) = workload_rows::split(draft.workload)?;
         let (pressure, native_pressure) =
             draft.pressure.map_or((None, None), |pressure| (Some(pressure.base), Some(pressure.native)));
@@ -479,47 +479,8 @@ fn invalid_pair() -> culprit_model::error::Error {
     culprit_model::error_detail::CollectionStop::InvalidPage.error()
 }
 
-fn split_waits(values: Vec<crate::WaitStat>) -> (Vec<portable_waits::WaitStat>, BTreeMap<usize, String>) {
-    let mut native = BTreeMap::new();
-    let portable = values
-        .into_iter()
-        .enumerate()
-        .map(|(i, value)| {
-            let category = portable_waits::WaitClass::from_label(&value.category);
-            if category.is_none_or(|class| class.category() != value.category) {
-                native.insert(i, value.category);
-            }
-            portable_waits::WaitStat {
-                category,
-                mechanism: value.mechanism,
-                wait_type: value.wait_type,
-                wait_ms: value.wait_ms,
-                tasks: value.tasks,
-            }
-        })
-        .collect();
-    (portable, native)
-}
-
-impl From<portable_waits::WaitStat> for crate::WaitStat {
-    fn from(value: portable_waits::WaitStat) -> Self {
-        bind_wait(value, None)
-    }
-}
-
-fn bind_wait(value: portable_waits::WaitStat, native_category: Option<String>) -> crate::WaitStat {
-    crate::WaitStat {
-        category: native_category
-            .unwrap_or_else(|| value.category.map_or_else(String::new, |category| category.category().into())),
-        mechanism: value.mechanism,
-        wait_type: value.wait_type,
-        wait_ms: value.wait_ms,
-        tasks: value.tasks,
-    }
-}
-
-fn join_waits(values: Vec<portable_waits::WaitStat>, mut native: BTreeMap<usize, String>) -> Vec<crate::WaitStat> {
-    values.into_iter().enumerate().map(|(i, value)| bind_wait(value, native.remove(&i))).collect()
+fn join_waits(values: Vec<portable_waits::WaitStat>, mut labels: BTreeMap<usize, String>) -> Vec<crate::WaitStat> {
+    values.into_iter().enumerate().map(|(slot, row)| row.with_recorded_label(labels.remove(&slot))).collect()
 }
 
 #[cfg(test)]

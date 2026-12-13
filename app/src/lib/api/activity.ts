@@ -3,11 +3,14 @@ import type { Dashboard } from "../../gen/Dashboard";
 import type { DashboardLive } from "../../gen/DashboardLive";
 import type { DeadlockReport } from "../../gen/DeadlockReport";
 import type { LiveState } from "../../gen/LiveState";
-import type { WaitSample } from "../../gen/WaitSample";
+import type { WaitSample as Sample } from "../../gen/WaitSample";
+import type { WaitStat } from "../../gen/WaitStat";
 import type { WaitsReport } from "../../gen/WaitsReport";
 import type { SessionActionRequest } from "../../gen/SessionActionRequest";
 import type { SessionActionOutcome } from "../../gen/SessionActionOutcome";
 import type { Invoke } from "../owned-requests";
+
+export type WaitSample = Sample<WaitStat<string>>;
 
 export interface ActivityApi {
   /** Refresh sessions and their assessment while retaining this report's selected window. */

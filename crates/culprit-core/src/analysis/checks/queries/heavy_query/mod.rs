@@ -13,7 +13,7 @@ use crate::{
 use culprit_check_kit::evidence::requirements::QueryMeasure;
 use culprit_check_kit::{Contributed, Scan};
 use culprit_checks::heavy_query::{
-    self as portable, ExaminedWait, HeavyDiagnosis, Observations, QueryProof, RewriteCatalog, TriggerEvent,
+    self as portable, HeavyDiagnosis, Observations, QueryProof, RewriteCatalog, TriggerEvent,
 };
 use culprit_model::{
     ReadUnit,
@@ -157,12 +157,6 @@ pub(crate) fn kind_of_with_plan(q: &QueryStat, plan: Option<&Plan>) -> Statement
         StatementKind::Locking
     } else {
         kind
-    }
-}
-
-impl ExaminedWait for crate::WaitStat {
-    fn native_label(&self) -> Option<&str> {
-        self.wait_type.as_deref()
     }
 }
 

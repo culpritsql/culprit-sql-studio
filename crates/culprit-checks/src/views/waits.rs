@@ -29,7 +29,7 @@ const MIN_QUERY_WEIGHT: f64 = 0.005;
 /// "Big result sets" for the network explanation.
 const BIG_RESULT_ROWS: f64 = 10_000.0;
 
-/// Uniform read view over either Core's wire `WaitStat` or `culprit_model::waits::WaitStat`.
+/// Borrowed wait readings used for both observed and disclosure-filtered rows.
 pub trait WaitReading {
     fn measured_wait_ms(&self) -> Option<f64>;
     fn wait_class(&self) -> WaitClass;
@@ -37,15 +37,16 @@ pub trait WaitReading {
     fn wait_mechanism(&self) -> Option<WaitMechanism>;
 }
 
-impl WaitReading for WaitStat {
+impl<C> WaitReading for WaitStat<C>
+where
+    WaitStat<C>: culprit_model::waits::RecordedWait,
+{
     fn measured_wait_ms(&self) -> Option<f64> {
-        self.wait_ms.filter(|ms| ms.is_finite() && *ms >= 0.0)
+        WaitStat::measured_wait_ms(self)
     }
-
     fn wait_class(&self) -> WaitClass {
-        self.category.unwrap_or(WaitClass::Other)
+        culprit_model::waits::RecordedWait::class(self).unwrap_or(WaitClass::Other)
     }
-
     fn wait_type(&self) -> Option<&str> {
         self.wait_type.as_deref()
     }

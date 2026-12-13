@@ -480,14 +480,16 @@ impl WaitReading {
     pub fn compare_duration(&self, other: &Self) -> std::cmp::Ordering {
         culprit_model::waits::compare_wait_duration(self.measured_wait_ms(), other.measured_wait_ms())
     }
+}
 
-    pub fn into_portable(self) -> culprit_model::waits::WaitStat {
-        culprit_model::waits::WaitStat {
-            category: culprit_model::waits::WaitClass::from_recorded_category(self.category),
+impl From<WaitReading> for culprit_model::waits::NamedWait {
+    fn from(wait: WaitReading) -> Self {
+        Self {
             mechanism: None,
-            wait_type: Some(self.top_wait),
-            wait_ms: Some(self.milliseconds),
-            tasks: Some(self.tasks),
+            category: wait.category.into(),
+            wait_type: Some(wait.top_wait),
+            wait_ms: Some(wait.milliseconds),
+            tasks: Some(wait.tasks),
         }
     }
 }
