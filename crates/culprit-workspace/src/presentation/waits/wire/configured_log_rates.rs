@@ -3,7 +3,7 @@ use culprit_core::{Report, telemetry::CONFIGURED_LOG_RATES_SOURCE};
 use serde_json::{Value, json};
 
 pub(super) fn attach(response: &mut Value, report: &Report) {
-    match crate::explain_configured_log_rates(&report.snapshot) {
+    match culprit_core::analysis::configured_log_rates::explain_snapshot(&report.snapshot) {
         Ok(Some(rates)) => response["configured_log_rates"] = value(&rates),
         Ok(None) if report.snapshot.source_problem(&[CONFIGURED_LOG_RATES_SOURCE]).is_some() => {
             response["configured_log_rates_unavailable"] =

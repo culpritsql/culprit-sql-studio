@@ -44,7 +44,7 @@ pub(super) async fn scan(ws: &Workspace, args: ScanArgs, out: &Out) -> Result<u8
     let observation = ws.begin_provider_read(culprit_core::ProviderReadKind::Scan)?;
     let result = crate::scan_capture::scan(ws, &args, observation.operation()?).await;
     let attempt = observation.finish_call(result);
-    let current = attempt.acquisition().map(culprit_workspace::explain_provider_acquisition);
+    let current = attempt.acquisition().map(culprit_core::analysis::provider_acquisition::explain);
     let report = match attempt.into_result() {
         Ok(report) => report,
         Err(error) => {

@@ -1323,68 +1323,10 @@ pub fn dashboard_report_in(report: &culprit_core::ResolvedReport<'_>) -> Result<
     culprit_core::analysis::dashboard_with_policies(report.wire(), engine, plans, report.policies())
 }
 
-/// Explain waits with the snapshot's admitted policy.
-pub fn explain_waits_in(snapshot: &culprit_core::ResolvedSnapshot<'_>) -> Option<culprit_core::WaitsReport> {
-    culprit_core::analysis::waits::explain_in(snapshot.wire(), culprit_core::EngineAccess::admitted(snapshot.engine()))
-}
-
-/// A finding brief with the report's policy and each captured plan's own policy.
-pub fn agent_brief_in(report: &culprit_core::ResolvedReport<'_>, finding: &culprit_core::Finding) -> Result<String> {
-    culprit_core::analysis::agent_brief_in(report, finding)
-}
-
 /// Index advice for a report that has already been checked.
 pub fn index_advice_in(report: &culprit_core::ResolvedReport<'_>) -> Result<culprit_core::IndexAdvice> {
     let (engine, plans) = reporting::scope(report.snapshot().engine(), report.snapshot().roster());
     culprit_core::analysis::index_advice_in(report.wire(), engine, plans)
-}
-
-/// Native replication facts are explained without I/O; the limit bounds presentation, not evidence examination.
-pub fn explain_replication(
-    snapshot: &culprit_core::telemetry::ReplicationSnapshot,
-    read_complete: bool,
-    max_entries: usize,
-) -> culprit_core::Result<culprit_core::ReplicationReport> {
-    culprit_core::analysis::replication::explain_bounded(snapshot, read_complete, max_entries)
-}
-
-/// Explain retained cache entries under the same namespace policy as snapshot analysis, without native I/O.
-pub fn explain_completed_spills(
-    snapshot: &culprit_core::SnapshotDraft,
-) -> Result<Option<culprit_core::CompletedSpillReport>> {
-    culprit_core::analysis::completed_spills::explain_snapshot(snapshot)
-}
-
-/// Reword original connection/session counter evidence from a snapshot without credentials, source or archive I/O.
-pub fn explain_connection_outcomes(
-    snapshot: &culprit_core::SnapshotDraft,
-) -> Result<Option<culprit_core::ConnectionOutcomeReport>> {
-    culprit_core::analysis::connection_outcomes::explain_snapshot(snapshot)
-}
-
-/// Reword retained configuration points under the same namespace policy without source or archive I/O.
-pub fn explain_configured_log_rates(
-    snapshot: &culprit_core::SnapshotDraft,
-) -> Result<Option<culprit_core::ConfiguredLogRateReport>> {
-    culprit_core::analysis::configured_log_rates::explain_snapshot(snapshot)
-}
-
-/// Reword retained page-server runtime facts without provider, credential, archive or definition reads.
-pub fn explain_page_server_reads(
-    snapshot: &culprit_core::SnapshotDraft,
-) -> Result<Option<culprit_core::page_server_read_report::PageServerReadReport>> {
-    culprit_core::analysis::page_server_reads::explain_snapshot(snapshot)
-}
-
-/// Explain a supplied focused Activity frame without I/O. Receipt consistency is checked here; the caller owns
-/// archive authentication. This base API introduces no collector, credential or warehouse dependency.
-pub fn explain_blocking(
-    source: &culprit_core::telemetry::CollectionDescription,
-    rows: &[culprit_core::telemetry::ActivityFrameRow<'_>],
-    read_complete: bool,
-    roster: &culprit_core::Roster,
-) -> Result<culprit_core::BlockingReport> {
-    culprit_core::analysis::focused_blocking::explain_in_roster(source, rows, read_complete, roster)
 }
 
 /// Lint SQL against a snapshot whose engine was admitted by the caller.
@@ -1418,43 +1360,12 @@ fn ensure_source_quiet(provider: &dyn culprit_core::Provider) -> culprit_core::R
     Ok(())
 }
 
-/// One selected scan table's recorded temporal configuration; no cleanup or parent inference.
-pub fn explain_table_temporal(
-    snapshot: &culprit_core::SnapshotDraft,
-    table: &culprit_core::TableStat,
-) -> culprit_core::Result<Option<culprit_core::TableTemporalReport>> {
-    culprit_core::analysis::table_catalog::temporal_for_tables(snapshot, std::slice::from_ref(table))
-}
-
-/// One selected scan table's informational native full-text catalog details.
-pub fn explain_table_full_text(
-    snapshot: &culprit_core::SnapshotDraft,
-    table: &culprit_core::TableStat,
-) -> culprit_core::Result<Option<culprit_core::TableFullTextReport>> {
-    culprit_core::analysis::table_catalog::full_text_for_tables(snapshot, std::slice::from_ref(table))
-}
-
 pub use local_captures::LocalManagedInstanceResources;
-
-/// One current index's original catalog child, qualified by the same pure interpreter as retained originals.
-pub fn explain_index_configuration(
-    snapshot: &culprit_core::SnapshotDraft,
-    index: &culprit_core::IndexStat,
-) -> culprit_core::Result<Option<culprit_core::IndexConfigurationReport>> {
-    culprit_core::analysis::index_configuration::explain_index(snapshot, index)
-}
-pub fn explain_heap_configuration(
-    snapshot: &culprit_core::SnapshotDraft,
-    table: &culprit_core::TableStat,
-) -> culprit_core::Result<Option<culprit_core::IndexConfigurationReport>> {
-    culprit_core::analysis::index_configuration::explain_heap(snapshot, table)
-}
 
 pub use local_captures::LocalIncidentHistory;
 mod provider_reads;
 pub use provider_reads::{
-    explain_provider_acquisition, present_probe_attempt, project_probe_attempt, project_probe_attempt_in,
-    project_scan_attempt,
+    present_probe_attempt, project_probe_attempt, project_probe_attempt_in, project_scan_attempt,
 };
 
 #[cfg(feature = "evidence")]

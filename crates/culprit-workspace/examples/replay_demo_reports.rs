@@ -23,7 +23,7 @@ fn present_views(report: &ResolvedReport<'_>) -> culprit_core::Result<serde_json
     let views = BrowserViews {
         dashboard: culprit_workspace::dashboard_report_in(report)?,
         indexes: culprit_workspace::index_advice_in(report)?,
-        waits: culprit_workspace::explain_waits_in(report.snapshot()),
+        waits: report.snapshot().waits(),
     };
     present_json_for_engine(&views, report.snapshot().engine(), report.snapshot().roster(), AdviceDisclosure::Granted)
 }

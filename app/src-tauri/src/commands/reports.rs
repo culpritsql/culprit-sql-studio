@@ -145,7 +145,7 @@ pub(crate) async fn brief(ws: Ws<'_>, name: String, report_id: String, finding_i
                 .ok_or_else(|| Error::not_found(culprit_core::message!("engine.brief.no_finding", id = finding_id)))
         })?;
         let admitted = culprit_workspace::resolve_report(&report, ws.roster())?;
-        culprit_workspace::agent_brief_in(&admitted, &report.findings[index])
+        culprit_core::analysis::agent_brief_in(&admitted, &report.findings[index])
     })
     .await
 }

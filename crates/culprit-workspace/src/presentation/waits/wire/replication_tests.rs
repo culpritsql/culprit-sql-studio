@@ -66,7 +66,7 @@ fn native_replication_is_bounded_after_all_states_are_examined_and_keeps_exact_r
     let stopped_key = stopped.fact.key();
     rows.push(stopped);
     let mut data = data(rows);
-    let mut stale = crate::explain_replication(native(&mut data), true, 256).unwrap();
+    let mut stale = culprit_core::analysis::replication::explain_bounded(native(&mut data), true, 256).unwrap();
     stale.title = "stale-derived-report-canary".into();
     data.set_replication(Some(Box::new(stale)));
     let before = serde_json::to_value(&data.snapshot.pressure.as_ref().unwrap().native.replication).unwrap();

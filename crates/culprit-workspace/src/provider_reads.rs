@@ -1,7 +1,6 @@
 //! Pure current-operation projection. Source/Outbox history stays a separate input and display.
 use culprit_core::{
-    ObservedProbeAttempt, OriginalProbeResult, ProbeOutcome, ProviderAcquisitionReport, ProviderAcquisitionSummary,
-    ProviderAttempt, ProviderReadDisposition, ServerInfo,
+    ObservedProbeAttempt, OriginalProbeResult, ProbeOutcome, ProviderAttempt, ProviderReadDisposition, ServerInfo,
 };
 use culprit_model::Roster;
 
@@ -48,12 +47,9 @@ pub(crate) fn bind_probe_owner(
     culprit_core::ProviderCall::completed(result, finalization, acquisition)
 }
 
-pub fn explain_provider_acquisition(summary: &ProviderAcquisitionSummary) -> ProviderAcquisitionReport {
-    culprit_core::analysis::provider_acquisition::explain(summary)
-}
 pub fn project_probe_attempt(attempt: ProviderAttempt<ServerInfo>) -> culprit_core::Result<ObservedProbeAttempt> {
     let (original, finalization, summary) = attempt.into_parts()?;
-    let acquisition = explain_provider_acquisition(&summary);
+    let acquisition = culprit_core::analysis::provider_acquisition::explain(&summary);
     let original = match original {
         Some(Ok(server)) => OriginalProbeResult::Connected { server },
         Some(Err(error)) => OriginalProbeResult::Failed { error },
@@ -125,7 +121,7 @@ pub fn project_scan_attempt(
     attempt: ProviderAttempt<Box<culprit_core::Report>>,
 ) -> culprit_core::Result<culprit_core::ObservedScanAttempt> {
     let (original, finalization, summary) = attempt.into_parts()?;
-    let acquisition = explain_provider_acquisition(&summary);
+    let acquisition = culprit_core::analysis::provider_acquisition::explain(&summary);
     if summary.native_disposition == ProviderReadDisposition::Unconfirmed {
         return Ok(culprit_core::ObservedScanAttempt::NativeWorkUnconfirmed {
             original_failure: original.and_then(|result| result.err()),

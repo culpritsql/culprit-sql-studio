@@ -151,7 +151,7 @@ fn native_null_zero_and_non_applicability_do_not_change_the_original_read_outcom
 #[test]
 fn stale_derived_report_cannot_replace_missing_or_invalid_native_facts() {
     let mut data = data(1);
-    let mut stale = crate::explain_page_server_reads(&data.snapshot).unwrap().unwrap();
+    let mut stale = culprit_core::analysis::page_server_reads::explain_snapshot(&data.snapshot).unwrap().unwrap();
     stale.summary = "STALE-PRIVATE-DERIVED-CANARY".into();
     data.set_page_server_reads(Some(Box::new(stale)));
     let PageServerReadSummary::NativeFragment { statistics, .. } =
@@ -206,7 +206,7 @@ fn unrelated_query_store_gaps_do_not_create_a_page_server_measurement_or_unavail
 fn an_absent_original_definition_carrier_is_a_gap_and_never_stale_derived_sql_authority() {
     use culprit_core::query_store_statement_report::*;
     let mut data = data(1);
-    let mut stale = crate::explain_page_server_reads(&data.snapshot).unwrap().unwrap();
+    let mut stale = culprit_core::analysis::page_server_reads::explain_snapshot(&data.snapshot).unwrap().unwrap();
     stale.definition_read = Some(Box::new(QueryStoreDefinitionRead {
         namespace: QueryStoreDefinitionNamespace::Matched,
         selected_rows: 1,
@@ -247,7 +247,7 @@ fn an_absent_original_definition_carrier_is_a_gap_and_never_stale_derived_sql_au
 fn captured_transport_keeps_the_binders_typed_statement_and_bounded_preview_without_reinterpreting_namespace() {
     use culprit_core::query_store_statement_report::*;
     let data = data(1);
-    let mut report = crate::explain_page_server_reads(&data.snapshot).unwrap().unwrap();
+    let mut report = culprit_core::analysis::page_server_reads::explain_snapshot(&data.snapshot).unwrap().unwrap();
     let read = CapturedReadRef {
         capture: CaptureIdentity { observation_id: "original-bounded-capture".into(), revision: None },
         manifest_sha256: digest(b"original-manifest"),

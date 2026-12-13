@@ -8,7 +8,12 @@ fn report(state: MssqlTableFullText) -> TableFullTextReport {
     .unwrap();
     let table = &mut scan.snapshot.tables[0];
     table.mssql_mut().full_text = Some(state);
-    let mut result = crate::explain_table_full_text(&scan.snapshot, &scan.snapshot.tables[0]).unwrap().unwrap();
+    let mut result = culprit_core::analysis::table_catalog::full_text_for_tables(
+        &scan.snapshot,
+        std::slice::from_ref(&scan.snapshot.tables[0]),
+    )
+    .unwrap()
+    .unwrap();
     result.entries[0].observation_key = Some("PRIVATE-ORIGINAL-ROW-RECEIPT".into());
     result.native_rows = Some(1);
     result.read_complete = Some(true);

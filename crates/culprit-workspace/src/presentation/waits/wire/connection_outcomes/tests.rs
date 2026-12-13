@@ -62,7 +62,7 @@ fn report_with_rows(rows: usize) -> Box<Report> {
 #[test]
 fn compact_output_rewords_current_raw_facts_and_keeps_exact_counts_coverage_and_a_real_entry_limit() {
     let mut data = report_with_rows(ENTRY_LIMIT + 3);
-    let mut stale = crate::explain_connection_outcomes(&data.snapshot).unwrap().unwrap();
+    let mut stale = culprit_core::analysis::connection_outcomes::explain_snapshot(&data.snapshot).unwrap().unwrap();
     stale.title = "stale-language-canary".into();
     stale.entries[0].metrics[0].display_value = Some("wrong-rounded-value".into());
     data.set_connection_outcomes(Some(Box::new(stale)));
@@ -151,7 +151,7 @@ fn sharing_and_file_reanalysis_preserve_a_withheld_carrier_as_an_explicit_mcp_ga
     std::fs::create_dir(&directory).unwrap();
     let directory = TestDirectory(directory);
     let mut original = report_with_rows(1);
-    let stale = crate::explain_connection_outcomes(&original.snapshot).unwrap().unwrap();
+    let stale = culprit_core::analysis::connection_outcomes::explain_snapshot(&original.snapshot).unwrap().unwrap();
     original.snapshot.pressure.as_mut().unwrap().native.connection_outcomes.as_mut().unwrap().observations[0]
         .counters
         .identity

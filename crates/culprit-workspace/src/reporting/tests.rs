@@ -299,7 +299,7 @@ fn detached_views_do_not_depend_on_other_admitted_engines() {
         let admitted = resolve_report(&report, roster).unwrap();
         serde_json::to_vec(&serde_json::json!({
             "dashboard": crate::dashboard_report_in(&admitted).unwrap(),
-            "waits": crate::explain_waits_in(admitted.snapshot()),
+            "waits": admitted.snapshot().waits(),
             "drift": crate::drift_reports_in(&report, &report, roster).unwrap(),
             "text": crate::reading::text_in(&admitted).unwrap(),
         }))

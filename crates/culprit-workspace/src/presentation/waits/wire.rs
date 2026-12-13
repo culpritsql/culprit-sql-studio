@@ -266,7 +266,7 @@ impl RetainedWaits<'_> {
 
     /// Retain the complete CLI rows, using the same proven source statement as bounded MCP rows.
     pub fn rows(&self, width: usize) -> Option<WaitsReport> {
-        let mut waits = crate::explain_waits_in(&self.display)?;
+        let mut waits = self.display.waits()?;
         let policy = self.policy;
         let snapshot = self.admitted.snapshot().wire();
         for query in waits.categories.iter_mut().flat_map(|category| &mut category.queries) {
@@ -326,7 +326,7 @@ fn compact_report(view: RetainedWaits<'_>, masker: &IdentityMasker<'_>) -> culpr
     let policy = view.policy;
     let snapshot = admitted.snapshot().wire();
     let overview = view.overview();
-    let waits = crate::explain_waits_in(&view.display);
+    let waits = view.display.waits();
     let activity = waits.as_ref().and_then(|w| w.activity.as_ref()).map(|a| {
         json!({
             "period":a.period,
@@ -430,7 +430,7 @@ impl RetainedWaits<'_> {
         configured_log_rates::attach(response, report);
         instance_resources::attach(response, report, policy, masker);
         if let Some(native) = snapshot.pressure.as_ref().and_then(|pressure| pressure.native.replication.as_deref()) {
-            match crate::explain_replication(native, true, REPLICATION_ENTRIES) {
+            match culprit_core::analysis::replication::explain_bounded(native, true, REPLICATION_ENTRIES) {
                 Ok(evidence) => {
                     response["replication_evidence"] = replication_value_with(&evidence, policy, masker);
                 }
@@ -958,7 +958,7 @@ mod tests {
         let roster = culprit_portable_roster::builtin_roster();
         let admitted = crate::resolve_report(&saved, &roster).unwrap();
         let snapshot = admitted.snapshot();
-        let waits = crate::explain_waits_in(snapshot).unwrap();
+        let waits = snapshot.waits().unwrap();
         let source = waits.source.clone();
         let reply = report_in(&admitted, SqlDisclosure::redacted(snapshot.engine())).unwrap();
         assert_eq!(reply["connection"], "mssql-demo");

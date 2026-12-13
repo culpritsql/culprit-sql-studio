@@ -79,7 +79,7 @@ async fn from_connection(
         // A replaced route cannot publish even the progress receipt of its original operation.
         source.require_current()?;
         let attempt = observation.finish_call(result);
-        let current = attempt.acquisition().map(culprit_workspace::explain_provider_acquisition);
+        let current = attempt.acquisition().map(culprit_core::analysis::provider_acquisition::explain);
         match attempt.into_result() {
             Ok(_) => {
                 if let Some(current) = &current {
