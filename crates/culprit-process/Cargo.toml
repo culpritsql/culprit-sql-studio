@@ -9,6 +9,9 @@ publish.workspace = true
 [lib]
 doctest = false
 
+[features]
+test-support = []
+
 [dependencies]
 async-trait.workspace = true
 culprit-auth.workspace = true
