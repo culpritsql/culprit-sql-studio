@@ -1112,6 +1112,40 @@ mod tests {
     use crate::redaction_ingress::RedactionIngress;
 
     #[test]
+    fn replayed_section_reasons_cannot_publish_numeric_session_identities() {
+        use culprit_model::{SectionProvenance, SourceState, UtcInstant, i18n::MessageValue, message};
+        let engine = culprit_portable_roster::engine_ids::MSSQL;
+        let roster = culprit_portable_roster::builtin_roster();
+        let policy = SqlDisclosure::redacted(roster.require(&engine).unwrap());
+        let origin = SectionProvenance {
+            engine,
+            scan_id: None,
+            database: None,
+            taken_at: UtcInstant::parse("2026-03-01T10:00:00Z").unwrap(),
+        };
+        let session = "731204";
+        let reason = message!("view.session_census.entry.session", session = MessageValue::Digits(session.into()));
+        for state in [SourceState::Partial, SourceState::Unavailable] {
+            let report = TaskSpaceReport {
+                source_state: Some(state),
+                source_reason: Some(reason.clone().into()),
+                title: message!("view.task_space.title").into(),
+                summary: culprit_model::i18n::ReportText::display_only(""),
+                limitations: Vec::new(),
+                entries: Vec::new(),
+            };
+            let section = NativeDetail::TaskSpace(Box::new(report)).bind(origin.clone()).unwrap();
+            let original = serde_json::to_string(&[section]).unwrap();
+            assert!(original.contains(session));
+            let mut replayed: SectionSet = serde_json::from_str(&original).unwrap();
+            project_sections(&mut replayed, policy, &IdentityMasker::unstamped());
+            assert!(replayed.task_space().is_some());
+            let projected = serde_json::to_string(&replayed).unwrap();
+            assert!(!projected.contains(session), "{projected}");
+        }
+    }
+
+    #[test]
     fn query_store_publication_withholds_truncated_prefixes_and_masks_complete_statements() {
         use culprit_model::workload::StatementOrigin;
         use culprit_mssql_portable::reports::compilation::QueryStoreStatementBinding;
