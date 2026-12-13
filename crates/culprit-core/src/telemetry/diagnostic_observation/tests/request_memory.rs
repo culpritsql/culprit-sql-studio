@@ -363,6 +363,8 @@ fn focused_grant_receipts_cannot_claim_a_position_outside_their_read() {
     let (source, input, mut rows) = with_peers(focus(&baseline), 1);
     rows[0].0.row_ordinal = rows.len() as u32;
     assert!(rows[0].0.is_valid());
+    let detached = DiagnosticReport::RequestMemory { observation: rows[1].0.clone(), peers: vec![rows[0].0.clone()] };
+    assert!(!detached.is_valid());
     let native =
         rows.iter().map(|(reference, observation)| DiagnosticMemoryRow { reference, observation }).collect::<Vec<_>>();
     assert!(
