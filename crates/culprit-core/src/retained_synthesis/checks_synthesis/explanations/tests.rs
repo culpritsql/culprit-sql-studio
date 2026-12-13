@@ -105,6 +105,28 @@ async fn a_capture_only_recovery_must_match_the_reopened_empty_original() {
 }
 
 #[tokio::test]
+async fn a_matching_manifest_cannot_upgrade_a_partial_activity_frame_to_complete_recovery() {
+    use culprit_protocol::{DiagnosticLifecycle, DiagnosticRecoveryProof};
+    let first = scheduled_activity(1, false).await;
+    let first = first.verified_original().unwrap();
+    let partial = scheduled_activity(2, false).await;
+    let partial = partial.verified_original().unwrap();
+    let mut episode = opening(&first);
+    episode.lifecycle = DiagnosticLifecycle::Resolved;
+    let proof = DiagnosticRecoveryProof::CompleteScope { capture: partial.original().clone() };
+    assert!(!episode.accepts_recovery(&proof, partial.source(), partial.original(), None));
+    episode.recovery = Some(proof);
+    assert!(episode.is_valid());
+
+    let roster = culprit_portable_roster::builtin_roster();
+    IncidentExplanations::new(&[&first]).for_episode_in(&episode, &roster).unwrap();
+    let inputs: [&dyn OriginalProjection<NativeProjection>; 2] = [&first, &partial];
+    let explanations = IncidentExplanations::new(&inputs);
+    assert!(explanations.for_episode_in(&episode, &roster).is_err());
+    assert!(explanations.jobs.get().is_none());
+}
+
+#[tokio::test]
 async fn malformed_later_original_precedes_membership_and_any_explanation_builder() {
     let (mut source, rows) = captures::blocking_context();
     // Use a scheduled Activity frame so the original receipt is independent of request focus.
