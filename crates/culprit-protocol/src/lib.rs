@@ -56,6 +56,7 @@ pub use diagnostic_capture::{
 pub use diagnostic_inputs::{DiagnosticInputs, MAX_DIAGNOSTIC_INPUTS};
 mod diagnostic_restore;
 pub mod diagnostic_revision;
+pub use diagnostic_revision::EpisodeRevision;
 pub mod diagnostic_scope;
 mod file_feed;
 mod fleet_lifecycle;

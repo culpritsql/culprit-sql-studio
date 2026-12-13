@@ -58,7 +58,7 @@ impl IncidentCandidateSelection {
 pub struct IncidentCandidatePosition {
     pub episode_id: String,
     pub controller_version: u32,
-    pub revision: String,
+    pub revision: culprit_protocol::EpisodeRevision,
     pub range_id: String,
     pub batch_id: String,
     /// Warehouse receipt positions are1-based; the existing original-reference converter owns subtraction.
@@ -71,15 +71,10 @@ impl IncidentCandidatePosition {
             || !valid_digest(&self.batch_id)
             || self.controller_version == 0
             || self.row_ordinal == 0
-            || self.revision.parse::<u64>().ok().is_none_or(|number| number == 0 || number.to_string() != self.revision)
         {
             return Err(locate_error!(invalid()));
         }
         Ok(())
-    }
-    /// Length then canonical digits preserves the full unsigned revision value without native signed narrowing.
-    pub fn revision_order(&self) -> (usize, &str) {
-        (self.revision.len(), &self.revision)
     }
 }
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -167,7 +162,7 @@ impl IncidentCandidateHint {
         let position = IncidentCandidatePosition {
             episode_id: text(values, "EpisodeId")?.into(),
             controller_version: integer(values, "ControllerVersion")?,
-            revision: text(values, "Revision")?.into(),
+            revision: text(values, "Revision")?.parse()?,
             range_id: text(values, "RangeId")?.into(),
             batch_id: text(values, "BatchId")?.into(),
             row_ordinal: integer(values, "RowOrdinal")?,
@@ -247,7 +242,7 @@ fn order(before: &IncidentCandidatePosition, after: &IncidentCandidatePosition) 
     (
         &before.episode_id,
         before.controller_version,
-        before.revision_order(),
+        before.revision,
         &before.range_id,
         &before.batch_id,
         before.row_ordinal,
@@ -255,7 +250,7 @@ fn order(before: &IncidentCandidatePosition, after: &IncidentCandidatePosition) 
         .cmp(&(
             &after.episode_id,
             after.controller_version,
-            after.revision_order(),
+            after.revision,
             &after.range_id,
             &after.batch_id,
             after.row_ordinal,

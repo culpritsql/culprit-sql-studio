@@ -52,7 +52,7 @@ async fn assert_first_unavailable(emulator: &Emulator, label: &str, asof: &str) 
 pub(super) async fn run(emulator: &Arc<Emulator>, catalog: &SchemaCatalog) {
     deployment::assert_compiled_template();
     let (source, output) = crate::capture_fixtures::derived_diagnoses::derived_diagnosis_output(false, false);
-    assert_eq!(output.incidents[0].entry.revision, "1");
+    assert_eq!(output.incidents[0].entry.revision.get(), 1);
     assert_eq!(output.incidents[0].entry.lifecycle, DiagnosticLifecycle::Active);
     let label = serde_json::to_string(&output.description.display.connection_alias).unwrap();
     let original_time = chrono::DateTime::parse_from_rfc3339(&output.incidents[0].entry.recorded_at).unwrap();

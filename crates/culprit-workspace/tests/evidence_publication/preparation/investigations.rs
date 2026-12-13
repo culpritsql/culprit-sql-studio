@@ -77,7 +77,7 @@ fn private_investigation() -> (DiagnosticInvestigationIntent, DiagnosticEpisode)
     let episode = update.checkpoint.episodes[0].clone();
     fixture.intent.focus = update.focuses[0].1.clone();
     fixture.intent.episode_id = episode.id.clone();
-    fixture.intent.episode_revision = episode.revision.clone();
+    fixture.intent.episode_revision = episode.revision;
     fixture.intent.qualification.measured_mut().unwrap().scope = RecipeCostScope::Activity(episode.scope.clone());
     fixture.intent.qualification.measured_mut().unwrap().read_metrics.templates[0].statement =
         DefinitionPayload::sql_with_grammar(

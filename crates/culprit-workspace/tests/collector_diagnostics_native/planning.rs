@@ -45,7 +45,7 @@ async fn an_unqualified_native_recipe_defers_the_question_without_reopening_the_
     assert_eq!(episode.issue, Some(DiagnosticAnalysisIssue::CostUnqualified));
     assert_eq!(episode.first, harness.focus(&native).await.participant.parent);
     assert_eq!(episode.latest, episode.first);
-    assert_eq!(episode.revision, "1");
+    assert_eq!(episode.revision.get(), 1);
     assert!(episode.report.is_none());
     let revisions = harness.revisions(&native).await;
     assert_eq!(revisions.len(), 1);
@@ -69,7 +69,7 @@ async fn recovery_and_restart_keep_deferred_analysis_and_the_original_native_rec
     assert_eq!(episode.issue, first.issue);
     assert_eq!(episode.first, first.first);
     assert_eq!(episode.latest, first.latest);
-    assert_eq!(episode.revision, "2");
+    assert_eq!(episode.revision.get(), 2);
     assert_eq!(harness.revisions(&recovered).await[0].episode, *episode);
     let calls = harness.calls.counts();
     let count = harness.outbox.status(50, None).await.unwrap().captures;
@@ -124,8 +124,8 @@ async fn recipe_policy_is_part_of_the_durable_step_identity() {
     qualify_questions(&input, &absent, &mut unsupported).unwrap();
     assert_ne!(unqualified.step_id, unsupported.step_id);
     assert_ne!(unqualified.checkpoint, unsupported.checkpoint);
-    assert_eq!(unqualified.revisions[0].episode.revision, "1");
-    assert_eq!(unsupported.revisions[0].episode.revision, "1");
+    assert_eq!(unqualified.revisions[0].episode.revision.get(), 1);
+    assert_eq!(unsupported.revisions[0].episode.revision.get(), 1);
     let mut replay = analyze(&input, &ActivityPolicy::default(), &clock(2)).unwrap();
     qualify_questions(&input, &available, &mut replay).unwrap();
     assert_eq!(replay.step_id, unqualified.step_id);

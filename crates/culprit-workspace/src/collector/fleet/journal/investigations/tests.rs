@@ -149,7 +149,7 @@ async fn canonical_intent_enrollment_is_atomic_and_an_exact_lost_acknowledgement
     assert_eq!(serde_json::to_value(&saved.resources).unwrap(), serde_json::to_value(&before.resources).unwrap());
 
     let mut newer = original;
-    newer.episode_revision = "2".into();
+    newer.episode_revision = "2".parse().unwrap();
     newer.recipe_version += 1;
     newer.qualification.measured_mut().unwrap().recipe_version = newer.recipe_version;
     let mut stale = Scheduler::new(&fixture.inventory, "one").unwrap();
@@ -300,7 +300,7 @@ async fn completed_receipt_survives_restart_and_rejects_a_new_parent_without_ret
     assert!(saved.focused.is_empty());
     assert!(saved.focused_families.contains_key(&job.family), "recipe cooldown outlives full payload retirement");
     let mut newer = intent.clone();
-    newer.episode_revision = "2".into();
+    newer.episode_revision = "2".parse().unwrap();
     let candidate = enrollment(&mut scheduler, fixture.focused_job(&newer), 0);
     assert!(journal.enqueue_focused(newer, candidate).await.is_err());
     assert_eq!(journal.scheduler().await.unwrap().unwrap().clock.revision, saved.clock.revision);

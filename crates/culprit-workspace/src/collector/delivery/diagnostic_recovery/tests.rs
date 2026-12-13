@@ -73,7 +73,7 @@ impl CapturedInvestigation {
         let mut intent = fixture.intent;
         intent.focus.activity_participant_mut().unwrap().parent = original.clone();
         intent.episode_id = episode.id.clone();
-        intent.episode_revision = episode.revision.clone();
+        intent.episode_revision = episode.revision;
         intent.qualification.measured_mut().unwrap().read_metrics.templates[0].client_elapsed_ms = 0.0;
         assert!(intent.is_valid(), "this structural fixture does not qualify any production recipe");
         let result = ActivityWaitFocusResult {

@@ -13,6 +13,8 @@ mod baseline;
 pub use baseline::ObservationBatch;
 mod receipts;
 pub use receipts::RevisionEvidence;
+mod number;
+pub use number::EpisodeRevision;
 mod history;
 pub use history::{EpisodeHistory, RecoveryBasis, TransitionViolation, episode_id};
 
@@ -55,7 +57,7 @@ pub trait RevisionEpisode<Event>: crate::CheckpointEpisode + PartialEq + Seriali
     fn history(&self) -> EpisodeHistory<'_, Self::Source, Self::Signal>;
     fn signal_key(&self) -> Result<String>;
     fn accepts_read_transition(&self, next: &Self) -> bool;
-    fn advance_to(&mut self, revision: u64);
+    fn advance_to(&mut self, revision: EpisodeRevision);
     fn install_event(&mut self, key: String);
     fn visit_originals<'a>(&'a self, event: Option<&'a Event>, evidence: &mut RevisionEvidence<'a>) -> Result<()>;
 }
@@ -63,10 +65,6 @@ pub trait RevisionEpisode<Event>: crate::CheckpointEpisode + PartialEq + Seriali
 pub trait RevisionEvent<Episode>: Serialize {
     fn matches_episode(&self, episode: &Episode) -> bool;
     fn key(&self) -> Result<String>;
-}
-
-pub fn revision_number(value: &str) -> Option<u64> {
-    value.parse::<u64>().ok().filter(|parsed| *parsed > 0 && parsed.to_string() == value)
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
@@ -77,7 +75,7 @@ pub struct DiagnosticRevision<Episode, Event> {
     pub id: String,
     pub controller_version: u32,
     pub episode: Episode,
-    pub previous_revision: Option<String>,
+    pub previous_revision: Option<EpisodeRevision>,
     pub inputs: Vec<DiagnosticEvidenceRef>,
     pub analyzed_at: String,
     /// Present only when this transition installs a new immutable investigation event.
@@ -89,14 +87,6 @@ pub struct DiagnosticRevision<Episode, Event> {
 impl<Episode: RevisionEpisode<Event>, Event: RevisionEvent<Episode>> DiagnosticRevision<Episode, Event> {
     pub fn is_valid(&self) -> bool {
         self.referenced_evidence().is_ok()
-    }
-
-    fn follows_previous(&self) -> bool {
-        let Some(number) = revision_number(self.episode.history().revision) else { return false };
-        match &self.previous_revision {
-            Some(previous) => revision_number(previous).and_then(|value| value.checked_add(1)) == Some(number),
-            None => number == 1,
-        }
     }
 
     fn event_is_consistent(&self) -> bool {
@@ -114,7 +104,7 @@ impl<Episode: RevisionEpisode<Event>, Event: RevisionEvent<Episode>> DiagnosticR
     pub fn referenced_evidence(&self) -> Result<Vec<DiagnosticAncestryReference<'_>>> {
         if self.controller_version == 0
             || self.inputs.len() > Episode::MAX_INPUTS
-            || !self.follows_previous()
+            || self.previous_revision != self.episode.history().revision.previous()
             || parse_utc_instant(&self.analyzed_at).is_err()
             || !self.episode.is_valid()
             || !self.event_is_consistent()
@@ -185,9 +175,8 @@ impl<Episode: RevisionEpisode<Event>, Event: RevisionEvent<Episode>> DiagnosticR
             if before == &next {
                 return Ok(None);
             }
-            let number = revision_number(before.history().revision)
-                .and_then(|value| value.checked_add(1))
-                .ok_or_else(|| culprit_model::locate_error!(invalid_page()))?;
+            let number =
+                before.history().revision.checked_next().ok_or_else(|| culprit_model::locate_error!(invalid_page()))?;
             next.advance_to(number);
         }
         let mut walk = RevisionEvidence::default();
@@ -204,7 +193,7 @@ impl<Episode: RevisionEpisode<Event>, Event: RevisionEvent<Episode>> DiagnosticR
             id: String::new(),
             controller_version: Episode::CONTROLLER_VERSION,
             episode: next,
-            previous_revision: before.map(|episode| episode.history().revision.to_owned()),
+            previous_revision: before.map(|episode| episode.history().revision),
             inputs,
             analyzed_at: at.into(),
             investigation,

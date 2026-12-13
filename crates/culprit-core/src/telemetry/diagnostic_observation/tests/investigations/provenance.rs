@@ -1,7 +1,8 @@
 use super::{
     ActivityPopulation, CaptureIdentity, CaptureRevision, CollectionBudget, CollectionStop, DiagnosticAnalysisIssue,
-    DiagnosticAnalysisStatus, DiagnosticLifecycle, DiagnosticPopulation, MeasurementScope, NativeIdentity, Scenario,
-    activity_scope, actor, completed_result, digest, frame, observe, result_source, scenario,
+    DiagnosticAnalysisStatus, DiagnosticInvestigationIntent, DiagnosticLifecycle, DiagnosticPopulation,
+    MeasurementScope, NativeIdentity, Scenario, activity_scope, actor, completed_result, digest, frame, observe,
+    result_source, scenario,
 };
 use crate::telemetry::{
     DIAGNOSTIC_CONTROLLER_VERSION, DiagnosticCheckpoint, DiagnosticInvestigationEvent, DiagnosticInvestigationOutcome,
@@ -154,13 +155,13 @@ fn event_relation_requires_the_original_native_focus_scope_and_monotonic_episode
     let current = event(&scenario);
     assert!(current.matches_episode(&scenario.episode));
     let mut newer = scenario.episode.clone();
-    newer.revision = "3".into();
+    newer.revision = "3".parse().unwrap();
     assert!(current.matches_episode(&newer));
     for changed in ["episode", "future-revision", "epoch", "source", "population", "scope", "statement", "resource"] {
         let mut other = current.clone();
         match changed {
             "episode" => other.intent.episode_id = digest(b"other-episode"),
-            "future-revision" => other.intent.episode_revision = "4".into(),
+            "future-revision" => other.intent.episode_revision = "4".parse().unwrap(),
             "epoch" => {
                 other.intent.focus.activity_participant_mut().unwrap().epoch = "another-generation".into();
                 activity_scope(other.intent.qualification.measured_mut().unwrap()).native_epoch =
@@ -241,7 +242,7 @@ fn event_installation_is_replay_safe_and_distinguishes_new_attempts_at_the_same_
     )
     .unwrap()
     .unwrap();
-    assert_eq!(second.previous_revision, Some(first.episode.revision.clone()));
+    assert_eq!(second.previous_revision, Some(first.episode.revision));
     assert_eq!(second.episode.analysis, first.episode.analysis);
     assert_eq!(second.episode.issue, first.episode.issue);
     assert_ne!(second.id, first.id);
@@ -286,7 +287,7 @@ fn delayed_parent_event_is_an_exact_input_and_missing_or_conflicting_provenance_
     let mut before = scenario.episode.clone();
     before.latest = later.2[0].0.clone();
     before.last_seen_at = later.0.observation.activity().unwrap().at.clone();
-    before.revision = "2".into();
+    before.revision = "2".parse().unwrap();
     assert!(before.is_valid());
     let original = event(&scenario);
     let revision = DiagnosticRevision::with_investigation(&before, before.clone(), original.clone(), ANALYZED_AT)
@@ -342,23 +343,25 @@ fn provenance_keys_preserve_exact_native_accounting_and_reject_existing_bounds_o
     negative.intent.qualification.measured_mut().unwrap().read_metrics.templates[0].client_elapsed_ms = -0.0;
     assert_eq!(positive, negative, "numeric equality alone is not immutable provenance identity");
     assert_ne!(positive.key().unwrap(), negative.key().unwrap());
-    for changed in ["native-component", "caller-query-cap", "accounting", "episode-counter"] {
+    let mut wire = serde_json::to_value(&positive.intent).unwrap();
+    wire["episode_revision"] = serde_json::json!("18446744073709551616");
+    assert!(serde_json::from_value::<DiagnosticInvestigationIntent>(wire).is_err());
+    for changed in ["native-component", "caller-query-cap", "accounting"] {
         let mut invalid = positive.clone();
         match changed {
             "native-component" => {
                 invalid.intent.qualification.measured_mut().unwrap().component.revision = Some("x".repeat(513))
             }
             "caller-query-cap" => invalid.intent.budget.max_queries = CollectionBudget::upper_limits().max_queries + 1,
-            "accounting" => {
+            _ => {
                 invalid.intent.qualification.measured_mut().unwrap().read_metrics.templates[0].client_elapsed_ms =
                     f64::INFINITY
             }
-            _ => invalid.intent.episode_revision = "18446744073709551616".into(),
         }
         assert!(invalid.key().is_err(), "{changed}");
     }
     let mut exhausted = scenario.episode.clone();
-    exhausted.revision = u64::MAX.to_string();
+    exhausted.revision = u64::MAX.to_string().parse().unwrap();
     assert!(
         DiagnosticRevision::with_investigation(&exhausted, exhausted.clone(), event(&scenario), ANALYZED_AT).is_err()
     );

@@ -296,7 +296,11 @@ fn client_output_malformed_revision_never_resolves_or_selects_native_policy() {
     use culprit_model::lookup_observer::observe_policy as observe_lookups;
 
     let mut episode = client_output_episode(culprit_portable_roster::engine_ids::POSTGRES, 5432, "Client: ClientWrite");
-    episode.revision = "0".into();
+    let mut wire = serde_json::to_value(&episode).unwrap();
+    wire["revision"] = serde_json::json!("0");
+    assert_eq!(observe_lookups(|| serde_json::from_value::<DiagnosticEpisode>(wire).is_err()), (true, 0, 0, 0));
+    // Keep a well-typed but structurally inconsistent body for the roster ordering proof.
+    episode.id = culprit_model::plan::digest(b"another episode");
     assert_eq!(observe_lookups(|| episode.is_valid()), (false, 0, 0, 0));
     for roster in [
         culprit_portable_roster::builtin_roster(),

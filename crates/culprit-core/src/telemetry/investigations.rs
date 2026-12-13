@@ -26,7 +26,7 @@ pub use scope::RecipeCostScope;
 #[derive(culprit_model::EngineOwners)]
 pub struct DiagnosticInvestigationIntent {
     pub episode_id: String,
-    pub episode_revision: String,
+    pub episode_revision: culprit_protocol::EpisodeRevision,
     pub recipe_id: String,
     pub recipe_version: u32,
     pub focus: DiagnosticFocus,
@@ -46,7 +46,7 @@ pub struct DiagnosticInvestigationLineage {
     /// Public analytical metadata projects its opaque key, never this private original request or SQL.
     pub focus: DiagnosticFocus,
     pub episode_id: String,
-    pub episode_revision: String,
+    pub episode_revision: culprit_protocol::EpisodeRevision,
     pub recipe_id: String,
     pub recipe_version: u32,
     pub budget: CollectionBudget,
@@ -58,7 +58,6 @@ impl DiagnosticInvestigationIntent {
     /// Structural validity is suitable for durable storage; it cannot authorize a provider or authenticate evidence.
     pub fn is_valid(&self) -> bool {
         valid_digest(&self.episode_id)
-            && super::diagnostics::positive(&self.episode_revision).is_some()
             && valid_key(&self.recipe_id)
             && self.recipe_version > 0
             && self.focus.is_valid()

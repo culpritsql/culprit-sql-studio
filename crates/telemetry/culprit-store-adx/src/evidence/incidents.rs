@@ -81,7 +81,7 @@ fn cursor_parameters(parameters: &mut BTreeMap<String, Value>, position: &Incide
     parameters.extend([
         ("pAfterEpisode".into(), json!(position.episode_id)),
         ("pAfterController".into(), json!(position.controller_version)),
-        ("pAfterDigits".into(), json!(position.revision.len())),
+        ("pAfterDigits".into(), json!(position.revision.decimal_digits())),
         ("pAfterRevision".into(), json!(position.revision)),
         ("pAfterRange".into(), json!(position.range_id)),
         ("pAfterBatch".into(), json!(position.batch_id)),

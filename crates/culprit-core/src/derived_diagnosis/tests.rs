@@ -124,8 +124,8 @@ pub(crate) fn incident() -> DerivedIncident {
             scope = MessageValue::keyword("database")
         )
         .into(),
-        revision: "2".into(),
-        previous_revision: Some("1".into()),
+        revision: "2".parse().unwrap(),
+        previous_revision: Some(culprit_protocol::EpisodeRevision::FIRST),
         predecessor_selected: false,
         lifecycle: DiagnosticLifecycle::Active,
         analysis: DiagnosticAnalysisStatus::Partial,
@@ -273,11 +273,13 @@ fn utc_description_and_original_interval_are_independent_of_native_offset_free_l
 fn decimal_predecessor_lifecycle_and_enrichment_survive_without_a_false_culprit() {
     let mut row = incident();
     assert!(row.is_valid());
-    assert_eq!(row.entry.previous_revision.as_deref(), Some("1"));
-    row.entry.previous_revision = Some("0".into());
-    assert!(!row.is_valid());
-    row = incident();
-    row.entry.previous_revision = Some(digest(b"not a revision number"));
+    assert_eq!(row.entry.previous_revision, Some(culprit_protocol::EpisodeRevision::FIRST));
+    for malformed in ["0".to_owned(), digest(b"not a revision number")] {
+        let mut wire = serde_json::to_value(&row).unwrap();
+        wire["entry"]["previous_revision"] = serde_json::json!(malformed);
+        assert!(serde_json::from_value::<DerivedIncident>(wire).is_err());
+    }
+    row.entry.previous_revision = Some(row.entry.revision);
     assert!(!row.is_valid());
     row = incident();
     row.attribution_status = DerivedAttributionStatus::Established;

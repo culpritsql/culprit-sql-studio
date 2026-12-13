@@ -54,12 +54,12 @@ fn candidate_lookahead_is_charged_and_cursor_orders_exact_decimal_revisions_with
     assert_eq!(first.candidates.len(), 2);
     let mut next = request();
     next.after = first.next;
-    assert_eq!(next.after.as_ref().unwrap().position.revision, "2");
+    assert_eq!(next.after.as_ref().unwrap().position.revision.get(), 2);
     let mut maximum = hint(10);
-    maximum.position.revision = u64::MAX.to_string();
+    maximum.position.revision = u64::MAX.to_string().parse().unwrap();
     let result = page(&next, vec![hint(10), maximum], EvidenceReadMetrics::default()).unwrap();
     assert!(result.next.is_none());
-    assert_eq!(result.candidates[1].position.revision, u64::MAX.to_string());
+    assert_eq!(result.candidates[1].position.revision.get(), u64::MAX);
     assert!(page(&next, vec![hint(2)], EvidenceReadMetrics::default()).is_err());
 }
 #[test]

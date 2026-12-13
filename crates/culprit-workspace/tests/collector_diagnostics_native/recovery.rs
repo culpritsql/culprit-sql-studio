@@ -515,7 +515,7 @@ async fn a_recovered_activity_parent_can_be_pinned_without_becoming_consumed_or_
     let mut intent = crate::capture_fixtures::investigations::investigation_fixture().intent;
     intent.focus = cold.focus.clone().into();
     intent.episode_id = episode.id.clone();
-    intent.episode_revision = episode.revision.clone();
+    intent.episode_revision = episode.revision;
     intent.qualification.measured_mut().unwrap().scope = RecipeCostScope::Activity(episode.scope.clone());
     let key = intent.key().unwrap();
     cold.harness.outbox.pin_investigation_parent(&intent).await.unwrap();

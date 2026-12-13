@@ -81,7 +81,7 @@ pub fn explain(
         Ok(Revision {
             controller: revision.controller_version,
             episode: &revision.episode.id,
-            number: &revision.episode.revision,
+            number: revision.episode.revision,
             value: item,
         })
     });
@@ -166,8 +166,8 @@ fn entry(
             })
         )
         .into(),
-        revision: episode.revision.clone(),
-        previous_revision: revision.previous_revision.clone(),
+        revision: episode.revision,
+        previous_revision: revision.previous_revision,
         predecessor_selected,
         lifecycle: episode.lifecycle,
         analysis: episode.analysis,
@@ -175,7 +175,7 @@ fn entry(
             "view.incident_history.revision",
             condition =
                 verdict.as_ref().map(|v| v.explanation.clone()).unwrap_or_else(|| question_label(&episode.signal)),
-            revision = MessageValue::Digits(episode.revision.clone())
+            revision = MessageValue::Digits(episode.revision.to_string())
         )
         .into(),
         phase: message!(

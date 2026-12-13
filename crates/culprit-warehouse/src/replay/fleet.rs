@@ -278,7 +278,7 @@ fn project_derived<D: ArchiveDomain>(
     let database = target::<D>(source)?.database().ok_or_else(invalid)?;
     let description = capture.source().observation_envelope().diagnosis().ok_or_else(invalid)?;
 
-    let mut episode_heads: BTreeMap<(&str, u32), (&IncidentHistoryEntry, u64)> = BTreeMap::new();
+    let mut episode_heads: BTreeMap<(&str, u32), &IncidentHistoryEntry> = BTreeMap::new();
     let mut high_findings = 0u32;
     let mut actionable_findings = 0u32;
     let mut recent_changes = 0u32;
@@ -288,10 +288,9 @@ fn project_derived<D: ArchiveDomain>(
         match D::published(&record.row().record).ok_or_else(invalid)? {
             ArchivedRow::Incident(incident) => {
                 let entry = incident.entry();
-                let ordinal = entry.revision.parse::<u64>().map_err(|_| invalid())?;
                 let key = (entry.episode_id.as_str(), entry.controller_version);
-                if episode_heads.get(&key).is_none_or(|(_, prior)| *prior < ordinal) {
-                    episode_heads.insert(key, (entry, ordinal));
+                if episode_heads.get(&key).is_none_or(|prior| prior.revision < entry.revision) {
+                    episode_heads.insert(key, entry);
                 }
                 if shared_group.is_none()
                     && let Some((member_kind, member_id)) = incident.shared_member()
@@ -321,7 +320,7 @@ fn project_derived<D: ArchiveDomain>(
     }
     let mut active_incidents = 0u32;
     let mut uncertain_incidents = 0u32;
-    for (entry, _) in episode_heads.values() {
+    for entry in episode_heads.values() {
         match entry.lifecycle {
             DiagnosticLifecycle::Active => active_incidents = active_incidents.saturating_add(1),
             DiagnosticLifecycle::Uncertain => uncertain_incidents = uncertain_incidents.saturating_add(1),

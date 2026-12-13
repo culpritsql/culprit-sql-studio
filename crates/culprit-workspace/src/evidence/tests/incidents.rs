@@ -248,8 +248,8 @@ async fn database_around_resolves_exact_revision_ancestry_recovery_and_empty_ori
     assert_eq!(report.incidents.len(), 2);
     assert_eq!(report.history.entries.len(), 2);
     assert_eq!(report.history.entries[1].lifecycle, DiagnosticLifecycle::Resolved);
-    assert_eq!(report.history.entries[0].revision, "1");
-    assert_eq!(report.history.entries[1].previous_revision.as_deref(), Some("1"));
+    assert_eq!(report.history.entries[0].revision.get(), 1);
+    assert_eq!(report.history.entries[1].previous_revision, Some(culprit_protocol::EpisodeRevision::FIRST));
     assert!(report.relationships.iter().any(|link| link.reference.as_ref() == Some(&scenario.original)
         && link.availability == IncidentEvidenceAvailability::Authenticated));
     assert!(report.relationships.iter().any(|link| link.capture == scenario.empty
@@ -310,13 +310,11 @@ async fn unpublished_and_missing_gold_rows_remain_partial_without_substituting_c
         assert!(!report.discovery_complete);
         assert!(report.gaps.iter().any(|gap| matches!(gap,IncidentReadGap::CandidateUnavailable { gaps,.. } if gaps.iter().any(|gap| gap.reason == if unpublished { EvidenceGapReason::NotPublished } else { EvidenceGapReason::MissingRows }))));
         assert_eq!(report.incidents.len(), if unpublished { 0 } else { 1 });
-        assert!(report.incidents.iter().all(|incident| incident.entry.revision == "2"));
+        assert!(report.incidents.iter().all(|incident| incident.entry.revision.get() == 2));
         if !unpublished {
-            assert!(
-                report.gaps.iter().any(
-                    |gap| matches!(gap,IncidentReadGap::PredecessorNotSelected { revision,.. } if revision == "1")
-                )
-            );
+            assert!(report.gaps.iter().any(
+                |gap| matches!(gap,IncidentReadGap::PredecessorNotSelected { revision,.. } if revision.get() == 1)
+            ));
         }
     }
 }

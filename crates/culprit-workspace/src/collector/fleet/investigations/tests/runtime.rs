@@ -552,9 +552,9 @@ async fn quiet_failed_and_withheld_attempts_can_retire_after_analysis_becomes_te
             .into_iter()
             .find(|episode| episode.id == intent.episode_id)
             .unwrap();
-        assert!(current.revision.parse::<u64>().unwrap() > before.revision.parse::<u64>().unwrap());
+        assert!(current.revision > before.revision);
         let mut expected = before;
-        expected.revision = current.revision.clone();
+        expected.revision = current.revision;
         expected.analysis = DiagnosticAnalysisStatus::Deferred;
         expected.issue = Some(if failed_read {
             DiagnosticAnalysisIssue::SourceUnavailable { code: None, stopped: Some(CollectionStop::SourceNotReady) }

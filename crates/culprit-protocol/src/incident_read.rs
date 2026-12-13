@@ -40,7 +40,7 @@ pub enum IncidentReadGap {
     CandidateUnavailable { range_id: String, batch_id: String, row_ordinal: u32, gaps: Vec<EvidenceGap> },
     CaptureUnavailable { capture: DiagnosticCaptureRef, gaps: Vec<EvidenceGap> },
     OriginalUnavailable { reference: Box<DiagnosticEvidenceRef>, gaps: Vec<EvidenceGap> },
-    PredecessorNotSelected { episode_id: String, controller_version: u32, revision: String },
+    PredecessorNotSelected { episode_id: String, controller_version: u32, revision: crate::EpisodeRevision },
 }
 #[derive(Clone, Debug, Serialize, TS, culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model, id = culprit_model::EngineId)]

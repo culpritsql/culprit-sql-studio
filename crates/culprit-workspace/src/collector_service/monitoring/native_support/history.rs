@@ -3,7 +3,7 @@
 use super::archive::RetainedRevision;
 use super::*;
 use culprit_model::{error::Result, error_detail::DeliveryProblem};
-use culprit_protocol::DiagnosticEvidenceRef;
+use culprit_protocol::{DiagnosticEvidenceRef, EpisodeRevision};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(in crate::collector_service::monitoring) struct NativeHistory {
@@ -20,29 +20,20 @@ pub(in crate::collector_service::monitoring) fn for_episode(
     let mut references = BTreeSet::new();
     for row in rows.iter().filter(|row| row.revision.episode.id == episode_id && row.revision.episode.first == *first) {
         let revision = &row.revision;
-        let number = revision.episode.revision.parse::<u64>().map_err(|_| invalid())?;
-        if number == 0
-            || number.to_string() != revision.episode.revision
-            || !revision.is_valid()
+        if !revision.is_valid()
             || !references.insert(row.reference.key()?)
-            || ordered.insert(number, row).is_some()
+            || ordered.insert(revision.episode.revision, row).is_some()
         {
             return Err(invalid());
         }
     }
-    let first_row = ordered.get(&1).ok_or_else(invalid)?;
-    let mut expected = 1_u64;
+    let first_row = ordered.get(&EpisodeRevision::FIRST).ok_or_else(invalid)?;
     let mut previous = None;
     for (number, row) in &ordered {
-        if *number != expected
-            || row.revision.previous_revision != previous
-            || row.revision.episode.id != episode_id
-            || row.revision.episode.first != *first
-        {
+        if row.revision.previous_revision != previous {
             return Err(invalid());
         }
-        previous = Some(number.to_string());
-        expected = expected.checked_add(1).ok_or_else(invalid)?;
+        previous = Some(*number);
     }
     let latest = ordered.last_key_value().ok_or_else(invalid)?.1;
     Ok(NativeHistory {
@@ -90,7 +81,7 @@ mod tests {
         let first = revisions[0].revision.episode.first.clone();
         let episode_id = revisions[0].revision.episode.id.clone();
         let history = for_episode(&revisions, &episode_id, &first).unwrap();
-        assert_eq!(history.first.revision, "1");
+        assert_eq!(history.first.revision, EpisodeRevision::FIRST);
         assert_eq!(history.latest.lifecycle, DiagnosticLifecycle::Resolved);
         assert!(!history.latest.retained_in_checkpoint());
         assert_eq!(history.latest.first, first);

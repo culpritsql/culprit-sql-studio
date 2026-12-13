@@ -82,7 +82,7 @@ async fn startup_reconciles_orphan_owners_without_removing_or_reopening_canonica
     let intent = enqueue(&mut harness, &mut scheduler).await;
     let key = intent.key().unwrap();
     let mut orphan_intent = intent.clone();
-    orphan_intent.episode_revision = "2".into();
+    orphan_intent.episode_revision = "2".parse().unwrap();
     harness.outbox.pin_investigation_parent(&orphan_intent).await.unwrap();
     let mut manager = Investigations::new(&harness.inventory, "one");
     let source_calls = harness.backend.calls.opened.load(std::sync::atomic::Ordering::SeqCst);

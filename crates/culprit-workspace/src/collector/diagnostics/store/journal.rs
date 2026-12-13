@@ -129,7 +129,7 @@ pub(super) fn validate_transition(
             || episode.original_group_key()?.is_none()
             || episode.retained_in_checkpoint()
             || !update.revisions.iter().any(|revision| {
-                revision.episode.id == episode.id && revision.previous_revision.as_ref() == Some(&episode.revision)
+                revision.episode.id == episode.id && revision.previous_revision == Some(episode.revision)
             })
         {
             return Err(locate_error!(integrity()));

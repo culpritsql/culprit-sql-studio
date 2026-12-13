@@ -131,8 +131,7 @@ impl DiagnosticInvestigationIntent {
         self.is_valid()
             && episode.is_valid()
             && episode.id == self.episode_id
-            && super::super::diagnostics::positive(&episode.revision)
-                >= super::super::diagnostics::positive(&self.episode_revision)
+            && episode.revision >= self.episode_revision
             && episode.matches_focus(&self.focus)
             && match self.qualification.scope() {
                 RecipeCostScope::Activity(scope) | RecipeCostScope::RecordedExecution(scope) => {

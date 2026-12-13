@@ -91,7 +91,7 @@ fn resolved_lifecycle_keeps_unresolved_analysis_original_clocks_and_references_w
     let resolved = next(&first, true);
     let report = imported(&[resolved.clone(), first.clone()], true).unwrap();
     assert_eq!(report.entries.len(), 2);
-    assert_eq!(report.entries[0].revision, "1");
+    assert_eq!(report.entries[0].revision.get(), 1);
     let last = &report.entries[1];
     assert_eq!(last.lifecycle, DiagnosticLifecycle::Resolved);
     assert_eq!(last.analysis, DiagnosticAnalysisStatus::Unresolved);
@@ -166,13 +166,13 @@ fn authenticated_revision_receipts_must_match_original_kind_identity_and_source(
 fn invalid_revision_or_excess_distinct_history_refuses_instead_of_choosing_or_truncating() {
     let first = first();
     let mut invalid = first.clone();
-    invalid.episode.revision = "9007199254740993".into();
+    invalid.episode.revision = "9007199254740993".parse().unwrap();
     assert!(imported(&[invalid], true).is_err());
     let mut rows = vec![];
     for number in 1..=MAX_INCIDENT_HISTORY_REVISIONS + 1 {
         let mut row = first.clone();
-        row.episode.revision = number.to_string();
-        row.previous_revision = (number > 1).then(|| (number - 1).to_string());
+        row.episode.revision = number.to_string().parse().unwrap();
+        row.previous_revision = row.episode.revision.previous();
         row.id = row.expected_id().unwrap();
         assert!(row.is_valid());
         rows.push(row);
@@ -192,8 +192,8 @@ fn original_permission_refusal_and_missing_prior_attempt_are_preserved_without_s
         stopped: None,
     });
     row.episode.investigation_event = Some(digest(b"prior owner event"));
-    row.episode.revision = "2".into();
-    row.previous_revision = Some("1".into());
+    row.episode.revision = "2".parse().unwrap();
+    row.previous_revision = Some(culprit_protocol::EpisodeRevision::FIRST);
     row.id = row.expected_id().unwrap();
     assert!(row.is_valid());
     let report = imported(&[row.clone()], true).unwrap();

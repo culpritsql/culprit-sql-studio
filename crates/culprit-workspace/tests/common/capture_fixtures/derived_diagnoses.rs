@@ -400,10 +400,10 @@ mod first_observation_tests {
             let (_, later) = first_observation_evidence(shared, FirstObservationCase::LaterActive);
             let first = &first.incidents[0];
             let later = &later.incidents[0];
-            assert_eq!(first.entry.revision, "1");
-            assert_eq!(later.entry.revision, "2");
+            assert_eq!(first.entry.revision.get(), 1);
+            assert_eq!(later.entry.revision.get(), 2);
             assert_eq!(later.entry.lifecycle, DiagnosticLifecycle::Active);
-            assert_eq!(later.entry.previous_revision.as_deref(), Some("1"));
+            assert_eq!(later.entry.previous_revision, Some(culprit_protocol::EpisodeRevision::FIRST));
             assert_eq!(later.entry.episode_id, first.entry.episode_id);
             assert_eq!(later.entry.scope_id, first.entry.scope_id);
             assert_eq!(later.entry.target_id, first.entry.target_id);

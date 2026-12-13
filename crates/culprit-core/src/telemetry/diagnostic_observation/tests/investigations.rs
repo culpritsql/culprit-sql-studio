@@ -369,7 +369,7 @@ fn full_intent_identity_binds_receipt_revision_and_budget_while_stage_identity_d
     for changed in ["revision", "parent", "recipe", "receipt", "budget"] {
         let mut other = first.clone();
         match changed {
-            "revision" => other.episode_revision = "2".into(),
+            "revision" => other.episode_revision = "2".parse().unwrap(),
             "parent" => other.focus.activity_participant_mut().unwrap().parent.row_ordinal += 1,
             "recipe" => {
                 other.recipe_version += 1;
@@ -396,11 +396,11 @@ fn newer_same_episode_and_qualified_recovery_preserve_owed_work_but_rollback_and
     let recovered = observe(&frame(3, vec![], true), Some(&newer.checkpoint));
     for episode in [&newer.checkpoint.episodes[0], &recovered.checkpoint.episodes[0]] {
         assert!(intent.matches_admission(episode, &scenario.recipe, &scenario.component, &CollectionBudget::default()));
-        assert_eq!(intent.episode_revision, "1", "the queued origin is immutable");
+        assert_eq!(intent.episode_revision.get(), 1, "the queued origin is immutable");
     }
     assert_eq!(recovered.checkpoint.episodes[0].lifecycle, DiagnosticLifecycle::Resolved);
     let mut later_bound = intent.clone();
-    later_bound.episode_revision = "2".into();
+    later_bound.episode_revision = "2".parse().unwrap();
     assert!(!later_bound.matches_admission(
         &scenario.episode,
         &scenario.recipe,
@@ -433,7 +433,7 @@ fn raw_intent_changes_and_unknown_components_fail_storage_validation_without_rep
                 assert!(!intent.is_valid(), "{invalid}");
                 assert!(intent.key().is_err(), "{invalid}");
             }
-            Err(_) => assert_eq!(invalid, "unknown-fields"),
+            Err(_) => assert!(matches!(invalid, "unknown-fields" | "revision"), "{invalid}"),
         }
     }
 }
@@ -552,7 +552,7 @@ fn owner_lineage_rejects_changed_intent_episode_recipe_budget_approval_and_origi
         match changed {
             "intent-key" => lineage.intent_key = digest(b"another-admitted-intent"),
             "episode" => lineage.episode_id = digest(b"another-episode"),
-            "revision" => lineage.episode_revision = "2".into(),
+            "revision" => lineage.episode_revision = "2".parse().unwrap(),
             "recipe-version" => {
                 lineage.recipe_version += 1;
                 lineage.qualification.measured_mut().unwrap().recipe_version = lineage.recipe_version;

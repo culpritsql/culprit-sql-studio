@@ -336,7 +336,7 @@ async fn resolved_but_deferred_work_keeps_original_metadata_until_its_terminal_r
     assert!(fixture.files.evict(&native).unwrap());
     let (empty, empty_native) = fixture.native(vec![], 10).await;
     episode.lifecycle = DiagnosticLifecycle::Resolved;
-    episode.revision = "2".into();
+    episode.revision = "2".parse().unwrap();
     episode.recovery = Some(DiagnosticRecoveryProof::CompleteScope { capture: empty.parent.clone() });
     fixture
         .derive(
@@ -372,7 +372,7 @@ async fn resolved_but_deferred_work_keeps_original_metadata_until_its_terminal_r
     let current =
         fixture.files.diagnostic_input(&empty.parent.capture.observation_id, DIAGNOSTIC_CONTROLLER_VERSION).unwrap();
     episode.analysis = DiagnosticAnalysisStatus::Unresolved;
-    episode.revision = "3".into();
+    episode.revision = "3".parse().unwrap();
     let terminal = fixture
         .derive(current.clone(), update(&current, vec![episode], vec![Some("2".into())], "terminal"), false)
         .await;

@@ -16,7 +16,7 @@ async fn admission_revisions_keep_incident_history_and_do_not_replay_native_coll
         .await
         .unwrap();
     let collecting = harness.checkpoint().await.episodes.remove(0);
-    assert_eq!(collecting.revision, "2");
+    assert_eq!(collecting.revision.get(), 2);
     assert_eq!(collecting.lifecycle, DiagnosticLifecycle::Active);
     assert_eq!(collecting.analysis, DiagnosticAnalysisStatus::Collecting);
     assert_eq!(collecting.first, original.first);
@@ -41,7 +41,7 @@ async fn admission_revisions_keep_incident_history_and_do_not_replay_native_coll
     .await
     .unwrap();
     let deferred = harness.checkpoint().await.episodes.remove(0);
-    assert_eq!(deferred.revision, "3");
+    assert_eq!(deferred.revision.get(), 3);
     assert_eq!(deferred.issue, Some(DiagnosticAnalysisIssue::BudgetExhausted));
     assert_eq!(deferred.first, original.first);
     assert_eq!(harness.calls.counts(), native_calls);

@@ -185,7 +185,7 @@ async fn completed_database_and_shared_stages_survive_a_failed_retirement_restar
         let (journal, mut scheduler) = fixture.reopen(180).await;
         let before = journal.scheduler().await.unwrap().unwrap();
         let mut newer = (*original).clone();
-        newer.episode_revision = "2".into();
+        newer.episode_revision = "2".parse().unwrap();
         let target = fixture.inventory.targets.iter().find(|target| target.subject == newer.subject()).unwrap();
         let update = enrollment(
             &mut scheduler,
@@ -387,7 +387,7 @@ async fn a_closed_source_question_keeps_its_stage_and_all_sibling_receipts_acros
     let stage = episode.source_reads.get(original.focus.question).unwrap().key(&episode.id).unwrap();
     assert_eq!(intent.episode_stage_key().unwrap(), stage);
     let mut newer = intent.clone();
-    newer.episode_revision = "2".into();
+    newer.episode_revision = "2".parse().unwrap();
     newer.recipe_version += 1;
     newer.qualification.measured_mut().unwrap().recipe_version = newer.recipe_version;
     assert!(newer.is_valid());

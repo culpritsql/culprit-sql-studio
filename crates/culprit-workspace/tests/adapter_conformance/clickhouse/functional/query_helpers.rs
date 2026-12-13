@@ -17,7 +17,7 @@ async fn assert_first_unavailable(server: &Server, label: &str, asof: i64) {
 }
 pub(super) async fn run(server: &Server, catalog: &SchemaCatalog) {
     let (source, output) = crate::capture_fixtures::derived_diagnoses::derived_diagnosis_output(false, false);
-    assert_eq!(output.incidents[0].entry.revision, "1");
+    assert_eq!(output.incidents[0].entry.revision.get(), 1);
     assert_eq!(output.incidents[0].entry.lifecycle, DiagnosticLifecycle::Active);
     let label = output.description.display.connection_alias.replace('\\', "\\\\").replace('\'', "\\'");
     let original_time = chrono::DateTime::parse_from_rfc3339(&output.incidents[0].entry.recorded_at).unwrap();

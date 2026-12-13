@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 struct PublicLineage<'a> {
     intent_key: &'a str,
     episode_id: &'a str,
-    episode_revision: &'a str,
+    episode_revision: culprit_protocol::EpisodeRevision,
     recipe_id: &'a str,
     recipe_version: u32,
     budget: &'a CollectionBudget,
@@ -41,7 +41,7 @@ pub fn lineage(value: &DiagnosticInvestigationLineage) -> Result<Value> {
     serde_json::to_value(PublicLineage {
         intent_key: &value.intent_key,
         episode_id: &value.episode_id,
-        episode_revision: &value.episode_revision,
+        episode_revision: value.episode_revision,
         recipe_id: &value.recipe_id,
         recipe_version: value.recipe_version,
         budget: &value.budget,
