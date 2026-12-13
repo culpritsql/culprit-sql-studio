@@ -17,7 +17,7 @@ impl CollectionDescription {
     ) -> Result<NativeReadContext> {
         match prerequisite {
             MssqlPrerequisite::ObservedQueryHistoryFailure { .. } | MssqlPrerequisite::ObservedWorkerQueue => {
-                SourceReadExecutionScope::context_from_source(self)
+                self.source_read_context()
             }
             MssqlPrerequisite::ObservedCleanupBoundary { .. } => self.snapshot_read_context(),
             _ => self.activity_read_context(),

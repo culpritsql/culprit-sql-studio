@@ -6,8 +6,7 @@ use super::{
 };
 use crate::telemetry::source_read::invalid;
 use crate::telemetry::{
-    SourceReadAnswer, SourceReadExecutionScope, SourceReadStageState, SourceReadStages, TelemetryRecord,
-    transaction_metadata_fits_source,
+    SourceReadAnswer, SourceReadStageState, SourceReadStages, TelemetryRecord, transaction_metadata_fits_source,
 };
 use culprit_model::{ActivityKey, NativeIdentity};
 use culprit_postgres_knowledge::transaction_metadata::{TransactionMetadataAnswer, TransactionMetadataWait};
@@ -55,7 +54,7 @@ impl SourceReadFocus {
         else {
             return false;
         };
-        let Ok(context) = SourceReadExecutionScope::context_from_source(source) else {
+        let Ok(context) = source.source_read_context() else {
             return false;
         };
         rows.next().is_none()

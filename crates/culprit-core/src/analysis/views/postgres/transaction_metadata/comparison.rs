@@ -1,5 +1,5 @@
 //! Retained points supply cluster-shared counters only. Actor and xmin context stays in the exact answer.
-use super::{CollectionDescription, Result, SourceReadExecutionScope, TelemetryRecord, invalid};
+use super::{CollectionDescription, Result, TelemetryRecord, invalid};
 use culprit_model::locate_error;
 use culprit_postgres_knowledge::transaction_metadata::SlruEndpoint;
 use culprit_protocol::DiagnosticEvidenceRef;
@@ -29,7 +29,7 @@ impl SlruOriginal<'_> {
         if !crate::telemetry::transaction_metadata_fits_source(point, self.source) {
             return Err(locate_error!(invalid()));
         }
-        let context = SourceReadExecutionScope::context_from_source(self.source)?;
+        let context = self.source.source_read_context()?;
         let state = self.source.observation.snapshot().ok_or_else(|| locate_error!(invalid()))?.coverage_state()?;
         SlruEndpoint::new(&self.reference, context, &point.slrus, state, self.read_complete)
     }

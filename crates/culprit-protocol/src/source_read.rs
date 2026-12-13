@@ -5,6 +5,8 @@ use culprit_model::Result;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
+mod scope;
+pub use scope::{ReadAuthority, SharedReadAuthority, SourceReadExecutionScope};
 mod stages;
 pub use stages::SourceReadStages;
 
@@ -16,7 +18,13 @@ pub enum ObservationOrdinal {
 
 /// Recovery closes admission to new live work. A previously admitted read still owns its result.
 pub trait ReadQuestion: Copy + Eq {
+    fn admission_owner(&self) -> Option<culprit_model::EngineId>;
+    fn authority(self) -> ReadAuthority;
     fn requires_live_episode(self) -> bool;
+
+    fn accepts_engine(self, engine: &culprit_model::EngineId) -> bool {
+        self.admission_owner().is_none_or(|owner| owner == *engine)
+    }
 
     fn can_start_during(self, lifecycle: DiagnosticLifecycle) -> bool {
         lifecycle != DiagnosticLifecycle::Resolved || !self.requires_live_episode()

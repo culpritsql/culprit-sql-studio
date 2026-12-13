@@ -8,6 +8,7 @@ use culprit_model::{
     ActivityKey, NativeActivityIdentity, Result, SharedResourceIdentity, SharedResourceKind, plan::digest,
     time::ObservationBounds,
 };
+use culprit_protocol::source_read::SharedReadAuthority;
 use culprit_protocol::{
     CollectionStop, CollectionTarget, NativeReadContext, SourcePartition,
     activity::{ActivityFrameEntry, ActivityIndex},

@@ -356,7 +356,7 @@ mod tests {
         let roster = culprit_portable_roster::builtin_roster();
         for shared in [false, true] {
             let (source, rows) = worker_starvation_basis(shared);
-            let context = SourceReadExecutionScope::context_from_source(&source).unwrap();
+            let context = source.source_read_context().unwrap();
             let execution = SourceReadExecutionScope::from_context(
                 SourceReadQuestion::Mssql(MssqlQuestion::WorkerStarvation),
                 &context,

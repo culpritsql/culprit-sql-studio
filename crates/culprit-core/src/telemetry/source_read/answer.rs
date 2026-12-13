@@ -8,6 +8,7 @@ use crate::telemetry::{DiagnosticEpisode, DiagnosticFocus, DiagnosticInvestigati
 use culprit_model::i18n::Message;
 use culprit_mysql_knowledge::source_question::MysqlMetadataLockFocus;
 use culprit_protocol::DiagnosticCaptureRef;
+use culprit_protocol::source_read::ReadQuestion;
 
 mod snapshot;
 
