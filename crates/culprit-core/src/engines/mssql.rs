@@ -136,6 +136,24 @@ pub(crate) static ANALYSIS_POLICY: culprit_check_kit::engine_policy::EngineAnaly
     };
 
 impl NativeEngineSpec for Mssql {
+    fn apply_native_baselines(
+        &self,
+        current: &mut crate::SnapshotDraft,
+        previous: &mut dyn Iterator<Item = std::borrow::Cow<'_, crate::SnapshotDraft>>,
+    ) {
+        // Compilation counters are query-global. Use one original read, never a sum of population copies.
+        if crate::facts::mssql::query_compilation(current).is_none() {
+            return;
+        }
+        // Keep the retained baseline if the original report was pruned. The view rechecks its authority.
+        for prior in previous {
+            if let Some(baseline) = crate::telemetry::compilation_baseline_from_snapshot(&prior) {
+                current.compilations_before = Some(baseline);
+                return;
+            }
+        }
+    }
+
     fn sql_lint_contribution(&self) -> &'static culprit_check_kit::sql_lint::SqlLintContribution {
         &culprit_mssql::sql_lint::CONTRIBUTION
     }
