@@ -693,7 +693,15 @@ mod retained_index_tests {
             resolve_index_columns("42", "tenant_idx", &[1, 0, 2], 2, &[1, 0], Some("recorded"), &columns),
             Some((vec!["tenant_id DESC".into(), "(expr:recorded:1)".into()], vec!["amount".into()])),
         );
-        assert!(resolve_index_columns("42", "tenant_idx", &[3], 1, &[], None, &columns).is_none());
+        assert!(resolve_index_columns("42", "tenant_idx", &[3], 1, &[0], None, &columns).is_none());
+        assert!(resolve_index_columns("42", "tenant_idx", &[1], 1, &[], None, &columns).is_none());
+    }
+
+    #[test]
+    fn expression_keys_require_the_original_expression_identity() {
+        for digest in [None, Some("")] {
+            assert!(resolve_index_columns("42", "tenant_idx", &[0], 1, &[0], digest, &BTreeMap::new()).is_none());
+        }
     }
 }
 
