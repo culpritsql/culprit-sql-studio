@@ -133,7 +133,7 @@ mod tests {
             ]);
             let before = row.clone();
             assert!(decoder.restore(&mut row, |_, _| panic!("ambiguous read reached transport")).is_err());
-            assert_eq!(row, before);
+            assert!(row.columns().eq(before.columns()));
         }
     }
 }
