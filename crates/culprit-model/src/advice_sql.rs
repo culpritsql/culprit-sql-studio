@@ -2220,10 +2220,7 @@ mod tests {
             wait_log_category_gist: TextSpec { key: KEY, args: &[] },
             explain_aggregate_run_variation: false,
             retains_statement_family_entries: false,
-            monitoring_markers: &[],
-            monitoring_prefixes: &[],
-            monitoring_relation_prefix: None,
-            unqualified_monitoring_relations: &[],
+            monitoring: crate::MonitoringProfile::EMPTY,
         };
         static PRODUCTS: [crate::products::ProductDescriptor; 1] = [crate::products::ProductDescriptor {
             id: "advice-test",

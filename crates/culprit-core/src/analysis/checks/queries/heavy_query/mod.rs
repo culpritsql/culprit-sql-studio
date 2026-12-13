@@ -52,7 +52,9 @@ pub(crate) fn bind<'a>(source: ResolvedSnapshot<'a>, base: &culprit_model::Snaps
         .queries()
         .iter()
         .enumerate()
-        .filter_map(|(position, query)| (!is_monitoring_query_for_check(query, plans)).then_some(position))
+        .filter_map(|(position, query)| {
+            (!is_monitoring_query_for_check(query, plans, source.engine().spec())).then_some(position)
+        })
         .collect();
     HeavyDiagnosis::bind(
         culprit_model::CheckId::parse(portable::ID).expect("declared check ID"),

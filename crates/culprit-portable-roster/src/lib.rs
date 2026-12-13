@@ -111,10 +111,7 @@ mod tests {
             assert_eq!(narrow.requires_sharding_for_index_catalog, from_profile.requires_sharding_for_index_catalog);
             assert_eq!(narrow.read_unit, from_profile.read_unit);
             assert_eq!(narrow.read_per_run_key, from_profile.read_per_run_key);
-            assert_eq!(narrow.monitoring_markers, from_profile.monitoring_markers);
-            assert_eq!(narrow.monitoring_prefixes, from_profile.monitoring_prefixes);
-            assert_eq!(narrow.monitoring_relation_prefix, from_profile.monitoring_relation_prefix);
-            assert_eq!(narrow.monitoring_relations, from_profile.monitoring_relations);
+            assert_eq!(narrow.monitoring, from_profile.monitoring);
             assert_eq!(narrow.system_databases, from_profile.system_databases);
         }
     }
@@ -206,99 +203,116 @@ mod tests {
     #[test]
     fn builtin_profiles_pin_monitoring_markers_and_prefixes() {
         let roster = builtin_roster();
-        type MonitoringMarkers<'a> = (&'a str, &'a [&'a str], &'a [&'a str], Option<&'a str>, &'a [&'a str]);
-        let expected: &[MonitoringMarkers<'_>] = &[
+        use culprit_model::MonitoringProfile;
+        let common = MonitoringProfile::PORTABLE;
+        assert_eq!(common.schemas, ["information_schema"]);
+        assert_eq!(
+            common.bookkeeping_tables,
+            ["__efmigrationshistory", "schema_migrations", "ar_internal_metadata", "django_migrations"]
+        );
+        let family = MonitoringProfile {
+            schemas: &["information_schema", "pg_catalog"],
+            relation_prefixes: &["pg_stat_"],
+            relations: &[
+                "pg_class",
+                "pg_attribute",
+                "pg_namespace",
+                "pg_index",
+                "pg_constraint",
+                "pg_type",
+                "pg_proc",
+                "pg_database",
+                "pg_settings",
+                "pg_roles",
+                "pg_extension",
+            ],
+            functions: &["pg_options_to_table"],
+            ..common
+        };
+        let expected = [
             (
                 "mssql",
-                &["sys.dm_", "sys.query_store", "query_store_", "sys.objects", "sys.columns", " sys.", "(sys."],
-                &[],
-                None,
-                &[],
+                MonitoringProfile {
+                    schemas: &["information_schema", "sys"],
+                    relation_prefixes: &["query_store_"],
+                    ..common
+                },
             ),
+            ("postgres", family),
+            ("yugabyte", family),
             (
-                "postgres",
-                &["pg_catalog.", "pg_stat_"],
-                &[],
-                Some("pg_"),
-                &[
-                    "pg_class",
-                    "pg_attribute",
-                    "pg_namespace",
-                    "pg_index",
-                    "pg_constraint",
-                    "pg_type",
-                    "pg_proc",
-                    "pg_database",
-                    "pg_settings",
-                    "pg_roles",
-                    "pg_extension",
-                ],
+                "mysql",
+                MonitoringProfile { schemas: &["information_schema", "performance_schema", "mysql", "sys"], ..common },
             ),
-            (
-                "yugabyte",
-                &["pg_catalog.", "pg_stat_"],
-                &[],
-                Some("pg_"),
-                &[
-                    "pg_class",
-                    "pg_attribute",
-                    "pg_namespace",
-                    "pg_index",
-                    "pg_constraint",
-                    "pg_type",
-                    "pg_proc",
-                    "pg_database",
-                    "pg_settings",
-                    "pg_roles",
-                    "pg_extension",
-                ],
-            ),
-            ("mysql", &["performance_schema.", " mysql.", "(mysql.", " sys.", "(sys."], &[], None, &[]),
             (
                 "sqlite",
-                &["sqlite_master", "sqlite_schema", "sqlite_temp_master", "pragma_", "sqlite_version("],
-                &["pragma "],
-                None,
-                &[],
+                MonitoringProfile {
+                    schemas: &[],
+                    relations: &["sqlite_master", "sqlite_schema", "sqlite_temp_master"],
+                    relation_prefixes: &["pragma_"],
+                    statement_keywords: &["pragma"],
+                    functions: &["sqlite_version"],
+                    ..common
+                },
             ),
-            ("clickhouse", &[], &[], None, &[]),
+            ("clickhouse", common),
         ];
         assert_eq!(roster.engines().len(), expected.len());
-        for (id, markers, prefixes, relation_prefix, relations) in expected {
+        for (id, policy) in expected {
             let engine = roster.require(&EngineId::from_static(id)).unwrap();
-            let profile = engine.spec();
-            let policy = engine.plan_policy();
-            assert_eq!(profile.monitoring_markers(), *markers, "{id} markers");
-            assert_eq!(profile.monitoring_prefixes(), *prefixes, "{id} prefixes");
-            assert_eq!(profile.monitoring_relation_prefix(), *relation_prefix, "{id} relation prefix");
-            assert_eq!(profile.unqualified_monitoring_relations(), *relations, "{id} relations");
-            assert_eq!(policy.monitoring_markers(), *markers, "{id} policy markers");
-            assert_eq!(policy.monitoring_prefixes(), *prefixes, "{id} policy prefixes");
-            assert_eq!(policy.monitoring_relation_prefix(), *relation_prefix, "{id} policy relation prefix");
-            assert_eq!(policy.monitoring_relations(), *relations, "{id} policy relations");
-            for value in markers.iter().chain(prefixes.iter()).chain(relations.iter()) {
-                assert!(!value.is_empty(), "{id} empty marker");
-                assert_eq!(*value, value.to_ascii_lowercase(), "{id} marker must be lowercase: {value}");
-            }
-            if let Some(prefix) = relation_prefix {
-                assert!(!prefix.is_empty());
-                assert_eq!(*prefix, prefix.to_ascii_lowercase());
-                assert!(relations.iter().all(|rel| rel.contains(prefix)), "{id} relation missing prefix {prefix}");
+            assert_eq!(engine.spec().monitoring(), policy, "{id} profile");
+            assert_eq!(engine.plan_policy().monitoring, policy, "{id} plan");
+            for markers in [
+                policy.schemas,
+                policy.relations,
+                policy.relation_prefixes,
+                policy.bookkeeping_tables,
+                policy.statement_keywords,
+                policy.functions,
+            ] {
+                for marker in markers {
+                    assert!(!marker.is_empty(), "{id} empty marker");
+                    assert_eq!(*marker, marker.to_ascii_lowercase(), "{id} marker must be lowercase: {marker}");
+                }
             }
         }
-        assert_eq!(
-            culprit_model::profile::PORTABLE_MONITORING_MARKERS,
-            &[
-                "information_schema.",
-                "__efmigrationshistory",
-                "schema_migrations",
-                "ar_internal_metadata",
-                "django_migrations",
-            ]
-        );
-        for marker in culprit_model::profile::PORTABLE_MONITORING_MARKERS {
-            assert!(!marker.is_empty());
-            assert_eq!(*marker, marker.to_ascii_lowercase());
+    }
+
+    #[test]
+    fn native_quoting_and_only_complete_relations_can_exclude_application_work() {
+        let roster = builtin_roster();
+        for (id, statement, expected) in [
+            ("mssql", "SELECT x FROM [sys].[dm_exec_requests] WHERE y=1", true),
+            ("mssql", "SELECT x FROM [sys.objects]", false),
+            ("mssql", "SELECT x FROM [system].[dm_exec_requests]", false),
+            ("mssql", "SELECT x FROM query_store_query", true),
+            ("mssql", "SELECT 'query_store_query' AS q FROM users", false),
+            ("mssql", "SELECT * FROM sys.objects UNION SELECT * FROM sys.columns", true),
+            ("mssql", "SELECT * FROM sys.objects, orders", false),
+            ("mysql", "SELECT * FROM `performance_schema` . `events`", true),
+            ("mysql", "SELECT * FROM mysql.orders INNER JOIN users u ON true", false),
+            ("mysql", "SELECT * FROM sys.objects /* unfinished", false),
+            ("mysql", "SELECT * FROM `mysql.orders`", false),
+            ("postgres", "SELECT * FROM PG_CLASS", true),
+            ("postgres", r#"SELECT * FROM "pg_class""#, true),
+            ("postgres", r#"SELECT * FROM "PG_CLASS""#, false),
+            ("postgres", "SELECT * FROM pg_catalog.pg_class WHERE x IN (SELECT id FROM users)", false),
+            (
+                "yugabyte",
+                "SELECT * FROM pg_class c LEFT JOIN LATERAL pg_options_to_table(c.reloptions) o ON true",
+                true,
+            ),
+            ("sqlite", "SELECT sqlite_version()", true),
+            ("sqlite", "SELECT sqlite_version() FROM users", false),
+            ("sqlite", "SELECT * FROM pragma_table_info('test')", true),
+            ("sqlite", "pragma table_info('users'); SELECT * FROM users", false),
+            ("postgres", "SELECT * FROM public.schema_migrations", true),
+            ("postgres", "SELECT * FROM app_schema_migrations", false),
+            ("clickhouse", "SELECT * FROM pg_class", false),
+        ] {
+            let owner = roster.require(&EngineId::from_static(id)).unwrap();
+            assert_eq!(owner.spec().is_monitoring_text(statement), expected, "{id} {statement}");
+            assert_eq!(owner.plan_policy().is_monitoring_text(statement), expected, "{id} {statement}");
         }
     }
 

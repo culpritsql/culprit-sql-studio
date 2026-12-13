@@ -46,7 +46,7 @@ fn read_candidates(
 ) -> Vec<(usize, Option<owner::KeepsLocks>)> {
     let target = crate::analysis::support::table_target(snapshot, schema, table);
     check_queries_touching(snapshot, schema, table, access.grammar(), Some(plans))
-        .filter(|row| !check_monitoring_query(row.query, row.plan) && is_read(row.query))
+        .filter(|row| !check_monitoring_query(row.query, row.plan, access.profile()) && is_read(row.query))
         .map(|row| {
             let plan = row.plan.and_then(|input| {
                 let wire = input.wire();

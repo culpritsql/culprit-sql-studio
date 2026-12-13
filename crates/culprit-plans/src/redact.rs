@@ -677,10 +677,7 @@ mod tests {
             requires_sharding_for_index_catalog: false,
             read_unit: ReadUnit::Pages,
             read_per_run_key: "blocks",
-            monitoring_markers: &[],
-            monitoring_prefixes: &[],
-            monitoring_relation_prefix: None,
-            monitoring_relations: &[],
+            monitoring: culprit_model::MonitoringProfile::EMPTY,
             system_databases: &[],
         }
     }

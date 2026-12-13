@@ -108,14 +108,9 @@ pub(super) struct Statement<'a, P, C, V, W> {
 }
 
 impl<'a, P, C, V, W> DashboardQueries<'a, P, C, V, W> {
-    pub fn from_workload(
-        workload: Option<&'a Workload<P, C, V, W>>,
-        profile: &Profile,
-        complete: bool,
-        monitoring: fn(&str) -> bool,
-    ) -> Self {
+    pub fn from_workload(workload: Option<&'a Workload<P, C, V, W>>, profile: &Profile, complete: bool) -> Self {
         let Some(w) = workload else { return Self { workload, rows: Vec::new() } };
-        let rows = app_queries_with_profile(&w.queries, profile, monitoring)
+        let rows = app_queries_with_profile(&w.queries, profile)
             .map(|query| Statement {
                 query,
                 is_history: query_is_history(Some(w), query, complete),

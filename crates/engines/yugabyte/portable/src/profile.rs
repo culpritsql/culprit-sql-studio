@@ -491,10 +491,7 @@ pub(crate) static REPORTING: ReportingProfile = ReportingProfile {
     wait_log_category_gist: TextSpec { key: catalog_key!("core.waits.category.log.gist.yugabyte"), args: &[] },
     explain_aggregate_run_variation: true,
     retains_statement_family_entries: true,
-    monitoring_markers: family::MONITORING_MARKERS,
-    monitoring_prefixes: &[],
-    monitoring_relation_prefix: family::MONITORING_RELATION_PREFIX,
-    unqualified_monitoring_relations: family::MONITORING_RELATIONS,
+    monitoring: PLAN_POLICY.monitoring,
 };
 
 pub static PROFILE: Profile = Profile {
@@ -522,10 +519,7 @@ pub static PLAN_POLICY: PlanPolicy = PlanPolicy {
     products: PRODUCTS,
     read_unit: READ_UNIT,
     read_per_run_key: READ_PER_RUN_KEY,
-    monitoring_markers: family::MONITORING_MARKERS,
-    monitoring_prefixes: &[],
-    monitoring_relation_prefix: family::MONITORING_RELATION_PREFIX,
-    monitoring_relations: family::MONITORING_RELATIONS,
+    monitoring: family::MONITORING,
 };
 
 fn plan_work_threshold(_: PlanCostInput<'_>) -> Option<f64> {

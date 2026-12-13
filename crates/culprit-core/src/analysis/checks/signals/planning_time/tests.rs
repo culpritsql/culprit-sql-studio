@@ -12,23 +12,8 @@ use culprit_model::{
 fn measured(engine: culprit_model::EngineId, events: Option<f64>, text: &str) -> Snapshot {
     let mut snapshot = snapshot_with(engine.clone());
     let workload = snapshot.workload.as_mut().unwrap();
-    let mut query = workload
-        .queries
-        .iter()
-        .find(|query| !{
-            let query: &crate::QueryStat = query;
-            let roster = query
-                .plan
-                .as_ref()
-                .map(|plan| culprit_portable_roster::builtin_subset(std::slice::from_ref(&plan.engine)).unwrap());
-            let plans = roster.as_ref().map(|r| crate::CheckEngines::Admitted(r).plans());
-            crate::analysis::support::check_monitoring_query(
-                query,
-                crate::analysis::support::check_query_plan(query, plans),
-            )
-        })
-        .unwrap()
-        .clone();
+    let mut query =
+        workload.queries.iter().find(|query| !crate::analysis::support::tests::monitored_plan(query)).unwrap().clone();
     query.text = text.into();
     let grammar = culprit_portable_roster::builtin_roster().require(&engine).expect("built-in engine").grammar();
     query.recompile_on_execution = culprit_model::plan::DefinitionPayload::detect_recompile_on_execution(text, grammar);

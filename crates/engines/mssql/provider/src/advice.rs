@@ -42,8 +42,11 @@ mod tests {
         assert!(cache.contains(crate::cached_statements::DATABASE_PREDICATE), "{cache}");
         assert!(!cache.contains("st.dbid IS NULL"), "another database's ad-hoc statements aren't this one's");
         assert!(cache.contains(&crate::statement_origin::application_candidates_sql("st.text")));
-        assert!(is_monitoring_text("SELECT session_id FROM sys.dm_exec_requests WHERE x = 1"));
-        assert!(!is_monitoring_text("SELECT * FROM shop.orders WHERE id = 1"));
+        assert!(
+            culprit_mssql_portable::PLAN_POLICY
+                .is_monitoring_text("SELECT session_id FROM sys.dm_exec_requests WHERE x = 1")
+        );
+        assert!(!culprit_mssql_portable::PLAN_POLICY.is_monitoring_text("SELECT * FROM shop.orders WHERE id = 1"));
     }
     fn stored_family() -> Rec {
         use crate::value::Val;

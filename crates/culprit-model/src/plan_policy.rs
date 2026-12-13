@@ -16,10 +16,7 @@ pub struct PlanPolicy {
     pub products: &'static [ProductDescriptor],
     pub read_unit: ReadUnit,
     pub read_per_run_key: &'static str,
-    pub monitoring_markers: &'static [&'static str],
-    pub monitoring_prefixes: &'static [&'static str],
-    pub monitoring_relation_prefix: Option<&'static str>,
-    pub monitoring_relations: &'static [&'static str],
+    pub monitoring: crate::MonitoringProfile,
 }
 
 impl PlanPolicy {
@@ -220,20 +217,8 @@ impl PlanPolicy {
         self.products
     }
 
-    pub fn monitoring_markers(self) -> &'static [&'static str] {
-        self.monitoring_markers
-    }
-
-    pub fn monitoring_prefixes(self) -> &'static [&'static str] {
-        self.monitoring_prefixes
-    }
-
-    pub fn monitoring_relation_prefix(self) -> Option<&'static str> {
-        self.monitoring_relation_prefix
-    }
-
-    pub fn monitoring_relations(self) -> &'static [&'static str] {
-        self.monitoring_relations
+    pub fn is_monitoring_text(self, text: &str) -> bool {
+        self.monitoring.classifies(text, self.grammar())
     }
 
     pub fn read_unit(self) -> ReadUnit {

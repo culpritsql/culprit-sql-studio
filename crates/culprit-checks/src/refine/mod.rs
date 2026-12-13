@@ -20,9 +20,7 @@ use crate::workload_evidence::RecordedStatements;
 use culprit_check_kit::evidence::query_is_history;
 use culprit_check_kit::maintenance::RetentionSlotProof;
 use culprit_check_kit::settings::parse_epoch_seconds;
-use culprit_check_kit::statement_handle::{
-    Handle, first_verb, is_monitoring_with, statement_handle_of, write_target_in,
-};
+use culprit_check_kit::statement_handle::{Handle, first_verb, statement_handle_of, write_target_in};
 use culprit_model::catalog::{ColumnInfo, TableStat};
 use culprit_model::dialect::GrammarProfile;
 use culprit_model::finding::{
@@ -569,8 +567,6 @@ pub type TitleWithCost<'a> =
 pub struct RefineHost<'a, F> {
     /// Minimum dead-row share relative to bloat share for dead rows to explain bloat.
     pub dead_explains_bloat: f64,
-    /// Predicate recognizing server monitoring and catalog statements.
-    pub is_monitoring_text: fn(&str) -> bool,
     /// Build a short human statement handle from statement text.
     pub statement_handle: fn(&str) -> Handle,
     /// Re-run plan insights on a subset of original query positions when an automatic-index finding splits.
@@ -586,7 +582,6 @@ impl<F> RefineHost<'_, F> {
     pub fn portable() -> Self {
         Self {
             dead_explains_bloat: 0.9,
-            is_monitoring_text: |_| false,
             statement_handle: statement_handle_of,
             rebuild_plan_insights: None,
             title_with_cost: None,
@@ -645,9 +640,8 @@ impl<'a, F, P: RefinePlan, C, V, W, Tb: RefineTable> RefineContext<'a, F, P, C, 
         let target =
             self.catalog().write_target(query, admitted_query_plan(query, self.plans), self.profile.grammar())?;
         let Some(target) = target else { return Ok(None) };
-        let successors = self.active_writes.get_or_init(|| {
-            self.snapshot.active_writes(self.catalog(), self.profile, self.plans, self.host.is_monitoring_text)
-        });
+        let successors =
+            self.active_writes.get_or_init(|| self.snapshot.active_writes(self.catalog(), self.profile, self.plans));
         Ok(successors.find_for(target, query, workload))
     }
 
@@ -949,18 +943,14 @@ impl<P: RefinePlan, C, V, W, Tb: RefineTable> RefineSnapshot<'_, P, C, V, W, Tb>
         catalog: &TableCatalogIndex,
         profile: &Profile,
         plans: Option<CheckPlans<'_>>,
-        is_monitoring_text: fn(&str) -> bool,
     ) -> WriteSuccessorIndex {
         let Some(workload) = self.statements.workload else { return WriteSuccessorIndex::default() };
-        let policy = (profile.unqualified_monitoring_relations(), profile.grammar());
         let inputs = self
             .statements
             .queries()
             .iter()
             .enumerate()
-            .filter(|(_, q)| {
-                q.text.len() <= MAX_REFINE_SQL_BYTES && !is_monitoring_with(&q.text, is_monitoring_text, || policy)
-            })
+            .filter(|(_, q)| q.text.len() <= MAX_REFINE_SQL_BYTES && !profile.is_monitoring_text(&q.text))
             .map(|(position, q)| (position, q, admitted_query_plan(q, plans)));
         WriteSuccessorIndex::build(catalog, profile.grammar(), workload, self.statements.complete, inputs)
     }
