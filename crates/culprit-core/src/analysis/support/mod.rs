@@ -172,33 +172,6 @@ pub(crate) fn drop_large_includes_in(
     large_includes_in(snapshot, id, schema, table, include).map(|l| l.note(schema, table))
 }
 
-pub fn supports_online_index_in(snapshot: &Snapshot, profile: &culprit_model::Profile) -> bool {
-    culprit_check_kit::index_findings::supports_online_index_in(&snapshot.server, profile)
-}
-
-/// Create an index that holds only the rows `filter` keeps.
-pub fn create_filtered_index_sql_in(
-    snapshot: &Snapshot,
-    schema: &str,
-    table: &str,
-    keys: &[String],
-    include: &[String],
-    filter: &str,
-    profile: &culprit_model::Profile,
-) -> Option<culprit_model::AdviceSql> {
-    let kind = snapshot.table(schema, table).and_then(|t| t.kind.as_deref());
-    culprit_check_kit::index_findings::create_filtered_index_sql_in(
-        &snapshot.server,
-        kind,
-        schema,
-        table,
-        keys,
-        include,
-        filter,
-        profile,
-    )
-}
-
 #[cfg(test)]
 pub(crate) fn counter_days(snapshot: &Snapshot) -> Option<f64> {
     culprit_check_kit::settings::counter_days(snapshot.pressure.as_ref().and_then(|pressure| pressure.uptime_hours))

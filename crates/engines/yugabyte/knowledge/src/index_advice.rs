@@ -1,6 +1,9 @@
-//! Existing-index changes permitted by the admitted server and recorded definition.
+//! Index costs and changes permitted by the recorded server and definition.
 use culprit_check_kit::index_remedy::{ExistingIndexAdvice, ExistingIndexChange};
 use culprit_model::t;
+
+pub const NEW_INDEX_COST: culprit_model::i18n::CatalogKey<'static> =
+    culprit_model::catalog_key!("common.new_index.ysql_cost");
 
 pub fn modify_existing_index(change: &ExistingIndexChange<'_>) -> ExistingIndexAdvice {
     if !change.index.is_disabled {

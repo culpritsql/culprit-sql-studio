@@ -22,6 +22,7 @@ pub(crate) static ANALYSIS_POLICY: culprit_check_kit::engine_policy::EngineAnaly
         statements: culprit_postgres_knowledge::settings::STATEMENT_POLICY,
         large_value_advice: Some(&culprit_postgres_knowledge::json_columns::ADVICE),
         assess_statistics: culprit_postgres_knowledge::stale_statistics::assess,
+        new_index_cost: None,
         modify_existing_index: culprit_postgres_knowledge::index_advice::modify_existing_index,
         plan: &PLAN_ANALYSIS_POLICY,
         brief_rules: &portable::BRIEF_RULES,
