@@ -80,7 +80,6 @@ impl DefinitionCapture<'_> {
     }
 }
 
-#[cfg(feature = "plan-codecs")]
 pub(crate) fn require_source(source: &impl OriginalDefinitions, dataset: Dataset) -> Result<()> {
     source
         .definition_capture()
