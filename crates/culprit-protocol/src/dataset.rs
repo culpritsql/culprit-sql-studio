@@ -46,6 +46,38 @@ pub enum DatasetFields<D> {
     Native(D),
 }
 
+impl<D> DatasetFields<D> {
+    /// Narrow the installed native roster to one owner without using a wire name.
+    /// A shared dataset is unchanged. An unrelated native owner has no projection.
+    pub fn try_map_native<N>(self, project: impl FnOnce(D) -> Option<N>) -> Option<DatasetFields<N>> {
+        Some(match self {
+            Self::StatementCounters => DatasetFields::StatementCounters,
+            Self::StatementDefinitions => DatasetFields::StatementDefinitions,
+            Self::Sequences => DatasetFields::Sequences,
+            Self::Cleanup => DatasetFields::Cleanup,
+            Self::Operational => DatasetFields::Operational,
+            Self::Replication => DatasetFields::Replication,
+            Self::Settings => DatasetFields::Settings,
+            Self::CurrentRequestWork => DatasetFields::CurrentRequestWork,
+            Self::ReadableSecondaryRecovery => DatasetFields::ReadableSecondaryRecovery,
+            Self::NativeFailures => DatasetFields::NativeFailures,
+            Self::Jobs => DatasetFields::Jobs,
+            Self::Tables => DatasetFields::Tables,
+            Self::ForeignKeys => DatasetFields::ForeignKeys,
+            Self::Columns => DatasetFields::Columns,
+            Self::Statistics => DatasetFields::Statistics,
+            Self::Indexes => DatasetFields::Indexes,
+            Self::CheckConstraints => DatasetFields::CheckConstraints,
+            Self::MaintenanceProgress => DatasetFields::MaintenanceProgress,
+            Self::Objects => DatasetFields::Objects,
+            Self::Triggers => DatasetFields::Triggers,
+            Self::Partitions => DatasetFields::Partitions,
+            Self::RetainedPlans => DatasetFields::RetainedPlans,
+            Self::Native(native) => DatasetFields::Native(project(native)?),
+        })
+    }
+}
+
 impl<D> DatasetFields<DeclaredDataset<D>> {
     pub const fn declared(native: D) -> Self {
         Self::Native(DeclaredDataset { native })
