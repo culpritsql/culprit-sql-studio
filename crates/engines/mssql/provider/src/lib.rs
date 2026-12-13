@@ -110,7 +110,6 @@ mod queues;
 mod read;
 mod read_metrics;
 pub use read_metrics::{ReaderWork, SourceReadMetrics};
-pub mod capture_recipes;
 #[cfg(any(test, all(feature = "native-test-support", debug_assertions)))]
 mod recorded;
 #[cfg(any(test, feature = "native-test-support"))]
@@ -147,6 +146,7 @@ pub use telemetry::budgets as capture_budgets;
 mod telemetry;
 pub use activity::ActivityApproval;
 pub use culprit_mssql_knowledge::{
+    capture_recipes,
     catalog::capture::CatalogRead,
     local_point::LocalPoint,
     plan_capture::cache::{CacheFocus, CacheRead},

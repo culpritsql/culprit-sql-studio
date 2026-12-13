@@ -10,10 +10,7 @@ use culprit_protocol::CollectionBudget;
 pub(super) const STANDALONE_QUERY_COUNT: u32 = 8;
 
 pub fn bounded_budget(caller: &CollectionBudget) -> CollectionBudget {
-    culprit_mssql_knowledge::resources::hyperscale_log_components::bounded_budget(
-        caller,
-        crate::read::ReadSession::SESSION_SETUP_QUERIES,
-    )
+    crate::capture_budgets::bind(culprit_mssql_knowledge::capture_recipes::limits::HYPERSCALE_LOG_COMPONENTS, caller)
 }
 
 #[cfg(test)]

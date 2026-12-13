@@ -4,13 +4,13 @@ use crate::{
     read::{FrozenReader, NativeRead, ReadSession},
 };
 use culprit_model::Result;
-use culprit_mssql_knowledge::catalog::reads::columnstore_rowgroups::capture::{self, Capture};
+use culprit_mssql_knowledge::catalog::reads::columnstore_rowgroups::capture::Capture;
 use culprit_mssql_knowledge::columnstore_rowgroups::{ColumnstoreFrame, MssqlColumnstoreTarget};
 use culprit_protocol::CollectionBudget;
 use culprit_read::NativeFrozenCapture;
 use std::sync::Arc;
 pub fn bounded_budget(requested: &CollectionBudget) -> CollectionBudget {
-    ReadSession::budget_including_setup(requested, capture::bounded_budget(requested))
+    crate::capture_budgets::bind(culprit_mssql_knowledge::capture_recipes::limits::COLUMNSTORE_ROWGROUPS, requested)
 }
 pub type ColumnstoreCapture = Box<dyn NativeFrozenCapture<Frame = ColumnstoreFrame, Work = crate::SourceReadMetrics>>;
 pub(crate) fn open(

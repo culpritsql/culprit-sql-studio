@@ -11,9 +11,9 @@ use std::sync::Arc;
 
 pub type RecoveryCapture = Box<dyn NativeFrozenCapture<Frame = RecoveryRead, Work = SourceReadMetrics>>;
 pub fn bounded_budget(requested: &CollectionBudget) -> CollectionBudget {
-    crate::read::ReadSession::budget_including_setup(
+    crate::capture_budgets::bind(
+        culprit_mssql_knowledge::capture_recipes::limits::READABLE_SECONDARY_RECOVERY,
         requested,
-        culprit_mssql_knowledge::activity::reads::held::telemetry::recovery::bounded_budget(requested),
     )
 }
 pub(crate) fn open(

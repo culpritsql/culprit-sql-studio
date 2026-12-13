@@ -481,14 +481,15 @@ pub fn project_archived_index(
     let index_name = prop("index_name");
     let (key_cols, include_cols) = crate::family::retained_catalog::IndexColumns {
         attributes: properties.get("native_keys")?,
-        key_count: properties.get("native_key_count").map(String::as_str),
+        key_count: properties.get("native_key_count")?,
         attribute_count: None,
-        options: properties.get("native_options").map(String::as_str),
+        options: properties.get("native_options")?,
         expression_digest: properties.get("expressions_md5").map(String::as_str),
     }
-    .resolve(table_oid, &index_name, columns)?;
-    let valid = matches!(prop("native_valid").as_str(), "t" | "true");
-    let ready = matches!(prop("indisready").as_str(), "t" | "true");
+    .resolve(table_oid, columns)?;
+    use crate::family::retained_catalog::recorded_flag;
+    let valid = recorded_flag(properties, "native_valid")?;
+    let ready = recorded_flag(properties, "indisready")?;
     let opclasses = crate::family::catalog::archived_index_opclasses(properties, key_cols.len());
     let schema = prop("schema_name");
     let table = prop("table_name");
@@ -501,8 +502,8 @@ pub fn project_archived_index(
         columns: key_cols,
         include: include_cols,
         filter,
-        is_unique: matches!(prop("indisunique").as_str(), "t" | "true"),
-        is_primary_key: matches!(prop("indisprimary").as_str(), "t" | "true"),
+        is_unique: recorded_flag(properties, "indisunique")?,
+        is_primary_key: recorded_flag(properties, "indisprimary")?,
         is_clustered: false,
         is_disabled: !(valid && ready),
         state: None,

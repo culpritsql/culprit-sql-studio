@@ -4,7 +4,7 @@ use crate::{
     read::{FrozenReader, NativeRead, ReadSession},
 };
 use culprit_model::Result;
-use culprit_mssql_knowledge::catalog::reads::full_text_populations::capture::{self, Capture};
+use culprit_mssql_knowledge::catalog::reads::full_text_populations::capture::Capture;
 use culprit_mssql_knowledge::operations::full_text_populations::{
     FullTextPopulationFrame, MssqlFullTextPopulationTarget,
 };
@@ -12,7 +12,7 @@ use culprit_protocol::CollectionBudget;
 use culprit_read::NativeFrozenCapture;
 use std::sync::Arc;
 pub fn bounded_budget(requested: &CollectionBudget) -> CollectionBudget {
-    ReadSession::budget_including_setup(requested, capture::bounded_budget(requested))
+    crate::capture_budgets::bind(culprit_mssql_knowledge::capture_recipes::limits::FULL_TEXT_POPULATIONS, requested)
 }
 pub type FullTextPopulationCapture =
     Box<dyn NativeFrozenCapture<Frame = FullTextPopulationFrame, Work = crate::SourceReadMetrics>>;
@@ -39,7 +39,7 @@ fn from_reader<R: NativeRead + 'static>(
 #[cfg(test)]
 use crate::local_source::Context;
 #[cfg(test)]
-use capture::require_owner;
+use culprit_mssql_knowledge::catalog::reads::full_text_populations::capture::{self, require_owner};
 #[cfg(test)]
 use culprit_protocol::CollectionStop;
 #[cfg(test)]

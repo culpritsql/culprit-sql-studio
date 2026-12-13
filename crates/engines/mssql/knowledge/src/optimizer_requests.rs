@@ -1,11 +1,26 @@
 //! Merge captured index requests and qualify their query links.
 use culprit_check_kit::index_remedy::IndexShape;
-use culprit_model::{
-    Severity, SqlIdent,
-    catalog::MissingIndex,
-    plan::{PlanIndexHint, SCAN_ROWS},
-};
+use culprit_model::{SqlIdent, catalog::MissingIndex, plan::PlanIndexHint};
 use std::collections::BTreeSet;
+
+const MIN_LOOKUPS: f64 = 10.0;
+const MIN_IMPACT_PERCENT: f64 = 10.0;
+
+/// The native reader projects unsigned counters to f64. Apply the same domain on replay
+/// before adding counts, so even a merge of the largest native readings stays finite.
+fn native_count(value: f64) -> bool {
+    (0.0..=u64::MAX as f64).contains(&value) && value.fract() == 0.0
+}
+
+/// Activity can be real even below the recommendation thresholds. Replayed
+/// observations still need the same counter, cost and percentage domains as the read.
+fn observed(request: &MissingIndex) -> bool {
+    native_count(request.seeks)
+        && native_count(request.scans)
+        && request.avg_query_cost.is_finite()
+        && request.avg_query_cost >= 0.0
+        && (0.0..=100.0).contains(&request.avg_impact_pct)
+}
 
 pub struct Candidate {
     pub schema: String,
@@ -13,18 +28,25 @@ pub struct Candidate {
     pub equality: Vec<String>,
     pub inequality: Vec<String>,
     pub include: Vec<String>,
-    pub seeks: f64,
-    pub scans: f64,
-    pub weight: f64,
-    pub impact_pct: f64,
-    pub query_hashes: Vec<String>,
+    seeks: f64,
+    scans: f64,
+    pub(super) weight: f64,
+    pub(super) impact_pct: f64,
+    query_hashes: Vec<String>,
     /// The optimizer requests merged into this candidate, its own first.
-    pub requests: Vec<MissingIndex>,
+    pub(super) requests: Vec<MissingIndex>,
 }
 
 impl Candidate {
-    fn from(m: &MissingIndex) -> Candidate {
-        Candidate {
+    fn qualify(m: &MissingIndex) -> Option<Self> {
+        if !observed(m) {
+            return None;
+        }
+        let lookups = m.seeks + m.scans;
+        if lookups < MIN_LOOKUPS || m.avg_impact_pct < MIN_IMPACT_PERCENT {
+            return None;
+        }
+        Some(Self {
             schema: m.schema.clone(),
             table: m.table.clone(),
             equality: m.equality.clone(),
@@ -32,11 +54,23 @@ impl Candidate {
             include: m.include.clone(),
             seeks: m.seeks,
             scans: m.scans,
-            weight: m.avg_query_cost * (m.avg_impact_pct / 100.0) * (m.seeks + m.scans),
+            weight: m.avg_query_cost * (m.avg_impact_pct / 100.0) * lookups,
             impact_pct: m.avg_impact_pct,
             query_hashes: m.query_hashes.clone(),
             requests: vec![m.clone()],
-        }
+        })
+    }
+
+    pub fn lookups(&self) -> f64 {
+        self.seeks + self.scans
+    }
+
+    pub fn improvement(&self) -> f64 {
+        self.impact_pct / 100.0
+    }
+
+    pub fn subject_key(&self) -> String {
+        culprit_check_kit::index_columns_subject_key(&format!("{}.{}", self.schema, self.table), &self.keys())
     }
 
     pub fn shape(&self) -> IndexShape<'_> {
@@ -47,6 +81,18 @@ impl Candidate {
             inequality: &self.inequality,
             include: &self.include,
         }
+    }
+
+    pub(super) fn activity<'a>(&'a self, requests: &'a [&'a MissingIndex]) -> impl Iterator<Item = &'a MissingIndex> {
+        let equality = lower_set(&self.equality);
+        let same_key = requests.iter().copied().filter(move |m| {
+            self.shape().targets(&m.schema, &m.table)
+                && observed(m)
+                && lower_set(&m.equality) == equality
+                && m.inequality.len() == self.inequality.len()
+                && m.inequality.iter().zip(&self.inequality).all(|(a, b)| a.eq_ignore_ascii_case(b))
+        });
+        self.requests.iter().chain(same_key)
     }
 
     pub fn keys(&self) -> Vec<String> {
@@ -80,11 +126,7 @@ impl Candidate {
 }
 
 pub fn merge_candidates<'a>(requests: impl IntoIterator<Item = &'a MissingIndex>) -> Vec<Candidate> {
-    let mut all: Vec<Candidate> = requests
-        .into_iter()
-        .filter(|m| m.seeks + m.scans >= 10.0 && m.avg_impact_pct >= 10.0)
-        .map(Candidate::from)
-        .collect();
+    let mut all: Vec<Candidate> = requests.into_iter().filter_map(Candidate::qualify).collect();
     all.sort_by(|a, b| b.keys().len().cmp(&a.keys().len()).then(b.weight.total_cmp(&a.weight)));
     let mut merged: Vec<Candidate> = Vec::new();
     for c in all {
@@ -96,7 +138,7 @@ pub fn merge_candidates<'a>(requests: impl IntoIterator<Item = &'a MissingIndex>
     merged
 }
 
-pub(super) fn lower_set(columns: &[String]) -> BTreeSet<String> {
+fn lower_set(columns: &[String]) -> BTreeSet<String> {
     columns.iter().map(|column| column.to_ascii_lowercase()).collect()
 }
 
@@ -144,14 +186,6 @@ impl Candidate {
     }
 }
 
-pub fn too_small_to_index(
-    rows: Option<f64>,
-    severity: impl FnOnce() -> Severity,
-    recommended_create: impl FnOnce() -> bool,
-) -> bool {
-    rows.is_some_and(|rows| rows < SCAN_ROWS) && severity() == Severity::Low && !recommended_create()
-}
-
 pub fn permits_table_advice(
     table_source_unreadable: bool,
     indexed_view_or_unreadable: impl FnOnce() -> bool,
@@ -166,7 +200,7 @@ pub fn read_committed_snapshot_off(value: Option<&str>) -> bool {
 }
 
 impl Candidate {
-    pub fn parameterized_keys(
+    pub(super) fn parameterized_keys(
         &self,
         conditions: &[(String, String)],
         index_keys: impl FnOnce() -> Vec<String>,
@@ -197,9 +231,8 @@ impl Candidate {
 mod tests {
     use super::*;
 
-    #[test]
-    fn merging_by_shape_preserves_the_optimizer_sources_and_workload_weight() {
-        let request = MissingIndex {
+    fn request() -> MissingIndex {
+        MissingIndex {
             schema: "sales".into(),
             table: "invoice".into(),
             equality: vec!["tenant".into(), "status".into()],
@@ -211,7 +244,69 @@ mod tests {
             avg_impact_pct: 50.0,
             last_used: None,
             query_hashes: vec!["a".into()],
-        };
+        }
+    }
+
+    #[test]
+    fn optimizer_lookups_reject_impossible_counters_before_merging() {
+        let valid = request();
+        for (seeks, scans) in [(f64::MAX, f64::MAX), (f64::MAX, 10.0), (12.0, -1.0), (0.5, 10.0)] {
+            let invalid = MissingIndex { seeks, scans, ..request() };
+            let merged = merge_candidates([&valid, &invalid]);
+            assert_eq!(merged.len(), 1);
+            let accepted = &merged[0];
+            assert_eq!(accepted.requests.len(), 1, "{seeks} seeks and {scans} scans");
+            assert_eq!((accepted.seeks, accepted.scans), (valid.seeks, valid.scans));
+        }
+    }
+
+    #[test]
+    fn optimizer_admission_includes_the_thresholds_and_stays_within_native_percentages() {
+        let minimum = MissingIndex { seeks: 6.0, scans: 4.0, avg_impact_pct: 10.0, ..request() };
+        let maximum = MissingIndex { avg_impact_pct: 100.0, ..request() };
+        let quiet = MissingIndex { scans: 3.0, ..minimum.clone() };
+        let small = MissingIndex { avg_impact_pct: 9.99, ..request() };
+        let impossible = MissingIndex { avg_impact_pct: 101.0, ..request() };
+        let negative_cost = MissingIndex { avg_query_cost: -1.0, ..request() };
+        let merged = merge_candidates([&minimum, &maximum, &quiet, &small, &impossible, &negative_cost]);
+        assert_eq!(merged.len(), 1);
+        assert_eq!(merged[0].requests.len(), 2);
+        assert_eq!(merged[0].impact_pct, 100.0);
+        assert_eq!(merged[0].lookups(), 30.0);
+    }
+
+    #[test]
+    fn maximum_native_counters_remain_finite_even_when_several_requests_merge() {
+        let max = u64::MAX as f64;
+        let request = MissingIndex { seeks: max, scans: max, ..request() };
+        let merged = merge_candidates([&request, &request]);
+        assert_eq!(merged.len(), 1);
+        assert_eq!(merged[0].requests.len(), 2);
+        let lookups = merged[0].lookups();
+        assert!(lookups.is_finite());
+        assert_eq!(lookups, max * 4.0);
+    }
+
+    #[test]
+    fn a_small_table_needs_measured_demand_before_counter_based_advice() {
+        use crate::optimizer_index_check::assessment::Assessment;
+        use culprit_model::workload::Workload;
+
+        let request = MissingIndex { seeks: 999.0, scans: 1.0, avg_impact_pct: 70.0, ..request() };
+        let candidate = Candidate::qualify(&request).unwrap();
+        let assess = |hours| Assessment::measure(&candidate, None::<&Workload>, &[], hours, None);
+        let small = Some(culprit_model::plan::SCAN_ROWS - 1.0);
+        assert!(!assess(None).permits_advice(small, None));
+        assert!(!assess(Some(0.5)).permits_advice(small, None));
+        assert!(!assess(Some(48.0)).permits_advice(small, None));
+        assert!(assess(Some(24.0)).permits_advice(small, None));
+        assert!(assess(None).permits_advice(Some(culprit_model::plan::SCAN_ROWS), None));
+        assert!(assess(None).permits_advice(None, None));
+    }
+
+    #[test]
+    fn merging_by_shape_preserves_the_optimizer_sources_and_workload_weight() {
+        let request = request();
         let other = MissingIndex {
             equality: vec!["status".into(), "tenant".into()],
             include: vec!["tax".into()],

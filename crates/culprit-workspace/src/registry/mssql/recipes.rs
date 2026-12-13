@@ -1,4 +1,4 @@
-//! The installed SQL Server catalog owns selection, declarations and advertising for each native reader.
+//! The SQL Server catalog installs native declarations with their selectors, subjects and readers.
 
 use culprit_mssql_portable::capture::{MssqlChangeCaptureFamily, MssqlDataset, MssqlFocusedRecipeKind, MssqlQuestion};
 
@@ -8,6 +8,7 @@ mod profiles;
 use super::builtin_safety;
 use culprit_core::telemetry::*;
 use culprit_model::{Result, SharedResourceIdentity, SharedResourceKind};
+use culprit_mssql_provider::capture_budgets::declared_budget;
 use culprit_mssql_provider::capture_recipes::{self as native, NativeRecipe};
 use culprit_mssql_provider::{
     CacheRead, CatalogRead, CounterRead, DeadlockSelection, HistorySelection, LocalPoint, LogicalRead,
@@ -130,7 +131,7 @@ impl Registration {
         self
     }
     fn descriptor(&self) -> RecipeDescriptor {
-        let budget = self.native.budget();
+        let budget = declared_budget(&self.native);
         RecipeDescriptor {
             id: self.native.id.into(),
             version: self.native.version,
@@ -155,7 +156,7 @@ impl Registration {
     }
     fn bounded_request(&self, request: &CollectionRequest) -> CollectionRequest {
         let mut request = request.clone();
-        request.budget = request.budget.intersection(&self.native.budget());
+        request.budget = request.budget.intersection(&declared_budget(&self.native));
         request
     }
 }
@@ -502,8 +503,7 @@ pub(super) fn collections_for(resource: &SharedResourceIdentity, edition: i64) -
     let subject = CollectionSubject::Shared { resource: resource.clone() };
     let mut collections = Vec::new();
     for registration in REGISTRATIONS {
-        if registration.subjects.iter().any(|kind| kind.accepts(&subject))
-            && (registration.native.editions.is_empty() || registration.native.editions.contains(&edition))
+        if registration.subjects.iter().any(|kind| kind.accepts(&subject)) && registration.native.advertised_on(edition)
         {
             let Some(collection) = registration.selector.discoverable_collection() else { continue };
             if !collections.contains(&collection) {

@@ -65,6 +65,14 @@ impl FilterEvidence {
 pub struct IndexFix {
     pub fix: Fix,
     pub widens: Option<String>,
+    /// Catalog position used by the SQL writer. A name alone cannot identify its definition.
+    pub rebuilt_row: Option<usize>,
+}
+
+impl IndexFix {
+    fn widen(existing: &CatalogIndex<'_>, fix: Fix) -> Self {
+        Self { rebuilt_row: fix.sql.as_ref().map(|_| existing.row), widens: Some(existing.name.to_owned()), fix }
+    }
 }
 
 enum ExactMatch<I> {
@@ -94,9 +102,7 @@ fn word_remedy(
     create: impl Fn(&[String], &[String], String) -> Fix,
 ) -> IndexFix {
     match remedy {
-        Remedy::Widen(existing) => {
-            IndexFix { fix: widen(existing.row, shape.include), widens: Some(existing.name.to_owned()) }
-        }
+        Remedy::Widen(existing) => IndexFix::widen(existing, widen(existing.row, shape.include)),
         Remedy::WidenOverlap { index, seeks, missing, add } => {
             let (filtered, filter) = index.filter.wording();
             let summary = if missing.is_empty() {
@@ -120,13 +126,13 @@ fn word_remedy(
                     add = format::list(add)
                 )
             };
-            IndexFix {
-                fix: Fix {
+            IndexFix::widen(
+                index,
+                Fix {
                     summary: [summary, t!("check.missing_index.fix.keeps_definition")].join(" "),
                     ..widen(index.row, add)
                 },
-                widens: Some(index.name.to_owned()),
-            }
+            )
         }
         Remedy::Create { refused, note } => {
             let keys = shape.keys();
@@ -170,11 +176,12 @@ fn word_remedy(
                 }
                 None => {}
             }
-            IndexFix { fix: create(&keys, shape.include, summary.join(" ")), widens: None }
+            IndexFix { fix: create(&keys, shape.include, summary.join(" ")), widens: None, rebuilt_row: None }
         }
         Remedy::Starts(existing) => IndexFix {
             fix: Fix { summary: t!("check.missing_index.fix.starts", index = existing.name), sql: None, cost: None },
             widens: Some(existing.name.to_owned()),
+            rebuilt_row: None,
         },
     }
 }

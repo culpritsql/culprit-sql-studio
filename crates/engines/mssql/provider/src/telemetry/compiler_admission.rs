@@ -9,10 +9,7 @@ use std::sync::Arc;
 
 pub type CompilerCapture = Box<dyn NativeFrozenCapture<Frame = CompilerRead, Work = SourceReadMetrics>>;
 pub fn focused_budget(requested: &CollectionBudget) -> CollectionBudget {
-    crate::read::ReadSession::budget_including_setup(
-        requested,
-        culprit_mssql_knowledge::activity::reads::held::telemetry::resources::compiler_budget(requested),
-    )
+    crate::capture_budgets::bind(culprit_mssql_knowledge::capture_recipes::limits::COMPILER_ADMISSION, requested)
 }
 pub(crate) fn open(
     pool: Arc<Pool>,

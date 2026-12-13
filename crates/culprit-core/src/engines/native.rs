@@ -187,6 +187,17 @@ pub trait NativeEngineSpec: Send + Sync {
         false
     }
 
+    /// Only owners with a native optimizer request source contribute these candidates.
+    fn optimizer_candidates(
+        &self,
+        _snapshot: &crate::SnapshotDraft,
+        _engine: culprit_model::engine_access::EngineAccess,
+        _plans: culprit_model::engine_access::CheckPlans<'_>,
+        _findings: &std::collections::HashSet<&culprit_model::FindingId>,
+    ) -> Vec<culprit_model::reports::advice::IndexCandidate> {
+        Vec::new()
+    }
+
     fn permits_table_index_advice(&self, _snapshot: &crate::SnapshotDraft, _schema: &str, _table: &str) -> bool {
         true
     }
