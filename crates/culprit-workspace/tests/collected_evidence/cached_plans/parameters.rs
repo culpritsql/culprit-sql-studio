@@ -275,7 +275,7 @@ fn verify_plan(
     if let Some(insight) = insight {
         let access = culprit_model::t!(
             "insight.parameter_context.access",
-            node = "7",
+            operator_id = "7",
             parameter = culprit_model::t!(
                 "insight.parameter_context.named_type",
                 parameter = "@customer",

@@ -202,7 +202,7 @@ async fn counted_lookup(fixture: &OwnedSourceFixture, database: &str) {
         ),
         estimated = culprit_model::format::count(seek.est_rows),
         actual = culprit_model::format::count(rows),
-        node = culprit_model::format::digits(lookup.id.to_string()),
+        operator_id = culprit_model::format::digits(lookup.id.to_string()),
         executions = culprit_model::format::count(rows),
         reads = culprit_model::format::count(reads)
     );

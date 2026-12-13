@@ -19,13 +19,13 @@ pub(super) fn mechanism_messages(evidence: &CurrentExecutionProfileEvidence) -> 
             };
             lines.push(culprit_model::message!(
                 "view.execution_profile.input.kind",
-                node = digits(node.node_id),
+                operator_id = digits(node.node_id),
                 kind = MessageValue::keyword(kind)
             ));
             if let ExecutionInputRows::SerialScan { returned, estimated } = comparison {
                 lines.push(culprit_model::message!(
                     "view.execution_profile.input.output",
-                    node = digits(node.node_id),
+                    operator_id = digits(node.node_id),
                     rows = digits(returned),
                     estimate = digits(estimated),
                     comparison = MessageValue::keyword(if comparison.exceeds_estimate() { "above" } else { "other" })
@@ -34,7 +34,7 @@ pub(super) fn mechanism_messages(evidence: &CurrentExecutionProfileEvidence) -> 
             if let Some(output) = &node.output_so_far {
                 lines.push(culprit_model::message!(
                     "view.execution_profile.input.output_so_far",
-                    node = digits(node.node_id),
+                    operator_id = digits(node.node_id),
                     rows = digits(&output.returned),
                     estimate = digits(&output.estimated)
                 ));
@@ -49,7 +49,7 @@ pub(super) fn mechanism_messages(evidence: &CurrentExecutionProfileEvidence) -> 
         {
             lines.push(culprit_model::message!(
                 "view.execution_profile.input.spill",
-                node = digits(node.node_id),
+                operator_id = digits(node.node_id),
                 threads = digits(node.spill_write_pages.interpreted),
                 minimum = digits(node.spill_write_pages.minimum.clone().unwrap()),
                 maximum = digits(node.spill_write_pages.maximum.clone().unwrap())
@@ -81,7 +81,7 @@ pub(super) fn limitations(evidence: &CurrentExecutionProfileEvidence) -> Vec<Mes
             };
             lines.push(message!(
                 "view.execution_profile.input.denominator",
-                node = MessageValue::Digits(node.node_id.to_string()),
+                operator_id = MessageValue::Digits(node.node_id.to_string()),
                 reason = MessageValue::keyword(reason)
             ));
         }

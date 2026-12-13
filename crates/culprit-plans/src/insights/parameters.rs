@@ -216,7 +216,7 @@ fn access_details(cx: &Cx<'_>, detail: &mut Vec<Message>) -> Vec<u32> {
     for (node, access) in &accesses {
         detail.push(message!(
             "insight.parameter_context.access",
-            node = MessageValue::Digits(node.id.to_string()),
+            operator_id = MessageValue::Digits(node.id.to_string()),
             parameter = parameter_label(access.parameter)
         ));
         detail.push(access.comparison.detail());
