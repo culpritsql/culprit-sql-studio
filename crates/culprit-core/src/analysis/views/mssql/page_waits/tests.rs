@@ -108,8 +108,8 @@ fn same_page_waiting_requests_stay_distinct_and_never_acquire_latch_or_sql_owner
     assert_eq!(report.entries[0].request_key, first.request.key);
     assert_eq!(report.entries[1].request_key, second.request.key);
     assert_eq!(report.entries[0].resource.native.id, "7:1:4144");
-    assert!(report.limitations.contains(&t!("view.page_waits.limit.ownership")));
-    assert!(report.limitations.contains(&t!("view.page_waits.limit.bounds")));
+    assert!(report.limitations.iter().any(|text| text.as_str() == t!("view.page_waits.limit.ownership")));
+    assert!(report.limitations.iter().any(|text| text.as_str() == t!("view.page_waits.limit.bounds")));
     assert!(report.entries[0].explanation.contains("app.orders"));
     let rendered = serde_json::to_string(&report).unwrap();
     for private in ["SELECT payload", "9264", "private-app-label", "9007199254740993"] {
@@ -209,8 +209,8 @@ fn allocation_mechanisms_remain_original_waiter_evidence_after_wait_completion_o
             assert_eq!(row.request, original);
             assert_eq!(entry.investigation, crate::i18n::t(investigation, &[]));
             assert_eq!(entry.verify, t!("view.page_waits.verify.allocation"));
-            assert!(report.limitations.contains(&t!("view.page_waits.limit.ownership")));
-            assert!(report.limitations.contains(&t!("view.page_waits.limit.source_partial")));
+            assert!(report.limitations.iter().any(|text| text.as_str() == t!("view.page_waits.limit.ownership")));
+            assert!(report.limitations.iter().any(|text| text.as_str() == t!("view.page_waits.limit.source_partial")));
             let expected_recheck = if request == PageWaitRequestState::Missing {
                 t!("view.page_waits.recheck.missing")
             } else {
@@ -315,7 +315,7 @@ fn empty_partial_unavailable_and_unknown_sources_never_establish_absence_of_para
         assert_eq!(report.source_reason.as_deref(), native.reason_text());
     }
     let report = explain(&[], None, None, crate::analysis::test_access(&crate::engine_ids::MSSQL)).unwrap();
-    assert!(report.limitations.contains(&t!("view.page_waits.limit.source_unknown")));
+    assert!(report.limitations.iter().any(|text| text.as_str() == t!("view.page_waits.limit.source_unknown")));
 }
 
 #[test]

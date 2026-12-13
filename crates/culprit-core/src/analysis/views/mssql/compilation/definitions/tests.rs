@@ -306,7 +306,7 @@ fn warehouse_gaps_and_recorded_payload_restrictions_remain_distinct_from_zero_or
     let fixture = Fixture::new(&row);
     let partial = explained(&row, Some(&fixture.context), &fixture.source, &[], 1, false).unwrap();
     assert_eq!(partial.entries[0].statement.as_ref().unwrap().binding, QueryStoreStatementBinding::NotObserved);
-    assert!(partial.limitations.contains(&t!("view.compilation.statement.limit.partial")));
+    assert!(partial.limitations.iter().any(|text| text.as_str() == t!("view.compilation.statement.limit.partial")));
     assert!(!partial.definition_read.unwrap().read_complete);
     assert!(explained(&row, Some(&fixture.context), &fixture.source, &[], 1, true).is_err());
     let mut restricted = Fixture::new(&row);
@@ -316,7 +316,7 @@ fn warehouse_gaps_and_recorded_payload_restrictions_remain_distinct_from_zero_or
     assert_eq!(statement.binding, QueryStoreStatementBinding::Matched);
     assert_eq!(statement.unavailable, Some(PayloadUnavailable::Restricted));
     assert!(statement.preview.is_none());
-    assert!(report.limitations.contains(&t!("view.compilation.limit.statement")));
+    assert!(report.limitations.iter().any(|text| text.as_str() == t!("view.compilation.limit.statement")));
 }
 
 #[test]

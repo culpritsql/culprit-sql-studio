@@ -84,9 +84,9 @@ fn recorded_end_leaf_and_bound_insert_plan_explain_a_candidate_with_query_contex
     assert_eq!(entry.investigation, t!("view.page_writers.insert_hotspot.investigate"));
     assert_eq!(entry.verify, t!("view.page_writers.insert_hotspot.verify"));
     assert_eq!(report.original_target, focus.target);
-    assert!(report.limitations.contains(&t!("view.page_writers.limit.execution")));
-    assert!(report.limitations.contains(&t!("view.page_writers.limit.ownership")));
-    assert!(report.limitations.contains(&t!("view.page_writers.limit.partial")));
+    assert!(report.limitations.iter().any(|text| text.as_str() == t!("view.page_writers.limit.execution")));
+    assert!(report.limitations.iter().any(|text| text.as_str() == t!("view.page_writers.limit.ownership")));
+    assert!(report.limitations.iter().any(|text| text.as_str() == t!("view.page_writers.limit.partial")));
     let encoded = serde_json::to_string(&report).unwrap();
     assert!(encoded.contains("INSERT INTO app.orders"));
     for private in ["private-writer-value", "<ShowPlanXML", "\"binding\""] {

@@ -81,7 +81,7 @@ fn answer() -> TemporaryResourceAnswer {
 fn context_words_retain_competing_mechanisms_independent_clocks_and_unproven_allocation_ownership() {
     let answer = answer();
     assert!(answer.is_valid());
-    let words = answer.incident_history_words();
+    let words: Vec<_> = answer.incident_history_words().iter().map(|message| message.render()).collect();
     assert!(words.contains(&t!("view.tempdb_question.user", state = "observed")));
     assert!(words.contains(&t!("view.tempdb_question.internal", state = "unresolved")));
     assert!(words.contains(&t!("view.tempdb_question.spill")));
@@ -105,7 +105,7 @@ fn an_unavailable_task_source_never_words_native_zero_or_recovery_from_missing_r
         }
     }
     assert!(answer.is_valid());
-    let words = answer.incident_history_words();
+    let words: Vec<_> = answer.incident_history_words().iter().map(|message| message.render()).collect();
     assert!(words.contains(&t!("view.tempdb_question.coverage", state = "unavailable")));
     assert!(words.contains(&t!("view.tempdb_question.user", state = "unresolved")));
     assert!(words.contains(&t!("view.tempdb_question.protection", state = "observed")));

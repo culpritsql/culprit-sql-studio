@@ -98,7 +98,7 @@ fn waiting_and_reserved_participants_keep_exact_native_values_without_a_waste_or
     assert!(report.entries[0].explanation.contains("9007199254740993 ms"));
     assert!(report.entries[1].explanation.contains("0 KiB"));
     assert!(report.entries[1].explanation.contains(&t!("view.request_memory.granted.explanation")));
-    assert!(report.limitations.contains(&t!("view.request_memory.limit.unowned")));
+    assert!(report.limitations.iter().any(|text| text.as_str() == t!("view.request_memory.limit.unowned")));
     let json = serde_json::to_string(&report).unwrap();
     assert!(!json.contains("SELECT payload"), "the explanation references one original native row");
     assert!(!json.contains("9264"));
@@ -118,14 +118,14 @@ fn missing_changed_and_unqualified_requests_remain_distinct_from_observed_curren
         row.request_association = association;
         let report = explain_read(&[&row], None).unwrap();
         assert!(report.entries[0].explanation.contains(&crate::i18n::t(message, &[])));
-        assert!(report.limitations.contains(&t!("view.request_memory.limit.unowned")));
+        assert!(report.limitations.iter().any(|text| text.as_str() == t!("view.request_memory.limit.unowned")));
         assert_eq!(row.scope, None);
     }
     let mut row = observation("observed", ExecutionGrantState::Granted);
     associated(&mut row);
     let report = explain_read(&[&row], None).unwrap();
     assert!(report.entries[0].explanation.contains(&t!("view.request_memory.request.observed_statement")));
-    assert!(!report.limitations.contains(&t!("view.request_memory.limit.unowned")));
+    assert!(!report.limitations.iter().any(|text| text.as_str() == t!("view.request_memory.limit.unowned")));
     row.statement_relationship = GrantStatementRelationship::Unresolved;
     row.request.as_mut().unwrap().statement = DefinitionPayload::Unavailable { reason: PayloadUnavailable::Restricted };
     let report = explain_read(&[&row], None).unwrap();
@@ -140,10 +140,10 @@ fn empty_partial_unavailable_and_unknown_source_do_not_claim_healthy_history() {
         assert_eq!(report.source_state, Some(state));
         assert!(report.entries.is_empty());
         assert_eq!(report.summary, t!("view.request_memory.summary.empty"));
-        assert!(report.limitations.contains(&t!("view.request_memory.limit.observation")));
+        assert!(report.limitations.iter().any(|text| text.as_str() == t!("view.request_memory.limit.observation")));
     }
     let report = explain_read(&[], None).unwrap();
-    assert!(report.limitations.contains(&t!("view.memory_participants.limit.source_unknown")));
+    assert!(report.limitations.iter().any(|text| text.as_str() == t!("view.memory_participants.limit.source_unknown")));
 }
 
 #[test]
@@ -222,7 +222,7 @@ fn verified_resources_retain_one_exact_roster_without_turning_reservations_into_
             .grant_admission
             .is_none()
     );
-    assert!(explained.limitations.contains(&t!("view.request_memory.limit.population")));
+    assert!(explained.limitations.iter().any(|text| text.as_str() == t!("view.request_memory.limit.population")));
     assert!(!serde_json::to_string(&explained).unwrap().contains("18446744073709551615"));
 }
 

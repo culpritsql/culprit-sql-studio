@@ -81,9 +81,9 @@ fn retained_diagnostics_preserve_duplicate_positions_order_and_older_utc_events_
     let report = explain(&evidence, Some(&source(&evidence, SourceState::Collected))).unwrap();
     assert_eq!(report.entries.iter().map(|entry| entry.position).collect::<Vec<_>>(), [8, 2]);
     assert_eq!(report.summary, t!("view.native_failures.summary.retained", n = 2, count = "2"));
-    assert!(report.limitations.contains(&t!("view.native_failures.limit.coverage")));
-    assert!(report.limitations.contains(&t!("view.native_failures.limit.attribution")));
-    assert!(report.limitations.contains(&t!("view.memory_failures.limit.unowned")));
+    assert!(report.limitations.iter().any(|text| text.as_str() == t!("view.native_failures.limit.coverage")));
+    assert!(report.limitations.iter().any(|text| text.as_str() == t!("view.native_failures.limit.attribution")));
+    assert!(report.limitations.iter().any(|text| text.as_str() == t!("view.memory_failures.limit.unowned")));
 }
 
 #[test]
@@ -101,8 +101,14 @@ fn partial_unavailable_empty_and_unknown_reads_keep_their_actual_qualification()
     let report = explain(&evidence, Some(&partial)).unwrap();
     assert_eq!(report.source_reason.as_deref(), partial.reason_text());
     assert_eq!(report.entries.len(), 1);
-    assert!(report.limitations.contains(&t!("view.memory_failures.limit.source_partial")));
-    assert!(explain(&evidence, None).unwrap().limitations.contains(&t!("view.memory_failures.limit.source_unknown")));
+    assert!(report.limitations.iter().any(|text| text.as_str() == t!("view.memory_failures.limit.source_partial")));
+    assert!(
+        explain(&evidence, None)
+            .unwrap()
+            .limitations
+            .iter()
+            .any(|text| text.as_str() == t!("view.memory_failures.limit.source_unknown"))
+    );
 }
 
 #[test]
@@ -169,9 +175,11 @@ fn postgres_native_conditions_select_specific_explanations_without_cancellation_
         let report = explain(&evidence, Some(&source(&evidence, SourceState::Collected))).unwrap();
         assert_eq!(report.entries[0].title, title, "{code}");
         assert!(!report.entries[0].investigation.is_empty());
-        assert!(report.limitations.contains(&t!("view.native_failures.postgres.limit.identity")));
-        assert!(report.limitations.contains(&t!("view.native_failures.postgres.limit.clock")));
-        assert!(report.limitations.contains(&t!("view.memory_failures.limit.unowned")));
+        assert!(
+            report.limitations.iter().any(|text| text.as_str() == t!("view.native_failures.postgres.limit.identity"))
+        );
+        assert!(report.limitations.iter().any(|text| text.as_str() == t!("view.native_failures.postgres.limit.clock")));
+        assert!(report.limitations.iter().any(|text| text.as_str() == t!("view.memory_failures.limit.unowned")));
     }
     let cancellation = postgres_evidence(vec![postgres_row(0, "57014")]);
     assert_eq!(
@@ -229,8 +237,8 @@ fn native_attention_and_intercepted_informational_errors_never_turn_into_timeout
     let report = explain(&evidence, Some(&source(&evidence, SourceState::Collected))).unwrap();
     assert_eq!(report.entries[0].explanation, t!("native_logs.mssql.attention.explanation"));
     assert_eq!(report.entries[1].explanation, t!("native_logs.mssql.error.explanation"));
-    assert!(report.limitations.contains(&t!("native_logs.mssql.limit.scope")));
-    assert!(report.limitations.contains(&t!("native_logs.mssql.unplaced")));
+    assert!(report.limitations.iter().any(|text| text.as_str() == t!("native_logs.mssql.limit.scope")));
+    assert!(report.limitations.iter().any(|text| text.as_str() == t!("native_logs.mssql.unplaced")));
     assert!(!serde_json::to_string(&report).unwrap().contains("message-says-timeout"));
 }
 

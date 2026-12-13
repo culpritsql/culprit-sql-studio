@@ -35,8 +35,8 @@ fn recorded_leaf_links_distinguish_the_observed_end_without_identifying_a_writer
             assert_eq!(entry.blocking, crate::PageWaitBlockingParticipation::unavailable());
             assert!(entry.recorded_request.is_none());
             assert!(report.recorded_incident.is_none());
-            assert!(report.limitations.contains(&t!("view.page_waits.limit.ownership")));
-            assert!(report.limitations.contains(&t!("view.page_waits.limit.bounds")));
+            assert!(report.limitations.iter().any(|text| text.as_str() == t!("view.page_waits.limit.ownership")));
+            assert!(report.limitations.iter().any(|text| text.as_str() == t!("view.page_waits.limit.bounds")));
             assert!(!entry.investigation.contains("ALTER "));
             assert!(!entry.investigation.contains("OPTIMIZE_FOR_SEQUENTIAL_KEY"));
             assert_eq!(row, original, "native links and waiting-request facts remain in their original row");

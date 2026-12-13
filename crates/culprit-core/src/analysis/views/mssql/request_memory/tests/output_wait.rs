@@ -60,8 +60,8 @@ fn a_positive_reservation_and_same_request_output_wait_have_one_typed_explanatio
     assert_eq!(holder_entry.grant_admission, waiter.resource);
     assert_eq!(report.admission_resources.len(), 1);
     assert_eq!(report.admission_resources[0].participants.len(), 2);
-    assert!(report.limitations.contains(&t!("view.request_memory.limit.ownership")));
-    assert!(report.limitations.contains(&t!("view.request_memory.limit.population")));
+    assert!(report.limitations.iter().any(|text| text.as_str() == t!("view.request_memory.limit.ownership")));
+    assert!(report.limitations.iter().any(|text| text.as_str() == t!("view.request_memory.limit.population")));
     assert_eq!([holder, waiter], before, "the original wait and grant facts remain intact");
     let encoded = serde_json::to_value(&report).unwrap();
     assert!(encoded.get("grade").is_none() && encoded.get("cause").is_none() && encoded.get("recovery").is_none());
@@ -82,7 +82,7 @@ fn a_lone_output_wait_or_missing_resource_preserves_its_own_fact_without_inventi
         assert_eq!(report.entries[0].qualified_request.as_ref(), holder.request.as_ref().map(|request| &request.key));
         assert_eq!(report.admission_resources.len(), usize::from(resource_known));
         assert!(report.admission_resources.iter().all(|resource| resource.participants.len() == 1));
-        assert!(report.limitations.contains(&t!("view.request_memory.limit.population")));
+        assert!(report.limitations.iter().any(|text| text.as_str() == t!("view.request_memory.limit.population")));
     }
 }
 
@@ -165,7 +165,7 @@ fn restricted_sql_and_partial_read_qualification_do_not_erase_a_known_native_res
     assert_eq!(report.entries[0].qualified_request.as_ref(), holder.request.as_ref().map(|request| &request.key));
     assert_eq!(report.entries[0].mechanism, Some(MemoryParticipantMechanism::ReservationDuringClientOutputWait));
     assert!(report.entries[0].explanation.contains(&t!("view.request_memory.request.statement_unavailable")));
-    assert!(report.limitations.contains(&t!("view.memory_participants.limit.source_partial")));
+    assert!(report.limitations.iter().any(|text| text.as_str() == t!("view.memory_participants.limit.source_partial")));
     let encoded = serde_json::to_string(&report).unwrap();
     assert!(
         !encoded.contains("SELECT payload") && !encoded.contains("9264") && !encoded.contains("private-client-canary")

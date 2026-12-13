@@ -45,9 +45,9 @@ fn expensive_explicit_statement_policy_uses_its_own_lifetime_and_keeps_cause_lim
     assert!(!report.entries[0].title.contains("OPTION"));
     assert!(report.entries[0].explanation.contains(&crate::format::duration(12_000.0)));
     assert!(report.entries[0].investigation.contains("keep the hint if"));
-    assert!(report.limitations.contains(&crate::t!("view.compilation.limit.policy")));
-    assert!(report.limitations.contains(&crate::t!("view.compilation.limit.source_partial")));
-    assert!(!report.limitations.contains(&crate::t!("view.compilation.limit.causes")));
+    assert!(report.limitations.iter().any(|text| text.as_str() == crate::t!("view.compilation.limit.policy")));
+    assert!(report.limitations.iter().any(|text| text.as_str() == crate::t!("view.compilation.limit.source_partial")));
+    assert!(!report.limitations.iter().any(|text| text.as_str() == crate::t!("view.compilation.limit.causes")));
     assert!(report.entries[0].metrics.iter().all(|metric| metric.unit != crate::Unit::Ratio));
 }
 

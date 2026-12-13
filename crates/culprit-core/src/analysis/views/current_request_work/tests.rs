@@ -134,7 +134,7 @@ fn native_event_counters_and_stage_estimates_remain_exact_without_a_percent_or_m
     assert_eq!(entry.actor, expected.actor);
     assert_eq!(entry.statement_identity, expected.statement_identity);
     assert_eq!(entry.statement, expected.statement);
-    assert!(report.limitations.contains(&t!("view.current_request_work.limit.stage")));
+    assert!(report.limitations.iter().any(|text| text.as_str() == t!("view.current_request_work.limit.stage")));
     assert!(entry.explanation.contains(&t!("view.current_request_work.stage.untimed")));
     let json = serde_json::to_value(&report).unwrap();
     for field in ["native", "percent", "spill_bytes", "spill_ms", "memory_limit", "cause", "completed_at"] {
@@ -219,7 +219,7 @@ fn missing_rows_preserve_original_native_membership_and_counts_without_a_fake_ze
     assert_eq!(report.membership, FocusedRequestMembership::Observed);
     assert_eq!(report.summary, t!("view.current_request_work.summary.read_gap"));
     assert!(report.entries.is_empty());
-    assert!(report.limitations.contains(&t!("view.current_request_work.limit.read")));
+    assert!(report.limitations.iter().any(|text| text.as_str() == t!("view.current_request_work.limit.read")));
     assert!(explain(&input, true).is_err());
     input.coverage = StateSourceCoverage::observed(input.source.clone(), 0, false);
     input.result.membership = FocusedRequestMembership::NotObserved;
@@ -247,7 +247,7 @@ fn schema_context_zero_examined_and_unavailable_sql_keep_their_limits() {
         t!("view.current_request_work.limit.rows_examined"),
         t!("view.current_request_work.limit.statement"),
     ] {
-        assert!(report.limitations.contains(&message));
+        assert!(report.limitations.iter().any(|text| text.as_str() == message));
     }
     assert!(matches!(
         report.entries[0].statement,
@@ -282,7 +282,7 @@ fn unknown_native_member_keeps_positive_partial_work_without_cross_read_authorit
     let report = explain(&input, true).unwrap();
     assert_eq!(report.entries.len(), 1);
     assert_eq!(report.source_state, SourceState::Partial);
-    assert!(report.limitations.contains(&t!("view.current_request_work.limit.current_scope")));
+    assert!(report.limitations.iter().any(|text| text.as_str() == t!("view.current_request_work.limit.current_scope")));
 }
 
 #[test]
@@ -305,7 +305,7 @@ fn zero_stage_timer_and_unavailable_work_units_do_not_become_an_untimed_or_compl
     assert!(metric(entry, "view.current_request_work.metric.stage_work_completed").is_none());
     assert!(metric(entry, "view.current_request_work.metric.stage_work_estimated").is_none());
     assert!(!entry.explanation.contains(&t!("view.current_request_work.stage.untimed")));
-    assert!(report.limitations.contains(&t!("view.current_request_work.limit.stage")));
+    assert!(report.limitations.iter().any(|text| text.as_str() == t!("view.current_request_work.limit.stage")));
 }
 
 mod postgres;

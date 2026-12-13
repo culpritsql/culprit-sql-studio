@@ -67,7 +67,7 @@ fn same_original_group_observation_explains_quota_history_without_charging_this_
     assert!(entry.explanation.contains(&t!("view.request_memory.tempdb.percent", value = "10.25")));
     assert!(entry.investigation.ends_with(&t!("view.request_memory.tempdb.investigation")));
     assert!(entry.verify.ends_with(&t!("view.request_memory.tempdb.verify")));
-    assert!(report.limitations.contains(&t!("view.request_memory.tempdb.limit")));
+    assert!(report.limitations.iter().any(|text| text.as_str() == t!("view.request_memory.tempdb.limit")));
     assert_eq!(report.source_state, Some(SourceState::Partial));
     assert_eq!(row, original);
     let json = serde_json::to_string(&report).unwrap();
@@ -170,7 +170,7 @@ fn an_unavailable_new_feature_keeps_previous_words_and_saved_group_facts_replay_
     let mut unavailable = row("one");
     unavailable.workload_group_tempdb = None;
     let unavailable_report = report(&[&unavailable]);
-    assert!(!unavailable_report.limitations.contains(&t!("view.request_memory.tempdb.limit")));
+    assert!(!unavailable_report.limitations.iter().any(|text| text.as_str() == t!("view.request_memory.tempdb.limit")));
     assert!(!unavailable_report.entries[0].investigation.contains(&t!("view.request_memory.tempdb.investigation")));
     let observed = row("two");
     let restored: ExecutionGrantObservation = serde_json::from_slice(&serde_json::to_vec(&observed).unwrap()).unwrap();

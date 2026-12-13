@@ -98,7 +98,7 @@ fn native_task_holder_is_an_exact_point_request_without_contribution_or_continuo
     assert_eq!(report.summary, t!("view.page_holders.summary.same"));
     for key in ["view.page_holders.limit.point", "view.page_holders.limit.contribution", "view.page_holders.limit.task"]
     {
-        assert!(report.limitations.contains(&crate::i18n::t(key, &[])));
+        assert!(report.limitations.iter().any(|text| text.as_str() == crate::i18n::t(key, &[])));
     }
     assert_eq!(report.entries[0].investigation, t!("view.page_holders.investigate.request"));
     assert!(!serde_json::to_string(&report).unwrap().contains("private-writer-value"));

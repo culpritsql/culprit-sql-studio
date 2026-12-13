@@ -17,7 +17,7 @@ fn unknown_scheduler_unassigned_wait_and_partial_actor_context_are_independent_q
         unverified_worker_bindings: 0,
     };
     assert!(evidence.is_valid());
-    let reasons = limitations(&evidence);
+    let reasons: Vec<_> = limitations(&evidence).iter().map(|message| message.render()).collect();
     for reason in [
         t!("view.worker_starvation.scope"),
         t!("view.worker_starvation.units"),

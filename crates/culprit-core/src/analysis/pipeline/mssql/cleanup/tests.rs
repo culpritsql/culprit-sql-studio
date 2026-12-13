@@ -268,7 +268,7 @@ fn unknown_retention_qualification_preserves_native_holders_without_claiming_a_c
     assert_eq!(explained.entries[0].reference.identity.as_ref(), Some(&original.identity));
     assert_eq!(explained.entries[0].mechanisms, [CleanupMechanism::SessionHorizon]);
     assert!(explained.boundaries.iter().all(|boundary| !boundary.complete));
-    assert!(explained.limitations.contains(&crate::t!("view.cleanup.invalid")));
+    assert!(explained.limitations.iter().any(|text| text.as_str() == crate::t!("view.cleanup.invalid")));
     assert_eq!(report.snapshot.pressure.as_ref().unwrap().native.retention, raw);
 }
 

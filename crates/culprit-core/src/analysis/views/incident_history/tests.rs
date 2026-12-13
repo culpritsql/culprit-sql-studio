@@ -89,7 +89,7 @@ fn resolved_lifecycle_keeps_unresolved_analysis_original_clocks_and_references_w
     assert!(
         last.evidence.iter().all(|evidence| evidence.availability == t!("view.incident_history.evidence.unverified"))
     );
-    assert!(last.reasons.contains(&issue_message(&DiagnosticAnalysisIssue::EvidenceUnavailable)));
+    assert!(last.reasons.contains(&issue_message(&DiagnosticAnalysisIssue::EvidenceUnavailable).into()));
     let json = serde_json::to_string(&report).unwrap();
     assert!(!json.contains("private-host"));
     assert!(!json.contains("private-db"));
@@ -102,7 +102,9 @@ fn an_imported_prefix_never_becomes_authenticated_complete_controller_state_and_
     assert_eq!(report.source_state, None);
     assert!(!report.selected_read_complete);
     assert!(!report.entries[0].predecessor_selected);
-    assert!(report.entries[0].reasons.contains(&t!("view.incident_history.limit.predecessor")));
+    assert!(
+        report.entries[0].reasons.iter().any(|text| text.as_str() == t!("view.incident_history.limit.predecessor"))
+    );
     assert!(report.limitations.contains(&t!("view.incident_history.limit.partial")));
 }
 #[test]
@@ -182,8 +184,15 @@ fn original_permission_refusal_and_missing_prior_attempt_are_preserved_without_s
     assert!(row.is_valid());
     let report = imported(&[row.clone()], true).unwrap();
     assert_eq!(report.entries[0].issue, row.episode.issue);
-    assert!(report.entries[0].reasons.contains(&t!("view.incident_history.issue", reason = "denied")));
-    assert!(report.entries[0].reasons.contains(&t!("view.incident_history.limit.prior_attempt")));
+    assert!(
+        report.entries[0]
+            .reasons
+            .iter()
+            .any(|text| text.as_str() == t!("view.incident_history.issue", reason = "denied"))
+    );
+    assert!(
+        report.entries[0].reasons.iter().any(|text| text.as_str() == t!("view.incident_history.limit.prior_attempt"))
+    );
     assert_eq!(report.entries[0].followup_recipe, None);
     assert_eq!(report.source_state, None);
 }

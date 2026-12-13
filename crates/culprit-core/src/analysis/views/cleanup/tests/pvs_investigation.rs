@@ -47,7 +47,7 @@ fn each_positive_native_skip_reason_selects_only_its_qualified_follow_up() {
         assert_eq!(entry.reference, native_reference(&row));
         assert!(entry.explanation.contains("9007199254740993"));
         assert_eq!(entry.verify, t!("view.cleanup.pvs.verify"));
-        assert!(report.limitations.contains(&t!("view.cleanup.limit.source_partial")));
+        assert!(report.limitations.iter().any(|text| text.as_str() == t!("view.cleanup.limit.source_partial")));
         for (_, _, other) in reasons().into_iter().filter(|(_, _, key)| *key != message) {
             assert!(!entry.investigation.contains(&crate::i18n::t(other, &[])));
         }

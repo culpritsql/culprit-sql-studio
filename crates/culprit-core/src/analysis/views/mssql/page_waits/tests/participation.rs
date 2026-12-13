@@ -318,7 +318,7 @@ fn changed_and_ended_focus_keeps_only_the_authenticated_original_waiter_and_reco
         assert_eq!(incident.client, original.rows[0].client);
         assert!(report.entries.is_empty());
         assert_eq!(report.summary, t!("view.page_waits.summary.empty"));
-        assert!(report.limitations.contains(&t!("view.page_waits.limit.ownership")));
+        assert!(report.limitations.iter().any(|text| text.as_str() == t!("view.page_waits.limit.ownership")));
         let encoded = serde_json::to_string(&report).unwrap();
         assert!(!encoded.contains("replacement_current_statement_canary"));
         assert!(!encoded.contains("private owner SQL"));

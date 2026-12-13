@@ -1,10 +1,11 @@
 //! One original-input scope policy serves the queue and its source-free qualification disclosure.
 use super::{
     CollectionDescription, CollectionTarget, Deserialize, DiagnosticSourceKind, ProviderIncidentSource, Serialize,
-    SharedResourceKind, SnapshotDataset, SourcePartition, TS, t,
+    SharedResourceKind, SnapshotDataset, SourcePartition, TS,
 };
 use crate::telemetry::SourceObservation;
 use culprit_clickhouse_knowledge::health::original::{owns_operational_source, qualifies_diagnostic_target};
+use culprit_model::t;
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]

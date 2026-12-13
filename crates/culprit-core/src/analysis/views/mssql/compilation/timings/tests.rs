@@ -49,7 +49,7 @@ fn phase_metrics_preserve_exact_last_native_values_and_do_not_change_advice() {
     assert_eq!(entry.investigation, before.entries[0].investigation);
     assert_eq!(entry.verify, before.entries[0].verify);
     assert_eq!(entry.explanation, before.entries[0].explanation);
-    assert!(after.limitations.contains(&t!("view.compilation.limit.stage_timings")));
+    assert!(after.limitations.iter().any(|text| text.as_str() == t!("view.compilation.limit.stage_timings")));
     for metric in &entry.metrics {
         assert!(!metric.key.contains("total_cpu") && !metric.key.contains("concurrent"));
     }

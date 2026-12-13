@@ -145,8 +145,8 @@ fn native_relationships_feed_the_existing_graph_and_maintenance_participation_wi
     assert!(graph.chains[0].headline.contains(&culprit_model::MaintenanceKind::Vacuum.label()));
     assert_eq!(value.maintenance.as_ref().unwrap().entries[0].direction, MaintenanceDirection::BlockingSession);
     assert_eq!(value.source_state, SourceState::Partial);
-    assert!(value.limitations.contains(&t!("view.blocking.limit.session")));
-    assert!(value.limitations.contains(&t!("view.blocking.limit.point")));
+    assert!(value.limitations.iter().any(|text| text.as_str() == t!("view.blocking.limit.session")));
+    assert!(value.limitations.iter().any(|text| text.as_str() == t!("view.blocking.limit.point")));
 }
 
 #[test]
@@ -160,7 +160,7 @@ fn native_prepared_zero_and_generation_unknown_owners_never_become_sessions_or_f
         .push(ActivityWaitOwner::Transaction { native_id: "0".into(), owner: TransactionWaitOwner::Prepared });
     let value = report(&source, &rows, true);
     assert_eq!(value.relationships.len(), 2);
-    assert!(value.limitations.contains(&t!("view.blocking.limit.prepared")));
+    assert!(value.limitations.iter().any(|text| text.as_str() == t!("view.blocking.limit.prepared")));
     let prepared = value
         .blocking
         .as_ref()
@@ -196,7 +196,7 @@ fn a_current_qualified_graph_keeps_the_unqualified_original_and_missing_archive_
     let value = report(&source, &rows, true);
     assert_eq!(value.binding, FocusedRequestBinding::UnverifiedOriginalScope);
     assert!(value.blocking.is_some(), "current native relationships remain useful on their own");
-    assert!(value.limitations.contains(&t!("view.blocking.limit.original_scope")));
+    assert!(value.limitations.iter().any(|text| text.as_str() == t!("view.blocking.limit.original_scope")));
     let missing = report(&source, &[], false);
     assert_eq!(missing.native_rows, 2);
     assert_eq!(missing.observed_rows, 0);
@@ -219,7 +219,7 @@ fn final_request_changes_and_limits_preserve_the_original_point_without_claiming
     assert_eq!(value.request_end, BlockingRequestState::Missing);
     assert_eq!(value.relationships.len(), 1);
     assert_eq!(value.source_state, SourceState::Partial);
-    assert!(value.limitations.contains(&t!("view.blocking.limit.request_end")));
+    assert!(value.limitations.iter().any(|text| text.as_str() == t!("view.blocking.limit.request_end")));
     assert!(
         value
             .limitations
@@ -265,7 +265,7 @@ fn a_reported_same_session_owner_stays_a_positive_relationship_with_an_explicit_
     assert_eq!(value.relationships.len(), 1);
     assert!(value.relationships[0].reports_waiter_session_id());
     assert!(value.blocking.is_none());
-    assert!(value.limitations.contains(&t!("view.blocking.limit.self_session")));
+    assert!(value.limitations.iter().any(|text| text.as_str() == t!("view.blocking.limit.self_session")));
     assert_eq!(value.summary, t!("view.blocking.summary.observed", n = 1, count = "1"));
     assert_eq!(value.source_state, SourceState::Partial);
 }

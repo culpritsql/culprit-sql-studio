@@ -70,8 +70,8 @@ fn raw_shared_counts_remain_exact_independent_gate_context_without_a_memory_tota
     assert!(report.waiters.is_empty());
     assert_eq!(report.gateways[0].observation_key, raw.observations[0].key);
     assert!(report.gateways[0].explanation.contains(&format::digits("9007199254740993".into())));
-    assert!(report.limitations.contains(&t!("view.compiler_admission.limit.context")));
-    assert!(report.limitations.contains(&t!("view.compiler_admission.limit.ownership")));
+    assert!(report.limitations.iter().any(|text| text.as_str() == t!("view.compiler_admission.limit.context")));
+    assert!(report.limitations.iter().any(|text| text.as_str() == t!("view.compiler_admission.limit.ownership")));
     let json = serde_json::to_value(&report).unwrap();
     for absent in ["memory_total", "workload", "fix_sql", "snapshot", "observations"] {
         assert!(json.get(absent).is_none());

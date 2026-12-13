@@ -114,14 +114,14 @@ fn measured_zero_missing_and_positive_partial_counters_never_invent_a_healthy_or
             .unwrap();
     assert_eq!(partial.entries[0].activity, TaskAllocationActivity::Unknown);
     assert_eq!(partial.source_state, Some(SourceState::Partial));
-    assert!(partial.limitations.contains(&t!("view.task_space.limit.incomplete_counters")));
+    assert!(partial.limitations.iter().any(|text| text.as_str() == t!("view.task_space.limit.incomplete_counters")));
 
     row.user_allocated_pages = Some("1".into());
     let positive =
         explain(&[&row], Some(&source(SourceState::Partial)), crate::analysis::test_access(&crate::engine_ids::MSSQL))
             .unwrap();
     assert_eq!(positive.entries[0].activity, TaskAllocationActivity::UserObjects);
-    assert!(positive.limitations.contains(&t!("view.task_space.limit.incomplete_counters")));
+    assert!(positive.limitations.iter().any(|text| text.as_str() == t!("view.task_space.limit.incomplete_counters")));
     row.user_allocated_pages = None;
     row.user_deallocated_pages = None;
     row.internal_allocated_pages = None;

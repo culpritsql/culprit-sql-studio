@@ -87,7 +87,7 @@ fn a_rebuild_reservation_is_original_same_resource_context_without_a_cause_or_al
     }
     assert_eq!(waiter.grant_admission, rebuild.grant_admission);
     assert_eq!(report.admission_resources[0].participants.len(), 2);
-    assert!(report.limitations.contains(&t!("view.request_memory.limit.ownership")));
+    assert!(report.limitations.iter().any(|text| text.as_str() == t!("view.request_memory.limit.ownership")));
     assert_eq!(rows, original);
     let json = serde_json::to_string(&report).unwrap();
     for absent in [REBUILD, "SELECT payload", "9264", "causal_share", "severity", "fix_sql"] {
@@ -107,7 +107,7 @@ fn a_rebuild_waiting_for_memory_is_affected_and_never_supplies_a_reserved_peer()
         assert!(!entry.explanation.contains(&t!("view.request_memory.maintenance.same_resource")));
     }
     assert_eq!(report.entries[0].mechanism, None);
-    assert!(report.limitations.contains(&t!("view.request_memory.limit.ownership")));
+    assert!(report.limitations.iter().any(|text| text.as_str() == t!("view.request_memory.limit.ownership")));
 }
 
 #[test]
@@ -148,9 +148,14 @@ fn partial_visibility_retains_observed_roles_without_claiming_a_complete_populat
         let report = report(&rows, state);
         assert!(entry(&report, &rows[0]).explanation.contains(&t!("view.request_memory.maintenance.same_resource")));
         assert_eq!(report.source_state, Some(state));
-        assert!(report.limitations.contains(&t!("view.request_memory.limit.population")));
+        assert!(report.limitations.iter().any(|text| text.as_str() == t!("view.request_memory.limit.population")));
         if state == SourceState::Partial {
-            assert!(report.limitations.contains(&t!("view.memory_participants.limit.source_partial")));
+            assert!(
+                report
+                    .limitations
+                    .iter()
+                    .any(|text| text.as_str() == t!("view.memory_participants.limit.source_partial"))
+            );
         }
     }
 }

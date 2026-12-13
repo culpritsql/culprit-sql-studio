@@ -44,7 +44,7 @@ fn exact_tracked_bytes_and_session_peaks_remain_distinct_without_query_ownership
     assert!(entry.explanation.contains("18446744073709551615"));
     assert!(entry.explanation.contains(&t!("view.session_memory.metric.controlled_current", n = "0")));
     assert!(entry.explanation.contains(&t!("view.session_memory.context.observed")));
-    assert!(report.limitations.contains(&t!("view.session_memory.limit.context")));
+    assert!(report.limitations.iter().any(|text| text.as_str() == t!("view.session_memory.limit.context")));
     assert!(!serde_json::to_string(&report).unwrap().contains("context-only-"));
     assert!(!entry.investigation.is_empty() && !entry.verify.is_empty());
 }
@@ -59,7 +59,7 @@ fn disabled_tracking_and_missing_measurements_do_not_become_zero_allocations() {
     row.controlled_high_water_bytes = None;
     let report = explain(&[&row], Some(&coverage(SourceState::Partial))).unwrap();
     assert_eq!(report.entries[0].title, t!("view.session_memory.disabled.title"));
-    assert!(report.limitations.contains(&t!("view.session_memory.limit.disabled")));
+    assert!(report.limitations.iter().any(|text| text.as_str() == t!("view.session_memory.limit.disabled")));
     assert!(!report.entries[0].explanation.contains(&t!("view.session_memory.metric.current", n = "0")));
     row.current_bytes = Some("0".into());
     assert!(explain(&[&row], None).is_err(), "disabled tracking cannot carry a measured zero");
@@ -77,7 +77,7 @@ fn a_historical_high_water_and_absent_current_event_never_become_current_use_or_
     let report = explain(&[&row], None).unwrap();
     assert_eq!(report.entries[0].title, t!("view.session_memory.tracked.title", bytes = "0"));
     assert!(report.entries[0].explanation.contains(&t!("view.session_memory.context.unavailable")));
-    assert!(report.limitations.contains(&t!("view.session_memory.limit.high_water")));
+    assert!(report.limitations.iter().any(|text| text.as_str() == t!("view.session_memory.limit.high_water")));
     assert!(!report.entries[0].title.contains("18446744073709551615"));
 }
 
@@ -93,7 +93,7 @@ fn empty_unavailable_and_partial_sources_preserve_qualification_and_native_ident
     let second = observation("second");
     assert_eq!(explain(&[&first, &second], None).unwrap(), explain(&[&second, &first], None).unwrap());
     let report = explain(&[&first], None).unwrap();
-    assert!(report.limitations.contains(&t!("view.memory_participants.limit.source_unknown")));
+    assert!(report.limitations.iter().any(|text| text.as_str() == t!("view.memory_participants.limit.source_unknown")));
 }
 
 #[test]

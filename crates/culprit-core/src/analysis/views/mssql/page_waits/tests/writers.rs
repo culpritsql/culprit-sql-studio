@@ -225,7 +225,7 @@ fn target_writing_plan_is_actionable_context_without_latch_owner_or_cost_attribu
         t!("view.page_writers.limit.ownership"),
         t!("view.page_writers.limit.execution"),
     ] {
-        assert!(report.limitations.contains(&limitation));
+        assert!(report.limitations.iter().any(|text| text.as_str() == limitation));
     }
     let public = serde_json::to_string(&report).unwrap();
     assert!(public.contains("INSERT INTO"), "the guarded query pattern is visible");
@@ -252,7 +252,7 @@ fn archived_missing_row_retains_question_and_partial_coverage_without_a_native_z
     assert_eq!(report.original_page, focus.page);
     assert_eq!(report.original_target, focus.target);
     assert_eq!(report.summary, t!("view.page_writers.summary.unavailable"));
-    assert!(report.limitations.contains(&t!("view.page_writers.limit.read")));
+    assert!(report.limitations.iter().any(|text| text.as_str() == t!("view.page_writers.limit.read")));
 }
 
 #[test]
@@ -381,7 +381,7 @@ fn distinct_write_patterns_and_an_unrelated_reader_keep_their_own_qualified_quer
     assert!(report.entries[2].accesses.is_empty());
     assert_eq!(report.entries[2].explanation, t!("view.page_writers.relation.read_only"));
     assert_eq!(report.entries[2].investigation, t!("view.page_writers.investigate.other"));
-    assert!(report.limitations.contains(&t!("view.page_writers.limit.ownership")));
+    assert!(report.limitations.iter().any(|text| text.as_str() == t!("view.page_writers.limit.ownership")));
     let public = serde_json::to_string(&report).unwrap();
     for value in ["private-second-write", "9264", "2718", "ShowPlanXML"] {
         assert!(!public.contains(value), "{value}");
@@ -451,7 +451,7 @@ fn missing_requests_and_native_sql_unavailability_remain_distinct_for_partial_ca
         .unwrap();
         assert_eq!(report.entries[0].sql, Some(DefinitionPayload::Unavailable { reason }));
         assert!(report.entries[0].client.is_some());
-        assert!(report.limitations.contains(&t!("view.page_writers.limit.partial")));
+        assert!(report.limitations.iter().any(|text| text.as_str() == t!("view.page_writers.limit.partial")));
         row.candidates[0].request_state = PageWaitRequestState::Missing;
         row.candidates[0].request = None;
         let missing = explain_writers(

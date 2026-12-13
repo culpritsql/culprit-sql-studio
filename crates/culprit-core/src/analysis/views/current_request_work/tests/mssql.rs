@@ -66,8 +66,10 @@ fn exact_request_counters_and_negative_time_do_not_become_cached_work_or_health(
         row.metrics.iter().find(|m| m.is("view.current_request_work.mssql.metric.reads")).unwrap().text.as_deref(),
         Some(format::digits("9007199254740993".into()).as_str())
     );
-    assert!(report.limitations.contains(&t!("view.current_request_work.mssql.limit.parallel")));
-    assert!(report.limitations.contains(&t!("view.current_request_work.mssql.limit.plan")));
+    assert!(
+        report.limitations.iter().any(|text| text.as_str() == t!("view.current_request_work.mssql.limit.parallel"))
+    );
+    assert!(report.limitations.iter().any(|text| text.as_str() == t!("view.current_request_work.mssql.limit.plan")));
 }
 
 #[test]
@@ -80,5 +82,7 @@ fn not_observed_is_explicit_partial_visibility_without_ended_or_recovered_claim(
     assert_eq!(report.source_state, SourceState::Partial);
     assert_eq!(report.summary, t!("view.current_request_work.mssql.not_observed"));
     assert!(report.entries.is_empty());
-    assert!(report.limitations.contains(&t!("view.current_request_work.mssql.limit.visibility")));
+    assert!(
+        report.limitations.iter().any(|text| text.as_str() == t!("view.current_request_work.mssql.limit.visibility"))
+    );
 }

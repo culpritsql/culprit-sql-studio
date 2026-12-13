@@ -57,7 +57,7 @@ fn separate_native_memory_and_io_counters_keep_exact_totals_without_an_elapsed_s
         .unwrap();
         let expected = crate::i18n::t(message, &[("waits", waits.into()), ("milliseconds", milliseconds.into())]);
         assert!(report.entries[0].explanation.contains(&expected));
-        assert!(report.limitations.contains(&t!("view.page_waits.limit.index_counters")));
+        assert!(report.limitations.iter().any(|text| text.as_str() == t!("view.page_waits.limit.index_counters")));
         assert_eq!(row.request.wait.as_ref().unwrap().elapsed_ms.as_deref(), Some("1"));
         assert!(!report.entries[0].explanation.contains('%'));
         assert_eq!(report.entries[0].request_key, row.request.key);

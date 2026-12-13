@@ -56,7 +56,7 @@ fn report(rows: &[ExecutionGrantObservation], state: SourceState) -> MemoryParti
 }
 
 fn has_demand(report: &MemoryParticipantsReport) -> bool {
-    report.limitations.contains(&t!("view.request_memory.demand.limit"))
+    report.limitations.iter().any(|text| text.as_str() == t!("view.request_memory.demand.limit"))
 }
 
 #[test]
@@ -106,10 +106,15 @@ fn several_smaller_captured_reservations_remain_a_lower_bound_on_the_native_popu
             largest = "4096"
         )));
         assert!(report.entries[0].investigation.starts_with(&t!("view.request_memory.demand.several_investigation")));
-        assert!(report.limitations.contains(&t!("view.request_memory.limit.population")));
+        assert!(report.limitations.iter().any(|text| text.as_str() == t!("view.request_memory.limit.population")));
         assert_eq!(report.source_state, Some(state));
         if state == SourceState::Partial {
-            assert!(report.limitations.contains(&t!("view.memory_participants.limit.source_partial")));
+            assert!(
+                report
+                    .limitations
+                    .iter()
+                    .any(|text| text.as_str() == t!("view.memory_participants.limit.source_partial"))
+            );
         }
     }
 }

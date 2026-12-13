@@ -27,7 +27,7 @@ fn original_current_request_keeps_its_check_interval_separate_from_task_counters
     assert_eq!(context.client, row.request.as_ref().unwrap().client);
     assert_eq!(report.entries[0].activity, TaskAllocationActivity::InternalObjects);
     assert_eq!(report.entries[0].investigation, t!("view.task_space.investigate.internal"));
-    assert!(report.limitations.contains(&t!("view.task_space.limit.source_partial")));
+    assert!(report.limitations.iter().any(|text| text.as_str() == t!("view.task_space.limit.source_partial")));
     assert_eq!(row, original);
 }
 

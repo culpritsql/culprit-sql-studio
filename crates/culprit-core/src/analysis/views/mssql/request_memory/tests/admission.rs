@@ -96,7 +96,7 @@ fn native_bounds_are_compared_as_exact_integers_beyond_binary64_and_without_capa
         required = "9007199254740993",
         requested = "9007199254740994"
     )));
-    assert!(report.limitations.contains(&t!("view.request_memory.limit.population")));
+    assert!(report.limitations.iter().any(|text| text.as_str() == t!("view.request_memory.limit.population")));
     row.resource_observation.as_mut().unwrap().available_kibibytes = Some("9007199254740993".into());
     let report = explain_resource_read(&[&row], None).unwrap();
     assert!(report.entries[0].explanation.contains(&t!(
@@ -159,7 +159,7 @@ fn partial_or_unknown_populations_keep_a_positive_resource_condition_and_withhol
         let report = explain_resource_read(&[&row], source.as_ref()).unwrap();
         assert!(report.entries[0].explanation.contains(&t!("view.request_memory.resource.limit")));
         assert_eq!(report.entries[0].qualified_request.as_ref(), row.request.as_ref().map(|request| &request.key));
-        assert!(report.limitations.contains(&t!("view.request_memory.limit.population")));
+        assert!(report.limitations.iter().any(|text| text.as_str() == t!("view.request_memory.limit.population")));
         let encoded = serde_json::to_string(&report).unwrap();
         assert!(!encoded.contains("SELECT payload") && !encoded.contains("9264"));
     }
@@ -270,6 +270,6 @@ fn tenant_node_scope_and_zero_identifiers_do_not_upgrade_a_shared_resource_obser
     .unwrap();
     assert!(report.entries[0].qualified_request.is_some(), "original request context is preserved");
     assert!(!report.entries[0].explanation.contains(&t!("view.request_memory.resource.limit")));
-    assert!(report.limitations.contains(&t!("view.request_memory.resource.unqualified")));
+    assert!(report.limitations.iter().any(|text| text.as_str() == t!("view.request_memory.resource.unqualified")));
     assert!(row.resource_observation.is_some(), "raw values cannot acquire stronger ownership");
 }
