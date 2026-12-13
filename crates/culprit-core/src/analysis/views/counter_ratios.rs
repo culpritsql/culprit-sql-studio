@@ -6,8 +6,8 @@ use culprit_model::{
 };
 use culprit_mssql_portable::reports::performance::{CounterRatioEntry, CounterRatioReport};
 
-pub(crate) const REPORT_TITLE: culprit_model::i18n::CatalogKey<'static> =
-    culprit_model::catalog_key!("view.counter_ratios.title");
+pub(crate) const REPORT_TITLE: culprit_check_kit::sections::SectionTitle =
+    culprit_check_kit::sections::SectionTitle::new(culprit_model::catalog_key!("view.counter_ratios.title"));
 
 pub const MAX_COUNTER_RATIO_ENTRIES: usize = 16;
 
@@ -68,7 +68,7 @@ pub(super) fn explain_borrowed(
         declared_ratios: observed as u32,
         presented_ratios: entries.len() as u32,
         entries_limited: limited,
-        title: culprit_model::i18n::ReportText::title(REPORT_TITLE),
+        title: REPORT_TITLE.display(),
         summary: if !read_complete
             || source.is_some_and(|source| matches!(source.state, SourceState::Partial | SourceState::Unavailable))
         {

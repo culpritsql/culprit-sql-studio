@@ -9,8 +9,8 @@ use culprit_model::{
 pub use culprit_mssql_portable::reports::catalog::{TableTemporalEntry, TableTemporalField, TableTemporalReport};
 use culprit_protocol::CollectionStop;
 
-pub const REPORT_TITLE: culprit_model::i18n::CatalogKey<'static> =
-    culprit_model::catalog_key!("view.table_temporal.title");
+pub const REPORT_TITLE: culprit_check_kit::sections::SectionTitle =
+    culprit_check_kit::sections::SectionTitle::new(culprit_model::catalog_key!("view.table_temporal.title"));
 
 pub fn entry(
     schema: &str,
@@ -96,7 +96,7 @@ pub fn report(
         limitations.push(t!("view.table_temporal.limit.read"));
     }
     TableTemporalReport {
-        title: culprit_model::i18n::ReportText::title(REPORT_TITLE),
+        title: REPORT_TITLE.display(),
         summary: t!("view.table_temporal.summary", count = entries.len()),
         source_state: source.map(|source| source.state),
         source_reason: source.and_then(SourceOutcome::report_reason),

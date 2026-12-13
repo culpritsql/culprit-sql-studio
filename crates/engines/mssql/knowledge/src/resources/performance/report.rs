@@ -20,8 +20,8 @@ use super::{
     resource_governor_candidate, resource_governor_counter_set, resource_governor_requested_rows,
 };
 
-pub const REPORT_TITLE: culprit_model::i18n::CatalogKey<'static> =
-    culprit_model::catalog_key!("view.performance_counters.title");
+pub const REPORT_TITLE: culprit_check_kit::sections::SectionTitle =
+    culprit_check_kit::sections::SectionTitle::new(culprit_model::catalog_key!("view.performance_counters.title"));
 
 pub const MAX_PERFORMANCE_COUNTER_ENTRIES: usize = 256;
 
@@ -128,7 +128,7 @@ pub fn unavailable_presentation(
         entries_limited: false,
         fields_withheld: false,
         missing_fields: Vec::new(),
-        title: culprit_model::i18n::ReportText::title(REPORT_TITLE),
+        title: REPORT_TITLE.display(),
         summary: reason.render(),
         limitations: match population {
             PerformanceCounterPopulation::SelectedDatabase => vec![
@@ -251,7 +251,7 @@ pub fn render_samples(
         entries_limited: limited,
         fields_withheld: withheld,
         missing_fields,
-        title: culprit_model::i18n::ReportText::title(REPORT_TITLE),
+        title: REPORT_TITLE.display(),
         summary: if unavailable {
             t!("view.performance_counters.summary.unavailable")
         } else if withheld {

@@ -9,8 +9,8 @@ pub use culprit_mssql_portable::reports::managed_instance::{
     ManagedInstanceResourceField, ManagedInstanceResourceInterval, ManagedInstanceResourceReport,
 };
 
-pub const REPORT_TITLE: culprit_model::i18n::CatalogKey<'static> =
-    culprit_model::catalog_key!("view.mi_resources.title");
+pub const REPORT_TITLE: culprit_check_kit::sections::SectionTitle =
+    culprit_check_kit::sections::SectionTitle::new(culprit_model::catalog_key!("view.mi_resources.title"));
 
 pub fn explain(
     history: &MssqlManagedInstanceResourceHistory,
@@ -66,7 +66,7 @@ pub fn explain(
 
 pub fn unavailable(reason: &Message) -> ManagedInstanceResourceReport {
     ManagedInstanceResourceReport {
-        title: culprit_model::i18n::ReportText::title(REPORT_TITLE),
+        title: REPORT_TITLE.display(),
         summary: reason.render(),
         source_state: SourceState::Unavailable,
         native_source: None,

@@ -2,8 +2,8 @@
 //! independent source outcomes. Never look them up in the current snapshot.
 use super::{NativeDetail, SharedDetail};
 use crate::{source_id, telemetry};
-use culprit_check_kit::sections::SectionCoverage;
-use culprit_model::i18n::{CatalogKey, ReportText};
+use culprit_check_kit::sections::{SectionCoverage, SectionTitle};
+use culprit_model::i18n::ReportText;
 use culprit_model::{
     EngineRefusal, LocalizedText, Result, SectionHeader, SectionProvenance, SourceId, SourceOutcome, SourceState,
 };
@@ -19,15 +19,14 @@ impl DetailCoverage {
         Self { title: title.into(), sources: SectionCoverage::default(), observed_rows: None }
     }
 
-    fn titled(title: &ReportText, declared: CatalogKey<'static>, saved: Option<&SectionHeader>) -> Result<Self> {
-        let title =
-            title.checked_title(declared, saved.map(|header| &header.title)).ok_or(EngineRefusal::InvalidSource)?;
+    fn titled(title: &ReportText, declared: SectionTitle, saved: Option<&SectionHeader>) -> Result<Self> {
+        let title = declared.checked(title, saved.map(|header| &header.title)).ok_or(EngineRefusal::InvalidSource)?;
         Ok(Self::new(title.clone()))
     }
 
     fn from_reports<T>(
         reports: &[T],
-        declared: CatalogKey<'static>,
+        declared: SectionTitle,
         saved: Option<&SectionHeader>,
         title: impl Fn(&T) -> &ReportText,
     ) -> Result<Self> {
@@ -38,7 +37,7 @@ impl DetailCoverage {
         let coverage = Self::titled(title(first), declared, saved)?;
         // One recorded heading covers the whole group. Replayed bodies carry display strings.
         for report in rest {
-            title(report).checked_title(declared, Some(&coverage.title)).ok_or(EngineRefusal::InvalidSource)?;
+            declared.checked(title(report), Some(&coverage.title)).ok_or(EngineRefusal::InvalidSource)?;
         }
         Ok(coverage)
     }

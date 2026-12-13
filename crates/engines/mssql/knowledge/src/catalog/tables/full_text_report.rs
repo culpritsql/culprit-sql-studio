@@ -6,8 +6,8 @@ use culprit_protocol::CollectionStop;
 
 pub use culprit_mssql_portable::reports::catalog::{TableFullTextEntry, TableFullTextReport};
 
-pub const REPORT_TITLE: culprit_model::i18n::CatalogKey<'static> =
-    culprit_model::catalog_key!("view.table_full_text.title");
+pub const REPORT_TITLE: culprit_check_kit::sections::SectionTitle =
+    culprit_check_kit::sections::SectionTitle::new(culprit_model::catalog_key!("view.table_full_text.title"));
 
 pub fn entry(
     schema: &str,
@@ -77,7 +77,7 @@ pub fn report(
         limitations.push(t!("view.table_full_text.limit.read"));
     }
     TableFullTextReport {
-        title: culprit_model::i18n::ReportText::title(REPORT_TITLE),
+        title: REPORT_TITLE.display(),
         summary: t!("view.table_full_text.summary", count = format::digits(entries.len().to_string())),
         source_state: source.map(|source| source.state),
         source_reason: source.and_then(|source| {

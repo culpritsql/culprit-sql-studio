@@ -30,12 +30,12 @@ pub const CONTINUOUS_AGGREGATES: Source = Source {
     reads: catalog_key!("provider.postgres.source.continuous_aggregates"),
     delivers: &[],
 };
-const AGGREGATE_TITLE: culprit_model::i18n::CatalogKey<'static> =
-    catalog_key!("view.jobs.continuous_aggregates.report_title");
+const AGGREGATE_TITLE: culprit_check_kit::sections::SectionTitle =
+    culprit_check_kit::sections::SectionTitle::new(catalog_key!("view.jobs.continuous_aggregates.report_title"));
 pub static JOBS_SECTION: culprit_check_kit::sections::JobsDecl = culprit_check_kit::sections::JobsDecl::new(
     culprit_postgres_portable::ID,
     &[JOBS.name, JOB_RUNS.name, CONTINUOUS_AGGREGATES.name],
-    catalog_key!("view.jobs.title"),
+    culprit_check_kit::sections::SectionTitle::new(catalog_key!("view.jobs.title")),
     &[
         "view.jobs.metric.schedule_interval",
         "view.jobs.metric.max_runtime",

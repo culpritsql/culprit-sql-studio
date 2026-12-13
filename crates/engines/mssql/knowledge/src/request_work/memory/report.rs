@@ -21,8 +21,8 @@ use culprit_model::reports::memory_participants::{
     MemoryParticipantsReport,
 };
 
-pub const REPORT_TITLE: culprit_model::i18n::CatalogKey<'static> =
-    culprit_model::catalog_key!("view.request_memory.title");
+pub const REPORT_TITLE: culprit_check_kit::sections::SectionTitle =
+    culprit_check_kit::sections::SectionTitle::new(culprit_model::catalog_key!("view.request_memory.title"));
 
 pub fn render_participants<Request: RequestObservation>(
     context: &NativeReadContext,
@@ -43,7 +43,7 @@ pub fn render_participants<Request: RequestObservation>(
     MemoryParticipantsReport {
         source_state: source.map(|source| source.state),
         source_reason: source.and_then(SourceOutcome::report_reason),
-        title: ReportText::title(REPORT_TITLE),
+        title: REPORT_TITLE.display(),
         summary: crate::request_work::participant_summary(observations.len(), waiting),
         limitations,
         entries: cases.into_iter().map(|participant| render(participant, &resources, &is_index_rebuild)).collect(),
