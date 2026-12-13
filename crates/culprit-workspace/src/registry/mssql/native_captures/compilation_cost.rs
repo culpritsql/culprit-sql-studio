@@ -1,5 +1,6 @@
 //! Exercise the real collector writer and native qualification decisions on controlled scripted read work.
 
+use culprit_core::telemetry::NativeDataset;
 use culprit_mssql::resources::session_read::{MssqlSessionReadInterval, NativeReadSettlement, NativeReadWorkIssue};
 
 use culprit_mssql_portable::capture::MssqlDataset;
@@ -27,7 +28,9 @@ async fn capture_measurement(fixture: CompilationCostFixture) -> CollectionManif
 async fn capture_source(fixture: CompilationCostFixture, budget: CollectionBudget) -> CollectionManifest {
     let request = CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::QueryCompilation)),
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Native(NativeDataset::Mssql(
+            MssqlDataset::QueryCompilation,
+        ))),
         budget,
     };
     let (binding, focus) = LogicalBinding::admit(&request, LogicalRead::QueryCompilation, bind_reader_work).unwrap();

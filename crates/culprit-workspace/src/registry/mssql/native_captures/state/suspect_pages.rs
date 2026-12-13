@@ -1,5 +1,6 @@
 //! Seal and reopen an actual native suspect-page history point after exact controlled seeding.
 
+use culprit_core::telemetry::NativeDataset;
 use culprit_mssql_portable::capture::MssqlDataset;
 
 use super::OwnedCaptures;
@@ -55,7 +56,9 @@ fn capture<'a>(
 ) -> LocalBoxFuture<'a, Result<Box<Captured>>> {
     Box::pin(async move {
         Box::pin(originals.capture(
-            CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::SuspectPages)),
+            CollectionSelection::plain_snapshot(SnapshotDataset::Native(NativeDataset::Mssql(
+                MssqlDataset::SuspectPages,
+            ))),
             cancellation,
         ))
         .await

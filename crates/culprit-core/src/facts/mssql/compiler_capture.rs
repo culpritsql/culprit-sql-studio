@@ -1,5 +1,6 @@
 //! Attach the admitted focus and its receipt to the native compiler read.
 
+use crate::telemetry::NativeDataset;
 use culprit_mssql_portable::capture::MssqlDataset;
 
 use super::{MssqlFact, bind_activity_point, bind_compiler_gateway};
@@ -33,7 +34,7 @@ pub fn compiler_lookup(focus: &ActivityRequestFocus) -> Result<CompilerLookup> {
 pub fn compiler_request(request: &CollectionRequest) -> Result<CompilerLookup> {
     request.validate()?;
     let CollectionSelection::Snapshot {
-        dataset: SnapshotDataset::Mssql(MssqlDataset::CompilerAdmission),
+        dataset: SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CompilerAdmission)),
         source: None,
         focus: Some(SnapshotSelectionFocus::Request(focus)),
         target: None,
@@ -98,7 +99,7 @@ fn bind_compiler_capture_read(read: CompilerRead, request: &CollectionRequest) -
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::engine_snapshot(
             StateSnapshotDescription {
-                dataset: SnapshotDataset::Mssql(MssqlDataset::CompilerAdmission),
+                dataset: SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CompilerAdmission)),
                 observed_from: context.observed_from,
                 observed_until: context.observed_until,
                 records: count,

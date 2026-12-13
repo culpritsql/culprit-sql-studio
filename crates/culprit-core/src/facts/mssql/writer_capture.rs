@@ -1,5 +1,6 @@
 //! Keep the sealed candidate roster and canonical size checks with the host's writer question.
 
+use crate::telemetry::NativeDataset;
 use culprit_mssql_portable::capture::MssqlDataset;
 
 use super::{MssqlFact, bind_activity_point, page_wait_lookup};
@@ -39,7 +40,7 @@ pub fn writer_lookup(focus: &PageWaitWriterFocus) -> Result<WriterLookup> {
 
 fn writer_selection(request: &CollectionRequest) -> Result<&PageWaitWriterFocus> {
     let CollectionSelection::Snapshot {
-        dataset: SnapshotDataset::Mssql(MssqlDataset::PageWaitWriters),
+        dataset: SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::PageWaitWriters)),
         source: None,
         focus: None,
         target: Some(target),
@@ -100,7 +101,7 @@ fn bind_writer_read(read: WriterRead, request: &CollectionRequest) -> Result<Fro
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::engine_snapshot(
             StateSnapshotDescription {
-                dataset: SnapshotDataset::Mssql(MssqlDataset::PageWaitWriters),
+                dataset: SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::PageWaitWriters)),
                 observed_from: context.observed_from,
                 observed_until: context.observed_until,
                 records: 1,

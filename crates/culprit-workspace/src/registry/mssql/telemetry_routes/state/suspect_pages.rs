@@ -1,6 +1,7 @@
 use super::super::*;
 use super::fixtures::*;
 use culprit_core::SnapshotAcquisition;
+use culprit_core::telemetry::NativeDataset;
 use culprit_model::snapshot_options::SnapshotOptions;
 use culprit_model::{
     CaptureIdentity, CaptureRevision, coverage::SourceState, error::ErrorCode, error_detail::CollectionStop,
@@ -14,7 +15,9 @@ use culprit_protocol::{CollectionBudget, CollectionSubject, DiagnosticEvidenceRe
 fn request() -> CollectionRequest {
     CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::SuspectPages)),
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Native(NativeDataset::Mssql(
+            MssqlDataset::SuspectPages,
+        ))),
         budget: CollectionBudget::default(),
     }
 }

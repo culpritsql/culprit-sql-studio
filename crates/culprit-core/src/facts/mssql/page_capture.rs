@@ -1,5 +1,6 @@
 //! Bind the observed request while preserving the original native page and task evidence.
 use super::bind_activity_point;
+use crate::telemetry::NativeDataset;
 use crate::telemetry::{PageWaitObservation, PageWaitSnapshot};
 use culprit_mssql::request_work::page_waits::{NativePageWait, NativePageWaitSnapshot};
 
@@ -62,7 +63,7 @@ pub fn page_population_request(
     use culprit_mssql_portable::capture::MssqlDataset;
     request.validate()?;
     let CollectionSelection::Snapshot {
-        dataset: SnapshotDataset::Mssql(MssqlDataset::PageWaitTargets),
+        dataset: SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::PageWaitTargets)),
         source: None,
         focus,
         target,
@@ -132,7 +133,7 @@ fn bind_page_population(
             Some(activity.clone())
         }
         CollectionSelection::Snapshot {
-            dataset: SnapshotDataset::Mssql(MssqlDataset::PageWaitTargets),
+            dataset: SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::PageWaitTargets)),
             source: None,
             target: None,
             ..
@@ -164,7 +165,7 @@ fn bind_page_read(
     let mut coverage = StateSourceCoverage::observed(source.into(), count, false);
     coverage.stopped = stopped;
     let header = StateSnapshotDescription {
-        dataset: SnapshotDataset::Mssql(MssqlDataset::PageWaitTargets),
+        dataset: SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::PageWaitTargets)),
         observed_from: snapshot.observed_from,
         observed_until: snapshot.observed_until,
         records: count,

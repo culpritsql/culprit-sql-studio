@@ -1,5 +1,6 @@
 //! Native header and record custody through the domain-parameterized file writer.
 use culprit_admission::durable_fs;
+use culprit_core::telemetry::NativeDataset;
 use culprit_core::telemetry::{BuiltinCaptureFiles, DiagnosticInvestigationLineage, ObservationReferences};
 use culprit_model::{Result, t};
 use culprit_workspace::collector::capture::{CaptureAdmission, test_capture_admission};
@@ -55,7 +56,9 @@ fn a_valid_header_cannot_fall_back_to_a_builtin_outside_the_supplied_roster() {
     let (source, _) = crate::common::runtime_distributions::runtime_distribution_evidence_cases().remove(2);
     let request = CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Mysql(MysqlDataset::RuntimeDistributions)),
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Native(NativeDataset::Mysql(
+            MysqlDataset::RuntimeDistributions,
+        ))),
         budget: CollectionBudget::default(),
     };
     source.matches_request(&request).unwrap();
@@ -84,7 +87,9 @@ fn empty_capture_headers_cannot_publish_a_foreign_dataset() {
     database.engine = engine_ids::POSTGRES;
     let request = CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Mysql(MysqlDataset::RuntimeDistributions)),
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Native(NativeDataset::Mysql(
+            MysqlDataset::RuntimeDistributions,
+        ))),
         budget: CollectionBudget::default(),
     };
     let root = tempfile::tempdir().unwrap();
@@ -121,7 +126,9 @@ fn foreign_rows_are_refused_during_append_and_record_reopen() {
     assert_eq!(foreign.stream(), rows[0].stream());
     let request = CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Mysql(MysqlDataset::RuntimeDistributions)),
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Native(NativeDataset::Mysql(
+            MysqlDataset::RuntimeDistributions,
+        ))),
         budget: CollectionBudget::default(),
     };
     let root = tempfile::tempdir().unwrap();

@@ -1,4 +1,5 @@
 use super::*;
+use culprit_core::telemetry::NativeDataset;
 use culprit_core::telemetry::SnapshotDataset;
 use culprit_mssql_portable::capture::MssqlDataset;
 #[test]
@@ -6,7 +7,8 @@ fn collection_discovery_and_selection_follow_the_registered_recipe() {
     let registration = culprit_workspace::registry::registration(culprit_portable_roster::engine_ids::MSSQL).unwrap();
     let recipes = registration.telemetry_recipes();
     let choices = SnapshotNames::from_recipes(recipes).unwrap();
-    let expected = CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::SuspectPages));
+    let expected =
+        CollectionSelection::plain_snapshot(SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::SuspectPages)));
     for name in ["suspect-pages", "mssql.suspect-pages"] {
         assert!(names(recipes).unwrap().contains(name));
         assert_eq!(choices.resolve(name).unwrap(), expected);

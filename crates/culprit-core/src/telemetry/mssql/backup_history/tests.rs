@@ -2,6 +2,7 @@ use super::{
     CollectionDescription, Result, SnapshotDataset, SourceContinuity, SourceObservation, StateSnapshotDescription,
     StateSourceCoverage, backup_history_context,
 };
+use crate::telemetry::NativeDataset;
 use crate::telemetry::{CollectionRequest, CollectionSelection, ExportedRecord, TelemetryRecord};
 use culprit_model::plan::digest;
 use culprit_model::{CaptureIdentity, NativeIdentity};
@@ -82,7 +83,7 @@ pub(crate) fn source(point: &MssqlBackupHistoryObservation) -> CollectionDescrip
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::engine_snapshot(
             StateSnapshotDescription {
-                dataset: SnapshotDataset::Mssql(MssqlDataset::BackupHistory),
+                dataset: SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::BackupHistory)),
                 observed_from: point.context.observed_from.clone(),
                 observed_until: point.context.observed_until.clone(),
                 records: 1,
@@ -335,7 +336,9 @@ fn specialized_backup_header_matches_only_its_declared_snapshot_request_and_orig
     let original = source(&point);
     let request = CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::BackupHistory)),
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Native(NativeDataset::Mssql(
+            MssqlDataset::BackupHistory,
+        ))),
         budget: CollectionBudget { max_snapshot_rows: 1, ..Default::default() },
     };
     assert!(original.matches_request(&request).is_ok());

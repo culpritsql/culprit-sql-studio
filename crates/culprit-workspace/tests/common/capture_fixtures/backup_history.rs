@@ -4,6 +4,7 @@ use super::{
     backup_history_context,
 };
 use crate::capture_fixtures::assert_operational_capture;
+use culprit_core::telemetry::NativeDataset;
 use culprit_model::{DatabaseIdentity, ErrorCode};
 use culprit_model::{
     coverage::StateSourceCoverage,
@@ -209,7 +210,7 @@ pub fn backup_history_evidence(case: BackupHistoryCase) -> (CollectionDescriptio
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::engine_snapshot(
             StateSnapshotDescription {
-                dataset: SnapshotDataset::Mssql(MssqlDataset::BackupHistory),
+                dataset: SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::BackupHistory)),
                 observed_from: context.observed_from,
                 observed_until: context.observed_until,
                 records: records.len() as u32,

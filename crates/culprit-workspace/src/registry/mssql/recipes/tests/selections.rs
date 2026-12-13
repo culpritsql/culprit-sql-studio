@@ -1,5 +1,6 @@
 //! Exercise the installed routes with the same original evidence used by the report and recovery fixtures.
 
+use culprit_core::telemetry::NativeDataset;
 use culprit_mssql::{
     request_work::page_waits::capture::ActivityRequestSelector, resources::pool::settings::MSSQL_POOL_SETTINGS_SOURCE,
 };
@@ -63,7 +64,7 @@ fn session_wait_selection(fixture: InvestigationFixture, dataset: MssqlDataset) 
     focus.parent = DiagnosticEvidenceRef::from_export(&source, &digest(b"installed SQL sessions"), &row, 0).unwrap();
     let TelemetryRecord::Activity(original) = &row.record else { panic!("selected native session") };
     assert!(focus.matches_parent(&source, original, &focus.parent));
-    CollectionSelection::focused_request_snapshot(SnapshotDataset::Mssql(dataset), focus)
+    CollectionSelection::focused_request_snapshot(SnapshotDataset::Native(NativeDataset::Mssql(dataset)), focus)
 }
 fn sql_scope(source: &CollectionDescription) -> &MssqlFact {
     let Some(EngineFact::Mssql(scope)) = source.observation.engine_scope() else { panic!("SQL Server fixture scope") };
@@ -133,9 +134,9 @@ pub(super) fn selection(selector: RecipeSelector) -> CollectionSelection {
             CollectionSelection::DeadlockHistory { from, until }
         }
         RecipeSelector::Collection(TelemetryCollection::Activity) => CollectionSelection::plain_activity(),
-        RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Mssql(
+        RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Native(NativeDataset::Mssql(
             MssqlDataset::CurrentExecutionProfile,
-        ))) => {
+        )))) => {
             let fixture = current_execution_profile_fixture(ExecutionProfileCase::Observed);
             let execution = SourceReadExecutionScope::from_context(
                 fixture.focus.question,

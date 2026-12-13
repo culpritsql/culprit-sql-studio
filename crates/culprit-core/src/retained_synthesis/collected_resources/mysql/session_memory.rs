@@ -1,6 +1,7 @@
 //! Tracked session allocation evidence belongs to its shared instance, never a current event's database label.
 use super::super::{CapturedState, EvidenceCapture, Result, SnapshotDataset, admit_selected, invalid};
 use crate::collected_resource_analysis::CollectedMemoryParticipantsAnalysis;
+use crate::telemetry::NativeDataset;
 use culprit_model::identity::SharedResourceKind;
 use culprit_model::locate_error;
 use culprit_mysql_knowledge::capture_dataset::MysqlCaptureDataset as MysqlDataset;
@@ -20,7 +21,8 @@ fn session_memory_impl(
     capture: &EvidenceCapture,
     roster: Option<&culprit_model::Roster>,
 ) -> Result<CollectedMemoryParticipantsAnalysis> {
-    let input = CapturedState::new(capture, SnapshotDataset::Mysql(MysqlDataset::SessionMemory))?;
+    let input =
+        CapturedState::new(capture, SnapshotDataset::Native(NativeDataset::Mysql(MysqlDataset::SessionMemory)))?;
     input.shared(&[SharedResourceKind::Instance])?;
     let bounds = input.bounds()?;
     let observations = input

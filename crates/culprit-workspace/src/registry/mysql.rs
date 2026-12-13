@@ -269,6 +269,7 @@ fn bind_live(owner: ResolvedEngine, reply: LiveReply) -> LiveState {
 #[cfg(test)]
 mod tests {
     use super::{LiveLockWait, LiveReply, ReadObservation, ReaderObserver, SourceShutdown, bind_live};
+    use culprit_core::telemetry::NativeDataset;
     use culprit_core::{
         ProviderReadCoverage, ProviderReadDisposition, ProviderReadKind, ProviderReadObservation,
         ProviderReaderDisposition, ProviderSetupAccounting,
@@ -458,13 +459,13 @@ mod tests {
                 vec![InstanceRead::NativeFailures, InstanceRead::SessionMemory, InstanceRead::GroupReplication],
                 vec![
                     SnapshotDataset::NativeFailures,
-                    SnapshotDataset::Mysql(MysqlDataset::SessionMemory),
-                    SnapshotDataset::Mysql(MysqlDataset::GroupReplication),
+                    SnapshotDataset::Native(NativeDataset::Mysql(MysqlDataset::SessionMemory)),
+                    SnapshotDataset::Native(NativeDataset::Mysql(MysqlDataset::GroupReplication)),
                 ],
             ),
             (
                 vec![InstanceRead::Galera, InstanceRead::ThreadPool],
-                vec![SnapshotDataset::Mysql(MysqlDataset::Galera), SnapshotDataset::Operational],
+                vec![SnapshotDataset::Native(NativeDataset::Mysql(MysqlDataset::Galera)), SnapshotDataset::Operational],
             ),
         ] {
             let at = "2026-11-13T10:00:00.123456Z";

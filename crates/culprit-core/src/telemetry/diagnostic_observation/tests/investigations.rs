@@ -5,6 +5,7 @@ use super::{
     PageWaitRelation, PageWaitRequestState, PayloadUnavailable, SnapshotDataset, SourceContinuity, SourceObservation,
     SourcePartition, StateSnapshotDescription, StateSourceCoverage, TelemetryRecord, actor, digest, frame, observe,
 };
+use crate::telemetry::NativeDataset;
 use crate::telemetry::{ActivityWaitFocus, ActivityWaitFocusResult};
 use crate::telemetry::{
     BuiltinRecipeSafety, CollectionManifest, CollectionRequest, CollectionSelection, DiagnosticInvestigationIntent,
@@ -454,7 +455,7 @@ fn result_source(result: ActivityWaitFocusResult) -> CollectionDescription {
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::engine_snapshot(
             StateSnapshotDescription {
-                dataset: SnapshotDataset::Mssql(MssqlDataset::PageWaitTargets),
+                dataset: SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::PageWaitTargets)),
                 observed_from: result.observed_from.clone(),
                 observed_until: result.observed_until.clone(),
                 records: 0,
@@ -484,7 +485,7 @@ fn owner_manifest(scenario: &Scenario) -> CollectionManifest {
         request: CollectionRequest {
             subject: CollectionSubject::Database,
             selection: CollectionSelection::focused_wait_snapshot(
-                SnapshotDataset::Mssql(MssqlDataset::PageWaitTargets),
+                SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::PageWaitTargets)),
                 Box::new(intent.focus.page_wait().unwrap().clone()),
             ),
             budget: intent.budget.clone(),

@@ -1,5 +1,6 @@
 //! Composed writer binding and focused counter-role admission tests over `MssqlBinding`.
 
+use culprit_core::telemetry::NativeDataset;
 use culprit_mssql::request_work::page_waits::{PageWaitRelation, PageWaitRequestState, writers::PageWriterRelation};
 
 use culprit_mssql_portable::capture::MssqlDataset;
@@ -66,7 +67,7 @@ async fn focused_counter_role_requires_the_exact_qualified_result_without_fillin
     let request = CollectionRequest {
         subject: CollectionSubject::Database,
         selection: CollectionSelection::focused_wait_snapshot(
-            SnapshotDataset::Mssql(MssqlDataset::PageWaitTargets),
+            SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::PageWaitTargets)),
             Box::new(writer.waiter.clone()),
         ),
         budget: CollectionBudget::default(),

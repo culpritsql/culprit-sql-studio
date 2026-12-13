@@ -1,3 +1,4 @@
+use crate::telemetry::NativeDataset;
 use crate::{
     WindowSchemaCatalog,
     facts::{EngineFact, MssqlFact},
@@ -16,7 +17,7 @@ impl CollectionDescription {
         let observation = match &self.observation {
             SourceObservation::QueryHistory(history) => PrimaryObservation::History(history),
             SourceObservation::Snapshot { snapshot, header, scope } => {
-                let SnapshotDataset::Mssql(dataset) = snapshot.dataset else { return None };
+                let SnapshotDataset::Native(NativeDataset::Mssql(dataset)) = snapshot.dataset else { return None };
                 let cache_focus = match (header, scope) {
                     (None, Some(EngineFact::Mssql(MssqlFact::CacheEntryMemoryScope { focus }))) => Some(focus.as_ref()),
                     _ => None,

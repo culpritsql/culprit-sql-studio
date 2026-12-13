@@ -1,5 +1,6 @@
 use super::*;
 use crate::capture_fixtures::investigations::investigation_fixture;
+use culprit_core::telemetry::NativeDataset;
 use culprit_model::{error_detail::CollectionStop, plan::DefinitionPayload};
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_portable_roster::engine_ids;
@@ -58,7 +59,7 @@ fn request(question: &DiagnosticInvestigationIntent) -> CollectionRequest {
     let value = CollectionRequest {
         subject: CollectionSubject::Database,
         selection: CollectionSelection::focused_wait_snapshot(
-            SnapshotDataset::Mssql(MssqlDataset::PageWaitTargets),
+            SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::PageWaitTargets)),
             Box::new(question.focus.page_wait().unwrap().clone()),
         ),
         budget: question.budget.clone(),

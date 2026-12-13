@@ -4,6 +4,7 @@ use super::*;
 use crate::collector::outbox::CompletedSnapshot;
 use crate::reports::mssql::CompilationReport;
 use culprit_core::analysis::compilation::CompilationEvidence;
+use culprit_core::telemetry::NativeDataset;
 use culprit_model::{error::Result, error_detail::DeliveryProblem};
 use culprit_mssql_portable::capture::MssqlDataset;
 
@@ -31,7 +32,7 @@ pub fn completed_compilation(
 ) -> Result<CompletedCompilationAnalysis> {
     let source = original.source();
     let native = source.observation.snapshot().ok_or_else(|| DeliveryProblem::UnsupportedSchema.error())?;
-    if native.dataset != SnapshotDataset::Mssql(MssqlDataset::QueryCompilation) {
+    if native.dataset != SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::QueryCompilation)) {
         return Err(DeliveryProblem::UnsupportedSchema.error());
     }
     if !source.partition_is_consistent() || !source.observation.covers_request() {

@@ -1,4 +1,5 @@
 //! Core binds completed CPU samples to the collected snapshot and its original stream.
+use crate::telemetry::NativeDataset;
 use crate::telemetry::{CollectionDescription, SnapshotDataset};
 use culprit_mssql::resources::{
     processor::{Topology, cpu_profile_point_fits},
@@ -9,7 +10,7 @@ pub fn cpu_profile_header_is_valid(source: &CollectionDescription) -> bool {
     let Some(snapshot) = source.observation.snapshot() else { return false };
     let read = ProcessorRead::ProcessCpu;
     source.source == read.source()
-        && snapshot.dataset == SnapshotDataset::Mssql(read.dataset())
+        && snapshot.dataset == SnapshotDataset::Native(NativeDataset::Mssql(read.dataset()))
         && snapshot.is_valid()
         && read.accepts_population(&source.target, &source.partition, &snapshot.sources)
 }

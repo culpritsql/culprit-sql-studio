@@ -3,6 +3,7 @@ use super::{
     TelemetryRecord,
 };
 use crate::capture_fixtures::{activity_sample, fixture};
+use culprit_core::telemetry::NativeDataset;
 use culprit_model::{
     coverage::StateSourceCoverage,
     identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
@@ -63,7 +64,7 @@ pub fn memory_failure_evidence() -> (CollectionDescription, Vec<TelemetryRecord>
     });
     manifest.source.source = source.into();
     manifest.source.observation = SourceObservation::plain_snapshot(StateSnapshotDescription {
-        dataset: SnapshotDataset::Mssql(MssqlDataset::MemoryFailures),
+        dataset: SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::MemoryFailures)),
         observed_from: "2020-01-01T12:00:00Z".into(),
         observed_until: "2020-01-01T12:00:01Z".into(),
         records: 2,
@@ -176,7 +177,7 @@ pub fn request_memory_evidence(
         epoch: Some("fixture-native-process-epoch".into()),
     };
     manifest.source.observation = SourceObservation::plain_snapshot(StateSnapshotDescription {
-        dataset: SnapshotDataset::Mssql(MssqlDataset::CurrentRequestMemory),
+        dataset: SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CurrentRequestMemory)),
         observed_from: "2020-01-01T12:00:00Z".into(),
         observed_until: "2020-01-01T12:00:01Z".into(),
         records: 1,

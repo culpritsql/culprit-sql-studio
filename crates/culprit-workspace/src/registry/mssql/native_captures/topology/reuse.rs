@@ -1,5 +1,6 @@
 //! An owned index rebuild withdraws the native mapping while the original quiet capture stays replayable.
 
+use culprit_core::telemetry::NativeDataset;
 use culprit_mssql_portable::capture::MssqlDataset;
 
 use super::*;
@@ -54,7 +55,7 @@ async fn prove(fixture: &mut PageFixture<'_>) -> Result<()> {
         let original_target = serde_json::to_value(&target).unwrap();
         let mut captures = OwnedCaptures::new(fixture.provider()?)?;
         let quiet = captures.capture(
-            CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::PageWaitTargets)),
+            CollectionSelection::plain_snapshot(SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::PageWaitTargets))),
             &CollectionCancellation::default(),
         ).await?;
         let report = quiet_report(&quiet)?;

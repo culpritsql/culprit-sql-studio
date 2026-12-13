@@ -5,6 +5,7 @@ use super::{
     SourceState, TelemetryStream, diagnostic_baseline_can_resolve, digest,
 };
 use crate::telemetry::ActivityWaitFocusResult;
+use crate::telemetry::NativeDataset;
 use crate::telemetry::{ActivityWait, FocusSourceState, SnapshotDataset, StateSnapshotDescription};
 use culprit_model::{CaptureIdentity, CaptureRevision, NativeActivityIdentity, SourceContinuity, StateSourceCoverage};
 use culprit_mssql::request_work::page_waits::{PageWaitRelation, PageWaitRequestState};
@@ -351,7 +352,7 @@ fn only_matched_exact_focused_missing_can_resolve_a_participant_without_complete
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::engine_snapshot(
             StateSnapshotDescription {
-                dataset: SnapshotDataset::Mssql(MssqlDataset::PageWaitTargets),
+                dataset: SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::PageWaitTargets)),
                 observed_from: result.observed_from.clone(),
                 observed_until: result.observed_until.clone(),
                 records: 0,

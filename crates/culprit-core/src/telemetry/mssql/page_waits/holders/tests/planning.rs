@@ -1,4 +1,5 @@
 use super::{WaitResourceKind, fixture};
+use crate::telemetry::NativeDataset;
 use crate::telemetry::{
     ActivityFrameEvidence, ActivityObservation, ActivitySessionContext, DiagnosticFocus, DiagnosticFocusPlan,
     ExportedRecord, SourceObservation, StateSnapshotDescription, TelemetryRecord, plan_page_task_holder_focus,
@@ -59,7 +60,7 @@ impl Scenario {
             continuity: SourceContinuity::Unverified,
             observation: SourceObservation::engine_snapshot(
                 StateSnapshotDescription {
-                    dataset: SnapshotDataset::Mssql(MssqlDataset::PageWaitTargets),
+                    dataset: SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::PageWaitTargets)),
                     observed_from: page.observed_from.clone(),
                     observed_until: page.observed_until.clone(),
                     records: 1,

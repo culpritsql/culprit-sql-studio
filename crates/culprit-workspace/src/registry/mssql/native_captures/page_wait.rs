@@ -1,5 +1,6 @@
 //! Compare the original page-wait incident with a later read after its native actors settle.
 
+use culprit_core::telemetry::NativeDataset;
 use culprit_mssql::request_work::page_waits::{PageWaitRelation, PageWaitRequestState};
 
 use culprit_mssql_portable::capture::MssqlDataset;
@@ -74,7 +75,7 @@ async fn prove(fixture: &mut PageFixture<'_>) -> Result<()> {
     let detail = captures
         .capture(
             CollectionSelection::focused_wait_snapshot(
-                SnapshotDataset::Mssql(MssqlDataset::PageWaitTargets),
+                SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::PageWaitTargets)),
                 focus.clone(),
             ),
             &cancellation,

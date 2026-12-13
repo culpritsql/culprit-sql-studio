@@ -1,6 +1,7 @@
 //! Completed native statement work retains the exact cache identity and optional spill-page distribution.
 use super::{CollectionDescription, SnapshotDataset, SourceObservation, StateSnapshotDescription, TelemetryRecord};
 use crate::capture_fixtures::fixture;
+use culprit_core::telemetry::NativeDataset;
 use culprit_model::{coverage::StateSourceCoverage, time::SourceContinuity, workload::StatementOrigin};
 use culprit_mssql::plan_cache::runtime::{
     CachedCounterDistribution, CachedRuntimeMetric, CachedStatementContext, CachedStatementRuntime,
@@ -59,7 +60,7 @@ pub fn cached_runtime_evidence_cases() -> Vec<(CollectionDescription, Vec<Teleme
                 source: "statement-runtime-cache".into(),
                 continuity: SourceContinuity::Unverified,
                 observation: SourceObservation::plain_snapshot(StateSnapshotDescription {
-                    dataset: SnapshotDataset::Mssql(MssqlDataset::CachedRuntime),
+                    dataset: SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CachedRuntime)),
                     observed_from: "2020-01-01T12:00:00Z".into(),
                     observed_until: "2020-01-01T12:00:01Z".into(),
                     records: 1,

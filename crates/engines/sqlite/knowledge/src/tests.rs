@@ -60,7 +60,7 @@ fn scan_and_retained_inventories_preserve_provider_names_and_refusals() {
         snapshot(DatasetFields::StatementCounters),
         snapshot(DatasetFields::Replication),
         snapshot(DatasetFields::Jobs),
-        snapshot(DatasetFields::Native(FileDataset::QueryLog)),
+        snapshot(DatasetFields::declared(FileDataset::QueryLog)),
         SelectionFields::ResourceHistory {
             from: UtcInstant::parse(AT).unwrap(),
             until: UtcInstant::parse("2026-03-01T10:00:01Z").unwrap(),

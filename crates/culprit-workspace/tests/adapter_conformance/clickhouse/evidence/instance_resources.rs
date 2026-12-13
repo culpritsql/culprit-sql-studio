@@ -1,5 +1,6 @@
 use super::*;
 use crate::capture_fixtures::instance_resources::InstanceResourceCase;
+use culprit_core::telemetry::NativeDataset;
 use culprit_mssql::resources::{processor::MssqlProcessCpuPoint, schedulers::MssqlSchedulerPoint};
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::TelemetryStream;
@@ -293,7 +294,7 @@ async fn boxed_cpu_profiles_preserve_all_three_original_families_exact_pool_coun
             assert!(capture.is_read_complete());
             assert_eq!(
                 capture.source().observation.snapshot().unwrap().dataset,
-                SnapshotDataset::Mssql(MssqlDataset::ProcessCpu)
+                SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::ProcessCpu))
             );
             assert_eq!(capture.source().observation.snapshot().unwrap().sources.len(), 3);
             assert_eq!(fixture.recovery.object_reads.load(Ordering::SeqCst), opened);

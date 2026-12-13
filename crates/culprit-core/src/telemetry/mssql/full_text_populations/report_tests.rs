@@ -2,6 +2,7 @@ use super::{
     CollectionDescription, FullTextPopulationReport, NativeReadContext, SnapshotDataset, SourceContinuity,
     SourceObservation, StateSnapshotDescription, full_text_populations_from_original,
 };
+use crate::telemetry::NativeDataset;
 use crate::telemetry::TelemetryRecord;
 use culprit_model::t;
 use culprit_model::{
@@ -121,7 +122,7 @@ pub fn full_text_population_evidence(case: FullTextPopulationCase) -> (Collectio
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::Snapshot {
             snapshot: StateSnapshotDescription {
-                dataset: SnapshotDataset::Mssql(MssqlDataset::FullTextPopulations),
+                dataset: SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::FullTextPopulations)),
                 observed_from: context.observed_from,
                 observed_until: context.observed_until,
                 records: rows.len() as u32,

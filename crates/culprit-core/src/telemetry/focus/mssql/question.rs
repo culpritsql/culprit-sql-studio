@@ -1,3 +1,4 @@
+use crate::telemetry::NativeDataset;
 #[cfg(test)]
 export_bindings!(MssqlDiagnosticFocus,);
 
@@ -94,17 +95,17 @@ impl MssqlDiagnosticFocus {
     pub(in crate::telemetry::focus) fn activity_selection(&self) -> CollectionSelection {
         match self {
             Self::PageWait { focus } => CollectionSelection::focused_wait_snapshot(
-                SnapshotDataset::Mssql(MssqlDataset::PageWaitTargets),
+                SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::PageWaitTargets)),
                 focus.clone(),
             ),
             Self::PageWaitWriters { focus } => focus.selection(),
             Self::PageTaskHolders { focus } => focus.selection(),
             Self::RequestMemory { focus } => CollectionSelection::focused_request_snapshot(
-                SnapshotDataset::Mssql(MssqlDataset::CurrentRequestMemory),
+                SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CurrentRequestMemory)),
                 focus.clone(),
             ),
             Self::CompilationAdmission { focus } => CollectionSelection::focused_request_snapshot(
-                SnapshotDataset::Mssql(MssqlDataset::CompilerAdmission),
+                SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CompilerAdmission)),
                 focus.clone(),
             ),
             Self::PageWaitTasks { focus, original_context, original_requests } => {
@@ -184,12 +185,12 @@ impl MssqlDiagnosticFocus {
     pub(crate) fn shared_selection(&self, partition: &SourcePartition) -> Option<CollectionSelection> {
         Some(match self {
             Self::PageWait { focus } => CollectionSelection::shared_wait_snapshot(
-                SnapshotDataset::Mssql(MssqlDataset::PageWaitTargets),
+                SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::PageWaitTargets)),
                 focus.clone(),
                 partition.clone(),
             ),
             Self::CompilationAdmission { focus } => CollectionSelection::shared_request_snapshot(
-                SnapshotDataset::Mssql(MssqlDataset::CompilerAdmission),
+                SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CompilerAdmission)),
                 focus.clone(),
                 partition.clone(),
             ),

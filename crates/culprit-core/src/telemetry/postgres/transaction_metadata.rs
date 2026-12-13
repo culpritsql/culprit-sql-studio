@@ -1,4 +1,5 @@
 //! Original native transaction metadata keeps cache state, shared counters and retention sources independent.
+use crate::telemetry::NativeDataset;
 use crate::telemetry::{
     ActivityObservation, CollectionDescription, SessionNativeContext, SnapshotCaptureHeader, SnapshotDataset,
     SourceObservation, SourceReadQuestion,
@@ -49,7 +50,7 @@ pub fn transaction_metadata_fits_source(point: &PostgresTransactionMetadata, sou
     let execution = &header.execution;
     source.observation.source_read_question()
         == Some(SourceReadQuestion::Postgres(PostgresQuestion::TransactionMetadata))
-        && snapshot.dataset == SnapshotDataset::Postgres(PostgresDataset::TransactionMetadata)
+        && snapshot.dataset == SnapshotDataset::Native(NativeDataset::Postgres(PostgresDataset::TransactionMetadata))
         && execution.target == source.target
         && source.partition == SourcePartition::Target
         && point.matches_execution(execution)

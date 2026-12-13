@@ -4,6 +4,7 @@ use super::{
     StateSnapshotDescription, TelemetryRecord,
 };
 use crate::capture_fixtures::{Recovery, activity::activity_evidence_cases, activity_sample, fixture};
+use culprit_core::telemetry::NativeDataset;
 use culprit_model::wait_resources::{ObservedWaitResource, WaitResourceKind};
 use culprit_model::{
     coverage::StateSourceCoverage,
@@ -106,7 +107,7 @@ pub fn page_wait_evidence_cases() -> Vec<(CollectionDescription, Vec<TelemetryRe
             let mut source = manifest.source.clone();
             source.observation = SourceObservation::engine_snapshot(
                 StateSnapshotDescription {
-                    dataset: SnapshotDataset::Mssql(MssqlDataset::PageWaitTargets),
+                    dataset: SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::PageWaitTargets)),
                     observed_from: "2020-01-01T12:00:00Z".into(),
                     observed_until: "2020-01-01T12:00:01Z".into(),
                     records: records.len() as u32,
@@ -185,7 +186,7 @@ pub fn shared_page_wait_evidence_cases() -> Vec<(CollectionDescription, Vec<Tele
     source.source = culprit_core::source_id::PAGE_WAIT_TARGETS.into();
     source.observation = SourceObservation::engine_snapshot(
         StateSnapshotDescription {
-            dataset: SnapshotDataset::Mssql(MssqlDataset::PageWaitTargets),
+            dataset: SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::PageWaitTargets)),
             observed_from: "2020-01-01T12:00:00Z".into(),
             observed_until: "2020-01-01T12:00:01Z".into(),
             records: 1,

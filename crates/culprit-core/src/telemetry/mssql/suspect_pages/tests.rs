@@ -2,6 +2,7 @@ use super::{
     CollectionDescription, CollectionDescriptionFields, READ, SnapshotDataset, SuspectPageSample, SuspectPagesRead,
     SuspectPagesScope, retained_suspect_pages, suspect_page_observation, suspect_page_sample,
 };
+use crate::telemetry::NativeDataset;
 use crate::telemetry::{ExportedRecord, SourceObservation, StateSnapshotDescription, TelemetryRecord};
 use culprit_model::plan::digest;
 use culprit_model::{CaptureIdentity, NativeIdentity, SharedResourceIdentity, SourceContinuity, StateSourceCoverage};
@@ -44,7 +45,7 @@ fn fixture_source() -> CollectionDescription {
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::engine_snapshot(
             StateSnapshotDescription {
-                dataset: SnapshotDataset::Mssql(MssqlDataset::SuspectPages),
+                dataset: SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::SuspectPages)),
                 observed_from: "2020-01-01T00:00:00Z".into(),
                 observed_until: "2020-01-01T00:00:01Z".into(),
                 records: 1,

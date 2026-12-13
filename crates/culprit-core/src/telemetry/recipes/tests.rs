@@ -2,6 +2,7 @@ use super::{
     CollectionBudget, CollectionRequest, CollectionSubject, FocusedRecipeKind, MAX_TELEMETRY_RECIPES, RecipeAdmission,
     RecipeDescriptor, RecipeSelector, RecipeSubject, SharedResourceKind, TelemetryCollection, recipe_catalog_is_valid,
 };
+use crate::telemetry::NativeDataset;
 use crate::telemetry::{CollectionSelection, SnapshotDataset};
 use culprit_model::{NativeIdentity, SharedResourceIdentity};
 use culprit_mssql_portable::capture::MssqlDataset;
@@ -29,7 +30,9 @@ fn registration_describes_actual_selection_scope_and_unqualified_cost_independen
     };
     assert!(descriptor.is_valid());
     assert!(descriptor.accepts(&request));
-    request.selection = CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::PageWaitTargets));
+    request.selection = CollectionSelection::plain_snapshot(SnapshotDataset::Native(NativeDataset::Mssql(
+        MssqlDataset::PageWaitTargets,
+    )));
     assert!(!descriptor.accepts(&request));
     assert_eq!(descriptor.admission, RecipeAdmission::Unqualified);
     request.selection = CollectionSelection::plain_activity();

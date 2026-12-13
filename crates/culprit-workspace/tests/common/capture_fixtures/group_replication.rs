@@ -4,6 +4,7 @@ use super::{
     TelemetryRecord, group_replication_context,
 };
 pub use crate::fixture_admission::cases::GroupReplicationCase;
+use culprit_core::telemetry::NativeDataset;
 use culprit_model::{
     CaptureIdentity,
     coverage::StateSourceCoverage,
@@ -137,7 +138,7 @@ pub fn group_replication_evidence(case: GroupReplicationCase) -> (CollectionDesc
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::engine_snapshot(
             StateSnapshotDescription {
-                dataset: SnapshotDataset::Mysql(MysqlDataset::GroupReplication),
+                dataset: SnapshotDataset::Native(NativeDataset::Mysql(MysqlDataset::GroupReplication)),
                 observed_from: "2020-01-01T00:00:00Z".into(),
                 observed_until: "2020-01-01T00:00:01Z".into(),
                 records: records.len() as u32,

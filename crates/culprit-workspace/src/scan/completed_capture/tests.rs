@@ -1,5 +1,6 @@
 use super::*;
 use crate::collector::outbox::Outbox;
+use culprit_core::telemetry::NativeDataset;
 use culprit_core::telemetry::*;
 use culprit_model::error::ErrorDetail;
 use culprit_model::{
@@ -37,7 +38,9 @@ fn input<'a>(
             culprit_core::LocalCaptureAnalysisKind::Mssql(
                 culprit_core::local_capture_analysis::MssqlCaptureAnalysis::InstanceResources,
             ),
-            culprit_core::telemetry::SnapshotDataset::Mssql(culprit_mssql_portable::capture::MssqlDataset::ProcessCpu),
+            culprit_core::telemetry::SnapshotDataset::Native(NativeDataset::Mssql(
+                culprit_mssql_portable::capture::MssqlDataset::ProcessCpu,
+            )),
         ),
         budget: CompletedCaptureBudget::default(),
     }
@@ -172,12 +175,14 @@ fn replay_scope_and_scan_attachment_require_independent_authority() {
     use culprit_core::local_capture_analysis::MssqlCaptureAnalysis;
     let analysis = LocalCaptureAnalysisKind::Mssql(MssqlCaptureAnalysis::InstanceResources);
     assert!(CompletedCaptureAnalysis::new(analysis).plan().is_err());
-    for dataset in
-        [SnapshotDataset::Settings, SnapshotDataset::Operational, SnapshotDataset::Mssql(MssqlDataset::NumaNodes)]
-    {
+    for dataset in [
+        SnapshotDataset::Settings,
+        SnapshotDataset::Operational,
+        SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::NumaNodes)),
+    ] {
         assert!(CompletedCaptureAnalysis::from_dataset(analysis, dataset).plan().is_err());
     }
-    let cpu = SnapshotDataset::Mssql(MssqlDataset::ProcessCpu);
+    let cpu = SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::ProcessCpu));
     assert!(
         matches!(CompletedCaptureAnalysis::from_dataset(analysis,cpu).plan(),Ok(Attachment::Snapshot{dataset,..}) if dataset == cpu)
     );

@@ -1,6 +1,6 @@
 use super::{
     BTreeMap, CapturedOperationalRead, CleanupHolder, MeasurementScope, OpenTransaction, OriginalProjection,
-    PlanCacheUse, Pressure, Result, RetainedAccess, SnapshotDataset, StorageRead, TelemetryRecord, TransactionActivity,
+    PlanCacheUse, Pressure, Result, RetainedAccess, StorageRead, TelemetryRecord, TransactionActivity,
     WaitCounterSnapshot, WaitStat, invalid, record_posture_collected, set_source_state, source_id,
 };
 use crate::SnapshotDraft as Snapshot;
@@ -120,17 +120,14 @@ fn populate_wait_counters(
     Ok(())
 }
 
-impl SnapshotDataset {
-    pub(super) fn retained_projector(self) -> Option<Projection> {
-        match self {
-            Self::Mssql(MssqlDataset::PlanCacheSummary) => Some(populate_plan_cache),
-            Self::Mssql(MssqlDataset::WaitCounters) => Some(populate_wait_counters),
-            Self::Mssql(MssqlDataset::BackupHistory) => Some(populate_backup_history),
-            _ => None,
-        }
+pub(super) fn retained_projector(dataset: MssqlDataset) -> Option<Projection> {
+    match dataset {
+        MssqlDataset::PlanCacheSummary => Some(populate_plan_cache),
+        MssqlDataset::WaitCounters => Some(populate_wait_counters),
+        MssqlDataset::BackupHistory => Some(populate_backup_history),
+        _ => None,
     }
 }
-
 impl StorageRead {
     pub(super) fn install_retained_storage(self, snapshot: &mut Snapshot) {
         snapshot.set_spaces(self.projected_spaces());

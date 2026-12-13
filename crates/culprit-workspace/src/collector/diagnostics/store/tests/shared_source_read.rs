@@ -4,6 +4,7 @@ use super::*;
 use crate::capture_fixtures::investigations::investigation_fixture;
 use crate::capture_fixtures::worker_starvation::worker_starvation_basis;
 use crate::capture_fixtures::worker_starvation::worker_starvation_result;
+use culprit_core::telemetry::NativeDataset;
 use culprit_model::{CaptureIdentity, CaptureRevision, identity::SharedResourceKind, plan::digest};
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::capture::MssqlQuestion;
@@ -105,7 +106,7 @@ fn shared_worker_source_result_reuses_the_input_owner_only_with_exact_original_l
     else {
         panic!()
     };
-    snapshot.dataset = SnapshotDataset::Mssql(MssqlDataset::QueryCompilation);
+    snapshot.dataset = SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::QueryCompilation));
     *scope = (SourceReadQuestion::Mssql(MssqlQuestion::CompilationHistory))
         .snapshot_scope(culprit_portable_roster::engine_ids::MSSQL);
     assert!(eligible_source(&changed, Some(&lineage)).is_err(), "shared scope supports only its declared question");

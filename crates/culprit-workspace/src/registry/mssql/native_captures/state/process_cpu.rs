@@ -1,4 +1,5 @@
 use super::*;
+use culprit_core::telemetry::NativeDataset;
 use culprit_model::coverage::SourceState;
 use culprit_mssql::resources::processor::{
     MAX_MSSQL_CPU_POOLS, MSSQL_CPU_HISTORY_SOURCE, MSSQL_CPU_POOLS_SOURCE, MssqlCpuHistoryPoint, MssqlCpuPoolPoint,
@@ -19,7 +20,7 @@ async fn capture_original_profile() {
     let mut originals = Box::new(OwnedCaptures::new(fixture.provider()).unwrap());
     let cancellation = CollectionCancellation::default();
     let capture = Box::pin(originals.capture_on_subject(
-        CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::ProcessCpu)),
+        CollectionSelection::plain_snapshot(SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::ProcessCpu))),
         CollectionSubject::Shared { resource: member },
         &cancellation,
     ))

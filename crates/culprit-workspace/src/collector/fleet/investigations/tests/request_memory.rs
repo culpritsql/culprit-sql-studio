@@ -1,5 +1,6 @@
 //! Real sealed-outbox/runtime ownership with synthetic native facts; these receipts do not qualify production cost.
 
+use culprit_core::telemetry::NativeDataset;
 use culprit_mssql::request_work::memory::ExecutionGrantState;
 
 use culprit_mssql_portable::capture::MssqlDataset;
@@ -66,7 +67,7 @@ pub(super) fn focused_frame(focus: &ActivityRequestFocus) -> Frame {
             continuity: SourceContinuity::Unverified,
             observation: SourceObservation::focused_request_memory(
                 StateSnapshotDescription {
-                    dataset: SnapshotDataset::Mssql(MssqlDataset::CurrentRequestMemory),
+                    dataset: SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CurrentRequestMemory)),
                     observed_from: at.clone(),
                     observed_until: at.clone(),
                     records: 1,

@@ -1,5 +1,6 @@
 use super::*;
 use crate::registry::postgres::fixtures::{self as fixture, AT, BACKEND};
+use culprit_core::telemetry::NativeDataset;
 use culprit_model::{
     ActivityKey, CaptureIdentity, CaptureRevision,
     coverage::StateSourceCoverage,
@@ -385,7 +386,9 @@ fn actual_concrete_source_futures_and_output_stay_bounded_without_polling_or_a_d
     assert!(output <= 128, "actual native point output: {output}");
     let request = CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Postgres(PostgresDataset::TransactionMetadata)),
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Native(NativeDataset::Postgres(
+            PostgresDataset::TransactionMetadata,
+        ))),
         budget: CollectionBudget::default(),
     };
     let mut io = scripted();

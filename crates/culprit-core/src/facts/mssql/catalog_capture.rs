@@ -1,5 +1,6 @@
 //! Bind the qualified SQL Server catalog read to the installed snapshot format.
 
+use crate::telemetry::NativeDataset;
 use culprit_mssql_portable::capture::MssqlDataset;
 
 use super::MssqlFact;
@@ -18,7 +19,7 @@ pub const fn catalog_dataset(read: CatalogRead) -> SnapshotDataset {
     match read {
         CatalogRead::Tables => SnapshotDataset::Tables,
         CatalogRead::Indexes => SnapshotDataset::Indexes,
-        CatalogRead::IndexOperations => SnapshotDataset::Mssql(MssqlDataset::IndexOperations),
+        CatalogRead::IndexOperations => SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::IndexOperations)),
         CatalogRead::Statistics => SnapshotDataset::Statistics,
         CatalogRead::Columns => SnapshotDataset::Columns,
         CatalogRead::CheckConstraints => SnapshotDataset::CheckConstraints,

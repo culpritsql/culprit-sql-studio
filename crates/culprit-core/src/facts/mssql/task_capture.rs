@@ -1,5 +1,6 @@
 //! Admit a local SQL Server allocation inventory and bind its checked participants at publication.
 
+use crate::telemetry::NativeDataset;
 use culprit_mssql_portable::capture::{MssqlDataset, MssqlQuestion};
 
 use super::{MssqlFact, bind_activity_point};
@@ -28,7 +29,7 @@ pub fn task_space_request(request: &CollectionRequest) -> Result<Option<culprit_
     request.subject.require_database()?;
     match &request.selection {
         CollectionSelection::Snapshot {
-            dataset: SnapshotDataset::Mssql(MssqlDataset::TaskSpace),
+            dataset: SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::TaskSpace)),
             source: None,
             focus: None,
             target: None,
@@ -59,7 +60,7 @@ fn bind_task_space(read: TaskSpaceRead, request: &CollectionRequest) -> Result<F
     let mut coverage = StateSourceCoverage::observed(source.into(), count, complete_scope);
     coverage.error_code = error_code;
     let header = StateSnapshotDescription {
-        dataset: SnapshotDataset::Mssql(MssqlDataset::TaskSpace),
+        dataset: SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::TaskSpace)),
         observed_from: snapshot.observed_from,
         observed_until: snapshot.observed_until,
         records: count,

@@ -2,6 +2,7 @@ use super::{
     MssqlPageTaskHolder, NativeReadContext, PageTaskHolderFocus, PageTaskHolderObservation, PageTaskHolderRelation,
     PageWaitRelation, PageWaitRequestState, PageWriterTargetState, fixture,
 };
+use crate::telemetry::NativeDataset;
 use crate::telemetry::{CollectionDescription, CollectionSelection, SnapshotDataset};
 use crate::telemetry::{
     CollectionRequest, DiagnosticFocus, ExportedRecord, FocusedRecipeKind, RecipeSelector, SourceObservation,
@@ -24,7 +25,7 @@ fn description(focus: &PageTaskHolderFocus, context: &NativeReadContext) -> Coll
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::engine_snapshot(
             StateSnapshotDescription {
-                dataset: SnapshotDataset::Mssql(MssqlDataset::PageTaskHolders),
+                dataset: SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::PageTaskHolders)),
                 observed_from: context.observed_from.clone(),
                 observed_until: context.observed_until.clone(),
                 records: 1,
@@ -102,7 +103,9 @@ fn plain_snapshot_shared_scope_wrong_role_owner_clock_or_source_cannot_admit_hol
     let (focus, context, row) = fixture();
     let source = description(&focus, &context);
     let mut plain = request(&focus);
-    plain.selection = CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::PageTaskHolders));
+    plain.selection = CollectionSelection::plain_snapshot(SnapshotDataset::Native(NativeDataset::Mssql(
+        MssqlDataset::PageTaskHolders,
+    )));
     assert!(plain.validate().is_err());
     assert!(source.matches_request(&plain).is_err());
     assert!(!RecipeSelector::Collection(request(&focus).collection()).matches(&request(&focus)));
@@ -201,7 +204,7 @@ fn logical_recipe_names_do_not_replace_the_declared_native_page_and_holder_sourc
     let mut page_source = holder_source.clone();
     page_source.source = "logical-page-recipe".into();
     let mut snapshot = page_source.observation.snapshot().unwrap().clone();
-    snapshot.dataset = SnapshotDataset::Mssql(MssqlDataset::PageWaitTargets);
+    snapshot.dataset = SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::PageWaitTargets));
     page_source.observation = SourceObservation::engine_snapshot(
         snapshot,
         crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::PageWaitTargetsScope {

@@ -1,6 +1,7 @@
 //! Bind the native page evidence to the exact host capture.
 use super::{CollectionDescription, SnapshotDataset};
 use crate::telemetry::ActivityObservation;
+use crate::telemetry::NativeDataset;
 use culprit_model::ObservationBounds;
 use culprit_model::wait_resources::ObservedWaitResource;
 #[cfg(test)]
@@ -39,7 +40,7 @@ pub fn page_wait_fits_source(page: &PageWaitObservation, source: &CollectionDesc
     };
     if !page.is_valid()
         || !source.partition_is_consistent()
-        || snapshot.dataset != SnapshotDataset::Mssql(MssqlDataset::PageWaitTargets)
+        || snapshot.dataset != SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::PageWaitTargets))
         || !bounds.contains(&page.observed_from)
         || !bounds.contains(&page.observed_until)
     {

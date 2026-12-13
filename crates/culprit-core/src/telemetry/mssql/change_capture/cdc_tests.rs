@@ -1,4 +1,5 @@
 use super::{CollectionDescription, NativeReadContext, Result, cdc_from_original, test_context};
+use crate::telemetry::NativeDataset;
 use crate::telemetry::{SnapshotDataset, SourceObservation, StateSnapshotDescription};
 use culprit_model::t;
 use culprit_model::time::ResetMarker;
@@ -85,7 +86,7 @@ fn original() -> (CollectionDescription, Vec<crate::Observation>) {
         source: "mssql-cdc".into(),
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::plain_snapshot(StateSnapshotDescription {
-            dataset: SnapshotDataset::Mssql(MssqlDataset::Cdc),
+            dataset: SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::Cdc)),
             observed_from: owner.observed_from,
             observed_until: owner.observed_until,
             records: rows.len() as u32,

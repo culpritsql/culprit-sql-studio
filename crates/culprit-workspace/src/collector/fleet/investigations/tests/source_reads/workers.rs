@@ -3,6 +3,7 @@
 use super::*;
 use crate::capture_fixtures::worker_starvation::worker_starvation_basis;
 use crate::capture_fixtures::worker_starvation::worker_starvation_result;
+use culprit_core::telemetry::NativeDataset;
 use culprit_model::error_detail::CollectionStop;
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::capture::MssqlQuestion;
@@ -196,7 +197,9 @@ async fn source_failure_cancel_and_context_change_are_persisted_without_successf
         runtime.reconcile().await;
         let status = runtime.fixture.outbox.status(100, None).await.unwrap();
         assert!(!status.entries.iter().any(|entry| entry.request.collection()
-            == TelemetryCollection::Snapshot(SnapshotDataset::Mssql(MssqlDataset::WorkerStarvation))
+            == TelemetryCollection::Snapshot(SnapshotDataset::Native(NativeDataset::Mssql(
+                MssqlDataset::WorkerStarvation
+            )))
             && entry.state == OutboxCaptureState::Ready));
         let retained = answered(&runtime).await;
         assert_eq!(retained.first, first);

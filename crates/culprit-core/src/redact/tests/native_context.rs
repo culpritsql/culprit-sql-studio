@@ -1,6 +1,7 @@
 use super::{Finding, redact_finding_in};
 use crate::SnapshotDraft;
 use crate::redact::redact_activity_context_for_sharing;
+use crate::telemetry::NativeDataset;
 use crate::{PlanVariant, source_id, telemetry::*};
 use culprit_model::{
     CaptureIdentity, CaptureRevision,
@@ -107,7 +108,7 @@ fn grant_read(context: &NativeReadContext) -> StatementGrantSnapshot {
             source: source_id::GRANTS.into(),
             continuity: SourceContinuity::Unverified,
             observation: SourceObservation::plain_snapshot(StateSnapshotDescription {
-                dataset: SnapshotDataset::Mssql(MssqlDataset::StatementGrants),
+                dataset: SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::StatementGrants)),
                 observed_from: context.observed_from.clone(),
                 observed_until: context.observed_until.clone(),
                 records: 2,

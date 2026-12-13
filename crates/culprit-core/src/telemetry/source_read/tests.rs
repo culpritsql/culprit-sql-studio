@@ -5,6 +5,7 @@ use super::{
     SourceReadStageState, SourceReadStages, TelemetryRecord, digest,
 };
 use crate::telemetry::DiagnosticFocusPlan;
+use crate::telemetry::NativeDataset;
 use crate::telemetry::{
     ActivityCompilationAdmissionFocusResult, ActivitySessionContext, ActivityWait, CollectionRequest,
     CollectionSelection, CompilationAdmissionMembership, CompilerWaiterObservation, DiagnosticEpisode,
@@ -131,7 +132,7 @@ fn original_in_epoch(epoch: Option<&str>) -> Original {
     let result_source = CollectionDescription {
         observation: SourceObservation::engine_snapshot(
             StateSnapshotDescription {
-                dataset: SnapshotDataset::Mssql(MssqlDataset::CompilerAdmission),
+                dataset: SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CompilerAdmission)),
                 records: 2,
                 observed_from: "2020-01-01T12:00:02Z".into(),
                 observed_until: "2020-01-01T12:00:02Z".into(),
@@ -276,7 +277,7 @@ fn source_question_has_no_synthetic_activity_and_always_requires_parent_authenti
     assert!(request.selection.requires_authenticated_parent());
     assert_eq!(
         request.collection(),
-        TelemetryCollection::Snapshot(SnapshotDataset::Mssql(MssqlDataset::QueryCompilation))
+        TelemetryCollection::Snapshot(SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::QueryCompilation)))
     );
 }
 
@@ -602,7 +603,9 @@ fn finite_source_admission_is_question_specific_and_requires_exact_native_cost_s
         RecipeSelector::Focused(FocusedRecipeKind::Mssql(
             culprit_mssql_portable::capture::MssqlFocusedRecipeKind::CompilationAdmission,
         )),
-        RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Mssql(MssqlDataset::CachedRuntime))),
+        RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Native(NativeDataset::Mssql(
+            MssqlDataset::CachedRuntime,
+        )))),
     ] {
         let mut other = recipe.clone();
         other.selector = selector.clone();
@@ -809,7 +812,9 @@ fn baseline_source_cost_is_independent_of_an_episode_but_cannot_authorize_an_inv
     .unwrap();
     let request = CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::QueryCompilation)),
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Native(NativeDataset::Mssql(
+            MssqlDataset::QueryCompilation,
+        ))),
         budget: receipt.tested_budget.clone(),
     };
     assert!(profile.matches_request(&request));

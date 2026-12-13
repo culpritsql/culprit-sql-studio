@@ -2,6 +2,7 @@ use super::{
     BackupHistoryEvidence, BackupHistoryReport, CollectionDescription, Result, SnapshotDataset, SourceObservation,
     StateSnapshotDescription, explain,
 };
+use crate::telemetry::NativeDataset;
 use culprit_model::{DatabaseIdentity, ErrorCode, SourceState, t};
 use culprit_model::{coverage::StateSourceCoverage, identity::NativeIdentity, time::SourceContinuity};
 use culprit_mssql::backup_history::MssqlBackupHistoryObservation;
@@ -67,7 +68,7 @@ fn original() -> (CollectionDescription, Vec<crate::Observation>) {
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::Snapshot {
             snapshot: StateSnapshotDescription {
-                dataset: SnapshotDataset::Mssql(MssqlDataset::BackupHistory),
+                dataset: SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::BackupHistory)),
                 observed_from: context.observed_from,
                 observed_until: context.observed_until,
                 records: 1,
@@ -200,7 +201,7 @@ fn foreign_header_duplicate_native_keys_or_missing_complete_body_cannot_lend_adv
             "scope" => scope.native_database.id = "other-guid".into(),
             "bounds" => snapshot.observed_until = "2020-01-01T00:00:02Z".into(),
             "source" => foreign.source = "other-source".into(),
-            "dataset" => snapshot.dataset = SnapshotDataset::Mssql(MssqlDataset::Cdc),
+            "dataset" => snapshot.dataset = SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::Cdc)),
             _ => *database_writable = false,
         }
         assert!(report(&foreign, &rows, true).is_err(), "{change}");

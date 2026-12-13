@@ -1,4 +1,5 @@
 use super::*;
+use culprit_core::telemetry::NativeDataset;
 use culprit_model::{error::Result, identity::SharedResourceKind};
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_provider::native_test_support::OwnedSourceFixture;
@@ -9,7 +10,9 @@ async fn production_memory_source_accepts_the_native_boxed_owner_and_finishes_it
     let fixture = OwnedSourceFixture::open("culprit").await.unwrap();
     let requested = CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::CurrentRequestMemory)),
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Native(NativeDataset::Mssql(
+            MssqlDataset::CurrentRequestMemory,
+        ))),
         budget: CollectionBudget {
             max_queries: 10,
             max_snapshot_rows: 64,
@@ -48,7 +51,7 @@ async fn production_memory_source_accepts_the_native_boxed_owner_and_finishes_it
     ));
     assert!(description.snapshot_read_context().unwrap().has_qualified_local_owner());
     let snapshot = description.observation.snapshot().unwrap();
-    assert_eq!(snapshot.dataset, SnapshotDataset::Mssql(MssqlDataset::CurrentRequestMemory));
+    assert_eq!(snapshot.dataset, SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CurrentRequestMemory)));
     assert_eq!(snapshot.records, 0, "the owned baseline has no application grant actors");
     let CollectionRead::Page { records, next_cursor } = page else { panic!("one empty frozen source page") };
     assert!(records.is_empty() && next_cursor.is_none());

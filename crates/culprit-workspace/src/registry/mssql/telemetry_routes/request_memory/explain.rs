@@ -1,5 +1,6 @@
 //! Composed request-memory explanation and focused grant participation tests routed through `MssqlBinding`.
 
+use culprit_core::telemetry::NativeDataset;
 use culprit_mssql::request_work::memory::ExecutionGrantState;
 
 use culprit_mssql_portable::capture::MssqlDataset;
@@ -20,7 +21,9 @@ use culprit_protocol::{CollectionBudget, CollectionSubject, SourceShutdown, Tele
 fn plain_request() -> CollectionRequest {
     CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::CurrentRequestMemory)),
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Native(NativeDataset::Mssql(
+            MssqlDataset::CurrentRequestMemory,
+        ))),
         budget: CollectionBudget::default(),
     }
 }
@@ -216,7 +219,7 @@ async fn bound_focused_memory_filters_subject_peers_unverified_absent_masked_and
     let make_request = |focus: ActivityRequestFocus, budget: CollectionBudget| CollectionRequest {
         subject: CollectionSubject::Database,
         selection: CollectionSelection::focused_request_snapshot(
-            SnapshotDataset::Mssql(MssqlDataset::CurrentRequestMemory),
+            SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CurrentRequestMemory)),
             Box::new(focus),
         ),
         budget,

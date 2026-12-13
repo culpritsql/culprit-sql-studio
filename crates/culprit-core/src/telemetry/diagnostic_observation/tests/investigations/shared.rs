@@ -8,6 +8,7 @@ use super::{
     SnapshotDataset, SourceContinuity, SourceObservation, SourcePartition, StateSnapshotDescription,
     StateSourceCoverage, TelemetryRecord, actor, digest, frame, observe, scenario,
 };
+use crate::telemetry::NativeDataset;
 use crate::telemetry::analyze_diagnostic_focus_with_intent;
 use crate::telemetry::diagnostic_observation::tests::focus_frame;
 use crate::telemetry::{
@@ -229,7 +230,9 @@ fn exact_positive_owner_row_is_required_and_tampered_receipts_descriptors_or_emp
                     panic!()
                 };
                 match mutation {
-                    "dataset" => snapshot.dataset = SnapshotDataset::Mssql(MssqlDataset::MemoryFailures),
+                    "dataset" => {
+                        snapshot.dataset = SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::MemoryFailures))
+                    }
                     "empty" => {
                         snapshot.records = 0;
                         snapshot.sources[0] = StateSourceCoverage::collected(snapshot.sources[0].source.clone(), 0);
@@ -336,7 +339,7 @@ fn shared_lineage_preserves_exact_selection_subject_budget_and_owner_without_an_
         match mutation {
             "database-selection" => {
                 changed.selection = CollectionSelection::focused_wait_snapshot(
-                    SnapshotDataset::Mssql(MssqlDataset::PageWaitTargets),
+                    SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::PageWaitTargets)),
                     Box::new(intent.focus.page_wait().unwrap().clone()),
                 )
             }

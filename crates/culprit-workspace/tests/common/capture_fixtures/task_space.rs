@@ -3,6 +3,7 @@ use super::{
     TelemetryRecord,
 };
 use crate::capture_fixtures::{activity_sample, assert_operational_capture, fixture};
+use culprit_core::telemetry::NativeDataset;
 use culprit_model::{
     coverage::StateSourceCoverage,
     identity::NativeIdentity,
@@ -54,7 +55,7 @@ pub fn task_space_evidence_cases() -> Vec<(CollectionDescription, Vec<TelemetryR
         let mut source = manifest.source.clone();
         source.source = "native-task-capture".into();
         source.observation = SourceObservation::plain_snapshot(StateSnapshotDescription {
-            dataset: SnapshotDataset::Mssql(MssqlDataset::TaskSpace),
+            dataset: SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::TaskSpace)),
             observed_from: "2020-01-01T12:00:00Z".into(),
             observed_until: "2020-01-01T12:00:01Z".into(),
             records: records.len() as u32,
@@ -141,5 +142,8 @@ pub fn assert_task_space_capture(
 ) {
     assert_operational_capture(capture, source, records);
     assert!(source.target.database().is_some());
-    assert_eq!(source.observation.snapshot().unwrap().dataset, SnapshotDataset::Mssql(MssqlDataset::TaskSpace));
+    assert_eq!(
+        source.observation.snapshot().unwrap().dataset,
+        SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::TaskSpace))
+    );
 }

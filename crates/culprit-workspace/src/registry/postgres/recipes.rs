@@ -5,6 +5,7 @@ use super::telemetry::{
     activity, blocking, bound_source, invalid, job_source, progress, readable_secondary_recovery, required_major,
     transaction_metadata,
 };
+use culprit_core::telemetry::NativeDataset;
 use culprit_core::{read_adapter::postgres_page_dataset, telemetry::*};
 use culprit_model::error::{Error, ErrorCode, Result};
 use culprit_model::identity::{SharedResourceIdentity, SharedResourceKind};
@@ -39,9 +40,9 @@ impl Route {
             Self::Blocking => TelemetryCollection::Activity,
             Self::MaintenanceProgress => TelemetryCollection::Snapshot(SnapshotDataset::MaintenanceProgress),
             Self::CurrentRequestWork => TelemetryCollection::Snapshot(SnapshotDataset::CurrentRequestWork),
-            Self::TransactionMetadata => {
-                TelemetryCollection::Snapshot(SnapshotDataset::Postgres(PostgresDataset::TransactionMetadata))
-            }
+            Self::TransactionMetadata => TelemetryCollection::Snapshot(SnapshotDataset::Native(
+                NativeDataset::Postgres(PostgresDataset::TransactionMetadata),
+            )),
             Self::ReadableSecondaryRecovery => {
                 TelemetryCollection::Snapshot(SnapshotDataset::ReadableSecondaryRecovery)
             }

@@ -1,5 +1,6 @@
 //! Validated built-in safety for existing native metadata readers, not measured CPU or cost receipts.
 
+use culprit_core::telemetry::NativeDataset;
 use culprit_postgres_portable::capture::PostgresDataset;
 
 use culprit_core::telemetry::*;
@@ -47,8 +48,8 @@ pub(crate) fn policy(
         ) => (RecipePurpose::Investigation, GuardedRead::SecondaryRecovery),
         (
             "postgres.transaction-metadata",
-            RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Postgres(
-                PostgresDataset::TransactionMetadata,
+            RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Native(
+                NativeDataset::Postgres(PostgresDataset::TransactionMetadata),
             ))),
         ) => (RecipePurpose::Investigation, GuardedRead::TransactionMetadata),
         ("postgres.maintenance-progress", RecipeSelector::Focused(FocusedRecipeKind::MaintenanceProgress)) => {

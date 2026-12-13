@@ -1,4 +1,5 @@
 use super::{EngineFact, MssqlFact};
+use crate::telemetry::NativeDataset;
 use crate::{read_adapter::FrozenObservation, telemetry::*};
 use culprit_model::error::Result;
 use culprit_model::error_detail::CollectionStop;
@@ -11,7 +12,7 @@ pub(super) fn selected_target(request: &CollectionRequest, dataset: MssqlDataset
     request.validate()?;
     request.subject.require_database()?;
     let CollectionSelection::Snapshot {
-        dataset: SnapshotDataset::Mssql(selected),
+        dataset: SnapshotDataset::Native(NativeDataset::Mssql(selected)),
         source: None,
         focus: None,
         target: Some(target),

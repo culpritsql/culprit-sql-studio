@@ -1,5 +1,6 @@
 //! Exercise native failure, operational, processor-topology, and wait-counter captures through `MssqlBinding`.
 
+use culprit_core::telemetry::NativeDataset;
 use culprit_mssql_portable::capture::MssqlDataset;
 
 use super::{
@@ -786,7 +787,9 @@ async fn wait_counters_capture_binds_database_server_and_pool_mechanisms_through
     ];
     let db_request = CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::WaitCounters)),
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Native(NativeDataset::Mssql(
+            MssqlDataset::WaitCounters,
+        ))),
         budget: CollectionBudget::default(),
     };
     let (mut source, _) = source(db_replies, &db_request, Some(1));
@@ -831,7 +834,9 @@ async fn wait_counters_capture_binds_database_server_and_pool_mechanisms_through
     };
     let server_request = CollectionRequest {
         subject: instance_subject(),
-        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::WaitCounters)),
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Native(NativeDataset::Mssql(
+            MssqlDataset::WaitCounters,
+        ))),
         budget: CollectionBudget::default(),
     };
     let high_bit_writelog = replace(
@@ -938,7 +943,9 @@ async fn wait_counters_capture_binds_database_server_and_pool_mechanisms_through
                 native: NativeIdentity::new("fixture-pool"),
             },
         },
-        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::WaitCounters)),
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Native(NativeDataset::Mssql(
+            MssqlDataset::WaitCounters,
+        ))),
         budget: CollectionBudget::default(),
     };
     let (mut source, _) = super::source(pool_replies, &pool_request, Some(1));

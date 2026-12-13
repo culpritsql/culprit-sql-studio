@@ -1,4 +1,5 @@
 use super::{GaleraEvidence, explain};
+use crate::telemetry::NativeDataset;
 use crate::telemetry::{
     CollectionDescription, SnapshotDataset, SourceObservation, StateSnapshotDescription, TelemetryRecord,
 };
@@ -52,7 +53,7 @@ fn source() -> CollectionDescription {
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::Snapshot {
             snapshot: StateSnapshotDescription {
-                dataset: SnapshotDataset::Mysql(MysqlDataset::Galera),
+                dataset: SnapshotDataset::Native(NativeDataset::Mysql(MysqlDataset::Galera)),
                 observed_from: "2020-01-01T00:00:00Z".into(),
                 observed_until: "2020-01-01T00:00:01Z".into(),
                 records: 1,

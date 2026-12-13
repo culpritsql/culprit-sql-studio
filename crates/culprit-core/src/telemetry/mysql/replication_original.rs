@@ -1,4 +1,5 @@
 //! Bind the owning native replication reader to a checked snapshot and its recorded row.
+use crate::telemetry::NativeDataset;
 use crate::telemetry::{CollectionDescription, SnapshotDataset, SourceObservation};
 use crate::{
     Observation, ObservationBody,
@@ -20,7 +21,7 @@ impl CollectionDescription {
         else {
             return None;
         };
-        let SnapshotDataset::Mysql(dataset) = snapshot.dataset else { return None };
+        let SnapshotDataset::Native(NativeDataset::Mysql(dataset)) = snapshot.dataset else { return None };
         let scope = match (dataset, fact) {
             (MysqlDataset::GroupReplication, MysqlFact::GroupReplicationScope { metadata }) => {
                 ReplicationCaptureScope::Group(metadata)

@@ -1,4 +1,5 @@
 use super::{MssqlSessionReadWork, NativeSessionReadWork, SessionReadSource};
+use crate::telemetry::NativeDataset;
 use crate::telemetry::{
     CollectionDescription, ReadWorkMetrics, SnapshotDataset, SourceObservation, StateSnapshotDescription,
 };
@@ -57,7 +58,7 @@ fn source(work: &NativeSessionReadWork) -> CollectionDescription {
         source: "native-source-control".into(),
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::plain_snapshot(StateSnapshotDescription {
-            dataset: SnapshotDataset::Mssql(MssqlDataset::QueryCompilation),
+            dataset: SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::QueryCompilation)),
             observed_from: interval.context.observed_from.clone(),
             observed_until: interval.context.observed_until.clone(),
             records: 0,

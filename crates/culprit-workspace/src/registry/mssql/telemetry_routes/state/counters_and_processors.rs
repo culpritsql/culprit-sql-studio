@@ -1,5 +1,6 @@
 use super::super::*;
 use super::fixtures::*;
+use culprit_core::telemetry::NativeDataset;
 use culprit_core::telemetry::WaitCounterBinding;
 use culprit_model::{
     MeasurementScope,
@@ -19,7 +20,9 @@ use culprit_protocol::{
 async fn memory_failures_paginate_frozen_multiset_and_enforce_budget_and_selection() {
     let request = |max_queries: u32| CollectionRequest {
         subject: pool_subject(),
-        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::MemoryFailures)),
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Native(NativeDataset::Mssql(
+            MssqlDataset::MemoryFailures,
+        ))),
         budget: CollectionBudget { page_rows: 1, max_queries, ..Default::default() },
     };
     let replies = |after: NativeRow| -> Replies {
@@ -39,7 +42,7 @@ async fn memory_failures_paginate_frozen_multiset_and_enforce_budget_and_selecti
     let description = source.describe().await.unwrap();
     assert!(matches!(description.target, CollectionTarget::Shared(ref t) if t.kind == SharedResourceKind::Pool));
     let snapshot = description.observation.snapshot().unwrap();
-    assert_eq!(snapshot.dataset, SnapshotDataset::Mssql(MssqlDataset::MemoryFailures));
+    assert_eq!(snapshot.dataset, SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::MemoryFailures)));
     assert_eq!(snapshot.records, 2);
     assert_eq!(snapshot.sources[0].state, SourceState::Collected);
     let mut positions = Vec::new();
@@ -95,7 +98,9 @@ async fn memory_failures_paginate_frozen_multiset_and_enforce_budget_and_selecti
     let (driver, _) = scripted::provider("fixture.invalid", 1433, Some(1), vec![]).unwrap();
     let refused = CollectionRequest {
         subject: pool_subject(),
-        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::Tuning)),
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Native(NativeDataset::Mssql(
+            MssqlDataset::Tuning,
+        ))),
         budget: CollectionBudget::default(),
     };
     assert!(MssqlBinding(driver).telemetry_source(culprit_core::TelemetryRequest::Ordinary(&refused)).is_err());
@@ -105,7 +110,9 @@ async fn memory_failures_paginate_frozen_multiset_and_enforce_budget_and_selecti
 async fn numa_nodes_header_and_partial_denial_verify_through_installed_binding() {
     let request = |total: u32| CollectionRequest {
         subject: instance_subject(),
-        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::NumaNodes)),
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Native(NativeDataset::Mssql(
+            MssqlDataset::NumaNodes,
+        ))),
         budget: CollectionBudget { max_queries: total, page_rows: 2, ..Default::default() },
     };
     let replies = |deny_cpu: bool, changed: bool, final_at: &str| -> Replies {
@@ -163,7 +170,9 @@ async fn numa_nodes_header_and_partial_denial_verify_through_installed_binding()
 async fn process_cpu_header_and_observation_fit_verify_through_installed_binding() {
     let request = |total: u32| CollectionRequest {
         subject: instance_subject(),
-        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::ProcessCpu)),
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Native(NativeDataset::Mssql(
+            MssqlDataset::ProcessCpu,
+        ))),
         budget: CollectionBudget { max_queries: total, page_rows: 2, ..Default::default() },
     };
     let replies = || -> Replies {
@@ -204,7 +213,9 @@ async fn process_cpu_header_and_observation_fit_verify_through_installed_binding
 async fn instance_and_pool_wait_counters_compose_snapshot_and_semantics() {
     let instance_req = CollectionRequest {
         subject: instance_subject(),
-        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::WaitCounters)),
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Native(NativeDataset::Mssql(
+            MssqlDataset::WaitCounters,
+        ))),
         budget: CollectionBudget { max_queries: 8, page_rows: 2, ..Default::default() },
     };
     let member = |edition: i64, at: &str| {
@@ -277,7 +288,9 @@ async fn instance_and_pool_wait_counters_compose_snapshot_and_semantics() {
 
     let pool_req = CollectionRequest {
         subject: pool_subject(),
-        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::WaitCounters)),
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Native(NativeDataset::Mssql(
+            MssqlDataset::WaitCounters,
+        ))),
         budget: CollectionBudget { max_queries: 8, ..Default::default() },
     };
     let pool_replies = vec![

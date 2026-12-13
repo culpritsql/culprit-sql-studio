@@ -2,6 +2,7 @@ use super::*;
 use crate::capture_fixtures::page_writers::PageWriterCase;
 use crate::capture_fixtures::page_writers::page_writer_fixture;
 use culprit_core::evidence::RangeManifest;
+use culprit_core::telemetry::NativeDataset;
 use culprit_model::{error_detail::DeliveryProblem, plan::digest};
 use culprit_mssql::request_work::page_waits::writers::MssqlPageWritePlanProof;
 use culprit_mssql_portable::capture::MssqlDataset;
@@ -78,7 +79,9 @@ impl WriterArchive {
             root.path(),
             &contract,
             page_capture,
-            request(CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::PageWaitTargets))),
+            request(CollectionSelection::plain_snapshot(SnapshotDataset::Native(NativeDataset::Mssql(
+                MssqlDataset::PageWaitTargets,
+            )))),
             None,
             fixture.page_source.clone(),
             fixture.page_rows.clone(),

@@ -1,5 +1,6 @@
 use super::super::*;
 use super::fixtures::*;
+use culprit_core::telemetry::NativeDataset;
 use culprit_model::{coverage::SourceState, error_detail::CollectionStop};
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::{CollectionBudget, CollectionSubject, SourcePartition, SourceShutdown, TelemetryStream};
@@ -7,9 +8,9 @@ use culprit_protocol::{CollectionBudget, CollectionSubject, SourcePartition, Sou
 fn request() -> CollectionRequest {
     CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Native(NativeDataset::Mssql(
             MssqlDataset::DatabasePerformanceCounters,
-        )),
+        ))),
         budget: CollectionBudget::default(),
     }
 }

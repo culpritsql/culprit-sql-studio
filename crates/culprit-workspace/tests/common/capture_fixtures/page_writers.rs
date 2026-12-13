@@ -9,6 +9,7 @@ use crate::capture_fixtures::{
     activity::{activity_evidence_cases, activity_observation},
     page_waits::page_wait_evidence_cases,
 };
+use culprit_core::telemetry::NativeDataset;
 use culprit_model::{
     NativeActivityIdentity,
     coverage::StateSourceCoverage,
@@ -209,7 +210,7 @@ pub fn page_writer_fixture(case: PageWriterCase) -> PageWriterFixture {
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::engine_snapshot(
             StateSnapshotDescription {
-                dataset: SnapshotDataset::Mssql(MssqlDataset::PageWaitWriters),
+                dataset: SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::PageWaitWriters)),
                 observed_from: FROM.into(),
                 observed_until: UNTIL.into(),
                 records: 1,

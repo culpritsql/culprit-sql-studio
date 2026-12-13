@@ -18,7 +18,6 @@ pub mod actual;
 pub mod changes;
 pub mod cloud;
 pub mod collector_diagnostics;
-pub mod collector_fleet;
 mod collector_outbox;
 pub mod connection;
 pub mod connection_security;

@@ -1,5 +1,6 @@
 //! Exact wait inputs retain acquisition authority and native source coverage independently of body visibility.
 use super::{CollectionDescription, Result, SnapshotDataset, mssql_pool_current_authority};
+use crate::telemetry::NativeDataset;
 use crate::telemetry::WaitCounterBinding;
 use culprit_model::StateSourceCoverage;
 use culprit_model::error::Error;
@@ -32,7 +33,9 @@ impl WaitCounterSnapshot {
         read_complete: bool,
     ) -> Result<Self> {
         let snapshot = source.observation.snapshot().ok_or_else(|| culprit_model::locate_error!(invalid()))?;
-        if snapshot.dataset != SnapshotDataset::Mssql(MssqlDataset::WaitCounters) || !source.partition_is_consistent() {
+        if snapshot.dataset != SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::WaitCounters))
+            || !source.partition_is_consistent()
+        {
             return Err(culprit_model::locate_error!(invalid()));
         }
         let read = Self {

@@ -9,6 +9,7 @@ use super::{
     SourceReadStageState, StateSnapshotDescription, StateSourceCoverage, TelemetryRecord, digest,
 };
 use crate::telemetry::DiagnosticFocusPlan;
+use crate::telemetry::NativeDataset;
 use crate::telemetry::{
     DiagnosticCheckpoint, DiagnosticObservationUpdate, DiagnosticOriginalCondition, DiagnosticOriginalRow,
     TaskSpaceObservation, observe_diagnostic_original,
@@ -183,7 +184,7 @@ fn result(
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::source_read(
             StateSnapshotDescription {
-                dataset: SnapshotDataset::Mssql(MssqlDataset::TaskSpace),
+                dataset: SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::TaskSpace)),
                 observed_from: execution.observed_from.clone(),
                 observed_until: execution.observed_until.clone(),
                 records: tasks.len() as u32,
@@ -625,7 +626,8 @@ fn local_resource_headers_match_only_their_exact_bounded_snapshot_request() {
         budget: CollectionBudget::default(),
     };
     assert!(original.source.matches_request(&request).is_ok());
-    request.selection = CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::TaskSpace));
+    request.selection =
+        CollectionSelection::plain_snapshot(SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::TaskSpace)));
     assert!(original.source.matches_request(&request).is_err());
     request.selection = CollectionSelection::plain_snapshot(SnapshotDataset::Cleanup);
     request.budget.max_snapshot_rows = 0;

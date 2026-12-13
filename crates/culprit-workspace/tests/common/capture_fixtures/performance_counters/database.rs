@@ -4,6 +4,7 @@ use super::{
     TelemetryRecord,
 };
 pub use crate::fixture_admission::cases::DatabasePerformanceCounterCase;
+use culprit_core::telemetry::NativeDataset;
 use culprit_model::{
     coverage::StateSourceCoverage,
     identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
@@ -98,7 +99,7 @@ pub fn database_performance_counter_evidence(
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::engine_snapshot(
             StateSnapshotDescription {
-                dataset: SnapshotDataset::Mssql(MssqlDataset::DatabasePerformanceCounters),
+                dataset: SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::DatabasePerformanceCounters)),
                 observed_from: "2020-01-01T12:00:00.000000000Z".into(),
                 observed_until: "2020-01-01T12:00:01.000000000Z".into(),
                 records: count,

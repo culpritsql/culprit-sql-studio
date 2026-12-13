@@ -1,7 +1,7 @@
 use super::{
     DefinitionPayload, DerivedIncidentQuery, DiagnosticEpisode, DiagnosticReport, DiagnosticSignal, EngineFact,
     Explanation, IncidentHistoryEvidence, LocalSnapshotReport, OriginalProjection, ResolvedEngine, Result,
-    RetainedAccess, Roster, SnapshotDataset, TelemetryRecord, invalid, native_rows, push_unique, source,
+    RetainedAccess, Roster, TelemetryRecord, invalid, native_rows, push_unique, source,
 };
 use crate::LocalCaptureAnalysisKind as Kind;
 use crate::evidence::NativeProjection;
@@ -566,25 +566,21 @@ impl DiagnosticEpisode {
     }
 }
 
-impl SnapshotDataset {
-    pub(super) fn explain_retained_observation(
-        self,
-        original: &dyn OriginalProjection<NativeProjection>,
-        position: usize,
-        access: RetainedAccess<'_>,
-    ) -> Result<Explanation> {
-        let Self::Mssql(dataset) = self else { return Ok(Explanation::default()) };
-        match dataset_observer(dataset) {
-            Some(observer) => (observer.explain)(original, position, access),
-            None => Ok(Explanation::default()),
-        }
+pub(super) fn explain_retained_observation(
+    dataset: MssqlDataset,
+    original: &dyn OriginalProjection<NativeProjection>,
+    position: usize,
+    access: RetainedAccess<'_>,
+) -> Result<Explanation> {
+    match dataset_observer(dataset) {
+        Some(observer) => (observer.explain)(original, position, access),
+        None => Ok(Explanation::default()),
     }
+}
 
-    pub(super) fn accepts_retained_observation(self, fact: Option<&EngineFact>) -> bool {
-        let Self::Mssql(dataset) = self else { return true };
-        dataset_observer(dataset)
-            .is_none_or(|observer| matches!(fact, Some(EngineFact::Mssql(fact)) if (observer.accepts)(fact)))
-    }
+pub(super) fn accepts_retained_observation(dataset: MssqlDataset, fact: Option<&EngineFact>) -> bool {
+    dataset_observer(dataset)
+        .is_none_or(|observer| matches!(fact, Some(EngineFact::Mssql(fact)) if (observer.accepts)(fact)))
 }
 
 impl TelemetryRecord {
@@ -657,7 +653,7 @@ impl TelemetryRecord {
 
 #[cfg(test)]
 mod dataset_tests {
-    use super::{MssqlDataset, SnapshotDataset};
+    use super::{MssqlDataset, accepts_retained_observation};
     use crate::test_support::captures;
 
     #[test]
@@ -668,10 +664,10 @@ mod dataset_tests {
         let memory = memory.operational().unwrap().body.engine_fact();
         let task_dataset = MssqlDataset::TaskSpace;
         let memory_dataset = MssqlDataset::MemoryFailures;
-        assert!(SnapshotDataset::Mssql(task_dataset).accepts_retained_observation(task));
-        assert!(SnapshotDataset::Mssql(memory_dataset).accepts_retained_observation(memory));
-        assert!(!SnapshotDataset::Mssql(task_dataset).accepts_retained_observation(memory));
-        assert!(!SnapshotDataset::Mssql(memory_dataset).accepts_retained_observation(task));
-        assert!(!SnapshotDataset::Mssql(task_dataset).accepts_retained_observation(None));
+        assert!(accepts_retained_observation(task_dataset, task));
+        assert!(accepts_retained_observation(memory_dataset, memory));
+        assert!(!accepts_retained_observation(task_dataset, memory));
+        assert!(!accepts_retained_observation(memory_dataset, task));
+        assert!(!accepts_retained_observation(task_dataset, None));
     }
 }

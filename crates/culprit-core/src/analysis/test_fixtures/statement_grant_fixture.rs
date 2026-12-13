@@ -1,5 +1,6 @@
 //! Exact native cache-entry fixtures; these are not a query-hash aggregate or native cost qualification.
 
+use crate::telemetry::NativeDataset;
 use culprit_mssql::plan_cache::{grants::StatementGrantStatistics, runtime::CachedStatementContext};
 
 use culprit_mssql_portable::reports::statements::CachedStatementIdentity;
@@ -83,7 +84,7 @@ pub(crate) fn read(snapshot: &Snapshot) -> StatementGrantSnapshot {
             },
             source: source.clone(),
             observation: SourceObservation::plain_snapshot(StateSnapshotDescription {
-                dataset: SnapshotDataset::Mssql(MssqlDataset::StatementGrants),
+                dataset: SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::StatementGrants)),
                 observed_from: "2026-11-03T12:00:00Z".into(),
                 observed_until: "2026-11-03T12:00:00.020Z".into(),
                 records: 1,

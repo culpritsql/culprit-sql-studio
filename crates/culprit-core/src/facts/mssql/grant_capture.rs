@@ -1,5 +1,6 @@
 //! Qualify the retained parent before a grant lookup, and bind its exact native participant closure on return.
 
+use crate::telemetry::NativeDataset;
 use culprit_mssql_portable::capture::MssqlDataset;
 
 use super::bind_execution_grant;
@@ -40,7 +41,7 @@ pub fn grant_request(request: &CollectionRequest) -> Result<Option<GrantLookup>>
     request.subject.require_database()?;
     match &request.selection {
         CollectionSelection::Snapshot {
-            dataset: SnapshotDataset::Mssql(MssqlDataset::CurrentRequestMemory),
+            dataset: SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CurrentRequestMemory)),
             source: None,
             target: None,
             partition: None,
@@ -96,7 +97,7 @@ fn bind_grant_read(read: GrantRead, request: &CollectionRequest) -> Result<Froze
     let source = crate::source_id::CURRENT_REQUEST_MEMORY;
     let records = u32::try_from(grants.len()).map_err(|_| invalid())?;
     let snapshot = StateSnapshotDescription {
-        dataset: SnapshotDataset::Mssql(MssqlDataset::CurrentRequestMemory),
+        dataset: SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CurrentRequestMemory)),
         observed_from: context.observed_from.clone(),
         observed_until: context.observed_until.clone(),
         records,

@@ -1,6 +1,7 @@
 //! Selected current catalog rows. Rowgroup numbers and HoBTs establish neither continuity nor reclaimable bytes.
 
 use super::{CollectionDescription, NativeReadContext, Result, SnapshotDataset};
+use crate::telemetry::NativeDataset;
 use crate::telemetry::{SourceObservation, StateSnapshotDescription};
 use culprit_model::error::Error;
 use culprit_model::{SourceContinuity, StateSourceCoverage};
@@ -18,7 +19,7 @@ pub fn columnstore_point_fits_source(point: &MssqlColumnstoreRowgroup, source: &
 
 pub fn columnstore_rowgroup_header_is_valid(snapshot: &StateSnapshotDescription) -> bool {
     snapshot.is_valid()
-        && snapshot.dataset == SnapshotDataset::Mssql(MssqlDataset::ColumnstoreRowgroups)
+        && snapshot.dataset == SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::ColumnstoreRowgroups))
         && matches!(snapshot.sources.as_slice(), [coverage]
             if culprit_mssql::columnstore_rowgroups::valid_coverage(coverage, snapshot.records))
 }

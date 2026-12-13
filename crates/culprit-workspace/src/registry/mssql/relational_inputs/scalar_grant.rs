@@ -1,6 +1,7 @@
 //! The live fixture keeps the native clients. Workspace qualifies only the sealed captures and reopens them
 //! after those clients retire; the report and copied receipt rows never become native reader authority.
 
+use culprit_core::telemetry::NativeDataset;
 use culprit_mssql::{
     plan_cache::definitions::MssqlRetainedPlanDefinition,
     request_work::memory::{ExecutionGrantState, RequestGrantAssociation},
@@ -42,7 +43,7 @@ use std::path::Path;
 
 const CONNECTION: &str = "owned-scalar-grant";
 const SAVED_ID: &str = "scalar-grant-route";
-const MEMORY: SnapshotDataset = SnapshotDataset::Mssql(MssqlDataset::CurrentRequestMemory);
+const MEMORY: SnapshotDataset = SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CurrentRequestMemory));
 const ORIGINAL_SOURCE_QUERY_CAP: u32 = 9 + 9 + 12;
 
 struct Archive {

@@ -1,3 +1,4 @@
+use crate::telemetry::NativeDataset;
 use crate::{
     analysis::mssql_plan_capture::{
         CachedInputContext, PlanInputOrigin, parse_cached_definition, parse_cached_statement,
@@ -144,7 +145,7 @@ fn stored_definition(source: &CollectionDescription) -> MssqlCachedDefinition {
 
 #[test]
 fn exported_redacted_definition_reuses_exact_original_proof_and_missing_or_tampered_proof_cannot_rebind() {
-    let source = test_source(SnapshotDataset::Mssql(MssqlDataset::CachedDefinitions));
+    let source = test_source(SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CachedDefinitions)));
     let definition = stored_definition(&source);
     assert!(definition.is_valid());
     let DefinitionPayload::Available { text, .. } = &definition.estimated_plan.payload else { panic!() };

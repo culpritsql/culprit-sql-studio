@@ -1,5 +1,6 @@
 use super::*;
 use culprit_core::facts::{EngineFact, MssqlFact};
+use culprit_core::telemetry::NativeDataset;
 use culprit_model::plan::{DefinitionPayload, PayloadUnavailable};
 use culprit_model::{
     CaptureIdentity, CaptureRevision,
@@ -102,7 +103,9 @@ async fn holder_request() -> CollectionRequest {
     page_replies.push(Ok(vec![page_context(5)]));
     let page_request = CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::PageWaitTargets)),
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Native(NativeDataset::Mssql(
+            MssqlDataset::PageWaitTargets,
+        ))),
         budget: CollectionBudget::default(),
     };
     let (mut page_source, _) = source(page_replies, &page_request, None);
@@ -157,7 +160,9 @@ async fn holder_recipe_is_selector_required_investigation_only_and_lazy() {
     let (driver, _) = scripted::provider("fixture.invalid", 1433, None, vec![]).unwrap();
     let source = MssqlBinding(driver).telemetry_source(culprit_core::TelemetryRequest::Ordinary(&request)).unwrap();
     assert_eq!(source.query_count(), 0);
-    request.selection = CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::PageTaskHolders));
+    request.selection = CollectionSelection::plain_snapshot(SnapshotDataset::Native(NativeDataset::Mssql(
+        MssqlDataset::PageTaskHolders,
+    )));
     assert!(request.validate().is_err());
     let (driver, _) = scripted::provider("fixture.invalid", 1433, None, vec![]).unwrap();
     assert!(MssqlBinding(driver).telemetry_source(culprit_core::TelemetryRequest::Ordinary(&request)).is_err());
@@ -177,7 +182,7 @@ async fn one_partial_aggregate_exports_exact_task_holder_identity_and_is_verifie
     else {
         panic!("holder source")
     };
-    assert_eq!(snapshot.dataset, SnapshotDataset::Mssql(MssqlDataset::PageTaskHolders));
+    assert_eq!(snapshot.dataset, SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::PageTaskHolders)));
     assert_eq!(snapshot.records, 1);
     assert_eq!(snapshot.sources[0].state, SourceState::Partial);
     assert!(!snapshot.sources[0].complete_scope);

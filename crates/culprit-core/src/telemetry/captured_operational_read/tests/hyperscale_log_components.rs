@@ -1,4 +1,5 @@
 use super::{CapturedOperationalRead, CollectionDescription, SourceState, StateSourceCoverage, TelemetryRecord, bind};
+use crate::telemetry::NativeDataset;
 use crate::telemetry::{SnapshotDataset, SourceObservation, StateSnapshotDescription};
 use culprit_model::SourceContinuity;
 use culprit_model::plan::digest;
@@ -26,7 +27,7 @@ fn component_read() -> CapturedOperationalRead {
         source: HYPERSCALE_LOG_COMPONENTS_SOURCE.into(),
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::plain_snapshot(StateSnapshotDescription {
-            dataset: SnapshotDataset::Mssql(MssqlDataset::HyperscaleLogComponents),
+            dataset: SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::HyperscaleLogComponents)),
             observed_from: "2026-11-18T12:00:00.000000001Z".into(),
             observed_until: "2026-11-18T12:00:00.000000009Z".into(),
             records: 1,

@@ -5,6 +5,7 @@ use super::{
     StateSnapshotDescription, TelemetryRecord,
 };
 use crate::capture_fixtures::{assert_operational_capture, fixture};
+use culprit_core::telemetry::NativeDataset;
 use culprit_model::{EngineId, MeasurementScope, SourceState};
 use culprit_model::{
     catalog::{CatalogExpression, MAX_CATALOG_EXPRESSION_BYTES, NativeCatalogDefinition},
@@ -56,7 +57,7 @@ pub fn object_definition_evidence_cases() -> Vec<(CollectionDescription, Vec<Tel
     oversized.statement.source_utf16_bytes = Some("1000000".into());
     let mut cases = vec![case(
         culprit_portable_roster::engine_ids::MSSQL,
-        SnapshotDataset::Mssql(MssqlDataset::CachedDefinitions),
+        SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CachedDefinitions)),
         vec![
             ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
                 culprit_core::facts::MssqlFact::MssqlCachedDefinition(Box::new(cached.clone())),
@@ -97,7 +98,7 @@ pub fn object_definition_evidence_cases() -> Vec<(CollectionDescription, Vec<Tel
     changed.module_parameters = None;
     cases.push(case(
         culprit_portable_roster::engine_ids::MSSQL,
-        SnapshotDataset::Mssql(MssqlDataset::CachedDefinitions),
+        SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CachedDefinitions)),
         vec![ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
             culprit_core::facts::MssqlFact::MssqlCachedDefinition(Box::new(changed)),
         ))],
@@ -105,7 +106,7 @@ pub fn object_definition_evidence_cases() -> Vec<(CollectionDescription, Vec<Tel
     ));
     cases.push(case(
         culprit_portable_roster::engine_ids::MSSQL,
-        SnapshotDataset::Mssql(MssqlDataset::CachedDefinitions),
+        SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CachedDefinitions)),
         vec![ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
             culprit_core::facts::MssqlFact::MssqlCachedDefinition(Box::new(cached)),
         ))],
@@ -114,7 +115,7 @@ pub fn object_definition_evidence_cases() -> Vec<(CollectionDescription, Vec<Tel
     for state in [SourceState::Empty, SourceState::Unavailable] {
         cases.push(case(
             culprit_portable_roster::engine_ids::MSSQL,
-            SnapshotDataset::Mssql(MssqlDataset::CachedDefinitions),
+            SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CachedDefinitions)),
             vec![],
             state,
         ));
@@ -142,7 +143,7 @@ pub fn object_definition_recovery_only_evidence() -> (CollectionDescription, Vec
     definition.estimated_plan = missing_payload(PayloadUnavailable::NotCollected);
     case(
         culprit_portable_roster::engine_ids::MSSQL,
-        SnapshotDataset::Mssql(MssqlDataset::CachedDefinitions),
+        SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CachedDefinitions)),
         vec![ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
             culprit_core::facts::MssqlFact::MssqlCachedDefinition(Box::new(definition)),
         ))],
@@ -212,7 +213,7 @@ pub fn object_definition_hydration_evidence() -> (CollectionDescription, Vec<Tel
     }
     case(
         culprit_portable_roster::engine_ids::MSSQL,
-        SnapshotDataset::Mssql(MssqlDataset::CachedDefinitions),
+        SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CachedDefinitions)),
         vec![
             ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
                 culprit_core::facts::MssqlFact::MssqlCachedDefinition(Box::new(first)),

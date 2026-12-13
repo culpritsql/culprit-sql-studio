@@ -1,5 +1,6 @@
 //! A result-output request can ask about its reservation; the answer never identifies a slow client or network cause.
 use super::MssqlPrerequisite;
+use crate::telemetry::NativeDataset;
 use crate::telemetry::source_read::invalid;
 use crate::telemetry::{
     ActivityRequestFocus, CollectionDescription, DiagnosticEpisode, DiagnosticSignal, ExportedRecord, SnapshotDataset,
@@ -82,7 +83,7 @@ impl SourceReadFocus {
             source,
             capture,
         )?;
-        if result.snapshot.dataset != SnapshotDataset::Mssql(MssqlDataset::CurrentRequestMemory)
+        if result.snapshot.dataset != SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CurrentRequestMemory))
             || rows.len() != result.snapshot.records as usize
             || rows.len() > MAX_REQUEST_MEMORY_OBSERVATIONS
         {

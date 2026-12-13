@@ -3,6 +3,7 @@
 use super::*;
 use crate::capture_fixtures::investigations::memory::focused_request_memory_evidence_with_peers;
 use crate::capture_fixtures::investigations::memory::request_memory_investigation_fixture;
+use culprit_core::telemetry::NativeDataset;
 use culprit_model::{CaptureIdentity, error_detail::OutboxProblem, plan::digest};
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::{
@@ -77,7 +78,7 @@ impl MemoryInvestigation {
         };
         result.focus.parent = input.rows[0].reference.clone();
         let selection = CollectionSelection::focused_request_snapshot(
-            SnapshotDataset::Mssql(MssqlDataset::CurrentRequestMemory),
+            SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CurrentRequestMemory)),
             result.focus.clone(),
         );
         let captured = seal(&mut files, source, selection, records);

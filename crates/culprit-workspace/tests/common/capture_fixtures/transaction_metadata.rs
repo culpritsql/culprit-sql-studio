@@ -7,6 +7,7 @@ use super::{
     observe_diagnostic_activity,
 };
 use crate::capture_fixtures::{activity::activity_observation, observations::retention_evidence};
+use culprit_core::telemetry::NativeDataset;
 use culprit_model::{
     ActivityKey, ActivityScopeBasis, CaptureIdentity, CaptureRevision, NativeActivityIdentity,
     coverage::StateSourceCoverage,
@@ -378,7 +379,7 @@ pub fn transaction_metadata_result_at(
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::source_read(
             StateSnapshotDescription {
-                dataset: SnapshotDataset::Postgres(PostgresDataset::TransactionMetadata),
+                dataset: SnapshotDataset::Native(NativeDataset::Postgres(PostgresDataset::TransactionMetadata)),
                 observed_from: context.observed_from.clone(),
                 observed_until: context.observed_until.clone(),
                 records: records.len() as u32,

@@ -1,5 +1,6 @@
 //! Bind retained native shared-instance resource facts to the owner's pure interpretation.
 
+use crate::telemetry::NativeDataset;
 use culprit_mssql::resources::instance::INSTANCE_RESOURCES_SOURCE;
 
 use crate::{SnapshotDraft as Snapshot, telemetry::*};
@@ -24,7 +25,7 @@ pub fn explain_source(
     if source
         .observation
         .snapshot()
-        .is_some_and(|header| header.dataset == SnapshotDataset::Mssql(MssqlDataset::ProcessCpu))
+        .is_some_and(|header| header.dataset == SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::ProcessCpu)))
     {
         let mut report = owner::unavailable();
         report.process_cpu = Some(Box::new(process_cpu::explain_profile(source, observations, read_complete)?));
@@ -33,7 +34,7 @@ pub fn explain_source(
     if source
         .observation
         .snapshot()
-        .is_some_and(|header| header.dataset == SnapshotDataset::Mssql(MssqlDataset::NumaNodes))
+        .is_some_and(|header| header.dataset == SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::NumaNodes)))
     {
         return numa_nodes::explain_source(source, observations, read_complete);
     }

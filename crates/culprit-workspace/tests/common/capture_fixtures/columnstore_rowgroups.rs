@@ -1,6 +1,7 @@
 //! One original selected-current-rowgroup corpus, reused by SDK and both offline destinations.
 use super::{CollectionDescription, SnapshotDataset, SourceObservation, StateSnapshotDescription, TelemetryRecord};
 pub use crate::fixture_admission::cases::ColumnstoreRowgroupCase;
+use culprit_core::telemetry::NativeDataset;
 use culprit_model::{DatabaseIdentity, ErrorCode};
 use culprit_model::{
     coverage::StateSourceCoverage,
@@ -100,7 +101,7 @@ pub fn columnstore_rowgroup_evidence(case: ColumnstoreRowgroupCase) -> (Collecti
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::engine_snapshot(
             StateSnapshotDescription {
-                dataset: SnapshotDataset::Mssql(MssqlDataset::ColumnstoreRowgroups),
+                dataset: SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::ColumnstoreRowgroups)),
                 observed_from: context.observed_from,
                 observed_until: context.observed_until,
                 records: records.len() as u32,

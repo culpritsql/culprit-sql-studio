@@ -8,6 +8,7 @@ use crate::capture_fixtures::{
     object_definitions::object_definition_evidence_cases,
     queries::query_evidence,
 };
+use culprit_core::telemetry::NativeDataset;
 use culprit_model::{
     ActivityScopeBasis,
     coverage::StateSourceCoverage,
@@ -137,13 +138,17 @@ pub fn replica_workload_evidence_cases() -> Vec<(CollectionDescription, Vec<Tele
             .collect();
         cases.push((activity, rows));
         for dataset in [
-            SnapshotDataset::Mssql(MssqlDataset::CachedRuntime),
-            SnapshotDataset::Mssql(MssqlDataset::CachedDefinitions),
+            SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CachedRuntime)),
+            SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CachedDefinitions)),
             SnapshotDataset::RetainedPlans,
         ] {
             let (mut source, rows) = match dataset {
-                SnapshotDataset::Mssql(MssqlDataset::CachedRuntime) => cached_runtime_evidence_cases().remove(1),
-                SnapshotDataset::Mssql(MssqlDataset::CachedDefinitions) => object_definition_evidence_cases().remove(0),
+                SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CachedRuntime)) => {
+                    cached_runtime_evidence_cases().remove(1)
+                }
+                SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CachedDefinitions)) => {
+                    object_definition_evidence_cases().remove(0)
+                }
                 SnapshotDataset::RetainedPlans => object_definition_evidence_cases().remove(1),
                 _ => unreachable!(),
             };
@@ -158,8 +163,10 @@ pub fn replica_workload_evidence_cases() -> Vec<(CollectionDescription, Vec<Tele
             )
             .into();
             let source_name = match dataset {
-                SnapshotDataset::Mssql(MssqlDataset::CachedRuntime) => "statement-runtime-cache",
-                SnapshotDataset::Mssql(MssqlDataset::CachedDefinitions) => "cached-definitions-state",
+                SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CachedRuntime)) => "statement-runtime-cache",
+                SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CachedDefinitions)) => {
+                    "cached-definitions-state"
+                }
                 SnapshotDataset::RetainedPlans => "retained-plans-state",
                 _ => unreachable!(),
             };

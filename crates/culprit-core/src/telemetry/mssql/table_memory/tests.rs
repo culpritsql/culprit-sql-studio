@@ -1,5 +1,6 @@
 use super::{CollectionDescription, SnapshotDataset, table_memory_context, table_memory_point_fits_source};
 use crate::telemetry::CollectionSelection;
+use crate::telemetry::NativeDataset;
 use crate::telemetry::{
     CapturedOperationalRead, CapturedSnapshotPosition, CollectionRequest, ExportedRecord, FocusedRecipeKind,
     MAX_RECORDED_OPERATIONAL_READS, RecipeSelector, RecordedOperationalRead, SourceObservation,
@@ -52,7 +53,7 @@ fn source() -> CollectionDescription {
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::engine_snapshot(
             StateSnapshotDescription {
-                dataset: SnapshotDataset::Mssql(MssqlDataset::TableMemory),
+                dataset: SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::TableMemory)),
                 observed_from: "2020-01-01T00:00:00Z".into(),
                 observed_until: "2020-01-01T00:00:01Z".into(),
                 records: 1,
@@ -230,7 +231,8 @@ fn native_selection_is_explicit_and_does_not_widen_generic_snapshot_or_subject_a
     );
     assert!(!RecipeSelector::Collection(request.collection()).matches(&request));
     let mut generic = request.clone();
-    generic.selection = CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::TableMemory));
+    generic.selection =
+        CollectionSelection::plain_snapshot(SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::TableMemory)));
     assert!(generic.validate().is_err());
     let mut changed = request;
     let CollectionSelection::Snapshot { target: Some(target_fact), .. } = &mut changed.selection else { panic!() };

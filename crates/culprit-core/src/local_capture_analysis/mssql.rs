@@ -1,5 +1,6 @@
 use super::LocalCaptureReadPlan as Plan;
 use super::{IndexConfigurationReport, PerformanceCounterReport};
+use crate::telemetry::NativeDataset;
 use crate::telemetry::SnapshotDataset as Dataset;
 use culprit_model::GenericSection;
 use culprit_model::reports::memory_participants::MemoryParticipantsReport;
@@ -24,35 +25,35 @@ native_analyses!(
     specialized {
         PageServerReads => Plan::QueryRuntime,
         MemoryClerks => Plan::Snapshot(&[Dataset::Operational]),
-        HyperscaleLogComponents => Plan::Snapshot(&[Dataset::Mssql(MssqlDataset::HyperscaleLogComponents)]),
+        HyperscaleLogComponents => Plan::Snapshot(&[Dataset::Native(NativeDataset::Mssql(MssqlDataset::HyperscaleLogComponents))]),
         ManagedInstanceResources => Plan::ResourceSamples,
         PoolSettings => Plan::Snapshot(&[Dataset::Settings]),
-        WaitCounters => Plan::Snapshot(&[Dataset::Mssql(MssqlDataset::WaitCounters)]),
+        WaitCounters => Plan::Snapshot(&[Dataset::Native(NativeDataset::Mssql(MssqlDataset::WaitCounters))]),
     },
     snapshots {
         TempdbMetadataMemory(TempdbMetadataMemoryReport) => Plan::Snapshot(&[Dataset::Operational]),
-        PerformanceCounters(PerformanceCounterReport) => Plan::Snapshot(&[Dataset::Operational, Dataset::Mssql(MssqlDataset::DatabasePerformanceCounters)]),
+        PerformanceCounters(PerformanceCounterReport) => Plan::Snapshot(&[Dataset::Operational, Dataset::Native(NativeDataset::Mssql(MssqlDataset::DatabasePerformanceCounters))]),
         DatabaseProperties(DatabasePropertiesReport) => Plan::Snapshot(&[Dataset::Operational]),
-        SuspectPages(GenericSection) => Plan::Snapshot(&[Dataset::Mssql(MssqlDataset::SuspectPages)]),
+        SuspectPages(GenericSection) => Plan::Snapshot(&[Dataset::Native(NativeDataset::Mssql(MssqlDataset::SuspectPages))]),
         TableFullText(TableFullTextReport) => Plan::Snapshot(&[Dataset::Tables]),
         TableTemporal(TableTemporalReport) => Plan::Snapshot(&[Dataset::Tables]),
         IndexConfiguration(IndexConfigurationReport) => Plan::Snapshot(&[Dataset::Indexes, Dataset::Tables]),
         IndexedViews(IndexedViewsReport) => Plan::Snapshot(&[Dataset::Indexes]),
         InstanceResources(InstanceResourceReport) => Plan::Snapshot(&[
                 Dataset::Operational,
-                Dataset::Mssql(MssqlDataset::NumaNodes),
-                Dataset::Mssql(MssqlDataset::ProcessCpu),
+                Dataset::Native(NativeDataset::Mssql(MssqlDataset::NumaNodes)),
+                Dataset::Native(NativeDataset::Mssql(MssqlDataset::ProcessCpu)),
             ]),
-        Compilation(CompilationReport) => Plan::Snapshot(&[Dataset::Mssql(MssqlDataset::QueryCompilation)]),
+        Compilation(CompilationReport) => Plan::Snapshot(&[Dataset::Native(NativeDataset::Mssql(MssqlDataset::QueryCompilation))]),
         ConfiguredLogRates(ConfiguredLogRateReport) => Plan::Snapshot(&[Dataset::Operational]),
-        Cdc(CdcReport) => Plan::Snapshot(&[Dataset::Mssql(MssqlDataset::Cdc)]),
-        ChangeFeed(ChangeFeedReport) => Plan::Snapshot(&[Dataset::Mssql(MssqlDataset::ChangeFeed)]),
-        ColumnstoreRowgroups(ColumnstoreRowgroupReport) => Plan::Snapshot(&[Dataset::Mssql(MssqlDataset::ColumnstoreRowgroups)]),
-        FullTextPopulations(FullTextPopulationReport) => Plan::Snapshot(&[Dataset::Mssql(MssqlDataset::FullTextPopulations)]),
-        TableMemory(TableMemoryReport) => Plan::Snapshot(&[Dataset::Mssql(MssqlDataset::TableMemory)]),
-        BackupHistory(BackupHistoryReport) => Plan::Snapshot(&[Dataset::Mssql(MssqlDataset::BackupHistory)]),
-        RequestMemory(MemoryParticipantsReport) => Plan::Snapshot(&[Dataset::Mssql(MssqlDataset::CurrentRequestMemory)]),
-        TaskSpace(TaskSpaceReport) => Plan::Snapshot(&[Dataset::Mssql(MssqlDataset::TaskSpace)]),
-        CompletedSpills(CompletedSpillReport) => Plan::Snapshot(&[Dataset::Mssql(MssqlDataset::CachedRuntime)]),
+        Cdc(CdcReport) => Plan::Snapshot(&[Dataset::Native(NativeDataset::Mssql(MssqlDataset::Cdc))]),
+        ChangeFeed(ChangeFeedReport) => Plan::Snapshot(&[Dataset::Native(NativeDataset::Mssql(MssqlDataset::ChangeFeed))]),
+        ColumnstoreRowgroups(ColumnstoreRowgroupReport) => Plan::Snapshot(&[Dataset::Native(NativeDataset::Mssql(MssqlDataset::ColumnstoreRowgroups))]),
+        FullTextPopulations(FullTextPopulationReport) => Plan::Snapshot(&[Dataset::Native(NativeDataset::Mssql(MssqlDataset::FullTextPopulations))]),
+        TableMemory(TableMemoryReport) => Plan::Snapshot(&[Dataset::Native(NativeDataset::Mssql(MssqlDataset::TableMemory))]),
+        BackupHistory(BackupHistoryReport) => Plan::Snapshot(&[Dataset::Native(NativeDataset::Mssql(MssqlDataset::BackupHistory))]),
+        RequestMemory(MemoryParticipantsReport) => Plan::Snapshot(&[Dataset::Native(NativeDataset::Mssql(MssqlDataset::CurrentRequestMemory))]),
+        TaskSpace(TaskSpaceReport) => Plan::Snapshot(&[Dataset::Native(NativeDataset::Mssql(MssqlDataset::TaskSpace))]),
+        CompletedSpills(CompletedSpillReport) => Plan::Snapshot(&[Dataset::Native(NativeDataset::Mssql(MssqlDataset::CachedRuntime))]),
     }
 );

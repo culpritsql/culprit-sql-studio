@@ -2,6 +2,7 @@ use super::{
     CollectionDescription, Result, SnapshotDataset, SourceObservation, StateSnapshotDescription,
     table_memory_from_original,
 };
+use crate::telemetry::NativeDataset;
 use culprit_model::{SourceContinuity, SourceState, StateSourceCoverage};
 use culprit_model::{
     identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
@@ -67,7 +68,7 @@ fn original() -> (CollectionDescription, crate::Observation) {
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::Snapshot {
             snapshot: StateSnapshotDescription {
-                dataset: SnapshotDataset::Mssql(MssqlDataset::TableMemory),
+                dataset: SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::TableMemory)),
                 observed_from: "2020-01-01T00:00:00Z".into(),
                 observed_until: "2020-01-01T00:00:01Z".into(),
                 records: 1,

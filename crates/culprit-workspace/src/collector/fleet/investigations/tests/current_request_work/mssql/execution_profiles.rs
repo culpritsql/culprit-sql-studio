@@ -5,6 +5,7 @@ use crate::capture_fixtures::current_execution_profile::ExecutionProfileCase;
 use crate::capture_fixtures::current_execution_profile::current_execution_profile_basis;
 use crate::capture_fixtures::current_execution_profile::current_execution_profile_result;
 use crate::capture_fixtures::current_execution_profile::current_execution_profile_work;
+use culprit_core::telemetry::NativeDataset;
 use culprit_model::error_detail::CollectionStop;
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::capture::MssqlQuestion;
@@ -169,7 +170,9 @@ async fn source_failure_or_cancellation_retains_original_without_successful_prof
         ));
         let status = runtime.fixture.outbox.status(100, None).await.unwrap();
         assert!(!status.entries.iter().any(|entry| entry.request.collection()
-            == TelemetryCollection::Snapshot(SnapshotDataset::Mssql(MssqlDataset::CurrentExecutionProfile))
+            == TelemetryCollection::Snapshot(SnapshotDataset::Native(NativeDataset::Mssql(
+                MssqlDataset::CurrentExecutionProfile
+            )))
             && entry.state == OutboxCaptureState::Ready));
     }
 }

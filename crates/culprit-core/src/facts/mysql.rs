@@ -1,5 +1,6 @@
 //! MySQL and MariaDB native facts (`MysqlFact`).
 
+use crate::telemetry::NativeDataset;
 use culprit_mysql_knowledge::{
     capture_dataset::MysqlCaptureDataset as MysqlDataset,
     group_replication::MYSQL_GROUP_REPLICATION_SOURCE,
@@ -120,8 +121,10 @@ impl MysqlRecords for MysqlFact {
     fn snapshot_collection(&self, snapshot: &StateSnapshotDescription) -> TelemetryCollection {
         let dataset = match self {
             Self::MysqlEventsScope { .. } => SnapshotDataset::Jobs,
-            Self::GroupReplicationScope { .. } => SnapshotDataset::Mysql(MysqlDataset::GroupReplication),
-            Self::GaleraScope { .. } => SnapshotDataset::Mysql(MysqlDataset::Galera),
+            Self::GroupReplicationScope { .. } => {
+                SnapshotDataset::Native(NativeDataset::Mysql(MysqlDataset::GroupReplication))
+            }
+            Self::GaleraScope { .. } => SnapshotDataset::Native(NativeDataset::Mysql(MysqlDataset::Galera)),
             _ => snapshot.dataset,
         };
         TelemetryCollection::Snapshot(dataset)

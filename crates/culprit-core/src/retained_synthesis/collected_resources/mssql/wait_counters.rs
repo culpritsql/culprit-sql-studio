@@ -2,6 +2,7 @@
 use crate::collected_resource_analysis::CollectedWaitCounterAnalysis;
 use crate::retained_synthesis::collected_resources::*;
 use crate::retained_synthesis::remap_integrity;
+use crate::telemetry::NativeDataset;
 use culprit_evidence::original_projection::state::CapturedRows;
 use culprit_model::locate_error;
 use culprit_mssql_portable::capture::MssqlDataset;
@@ -22,8 +23,10 @@ fn wait_counters_impl(
     capture: &EvidenceCapture,
     roster: Option<&culprit_model::Roster>,
 ) -> Result<CollectedWaitCounterAnalysis> {
-    let sources =
-        CapturedRows::<WaitCounterObservation>::sources(capture, SnapshotDataset::Mssql(MssqlDataset::WaitCounters))?;
+    let sources = CapturedRows::<WaitCounterObservation>::sources(
+        capture,
+        SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::WaitCounters)),
+    )?;
     let observations = sources.into_iter().flat_map(CapturedRows::into_rows).cloned().collect();
     let read = WaitCounterSnapshot::from_source(capture.source(), observations, capture.is_read_complete())
         .map_err(|cause| remap_integrity(&cause, |error| locate_error!(error)))?;

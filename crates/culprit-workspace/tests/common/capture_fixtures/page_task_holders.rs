@@ -7,6 +7,7 @@ use super::{
 };
 use crate::capture_fixtures::page_writers::{PageWriterCase, PageWriterFixture, page_writer_fixture};
 use crate::capture_fixtures::page_writers::{reference, retained};
+use culprit_core::telemetry::NativeDataset;
 use culprit_model::{
     NativeActivityIdentity,
     coverage::StateSourceCoverage,
@@ -196,7 +197,7 @@ pub fn page_task_holder_fixture(case: PageTaskHolderCase) -> PageTaskHolderFixtu
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::engine_snapshot(
             StateSnapshotDescription {
-                dataset: SnapshotDataset::Mssql(MssqlDataset::PageTaskHolders),
+                dataset: SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::PageTaskHolders)),
                 observed_from: FROM.into(),
                 observed_until: UNTIL.into(),
                 records: 1,

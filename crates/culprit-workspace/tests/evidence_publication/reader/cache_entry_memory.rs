@@ -1,5 +1,6 @@
 use super::*;
 use culprit_core::evidence::CommittedRange;
+use culprit_core::telemetry::NativeDataset;
 use culprit_evidence::analytical::catalog::PhysicalCatalog;
 use culprit_evidence::analytical::publication;
 use culprit_model::DatabaseIdentity;
@@ -223,7 +224,9 @@ async fn valid_but_different_focus_and_generic_snapshot_cannot_authorize_native_
         );
     }
     let bare_request = CollectionRequest {
-        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::CacheEntryMemory)),
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Native(NativeDataset::Mssql(
+            MssqlDataset::CacheEntryMemory,
+        ))),
         ..request
     };
     assert!(bare_request.validate().is_err());

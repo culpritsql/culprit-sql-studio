@@ -2,6 +2,7 @@
 //! allocation counters do not become current-task or version-retention evidence.
 
 use super::*;
+use culprit_core::telemetry::NativeDataset;
 use culprit_model::{cleanup_report::CleanupMechanism, coverage::SourceState};
 use culprit_model::{cleanup_report::CleanupReport, coverage::SourceOutcome, error::Result};
 use culprit_mssql_portable::capture::MssqlDataset;
@@ -70,7 +71,10 @@ async fn ordinary_temp_allocation(
     let cleanup_report = report(&cleanup)?;
     assert!(cleanup_report.entries.iter().all(|entry| entry.mechanisms.is_empty()));
     let task_capture = captures
-        .capture(CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::TaskSpace)), cancellation)
+        .capture(
+            CollectionSelection::plain_snapshot(SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::TaskSpace))),
+            cancellation,
+        )
         .await?;
     fixture.retain_stage("later-task-population", &task_capture);
     assert_eq!(task_capture.manifest.status, CollectionStatus::Complete);

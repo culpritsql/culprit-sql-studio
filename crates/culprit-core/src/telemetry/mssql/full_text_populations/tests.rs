@@ -2,6 +2,7 @@ use super::{
     CollectionDescription, NativeReadContext, SnapshotDataset, SourceContinuity, SourceObservation,
     StateSnapshotDescription, full_text_point_fits_source, full_text_population_context,
 };
+use crate::telemetry::NativeDataset;
 use crate::telemetry::{
     CollectionRequest, CollectionSelection, ExportedRecord, RecipeSelector, TelemetryCollection, TelemetryRecord,
 };
@@ -133,7 +134,7 @@ pub fn full_text_population_evidence(case: FullTextPopulationCase) -> (Collectio
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::engine_snapshot(
             StateSnapshotDescription {
-                dataset: SnapshotDataset::Mssql(MssqlDataset::FullTextPopulations),
+                dataset: SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::FullTextPopulations)),
                 observed_from: context.observed_from,
                 observed_until: context.observed_until,
                 records: rows.len() as u32,
@@ -275,12 +276,14 @@ fn a_selected_runtime_recipe_cannot_be_invoked_by_an_unqualified_broad_snapshot_
     assert!(request.validate().is_ok());
     assert!(source.matches_request(&request).is_ok());
     let mut broad = request.clone();
-    broad.selection = CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::FullTextPopulations));
+    broad.selection = CollectionSelection::plain_snapshot(SnapshotDataset::Native(NativeDataset::Mssql(
+        MssqlDataset::FullTextPopulations,
+    )));
     assert!(broad.validate().is_err());
     assert!(
-        !RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Mssql(
+        !RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Native(NativeDataset::Mssql(
             MssqlDataset::FullTextPopulations
-        )))
+        ))))
         .matches(&request)
     );
 }

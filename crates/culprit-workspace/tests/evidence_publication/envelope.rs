@@ -1,6 +1,7 @@
 use crate::capture_fixtures::fixture;
 use culprit_core::evidence::NativePublication;
 use culprit_core::evidence::{Envelope, capture_context};
+use culprit_core::telemetry::NativeDataset;
 use culprit_core::telemetry::{CollectionDescription, ExportedRecord, TelemetryRecord};
 use culprit_evidence::analytical::envelope::COMMON;
 use culprit_evidence::analytical::schema::LogicalSchema;
@@ -236,9 +237,12 @@ fn warehouse_dataset_dimension_keeps_portable_names_and_qualifies_each_native_ow
     use culprit_postgres_portable::capture::PostgresDataset;
     for (dataset, expected) in [
         (SnapshotDataset::Settings, "settings"),
-        (SnapshotDataset::Mssql(MssqlDataset::SuspectPages), "mssql.suspect-pages"),
-        (SnapshotDataset::Mysql(MysqlDataset::Galera), "mysql.galera"),
-        (SnapshotDataset::Postgres(PostgresDataset::TransactionMetadata), "postgres.transaction-metadata"),
+        (SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::SuspectPages)), "mssql.suspect-pages"),
+        (SnapshotDataset::Native(NativeDataset::Mysql(MysqlDataset::Galera)), "mysql.galera"),
+        (
+            SnapshotDataset::Native(NativeDataset::Postgres(PostgresDataset::TransactionMetadata)),
+            "postgres.transaction-metadata",
+        ),
     ] {
         assert_eq!(dataset.qualified_name().unwrap(), expected);
     }

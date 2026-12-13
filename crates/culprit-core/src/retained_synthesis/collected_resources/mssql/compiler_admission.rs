@@ -5,13 +5,17 @@ use super::super::{
 };
 use crate::collected_resource_analysis::CollectedCompilerAdmissionAnalysis;
 use crate::retained_synthesis::remap_integrity;
+use crate::telemetry::NativeDataset;
 use culprit_model::locate_error;
 use culprit_mssql_portable::capture::MssqlDataset;
 
 pub fn compiler_admission(capture: &EvidenceCapture) -> Result<CollectedCompilerAdmissionAnalysis> {
     let dataset =
         capture.source().observation.snapshot().ok_or_else(|| DeliveryProblem::UnsupportedSchema.error())?.dataset;
-    if !matches!(dataset, SnapshotDataset::Mssql(MssqlDataset::CompilerAdmission) | SnapshotDataset::Operational) {
+    if !matches!(
+        dataset,
+        SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CompilerAdmission)) | SnapshotDataset::Operational
+    ) {
         return Err(DeliveryProblem::UnsupportedSchema.error());
     }
     let sources = CapturedState::sources(capture, dataset)?;

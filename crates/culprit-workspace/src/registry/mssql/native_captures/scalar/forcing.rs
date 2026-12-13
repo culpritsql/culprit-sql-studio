@@ -1,5 +1,6 @@
 //! A configured forcing episode is independent context, never proof that forcing was applied or caused work.
 
+use culprit_core::telemetry::NativeDataset;
 use culprit_mssql::workload_advice::originals::NativeForcedPlan;
 
 use super::*;
@@ -37,7 +38,7 @@ struct Episode {
 async fn capture_tuning(owner: &mut OwnedCaptures) -> Captured {
     let capture = owner
         .capture(
-            CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::Tuning)),
+            CollectionSelection::plain_snapshot(SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::Tuning))),
             &CollectionCancellation::default(),
         )
         .await

@@ -1,5 +1,6 @@
 //! Composed SQL Server CDC and Change Feed tests driven through the installed SQL Server binding.
 
+use culprit_core::telemetry::NativeDataset;
 use culprit_mssql_portable::capture::MssqlDataset;
 
 use super::*;
@@ -19,7 +20,7 @@ use culprit_protocol::{CollectionBudget, CollectionSubject, SourceShutdown, Tele
 fn request(dataset: MssqlDataset) -> CollectionRequest {
     CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(dataset)),
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Native(NativeDataset::Mssql(dataset))),
         budget: CollectionBudget::default(),
     }
 }
@@ -407,7 +408,10 @@ async fn change_feed_reuses_original_lifecycle_permissions_partial_tails_and_set
     assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
     assert_eq!(source.query_count(), 12);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
-    assert_eq!(description.observation.snapshot().unwrap().dataset, SnapshotDataset::Mssql(MssqlDataset::ChangeFeed));
+    assert_eq!(
+        description.observation.snapshot().unwrap().dataset,
+        SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::ChangeFeed))
+    );
     assert_eq!(rows.len(), 3);
     for row in rows {
         let exported = export_roundtrip(&description, "change-feed-original", row);
