@@ -2,7 +2,6 @@
 
 #[cfg(feature = "postgres")]
 use super::*;
-use culprit_model::plan::{NativeLogIssue, NativeLogLimits, NativeLogProblem};
 #[cfg(feature = "postgres")]
 use culprit_postgres_provider::structured_logs::{self, ParsedLogBatch, PostgresLogFormat};
 
