@@ -3,10 +3,12 @@
 use crate::evidence::EvidenceCapture;
 use crate::evidence::{NativeProjection, NativeRange};
 use crate::{SNAPSHOT_FORMAT, SnapshotDraft as Snapshot, Workload, collected_analysis::*, source_id};
-use culprit_evidence::original_projection::analysis::{AnalysisBudget, MAX_RETAINED_ANALYSIS_BYTES};
+use culprit_evidence::original_projection::analysis::{
+    AnalysisBudget, MAX_RETAINED_ANALYSIS_BYTES, apply_executable_fix_policy, report_limitations,
+};
 use culprit_evidence::original_projection::window::history::index::{HistoryInput, QueryHistory};
 use culprit_evidence::original_projection::{OriginalProjection, coverage::RetainedCoverage};
-use culprit_model::derived_diagnosis::{CollectedAnalysisLimit, CollectedAnalysisLimitation};
+use culprit_model::derived_diagnosis::CollectedAnalysisLimitation;
 use culprit_model::{
     Environment,
     analysis_provenance::AnalysisOrigin,
@@ -15,6 +17,7 @@ use culprit_model::{
 };
 use culprit_model::{Result, Roster, derived_diagnosis::runtime::CapturedTotals, error_detail::DeliveryProblem};
 use culprit_mssql::query_store::page_server_reads::retained_summary;
+use culprit_protocol::derived_diagnosis::DerivedFindingScope;
 
 pub mod catalog_findings;
 pub mod catalogs;
@@ -164,13 +167,16 @@ fn finish_population(
     engine: RetainedAccess<'_>,
     inspect: &mut dyn FnMut(&crate::Report) -> Result<()>,
 ) -> Result<CollectedQueryAnalysisResult> {
-    let PreparedPopulation { population, totals, query_inputs, workload, partial, mut limitations } = prepared;
+    let PreparedPopulation { population, totals, query_inputs, workload, partial, limitations: observations } =
+        prepared;
     let runtime_totals = totals.as_ref().map(CapturedTotals::report);
     let mut snapshot = snapshot(capture, database.clone(), workload, partial, policy, engine)?;
     policy.catalogs.apply(&mut snapshot);
-    if policy.catalogs.settings_complete() {
-        limitations.retain(|limitation| limitation.reason != CollectedAnalysisLimit::MissingSettings);
-    }
+    let mut limitations = report_limitations(
+        &DerivedFindingScope::QueryHistory { population: population.clone() },
+        policy.catalogs.settings_complete(),
+    );
+    limitations.extend(observations);
     let report = finish_retained_report(engine.run(policy.pipeline, snapshot)?, policy.origin, &mut limitations);
     inspect(&report)?;
     Ok(CollectedQueryAnalysisResult {
@@ -244,10 +250,6 @@ fn snapshot(
     })
 }
 
-pub fn limit(record_id: Option<String>, reason: CollectedAnalysisLimit) -> CollectedAnalysisLimitation {
-    CollectedAnalysisLimitation::new(record_id, reason)
-}
-
 fn finish_retained_report(
     mut report: crate::Report,
     origin: AnalysisOrigin,
@@ -256,49 +258,12 @@ fn finish_retained_report(
     if let Some(provenance) = &mut report.provenance {
         provenance.origin = origin;
     }
-    apply_executable_fix_policy(&mut report.findings, report.snapshot.workload.as_mut(), limitations);
+    apply_executable_fix_policy(
+        report.findings.iter_mut().map(|finding| &mut finding.base),
+        report.snapshot.workload.as_mut(),
+        limitations,
+    );
     report
-}
-
-pub fn apply_executable_fix_policy(
-    findings: &mut [crate::Finding],
-    workload: Option<&mut Workload>,
-    limitations: &mut Vec<CollectedAnalysisLimitation>,
-) {
-    let prerequisites_missing = limitations.iter().any(|limitation| {
-        matches!(
-            limitation.reason,
-            CollectedAnalysisLimit::MissingCurrentServerMetadata
-                | CollectedAnalysisLimit::MissingSchema
-                | CollectedAnalysisLimit::MissingSettings
-        )
-    });
-    if !prerequisites_missing {
-        return;
-    }
-    // This decision follows missing native prerequisites, not the age or storage location of the input.
-    // Preserve the check's plain-language advice and verification while withholding unestablished executable SQL.
-    for finding in findings {
-        if let Some(fix) = &mut finding.fix
-            && fix.sql.take().is_some()
-        {
-            limitations
-                .push(limit(Some(finding.id.to_string()), CollectedAnalysisLimit::ExecutableFixPrerequisitesUnknown));
-        }
-    }
-    for query in workload.into_iter().flat_map(|workload| &mut workload.queries) {
-        let mut changed = false;
-        for plan in query
-            .plan
-            .iter_mut()
-            .chain(query.plan_history.iter_mut().filter_map(|history| history.captured_plan.as_mut()))
-        {
-            changed |= culprit_protocol::synthesis_archived_advice::withhold_plan_sql(plan);
-        }
-        if changed {
-            limitations.push(limit(Some(query.id.clone()), CollectedAnalysisLimit::ExecutableFixPrerequisitesUnknown));
-        }
-    }
 }
 
 pub(super) fn invalid() -> culprit_model::error::Error {

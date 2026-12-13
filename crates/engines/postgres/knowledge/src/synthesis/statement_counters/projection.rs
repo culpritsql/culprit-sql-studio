@@ -40,12 +40,7 @@ pub fn project_population<'a>(
     if windows.current.as_ref().is_some_and(|window| window.end_point != *primary.context) {
         return Err(locate_error!(DeliveryProblem::Integrity.error()));
     }
-    let mut limitations = vec![
-        CollectedAnalysisLimitation::new(None, CollectedAnalysisLimit::MissingCurrentServerMetadata),
-        CollectedAnalysisLimitation::new(None, CollectedAnalysisLimit::MissingSchema),
-        CollectedAnalysisLimitation::new(None, CollectedAnalysisLimit::MissingSettings),
-        CollectedAnalysisLimitation::new(None, CollectedAnalysisLimit::MissingResourceMeasurements),
-    ];
+    let mut limitations = Vec::new();
     let mut partial = false;
     let mut denominator = Some(ApplicationTotals::default());
     let mut queries = Vec::new();

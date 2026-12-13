@@ -2,7 +2,8 @@
 
 use super::*;
 use culprit_core::PlanHistory;
-use culprit_model::derived_diagnosis::CollectedAnalysisLimit;
+use culprit_evidence::original_projection::analysis::apply_executable_fix_policy;
+use culprit_model::derived_diagnosis::{CollectedAnalysisLimit, CollectedAnalysisLimitation};
 use culprit_model::workload::PlanHistoryKind;
 
 #[test]
@@ -34,8 +35,24 @@ fn missing_prerequisites_withhold_current_and_retained_plan_sql_after_native_ann
         captured_plan_id: Some("native-retained-plan".into()),
         captured_plan: Some(plan),
     });
-    let mut limitations = vec![limit(None, CollectedAnalysisLimit::MissingSchema)];
-    apply_executable_fix_policy(&mut [], Some(&mut workload), &mut limitations);
+    let mut resource_gap =
+        vec![CollectedAnalysisLimitation::new(None, CollectedAnalysisLimit::MissingResourceMeasurements)];
+    let measured = serde_json::to_value(&workload).unwrap();
+    apply_executable_fix_policy(
+        std::iter::empty::<&mut culprit_model::finding::Finding>(),
+        Some(&mut workload),
+        &mut resource_gap,
+    );
+    assert_eq!(serde_json::to_value(&workload).unwrap(), measured);
+    assert_eq!(resource_gap.len(), 1);
+
+    let mut limitations = vec![CollectedAnalysisLimitation::new(None, CollectedAnalysisLimit::MissingSchema)];
+    apply_executable_fix_policy(
+        std::iter::empty::<&mut culprit_model::finding::Finding>(),
+        Some(&mut workload),
+        &mut limitations,
+    );
+    assert_eq!(limitations.len(), 2, "one withheld-fix receipt covers both native plan slots");
     let query = &workload.queries[0];
     for plan in query.plan.iter().chain(query.plan_history.as_ref().unwrap().captured_plan.iter()) {
         assert_eq!(serde_json::to_value(&plan.root).unwrap(), native);
