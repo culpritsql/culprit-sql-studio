@@ -1,4 +1,3 @@
-use culprit_model::catalog::TableStat;
 use culprit_model::dialect::GrammarProfile;
 use culprit_model::engine_access::{CheckPlans, PlanView};
 use culprit_model::plan::{NativePlanFacts, NodeKind, PlanWire};
@@ -102,10 +101,7 @@ pub struct TableTarget {
 }
 
 impl TableTarget {
-    pub fn new(schema: &str, table: &str, catalog: &[TableStat]) -> Self {
-        let mut candidates = catalog.iter().filter(|row| row.name.eq_ignore_ascii_case(table));
-        let unambiguous =
-            candidates.next().is_some_and(|row| row.schema.eq_ignore_ascii_case(schema)) && candidates.next().is_none();
+    pub fn new(schema: &str, table: &str, unambiguous: bool) -> Self {
         Self { schema: schema.to_owned(), table: table.to_ascii_lowercase(), unambiguous }
     }
 

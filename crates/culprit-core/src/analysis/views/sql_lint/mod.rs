@@ -53,7 +53,7 @@ impl SqlLintWorkload for SnapshotWorkload<'_> {
         limitations: &mut Vec<SqlLintLimitation>,
     ) -> Vec<QueryRef> {
         let grammar = self.profile.grammar();
-        let target = culprit_check_kit::statement_handle::TableTarget::new(schema, table, &self.snapshot.tables);
+        let target = crate::analysis::support::table_target(self.snapshot, schema, table);
         let mut active = Vec::new();
         for q in self.snapshot.queries() {
             let plan = crate::analysis::support::check_query_plan(q, self.plans);

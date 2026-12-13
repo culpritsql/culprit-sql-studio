@@ -5,6 +5,13 @@ use culprit_model::engine_access::CheckPlans;
 
 use culprit_check_kit::statement_handle::{Handle, TableTarget};
 
+pub(crate) fn table_target(snapshot: &Snapshot, schema: &str, table: &str) -> TableTarget {
+    let mut candidates = snapshot.tables.iter().filter(|row| row.name.eq_ignore_ascii_case(table));
+    let unambiguous =
+        candidates.next().is_some_and(|row| row.schema.eq_ignore_ascii_case(schema)) && candidates.next().is_none();
+    TableTarget::new(schema, table, unambiguous)
+}
+
 /// Like the saved table relation lookup, with excluded plans following its text branch.
 pub(crate) fn check_queries_touching<'a, 'g, 'p>(
     snapshot: &'a Snapshot,
@@ -13,7 +20,7 @@ pub(crate) fn check_queries_touching<'a, 'g, 'p>(
     grammar: &'g GrammarProfile,
     plans: Option<CheckPlans<'p>>,
 ) -> impl Iterator<Item = (&'a QueryStat, Option<PlanInput<'a>>)> + use<'a, 'g, 'p> {
-    let target = TableTarget::new(schema, table, &snapshot.tables);
+    let target = table_target(snapshot, schema, table);
     snapshot.queries().iter().filter_map(move |q| {
         let plan = check_query_plan(q, plans);
         target.touched_by(q, plan.map(PlanInput::wire), grammar).then_some((q, plan))
