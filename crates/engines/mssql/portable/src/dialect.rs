@@ -255,7 +255,11 @@ pub static GRAMMAR: GrammarProfile = GrammarProfile {
     setting_text_literal: SettingTextLiteral::UnicodePrefix,
     preview_limit: PreviewLimit::Top,
     limit_offset_comma: false,
-    counter_update_last_insert_id: false,
+    counter_return: Some(culprit_model::dialect::CounterReturn::Projection {
+        clause: "OUTPUT",
+        updated_row: Some("INSERTED"),
+        add_assignment: true,
+    }),
     implicit_statement_boundary: Some(ImplicitStatementBoundary {
         second_statement: mssql_second_statement,
         error_hint: second_statement_hint,

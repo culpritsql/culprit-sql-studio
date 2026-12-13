@@ -1,8 +1,8 @@
 //! Select and explain the statements responsible for a material share of the measured workload.
 
 use culprit_check_kit::{
-    CheckDecl, Contributed, Decision, Diagnosis, Evidence, ImpactEvidence, MetricEvidence, MetricValue, Scan,
-    ScoreBasis, Tense, Verdict, Wording, Words,
+    CheckDecl, Decision, Diagnosis, Evidence, ImpactEvidence, MetricEvidence, MetricValue, Scan, ScoreBasis, Tense,
+    Verdict, Wording, Words,
     evidence::{Requirement, assesses_all_queries, complete_workload, query_stopped},
     lock_advice::LockHolder,
     recorded_waits::{IntervalHistoryPolicy, WaitSource},
@@ -11,7 +11,7 @@ use culprit_check_kit::{
     },
 };
 use culprit_model::{
-    CheckId, Fix, Metric, MetricKey, PlanPolicy, Profile, Result, Severity, Unit, WorkloadKind,
+    CheckId, CheckPlans, Fix, Metric, MetricKey, PlanPolicy, Profile, Result, Severity, Unit, WorkloadKind,
     catalog::IndexStat,
     finding::{
         Actionability, AdviceDisposition, Category, Confidence, FindingFacts, FindingRole, QueryRef, Subject,
@@ -110,6 +110,11 @@ impl Context<'_> {
                 &[query],
             );
         if proof.kind == Some(StatementKind::Write) {
+            if proof.verb == Some("update") {
+                let grammar = plan.map_or_else(|| self.profile.grammar(), |input| input.policy().grammar());
+                proof.counter =
+                    crate::chatty_query::returned_increment(&query.text, grammar).map(|update| update.isolated);
+            }
             proof.write = WriteFacts::observe(self, query, &proof);
         }
         proof
@@ -118,7 +123,7 @@ impl Context<'_> {
 
 pub struct HeavyDiagnosis<'a> {
     decl: CheckDecl,
-    positions: Contributed<Vec<usize>>,
+    plans: CheckPlans<'a>,
     catalog: AdmittedCatalog<'a>,
     support: Box<dyn Observations + 'a>,
     handle: fn(&QueryStat) -> culprit_check_kit::statement_handle::Handle,
@@ -129,7 +134,7 @@ pub struct HeavyDiagnosis<'a> {
 impl<'a> HeavyDiagnosis<'a> {
     pub fn bind(
         id: CheckId,
-        positions: Contributed<Vec<usize>>,
+        plans: CheckPlans<'a>,
         catalog: AdmittedCatalog<'a>,
         support: Box<dyn Observations + 'a>,
         handle: fn(&QueryStat) -> culprit_check_kit::statement_handle::Handle,
@@ -141,7 +146,7 @@ impl<'a> HeavyDiagnosis<'a> {
         decl.requires = &[Requirement::Observed(|scan| {
             assesses_all_queries(scan, None, |query| query.total_time_ms.is_finite() && query.total_time_ms >= 0.0)
         })];
-        Self { decl, positions, catalog, support, handle, wait_source, history }
+        Self { decl, plans, catalog, support, handle, wait_source, history }
     }
 
     pub fn context<'s>(&'s self, base: &'s SnapshotBaseFields, profile: &'static Profile, complete: bool) -> Context<'s>
@@ -171,15 +176,13 @@ impl Diagnosis for HeavyDiagnosis<'_> {
 
     fn decide<'s>(&self, scan: &Scan<'s>) -> Result<Vec<Decision<Self::Case<'s>>>> {
         let profile = self.catalog.require_scan(scan)?;
-        let positions = scan.contribution(&self.positions)?;
         let base = scan.base().fields();
         let Some(workload) = &base.workload else { return Ok(Vec::new()) };
         let complete = complete_workload(workload, &base.sources);
         let mut selected = Vec::new();
-        for &position in positions {
-            let query = workload.queries.get(position).ok_or(culprit_model::EngineRefusal::InvalidSource)?;
+        for (position, query) in workload.queries.iter().enumerate() {
             let share = workload.statement_share(query);
-            if share >= HEAVY_SHARE {
+            if share >= HEAVY_SHARE && scan.application_query_profile(position, self.plans).is_some() {
                 selected.push((position, query, share));
             }
         }

@@ -1,8 +1,8 @@
 use culprit_model::finding::DashboardSignalSlot;
 use culprit_model::workload::QueryStat;
 use culprit_model::{
-    Engine, EngineOwners, EngineRefusal, Environment, GenericSection, JobEntryRow, JobsSection, Metric, OwnerVisitor,
-    Result, SectionProvenance, ServerInfo, SnapshotBase, UtcInstant, parse_utc_instant,
+    CheckPlans, Engine, EngineOwners, EngineRefusal, Environment, GenericSection, JobEntryRow, JobsSection, Metric,
+    OwnerVisitor, Profile, Result, SectionProvenance, ServerInfo, SnapshotBase, UtcInstant, parse_utc_instant,
 };
 use std::collections::BTreeMap;
 use std::sync::OnceLock;
@@ -211,6 +211,21 @@ impl<'s> Scan<'s> {
     pub fn application_queries(&self) -> impl Iterator<Item = (usize, &'s QueryStat)> + '_ {
         let queries = self.base.queries();
         self.application_positions().iter().map(move |&position| (position, &queries[position]))
+    }
+
+    /// A pasted plan can select a different grammar for a statement. Reuse this scan's
+    /// cached positions for local queries, and fall back to them if a foreign plan was refused.
+    pub fn application_query_profile(&self, position: usize, plans: CheckPlans<'_>) -> Option<&'static Profile> {
+        let query = self.base.queries().get(position)?;
+        let profile = self.engine.spec();
+        if let Some(plan) = &query.plan
+            && &plan.engine != profile.id
+            && let Ok(owner) = plans.roster().resolve(&plan.engine)
+        {
+            let profile = owner.spec();
+            return (!profile.is_monitoring_text(&query.text)).then_some(profile);
+        }
+        self.application_positions().binary_search(&position).is_ok().then_some(profile)
     }
 
     fn application_positions(&self) -> &[usize] {

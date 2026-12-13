@@ -565,6 +565,34 @@ fn application_positions_belong_to_the_admitted_scan_and_keep_the_original_queri
 }
 
 #[test]
+fn application_selection_keeps_the_native_or_admitted_detached_grammar_at_each_position() {
+    use culprit_portable_roster::engine_ids::{MYSQL, POSTGRES};
+
+    let roster = culprit_portable_roster::builtin_roster();
+    let mut snapshot = crate::analysis::waits::snapshot_with(POSTGRES);
+    let workload = snapshot.workload.as_mut().unwrap();
+    let original = workload.queries.iter().find_map(|query| query.plan.as_ref()).unwrap();
+    let foreign = crate::analysis::plan_fixture::for_owner(original, MYSQL);
+    workload.queries.truncate(3);
+    for (index, query) in workload.queries.iter_mut().enumerate() {
+        query.text = if index == 2 { "SELECT id FROM jobs" } else { "SELECT * FROM pg_class" }.into();
+        query.plan = (index == 1).then(|| foreign.clone());
+    }
+    let source = crate::ResolvedSnapshot::resolve(&snapshot, &roster).unwrap();
+    let inputs = crate::analysis::portable::ScanInputs::new(source).unwrap();
+    let supplied = culprit_check_kit::Contributions::default();
+    let scan = inputs.scan(&supplied).unwrap();
+    let plans = source.plans();
+    assert!(scan.application_query_profile(0, plans).is_none());
+    assert_eq!(scan.application_query_profile(1, plans).unwrap().id, &MYSQL);
+    assert_eq!(scan.application_query_profile(2, plans).unwrap().id, &POSTGRES);
+    assert!(scan.application_query_profile(3, plans).is_none());
+    let local = culprit_portable_roster::builtin_subset(&[POSTGRES]).unwrap();
+    assert!(scan.application_query_profile(1, culprit_model::CheckPlans::new(&local)).is_none());
+    assert_eq!(scan.application_queries().map(|(index, _)| index).collect::<Vec<_>>(), [2]);
+}
+
+#[test]
 fn native_internal_catalog_reads_are_not_application_queries() {
     let mut s: Snapshot = serde_json::from_str(include_str!("../../../../../fixtures/yugabyte-demo.json")).unwrap();
     let workload = s.workload.as_mut().unwrap();

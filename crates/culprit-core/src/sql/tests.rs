@@ -772,6 +772,54 @@ fn compound_updates_are_never_isolated_allocators() {
 }
 
 #[test]
+fn a_returned_update_requires_the_same_assigned_column_and_the_registered_return_form() {
+    use culprit_model::sql::returned_update_for_grammar;
+    use culprit_portable_roster::engine_ids::{CLICKHOUSE, MSSQL, MYSQL, POSTGRES, SQLITE, YUGABYTE};
+
+    let roster = culprit_portable_roster::builtin_roster();
+    let projected = "UPDATE counters SET n = n + 1 WHERE id = ? RETURNING n";
+    let inserted = "UPDATE counters SET n = n + 1 OUTPUT inserted.n WHERE id = ?";
+    let function = "UPDATE counters SET n = LAST_INSERT_ID(n + ?) WHERE id = ?";
+    for (engine, accepted) in [
+        (POSTGRES, Some(projected)),
+        (YUGABYTE, Some(projected)),
+        (SQLITE, Some(projected)),
+        (MSSQL, Some(inserted)),
+        (MYSQL, Some(function)),
+        (CLICKHOUSE, None),
+    ] {
+        let grammar = fixture_engine(&roster, &engine).grammar();
+        for sql in [projected, inserted, function] {
+            let update = returned_update_for_grammar(sql, grammar);
+            assert_eq!(
+                update.is_some_and(|update| update.increments && update.isolated),
+                accepted == Some(sql),
+                "{engine:?} {sql}"
+            );
+        }
+    }
+    let grammar = fixture_engine(&roster, &POSTGRES).grammar();
+    let sql = r#"UPDATE "account.ledger" SET "Count"="Count"+1, updated_at=now() RETURNING "Count", status"#;
+    let update = returned_update_for_grammar(sql, grammar).unwrap();
+    assert_eq!(update.target.relation.as_str(), "account.ledger");
+    assert_eq!(update.column.as_str(), "Count");
+    assert!(update.increments);
+    assert!(!update.isolated);
+    for sql in [
+        r#"UPDATE counters SET "Count"="Count"+1 RETURNING count"#,
+        "UPDATE counters SET n = other.n + 1 RETURNING n",
+        "UPDATE counters SET n = n + 1 RETURNING n * 2",
+        "UPDATE counters SET n = n + 0 RETURNING n",
+        "UPDATE counters SET n = n + 1 - 1 RETURNING n",
+        "UPDATE counters SET n = n + 1 WHERE id = ? /* RETURNING n */",
+        "UPDATE counters SET n = n + 1 WHERE label = 'RETURNING n'",
+        "UPDATE counters SET n = n + 1 RETURNING n; UPDATE counters SET n = 0",
+    ] {
+        assert!(!returned_update_for_grammar(sql, grammar).is_some_and(|update| update.increments), "{sql}");
+    }
+}
+
+#[test]
 fn counter_shape_declines_undecoded_quoted_names() {
     let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::POSTGRES]).unwrap();
     let cases = [

@@ -2,15 +2,15 @@
 
 use super::{
     Category, CheckInfo, Finding, LockHolder, QueryStat, check_query_plan, find_lock_holder_in, heavy_share,
-    is_monitoring_query_for_check, is_monitoring_query_in, query_handle, query_handle_of, t,
+    is_monitoring_query_in, query_handle, query_handle_of, t,
 };
 use crate::SnapshotDraft as Snapshot;
 use crate::{
     ResolvedSnapshot,
     analysis::{evidence::Requirement as Evidence, plan_presentation::PlanInput},
 };
+use culprit_check_kit::Scan;
 use culprit_check_kit::evidence::requirements::QueryMeasure;
-use culprit_check_kit::{Contributed, Scan};
 use culprit_checks::heavy_query::{self as portable, HeavyDiagnosis, Observations, QueryProof, RewriteCatalog};
 use culprit_checks::indexes::AdmittedCatalog;
 use culprit_model::{
@@ -44,26 +44,12 @@ pub(crate) fn heavy_query(snapshot: &Snapshot) -> Vec<Finding> {
 }
 
 pub(crate) fn bind<'a>(source: ResolvedSnapshot<'a>, catalog: AdmittedCatalog<'a>) -> HeavyDiagnosis<'a> {
-    let plans = crate::CheckEngines::Admitted(source.roster()).plans();
-    let snapshot = source.wire();
-    let positions = snapshot
-        .queries()
-        .iter()
-        .enumerate()
-        .filter_map(|(position, query)| {
-            (!is_monitoring_query_for_check(query, plans, source.engine().spec())).then_some(position)
-        })
-        .collect();
+    let plans = source.plans();
     HeavyDiagnosis::bind(
         culprit_model::CheckId::parse(portable::ID).expect("declared check ID"),
-        Contributed::new(crate::analysis::portable::scan_origin(source, catalog.base()), positions),
+        plans,
         catalog,
-        Box::new(Readings {
-            snapshot,
-            access: EngineAccess::admitted(source.engine()),
-            plans,
-            policies: source.policies(),
-        }),
+        Box::new(Readings { snapshot: source.wire(), access: source.access(), plans, policies: source.policies() }),
         query_handle_of,
         super::recorded_waits::wait_source_label,
         crate::native_spec(source.engine()).waits().history,
@@ -100,7 +86,6 @@ impl Readings<'_> {
                 .plan_for_engine(self.access.resolved())
                 .statistics_maintenance_operation(&query.text)
                 .is_some(),
-            counter: super::chatty_query::counter_kind(query, profile),
             ..Default::default()
         };
         if let Some(input) = plan {

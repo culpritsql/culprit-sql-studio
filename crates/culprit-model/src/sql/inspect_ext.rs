@@ -95,66 +95,8 @@ fn after_limit<'a, 's>(tokens: &'a [Token<'s>]) -> &'a [Token<'s>] {
     &tokens[digits..]
 }
 
-pub fn isolated_counter_update_for_grammar(text: &str, grammar: &GrammarProfile, column: &str) -> bool {
-    let is_counter =
-        |token| identifier_without_escapes(token, grammar).is_some_and(|name| name.eq_ignore_ascii_case(column));
-    let Ok(readings) = readings_for_grammar(without_parameter_list(text), grammar) else { return false };
-    readings.iter().all(|tokens| {
-        if !matches!(tokens.first(), Some(Token::Word(w)) if w.eq_ignore_ascii_case("update")) {
-            return false;
-        }
-        let Some(set) = tokens.iter().position(|t| matches!(t, Token::Word(w) if w.eq_ignore_ascii_case("set"))) else {
-            return false;
-        };
-        let Some(eq) = tokens[set + 1..].iter().position(|t| *t == Token::Punct('=')) else { return false };
-        let lhs = &tokens[set + 1..set + 1 + eq];
-        if !lhs.last().is_some_and(is_counter) {
-            return false;
-        }
-        let mut depth = 0;
-        let mut end = tokens.len();
-        for (i, t) in tokens.iter().enumerate().skip(set + 1) {
-            match t {
-                Token::Punct('(') => depth += 1,
-                Token::Punct(')') => depth = (depth - 1).max(0),
-                Token::Punct(',') if depth == 0 => return false,
-                Token::Word(w)
-                    if depth == 0
-                        && ["output", "returning", "where", "from"].iter().any(|k| w.eq_ignore_ascii_case(k)) =>
-                {
-                    end = i;
-                    break;
-                }
-                _ => {}
-            }
-        }
-        let Some(at) = tokens.iter().position(
-            |t| matches!(t, Token::Word(w) if w.eq_ignore_ascii_case("output") || w.eq_ignore_ascii_case("returning")),
-        ) else {
-            return grammar.counter_update_last_insert_id
-                && tokens[set + 1..end]
-                    .iter()
-                    .any(|t| matches!(t, Token::Word(w) if w.eq_ignore_ascii_case("last_insert_id")));
-        };
-        let tail = &tokens[at + 1..];
-        let stop = tail
-            .iter()
-            .position(|t| {
-                matches!(t, Token::Word(w) if w.eq_ignore_ascii_case("where") || w.eq_ignore_ascii_case("from"))
-                    || matches!(t, Token::Semicolon(_))
-            })
-            .unwrap_or(tail.len());
-        let names: Vec<_> = tail[..stop].iter().filter(|t| !matches!(t, Token::Punct('.'))).collect();
-        match names.as_slice() {
-            [c] => is_counter(c),
-            [table, c] => {
-                identifier_without_escapes(table, grammar).is_some_and(|name| !name.eq_ignore_ascii_case("deleted"))
-                    && is_counter(c)
-            }
-            _ => false,
-        }
-    })
-}
+mod counter_update;
+pub use counter_update::{ReturnedUpdate, isolated_counter_update_for_grammar, returned_update_for_grammar};
 
 pub fn cte_write_target_for_grammar(text: &str, grammar: &GrammarProfile) -> Option<String> {
     fn name(tokens: &[Token<'_>], at: &mut usize, grammar: &GrammarProfile) -> Option<String> {

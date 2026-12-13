@@ -54,7 +54,7 @@ pub(crate) const fn test_grammar(
         setting_text_literal: SettingTextLiteral::DoubledQuote,
         preview_limit: PreviewLimit::TrailingLimit,
         limit_offset_comma: false,
-        counter_update_last_insert_id: false,
+        counter_return: None,
         implicit_statement_boundary: None,
         maintenance: None,
         redact_template_leads: &[],

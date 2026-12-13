@@ -24,6 +24,13 @@ impl SqlSyntax {
     }
 }
 
+/// The native syntax that hands an updated counter value back to the caller.
+#[derive(Clone, Copy)]
+pub enum CounterReturn {
+    Projection { clause: &'static str, updated_row: Option<&'static str>, add_assignment: bool },
+    Function(&'static str),
+}
+
 pub struct GrammarProfile {
     /// Optional client directives accepted in scripts alongside SQL statements.
     pub editor_batch_word: Option<&'static str>,
@@ -80,7 +87,7 @@ pub struct GrammarProfile {
     pub setting_text_literal: SettingTextLiteral,
     pub preview_limit: PreviewLimit,
     pub limit_offset_comma: bool,
-    pub counter_update_last_insert_id: bool,
+    pub counter_return: Option<CounterReturn>,
     pub implicit_statement_boundary: Option<ImplicitStatementBoundary>,
     pub maintenance: Option<&'static MaintenanceGrammar>,
     /// Leading query/DML template statement verbs (uppercase ASCII) (S5).
