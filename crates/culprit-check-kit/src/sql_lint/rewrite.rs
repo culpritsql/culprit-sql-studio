@@ -224,6 +224,30 @@ pub struct SourceName<'a> {
     pub leaf: &'a str,
 }
 
+/// Bind diagnostic statement boundaries to the same SQL and grammar used to admit edits.
+/// A caller can inspect the statements but cannot mint a confirmation from arbitrary offsets.
+pub struct LintScript<'a> {
+    sql: &'a str,
+    grammar: &'a GrammarProfile,
+    spans: Vec<StatementSpan>,
+}
+
+impl<'a> LintScript<'a> {
+    pub fn parse(sql: &'a str, grammar: &'a GrammarProfile) -> Result<Self, SqlLintRefusal> {
+        let spans = super::try_split_statement_spans(sql, grammar)?;
+        Ok(Self { sql, grammar, spans })
+    }
+
+    pub fn spans(&self) -> &[StatementSpan] {
+        &self.spans
+    }
+
+    pub fn confirmations(&self) -> Result<impl Iterator<Item = Option<ConfirmedStatement<'a>>> + '_, SqlLintRefusal> {
+        let accepted = try_confirmed_statement_spans(self.sql, self.grammar)?;
+        Ok(self.spans.iter().map(move |span| ConfirmedStatement::read(self.sql, span, &accepted)))
+    }
+}
+
 #[derive(Clone, Copy)]
 pub struct ConfirmedStatement<'a> {
     original: &'a str,
@@ -232,7 +256,7 @@ pub struct ConfirmedStatement<'a> {
 }
 
 impl<'a> ConfirmedStatement<'a> {
-    pub(super) fn read(sql: &'a str, span: &StatementSpan, confirmed_spans: &[Range<usize>]) -> Option<Self> {
+    fn read(sql: &'a str, span: &StatementSpan, confirmed_spans: &[Range<usize>]) -> Option<Self> {
         has_span(confirmed_spans, span.start, span.end).then(|| Self {
             original: &sql[span.segment_start..span.segment_end],
             visible_start: span.start - span.segment_start,
@@ -314,18 +338,18 @@ impl AcceptedSpan<'_> {
     }
 }
 
-pub(super) struct AlterForeignKeyRewrite<'a> {
+pub struct AlterForeignKeyRewrite<'a> {
     pub table: SourceName<'a>,
     pub keys: Vec<&'a str>,
 }
 
-pub(super) struct AlterTableRewrite<'a> {
+pub struct AlterTableRewrite<'a> {
     pub alter_target: Option<SourceName<'a>>,
     pub fk: Option<AlterForeignKeyRewrite<'a>>,
 }
 
 impl<'a> AlterTableRewrite<'a> {
-    pub(super) fn read(
+    pub fn read(
         profile: &'a Profile,
         contribution: &SqlLintContribution,
         confirmed: Option<ConfirmedStatement<'a>>,

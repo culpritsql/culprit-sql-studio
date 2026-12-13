@@ -7,7 +7,7 @@ use culprit_model::refinement::{RefinementDecision, RefinementOutcome};
 use culprit_model::{format, t};
 
 use crate::indexes::filtered_scan::relation_target_in;
-use crate::sql_lint::unquote_ident_for_grammar;
+use culprit_check_kit::sql_lint::unquote_ident_for_grammar;
 
 use super::{
     RefinableFinding, RefineContext, RefinePlan, RefineTable, admitted_query_plan, lifecycle, merge,

@@ -8,7 +8,6 @@ use crate::retained_synthesis::collected_evidence::catalogs;
 
 #[cfg(test)]
 mod connection_outcome_tests;
-mod sql_lint;
 
 pub(super) struct Mysql;
 
@@ -68,8 +67,8 @@ pub(crate) static ANALYSIS_POLICY: culprit_check_kit::engine_policy::EngineAnaly
     };
 
 impl NativeEngineSpec for Mysql {
-    fn sql_lint_contribution(&self) -> &'static culprit_checks::sql_lint::SqlLintContribution {
-        &sql_lint::CONTRIBUTION
+    fn sql_lint_contribution(&self) -> &'static culprit_check_kit::sql_lint::SqlLintContribution {
+        &culprit_mysql_knowledge::sql_lint::CONTRIBUTION
     }
 
     fn declares_replication_counter(&self, key: &str, native_name: &str) -> bool {

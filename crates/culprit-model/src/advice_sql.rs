@@ -2127,7 +2127,6 @@ mod tests {
             },
             refusals: &[],
             refusal_fallback: RefusalKeys { message: KEY, hint: None },
-            online_index_ddl: OnlineIndexDdlKind::None,
             supports_vacuum_and_not_valid_constraints: false,
             check_support: CheckSupport {
                 deadlocks: false,

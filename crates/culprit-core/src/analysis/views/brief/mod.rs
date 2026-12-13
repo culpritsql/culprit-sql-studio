@@ -237,7 +237,7 @@ mod tests {
 
         let oversized_db_setting = format!(
             "ALTER DATABASE prod SET work_mem = '64MB'; {}",
-            " ".repeat(culprit_checks::sql_lint::MAX_LINT_SQL_BYTES)
+            " ".repeat(culprit_check_kit::sql_lint::MAX_LINT_SQL_BYTES)
         );
         pg_finding.fix = Some(Fix {
             summary: "Oversized fix.".into(),

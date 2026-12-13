@@ -38,7 +38,7 @@ use culprit_model::workload::{PlanVariant, QueryCosts, QueryStat, StatementTempo
 use culprit_model::{CheckPlans, FindingId, Profile, ServerInfo, SnapshotBase};
 
 use crate::regression::PlanVariantTiming;
-use crate::sql_lint::{
+use culprit_check_kit::sql_lint::{
     MAX_LINT_SQL_BYTES, MAX_LINT_TOKENS_PER_STATEMENT, TokenizeError, try_tokenize_bounded, unquote_ident_for_grammar,
 };
 

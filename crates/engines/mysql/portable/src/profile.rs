@@ -20,11 +20,11 @@ use culprit_model::profile::{WaitPolicyPeriod, storage_file_name, wait_per_unit}
 use culprit_model::{
     Ability, Capability, CheckSupport, CleanupEvidence, ConnectionChurnDetail, ConnectionChurnFix, ConnectionChurnSpec,
     ConstraintValidation, CounterResetBasis, CoverageInput, DateCastIndexUse, EngineAbilities, Fix, HistogramStrategy,
-    IndexState, IndexVisibility, IndexWriteAccounting, LockCapture, LockHistory, MeasurementScope, OnlineIndexDdlKind,
-    PartitionTail, PlanCostInput, PlanCoverageWording, PlanFlavorLabel, PlanPolicy, PlanningStep, ProductDescriptor,
-    Profile, ReadUnit, ReferencedKeyLockKind, ReplicaLagKind, SequenceAllocationAdvice, ServerPolicyInput,
-    SessionAction, SessionIdFormat, SettingChange, StatisticsFreshness, StorageFileGrouping, StorageWaitComparison,
-    TextSpec, UnstableQueryGuidance, UuidStorage, WaitSampling, WriteLog, catalog_key, key, t,
+    IndexState, IndexVisibility, IndexWriteAccounting, LockCapture, LockHistory, MeasurementScope, PartitionTail,
+    PlanCostInput, PlanCoverageWording, PlanFlavorLabel, PlanPolicy, PlanningStep, ProductDescriptor, Profile,
+    ReadUnit, ReferencedKeyLockKind, ReplicaLagKind, SequenceAllocationAdvice, ServerPolicyInput, SessionAction,
+    SessionIdFormat, SettingChange, StatisticsFreshness, StorageFileGrouping, StorageWaitComparison, TextSpec,
+    UnstableQueryGuidance, UuidStorage, WaitSampling, WriteLog, catalog_key, key, t,
 };
 #[cfg(feature = "native-profile")]
 use culprit_model::{Result, SignalScope, WaitScope};
@@ -371,7 +371,6 @@ static CAPABILITIES: CapabilityProfile = CapabilityProfile {
     advisor_strips_database_prefix: false,
     foreign_key_requires_backing_index: true,
     requires_native_index_definition: false,
-    online_index_ddl: OnlineIndexDdlKind::InplaceLockNone,
     supports_vacuum_and_not_valid_constraints: false,
     refusals: &[
         (

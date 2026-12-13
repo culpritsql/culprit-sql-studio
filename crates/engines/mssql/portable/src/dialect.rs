@@ -18,6 +18,10 @@ use culprit_model::dialect::{
 pub(super) struct Mssql;
 
 impl Dialect for Mssql {
+    fn online_index_ddl(&self) -> culprit_model::OnlineIndexDdlKind {
+        culprit_model::OnlineIndexDdlKind::OnlineOn
+    }
+
     fn quote(&self, ident: &str) -> Result<String, EmptyIdentifier> {
         if ident.is_empty() {
             return Err(EmptyIdentifier);

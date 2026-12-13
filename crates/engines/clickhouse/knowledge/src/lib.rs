@@ -7,3 +7,4 @@ pub mod evidence;
 pub mod guidance;
 pub mod health;
 pub mod reads;
+pub mod sql_lint;

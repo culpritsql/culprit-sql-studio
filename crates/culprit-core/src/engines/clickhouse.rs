@@ -28,12 +28,6 @@ pub(crate) const CLICKHOUSE_OPERATIONAL_READ: CaptureRegistration = CaptureRegis
     plain_records: false,
 };
 
-static SQL_LINT_CONTRIBUTION: culprit_checks::sql_lint::SqlLintContribution =
-    culprit_checks::sql_lint::SqlLintContribution {
-        volatile_default_functions: &["RAND", "UUID"],
-        ..culprit_checks::sql_lint::SqlLintContribution::EMPTY
-    };
-
 pub(crate) static ANALYSIS_POLICY: culprit_check_kit::engine_policy::EngineAnalysisPolicy =
     culprit_check_kit::engine_policy::EngineAnalysisPolicy {
         id: &culprit_clickhouse_portable::ID,
@@ -45,8 +39,8 @@ pub(crate) static ANALYSIS_POLICY: culprit_check_kit::engine_policy::EngineAnaly
     };
 
 impl NativeEngineSpec for ClickHouse {
-    fn sql_lint_contribution(&self) -> &'static culprit_checks::sql_lint::SqlLintContribution {
-        &SQL_LINT_CONTRIBUTION
+    fn sql_lint_contribution(&self) -> &'static culprit_check_kit::sql_lint::SqlLintContribution {
+        &culprit_clickhouse_knowledge::sql_lint::CONTRIBUTION
     }
 
     fn bind_scan_checks<'a>(

@@ -9,7 +9,6 @@ use culprit_mssql_portable as portable;
 pub use culprit_mssql_portable::ID;
 pub(super) use portable::PRIMARY_PRODUCT;
 
-mod sql_lint;
 pub(crate) mod suspect_pages;
 
 pub(super) struct Mssql;
@@ -137,8 +136,8 @@ pub(crate) static ANALYSIS_POLICY: culprit_check_kit::engine_policy::EngineAnaly
     };
 
 impl NativeEngineSpec for Mssql {
-    fn sql_lint_contribution(&self) -> &'static culprit_checks::sql_lint::SqlLintContribution {
-        &sql_lint::CONTRIBUTION
+    fn sql_lint_contribution(&self) -> &'static culprit_check_kit::sql_lint::SqlLintContribution {
+        &culprit_mssql::sql_lint::CONTRIBUTION
     }
 
     fn declares_native_source(&self, source: &str) -> bool {

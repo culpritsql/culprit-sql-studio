@@ -2,15 +2,14 @@
 
 use culprit_check_kit::index_findings::subject;
 use culprit_check_kit::severity_score as base_score;
+use culprit_check_kit::sql_lint::{
+    LintStatementContext, LintSubject, LintTable, ScriptTokens, SqlLintContribution, SqlLintOutcome, compact_sql,
+    find_table, is_large_table, lint_finding, parse_paren_list, push_table_metrics, split_top_level_commas,
+    table_bytes, table_rows, table_size_label,
+};
 use culprit_model::dialect::GrammarProfile;
 use culprit_model::finding::{Actionability, Category, Confidence, SubjectKind};
 use culprit_model::{Fix, Severity, t};
-
-use super::lex::{compact_sql, parse_paren_list, split_top_level_commas};
-use super::{
-    LintStatementContext, LintSubject, LintTable, ScriptTokens, SqlLintContribution, SqlLintOutcome, find_table,
-    is_large_table, lint_finding, push_table_metrics, table_bytes, table_rows, table_size_label,
-};
 
 pub(super) fn check_drop_or_truncate(ctx: &LintStatementContext<'_>, outcome: &mut SqlLintOutcome) {
     match ctx.upper.first().map(String::as_str) {

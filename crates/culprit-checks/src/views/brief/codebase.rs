@@ -658,12 +658,12 @@ impl FixSql {
         if sql.trim().is_empty() {
             return out;
         }
-        let Ok(spans) = crate::sql_lint::lex::try_split_statement_spans(sql, grammar) else {
+        let Ok(spans) = culprit_check_kit::sql_lint::try_split_statement_spans(sql, grammar) else {
             out.other = true;
             return out;
         };
         for span in spans {
-            let Ok(raw_tokens) = crate::sql_lint::lex::try_tokenize(&span.statement, grammar) else {
+            let Ok(raw_tokens) = culprit_check_kit::sql_lint::try_tokenize(&span.statement, grammar) else {
                 out.other = true;
                 continue;
             };

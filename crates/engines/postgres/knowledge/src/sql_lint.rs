@@ -4,67 +4,25 @@ use std::collections::HashSet;
 
 use culprit_check_kit::index_findings::subject;
 use culprit_check_kit::severity_score as base_score;
-use culprit_checks::sql_lint::{
+use culprit_check_kit::sql_lint::{
     AlterTableRuleContext, GB, HIGH_TABLE_ROWS, LintStatementContext, LintSubject, LintTable, ScriptTokens,
     SqlLintContribution, SqlLintOutcome, compact_sql, established_index, established_table, find_table, is_large_table,
-    lint_finding, push_table_metrics, split_statements, split_top_level_commas, table_bytes, table_matches, table_rows,
-    table_size_label, tokenize, unquote_ident_for_grammar,
+    lint_finding, push_table_metrics, split_top_level_commas, table_bytes, table_matches, table_rows, table_size_label,
+    unquote_ident_for_grammar,
 };
-use culprit_model::dialect::GrammarProfile;
 use culprit_model::finding::{Actionability, Category, Confidence, FindingCause, SubjectKind};
 use culprit_model::{Fix, Profile, Severity, t};
 
-pub(crate) const AUTO_GENERATED_COLUMN_KEYWORDS: &[&str] =
-    &["SERIAL", "BIGSERIAL", "SMALLSERIAL", "SERIAL4", "SERIAL8", "SERIAL2"];
-
-pub(crate) const VOLATILE_DEFAULT_FUNCTIONS: &[&str] = &[
-    "GEN_RANDOM_UUID",
-    "UUID_GENERATE_V4",
-    "UUID_GENERATE_V1",
-    "UUID_GENERATE_V1MC",
-    "RANDOM",
-    "CLOCK_TIMESTAMP",
-    "TIMEOFDAY",
-    "UUID",
-];
-
-pub(crate) const TYPE_ALIASES: &[(&str, &str)] = &[
-    ("int4", "integer"),
-    ("serial", "integer"),
-    ("int8", "bigint"),
-    ("bigserial", "bigint"),
-    ("int2", "smallint"),
-    ("smallserial", "smallint"),
-];
-
-pub(crate) const TYPE_SPEC_ALIASES: &[(&str, &str)] = &[("bit varying", "varbit")];
-
-pub(crate) const NON_COLUMN_ADD_KEYWORDS: &[&str] = &["EXCLUDE"];
-
-pub(crate) const TRANSACTION_BEGIN_KEYWORDS: &[&str] = &["DEFERRABLE"];
-
-pub(crate) static CONTRIBUTION: SqlLintContribution = SqlLintContribution {
-    auto_generated_column_keywords: AUTO_GENERATED_COLUMN_KEYWORDS,
-    volatile_default_functions: VOLATILE_DEFAULT_FUNCTIONS,
-    type_aliases: TYPE_ALIASES,
-    type_spec_aliases: TYPE_SPEC_ALIASES,
-    non_column_add_keywords: NON_COLUMN_ADD_KEYWORDS,
-    alter_add_index_modifiers: &[],
-    alter_add_index_keywords: &[],
-    column_type_terminators: &[],
-    transaction_begin_keywords: TRANSACTION_BEGIN_KEYWORDS,
-    supports_bare_column_type_alter: false,
-    supports_modify_change_column: false,
+pub static CONTRIBUTION: SqlLintContribution = SqlLintContribution {
     fk_trailing_keywords: &["NOT", "VALID"],
     forbids_online_index_in_transaction: true,
     statement_rules: &[check_concurrent_in_tx, check_create_index, check_drop_index, check_maintenance],
     alter_table_clause_rules: &[check_constraint_additions, check_set_not_null],
-    alter_table_post_rules: &[],
+    ..family_knowledge::sql_lint::SYNTAX
 };
 
-fn supports_concurrent_index(profile: &Profile, table: Option<&LintTable<'_>>) -> bool {
-    let dialect = profile.table_dialect(table.and_then(|table| table.kind));
-    dialect.drop_index("s", "t", "i").contains("CONCURRENTLY")
+fn supports_concurrent_index(profile: &Profile, table: &LintTable<'_>) -> bool {
+    profile.table_dialect(table.kind).online_index_ddl() == culprit_model::OnlineIndexDdlKind::Concurrently
 }
 
 fn check_concurrent_in_tx(ctx: &LintStatementContext<'_>, outcome: &mut SqlLintOutcome) {
@@ -150,7 +108,7 @@ fn check_create_index(ctx: &LintStatementContext<'_>, outcome: &mut SqlLintOutco
     let Some(table) = find_table(ctx.catalog, raw_table, grammar) else {
         return;
     };
-    if !is_large_table(table) || !supports_concurrent_index(ctx.profile, Some(table)) {
+    if !is_large_table(table) || !supports_concurrent_index(ctx.profile, table) {
         return;
     }
     let rows = table_rows(table);
@@ -235,7 +193,7 @@ fn check_drop_index(ctx: &LintStatementContext<'_>, outcome: &mut SqlLintOutcome
     let Some(table) = ctx.catalog.table(ix.schema, ix.table).filter(|t| is_large_table(t)) else {
         return;
     };
-    if !supports_concurrent_index(ctx.profile, Some(table)) || ctx.upper.iter().any(|t| t == "CONCURRENTLY") {
+    if !supports_concurrent_index(ctx.profile, table) || ctx.upper.iter().any(|t| t == "CONCURRENTLY") {
         return;
     }
     let rows = table_rows(table);
@@ -455,7 +413,7 @@ fn check_maintenance(ctx: &LintStatementContext<'_>, outcome: &mut SqlLintOutcom
                     let Some(table) = find_table(ctx.catalog, raw_target, grammar).filter(|t| is_large_table(t)) else {
                         return;
                     };
-                    if !supports_concurrent_index(ctx.profile, Some(table)) {
+                    if !supports_concurrent_index(ctx.profile, table) {
                         return;
                     }
                     let rows = table_rows(table);
@@ -521,7 +479,7 @@ fn check_maintenance(ctx: &LintStatementContext<'_>, outcome: &mut SqlLintOutcom
                     let Some(table) = ctx.catalog.table(ix.schema, ix.table).filter(|t| is_large_table(t)) else {
                         return;
                     };
-                    if !supports_concurrent_index(ctx.profile, Some(table)) {
+                    if !supports_concurrent_index(ctx.profile, table) {
                         return;
                     }
                     let rows = table_rows(table);
@@ -808,46 +766,4 @@ fn collect_validated_constraint_tables(
         }
     }
     tables
-}
-
-/// Whether a PostgreSQL-family maintenance fix already includes a `VACUUM ... ANALYZE` option (never matching
-/// quoted table names or comments).
-pub(crate) fn vacuum_refreshes_statistics(sql: &str, grammar: &GrammarProfile) -> bool {
-    split_statements(sql, grammar).iter().any(|stmt| {
-        let Some(tokens) = tokenize(stmt, grammar) else { return false };
-        let upper: Vec<String> = tokens.iter().map(|t| t.to_ascii_uppercase()).collect();
-        if upper.first().map(String::as_str) != Some("VACUUM") {
-            return false;
-        }
-        if upper.get(1).map(String::as_str) == Some("(") {
-            let mut depth = 0usize;
-            for tok in upper.iter().skip(1) {
-                match tok.as_str() {
-                    "(" => depth += 1,
-                    ")" => {
-                        depth = depth.saturating_sub(1);
-                        if depth == 0 {
-                            break;
-                        }
-                    }
-                    "ANALYZE" | "ANALYSE" if depth == 1 => return true,
-                    _ => {}
-                }
-            }
-            false
-        } else {
-            let mut pos = 1;
-            while let Some(tok) = upper.get(pos).map(String::as_str) {
-                if matches!(tok, "ANALYZE" | "ANALYSE") {
-                    return true;
-                }
-                if matches!(tok, "FULL" | "FREEZE" | "VERBOSE") {
-                    pos += 1;
-                } else {
-                    break;
-                }
-            }
-            false
-        }
-    })
 }

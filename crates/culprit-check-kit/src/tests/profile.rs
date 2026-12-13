@@ -2,10 +2,9 @@
 
 use culprit_model::{
     CheckSupport, CleanupEvidence, ConstraintValidation, CounterResetBasis, Dialect, Engine, EngineAbilities, EngineId,
-    IndexState, IndexWriteAccounting, MeasurementScope, OnlineIndexDdlKind, PartitionTail, PlanningStep,
-    ProductDescriptor, Profile, ReadUnit, ReferencedKeyLockKind, ReplicaLagKind, Roster, SessionIdFormat,
-    StatisticsFreshness, StorageFileGrouping, StorageWaitComparison, TextSpec, UnstableQueryGuidance, WriteLog,
-    catalog_key,
+    IndexState, IndexWriteAccounting, MeasurementScope, PartitionTail, PlanningStep, ProductDescriptor, Profile,
+    ReadUnit, ReferencedKeyLockKind, ReplicaLagKind, Roster, SessionIdFormat, StatisticsFreshness, StorageFileGrouping,
+    StorageWaitComparison, TextSpec, UnstableQueryGuidance, WriteLog, catalog_key,
     dialect::{
         Backslash, DashCommentRule, DoubleQuote, GrammarProfile, IdentifierQuote, MaintenanceGrammar, PredicateCase,
         PreviewLimit, ReadSafetyProfile, SettingTextLiteral, SqlMode,
@@ -262,7 +261,6 @@ const fn capabilities(requires_sharding_for_index_catalog: bool) -> CapabilityPr
         advisor_strips_database_prefix: false,
         foreign_key_requires_backing_index: false,
         requires_native_index_definition: false,
-        online_index_ddl: OnlineIndexDdlKind::None,
         supports_vacuum_and_not_valid_constraints: false,
         refusals: &[],
         refusal_fallback: RefusalKeys { message: FIXTURE_KEY, hint: None },

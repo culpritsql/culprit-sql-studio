@@ -2,7 +2,7 @@
 
 use culprit_check_kit::index_findings::{subject, supports_online_index_in};
 use culprit_check_kit::severity_score as base_score;
-use culprit_checks::sql_lint::{
+use culprit_check_kit::sql_lint::{
     GB, HIGH_TABLE_ROWS, LintStatementContext, LintSubject, SqlLintContribution, SqlLintOutcome, compact_sql,
     established_table, find_table, is_large_table, lint_finding, push_table_metrics, table_bytes, table_rows,
     table_size_label,
@@ -10,23 +10,13 @@ use culprit_checks::sql_lint::{
 use culprit_model::finding::{Actionability, Category, Confidence, SubjectKind};
 use culprit_model::{Fix, Severity, t};
 
-pub(crate) static CONTRIBUTION: SqlLintContribution = SqlLintContribution {
-    auto_generated_column_keywords: &[],
+pub static CONTRIBUTION: SqlLintContribution = SqlLintContribution {
     volatile_default_functions: &["NEWID", "NEWSEQUENTIALID", "RAND"],
-    type_aliases: &[],
     type_spec_aliases: &[("national character varying", "nvarchar")],
-    non_column_add_keywords: &[],
-    alter_add_index_modifiers: &[],
-    alter_add_index_keywords: &[],
-    column_type_terminators: &[],
     transaction_begin_keywords: &["TRAN", "DISTRIBUTED"],
     supports_bare_column_type_alter: true,
-    supports_modify_change_column: false,
-    fk_trailing_keywords: &[],
-    forbids_online_index_in_transaction: false,
     statement_rules: &[check_create_index],
-    alter_table_clause_rules: &[],
-    alter_table_post_rules: &[],
+    ..SqlLintContribution::EMPTY
 };
 
 fn has_online_on_option(upper: &[String]) -> bool {
