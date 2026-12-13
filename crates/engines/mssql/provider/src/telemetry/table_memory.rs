@@ -7,7 +7,7 @@ use crate::{
     table_memory as native,
 };
 use culprit_model::{Error, ErrorCode, ObservationBounds, Result};
-use culprit_mssql_knowledge::operations::table_memory::{TableMemoryFrame, TableMemoryOrigin};
+use culprit_mssql_knowledge::operations::table_memory::{TableMemoryCoverage, TableMemoryFrame, TableMemoryOrigin};
 use culprit_mssql_portable::plan::MssqlObjectIdentity;
 use culprit_protocol::{CollectionBudget, CollectionStop, NativeReadContext, SourceShutdown};
 use culprit_read::NativeFrozenCapture;

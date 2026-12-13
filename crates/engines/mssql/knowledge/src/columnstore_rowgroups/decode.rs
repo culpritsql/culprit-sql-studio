@@ -59,7 +59,7 @@ impl ColumnstoreTargetProbe {
     }
 }
 
-pub(super) fn with_schema(target: &MssqlColumnstoreTarget, schema: SqlIdent) -> Result<ColumnstoreTarget> {
+pub fn with_schema(target: &MssqlColumnstoreTarget, schema: SqlIdent) -> Result<ColumnstoreTarget> {
     Ok(ColumnstoreTarget {
         schema,
         table: MssqlObjectIdentity {
