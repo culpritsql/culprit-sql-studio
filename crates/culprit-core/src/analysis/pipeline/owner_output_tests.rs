@@ -120,18 +120,20 @@ fn admitted_replay_of_retained_input_matches_saved_serialization_with_all_engine
     assert_eq!(analyzer.component, "culprit-checks");
     assert_eq!(analyzer.version.as_deref(), Some(env!("CARGO_PKG_VERSION")));
     assert_eq!(analyzer.revision.as_deref(), revision.filter(|value| !value.trim().is_empty()));
-    // Format 72 replaces the five empty operational fields with an empty section list in this fixture.
-    // Pin both the retained input and the prepared snapshot, omitting only the build revision.
+    // Summary now retains the checked workload assessment. Pin it in both projections.
+    let assessment = admitted.summary.workload_assessment.as_ref().expect("assessed workload");
+    assert_eq!(assessment.statements.len(), 19);
+    assert!(assessment.per_day.is_none(), "a short observation cannot establish daily rates");
     analyzer.revision = None;
     assert_eq!(
         culprit_model::plan::digest(&serde_json::to_vec(&admitted).unwrap()),
-        "f6f640ff09227293f3caf11a7e698bd2567e1ef63cf6b8befd2f06a5d21030fa"
+        "feb8c169123567b0b9f3c149f57a440175d90fec16e591a6142b48f75e56631f"
     );
     // Pin presentation independently from the storage layout of the advice parts.
     let target = culprit_model::AdvicePresentation::granted_for(owner);
     let presented = culprit_model::present_json_string(&admitted, target).unwrap();
     assert_eq!(
         culprit_model::plan::digest(presented.as_bytes()),
-        "de5c6fc75ceac6bad9e78d1bfee03cb3018ce48ae4451f67a35566029ede1fea"
+        "aab42ccf1937126a40988ad68cab0e63f0940d9e5c9c51c3546eb8e0aa07fe06"
     );
 }
