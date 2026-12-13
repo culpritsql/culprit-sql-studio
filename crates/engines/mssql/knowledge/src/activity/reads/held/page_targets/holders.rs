@@ -302,16 +302,12 @@ fn final_target_state(mapped: PageWriterTargetState, check: &PageWaitRecheck) ->
     }
 }
 
-fn record_limit(budget: &CollectionBudget) -> usize {
-    budget.page_bytes.min(budget.total_bytes) as usize
-}
-
 fn statement_allowance(
     row: &NativeHolderObservation,
     budget: &CollectionBudget,
     wire_size: HolderWireSize,
 ) -> Result<u32> {
-    let limit = record_limit(budget);
+    let limit = crate::request_work::page_waits::budget::record_limit(budget);
     let size = wire_size(row, limit)?;
     let mapping = row.page.as_ref().and_then(|page| page.target.as_ref());
     let mapping_bytes = mapping

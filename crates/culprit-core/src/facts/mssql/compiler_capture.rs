@@ -10,7 +10,7 @@ use crate::{
     telemetry::{NativeDataset, SnapshotInput, *},
 };
 use culprit_model::error::Result;
-use culprit_model::{error_detail::CollectionStop, time::SourceContinuity};
+use culprit_model::error_detail::CollectionStop;
 use culprit_mssql::request_work::compiler::{CompilerLookup, CompilerRead, CompilerWaiterObservation};
 
 fn invalid() -> culprit_model::error::Error {
@@ -48,22 +48,12 @@ fn bind_compiler_capture_read(read: CompilerRead, request: &CollectionRequest) -
     if !result.matches_observations(&observations) {
         return Err(invalid());
     }
-    let description = CollectionDescription {
-        target: context.target,
-        partition: context.partition,
-        source: source.into(),
-        continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::engine_snapshot(
-            StateSnapshotDescription {
-                dataset: SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CompilerAdmission)),
-                observed_from: context.observed_from,
-                observed_until: context.observed_until,
-                records: coverage.records,
-                sources: vec![coverage],
-            },
-            MssqlFact::FocusedCompilationAdmissionScope { result: Box::new(result) },
-        ),
-    };
+    let description = super::operational_capture::scoped_snapshot(
+        context,
+        MssqlDataset::CompilerAdmission,
+        coverage,
+        MssqlFact::FocusedCompilationAdmissionScope { result: Box::new(result) },
+    );
     let records = observations.into_iter().map(TelemetryRecord::Operational).collect();
     Ok(FrozenObservation { description, records })
 }

@@ -1,4 +1,4 @@
-use super::super::holders::{MssqlPageTaskHolderPoint, PageTaskHolderObservation};
+use super::super::holders::{HolderLookup, MssqlPageTaskHolderPoint, PageTaskHolderObservation};
 use super::super::writers::PageWriterTargetState;
 use super::*;
 use culprit_protocol::activity::ACTIVITY_SESSIONS_SOURCE;
@@ -124,6 +124,23 @@ impl<N: RequestSession, L: ActivityLock> PageTaskHolderFocus<RequestPoint<N, L>>
 
     pub fn is_valid(&self) -> bool {
         self.native_selection().is_some()
+    }
+
+    pub fn lookup(&self) -> Result<HolderLookup>
+    where
+        Self: Serialize,
+    {
+        Ok(HolderLookup {
+            origin: self.participant.request_origin().into_owned(),
+            epoch: self.participant.epoch.clone(),
+            query_hash: self.participant.original.query_hash.clone(),
+            participant_wait_type: self.participant.original.wait.as_ref().and_then(|wait| wait.native_type.clone()),
+            key: self.key()?,
+            address: self.address,
+            task: self.task.clone(),
+            target: self.target.clone(),
+            original_observed_until: self.original_observed_until.clone(),
+        })
     }
 
     pub fn key(&self) -> Result<String>
