@@ -34,8 +34,11 @@ pub(super) fn query_progress_json(
     Ok(value)
 }
 
-pub(super) fn index_advice_json(a: &culprit_core::IndexAdvice) -> culprit_model::error::Result<Value> {
-    let projected = super::disclosure::index_advice(a)?;
+pub(super) fn index_advice_json(
+    a: &culprit_core::IndexAdvice,
+    report: &culprit_core::Report,
+) -> culprit_model::error::Result<Value> {
+    let projected = super::disclosure::index_advice(a, report)?;
     culprit_model::present_json_for_owners(
         &projected,
         &culprit_portable_roster::builtin_roster(),
@@ -536,12 +539,16 @@ impl Out {
         println!("{}", query.sql.trim());
     }
 
-    pub fn index_advice(&self, a: &culprit_core::IndexAdvice) -> culprit_model::error::Result<()> {
+    pub fn index_advice(
+        &self,
+        a: &culprit_core::IndexAdvice,
+        report: &culprit_core::Report,
+    ) -> culprit_model::error::Result<()> {
         if self.format == Format::Json {
-            self.json(&index_advice_json(a)?);
+            self.json(&index_advice_json(a, report)?);
             return Ok(());
         }
-        let a = &super::disclosure::index_advice(a)?;
+        let a = &super::disclosure::index_advice(a, report)?;
         let roster = culprit_portable_roster::builtin_roster();
         let owner =
             a.engine.as_ref().ok_or_else(|| culprit_model::error_detail::DeliveryProblem::InvalidContract.error())?;

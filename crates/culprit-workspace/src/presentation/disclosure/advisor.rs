@@ -3,7 +3,7 @@
 //! evidence, so only the decision supplies the public explanation.
 
 use super::{advice_query_previews, project_advice_relation, sanitize_relation_identifier, withhold_invalid_instant};
-use crate::presentation::mask::{IdentityMasker, mask_finding_id_str};
+use crate::presentation::mask::{IdentityMasker, mask_finding_id, mask_finding_id_str};
 use culprit_core::{CandidateSource, CleanupKind, TableAdviceKind};
 use culprit_model::disclosure::SqlDisclosure;
 use culprit_model::{REDACTED_PLACEHOLDER, SuggestedSql, error::Result, t};
@@ -91,7 +91,7 @@ pub fn index_advice(
     advice: &mut culprit_core::IndexAdvice,
     policy: SqlDisclosure,
     masker: &IdentityMasker<'_>,
-    known_findings: Option<&BTreeMap<String, String>>,
+    findings: &[culprit_core::Finding],
     roster: &culprit_model::Roster,
 ) -> Result<()> {
     let engine =
@@ -102,6 +102,11 @@ pub fn index_advice(
     if policy.allows_original() {
         return Ok(());
     }
+    let public_ids: BTreeMap<_, _> = findings
+        .iter()
+        .map(|finding| (finding.id.to_string(), mask_finding_id(finding, policy, masker).to_string()))
+        .collect();
+    let known_findings = Some(&public_ids);
     project_advice_messages(advice);
     let grammar = owner.grammar();
     let culprit_core::IndexAdvice {
