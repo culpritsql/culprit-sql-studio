@@ -546,8 +546,11 @@ Reopening a connection renders its last report from disk immediately; a fresh SQ
 
 ## Extending
 
-- **Checks:** implement `culprit_core::Check` and pass it to `culprit_checks::analyze_with` or `Workspace::with_check`; it runs, ranks and locks like a built-in check.
-- **Engines:** providers implement `culprit_core::Provider`; built-in ones are cargo features, and `Workspace::with_provider` plugs one in at runtime.
+- **Checks** can run on a portable scan or a full report. Supply a `culprit_check_kit::Check` to the
+  registry used by `culprit_checks::analyze`, or register a `culprit_core::Check` with `Workspace::with_check`.
+- **Engines** supply [`ProviderReads` and `Provider`](../crates/culprit-core/src/provider.rs) for observations
+  and interactive work. Workspace installs built-in drivers behind Cargo features. An embedder can use
+  `Workspace::with_provider` to install a provider at runtime.
 
 ## Safety
 
@@ -599,25 +602,14 @@ CI (`.github/workflows/ci.yml`) checks formatting, runs clippy and the tests on 
 
 ## Layout
 
-```
-crates/culprit-core                model: snapshots, plans, findings; Provider and Check contracts
-crates/culprit-checks              every check, as a pure function of a snapshot
-crates/engines/mssql/provider     SQL Server provider
-crates/engines/postgres/provider  PostgreSQL provider and TimescaleDB integration
-crates/engines/yugabyte/provider  Native YugabyteDB YSQL/DocDB provider
-crates/engines/mysql/provider     MySQL and MariaDB provider
-crates/engines/sqlite/provider    SQLite 3 file provider
-crates/culprit-querylog            framework query log parser (Rails, Django, EF Core, Ecto, JSONL)
-crates/authentication/             credential contracts, Azure/Entra and AWS authentication providers
-crates/telemetry/                  ADX and ClickHouse analytical stores
-crates/recovery/                   Azure Blob and S3 conditional object recovery
-crates/culprit-cloud               pluggable cloud discovery and metrics
-crates/culprit-collector           capture, outbox, fleet scheduling and verified analytical delivery
-crates/culprit-read                bounded native reads and shared source admission
-crates/culprit-workspace              connection store, credential composition, scans, reports, agent approvals and audit log
-crates/culprit-mcp                 the MCP server for coding agents and `culprit agent init`
-crates/culprit-cli                 the `culprit` binary
-app/                               React UI and the Tauri shell
-docs/DESIGN.md                     UX and functional design
-docs/guide.md                      this guide
-```
+The [architecture map](ARCHITECTURE.md) shows how a scan becomes a report. The generated
+[dependency page](DEPENDENCIES.md) lists the workspace packages and their direct dependencies.
+
+| Area | Start here |
+|---|---|
+| Shared data and plans | [Model](../crates/culprit-model), [plan analysis](../crates/culprit-plans) and the [browser bindings](../crates/culprit-wasm) |
+| Database support | [Engines](../crates/engines) contains the portable, knowledge and driver code for each engine. PostgreSQL also covers TimescaleDB and MySQL covers MariaDB. |
+| Findings and reports | [Check Kit](../crates/culprit-check-kit) defines shared evidence rules. [Checks](../crates/culprit-checks) runs portable analysis. [Core](../crates/culprit-core) assembles native reports. |
+| Connections and running a scan | [Workspace](../crates/culprit-workspace) installs providers and manages connections, credentials, saved reports, approvals and audit history. |
+| Background capture | [Collector](../crates/culprit-collector) coordinates bounded reads and delivery. [Analytical stores](../crates/telemetry) and [object recovery](../crates/recovery) supply separate destination adapters. |
+| Applications | [Desktop](../app), [CLI](../crates/culprit-cli) and the [MCP server](../crates/culprit-mcp) call Workspace. See [Design](DESIGN.md) for user-facing behavior. |

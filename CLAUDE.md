@@ -16,15 +16,18 @@ The [new engine checklist](docs/ARCHITECTURE.md#adding-an-engine) covers registr
   native plan facts and public records. Use `knowledge/` for source declarations, SQL, typed rows, coverage,
   interpretation, checks, sections and wording. Use `provider/` for the driver, sessions, budgets and settlement.
   Put genuinely shared engine policy in the family crate.
-- Add a source with one stable ID. Bind its declared read to the provider, record a failed or incomplete read in
-  coverage and keep unavailable counters as `None`. Use statistics and catalog views. Scope observations to the
+- Preserve source IDs already stored in reports. Give new logical sources lowercase names with hyphens.
+  Keep native names such as `system.query_log`. Bind the declared read to the provider. Record a failed or
+  incomplete read in coverage and keep unavailable counters as `None`. Use statistics and catalog views. Scope observations to the
   database or declare shared scope. Tag each statement Culprit sends with `/* culprit */`. File-engine sessions
   are read-only and bounded so writers can proceed.
 - Keep providers on lower contracts (Model, Protocol, Read and their engine's owner crates). PostgreSQL and
   YugabyteDB supply their planning policies to `culprit-pgwire-host`. Keep wire cancellation and settlement in
-  `culprit-pgwire`. Workspace binds settled acquisitions to Core's `SnapshotAcquisition` and installs interactive
-  `Provider` and background `TelemetryProvider` implementations. List telemetry recipes from saved metadata
-  without resolving credentials.
+  `culprit-pgwire`. Workspace binds settled acquisitions to Core's `SnapshotAcquisition`.
+- Implement [`ProviderReads`](crates/culprit-core/src/provider.rs) for observations and `Provider` for interactive
+  work in the Workspace adapter. Use `&dyn ProviderReads` when a caller only needs observations. A successful
+  empty lock read requires an observed empty result. Keep background `TelemetryProvider` optional and list its
+  recipes from saved metadata without resolving credentials.
 - Register shipped portable owners in `crates/culprit-portable-roster/engines.toml`. Resolve a saved `EngineId`
   through the host's roster and pass the admitted `Engine` or plan scope to generic code. Take plan policy from
   each plan's owner, and counter and catalog policy from the snapshot's owner. Keep saved plan admission,

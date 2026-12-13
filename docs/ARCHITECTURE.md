@@ -276,13 +276,25 @@ Pagination contracts: [AWS CLI](https://docs.aws.amazon.com/cli/latest/userguide
 
 ## 1. Sources: what a provider reads
 
-Native telemetry capture is separate from snapshot analysis. `TelemetryProvider` (`Provider::as_telemetry`) is an opt-in, owned source
-adapter for a logical `TelemetryCollection`, separate from interactive `Provider` operations (`snapshot`, `explain`, `run`, `preview`, `live`). An engine's provider supplies collection adapters for query
-history, resource history and activity; an embedding application can supply interactive `Provider` alone or opt into `TelemetryProvider` through the existing runtime
-provider factory. Unsupported collections fail explicitly. Source adapters own native identity, units, time semantics,
-paging and driver completion, with no filesystem, scheduling or destination responsibilities.
+[Core's provider traits](../crates/culprit-core/src/provider.rs) separate observation, interaction and
+background collection. Pass the smallest interface the caller needs.
 
-Each provider implements one `telemetry_source` method. `TelemetryRequest::Ordinary` carries the explicit
+| Interface | What the caller can do |
+|---|---|
+| `ProviderReads` | Identify and probe the engine, acquire a scan and its populations, read lock and wait details, inspect stored plans, progress and change history, and check source shutdown. The [change reader](../crates/culprit-workspace/src/changes.rs) accepts this interface. |
+| `Provider: ProviderReads` | Add live sessions, explanations, query execution, bounded previews and session actions. [Workspace](../crates/culprit-workspace/src/registry.rs) installs the complete provider behind a single factory. |
+| `TelemetryProvider` | Open a bounded source for a logical `TelemetryCollection` and discover resources and intervals. An interactive provider opts in through `Provider::as_telemetry`. |
+
+A provider settles the native work it owns before another observation starts. An uncertain shutdown
+ends the operation. For lock details, a successful empty read means the provider observed no waiting
+locks. The default `ProviderReads::lock_waits` returns `Unsupported`. The [live reader](../crates/culprit-workspace/src/execution.rs)
+can still display the blocking chain with a note explaining why those details are unavailable.
+
+Telemetry adapters own native identity, units, time semantics, paging and driver completion.
+Scheduling, filesystem access and destination delivery belong to the host. An unsupported collection
+must return an explicit error.
+
+Each telemetry adapter has one `telemetry_source` method. `TelemetryRequest::Ordinary` carries the explicit
 collection request. `TelemetryRequest::Profiled` also carries the admission for the selected route. Providers that
 only support ordinary reads call `require_ordinary()` before opening a source. For baseline enrollment,
 `ProviderRegistration::with_profile_selectors` declares which native readers enforce an approved profile.
@@ -312,7 +324,7 @@ publish opaque scope references and restore them only from that authenticated ma
 Execution populations are separate from connected compute. `RuntimePopulationCatalog` carries source-owned native
 alternatives and display messages; `NativeRuntimePopulationCatalog` retains the same facts without display labels.
 `Workload.population` enters `MeasurementContext` before trends, differences or disappearance checks. Explicit scan
-selectors own separate report-cache pointers. `Provider::acquire_populations` supplies independent workloads from
+selectors own separate report-cache pointers. `ProviderReads::acquire_populations` supplies independent workloads from
 one bounded acquisition. After native shutdown and the route recheck, Workspace composes the result against the
 operation's admitted engine and roster before adding scan evidence or publishing reports.
 The requested overview and each exact population keep separate report IDs and cache pointers. Discovery remains in
@@ -617,8 +629,9 @@ The package layout distinguishes independent extension roles:
 | `crates/culprit-cloud/` | Cloud discovery and metrics adapters | `culprit-cloud` |
 | `crates/authentication/` | Credential interfaces and native authentication | `culprit-auth`, `culprit-auth-azure`, `culprit-auth-aws` |
 
-A future ClickHouse database provider can be `crates/engines/clickhouse/provider` independently of the telemetry
-store. Workspace's `evidence` feature owns query-only warehouse assembly. The explicit read-only compositions
+The [ClickHouse database provider](../crates/engines/clickhouse/provider) reads the database under
+analysis. The [ClickHouse store](../crates/telemetry/culprit-store-clickhouse) receives analytical
+data independently. Workspace's `evidence` feature owns query-only warehouse assembly. The explicit read-only compositions
 `warehouse-adx,evidence-azure` and `warehouse-clickhouse,evidence-s3`, with default features disabled, include no
 Collector, source provider or built-in authentication adapter. Hosts inject named credential interfaces separately.
 The `collector`, `store-adx`, `store-clickhouse`, `recovery-azure` and `recovery-s3` features enable the independent
@@ -926,17 +939,26 @@ enabled or its state is unknown.
 
 [The open transaction reader](../crates/engines/mssql/knowledge/src/operations/reads/open_transactions.rs) owns the current transaction horizon for the app and operational export. One bounded metadata read selects the oldest transaction with logged work or an explicit snapshot in this database, plus the oldest candidate whose instance-wide row-version membership cannot be attributed here. Unattributed candidates remain raw evidence and make source coverage partial; they never become a healthy zero or an attributed cleanup warning. Native session/transaction generations retain local datetime ticks, exact counters and LSNs; transaction age and time since XSN assignment remain separate. Clock anomalies leave age unknown. The export retains other Culprit sessions for overhead investigation; the app selects application sessions. This is a current statistic, not a transaction-event history, and disappearing from its selected maximum does not establish transaction completion. Version-store bytes describe the database; logged work alone does not establish log growth under ADR.
 
-A provider (bound to `culprit_core::Provider` per engine in `crates/culprit-workspace/src/registry.rs`) collects a snapshot
-from its engine's sources: Query Store and the plan cache on SQL Server, `pg_stat_statements` on PostgreSQL,
-`performance_schema` digests or the slow log on MySQL and MariaDB, and on every engine the catalog, index and table
-usage views, waits, settings and pressure counters.
+[Workspace](../crates/culprit-workspace/src/registry.rs) binds a provider's observations through
+`culprit_core::ProviderReads`. Workload sources include Query Store and the plan cache on SQL Server,
+`pg_stat_statements` on PostgreSQL, and `performance_schema` digests or the slow log on MySQL and
+MariaDB. Catalog, index and table usage, waits, settings and pressure counters vary by engine.
 
-Knowledge declares the engine's reads. The provider projects the declarations into its `src/sources.rs`
-inventory. Each `culprit_model::Source` carries a stable name, a description and the capabilities it delivers.
-`culprit sources` prints the installed providers' inventories. A scan accounts for each source through `Coverage::read`, the one implementation of
-"a failing source never fails the scan": a note with the error, and the capabilities it delivers lost with the source's
-own reason (a permission error says the login lacks it, with the grant as the fix). A source that delivers no
-capability adds detail some checks use; without it they say less, never something wrong.
+Knowledge declares the engine's reads. The provider projects those declarations into its `src/sources.rs`
+inventory. `culprit sources` prints the installed inventories. Each [`Source`](../crates/culprit-model/src/coverage.rs)
+has a stable name, a catalog description and the capabilities it delivers. `Coverage::read` records
+a source failure as a note and explains which capabilities are unavailable. A failed detail read
+limits the claims a check can make.
+
+[Built-in source IDs](../crates/culprit-core/src/coverage.rs) are stored in snapshots and archive
+references. Keep the original spelling, including spaces or underscores in historical IDs.
+[Coverage](../crates/culprit-model/src/coverage.rs) compares those two separators alike and ignores
+ASCII case. A hyphen remains distinct. New logical names use lowercase words joined by hyphens.
+Qualified native identifiers keep their engine spelling, as in `system.query_log`.
+[SourceId](../crates/culprit-model/src/ids.rs) also accepts custom provider names.
+The [source-catalog check](../dev/check-source-catalog.py) follows aliases to their declarations
+and rejects unknown and duplicate IDs. The [archive test](../crates/culprit-core/tests/all.rs)
+also checks historical order.
 
 Each read also records a typed `SourceOutcome` in `Snapshot.sources`: `Collected`, `Empty`, `Partial`,
 `Unavailable`, or `NotApplicable`, with a reason where needed. `Coverage::read_rows` distinguishes a successful empty
@@ -1543,9 +1565,10 @@ Implemented provider coverage is indexed in [Engine parity](parity.md). The unim
   engine's Knowledge crate. The provider binds acquisition and projects the owner declaration into
   its source inventory. The [source-catalog check](../dev/check-source-catalog.py) validates the
   inventory. Keep unavailable counters as `None`.
-- **A runtime provider** implements `culprit_core::Provider`. Use `Workspace::with_provider` with
-  the engine ID and its `ProviderRegistration`. The [plugin test](../crates/culprit-workspace/tests/plugin.rs)
-  exercises a provider through a full scan.
+- **A runtime provider** implements `culprit_core::ProviderReads` for observations and `culprit_core::Provider`
+  for interactive work. Return one `Box<dyn Provider>` from the registered factory. Use `Workspace::with_provider`
+  with the engine ID and its `ProviderRegistration`. The [plugin test](../crates/culprit-workspace/tests/plugin.rs)
+  exercises a provider through a full scan and checks refusals for unsupported observations.
 - **A portable check** implements `culprit_check_kit::Check`. Open the admitted scan with
   `culprit_checks::open_scan` and run the supplied registry with `culprit_checks::analyze`.
   A [native plugin](../crates/culprit-workspace/tests/check_analysis/plugin.rs) implements
@@ -1564,7 +1587,7 @@ recorded observations and real source behavior.
 | Register portable formats | Add the owner to [engines.toml](../crates/culprit-portable-roster/engines.toml), then run `python3 -B dev/engine-roster.py --write`. Review presentation order, comparison order and codec priorities. | The generator validates identities and priorities. `--check` detects stale generated Rust and Cargo files. Reviewers verify precedence on ambiguous input. |
 | Declare native evidence | Add `knowledge/` for declared reads, typed facts, coverage, interpretations, checks, sections, messages and replay. Use Model, Protocol and Check Kit contracts. Keep public formats in `portable/`. | The compiler checks types. Source-catalog and owner tests check registration, missing data, resets, scope and replay. |
 | Assemble native reports | [Core](../crates/culprit-core/src/engines) installs native policies and binds concrete snapshot, observation and report variants. Keep the application of each policy with its owner. | Exhaustive matches catch missing variants. Test both live and retained inputs in the Workspace suite. |
-| Install a driver | Add `provider/` for credentials supplied by the host, read-only sessions, budgets and settlement. Wire its feature, source list, factory and recipe catalog into the [Workspace registry](../crates/culprit-workspace/src/registry.rs). | The compiler and boundary checks cover the dependency direction. Exercise the featureless host and test cancellation, incomplete reads and native settlement. |
+| Install a driver | Add `provider/` for credentials supplied by the host, read-only sessions, budgets and settlement. Implement `ProviderReads` and `Provider` in the Workspace adapter and wire its feature, source list, factory and recipe catalog into the [Workspace registry](../crates/culprit-workspace/src/registry.rs). | The compiler and boundary checks cover the dependency direction. Exercise the featureless host and test cancellation, incomplete reads and native settlement. |
 | Publish contracts | Refresh the owner catalogs, [TypeScript bindings](#2-the-snapshot) and [dependency page](DEPENDENCIES.md#refresh-this-page). Verify CLI, MCP, desktop and browser behavior for the supported operations. | Catalog, binding, dependency and UI checks catch drift. Review the rendered wording and qualify native reads with live fixtures. |
 
 ### Extension proof
