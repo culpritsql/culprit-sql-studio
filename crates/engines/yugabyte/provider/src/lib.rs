@@ -148,7 +148,7 @@ impl YugabyteProvider {
     ) -> Result<String> {
         let mut reader = read::interactive_observe(self.connector.clone(), OBSERVE_TIMEOUT);
         let result = async {
-            if !culprit_pgwire_host::elevated_read(&mut reader).await? {
+            if !culprit_yugabyte_knowledge::family::session::elevated(&mut reader).await? {
                 return Ok(statement.sql().into());
             }
             let id = statement.source_id().ok_or_else(crate::trust::not_its_own)?;
@@ -199,7 +199,7 @@ impl YugabyteProvider {
         let mut session = read::interactive_observe(self.connector.clone(), OBSERVE_TIMEOUT);
         let result: Result<String> = async {
             let probe = probe::read_from(&mut session).await?;
-            let text = if culprit_pgwire_host::elevated_read(&mut session).await? {
+            let text = if culprit_yugabyte_knowledge::family::session::elevated(&mut session).await? {
                 let id = statement.source_id().ok_or_else(crate::trust::not_its_own)?;
                 if probe.cluster {
                     global::nodes_from(&mut session).await?;
