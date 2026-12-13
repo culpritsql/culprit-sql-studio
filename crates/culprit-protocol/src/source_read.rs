@@ -5,6 +5,8 @@ use culprit_model::Result;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
+mod progress;
+pub use progress::{EpisodeQuestion, ReadProgress, StoredReport};
 mod policy;
 pub use policy::{QuestionDefinition, ReadPolicy, SnapshotQuestion, SnapshotRows};
 mod scope;
