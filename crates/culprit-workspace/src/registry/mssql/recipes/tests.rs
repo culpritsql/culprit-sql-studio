@@ -1,5 +1,6 @@
 use super::*;
 use culprit_core::telemetry::NativeDataset;
+use culprit_core::telemetry::SnapshotInput;
 use culprit_model::error_detail::CollectionStop;
 use culprit_mssql_provider::capture_budgets as budgets;
 use culprit_protocol::RecipePurpose;
@@ -111,8 +112,10 @@ fn subject(kind: RecipeSubject) -> CollectionSubject {
     }
 }
 fn selected_subject(id: &str, kind: RecipeSubject, selection: &mut CollectionSelection) -> CollectionSubject {
-    if let (RecipeSubject::Shared(expected), CollectionSelection::Snapshot { focus: Some(focus), partition, .. }) =
-        (kind, selection)
+    if let (
+        RecipeSubject::Shared(expected),
+        CollectionSelection::Snapshot { input: Some(SnapshotInput::Focused { focus, partition }), .. },
+    ) = (kind, selection)
     {
         let original = match focus {
             SnapshotSelectionFocus::Request(focus) => &focus.partition,

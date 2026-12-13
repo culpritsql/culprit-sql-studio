@@ -1,6 +1,7 @@
 //! Keep the sealed candidate roster and canonical size checks with the host's writer question.
 
 use crate::telemetry::NativeDataset;
+use crate::telemetry::SnapshotInput;
 use culprit_mssql_portable::capture::MssqlDataset;
 
 use super::{MssqlFact, bind_activity_point, page_wait_lookup};
@@ -33,10 +34,7 @@ pub fn writer_lookup(focus: &PageWaitWriterFocus) -> Result<WriterLookup> {
 fn writer_selection(request: &CollectionRequest) -> Result<&PageWaitWriterFocus> {
     let CollectionSelection::Snapshot {
         dataset: SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::PageWaitWriters)),
-        source: None,
-        focus: None,
-        target: Some(target),
-        partition: None,
+        input: Some(SnapshotInput::Target(target)),
     } = &request.selection
     else {
         return Err(invalid());

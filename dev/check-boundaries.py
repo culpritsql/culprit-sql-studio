@@ -6111,11 +6111,11 @@ def verify_semantic_boundaries(root=ROOT, *, strict=None):
             "SourceObservationEnvelope",
             STRUCTURAL_OBSERVATION_ENVELOPES,
         ),
-        (
-            "crates/culprit-core/src/telemetry/observation.rs",
-            "CollectionSelection",
-            STRUCTURAL_COLLECTION_SELECTIONS,
-        ),
+        ("crates/culprit-protocol/src/source_observation.rs", "SourceObservation", STRUCTURAL_SOURCE_OBSERVATIONS),
+        ("crates/culprit-protocol/src/source_observation.rs", "SourceObservationEnvelope", STRUCTURAL_OBSERVATION_ENVELOPES),
+        ("crates/culprit-protocol/src/collection_selection.rs", "CollectionSelection", STRUCTURAL_COLLECTION_SELECTIONS),
+        ("crates/culprit-protocol/src/collection_selection.rs", "SnapshotInput", {"Source", "Focused", "Target"}),
+        ("crates/culprit-core/src/telemetry/observation.rs", "CollectionSelection", STRUCTURAL_COLLECTION_SELECTIONS),
         ("crates/culprit-core/src/telemetry/recipes.rs", "RecipeSelector", STRUCTURAL_RECIPE_SELECTORS),
         ("crates/culprit-core/src/telemetry/source_read/question.rs", "SourceReadQuestion",
          ENGINE_VARIANTS | {"ReadableSecondaryRecovery"}),
@@ -6156,6 +6156,8 @@ def verify_semantic_boundaries(root=ROOT, *, strict=None):
 
     for tagged_rel in (
         "crates/culprit-protocol/src/capture.rs",
+        "crates/culprit-protocol/src/source_observation.rs",
+        "crates/culprit-protocol/src/collection_selection.rs",
         "crates/culprit-core/src/observation.rs",
         "crates/culprit-core/src/telemetry/observation.rs",
     ):

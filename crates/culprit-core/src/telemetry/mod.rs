@@ -278,8 +278,8 @@ pub(crate) use maintenance_progress::{
 pub use monitoring::SourceProfileAdmission;
 pub use observation::{
     ActivityCaptureHeader, CollectionDescription, CollectionSelection, DiagnosticCaptureDescription,
-    FocusedSnapshotHeader, PagedCaptureHeader, SnapshotCaptureHeader, SnapshotSelectionFocus, SourceObservation,
-    SourceObservationEnvelope, TelemetryCollection,
+    FocusedSnapshotHeader, PagedCaptureHeader, SnapshotCaptureHeader, SnapshotInput, SnapshotSelectionFocus,
+    SourceObservation, SourceObservationEnvelope, TelemetryCollection,
 };
 pub use outbox::{OutboxEntry, OutboxStatus};
 pub use read_metrics::{
@@ -318,7 +318,57 @@ pub use tuning::{TuningFact, TuningObservation};
 pub use wait_semantics::WaitCounterBinding;
 pub use yugabyte::StorageWaitObservation;
 
+/// Only admitted focused selections can choose a recipe or a scope.
+enum FocusedSnapshot<'a> {
+    Maintenance(&'a ActivityRequestFocus),
+    CurrentWork(&'a ActivityRequestFocus),
+    Mssql(culprit_mssql::dataset::FocusedSelection<'a, ActivityObservation>),
+}
+
+impl<'a> FocusedSnapshot<'a> {
+    fn bind(
+        dataset: SnapshotDataset,
+        focus: &'a SnapshotSelectionFocus,
+        partition: Option<&'a culprit_protocol::SourcePartition>,
+    ) -> Option<Self> {
+        match (dataset, focus, partition) {
+            (SnapshotDataset::Native(NativeDataset::Mssql(dataset)), focus, partition) => {
+                culprit_mssql::dataset::FocusedSelection::from_parts(dataset, focus, partition).map(Self::Mssql)
+            }
+            (SnapshotDataset::MaintenanceProgress, SnapshotSelectionFocus::Request(request), None) => {
+                Some(Self::Maintenance(request))
+            }
+            (SnapshotDataset::CurrentRequestWork, SnapshotSelectionFocus::Request(request), None) => {
+                Some(Self::CurrentWork(request))
+            }
+            _ => None,
+        }
+    }
+    fn recipe(&self) -> FocusedRecipeKind {
+        match self {
+            Self::Maintenance(_) => FocusedRecipeKind::MaintenanceProgress,
+            Self::CurrentWork(_) => FocusedRecipeKind::CurrentRequestWork,
+            Self::Mssql(selection) => FocusedRecipeKind::Mssql(selection.recipe()),
+        }
+    }
+    fn validate(&self, subject: &CollectionSubject) -> Result<()> {
+        let eligible = match self {
+            Self::Mssql(selection) => return selection.validate(subject),
+            Self::Maintenance(request) => {
+                subject.require_database()?;
+                request.is_valid()
+            }
+            Self::CurrentWork(request) => {
+                subject.require_database()?;
+                request.is_current_request_work_focus()
+            }
+        };
+        eligible.then_some(()).ok_or_else(|| culprit_model::locate_error!(CollectionStop::InvalidPage.error()))
+    }
+}
+
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
 pub struct CollectionRequest {
     pub subject: CollectionSubject,
     pub selection: CollectionSelection,
@@ -373,77 +423,51 @@ impl CollectionRequest {
                     return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
                 }
             }
-            CollectionSelection::Snapshot { dataset, source, focus, target, partition } => {
-                match (dataset, source, focus, target, partition) {
-                    (dataset, None, None, None, None) => match dataset {
-                        SnapshotDataset::Native(NativeDataset::Mssql(dataset)) => {
-                            dataset.validate_plain_subject(&self.subject)?
-                        }
-                        SnapshotDataset::Native(NativeDataset::Mysql(dataset)) => {
-                            dataset.validate_plain_subject(&self.subject)?
-                        }
-                        SnapshotDataset::Jobs => {
-                            if matches!(&self.subject, CollectionSubject::Shared { resource } if resource.kind != SharedResourceKind::Instance)
-                            {
-                                return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
-                            }
-                        }
-                        SnapshotDataset::MaintenanceProgress | SnapshotDataset::CurrentRequestWork => {
-                            return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
-                        }
-                        _ => {}
-                    },
-                    (dataset, Some(source), None, None, None) => {
-                        if !valid_key(source)
-                            || *dataset != SnapshotDataset::Settings
-                            || source != MSSQL_POOL_SETTINGS_SOURCE
-                            || !culprit_mssql::resources::pool::settings::permits_settings_subject(&self.subject)
+            CollectionSelection::Snapshot { dataset, input } => match input {
+                None => match dataset {
+                    SnapshotDataset::Native(NativeDataset::Mssql(dataset)) => {
+                        dataset.validate_plain_subject(&self.subject)?
+                    }
+                    SnapshotDataset::Native(NativeDataset::Mysql(dataset)) => {
+                        dataset.validate_plain_subject(&self.subject)?
+                    }
+                    SnapshotDataset::Jobs => {
+                        if matches!(&self.subject, CollectionSubject::Shared { resource } if resource.kind != SharedResourceKind::Instance)
                         {
                             return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
                         }
                     }
-                    (
-                        SnapshotDataset::MaintenanceProgress,
-                        None,
-                        Some(SnapshotSelectionFocus::Request(focus)),
-                        None,
-                        None,
-                    ) => {
-                        self.subject.require_database()?;
-                        if !focus.is_valid() {
-                            return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
-                        }
+                    SnapshotDataset::MaintenanceProgress | SnapshotDataset::CurrentRequestWork => {
+                        return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
                     }
-                    (
-                        SnapshotDataset::CurrentRequestWork,
-                        None,
-                        Some(SnapshotSelectionFocus::Request(focus)),
-                        None,
-                        None,
-                    ) => {
-                        self.subject.require_database()?;
-                        if !focus.is_current_request_work_focus() {
-                            return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
-                        }
-                    }
-                    (SnapshotDataset::Native(NativeDataset::Mssql(dataset)), None, Some(focus), None, partition) => {
-                        culprit_mssql::dataset::FocusedSelection::from_parts(*dataset, focus, partition.as_ref())
-                            .ok_or_else(|| culprit_model::locate_error!(CollectionStop::InvalidPage.error()))?
-                            .validate(&self.subject)?;
-                    }
-                    (dataset, None, None, Some(target), None) => {
-                        if !target.is_valid_snapshot_selection(&self.subject, *dataset) {
-                            return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
-                        }
-                    }
-                    _ => {
-                        return Err(culprit_model::locate_error!(
-                            CollectionStop::InvalidPage.error(),
-                            "telemetry.request.snapshot_selection_shape"
-                        ));
+                    _ => {}
+                },
+
+                Some(SnapshotInput::Source(source)) => {
+                    if !valid_key(source)
+                        || *dataset != SnapshotDataset::Settings
+                        || source != MSSQL_POOL_SETTINGS_SOURCE
+                        || !culprit_mssql::resources::pool::settings::permits_settings_subject(&self.subject)
+                    {
+                        return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
                     }
                 }
-            }
+                Some(SnapshotInput::Focused { focus, partition }) => {
+                    FocusedSnapshot::bind(*dataset, focus, partition.as_ref())
+                        .ok_or_else(|| {
+                            culprit_model::locate_error!(
+                                CollectionStop::InvalidPage.error(),
+                                "telemetry.request.snapshot_selection_shape"
+                            )
+                        })?
+                        .validate(&self.subject)?;
+                }
+                Some(SnapshotInput::Target(target)) => {
+                    if !target.is_valid_snapshot_selection(&self.subject, *dataset) {
+                        return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
+                    }
+                }
+            },
             CollectionSelection::Diagnostics { parent, controller_version, step_id } => {
                 if !parent.is_valid() || *controller_version == 0 || !valid_digest(step_id) {
                     return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));

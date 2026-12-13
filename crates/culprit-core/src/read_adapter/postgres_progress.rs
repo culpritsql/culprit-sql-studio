@@ -1,5 +1,6 @@
 //! Bind the selected PostgreSQL reading to the original investigation or independent Live request.
 
+use crate::telemetry::SnapshotInput;
 use crate::telemetry::*;
 use culprit_model::error::Result;
 use culprit_model::{error_detail::CollectionStop, time::SourceContinuity};
@@ -91,17 +92,11 @@ pub fn postgres_progress_focus(request: &CollectionRequest) -> Result<(FocusedPr
     let (mode, focus) = match &request.selection {
         CollectionSelection::Snapshot {
             dataset: SnapshotDataset::MaintenanceProgress,
-            source: None,
-            focus: Some(SnapshotSelectionFocus::Request(focus)),
-            target: None,
-            partition: None,
+            input: Some(SnapshotInput::Focused { focus: SnapshotSelectionFocus::Request(focus), partition: None }),
         } => (FocusedProgress::Maintenance, focus),
         CollectionSelection::Snapshot {
             dataset: SnapshotDataset::CurrentRequestWork,
-            source: None,
-            focus: Some(SnapshotSelectionFocus::Request(focus)),
-            target: None,
-            partition: None,
+            input: Some(SnapshotInput::Focused { focus: SnapshotSelectionFocus::Request(focus), partition: None }),
         } if focus.is_current_request_work_focus() => (FocusedProgress::CurrentWork, focus),
         _ => return Err(CollectionStop::InvalidPage.error()),
     };

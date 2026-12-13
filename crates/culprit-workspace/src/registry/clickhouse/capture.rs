@@ -1,5 +1,6 @@
 //! Attach the admitted recipe and capture custody to the driver's native results.
 
+use culprit_core::telemetry::SnapshotInput;
 use culprit_model::{
     coverage::StateSourceCoverage,
     error_detail::CollectionStop,
@@ -113,10 +114,7 @@ fn activity_focus(selection: &CollectionSelection) -> Option<&ActivityRequestFoc
     match selection {
         CollectionSelection::Snapshot {
             dataset: SnapshotDataset::CurrentRequestWork,
-            source: None,
-            focus: Some(SnapshotSelectionFocus::Request(focus)),
-            target: None,
-            partition: None,
+            input: Some(SnapshotInput::Focused { focus: SnapshotSelectionFocus::Request(focus), partition: None }),
         } => Some(focus),
         _ => None,
     }

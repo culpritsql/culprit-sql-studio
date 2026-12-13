@@ -1,5 +1,6 @@
 use super::{CollectionDescription, table_memory_context, table_memory_point_fits_source};
 use crate::telemetry::CollectionSelection;
+use crate::telemetry::SnapshotInput;
 use crate::telemetry::{
     CapturedOperationalRead, CapturedSnapshotPosition, CollectionRequest, ExportedRecord, FocusedRecipeKind,
     MAX_RECORDED_OPERATIONAL_READS, RecipeSelector, RecordedOperationalRead, SourceObservation,
@@ -235,7 +236,10 @@ fn native_selection_is_explicit_and_does_not_widen_generic_snapshot_or_subject_a
         CollectionSelection::plain_snapshot(SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::TableMemory)));
     assert!(generic.validate().is_err());
     let mut changed = request;
-    let CollectionSelection::Snapshot { target: Some(target_fact), .. } = &mut changed.selection else { panic!() };
+    let CollectionSelection::Snapshot { input: Some(SnapshotInput::Target(target_fact)), .. } = &mut changed.selection
+    else {
+        panic!()
+    };
     let crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::TableMemorySelection(target)) = target_fact.as_mut()
     else {
         panic!()

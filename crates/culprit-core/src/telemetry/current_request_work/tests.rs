@@ -3,6 +3,7 @@ use super::{
     NativeIdentity, SnapshotDataset, StateSnapshotDescription, StateSourceCoverage, bind_mysql_request_work,
     mysql_request_work_fits_source,
 };
+use crate::telemetry::SnapshotInput;
 use crate::telemetry::{
     ActivityRequestFocus, CollectionRequest, CollectionSelection, ExportedRecord, SnapshotSelectionFocus,
     SourceObservation, TelemetryRecord,
@@ -469,8 +470,10 @@ fn current_work_export_reports_source_admission_fact_kind_and_owner_separately()
 
     let (focused_source, mut focused_request) = focused_snapshot_request_fixture();
     assert!(focused_source.matches_request(&focused_request).is_ok());
-    let CollectionSelection::Snapshot { focus: Some(SnapshotSelectionFocus::Request(focus)), .. } =
-        &mut focused_request.selection
+    let CollectionSelection::Snapshot {
+        input: Some(SnapshotInput::Focused { focus: SnapshotSelectionFocus::Request(focus), .. }),
+        ..
+    } = &mut focused_request.selection
     else {
         unreachable!()
     };

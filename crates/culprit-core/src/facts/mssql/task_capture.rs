@@ -30,10 +30,7 @@ pub fn task_space_request(request: &CollectionRequest) -> Result<Option<culprit_
     match &request.selection {
         CollectionSelection::Snapshot {
             dataset: SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::TaskSpace)),
-            source: None,
-            focus: None,
-            target: None,
-            partition: None,
+            input: None,
         } => Ok(None),
         CollectionSelection::SourceRead { focus, execution }
             if focus.question == SourceReadQuestion::Mssql(MssqlQuestion::TemporarySpaceContributors) =>

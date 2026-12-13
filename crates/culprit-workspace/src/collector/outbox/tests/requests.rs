@@ -7,6 +7,7 @@ use crate::capture_fixtures::investigations::compiler_admission::compiler_admiss
 use crate::capture_fixtures::investigations::memory::focused_request_memory_evidence;
 use crate::capture_fixtures::investigations::memory::request_memory_investigation_fixture;
 use culprit_core::telemetry::NativeDataset;
+use culprit_core::telemetry::SnapshotInput;
 use culprit_model::{
     CaptureIdentity,
     error_detail::OutboxProblem,
@@ -396,8 +397,7 @@ fn persistent_request_constraint_counts_utf8_bytes_rather_than_sqlite_characters
     let mut request = request_with_size(MAX_REQUEST_BYTES);
     let CollectionSelection::Snapshot {
         dataset: SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CompilerAdmission)),
-        focus: Some(SnapshotSelectionFocus::Request(focus)),
-        ..
+        input: Some(SnapshotInput::Focused { focus: SnapshotSelectionFocus::Request(focus), .. }),
     } = &mut request.selection
     else {
         panic!()

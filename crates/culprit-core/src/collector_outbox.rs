@@ -1,9 +1,7 @@
 //! The native selection supplies its existing prerequisite captures to the outbox.
 use crate::telemetry::ReadWorkMetrics;
 use crate::telemetry::{BuiltinCaptureFiles, CollectionRead, CollectionRequest, SourceCompletion, TelemetrySource};
-use crate::telemetry::{
-    CollectionDescription, CollectionSelection, DiagnosticFocus, ObservationReferences, TelemetryRecord,
-};
+use crate::telemetry::{CollectionDescription, DiagnosticFocus, ObservationReferences, TelemetryRecord};
 use crate::telemetry::{DiagnosticInvestigationIntent, DiagnosticInvestigationLineage};
 use culprit_model::{CaptureIdentity, Result, error_detail::CollectionStop, locate_error};
 use culprit_protocol::SourceShutdown;
@@ -12,18 +10,20 @@ use culprit_protocol::{
     collector_outbox::{CapturePrerequisites, CaptureReadDomain, CaptureReferences, CaptureSource, RecordReferences},
 };
 
-impl CapturePrerequisites for CollectionSelection {
+impl CapturePrerequisites for CollectionRequest {
     fn visit_capture_prerequisites(&self, visit: &mut dyn FnMut(&CaptureIdentity)) {
         // A direct focus and an interpreted diagnostic focus can carry distinct prerequisites.
         if let Some(focus) = self.focus() {
             visit(&focus.parent.capture);
         }
-        if let Some(focus) = DiagnosticFocus::from_selection(self) {
+        if let Some(focus) = DiagnosticFocus::from_selection(&self.selection) {
             for reference in focus.references() {
                 visit(&reference.capture);
             }
         }
-        if let Some(PagePrerequisite::Tasks { activity, .. }) = self.page_prerequisite() {
+        if let Some(PagePrerequisite::Tasks { activity, .. }) =
+            self.selection.snapshot_target().and_then(crate::facts::EngineFact::page_prerequisite)
+        {
             visit(&activity.capture);
         }
     }

@@ -28,6 +28,15 @@ pub enum SnapshotSelectionFocus<Row> {
     Wait(Box<ActivityWaitFocus<Row>>),
 }
 
+impl<Row> SnapshotSelectionFocus<Row> {
+    pub fn participant(&self) -> &ActivityRequestFocus<Row> {
+        match self {
+            Self::Request(focus) => focus,
+            Self::Wait(focus) => focus.participant(),
+        }
+    }
+}
+
 /// A heterogeneous activity row needs the profile selected by its capture.
 pub trait RequestSession: NativeSessionDetails {
     fn profile_for_engine(engine: &EngineId) -> Option<&'static Profile>;

@@ -1,6 +1,7 @@
 use super::*;
 use crate::capture_fixtures::investigations::investigation_fixture;
 use culprit_core::telemetry::NativeDataset;
+use culprit_core::telemetry::SnapshotInput;
 use culprit_model::{error_detail::CollectionStop, plan::DefinitionPayload};
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_portable_roster::engine_ids;
@@ -226,8 +227,10 @@ async fn invalid_or_different_admitted_question_and_budget_fail_before_factory_o
             "invalid-owner" => factory.intent.recipe_version = 0,
             "budget" => requested.budget.max_queries += 1,
             "question" => {
-                let CollectionSelection::Snapshot { focus: Some(SnapshotSelectionFocus::Wait(focus)), .. } =
-                    &mut requested.selection
+                let CollectionSelection::Snapshot {
+                    input: Some(SnapshotInput::Focused { focus: SnapshotSelectionFocus::Wait(focus), .. }),
+                    ..
+                } = &mut requested.selection
                 else {
                     panic!()
                 };

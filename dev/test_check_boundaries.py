@@ -6083,6 +6083,18 @@ class SemanticBoundaryTests(unittest.TestCase):
 
             framing = root / "crates/culprit-protocol/src/capture.rs"
             framing.parent.mkdir(parents=True, exist_ok=True)
+            for module, name in (
+                ("source_observation", "SourceObservation<Dataset, Settings, Profile, Request, Blocking, Scope, Fact>"),
+                ("source_observation", "SourceObservationEnvelope<'a, Dataset, Scope>"),
+                ("collection_selection", "CollectionSelection<D, Row, Target, Focus, Execution>"),
+                ("collection_selection", "SnapshotInput<Row, Target>"),
+            ):
+                with self.subTest(name=name):
+                    path = framing.with_name(module + ".rs")
+                    path.write_text(f"pub enum {name} {{\n    PerEngineDetails,\n}}\n")
+                    with self.assertRaisesRegex(RuntimeError, r"adds non-portable variant.*" + name.split("<")[0]):
+                        BOUNDARIES.verify_semantic_boundaries(root)
+                    path.unlink()
             for name in ("CollectionReadFields<R, C>", "SourceCompletionFields<Q, S, H>", "ObservationFrame"):
                 with self.subTest(name=name):
                     framing.write_text(f"pub enum {name} {{\n    PerEngineDetails,\n}}\n")

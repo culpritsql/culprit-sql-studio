@@ -367,6 +367,8 @@ fn export_protocol_declarations() {
     activity::ActivityPoint::<(), ()>::export(&config).unwrap();
     activity::ActivityRequestFocus::<()>::export(&config).unwrap();
     activity::ActivityWaitFocus::<()>::export(&config).unwrap();
+    collection_selection::CollectionSelection::<(), (), (), (), ()>::export(&config).unwrap();
+    collection_selection::SnapshotInput::<(), ()>::export(&config).unwrap();
     scheduler::SchedulerSnapshot::<(), ()>::export(&config).unwrap();
     activity::SnapshotSelectionFocus::<()>::export(&config).unwrap();
     activity::ActivityBlockingFocusResult::<()>::export(&config).unwrap();

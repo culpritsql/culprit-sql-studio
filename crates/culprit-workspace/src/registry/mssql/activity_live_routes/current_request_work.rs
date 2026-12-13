@@ -1,5 +1,6 @@
 //! Composed SQL Server current-request-work tests routed through `MssqlBinding`.
 
+use culprit_core::telemetry::SnapshotInput;
 use culprit_mssql::request_work::original::{MssqlCurrentRequestPlan, MssqlCurrentRequestWorkObservation};
 
 use super::*;
@@ -450,8 +451,10 @@ async fn unknown_original_scope_or_role_refuses_before_reader_work_and_declared_
     let (_, _, base_focus) = census_request_focus(true, 0, None).await;
     for unknown in ["role", "scope"] {
         let mut request = work_request(base_focus.clone());
-        let CollectionSelection::Snapshot { focus: Some(SnapshotSelectionFocus::Request(focus)), .. } =
-            &mut request.selection
+        let CollectionSelection::Snapshot {
+            input: Some(SnapshotInput::Focused { focus: SnapshotSelectionFocus::Request(focus), .. }),
+            ..
+        } = &mut request.selection
         else {
             panic!()
         };

@@ -22,9 +22,9 @@ pub(super) fn require_matches(binding: Option<&SavedBindingSeal>, capture: &Capt
     Ok(())
 }
 
-pub(super) fn prerequisites(selection: &impl CapturePrerequisites) -> std::collections::BTreeSet<String> {
+pub(super) fn prerequisites(request: &impl CapturePrerequisites) -> std::collections::BTreeSet<String> {
     let mut ids = std::collections::BTreeSet::new();
-    selection.visit_capture_prerequisites(&mut |capture| {
+    request.visit_capture_prerequisites(&mut |capture| {
         ids.insert(capture.observation_id.clone());
     });
     ids

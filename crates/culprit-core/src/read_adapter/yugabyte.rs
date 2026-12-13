@@ -1,5 +1,6 @@
 //! Attach YSQL row identities, settings and QPM counters to the selected host dataset.
 
+use crate::telemetry::SnapshotInput;
 use culprit_protocol::query_definitions::{NativeDefinitionIdentity, PlanDefinition};
 use culprit_yugabyte_knowledge::{
     evidence::ysql_operational_source, maintenance_progress::YsqlMaintenanceProgressObservation,
@@ -132,10 +133,7 @@ fn progress_focus(request: &CollectionRequest) -> Result<&ActivityRequestFocus> 
     request.subject.require_database()?;
     let CollectionSelection::Snapshot {
         dataset: SnapshotDataset::MaintenanceProgress,
-        source: None,
-        focus: Some(SnapshotSelectionFocus::Request(focus)),
-        target: None,
-        partition: None,
+        input: Some(SnapshotInput::Focused { focus: SnapshotSelectionFocus::Request(focus), partition: None }),
     } = &request.selection
     else {
         return Err(CollectionStop::InvalidPage.error());

@@ -1,5 +1,6 @@
 use super::*;
 use culprit_core::telemetry::NativeDataset;
+use culprit_core::telemetry::SnapshotInput;
 use culprit_model::{
     error::ErrorCode,
     error_detail::CollectionStop,
@@ -317,8 +318,10 @@ fn maintenance_progress_requires_an_original_focus_before_any_native_constructor
 fn current_work_cannot_construct_an_unfocused_foreign_or_changed_native_event() {
     let registration = REGISTRATIONS.iter().find(|entry| matches!(entry.route, Route::CurrentRequestWork)).unwrap();
     let mut request = request(registration, CollectionBudget::default());
-    let CollectionSelection::Snapshot { focus: Some(SnapshotSelectionFocus::Request(focus)), .. } =
-        &mut request.selection
+    let CollectionSelection::Snapshot {
+        input: Some(SnapshotInput::Focused { focus: SnapshotSelectionFocus::Request(focus), .. }),
+        ..
+    } = &mut request.selection
     else {
         panic!()
     };

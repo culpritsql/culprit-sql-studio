@@ -1,6 +1,7 @@
 use super::*;
 use crate::capture_fixtures::mysql_metadata_context::metadata_lock_original;
 use culprit_core::telemetry::NativeDataset;
+use culprit_core::telemetry::SnapshotInput;
 use culprit_core::telemetry::*;
 use culprit_model::identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind};
 use culprit_model::{EngineId, error::ErrorCode};
@@ -335,8 +336,10 @@ fn current_request_work_requires_its_database_subject_and_exact_source_statement
         },
         {
             let mut request = valid.clone();
-            let CollectionSelection::Snapshot { focus: Some(SnapshotSelectionFocus::Request(focus)), .. } =
-                &mut request.selection
+            let CollectionSelection::Snapshot {
+                input: Some(SnapshotInput::Focused { focus: SnapshotSelectionFocus::Request(focus), .. }),
+                ..
+            } = &mut request.selection
             else {
                 panic!()
             };
@@ -345,8 +348,10 @@ fn current_request_work_requires_its_database_subject_and_exact_source_statement
         },
         {
             let mut request = valid.clone();
-            let CollectionSelection::Snapshot { focus: Some(SnapshotSelectionFocus::Request(focus)), .. } =
-                &mut request.selection
+            let CollectionSelection::Snapshot {
+                input: Some(SnapshotInput::Focused { focus: SnapshotSelectionFocus::Request(focus), .. }),
+                ..
+            } = &mut request.selection
             else {
                 panic!()
             };

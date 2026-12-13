@@ -3,9 +3,7 @@ use super::{
     ActivityRequestFocus, ActivityRequestSelector, CollectionDescription, DiagnosticEpisode, DiagnosticFocus,
     DiagnosticInvestigationIntent, DiagnosticReport, DiagnosticSignal, NativeReadContext, Result, SourceObservation,
 };
-use crate::telemetry::{
-    ActivityFrameEvidence, CollectionSelection, FocusedRecipeKind, MssqlDiagnosticFocus, RecipeSelector,
-};
+use crate::telemetry::{ActivityFrameEvidence, FocusedRecipeKind, MssqlDiagnosticFocus, RecipeSelector};
 use culprit_model::error_detail::DeliveryProblem;
 use culprit_mssql_portable::capture::MssqlFocusedRecipeKind;
 use culprit_protocol::{PageInvestigation, PagePrerequisite};
@@ -44,11 +42,10 @@ impl DiagnosticEpisode {
     }
 }
 
-impl CollectionSelection {
+impl crate::facts::EngineFact {
     pub fn page_prerequisite(&self) -> Option<super::PageSelectionPrerequisite<'_>> {
         use crate::facts::{EngineFact, MssqlFact};
-        let Self::Snapshot { target: Some(target), .. } = self else { return None };
-        Some(match target.as_ref() {
+        Some(match self {
             EngineFact::Mssql(MssqlFact::PageWaitTasksSelection { activity, original_context, original_requests }) => {
                 PagePrerequisite::Tasks { activity, context: original_context, requests: original_requests }
             }

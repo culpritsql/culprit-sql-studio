@@ -38,7 +38,7 @@ CollectedTableMemoryAnalysis.ts CollectedTableTemporalAnalysis.ts CollectedTaskS
 CollectedTempdbMetadataMemoryAnalysis.ts CollectedTuningAnalysis.ts CollectedWaitCounterAnalysis.ts
 CollectedWindowSection.ts
 CollectionDescription.ts CollectionRequest.ts
-CollectionResource.ts CollectionSelection.ts CollectionStatus.ts
+CollectionResource.ts CollectionStatus.ts
 CommitPipelineFact.ts
 Confidence.ts
 ConnectionOutcomeSnapshot.ts

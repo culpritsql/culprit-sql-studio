@@ -289,17 +289,8 @@ impl PostgresRecords for PostgresFact {
         match (self, &request.selection) {
             (
                 PostgresFact::TimescaleJobsScope { metadata },
-                CollectionSelection::Snapshot {
-                    dataset: SnapshotDataset::Jobs,
-                    source: None,
-                    focus: None,
-                    target: None,
-                    partition: None,
-                },
-            ) => {
-                timescale_metadata_matches_source(metadata, source, snapshot)
-                    && snapshot.records <= request.budget.max_snapshot_rows
-            }
+                CollectionSelection::Snapshot { dataset: SnapshotDataset::Jobs, input: None },
+            ) => timescale_metadata_matches_source(metadata, source, snapshot),
             _ => false,
         }
     }
