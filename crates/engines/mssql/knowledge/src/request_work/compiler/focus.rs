@@ -10,7 +10,7 @@ use culprit_model::{NativeIdentity, Result};
 use culprit_mssql_portable::reports::focus::{CompilationAdmissionMembership, FocusSourceState};
 use culprit_protocol::StateSnapshotDescription;
 use culprit_protocol::activity::{ActivityLock, ActivityRequestFocus, RequestPoint, RequestSession};
-use culprit_protocol::{CollectionStop, DiagnosticEvidenceRef};
+use culprit_protocol::{CollectionStop, DiagnosticEvidenceRef, NativeReadContext};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -75,6 +75,25 @@ impl<N: RequestSession, L: ActivityLock> ActivityCompilationAdmissionFocusResult
 
     pub fn accepts_observation(&self, row: &impl CompilerEvidence<Request = RequestPoint<N, L>>) -> bool {
         self.point().zip(row.compiler_input()).is_some_and(|(point, input)| point.accepts(&input))
+    }
+
+    /// A later admission snapshot can corroborate an earlier wait only for the same
+    /// request, statement, native process and database role. Capture times may differ.
+    pub fn matches_original_request(
+        &self,
+        source: &str,
+        context: &NativeReadContext,
+        actor: &RequestPoint<N, L>,
+    ) -> bool {
+        let request = &self.focus;
+        request.source == source
+            && request.partition == context.partition
+            && request.database_writable == context.database_writable
+            && request.original.key == actor.key
+            && actor.statement_identity.as_ref() == Some(&request.statement_identity)
+            && context.has_qualified_local_owner()
+            && request.target.same_resource(&context.target)
+            && request.is_compilation_admission_focus()
     }
 
     pub fn matches_participants(&self, participants: &CompilerParticipants) -> bool {

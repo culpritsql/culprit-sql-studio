@@ -1,6 +1,5 @@
 use super::{
-    CollectionDescription, MssqlWorkerRequest, MssqlWorkerStarvationPoint, QueueKind, SnapshotDataset,
-    worker_point_fits_source,
+    CollectionDescription, MssqlWorkerRequest, MssqlWorkerStarvationPoint, SnapshotDataset, worker_point_fits_source,
 };
 use crate::telemetry::NativeDataset;
 use crate::telemetry::{
@@ -9,7 +8,7 @@ use crate::telemetry::{
 };
 use culprit_model::plan::digest;
 use culprit_model::{CaptureIdentity, NativeIdentity, SourceContinuity, StateSourceCoverage};
-use culprit_mssql::operations::queues::QueueSample;
+use culprit_mssql::operations::queues::{QueueKind, QueueSample};
 use culprit_mssql::request_work::workers::{
     MssqlWorkerBinding, MssqlWorkerTask, MssqlWorkerWait, WorkerContributionKind, WorkerStarvationEvidence,
 };

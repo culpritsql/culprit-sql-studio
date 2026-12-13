@@ -95,6 +95,11 @@ fn exact_question_key_matches_actual_intent_and_keeps_changed_focus_from_replaci
     let stage = enrolled.source_reads.get(compiler.focus.question).unwrap();
     assert_eq!(stage.key(&enrolled.id).unwrap(), intent.episode_stage_key().unwrap());
     assert_eq!(enrolled.source_read_foci().unwrap(), vec![compiler.focus.clone()]);
+    assert_eq!(compiler.episode.source_read_foci().unwrap(), vec![compiler.focus.clone()]);
+    let mut invalid = enrolled.clone();
+    invalid.id.clear();
+    assert!(invalid.source_read_foci().is_err());
+    assert!(invalid.source_read_focus(compiler.focus.question).is_err());
     assert!(
         enrolled
             .source_read_focus(SourceReadQuestion::Mssql(MssqlQuestion::HyperscaleLogComponents))

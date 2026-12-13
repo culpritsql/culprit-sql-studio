@@ -20,6 +20,8 @@ use culprit_protocol::{
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
+pub mod selection;
+
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[derive(culprit_model::EngineOwners)]
@@ -155,9 +157,10 @@ impl<N: RequestSession, L: ActivityLock> MssqlPrerequisite<RequestPoint<N, L>> {
             }
             Self::CompilationAdmission { .. } => observed_wait(ActivityWaitClass::CompilationAdmission),
             Self::ObservedLogRateWait => observed_wait(ActivityWaitClass::LogRateGovernance),
-            Self::ObservedQueryHistoryFailure { .. }
-            | Self::ObservedWorkerQueue
-            | Self::ObservedCleanupBoundary { .. } => false,
+            Self::ObservedWorkerQueue => {
+                original.statement_identity.is_some() && observed_wait(ActivityWaitClass::WorkerQueue)
+            }
+            Self::ObservedQueryHistoryFailure { .. } | Self::ObservedCleanupBoundary { .. } => false,
         }
     }
 

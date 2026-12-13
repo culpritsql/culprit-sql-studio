@@ -1,15 +1,12 @@
 //! Match SQL Server prerequisites to the host's authenticated episode and record variants.
-use super::{CurrentExecutionPrerequisite, MssqlPrerequisite, NativeQueryIdentity, TelemetryRecord, cleanup_attention};
-use crate::telemetry::MssqlDiagnosticSignal;
-use crate::telemetry::mssql::worker_starvation;
+use super::{MssqlPrerequisite, TelemetryRecord};
 use crate::telemetry::{
     CollectionDescription, DiagnosticEpisode, DiagnosticOriginalCondition, DiagnosticReport, DiagnosticSignal,
     ExportedRecord, NativeDiagnosticReport, SourceReadExecutionScope, SourceReadFocus, SourceReadPrerequisite,
     SourceReadQuestion,
 };
 use culprit_model::error::Result;
-use culprit_mssql::diagnostic_signal::original::MssqlOriginalCondition;
-use culprit_mssql::query_store::identity::same_query_incarnation;
+use culprit_mssql::source_read::prerequisite::selection::ReadTrigger;
 use culprit_mssql_portable::capture::MssqlQuestion;
 use culprit_protocol::{ActivityCondition, DiagnosticEvidenceRef, NativeReadContext};
 
@@ -33,47 +30,7 @@ impl DiagnosticEpisode {
         &self,
         selected: MssqlQuestion,
     ) -> Option<SourceReadFocus> {
-        let prerequisite = match (&self.signal, &self.report) {
-            (
-                DiagnosticSignal::Mssql(MssqlDiagnosticSignal::CompilationAdmission { .. }),
-                Some(DiagnosticReport::Native(NativeDiagnosticReport::CompilationAdmission { report })),
-            ) => MssqlPrerequisite::CompilationAdmission { report: report.clone() },
-            (
-                DiagnosticSignal::OriginalObservation {
-                    condition: DiagnosticOriginalCondition::Mssql(MssqlOriginalCondition::QueryHistory { query, .. }),
-                    ..
-                },
-                Some(DiagnosticReport::OriginalObservation { .. }),
-            ) => MssqlPrerequisite::ObservedQueryHistoryFailure {
-                query: NativeQueryIdentity { query_id: query.id.clone(), qualifiers: query.qualifiers.clone() },
-            },
-            (DiagnosticSignal::Mssql(MssqlDiagnosticSignal::WorkerStarvation { .. }), None)
-            | (
-                DiagnosticSignal::OriginalObservation {
-                    condition: DiagnosticOriginalCondition::Mssql(MssqlOriginalCondition::WorkerQueue),
-                    ..
-                },
-                Some(DiagnosticReport::OriginalObservation { .. }),
-            ) => MssqlPrerequisite::ObservedWorkerQueue,
-            (DiagnosticSignal::Mssql(MssqlDiagnosticSignal::LogRateGovernance { .. }), None) => {
-                MssqlPrerequisite::ObservedLogRateWait
-            }
-            (
-                DiagnosticSignal::OriginalObservation {
-                    condition:
-                        DiagnosticOriginalCondition::Mssql(MssqlOriginalCondition::CleanupBoundary { session, transaction }),
-                    ..
-                },
-                Some(DiagnosticReport::OriginalObservation { .. }),
-            ) => MssqlPrerequisite::ObservedCleanupBoundary {
-                session: session.clone(),
-                transaction: transaction.clone(),
-            },
-            _ => return None,
-        };
-        if prerequisite.question() != selected {
-            return None;
-        }
+        let prerequisite = self.mssql_read_trigger()?.nominate(selected)?;
         Some(SourceReadFocus {
             question: SourceReadQuestion::Mssql(selected),
             target: self.scope.target.clone(),
@@ -105,91 +62,35 @@ impl DiagnosticEpisode {
         }
     }
 
+    pub(super) fn mssql_read_trigger(&self) -> Option<ReadTrigger<'_>> {
+        match (&self.signal, &self.report) {
+            (DiagnosticSignal::Mssql(wait), None) => ReadTrigger::from_wait(wait, None),
+            (
+                DiagnosticSignal::Mssql(wait),
+                Some(DiagnosticReport::Native(NativeDiagnosticReport::CompilationAdmission { report })),
+            ) => ReadTrigger::from_wait(wait, Some(report)),
+            (
+                DiagnosticSignal::OriginalObservation {
+                    condition: DiagnosticOriginalCondition::Mssql(condition), ..
+                },
+                Some(DiagnosticReport::OriginalObservation { .. }),
+            ) => ReadTrigger::from_original(condition),
+            (DiagnosticSignal::ClientResultOutput { key, statement_identity: Some(statement) }, None) => {
+                Some(ReadTrigger::ClientOutput { key, statement })
+            }
+            (
+                DiagnosticSignal::Activity { condition: ActivityCondition::LongRunning, .. },
+                Some(DiagnosticReport::CurrentRequestWork { observation }),
+            ) => Some(ReadTrigger::CurrentWork(observation)),
+            _ => None,
+        }
+    }
+
     pub(in crate::telemetry::source_read) fn matches_mssql_prerequisite(
         &self,
         prerequisite: &MssqlPrerequisite,
     ) -> bool {
-        match (&self.signal, prerequisite, &self.report) {
-            (
-                DiagnosticSignal::Mssql(MssqlDiagnosticSignal::CompilationAdmission { .. }),
-                MssqlPrerequisite::CompilationAdmission { report },
-                Some(DiagnosticReport::Native(NativeDiagnosticReport::CompilationAdmission { report: original })),
-            ) => report == original,
-            (
-                DiagnosticSignal::OriginalObservation {
-                    condition:
-                        DiagnosticOriginalCondition::Mssql(MssqlOriginalCondition::QueryHistory { query: original, .. }),
-                    ..
-                },
-                MssqlPrerequisite::ObservedQueryHistoryFailure { query },
-                Some(DiagnosticReport::OriginalObservation { .. }),
-            ) => query.native() == *original,
-            (
-                DiagnosticSignal::Mssql(MssqlDiagnosticSignal::LogRateGovernance { .. }),
-                MssqlPrerequisite::ObservedLogRateWait,
-                None,
-            ) => true,
-            (
-                DiagnosticSignal::Mssql(MssqlDiagnosticSignal::WorkerStarvation { .. }),
-                MssqlPrerequisite::ObservedWorkerQueue,
-                None,
-            ) => true,
-            (
-                DiagnosticSignal::ClientResultOutput { key, statement_identity: Some(statement) },
-                MssqlPrerequisite::ObservedClientOutputWait { request },
-                None,
-            ) => request.original.key == *key && request.statement_identity == *statement,
-            (
-                DiagnosticSignal::OriginalObservation {
-                    condition: DiagnosticOriginalCondition::Mssql(MssqlOriginalCondition::WorkerQueue),
-                    ..
-                },
-                MssqlPrerequisite::ObservedWorkerQueue,
-                Some(DiagnosticReport::OriginalObservation { .. }),
-            ) => true,
-            (
-                DiagnosticSignal::Activity { condition: ActivityCondition::LongRunning, .. },
-                MssqlPrerequisite::ObservedCurrentRequestPlan { observation, .. },
-                Some(DiagnosticReport::CurrentRequestWork { observation: actual }),
-            ) => observation.as_ref() == actual,
-            (
-                DiagnosticSignal::Activity { condition: ActivityCondition::LongRunning, .. },
-                MssqlPrerequisite::ObservedCurrentExecutionRequest(CurrentExecutionPrerequisite {
-                    observation, ..
-                }),
-                Some(DiagnosticReport::CurrentRequestWork { observation: actual }),
-            ) => observation.as_ref() == actual,
-            (
-                DiagnosticSignal::OriginalObservation {
-                    condition:
-                        DiagnosticOriginalCondition::Mssql(MssqlOriginalCondition::CleanupBoundary { session, transaction }),
-                    ..
-                },
-                MssqlPrerequisite::ObservedCleanupBoundary {
-                    session: expected_session,
-                    transaction: expected_transaction,
-                },
-                Some(DiagnosticReport::OriginalObservation { .. }),
-            ) => session == expected_session && transaction == expected_transaction,
-            _ => false,
-        }
-    }
-
-    pub(in crate::telemetry::source_read) fn matches_mssql_basis(
-        &self,
-        basis: &DiagnosticEvidenceRef,
-        prerequisite: &MssqlPrerequisite,
-    ) -> bool {
-        match prerequisite {
-            MssqlPrerequisite::ObservedCleanupBoundary { .. }
-            | MssqlPrerequisite::ObservedCurrentRequestPlan { .. } => {
-                basis.source_scope_id == self.first.source_scope_id && basis.native_key == self.first.native_key
-            }
-            MssqlPrerequisite::ObservedCurrentExecutionRequest(proof) => {
-                basis == &proof.request.parent && self.matches_recorded_request_origin(&proof.request)
-            }
-            _ => basis == &self.first,
-        }
+        self.mssql_read_trigger().is_some_and(|trigger| trigger.accepts(prerequisite))
     }
 }
 
@@ -216,22 +117,8 @@ impl SourceReadFocus {
             return false;
         };
         let Ok(execution) = SourceReadExecutionScope::from_context(self.question, &original) else { return false };
-        let Some(statement) = &actor.statement_identity else { return false };
-        let participant = &result.focus;
-        let context = NativeReadContext {
-            target: participant.target.clone(),
-            partition: participant.partition.clone(),
-            observed_from: participant.original_observed_at.clone(),
-            observed_until: participant.original_observed_at.clone(),
-            database_writable: participant.database_writable,
-        };
         self.matches_basis(original_source, original_row, &execution)
-            && participant.source == original_source.source
-            && original.partition.native_epoch() == Some(participant.epoch.as_str())
-            && original
-                .request_key(&actor.key, statement)
-                .zip(context.request_key(&participant.original.key, &participant.statement_identity))
-                .is_some_and(|(left, right)| left == right)
+            && result.matches_original_request(&original_source.source, &original, actor)
             && result.matches_report(prerequisite, rows)
     }
 
@@ -241,32 +128,13 @@ impl SourceReadFocus {
         source: &CollectionDescription,
         row: &TelemetryRecord,
     ) -> bool {
-        match prerequisite {
-            MssqlPrerequisite::ObservedQueryHistoryFailure { query } => {
-                let Some(DiagnosticOriginalCondition::Mssql(MssqlOriginalCondition::QueryHistory {
-                    query: original,
-                    ..
-                })) = DiagnosticOriginalCondition::from_record(source, row)
-                else {
-                    return false;
-                };
-                same_query_incarnation(
-                    query,
-                    &NativeQueryIdentity { query_id: original.id, qualifiers: original.qualifiers },
-                )
-            }
-            MssqlPrerequisite::ObservedWorkerQueue => worker_starvation::original_worker_queue_matches(source, row),
-            MssqlPrerequisite::ObservedCleanupBoundary { session, transaction } => {
-                matches!(DiagnosticOriginalCondition::from_record(source, row), Some(DiagnosticOriginalCondition::Mssql(MssqlOriginalCondition::CleanupBoundary { session: actual_session, transaction: actual_transaction })) if session == &actual_session && transaction == &actual_transaction)
-                    && cleanup_attention(row)
-            }
-            MssqlPrerequisite::ObservedCurrentExecutionRequest(_)
-            | MssqlPrerequisite::ObservedClientOutputWait { .. }
-            | MssqlPrerequisite::ObservedCurrentRequestPlan { .. }
-            | MssqlPrerequisite::CompilationAdmission { .. }
-            | MssqlPrerequisite::ObservedLogRateWait => {
-                matches!(row, TelemetryRecord::Activity(original) if prerequisite.matches_activity(source, original, &self.target, &self.basis))
-            }
+        if let TelemetryRecord::Activity(original) = row {
+            return prerequisite.matches_activity(source, original, &self.target, &self.basis);
         }
+        let Some(DiagnosticOriginalCondition::Mssql(condition)) = DiagnosticOriginalCondition::from_record(source, row)
+        else {
+            return false;
+        };
+        prerequisite.matches_original_condition(condition, row.cleanup_boundary())
     }
 }

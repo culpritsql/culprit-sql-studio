@@ -19,23 +19,28 @@ impl DiagnosticEpisode {
         if !self.is_valid() {
             return Err(culprit_model::locate_error!(invalid()));
         }
-        if let Some(stage) = self.source_reads.latest(question) {
-            return Ok(Some(stage.focus.clone()));
-        }
-        self.nominate_source_read_focus(question)
+        Ok(self.enrolled_or_nominated(question))
     }
+
     /// Order is canonical model representation, never scheduling priority or proof of native eligibility.
     pub fn source_read_foci(&self) -> Result<Vec<SourceReadFocus>> {
-        SourceReadQuestion::all().filter_map(|question| self.source_read_focus(question).transpose()).collect()
+        if !self.is_valid() {
+            return Err(culprit_model::locate_error!(invalid()));
+        }
+        Ok(SourceReadQuestion::all().filter_map(|question| self.enrolled_or_nominated(question)).collect())
     }
-    fn nominate_source_read_focus(&self, selected_question: SourceReadQuestion) -> Result<Option<SourceReadFocus>> {
-        let nomination = match selected_question {
+
+    fn enrolled_or_nominated(&self, question: SourceReadQuestion) -> Option<SourceReadFocus> {
+        if let Some(stage) = self.source_reads.latest(question) {
+            return Some(stage.focus.clone());
+        }
+        match question {
             SourceReadQuestion::Mssql(question) => self.nominate_mssql_question(question),
             SourceReadQuestion::Postgres(question) => question.nominate(self),
             SourceReadQuestion::Mysql(_) | SourceReadQuestion::ReadableSecondaryRecovery => None,
-        };
-        Ok(nomination)
+        }
     }
+
     /// Primary interpretation and each child question own independent debt.
     pub(in crate::telemetry) fn owes_primary_analysis(&self) -> bool {
         self.signal.has_primary_question()
@@ -111,7 +116,7 @@ impl DiagnosticEpisode {
         {
             return Ok(DiagnosticFocusPlan::NotRequired);
         }
-        if self.source_read_focus(focus.question)?.as_ref() != Some(focus) {
+        if self.enrolled_or_nominated(focus.question).as_ref() != Some(focus) {
             return Ok(DiagnosticFocusPlan::NotRequired);
         }
         focus.basis.validate_canonical_record(source, &row.record)?;

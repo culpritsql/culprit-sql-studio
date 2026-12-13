@@ -755,6 +755,25 @@ fn prerequisite_rows(original: &Original) -> Vec<(&DiagnosticEvidenceRef, &crate
 }
 
 #[test]
+fn compiler_followup_keeps_the_native_request_database_role_and_statement_across_observations() {
+    let original = original();
+    let result = original.prerequisite_source.focused_compilation_admission().unwrap();
+    let TelemetryRecord::Activity(actor) = &original.row.record else { panic!() };
+    let mut context = original.source.activity_read_context().unwrap();
+    let source = &original.source.source;
+    assert!(result.matches_original_request(source, &context, actor));
+    assert!(!result.matches_original_request("foreign-activity", &context, actor));
+    let mut reused = actor.clone();
+    reused.statement_identity = Some(NativeIdentity::new("other-native-statement"));
+    assert!(!result.matches_original_request(source, &context, &reused));
+    context.database_writable = Some(!context.database_writable.unwrap());
+    assert!(context.has_qualified_local_owner());
+    assert!(!result.matches_original_request(source, &context, actor));
+    context.database_writable = None;
+    assert!(!result.matches_original_request(source, &context, actor));
+}
+
+#[test]
 fn exact_closed_gateway_prerequisite_cannot_be_missing_foreign_or_rebound_to_a_same_id_request() {
     let original = original();
     assert!(original.focus.matches_prerequisite_input(
