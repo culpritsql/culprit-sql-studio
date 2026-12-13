@@ -122,6 +122,17 @@ impl<'a> AdmittedCatalog<'a> {
         self.reading
     }
 
+    /// A native recommendation adds no evidence when these counters already establish
+    /// disuse or a covering index makes this one redundant. A foreign position has no verdict.
+    pub fn covered_drop(&self, position: usize) -> Option<bool> {
+        let catalog = &self.review;
+        let row = catalog.rows.get(position)?;
+        Some(
+            catalog.usage.proves_unused(row, catalog.taken_at)
+                || catalog.covered().iter().any(|&(redundant, _)| redundant == position),
+        )
+    }
+
     /// Exclude work already covered by another diagnosis. A rebuild follows
     /// the plan's case-insensitive lookup. Catalog comparisons use exact names.
     pub fn covered_or_rebuilt(&self, rebuilt: impl Iterator<Item = usize>) -> Result<Vec<usize>> {

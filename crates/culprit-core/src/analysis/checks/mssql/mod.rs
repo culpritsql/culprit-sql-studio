@@ -22,11 +22,12 @@ pub(crate) mod tuning_advice;
 
 pub(crate) fn optimizer_checks<'a>(
     source: crate::ResolvedSnapshot<'a>,
-    base: &'a culprit_model::SnapshotBase,
+    catalog: culprit_checks::indexes::AdmittedCatalog<'a>,
 ) -> culprit_model::error::Result<[Box<dyn culprit_check_kit::Check + 'a>; 3]> {
+    let base = catalog.base();
     Ok([
         Box::new(missing_index::bind(source, base)),
         Box::new(plan_regression::bind(source, base)),
-        Box::new(tuning_advice::bind(source, base)?),
+        Box::new(tuning_advice::bind(source, catalog)?),
     ])
 }

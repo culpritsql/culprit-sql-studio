@@ -4,13 +4,39 @@ use culprit_mssql_portable::filter_grammar;
 
 /// A parameter can take a value outside the filtered index, even with a matching key shape.
 pub fn compares_to_parameter(text: &str, table: &str, column: &str) -> bool {
-    compared_to(filter_grammar(), text, table, column, |value| value.starts_with('@') && value.len() > 1)
+    compared_to(filter_grammar(), text, table, column, is_parameter)
+}
+
+fn is_parameter(value: &str) -> bool {
+    value.starts_with('@') && value.len() > 1
+}
+
+/// SQL Server can parameterize an equality or use a national string literal.
+pub(crate) fn compares_to_value(
+    grammar: &culprit_model::GrammarProfile,
+    text: &str,
+    table: &str,
+    column: &str,
+) -> bool {
+    compared_to(grammar, text, table, column, |value| {
+        is_parameter(value) || culprit_check_kit::index_filter::is_literal(value) || value.starts_with("n'")
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::filter_grammar;
     use culprit_check_kit::index_filter::{filter_equalities, fits_index_filter_parts, matches};
+
+    #[test]
+    fn literal_and_parameter_comparisons_enable_lookup_evidence_but_column_comparisons_do_not() {
+        let compared = |sql| super::compares_to_value(filter_grammar(), sql, "orders", "channel");
+        assert!(compared("SELECT total FROM shop.orders WHERE channel = @channel"));
+        assert!(compared("SELECT total FROM shop.orders WHERE channel = 2"));
+        assert!(compared("SELECT total FROM shop.orders WHERE channel = N'email'"));
+        assert!(!compared("SELECT total FROM shop.orders WHERE channel = previous_channel"));
+        assert!(!compared("SELECT total FROM shop.orders WHERE previous_channel = 2 /* channel = @x */"));
+    }
 
     #[test]
     fn unicode_column_operands_remain_unknown_without_panicking_or_hiding_a_supported_equality() {

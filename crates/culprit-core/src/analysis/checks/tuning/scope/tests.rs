@@ -234,6 +234,60 @@ fn index_recommendation(kind: &str) -> TuningRecommendation {
 }
 
 #[test]
+fn native_drop_only_adds_advice_for_an_index_the_catalog_does_not_already_cover() {
+    use crate::operations::IndexUsageScope;
+    let mut snapshot = snapshot();
+    snapshot.set_index_usage_scope(Some(IndexUsageScope::AllReadMembers));
+    snapshot.tuning.as_mut().unwrap().recommendations = vec![index_recommendation("DropIndex")];
+    let row = snapshot.indexes.iter_mut().find(|index| index.name == "ix_orders_channel").unwrap();
+    row.reads = Some(5.0);
+    let mut keeper = row.clone();
+    keeper.name = "ix_orders_channel_keep".into();
+    keeper.reads = Some(20.0);
+    let advised = |scan: &Snapshot| {
+        findings(scan).iter().any(|finding| finding.id == "tuning-advice:drop-index:shop.orders.ix_orders_channel")
+    };
+    assert!(advised(&snapshot));
+    snapshot.indexes.push(keeper);
+    assert!(!advised(&snapshot));
+    snapshot.indexes.reverse();
+    assert!(!advised(&snapshot));
+    snapshot.indexes[0].schema = "another_schema".into();
+    assert!(advised(&snapshot));
+}
+
+#[test]
+fn only_a_qualified_optimizer_request_for_the_same_table_and_keys_replaces_azure_advice() {
+    let mut snapshot = snapshot();
+    let create = index_recommendation("CreateIndex");
+    snapshot.tuning.as_mut().unwrap().recommendations = vec![create];
+    snapshot.missing_indexes = vec![culprit_model::catalog::MissingIndex {
+        schema: "SHOP".into(),
+        table: "Orders".into(),
+        equality: vec!["CREATED_AT".into()],
+        inequality: vec!["channel".into()],
+        include: Vec::new(),
+        seeks: 20.0,
+        scans: 0.0,
+        avg_query_cost: 2.0,
+        avg_impact_pct: 50.0,
+        last_used: None,
+        query_hashes: Vec::new(),
+    }];
+    let advised =
+        |scan: &Snapshot| findings(scan).iter().any(|finding| finding.id.starts_with("tuning-advice:create-index:"));
+    assert!(!advised(&snapshot));
+    snapshot.missing_indexes[0].seeks = 1.0;
+    assert!(advised(&snapshot));
+    snapshot.missing_indexes[0].seeks = 20.0;
+    snapshot.missing_indexes[0].inequality.push("another_key".into());
+    assert!(advised(&snapshot));
+    snapshot.missing_indexes[0].inequality.truncate(1);
+    snapshot.missing_indexes[0].schema = "another_schema".into();
+    assert!(advised(&snapshot));
+}
+
+#[test]
 fn database_wide_index_recommendations_do_not_borrow_selected_group_queries_or_costs() {
     let mut snapshot = snapshot();
     snapshot.tuning.as_mut().unwrap().plan_scope = QueryStoreScope::Unknown;

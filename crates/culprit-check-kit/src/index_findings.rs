@@ -122,6 +122,12 @@ pub fn score_for_share(share: f64) -> f64 {
     crate::share_score(share).min(100.0)
 }
 
+/// Compare borrowed key names without allocating sorted copies of both sets.
+pub fn same_key_set<'a>(left: impl Iterator<Item = &'a str> + Clone, right: &[String]) -> bool {
+    left.clone().all(|l| right.iter().any(|r| r.eq_ignore_ascii_case(l)))
+        && right.iter().all(|r| left.clone().any(|l| l.eq_ignore_ascii_case(r)))
+}
+
 pub fn lower_set(items: &[impl AsRef<str>]) -> Vec<String> {
     let mut v: Vec<String> = items.iter().map(|s| s.as_ref().to_ascii_lowercase()).collect();
     v.sort();

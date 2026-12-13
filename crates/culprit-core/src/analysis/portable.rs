@@ -144,7 +144,7 @@ fn snapshot_checks<'a>(inputs: &'a ScanInputs<'a>, scan: &Scan<'a>) -> Result<Ve
         Box::new(indexes::bind_filtered(source, scan.base())),
         Box::new(indexes::bind_unused(source, catalog.clone())?),
         Box::new(duplicate),
-        Box::new(indexes::bind_foreign_keys(source, catalog)),
+        Box::new(indexes::bind_foreign_keys(source, catalog.clone())),
         Box::new(overlap),
         Box::new(over_indexed),
         Box::new(index_health::bind(source, scan.base())?),
@@ -173,7 +173,7 @@ fn snapshot_checks<'a>(inputs: &'a ScanInputs<'a>, scan: &Scan<'a>) -> Result<Ve
         Box::new(checks::queries::parameter_sensitive::bind(source, scan.base())),
     ];
     result.extend(checks::posture::portable(snapshot, inputs.base()));
-    result.extend(crate::native_spec(source.engine()).prepared_owner_checks(source, scan.base())?);
+    result.extend(crate::native_spec(source.engine()).prepared_owner_checks(source, catalog)?);
     Ok(result)
 }
 

@@ -192,8 +192,9 @@ impl NativeEngineSpec for Yugabyte {
     fn prepared_owner_checks<'a>(
         &self,
         source: crate::ResolvedSnapshot<'a>,
-        base: &'a culprit_model::SnapshotBase,
+        catalog: culprit_checks::indexes::AdmittedCatalog<'a>,
     ) -> culprit_model::error::Result<Vec<Box<dyn culprit_check_kit::Check + 'a>>> {
+        let base = catalog.base();
         Ok(vec![Box::new(retry_diagnosis(source, base))])
     }
 
