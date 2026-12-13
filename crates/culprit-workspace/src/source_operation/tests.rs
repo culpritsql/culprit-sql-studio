@@ -751,7 +751,7 @@ async fn uncertain_primary_scan_stops_enrichment_and_blocks_capture_before_and_a
     .await;
     assert_eq!(CollectionStop::from_error(&result.err().unwrap()), CollectionStop::CancellationUnconfirmed);
     assert_eq!(state.enrichments.load(Ordering::Relaxed), 0);
-    assert!(ws.latest_report("pilot", None).unwrap().is_none());
+    assert!(ws.reports().latest("pilot", Default::default()).unwrap().is_none());
     assert!(ws.collection_admission_status().await.unwrap().source_quiescence_required);
     let capture = home.path().join("capture");
     assert!(ws.collect_once("pilot", request(), &capture, &CollectionCancellation::default()).await.is_err());
@@ -824,7 +824,7 @@ async fn a_failed_optional_read_keeps_the_rest_of_the_report_and_leaves_scanning
     .unwrap();
     assert!(report.snapshot.notes.iter().any(|note| note.collector == "changes"));
     assert!(!report.findings.is_empty());
-    assert_eq!(ws.latest_report("pilot", None).unwrap().unwrap().snapshot.id, report.snapshot.id);
+    assert_eq!(ws.reports().latest("pilot", Default::default()).unwrap().unwrap().snapshot.id, report.snapshot.id);
     assert!(!ws.collection_admission_status().await.unwrap().source_quiescence_required);
     assert!(!gate.is_closed());
 }
@@ -842,7 +842,7 @@ async fn uncertain_enrichment_cannot_save_a_successful_report_or_clear_source_ow
         .await
         .is_err()
     );
-    assert!(ws.latest_report("pilot", None).unwrap().is_none());
+    assert!(ws.reports().latest("pilot", Default::default()).unwrap().is_none());
     assert!(ws.collection_admission_status().await.unwrap().source_quiescence_required);
 }
 #[tokio::test]
@@ -1138,7 +1138,7 @@ async fn scan_does_not_open_a_replacement_while_queued() {
     let result = observation.finish_call(scan.await).into_result();
     assert_eq!(state.factories.load(Ordering::SeqCst), 0, "replacement provider opened");
     assert!(result.is_err());
-    assert!(ws.report_history(&replacement.name).unwrap().is_empty());
+    assert!(ws.reports().history(&replacement.name).unwrap().is_empty());
 }
 
 #[tokio::test]
@@ -1213,13 +1213,13 @@ fn lint_cache_does_not_hide_disputed_report_ownership() {
     let report = culprit_core::analysis::analyze_admitted(snapshot, &[], roster, owner).unwrap();
     let path = ws.paths().reports_dir("pilot");
     crate::reports::save(&path, &report).unwrap();
-    ws.lint_sql_for_connection("pilot", "SELECT 1").unwrap();
+    ws.lint_sql("pilot", "SELECT 1").unwrap();
     let file = ws.paths().connections_file();
     let original = std::fs::read_to_string(&file).unwrap();
     let row = original.split("[connections.pilot]\n").nth(1).unwrap();
     std::fs::write(&file, format!("{original}\n[connections.duplicate]\n{row}")).unwrap();
 
-    let result = ws.lint_sql_for_connection("pilot", "SELECT 1");
+    let result = ws.lint_sql("pilot", "SELECT 1");
     assert_eq!(result.unwrap_err().code, ErrorCode::InvalidInput);
 }
 
@@ -1230,7 +1230,7 @@ fn saved_lint_publishes_only_an_admitted_snapshot_under_its_current_route() {
     let ws = configured(home.path(), &state);
     let snapshot: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/postgres-demo.json")).unwrap();
     let report = crate::fixture_admission::analyze_fixture(snapshot);
-    let directory = ws.connection_reports_dir("pilot");
+    let directory = ws.reports().directory("pilot").unwrap();
     crate::reports::save(&directory, &report).unwrap();
     let path = directory.join(format!("{}.json", report.snapshot.id));
     let bytes = std::fs::read(&path).unwrap();
@@ -1238,7 +1238,7 @@ fn saved_lint_publishes_only_an_admitted_snapshot_under_its_current_route() {
     foreign["snapshot"]["server"]["engine"] = serde_json::json!("mysql");
     std::fs::write(&path, serde_json::to_vec(&foreign).unwrap()).unwrap();
 
-    let lint = || ws.lint_sql_for_connection("pilot", "ALTER TABLE orders DROP COLUMN status");
+    let lint = || ws.lint_sql("pilot", "ALTER TABLE orders DROP COLUMN status");
     assert!(lint().is_err());
     assert!(ws.lint_cache.lock().unwrap().is_none());
     std::fs::write(&path, &bytes).unwrap();
@@ -1263,7 +1263,7 @@ fn a_saved_report_refuses_an_invalid_selection_before_engine_admission() {
         &state,
         culprit_portable_roster::builtin_subset(&[engine_ids::SQLITE]).unwrap(),
     );
-    let directory = full.connection_reports_dir("pilot");
+    let directory = full.reports().directory("pilot").unwrap();
     let snapshot: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/postgres-demo.json")).unwrap();
     let report = crate::fixture_admission::analyze_fixture(snapshot);
     crate::reports::save(&directory, &report).unwrap();
@@ -1294,8 +1294,8 @@ fn a_saved_report_selection_requires_its_granted_owner_and_target() {
     other.host = "other.example.test".into();
     store.put("other", other).unwrap();
     crate::reports::save_for_connection(&ws, "other", &own).unwrap();
-    let from = ws.connection_reports_dir("other");
-    let to = ws.connection_reports_dir("pilot");
+    let from = ws.reports().directory("other").unwrap();
+    let to = ws.reports().directory("pilot").unwrap();
     crate::private_fs::create_dir(&to).unwrap();
     std::fs::copy(from.join(format!("{id}.json")), to.join(format!("{id}.json"))).unwrap();
     crate::agent::REPORT_SELECTIONS.set(0);
@@ -1326,7 +1326,7 @@ fn format_63_and_atomic_owned_replacements_are_readable_under_the_same_grant() {
     let mut report: culprit_core::Report =
         serde_json::from_str(include_str!("../../../../fixtures/pg-demo.report.json")).unwrap();
     let id = report.snapshot.id.clone();
-    let directory = ws.connection_reports_dir("pilot");
+    let directory = ws.reports().directory("pilot").unwrap();
     let read = ws.agent_read("pilot").unwrap();
     let read_exact = || read.report(None, Some(&id)).unwrap().unwrap().snapshot.taken_at;
     let original_time = report.analysis_input().taken_at.clone();
@@ -1452,7 +1452,7 @@ async fn linking_a_discovered_log_supplies_the_scan_successor_but_a_later_edit_r
         }
         drop(permit);
         let result = observation.finish_call(scan.await).into_result();
-        let history = ws.report_history("orders").unwrap();
+        let history = ws.reports().history("orders").unwrap();
         if concurrent_edit {
             assert!(result.is_err());
             assert!(history.is_empty());
@@ -1578,7 +1578,7 @@ async fn captured_tool_reads_refuse_changed_and_reassigned_rows() {
         assert_same_refusal(source.deadlocks(24.0).await.err().unwrap(), &hidden, "deadlocks");
         assert_same_refusal(source.query_progress("1").await.err().unwrap(), &hidden, "query_progress");
         assert_eq!(state.factories.load(Ordering::Acquire), 0);
-        assert!(ws.report_history("pilot").unwrap().is_empty());
+        assert!(ws.reports().history("pilot").unwrap().is_empty());
     }
 }
 
@@ -1646,10 +1646,10 @@ fn standalone_saved_report_lint_keeps_findings_and_empty_answers() {
         culprit_portable_roster::builtin_subset(&[engine_ids::SQLITE]).unwrap(),
     );
     let sql = "DROP TABLE public.orders";
-    assert!(full.lint_sql_for_connection("offline", sql).unwrap().is_empty());
-    assert!(narrow.lint_sql_for_connection("offline", sql).unwrap().is_empty());
+    assert!(full.lint_sql("offline", sql).unwrap().is_none());
+    assert!(narrow.lint_sql("offline", sql).unwrap().is_none());
     add_pilot(&full);
-    assert!(narrow.lint_sql_for_connection("pilot", sql).unwrap().is_empty());
+    assert!(narrow.lint_sql("pilot", sql).unwrap().is_none());
 
     let mut snapshot: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/postgres-demo.json")).unwrap();
     let query = &mut snapshot.workload.as_mut().unwrap().queries[0];
@@ -1662,9 +1662,10 @@ fn standalone_saved_report_lint_keeps_findings_and_empty_answers() {
     let saved = crate::reports::load_snapshot(&directory.join(format!("{}.json", report.snapshot.id))).unwrap();
     let expected = crate::lint_sql_in(&crate::fixture_admission::admit_snapshot(&saved), sql).unwrap();
     assert!(!expected.is_empty());
-    let actual = full.lint_sql_for_connection("offline", sql).unwrap();
+    let (owner, actual) = full.lint_sql("offline", sql).unwrap().unwrap();
+    assert_eq!(owner.id(), engine_ids::POSTGRES);
     assert_eq!(serde_json::to_vec(&actual).unwrap(), serde_json::to_vec(&expected).unwrap());
-    assert_eq!(narrow.lint_sql_for_connection("offline", sql).unwrap_err().hint.as_deref(), Some("postgres"));
+    assert_eq!(narrow.lint_sql("offline", sql).unwrap_err().hint.as_deref(), Some("postgres"));
     assert!(full.lint_cache.lock().unwrap().is_none());
 }
 
@@ -1682,7 +1683,7 @@ fn lint_checks_the_saved_owner_even_after_warming_the_cache() {
     let snapshot: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/postgres-demo.json")).unwrap();
     crate::reports::save(&ws.paths().reports_dir(&id), &crate::fixture_admission::analyze_fixture(snapshot)).unwrap();
 
-    ws.lint_sql_for_connection("pilot", "SELECT 1").unwrap();
+    ws.lint_sql("pilot", "SELECT 1").unwrap();
     ws.store.update("pilot", |row| row.engine = engine_ids::MYSQL).unwrap();
     for ws in [
         ws,
@@ -1692,7 +1693,7 @@ fn lint_checks_the_saved_owner_even_after_warming_the_cache() {
             culprit_portable_roster::builtin_subset(&[engine_ids::POSTGRES]).unwrap(),
         ),
     ] {
-        assert_eq!(ws.lint_sql_for_connection("pilot", "SELECT 1").unwrap_err().hint.as_deref(), Some("mysql"));
+        assert_eq!(ws.lint_sql("pilot", "SELECT 1").unwrap_err().hint.as_deref(), Some("mysql"));
         assert_eq!(state.factories.load(Ordering::Acquire), 0);
     }
 }
@@ -1703,8 +1704,11 @@ fn lint_refuses_a_replacement_after_selecting_the_summary() {
     let state = Arc::new(State::default());
     let ws = configured(home.path(), &state);
     let snapshot: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/postgres-demo.json")).unwrap();
-    crate::reports::save(&ws.connection_reports_dir("pilot"), &crate::fixture_admission::analyze_fixture(snapshot))
-        .unwrap();
+    crate::reports::save(
+        &ws.reports().directory("pilot").unwrap(),
+        &crate::fixture_admission::analyze_fixture(snapshot),
+    )
+    .unwrap();
     let store = crate::store::Store::new(ws.paths());
     let mut replacement = store.get("pilot").unwrap();
     replacement.id = crate::store::new_connection_id().unwrap();
@@ -1712,7 +1716,7 @@ fn lint_refuses_a_replacement_after_selecting_the_summary() {
         store.insert_or_replace("pilot", replacement, true).unwrap();
     })));
     assert_same_refusal(
-        ws.lint_sql_for_connection("pilot", "SELECT 1").unwrap_err(),
+        ws.lint_sql("pilot", "SELECT 1").unwrap_err(),
         &culprit_core::SessionActionTarget::changed(),
         "lint",
     );
@@ -1725,12 +1729,15 @@ fn a_missing_alias_cannot_select_another_rows_report_key() {
     let ws = configured(home.path(), &state);
     ws.store.update("pilot", |row| row.id = "orders".into()).unwrap();
     let snapshot: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/postgres-demo.json")).unwrap();
-    crate::reports::save(&ws.connection_reports_dir("pilot"), &crate::fixture_admission::analyze_fixture(snapshot))
-        .unwrap();
+    crate::reports::save(
+        &ws.reports().directory("pilot").unwrap(),
+        &crate::fixture_admission::analyze_fixture(snapshot),
+    )
+    .unwrap();
 
-    assert!(ws.latest_report("pilot", None).unwrap().is_some());
+    assert!(ws.reports().latest("pilot", Default::default()).unwrap().is_some());
     assert_same_refusal(
-        ws.latest_report("orders", None).err().unwrap(),
+        ws.reports().latest("orders", Default::default()).err().unwrap(),
         &crate::store::connection_not_found("orders"),
         "report",
     );
@@ -1743,7 +1750,7 @@ fn lint_reports_corrupt_snapshot_before_admitting_its_saved_engine() {
     let ws = configured(home.path(), &state);
     let snapshot: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/postgres-demo.json")).unwrap();
     let report = crate::fixture_admission::analyze_fixture(snapshot);
-    let directory = ws.connection_reports_dir("pilot");
+    let directory = ws.reports().directory("pilot").unwrap();
     crate::reports::save(&directory, &report).unwrap();
     let path = directory.join(format!("{}.json", report.snapshot.id));
     std::fs::write(&path, b"{").unwrap();
@@ -1754,7 +1761,7 @@ fn lint_reports_corrupt_snapshot_before_admitting_its_saved_engine() {
         culprit_portable_roster::builtin_subset(&[engine_ids::SQLITE]).unwrap(),
     );
     for workspace in [ws, excluding] {
-        assert_same_refusal(workspace.lint_sql_for_connection("pilot", "SELECT 1").err().unwrap(), &expected, "lint");
+        assert_same_refusal(workspace.lint_sql("pilot", "SELECT 1").err().unwrap(), &expected, "lint");
         assert!(workspace.lint_cache.lock().unwrap().is_none());
     }
 }

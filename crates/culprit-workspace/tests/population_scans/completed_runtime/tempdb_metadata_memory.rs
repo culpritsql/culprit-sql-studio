@@ -58,7 +58,7 @@ async fn original_metadata_scope_survives_unknown_current_identity_save_and_offl
         assert_eq!(state.acquisitions.load(Ordering::SeqCst), 1);
         let id = report.snapshot.id.clone();
         drop(captured);
-        assert_original(&workspace.report_at("shop", &id).unwrap(), &source);
+        assert_original(&workspace.reports().at("shop", &id).unwrap(), &source);
         assert_eq!(state.factories.load(Ordering::SeqCst), 1, "saved replay opens no provider or local capture");
     }
 }
@@ -80,7 +80,7 @@ async fn wrong_connection_or_selected_report_kind_refuses_before_any_native_scan
         Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::InvalidContract))
     );
     assert_eq!(state.factories.load(Ordering::SeqCst), 0);
-    assert!(workspace.report_history("shop").unwrap().is_empty());
+    assert!(workspace.reports().history("shop").unwrap().is_empty());
 }
 
 #[tokio::test]
@@ -116,7 +116,7 @@ async fn conflicting_original_or_unconfirmed_scan_shutdown_cannot_publish_metada
         }
         assert_eq!(state.active.load(Ordering::SeqCst), 0);
         assert!(state.analyzed.lock().unwrap().is_empty());
-        assert!(workspace.report_history("shop").unwrap().is_empty());
+        assert!(workspace.reports().history("shop").unwrap().is_empty());
     }
 }
 

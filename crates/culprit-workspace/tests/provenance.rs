@@ -45,7 +45,7 @@ fn saved_readers_replay_original_input_and_keep_collection_without_rewriting_the
     reports::save(&dir, &report).unwrap();
     let path = dir.join(format!("{}.json", collected.id));
     let persisted = std::fs::read(&path).unwrap();
-    let loaded = ws.analyze_file(&path).unwrap();
+    let loaded = ws.reports().analyze_file(&path).unwrap();
     assert_eq!(loaded.snapshot.tables.len(), expected_tables);
     assert!(loaded.snapshot.workload.is_some());
     assert_eq!(loaded.provenance.as_ref().unwrap().origin, AnalysisOrigin::RetainedInput);
@@ -54,13 +54,16 @@ fn saved_readers_replay_original_input_and_keep_collection_without_rewriting_the
         serde_json::to_value(loaded.evidence.as_ref().unwrap().collected.as_ref().unwrap()).unwrap(),
         serde_json::to_value(&collected).unwrap()
     );
-    assert_eq!(ws.latest_report(&collected.connection, None).unwrap().unwrap().snapshot.tables.len(), expected_tables);
+    assert_eq!(
+        ws.reports().latest(&collected.connection, Default::default()).unwrap().unwrap().snapshot.tables.len(),
+        expected_tables
+    );
     assert_eq!(reading::open_in(&path, ws.roster()).unwrap().snapshot.tables.len(), expected_tables);
     let fresh = culprit_core::analysis::analyze_admitted(collected, &[], &roster, engine).unwrap();
     let admitted = culprit_workspace::resolve_report(&fresh, &roster).unwrap();
     let expected = culprit_workspace::index_advice_in(&admitted).unwrap();
     assert_eq!(
-        serde_json::to_value(ws.index_advice_for_in(report).unwrap()).unwrap(),
+        serde_json::to_value(ws.reports().index_advice_for_report(report).unwrap()).unwrap(),
         serde_json::to_value(expected).unwrap()
     );
     assert_eq!(std::fs::read(&path).unwrap(), persisted, "rereading never replaces collected evidence on disk");
@@ -86,14 +89,14 @@ fn snapshot_consumers_skip_replay_metadata_and_replay_skips_obsolete_views() {
     value["summary"] = serde_json::json!({"obsolete": "summary"});
     std::fs::write(&path, serde_json::to_vec(&value).unwrap()).unwrap();
     assert!(reports::load(&path).is_err());
-    let replayed = ws.latest_report(name, None).unwrap().unwrap();
+    let replayed = ws.reports().latest(name, Default::default()).unwrap().unwrap();
     assert_eq!(replayed.snapshot.tables.len(), table_count);
     assert_eq!(replayed.provenance.unwrap().origin, AnalysisOrigin::RetainedInput);
 
     value["_culprit_store"]["input"] = serde_json::json!("invalid retained difference");
     std::fs::write(&path, serde_json::to_vec(&value).unwrap()).unwrap();
-    assert!(ws.latest_report(name, None).is_err());
-    let prepared = ws.latest_snapshot(name).unwrap().unwrap();
+    assert!(ws.reports().latest(name, Default::default()).is_err());
+    let prepared = ws.reports().latest_snapshot(name).unwrap().unwrap();
     assert_eq!(prepared.tables.len(), 1);
     assert_eq!(prepared.id, report.snapshot.id);
     std::fs::remove_dir_all(home).unwrap();
@@ -110,9 +113,9 @@ fn repeated_replay_is_stable_and_does_not_nest_or_accumulate_evidence() {
     let mut report = culprit_core::analysis::analyze_admitted(snapshot(), &[], &roster, engine).unwrap();
     report.provenance.as_mut().unwrap().analyzer = ComponentVersion::package("older-analyzer", "0.1", None);
     std::fs::write(&path, serde_json::to_vec(&report).unwrap()).unwrap();
-    let first = ws.analyze_file(&path).unwrap();
+    let first = ws.reports().analyze_file(&path).unwrap();
     std::fs::write(&path, serde_json::to_vec(&first).unwrap()).unwrap();
-    let second = ws.analyze_file(&path).unwrap();
+    let second = ws.reports().analyze_file(&path).unwrap();
     assert_eq!(serde_json::to_value(&first).unwrap(), serde_json::to_value(&second).unwrap());
     assert!(serde_json::to_value(&second.evidence.as_ref().unwrap().input).unwrap().get("evidence").is_none());
     std::fs::remove_dir_all(home).unwrap();
@@ -138,13 +141,13 @@ fn legacy_report_and_bare_snapshot_have_explicit_origins_without_invented_collec
     report.as_object_mut().unwrap().remove("provenance");
     let path = home.join("legacy.json");
     std::fs::write(&path, serde_json::to_vec(&report).unwrap()).unwrap();
-    let result = ws.analyze_file(&path).unwrap();
+    let result = ws.reports().analyze_file(&path).unwrap();
     assert_eq!(result.provenance.as_ref().unwrap().origin, AnalysisOrigin::PreparedReport);
     assert!(result.provenance.as_ref().unwrap().previous_analyzer.is_none());
     assert!(result.provenance.as_ref().unwrap().collection.is_none());
     assert!(result.evidence.as_ref().unwrap().collected.is_none());
     std::fs::write(&path, serde_json::to_vec(&snapshot).unwrap()).unwrap();
-    assert_eq!(ws.analyze_file(&path).unwrap().provenance.as_ref().unwrap().origin, AnalysisOrigin::Snapshot);
+    assert_eq!(ws.reports().analyze_file(&path).unwrap().provenance.as_ref().unwrap().origin, AnalysisOrigin::Snapshot);
     std::fs::remove_dir_all(home).unwrap();
 }
 
@@ -226,7 +229,7 @@ async fn scan_keeps_provider_counters_before_history_and_does_not_invent_a_runti
     assert_eq!(collection.collector.component, "external provider");
     assert!(collection.collector.version.is_none());
     assert!(collection.completed_at.is_some());
-    let saved = ws.latest_report("replayed", None).unwrap().unwrap();
+    let saved = ws.reports().latest("replayed", Default::default()).unwrap().unwrap();
     assert_eq!(saved.evidence.as_ref().unwrap().collected.as_ref().unwrap().indexes[0].reads, Some(123.0));
     assert_eq!(saved.provenance.as_ref().unwrap().collection, provenance.collection);
     std::fs::remove_dir_all(home).unwrap();
@@ -446,12 +449,30 @@ fn digest_replays_retained_input_and_leaves_archived_private_evidence_out() {
     let dir = home.join("saved");
     let path = dir.join(format!("{}.json", report.snapshot.id));
     culprit_workspace::reports::save(&dir, &report).unwrap();
-    let expected = ws.digest(None, Some(&path), None, 100, 100).unwrap();
+    let expected = ws
+        .reports()
+        .digest(culprit_workspace::DigestOptions {
+            name: None,
+            report: Some(&path),
+            since: None,
+            top: 100,
+            top_queries: 100,
+        })
+        .unwrap();
     report.snapshot.workload = None;
     report.snapshot.tables.clear();
     report.findings.clear();
     culprit_workspace::reports::save(&dir, &report).unwrap();
-    let actual = ws.digest(None, Some(&path), None, 100, 100).unwrap();
+    let actual = ws
+        .reports()
+        .digest(culprit_workspace::DigestOptions {
+            name: None,
+            report: Some(&path),
+            since: None,
+            top: 100,
+            top_queries: 100,
+        })
+        .unwrap();
     assert_eq!(serde_json::to_value(actual.clone()).unwrap(), serde_json::to_value(expected).unwrap());
     let json = serde_json::to_string(&actual).unwrap();
     assert!(!json.contains("ARCHIVED_PRIVATE_SQL"));

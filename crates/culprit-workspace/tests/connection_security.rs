@@ -273,7 +273,7 @@ fn every_provider_can_edit_security_without_replacing_saved_credentials_or_repor
                 ..Default::default()
             })
             .unwrap();
-        let reports = ws.connection_reports_dir("saved");
+        let reports = ws.reports().directory("saved").unwrap();
         std::fs::create_dir_all(&reports).unwrap();
         std::fs::write(reports.join("retained"), "saved history").unwrap();
         let mode = owner

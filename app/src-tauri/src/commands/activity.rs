@@ -66,7 +66,10 @@ pub(crate) async fn waits(
     report_id: Option<String>,
 ) -> Result<Option<culprit_core::WaitsReport>> {
     blocking_workspace(ws.inner().clone(), lang.current(), move |ws| {
-        ws.waits_for(&name, requested_window(window_minutes)?, report_id.as_deref())
+        ws.reports().waits(
+            &name,
+            culprit_workspace::ReportTarget::displayed(report_id.as_deref(), requested_window(window_minutes)?),
+        )
     })
     .await
 }

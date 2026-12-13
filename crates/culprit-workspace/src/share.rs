@@ -13,6 +13,14 @@ use crate::Workspace;
 use crate::connection::SavedRoute;
 use crate::export::{self, ExportFile, ExportFormat, ExportOptions};
 
+/// Reproduce the selected scan's native population and workload window.
+/// An empty finding list verifies every finding in that scan.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct VerifyOptions<'a> {
+    pub report_id: Option<&'a str>,
+    pub finding_ids: &'a [String],
+}
+
 /// Select the stored operand. The associated wire plan can check selection drift and supply redacted presentation.
 #[derive(Clone, Debug, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -114,7 +122,7 @@ impl Workspace {
             sources[1].map(|source| connections.optional_saved_route(&source.connection)).transpose()?.flatten()
         };
         let load = |source: &PlanComparisonSource, route: Option<&SavedRoute>| {
-            self.report_service().comparison_snapshot(&source.connection, &source.report_id, route, Some(source))
+            self.reports().comparison_snapshot(&source.connection, &source.report_id, route, Some(source))
         };
         let mut first = sources[0].map(|source| load(source, a_route.as_ref())).transpose()?;
         let same_report =
@@ -303,51 +311,6 @@ impl Workspace {
         Ok(())
     }
 
-    /// A finding from the latest scan as Markdown (for a PR) or a self-contained HTML page.
-    pub fn export_finding(
-        &self,
-        name: &str,
-        id: &str,
-        format: ExportFormat,
-        options: &ExportOptions,
-    ) -> Result<ExportFile> {
-        let (report, index) = self
-            .select_from_latest(name, None, |report| finding_index(report, name, id))?
-            .ok_or_else(|| not_scanned(name))?;
-        finding_export(&report, self.roster(), index, format, options)
-    }
-
-    /// Export from the exact report displayed by a client. Stable finding IDs do not select a population or window.
-    pub fn export_finding_at(
-        &self,
-        name: &str,
-        report_id: &str,
-        id: &str,
-        format: ExportFormat,
-        options: &ExportOptions,
-    ) -> Result<ExportFile> {
-        let (report, index) = self.select_from_report_at(name, report_id, |report| finding_index(report, name, id))?;
-        finding_export(&report, self.roster(), index, format, options)
-    }
-
-    /// Every finding of the latest scan.
-    pub fn export_report(&self, name: &str, format: ExportFormat, options: &ExportOptions) -> Result<ExportFile> {
-        let report = self.latest_report(name, None)?.ok_or_else(|| not_scanned(name))?;
-        let report = crate::resolve_report(&report, self.roster())?;
-        Ok(match format {
-            ExportFormat::Html => ExportFile {
-                name: "culprit-report.html".into(),
-                contents: export::report_html_in(&report, options)?,
-                format,
-            },
-            _ => ExportFile {
-                name: "culprit-report.md".into(),
-                contents: export::report_markdown_in(&report, options)?,
-                format: ExportFormat::Markdown,
-            },
-        })
-    }
-
     /// A plan of a query from the latest scan, with the original plan text when the engine keeps it (Query Store).
     pub async fn export_query_plan(
         &self,
@@ -391,20 +354,10 @@ impl Workspace {
         self.export_plan_in(view, &title, format, options)
     }
 
-    /// Re-scan `name` with the same window as its latest scan and compare, finding by finding. `ids` empty checks every
-    /// finding the earlier scan had.
-    pub async fn verify(&self, name: &str, ids: &[String]) -> Result<Verification> {
-        let route = self.verification_route(name, None)?;
-        Box::pin(self.verify_on(&route, ids, true)).await?.0.map(|verified| verified.verification)
-    }
-
-    /// Re-scan and compare the exact saved report's native population and window, without a default-report fallback.
-    pub async fn verify_at(&self, name: &str, report_id: &str, ids: &[String]) -> Result<Verification> {
-        let route = self.verification_route(name, Some(report_id))?;
-        Box::pin(self.verify_observation_on(&route, Some(report_id), ids, true))
-            .await?
-            .0
-            .map(|verified| verified.verification)
+    /// Re-scan and compare the selected saved report. An exact selection never falls back to the latest report.
+    pub async fn verify(&self, name: &str, options: VerifyOptions<'_>) -> Result<Verification> {
+        let route = self.verification_route(name, options.report_id)?;
+        Box::pin(self.verify_on(&route, options, true)).await?.0.map(|verified| verified.verification)
     }
 
     fn verification_route(&self, name: &str, report_id: Option<&str>) -> Result<crate::connection::SavedRoute> {
@@ -420,26 +373,17 @@ impl Workspace {
     pub(crate) async fn verify_on(
         &self,
         route: &crate::connection::SavedRoute,
-        ids: &[String],
+        options: VerifyOptions<'_>,
         allows_original: bool,
     ) -> Result<(Result<crate::agent::AgentVerification>, crate::connection::SavedRoute)> {
-        Box::pin(self.verify_observation_on(route, None, ids, allows_original)).await
-    }
-
-    async fn verify_observation_on(
-        &self,
-        route: &crate::connection::SavedRoute,
-        report_id: Option<&str>,
-        ids: &[String],
-        allows_original: bool,
-    ) -> Result<(Result<crate::agent::AgentVerification>, crate::connection::SavedRoute)> {
+        let VerifyOptions { report_id, finding_ids: ids } = options;
         let connections = self.connections();
         connections.require_current_route(route)?;
         let name = route.name.as_str();
         let selection = route.clone();
         let report_id = report_id.map(str::to_owned);
         let before = self
-            .report_service()
+            .reports()
             .background(move |reports| {
                 Ok(reports.report_on(&selection, report_id.as_deref(), None, None)?.map(Box::new))
             })
@@ -605,6 +549,45 @@ fn same_comparison_body(a: &Plan, b: &Plan) -> bool {
     original(a).zip(original(b)).is_some_and(|(a, b)| a == b)
 }
 
+impl crate::Reports<'_> {
+    /// Select a stable finding ID within the requested scan before admitting any unused evidence.
+    pub fn export_finding(
+        &self,
+        name: &str,
+        target: crate::ReportTarget<'_>,
+        id: &str,
+        format: ExportFormat,
+        options: &ExportOptions,
+    ) -> Result<ExportFile> {
+        let select = |report: crate::ReportSelection<'_>| finding_index(report, name, id);
+        let (report, index) = match target {
+            crate::ReportTarget::Latest(selection) => {
+                self.select_from_latest(name, selection, select)?.ok_or_else(|| not_scanned(name))?
+            }
+            crate::ReportTarget::Exact(report_id) => self.select_at(name, report_id, select)?,
+        };
+        finding_export(&report, self.roster, index, format, options)
+    }
+
+    /// Every finding of the latest scan.
+    pub fn export_report(&self, name: &str, format: ExportFormat, options: &ExportOptions) -> Result<ExportFile> {
+        let report = self.latest(name, crate::ReportOptions::default())?.ok_or_else(|| not_scanned(name))?;
+        let report = crate::resolve_report(&report, self.roster)?;
+        Ok(match format {
+            ExportFormat::Html => ExportFile {
+                name: "culprit-report.html".into(),
+                contents: export::report_html_in(&report, options)?,
+                format,
+            },
+            _ => ExportFile {
+                name: "culprit-report.md".into(),
+                contents: export::report_markdown_in(&report, options)?,
+                format: ExportFormat::Markdown,
+            },
+        })
+    }
+}
+
 #[cfg(test)]
 mod context_tests {
     use super::*;
@@ -729,10 +712,8 @@ mod context_tests {
             let bad_before = workspace.plan_view(&unrelated).unwrap();
             let valid = workspace.plan_view(&before).unwrap();
             assert!(workspace.diff_plans_in(bad_before, "Before", valid, "After", [Some(&source), None]).is_err());
-            let snapshot = workspace
-                .report_service()
-                .comparison_snapshot(&source.connection, &source.report_id, None, None)
-                .unwrap();
+            let snapshot =
+                workspace.reports().comparison_snapshot(&source.connection, &source.report_id, None, None).unwrap();
             let acquired = required_comparison_plan(&snapshot, &source).unwrap();
             // The report writer omits the derived plan view. Every retained field is still present.
             let mut retained = before.clone();
@@ -830,10 +811,8 @@ mod context_tests {
                 }
             }
 
-            let snapshot = workspace
-                .report_service()
-                .comparison_snapshot(&source_a.connection, &source_a.report_id, None, None)
-                .unwrap();
+            let snapshot =
+                workspace.reports().comparison_snapshot(&source_a.connection, &source_a.report_id, None, None).unwrap();
             let checked = crate::resolve_snapshot(&snapshot, workspace.roster()).unwrap();
             let plan = comparison_row(&snapshot, &source_a).unwrap().plan.as_ref().unwrap();
             let recorded = workspace.plan_view(plan).unwrap();
@@ -901,7 +880,7 @@ mod context_tests {
                     plan_id: None,
                 };
                 let snapshot = workspace
-                    .report_service()
+                    .reports()
                     .comparison_snapshot(&connection, &source.report_id, Some(&route), None)
                     .unwrap();
                 SelectedPlanComparison {
@@ -970,7 +949,7 @@ mod context_tests {
             crate::reports::save(&workspace.paths().reports_dir(stored_id), report).unwrap();
         };
         save(&mut foreign, &route.stored.id);
-        let error = workspace.report_service().latest_comparison_report(&route).err().unwrap();
+        let error = workspace.reports().latest_comparison_report(&route).err().unwrap();
         let expected: Error = culprit_core::EngineRefusal::InvalidSource.into();
         assert_eq!(error.message, expected.message);
 
@@ -981,7 +960,7 @@ mod context_tests {
         save(&mut report, &replacement.id);
         let writer = crate::store::Store::new(workspace.paths());
         crate::reporting::comparison_read_test::replace_once(move || writer.put("saved", replacement).unwrap());
-        let selected = workspace.report_service().latest_comparison_report(&route).unwrap().unwrap();
+        let selected = workspace.reports().latest_comparison_report(&route).unwrap().unwrap();
         assert_eq!(selected.snapshot.id, report.snapshot.id);
         assert_ne!(selected.snapshot.server.database, "replacement");
         let operand = SelectedPlanComparison { route, operand: SelectedOperand::Provider(Box::new(plan.clone())) };
@@ -1171,9 +1150,9 @@ mod context_tests {
         std::fs::write(&path, serde_json::to_vec(&value).unwrap()).unwrap();
         assert!(crate::reports::load(&path).is_err());
         assert!(crate::reports::load_analysis_input(&path).is_err());
-        assert!(workspace.latest_report(&report.snapshot.connection, None).is_err());
+        assert!(workspace.reports().latest(&report.snapshot.connection, Default::default()).is_err());
         let snapshot = workspace
-            .report_service()
+            .reports()
             .comparison_snapshot(&report.snapshot.connection, &report.snapshot.id, None, None)
             .unwrap();
         assert_eq!(snapshot.taken_at, report.snapshot.taken_at);
@@ -1181,13 +1160,11 @@ mod context_tests {
             serde_json::to_value(snapshot.statistics).unwrap(),
             serde_json::to_value(&report.snapshot.statistics).unwrap()
         );
-        assert!(
-            workspace.report_service().comparison_snapshot(&report.snapshot.connection, "missing", None, None).is_err()
-        );
+        assert!(workspace.reports().comparison_snapshot(&report.snapshot.connection, "missing", None, None).is_err());
         std::fs::write(&path, "not a report").unwrap();
         assert!(
             workspace
-                .report_service()
+                .reports()
                 .comparison_snapshot(&report.snapshot.connection, &report.snapshot.id, None, None)
                 .is_err()
         );

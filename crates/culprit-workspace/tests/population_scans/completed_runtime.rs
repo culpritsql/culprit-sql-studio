@@ -52,7 +52,7 @@ async fn assert_mssql_capture_cannot_move(
     workspace.connections().add(crate::observed::fixture_reader(other, &engine_ids::MSSQL)).unwrap();
     let error = attach(workspace, other, attachment, original).await.unwrap_err();
     assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::InvalidContract)));
-    assert!(workspace.report_history(other).unwrap().is_empty());
+    assert!(workspace.reports().history(other).unwrap().is_empty());
 }
 
 #[derive(Clone)]
@@ -352,12 +352,21 @@ async fn a_ready_original_capture_is_authenticated_before_one_normal_scan_and_su
     assert_eq!(state.events.load(Ordering::SeqCst), 1);
     assert_eq!(state.active.load(Ordering::SeqCst), 0);
     assert_eq!(state.analyzed.lock().unwrap().len(), 3, "existing owner checks run only after provider drop");
-    let reopened = workspace.report_at("shop", &report.snapshot.id).unwrap();
+    let reopened = workspace.reports().at("shop", &report.snapshot.id).unwrap();
     assert_captured(&reopened, &captured);
     assert_eq!(state.acquisitions.load(Ordering::SeqCst), 1, "replay opens no source");
     for population in ["1", "7"] {
-        let selected =
-            workspace.latest_population_report("shop", None, Some(&NativeIdentity::new(population))).unwrap().unwrap();
+        let selected = workspace
+            .reports()
+            .latest(
+                "shop",
+                culprit_workspace::ReportOptions {
+                    window_minutes: None,
+                    population: Some(&NativeIdentity::new(population)),
+                },
+            )
+            .unwrap()
+            .unwrap();
         assert!(culprit_core::facts::mssql::cached_runtime(&selected.snapshot).is_none());
         assert!(selected.sections.completed_spills().is_none());
     }
@@ -469,7 +478,7 @@ async fn unknown_or_conflicting_native_database_authority_refuses_attachment_bef
                 "{change}"
             );
         }
-        assert!(workspace.report_history("shop").unwrap().is_empty(), "{change}");
+        assert!(workspace.reports().history("shop").unwrap().is_empty(), "{change}");
         assert_eq!(state.active.load(Ordering::SeqCst), 0, "the original scan owner is settled before refusal");
     }
 }
@@ -506,7 +515,7 @@ async fn an_existing_requested_read_is_never_overwritten_even_by_the_same_authen
     .await
     .unwrap_err();
     assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Conflict)));
-    assert!(workspace.report_history("shop").unwrap().is_empty());
+    assert!(workspace.reports().history("shop").unwrap().is_empty());
     assert_eq!(state.active.load(Ordering::SeqCst), 0);
 }
 
@@ -561,7 +570,7 @@ async fn cancellation_tampering_and_local_byte_refusal_cannot_construct_a_scan_p
         assert_eq!(state.active.load(Ordering::SeqCst), 0, "{refusal}");
         assert_eq!(state.factories.load(Ordering::SeqCst), 0, "{refusal}");
         assert_eq!(state.acquisitions.load(Ordering::SeqCst), 0, "{refusal}");
-        assert!(workspace.report_history("shop").unwrap().is_empty());
+        assert!(workspace.reports().history("shop").unwrap().is_empty());
     }
 }
 
@@ -584,7 +593,7 @@ async fn unconfirmed_scan_shutdown_withholds_the_attached_original_and_all_repor
     assert_eq!(CollectionStop::from_error(&error), CollectionStop::CancellationUnconfirmed);
     assert_eq!(state.active.load(Ordering::SeqCst), 0);
     assert!(state.analyzed.lock().unwrap().is_empty());
-    assert!(workspace.report_history("shop").unwrap().is_empty());
+    assert!(workspace.reports().history("shop").unwrap().is_empty());
     assert!(workspace.collection_admission_status().await.unwrap().source_quiescence_required);
 }
 
@@ -615,7 +624,7 @@ async fn dropping_a_native_scan_future_preserves_existing_ownership_debt_and_nev
     }
     assert_eq!(state.active.load(Ordering::SeqCst), 0);
     assert!(state.analyzed.lock().unwrap().is_empty());
-    assert!(workspace.report_history("shop").unwrap().is_empty());
+    assert!(workspace.reports().history("shop").unwrap().is_empty());
     assert!(
         workspace.collection_admission_status().await.unwrap().source_quiescence_required,
         "dropping a scan is not proof of native shutdown"

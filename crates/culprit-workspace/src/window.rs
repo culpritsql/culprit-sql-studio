@@ -203,7 +203,7 @@ mod tests {
             })
             .unwrap();
         for bad in [0, MAX_WINDOW_MINUTES + 1, u32::MAX] {
-            let err = ws.latest_report("shop", Some(bad)).unwrap_err();
+            let err = ws.reports().latest("shop", crate::ReportOptions::window(Some(bad))).unwrap_err();
             assert_eq!(err.code, culprit_core::ErrorCode::InvalidInput, "latest_report window={bad}");
         }
     }
@@ -266,10 +266,27 @@ mod tests {
                 Some(culprit_core::SnapshotOptions::default().with_window_minutes(minutes).unwrap());
             crate::reports::save_for_connection(&ws, "shop", &report).unwrap();
         }
-        assert_eq!(ws.latest_report("shop", Some(0)).unwrap_err().code, culprit_core::ErrorCode::InvalidInput);
-        assert_eq!(ws.latest_report("shop", Some(1)).unwrap().unwrap().snapshot.id, "20261001T010000");
-        assert_eq!(ws.latest_report("shop", Some(MAX_WINDOW_MINUTES)).unwrap().unwrap().snapshot.id, "20261001T020000");
-        assert_eq!(ws.latest_report("shop", Some(u32::MAX)).unwrap_err().code, culprit_core::ErrorCode::InvalidInput);
+        assert_eq!(
+            ws.reports().latest("shop", crate::ReportOptions::window(Some(0))).unwrap_err().code,
+            culprit_core::ErrorCode::InvalidInput
+        );
+        assert_eq!(
+            ws.reports().latest("shop", crate::ReportOptions::window(Some(1))).unwrap().unwrap().snapshot.id,
+            "20261001T010000"
+        );
+        assert_eq!(
+            ws.reports()
+                .latest("shop", crate::ReportOptions::window(Some(MAX_WINDOW_MINUTES)))
+                .unwrap()
+                .unwrap()
+                .snapshot
+                .id,
+            "20261001T020000"
+        );
+        assert_eq!(
+            ws.reports().latest("shop", crate::ReportOptions::window(Some(u32::MAX))).unwrap_err().code,
+            culprit_core::ErrorCode::InvalidInput
+        );
     }
 
     #[tokio::test]

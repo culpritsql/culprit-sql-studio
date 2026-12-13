@@ -89,7 +89,7 @@ async fn dropped_scan_and_verify_audit_the_actual_report_commit() {
             let f =
                 fixture_configured(&format!("settle-{name}-{committed}"), None, |ws| ws.with_check(Arc::new(check)));
             let server = server(&f, Options::default());
-            let dir = f.ws.connection_reports_dir("replay-demo");
+            let dir = f.ws.reports().directory("replay-demo").unwrap();
             let count = || reports::list(&dir).unwrap().len();
             let before = count();
             let mut request = Box::pin(call(&server, name, json!({"connection":"replay-demo"})));
@@ -570,7 +570,7 @@ async fn round_four_saved_report_survives_latest_pointer_failure() {
         let (release, wait) = std::sync::mpsc::channel();
         let check = PausedAnalysis { original: report().snapshot.id, entered: entered.clone(), release: wait.into() };
         let f = fixture_configured("partial-scan", None, |ws| ws.with_check(Arc::new(check)));
-        let dir = f.ws.connection_reports_dir("replay-demo");
+        let dir = f.ws.reports().directory("replay-demo").unwrap();
         let before = reports::list(&dir).unwrap().len();
         let server = server(&f, Options::default());
         let mut request = Box::pin(call(&server, "scan", json!({"connection":"replay-demo"})));
@@ -643,7 +643,7 @@ async fn round_four_cloud_cache_writes_hits_and_write_failures_are_distinct() {
             ws.with_cloud_metrics_provider(metrics.clone())
         });
         let server = server(&f, Options::default());
-        let cache = f.ws.connection_reports_dir("replay-demo").join("cloud.json");
+        let cache = f.ws.reports().directory("replay-demo").unwrap().join("cloud.json");
         if obstruct {
             std::fs::create_dir(&cache).unwrap();
         }
@@ -682,7 +682,7 @@ async fn round_four_oversized_saved_reports_record_success() {
     // persistence on the grant that actually publishes these intentionally large fields.
     f.ws.set_agent_access("replay-demo", AgentAccess::Query).unwrap();
     let server = server(&f, Options::default());
-    let dir = f.ws.connection_reports_dir("replay-demo");
+    let dir = f.ws.reports().directory("replay-demo").unwrap();
     let mut wrong = Vec::new();
     for (name, args) in [
         ("scan", json!({"connection":"replay-demo"})),
@@ -709,7 +709,7 @@ async fn round_four_timeline_and_comparison_record_the_cloud_cache_owner() {
         let f =
             fixture_configured(&format!("cloud-{name}"), None, |ws| ws.with_cloud_metrics_provider(metrics.clone()));
         let server = server(&f, Options::default());
-        let cache = f.ws.connection_reports_dir("replay-demo").join("cloud.json");
+        let cache = f.ws.reports().directory("replay-demo").unwrap().join("cloud.json");
         for note in ["The measurements were cached.", "The measurements came from the cache."] {
             let (err, body) = call(&server, name, json!({"connection":"replay-demo"})).await;
             assert!(!err, "{name}: {body}");
@@ -729,7 +729,7 @@ async fn round_four_failed_history_backfill_does_not_change_the_timeline_or_its_
     let snapshot = report().snapshot;
     let at = chrono::DateTime::parse_from_rfc3339(&snapshot.taken_at).unwrap();
     let args = json!({"connection":"replay-demo","since": (at-chrono::Duration::minutes(1)).to_rfc3339(),"until": (at+chrono::Duration::minutes(1)).to_rfc3339()});
-    let path = f.ws.connection_reports_dir("replay-demo").join(format!("{}.events.json", snapshot.id));
+    let path = f.ws.reports().directory("replay-demo").unwrap().join(format!("{}.events.json", snapshot.id));
     assert!(!path.exists());
     let first = call(&server, "events", args.clone()).await;
     assert!(!first.0, "{}", first.1);
@@ -790,7 +790,7 @@ async fn round_four_scans_record_new_sqlite_query_log_links_even_when_collection
         assert!(f.ws.connections().get(connection).unwrap().query_log.is_none());
         let log = f.dir.join("production.jsonl");
         std::fs::write(&log, br#"{"sql":"SELECT 1","ms":1}"#).unwrap();
-        let dir = f.ws.connection_reports_dir(connection);
+        let dir = f.ws.reports().directory(connection).unwrap();
         let report = serde_json::from_str(include_str!("../../../../fixtures/sqlite-demo.report.json")).unwrap();
         reports::save_for_connection(&f.ws, connection, &report).unwrap();
         let count = reports::list(&dir).unwrap().len();

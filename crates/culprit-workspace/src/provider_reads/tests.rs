@@ -593,7 +593,7 @@ fn saved_dashboard_fixture(
     connection: &str,
     report: &culprit_core::Report,
 ) -> (culprit_core::Dashboard, String) {
-    crate::reports::save(&ws.connection_reports_dir(connection), report).unwrap();
+    crate::reports::save(&ws.reports().directory(connection).unwrap(), report).unwrap();
     let (board, binding) = ws.select_dashboard(connection, None, Some(&report.snapshot.id)).unwrap();
     (board, binding.unwrap())
 }
@@ -1257,7 +1257,7 @@ async fn saved_scan_rereads_current_accounting_source_free_and_whole_input_shari
         serde_json::to_value(&report.sections.provider_acquisition()).unwrap()
     );
     assert!(displayed.get("evidence").is_none(), "display keeps the curated report without replay bodies");
-    let saved = ws.latest_report("pilot", None).unwrap().unwrap();
+    let saved = ws.reports().latest("pilot", Default::default()).unwrap().unwrap();
     let Some(culprit_core::RecordedProviderAcquisition::Available { summary }) = saved.snapshot.provider_acquisition()
     else {
         panic!("saved original")
@@ -1308,7 +1308,7 @@ async fn unwinding_the_actual_provider_future_keeps_native_debt_without_publishi
     assert!(attempt.into_result().is_err());
     assert!(ws.collection_admission_status().await.unwrap().source_quiescence_required);
     assert_eq!(state.factories.load(Ordering::SeqCst), 1);
-    assert!(ws.report_history("pilot").unwrap().is_empty());
+    assert!(ws.reports().history("pilot").unwrap().is_empty());
 }
 
 #[tokio::test]
@@ -1335,7 +1335,7 @@ async fn successful_scan_acquisition_with_failed_journal_finalization_has_no_ori
         ws.collection_admission_status().await.unwrap().source_quiescence_required,
         "failed journal confirmation retains durable debt"
     );
-    assert!(ws.report_history("pilot").unwrap().is_empty());
+    assert!(ws.reports().history("pilot").unwrap().is_empty());
     let projected = project_scan_attempt(attempt).unwrap();
     let culprit_core::ObservedScanAttempt::FinalizationFailed { original_failure, error, acquisition } = projected
     else {
@@ -1348,5 +1348,5 @@ async fn successful_scan_acquisition_with_failed_journal_finalization_has_no_ori
     };
     assert_eq!(evidence.original_failure, None);
     assert_eq!(evidence.finalization_failure.as_ref().unwrap().stop, Some(CollectionStop::StorageFailed));
-    assert!(ws.report_history("pilot").unwrap().is_empty());
+    assert!(ws.reports().history("pilot").unwrap().is_empty());
 }

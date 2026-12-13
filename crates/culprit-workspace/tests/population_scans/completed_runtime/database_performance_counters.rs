@@ -132,7 +132,7 @@ async fn scoped_counter_populations_attach_once_after_shutdown_and_replay_after_
         let id = reports.requested.snapshot.id.clone();
         let expected = serde_json::to_value(&reports.requested.sections.performance_counters().unwrap()).unwrap();
         drop(captured);
-        let restored = workspace.report_at("shop", &id).unwrap();
+        let restored = workspace.reports().at("shop", &id).unwrap();
         assert_original(&restored, &source);
         assert_eq!(
             serde_json::to_value(&restored.sections.performance_counters().unwrap_or_default()).unwrap(),
@@ -216,7 +216,7 @@ async fn wrong_saved_connection_or_shared_counter_dataset_refuses_before_the_nat
         .await;
         assert!(result.is_err(), "{wrong}");
         assert_eq!(state.factories.load(Ordering::SeqCst), 0);
-        assert!(workspace.report_history("shop").unwrap().is_empty());
+        assert!(workspace.reports().history("shop").unwrap().is_empty());
     }
 }
 
@@ -246,7 +246,7 @@ async fn conflict_or_unconfirmed_scan_shutdown_cannot_publish_a_counter_attachme
         }
         assert_eq!(state.active.load(Ordering::SeqCst), 0);
         assert!(state.analyzed.lock().unwrap().is_empty());
-        assert!(workspace.report_history("shop").unwrap().is_empty());
+        assert!(workspace.reports().history("shop").unwrap().is_empty());
     }
 }
 
@@ -336,7 +336,7 @@ async fn cancelled_local_verification_or_foreign_capture_receipt_cannot_open_the
         .await;
         assert!(result.is_err(), "{cause}");
         assert_eq!(state.factories.load(Ordering::SeqCst), 0);
-        assert!(workspace.report_history("shop").unwrap().is_empty());
+        assert!(workspace.reports().history("shop").unwrap().is_empty());
     }
 }
 
@@ -379,7 +379,7 @@ async fn saved_common_inputs_replay_independently_of_selected_database_counters_
     let expected = serde_json::to_value(&report.sections.performance_counters().unwrap_or_default()).unwrap();
     let id = report.snapshot.id.clone();
     drop(captured);
-    let restored = workspace.report_at("shop", &id).unwrap();
+    let restored = workspace.reports().at("shop", &id).unwrap();
     assert_eq!(serde_json::to_value(&restored.sections.performance_counters().unwrap_or_default()).unwrap(), expected);
     assert_eq!(state.factories.load(Ordering::SeqCst), 1, "offline replay does not open a provider");
     let roster = workspace.roster();

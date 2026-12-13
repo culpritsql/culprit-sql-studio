@@ -168,7 +168,7 @@ fn sharing_and_file_reanalysis_preserve_a_withheld_carrier_as_an_explicit_mcp_ga
         directory.0.join("workspace"),
         std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
     );
-    let mut reanalyzed = workspace.analyze_file(&path).unwrap();
+    let mut reanalyzed = workspace.reports().analyze_file(&path).unwrap();
     assert!(reanalyzed.sections.connection_outcomes().is_none());
     assert_eq!(
         reanalyzed.snapshot.source_problem(&[culprit_core::source_id::SESSIONS]),

@@ -205,7 +205,7 @@ async fn actual_cli_scan_attachment_saves_original_shared_capture_for_offline_de
             .as_deref(),
         Some("9007199254740993")
     );
-    let path = workspace.connection_reports_dir("local-evidence").join(format!("{}.json", report.snapshot.id));
+    let path = workspace.reports().directory("local-evidence").unwrap().join(format!("{}.json", report.snapshot.id));
     let no_source = Workspace::open_in(
         fixture.directory.parent().unwrap().join("offline-workspace"),
         std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
@@ -221,7 +221,7 @@ async fn actual_cli_scan_attachment_saves_original_shared_capture_for_offline_de
         .unwrap(),
     )
     .unwrap();
-    let reopened = no_source.analyze_file(&path).unwrap();
+    let reopened = no_source.reports().analyze_file(&path).unwrap();
     assert_eq!(culprit_core::facts::mssql::memory_clerks(&reopened.snapshot), Some(original));
     assert_eq!(
         serde_json::to_value(reopened.sections.memory_clerks()).unwrap(),
@@ -248,7 +248,7 @@ async fn a_corrupt_local_capture_refuses_the_cli_action_before_the_normal_scan()
     .unwrap();
     assert!(observed_scan(&workspace, &parsed).await.is_err());
     assert_eq!(calls.load(Ordering::SeqCst), 0);
-    assert!(workspace.report_history("local-evidence").unwrap().is_empty());
+    assert!(workspace.reports().history("local-evidence").unwrap().is_empty());
 }
 
 struct AwaitedReader {
@@ -344,7 +344,7 @@ async fn simultaneous_local_success_and_cancellation_cannot_enter_the_scan_facto
     .unwrap_err();
     assert_eq!(CollectionStop::from_error(&error), CollectionStop::Cancelled);
     assert_eq!(pending.factories.load(Ordering::SeqCst), 0);
-    assert!(workspace.report_history("local-evidence").unwrap().is_empty());
+    assert!(workspace.reports().history("local-evidence").unwrap().is_empty());
 }
 
 #[tokio::test]
@@ -444,7 +444,7 @@ async fn one_signal_owner_retires_the_same_pending_scan_and_keeps_durable_native
         .is_err()
     );
     assert_eq!(pending.factories.load(Ordering::SeqCst), 1, "retirement must not authorize replacement native work");
-    assert!(workspace.report_history("local-evidence").unwrap().is_empty());
+    assert!(workspace.reports().history("local-evidence").unwrap().is_empty());
 }
 
 #[tokio::test]
@@ -549,7 +549,7 @@ async fn attaching_a_local_original_never_scans_a_replacement_alias() {
     .await;
     assert!(result.is_err());
     assert_eq!(starts.load(Ordering::SeqCst), 0);
-    assert!(workspace.report_history("local-evidence").unwrap().is_empty());
+    assert!(workspace.reports().history("local-evidence").unwrap().is_empty());
 }
 
 #[tokio::test]
@@ -594,7 +594,7 @@ async fn a_renamed_saved_id_keeps_historical_access_but_requires_a_new_capture_f
     .await;
     assert!(result.is_err());
     assert_eq!(calls.load(Ordering::SeqCst), 0);
-    assert!(workspace.report_history("renamed").unwrap().is_empty());
+    assert!(workspace.reports().history("renamed").unwrap().is_empty());
 }
 
 #[tokio::test]

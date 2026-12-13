@@ -126,7 +126,7 @@ async fn failed_native_settlement_returns_original_error_separately_and_fences_r
 #[tokio::test]
 async fn successful_acquisition_with_failed_finalization_does_not_publish_an_original_error_or_a_report() {
     let f = observed_fixture_with_finalization("current-acquisition-finalization-only", false, true);
-    let before = f.ws.report_history("replay-demo").unwrap();
+    let before = f.ws.reports().history("replay-demo").unwrap();
     let s = server(&f, Options::default());
     let (failed, body) = call(&s, "scan", json!({"connection":"replay-demo"})).await;
     assert!(failed);
@@ -137,7 +137,7 @@ async fn successful_acquisition_with_failed_finalization_does_not_publish_an_ori
     assert_eq!(evidence["native_disposition"], "quiescent");
     assert_eq!(evidence["finalization_failure"]["stop"], "storage-failed");
     assert_eq!(evidence["readers"][0]["queries"], 1);
-    let after = f.ws.report_history("replay-demo").unwrap();
+    let after = f.ws.reports().history("replay-demo").unwrap();
     assert_eq!(serde_json::to_value(&after).unwrap(), serde_json::to_value(&before).unwrap());
     assert!(f.ws.collection_admission_status().await.unwrap().source_quiescence_required);
     assert_eq!(

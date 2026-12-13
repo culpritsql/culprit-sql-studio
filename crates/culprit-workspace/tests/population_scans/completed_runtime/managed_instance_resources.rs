@@ -43,7 +43,7 @@ async fn selected_original_mi_history_settles_once_and_survives_source_free_save
         let expected = serde_json::to_value(&result.requested.sections.managed_instance_resources()).unwrap();
         let id = result.requested.snapshot.id.clone();
         drop(captured);
-        let replay = workspace.report_at("shop", &id).unwrap();
+        let replay = workspace.reports().at("shop", &id).unwrap();
         assert_eq!(serde_json::to_value(&replay.sections.managed_instance_resources()).unwrap(), expected);
         assert_eq!(
             *culprit_workspace::reports::displayed_detail(

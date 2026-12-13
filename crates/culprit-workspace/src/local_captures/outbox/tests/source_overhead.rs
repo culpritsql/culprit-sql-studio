@@ -211,7 +211,7 @@ async fn a_matching_manifest_digest_without_the_saved_binding_cannot_authorize_a
     drop(database);
     let guard = OperationGuard::new(reader.timeout()).unwrap();
     assert!(reader.analyze(scan.request(id, guard.handle())).await.is_err());
-    assert!(ws.report_history("shop").unwrap().is_empty());
+    assert!(ws.reports().history("shop").unwrap().is_empty());
 }
 
 #[tokio::test]

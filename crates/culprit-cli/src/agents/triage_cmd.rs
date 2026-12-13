@@ -256,7 +256,7 @@ fn load_or_empty_snapshot(
         return Err(Error::invalid(t!("cli.no_sarif")));
     }
     if let Some(p) = path {
-        return Ok(ws.analyze_file(p)?.snapshot);
+        return Ok(ws.reports().analyze_file(p)?.snapshot);
     }
     let engine = ws.roster().require(engine)?;
     Ok(culprit_core::SnapshotDraft {
@@ -443,7 +443,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let ws = Workspace::open_in(&dir, std::sync::Arc::new(culprit_portable_roster::builtin_roster()));
-        let report = ws.analyze_file(&fixture).unwrap();
+        let report = ws.reports().analyze_file(&fixture).unwrap();
         let table = &report.snapshot.tables[0].name;
         let window =
             PublishedResourceWindow { from: "2026-11-25T11:00:00Z".into(), until: "2026-11-25T12:00:00Z".into() };

@@ -199,7 +199,7 @@ fn unbound_fix_fixture(tag: &str) -> (Fixture, culprit_core::Finding) {
         })
         .unwrap();
     let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/sqlite-demo.json");
-    let report = f.ws.analyze_file(&fixture).unwrap();
+    let report = f.ws.reports().analyze_file(&fixture).unwrap();
     reports::save_for_connection(&f.ws, FIX_CONNECTION, &report).unwrap();
     let finding = report.findings.into_iter().find(|f| f.check == "test.unbound-fix").unwrap();
     assert_eq!(finding.fix.as_ref().unwrap().sql, Some(culprit_model::SuggestedSql::user_statement(UNBOUND_FIX_SQL)));
@@ -277,7 +277,7 @@ async fn finding_list_detail_and_export_disclose_fix_sql_by_current_grant() {
     assert!(!markdown.contains("```sql"));
     assert!(markdown.contains(&tokenized_id) && markdown.contains("low · Optional improvement"));
     assert!(original_markdown.contains(id) && original_markdown.contains("Optional improvement · low impact"));
-    let saved = reports::latest(&f.ws.connection_reports_dir(FIX_CONNECTION), None).unwrap().unwrap();
+    let saved = reports::latest(&f.ws.reports().directory(FIX_CONNECTION).unwrap(), None).unwrap().unwrap();
     assert_eq!(saved.findings.iter().find(|entry| entry.id == finding.id), Some(&finding));
 }
 
@@ -334,7 +334,7 @@ async fn lint_withholds_both_fix_sql_fields_on_stats() {
         })
         .unwrap();
     let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/postgres-demo.json");
-    let report = f.ws.analyze_file(&fixture).unwrap();
+    let report = f.ws.reports().analyze_file(&fixture).unwrap();
     reports::save_for_connection(&f.ws, name, &report).unwrap();
     let sql = "CREATE INDEX /* fixture_literal */ idx_review ON public.orders (id);";
     let args = json!({"connection": name, "sql": sql});
@@ -444,7 +444,7 @@ async fn query_discloses_only_the_permitted_statement_and_compiled_values() {
     let mut original = success(&s, "query", args.clone()).await;
     assert_base_response(&original, "e7c9687de1db0ae7fe438854c80fd6f2588af6f71506d800c8a7cc94ae22e2b6");
     let mut exact = args.clone();
-    exact["report_id"] = json!(f.ws.report_history(CONNECTION).unwrap()[0].id);
+    exact["report_id"] = json!(f.ws.reports().history(CONNECTION).unwrap()[0].id);
     assert_eq!(success(&s, "query", exact).await, original);
     let row = &mut original["query"];
     assert_eq!(row["text"], SQL);
@@ -1663,7 +1663,7 @@ async fn every_mcp_tool_on_stats_never_computes_workspace_token_from_caller_inpu
         })
         .unwrap();
     let pg_fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/postgres-demo.json");
-    let pg_report = f.ws.analyze_file(&pg_fixture).unwrap();
+    let pg_report = f.ws.reports().analyze_file(&pg_fixture).unwrap();
     reports::save_for_connection(&f.ws, PG_CONN, &pg_report).unwrap();
     f.ws.set_agent_access(CONNECTION, AgentAccess::Stats).unwrap();
     f.ws.set_agent_access(PG_CONN, AgentAccess::Stats).unwrap();
@@ -1882,7 +1882,7 @@ impl culprit_core::Check for TypedSubjectVerifyCheck {
 async fn verify_masks_finding_ids_by_typed_subject_not_check_name_heuristic() {
     let f = fixture_configured("verify-typed-subject", None, |ws| ws.with_check(Arc::new(TypedSubjectVerifyCheck)));
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/mssql-demo.report.json");
-    let analyzed = f.ws.analyze_file(&path).unwrap();
+    let analyzed = f.ws.reports().analyze_file(&path).unwrap();
     reports::save_for_connection(&f.ws, CONNECTION, &analyzed).unwrap();
     f.ws.set_agent_access(CONNECTION, AgentAccess::Stats).unwrap();
 
@@ -2437,7 +2437,7 @@ async fn every_mcp_tool_on_stats_masks_planted_canaries_across_all_identities() 
         analyzed.rebind_section_provenance();
         reports::save_for_connection(&f.ws, CANARY_CONN, analyzed).unwrap();
         assert_eq!(
-            f.ws.latest_report(CANARY_CONN, None).unwrap().unwrap().snapshot.id,
+            f.ws.reports().latest(CANARY_CONN, Default::default()).unwrap().unwrap().snapshot.id,
             analyzed.snapshot.id,
             "re-saved analyzed report must replace latest.json"
         );
@@ -2957,8 +2957,8 @@ async fn dashboard_on_stats_fails_closed_when_saved_report_is_corrupt() {
     });
     let f = fixture_with_factory("dashboard-corrupt-report", Some(factory));
     f.ws.set_agent_access(CONNECTION, AgentAccess::Stats).unwrap();
-    let dir = f.ws.connection_reports_dir(CONNECTION);
-    let report_id = f.ws.report_history(CONNECTION).unwrap()[0].id.clone();
+    let dir = f.ws.reports().directory(CONNECTION).unwrap();
+    let report_id = f.ws.reports().history(CONNECTION).unwrap()[0].id.clone();
     *path_slot.lock().unwrap() = Some(dir.join(format!("{report_id}.json")));
 
     let s = server(&f, Options::default());
@@ -3475,7 +3475,7 @@ async fn verify_covers_all_subject_kinds_statuses_and_masks_before_after_impact_
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/mssql-demo.report.json");
     let make_phase = |tag: &str| {
         let f = fixture_configured(tag, None, |ws| ws.with_check(Arc::new(AllSubjectVerifyCheck)));
-        let mut before_report = f.ws.analyze_file(&path).unwrap();
+        let mut before_report = f.ws.reports().analyze_file(&path).unwrap();
         before_report.snapshot.server.edition = Some(BEFORE_PHASE.into());
         if let Some(evidence) = before_report.evidence.as_mut() {
             evidence.input.server.edition = Some(BEFORE_PHASE.into());
@@ -3485,7 +3485,8 @@ async fn verify_covers_all_subject_kinds_statuses_and_masks_before_after_impact_
         }
         reports::save_for_connection(&f.ws, CONNECTION, &before_report).unwrap();
         assert!(
-            f.ws.latest_report(CONNECTION, None)
+            f.ws.reports()
+                .latest(CONNECTION, Default::default())
                 .unwrap()
                 .unwrap()
                 .findings

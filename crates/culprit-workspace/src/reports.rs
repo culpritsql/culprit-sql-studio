@@ -1428,16 +1428,16 @@ mod tests {
             "[connections.sample]\nengine = 'postgres'\nhost = 'fixture.invalid'\nenvironment = 'local'\n",
         )
         .unwrap();
-        let service = workspace.report_service();
+        let service = crate::Reports { secrets: None, ..workspace.reports() };
         let report = fixture_report("20261021T100000.000Z", 60);
-        save(&service.try_reports_dir("sample").unwrap(), &report).unwrap();
-        assert!(service.latest_report_with_secrets("sample", None, None).is_err());
-        assert!(service.report_at_with_secrets("sample", &report.snapshot.id, None).is_err());
+        save(&service.directory("sample").unwrap(), &report).unwrap();
+        assert!(service.latest("sample", crate::ReportOptions::default()).is_err());
+        assert!(service.at("sample", &report.snapshot.id).is_err());
         assert!(service.latest_snapshot("sample").is_err());
         let reached = std::cell::Cell::new(false);
         assert!(
             service
-                .select_from_latest("sample", None, |_| {
+                .select_from_latest("sample", Default::default(), |_| {
                     reached.set(true);
                     Ok(())
                 })

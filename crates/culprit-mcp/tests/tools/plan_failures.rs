@@ -758,7 +758,7 @@ const MALFORMED_DEADLOCK: &str = "<deadlock>\n<marker-plan value='marker-plan'><
 async fn malformed_saved_plan_keeps_its_value_out_of_the_stats_response_and_audit_row() {
     let f = fixture("saved-plan-shape");
     f.ws.set_agent_access("replay-demo", AgentAccess::Stats).unwrap();
-    let dir = f.ws.connection_reports_dir("replay-demo");
+    let dir = f.ws.reports().directory("replay-demo").unwrap();
     let id = reports::latest_summary(&dir, None).unwrap().id;
     let path = dir.join(format!("{id}.json"));
     let mut stored: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();

@@ -270,18 +270,28 @@ async fn ordinary_scan_analyzes_all_groups_once_and_keeps_the_default_cache_inde
     assert_eq!(state.deadlocks.load(Ordering::SeqCst), 1);
     assert_eq!(state.events.load(Ordering::SeqCst), 1);
     assert_eq!(*state.analyzed.lock().unwrap(), [None, Some(NativeIdentity::new("1")), Some(NativeIdentity::new("7"))]);
-    let default = workspace.latest_report("shop", Some(60)).unwrap().unwrap();
+    let default =
+        workspace.reports().latest("shop", culprit_workspace::ReportOptions::window(Some(60))).unwrap().unwrap();
     assert_eq!(default.snapshot.id, report.snapshot.id);
     let mut ids = std::collections::BTreeSet::from([report.snapshot.id.clone()]);
     for id in ["1", "7"] {
-        let selected =
-            workspace.latest_population_report("shop", Some(60), Some(&NativeIdentity::new(id))).unwrap().unwrap();
+        let selected = workspace
+            .reports()
+            .latest(
+                "shop",
+                culprit_workspace::ReportOptions {
+                    window_minutes: Some(60),
+                    population: Some(&NativeIdentity::new(id)),
+                },
+            )
+            .unwrap()
+            .unwrap();
         assert!(ids.insert(selected.snapshot.id.clone()));
         assert_eq!(selected.snapshot.taken_at, report.snapshot.taken_at);
         assert_eq!(selected.snapshot.options.as_ref().unwrap().workload_population, Some(NativeIdentity::new(id)));
         assert_eq!(selected.snapshot.workload.as_ref().unwrap().population, Some(NativeIdentity::new(id)));
     }
-    assert_eq!(workspace.report_history("shop").unwrap().len(), 3);
+    assert_eq!(workspace.reports().history("shop").unwrap().len(), 3);
     assert_eq!(state.acquisitions.load(Ordering::SeqCst), 1, "cache rereads cannot open a source");
 }
 
@@ -296,9 +306,18 @@ async fn explicit_selection_acquires_and_publishes_only_the_requested_group() {
     .unwrap();
     assert!(reports.populations.is_empty());
     assert_eq!(reports.requested.snapshot.workload.as_ref().unwrap().population, selected.workload_population);
-    assert!(workspace.latest_report("shop", None).unwrap().is_none());
-    assert!(workspace.latest_population_report("shop", None, Some(&NativeIdentity::new("1"))).unwrap().is_none());
-    assert_eq!(workspace.report_history("shop").unwrap().len(), 1);
+    assert!(workspace.reports().latest("shop", Default::default()).unwrap().is_none());
+    assert!(
+        workspace
+            .reports()
+            .latest(
+                "shop",
+                culprit_workspace::ReportOptions { window_minutes: None, population: Some(&NativeIdentity::new("1")) }
+            )
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(workspace.reports().history("shop").unwrap().len(), 1);
     assert_eq!(*state.analyzed.lock().unwrap(), [Some(NativeIdentity::new("7"))]);
 }
 
@@ -326,7 +345,7 @@ async fn invalid_batch_membership_is_rejected_before_auxiliary_reads_analysis_or
         assert_eq!(state.deadlocks.load(Ordering::SeqCst), 0);
         assert_eq!(state.events.load(Ordering::SeqCst), 0);
         assert!(state.analyzed.lock().unwrap().is_empty());
-        assert!(workspace.report_history("shop").unwrap().is_empty());
+        assert!(workspace.reports().history("shop").unwrap().is_empty());
         assert_eq!(state.active.load(Ordering::SeqCst), 0);
     }
 }
@@ -348,7 +367,7 @@ async fn foreign_population_owner_is_rejected_before_auxiliary_reads_or_publicat
     assert_eq!(state.deadlocks.load(Ordering::SeqCst), 0);
     assert_eq!(state.events.load(Ordering::SeqCst), 0);
     assert!(state.analyzed.lock().unwrap().is_empty());
-    assert!(workspace.report_history("shop").unwrap().is_empty());
+    assert!(workspace.reports().history("shop").unwrap().is_empty());
     assert_eq!(state.active.load(Ordering::SeqCst), 0);
 }
 
@@ -362,8 +381,8 @@ async fn unconfirmed_native_shutdown_cannot_publish_any_population() {
     .unwrap_err();
     assert_eq!(CollectionStop::from_error(&error), CollectionStop::CancellationUnconfirmed);
     assert!(state.analyzed.lock().unwrap().is_empty());
-    assert!(workspace.latest_report("shop", None).unwrap().is_none());
-    assert!(workspace.report_history("shop").unwrap().is_empty());
+    assert!(workspace.reports().latest("shop", Default::default()).unwrap().is_none());
+    assert!(workspace.reports().history("shop").unwrap().is_empty());
     assert_eq!(state.active.load(Ordering::SeqCst), 0);
 }
 
@@ -383,15 +402,23 @@ async fn exact_report_actions_cannot_export_or_verify_the_default_view_with_the_
         .unwrap();
     let id = "fixture.owner:shared-id".to_owned();
     let exported = workspace
-        .export_finding_at("shop", &selected.snapshot.id, &id, ExportFormat::Markdown, &ExportOptions::default())
+        .reports()
+        .export_finding(
+            "shop",
+            culprit_workspace::ReportTarget::Exact(&selected.snapshot.id),
+            &id,
+            ExportFormat::Markdown,
+            &ExportOptions::default(),
+        )
         .unwrap();
     assert!(exported.contents.contains("Group ? evidence"));
     assert!(!exported.contents.contains("Group 7 evidence"));
     assert!(!exported.contents.contains("Overview evidence"));
     let granted = workspace
-        .export_finding_at(
+        .reports()
+        .export_finding(
             "shop",
-            &selected.snapshot.id,
+            culprit_workspace::ReportTarget::Exact(&selected.snapshot.id),
             &id,
             ExportFormat::Markdown,
             &ExportOptions { redact: false, ..Default::default() },
@@ -400,17 +427,45 @@ async fn exact_report_actions_cannot_export_or_verify_the_default_view_with_the_
     assert!(granted.contents.contains("Group 7 evidence"));
     assert!(!granted.contents.contains("Overview evidence"));
     assert!(
-        workspace.export_finding_at("shop", "missing", &id, ExportFormat::Markdown, &ExportOptions::default()).is_err()
+        workspace
+            .reports()
+            .export_finding(
+                "shop",
+                culprit_workspace::ReportTarget::Exact("missing"),
+                &id,
+                ExportFormat::Markdown,
+                &ExportOptions::default()
+            )
+            .is_err()
     );
-    let verified = workspace.verify_at("shop", &selected.snapshot.id, &[id]).await.unwrap();
+    let verified = workspace
+        .verify("shop", culprit_workspace::VerifyOptions { report_id: Some(&selected.snapshot.id), finding_ids: &[id] })
+        .await
+        .unwrap();
     assert_eq!(verified.before_report_id.as_deref(), Some(selected.snapshot.id.as_str()));
-    let exact_after = workspace.report_at("shop", verified.after_report_id.as_deref().unwrap()).unwrap();
+    let exact_after = workspace.reports().at("shop", verified.after_report_id.as_deref().unwrap()).unwrap();
     assert_eq!(exact_after.snapshot.workload.as_ref().unwrap().population, Some(NativeIdentity::new("7")));
     assert_eq!(verified.findings[0].title, "Group 7 evidence");
-    let after = workspace.latest_population_report("shop", Some(60), Some(&NativeIdentity::new("7"))).unwrap().unwrap();
+    let after = workspace
+        .reports()
+        .latest(
+            "shop",
+            culprit_workspace::ReportOptions { window_minutes: Some(60), population: Some(&NativeIdentity::new("7")) },
+        )
+        .unwrap()
+        .unwrap();
     assert_eq!(after.snapshot.workload.as_ref().unwrap().population, Some(NativeIdentity::new("7")));
     assert_eq!(state.acquisitions.load(Ordering::SeqCst), 2);
-    assert_eq!(workspace.latest_report("shop", Some(60)).unwrap().unwrap().snapshot.id, reports.requested.snapshot.id);
+    assert_eq!(
+        workspace
+            .reports()
+            .latest("shop", culprit_workspace::ReportOptions::window(Some(60)))
+            .unwrap()
+            .unwrap()
+            .snapshot
+            .id,
+        reports.requested.snapshot.id
+    );
 }
 
 #[tokio::test]

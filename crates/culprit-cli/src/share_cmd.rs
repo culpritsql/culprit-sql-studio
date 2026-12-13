@@ -58,13 +58,13 @@ pub struct ExportArgs {
 
 /// Always JSON: the digest is data for a consumer (a pipeline, a bot) that decides how to show it.
 pub fn digest(ws: &Workspace, args: DigestArgs, out: &Out) -> Result<u8> {
-    let digest = ws.report_service().digest_json(
-        args.connection.as_deref(),
-        args.report.as_deref(),
-        args.since.as_deref(),
-        args.top,
-        args.top_queries,
-    )?;
+    let digest = ws.reports().digest_json(culprit_workspace::DigestOptions {
+        name: args.connection.as_deref(),
+        report: args.report.as_deref(),
+        since: args.since.as_deref(),
+        top: args.top,
+        top_queries: args.top_queries,
+    })?;
     out.value(&digest);
     Ok(0)
 }
@@ -83,7 +83,9 @@ pub async fn verify(ws: &Workspace, args: VerifyArgs, out: &Out) -> Result<u8> {
     if out.format() == Format::Text {
         eprintln!("{}", t!("cli.verify.rescanning", connection = &args.connection));
     }
-    let v = ws.verify(&args.connection, &args.ids).await?;
+    let v = ws
+        .verify(&args.connection, culprit_workspace::VerifyOptions { finding_ids: &args.ids, ..Default::default() })
+        .await?;
     let options = ExportOptions { redact: !args.no_redact, notes: Vec::new() };
     match out.format() {
         Format::Json | Format::Sarif => {
@@ -187,8 +189,8 @@ pub fn export(ws: &Workspace, args: ExportArgs) -> Result<u8> {
     let options = ExportOptions { redact: !args.no_redact, notes: Vec::new() };
     let format = if args.html { ExportFormat::Html } else { ExportFormat::Markdown };
     let file = match &args.finding {
-        Some(id) => ws.export_finding(&args.connection, id, format, &options)?,
-        None => ws.export_report(&args.connection, format, &options)?,
+        Some(id) => ws.reports().export_finding(&args.connection, Default::default(), id, format, &options)?,
+        None => ws.reports().export_report(&args.connection, format, &options)?,
     };
     write_file(&file, args.out.as_ref(), args.no_redact)
 }

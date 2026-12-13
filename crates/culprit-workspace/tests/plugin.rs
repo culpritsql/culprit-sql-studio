@@ -109,7 +109,7 @@ async fn retained_native_plans_open_offline_without_borrowing_current_catalog_or
     let query = q.id.clone();
     let engine = ws.roster().require(&engine_ids::YUGABYTE).unwrap();
     let report = culprit_core::analysis::analyze_admitted(snapshot, &[], ws.roster(), engine).unwrap();
-    culprit_workspace::reports::save(&ws.connection_reports_dir("native-cache"), &report).unwrap();
+    culprit_workspace::reports::save(&ws.reports().directory("native-cache").unwrap(), &report).unwrap();
     let plan = ws.query_plan_at("native-cache", &query, Some("-123"), Some(&report.snapshot.id)).await.unwrap();
     assert!(plan.facts().constants_redacted && plan.facts().estimated_cost_unavailable);
     assert!(plan.nodes().iter().all(|n| n.table_rows.is_none()));
@@ -594,7 +594,7 @@ fn plugged_in_checks_reach_listing_and_offline_analysis() {
     let roster = Arc::new(culprit_portable_roster::builtin_subset(&[engine_ids::POSTGRES]).unwrap());
     let ws = provisioned_workspace(home.clone(), roster.clone()).with_check(Arc::new(Marker(roster)));
     assert!(ws.checks().iter().any(|c| c.id == "acme.marker"));
-    let report = ws.analyze_file(&fixture()).expect("analyze");
+    let report = ws.reports().analyze_file(&fixture()).expect("analyze");
     assert!(report.findings.iter().any(|f| f.id == "acme.marker:demo"));
     let _ = std::fs::remove_dir_all(home);
 }
@@ -688,7 +688,7 @@ async fn a_plugged_in_provider_serves_a_full_scan() {
     assert_eq!(report.snapshot.connection, "replayed");
     assert!(report.findings.iter().any(|f| f.check == "filtered-scan"), "built-in checks ran on the replayed snapshot");
     assert!(report.findings.iter().any(|f| f.id == "acme.marker:demo"), "plugged-in checks ran too");
-    let saved = ws.latest_report("replayed", None).expect("read back").expect("report was stored");
+    let saved = ws.reports().latest("replayed", Default::default()).expect("read back").expect("report was stored");
     assert_eq!(saved.snapshot.id, report.snapshot.id);
     let _ = std::fs::remove_dir_all(home);
 }
@@ -767,18 +767,24 @@ async fn advice_and_fetched_plans_follow_the_selected_report_not_the_latest_poin
     let owner = ws.roster().require(&engine_ids::POSTGRES).unwrap();
     let selected = culprit_core::analysis::analyze_admitted(snapshot.clone(), &[], ws.roster(), owner).unwrap();
     let q = selected.snapshot.queries().iter().find(|q| q.plan.is_some() && q.executions > 1.0).unwrap();
-    let dir = ws.connection_reports_dir("replayed");
+    let dir = ws.reports().directory("replayed").unwrap();
     culprit_workspace::reports::save(&dir, &selected).unwrap();
     snapshot.id = "20260828T130000.000Z".into();
     snapshot.workload = None;
     let latest = culprit_core::analysis::analyze_admitted(snapshot, &[], ws.roster(), owner).unwrap();
     culprit_workspace::reports::save(&dir, &latest).unwrap();
-    let actual = ws.index_advice_at("replayed", &selected.snapshot.id).unwrap();
-    let expected = ws.index_advice_for_in(selected.clone()).unwrap();
+    let actual =
+        ws.reports().index_advice("replayed", culprit_workspace::ReportTarget::Exact(&selected.snapshot.id)).unwrap();
+    let expected = ws.reports().index_advice_for_report(selected.clone()).unwrap();
     assert_eq!(serde_json::to_value(actual).unwrap(), serde_json::to_value(expected).unwrap());
     assert_ne!(
-        serde_json::to_value(ws.index_advice("replayed").unwrap()).unwrap(),
-        serde_json::to_value(ws.index_advice_at("replayed", &selected.snapshot.id).unwrap()).unwrap()
+        serde_json::to_value(ws.reports().index_advice("replayed", Default::default()).unwrap()).unwrap(),
+        serde_json::to_value(
+            ws.reports()
+                .index_advice("replayed", culprit_workspace::ReportTarget::Exact(&selected.snapshot.id))
+                .unwrap()
+        )
+        .unwrap()
     );
     let plan = ws.query_plan_at("replayed", &q.id, None, Some(&selected.snapshot.id)).await.unwrap();
     assert!(plan.insights.is_some());
@@ -788,9 +794,13 @@ async fn advice_and_fetched_plans_follow_the_selected_report_not_the_latest_poin
         "a missing requested variant must not be silently replaced"
     );
     for id in ["missing", "../latest", "../../other/20260828T120000.000Z"] {
-        assert!(ws.index_advice_at("replayed", id).is_err(), "{id}");
+        assert!(ws.reports().index_advice("replayed", culprit_workspace::ReportTarget::Exact(id)).is_err(), "{id}");
     }
-    assert!(ws.index_advice_at("another-connection", &selected.snapshot.id).is_err());
+    assert!(
+        ws.reports()
+            .index_advice("another-connection", culprit_workspace::ReportTarget::Exact(&selected.snapshot.id))
+            .is_err()
+    );
     std::fs::remove_dir_all(home).unwrap();
 }
 

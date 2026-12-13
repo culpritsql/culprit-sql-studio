@@ -278,7 +278,7 @@ mod tests {
         row.plans.clear();
         let a = format!("saved:{}", row.id);
         let b = "saved:provider-query:provider-plan";
-        culprit_workspace::reports::save(&ws.connection_reports_dir("saved"), &report).unwrap();
+        culprit_workspace::reports::save(&ws.reports().directory("saved").unwrap(), &report).unwrap();
         let roster = plan_io::scope(ws.roster());
         let (before, _) = load(&ws, roster, &a, true).await.unwrap();
         let (after, _) = load(&ws, roster, b, true).await.unwrap();

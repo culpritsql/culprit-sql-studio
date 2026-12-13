@@ -187,7 +187,16 @@ fn a_scheduled_digest_keeps_raw_escalations_without_reconstructing_native_counte
         write(name, serde_json::to_vec(&s).unwrap())
     };
     let started = "2026-10-11T12:13:03Z";
-    let first = ws.digest(None, Some(&report("a.json", "2026-10-12T06:00:00Z", 2, started)), None, 10, 5).unwrap();
+    let first = ws
+        .reports()
+        .digest(culprit_workspace::DigestOptions {
+            name: None,
+            report: Some(&report("a.json", "2026-10-12T06:00:00Z", 2, started)),
+            since: None,
+            top: 10,
+            top_queries: 5,
+        })
+        .unwrap();
     assert_eq!(first.server_started_at.as_deref(), Some(started));
     let first_path = write("first.json", serde_json::to_vec(&first).unwrap());
     for (name, at, count, probe_started) in [
@@ -195,7 +204,16 @@ fn a_scheduled_digest_keeps_raw_escalations_without_reconstructing_native_counte
         ("increased", "2026-10-12T18:00:00Z", 5, started),
         ("probe-restarted", "2026-10-13T06:00:00Z", 1, "2026-10-13T01:00:00Z"),
     ] {
-        let current = ws.digest(None, Some(&report(name, at, count, probe_started)), Some(&first_path), 10, 5).unwrap();
+        let current = ws
+            .reports()
+            .digest(culprit_workspace::DigestOptions {
+                name: None,
+                report: Some(&report(name, at, count, probe_started)),
+                since: Some(&first_path),
+                top: 10,
+                top_queries: 5,
+            })
+            .unwrap();
         let context = digest_escalation(&current);
         assert_eq!(context.id, digest_escalation(&first).id, "{name}");
         assert_eq!(context.count, Some(f64::from(count)), "{name}");
@@ -239,7 +257,7 @@ fn selecting_any_timespan_window_after_a_recent_scan_keeps_escalations_in_that_w
         selected.options = Some(SnapshotOptions::default().with_window_minutes(window_minutes).unwrap());
         let path = reports_dir.join(format!("selected-{window_minutes}.json"));
         std::fs::write(&path, serde_json::to_vec(&selected).unwrap()).unwrap();
-        let loaded = ws.analyze_file(&path).unwrap();
+        let loaded = ws.reports().analyze_file(&path).unwrap();
         let f = escalation(&loaded);
         assert_eq!(f.severity, Severity::Low, "window {window_minutes}m");
         assert_eq!(f.actionability, culprit_core::Actionability::Information, "window {window_minutes}m");
@@ -267,7 +285,7 @@ fn selecting_any_timespan_window_after_a_recent_scan_keeps_escalations_in_that_w
         selected.options = Some(SnapshotOptions::default().with_window_minutes(window_minutes).unwrap());
         let path = reports_dir.join(format!("selected-10h-{window_minutes}.json"));
         std::fs::write(&path, serde_json::to_vec(&selected).unwrap()).unwrap();
-        let loaded = ws.analyze_file(&path).unwrap();
+        let loaded = ws.reports().analyze_file(&path).unwrap();
         let f = escalation(&loaded);
         let expected = if window_minutes <= 360 {
             culprit_core::Actionability::History
@@ -297,7 +315,7 @@ fn selecting_any_timespan_window_after_a_recent_scan_keeps_escalations_in_that_w
         selected.options = Some(SnapshotOptions::default().with_window_minutes(window_minutes).unwrap());
         let path = reports_dir.join(format!("selected-12h-{window_minutes}.json"));
         std::fs::write(&path, serde_json::to_vec(&selected).unwrap()).unwrap();
-        let loaded = ws.analyze_file(&path).unwrap();
+        let loaded = ws.reports().analyze_file(&path).unwrap();
         let f = escalation(&loaded);
         assert_eq!(f.severity, Severity::High, "window {window_minutes}m");
         assert_eq!(f.actionability, culprit_core::Actionability::NeedsAttention, "window {window_minutes}m");
@@ -331,7 +349,16 @@ fn daily_ci_digest_compares_workload_windows_without_inventing_escalation_counte
     day1_snap.workload.as_mut().unwrap().window_end = Some("2026-10-22T06:00:00Z".into());
     day1_snap.bind_identity(day1_snap.database_identity());
     let day1_snap_path = write("day1-snap.json", serde_json::to_vec(&day1_snap).unwrap());
-    let day1_digest = ws.digest(None, Some(&day1_snap_path), None, 10, 5).unwrap();
+    let day1_digest = ws
+        .reports()
+        .digest(culprit_workspace::DigestOptions {
+            name: None,
+            report: Some(&day1_snap_path),
+            since: None,
+            top: 10,
+            top_queries: 5,
+        })
+        .unwrap();
     let day1_digest_path = write("day1-digest.json", serde_json::to_vec(&day1_digest).unwrap());
 
     // Day 2: 7d requested, Query Store now has 48h of history ("the last 2 days"), and 4 more escalations occurred.
@@ -344,7 +371,16 @@ fn daily_ci_digest_compares_workload_windows_without_inventing_escalation_counte
     day2_snap.workload.as_mut().unwrap().window_end = Some("2026-10-23T06:01:00Z".into());
     day2_snap.bind_identity(day2_snap.database_identity());
     let day2_snap_path = write("day2-snap.json", serde_json::to_vec(&day2_snap).unwrap());
-    let day2_digest = ws.digest(None, Some(&day2_snap_path), Some(&day1_digest_path), 10, 5).unwrap();
+    let day2_digest = ws
+        .reports()
+        .digest(culprit_workspace::DigestOptions {
+            name: None,
+            report: Some(&day2_snap_path),
+            since: Some(&day1_digest_path),
+            top: 10,
+            top_queries: 5,
+        })
+        .unwrap();
     assert!(day2_digest.since.is_some(), "growing Query Store window (24h -> 48h) must allow digest comparison");
     assert_raw_escalation_context(&day2_digest, 6);
 
@@ -353,7 +389,16 @@ fn daily_ci_digest_compares_workload_windows_without_inventing_escalation_counte
     day1_24h.options = Some(SnapshotOptions::default().with_window_minutes(24 * 60).unwrap());
     day1_24h.bind_identity(day1_24h.database_identity());
     let day1_24h_path = write("day1-24h.json", serde_json::to_vec(&day1_24h).unwrap());
-    let day1_24h_digest = ws.digest(None, Some(&day1_24h_path), None, 10, 5).unwrap();
+    let day1_24h_digest = ws
+        .reports()
+        .digest(culprit_workspace::DigestOptions {
+            name: None,
+            report: Some(&day1_24h_path),
+            since: None,
+            top: 10,
+            top_queries: 5,
+        })
+        .unwrap();
     let day1_24h_digest_path = write("day1-24h-digest.json", serde_json::to_vec(&day1_24h_digest).unwrap());
 
     let mut day2_24h = day2_snap.clone();
@@ -364,7 +409,16 @@ fn daily_ci_digest_compares_workload_windows_without_inventing_escalation_counte
     day2_24h.workload.as_mut().unwrap().window_end = Some("2026-10-23T06:05:00Z".into());
     day2_24h.bind_identity(day2_24h.database_identity());
     let day2_24h_path = write("day2-24h.json", serde_json::to_vec(&day2_24h).unwrap());
-    let day2_24h_digest = ws.digest(None, Some(&day2_24h_path), Some(&day1_24h_digest_path), 10, 5).unwrap();
+    let day2_24h_digest = ws
+        .reports()
+        .digest(culprit_workspace::DigestOptions {
+            name: None,
+            report: Some(&day2_24h_path),
+            since: Some(&day1_24h_digest_path),
+            top: 10,
+            top_queries: 5,
+        })
+        .unwrap();
     assert!(day2_24h_digest.since.is_some());
     assert_raw_escalation_context(&day2_24h_digest, 6);
 
@@ -407,19 +461,46 @@ fn a_redacted_digest_identity_never_supplies_the_missing_per_index_counter_proof
         write(name, serde_json::to_vec(&server_scan(taken_at, escalations)).unwrap())
     };
 
-    let first = ws.digest(None, Some(&scan("a.json", "2026-10-21T06:00:00Z", 2)), None, 10, 5).unwrap();
+    let first = ws
+        .reports()
+        .digest(culprit_workspace::DigestOptions {
+            name: None,
+            report: Some(&scan("a.json", "2026-10-21T06:00:00Z", 2)),
+            since: None,
+            top: 10,
+            top_queries: 5,
+        })
+        .unwrap();
     let kept = first.identity.as_ref().expect("the digest's identity");
     assert!(matches!(&kept.location, DatabaseLocation::Server { host, .. } if host.starts_with("redacted-")));
     let first_path = write("first.json", serde_json::to_vec(&first).unwrap());
 
     // Equal raw totals do not establish that this interval was quiet.
-    let same = ws.digest(None, Some(&scan("b.json", "2026-10-22T06:00:00Z", 2)), Some(&first_path), 10, 5).unwrap();
+    let same = ws
+        .reports()
+        .digest(culprit_workspace::DigestOptions {
+            name: None,
+            report: Some(&scan("b.json", "2026-10-22T06:00:00Z", 2)),
+            since: Some(&first_path),
+            top: 10,
+            top_queries: 5,
+        })
+        .unwrap();
     assert_raw_escalation_context(&same, 2);
     assert!(!digest_escalation(&same).title.contains("no observed increase"));
     let same_path = write("same.json", serde_json::to_vec(&same).unwrap());
 
     // A larger total also cannot establish how many events belong to this interval or member.
-    let grew = ws.digest(None, Some(&scan("c.json", "2026-10-23T06:00:00Z", 5)), Some(&same_path), 10, 5).unwrap();
+    let grew = ws
+        .reports()
+        .digest(culprit_workspace::DigestOptions {
+            name: None,
+            report: Some(&scan("c.json", "2026-10-23T06:00:00Z", 5)),
+            since: Some(&same_path),
+            top: 10,
+            top_queries: 5,
+        })
+        .unwrap();
     assert_raw_escalation_context(&grew, 5);
     let _ = std::fs::remove_dir_all(home);
 }
@@ -439,14 +520,41 @@ fn a_weekend_digest_does_not_assign_undated_counter_totals_to_the_weekend() {
         write(name, serde_json::to_vec(&server_scan(taken_at, escalations)).unwrap())
     };
 
-    let friday = ws.digest(None, Some(&scan("fri.json", "2026-10-23T06:00:00Z", 2)), None, 10, 5).unwrap();
+    let friday = ws
+        .reports()
+        .digest(culprit_workspace::DigestOptions {
+            name: None,
+            report: Some(&scan("fri.json", "2026-10-23T06:00:00Z", 2)),
+            since: None,
+            top: 10,
+            top_queries: 5,
+        })
+        .unwrap();
     let friday_path = write("friday.json", serde_json::to_vec(&friday).unwrap());
 
     // A 72-hour interval changes neither the missing native proof nor the original positive counter point.
-    let grew = ws.digest(None, Some(&scan("mon.json", "2026-10-26T06:00:00Z", 5)), Some(&friday_path), 10, 5).unwrap();
+    let grew = ws
+        .reports()
+        .digest(culprit_workspace::DigestOptions {
+            name: None,
+            report: Some(&scan("mon.json", "2026-10-26T06:00:00Z", 5)),
+            since: Some(&friday_path),
+            top: 10,
+            top_queries: 5,
+        })
+        .unwrap();
     assert_raw_escalation_context(&grew, 5);
 
-    let same = ws.digest(None, Some(&scan("mon2.json", "2026-10-26T06:00:00Z", 2)), Some(&friday_path), 10, 5).unwrap();
+    let same = ws
+        .reports()
+        .digest(culprit_workspace::DigestOptions {
+            name: None,
+            report: Some(&scan("mon2.json", "2026-10-26T06:00:00Z", 2)),
+            since: Some(&friday_path),
+            top: 10,
+            top_queries: 5,
+        })
+        .unwrap();
     assert_raw_escalation_context(&same, 2);
     let _ = std::fs::remove_dir_all(home);
 }
@@ -464,7 +572,16 @@ fn a_digest_since_a_report_of_a_real_server_compares_escalations_with_it() {
     };
     let before = scan("a.json", "2026-10-21T06:00:00Z", 2);
     let now = scan("b.json", "2026-10-22T06:00:00Z", 5);
-    let digest = ws.digest(None, Some(&now), Some(&before), 10, 5).unwrap();
+    let digest = ws
+        .reports()
+        .digest(culprit_workspace::DigestOptions {
+            name: None,
+            report: Some(&now),
+            since: Some(&before),
+            top: 10,
+            top_queries: 5,
+        })
+        .unwrap();
     let finding = digest_escalation(&digest);
     assert_eq!(finding.severity, Severity::High);
     assert!(finding.title.contains("3 times since Oct 21, 06:00 UTC"), "{}", finding.title);

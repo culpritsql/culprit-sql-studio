@@ -152,13 +152,16 @@ mod qualification_bindings;
 pub use connection::Connections;
 pub use execution::Execution;
 pub use reply_admission::{admit_progress_reply, admit_window_reply};
-pub use reporting::{LocalSavedReport, ReportSelection, Reports, resolve_report, resolve_snapshot};
+pub use reporting::{
+    DigestOptions, LocalSavedReport, ReportOptions, ReportSelection, ReportTarget, Reports, resolve_report,
+    resolve_snapshot,
+};
 pub use reports::ReportSummary;
 pub use scan::PopulationReports;
 #[cfg(feature = "collector")]
 pub use scan::{CompletedCaptureAnalysis, CompletedCaptureScanInput};
 use secrets::SecretStore;
-pub use share::{ComparisonOperand, PlanComparisonSource, SelectedPlanComparison};
+pub use share::{ComparisonOperand, PlanComparisonSource, SelectedPlanComparison, VerifyOptions};
 use store::{Paths, Store};
 pub use types::{
     ConnectionInfo, ConnectionSaveWarning, ConnectionSettings, EventLog, EventsRequest, NewConnection, ParsedConnection,
@@ -358,7 +361,7 @@ impl Workspace {
         }
     }
 
-    pub fn report_service(&self) -> Reports<'_> {
+    pub fn reports(&self) -> Reports<'_> {
         reporting::Reports {
             paths: &self.paths,
             store: &self.store,
@@ -369,11 +372,11 @@ impl Workspace {
     }
 
     pub fn execution_service(&self) -> Execution<'_> {
-        execution::Execution { connections: self.connections(), reports: self.report_service() }
+        execution::Execution { connections: self.connections(), reports: self.reports() }
     }
 
     fn event_service(&self) -> event_context::Events<'_> {
-        event_context::Events { connections: self.connections(), reports: self.report_service() }
+        event_context::Events { connections: self.connections(), reports: self.reports() }
     }
 
     /// Show Microsoft Entra ID device codes (the CLI prints them, the app opens a dialog). Without a handler, connections
@@ -498,34 +501,20 @@ impl Workspace {
         culprit_core::analysis::locked_in(server, &self.extra_checks, &self.roster)
     }
 
-    /// Re-run the checks on a snapshot or report file, so improved checks apply to old scans and shared snapshots.
-    pub fn analyze_file(&self, path: &std::path::Path) -> Result<Report> {
-        self.report_service().analyze_file(path)
-    }
-
     pub fn paths(&self) -> &Paths {
         &self.paths
     }
 
-    /// Report directory for `name` (keyed by the saved connection's immutable ID when saved, or `name` for unsaved fixtures).
-    pub fn connection_reports_dir(&self, name: &str) -> std::path::PathBuf {
-        self.report_service().reports_dir(name)
-    }
-
     /// Lint migration or DDL SQL offline against `name`'s latest saved snapshot, caching that snapshot per `Workspace`.
-    pub fn lint_sql_for_connection(&self, name: &str, sql: &str) -> Result<Vec<culprit_core::Finding>> {
-        Ok(self.lint_sql_with_owner(name, sql)?.map(|(_, findings)| findings).unwrap_or_default())
-    }
-
     /// Keep the admitted snapshot owner with lint results, including standalone reports with no saved connection.
-    pub fn lint_sql_with_owner(
+    pub fn lint_sql(
         &self,
         name: &str,
         sql: &str,
     ) -> Result<Option<(culprit_core::ResolvedEngine, Vec<culprit_core::Finding>)>> {
         let connections = self.connections();
         let Some(route) = connections.optional_saved_route(name)? else {
-            let reports = self.report_service();
+            let reports = self.reports();
             let directory = reports.standalone_reports_dir(name)?;
             let Some(summary) = self::reports::latest_summary(&directory, None) else {
                 return Ok(None);
@@ -762,97 +751,6 @@ impl Workspace {
         Ok((outcome, route.clone()))
     }
 
-    /// The newest saved report, or the newest one scanned with a window of `window_minutes` when given, read the way a
-    /// scan taken now would read the same data ([`Workspace::analyze_file`]).
-    pub fn latest_report(&self, name: &str, window_minutes: Option<u32>) -> Result<Option<Report>> {
-        self.report_service().latest_report_with_secrets(name, window_minutes, Some(self.secrets.as_ref()))
-    }
-
-    /// Read the saved report for one exact requested execution population, independently of the default scan cache.
-    pub fn latest_population_report(
-        &self,
-        name: &str,
-        window_minutes: Option<u32>,
-        population: Option<&culprit_core::telemetry::NativeIdentity>,
-    ) -> Result<Option<Report>> {
-        self.report_service().latest_population_report(name, window_minutes, population)
-    }
-
-    /// Re-analyze this connection's exact saved input; never substitute a latest report from another selection.
-    pub fn report_at(&self, name: &str, report_id: &str) -> Result<Report> {
-        self.report_service().report_at_with_secrets(name, report_id, Some(self.secrets.as_ref()))
-    }
-
-    /// Recheck the file and select an item before admitting any unused original collection.
-    pub fn select_from_file<T>(
-        &self,
-        path: &std::path::Path,
-        select: impl FnOnce(crate::ReportSelection<'_>) -> Result<T>,
-    ) -> Result<(Report, T)> {
-        self.report_service().select_from_file(path, select)
-    }
-
-    /// Recheck the latest saved report for the requested window and select an item.
-    pub fn select_from_latest<T>(
-        &self,
-        name: &str,
-        window_minutes: Option<u32>,
-        select: impl FnOnce(crate::ReportSelection<'_>) -> Result<T>,
-    ) -> Result<Option<(Report, T)>> {
-        self.report_service().select_from_latest(name, window_minutes, select)
-    }
-
-    /// Recheck the exact saved report and select an item.
-    pub fn select_from_report_at<T>(
-        &self,
-        name: &str,
-        report_id: &str,
-        select: impl FnOnce(crate::ReportSelection<'_>) -> Result<T>,
-    ) -> Result<(Report, T)> {
-        self.report_service().select_from_report_at(name, report_id, select)
-    }
-
-    /// The newest saved snapshot for `name`, without re-parsing execution plans or re-running the check pipeline.
-    pub fn latest_snapshot(&self, name: &str) -> Result<Option<culprit_core::SnapshotDraft>> {
-        self.report_service().latest_snapshot(name)
-    }
-
-    pub fn report_history(&self, name: &str) -> Result<Vec<ReportSummary>> {
-        self.report_service().report_history(name)
-    }
-
-    /// The digest of a scan: `report` (a report or snapshot file) or the connection's latest saved scan, compared with
-    /// `since` (a file) or the saved scan before it. Both are re-checked with the current checks, so a finding means
-    /// the same thing on each side. `top` caps each list; `top_queries` is how many of the heaviest queries it lists.
-    pub fn digest(
-        &self,
-        name: Option<&str>,
-        report: Option<&std::path::Path>,
-        since: Option<&std::path::Path>,
-        top: usize,
-        top_queries: usize,
-    ) -> Result<culprit_core::Digest> {
-        self.report_service().digest(name, report, since, top, top_queries)
-    }
-
-    /// The index advisor's plan for a connection, from its latest saved report re-checked with the current checks (so
-    /// advice from an older report still links to today's findings).
-    pub fn index_advice(&self, name: &str) -> Result<culprit_core::IndexAdvice> {
-        self.report_service().index_advice(name)
-    }
-
-    /// The index advisor's plan for a report already in hand (a saved file, a fixture).
-    /// Re-check an independently supplied report before giving index advice.
-    pub fn index_advice_for_in(&self, report: Report) -> Result<culprit_core::IndexAdvice> {
-        self.report_service().index_advice_for_in(report)
-    }
-
-    /// Advice for the exact scan displayed by a client, including its workload window. Never falls back to a
-    /// different scan; ids must belong to this connection's report directory.
-    pub fn index_advice_at(&self, name: &str, report_id: &str) -> Result<culprit_core::IndexAdvice> {
-        self.report_service().index_advice_at(name, report_id)
-    }
-
     /// The dashboard for a connection's latest report (the one scanned with a window of `window_minutes`, when given).
     /// With `live`, sessions are read once too; if that fails, the "right now" tile says why and the rest still comes
     /// back.
@@ -883,7 +781,10 @@ impl Workspace {
             if report_id.is_some() {
                 return Err(store::connection_not_found(name));
             }
-            let report = self.latest_report(name, window_minutes)?.ok_or_else(|| reporting::no_saved_report(name))?;
+            let report = self
+                .reports()
+                .latest(name, crate::ReportOptions::window(window_minutes))?
+                .ok_or_else(|| reporting::no_saved_report(name))?;
             let mut dashboard = dashboard_report_in(&resolve_report(&report, self.roster())?)?;
             dashboard.connection = name.into();
             return Ok((dashboard, None));
@@ -901,11 +802,6 @@ impl Workspace {
         binding: &str,
     ) -> Result<culprit_core::DashboardLive> {
         self.execution_service().dashboard_live(name, report_id, binding, &self.dashboard_bindings).await
-    }
-
-    /// What differs between the latest scans of two connections: tables, columns, indexes, settings, version.
-    pub fn drift(&self, a: &str, b: &str) -> Result<Drift> {
-        self.report_service().drift(a, b)
     }
 
     /// Explain without running the statement, or measure it with Analyze. Production measurements only run proven reads.
@@ -972,22 +868,6 @@ impl Workspace {
         report_id: Option<&str>,
     ) -> Result<Plan> {
         self.execution_service().query_plan_at(name, query_id, plan_id, report_id).await
-    }
-
-    /// Where the latest scan's database time went, by wait category, with the queries behind each. `None` when the scan
-    /// recorded no waits (PostgreSQL without track_io_timing, logins that can't read wait statistics).
-    pub fn waits(&self, name: &str, window_minutes: Option<u32>) -> Result<Option<culprit_core::WaitsReport>> {
-        self.report_service().waits(name, window_minutes)
-    }
-
-    /// Where the displayed scan's database time went (`report_id` when given, otherwise `latest_report` for `window_minutes`).
-    pub fn waits_for(
-        &self,
-        name: &str,
-        window_minutes: Option<u32>,
-        report_id: Option<&str>,
-    ) -> Result<Option<culprit_core::WaitsReport>> {
-        self.report_service().waits_for(name, window_minutes, report_id)
     }
 
     /// What the server waits on right now: a sample `seconds` long (capped at 60). Reads statistics views only.
