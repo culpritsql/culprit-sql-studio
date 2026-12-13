@@ -1,0 +1,95 @@
+//! Native elastic-pool identity and retained history. The member database is a route and a consistency anchor;
+//! it is never substituted for the pool. No undocumented incarnation or sampling period is invented.
+use culprit_model::{NativeIdentity, SharedResourceIdentity, SharedResourceKind};
+
+use super::*;
+use crate::resources::pool::history::{PoolPricing, PoolResourceSample};
+use crate::resources::pool::pool_identity_query;
+use crate::session::one;
+
+pub mod current;
+pub mod native;
+pub use current::CurrentContext;
+pub mod settings;
+pub use settings::{Context as SettingsContext, read as read_settings};
+
+#[derive(Clone)]
+pub struct Context {
+    pub identity: SharedResourceIdentity,
+    member: NativeIdentity,
+    pricing: PoolPricing,
+}
+// Membership equality excludes the separately checked observation clock.
+impl PartialEq for Context {
+    fn eq(&self, other: &Self) -> bool {
+        self.identity == other.identity && self.member == other.member && self.pricing == other.pricing
+    }
+}
+impl Eq for Context {}
+
+/// Even an unpooled member needs an exact physical route anchor. It is not substituted for pool identity.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Membership {
+    pub pool: Option<Context>,
+    pub route: NativeIdentity,
+}
+
+pub async fn identity<R: SqlServerSession>(io: &mut R) -> Result<(Membership, String)> {
+    decode_membership(&one(io, &pool_identity_query()).await?)
+}
+
+fn decode_membership(row: &NativeRow) -> Result<(Membership, String)> {
+    crate::row::require_primary(crate::row::database_writable(row)?)?;
+    decode_known_membership(row)
+}
+/// Independent read-only operational DMVs do not inherit the historical primary-only source policy.
+fn decode_known_membership(row: &NativeRow) -> Result<(Membership, String)> {
+    crate::row::database_writable(row)?.ok_or_else(|| CollectionStop::SourceUnavailable.error())?;
+    let observed_at = canonical_time(&text(row, "observed_at")?)?;
+    let route = NativeIdentity::new(text(row, "server_name")?)
+        .qualified("logical_database_guid", text(row, "incarnation")?)
+        .qualified("physical_database_guid", text(row, "physical_incarnation")?);
+    if !route.is_valid() {
+        return Err(invalid_data());
+    }
+    let pool_name = match row.columns().find(|(key, _)| *key == "pool_name").map(|(_, value)| value) {
+        Some(crate::row::Val::Null) => {
+            return Ok((Membership { pool: None, route }, observed_at));
+        }
+        Some(crate::row::Val::Text(name)) if !name.trim().is_empty() => name,
+        _ => return Err(invalid_data()),
+    };
+    let context = Context {
+        identity: SharedResourceIdentity {
+            engine: crate::ID,
+            kind: SharedResourceKind::Pool,
+            namespace: NativeIdentity::new(text(row, "server_name")?).qualified("kind", "azure-sql-logical-server"),
+            native: NativeIdentity::new(pool_name),
+        },
+        member: route.clone(),
+        pricing: PoolPricing::from_membership(row)?,
+    };
+    if !context.identity.is_valid() {
+        return Err(invalid_data());
+    }
+    Ok((Membership { pool: Some(context), route }, observed_at))
+}
+
+pub async fn inventory<R: SqlServerSession>(io: &mut R, window: &Window) -> Result<Inventory> {
+    Inventory::shared(&super::inventory_row(io, window, &super::sql::POOL.inventory()).await?, window)
+}
+
+pub async fn windowed<R: SqlServerSession>(
+    io: &mut R,
+    context: &Context,
+    window: &Window,
+    after: Option<&str>,
+    limit: u32,
+) -> ReadResult<Vec<PoolResourceSample>> {
+    super::windowed_rows(io, window, after, limit, &super::sql::POOL.windowed())
+        .await?
+        .iter()
+        .map(|row| PoolResourceSample::decode(row, context.pricing))
+        .collect::<Result<Vec<_>>>()
+        .map_err(ReadError::from)
+}
