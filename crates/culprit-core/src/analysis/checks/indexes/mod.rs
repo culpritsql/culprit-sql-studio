@@ -171,6 +171,14 @@ impl<'a> IndexCatalogRows<'a> {
         Self { database: &snapshot.server.database, tables: &snapshot.tables, indexes: &snapshot.indexes }
     }
 
+    pub fn comparison(self) -> culprit_checks::views::comparison::Catalog<'a> {
+        culprit_checks::views::comparison::Catalog::new(
+            self.tables.iter().map(|table| &table.base),
+            |storage| storage.parsed_options(),
+            self.indexes.iter().map(diagnosis::search_index),
+        )
+    }
+
     pub fn table(self, schema: &str, table: &str) -> Option<&'a crate::TableStat> {
         self.tables.iter().find(|row| row.schema.eq_ignore_ascii_case(schema) && row.name.eq_ignore_ascii_case(table))
     }
