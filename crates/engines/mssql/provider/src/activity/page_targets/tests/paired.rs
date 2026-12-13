@@ -38,7 +38,7 @@ async fn paired_population_reuses_all_native_phases_and_keeps_the_original_conte
     assert_eq!(captured.snapshot.observations.len(), 1);
     assert_eq!(native.query_count(), 10);
     assert_eq!(native.close().await, SourceShutdown::Quiescent);
-    assert_eq!(native.io.closed, 1);
+    assert_eq!(native.session().closed, 1);
 }
 
 #[tokio::test]
@@ -70,11 +70,11 @@ async fn changed_original_owner_role_database_or_native_bounds_stops_before_popu
         let error = native.capture_paired_page_wait_targets(&original, &original_requests()).await.err().unwrap();
         assert_eq!(CollectionStop::from_error(&error), CollectionStop::SourceChanged, "{field}");
         assert_eq!(native.query_count(), 1, "{field}");
-        assert!(native.io.calls.iter().all(
+        assert!(native.session().calls.iter().all(
             |call| !call.sql.contains("FROM sys.dm_os_waiting_tasks") && !call.sql.contains("sys.dm_db_page_info(")
         ));
         assert_eq!(native.close().await, SourceShutdown::Quiescent);
-        assert_eq!(native.io.closed, 1);
+        assert_eq!(native.session().closed, 1);
     }
 }
 
@@ -101,7 +101,7 @@ async fn unknown_original_does_no_native_work_and_unknown_current_role_does_not_
 }
 
 fn assert_no_deep_reads(reader: &ActivityReader<FakeRead>) {
-    assert!(reader.io.calls.iter().all(|call| {
+    assert!(reader.session().calls.iter().all(|call| {
         !call.sql.contains("sys.dm_db_page_info(")
             && !call.sql.contains("sys.dm_db_index_operational_stats(")
             && !call.sql.contains("sys.dm_exec_sql_text(")
@@ -165,7 +165,7 @@ async fn all_eligible_original_siblings_share_one_bounded_capture_without_enrich
         requests.iter().map(|request| &request.key).collect()
     );
     assert_eq!(native.query_count(), 10, "the same admitted native phases, not a query per original actor");
-    for call in &native.io.calls {
+    for call in &native.session().calls {
         for parameter in &call.parameters {
             if let Parameter::Text(value) = parameter {
                 assert!(!value.contains("session=\"99\""));

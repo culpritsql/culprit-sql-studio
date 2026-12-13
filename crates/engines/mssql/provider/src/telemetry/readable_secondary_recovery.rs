@@ -46,9 +46,9 @@ pub(crate) fn open(
         if options.budget != *requested {
             return Err(invalid_data());
         }
-        ActivityReader::open_profiled_collection(pool, options, host, port, guard.clone())?
+        crate::activity::open_profiled_collection(pool, options, host, port, guard.clone())?
     } else {
-        ActivityReader::open_collection(pool, options, host, port)?
+        crate::activity::open_collection(pool, options, host, port)?
     };
     Ok(Box::new(Reader { reader, selection, proof: None, profile }))
 }
@@ -68,7 +68,7 @@ impl<R: NativeRead> NativeFrozenCapture for Reader<R> {
         let captured = Box::pin(self.reader.read_readable_secondary_recovery(
             self.selection.0.as_origin(),
             &self.selection.1,
-            self.profile.as_ref(),
+            self.profile.as_ref().map(|guard| guard as &dyn culprit_protocol::text_query::ReadBinding),
         ))
         .await?;
         self.proof = Some((captured.context.clone(), self.reader.connection_generation()));
@@ -86,7 +86,7 @@ impl<R: NativeRead> NativeFrozenCapture for Reader<R> {
         self.reader.query_count()
     }
     fn read_metrics(&self) -> Option<SourceReadMetrics> {
-        self.reader.source_metrics()
+        self.reader.session().source_metrics()
     }
     async fn close(&mut self) -> SourceShutdown {
         self.reader.close().await

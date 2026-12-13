@@ -151,3 +151,43 @@ async fn typed_waits_use_measured_time_and_never_promote_missing_state_to_a_know
     assert_eq!(sample.categories[0].category, Some(WaitClass::Rpc));
     assert!(reader.replies.is_empty());
 }
+
+#[tokio::test]
+async fn catalog_estimates_keep_their_database_node_and_relation_type() {
+    use crate::{
+        catalog_scan::{OriginalCatalogRow, OriginalRelation},
+        paged_capture::{CatalogEvidence, PageRow},
+    };
+    use culprit_model::{MeasurementScope, NativeIdentity, runtime_measurement::MeasurementValue};
+    let mut capture = PageCapture::new(
+        HOST.into(),
+        PORT,
+        fixture_owner(),
+        PageRead::Schema(SchemaRead::Tables),
+        CollectionBudget::default(),
+    );
+    let mut reader = scripted(context(NODE, STARTED));
+    let header = capture.describe(&mut reader).await.unwrap();
+    let relation = |kind, db: &str, estimate| {
+        PageRow::Relation(OriginalCatalogRow {
+            identity: NativeIdentity::new("23").qualified("database_oid", db),
+            relation: kind,
+            properties: [("name".into(), "orders".into())].into(),
+            estimate,
+        })
+    };
+    let table = relation(OriginalRelation::Table, "42", Some(13.5));
+    let CatalogEvidence::Counters(observed) = header.catalog(&table).unwrap() else { panic!("missing counters") };
+    assert_eq!(observed.catalog.object_type, "docdb-table");
+    assert_eq!(observed.catalog.identity.qualifiers["node"], NODE);
+    assert_eq!(observed.catalog.identity, observed.counters.identity);
+    assert_eq!(observed.counters.scope, MeasurementScope::Node);
+    assert_eq!(observed.counters.counters[0].value, MeasurementValue::Real(13.5));
+    let without_estimate = relation(OriginalRelation::Table, "42", None);
+    let CatalogEvidence::Counters(unknown) = header.catalog(&without_estimate).unwrap() else {
+        panic!("missing counters")
+    };
+    assert!(unknown.counters.counters.is_empty());
+    assert!(header.catalog(&relation(OriginalRelation::Table, "99", None)).is_err());
+    assert!(header.catalog(&relation(OriginalRelation::Index, "42", None)).is_err());
+}

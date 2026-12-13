@@ -130,7 +130,7 @@ pub(super) async fn capture(
             .records
             .iter()
             .enumerate()
-            .filter(|(_, record)| record.current_locator.is_some())
+            .filter(|(_, record)| record.current_locator().is_some())
             .map(|(index, _)| index)
             .collect::<Vec<_>>();
         let metadata = MetadataProbe {
@@ -159,7 +159,7 @@ pub(super) async fn capture(
     let queries = reader.query_count();
     // Keep and await this same native owner even when the borrowed read was cancelled or panicked.
     let shutdown = reader.close().await;
-    let metrics = reader.source_metrics();
+    let metrics = reader.session().source_metrics();
     let summary = metrics.as_ref().map(|metrics| -> Result<serde_json::Value> {
         if !metrics.is_valid(ClientReadMetrics::is_valid, ClientReadMetrics::task_count) {
             return Err(culprit_model::error_detail::DeliveryProblem::Integrity.error());
@@ -170,7 +170,7 @@ pub(super) async fn capture(
         })
         .map_err(|_| culprit_model::error_detail::DeliveryProblem::Integrity.error())
     });
-    let accounting = reader.io.report();
+    let accounting = reader.session().report();
     let state = match &outcome {
         Ok(Ok(_)) => "completed",
         Ok(Err(_)) => "failed",

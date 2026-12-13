@@ -1,6 +1,7 @@
 //! SQL Server cache observations, their original evidence and optional Showplan interpretation.
 pub mod cache;
 mod evidence;
+pub mod layout;
 pub mod statistics;
 pub use evidence::{DefinitionRead, OriginalStatementEvidence, PlanInputOrigin};
 

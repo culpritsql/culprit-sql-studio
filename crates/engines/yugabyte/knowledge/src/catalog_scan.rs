@@ -303,12 +303,19 @@ pub enum OriginalRelation {
 
 pub struct OriginalCatalogRow {
     pub identity: culprit_model::NativeIdentity,
-    pub object_type: &'static str,
+    pub relation: OriginalRelation,
     pub properties: BTreeMap<String, String>,
     pub estimate: Option<f64>,
 }
 
 impl OriginalRelation {
+    pub fn object_type(self) -> &'static str {
+        match self {
+            Self::Table => "docdb-table",
+            Self::Index => "docdb-index",
+        }
+    }
+
     pub fn sql(self, limit: usize) -> String {
         match self {
             Self::Table=>format!("SELECT c.oid::text AS native_id,
@@ -351,11 +358,11 @@ impl OriginalRelation {
         let identity = culprit_model::NativeIdentity::new(c.text("native_id")?)
             .qualified("database_oid", database_oid.to_string());
         let properties = relation_properties(self, row)?;
-        let (object_type, estimate) = match self {
-            Self::Table => ("docdb-table", c.finite("row_estimate")?.filter(|estimate| *estimate >= 0.0)),
-            Self::Index => ("docdb-index", None),
+        let estimate = match self {
+            Self::Table => c.finite("row_estimate")?.filter(|estimate| *estimate >= 0.0),
+            Self::Index => None,
         };
-        Ok(OriginalCatalogRow { identity, object_type, properties, estimate })
+        Ok(OriginalCatalogRow { identity, relation: self, properties, estimate })
     }
 }
 

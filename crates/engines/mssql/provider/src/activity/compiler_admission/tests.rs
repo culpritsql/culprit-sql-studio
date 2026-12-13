@@ -63,8 +63,8 @@ async fn compiler_waiter_uses_one_owned_reader_and_enriches_only_the_original_be
     assert!(!original.statement.is_available());
     assert_eq!(waiter.request.key, original.key);
     assert_eq!(reader.query_count(), 5);
-    assert!(reader.io.calls[2].sql.contains("dm_exec_sql_text"));
-    assert!(reader.io.calls[3].sql.contains("dm_exec_query_optimizer_memory_gateways"));
+    assert!(reader.session().calls[2].sql.contains("dm_exec_sql_text"));
+    assert!(reader.session().calls[3].sql.contains("dm_exec_query_optimizer_memory_gateways"));
     assert!(captured.context.has_qualified_local_owner());
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
 }
@@ -125,12 +125,12 @@ async fn bounded_gateway_work_never_resets_the_callers_row_budget_or_requires_sq
     let mut values = replies(Some(waiter_row()), true);
     assert!(values.remove(3).is_ok());
     let mut reader = reader_with_identity(values, IdentityDetail::AzureDatabase);
-    reader.options.budget.max_snapshot_rows = 1;
+    reader.fixture_options_mut().budget.max_snapshot_rows = 1;
     let (_, captured) = reader.capture_focused_compiler_admission(&native_lookup(Some(true)).1).await.unwrap();
     assert!(captured.waiter.is_some() && captured.gateways.is_empty());
     assert_eq!(CollectionStop::from_error(captured.gateway_failure.as_ref().unwrap()), CollectionStop::RowLimit);
     assert_eq!(reader.query_count(), 4, "no native gateway query fits after the original row");
-    assert!(!reader.io.calls.iter().any(|call| call.sql.contains("query_optimizer_memory_gateways")));
+    assert!(!reader.session().calls.iter().any(|call| call.sql.contains("query_optimizer_memory_gateways")));
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
     let mut values = replies(Some(waiter_row()), true);
     values[2] = Err(ReadError::Source(Error::new(ErrorCode::PermissionDenied, "synthetic denied statement")));
@@ -155,7 +155,7 @@ async fn terminal_native_stops_prevent_followup_and_unconfirmed_shutdown_stays_v
         values[3] = Err(ReadError::Stopped(stop));
         let mut reader = reader_with_identity(values, IdentityDetail::AzureDatabase);
         if stop == CollectionStop::CancellationUnconfirmed {
-            reader.io.shutdown = SourceShutdown::Unconfirmed;
+            reader.fixture_session_mut().shutdown = SourceShutdown::Unconfirmed;
         }
         let error = reader.capture_focused_compiler_admission(&native_lookup(Some(true)).1).await.err().unwrap();
         assert_eq!(CollectionStop::from_error(&error), stop);
@@ -168,6 +168,6 @@ async fn terminal_native_stops_prevent_followup_and_unconfirmed_shutdown_stays_v
                 SourceShutdown::Quiescent
             }
         );
-        assert_eq!(reader.io.closed, 1);
+        assert_eq!(reader.session().closed, 1);
     }
 }

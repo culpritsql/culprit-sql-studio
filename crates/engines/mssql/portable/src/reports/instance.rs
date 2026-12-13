@@ -127,6 +127,11 @@ pub struct SchedulerEntry {
     pub fields: Vec<SchedulerField>,
 }
 
+impl SchedulerEntry {
+    /// Scheduler identity is carried separately from the reported fields.
+    pub const MAX_FIELDS: usize = 29;
+}
+
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
 #[derive(culprit_model::EngineOwners)]

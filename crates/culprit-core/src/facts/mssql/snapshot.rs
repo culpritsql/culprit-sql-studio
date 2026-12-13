@@ -180,6 +180,11 @@ pub fn set_pool_settings(snapshot: &mut Snapshot, value: Option<Box<RecordedPool
     );
 }
 
+/// Original runtime read outcomes, including partial reads without admitted counters.
+pub fn cached_runtime_sources(snapshot: &Snapshot) -> impl Iterator<Item = &culprit_model::SourceOutcome> {
+    snapshot.sources.iter().filter(|source| source.source == CACHED_RUNTIME_READ_SOURCE)
+}
+
 pub fn cached_runtime(snapshot: &Snapshot) -> Option<&CachedRuntimeRead> {
     mssql_facts(snapshot).find_map(|f| match f {
         MssqlFact::CachedRuntime(v) => Some(v.as_ref()),
@@ -385,6 +390,16 @@ pub fn append_numa_node(snapshot: &mut Snapshot, read: Box<CapturedOperationalRe
     append_recorded_operational_read(&mut list, read)?;
     set_numa_nodes(snapshot, list);
     Ok(())
+}
+
+/// Does a missing instance section leave any original inputs or coverage unexplained?
+pub fn has_instance_resource_inputs(snapshot: &Snapshot) -> bool {
+    mssql_facts(snapshot).any(|fact| matches!(fact, MssqlFact::ProcessCpuOriginal(_)))
+        || snapshot.pressure.as_ref().is_some_and(|pressure| pressure.native.instance_resources.is_some())
+        || snapshot
+            .sources
+            .iter()
+            .any(|source| matches!(source.source.as_str(), INSTANCE_RESOURCES_SOURCE | source_id::SCHEDULERS))
 }
 
 pub fn process_cpu_originals(snapshot: &Snapshot) -> Vec<RecordedOperationalRead> {

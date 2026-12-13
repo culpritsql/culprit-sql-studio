@@ -220,8 +220,8 @@ async fn held_current_request_counts_and_cache_generation_keep_exact_native_owne
             .contains("private-current-request-secret")
     );
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
-    assert_eq!(reader.io.trace.closes.load(Ordering::SeqCst), 1);
-    let sql = reader.io.trace.calls.lock().unwrap();
+    assert_eq!(reader.session().trace.closes.load(Ordering::SeqCst), 1);
+    let sql = reader.session().trace.calls.lock().unwrap();
     assert_eq!(sql.iter().filter(|sql| sql.contains("FROM sys.dm_exec_query_stats stats")).count(), 2);
     assert!(sql.iter().all(|sql| !sql.contains("total_worker_time")
         && !sql.contains("execution_count")
@@ -395,7 +395,7 @@ async fn role_member_process_database_or_clock_conflicts_never_publish_borrowed_
         "fixture.invalid".into(),
         1433,
     );
-    reader.io.change_at = Some(7);
+    reader.fixture_session_mut().change_at = Some(7);
     let result = reader.read_current_request_work(origin.as_origin()).await;
     let Err(error) = result else {
         panic!("expected SourceChanged error");

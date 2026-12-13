@@ -9,7 +9,8 @@ use culprit_protocol::{
 
 mod index;
 mod reader;
-pub use reader::capture;
+pub use reader::{capture, validate_origin};
+pub const SOURCE: &str = "yugabyte-maintenance-progress";
 
 const MAX_PROGRESS_QUERIES: u32 = 10; // Owned setup, two three-query identity bounds, two actor points and progress.
 const MAX_PROGRESS_ROWS: u32 = 1;

@@ -116,7 +116,8 @@ impl<R: NativeRead> IndexMeasurement<R> {
             return Err(CollectionStop::CancellationUnconfirmed.error());
         }
         let (after, context) = result?;
-        let metrics = self.reader.source_metrics().ok_or_else(|| invalid("owned index read accounting was absent"))?;
+        let metrics =
+            self.reader.session().source_metrics().ok_or_else(|| invalid("owned index read accounting was absent"))?;
         let queries = self.reader.queries();
         qualify_accounting(&metrics, queries)?;
         let before = self.started.as_ref().ok_or_else(|| invalid("owned index baseline was absent"))?.indexes.clone();

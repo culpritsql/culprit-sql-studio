@@ -1378,6 +1378,7 @@ dependencies = [
  "culprit-mssql-portable",
  "culprit-plans",
  "culprit-protocol",
+ "roxmltree",
  "serde",
  "serde_json",
  "ts-rs",

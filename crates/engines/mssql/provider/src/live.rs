@@ -33,7 +33,7 @@ pub(crate) async fn collect_with_database(
         budget.max_queries = LIVE_ACTION_QUERIES;
     }
     let options = ReadOptions { budget, identity: IdentityDetail::Endpoint };
-    let mut reader = ActivityReader::open(pool, options, host, port)?;
+    let mut reader = crate::activity::open(pool, options, host, port)?;
     collect_native_from(&mut reader, qualify_actions).await
 }
 

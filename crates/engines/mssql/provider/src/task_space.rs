@@ -48,7 +48,7 @@ pub(crate) async fn collect(
     }
     let options =
         ReadOptions { budget: bounded_budget(&CollectionBudget::default()), identity: IdentityDetail::Endpoint };
-    match ActivityReader::open(pool, options, host, port) {
+    match crate::activity::open(pool, options, host, port) {
         Ok(mut reader) => collect_from(&mut reader).await,
         Err(error) => {
             let mut coverage = Coverage::default();

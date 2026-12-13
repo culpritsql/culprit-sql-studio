@@ -2,23 +2,13 @@
 
 use super::{PageBinding, SnapshotRecord};
 use crate::{Observation, ObservationBody, telemetry::*};
-use culprit_model::MeasurementScope;
-use culprit_model::error::Result;
-use culprit_model::{
-    catalog::{NativeCatalogCounters, NativeCatalogDefinition},
-    error_detail::CollectionStop,
-    identity::NativeIdentity,
-    native_counters::{CounterUnit, NativeCounterSample, NativeCounterSet},
-    plan::DefinitionPayload,
-    runtime_measurement::MeasurementValue,
-    time::SourceContinuity,
-};
+use culprit_model::{error::Result, error_detail::CollectionStop, plan::DefinitionPayload, time::SourceContinuity};
 use culprit_protocol::SourcePartition;
 use culprit_read::{ClientReadMetrics, NativePagedCapture};
 use culprit_yugabyte_knowledge::paged_capture::{
-    PLAN_CACHE, PageHeader, PageRead, PageRow, PlanBody, RetainedPlanRow, SchemaRead,
+    CatalogEvidence, PLAN_CACHE, PageHeader, PageRead, PageRow, PlanBody, RetainedPlanRow, SchemaRead,
 };
-use std::{collections::BTreeMap, convert::Infallible};
+use std::convert::Infallible;
 
 pub struct YugabytePageBinding;
 
@@ -42,11 +32,7 @@ where
 {
     fn description(&self, header: &PageHeader) -> Result<CollectionDescription> {
         let read = header.read;
-        let source = if matches!(read, PageRead::Statements | PageRead::Definitions) {
-            read.source().into()
-        } else {
-            format!("ysql-{}-{}", read.source(), header.node)
-        };
+        let source = header.source();
         Ok(CollectionDescription {
             partition: header.partition.clone(),
             target: header.target.clone().into(),
@@ -89,20 +75,14 @@ where
             (PageRead::Schema(SchemaRead::Settings), PageRow::Setting(row)) => {
                 TelemetryRecord::Setting(SettingObservation::from_family_setting(row.clone(), Some(&header.node))?)
             }
-            (PageRead::Schema(SchemaRead::Catalog(kind)), PageRow::Catalog(observed, row)) if kind == *observed => {
-                let definition = bind_family_catalog(kind, row.clone(), &header.database_oid.to_string())?;
-                catalog(definition, None, header, kind == culprit_protocol::CatalogDefinitionKind::Statistics)?
-            }
-            (PageRead::Schema(SchemaRead::Tables | SchemaRead::Indexes), PageRow::Relation(row)) => {
-                let definition = NativeCatalogDefinition {
-                    identity: row.identity.clone(),
-                    object_type: row.object_type.into(),
-                    properties: row.properties.clone(),
-                    definition: None,
-                    predicate: None,
-                };
-                catalog(definition, row.estimate, header, true)?
-            }
+            (PageRead::Schema(_), PageRow::Catalog(..) | PageRow::Relation(_)) => match header.catalog(row)? {
+                CatalogEvidence::Definition(catalog) => object(source, ObjectDefinitionFact::NativeCatalog(catalog))?,
+                CatalogEvidence::Counters(evidence) => TelemetryRecord::Operational(Observation::sample(
+                    source,
+                    evidence.catalog.key()?,
+                    ObservationBody::CatalogCounters(evidence),
+                )),
+            },
             _ => return Err(CollectionStop::InvalidPage.error()),
         };
         Ok(SnapshotRecord { source: source.into(), record, complete_scope: true })
@@ -120,46 +100,6 @@ fn object(source: &str, fact: ObjectDefinitionFact) -> Result<TelemetryRecord> {
     ObjectDefinitionRecord::new(source.into(), fact).map(TelemetryRecord::ObjectDefinition)
 }
 
-fn catalog(
-    mut catalog: NativeCatalogDefinition,
-    estimate: Option<f64>,
-    header: &PageHeader,
-    with_counters: bool,
-) -> Result<TelemetryRecord> {
-    catalog.identity.qualifiers.insert("node".into(), header.node.clone());
-    let source = header.read.source();
-    if !with_counters {
-        return object(source, ObjectDefinitionFact::NativeCatalog(Box::new(catalog)));
-    }
-    let counters = estimate
-        .into_iter()
-        .map(|value| NativeCounterSample {
-            value: MeasurementValue::Real(value),
-            ..NativeCounterSample::gauge(
-                "estimated-rows",
-                0,
-                CounterUnit::Count,
-                MeasurementScope::Node,
-                "pg_class",
-                "reltuples",
-            )
-        })
-        .collect();
-    let counters = NativeCounterSet {
-        ratios: Vec::new(),
-        ratio_gaps: Vec::new(),
-        identity: catalog.identity.clone(),
-        scope: MeasurementScope::Node,
-        counters,
-        properties: BTreeMap::from([("object_type".into(), catalog.object_type.clone())]),
-    };
-    Ok(TelemetryRecord::Operational(Observation::sample(
-        source,
-        catalog.key()?,
-        ObservationBody::CatalogCounters(Box::new(NativeCatalogCounters { catalog, counters })),
-    )))
-}
-
 fn retained(row: &RetainedPlanRow, header: &PageHeader, source: &CollectionDescription) -> Result<TelemetryRecord> {
     let id = row.identity.definition_id(source)?;
     let plan = match &row.body {
@@ -172,18 +112,11 @@ fn retained(row: &RetainedPlanRow, header: &PageHeader, source: &CollectionDescr
             identity: row.identity.clone(),
             query_definition_id: None,
             engine_version: Some(header.version.clone()),
-            native_properties: BTreeMap::from([("cache".into(), PLAN_CACHE.into())]),
+            native_properties: RetainedPlanRow::native_properties(),
             source_text_bytes: row.bytes.map(|bytes| bytes.to_string()),
             plan,
         },
-        counters: NativeCounterSet {
-            ratios: Vec::new(),
-            ratio_gaps: Vec::new(),
-            identity: NativeIdentity::new(&id).qualified("node", &header.node),
-            scope: MeasurementScope::Node,
-            counters: row.counters.clone(),
-            properties: BTreeMap::from([("cache-lifetime".into(), "independent".into())]),
-        },
+        counters: row.lifetime_counters(&id, &header.node),
         first_used: row.first_used.clone(),
         last_used: row.last_used.clone(),
     };
@@ -203,12 +136,10 @@ fn progress_focus(request: &CollectionRequest) -> Result<&ActivityRequestFocus> 
     else {
         return Err(CollectionStop::InvalidPage.error());
     };
-    if !focus.is_valid() || focus.target.engine() != culprit_portable_roster::engine_ids::YUGABYTE {
+    if !focus.is_valid() {
         return Err(CollectionStop::InvalidPage.error());
     }
-    if focus.original.key.session.id.split_once('/').is_none() {
-        return Err(CollectionStop::InvalidPage.error());
-    }
+    culprit_yugabyte_knowledge::reads::progress::validate_origin(focus.request_origin())?;
     Ok(focus)
 }
 pub fn yugabyte_progress_origin(
@@ -248,7 +179,7 @@ pub fn bind_yugabyte_progress(
     let description = CollectionDescription {
         target: captured.context.target,
         partition: captured.context.partition,
-        source: "yugabyte-maintenance-progress".into(),
+        source: culprit_yugabyte_knowledge::reads::progress::SOURCE.into(),
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::maintenance_progress(
             StateSnapshotDescription {

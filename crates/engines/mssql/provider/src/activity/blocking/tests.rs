@@ -61,7 +61,7 @@ pub(crate) fn unconfirmed_reader(
     budget: CollectionBudget,
 ) -> ActivityReader<FakeRead> {
     let mut owner = reader(replies, budget);
-    owner.io.shutdown = SourceShutdown::Unconfirmed;
+    owner.fixture_session_mut().shutdown = SourceShutdown::Unconfirmed;
     owner
 }
 
@@ -103,11 +103,13 @@ async fn the_exact_original_and_owner_use_one_frame_guarded_current_sql_and_fina
     assert!(!read.frame.snapshot.coverage.complete_scope);
     assert_eq!(read.frame.snapshot.observations, 2);
     assert_eq!(current.query_count(), 9, "nine reader dispatches plus the real session SET make the declared ten");
-    let [crate::read::Parameter::Text(selectors), ..] = current.io.calls[4].parameters.as_slice() else { panic!() };
+    let [crate::read::Parameter::Text(selectors), ..] = current.session().calls[4].parameters.as_slice() else {
+        panic!()
+    };
     assert!(selectors.contains("session=\"42\""));
     assert!(!selectors.contains("session=\"55\""), "idle-owner previous batches are uncollected");
-    assert_eq!(current.io.calls[4].limit, 1);
-    assert_eq!(current.io.calls[5].limit, 1);
+    assert_eq!(current.session().calls[4].limit, 1);
+    assert_eq!(current.session().calls[5].limit, 1);
     assert_eq!(read.frame.rows.len(), 2);
     let waiter_row = read.frame.rows.iter().find(|row| row.key.session.id == "42").unwrap();
     let owner_row = read.frame.rows.iter().find(|row| row.key.session.id == "55").unwrap();
@@ -123,7 +125,7 @@ async fn the_exact_original_and_owner_use_one_frame_guarded_current_sql_and_fina
             .any(|owner| owner.session() == Some(owner_row.key.session.clone()))
     );
     assert_eq!(current.close().await, SourceShutdown::Quiescent);
-    assert_eq!(current.io.closed, 1);
+    assert_eq!(current.session().closed, 1);
 }
 
 #[tokio::test]
@@ -231,7 +233,7 @@ async fn changed_final_source_or_unconfirmed_work_is_not_repaired_by_equal_cache
         let mut values = replies(vec![waiter(), owner()], true, true);
         values[position] = Err(ReadError::Stopped(CollectionStop::CancellationUnconfirmed));
         let mut current = reader(values, CollectionBudget::default());
-        current.io.shutdown = SourceShutdown::Unconfirmed;
+        current.fixture_session_mut().shutdown = SourceShutdown::Unconfirmed;
         let error = current.capture_focused_blocking_with_profile(&lookup, None).await.err().unwrap();
         assert_eq!(CollectionStop::from_error(&error), CollectionStop::CancellationUnconfirmed);
         assert_eq!(current.query_count(), position as u32 + 1);

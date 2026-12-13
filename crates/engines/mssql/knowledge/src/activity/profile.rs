@@ -26,3 +26,13 @@ pub fn supports_builtin_blocking(
 ) -> bool {
     edition == 3 && major == 16 && writable == Some(true) && standalone && qualified_database
 }
+
+impl<G: culprit_protocol::text_query::ReadBinding + Clone + 'static> ActivityReadApproval<G> {
+    /// Preserve the original approval while sharing only its binding operations with a pending frame.
+    pub fn binding(&self) -> ActivityReadApproval<std::sync::Arc<dyn culprit_protocol::text_query::ReadBinding>> {
+        match self {
+            Self::Measured(guard) => ActivityReadApproval::Measured(std::sync::Arc::new(guard.clone())),
+            Self::Builtin(guard) => ActivityReadApproval::Builtin(std::sync::Arc::new(guard.clone())),
+        }
+    }
+}

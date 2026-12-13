@@ -13,7 +13,7 @@ use culprit_model::{ObservationBounds, Result, time::canonical_time};
 #[cfg(test)]
 use culprit_mssql_knowledge::request_work::page_waits::PageHeaderFacts;
 use culprit_mssql_knowledge::request_work::page_waits::{
-    MappedPageTarget, PageTargetIdentityBasis, PageWaitTargetKind,
+    MappedPageIdentity, MappedPageTarget, PageTargetIdentityBasis, PageWaitTargetKind,
 };
 #[cfg(feature = "native-test-support")]
 use culprit_protocol::{CollectionBudget, CollectionStop, SourceShutdown};
@@ -191,7 +191,7 @@ async fn mapping(reader: &mut ActivityReader) -> Result<Vec<MappedPageTarget>> {
             return Err(invalid("native ordinary page mapping authority unavailable"));
         }
         let rows = reader
-            .io
+            .fixture_session_mut()
             .query(LOCATORS, vec![Parameter::Integer((LOCKED_TARGETS + 1) as i64)], LOCKED_TARGETS + 1)
             .await
             .map_err(ReadError::into_error)?;
@@ -279,7 +279,7 @@ async fn map_fixture(fixture: &mut Fixture) -> Result<TopologyMapping> {
         .await
         .map_err(|_| CollectionStop::CancellationUnconfirmed.error())??;
     Box::pin(fixture.start_holder_gate_with_statement(LOCK_PAGES)).await?;
-    let mut reader = Box::new(ActivityReader::open(
+    let mut reader = Box::new(crate::activity::open(
         fixture.pool.as_ref().ok_or_else(|| invalid("native fixture pool missing"))?.clone(),
         ReadOptions {
             identity: IdentityDetail::Endpoint,
@@ -300,7 +300,7 @@ async fn map_fixture(fixture: &mut Fixture) -> Result<TopologyMapping> {
     let result = AssertUnwindSafe(Box::pin(mapping(&mut reader))).catch_unwind().await;
     let shutdown = Box::pin(reader.close()).await;
     let queries = reader.query_count();
-    let metrics = reader.source_metrics();
+    let metrics = reader.session().source_metrics();
     drop(reader);
     let targets = match result {
         Err(panic) => std::panic::resume_unwind(panic),

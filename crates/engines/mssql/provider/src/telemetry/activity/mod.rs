@@ -1,7 +1,7 @@
 //! The baseline persists native metadata before any optional SQL or owner investigation.
 use crate::{SourceReadMetrics, activity::census::CensusReader};
 use crate::{
-    activity::{ActivityReader, IdentityDetail, ReadOptions},
+    activity::{IdentityDetail, ReadOptions},
     conn::Pool,
 };
 use culprit_model::{ErrorCode, Result};
@@ -42,8 +42,8 @@ pub(crate) fn open(
     }
     let options = ReadOptions { budget, identity: IdentityDetail::Endpoint };
     let reader = match &approval {
-        Some(profile) => ActivityReader::open_profiled_collection(pool, options, host, port, profile.guard().clone())?,
-        None => ActivityReader::open_collection(pool, options, host, port)?,
+        Some(profile) => crate::activity::open_profiled_collection(pool, options, host, port, profile.guard().clone())?,
+        None => crate::activity::open_collection(pool, options, host, port)?,
     }
     .with_census_scope(scope);
     Ok(Box::new(CensusReader::new(reader, approval)))

@@ -1,8 +1,8 @@
 //! A held SQL Server activity capture produces redacted native participants and retains its final profile witness.
 use super::ActivityApproval;
-use super::{ActivityReader, ActivityRecord, capture::PendingActivityFrame};
+use super::ActivityReader;
 use crate::{SourceReadMetrics, read::NativeRead};
-use culprit_model::{Error, ErrorCode, Result};
+use culprit_model::Result;
 use culprit_mssql_knowledge::activity::MssqlActivityPoint;
 use culprit_protocol::{NativeReadContext, SourceShutdown, activity::ActivityFrame};
 use culprit_read::NativeFrozenCapture;
@@ -39,7 +39,7 @@ impl<R: NativeRead> NativeFrozenCapture for CensusReader<R> {
         self.reader.query_count()
     }
     fn read_metrics(&self) -> Option<SourceReadMetrics> {
-        self.reader.source_metrics()
+        self.reader.session().source_metrics()
     }
     async fn close(&mut self) -> SourceShutdown {
         self.reader.close().await
@@ -50,24 +50,6 @@ pub(crate) async fn capture<R: NativeRead>(
     reader: &mut ActivityReader<R>,
     profile: Option<&ActivityApproval>,
 ) -> Result<ActivityFrame<MssqlActivityPoint>> {
-    let pending = match profile {
-        Some(profile) => PendingActivityFrame::begin_profiled_census(reader, profile).await?,
-        None => PendingActivityFrame::begin_census(reader).await?,
-    };
-    if !matches!(pending.baseline.frame.context.edition, 2 | 3 | 4 | 5 | 8) || pending.baseline.frame.context.major < 11
-    {
-        return Err(Error::new(ErrorCode::Unsupported, culprit_model::t!("collection.unsupported")));
-    }
-    let completed = pending.finish(reader).await?;
-    Ok(ActivityFrame {
-        context: completed.context,
-        snapshot: completed.snapshot,
-        rows: redacted_points(completed.frame.records),
-    })
-}
-
-pub(crate) fn redacted_points(records: Vec<ActivityRecord>) -> Vec<MssqlActivityPoint> {
-    let mut points: Vec<_> = records.into_iter().map(ActivityRecord::into_redacted_point).collect();
-    points.sort_by(|a, b| a.key.cmp(&b.key));
-    points
+    let binding = profile.map(ActivityApproval::binding);
+    culprit_mssql_knowledge::activity::reads::held::census::capture(reader, binding.as_ref()).await
 }

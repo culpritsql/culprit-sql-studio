@@ -184,10 +184,10 @@ async fn prove_task_space(
         crate::task_space::MAX_BOXED_QUERIES,
         "all native owner and task reads include collector completion"
     );
-    assert_eq!(reader.io.calls[3].row_limit, MAX_NATIVE_ROWS + 1);
-    assert!(reader.io.calls.iter().all(|call| call.row_limit <= MAX_NATIVE_ROWS + 1));
+    assert_eq!(reader.session().calls[3].row_limit, MAX_NATIVE_ROWS + 1);
+    assert!(reader.session().calls.iter().all(|call| call.row_limit <= MAX_NATIVE_ROWS + 1));
     assert!(
-        reader.io.calls[2..7].iter().all(|call| call.sql.contains("LOOP JOIN")),
+        reader.session().calls[2..7].iter().all(|call| call.sql.contains("LOOP JOIN")),
         "task and participant projections retain their serial metadata hints"
     );
     let provider = crate::MssqlProvider {
@@ -196,10 +196,10 @@ async fn prove_task_space(
         endpoint_port: port,
         environment: culprit_model::Environment::Development,
     };
-    verify_capture(provider, task.clone(), reader.source_metrics().unwrap(), reader.query_count()).await;
+    verify_capture(provider, task.clone(), reader.session().source_metrics().unwrap(), reader.query_count()).await;
 
     let mut qualification = pool.connect(SessionKind::User).await.unwrap();
-    for (query, call) in reader.io.calls.iter().enumerate() {
+    for (query, call) in reader.session().calls.iter().enumerate() {
         let template = crate::statement_origin::template_id(&call.sql);
         match observe_metadata_execution_grant(&mut qualification, &call.sql, call.parameters.clone()).await {
             Some(plans) => {

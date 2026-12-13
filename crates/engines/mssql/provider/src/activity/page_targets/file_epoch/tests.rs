@@ -13,6 +13,7 @@ use crate::{
     resources::test_support::{FakeRead, replace},
     value::Val,
 };
+use culprit_mssql_knowledge::request_work::page_waits::MappedPageIdentity;
 use culprit_mssql_knowledge::session::SqlServerSession;
 
 use culprit_mssql_knowledge::request_work::page_waits::PageWaitResolution;
@@ -204,7 +205,9 @@ async fn shared_capture_and_final_file_verification_use_the_same_null_preserving
     assert_eq!(row.target.as_ref().unwrap().identity_basis, PageTargetIdentityBasis::LocalTempdbPrimaryFileEpoch);
     assert!(verified.unwrap());
     assert_eq!(reader.query_count(), 18);
-    let Parameter::Text(files) = &reader.io.native.calls.last().unwrap().parameters[0] else { panic!("file roster") };
+    let Parameter::Text(files) = &reader.session().native.calls.last().unwrap().parameters[0] else {
+        panic!("file roster")
+    };
     assert_eq!(files, "<files><file id=\"1\"/></files>");
 }
 

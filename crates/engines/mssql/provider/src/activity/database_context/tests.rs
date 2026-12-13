@@ -38,12 +38,12 @@ async fn boxed_authority_reuses_single_native_platform_and_process_projection_wi
     let identity = authority.native_identity().unwrap();
     assert_eq!(identity.qualifiers["recovery_fork_guid"], "native-recovery-fork");
     assert_eq!(reader.query_count(), 3);
-    assert!(reader.io.calls.iter().all(|call| !call.sql.contains("sys.dm_user_db_resource_governance")
+    assert!(reader.session().calls.iter().all(|call| !call.sql.contains("sys.dm_user_db_resource_governance")
         && !call.sql.contains("FROM sys.dm_exec_requests")
         && !call.sql.contains("JOIN sys.dm_exec_requests")
         && !call.sql.contains("sys.dm_db_page_info")));
-    assert!(reader.io.calls[2].sql.contains(crate::activity::page_server_reads::CAPABILITY));
-    assert!(reader.io.calls[2].sql.contains("LEFT JOIN sys.database_recovery_status"));
+    assert!(reader.session().calls[2].sql.contains(crate::activity::page_server_reads::CAPABILITY));
+    assert!(reader.session().calls[2].sql.contains("LEFT JOIN sys.database_recovery_status"));
 }
 
 #[tokio::test]
@@ -57,15 +57,17 @@ async fn azure_context_reads_its_bounded_guarded_process_epoch_without_the_boxed
     let final_context = recheck(&mut reader, &initial).await.unwrap();
     assert!(initial.same_source(&final_context));
     assert_eq!(reader.query_count(), 3, "two initial phases and one known-Azure recheck");
-    assert!(reader.io.calls.iter().all(|call| !call.sql.contains("sys.database_recovery_status")));
-    assert!(reader.io.calls[1].sql.contains("sys.dm_user_db_resource_governance"));
-    assert!(reader.io.calls[1].sql.contains("FROM sys.dm_os_sys_info OPTION(MAXDOP 1)"));
-    assert!(reader.io.calls[1].sql.contains("HAS_PERMS_BY_NAME(DB_NAME(),'DATABASE','VIEW DATABASE STATE')=1"));
+    assert!(reader.session().calls.iter().all(|call| !call.sql.contains("sys.database_recovery_status")));
+    assert!(reader.session().calls[1].sql.contains("sys.dm_user_db_resource_governance"));
+    assert!(reader.session().calls[1].sql.contains("FROM sys.dm_os_sys_info OPTION(MAXDOP 1)"));
+    assert!(reader.session().calls[1].sql.contains("HAS_PERMS_BY_NAME(DB_NAME(),'DATABASE','VIEW DATABASE STATE')=1"));
     assert!(
-        reader.io.calls[1].sql.contains("HAS_PERMS_BY_NAME(DB_NAME(),'DATABASE','VIEW DATABASE PERFORMANCE STATE')=1")
+        reader.session().calls[1]
+            .sql
+            .contains("HAS_PERMS_BY_NAME(DB_NAME(),'DATABASE','VIEW DATABASE PERFORMANCE STATE')=1")
     );
-    assert!(reader.io.calls[1].sql.contains("IS_SRVROLEMEMBER('##MS_ServerStateReader##')=1"));
-    assert!(reader.io.calls[1].sql.contains("ERROR_NUMBER() NOT IN(229,297,300) THROW"));
+    assert!(reader.session().calls[1].sql.contains("IS_SRVROLEMEMBER('##MS_ServerStateReader##')=1"));
+    assert!(reader.session().calls[1].sql.contains("ERROR_NUMBER() NOT IN(229,297,300) THROW"));
     assert_eq!(initial.source_instance().unwrap().native.id, "91487244-730d-4b83-8e49-d482241c7288");
 }
 

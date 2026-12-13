@@ -119,7 +119,7 @@ async fn capture_with_budget(fixture: &CostFixture, budget: CollectionBudget) ->
     };
     let source_elapsed_ms = source_started.elapsed().as_secs_f64() * 1000.0;
     let shutdown = reader.close().await;
-    let accounting = reader.io.report();
+    let accounting = reader.session().report();
     let outcome = json!({
         "scope":scope,
         "recipe":fixture.receipts.recipe,

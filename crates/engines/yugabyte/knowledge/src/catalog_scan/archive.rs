@@ -1,5 +1,5 @@
 //! Retained DocDB table and index interpretation for one authenticated database and node.
-use super::{project_archived_index, project_archived_table};
+use super::{OriginalRelation, project_archived_index, project_archived_table};
 use crate::family::retained_catalog::Relations;
 use culprit_model::{catalog::NativeCatalogCounters, native_counters::counter_number};
 use culprit_protocol::{ProjectedCatalog as Projection, ProjectedCatalogRow as Row};
@@ -32,7 +32,7 @@ impl Archive {
         let positions = rows.into_iter().enumerate().map(|(position, row)| row.map(|native| (position, native)));
         let projection = Projection::from_rows(positions, |(position, native)| {
             let def = &native.catalog;
-            if def.object_type != "docdb-table"
+            if def.object_type != OriginalRelation::Table.object_type()
                 || !matches!(
                     def.properties.get("has_pk").map(String::as_str),
                     None | Some("true" | "false" | "t" | "f")
@@ -62,7 +62,7 @@ impl Archive {
         let mut keys = BTreeSet::new();
         let projected = self.relations.indexes(rows, |native, filter, names| {
             let def = &native.catalog;
-            if def.object_type != "docdb-index"
+            if def.object_type != OriginalRelation::Index.object_type()
                 || !matches!(def.properties.get("primary").map(String::as_str), Some("true" | "false" | "t" | "f"))
             {
                 return None;

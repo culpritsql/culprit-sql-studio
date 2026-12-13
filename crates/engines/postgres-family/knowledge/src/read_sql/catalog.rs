@@ -178,6 +178,36 @@ pub struct CatalogRow {
     pub has_definition: bool,
 }
 
+impl CatalogRow {
+    /// Bind one selected family row to its admitted database. Retained catalogs never carry private DDL.
+    pub fn bind(
+        &self,
+        kind: DefinitionKind,
+        database_oid: &str,
+    ) -> Result<culprit_model::catalog::NativeCatalogDefinition> {
+        use culprit_model::{
+            NativeIdentity,
+            catalog::{CatalogExpression, NativeCatalogDefinition},
+            plan::{DefinitionPayload, PayloadUnavailable},
+        };
+        if self.definition.is_some() {
+            return Err(invalid());
+        }
+        let definition = self.has_definition.then_some(CatalogExpression {
+            native_sha256: None,
+            payload: DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected },
+        });
+        let value = NativeCatalogDefinition {
+            identity: NativeIdentity::new(&self.native_id).qualified("database_oid", database_oid),
+            object_type: kind.object_type().into(),
+            properties: self.properties.clone(),
+            definition,
+            predicate: None,
+        };
+        value.is_valid().then_some(value).ok_or_else(invalid)
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize, ts_rs::TS, culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
 pub struct SequenceRow {
@@ -664,5 +694,33 @@ mod retained_index_tests {
             Some((vec!["tenant_id DESC".into(), "(expr:recorded:1)".into()], vec!["amount".into()])),
         );
         assert!(resolve_index_columns("42", "tenant_idx", &[3], 1, &[], None, &columns).is_none());
+    }
+}
+
+#[cfg(test)]
+mod family_catalog_tests {
+    use culprit_model::{
+        NativeIdentity,
+        plan::{DefinitionPayload, PayloadUnavailable},
+    };
+
+    use super::{CatalogRow, DefinitionKind};
+
+    #[test]
+    fn catalog_binding_records_withholding_without_fabricating_a_digest() {
+        let row = CatalogRow {
+            native_id: "42:1".into(),
+            properties: [("column_name".into(), "status".into())].into(),
+            definition: None,
+            has_definition: true,
+        };
+        let bound = row.bind(DefinitionKind::Columns, "12").unwrap();
+        assert_eq!(bound.identity, NativeIdentity::new("42:1").qualified("database_oid", "12"));
+        assert_eq!(bound.object_type, "column");
+        let expression = bound.definition.unwrap();
+        assert!(expression.native_sha256.is_none());
+        assert_eq!(expression.payload, DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected });
+        let private = CatalogRow { definition: Some("'private'".into()), ..row };
+        assert!(private.bind(DefinitionKind::Columns, "12").is_err());
     }
 }
