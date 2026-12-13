@@ -4,9 +4,44 @@ use super::{
     DiagnosticCaptureRef, DiagnosticCheckpoint, DiagnosticFocusUpdate, DiagnosticInvestigationIntent, DiagnosticReport,
     DiagnosticRevision, FocusSourceState, ReferencedObservation, Result, TelemetryRecord, invalid,
 };
-use crate::telemetry::{ExecutionGrantObservation, MAX_DIAGNOSTIC_INPUTS};
+use crate::telemetry::{ActivityRequestMemoryFocusResult, ExecutionGrantObservation, MAX_DIAGNOSTIC_INPUTS};
+use culprit_mssql::request_work::memory::{MAX_REQUEST_MEMORY_OBSERVATIONS, receipts::GrantReceipts};
+use culprit_protocol::DiagnosticEvidenceRef;
 
 pub type DiagnosticMemoryRow<'a> = ReferencedObservation<'a, ExecutionGrantObservation>;
+
+impl CollectionDescription {
+    /// Live analysis and replay authenticate the same bounded grant point before assigning roles.
+    pub(in crate::telemetry) fn request_memory_input<'r>(
+        &self,
+        rows: impl IntoIterator<Item = (&'r DiagnosticEvidenceRef, &'r ExecutionGrantObservation)>,
+    ) -> Result<(&ActivityRequestMemoryFocusResult, Option<GrantReceipts<'r>>)> {
+        let Some((snapshot, result)) = self.observation.focused_request_memory_result() else {
+            return Err(culprit_model::locate_error!(invalid()));
+        };
+        let count = snapshot.records as usize;
+        if count > MAX_REQUEST_MEMORY_OBSERVATIONS || !self.observation.covers_request() {
+            return Err(culprit_model::locate_error!(invalid()));
+        }
+        let rows = rows.into_iter().take(count + 1).collect::<Vec<_>>();
+        if rows.len() != count {
+            return Err(culprit_model::locate_error!(invalid()));
+        }
+        let point = result.point().ok_or_else(|| culprit_model::locate_error!(invalid()))?;
+        let receipts = point.receipts(&rows)?;
+        for (reference, row) in rows {
+            reference.validate_canonical_record(
+                self,
+                &TelemetryRecord::Operational(crate::Observation::engine_sample(
+                    row.source.clone(),
+                    row.key()?,
+                    crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::ExecutionGrant(Box::new(row.clone()))),
+                )),
+            )?;
+        }
+        Ok((result, receipts))
+    }
+}
 
 pub fn analyze_diagnostic_memory(
     source: &CollectionDescription,
@@ -16,36 +51,18 @@ pub fn analyze_diagnostic_memory(
     analyzed_at: &str,
     intent: Option<&DiagnosticInvestigationIntent>,
 ) -> Result<DiagnosticFocusUpdate> {
-    let Some((snapshot, result)) = source.observation.focused_request_memory_result() else {
-        return Err(culprit_model::locate_error!(invalid()));
-    };
-    if !source.observation.covers_request()
-        || !input.is_valid()
+    if !input.is_valid()
         || !previous.is_valid()
         || previous.controller_version != DIAGNOSTIC_CONTROLLER_VERSION
         || source.target.telemetry_id()? != previous.target.telemetry_id()?
         || input.source_scope_id != source.captured_range()?.scope_id
-        || rows.len() != snapshot.records as usize
-        || !result.matches_observations(rows.iter().map(|row| row.observation))
+        || rows.len() > MAX_REQUEST_MEMORY_OBSERVATIONS
+        || rows.iter().any(|row| !row.reference.belongs_to(input))
         || intent.is_some_and(|intent| !intent.matches_result_source(source))
     {
         return Err(culprit_model::locate_error!(invalid()));
     }
-    for row in rows {
-        if row.reference.capture_ref() != *input || !result.accepts_observation(row.observation) {
-            return Err(culprit_model::locate_error!(invalid()));
-        }
-        row.reference.validate_canonical_record(
-            source,
-            &TelemetryRecord::Operational(crate::Observation::engine_sample(
-                row.observation.source.clone(),
-                row.observation.key()?,
-                crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::ExecutionGrant(Box::new(
-                    row.observation.clone(),
-                ))),
-            )),
-        )?;
-    }
+    let (result, receipts) = source.request_memory_input(rows.iter().map(|row| (row.reference, row.observation)))?;
     let mut revisions = Vec::new();
     let mut episodes = Vec::new();
     for before in &previous.episodes {
@@ -54,24 +71,22 @@ pub fn analyze_diagnostic_memory(
             && before.matches_request_memory_focus(&result.focus)
             && intent.is_none_or(|intent| intent.matches_episode(before))
         {
-            if let Some(row) = rows.iter().find(|row| result.is_subject(row.observation)) {
-                let report = DiagnosticReport::RequestMemory {
-                    observation: row.reference.clone(),
-                    peers: rows
-                        .iter()
-                        .filter(|row| result.is_peer(row.observation))
-                        .map(|row| row.reference.clone())
-                        .collect(),
-                };
+            if let Some(receipts) = &receipts {
                 let mut inputs = std::collections::BTreeSet::new();
-                for reference in report.references().chain([&result.focus.parent, &next.latest]) {
+                for reference in receipts.references().chain([&result.focus.parent, &next.latest]) {
                     inputs.insert(reference.key()?);
+                    if inputs.len() > MAX_DIAGNOSTIC_INPUTS {
+                        break;
+                    }
                 }
                 if inputs.len() > MAX_DIAGNOSTIC_INPUTS {
                     next.analysis = DiagnosticAnalysisStatus::Unresolved;
                     next.issue = Some(DiagnosticAnalysisIssue::BudgetExhausted);
                 } else {
-                    next.report = Some(report);
+                    next.report = Some(DiagnosticReport::RequestMemory {
+                        observation: receipts.subject().clone(),
+                        peers: receipts.peers().cloned().collect(),
+                    });
                     next.analysis = DiagnosticAnalysisStatus::Analyzed;
                     next.issue = None;
                 }

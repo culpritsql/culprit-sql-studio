@@ -1,0 +1,83 @@
+//! A focused grant read binds one subject and each resource peer to its own native receipt.
+use super::{ExecutionGrantObservation, MAX_REQUEST_MEMORY_OBSERVATIONS, focus::GrantPoint};
+use crate::request_work::participant::RequestObservation;
+use culprit_model::Result;
+use culprit_protocol::{CollectionStop, DiagnosticEvidenceRef, NativeRecordIdentity};
+use std::collections::BTreeSet;
+
+pub struct GrantReceipts<'a> {
+    subject: &'a DiagnosticEvidenceRef,
+    peers: Vec<&'a DiagnosticEvidenceRef>,
+}
+
+impl<'a> GrantReceipts<'a> {
+    pub fn subject(&self) -> &'a DiagnosticEvidenceRef {
+        self.subject
+    }
+
+    pub fn peers(&self) -> impl ExactSizeIterator<Item = &'a DiagnosticEvidenceRef> + '_ {
+        self.peers.iter().copied()
+    }
+
+    pub fn references(&self) -> impl Iterator<Item = &'a DiagnosticEvidenceRef> + '_ {
+        std::iter::once(self.subject).chain(self.peers())
+    }
+
+    /// A replay may supply rows in a different order. Receipt positions and roles do not change.
+    pub fn matches(&self, subject: &DiagnosticEvidenceRef, peers: &[DiagnosticEvidenceRef]) -> bool {
+        self.subject == subject && self.peers.len() == peers.len() && self.peers.iter().all(|peer| peers.contains(peer))
+    }
+
+    pub fn valid_report(subject: &DiagnosticEvidenceRef, peers: &[DiagnosticEvidenceRef]) -> bool {
+        valid_roster(subject, peers.iter())
+    }
+}
+
+fn valid_roster<'a>(
+    subject: &'a DiagnosticEvidenceRef,
+    peers: impl ExactSizeIterator<Item = &'a DiagnosticEvidenceRef> + Clone,
+) -> bool {
+    let NativeRecordIdentity::Operational { source: owner, .. } = &subject.native_key else { return false };
+    let count = peers.len() + 1;
+    let mut keys = BTreeSet::new();
+    let mut receipts = std::iter::once(subject).chain(peers);
+    count <= MAX_REQUEST_MEMORY_OBSERVATIONS
+        && DiagnosticEvidenceRef::are_distinct(receipts.clone())
+        && receipts.all(|receipt| {
+            receipt.capture == subject.capture
+                && (receipt.row_ordinal as usize) < count
+                && matches!(&receipt.native_key, NativeRecordIdentity::Operational { source, key }
+                    if source == owner && keys.insert(key))
+        })
+}
+
+impl GrantPoint<'_> {
+    /// The caller checks the full serialized payload against the manifest. Here every
+    /// receipt must also identify its exact native grant within the complete roster.
+    pub fn receipts<'r, Request: RequestObservation + 'r>(
+        &self,
+        rows: &[(&'r DiagnosticEvidenceRef, &'r ExecutionGrantObservation<Request>)],
+    ) -> Result<Option<GrantReceipts<'r>>> {
+        let Some(index) = self.subject_index(rows.iter().map(|(_, row)| *row))? else {
+            return Ok(None);
+        };
+        let invalid = || culprit_model::locate_error!(CollectionStop::InvalidPage.error());
+        let subject = rows[index].0;
+        let mut peers = Vec::with_capacity(rows.len() - 1);
+        for (position, &(receipt, row)) in rows.iter().enumerate() {
+            let NativeRecordIdentity::Operational { source, key } = &receipt.native_key else {
+                return Err(invalid());
+            };
+            if *source != row.source || *key != row.key()? {
+                return Err(invalid());
+            }
+            if position != index {
+                peers.push(receipt);
+            }
+        }
+        if !valid_roster(subject, peers.iter().copied()) {
+            return Err(invalid());
+        }
+        Ok(Some(GrantReceipts { subject, peers }))
+    }
+}
