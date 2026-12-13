@@ -7,7 +7,7 @@ import { ENGINES } from "../src/lib/engines";
 import { remember } from "../src/lib/prefs";
 import { loadConnections, openConnection } from "../src/lib/store";
 import { installSeventhProfile, seventh, unknownEngine } from "../src/test/seventh-engine";
-import { engineBadgeLogo } from "../src/views/engine-registry";
+import { engineBadgeLogo } from "../src/lib/product-ui";
 
 export function showBadges() {
   installSeventhProfile();

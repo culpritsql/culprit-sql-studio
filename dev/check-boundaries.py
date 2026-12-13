@@ -1547,6 +1547,74 @@ def declared_frozen_frame(syntax, provider, reader, declaration):
     return None
 
 
+def held_request(reader):
+    """The selected request and acquired session must enter the same returned reader."""
+    opening = rust_function_body(reader, "open")
+    acquired = re.search(
+        r"\blet (\w+)\s*=\s*super::held::open\(\s*pool,[^;]+\)\?\s*;\s*"
+        r"Ok\(Box::new\(super::held::Reader::new\(\1,\s*(\w+)\)\)\)\s*$",
+        opening,
+    )
+    if not acquired:
+        return None
+    request = acquired[2]
+    constructed = re.search(rf"\blet {request}\s*=\s*(\w+)\s*\{{", opening[:acquired.start()])
+    if constructed:
+        return constructed[1]
+    direct = re.search(rf"\bfn open\([^;{{}}]*?\b{request}:\s*(\w+)\s*[,)]", reader)
+    return direct[1] if direct else None
+
+
+def held_capture_module(syntax, provider):
+    """Prove frame transport through the driver and its imported Knowledge session."""
+    driver = syntax(provider / "telemetry/held.rs")
+    reader = re.search(r"\bNativeFrozenCapture for Reader<R, D>\s*\{\s*type Frame = D::Frame;", driver)
+    if not reader or not re.fullmatch(r"\s*Self\(HeldCapture::new\(reader,\s*request\)\)\s*",
+                                     rust_function_body(driver, "new")):
+        return None
+    if not re.fullmatch(r"\s*self\.0\.observe\(\)\.await\s*", rust_function_body(driver[reader.end():], "observe")):
+        return None
+    engine = provider.parents[1]
+    for alias, parts in module_imports(driver):
+        if alias != "HeldCapture" or parts[0] != f"culprit_{engine.name}_knowledge":
+            continue
+        path = engine.joinpath("knowledge/src", *parts[1:-1])
+        module = syntax(path.with_suffix(".rs"))
+        implementation = re.search(r"\bimpl[^;{}]* HeldCapture<S, D>\s*\{", module)
+        if not implementation:
+            continue
+        capture = module[implementation.end():]
+        binding = r"Self\s*\{\s*reader,\s*request,\s*original:\s*None\s*\}"
+        observation = (r"let \((\w+),\s*\w+\)\s*=\s*self\.request\.observe\(&mut self\.reader\)\.await\?;"
+                       r"[^{}]*\bOk\(\1\)\s*$")
+        if (re.search(binding, rust_function_body(capture, "new"))
+                and re.search(observation, rust_function_body(capture, "observe"))):
+            return path, module
+    return None
+
+
+def held_declaration_frame(syntax, provider, reader, request):
+    binding = held_capture_module(syntax, provider)
+    if not binding:
+        return None
+    path, module = binding
+    for name in re.findall(r"\bmod (\w+);", module):
+        source = syntax(path / f"{name}.rs")
+        declaration = re.search(rf"\bimpl HeldRequest for {request}\s*\{{\s*type Frame\s*=\s*(\w+);", source)
+        if not declaration:
+            continue
+        frame = declaration[1]
+        if not re.search(rf"\bNativeFrozenCapture<Frame\s*=\s*{frame}\b", reader):
+            continue
+        end = after_balanced(source, source.index("{", declaration.start()) + 1, BRACES, "{")
+        body = rust_function_body(source[declaration.end():end], "observe")
+        observed = r"reader\.read_\w+\(\s*self\b[^;]*?\.await\?"
+        if (re.fullmatch(rf"\s*Ok\(\({observed},\s*\(\)\)\)\s*", body)
+                or re.search(rf"\blet (\w+)\s*=\s*Box::pin\({observed};[^;]*;\s*Ok\(\(\1,\s*\w+\)\)\s*$", body)):
+            return frame
+    return None
+
+
 def native_frozen_frame(syntax, provider, opening):
     constructor = rust_function_body(syntax(provider / "lib.rs"), opening)
     native = re.search(r"\b(\w+)::(open(?:_\w+)?)\(\s*self\.pool\.clone\(\)", constructor)
@@ -1562,6 +1630,8 @@ def native_frozen_frame(syntax, provider, opening):
         reader = syntax(provider / f"{module}.rs")
     else:
         return None
+    if request := held_request(reader):
+        return held_declaration_frame(syntax, provider, reader, request)
     if declaration := bound_frozen_declaration(reader):
         return declared_frozen_frame(syntax, provider, reader, declaration)
     implementation = re.search(r"\bNativeFrozenCapture for (\w+)[^{;]*\{\s*type Frame\s*=\s*(\w+)", reader)

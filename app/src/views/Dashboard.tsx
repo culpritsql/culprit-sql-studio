@@ -23,7 +23,7 @@ import { useResource } from "../lib/use-resource";
 import { figures } from "../lib/rates";
 import { changeRequest, setState, useStore } from "../lib/store";
 import { waitColor } from "../lib/waits";
-import { hasNativeTerminationHistory } from "./engine-registry";
+import { hasNativeTerminationHistory } from "./health-evidence";
 import { NowTile, useLiveNow } from "./dashboard/NowTile";
 import {
   DeadlocksTile,

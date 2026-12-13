@@ -4,7 +4,7 @@ import type { Engine } from "../gen/Engine";
 import type { EngineFacts } from "../gen/EngineFacts";
 import engines from "../gen/engines.json";
 import * as languages from "@codemirror/lang-sql";
-import { productUi } from "../views/engine-registry";
+import { productUi } from "./product-ui";
 import { planEngineName } from "@culpritsql/plan-viewer";
 import { databaseProduct, engineLabel, serverName } from "./engines";
 

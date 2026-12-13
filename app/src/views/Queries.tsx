@@ -9,7 +9,7 @@ import { QueryTrend, Sparkline } from "../components/Trends";
 import { RuntimeSpread } from "../components/RuntimeSpread";
 import { PlanForcingStatus } from "../components/PlanForcingStatus";
 import { QueryCostsPanel } from "../components/QueryCostsPanel";
-import { NativeQueryWork } from "./engine-registry";
+import { NativeQueryWork } from "./engine-panels";
 import { RESOURCE_MEASURES, formatResource, hasExecutionWindow, hasStorageEntries, isResourceMeasure, readsPerRun, resourceLabel, resourceValue, type ResourceMeasure } from "./query-measurements";
 import type { Plan } from "../gen/Plan";
 import type { Report } from "../gen/Report";

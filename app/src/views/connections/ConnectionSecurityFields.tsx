@@ -8,7 +8,7 @@ import { connectFacts, connectionSecurityFacts, engineLabel } from "../../lib/en
 import { certificateControls } from "../../lib/connection-security";
 import { key, t } from "../../lib/i18n";
 import { LatestRequest } from "../../lib/requests";
-import { productUi } from "../engine-registry";
+import { productUi } from "../../lib/product-ui";
 import "./connection-settings.css";
 
 const SOURCE_KEYS = {

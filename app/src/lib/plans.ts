@@ -3,6 +3,8 @@ import type { Plan } from "../gen/Plan";
 import type { QueryStat } from "../gen/QueryStat";
 import type { DatabaseProduct } from "../gen/DatabaseProduct";
 import { api, errorMessage, type ApiError } from "./api";
+import { admittedAdapters } from "./engine-adapters";
+import * as clipboardHints from "./providers/plan-paste";
 import { engineFacts, ENGINES, PRODUCTS } from "./engines";
 import { t } from "./i18n";
 import { planForFile } from "./plan-file";
@@ -177,8 +179,17 @@ function editable(target: EventTarget | null): boolean {
   return target.isContentEditable || target.closest("input, textarea, [contenteditable], .cm-editor") !== null;
 }
 
+/** Clipboard hints decide when to offer a paste. Only the admitted parser accepts a plan. */
+export function looksLikePlan(text: string): boolean {
+  const trimmed = text.trimStart();
+  for (const matches of admittedAdapters(clipboardHints)) {
+    if (matches(trimmed)) return true;
+  }
+  return false;
+}
+
 /** ⌘V anywhere outside a text field: a plan opens in the Plans view. In the Plans view any paste is tried. */
-export function installPlanPaste(currentView: () => string, looksLikePlan: (text: string) => boolean): () => void {
+export function installPlanPaste(currentView: () => string): () => void {
   const onPaste = (e: ClipboardEvent) => {
     if (editable(e.target)) return;
     const text = e.clipboardData?.getData("text/plain") ?? "";

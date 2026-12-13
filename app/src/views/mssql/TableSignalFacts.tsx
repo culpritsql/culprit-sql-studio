@@ -2,7 +2,7 @@ import { TableFact } from "../../components/EvidenceLayout";
 import { count, duration } from "../../lib/format";
 import { tableSignalWarning } from "../../lib/health";
 import { t } from "../../lib/i18n";
-import type { TableSignalProps } from "../engine-registry";
+import type { TableSignalProps } from "../../components/BeyondTime";
 
 export function TableSignalFacts({ report, table }: TableSignalProps) {
   const contended = report.snapshot.indexes.flatMap((index) =>

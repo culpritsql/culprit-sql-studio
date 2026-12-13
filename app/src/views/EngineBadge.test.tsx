@@ -10,7 +10,7 @@ import sqliteLogo from "../../../assets/providers/sqlite.svg";
 import clickhouseLogo from "../../../assets/providers/clickhouse.svg";
 import { seventh, withSeventhProfile } from "../test/seventh-engine";
 import { EngineBadge as Badge, EngineBadgeLogo } from "../components/EngineBadge";
-import { engineBadgeLogo } from "./engine-registry";
+import { engineBadgeLogo } from "../lib/product-ui";
 import type { ComponentProps } from "react";
 
 function EngineBadge(props: ComponentProps<typeof Badge>) {

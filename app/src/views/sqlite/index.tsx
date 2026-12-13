@@ -1,19 +1,9 @@
 import type { Report } from "../../gen/Report";
-import type { Snapshot } from "../../gen/Snapshot";
-import type { SqliteFileHealth } from "../../gen/SqliteFileHealth";
 import { bytes } from "../../lib/format";
 import { t } from "../../lib/i18n";
 import { slot, withElements } from "../../lib/message-parts";
-import type { NativeEngineViews } from "../engine-registry";
-
-export function sqliteFileHealth(snapshot: Pick<Snapshot, "observations">): SqliteFileHealth | null {
-  for (const obs of snapshot.observations ?? []) {
-    if (obs.body.kind === "engine" && obs.body.data.engine === "sqlite" && obs.body.data.fact.kind === "file-health") {
-      return obs.body.data.fact.data;
-    }
-  }
-  return null;
-}
+import type { EnginePanels } from "../engine-panels";
+import { sqliteFileHealth } from "./health";
 
 function SqliteOperationalHealthCards({ report }: { report: Report }) {
   const sqlite = sqliteFileHealth(report.snapshot);
@@ -25,9 +15,6 @@ function SqliteOperationalHealthCards({ report }: { report: Report }) {
   </div>;
 }
 
-export const sqliteViews: NativeEngineViews = {
-  defaultSchema: "main",
-  matchesPlanPaste: (text) => /^QUERY PLAN\s*\n[|`]--/.test(text),
-  hasOperationalHealth: (report: Report) => Boolean(sqliteFileHealth(report.snapshot)),
+export const panels = Object.freeze<EnginePanels>({
   OperationalHealthCards: SqliteOperationalHealthCards,
-};
+});

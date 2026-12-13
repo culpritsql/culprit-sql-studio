@@ -1,0 +1,114 @@
+import type { TableSignalProps, FindingEvidenceProps } from "../components/BeyondTime";
+import type { ComponentType } from "react";
+import type { ArchiveLookupProps } from "../components/ProviderEvidencePanels";
+import type { DatabaseIdentity } from "../gen/DatabaseIdentity";
+import type { DeadlockReport } from "../gen/DeadlockReport";
+import type { Engine } from "../gen/Engine";
+import type { IndexStat } from "../gen/IndexStat";
+import type { QueryStat } from "../gen/QueryStat";
+import type { Report } from "../gen/Report";
+import type { Snapshot } from "../gen/Snapshot";
+import type { SourceState } from "../gen/SourceState";
+import type { StatementGrantReference } from "../gen/StatementGrantReference";
+import type { TableStat } from "../gen/TableStat";
+import type { WindowTelemetry } from "../gen/WindowTelemetry";
+import { admitEngine, ENGINES } from "../lib/engines";
+import type { EngineAdapters } from "../lib/engine-adapters";
+import * as registry from "./engine-registry";
+
+export type StatementGrantProps = { snapshot: Snapshot; reference: StatementGrantReference };
+
+export type EnginePanels = {
+  OperationalHealthLeadCards?: ComponentType<{ report: Report }>;
+  OperationalHealthCards?: ComponentType<{ report: Report }>;
+  OperationalHealthDetails?: ComponentType<{ report: Report }>;
+  HealthLeadPanel?: ComponentType<{ snapshot: Snapshot }>;
+  HealthPanels?: ComponentType<{ report: Report }>;
+  CountedDeadlockDetails?: ComponentType<{ report: DeadlockReport }>;
+  ArchivePanel?: ComponentType<{ telemetry: WindowTelemetry }>;
+  ArchiveLookupPanel?: ComponentType<ArchiveLookupProps>;
+  QueryWork?: ComponentType<{ query: QueryStat; target: DatabaseIdentity | null }>;
+  StatementGrantPanel?: ComponentType<StatementGrantProps>;
+  FindingEvidence?: ComponentType<FindingEvidenceProps>;
+  SchemaTableFacts?: ComponentType<TableSignalProps>;
+  SchemaColumnStatistics?: ComponentType<TableSignalProps>;
+  SchemaTableHeaderPanels?: ComponentType<{ report: Report; table: TableStat; sourceState: SourceState | null }>;
+  SchemaIndexKeyDetail?: ComponentType<{ index: IndexStat }>;
+  SchemaIndexRows?: ComponentType<{ report: Report; index: IndexStat; sourceState: SourceState | null }>;
+};
+
+const panels: EngineAdapters<Readonly<EnginePanels>> = registry;
+const EMPTY_PANELS: Readonly<EnginePanels> = Object.freeze({});
+
+/** A complete generated profile may have no desktop panels. */
+export function enginePanels(engine: Engine): Readonly<EnginePanels> | undefined {
+  if (!admitEngine(engine)) return undefined;
+  return Object.hasOwn(panels, engine) ? panels[engine] : EMPTY_PANELS;
+}
+
+export function healthLeadPanelFor(engine?: Engine): ComponentType<{ snapshot: Snapshot }> | undefined {
+  return engine ? enginePanels(engine)?.HealthLeadPanel : undefined;
+}
+
+function collectPanels<Props>(select: (panels: EnginePanels) => ComponentType<Props> | undefined) {
+  const found: [Engine, ComponentType<Props>][] = [];
+  for (const engine of ENGINES) {
+    const panels = enginePanels(engine);
+    const panel = panels && select(panels);
+    if (panel) found.push([engine, panel]);
+  }
+  return found;
+}
+
+export function archivePanels() {
+  return collectPanels((panels) => panels.ArchivePanel);
+}
+
+export function archiveLookupPanels() {
+  return collectPanels((panels) => panels.ArchiveLookupPanel);
+}
+
+export function NativeQueryWork({ query, target }: { query: QueryStat; target: DatabaseIdentity | null }) {
+  return <>{ENGINES.map((engine) => {
+    const Panel = enginePanels(engine)?.QueryWork;
+    return Panel ? <Panel key={engine} query={query} target={target} /> : null;
+  })}</>;
+}
+
+function reportPanels(report: Report, slot: "OperationalHealthLeadCards" | "OperationalHealthCards" | "OperationalHealthDetails" | "HealthPanels") {
+  return <>{ENGINES.map((engine) => {
+    const Panel = enginePanels(engine)?.[slot];
+    return Panel ? <Panel key={engine} report={report} /> : null;
+  })}</>;
+}
+
+export function NativeOperationalHealthLeadCards({ report }: { report: Report }) {
+  return reportPanels(report, "OperationalHealthLeadCards");
+}
+
+export function NativeOperationalHealthCards({ report }: { report: Report }) {
+  return reportPanels(report, "OperationalHealthCards");
+}
+
+export function NativeOperationalHealthDetails({ report }: { report: Report }) {
+  return reportPanels(report, "OperationalHealthDetails");
+}
+
+export function NativeHealthPanels({ report }: { report: Report }) {
+  return reportPanels(report, "HealthPanels");
+}
+
+export function NativeSchemaTableHeaderPanels({ report, table, sourceState }: { report: Report; table: TableStat; sourceState: SourceState | null }) {
+  const Panels = enginePanels(report.snapshot.server.engine)?.SchemaTableHeaderPanels;
+  return Panels ? <Panels report={report} table={table} sourceState={sourceState} /> : null;
+}
+
+export function NativeSchemaIndexRows({ report, index, sourceState }: { report: Report; index: IndexStat; sourceState: SourceState | null }) {
+  const Rows = enginePanels(report.snapshot.server.engine)?.SchemaIndexRows;
+  return Rows ? <Rows report={report} index={index} sourceState={sourceState} /> : null;
+}
+
+export function CachedGrantStatement(props: StatementGrantProps) {
+  const Panel = enginePanels(props.snapshot.server.engine)?.StatementGrantPanel;
+  return Panel ? <Panel {...props} /> : null;
+}

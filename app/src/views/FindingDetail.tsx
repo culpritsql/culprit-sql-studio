@@ -2,7 +2,7 @@ import { actionLabel, isActionable } from "../lib/findings";
 import { ArrowUpRight, Bot, Check, Copy, EyeOff, Flame, History, SquarePen } from "lucide-react";
 import { useLayoutEffect, useRef, useState } from "react";
 import { SignalEvidence } from "./report-evidence";
-import { CachedGrantStatement } from "./engine-registry";
+import { CachedGrantStatement } from "./engine-panels";
 import { FindingShareMenu, VerifyButton, VerifyResult, useVerify } from "../components/FindingShare";
 import {
   estRows,

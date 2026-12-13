@@ -79,7 +79,15 @@ function ownerBarrel(file: string, program: ReturnType<typeof parseSync>["progra
   return !!owners && program.body.every((statement) => {
     if (statement.type !== "ExportNamedDeclaration" && statement.type !== "ExportAllDeclaration") return false;
     const path = statement.source?.value.match(/^\.\/([a-z0-9-]+)\/[a-zA-Z0-9-]+(?:\.js)?$/);
-    return !!path?.[1] && owners.has(path[1]);
+    const owner = path?.[1];
+    if (!owner || !owners.has(owner)) return false;
+    if (file !== "app/src/views/engine-registry.ts") return true;
+    // The panel registry exposes just one named component set under its actual engine id.
+    if (statement.type !== "ExportNamedDeclaration" || statement.source?.value !== `./${owner}/index`) return false;
+    const [panels] = statement.specifiers;
+    return statement.specifiers.length === 1 && panels?.type === "ExportSpecifier"
+      && panels.local.type === "Identifier" && panels.local.name === "panels"
+      && panels.exported.type === "Identifier" && panels.exported.name === owner;
   });
 }
 
@@ -87,7 +95,7 @@ function ownerBarrel(file: string, program: ReturnType<typeof parseSync>["progra
 export function isGenericSource(file: string): boolean {
   if (!/\.[cm]?tsx?$/.test(file)
     || /(?:^|\/)(?:gen|generated|dist|node_modules|tests?|__tests__|e2e|fixtures?|__fixtures__|demos?)(?:\/|$)|[._](?:test|spec|fixtures?)\.[cm]?tsx?$/.test(file)) return false;
-  if (file === "app/src/views/engine-registry.tsx" || /^app\/src\/lib\/demo-(?:api|cloud)\.ts$/.test(file)) return false;
+  if (/^app\/src\/lib\/demo-(?:api|cloud)\.ts$/.test(file)) return false;
   return !belongsToOwner(file);
 }
 

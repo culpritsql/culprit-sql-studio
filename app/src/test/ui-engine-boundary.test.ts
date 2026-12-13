@@ -47,11 +47,27 @@ test("removing a site requires lowering its reviewed count", () => {
   ]);
 });
 
-test("comments, fixtures, and the composition root do not add reviewed sites", () => {
+test("comments and fixtures do not add reviewed sites", () => {
   const code = 'const logo = { mssql: asset };';
   expect(countSites("app/src/components/Generic.tsx", `// ${code}\n/* ${code} */`)).toEqual({});
-  expect(countSites("app/src/views/engine-registry.tsx", code)).toEqual({});
   expect(countSites("app/src/components/Generic.test.tsx", code)).toEqual({});
+});
+
+test("the registry can only re-export panels for the declared owner", () => {
+  const registry = "app/src/views/engine-registry.ts";
+  const registration = 'export { panels as mssql } from "./mssql/index";';
+  expect(countSites(registry, registration)).toEqual({});
+  for (const change of [
+    'export { health as mssql } from "./mssql/index";',
+    'export { panels as postgres } from "./mssql/index";',
+    'export { panels as mssql } from "./mssql/health";',
+    'export * from "./mssql/index";',
+    'export { panels as mssql, health } from "./mssql/index";',
+    registration + '\nconst logo = { mssql: asset };',
+  ]) expect(countSites(registry, change), change).not.toEqual({});
+  for (const file of [registry, "app/src/views/engine-registry.tsx", "app/src/views/engine-panels.tsx"]) {
+    expect(countSites(file, 'const logo = { mssql: asset };')).toEqual({ b: 1 });
+  }
 });
 
 test("owner-specific report imports count even when their names contain no engine id", () => {
@@ -69,7 +85,7 @@ test("owner-specific report imports count even when their names contain no engin
 test("shared components cannot import or re-export view composition", () => {
   const component = "app/src/components/Generic.tsx";
   for (const source of [
-    'import { engineViews } from "../views/engine-registry";',
+    'import { enginePanels } from "../views/engine-panels";',
     'export { Queries } from "../views/Queries";',
     'const load = () => import("../views/ReportHealth");',
   ]) {
