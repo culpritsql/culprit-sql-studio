@@ -47,6 +47,27 @@ pub enum DatasetFields<D> {
 }
 
 impl<D> DatasetFields<D> {
+    /// Structural observations that can support an independent catalog analysis.
+    pub fn supports_standalone_catalog(&self) -> bool {
+        matches!(
+            self,
+            Self::Tables
+                | Self::Indexes
+                | Self::Columns
+                | Self::Statistics
+                | Self::ForeignKeys
+                | Self::CheckConstraints
+                | Self::Triggers
+                | Self::Partitions
+                | Self::Sequences
+        )
+    }
+
+    /// Settings have their own evaluator and object definitions can contribute context.
+    pub fn is_catalog(&self) -> bool {
+        self.supports_standalone_catalog() || matches!(self, Self::Settings | Self::Objects)
+    }
+
     /// Narrow the installed native roster to one owner without using a wire name.
     /// A shared dataset is unchanged. An unrelated native owner has no projection.
     pub fn try_map_native<N>(self, project: impl FnOnce(D) -> Option<N>) -> Option<DatasetFields<N>> {

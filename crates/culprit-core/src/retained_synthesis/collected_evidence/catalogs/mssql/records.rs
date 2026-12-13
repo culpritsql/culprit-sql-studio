@@ -1,6 +1,5 @@
-use super::super::{
-    CatalogContext, ObjectDefinitionFact, ObjectDefinitionRecord, SnapshotDataset, TelemetryRecord, relational,
-};
+use super::super::{CatalogContext, ObjectDefinitionFact, ObjectDefinitionRecord, SnapshotDataset, TelemetryRecord};
+use super::relational;
 use culprit_mssql::synthesis::catalog_projection::{project_column_info, project_index_presentation};
 use culprit_mssql_portable::reports::catalog::MssqlIndexParentKind;
 impl CatalogContext {

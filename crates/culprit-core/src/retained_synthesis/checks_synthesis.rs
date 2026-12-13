@@ -18,7 +18,9 @@ use culprit_model::{Result, Roster, error_detail::DeliveryProblem};
 use culprit_protocol::derived_diagnosis::{DerivedChangeEvaluation, DerivedDiagnosisDescription};
 use culprit_protocol::reports::incident_history_report::IncidentHistoryEvidence;
 
-use culprit_evidence::original_projection::{OriginalProjection, SelectedOriginals, settings::ComparisonPlan};
+use culprit_evidence::original_projection::{
+    OriginalProjection, SelectedOriginals, catalog::CatalogSource, settings::ComparisonPlan,
+};
 use std::sync::Arc;
 mod catalog_findings;
 mod causal_actors;
@@ -33,11 +35,7 @@ mod replication_trends;
 mod settings;
 mod statement_counters;
 use crate::retained_synthesis::{
-    collected_evidence::{
-        RetainedCatalogAnalysis,
-        catalogs::{CatalogContext, selection::catalog_snapshot},
-        native_operations::NativeMeaning,
-    },
+    collected_evidence::{RetainedCatalogAnalysis, catalogs::CatalogContext, native_operations::NativeMeaning},
     report_parts::ReportPartsBuilder,
 };
 type IncidentReferences<'a> = culprit_evidence::original_projection::references::ReferenceIndex<'a, TelemetryRecord>;
@@ -146,7 +144,7 @@ impl ReplaySource for CollectionDescription {
         match &self.observation {
             SourceObservation::DerivedDiagnosis(_) => None,
             SourceObservation::Diagnostics(_) => Some(ReplayOrigin::Revision),
-            _ => Some(match catalog_snapshot(self) {
+            _ => Some(match self.catalog_snapshot() {
                 Some(snapshot) => ReplayOrigin::Catalog { observed_until: &snapshot.observed_until },
                 None => ReplayOrigin::Observation,
             }),

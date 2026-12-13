@@ -27,7 +27,7 @@ pub fn supports_catalog_findings(original: &dyn OriginalProjection<NativeProject
             .source()
             .observation
             .snapshot()
-            .is_some_and(|snapshot| catalogs::selection::supports_standalone(snapshot.dataset))
+            .is_some_and(|snapshot| snapshot.dataset.supports_standalone_catalog())
 }
 
 pub fn analyze_catalog_originals_in(
@@ -40,13 +40,7 @@ pub fn analyze_catalog_originals_in(
     let source = primary.source();
     let database = source.target.database().ok_or_else(|| locate_error!(invalid()))?.clone();
     let header = source.observation.snapshot().ok_or_else(|| locate_error!(invalid()))?;
-    if !supports_catalog_findings(primary)
-        || !source.partition_is_consistent()
-        || !source.partition.is_qualified()
-        || !primary.original().is_valid()
-        || !header.is_valid()
-        || primary.records().len() > header.records as usize
-    {
+    if !header.dataset.supports_standalone_catalog() {
         return Err(locate_error!(invalid()));
     }
 
