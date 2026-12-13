@@ -116,7 +116,6 @@ mod telemetry_finding {
         out
     }
 
-    /// One line under an index in the schema view ([`Summary::index_notes`]).
     /// A snapshot together with everything derived from it. This is what a scan produces and what gets stored.
     #[derive(Serialize, TS, Clone, Debug)]
     #[ts(export)]
