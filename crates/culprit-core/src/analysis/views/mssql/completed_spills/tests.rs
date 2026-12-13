@@ -291,8 +291,7 @@ fn a_native_position_from_another_read_cannot_authorize_the_same_cache_entry() {
     );
 }
 
-#[test]
-fn native_and_captured_rows_cannot_be_pooled_to_complete_one_declared_read() {
+fn two_distinct_runtime_rows() -> Evidence {
     let mut input = Evidence::runtime(Some("64"));
     let mut next = input.records[0].clone();
     let TelemetryRecord::Operational(crate::Observation {
@@ -316,6 +315,36 @@ fn native_and_captured_rows_cannot_be_pooled_to_complete_one_declared_read() {
     header.records = 2;
     header.sources[0] = StateSourceCoverage::observed("native-cache".into(), 2, true);
     input.refresh();
+    input
+}
+
+#[test]
+fn spill_originals_cannot_reuse_position_across_distinct_native_keys() {
+    let mut input = two_distinct_runtime_rows();
+    assert!(explain(input.view(&input.rows()), None).is_ok());
+    input.references[1].row_ordinal = input.references[0].row_ordinal;
+    assert!(explain(input.view(&input.rows()), None).is_err());
+}
+
+#[test]
+fn spill_originals_cannot_use_partial_coverage_to_hide_an_incomplete_definition_body() {
+    let runtime = Evidence::runtime(Some("64"));
+    let mut missing = Evidence::definition();
+    missing.records.clear();
+    missing.references.clear();
+    missing.sources[0].state = SourceState::Partial;
+    let rows = runtime.rows();
+    assert!(explain(runtime.view(&rows), Some(missing.view(&[]))).is_err());
+    missing.complete = false;
+    let partial = explain(runtime.view(&rows), Some(missing.view(&[]))).unwrap();
+    assert_eq!(partial.definition_read_complete, Some(false));
+    assert_eq!(partial.definition_sources[0].state, SourceState::Partial);
+    assert!(partial.entries[0].statement_preview.is_none());
+}
+
+#[test]
+fn native_and_captured_rows_cannot_be_pooled_to_complete_one_declared_read() {
+    let input = two_distinct_runtime_rows();
     let read = input.runtime_read();
     let captured = input.rows();
     let rows = vec![
