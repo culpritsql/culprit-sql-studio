@@ -138,17 +138,19 @@ async fn prove(fixture: &mut ReadableSecondaryFixture) {
     let original=baseline.rows.iter().find(|row| matches!(&row.row.record,TelemetryRecord::Activity(actor) if actor.key.session == fixture.reader_identity)).unwrap();
     let TelemetryRecord::Activity(victim) = &original.row.record else { panic!() };
     assert!(victim.elapsed_ms.as_deref().unwrap().parse::<u64>().unwrap() >= 60_000);
-    let point = selected
+    let (observation, point) = selected
         .rows
         .iter()
         .find_map(|row| match &row.row.record {
-            TelemetryRecord::Operational(culprit_core::Observation {
-                body:
-                    culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
-                        culprit_core::facts::PostgresFact::ReadableSecondaryRecovery(point),
-                    )),
-                ..
-            }) => Some(point.as_ref()),
+            TelemetryRecord::Operational(
+                observation @ culprit_core::Observation {
+                    body:
+                        culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
+                            culprit_core::facts::PostgresFact::ReadableSecondaryRecovery(point),
+                        )),
+                    ..
+                },
+            ) => Some((observation, point.as_ref())),
             _ => None,
         })
         .unwrap();
@@ -170,7 +172,6 @@ async fn prove(fixture: &mut ReadableSecondaryFixture) {
     for reader in &readers {
         assert!(oracle);
         assert_eq!(reader.session, fixture.reader_identity);
-        assert_eq!(reader.role, RecoveryReaderRole::GrantedRelationHolder);
     }
     let manifest = Box::new(outbox.verify(&focused_capture.observation_id).await.unwrap());
     let intent = manifest.investigation.as_ref().unwrap().intent_for_source(&selected.source).unwrap();
@@ -232,7 +233,18 @@ async fn prove(fixture: &mut ReadableSecondaryFixture) {
     let stored = Box::pin(synthesis.drain(&mut outbox, &mut archive, &fixture.cancellation)).await.unwrap();
     let incident =
         stored.iter().find(|incident| incident.revision_reference == *history.references.last().unwrap()).unwrap();
-    verify_gold(incident, victim, &readers);
+    let culprit_core::telemetry::SourceReadAnswer::ReadableSecondaryRecovery(answer) = answer.as_ref() else {
+        panic!("the captured point must answer the recovery investigation")
+    };
+    let report = culprit_core::analysis::readable_secondary_recovery::explain(answer, Some(observation)).unwrap();
+    assert_eq!(report.readers.len(), readers.len());
+    for (published, native) in report.readers.iter().zip(&readers) {
+        assert_eq!(published.session, native.session);
+        assert_eq!(published.observed_from, native.observed_from);
+        assert_eq!(published.observed_until, native.observed_until);
+        assert_eq!(published.role, RecoveryReaderRole::GrantedRelationHolder);
+    }
+    verify_gold(incident, victim, &report.readers);
     // The source's own adjacent endpoints stay honest even when this capture happens to observe zero.
     let (Some(before), Some(_)) = (point.before.as_deref(), point.after.as_deref()) else { panic!() };
     Box::pin(fixture.await_native_conflict()).await;
