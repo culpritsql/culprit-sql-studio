@@ -21,14 +21,8 @@ pub fn plan_page_wait_writer_focus(
     frame: &ActivityFrameEvidence<'_>,
 ) -> Result<DiagnosticFocusPlan> {
     verify_page(page_source, page, reference, original)?;
-    if !supports_writer_target(page_source, page, original) {
-        return Ok(DiagnosticFocusPlan::Unavailable(DiagnosticAnalysisIssue::Unsupported));
-    }
-    if original.participant().database_writable.is_none() {
-        return Ok(DiagnosticFocusPlan::Unavailable(DiagnosticAnalysisIssue::EvidenceUnavailable));
-    }
-    if !PageWaitWriterFocus::accepts_waiter(original) {
-        return Ok(DiagnosticFocusPlan::Unavailable(DiagnosticAnalysisIssue::Unsupported));
+    if let Err(issue) = PageWaitWriterFocus::eligibility(page_source, page, original) {
+        return Ok(DiagnosticFocusPlan::Unavailable(issue));
     }
     let participant = original.participant();
     if !frame.is_qualified()
@@ -94,29 +88,6 @@ impl DiagnosticEpisode {
         }
         plan_page_wait_writer_focus(page_source, page, reference, original, frame)
     }
-}
-
-/// Whether this checked database page can support a writer question. This is eligibility only: callers still
-/// authenticate the page and original frame, validate the exact roster and obtain native-cost admission.
-pub fn supports_page_wait_writers(
-    source: &CollectionDescription,
-    page: &PageWaitObservation,
-    original: &ActivityWaitFocus,
-) -> bool {
-    PageWaitWriterFocus::accepts_waiter(original) && supports_writer_target(source, page, original)
-}
-
-/// A missing writer prerequisite cannot turn another page question into a writer question. In particular,
-/// outside-database and I/O evidence retain their independently admitted original/shared investigation path.
-fn supports_writer_target(
-    source: &CollectionDescription,
-    page: &PageWaitObservation,
-    original: &ActivityWaitFocus,
-) -> bool {
-    source.target == original.participant().target
-        && source.partition == original.participant().partition
-        && source.is_partition_qualified()
-        && page.supports_writers(&original.resource)
 }
 
 fn verify_page(

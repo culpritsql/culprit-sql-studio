@@ -9,7 +9,7 @@ use crate::telemetry::{DiagnosticActivityRow, DiagnosticEpisode, DiagnosticSigna
 use culprit_model::error::Error;
 use culprit_protocol::collector_fleet::DiagnosticAnalysisIssue;
 mod mssql;
-pub use mssql::{plan_page_task_holder_focus, plan_page_wait_writer_focus, supports_page_wait_writers};
+pub use mssql::{plan_page_task_holder_focus, plan_page_wait_writer_focus};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PageWaitFocusPlan {
