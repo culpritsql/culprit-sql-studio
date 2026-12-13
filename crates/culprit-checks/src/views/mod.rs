@@ -3,6 +3,7 @@
 pub mod advisor;
 pub mod brief;
 pub mod cleanup;
+pub mod connection_outcomes;
 pub mod dashboard;
 pub mod digest;
 pub mod drift;

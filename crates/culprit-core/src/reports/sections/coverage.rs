@@ -132,9 +132,12 @@ impl SharedDetail {
                 Ok(coverage)
             }
             Self::ConnectionOutcomes(item) => {
-                let mut coverage =
-                    DetailCoverage::titled(&item.title, crate::analysis::connection_outcomes::REPORT_TITLE, saved)?
-                        .measured(item.observed_rows);
+                let mut coverage = DetailCoverage::titled(
+                    &item.title,
+                    culprit_checks::views::connection_outcomes::REPORT_TITLE,
+                    saved,
+                )?
+                .measured(item.observed_rows);
                 coverage.outcomes(&item.sources)?;
                 Ok(coverage)
             }
