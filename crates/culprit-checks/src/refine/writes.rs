@@ -3,19 +3,17 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use culprit_check_kit::evidence::ran_once;
-use culprit_check_kit::statement_handle::first_verb;
 use culprit_check_kit::table_advice::dead_share;
-use culprit_model::catalog::TableStat;
 use culprit_model::finding::{FindingBloat, FindingCause, FindingLogWrite, FindingRole};
 use culprit_model::refinement::RefinementDecision;
 use culprit_model::workload::QueryStat;
 use culprit_model::{Metric, Profile, Severity, Unit, format, key, t, wire_name};
 
-use crate::large_rows::{StatementUse, TableContext, restate as restate_large_rows};
+use crate::large_rows::{TableContext, restate as restate_large_rows};
 
 use super::{
-    MAX_REFINE_SQL_BYTES, RefinableFinding, RefineContext, RefinePlan, RefineTable, admitted_query_plan, finding_table,
-    leaf, merge, position_on,
+    RefinableFinding, RefineContext, RefinePlan, RefineTable, admitted_query_plan, finding_table, leaf, merge,
+    position_on,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -150,10 +148,6 @@ fn decide<F: RefinableFinding, P: RefinePlan, C, V, W, Tb: RefineTable>(
     None
 }
 
-fn writes_rows(text: &str) -> bool {
-    text.len() <= MAX_REFINE_SQL_BYTES && first_verb(text).is_some_and(|(_, word)| word != "select")
-}
-
 pub fn apply<
     F: RefinableFinding,
     P: RefinePlan,
@@ -244,39 +238,7 @@ pub fn apply<
                 .iter()
                 .find(|t| t.qualified().eq_ignore_ascii_case(&f.subject.name))
                 .expect("retained table evidence");
-            let table = TableStat {
-                schema: found.schema().to_owned(),
-                name: found.name().to_owned(),
-                rows: found.rows(),
-                total_bytes: None,
-                data_bytes: None,
-                index_bytes: None,
-                has_primary_key: false,
-                is_heap: None,
-                seq_scans: None,
-                seq_rows_read: None,
-                index_scans: None,
-                inserts: None,
-                updates: None,
-                deletes: None,
-                dead_rows: found.dead_rows(),
-                modifications_since_analyze: None,
-                last_vacuum: None,
-                last_analyze: None,
-                forwarded_records: None,
-                xid_age: None,
-                forwarded_fetches: None,
-                storage: None,
-                in_row_bytes: None,
-                lob_bytes: None,
-                overflow_bytes: None,
-                partition_of: None,
-                counters_since: None,
-                kind: None,
-                definition: None,
-            };
-            let statements = listed.iter().map(|q| StatementUse { query: *q, writes: writes_rows(&q.text) }).collect();
-            restate_large_rows(&table_context, &table, facts, statements)
+            restate_large_rows(&table_context, found, facts, listed.clone())
         };
         super::replace_summary_text(f_entry, restated);
         let writers: Vec<_> = listed

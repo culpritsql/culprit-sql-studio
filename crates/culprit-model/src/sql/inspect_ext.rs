@@ -387,7 +387,7 @@ fn write_relation(tokens: &[Token<'_>], grammar: &GrammarProfile) -> Option<Plan
 fn relation_from_tokens(tokens: &[Token<'_>], grammar: &GrammarProfile) -> Option<PlanRelationName> {
     let decode = |token: &Token<'_>| {
         let part = identifier_without_escapes(token, grammar)?;
-        if part.starts_with('@') {
+        if matches!(token, Token::Word(_)) && !super::inspect::bare_relation_name(part) {
             return None;
         }
         if grammar.lowercase_bare_catalog_identifiers && matches!(token, Token::Word(_)) {

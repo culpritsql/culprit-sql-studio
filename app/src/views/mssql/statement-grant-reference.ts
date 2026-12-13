@@ -1,15 +1,14 @@
 import type { CachedStatementIdentity } from "../../gen/CachedStatementIdentity";
 import type { CaptureIdentity } from "../../gen/CaptureIdentity";
+import type { CollectionDescription } from "../../gen/CollectionDescription";
 import type { DatabaseIdentity } from "../../gen/DatabaseIdentity";
 import type { Snapshot } from "../../gen/Snapshot";
 import type { StatementGrantReference } from "../../gen/StatementGrantReference";
 import type { StatementGrantSnapshot } from "../../gen/StatementGrantSnapshot";
 import type { StatementGrantStatistics } from "../../gen/StatementGrantStatistics";
+import { SOURCE_IDS } from "../../lib/health-sources";
 
-// The stable source required by MemoryGrantCheck's evidence contract, not its translated label.
-const GRANT_SOURCE = "memory grants per query";
-
-export type OriginalStatementGrant = { read: StatementGrantSnapshot; row: StatementGrantStatistics };
+export type OriginalStatementGrant = { read: StatementGrantSnapshot<CollectionDescription>; row: StatementGrantStatistics };
 
 /** Locate one original row in this immutable report. Opaque backend keys are never recreated in the frontend. */
 export function originalStatementGrant(snapshot: Snapshot, reference: StatementGrantReference): OriginalStatementGrant | null {
@@ -36,14 +35,14 @@ function sameEntry(left: CachedStatementIdentity, right: CachedStatementIdentity
     && left.created_without_offset === right.created_without_offset && left.plan_generation === right.plan_generation;
 }
 
-function eligibleRead(snapshot: Snapshot, read: StatementGrantSnapshot): boolean {
+function eligibleRead(snapshot: Snapshot, read: StatementGrantSnapshot<CollectionDescription>): boolean {
   const source = read.description;
-  if (source.source !== GRANT_SOURCE || source.target.scope !== "database" || source.partition.kind !== "instance-local"
-    || source.observation.kind !== "snapshot") return false;
+  if (source.source !== SOURCE_IDS.GRANTS || source.target.scope !== "database" || source.partition.kind !== "instance-local"
+    || source.observation.kind !== "snapshot" || source.observation.data.header != null || source.observation.data.scope != null) return false;
   const dataset = source.observation.data.snapshot.dataset;
   if (typeof dataset !== "object" || !("mssql" in dataset) || dataset.mssql !== "statement-grants") return false;
   const database = source.target.identity;
-  if (database.engine !== snapshot.server.engine) return false;
+  if (database.engine !== "mssql" || database.engine !== snapshot.server.engine) return false;
   if (snapshot.identity != null) {
     if (snapshot.identity.engine !== snapshot.server.engine || snapshot.identity.database !== snapshot.server.database
       || !sameDatabase(database, snapshot.identity)) return false;

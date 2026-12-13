@@ -2,6 +2,7 @@
 //! keyed by admitted engine handles rather than a closed engine-id table.
 
 use crate::query_health::StatementPolicy;
+use crate::table_advice::NativeTableAdvice;
 use std::collections::BTreeMap;
 
 use culprit_model::finding::BriefRules;
@@ -65,6 +66,9 @@ pub trait EngineAnalysisPolicyProvider: Send + Sync {
     fn statement_policy(&self) -> StatementPolicy {
         StatementPolicy::EMPTY
     }
+    fn large_value_advice(&self) -> Option<&'static NativeTableAdvice> {
+        None
+    }
     /// Assess only statistics that the source can attribute to a native refresh threshold.
     fn assess_statistics(&self, _catalog: StatisticsCatalog<'_>) -> StatisticsAssessment {
         StatisticsAssessment::default()
@@ -97,6 +101,7 @@ pub trait EngineAnalysisPolicyProvider: Send + Sync {
 pub struct EngineAnalysisPolicy {
     pub id: &'static EngineId,
     pub statements: StatementPolicy,
+    pub large_value_advice: Option<&'static NativeTableAdvice>,
     pub assess_statistics: fn(StatisticsCatalog<'_>) -> StatisticsAssessment,
     pub modify_existing_index: fn(&ExistingIndexChange<'_>) -> ExistingIndexAdvice,
     pub plan: &'static PlanAnalysisPolicy,
@@ -111,6 +116,7 @@ impl EngineAnalysisPolicy {
         Self {
             id,
             statements: StatementPolicy::EMPTY,
+            large_value_advice: None,
             assess_statistics: |_| StatisticsAssessment::default(),
             modify_existing_index: |change| change.unsupported(),
             plan: &PlanAnalysisPolicy::DEFAULT,
@@ -133,6 +139,10 @@ impl EngineAnalysisPolicyProvider for EngineAnalysisPolicy {
 
     fn statement_policy(&self) -> StatementPolicy {
         self.statements
+    }
+
+    fn large_value_advice(&self) -> Option<&'static NativeTableAdvice> {
+        self.large_value_advice
     }
 
     fn assess_statistics(&self, catalog: StatisticsCatalog<'_>) -> StatisticsAssessment {
@@ -210,6 +220,10 @@ impl AnalysisPolicies {
 
     pub fn statements_for(&self, engine: Engine) -> StatementPolicy {
         self.entries.get(engine.id().as_str()).map_or(StatementPolicy::EMPTY, |entry| entry.statement_policy())
+    }
+
+    pub fn large_value_advice(&self, engine: Engine) -> Option<&'static NativeTableAdvice> {
+        self.entries.get(engine.id().as_str()).and_then(|entry| entry.large_value_advice())
     }
 
     pub fn assess_statistics(&self, engine: Engine, base: &culprit_model::SnapshotBase) -> StatisticsAssessment {
@@ -367,6 +381,8 @@ mod tests {
 
         let policies = AnalysisPolicies::new([&SEVENTH_POLICY as &dyn EngineAnalysisPolicyProvider]).unwrap();
         assert!(policies.statements_for(admitted).failures.is_none());
+        assert!(policies.large_value_advice(admitted).is_none());
+        assert!(policies.large_value_advice(base_engine).is_none());
         assert!(!(policies.statements_for(admitted).read_versioning_disabled)(&[]));
         assert!(policies.statements_for(base_engine).failures.is_none());
         assert!((policies.statements_for(admitted).image_compression)(&[]).is_none());

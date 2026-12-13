@@ -1,5 +1,4 @@
 //! Keep each retained cache read separate. Matching identities do not make overlapping reads additive.
-use std::collections::BTreeSet;
 
 use culprit_model::{Error, Result, SourceOutcome, i18n::MessageValue, locate_error, message, t};
 use culprit_mssql_portable::reports::statements::{
@@ -7,25 +6,26 @@ use culprit_mssql_portable::reports::statements::{
 };
 use culprit_protocol::CollectionBudget;
 
-use super::grants::{GrantEntry, RetainedGrantRead};
+use super::{
+    grants::{GrantEntry, StatementGrantSnapshot, snapshot::retained_reads},
+    runtime::read::StatementSource,
+};
 use crate::memory_grant::{grant_words, limitations, usage};
 
 /// Decode availability qualifies the derived explanation, never the original native source descriptor.
-pub fn explain<'a>(
-    snapshots: impl IntoIterator<Item = Result<RetainedGrantRead<'a>>>,
+pub fn explain<Source: StatementSource>(
+    snapshots: &[StatementGrantSnapshot<Source>],
     sources: &[SourceOutcome],
     read_complete: bool,
 ) -> Result<StatementGrantReport> {
-    let mut keys = BTreeSet::new();
     let mut entries = Vec::new();
     let mut reads = Vec::new();
     let mut states = sources.iter().map(|source| source.state).collect::<Vec<_>>();
     let mut qualified = true;
-    for snapshot in snapshots {
+    for snapshot in retained_reads(snapshots) {
         let snapshot = snapshot.map_err(|_| locate_error!(invalid()))?;
-        if !keys.insert(snapshot.snapshot_key.clone())
-            || entries.len().saturating_add(snapshot.observations.len())
-                > CollectionBudget::upper_limits().max_snapshot_rows as usize
+        if entries.len().saturating_add(snapshot.observations.len())
+            > CollectionBudget::upper_limits().max_snapshot_rows as usize
         {
             return Err(locate_error!(invalid()));
         }

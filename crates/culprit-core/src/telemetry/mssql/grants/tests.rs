@@ -1,8 +1,8 @@
-use super::{
-    CaptureIdentity, CollectionDescription, SnapshotDataset, SourceObservation, SourcePartition,
-    StateSnapshotDescription, StatementGrantSnapshot,
+use super::StatementGrantSnapshot;
+use crate::telemetry::{
+    CollectionDescription, NativeDataset, SnapshotDataset, SourceObservation, StateSnapshotDescription,
 };
-use crate::telemetry::NativeDataset;
+use culprit_model::CaptureIdentity;
 use culprit_model::{
     NativeIdentity, SharedResourceIdentity, SharedResourceKind, SourceContinuity, StateSourceCoverage,
 };
@@ -16,6 +16,7 @@ use culprit_mssql::plan_cache::runtime::CachedStatementContext;
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::reports::statements::CachedStatementIdentity;
 use culprit_protocol::CollectionBudget;
+use culprit_protocol::SourcePartition;
 
 fn row(generation: &str) -> StatementGrantStatistics {
     let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
@@ -344,7 +345,7 @@ fn matching_foreign_database_and_member_do_not_own_sql_server_grants() {
     assert!(!foreign.is_valid_read(false));
     assert!(foreign.key().is_err());
     assert!(foreign.scope_key().is_err());
-    assert!(foreign.retained_read().is_err());
+    assert!(crate::analysis::statement_grants::explain(std::slice::from_ref(&foreign), &[]).is_err());
 }
 
 #[test]
@@ -360,7 +361,7 @@ fn a_relabelled_grant_header_or_shared_target_cannot_authorize_cached_sql() {
         assert!(!invalid.is_valid_read(false));
         assert!(invalid.key().is_err());
         assert!(invalid.scope_key().is_err());
-        assert!(invalid.retained_read().is_err());
+        assert!(crate::analysis::statement_grants::explain(std::slice::from_ref(&invalid), &[]).is_err());
     }
 }
 

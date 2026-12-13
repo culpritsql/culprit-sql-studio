@@ -129,7 +129,6 @@ SourceReadAnswer.ts SourceReadFocus.ts
 SourceReadPrerequisite.ts SourceReadQuestion.ts
 SpacePart.ts SpaceUsage.ts
 StatementCounterSnapshot.ts StatementEvidence.ts
-StatementGrantSnapshot.ts
 StatementQuote.ts
 StatementRuntimeDistribution.ts
 Subject.ts SubjectKind.ts SuspectPageRow.ts SuspectPagesScope.ts

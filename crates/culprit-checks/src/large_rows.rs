@@ -1,15 +1,18 @@
 //! Diagnose broad rows using measured table bytes, table-linked statements and matching size history.
 
+use crate::refine::{MAX_REFINE_SQL_BYTES, RefineTable, admitted_query_plan};
 use culprit_check_kit::{
-    Applicability, CheckDecl, Contributed, Decision, Diagnosis, Evidence, ImpactEvidence, MetricEvidence, Scan,
-    Verdict, Wording, Words,
+    Applicability, CheckDecl, Decision, Diagnosis, Evidence, ImpactEvidence, MetricEvidence, Scan, Verdict, Wording,
+    Words,
+    engine_policy::AnalysisPolicies,
     evidence::Requirement,
+    statement_handle::{TableTarget, is_write_statement},
     table_advice::{NativeTableAdvice, TableAdvice},
     workload_finding::{number, query_impact, runs_of_all, share_words},
 };
 use culprit_model::waits::WaitStat;
 use culprit_model::{
-    CheckId, EngineOwners, EngineRefusal, Fix, Profile, Result, ServerInfo, Severity, Unit, UtcInstant,
+    CheckId, CheckPlans, Fix, Profile, Result, SectionProvenance, ServerInfo, Severity, Unit, UtcInstant,
     catalog::{ColumnInfo, TableStat},
     finding::{
         Actionability, Category, Confidence, ElapsedTimeExplanation, FindingCause, FindingFacts, FindingLargeRows,
@@ -20,23 +23,9 @@ use culprit_model::{
     t,
     workload::{PlanVariant, QueryCosts, QueryStat, Workload},
 };
-use std::collections::BTreeMap;
 
 const MB: f64 = 1024.0 * 1024.0;
 const GB: f64 = 1024.0 * MB;
-
-#[derive(Clone, Copy, EngineOwners)]
-#[engine_owners(api = culprit_model)]
-pub struct StatementLink {
-    pub position: usize,
-    pub writes: bool,
-}
-
-#[derive(Clone, Copy)]
-pub struct StatementUse<'s, P = culprit_model::plan::PortablePlan, C = QueryCosts, V = PlanVariant, W = WaitStat> {
-    pub query: &'s QueryStat<P, C, V, W>,
-    pub writes: bool,
-}
 
 pub struct TableContext<'s, P = culprit_model::plan::PortablePlan, C = QueryCosts, V = PlanVariant, W = WaitStat> {
     pub profile: &'static Profile,
@@ -47,18 +36,15 @@ pub struct TableContext<'s, P = culprit_model::plan::PortablePlan, C = QueryCost
     pub workload: Option<&'s Workload<P, C, V, W>>,
 }
 
-pub struct LargeRowsDiagnosis {
+pub struct LargeRowsDiagnosis<'a> {
     declaration: CheckDecl,
-    links: Contributed<BTreeMap<usize, Vec<StatementLink>>>,
-    native: Option<&'static NativeTableAdvice>,
+    origin: SectionProvenance,
+    plans: CheckPlans<'a>,
+    policies: &'a AnalysisPolicies,
 }
 
-impl LargeRowsDiagnosis {
-    pub fn bind(
-        id: CheckId,
-        links: Contributed<BTreeMap<usize, Vec<StatementLink>>>,
-        native: Option<&'static NativeTableAdvice>,
-    ) -> Self {
+impl<'a> LargeRowsDiagnosis<'a> {
+    pub fn bind(id: CheckId, origin: SectionProvenance, plans: CheckPlans<'a>, policies: &'a AnalysisPolicies) -> Self {
         let mut declaration = CheckDecl::new(id, Category::Maintenance);
         declaration.applicability =
             Applicability::Where(|owner| owner.spec().check_support().large_rows_or_log_or_planning);
@@ -67,22 +53,22 @@ impl LargeRowsDiagnosis {
             let tables = &scan.base().fields().tables;
             !tables.is_empty() && tables.iter().all(|table| table_rows(table).is_some() && split_bytes(table).is_some())
         })];
-        Self { declaration, links, native }
+        Self { declaration, origin, plans, policies }
     }
 }
 
 pub enum Case<'s> {
     Portable(LargeTable<'s>),
-    Native(TableAdvice<'s>),
+    Native(&'static NativeTableAdvice, TableAdvice<'s>),
 }
 
-impl Diagnosis for LargeRowsDiagnosis {
+impl Diagnosis for LargeRowsDiagnosis<'_> {
     type Case<'s> = Case<'s>;
     fn declaration(&self) -> &CheckDecl {
         &self.declaration
     }
     fn decide<'s>(&self, scan: &Scan<'s>) -> Result<Vec<Decision<Self::Case<'s>>>> {
-        let links = scan.contribution(&self.links)?;
+        scan.require_origin(&self.origin)?;
         let fields = scan.base().fields();
         let context = TableContext {
             profile: scan.engine().spec(),
@@ -93,30 +79,14 @@ impl Diagnosis for LargeRowsDiagnosis {
             workload: fields.workload.as_ref(),
         };
         let mut cases = Vec::new();
-        for (position, table) in fields.tables.iter().enumerate() {
-            let Some(rows) = table_rows(table) else {
+        for table in &fields.tables {
+            let Some(values) = large_values(table).filter(|row| row.size >= LARGE_ROWS_TABLE_BYTES) else {
                 continue;
             };
-            let Some((size, large)) = split_bytes(table) else {
-                continue;
-            };
-            let versions = rows + table.dead_rows.unwrap_or(0.0).max(0.0);
-            if !(size >= LARGE_ROWS_TABLE_BYTES
-                && size / versions >= LARGE_ROW_BYTES
-                && large / size >= LARGE_VALUE_SHARE)
-            {
-                continue;
-            }
-            let statements = linked_statements(
-                context.workload,
-                links.get(&position).map_or(&[], Vec::as_slice),
-                table,
-                size,
-                large,
-            )?;
-            cases.push(decision(large_table(&context, table, FindingLargeRows { rows, size, large }, statements)));
+            let statements = linked_statements(scan, self.plans, table, &values);
+            cases.push(decision(large_table(&context, table, values, statements)));
         }
-        if let Some(native) = self.native {
+        if let Some(native) = self.policies.large_value_advice(scan.engine()) {
             for table in fields.tables.iter().filter(|table| table.partition_of.is_none()) {
                 let Some(rows) = table_rows(table) else {
                     continue;
@@ -127,7 +97,7 @@ impl Diagnosis for LargeRowsDiagnosis {
                         subject: advice.subject.clone(),
                         evidence: advice.evidence.clone(),
                         facts: FindingFacts { catalog_refs: advice.catalog_refs(), ..Default::default() },
-                        case: Case::Native(advice),
+                        case: Case::Native(native, advice),
                         tense: Default::default(),
                         rate_basis: Default::default(),
                     });
@@ -145,7 +115,7 @@ impl Diagnosis for LargeRowsDiagnosis {
     fn verdict(&self, case: &Self::Case<'_>) -> Verdict {
         let (severity, actionability) = match case {
             Case::Portable(case) => (case.severity, Actionability::default()),
-            Case::Native(_) => (Severity::Low, Actionability::OptionalImprovement),
+            Case::Native(_, _) => (Severity::Low, Actionability::OptionalImprovement),
         };
         Verdict { category: self.declaration.category, severity, confidence: Confidence::High, actionability }
     }
@@ -153,23 +123,29 @@ impl Diagnosis for LargeRowsDiagnosis {
     fn word(&self, wording: &Wording<'_>, case: &Self::Case<'_>) -> Words {
         match case {
             Case::Portable(case) => words(case),
-            Case::Native(case) => (self.native.expect("the case has its owner's wording").word)(wording, case),
+            Case::Native(native, case) => (native.word)(wording, case),
         }
     }
 }
 
+/// A table can warrant storage advice without a known page size. Attribution
+/// to individual statements requires both page evidence and a table match.
 fn linked_statements<'s>(
-    workload: Option<&'s Workload>,
-    links: &[StatementLink],
+    scan: &Scan<'s>,
+    plans: CheckPlans<'_>,
     table: &TableStat,
-    size: f64,
-    large: f64,
-) -> Result<Vec<StatementUse<'s>>> {
-    let in_row_pages = table.in_row_bytes.unwrap_or(size - large).max(0.0) / PAGE_BYTES;
+    values: &FindingLargeRows,
+) -> Vec<&'s QueryStat> {
+    let Some(page_bytes) = page_bytes(scan.engine().spec()) else { return Vec::new() };
+    let in_row_pages = table.in_row_bytes.unwrap_or(values.size - values.large).max(0.0) / page_bytes;
+    let target = TableTarget::from_catalog(
+        &scan.server().database,
+        &table.schema,
+        &table.name,
+        scan.base().fields().tables.iter().map(|row| (row.schema.as_str(), row.name.as_str())),
+    );
     let mut found = Vec::new();
-    for link in links {
-        let query =
-            workload.and_then(|workload| workload.queries.get(link.position)).ok_or(EngineRefusal::InvalidSource)?;
+    for (_, query) in scan.application_queries() {
         if query.executions < 2.0 {
             continue;
         }
@@ -182,17 +158,20 @@ fn linked_statements<'s>(
             && per_run / rows >= WHOLE_ROW_PAGES_PER_ROW
             && !(per_run >= in_row_pages * 0.5 && per_run <= in_row_pages * 1.2)
         {
-            found.push(StatementUse { query, writes: link.writes });
+            let plan = admitted_query_plan(query, Some(plans));
+            if target.access(&query.text, plan, scan.engine().grammar()).is_some() {
+                found.push(query);
+            }
         }
     }
-    found.sort_by(|a, b| b.query.logical_reads.unwrap_or(0.0).total_cmp(&a.query.logical_reads.unwrap_or(0.0)));
+    found.sort_by(|a, b| b.logical_reads.unwrap_or(0.0).total_cmp(&a.logical_reads.unwrap_or(0.0)));
     found.truncate(5);
-    Ok(found)
+    found
 }
 
 fn runs_at_least<P, C, V, W>(
     context: &TableContext<'_, P, C, V, W>,
-    statements: &[StatementUse<'_, P, C, V, W>],
+    statements: &[&QueryStat<P, C, V, W>],
     per_day: f64,
 ) -> bool {
     let Some(w) = context.workload else {
@@ -205,9 +184,8 @@ fn runs_at_least<P, C, V, W>(
     {
         return false;
     }
-    let runs = statements.iter().map(|entry| entry.query.executions).sum::<f64>();
-    let rate =
-        statements.iter().map(|entry| w.rate_per_day_of(entry.query, entry.query.executions)).sum::<Option<f64>>();
+    let runs = statements.iter().map(|entry| entry.executions).sum::<f64>();
+    let rate = statements.iter().map(|entry| w.rate_per_day_of(entry, entry.executions)).sum::<Option<f64>>();
     rate.is_some_and(|rate| rate >= per_day)
         || (w.measurement_hours().is_some_and(|hours| hours > 0.0 && hours <= 24.0) && runs >= per_day)
 }
@@ -231,8 +209,8 @@ fn metrics<P, C, V, W>(case: &LargeTable<'_, P, C, V, W>) -> Vec<MetricEvidence>
 fn decision(case: LargeTable<'_>) -> Decision<Case<'_>> {
     let subject_key = case.table.qualified();
     let subject = Subject { kind: SubjectKind::Table, name: subject_key.clone() };
-    let statements = case.statements.iter().map(|entry| entry.query).collect::<Vec<_>>();
-    let impact = case.workload.and_then(|workload| query_impact(workload, &statements));
+    let statements = &case.statements;
+    let impact = case.workload.and_then(|workload| query_impact(workload, statements));
     let evidence = Evidence {
         impact: ImpactEvidence {
             db_time_share: impact.as_ref().map(|impact| impact.share),
@@ -271,16 +249,16 @@ fn decision(case: LargeTable<'_>) -> Decision<Case<'_>> {
 }
 
 /// Restate the same evidence with the qualified list retained after refinement.
-pub fn restate<'s, P, C, V, W>(
+pub fn restate<'s, P, C, V, W, T: RefineTable>(
     context: &TableContext<'s, P, C, V, W>,
-    table: &'s TableStat,
+    table: &'s T,
     facts: FindingLargeRows,
-    statements: Vec<StatementUse<'s, P, C, V, W>>,
+    statements: Vec<&'s QueryStat<P, C, V, W>>,
 ) -> String {
     words(&large_table(context, table, facts, statements)).summary
 }
 
-culprit_check_kit::diagnose!(LargeRowsDiagnosis);
+culprit_check_kit::diagnose!(LargeRowsDiagnosis<'_>);
 
 /// A row this big on average is mostly a payload, not a record.
 const LARGE_ROW_BYTES: f64 = 16.0 * 1024.0;
@@ -299,8 +277,22 @@ const FAST_GROWTH_SHARE: f64 = 0.1;
 const FAST_GROWTH_BYTES: f64 = 100.0 * MB;
 /// A table this big is costly to keep, back up and restore whatever reads it.
 const BIG_TABLE_BYTES: f64 = 10.0 * GB;
-/// A data page, on SQL Server and PostgreSQL.
-const PAGE_BYTES: f64 = 8_192.0;
+pub(crate) fn page_bytes(profile: &Profile) -> Option<f64> {
+    profile.page_size_kb().filter(|size| *size > 0).map(|size| f64::from(size) * 1024.0)
+}
+
+/// The row and log diagnoses share the same payload threshold. A large
+/// statement can write a substantial log even against a small table.
+pub(crate) fn large_values(table: &TableStat) -> Option<FindingLargeRows> {
+    let rows = table_rows(table)?;
+    let (size, large) = split_bytes(table)?;
+    let versions = rows + table.dead_rows.unwrap_or(0.0).max(0.0);
+    (size / versions >= LARGE_ROW_BYTES && large / size >= LARGE_VALUE_SHARE).then_some(FindingLargeRows {
+        rows,
+        size,
+        large,
+    })
+}
 
 /// A table's own data and the part of it in large-value pages: its in-row, large-value and row-overflow pages when the
 /// engine splits them. `None` when it doesn't.
@@ -335,14 +327,17 @@ struct StatementsBelow {
 /// [`StatementsBelow`] for `statements`, `None` without one. Refine says it again once a writer joins them.
 fn statements_below<P, C, V, W>(
     workload: Option<&Workload<P, C, V, W>>,
-    statements: &[StatementUse<'_, P, C, V, W>],
+    statements: &[&QueryStat<P, C, V, W>],
 ) -> Option<StatementsBelow> {
     if statements.is_empty() {
         return None;
     }
-    let runs: f64 = statements.iter().map(|entry| entry.query.executions).sum();
-    let reads: Vec<f64> = statements.iter().filter_map(|entry| entry.query.logical_reads).collect();
-    let writes = statements.iter().filter(|entry| entry.writes).count();
+    let runs: f64 = statements.iter().map(|entry| entry.executions).sum();
+    let reads: Vec<f64> = statements.iter().filter_map(|entry| entry.logical_reads).collect();
+    let writes = statements
+        .iter()
+        .filter(|query| query.text.len() <= MAX_REFINE_SQL_BYTES && is_write_statement(&query.text))
+        .count();
     let one = statements.len() == 1;
     let verb = match (writes, one) {
         (0, true) => "reads",
@@ -354,15 +349,22 @@ fn statements_below<P, C, V, W>(
     Some(StatementsBelow {
         count: statements.len(),
         verb,
-        how_often: runs_of_all(workload, &statements.iter().map(|statement| statement.query).collect::<Vec<_>>()),
+        how_often: runs_of_all(workload, statements),
         pages: (reads.len() == statements.len()).then(|| (reads.iter().sum::<f64>() / runs.max(1.0)).round()),
     })
 }
 
 /// A table whose rows average many kilobytes, most of it in large values.
-pub struct LargeTable<'s, P = culprit_model::plan::PortablePlan, C = QueryCosts, V = PlanVariant, W = WaitStat> {
+pub struct LargeTable<
+    's,
+    P = culprit_model::plan::PortablePlan,
+    C = QueryCosts,
+    V = PlanVariant,
+    W = WaitStat,
+    T = TableStat,
+> {
     profile: &'static Profile,
-    table: &'s TableStat,
+    table: &'s T,
     rows: f64,
     size: f64,
     large: f64,
@@ -370,7 +372,7 @@ pub struct LargeTable<'s, P = culprit_model::plan::PortablePlan, C = QueryCosts,
     columns: Vec<String>,
     /// The share of its row versions that are dead, when a fifth or more.
     dead: Option<f64>,
-    statements: Vec<StatementUse<'s, P, C, V, W>>,
+    statements: Vec<&'s QueryStat<P, C, V, W>>,
     workload: Option<&'s Workload<P, C, V, W>>,
     engine_name: String,
     /// Whole-row statements a day, where every one's runs came a day at a time.
@@ -387,12 +389,12 @@ pub struct Growth {
 }
 
 /// What a table of large rows establishes, with the statements listed as whole-row readers.
-fn large_table<'s, P, C, V, W>(
+fn large_table<'s, P, C, V, W, T: RefineTable>(
     admission: &TableContext<'s, P, C, V, W>,
-    t: &'s TableStat,
+    t: &'s T,
     facts: FindingLargeRows,
-    statements: Vec<StatementUse<'s, P, C, V, W>>,
-) -> LargeTable<'s, P, C, V, W> {
+    statements: Vec<&'s QueryStat<P, C, V, W>>,
+) -> LargeTable<'s, P, C, V, W, T> {
     // The columns that can hold them, from the catalog: nothing is sampled. Which of them hold the bytes isn't known
     // without reading the data: these are the columns that can.
     let FindingLargeRows { rows, size, large } = facts;
@@ -401,18 +403,18 @@ fn large_table<'s, P, C, V, W>(
         .columns
         .iter()
         .filter(|c| {
-            c.schema.eq_ignore_ascii_case(&t.schema)
-                && c.table.eq_ignore_ascii_case(&t.name)
+            c.schema.eq_ignore_ascii_case(t.schema())
+                && c.table.eq_ignore_ascii_case(t.name())
                 && profile.is_large_value_column_type(&c.data_type)
         })
         .collect();
     columns.sort_by_key(|c| c.ordinal);
-    let runs: f64 = statements.iter().map(|entry| entry.query.executions).sum();
+    let runs: f64 = statements.iter().map(|entry| entry.executions).sum();
     let hot = runs_at_least(admission, &statements, WHOLE_ROW_RUNS_PER_DAY);
     // A day's worth only where every statement's runs came that way.
     let runs_a_day = admission
         .workload
-        .filter(|w| statements.iter().all(|entry| w.runs_per_day_of(entry.query).is_some()))
+        .filter(|w| statements.iter().all(|entry| w.runs_per_day_of(entry).is_some()))
         .and_then(|w| w.per_day_measured(runs))
         .filter(|_| !statements.is_empty());
     // Growth since the newest scan at least an hour back, when there is one: named by its time, since it is not
@@ -437,7 +439,7 @@ fn large_table<'s, P, C, V, W>(
         large,
         columns: columns.iter().map(|c| c.name.clone()).collect(),
         // Dead versions hold their values until VACUUM: said how much of the table they are.
-        dead: culprit_check_kit::table_advice::dead_share(t.dead_rows, t.rows).filter(|d| *d >= 0.2),
+        dead: culprit_check_kit::table_advice::dead_share(t.dead_rows(), t.rows()).filter(|d| *d >= 0.2),
         workload: admission.workload,
         engine_name: admission.server.engine.to_string(),
         statements,
@@ -451,20 +453,20 @@ fn large_table<'s, P, C, V, W>(
     }
 }
 
-fn words<P, C, V, W>(large: &LargeTable<'_, P, C, V, W>) -> Words {
+fn words<P, C, V, W, T: RefineTable>(large: &LargeTable<'_, P, C, V, W, T>) -> Words {
     let (t, rows, size, large_bytes) = (large.table, large.rows, large.size, large.large);
     let average = size / rows;
     let share = large_bytes / size;
     let mut f = Words::default();
     let (rows_said, size_said, average_said) = (format::count(rows), format::bytes(size), format::bytes(average));
     f.title =
-        t!("check.large_rows.title", table = &t.name, size = &size_said, rows = &rows_said, average = &average_said);
+        t!("check.large_rows.title", table = t.name(), size = &size_said, rows = &rows_said, average = &average_said);
     let shown: Vec<String> = large.columns.iter().take(6).cloned().collect();
     let mut summary = vec![match (shown.as_slice(), large.columns.len()) {
         ([], _) => t!(
             "check.large_rows.summary.size",
             rows = &rows_said,
-            table = &t.name,
+            table = t.name(),
             size = &size_said,
             average = &average_said,
             share = share_words(share)
@@ -472,7 +474,7 @@ fn words<P, C, V, W>(large: &LargeTable<'_, P, C, V, W>) -> Words {
         ([one], 1) => t!(
             "check.large_rows.summary.size_column",
             rows = &rows_said,
-            table = &t.name,
+            table = t.name(),
             size = &size_said,
             average = &average_said,
             share = share_words(share),
@@ -481,7 +483,7 @@ fn words<P, C, V, W>(large: &LargeTable<'_, P, C, V, W>) -> Words {
         (names, n) if n > names.len() => t!(
             "check.large_rows.summary.size_columns_more",
             rows = &rows_said,
-            table = &t.name,
+            table = t.name(),
             size = &size_said,
             average = &average_said,
             share = share_words(share),
@@ -491,7 +493,7 @@ fn words<P, C, V, W>(large: &LargeTable<'_, P, C, V, W>) -> Words {
         (names, _) => t!(
             "check.large_rows.summary.size_columns",
             rows = &rows_said,
-            table = &t.name,
+            table = t.name(),
             size = &size_said,
             average = &average_said,
             share = share_words(share),

@@ -1,6 +1,7 @@
 //! Diagnose recorded log volume with the admitted write targets and catalog evidence.
 
 use crate::indexes::catalog::Usage;
+use crate::large_rows::{large_values, page_bytes};
 use crate::refine::admitted_query_plan;
 use crate::table_catalog::TableCatalogIndex;
 use culprit_model::sql::main_statement;
@@ -27,9 +28,6 @@ use culprit_model::{
 
 const MB: f64 = 1024.0 * 1024.0;
 const GB: f64 = 1024.0 * MB;
-const LARGE_ROW_BYTES: f64 = 16.0 * 1024.0;
-const LARGE_VALUE_SHARE: f64 = 0.5;
-
 pub struct LogVolumeDiagnosis<'a> {
     policies: &'a AnalysisPolicies,
     declaration: CheckDecl,
@@ -165,37 +163,6 @@ pub enum ImagesFix {
     Unknown,
 }
 
-/// A table's average row and the share of its data in large-value pages, when its rows are mostly large values (the
-/// bar large-rows holds them to, whatever the table's size): an insert or an update that sets them logs them in full.
-fn large_values(t: &TableStat) -> Option<(f64, f64)> {
-    let rows = table_rows(t)?;
-    let (size, large) = split_bytes(t)?;
-    let versions = rows + t.dead_rows.unwrap_or(0.0).max(0.0);
-    (size / versions >= LARGE_ROW_BYTES && large / size >= LARGE_VALUE_SHARE).then(|| (size / rows, large / size))
-}
-
-/// The rows a table holds, as far as its size per row goes. PostgreSQL's live-row counter starts again from zero after
-/// a statistics reset, a crash or a failover, while the planner's count (reltuples) doesn't: the larger of the two.
-fn table_rows(t: &TableStat) -> Option<f64> {
-    let planner = t.storage.as_ref().and_then(|s| s.planner_rows);
-    match (t.rows, planner) {
-        (Some(live), Some(planner)) => Some(live.max(planner)),
-        (rows, planner) => rows.or(planner),
-    }
-    .filter(|r| *r >= 1.0)
-}
-
-/// A table's own data and the part of it in large-value pages: its in-row, large-value and row-overflow pages when the
-/// engine splits them. `None` when it doesn't.
-fn split_bytes(t: &TableStat) -> Option<(f64, f64)> {
-    let large = t.lob_bytes? + t.overflow_bytes.unwrap_or(0.0);
-    let total = match t.in_row_bytes {
-        Some(in_row) => in_row + large,
-        None => t.data_bytes?,
-    };
-    (total > 0.0).then_some((total, large))
-}
-
 fn cases<'s>(
     workload: &'s Workload,
     server: &ServerInfo,
@@ -208,7 +175,7 @@ fn cases<'s>(
     let profile = engine.spec();
     let writes_wal = profile.statement_metrics().log == WriteLog::Wal;
     let compression = compression.filter(|_| writes_wal);
-    let page_bytes = profile.page_size_kb().filter(|_| writes_wal).map(|size| f64::from(size) * 1024.0);
+    let page_bytes = page_bytes(profile).filter(|_| writes_wal);
     let mut cases: Vec<_> = queries
         .filter_map(|q| {
             let costs = q.costs.as_ref()?;
@@ -255,10 +222,10 @@ fn cases<'s>(
             let table = target(q);
             let target = table.map(|(table, _)| table);
             let unread = table.is_some_and(|(_, unread)| unread);
-            let large = target.and_then(|t| large_values(t).map(|(average, share)| (t, average, share)));
-            let fix = if let Some((table, average, share)) = large {
+            let large = target.and_then(|table| large_values(table).map(|values| (table, values)));
+            let fix = if let Some((table, values)) = large {
                 // Large values are logged in full: batching or dropping indexes can't shrink that (large-rows' fix can).
-                LogFix::LargeValues { table, average, share }
+                LogFix::LargeValues { table, average: values.size / values.rows, share: values.large / values.size }
             } else if writes_wal {
                 LogFix::Wal(match (images, compression) {
                     (Images::Share(_), Some(ImageCompression::Disabled { setting })) => ImagesFix::Compress { setting },

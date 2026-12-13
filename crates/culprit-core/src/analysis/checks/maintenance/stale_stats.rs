@@ -1,15 +1,12 @@
-//! Attach admitted native catalog and plan evidence to the portable statistics rule.
+//! Extract only statistic references retained by the admitted native compilation.
 
-use super::{
-    Capability, Category, CheckInfo, Finding, Severity, amount_severity_of, app_queries_in, first_verb, main_statement,
-    query_impact, t,
-};
-use crate::QueryStat;
+use super::{Capability, Category, CheckInfo, Finding, t};
+#[cfg(test)]
 use crate::SnapshotDraft as Snapshot;
 use crate::analysis::evidence::Requirement as Evidence;
 use culprit_check_kit::{Contributed, Scan};
-use culprit_checks::stale_statistics::{self, StaleStatsDiagnosis, StatisticsEvidence, StatisticsReading};
-use culprit_model::{CheckId, SnapshotBase};
+use culprit_checks::{indexes::AdmittedCatalog, stale_statistics::StaleStatsDiagnosis};
+use culprit_model::CheckId;
 use culprit_portable_roster::BuiltinPlanExt;
 
 const ID: &str = "stale-stats";
@@ -27,41 +24,38 @@ pub fn stale_stats_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
 
 check!(StaleStatsCheck: stale_stats_info, kit = run, evidence = &[Evidence::Statistics]);
 
-pub(crate) fn bind(source: crate::ResolvedSnapshot<'_>, base: &SnapshotBase) -> StaleStatsDiagnosis {
-    let snapshot = source.wire();
-    let access = culprit_model::engine_access::EngineAccess::admitted(source.engine());
-    let plans = crate::CheckEngines::Admitted(source.roster()).plans();
-    let assessment = source.policies().assess_statistics(source.engine(), base);
-    let automatic_updates = assessment.automatic_updates;
-    let readings = stale_statistics::highest_change_ratios(assessment.stale)
-        .map(|statistic| {
-            let (schema, table) = (&statistic.schema, &statistic.table);
-            let referencing_queries = if automatic_updates {
-                saved_plans_referencing(snapshot, access, plans, schema, table, &statistic.names)
-                    .into_iter()
-                    .map(|query| query.id.clone())
-                    .collect()
-            } else {
-                Vec::new()
-            };
-            let heavy_reads = !automatic_updates && heavy_reads(snapshot, access, plans, schema, table);
-            StatisticsReading { statistic, referencing_queries, heavy_reads }
+pub(crate) fn bind<'a>(
+    source: crate::ResolvedSnapshot<'a>,
+    scan: &Scan<'a>,
+    catalog: AdmittedCatalog<'a>,
+) -> StaleStatsDiagnosis<'a> {
+    let queries = source.wire().queries();
+    let plans = source.plans();
+    let access = source.access();
+    let captured = scan
+        .application_queries()
+        .filter_map(|(position, _)| {
+            let plan = crate::analysis::support::check_query_plan(queries.get(position)?, Some(plans))?.wire();
+            access.require_owner(plan.engine_id()).ok()?;
+            let statistics = &plan.mssql_facts()?.statistics;
+            (!statistics.is_empty()).then(|| {
+                let names = statistics.iter().map(|statistic| (&statistic.relation, &statistic.name)).collect();
+                (position, names)
+            })
         })
         .collect();
     StaleStatsDiagnosis::bind(
         CheckId::parse(ID).expect("declared check ID"),
-        Contributed::new(
-            crate::analysis::portable::scan_origin(source, base),
-            StatisticsEvidence { automatic_updates, readings },
-        ),
+        catalog,
+        plans,
+        source.policies(),
+        Contributed::new(crate::analysis::portable::scan_origin(source, scan.base()), captured),
     )
 }
 
 fn run(source: crate::ResolvedSnapshot<'_>, scan: &Scan<'_>) -> culprit_model::error::Result<Vec<Finding>> {
-    Ok(culprit_checks::analyze(scan, source.roster(), &[&bind(source, scan.base())])?
-        .into_iter()
-        .map(Finding::from)
-        .collect())
+    let catalog = crate::analysis::indexes::diagnosis::admitted_catalog(source, scan)?;
+    crate::analysis::checks::findings_from_diagnosis(source, scan, &bind(source, scan, catalog))
 }
 
 #[cfg(test)]
@@ -71,60 +65,6 @@ pub(crate) fn stale_stats(snapshot: &Snapshot) -> Vec<Finding> {
     let inputs = crate::analysis::portable::ScanInputs::new(source).unwrap();
     let contributions = culprit_check_kit::Contributions::default();
     run(source, &inputs.scan(&contributions).unwrap()).unwrap()
-}
-
-/// Saved plans that name a statistic. Their XML describes the captured compilation, which may predate both the
-/// current catalog statistics and later compilations of the same query. It does not prove current use or harm.
-fn saved_plans_referencing<'a>(
-    snapshot: &'a Snapshot,
-    access: culprit_model::engine_access::EngineAccess,
-    plans: culprit_model::engine_access::CheckPlans<'_>,
-    schema: &str,
-    table: &str,
-    names: &[String],
-) -> Vec<&'a QueryStat> {
-    let catalog = crate::analysis::indexes::IndexCatalogRows::from_snapshot(snapshot);
-    let target = crate::analysis::support::table_target(snapshot, schema, table);
-    app_queries_in(snapshot, access)
-        .filter(|q| crate::analysis::query_stopped(snapshot, q).is_none())
-        .filter(|q| {
-            let Some(plan) = crate::analysis::support::check_query_plan(q, Some(plans)).map(|p| p.wire()) else {
-                return false;
-            };
-            access.require_owner(plan.engine_id()).is_ok()
-                && plan.mssql_facts().is_some_and(|facts| {
-                    stale_statistics::references_statistic(
-                        &catalog,
-                        plan.portable(),
-                        &target,
-                        names,
-                        facts.statistics.iter().map(|statistic| (&statistic.relation, &statistic.name)),
-                    )
-                })
-        })
-        .collect()
-}
-
-/// Whether statements that read `schema.table`, not the monitoring tools' and each a material share of database time
-/// ([`culprit_checks::plan_insights::MIN_SHARE`]), are in the workload.
-fn heavy_reads(
-    snapshot: &Snapshot,
-    access: culprit_model::engine_access::EngineAccess,
-    plans: culprit_model::engine_access::CheckPlans<'_>,
-    schema: &str,
-    table: &str,
-) -> bool {
-    crate::analysis::support::check_queries_touching(snapshot, schema, table, access.grammar(), Some(plans)).any(
-        |row| {
-            let q = row.query;
-            !crate::analysis::support::check_monitoring_query(q, row.plan, access.profile())
-                && first_verb(main_statement(&q.text)).is_some_and(|(_, verb)| verb == "select")
-                && query_impact(snapshot, &[q]).is_some_and(|i| {
-                    i.share >= culprit_checks::plan_insights::MIN_SHARE
-                        && amount_severity_of(snapshot, &[q], i.share) >= Severity::Medium
-                })
-        },
-    )
 }
 
 #[cfg(test)]

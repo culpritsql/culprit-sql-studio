@@ -58,6 +58,12 @@ const RECOVERY_NAMESPACE_ID: &str = "115b0ffaac2f6cedf03639eddc53fcd7bca966e4bfb
 pub trait FixtureBinding: Send + Sync + 'static {
     type Domain: EvidenceDomain;
     fn owner(id: &EngineId) -> ResolvedEngine;
+    /// Recreate the historical wire form only in a fixture that a current admitted writer refused.
+    fn historical_record(
+        source: &Source<Self>,
+        capture: &CaptureIdentity,
+        record: Row<Self>,
+    ) -> Result<ExportedRecord<Row<Self>>>;
     fn references(source: &Source<Self>, records: &[Row<Self>]) -> ReferenceCoverage;
 }
 
@@ -122,8 +128,7 @@ impl<F: FixtureBinding> Recovery<F> {
         })
     }
 
-    /// Build a wire fixture for a reader's foreign-owner refusal. Require the admitted writer to
-    /// reject this exact input first, then preserve it through the older wire exporter.
+    /// Only a capture refused by the admitted writer may exercise the historical reader path.
     pub fn capture_for_foreign_owner_refusal(
         destination: &str,
         schema: &str,
@@ -138,7 +143,7 @@ impl<F: FixtureBinding> Recovery<F> {
             refusal.diagnostic().and_then(|diagnostic| diagnostic.locator()),
             Some("telemetry.export.owner_matches_capture"),
         );
-        Self::seal_capture(destination, schema, source, records, sequence, ExportedRecord::new).unwrap()
+        Self::seal_capture(destination, schema, source, records, sequence, F::historical_record).unwrap()
     }
 
     fn seal_capture(

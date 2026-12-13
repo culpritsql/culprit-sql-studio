@@ -39,6 +39,7 @@ impl KeyLayout<'_> {
 
 /// A borrowed catalog row and its independently admitted layout. The row owns
 /// the predicate proof used for duplicate and redundant index comparisons.
+#[derive(Clone, Copy)]
 pub struct SearchIndex<'a> {
     pub index: &'a IndexStat,
     pub layout: KeyLayout<'a>,

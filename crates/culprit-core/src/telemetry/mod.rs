@@ -230,6 +230,9 @@ pub use focus::{
 };
 pub use focused_request::FocusedRequestResult;
 pub use identity::ExportedRecord;
+#[cfg(any(test, feature = "test-support"))]
+#[doc(hidden)]
+pub use identity::fixture;
 pub use investigation_events::{DiagnosticInvestigationEvent, DiagnosticInvestigationOutcome};
 pub use investigations::{
     DiagnosticExecutionBinding, DiagnosticInvestigationIntent, DiagnosticInvestigationLineage, DiagnosticSharedOwner,

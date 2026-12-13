@@ -1,8 +1,12 @@
 //! Portable statistics findings from qualified catalog counts and admitted plan/workload witnesses.
 
-use crate::indexes::filter_groups::ScanCatalog;
+use crate::indexes::{AdmittedCatalog, filter_groups::ScanCatalog};
+use crate::refine::admitted_query_plan;
+use culprit_check_kit::engine_policy::AnalysisPolicies;
+use culprit_check_kit::evidence::{complete_workload, query_stopped};
 use culprit_check_kit::predicate_columns::predicate_columns;
-use culprit_check_kit::statement_handle::TableTarget;
+use culprit_check_kit::statement_handle::{TableTarget, first_verb};
+use culprit_check_kit::workload_finding::{amount_severity_of, query_impact};
 use culprit_check_kit::{
     Applicability, CheckDecl, Contributed, Decision, Diagnosis, Evidence, ImpactEvidence, MetricEvidence, MetricValue,
     Scan, ScoreBasis, Verdict, Wording, Words, evidence::Requirement, severity_score, statistics::StaleStatistics,
@@ -11,18 +15,21 @@ use culprit_model::finding::{
     Actionability, Category, Confidence, FindingCause, FindingRole, QueryRef, Subject, SubjectKind,
 };
 use culprit_model::plan::{NodeKind, PortablePlan};
+use culprit_model::sql::main_statement;
 use culprit_model::{
-    Capability, CheckId, EngineOwners, FindingFacts, Fix, MetricKey, Result, Severity, Unit, format, key, t,
+    Capability, CheckId, CheckPlans, FindingFacts, Fix, MetricKey, PlanRelationName, Result, Severity, SqlIdent, Unit,
+    format, key, t,
 };
+use std::collections::BTreeMap;
 
 /// Link a compilation only to a fully qualified catalog observation.
 /// An absent database is insufficient even when the table happens to be unambiguous.
-pub fn references_statistic<'a>(
+fn references_statistic<'a>(
     catalog: &impl ScanCatalog,
     plan: &PortablePlan,
     target: &TableTarget,
     names: &[String],
-    mut captured: impl Iterator<Item = (&'a culprit_model::PlanRelationName, &'a culprit_model::SqlIdent)>,
+    mut captured: impl Iterator<Item = (&'a PlanRelationName, &'a SqlIdent)>,
 ) -> bool {
     captured.any(|(relation, name)| {
         relation.catalog.is_some()
@@ -59,31 +66,67 @@ fn only_unique_lookups(catalog: &impl ScanCatalog, plan: &PortablePlan, target: 
 pub const CHANGES_SINCE_UPDATE: &str = key!("check.stale_stats.metric.changes");
 const MAX_TABLES: usize = 8;
 
-#[derive(Clone, EngineOwners)]
-#[engine_owners(api = culprit_model)]
-pub struct StatisticsReading {
-    pub statistic: StaleStatistics,
-    /// Statements with a captured compilation that names the statistic.
-    pub referencing_queries: Vec<String>,
-    /// Material reads that could benefit from a refresh.
-    pub heavy_reads: bool,
-}
+/// Only the selected native compilation can supply statistic names. Positions
+/// refer to the unfiltered workload and are checked before considering any row.
+pub type CapturedStatistics<'a> = BTreeMap<usize, Vec<(&'a PlanRelationName, &'a SqlIdent)>>;
 
-#[derive(EngineOwners)]
-#[engine_owners(api = culprit_model)]
-pub struct StatisticsEvidence {
-    pub automatic_updates: bool,
-    pub readings: Vec<StatisticsReading>,
-}
-
-pub struct StaleStatsDiagnosis {
-    evidence: Contributed<StatisticsEvidence>,
+pub struct StaleStatsDiagnosis<'a> {
     declaration: CheckDecl,
+    catalog: AdmittedCatalog<'a>,
+    plans: CheckPlans<'a>,
+    policies: &'a AnalysisPolicies,
+    captured: Contributed<CapturedStatistics<'a>>,
 }
 
-impl StaleStatsDiagnosis {
-    pub fn bind(id: CheckId, evidence: Contributed<StatisticsEvidence>) -> Self {
-        Self { evidence, declaration: declaration(id) }
+impl<'a> StaleStatsDiagnosis<'a> {
+    pub fn bind(
+        id: CheckId,
+        catalog: AdmittedCatalog<'a>,
+        plans: CheckPlans<'a>,
+        policies: &'a AnalysisPolicies,
+        captured: Contributed<CapturedStatistics<'a>>,
+    ) -> Self {
+        Self { declaration: declaration(id), catalog, plans, policies, captured }
+    }
+
+    /// The original compilation establishes a reference only. It cannot prove
+    /// that today's plan still uses a statistic or suffers from its age.
+    fn saved_references(
+        &self,
+        scan: &Scan<'_>,
+        captured: &CapturedStatistics<'_>,
+        target: &TableTarget,
+        names: &[String],
+    ) -> Vec<String> {
+        let fields = scan.base().fields();
+        let Some(workload) = &fields.workload else { return Vec::new() };
+        let complete = complete_workload(workload, &fields.sources);
+        captured
+            .iter()
+            .filter_map(|(&position, statistics)| {
+                let query = &workload.queries[position];
+                if query_stopped(workload, query, complete).is_some() {
+                    return None;
+                }
+                let plan = admitted_query_plan(query, Some(self.plans))?;
+                references_statistic(&self.catalog, plan, target, names, statistics.iter().copied())
+                    .then(|| query.id.clone())
+            })
+            .collect()
+    }
+
+    fn heavy_reads(&self, scan: &Scan<'_>, target: &TableTarget) -> bool {
+        let Some(workload) = scan.base().fields().workload.as_ref() else { return false };
+        scan.application_queries().any(|(_, query)| {
+            let Some(impact) = query_impact(workload, &[query]) else { return false };
+            let material = impact.share >= crate::plan_insights::MIN_SHARE
+                && amount_severity_of(Some(workload), &[query], impact.share) >= Severity::Medium;
+            if !material || !matches!(first_verb(main_statement(&query.text)), Some((_, "select"))) {
+                return false;
+            }
+            let plan = admitted_query_plan(query, Some(self.plans));
+            target.access(&query.text, plan, scan.engine().grammar()).is_some()
+        })
     }
 }
 
@@ -101,18 +144,20 @@ fn change_ratio(statistic: &StaleStatistics) -> f64 {
     statistic.modifications / statistic.rows.max(1.0)
 }
 
-pub fn highest_change_ratios(mut candidates: Vec<StaleStatistics>) -> impl Iterator<Item = StaleStatistics> {
+fn highest_change_ratios(mut candidates: Vec<StaleStatistics>) -> impl Iterator<Item = StaleStatistics> {
     candidates.sort_by(|a, b| change_ratio(b).total_cmp(&change_ratio(a)));
     candidates.into_iter().take(MAX_TABLES)
 }
 
 pub struct StaleTable {
-    observed: StatisticsReading,
+    statistic: StaleStatistics,
+    referencing_queries: Vec<String>,
+    heavy_reads: bool,
     auto_update: bool,
     ratio: f64,
 }
 
-impl Diagnosis for StaleStatsDiagnosis {
+impl Diagnosis for StaleStatsDiagnosis<'_> {
     type Case<'s> = StaleTable;
 
     fn declaration(&self) -> &CheckDecl {
@@ -120,14 +165,27 @@ impl Diagnosis for StaleStatsDiagnosis {
     }
 
     fn decide<'s>(&self, scan: &Scan<'s>) -> Result<Vec<Decision<Self::Case<'s>>>> {
-        let evidence = scan.contribution(&self.evidence)?;
-        evidence
-            .readings
-            .iter()
-            .cloned()
-            .map(|observed| {
-                let ratio = change_ratio(&observed.statistic);
-                decision(StaleTable { observed, auto_update: evidence.automatic_updates, ratio })
+        self.catalog.require_scan(scan)?;
+        let captured = scan.statement_contributions(&self.captured)?;
+        let fields = scan.base().fields();
+        let assessment = self.policies.assess_statistics(scan.engine(), scan.base());
+        let auto_update = assessment.automatic_updates;
+        highest_change_ratios(assessment.stale)
+            .map(|statistic| {
+                let target = TableTarget::from_catalog(
+                    &fields.server.database,
+                    &statistic.schema,
+                    &statistic.table,
+                    fields.tables.iter().map(|table| (table.schema.as_str(), table.name.as_str())),
+                );
+                let referencing_queries = if auto_update {
+                    self.saved_references(scan, captured, &target, &statistic.names)
+                } else {
+                    Vec::new()
+                };
+                let heavy_reads = !auto_update && self.heavy_reads(scan, &target);
+                let ratio = change_ratio(&statistic);
+                decision(StaleTable { statistic, referencing_queries, heavy_reads, auto_update, ratio })
             })
             .collect()
     }
@@ -141,14 +199,14 @@ impl Diagnosis for StaleStatsDiagnosis {
     }
 }
 
-culprit_check_kit::diagnose!(StaleStatsDiagnosis);
+culprit_check_kit::diagnose!(StaleStatsDiagnosis<'_>);
 
 fn number(key: &str, value: f64, unit: Unit) -> Result<MetricEvidence> {
     Ok(MetricEvidence { key: Some(MetricKey::parse(key)?), value: MetricValue::Number { value, unit } })
 }
 
 fn decision(case: StaleTable) -> Result<Decision<StaleTable>> {
-    let s = &case.observed.statistic;
+    let s = &case.statistic;
     let table_name = format!("{}.{}", s.schema, s.table);
     let mut facts = FindingFacts { cause: Some(FindingCause::TableStatistics), ..Default::default() };
     facts
@@ -169,13 +227,8 @@ fn decision(case: StaleTable) -> Result<Decision<StaleTable>> {
     if !s.names.is_empty() {
         metrics.push(number(key!("check.stale_stats.metric.statistics"), 0.0, Unit::Text)?);
     }
-    let queries = case
-        .observed
-        .referencing_queries
-        .iter()
-        .cloned()
-        .map(|id| QueryRef { id, plan_node: None, note: None })
-        .collect();
+    let queries =
+        case.referencing_queries.iter().cloned().map(|id| QueryRef { id, plan_node: None, note: None }).collect();
     let score = severity_score(judge(&case).severity) + case.ratio.min(2.0) * 3.0;
     Ok(Decision {
         subject_key: table_name.clone(),
@@ -196,7 +249,7 @@ fn decision(case: StaleTable) -> Result<Decision<StaleTable>> {
 
 fn judge(case: &StaleTable) -> Verdict {
     Verdict {
-        severity: if case.observed.heavy_reads && case.ratio >= 0.5 { Severity::Medium } else { Severity::Low },
+        severity: if case.heavy_reads && case.ratio >= 0.5 { Severity::Medium } else { Severity::Low },
         actionability: if case.auto_update { Actionability::Information } else { Actionability::OptionalImprovement },
         confidence: Confidence::Medium,
         category: Category::Maintenance,
@@ -204,7 +257,7 @@ fn judge(case: &StaleTable) -> Verdict {
 }
 
 fn words(wording: &Wording<'_>, case: &StaleTable) -> Words {
-    let s = &case.observed.statistic;
+    let s = &case.statistic;
     let table_name = format!("{}.{}", s.schema, s.table);
     // The modification counter counts changes (a row updated twice is two), not rows.
     let changes = format::count(s.modifications);
@@ -230,7 +283,7 @@ fn words(wording: &Wording<'_>, case: &StaleTable) -> Words {
     } else {
         t!("check.stale_stats.summary.estimates")
     });
-    if case.observed.heavy_reads {
+    if case.heavy_reads {
         summary.push(t!("check.stale_stats.summary.heavy_reads"));
     }
 
