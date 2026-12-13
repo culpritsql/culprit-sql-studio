@@ -617,9 +617,10 @@ pub fn bind_mysql_current_request(
     if !valid_current_request_read(&read, origin) {
         return Err(CollectionStop::InvalidPage.error());
     }
-    let source = culprit_mysql_knowledge::reads::sources::CURRENT_REQUEST_WORK.name;
+    let profile = CurrentRequestWorkProfile::MysqlStatementEvent;
+    let source = profile.source();
     let snapshot = CurrentRequestWorkSnapshot {
-        profile: CurrentRequestWorkProfile::MysqlStatementEvent,
+        profile,
         source: source.into(),
         result: FocusedRequestResult {
             focus,

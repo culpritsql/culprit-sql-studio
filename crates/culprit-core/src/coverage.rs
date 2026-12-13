@@ -92,7 +92,7 @@ pub mod source_id {
     pub const SHARED_MEMORY_ALLOCATIONS: &str = culprit_postgres_knowledge::scan::SHARED_MEMORY_ALLOCATIONS;
     pub const SHARED_RESOURCE_DETAILS: &str = culprit_model::Source::SHARED_RESOURCE_DETAILS.name;
     pub const CURRENT_REQUEST_MEMORY: &str = culprit_model::Source::CURRENT_REQUEST_MEMORY.name;
-    pub const CURRENT_REQUEST_WORK: &str = "mysql-current-request-work";
+    pub const CURRENT_REQUEST_WORK: &str = culprit_mysql_knowledge::reads::sources::CURRENT_REQUEST_WORK.name;
     pub const MSSQL_CURRENT_REQUEST_WORK: &str = culprit_mssql::read_sources::activity::MSSQL_CURRENT_REQUEST_WORK.id;
     pub const CURRENT_EXECUTION_PROFILE: &str =
         culprit_mssql::request_work::execution_profile::CURRENT_EXECUTION_PROFILE_SOURCE;

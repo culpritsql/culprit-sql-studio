@@ -143,7 +143,7 @@ fn result(
         } else {
             focus.partition.clone()
         },
-        source: "synthetic-current-request-work".into(),
+        source: culprit_mysql_knowledge::reads::sources::CURRENT_REQUEST_WORK.name.into(),
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::current_request_work(
             CurrentRequestWorkProfile::MysqlStatementEvent,
@@ -152,7 +152,11 @@ fn result(
                 observed_from: point.observed_at.clone(),
                 observed_until: point.observed_at.clone(),
                 records: count,
-                sources: vec![StateSourceCoverage::observed("synthetic-current-request-work".into(), count, complete)],
+                sources: vec![StateSourceCoverage::observed(
+                    culprit_mysql_knowledge::reads::sources::CURRENT_REQUEST_WORK.name.into(),
+                    count,
+                    complete,
+                )],
             },
             Box::new(FocusedRequestResult {
                 focus: Some(Box::new(focus.clone())),
