@@ -119,6 +119,23 @@ impl TableTarget {
         }
     }
 
+    /// A single operator must prove the whole relation. A matching step elsewhere
+    /// in the plan cannot supply a missing or contradictory qualifier.
+    pub fn matches_relation(&self, name: &culprit_model::PlanRelationName) -> bool {
+        let table = name.relation.as_str();
+        match (&name.catalog, &name.schema) {
+            (Some(catalog), Some(schema)) => self.matches_parts(&[catalog.as_str(), schema.as_str(), table]),
+            (None, Some(schema)) => self.matches_parts(&[schema.as_str(), table]),
+            (None, None) => self.matches_parts(&[table]),
+            (Some(_), None) => false,
+        }
+    }
+
+    pub fn mentioned_in(&self, text: &str, grammar: &GrammarProfile) -> bool {
+        mentions_word(text, &self.table.to_ascii_lowercase())
+            && references_table_for_grammar(text, grammar, &self.database, &self.schema, &self.table, self.unambiguous)
+    }
+
     pub fn touched_by<P, C, V, W, F: NativePlanFacts>(
         &self,
         query: &QueryStat<P, C, V, W>,
@@ -130,15 +147,7 @@ impl TableTarget {
                 node.object.as_deref().is_some_and(|object| names_table(object, &self.schema, &self.table))
             });
         }
-        mentions_word(&query.text, &self.table.to_ascii_lowercase())
-            && references_table_for_grammar(
-                &query.text,
-                grammar,
-                &self.database,
-                &self.schema,
-                &self.table,
-                self.unambiguous,
-            )
+        self.mentioned_in(&query.text, grammar)
     }
 }
 

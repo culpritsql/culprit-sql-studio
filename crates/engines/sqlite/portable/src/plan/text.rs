@@ -3,7 +3,7 @@
 //! `AUTOMATIC COVERING INDEX ON t(x)`. Before 3.36 a table was `SCAN TABLE orders`. There are no rows, costs or
 //! timings: what a step does is all the plan says.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use culprit_model::dialect::{
     GrammarProfile, catalog_identifier_parts_for_grammar, statement_identifier_prefix_for_grammar,
@@ -47,6 +47,7 @@ fn from_rows(statement: Option<&str>, rows: &[(i64, i64, String)], grammar: &Gra
         let aliases = culprit_model::sql::table_aliases_for_grammar(statement, grammar);
         resolve_aliases(&mut root, &aliases);
     }
+    bind_automatic_indexes(&mut root, rows, grammar);
     Ok(PortablePlan {
         facts: PlanFacts { estimated_cost_unavailable: true, ..Default::default() },
         view: None,
@@ -68,9 +69,6 @@ fn resolve_aliases(n: &mut PlanNode, aliases: &[(String, String)]) {
         && let Some((_, table)) = aliases.iter().find(|(alias, _)| alias.eq_ignore_ascii_case(&object))
     {
         n.facts_mut().table_alias = Some(object.clone());
-        if let Some(built) = &mut n.facts_mut().automatic_index {
-            built.table = table.clone();
-        }
         // The SQL inspector supplies a display string for a qualified table. Its component boundaries
         // are not recoverable here, so only an unqualified alias target becomes a typed name.
         if n.names.relation.is_some() && n.names.alias.is_none() {
@@ -85,6 +83,38 @@ fn resolve_aliases(n: &mut PlanNode, aliases: &[(String, String)]) {
     }
     for child in &mut n.children {
         resolve_aliases(child, aliases);
+    }
+}
+
+/// Only the native description distinguishes materialized and coroutine results
+/// from physical tables. Record that distinction before discarding the text.
+fn bind_automatic_indexes(root: &mut PlanNode, rows: &[(i64, i64, String)], grammar: &GrammarProfile) {
+    let mut temporary = HashSet::new();
+    for (_, _, detail) in rows {
+        let text = detail.trim();
+        let Some(rest) = strip_keyword(text, "MATERIALIZE ").or_else(|| strip_keyword(text, "CO-ROUTINE ")) else {
+            continue;
+        };
+        let rest = rest.trim_start();
+        if rest.starts_with('(') {
+            // Generated subquery labels cannot be parsed as catalog identifiers.
+            continue;
+        }
+        let Some((name, tail)) = identifier_prefix(rest, grammar) else { return };
+        if !tail.trim().is_empty() {
+            return;
+        }
+        temporary.insert(name.as_str().to_ascii_lowercase());
+    }
+    let mut pending = vec![root];
+    while let Some(node) = pending.pop() {
+        if let Some(index) = &mut node.facts.automatic_index
+            && let Some(relation) = &node.names.relation
+        {
+            let name = relation.relation.as_str().to_ascii_lowercase();
+            index.on_catalog_table = !name.starts_with("sqlite_") && !temporary.contains(&name);
+        }
+        pending.extend(&mut node.children);
     }
 }
 
@@ -171,11 +201,14 @@ fn step(id: i64, detail: &str, grammar: &GrammarProfile) -> PlanNode {
         let mut n = node(id, "Automatic Index", NodeKind::Other);
         if let Some(at) = upper.find(" ON ") {
             let on = text[at + 4..].trim();
-            n.names.relation = identifier_prefix(on, grammar)
-                .filter(|(_, tail)| tail.trim_start().starts_with('('))
-                .map(|(name, _)| unqualified(name));
-            n.object = n.names.relation.as_ref().map(|r| r.relation.as_str().to_string());
-            n.facts_mut().automatic_index = PlanAutomaticIndex::from_description(on);
+            if let Some((name, tail)) = identifier_prefix(on, grammar)
+                && tail.trim_start().starts_with('(')
+            {
+                n.object = Some(name.as_str().to_owned());
+                n.names.relation = Some(unqualified(name));
+                let (columns, _) = parenthesized(tail);
+                n.facts_mut().automatic_index = Some(automatic_index(columns.as_deref(), ",", grammar));
+            }
             n.props.insert(AUTOMATIC_INDEX.into(), on.to_string());
         }
         n
@@ -268,6 +301,32 @@ fn strip_keyword<'a>(text: &'a str, keyword: &str) -> Option<&'a str> {
     text.get(..keyword.len())?.eq_ignore_ascii_case(keyword).then(|| &text[keyword.len()..])
 }
 
+/// Read complete, decoded key names. A partially understood key must not
+/// become a recommendation to create an index on just the recognized prefix.
+fn automatic_index(columns: Option<&str>, separator: &str, grammar: &GrammarProfile) -> PlanAutomaticIndex {
+    let mut keys = Vec::new();
+    let mut rest = columns.unwrap_or_default().trim();
+    while !rest.is_empty() {
+        let Some((name, tail)) = identifier_prefix(rest, grammar) else {
+            keys.clear();
+            break;
+        };
+        keys.push(name.into());
+        let tail = tail.trim_start();
+        rest = tail.strip_prefix("=?").unwrap_or(tail).trim_start();
+        if rest.is_empty() {
+            break;
+        }
+        if let Some(next) = strip_keyword(rest, separator).map(str::trim_start).filter(|next| !next.is_empty()) {
+            rest = next;
+        } else {
+            keys.clear();
+            break;
+        }
+    }
+    PlanAutomaticIndex { on_catalog_table: false, columns: keys }
+}
+
 /// `orders USING INDEX ix (customer_id=?)` → the table, the index and what it searches by.
 fn access(n: &mut PlanNode, rest: &str, grammar: &GrammarProfile) {
     let parsed = scan_names(n, rest, grammar);
@@ -284,22 +343,13 @@ fn access(n: &mut PlanNode, rest: &str, grammar: &GrammarProfile) {
     if upper.starts_with("AUTOMATIC") {
         let (by, after) = parenthesized(using);
         join_flag(n, after);
-        let columns: Vec<String> = by
-            .as_deref()
-            .unwrap_or("")
-            .split(" AND ")
-            .filter_map(|c| {
-                let name: String = c.trim().chars().take_while(|ch| ch.is_alphanumeric() || *ch == '_').collect();
-                (!name.is_empty()).then_some(name)
-            })
-            .collect();
-        n.facts_mut().automatic_index =
-            Some(PlanAutomaticIndex { table: n.object.clone().unwrap_or_default(), columns: columns.clone() });
+        let built = automatic_index(by.as_deref(), "AND ", grammar);
         n.index = Some("automatic index".into());
         n.props.insert(
             AUTOMATIC_INDEX.into(),
-            format!("{}({})", n.object.clone().unwrap_or_default(), columns.join(", ")),
+            format!("{}({})", n.object.clone().unwrap_or_default(), built.columns.join(", ")),
         );
+        n.facts_mut().automatic_index = Some(built);
         n.seek_predicate = by;
         return;
     }
@@ -400,7 +450,7 @@ mod tests {
         )
         .unwrap();
         let actionable = |plan: &PortablePlan| {
-            super::super::hooks::engine_built_indexes(plan).into_iter().map(|built| built.node).collect::<Vec<_>>()
+            plan.nodes().into_iter().filter(|n| n.automatic_index_target().is_some()).map(|n| n.id).collect::<Vec<_>>()
         };
         assert_eq!(actionable(&plan), [7]);
         plan.raw = None;
@@ -411,6 +461,15 @@ mod tests {
         }
         let shared: PortablePlan = serde_json::from_slice(&serde_json::to_vec(&plan).unwrap()).unwrap();
         assert_eq!(actionable(&shared), [7]);
+        let observed: Vec<_> = shared
+            .nodes()
+            .into_iter()
+            .filter_map(|n| {
+                let built = n.facts().automatic_index.as_ref()?;
+                Some((n.id, built.on_catalog_table, built.columns[0].as_str()))
+            })
+            .collect();
+        assert_eq!(observed, [(3, false, "tag"), (6, false, "owner"), (7, true, "region")]);
     }
 
     #[test]
@@ -420,17 +479,56 @@ mod tests {
             &rows(&[(1, 0, "SCAN o"), (2, 0, "SEARCH i USING AUTOMATIC COVERING INDEX (order_id=?)")]),
         )
         .unwrap();
-        let expected = super::super::hooks::engine_built_indexes(&plan);
-        assert_eq!(expected.len(), 1);
-        assert_eq!(plan.root.children[1].facts().automatic_index.as_ref().unwrap().table, "items");
-        assert_eq!(
-            (expected[0].table.as_str(), expected[0].keys.as_slice()),
-            ("items", ["order_id".to_string()].as_slice())
-        );
+        let projected = |plan: &PortablePlan| {
+            plan.nodes()
+                .into_iter()
+                .filter_map(|n| {
+                    let (target, keys) = n.automatic_index_target()?;
+                    Some((target.relation.as_str().to_owned(), keys.to_vec()))
+                })
+                .collect::<Vec<_>>()
+        };
+        let expected = projected(&plan);
+        assert_eq!(expected, [("items".to_string(), vec!["order_id".to_string()])]);
         for node in &mut plan.root.children {
             node.props.clear();
+            node.detail = None;
+            node.object = Some("unrelated.display".into());
         }
-        assert_eq!(super::super::hooks::engine_built_indexes(&plan), expected);
+        assert_eq!(projected(&plan), expected);
+    }
+
+    #[test]
+    fn both_automatic_index_spellings_use_the_same_decoded_keys_and_relation() {
+        let plan = from_fixture_rows(
+            "",
+            &rows(&[
+                (1, 0, r#"SEARCH "sales.log" USING AUTOMATIC COVERING INDEX ("order.id"=? AND "line id"=?)"#),
+                (2, 0, r#"AUTOMATIC COVERING INDEX ON "sales.log"("order.id", "line id")"#),
+                (3, 0, "SEARCH sqlite_master USING AUTOMATIC COVERING INDEX (name=?)"),
+                (4, 0, "SEARCH orders USING AUTOMATIC COVERING INDEX (id=? AND lower(key)=?)"),
+            ]),
+        )
+        .unwrap();
+        for step in &plan.root.children[..2] {
+            let (target, keys) = step.automatic_index_target().unwrap();
+            assert!(target.schema.is_none());
+            assert_eq!(target.relation.as_str(), "sales.log");
+            assert_eq!(keys, ["order.id", "line id"]);
+        }
+        assert!(plan.root.children[2].automatic_index_target().is_none());
+        assert!(plan.root.children[3].automatic_index_target().unwrap().1.is_empty());
+    }
+
+    #[test]
+    fn automatic_index_scope_is_required_and_a_display_table_is_not_a_proof() {
+        for value in [
+            serde_json::json!({"columns":["id"]}),
+            serde_json::json!({"columns":["id"],"table":"main.orders"}),
+            serde_json::json!({"columns":["id"],"table":"main.orders","on_catalog_table":true}),
+        ] {
+            assert!(serde_json::from_value::<PlanAutomaticIndex>(value).is_err());
+        }
     }
 
     fn rows(lines: &[(i64, i64, &str)]) -> Vec<(i64, i64, String)> {

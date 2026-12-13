@@ -1072,8 +1072,10 @@ fn index_advice_from_a_scan_needs_a_scan_that_an_index_would_shrink() {
 fn sqlite_says_when_it_builds_an_index_itself() {
     let mut auto = node(7, "Automatic Index", NodeKind::Other);
     auto.object = Some("visits".into());
-    auto.facts_mut().automatic_index =
-        culprit_model::plan::facts::PlanAutomaticIndex::from_description("visits(event_id)");
+    auto.facts_mut().automatic_index = Some(culprit_model::plan::facts::PlanAutomaticIndex {
+        on_catalog_table: true,
+        columns: vec!["event_id".into()],
+    });
     let p = plan(ids::SQLITE, auto);
     let found: Vec<PlanInsight> =
         insight_items(&p).into_iter().filter(|i| i.rule == PlanRuleId::from_static("automatic-index")).collect();
@@ -2504,7 +2506,7 @@ fn rarely_said() -> Vec<(&'static str, Plan)> {
         let mut n = node(1, "SCAN orders", NodeKind::Scan);
         n.object = Some("orders".into());
         n.facts_mut().automatic_index =
-            Some(culprit_model::plan::facts::PlanAutomaticIndex { table: "orders".into(), columns });
+            Some(culprit_model::plan::facts::PlanAutomaticIndex { on_catalog_table: true, columns });
         let mut p = plan(ids::SQLITE, n);
         crate::plan_boundary::fixture::edit(&mut p, |p| {
             p.statement = Some(statement.into());

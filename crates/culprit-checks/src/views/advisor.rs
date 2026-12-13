@@ -7,18 +7,18 @@ use crate::indexes::{
     catalog::{CatalogReview, IndexFinding},
     foreign_keys::FK_OWN_FINDING_ROWS,
 };
-use crate::refine::RefinableFinding;
+use crate::refine::{RefinableFinding, RefineTable};
+use crate::table_catalog::TableCatalogIndex;
 use crate::workload_evidence::RecordedStatements;
 use culprit_model::finding::{FindingRole, SubjectKind};
 use culprit_model::{Capability, ServerInfo, SourceOutcome};
 
 use culprit_check_kit::index_findings::lower_set;
-use culprit_model::dialect::lexical::unquote_identifier;
+use culprit_model::plan::PortablePlan;
 use culprit_model::{
     EngineId, format, t,
     workload::{QueryStat, Workload},
 };
-use culprit_plans::insights::EngineBuiltIndex;
 
 use culprit_model::reports::advice::{AdviceQuery, CandidateSource, IndexAdvice, IndexCandidate};
 
@@ -65,39 +65,36 @@ pub fn engine_built_finding_links(
 
 /// Resolve and group engine-built index hints across application statements against catalog table names.
 pub fn group_engine_built<'a, P, C, V, W>(
-    tables: &[(&str, &str)],
-    query_hints: impl IntoIterator<Item = (&'a QueryStat<P, C, V, W>, Vec<EngineBuiltIndex>)>,
+    server: &ServerInfo,
+    grammar: &culprit_model::GrammarProfile,
+    tables: &[impl RefineTable],
+    query_hints: impl IntoIterator<Item = (&'a QueryStat<P, C, V, W>, &'a PortablePlan)>,
 ) -> Vec<EngineBuiltGroup<'a, P, C, V, W>> {
-    let mut out: Vec<EngineBuiltGroup<'a, P, C, V, W>> = Vec::new();
-    for (q, built_list) in query_hints {
-        for built in built_list {
-            let table = if let Some((schema, leaf)) = built.table.rsplit_once('.') {
-                let schema = unquote_identifier(schema);
-                let leaf = unquote_identifier(leaf);
-                tables.iter().find(|(ts, tn)| same_table(ts, tn, &schema, &leaf)).copied()
-            } else {
-                let leaf = unquote_identifier(&built.table);
-                let mut matches = tables.iter().filter(|(_, tn)| tn.eq_ignore_ascii_case(&leaf)).copied();
-                let first = matches.next();
-                if matches.next().is_some() { None } else { first }
-            };
-            let Some((t_schema, t_name)) = table else { continue };
-            match out.iter_mut().find(|g| {
-                same_table(&g.schema, &g.table, t_schema, t_name) && lower_set(&g.keys) == lower_set(&built.keys)
-            }) {
-                Some(g) if !g.queries.iter().any(|x| x.id == q.id) => g.queries.push(q),
-                Some(_) => {}
-                None => out.push(EngineBuiltGroup {
-                    schema: t_schema.to_string(),
-                    table: t_name.to_string(),
-                    plan_table: built.table.clone(),
-                    keys: built.keys.clone(),
-                    queries: vec![q],
-                }),
+    let names = TableCatalogIndex::build(tables, grammar);
+    let mut groups = Vec::new();
+    let mut positions = std::collections::HashMap::new();
+    for (q, plan) in query_hints {
+        for node in plan.nodes() {
+            let Some((target, keys)) = node.automatic_index_target() else { continue };
+            let Some(position) = names.plan_relation(&server.database, target, grammar) else { continue };
+            let table = &tables[position];
+            let entry = positions.entry((position, lower_set(keys))).or_insert_with(|| {
+                groups.push(EngineBuiltGroup {
+                    schema: table.schema().to_owned(),
+                    table: table.name().to_owned(),
+                    plan_table: target.relation.as_str().to_owned(),
+                    keys: keys.to_owned(),
+                    queries: Vec::new(),
+                });
+                groups.len() - 1
+            });
+            let group = &mut groups[*entry];
+            if !group.queries.iter().any(|existing| existing.id == q.id) {
+                group.queries.push(q);
             }
         }
     }
-    out
+    groups
 }
 
 pub fn advice_query<P, C, V, W>(workload: Option<&Workload<P, C, V, W>>, q: &QueryStat<P, C, V, W>) -> AdviceQuery {

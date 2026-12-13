@@ -849,6 +849,22 @@ impl TableCatalogIndex {
         self.lookup(schema, normalized_refine_ident(name, *quoted, grammar))
     }
 
+    /// A plan supplies decoded identifiers. Do not split dots inside a quoted component.
+    pub(crate) fn plan_relation(
+        &self,
+        database: &str,
+        name: &culprit_model::PlanRelationName,
+        grammar: &GrammarProfile,
+    ) -> Option<usize> {
+        if name.catalog.as_ref().is_some_and(|catalog| catalog.as_str() != database || name.schema.is_none()) {
+            return None;
+        }
+        let schema = name.schema.as_ref().map(|schema| normalized_catalog_ident(schema.as_str(), grammar));
+        let table = normalized_catalog_ident(name.relation.as_str(), grammar);
+        let TableMatch::Unique(position) = self.lookup(schema, table)? else { return None };
+        Some(position)
+    }
+
     fn find_target(&self, raw: &str, grammar: &GrammarProfile) -> Option<usize> {
         if raw.len() > MAX_REFINE_TABLE_NAME_BYTES {
             return None;
