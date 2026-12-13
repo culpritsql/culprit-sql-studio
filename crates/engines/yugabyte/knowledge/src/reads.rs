@@ -10,6 +10,7 @@ pub mod native;
 pub mod operational;
 pub mod paged;
 pub mod probe;
+pub mod progress;
 pub mod resources;
 pub mod terminations;
 pub mod trust;

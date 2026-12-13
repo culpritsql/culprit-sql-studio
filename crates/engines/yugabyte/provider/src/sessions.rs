@@ -201,10 +201,6 @@ async fn read_live(
     })
 }
 
-pub(crate) fn target(id: &str) -> Result<(String, i32, String)> {
-    culprit_yugabyte_portable::session_target(id)
-}
-
 fn optional_context<T>(result: Result<T>) -> Result<Option<T>> {
     match result {
         Ok(context) => Ok(Some(context)),
