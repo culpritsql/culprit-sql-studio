@@ -23,14 +23,17 @@ pub enum CommitPipelineFact {
     Engine { original: CommitPipelineOriginal, fact: crate::facts::EngineFact },
 }
 impl CommitPipelineFact {
-    pub fn original(&self) -> &CommitPipelineOriginal {
+    pub(crate) fn describe(
+        &self,
+    ) -> (&CommitPipelineOriginal, culprit_checks::views::commit_pipeline::FactSummary<'_>) {
+        use culprit_checks::views::commit_pipeline::FactSummary;
         match self {
-            Self::Counters { original, .. }
-            | Self::FileIo { original, .. }
-            | Self::Allocation { original, .. }
-            | Self::Replica { original, .. }
-            | Self::ConfiguredRates { original, .. }
-            | Self::Engine { original, .. } => original,
+            Self::Counters { original, values } => (original, FactSummary::Counters(values)),
+            Self::FileIo { original, .. } => (original, FactSummary::FileIo),
+            Self::Allocation { original, .. } => (original, FactSummary::Allocation),
+            Self::Replica { original, entry } => (original, FactSummary::Replica(&entry.explanation)),
+            Self::ConfiguredRates { original, .. } => (original, FactSummary::ConfiguredRates),
+            Self::Engine { original, fact } => (original, FactSummary::Engine(fact.commit_context_summary())),
         }
     }
 }
