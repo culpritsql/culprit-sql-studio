@@ -1,6 +1,7 @@
-use super::{ActivityEvidence, NativeIdentity};
+use super::ActivityEvidence;
 use crate::telemetry::CapturedActivity;
 use crate::telemetry::activity::tests;
+use culprit_model::NativeIdentity;
 use culprit_model::StateSourceCoverage;
 use culprit_protocol::CollectionStop;
 use culprit_protocol::{ActivityPopulation, ActivitySnapshotDescription, collector_fleet::ActivityPolicy};
