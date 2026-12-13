@@ -562,3 +562,20 @@ async fn drain_resolution_cancelled_followup_and_zero_client_inference_hold_in_g
     assert_eq!(failed_inc.affected_queries.len(), 1);
     assert!(failed_inc.culprit_queries.is_empty());
 }
+
+#[tokio::test]
+async fn detached_output_grant_answers_require_the_native_read_owner() {
+    let (_, _, _, answer) = scenario(Case::Held, 922_990).await;
+    let mut detached: OutputGrantRetentionAnswer =
+        serde_json::from_value(serde_json::to_value(&answer).unwrap()).unwrap();
+    assert!(detached.is_valid());
+    for context in [&mut detached.basis_context, &mut detached.result_context] {
+        let CollectionTarget::Database(target) = &mut context.target else { panic!() };
+        let SourcePartition::InstanceLocal { member: Some(member), .. } = &mut context.partition else { panic!() };
+        target.engine = culprit_portable_roster::engine_ids::POSTGRES;
+        member.engine = target.engine.clone();
+    }
+    let scope = culprit_protocol::LocalResourceReadScope::from_context(&detached.result_context).unwrap();
+    assert!(scope.matches_original_context(&detached.basis_context));
+    assert!(!detached.is_valid());
+}
