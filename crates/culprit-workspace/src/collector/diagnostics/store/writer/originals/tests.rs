@@ -52,7 +52,7 @@ fn observation(input: &DiagnosticInput) -> DiagnosticUpdate {
     .unwrap();
     DiagnosticUpdate {
         step_id: digest(b"canonical original reuse"),
-        analyzed_at: analyzed_at.into(),
+        analyzed_at: culprit_model::UtcInstant::parse(analyzed_at).unwrap(),
         revisions: update.revisions,
         checkpoint: update.checkpoint,
         historical_episodes: input.historical_episodes.clone(),

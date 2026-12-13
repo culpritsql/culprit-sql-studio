@@ -60,7 +60,7 @@ pub fn shared_investigation_evidence() -> (CollectionDescription, Vec<TelemetryR
             parent,
             controller_version: DIAGNOSTIC_CONTROLLER_VERSION,
             step_id: digest(b"shared-investigation-admission-step"),
-            analyzed_at: at.into(),
+            analyzed_at: culprit_model::UtcInstant::parse(at).unwrap(),
             records: 1,
             checkpoint_records: 1,
             scope_bindings: [(revision.episode.scope.key().unwrap(), revision.episode.scope.clone())].into(),

@@ -287,8 +287,8 @@ pub struct DiagnosticEpisode {
     /// Finite independently owed questions never replace the completed waiter/gateway answer.
     pub source_reads: SourceReadStages,
     pub issue: Option<DiagnosticAnalysisIssue>,
-    pub first_seen_at: String,
-    pub last_seen_at: String,
+    pub first_seen_at: culprit_model::UtcInstant,
+    pub last_seen_at: culprit_model::UtcInstant,
     pub first: DiagnosticEvidenceRef,
     pub peak: Option<DiagnosticEvidenceRef>,
     pub latest: DiagnosticEvidenceRef,

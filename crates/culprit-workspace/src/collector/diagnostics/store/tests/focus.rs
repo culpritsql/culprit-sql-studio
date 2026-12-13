@@ -59,7 +59,7 @@ pub(super) fn page_episode(input: &DiagnosticInput, focus: &ActivityWaitFocus) -
             statement_identity: Some(focus.participant().statement_identity.clone()),
             resource: focus.resource.clone(),
         }),
-        focus.participant().original_observed_at.clone(),
+        culprit_model::UtcInstant::parse(&focus.participant().original_observed_at).unwrap(),
         focus.participant().parent.clone(),
     )
     .unwrap()
@@ -474,7 +474,7 @@ fn attach_page_report(input: &DiagnosticInput, episode_id: &str, focus: &Activit
     DiagnosticUpdate {
         historical_episodes: vec![],
         step_id: digest(episode_id.as_bytes()),
-        analyzed_at: analyzed_at.into(),
+        analyzed_at: culprit_model::UtcInstant::parse(analyzed_at).unwrap(),
         revisions: vec![revision],
         checkpoint,
     }

@@ -194,7 +194,7 @@ async fn explicit_manual_unpaired_focus_authenticates_after_cold_reopen_but_cann
             task: Box::new(fixture.focus.task.clone()),
             database_writable: true,
         }),
-        fixture.focus.task.observed_at.clone(),
+        culprit_model::UtcInstant::parse(&fixture.focus.task.observed_at).unwrap(),
         fixture.focus.page.clone(),
     )
     .unwrap();

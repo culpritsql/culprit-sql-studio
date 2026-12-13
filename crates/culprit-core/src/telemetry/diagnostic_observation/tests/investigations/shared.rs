@@ -622,9 +622,9 @@ fn admitted_shared_recovery_proof_rejects_delayed_and_malformed_native_upper_bou
         snapshot.observed_until = result.observed_until.clone();
         assert!(episode.accepts_recovery(&proof, &source, &capture, Some(&intent)));
     }
-    let mut malformed = episode.clone();
-    malformed.last_seen_at = "unrecorded-native-clock".into();
-    assert!(!malformed.accepts_recovery(&proof, &source, &capture, Some(&intent)));
+    let mut malformed = serde_json::to_value(episode).unwrap();
+    malformed["last_seen_at"] = serde_json::json!("unrecorded-native-clock");
+    assert!(serde_json::from_value::<crate::telemetry::DiagnosticEpisode>(malformed).is_err());
     let SourceObservation::Snapshot {
         header: None,
         scope: Some(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::FocusedPageWaitScope { result, .. })),

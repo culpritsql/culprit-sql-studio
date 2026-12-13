@@ -29,8 +29,8 @@ pub struct EpisodeHistory<'a, Source, Signal> {
     pub event_key: Option<&'a str>,
     pub scope: &'a DiagnosticScope<Source>,
     pub signal: &'a Signal,
-    pub first_seen_at: &'a str,
-    pub last_seen_at: &'a str,
+    pub first_seen_at: &'a culprit_model::UtcInstant,
+    pub last_seen_at: &'a culprit_model::UtcInstant,
     pub first: &'a DiagnosticEvidenceRef,
     pub latest: &'a DiagnosticEvidenceRef,
     pub peak: Option<&'a DiagnosticEvidenceRef>,
@@ -64,7 +64,7 @@ impl<Source: DiagnosticSource, Signal: Serialize> EpisodeHistory<'_, Source, Sig
     ) -> bool {
         valid_digest(self.id)
             && self.event_key.is_none_or(valid_digest)
-            && ObservationBounds::new(self.first_seen_at, self.last_seen_at).is_some()
+            && self.first_seen_at.datetime() <= self.last_seen_at.datetime()
             && self.scope.receipt_scope_id().is_ok_and(|id| id == origin.source_scope_id)
             && episode_id(self.scope, self.signal, self.first).is_ok_and(|expected| expected == self.id)
             && matches_signal(self.first)
@@ -150,7 +150,7 @@ impl<Source: PartialEq, Signal: PartialEq> EpisodeHistory<'_, Source, Signal> {
 
     fn check_successor(&self, next: &Self) -> Result<(), TransitionViolation> {
         self.check_origin(next)?;
-        if ObservationBounds::new(self.last_seen_at, next.last_seen_at).is_none()
+        if self.last_seen_at.datetime() > next.last_seen_at.datetime()
             || self.latest == next.latest && self.last_seen_at != next.last_seen_at
         {
             return Err(TransitionViolation::LastSeen);

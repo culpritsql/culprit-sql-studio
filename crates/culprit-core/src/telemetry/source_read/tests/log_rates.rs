@@ -37,7 +37,7 @@ pub(super) fn original_log_wait() -> Original {
             key: actor.key.clone(),
             statement_identity: actor.statement_identity.clone(),
         }),
-        value.source.observation.activity().unwrap().at.clone(),
+        culprit_model::UtcInstant::parse(&value.source.observation.activity().unwrap().at).unwrap(),
         reference,
     )
     .unwrap();

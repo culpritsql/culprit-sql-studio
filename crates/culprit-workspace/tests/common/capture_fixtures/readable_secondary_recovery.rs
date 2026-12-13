@@ -171,7 +171,7 @@ pub fn readable_secondary_original(engine: EngineId) -> ReadableSecondaryOrigina
             condition: ActivityCondition::LongRunning,
             policy: ActivityPolicy::default(),
         },
-        source.observation.activity().unwrap().at.clone(),
+        culprit_model::UtcInstant::parse(&source.observation.activity().unwrap().at).unwrap(),
         basis.clone(),
     )
     .unwrap();

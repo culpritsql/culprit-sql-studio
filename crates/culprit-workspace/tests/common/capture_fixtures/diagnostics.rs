@@ -126,7 +126,7 @@ fn diagnostic_evidence_partition(
             condition: ActivityCondition::LongRunning,
             policy: ActivityPolicy::default(),
         },
-        observed_at,
+        culprit_model::UtcInstant::try_from(observed_at).unwrap(),
         reference,
     )
     .unwrap();
@@ -159,7 +159,7 @@ fn diagnostic_evidence_partition(
             controller_version: DIAGNOSTIC_CONTROLLER_VERSION,
             parent,
             step_id: digest(b"private-diagnostic-step"),
-            analyzed_at: analyzed_at.into(),
+            analyzed_at: culprit_model::UtcInstant::parse(analyzed_at).unwrap(),
             records: 1,
             checkpoint_records: 1,
             scope_bindings,

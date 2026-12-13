@@ -378,7 +378,7 @@ async fn metadata_point(
             statement_identity: actor.statement_identity.clone(),
             mechanism,
         }),
-        original_case.source.observation.activity().unwrap().at.clone(),
+        culprit_model::UtcInstant::parse(&original_case.source.observation.activity().unwrap().at).unwrap(),
         reference,
     )
     .unwrap();
@@ -905,7 +905,7 @@ async fn fresh_context_checks_verified_row_links_before_disclosing_the_primary_o
             condition: ActivityCondition::LongRunning,
             policy: ActivityPolicy::default(),
         },
-        source.observation.activity().unwrap().at.clone(),
+        culprit_model::UtcInstant::parse(&source.observation.activity().unwrap().at).unwrap(),
         absent,
     )
     .unwrap();
@@ -945,7 +945,7 @@ async fn fresh_context_checks_verified_row_links_before_disclosing_the_primary_o
             parent,
             controller_version: DIAGNOSTIC_CONTROLLER_VERSION,
             step_id: step.clone(),
-            analyzed_at: at.into(),
+            analyzed_at: culprit_model::UtcInstant::parse(at).unwrap(),
             records: 1,
             checkpoint_records: 1,
             scope_bindings: [(revision.episode.scope.key().unwrap(), revision.episode.scope.clone())].into(),
@@ -953,7 +953,7 @@ async fn fresh_context_checks_verified_row_links_before_disclosing_the_primary_o
     };
     let update = DiagnosticUpdate {
         step_id: step.clone(),
-        analyzed_at: at.into(),
+        analyzed_at: culprit_model::UtcInstant::parse(at).unwrap(),
         revisions: vec![revision.clone()],
         historical_episodes: vec![],
         checkpoint: DiagnosticCheckpoint {

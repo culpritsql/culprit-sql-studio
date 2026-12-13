@@ -157,7 +157,7 @@ async fn cold_start_restores_full_checkpoint_then_only_owed_native_inputs_withou
             DiagnosticUpdate {
                 historical_episodes: vec![],
                 step_id: digest(b"first-analysis"),
-                analyzed_at: "2020-01-01T12:00:01Z".into(),
+                analyzed_at: culprit_model::UtcInstant::parse("2020-01-01T12:00:01Z").unwrap(),
                 revisions: update.revisions,
                 checkpoint: update.checkpoint,
             },

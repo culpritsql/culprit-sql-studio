@@ -40,7 +40,7 @@ fn database_queue(
             condition: DiagnosticOriginalCondition::Mssql(MssqlOriginalCondition::WorkerQueue),
             native_key: point.native_key.clone(),
         },
-        "2026-11-14T08:00:00Z".into(),
+        culprit_model::UtcInstant::parse("2026-11-14T08:00:00Z").unwrap(),
         point,
     )
 }

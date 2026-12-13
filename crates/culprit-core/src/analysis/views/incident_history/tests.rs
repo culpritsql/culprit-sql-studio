@@ -60,7 +60,7 @@ pub(crate) fn first() -> DiagnosticRevision {
             condition: ActivityCondition::LongRunning,
             policy: ActivityPolicy::default(),
         },
-        "2020-01-01T12:00:00Z".into(),
+        culprit_model::UtcInstant::parse("2020-01-01T12:00:00Z").unwrap(),
         reference,
     )
     .unwrap();
@@ -126,7 +126,7 @@ fn repeats_are_idempotent_and_same_revision_contradictions_beyond_the_display_ce
     let first = first();
     assert_eq!(imported(&[first.clone(), first.clone()], true).unwrap().entries.len(), 1);
     let mut changed = first.clone();
-    changed.analyzed_at = "2020-01-01T12:00:02Z".into();
+    changed.analyzed_at = culprit_model::UtcInstant::parse("2020-01-01T12:00:02Z").unwrap();
     assert!(changed.is_valid());
     let mut rows = vec![first.clone(); MAX_INCIDENT_HISTORY_REVISIONS + 1];
     rows.push(changed);

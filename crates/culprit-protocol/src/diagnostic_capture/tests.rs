@@ -32,7 +32,7 @@ fn scope_keys_survive_round_trip_but_cannot_be_substituted() {
         controller_version: 1,
         parent: parent(),
         step_id: digest(b"step"),
-        analyzed_at: "2026-01-01T10:00:00Z".into(),
+        analyzed_at: culprit_model::UtcInstant::parse("2026-01-01T10:00:00Z").unwrap(),
         records: 1,
         checkpoint_records: 1,
         scope_bindings: BTreeMap::from([(key.clone(), scope.clone())]),

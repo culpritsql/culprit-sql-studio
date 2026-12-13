@@ -111,7 +111,8 @@ impl DiagnosticAnalysisInput<'_> {
         let step_id = self.step_id(policy, retained)?;
         Ok(DiagnosticUpdate {
             step_id,
-            analyzed_at: analyzed_at.into(),
+            analyzed_at: culprit_model::UtcInstant::parse(analyzed_at)
+                .map_err(|_| locate_error!(CollectionStop::InvalidPage.error()))?,
             revisions,
             historical_episodes: self.historical_episodes.to_vec(),
             checkpoint,

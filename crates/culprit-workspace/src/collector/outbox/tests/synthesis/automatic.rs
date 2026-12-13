@@ -333,7 +333,7 @@ async fn scoped_worker_binds_incident_callers_to_authenticated_activity() {
                 input,
                 DiagnosticUpdate {
                     step_id: digest(b"recorded orders activity"),
-                    analyzed_at: at.into(),
+                    analyzed_at: culprit_model::UtcInstant::parse(at).unwrap(),
                     revisions: observed.revisions,
                     historical_episodes: vec![],
                     checkpoint: observed.checkpoint,

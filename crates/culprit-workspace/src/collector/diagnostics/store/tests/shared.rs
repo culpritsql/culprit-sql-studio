@@ -93,7 +93,7 @@ impl SharedInvestigation {
                 DiagnosticUpdate {
                     historical_episodes: vec![],
                     step_id: digest(b"shared-durable-initial"),
-                    analyzed_at: ANALYZED_AT.into(),
+                    analyzed_at: culprit_model::UtcInstant::parse(ANALYZED_AT).unwrap(),
                     revisions: observed.revisions,
                     checkpoint: observed.checkpoint,
                 },
@@ -233,7 +233,7 @@ fn observe_owner_capture(files: &mut Files, capture: &CaptureIdentity) {
             DiagnosticUpdate {
                 historical_episodes: vec![],
                 step_id,
-                analyzed_at: ANALYZED_AT.into(),
+                analyzed_at: culprit_model::UtcInstant::parse(ANALYZED_AT).unwrap(),
                 revisions: observed.revisions,
                 checkpoint: observed.checkpoint,
             },
@@ -429,7 +429,7 @@ fn a_shared_intent_or_epoch_substitution_is_rejected_before_derived_allocation()
     let update = DiagnosticUpdate {
         historical_episodes: vec![],
         step_id: digest(b"shared-missing-focus"),
-        analyzed_at: "2020-01-01T12:00:04Z".into(),
+        analyzed_at: culprit_model::UtcInstant::parse("2020-01-01T12:00:04Z").unwrap(),
         revisions: result.revisions,
         checkpoint: result.checkpoint,
     };

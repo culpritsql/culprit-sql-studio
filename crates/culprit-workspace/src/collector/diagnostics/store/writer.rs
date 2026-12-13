@@ -4,7 +4,7 @@ use culprit_model::locate_error;
 use culprit_model::{
     CaptureIdentity,
     error_detail::{DeliveryProblem, OutboxProblem},
-    time::{SourceContinuity, canonical_time},
+    time::SourceContinuity,
     valid_digest,
 };
 use culprit_protocol::{
@@ -236,7 +236,6 @@ impl Files {
             return Err(locate_error!(DeliveryProblem::Conflict.error()));
         }
         if !valid_digest(&update.step_id)
-            || canonical_time(&update.analyzed_at).is_err()
             || !update.checkpoint.is_valid()
             || update.checkpoint.input != input.parent
             || update.checkpoint.target != *current.controller_target()?

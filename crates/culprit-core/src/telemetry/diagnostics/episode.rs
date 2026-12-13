@@ -73,7 +73,7 @@ impl DiagnosticEpisode {
     pub fn start(
         scope: DiagnosticScope,
         signal: DiagnosticSignal,
-        observed_at: String,
+        observed_at: culprit_model::UtcInstant,
         evidence: DiagnosticEvidenceRef,
     ) -> Result<Self> {
         let id = episode_id(&scope, &signal, &evidence)?;

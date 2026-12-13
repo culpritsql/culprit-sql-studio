@@ -59,7 +59,7 @@ impl MemoryInvestigation {
                 DiagnosticUpdate {
                     historical_episodes: vec![],
                     step_id: digest(b"native memory baseline"),
-                    analyzed_at: "2020-01-01T12:00:01Z".into(),
+                    analyzed_at: culprit_model::UtcInstant::parse("2020-01-01T12:00:01Z").unwrap(),
                     checkpoint: observed.checkpoint,
                     revisions: observed.revisions,
                 },
@@ -116,7 +116,7 @@ impl MemoryInvestigation {
         DiagnosticUpdate {
             historical_episodes: vec![],
             step_id: digest(b"native memory follow-up"),
-            analyzed_at: "2020-01-01T12:00:02Z".into(),
+            analyzed_at: culprit_model::UtcInstant::parse("2020-01-01T12:00:02Z").unwrap(),
             revisions: update.revisions,
             checkpoint: update.checkpoint,
         }

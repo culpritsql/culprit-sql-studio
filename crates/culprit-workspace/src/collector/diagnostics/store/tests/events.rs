@@ -212,7 +212,7 @@ fn raw_revision(
         episode: next,
         previous_revision: Some(before.revision),
         inputs,
-        analyzed_at: ANALYZED_AT.into(),
+        analyzed_at: culprit_model::UtcInstant::parse(ANALYZED_AT).unwrap(),
         investigation: investigation.map(Box::new),
     };
     revision.id = revision.expected_id().unwrap();

@@ -73,7 +73,7 @@ fn episode() -> DiagnosticEpisode {
             measurement_scope: culprit_model::MeasurementScope::Database,
         },
         page_signal(&reference("baseline"), "5:1:42"),
-        "2026-11-14T08:00:00Z".into(),
+        culprit_model::UtcInstant::parse("2026-11-14T08:00:00Z").unwrap(),
         reference("baseline"),
     )
     .unwrap()
@@ -87,7 +87,7 @@ fn revision() -> DiagnosticRevision {
         episode,
         previous_revision: None,
         investigation: None,
-        analyzed_at: "2026-11-14T08:01:00Z".into(),
+        analyzed_at: culprit_model::UtcInstant::parse("2026-11-14T08:01:00Z").unwrap(),
     };
     revision.id = revision.expected_id().unwrap();
     revision
@@ -238,7 +238,7 @@ fn a_checkpoint_preserves_distinct_pending_episodes_and_rejects_other_targets_or
 fn immutable_revision_identity_does_not_change_with_retry_clock_or_rendering_language() {
     let row = revision();
     let mut retried = row.clone();
-    retried.analyzed_at = "2026-11-14T08:03:00Z".into();
+    retried.analyzed_at = culprit_model::UtcInstant::parse("2026-11-14T08:03:00Z").unwrap();
     assert_eq!(retried.expected_id().unwrap(), row.id);
     assert!(retried.is_valid());
     let encoded = serde_json::to_string(&row).unwrap();
@@ -323,7 +323,7 @@ fn focused_episode() -> (DiagnosticEpisode, ActivityWaitFocus) {
             target: episode.scope.target.clone(),
             source: episode.scope.source.clone(),
             epoch: episode.scope.native_epoch.clone().unwrap(),
-            original_observed_at: episode.first_seen_at.clone(),
+            original_observed_at: episode.first_seen_at.to_string(),
             original,
             statement_identity: token,
         },

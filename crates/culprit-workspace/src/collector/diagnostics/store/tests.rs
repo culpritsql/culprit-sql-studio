@@ -122,14 +122,14 @@ fn start(input: &DiagnosticInput) -> DiagnosticUpdate {
     let episode = DiagnosticEpisode::start(
         input.source.diagnostic_scope().unwrap(),
         activity_signal(&row.reference),
-        input.source.observation.activity().unwrap().at.clone(),
+        culprit_model::UtcInstant::parse(&input.source.observation.activity().unwrap().at).unwrap(),
         row.reference.clone(),
     )
     .unwrap();
     update(input, vec![episode], "initial")
 }
 fn update(input: &DiagnosticInput, episodes: Vec<DiagnosticEpisode>, step: &str) -> DiagnosticUpdate {
-    let at = "2026-11-14T08:03:00Z".to_owned();
+    let at = culprit_model::UtcInstant::parse("2026-11-14T08:03:00Z").unwrap();
     let revisions = episodes
         .iter()
         .cloned()
@@ -309,7 +309,7 @@ fn a_partial_or_empty_later_population_cannot_silently_drop_old_episodes() {
     let mut forged = DiagnosticUpdate {
         historical_episodes: vec![],
         step_id: digest(b"drop"),
-        analyzed_at: "2026-11-14T08:03:00Z".into(),
+        analyzed_at: culprit_model::UtcInstant::parse("2026-11-14T08:03:00Z").unwrap(),
         revisions: vec![],
         checkpoint: DiagnosticCheckpoint {
             controller_version: DIAGNOSTIC_CONTROLLER_VERSION,
@@ -525,7 +525,7 @@ async fn publication_before_analysis_survives_volume_loss_and_preserves_the_full
     let second = DiagnosticEpisode::start(
         input.source.diagnostic_scope().unwrap(),
         activity_signal(&input.rows[1].reference),
-        input.source.observation.activity().unwrap().at.clone(),
+        culprit_model::UtcInstant::parse(&input.source.observation.activity().unwrap().at).unwrap(),
         input.rows[1].reference.clone(),
     )
     .unwrap();

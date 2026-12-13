@@ -33,7 +33,7 @@ impl LocalCaptureFixture {
                 condition: ActivityCondition::LongRunning,
                 policy: ActivityPolicy::default(),
             },
-            input.source.observation.activity().unwrap().at.clone(),
+            culprit_model::UtcInstant::parse(&input.source.observation.activity().unwrap().at).unwrap(),
             original.reference.clone(),
         )
         .unwrap();

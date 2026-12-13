@@ -56,7 +56,7 @@ pub(super) async fn scenario() -> Scenario {
             condition: ActivityCondition::LongRunning,
             policy: ActivityPolicy::default(),
         },
-        source.observation.activity().unwrap().at.clone(),
+        culprit_model::UtcInstant::parse(&source.observation.activity().unwrap().at).unwrap(),
         original.clone(),
     )
     .unwrap();

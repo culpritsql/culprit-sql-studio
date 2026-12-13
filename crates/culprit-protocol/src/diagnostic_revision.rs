@@ -1,7 +1,7 @@
 //! Immutable diagnostic history. The episode owns native eligibility while this module
 //! owns sequence, event installation, original receipts and the stable revision digest.
 use crate::{DiagnosticAncestryReference, DiagnosticEvidenceRef, capture_digest, invalid_page};
-use culprit_model::{Result, error_detail::DeliveryProblem, parse_utc_instant};
+use culprit_model::{Result, UtcInstant, error_detail::DeliveryProblem};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -77,7 +77,7 @@ pub struct DiagnosticRevision<Episode, Event> {
     pub episode: Episode,
     pub previous_revision: Option<EpisodeRevision>,
     pub inputs: Vec<DiagnosticEvidenceRef>,
-    pub analyzed_at: String,
+    pub analyzed_at: UtcInstant,
     /// Present only when this transition installs a new immutable investigation event.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -105,7 +105,6 @@ impl<Episode: RevisionEpisode<Event>, Event: RevisionEvent<Episode>> DiagnosticR
         if self.controller_version == 0
             || self.inputs.len() > Episode::MAX_INPUTS
             || self.previous_revision != self.episode.history().revision.previous()
-            || parse_utc_instant(&self.analyzed_at).is_err()
             || !self.episode.is_valid()
             || !self.event_is_consistent()
             || !self.expected_id().is_ok_and(|expected| expected == self.id)
@@ -165,9 +164,7 @@ impl<Episode: RevisionEpisode<Event>, Event: RevisionEvent<Episode>> DiagnosticR
         at: &str,
         focused_inputs: &[&DiagnosticEvidenceRef],
     ) -> Result<Option<Self>> {
-        if parse_utc_instant(at).is_err() {
-            return Err(culprit_model::locate_error!(invalid_page()));
-        }
+        let analyzed_at = UtcInstant::parse(at).map_err(|_| culprit_model::locate_error!(invalid_page()))?;
         if let Some(before) = before {
             if !before.is_valid() {
                 return Err(culprit_model::locate_error!(invalid_page()));
@@ -195,7 +192,7 @@ impl<Episode: RevisionEpisode<Event>, Event: RevisionEvent<Episode>> DiagnosticR
             episode: next,
             previous_revision: before.map(|episode| episode.history().revision),
             inputs,
-            analyzed_at: at.into(),
+            analyzed_at,
             investigation,
         };
         revision.check_predecessor(before).map_err(|_| culprit_model::locate_error!(invalid_page()))?;

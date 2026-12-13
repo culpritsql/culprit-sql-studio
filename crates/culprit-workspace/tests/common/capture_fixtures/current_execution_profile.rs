@@ -427,7 +427,7 @@ fn fixture_from_basis(
             condition: ActivityCondition::LongRunning,
             policy: ActivityPolicy::default(),
         },
-        header.at.clone(),
+        culprit_model::UtcInstant::parse(&header.at).unwrap(),
         basis_ref,
     )
     .unwrap();

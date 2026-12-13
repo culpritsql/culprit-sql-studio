@@ -7,7 +7,7 @@ fn revision_with_distinct_observations() -> DiagnosticRevision {
     let mut next = before.clone();
     next.latest = reference("latest");
     next.peak = Some(reference("peak"));
-    next.last_seen_at = "2026-11-14T08:02:00Z".into();
+    next.last_seen_at = culprit_model::UtcInstant::parse("2026-11-14T08:02:00Z").unwrap();
     DiagnosticRevision::between(Some(&before), next, ANALYZED_AT).unwrap().unwrap()
 }
 

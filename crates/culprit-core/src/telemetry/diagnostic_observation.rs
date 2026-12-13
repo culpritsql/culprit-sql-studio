@@ -5,7 +5,7 @@ use super::{
     DiagnosticRevision, DiagnosticScope, DiagnosticSignal, Error, ReferencedObservation, Result, TelemetryRecord,
     diagnostic_baseline_can_resolve,
 };
-use culprit_model::{ActivityScopeBasis, error_detail::CollectionStop, time::ObservationBounds, waits::WaitMechanism};
+use culprit_model::{ActivityScopeBasis, error_detail::CollectionStop, waits::WaitMechanism};
 use culprit_protocol::{
     ActivityBlockingStatus, ActivityCondition, DiagnosticAnalysisStatus, DiagnosticCaptureRef, DiagnosticLifecycle,
     collector_fleet::{ActivityPolicy, DiagnosticAnalysisIssue},
@@ -58,17 +58,18 @@ impl DiagnosticEpisode {
         at: &str,
         reference: &culprit_protocol::DiagnosticEvidenceRef,
     ) -> Result<Self> {
+        let at = culprit_model::UtcInstant::parse(at).map_err(|_| culprit_model::locate_error!(invalid()))?;
         let Some(previous) = previous else {
-            return Self::start(scope.clone(), signal.clone(), at.to_owned(), reference.clone());
+            return Self::start(scope.clone(), signal.clone(), at, reference.clone());
         };
-        if ObservationBounds::new(&previous.last_seen_at, at).is_none() {
+        if previous.last_seen_at.datetime() > at.datetime() {
             return Err(culprit_model::locate_error!(invalid()));
         }
         let mut next = previous.clone();
         next.lifecycle =
             if next.signal.is_capture_point() { DiagnosticLifecycle::Uncertain } else { DiagnosticLifecycle::Active };
         next.latest = reference.clone();
-        next.last_seen_at = at.to_owned();
+        next.last_seen_at = at;
         Ok(next)
     }
 

@@ -117,7 +117,7 @@ fn original_in_epoch(epoch: Option<&str>) -> Original {
             key: actor.key,
             statement_identity: actor.statement_identity,
         }),
-        context.observed_until.clone(),
+        culprit_model::UtcInstant::parse(&context.observed_until).unwrap(),
         basis.clone(),
     )
     .unwrap();

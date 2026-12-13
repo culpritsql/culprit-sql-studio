@@ -54,7 +54,7 @@ async fn basis(shared: bool, sequence: u64) -> (EvidenceCapture, DiagnosticEpiso
                 key: actor.key.clone(),
                 statement_identity: actor.statement_identity.clone(),
             }),
-            original.source().observation.activity().unwrap().at.clone(),
+            culprit_model::UtcInstant::parse(&original.source().observation.activity().unwrap().at).unwrap(),
             reference,
         )
         .unwrap()
