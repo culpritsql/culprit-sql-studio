@@ -168,7 +168,7 @@ async fn retained_plan_provenance_follows_measured_variants_in_either_interval_o
         assert_eq!(query.plans.len(), 2);
         assert_eq!(query.plans.iter().map(|plan| plan.executions).sum::<f64>(), 50.0);
         assert_eq!(query.plan_id, selected.captured_plan_id);
-        assert_eq!(query.plan_history.as_ref(), Some(selected));
+        assert_eq!(serde_json::to_value(query.plan_history.as_ref()).unwrap(), serde_json::to_value(selected).unwrap());
     }
 }
 
