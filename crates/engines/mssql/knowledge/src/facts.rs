@@ -79,6 +79,7 @@ use culprit_protocol::redact::FactShareDisposition;
 use culprit_protocol::{DefinitionFields, DiagnosticCaptureRef, NativeReadContext, StatementPayload};
 
 mod definitions;
+pub mod selected;
 mod selection;
 pub mod snapshot;
 use crate::replication::recovery::MssqlReadableSecondaryRecoveryPoint;

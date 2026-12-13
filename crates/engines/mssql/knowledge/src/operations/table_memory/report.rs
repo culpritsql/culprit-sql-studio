@@ -24,7 +24,7 @@ pub struct TableMemoryRead<'a> {
 }
 
 impl<'a> TableMemoryRead<'a> {
-    pub fn from_original(
+    pub(crate) fn from_original(
         context: NativeReadContext,
         target: &'a MssqlObjectIdentity,
         metadata: &'a MssqlTableMemoryMetadata,

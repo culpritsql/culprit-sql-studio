@@ -1,57 +1,14 @@
 //! Retained database-native backup metadata is not collector recovery, an event feed or a restore guarantee.
-
 use super::{CollectionDescription, NativeReadContext, Result};
-use crate::telemetry::SourceObservation;
-use culprit_model::{SourceContinuity, StateSourceCoverage};
-use culprit_mssql::backup_history::BackupHistoryCoverage;
+use culprit_mssql::facts::selected::SelectedRead;
 use culprit_protocol::CollectionStop;
 
-use culprit_mssql::backup_history::{MssqlBackupHistoryObservation, SOURCE as MSSQL_BACKUP_HISTORY_SOURCE};
-use culprit_mssql_portable::reports::backup::MssqlBackupHistoryScope;
-
-pub(crate) fn backup_history_point_fits_source(
-    point: &MssqlBackupHistoryObservation,
-    source: &CollectionDescription,
-) -> bool {
-    let Ok((context, scope, coverage)) = qualified_backup_original(source) else { return false };
-    point.fits_original(&context, scope, coverage.records)
-}
-
-/// The same nonrecursive original-header guard serves raw source-fit and canonical consumers, including empty reads.
 pub fn backup_history_context(source: &CollectionDescription) -> Result<NativeReadContext> {
-    qualified_backup_original(source).map(|(context, _, _)| context)
+    let SelectedRead::BackupHistory(read) = source.selected_mssql_read()? else {
+        return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
+    };
+    Ok(read.into_context())
 }
 
-pub(crate) fn qualified_backup_original(
-    source: &CollectionDescription,
-) -> Result<(NativeReadContext, &MssqlBackupHistoryScope, &StateSourceCoverage)> {
-    let SourceObservation::Snapshot {
-        snapshot,
-        header: None,
-        scope:
-            Some(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::BackupHistoryScope { scope, database_writable })),
-    } = &source.observation
-    else {
-        return Err(culprit_model::locate_error!(invalid()));
-    };
-    let context = snapshot.read_context(&source.target, &source.partition, Some(*database_writable));
-    if source.source != MSSQL_BACKUP_HISTORY_SOURCE
-        || source.continuity != SourceContinuity::Unverified
-        || !source.observation.covers_request()
-        || !scope.matches_context(&context)
-    {
-        return Err(culprit_model::locate_error!(invalid()));
-    }
-    let [coverage] = snapshot.sources.as_slice() else {
-        return Err(culprit_model::locate_error!(invalid()));
-    };
-    if !scope.accepts_coverage(coverage, snapshot.records) {
-        return Err(culprit_model::locate_error!(invalid()));
-    }
-    Ok((context, scope, coverage))
-}
-fn invalid() -> culprit_model::error::Error {
-    CollectionStop::InvalidPage.error()
-}
 #[cfg(test)]
 pub(crate) mod tests;
