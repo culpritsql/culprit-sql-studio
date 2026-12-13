@@ -677,19 +677,31 @@ async fn compilation_checks_conflicting_original_sql_before_admission_and_baseli
             .await
             .unwrap()
     };
-    let present = async |current: &ReadOnlyFixture, wrong_baseline: bool, roster| {
+    #[derive(Clone, Copy)]
+    enum Baseline {
+        Absent,
+        SelectedWrongDataset,
+        Unrequested,
+    }
+
+    let present = async |current: &ReadOnlyFixture, baseline: Baseline, roster| {
         let scoped = service(current, roster);
-        let mut args = analyze_args("compilation", &["--definitions-range", &definitions.manifest.range_id]);
+        let mut options = vec!["--definitions-range", definitions.manifest.range_id.as_str()];
+        if matches!(baseline, Baseline::SelectedWrongDataset) {
+            options.extend(["--compilation-baseline", bad_baseline.manifest.range_id.as_str()]);
+        }
+        let mut args = analyze_args("compilation", &options);
         args.common.range = current.manifest.range_id.clone();
         let selection::EvidenceSelection { common, plan } =
             selection::EvidenceSelection::from_command(EvidenceCommand::Analyze(args)).unwrap();
         let captures = ReadCaptures {
             capture: read(current, plan.families.clone()).await,
             activity: None,
-            baseline: if wrong_baseline {
-                Some(read(&bad_baseline, vec![EvidenceFamily::OperationalSamples]).await)
-            } else {
-                None
+            baseline: match baseline {
+                Baseline::Absent => None,
+                Baseline::SelectedWrongDataset | Baseline::Unrequested => {
+                    Some(read(&bad_baseline, vec![EvidenceFamily::OperationalSamples]).await)
+                }
             },
             blocking: None,
             definitions: Some(read(&definitions, vec![EvidenceFamily::QueryDefinitions]).await),
@@ -700,19 +712,24 @@ async fn compilation_checks_conflicting_original_sql_before_admission_and_baseli
         assert!(output.is_empty());
         error
     };
+    // Range selection is checked before interpreting originals. A selected baseline still has
+    // to wait for the current statement and its definition to agree before its own rows are bound.
+    let unrequested = present(&conflict, Baseline::Unrequested, culprit_portable_roster::builtin_roster()).await;
+    let contract = DeliveryProblem::InvalidContract.error();
+    assert_eq!(serde_json::to_vec(&unrequested).unwrap(), serde_json::to_vec(&contract).unwrap());
     let integrity = DeliveryProblem::Integrity.error();
-    for add_second_fault in [false, true] {
+    for baseline in [Baseline::Absent, Baseline::SelectedWrongDataset] {
         for roster in [
             culprit_portable_roster::builtin_roster(),
             culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::SQLITE]).unwrap(),
         ] {
-            let error = present(&conflict, add_second_fault, roster).await;
+            let error = present(&conflict, baseline, roster).await;
             assert_eq!(serde_json::to_vec(&error).unwrap(), serde_json::to_vec(&integrity).unwrap());
         }
     }
     let narrow = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::SQLITE]).unwrap();
     let expected = narrow.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap_err();
-    let error = present(&matched, false, narrow).await;
+    let error = present(&matched, Baseline::Absent, narrow).await;
     assert_eq!(serde_json::to_vec(&error).unwrap(), serde_json::to_vec(&expected).unwrap());
 }
 
