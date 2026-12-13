@@ -92,17 +92,25 @@ pub async fn collect(
     requested: bool,
     probe: &Probe,
 ) -> (Option<MysqlErrorLogSnapshot>, Coverage) {
-    let mut reader = host.bounded(bounded_budget(&CollectionBudget::default()));
     collect_from(
-        &mut reader,
+        async {
+            let mut reader = host.bounded(bounded_budget(&CollectionBudget::default()));
+            confirmed_capture(&mut reader).await
+        },
         requested,
         error_log::availability(probe.flavor, &probe.version, probe.performance_schema),
     )
     .await
 }
 
-async fn collect_from<R: QueryRead + SettledSession>(
-    reader: &mut R,
+async fn confirmed_capture(reader: &mut (impl QueryRead + SettledSession)) -> Result<Capture> {
+    let provisional = capture(reader, error_log::MAX_ROWS, None).await;
+    confirmed_result(reader, provisional).await
+}
+
+/// Poll only on an explicit request with native support. The future owns session creation and settlement.
+async fn collect_from(
+    acquire: impl std::future::Future<Output = Result<Capture>>,
     requested: bool,
     availability: error_log::Availability,
 ) -> (Option<MysqlErrorLogSnapshot>, Coverage) {
@@ -128,9 +136,7 @@ async fn collect_from<R: QueryRead + SettledSession>(
         }
         return (None, coverage);
     }
-    let result = capture(reader, error_log::MAX_ROWS, None).await;
-    let result = confirmed_result(reader, result).await;
-    match result {
+    match acquire.await {
         Ok(captured) => {
             if captured.observations.truncated {
                 coverage.partial(

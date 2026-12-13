@@ -179,7 +179,7 @@ async fn reader(
                 page_rows: budget.page_rows as usize,
             },
             connector,
-            read: PagedRead::new(MysqlSnapshotKind::Settings, &budget),
+            read: PagedRead::new(MysqlSnapshotKind::Settings, budget),
             pending: VecDeque::new(),
             current: None,
             unavailable: BTreeMap::new(),

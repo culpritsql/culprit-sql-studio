@@ -77,7 +77,7 @@ fn default_and_unsupported_profiles_execute_no_source_queries() {
             (true, error_log::Availability::InstrumentationDisabled, SourceState::Unavailable),
         ] {
             let mut reader = Read::default();
-            let (snapshot, coverage) = collect_from(&mut reader, requested, availability).await;
+            let (snapshot, coverage) = collect_from(confirmed_capture(&mut reader), requested, availability).await;
             assert!(snapshot.is_none());
             assert_eq!(coverage.outcomes()[0].state, state);
             assert!(reader.queries.is_empty());
@@ -92,7 +92,8 @@ fn opt_in_spec_matches_error_log_and_scheduled_event_scan_coverage() {
         use crate::reads::native::scheduled_events::test_support as events;
 
         let mut log = Read::with(frame(rows(2)));
-        let (capture, mut coverage) = collect_from(&mut log, true, error_log::Availability::Available).await;
+        let (capture, mut coverage) =
+            collect_from(confirmed_capture(&mut log), true, error_log::Availability::Available).await;
         assert!(capture.is_some());
         let mut events = events::reader(vec![events::event("fixture_event")]);
         let budget = crate::jobs::event_budget(&CollectionBudget::default());
@@ -116,7 +117,8 @@ fn opt_in_spec_matches_error_log_and_scheduled_event_scan_coverage() {
 fn completed_scan_requires_confirmed_close_and_preserves_duplicate_rows_and_native_metadata() {
     crate::reads::testing::complete(async {
         let mut reader = Read::with(frame(rows(2)));
-        let (snapshot, coverage) = collect_from(&mut reader, true, error_log::Availability::Available).await;
+        let (snapshot, coverage) =
+            collect_from(confirmed_capture(&mut reader), true, error_log::Availability::Available).await;
         let snapshot = snapshot.unwrap();
         assert!(snapshot.is_valid());
         assert_eq!(snapshot.resource, Some(context_rows::resource()));
@@ -131,7 +133,8 @@ fn completed_scan_requires_confirmed_close_and_preserves_duplicate_rows_and_nati
         }
         let mut reader = Read::with(frame(rows(2)));
         reader.shutdown = Some(SourceShutdown::Unconfirmed);
-        let (snapshot, coverage) = collect_from(&mut reader, true, error_log::Availability::Available).await;
+        let (snapshot, coverage) =
+            collect_from(confirmed_capture(&mut reader), true, error_log::Availability::Available).await;
         assert!(snapshot.is_none(), "unconfirmed shutdown discards all provisional observations");
         assert_eq!(coverage.outcomes()[0].state, SourceState::Unavailable);
         assert_eq!(reader.closed, 1);
@@ -142,11 +145,13 @@ fn completed_scan_requires_confirmed_close_and_preserves_duplicate_rows_and_nati
 fn a_limit_witness_is_partial_while_a_drained_empty_buffer_is_only_empty_at_read_time() {
     crate::reads::testing::complete(async {
         let mut reader = Read::with(frame(rows(error_log::MAX_ROWS + 1)));
-        let (snapshot, coverage) = collect_from(&mut reader, true, error_log::Availability::Available).await;
+        let (snapshot, coverage) =
+            collect_from(confirmed_capture(&mut reader), true, error_log::Availability::Available).await;
         assert_eq!(snapshot.unwrap().observations.len(), error_log::MAX_ROWS);
         assert_eq!(coverage.outcomes()[0].state, SourceState::Partial);
         let mut reader = Read::with(frame(vec![]));
-        let (snapshot, coverage) = collect_from(&mut reader, true, error_log::Availability::Available).await;
+        let (snapshot, coverage) =
+            collect_from(confirmed_capture(&mut reader), true, error_log::Availability::Available).await;
         assert!(snapshot.unwrap().observations.is_empty());
         assert_eq!(coverage.outcomes()[0].state, SourceState::Empty);
     });
@@ -171,7 +176,8 @@ fn mismatched_requested_owner_fails_before_data_sql_and_changed_final_context_di
                 _ => Ok(vec![context_rows::process(10_000, 99)]),
             };
             let mut reader = Read::with(replies);
-            let (snapshot, coverage) = collect_from(&mut reader, true, error_log::Availability::Available).await;
+            let (snapshot, coverage) =
+                collect_from(confirmed_capture(&mut reader), true, error_log::Availability::Available).await;
             assert!(snapshot.is_none(), "context field at source read {index} changed");
             assert_eq!(coverage.outcomes()[0].state, SourceState::Unavailable);
             assert_eq!(reader.closed, 1);
@@ -192,7 +198,8 @@ fn terminal_data_reads_stop_before_final_metadata_and_only_confirmed_source_perm
             let mut replies = context_rows::rows();
             replies.push(Err(error));
             let mut reader = Read::with(replies);
-            let (snapshot, coverage) = collect_from(&mut reader, true, error_log::Availability::Available).await;
+            let (snapshot, coverage) =
+                collect_from(confirmed_capture(&mut reader), true, error_log::Availability::Available).await;
             assert!(snapshot.is_none());
             assert_eq!(reader.queries.len(), 4, "a failed data read cannot be followed by metadata or fallback SQL");
             assert_eq!(reader.closed, 1);
@@ -212,7 +219,8 @@ fn cancellation_at_any_native_boundary_stops_further_sql_and_retires_the_owned_r
             let mut replies = frame(rows(1));
             replies[boundary] = Err(CollectionStop::CancellationUnconfirmed.error());
             let mut reader = Read::with(replies);
-            let (snapshot, coverage) = collect_from(&mut reader, true, error_log::Availability::Available).await;
+            let (snapshot, coverage) =
+                collect_from(confirmed_capture(&mut reader), true, error_log::Availability::Available).await;
             assert!(snapshot.is_none(), "read boundary {boundary}");
             assert_eq!(reader.queries.len(), boundary + 1, "no SQL after cancellation at boundary {boundary}");
             assert_eq!(reader.closed, 1);
