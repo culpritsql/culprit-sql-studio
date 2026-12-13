@@ -252,14 +252,48 @@ pub fn innodb_query(flavor: Flavor, version: &str, limit: usize) -> String {
     )
 }
 
-pub fn replication_query(flavor: Flavor, version: &str) -> &'static str {
-    let version = if flavor == Flavor::Mariadb { version.strip_prefix("5.5.5-").unwrap_or(version) } else { version };
-    match flavor {
-        Flavor::Mysql if culprit_model::version_at_least(version, [8, 0, 22]) => "SHOW REPLICA STATUS",
-        Flavor::Mysql => "SHOW SLAVE STATUS",
-        Flavor::Mariadb if culprit_model::version_at_least(version, [10, 5, 1]) => "SHOW ALL REPLICAS STATUS",
-        Flavor::Mariadb => "SHOW ALL SLAVES STATUS",
+pub(crate) struct ReplicationStatusQuery {
+    pub(crate) preferred: &'static str,
+    alternate: &'static str,
+}
+
+impl ReplicationStatusQuery {
+    pub(crate) fn for_server(flavor: Flavor, version: &str) -> Self {
+        let (renamed, current, previous) = match flavor {
+            Flavor::Mysql => {
+                (culprit_model::version_at_least(version, [8, 0, 22]), "SHOW REPLICA STATUS", "SHOW SLAVE STATUS")
+            }
+            Flavor::Mariadb => {
+                let version = version.strip_prefix("5.5.5-").unwrap_or(version);
+                (
+                    culprit_model::version_at_least(version, [10, 5, 1]),
+                    "SHOW ALL REPLICAS STATUS",
+                    "SHOW ALL SLAVES STATUS",
+                )
+            }
+        };
+        if renamed {
+            Self { preferred: current, alternate: previous }
+        } else {
+            Self { preferred: previous, alternate: current }
+        }
     }
+
+    /// The version can describe a compatible product. Only a native parser rejection of our fixed
+    /// status command warrants trying the other spelling.
+    pub(crate) fn alternate_for(&self, error: &culprit_model::Error) -> Option<&'static str> {
+        use culprit_model::error::{DatabaseCode, DatabaseFailure, ErrorCode, FailureClass};
+
+        const ER_PARSE_ERROR: u32 = 1064;
+        let syntax =
+            FailureClass::Database { kind: DatabaseFailure::Syntax, code: Some(DatabaseCode::Number(ER_PARSE_ERROR)) };
+        (error.code == ErrorCode::QueryFailed && error.detail.is_none() && error.diagnostic()?.class == Some(syntax))
+            .then_some(self.alternate)
+    }
+}
+
+pub fn replication_query(flavor: Flavor, version: &str) -> &'static str {
+    ReplicationStatusQuery::for_server(flavor, version).preferred
 }
 
 pub fn global_status_query() -> String {

@@ -113,8 +113,10 @@ pub const READ: DeclaredRead<SuspectPages, SuspectPagesSection> = DeclaredRead {
 
 fn available(version: SqlServerVersion, route: ReadRoute) -> bool {
     match route {
-        ReadRoute::Scan | ReadRoute::OptInScan => !version.is_azure_database(),
-        ReadRoute::Selected => SELECTED_EDITIONS.contains(&version.edition) && version.major >= SELECTED_MIN_MAJOR,
+        ReadRoute::Scan | ReadRoute::OptInScan => version.is_local_instance(),
+        ReadRoute::Selected => {
+            SELECTED_EDITIONS.contains(&version.edition.get()) && version.major.get() >= SELECTED_MIN_MAJOR
+        }
     }
 }
 

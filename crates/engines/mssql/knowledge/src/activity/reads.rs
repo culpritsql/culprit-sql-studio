@@ -75,8 +75,11 @@ impl ActivityContext {
         .with_detail(culprit_model::ErrorDetail::CollectionStopped(CollectionStop::SourceUnavailable)))
     }
     pub fn observed(row: &NativeRow, host: &str, port: u16, identity: IdentityDetail) -> Result<(Self, bool)> {
-        let edition = crate::platform::EngineEdition::from_native(integer(row, "edition")?)?;
-        let major = crate::row::narrow::<u32>(integer(row, "major")?)?;
+        let version = crate::SqlServerVersion::from_native(
+            integer(row, "edition")?,
+            crate::row::narrow(integer(row, "major")?)?,
+        )?;
+        let edition = version.engine_edition();
         if identity == IdentityDetail::AzureDatabase && !edition.is_azure_database() {
             return Err(Error::new(ErrorCode::Unsupported, culprit_model::t!("collection.azure_sql_only")));
         }
@@ -101,7 +104,7 @@ impl ActivityContext {
         Ok((
             Self {
                 edition: edition.code(),
-                major,
+                major: version.major.get(),
                 database,
                 epoch,
                 at: canonical_time(&text(row, "observed_at")?)?,

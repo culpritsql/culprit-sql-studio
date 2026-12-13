@@ -719,6 +719,14 @@ mod tests {
             state: MARKER.into(),
         }));
         assert!(error.message.contains("1064"));
+        assert_eq!(error.code, ErrorCode::QueryFailed);
+        assert_eq!(
+            error.diagnostic().and_then(|diagnostic| diagnostic.class),
+            Some(culprit_model::error::FailureClass::Database {
+                kind: culprit_model::error::DatabaseFailure::Syntax,
+                code: Some(culprit_model::error::DatabaseCode::Number(1064)),
+            })
+        );
         assert!(!format!("{error:?}").contains(MARKER));
         assert!(!serde_json::to_string(&error).unwrap().contains(MARKER));
         assert!(culprit_model::error::local_operation_error_detail(&error).unwrap().contains(MARKER));

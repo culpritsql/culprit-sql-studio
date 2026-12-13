@@ -91,14 +91,6 @@ pub fn innodb_index_pages_query(key_count: usize) -> Option<String> {
     ))
 }
 
-pub fn replica_status_sql(flavor: Flavor) -> &'static str {
-    if flavor == Flavor::Mariadb { "SHOW ALL REPLICAS STATUS" } else { "SHOW REPLICA STATUS" }
-}
-
-pub fn legacy_replica_status_sql(flavor: Flavor) -> &'static str {
-    if flavor == Flavor::Mariadb { "SHOW ALL SLAVES STATUS" } else { "SHOW SLAVE STATUS" }
-}
-
 pub fn index_definition_sql(
     db: &str,
     table: &str,
