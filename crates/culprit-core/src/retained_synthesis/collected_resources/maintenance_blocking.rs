@@ -9,16 +9,9 @@ pub fn maintenance_blocking_in(
     blocking: &EvidenceCapture,
     roster: &culprit_model::Roster,
 ) -> Result<CollectedMaintenanceBlockingAnalysis> {
-    maintenance_blocking_impl(maintenance, blocking, roster)
-}
-
-fn maintenance_blocking_impl(
-    maintenance: &EvidenceCapture,
-    blocking: &EvidenceCapture,
-    roster: &culprit_model::Roster,
-) -> Result<CollectedMaintenanceBlockingAnalysis> {
     let progress = super::maintenance_progress::CapturedMaintenance::new(maintenance)?;
-    let focus = progress.snapshot.result.focus.as_deref().ok_or_else(|| locate_error!(invalid()))?;
+    let focus = crate::maintenance_blocking_report::maintenance_blocking_focus(maintenance.source(), blocking.source())
+        .map_err(|cause| remap_integrity(&cause, |error| locate_error!(error)))?;
     if maintenance.capture() == blocking.capture()
         || maintenance.capture() == &focus.parent.capture
         || blocking.capture() == &focus.parent.capture
@@ -28,14 +21,12 @@ fn maintenance_blocking_impl(
     let activity = super::activity::CapturedActivity::new(blocking)?;
     let frame = activity.frame()?;
     let observation = progress.observation_reference()?;
-    crate::maintenance_blocking_report::maintenance_blocking_focus(maintenance.source(), blocking.source())
-        .map_err(|cause| remap_integrity(&cause, |error| locate_error!(error)))?;
     admit_selected(maintenance, roster)?;
     admit_selected(blocking, roster)?;
     let mut report = culprit_core::analysis::maintenance_blocking::explain(
         culprit_core::analysis::maintenance_blocking::MaintenanceProgressEvidence {
             source: maintenance.source(),
-            snapshot: &progress.snapshot,
+            observations: progress.observations,
             observation: observation.as_ref(),
             read_complete: maintenance.is_read_complete(),
         },

@@ -59,12 +59,15 @@ impl Observation {
         self.body.engine_fact().ok_or_else(invalid)?.request_work_entry(context)
     }
 
-    pub(crate) fn maintenance_progress_entry(&self) -> Result<crate::MaintenanceProgressEntry> {
+    pub(crate) fn maintenance_progress_entry(
+        &self,
+        limitations: &mut Vec<String>,
+    ) -> Result<crate::MaintenanceProgressEntry> {
         let invalid = || locate_error!(Error::invalid(t!("view.maintenance_progress.invalid")));
         if !self.is_valid() {
             return Err(invalid());
         }
-        self.body.engine_fact().ok_or_else(invalid)?.maintenance_progress_entry()
+        self.body.engine_fact().ok_or_else(invalid)?.maintenance_progress_entry(limitations)
     }
 
     pub(crate) fn maintenance_progress_fits(&self, source: &CollectionDescription) -> bool {
@@ -81,11 +84,4 @@ impl Observation {
             .ok_or_else(|| locate_error!(CollectionStop::InvalidPage.error()))?
             .secondary_recovery_context(answer, report)
     }
-}
-
-pub(crate) fn maintenance_native_limitations(snapshot: &MaintenanceProgressSnapshot, limitations: &mut Vec<String>) {
-    super::EngineFact::collect_maintenance_limitations(
-        snapshot.observations.iter().filter_map(|row| row.body.engine_fact()),
-        limitations,
-    );
 }
