@@ -1564,6 +1564,30 @@ fn lookups_for_nothing() -> Snapshot {
     })
 }
 
+#[test]
+fn a_residual_lookup_needs_a_direct_pair_with_one_typed_relation_and_index() {
+    let source = lookups_for_nothing();
+    let admitted = worded(&source, "7");
+    assert_eq!(admitted.queries[0].plan_node, Some(4));
+    assert!(admitted.summary.contains("ix_customers_email"));
+    for condition in ["other-catalog", "other-alias", "index-unknown", "unrelated-operators"] {
+        let mut snapshot = source.clone();
+        let plan = query_mut(&mut snapshot, "7").plan.as_mut().unwrap();
+        crate::analysis::plan_fixture::edit(plan, |plan| match condition {
+            "other-catalog" => {
+                plan.root.children[1].names.relation = crate::analysis::plan_fixture::relation("other.shop.customers");
+            }
+            "other-alias" => plan.root.children[1].names.alias = Some(culprit_model::SqlIdent::new("other").unwrap()),
+            "index-unknown" => plan.root.children[0].names.index = None,
+            "unrelated-operators" => plan.root.kind = NodeKind::Compute,
+            _ => unreachable!(),
+        });
+        let observed = worded(&snapshot, "7");
+        assert_ne!(observed.queries[0].plan_node, Some(4), "{condition}");
+        assert!(!observed.summary.contains("ix_customers_email"), "{condition}");
+    }
+}
+
 /// The scenarios, by group: each a name and everything its finding says.
 fn scenarios() -> Vec<(&'static str, String)> {
     let mut out: Vec<(&'static str, String)> = Vec::new();
