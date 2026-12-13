@@ -16,8 +16,8 @@ pub(crate) use handles::{
 };
 
 #[cfg(test)]
-use crate::FindingFacts;
-use crate::{Finding, IndexStat, QueryStat, SnapshotDraft as Snapshot};
+use crate::{Finding, FindingFacts};
+use crate::{IndexStat, QueryStat, SnapshotDraft as Snapshot};
 #[cfg(test)]
 pub(crate) use culprit_check_kit::index_findings::subject;
 #[cfg(test)]

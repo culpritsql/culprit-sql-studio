@@ -10,10 +10,10 @@ use culprit_model::{
     resources::{FileIo, FileScope, FileWriteOperation, IoAccounting, Replica, ReplicaRole, Signal, signal_id},
     t,
     time::WorkloadKind,
-    workload::{QueryStat, Workload},
+    workload::Workload,
 };
 
-use super::evidence::DashboardFindings;
+use super::evidence::{DashboardFindings, DashboardQueries};
 use super::{family_in, no_workload, severity_status, signal_status, signal_value};
 use culprit_model::reports::dashboard::{ItemKind, MetricFormat, Tile, TileItem, TileKey, TileMetric, TileStatus};
 
@@ -393,22 +393,29 @@ pub fn logged_errors_tile(total: f64, findings: &DashboardFindings<'_>) -> Tile 
     tile
 }
 
-pub type UnfinishedRunCounts<'a, Query> = Vec<(&'a Query, f64)>;
-
 pub struct FailuresTileInput<'a, P, C, V, W> {
-    pub workload: Option<&'a Workload<P, C, V, W>>,
+    pub queries: &'a DashboardQueries<'a, P, C, V, W>,
     pub server: &'a ServerInfo,
     pub profile: &'a Profile,
-    pub counted_queries: UnfinishedRunCounts<'a, QueryStat<P, C, V, W>>,
+    pub unfinished: fn(&C) -> Option<f64>,
     pub findings: &'a DashboardFindings<'a>,
 }
 
 pub fn failures<P, C, V, W>(input: FailuresTileInput<'_, P, C, V, W>) -> Tile {
     let family = family_in(input.server, input.profile);
-    let Some(w) = input.workload else {
+    let Some(w) = input.queries.workload else {
         return no_workload(TileKey::Failures, t!("view.dashboard.no_workload.failures"));
     };
-    if input.counted_queries.is_empty() {
+    let mut counted = input
+        .queries
+        .rows
+        .iter()
+        .filter_map(|row| {
+            let count = (input.unfinished)(row.query.costs.as_ref()?)?;
+            Some((row.query, count))
+        })
+        .peekable();
+    if counted.peek().is_none() {
         let why = input.profile.missing_unfinished_runs_reason(
             w.kind() == Some(WorkloadKind::SlowLog),
             w.log.as_deref(),
@@ -416,9 +423,7 @@ pub fn failures<P, C, V, W>(input: FailuresTileInput<'_, P, C, V, W>) -> Tile {
         );
         return Tile::new(TileKey::Failures, TileStatus::Unavailable, why);
     }
-    let mut failing: Vec<_> = input
-        .counted_queries
-        .into_iter()
+    let mut failing: Vec<_> = counted
         .filter(|(_, u)| *u > 0.0)
         .map(|(q, u)| (q, u, if q.executions > 0.0 { (u / q.executions).min(1.0) } else { 1.0 }))
         .collect();
