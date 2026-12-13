@@ -1,13 +1,4 @@
-//! One original Query Store definition index; source receipts and logical namespace are independent of time windows.
-
-use culprit_mssql::query_store::identity::{
-    query_store_database_namespace, query_store_query_identity_is_complete, query_store_query_incarnation_key,
-};
-
-use culprit_mssql_portable::reports::compilation::{
-    QueryStoreDefinitionNamespace, QueryStoreDefinitionRead, QueryStoreStatementBinding,
-};
-
+//! Authenticate the original capture and each canonical row before binding a Query Store statement.
 use crate::telemetry::*;
 use culprit_model::{Error, Result, locate_error};
 use culprit_model::{
@@ -15,11 +6,11 @@ use culprit_model::{
     identity::{NativePlanIdentity, NativeQueryIdentity},
     runtime_measurement::NativeMeasurementKey,
 };
-use culprit_protocol::{CollectionTarget, DiagnosticEvidenceRef, NativeReadContext, SourcePartition, TelemetryStream};
-use std::collections::{BTreeMap, BTreeSet};
-
-// The existing bounded referenced-definition population; overflow never selects a shortened roster.
-const MAX_DEFINITION_RECORDS: usize = 10_000;
+use culprit_mssql::query_store::{
+    definitions::binding::{DefinitionIndex, DefinitionRow, StatementScope},
+    identity::{query_store_query_identity_is_complete, runtime_query_reference},
+};
+use culprit_protocol::{DiagnosticEvidenceRef, NativeReadContext, TelemetryStream};
 
 pub struct QueryStoreDefinitionRecord<'a> {
     pub reference: DiagnosticEvidenceRef,
@@ -36,181 +27,75 @@ pub struct QueryStoreDefinitionEvidence<'a> {
     pub read_complete: bool,
 }
 
-/// These are borrowed original carriers. A history interval never becomes a native acquisition clock.
-pub(crate) enum QueryStoreStatementScope<'a> {
-    NativeRead(Option<&'a NativeReadContext>),
-    CapturedHistory { source: &'a CollectionDescription, read: &'a CapturedReadRef },
-}
-impl QueryStoreStatementScope<'_> {
-    fn namespace(&self) -> Result<Option<String>> {
-        match self {
-            Self::NativeRead(None) => Ok(None),
-            Self::NativeRead(Some(context)) => {
-                if !context.is_valid() {
-                    return Err(locate_error!(invalid()));
-                }
-                namespace(&context.target, &context.partition)
-            }
-            Self::CapturedHistory { source, read } => {
-                validate_history(source)?;
-                read.validate_source(source)?;
-                namespace(&source.target, &source.partition)
-            }
-        }
+impl<'a> QueryStoreDefinitionEvidence<'a> {
+    pub(super) fn for_compiler(self, context: Option<&NativeReadContext>) -> Result<DefinitionIndex<'a>> {
+        self.bind(StatementScope::Compiler(context))
     }
 
-    fn shares_capture(&self, input: &QueryStoreDefinitionEvidence<'_>) -> Result<bool> {
-        let Self::CapturedHistory { source, read } = self else { return Ok(false) };
-        if read.capture != input.read.capture {
-            return Ok(false);
-        }
-        if read.manifest_sha256 != input.read.manifest_sha256
-            || read.source_sha256 != input.read.source_sha256
-            || *source != input.source
+    pub(super) fn for_history(
+        self,
+        source: &CollectionDescription,
+        read: &CapturedReadRef,
+    ) -> Result<DefinitionIndex<'a>> {
+        validate_history(source)?;
+        read.validate_source(source)?;
+        let same_capture = read.capture == self.read.capture;
+        if same_capture
+            && (read.manifest_sha256 != self.read.manifest_sha256
+                || read.source_sha256 != self.read.source_sha256
+                || source != self.source)
         {
             return Err(locate_error!(invalid()));
         }
-        Ok(true)
+        self.bind(StatementScope::History { target: &source.target, partition: &source.partition, same_capture })
     }
-}
 
-pub(crate) struct QueryStoreDefinitions<'a> {
-    input: QueryStoreDefinitionEvidence<'a>,
-    namespace: QueryStoreDefinitionNamespace,
-    same_capture: bool,
-    rows: BTreeMap<String, &'a QueryStoreDefinitionRecord<'a>>,
-}
-impl<'a> QueryStoreDefinitions<'a> {
-    pub(crate) fn new(original: QueryStoreStatementScope<'_>, input: QueryStoreDefinitionEvidence<'a>) -> Result<Self> {
-        validate_history(input.source)?;
-        let original_definitions = input.read.bind(input.source)?;
-        if input.read.streams.len() != 1
-            || input.read.captured_rows(TelemetryStream::QueryDefinitions) != Some(input.selected_rows)
-            || input.rows.len() > MAX_DEFINITION_RECORDS
-            || input.rows.len() > input.selected_rows as usize
-            || input.read_complete && input.rows.len() != input.selected_rows as usize
+    fn bind(self, original: StatementScope<'_>) -> Result<DefinitionIndex<'a>> {
+        validate_history(self.source)?;
+        let receipt = self.read.bind(self.source)?;
+        if self.read.streams.len() != 1
+            || self.read.captured_rows(TelemetryStream::QueryDefinitions) != Some(self.selected_rows)
         {
             return Err(locate_error!(invalid()));
         }
-        let mut rows = BTreeMap::new();
-        let mut records = BTreeSet::new();
-        let mut ordinals = BTreeSet::new();
-        for row in input.rows {
-            let native = TelemetryRecord::QueryDefinition(row.definition.clone());
-            if row.reference.stream != TelemetryStream::QueryDefinitions
-                || row.reference.row_ordinal >= input.selected_rows
-                || !native.is_valid()
-                || row.definition.identity.definition_id(input.source).map_err(|_| locate_error!(invalid()))?
-                    != row.definition.id
+        let rows = self.rows.iter().map(|row| {
+            let definition = row.definition;
+            let native = TelemetryRecord::QueryDefinition(definition.clone());
+            if !native.is_valid()
+                || definition.identity.definition_id(self.source).map_err(|_| locate_error!(invalid()))?
+                    != definition.id
             {
                 return Err(locate_error!(invalid()));
             }
-            original_definitions.validate_canonical_record(
+            receipt.validate_canonical_record(
                 &CapturedRecordReference::Diagnostic { reference: Box::new(row.reference.clone()) },
                 &native,
             )?;
-            if !records.insert(&row.reference.record_id) || !ordinals.insert(row.reference.row_ordinal) {
-                return Err(locate_error!(invalid()));
-            }
-            let key =
-                query_store_query_incarnation_key(&row.definition.identity).map_err(|_| locate_error!(invalid()))?;
-            if rows.insert(key, row).is_some() {
-                return Err(locate_error!(invalid()));
-            }
-        }
-        let namespace = match (original.namespace()?, namespace(&input.source.target, &input.source.partition)?) {
-            (Some(left), Some(right)) if left == right => QueryStoreDefinitionNamespace::Matched,
-            (Some(_), Some(_)) => QueryStoreDefinitionNamespace::Changed,
-            _ => QueryStoreDefinitionNamespace::Unverified,
-        };
-        let same_capture = original.shares_capture(&input)?;
-        Ok(Self { input, namespace, same_capture, rows })
-    }
-
-    pub(crate) fn shares_original_capture(&self) -> bool {
-        self.same_capture
-    }
-
-    pub(crate) fn report(&self) -> QueryStoreDefinitionRead {
-        QueryStoreDefinitionRead {
-            namespace: self.namespace,
-            selected_rows: self.input.selected_rows,
-            observed_rows: self.input.rows.len() as u32,
-            read_complete: self.input.read_complete,
-        }
-    }
-
-    pub(crate) fn resolve(
-        &self,
-        identity: Option<&NativeQueryIdentity>,
-        recorded_definition_id: Option<&str>,
-    ) -> Result<QueryStoreDefinitionBinding<'a>> {
-        let Some(identity) = identity.filter(|identity| query_store_query_identity_is_complete(identity)) else {
-            return Ok(QueryStoreDefinitionBinding::IdentityUnavailable);
-        };
-        if self.same_capture {
-            if recorded_definition_id.is_none() {
-                return Ok(QueryStoreDefinitionBinding::IdentityUnavailable);
-            }
-        } else {
-            match self.namespace {
-                QueryStoreDefinitionNamespace::Unverified => return Ok(QueryStoreDefinitionBinding::SourceUnverified),
-                QueryStoreDefinitionNamespace::Changed => return Ok(QueryStoreDefinitionBinding::SourceChanged),
-                QueryStoreDefinitionNamespace::Matched => (),
-            }
-        }
-        let Ok(key) = query_store_query_incarnation_key(identity) else {
-            return Ok(QueryStoreDefinitionBinding::IdentityUnavailable);
-        };
-        Ok(match self.rows.get(&key) {
-            Some(row) if self.same_capture => {
-                if recorded_definition_id != Some(row.definition.id.as_str()) {
-                    return Err(locate_error!(invalid()));
-                }
-                QueryStoreDefinitionBinding::Captured(row)
-            }
-            Some(row) => QueryStoreDefinitionBinding::Matched(row),
-            None => QueryStoreDefinitionBinding::NotObserved,
-        })
+            Ok(DefinitionRow {
+                reference: &row.reference,
+                identity: &definition.identity,
+                id: &definition.id,
+                sql: &definition.sql,
+                origin: definition.origin,
+                monitoring_template_id: definition.monitoring_template_id.as_deref(),
+            })
+        });
+        DefinitionIndex::bind(
+            original,
+            &self.source.target,
+            &self.source.partition,
+            self.selected_rows,
+            self.read_complete,
+            rows,
+        )
     }
 }
 
-pub(crate) enum QueryStoreDefinitionBinding<'a> {
-    Captured(&'a QueryStoreDefinitionRecord<'a>),
-    Matched(&'a QueryStoreDefinitionRecord<'a>),
-    NotObserved,
-    SourceUnverified,
-    SourceChanged,
-    IdentityUnavailable,
-}
-impl QueryStoreDefinitionBinding<'_> {
-    pub(crate) fn state(&self) -> QueryStoreStatementBinding {
-        match self {
-            Self::Captured(_) => QueryStoreStatementBinding::Captured,
-            Self::Matched(_) => QueryStoreStatementBinding::Matched,
-            Self::NotObserved => QueryStoreStatementBinding::NotObserved,
-            Self::SourceUnverified => QueryStoreStatementBinding::SourceUnverified,
-            Self::SourceChanged => QueryStoreStatementBinding::SourceChanged,
-            Self::IdentityUnavailable => QueryStoreStatementBinding::IdentityUnavailable,
-        }
-    }
-}
-
-fn namespace(target: &CollectionTarget, partition: &SourcePartition) -> Result<Option<String>> {
-    if target.engine() != culprit_portable_roster::engine_ids::MSSQL
-        || target.database().is_none()
-        || *partition != SourcePartition::Target
-    {
-        return Err(locate_error!(invalid()));
-    }
-    Ok(query_store_database_namespace(target, partition))
-}
 fn validate_history(source: &CollectionDescription) -> Result<()> {
     source.captured_range().map_err(|_| locate_error!(invalid()))?;
     if !source.is_partition_qualified() || source.query_history().is_none_or(|history| !history.is_valid()) {
         return Err(locate_error!(invalid()));
     }
-    namespace(&source.target, &source.partition)?;
     Ok(())
 }
 fn invalid() -> Error {
@@ -223,17 +108,12 @@ pub(crate) fn runtime_query_identity(
     source: &CollectionDescription,
     key: &NativeMeasurementKey,
 ) -> Result<Option<NativeQueryIdentity>> {
-    if let Some(plan) = &key.references.plan
-        && key.native.qualifiers.get("plan_id").is_some_and(|actual| actual != &plan.native.id)
-    {
-        return Err(locate_error!(invalid()));
-    }
-    let Some(reference) = &key.references.query else { return Ok(None) };
-    let identity =
-        NativeQueryIdentity { query_id: reference.native.id.clone(), qualifiers: reference.native.qualifiers.clone() };
-    if reference
-        .definition_id
+    let Some(identity) = runtime_query_reference(key)? else { return Ok(None) };
+    if key
+        .references
+        .query
         .as_ref()
+        .and_then(|reference| reference.definition_id.as_ref())
         .is_some_and(|actual| !identity.definition_id(source).is_ok_and(|expected| &expected == actual))
     {
         return Err(locate_error!(invalid()));

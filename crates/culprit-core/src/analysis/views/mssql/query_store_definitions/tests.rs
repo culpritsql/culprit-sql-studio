@@ -625,3 +625,21 @@ fn incomplete_native_identity_with_a_supplied_conflicting_definition_id_is_integ
 }
 
 mod captured;
+
+#[test]
+fn separate_receipts_for_one_query_incarnation_are_ambiguous_even_with_distinct_timestamp_spelling() {
+    let mut fixture = Fixture::new();
+    let mut alternate = fixture.definitions[0].clone();
+    alternate.identity.qualifiers.insert("initial_compile_at".into(), "2020-01-01T05:00:00.000000Z".into());
+    alternate.id = alternate.identity.definition_id(&fixture.definition_source).unwrap();
+    fixture.definitions.push(alternate);
+    let mut rows = fixture.rows();
+    assert_ne!(rows[0].reference.record_id, rows[1].reference.record_id);
+    for _ in 0..2 {
+        assert!(fixture.compiler_report(&rows[..1], 2, false).is_ok());
+        assert!(fixture.runtime_report(&rows[..1], 2, false).is_ok());
+        assert!(fixture.compiler_report(&rows, 2, true).is_err());
+        assert!(fixture.runtime_report(&rows, 2, true).is_err());
+        rows.reverse();
+    }
+}
