@@ -134,9 +134,8 @@ OutputBlockingDependency.ts OutputBlockingEvidence.ts
 OutputBlockingReport.ts OutputGrantRetentionAnswer.ts OutputGrantRetentionReport.ts
 OutputGrantRetentionStatus.ts
 PageServerReadEntry.ts PageServerReadEntryIdentity.ts
-PageServerReadExplanation.ts PageServerReadReport.ts
-PageTaskHolderBound.ts PageTaskHolderExplanation.ts
-PageTaskHolderFocus.ts PageTaskHolderReport.ts
+PageServerReadReport.ts
+PageTaskHolderFocus.ts
 PageWaitWriterExplanation.ts PageWaitWriterFocus.ts PageWaitWriterReport.ts
 PageWaitWriterRequest.ts
 ParallelWorkerCounts.ts

@@ -1,5 +1,7 @@
 //! SQL Server telemetry capture scope, selection target, and row-admission helpers.
 
+use culprit_mssql::request_work::page_waits::capture::ActivityPageRoster;
+
 use culprit_mssql::{
     plan_cache::memory::CacheEntryMemoryFocus,
     request_work::page_waits::capture::ActivityRequestSelector,

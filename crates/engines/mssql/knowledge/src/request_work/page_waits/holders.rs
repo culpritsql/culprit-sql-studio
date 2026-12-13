@@ -71,49 +71,31 @@ pub fn validates_scope_header(
         && ObservationBounds::new(original_observed_until, observed_from).is_some()
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
-#[serde(rename_all = "kebab-case")]
-#[derive(culprit_model::EngineOwners)]
-#[engine_owners(api = culprit_model, fixed = crate::ID)]
-pub enum PageTaskHolderRelation {
-    QualifiedRequest,
-    TaskOnly,
-    NotReported,
-    Sentinel,
-    OtherDatabase,
-    Changed,
-    Ambiguous,
-    SelfReference,
-    Unavailable,
+pub use culprit_mssql_portable::reports::page_holders::{MssqlPageTaskIdentity, PageTaskHolderRelation};
+
+pub trait PageTaskIdentity: Sized {
+    fn is_valid(&self) -> bool;
+    fn matches_activity_key(&self, key: &ActivityKey) -> bool;
+    fn matches_reported_holder(&self, waiter: &MssqlPageTaskWait) -> bool;
+    fn is_consistent_with_reported_holder(&self, waiter: &MssqlPageTaskWait) -> bool;
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-#[derive(culprit_model::EngineOwners)]
-#[engine_owners(api = culprit_model, fixed = crate::ID)]
-pub struct MssqlPageTaskIdentity {
-    pub task_address: String,
-    pub session_id: Option<u32>,
-    pub request_id: Option<u32>,
-    pub execution_context_id: u32,
-}
-
-impl MssqlPageTaskIdentity {
-    pub fn is_valid(&self) -> bool {
+impl PageTaskIdentity for MssqlPageTaskIdentity {
+    fn is_valid(&self) -> bool {
         nonzero_address(&self.task_address)
             && self.session_id.is_none_or(|id| id > 0 && id <= i16::MAX as u32)
             && self.request_id.is_none_or(|id| id <= i32::MAX as u32)
             && self.execution_context_id <= i32::MAX as u32
     }
 
-    pub fn matches_activity_key(&self, key: &ActivityKey) -> bool {
+    fn matches_activity_key(&self, key: &ActivityKey) -> bool {
         self.session_id == key.session.id.parse().ok()
             && self.request_id == key.request.as_ref().and_then(|key| key.id.parse().ok())
             && self.session_id.is_some()
             && self.request_id.is_some()
     }
 
-    pub fn matches_reported_holder(&self, waiter: &MssqlPageTaskWait) -> bool {
+    fn matches_reported_holder(&self, waiter: &MssqlPageTaskWait) -> bool {
         waiter.blocking_task_address.as_deref() == Some(self.task_address.as_str())
             && waiter.blocking_session_id.and_then(|id| u32::try_from(id).ok()) == self.session_id
             && self.session_id.is_some()
@@ -122,7 +104,7 @@ impl MssqlPageTaskIdentity {
     }
 
     /// A missing native field leaves task-only context. Contradictory native fields do not qualify a holder.
-    pub fn is_consistent_with_reported_holder(&self, waiter: &MssqlPageTaskWait) -> bool {
+    fn is_consistent_with_reported_holder(&self, waiter: &MssqlPageTaskWait) -> bool {
         waiter.blocking_task_address.as_deref() == Some(self.task_address.as_str())
             && !waiter.blocking_session_id.is_some_and(|id| id < 0)
             && waiter

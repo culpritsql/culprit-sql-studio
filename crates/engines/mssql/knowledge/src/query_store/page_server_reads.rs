@@ -6,22 +6,17 @@ pub use decode::{decode, decode_availability, decode_summary};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, Default, PartialEq, Eq)]
-#[serde(rename_all = "kebab-case")]
-#[derive(culprit_model::EngineOwners)]
-#[engine_owners(api = culprit_model)]
-pub enum PageServerReadAvailability {
-    Available,
-    NotApplicable,
-    /// The native profile is Hyperscale, but the required fields were not positively visible.
-    Unavailable,
-    #[default]
-    Unknown,
+pub use culprit_mssql_portable::reports::page_reads::PageServerReadAvailability;
+pub trait PageServerProperty: Sized {
+    const PROPERTY: &'static str;
+    fn native_property(self) -> &'static str;
+    fn from_native_property(value: &str) -> Option<Self>;
 }
-impl PageServerReadAvailability {
-    pub const PROPERTY: &str = "page_server_reads";
 
-    pub fn native_property(self) -> &'static str {
+impl PageServerProperty for PageServerReadAvailability {
+    const PROPERTY: &str = "page_server_reads";
+
+    fn native_property(self) -> &'static str {
         match self {
             Self::Available => "native_hyperscale_statistics",
             Self::NotApplicable => "not_applicable",
@@ -29,7 +24,7 @@ impl PageServerReadAvailability {
             Self::Unknown => "availability_unknown",
         }
     }
-    pub fn from_native_property(value: &str) -> Option<Self> {
+    fn from_native_property(value: &str) -> Option<Self> {
         [Self::Available, Self::NotApplicable, Self::Unavailable, Self::Unknown]
             .into_iter()
             .find(|availability| availability.native_property() == value)

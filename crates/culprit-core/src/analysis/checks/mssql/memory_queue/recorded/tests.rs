@@ -1,6 +1,7 @@
-use super::{ActivitySessionContext, ActivityWait, ExecutionGrantObservation, RequestMemorySnapshot, SourceState};
+use super::SourceState;
 use crate::analysis::checks::KitCheck;
 use crate::analysis::views::request_memory::tests::{associated, context, observation};
+use crate::telemetry::{ActivitySessionContext, ActivityWait, ExecutionGrantObservation, RequestMemorySnapshot};
 use crate::{Finding, SnapshotDraft as Snapshot};
 use culprit_model::finding::Actionability;
 use culprit_model::plan_leaves::Severity;

@@ -4,7 +4,7 @@ use culprit_model::{
     CaptureIdentity, CaptureRevision,
     error_detail::{CollectionStop, DeliveryProblem, OutboxProblem},
 };
-use culprit_mssql::request_work::page_waits::capture::ActivityRequestSelector;
+use culprit_mssql_portable::reports::page_holders::ActivityRequestSelector;
 use culprit_protocol::{
     CollectionTarget, DiagnosticCaptureRef, DiagnosticEvidenceRef, NativeReadContext, NativeRecordIdentity,
     TelemetryStream,

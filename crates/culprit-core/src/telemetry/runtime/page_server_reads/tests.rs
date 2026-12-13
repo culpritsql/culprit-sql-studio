@@ -9,6 +9,7 @@ use culprit_model::{
     plan::digest,
     runtime_measurement::{NativeMeasurementKey, StatementReferences},
 };
+use culprit_mssql::query_store::page_server_reads::PageServerProperty;
 use culprit_mssql::query_store::page_server_reads::{
     PageServerReadAvailability, PageServerReadStatistics, PageServerReadSummary,
 };

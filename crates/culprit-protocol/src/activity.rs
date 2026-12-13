@@ -100,6 +100,13 @@ pub enum ActivityWaitClass {
     WorkerQueue,
 }
 
+impl ActivityWaitClass {
+    /// A native classification is required. An absent class or generic lock never selects a metadata read.
+    pub const fn is_transaction_metadata(self) -> bool {
+        matches!(self, Self::SubtransactionMetadata | Self::MultiTransactionMetadata)
+    }
+}
+
 /// Unknown blocking evidence cannot clear an incident previously established for the same request.
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
