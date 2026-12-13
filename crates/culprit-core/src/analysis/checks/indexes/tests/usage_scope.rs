@@ -151,6 +151,14 @@ fn both_unused_requires_observed_zero_and_a_full_week_for_both_indexes_in_either
                 let action = advice.cleanups.iter().find(|action| action.index == narrow.name).unwrap();
                 assert_eq!(action.other.as_deref(), Some(keeper.name.as_str()));
                 assert_eq!(action.kind, expected, "exact {exact}, reads {reads:?}, latest creation {created:?}");
+                if expected != CleanupKind::Unused {
+                    let shape_reason = if exact {
+                        culprit_model::t!("view.advisor.cleanup.duplicate", other = &keeper.name)
+                    } else {
+                        culprit_model::t!("view.advisor.cleanup.prefix", other = &keeper.name)
+                    };
+                    assert_eq!(action.reason, shape_reason);
+                }
                 assert!(
                     crate::test_support::granted_suggested(access.profile(), action.sql.as_ref())
                         .is_some_and(|sql| sql.contains("DISABLE"))
