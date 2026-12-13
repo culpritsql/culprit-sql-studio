@@ -4,6 +4,8 @@ pub mod costs;
 #[cfg(feature = "plan-codecs")]
 pub mod definitions;
 pub mod families;
+#[cfg(feature = "plan-codecs")]
+pub mod history;
 pub mod intervals;
 pub mod layout;
 pub mod options;

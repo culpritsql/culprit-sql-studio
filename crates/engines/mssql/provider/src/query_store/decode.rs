@@ -1,7 +1,10 @@
-pub(crate) use crate::read::{integer, invalid_data as malformed, text};
+#[cfg(test)]
+use crate::read::integer;
+#[cfg(test)]
+pub(crate) use culprit_mssql_knowledge::query_store::identity::plan_identity;
 #[cfg(test)]
 pub(crate) use culprit_mssql_knowledge::query_store::identity::prefixed_query_identity;
-pub(crate) use culprit_mssql_knowledge::query_store::identity::{plan_identity, query_identity};
+pub(crate) use culprit_mssql_knowledge::query_store::identity::query_identity;
 
 #[cfg(test)]
 use crate::value::Rec;

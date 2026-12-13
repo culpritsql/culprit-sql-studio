@@ -116,15 +116,16 @@ pub use task_space::TaskSpaceCapture;
 pub(crate) use task_space::open as open_task_space;
 mod triggers;
 mod worker_starvation;
-use crate::query_store::decode;
 pub use worker_starvation::WorkerCapture;
 pub(crate) use worker_starvation::open as open_worker;
 pub(crate) mod activity;
-mod cursor;
 #[cfg(test)]
 #[path = "database_acquisition/tests.rs"]
 mod database_acquisition_tests;
-mod definitions;
+#[cfg(test)]
+#[path = "definitions/family_tests.rs"]
+mod definition_family_tests;
+#[cfg(test)]
 mod description;
 mod discovery;
 pub(crate) use discovery::discover;

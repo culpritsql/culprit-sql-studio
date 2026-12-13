@@ -1,5 +1,4 @@
 //! Bounded scheduler discovery uses the same native interval owner as history capture.
-use super::description;
 use crate::{
     conn::Pool,
     query_store::intervals::{self, Position},
@@ -7,6 +6,7 @@ use crate::{
 };
 use culprit_model::Result;
 use culprit_mssql_knowledge::database_identity::acquisition::DatabaseAcquisition;
+use culprit_mssql_knowledge::query_store::reads::history;
 use culprit_protocol::{
     CollectionStop, CollectionTarget, MAX_CURSOR_BYTES, NativeReadContext, SourcePartition,
     collector_fleet::{IntervalDiscoveryPage, IntervalDiscoveryRequest},
@@ -74,7 +74,7 @@ async fn read<R: NativeRead>(
 ) -> Result<IntervalDiscoveryPage> {
     let acquisition = DatabaseAcquisition::read(reader, host, port).await?;
     acquisition.admit(reader).await?;
-    let settings = description::settings(reader).await?;
+    let settings = history::settings(reader).await?;
     if settings.layout.edition != acquisition.edition() {
         return Err(CollectionStop::SourceChanged.error());
     }
