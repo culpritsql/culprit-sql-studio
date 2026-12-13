@@ -49,6 +49,7 @@ static PLAN_ANALYSIS_POLICY: culprit_check_kit::engine_policy::PlanAnalysisPolic
     culprit_check_kit::engine_policy::PlanAnalysisPolicy {
         insight_rules: culprit_postgres_knowledge::plan_labels::PLAN_RULES,
         hypertable_chunk_table_kind: Some(portable::CHUNK_TABLE_KIND),
+        preserved_table_kinds: portable::PRESERVED_TABLE_KINDS,
         ..culprit_check_kit::engine_policy::PlanAnalysisPolicy::DEFAULT
     };
 
@@ -127,10 +128,6 @@ impl NativeEngineSpec for Postgres {
 
     fn signal_rules(&self) -> &'static [culprit_model::resources::SignalRule] {
         portable::SIGNAL_RULES
-    }
-
-    fn preserved_plan_table_kinds(&self) -> &'static [&'static str] {
-        portable::PRESERVED_TABLE_KINDS
     }
 
     fn evidence_policy(&self) -> culprit_check_kit::evidence::requirements::EvidencePolicy {

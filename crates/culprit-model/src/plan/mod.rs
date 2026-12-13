@@ -7,7 +7,6 @@ mod activity;
 pub mod actual;
 mod assessment;
 mod buffer;
-mod catalog;
 mod codec;
 pub mod deadlock;
 mod definition;
@@ -35,7 +34,6 @@ pub use crate::{
 pub use activity::ActivityClient;
 pub use actual::*;
 pub use assessment::*;
-pub use catalog::*;
 pub use codec::*;
 pub use deadlock::{
     Deadlock, DeadlockFix, DeadlockFixKind, DeadlockFixMessages, DeadlockMessages, DeadlockPattern, DeadlockProcess,

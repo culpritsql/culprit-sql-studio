@@ -66,11 +66,6 @@ pub trait NativeEngineSpec: Send + Sync {
         None
     }
 
-    /// Node table kinds preserved across plan catalog enrichment when no catalog override applies.
-    fn preserved_plan_table_kinds(&self) -> &'static [&'static str] {
-        &[]
-    }
-
     /// Synthetic computed-expression output column prefixes omitted from lookup include suggestions.
     fn synthetic_plan_column_prefixes(&self) -> &'static [&'static str] {
         &[]

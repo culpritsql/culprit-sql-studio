@@ -53,7 +53,7 @@ impl<'a> SnapshotCatalog<'a> {
         if &self.owner != policy.id {
             return;
         }
-        let spec = crate::engines::native_spec_for_id(policy.id);
+        let analysis = self.policies.plan_for_policy(policy);
         apply_catalog_for(
             plan,
             CatalogContext {
@@ -62,11 +62,11 @@ impl<'a> SnapshotCatalog<'a> {
                 tables: &self.tables,
                 partition_parents: &self.partitions,
                 table_kinds: &self.kinds,
-                preserved_table_kinds: spec.preserved_plan_table_kinds(),
+                preserved_table_kinds: analysis.preserved_table_kinds,
                 logical_rows: self.rows.as_ref(),
                 parallel_settings: self.parallel.as_deref().map(|settings| (&self.owner, settings)),
                 stopped,
-                check_changed_columns: self.policies.plan_for_policy(policy).checks_changed_columns,
+                check_changed_columns: analysis.checks_changed_columns,
             },
             policy,
         );
