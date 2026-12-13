@@ -376,16 +376,22 @@ fn focused_recovery_requires_the_original_page_dataset_and_exact_native_window()
     assert!(source.observation.covers_request());
     assert!(source.observation.focused_page_wait().is_some());
     assert!(proof.matches_source(&episode, &source, &capture));
-    for field in ["dataset", "from", "until", "phantom-row"] {
+    // A coordinator can disappear during the second check, leaving its one recorded point.
+    let mut rechecked = source.clone();
+    let SourceObservation::Snapshot { snapshot, .. } = &mut rechecked.observation else { panic!() };
+    snapshot.records = 1;
+    snapshot.sources = vec![StateSourceCoverage::observed("page wait targets".into(), 1, false)];
+    assert!(rechecked.observation.covers_request());
+    for field in ["dataset", "from", "until", "multiple-rows"] {
         let mut changed = source.clone();
         let SourceObservation::Snapshot { snapshot, .. } = &mut changed.observation else { panic!() };
         match field {
             "dataset" => snapshot.dataset = SnapshotDataset::Operational,
             "from" => snapshot.observed_from = "2026-11-14T08:00:59Z".into(),
             "until" => snapshot.observed_until = "2026-11-14T08:01:02Z".into(),
-            "phantom-row" => {
-                snapshot.records = 1;
-                snapshot.sources = vec![StateSourceCoverage::observed("page wait targets".into(), 1, false)];
+            "multiple-rows" => {
+                snapshot.records = 2;
+                snapshot.sources = vec![StateSourceCoverage::observed("page wait targets".into(), 2, false)];
             }
             _ => unreachable!(),
         }
