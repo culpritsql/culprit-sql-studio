@@ -10,13 +10,15 @@ pub const STATEMENT_POLICY: StatementPolicy = StatementPolicy { image_compressio
 
 const WAL_COMPRESSION: &str = "wal_compression";
 
-/// A session override cannot explain the whole population of recorded writes.
-fn image_compression(settings: &[Setting]) -> Option<ImageCompression> {
-    let mut candidates = settings.iter().filter(|s| s.name.eq_ignore_ascii_case(WAL_COMPRESSION));
+/// A server-wide measurement requires one unambiguous server setting.
+pub(crate) fn server_setting<'a>(settings: &'a [Setting], name: &str) -> Option<&'a Setting> {
+    let mut candidates = settings.iter().filter(|s| s.name.eq_ignore_ascii_case(name));
     let setting = candidates.next()?;
-    if candidates.next().is_some() || !setting.scope.eq_ignore_ascii_case("server") {
-        return None;
-    }
+    (candidates.next().is_none() && setting.scope.eq_ignore_ascii_case("server")).then_some(setting)
+}
+
+fn image_compression(settings: &[Setting]) -> Option<ImageCompression> {
+    let setting = server_setting(settings, WAL_COMPRESSION)?;
     if setting.is_off() {
         return Some(ImageCompression::Disabled { setting: WAL_COMPRESSION });
     }

@@ -58,7 +58,6 @@ pub struct Observations {
 struct Statements {
     workload: Option<PostgresWorkload>,
     families: Vec<QueryFamily>,
-    status: Vec<Setting>,
     io_ms: f64,
 }
 
@@ -93,7 +92,7 @@ impl Statements {
     }
 
     fn collected(collected: CollectedWorkload, coverage: &mut Coverage) -> Self {
-        let CollectedWorkload { workload, families, plan_note, plans_withheld, status, io_ms } = collected;
+        let CollectedWorkload { workload, families, plan_note, plans_withheld, io_ms } = collected;
         coverage.completed(&sources::STATEMENTS, workload.queries.len());
         if let Some(message) = plan_note {
             coverage.note("plans", message);
@@ -107,7 +106,7 @@ impl Statements {
         } else if workload.queries.iter().all(|query| query.plan.is_none()) {
             coverage.withdraw(Capability::QueryPlans);
         }
-        Self { workload: Some(workload), families, status, io_ms }
+        Self { workload: Some(workload), families, io_ms }
     }
 }
 
@@ -189,8 +188,7 @@ impl ServerEvidence {
         }
     }
 
-    fn include_status(&mut self, status: Vec<Setting>, standby: bool) {
-        self.settings.extend(status);
+    fn record_standby(&mut self, standby: bool) {
         // A standby's usage counters reflect its own reads alongside the primary's history.
         if standby {
             self.settings.push(Setting {
@@ -283,12 +281,12 @@ impl Scan<'_> {
             coverage.request_memory_unavailable_in(probe.owner.label());
         }
 
-        let Statements { mut workload, families, status, io_ms } =
+        let Statements { mut workload, families, io_ms } =
             Statements::record(observations.workload, &probe, &mut coverage)?;
         let mut catalog = CatalogReads::record(observations.schema, &mut coverage);
         let mut evidence = ServerEvidence::record(observations.server, &mut coverage);
         evidence.record_allocations(observations.allocations, &mut coverage);
-        evidence.include_status(status, probe.standby);
+        evidence.record_standby(probe.standby);
         let waits_out = statement_io_waits(io_ms);
         if waits_out.is_empty() {
             coverage.withdraw(Capability::WaitStats);

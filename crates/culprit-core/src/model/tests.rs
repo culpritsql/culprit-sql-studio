@@ -224,6 +224,7 @@ fn how_often_never_extrapolates_a_short_window() {
         population_catalog: None,
         source_label: None,
         counter_set: None,
+        eviction_rounds: None,
         history_inputs: Vec::new(),
         source: "Query Store".into(),
         kind: Some(WorkloadKind::IntervalHistory),

@@ -219,6 +219,7 @@ pub async fn read_query_store<R: crate::session::SqlServerSession>(
         population_catalog,
         source_label: source_message.map(culprit_model::LocalizedText::new),
         counter_set: None,
+        eviction_rounds: None,
         history_inputs: Vec::new(),
         source: "Query Store".into(),
         kind: Some(culprit_model::WorkloadKind::IntervalHistory),

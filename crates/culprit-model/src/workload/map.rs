@@ -43,6 +43,7 @@ impl<P, C, V, W> Workload<P, C, V, W> {
             min_logged_ms: self.min_logged_ms,
             history_inputs: self.history_inputs,
             counter_set: self.counter_set,
+            eviction_rounds: self.eviction_rounds,
             source_label: self.source_label,
         })
     }

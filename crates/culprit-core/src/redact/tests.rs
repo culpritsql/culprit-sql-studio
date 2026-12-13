@@ -902,7 +902,12 @@ fn shared_snapshots_scrub_catalog_literals_and_all_retained_endpoint_references(
     snapshot.escalations_before =
         Some(crate::EscalationBaseline { reference: reference.clone(), ..Default::default() });
     snapshot.contention_before = Some(crate::ContentionBaseline { reference: reference.clone(), ..Default::default() });
-    snapshot.evictions_before = Some(CountBaseline { reference: reference.clone(), measurement, ..Default::default() });
+    snapshot.evictions_before = Some(CountBaseline {
+        count: culprit_model::Counter::new(9_007_199_254_740_993),
+        restarted: false,
+        reference: reference.clone().unwrap(),
+        measurement: measurement.unwrap(),
+    });
     snapshot.sizes_before = Some(SizeBaseline { reference: reference.clone(), ..Default::default() });
     let taken_at = snapshot.taken_at.clone();
     crate::facts::sqlite::set_file_health(

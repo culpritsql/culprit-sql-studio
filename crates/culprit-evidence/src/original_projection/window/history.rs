@@ -293,6 +293,7 @@ fn workload<P, C, R, W>(
         min_logged_ms: None,
         history_inputs: vec![],
         counter_set: None,
+        eviction_rounds: None,
         source_label: None,
     }))
 }

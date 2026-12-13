@@ -1105,82 +1105,56 @@ impl SizeBaseline {
     }
 }
 
-/// A count kept since its source last started over, as an earlier scan read it: what tells what was counted since then
-/// from what was counted before.
-#[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq, crate::EngineOwners)]
+/// An earlier statement counter, bound to its original scan, database and measurement period.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, crate::EngineOwners)]
 #[engine_owners(api = crate)]
 pub struct CountBaseline {
-    /// When the earlier scan was taken (UTC, ISO 8601).
-    pub taken_at: String,
-    /// What it counted then; 0 when the count started over after it, so all of this scan's count came later.
-    pub count: f64,
-    /// The count started over between the earlier scan and this one.
+    pub reference: ScanReference,
+    pub measurement: MeasurementContext,
+    pub count: Counter,
     pub restarted: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub reference: Option<ScanReference>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub measurement: Option<MeasurementContext>,
 }
 
 impl CountBaseline {
-    /// Compare a source counter using its recorded clock. Shrinking totals without a reset remain unknown.
     pub fn in_context(
-        taken_at: &str,
-        then: f64,
-        now: f64,
+        reference: ScanReference,
+        then: Counter,
+        now: Counter,
         before: &MeasurementContext,
         after: &MeasurementContext,
     ) -> Option<Self> {
-        if !then.is_finite() || !now.is_finite() || then < 0.0 || now < 0.0 {
+        let baseline = Self { reference, measurement: before.clone(), count: then, restarted: false };
+        match baseline.transition(now, after)? {
+            crate::time::CounterTransition::Reset => Some(Self { restarted: true, ..baseline }),
+            _ => Some(baseline),
+        }
+    }
+
+    /// Check the original period on replay too. A reset does not tell how many entries left
+    /// between the earlier observation and the reset.
+    pub fn continued_delta(&self, now: Counter, after: &MeasurementContext) -> Option<u64> {
+        if self.restarted || matches!(self.transition(now, after)?, crate::time::CounterTransition::Reset) {
             return None;
         }
-        let restarted = match before.counter_transition(after) {
-            crate::time::CounterTransition::Reset => true,
-            crate::time::CounterTransition::Continued | crate::time::CounterTransition::Unmarked if now >= then => {
-                false
-            }
-            _ => return None,
-        };
-        Some(Self {
-            taken_at: taken_at.into(),
-            count: if restarted { 0.0 } else { then },
-            restarted,
-            reference: None,
-            measurement: Some(before.clone()),
-        })
+        now.get().checked_sub(self.count.get())
     }
 
-    /// The count `then` an earlier scan taken at `taken_at` read, against `now`: it started over when it shrank, or
-    /// when the statistics that keep it were reset after that scan (`start_then` and `start_now`, when each scan says
-    /// they last started).
-    pub fn between(
-        taken_at: &str,
-        then: f64,
-        now: f64,
-        start_then: Option<&str>,
-        start_now: Option<&str>,
-    ) -> CountBaseline {
-        let reset = start_then.zip(start_now).and_then(|(a, b)| restarted(a, b)).unwrap_or(false);
-        let restarted = reset || now < then;
-        CountBaseline {
-            taken_at: taken_at.to_string(),
-            count: if restarted { 0.0 } else { then },
-            restarted,
-            reference: None,
-            measurement: None,
+    fn transition(&self, now: Counter, after: &MeasurementContext) -> Option<crate::time::CounterTransition> {
+        use crate::time::CounterTransition;
+        if self.measurement.period.observed_at()? != self.reference.taken_at
+            || self.reference.database.as_ref()? != &self.measurement.database
+            || self.measurement.scope != crate::MeasurementScope::Database
+        {
+            return None;
+        }
+        match self.measurement.counter_transition(after) {
+            CounterTransition::Reset => Some(CounterTransition::Reset),
+            continued @ (CounterTransition::Continued | CounterTransition::Unmarked) if now >= self.count => {
+                Some(continued)
+            }
+            _ => None,
         }
     }
-}
-
-/// Start times read a second or two apart are the same start.
-const SAME_START_SECONDS: f64 = 120.0;
-
-/// Whether the server started again between two readings of its start time; `None` when either doesn't parse.
-fn restarted(before: &str, after: &str) -> Option<bool> {
-    let (before, after) = (crate::format::epoch_seconds(before)?, crate::format::epoch_seconds(after)?);
-    Some((after - before).abs() > SAME_START_SECONDS)
 }
 
 /// Saved scan intent without provider selectors or observed coverage.
@@ -1213,20 +1187,46 @@ mod tests {
     use super::*;
 
     #[test]
-    fn count_baseline_requires_a_start_change_beyond_clock_tolerance_or_a_shrinking_total() {
-        let start = "2026-03-01T10:00:00Z";
-        let count = |now, later| CountBaseline::between(start, 5.0, now, Some(start), later);
-        for later in [None, Some("unknown"), Some("2026-03-01T10:02:00Z"), Some("2026-03-01T09:58:00Z")] {
-            let baseline = count(6.0, later);
-            assert!(!baseline.restarted);
-            assert_eq!(baseline.count, 5.0);
+    fn a_counter_delta_needs_its_original_database_clock_and_generation() {
+        use crate::time::{MeasurementPeriod, MeasurementSource, ResetMarker};
+        let database = crate::DatabaseIdentity::server(
+            crate::EngineId::from_static("fixture"),
+            "sample",
+            "db.example",
+            1234,
+            None,
+        );
+        let at = "2026-03-01T10:00:00Z";
+        let stamp = ScanReference { taken_at: at.into(), database: Some(database.clone()), id: None };
+        let observed = |clock: &str, start: &str| MeasurementContext {
+            database: database.clone(),
+            source: MeasurementSource::Named("statements".into()),
+            population: None,
+            scope: crate::MeasurementScope::Database,
+            period: MeasurementPeriod::Cumulative { observed_at: clock.into(), hours: None },
+            reset: ResetMarker::At(start.into()),
+        };
+        let before = observed(at, "2026-03-01T00:00:00Z");
+        let later = |start| observed("2026-03-01T11:00:00Z", start);
+        let current = later("2026-03-01T00:00:01Z");
+        let old = Counter::new(9_007_199_254_740_992);
+        let now = Counter::new(old.get() + 1);
+        let baseline = |count, after| CountBaseline::in_context(stamp.clone(), old, count, &before, after);
+        let prior = baseline(now, &current).unwrap();
+        assert_eq!(prior.continued_delta(now, &current), Some(1));
+        assert!(baseline(Counter::new(1), &current).is_none());
+        for start in ["unknown", "2026-03-01T00:02:00Z", "2026-02-28T23:58:00Z"] {
+            assert!(baseline(now, &later(start)).is_none());
         }
-        for baseline in
-            [count(6.0, Some("2026-03-01T10:02:01Z")), count(6.0, Some("2026-03-01T09:57:59Z")), count(4.0, None)]
-        {
-            assert!(baseline.restarted);
-            assert_eq!(baseline.count, 0.0);
-        }
+        let reset = later("2026-03-01T10:02:01Z");
+        assert!(baseline(Counter::new(1), &reset).unwrap().restarted);
+        assert!(prior.continued_delta(now, &reset).is_none());
+        let mut detached = prior.clone();
+        detached.reference.taken_at = "2026-03-01T09:00:00Z".into();
+        assert!(detached.continued_delta(now, &current).is_none());
+        let mut detached = prior;
+        detached.reference.database = None;
+        assert!(detached.continued_delta(now, &current).is_none());
     }
 
     #[test]

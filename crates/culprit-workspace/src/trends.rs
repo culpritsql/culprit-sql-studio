@@ -3,9 +3,9 @@ use culprit_checks::history::trends::{
 };
 use culprit_core::analysis::history::{Preparation, counters as snapshot_counters};
 use culprit_core::{SnapshotDraft as Snapshot, Workload};
+use culprit_model::Counter;
 use culprit_model::period::epoch;
 use culprit_model::{WorkloadKind, time::MeasurementContext, workload::TimelineSource};
-use culprit_postgres_knowledge::statements::EVICTIONS_SETTING;
 
 #[test]
 fn persisted_plan_hotspots_are_worded_when_read() {
@@ -37,6 +37,7 @@ fn workload(reset: &str, queries: Vec<QueryStat>) -> Workload {
         population_catalog: None,
         source_label: None,
         counter_set: None,
+        eviction_rounds: None,
         history_inputs: Vec::new(),
         source: "pg_stat_statements".into(),
         kind: Some(culprit_model::WorkloadKind::StatementStats),
@@ -201,9 +202,14 @@ fn totals_that_shrink_without_a_reset_are_unknown_not_everything_since_the_reset
     // Evictions counted by the source flag a step even when the totals still grew.
     let mut a = counters("2026-10-10T00:00:00Z", reset, &[("a", 100.0, 10.0)]);
     let mut b = counters("2026-10-10T06:00:00Z", reset, &[("a", 200.0, 20.0)]);
-    (a.evictions, b.evictions) = (Some(3.0), Some(7.0));
+    let original = Counter::new(9_007_199_254_740_992);
+    let next = Counter::new(original.get() + 1);
+    (a.evictions, b.evictions) = (Some(original), Some(next));
+    let saved = serde_json::to_string(&b).unwrap();
+    let mut b: Counters = serde_json::from_str(&saved).unwrap();
+    assert_eq!(b.evictions, Some(next));
     assert_eq!(step_kind(&a, &b), StepKind::Unknown);
-    b.evictions = Some(3.0);
+    b.evictions = Some(original);
     assert_eq!(step_kind(&a, &b), StepKind::Growth);
 }
 
@@ -387,37 +393,31 @@ fn evictions_are_read_against_the_oldest_scan_a_day_back() {
     let reset = "2023-04-17T10:00:21Z";
     s.taken_at = "2026-10-15T08:38:38Z".into();
     s.workload.as_mut().unwrap().window_start = Some(reset.into());
-    s.settings.retain(|x| x.name != EVICTIONS_SETTING);
-    s.settings.push(culprit_model::catalog::Setting {
-        name: EVICTIONS_SETTING.into(),
-        value: "15090".into(),
-        default_value: None,
-        scope: "server".into(),
-    });
+    s.workload.as_mut().unwrap().eviction_rounds = Some(Counter::new(15_090));
     // An earlier scan of the same database, counting since `start`, with the context it records.
-    let scan = |at: &str, start: &str, evictions: f64| {
+    let scan = |at: &str, start: &str, evictions: u64| {
         let mut c = counters(at, start, &[("a", 1.0, 1.0)]);
         c.database = s.server.database.clone();
-        c.evictions = Some(evictions);
+        c.evictions = Some(Counter::new(evictions));
         let mut w = s.workload.clone().unwrap();
         w.window_start = Some(start.into());
         c.measurement = Some(MeasurementContext::workload(s.identity.clone().unwrap(), &w, at, None));
         c
     };
     let history = vec![
-        scan("2026-10-11T14:31:51Z", reset, 14_953.0),
-        scan("2026-10-13T12:00:00Z", reset, 15_000.0),
-        scan("2026-10-15T08:28:00Z", reset, 15_088.0),
+        scan("2026-10-11T14:31:51Z", reset, 14_953),
+        scan("2026-10-13T12:00:00Z", reset, 15_000),
+        scan("2026-10-15T08:28:00Z", reset, 15_088),
     ];
     let current = snapshot_counters(&s).unwrap();
     let mut w = s.workload.clone().unwrap();
     let mut baseline = |history: &[Counters]| WorkloadPreparation::Replay.apply(&mut w, &current, &history);
     let b = baseline(&history).expect("a scan a day back");
-    assert_eq!((b.taken_at.as_str(), b.count, b.restarted), ("2026-10-11T14:31:51Z", 14_953.0, false));
+    assert_eq!((b.reference.taken_at.as_str(), b.count.get(), b.restarted), ("2026-10-11T14:31:51Z", 14_953, false));
     // Reset since the oldest: the oldest the count continues.
     let mut history = history;
-    history[0] = scan("2026-10-11T14:31:51Z", "2022-01-01T00:00:00Z", 14_953.0);
-    assert_eq!(baseline(&history).map(|b| b.taken_at), Some("2026-10-13T12:00:00Z".into()));
+    history[0] = scan("2026-10-11T14:31:51Z", "2022-01-01T00:00:00Z", 14_953);
+    assert_eq!(baseline(&history).map(|b| b.reference.taken_at), Some("2026-10-13T12:00:00Z".into()));
     // Only scans under a day back: none (the scan before is the baseline then).
     assert_eq!(baseline(&history[2..]), None);
 }

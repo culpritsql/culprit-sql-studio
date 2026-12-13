@@ -13,7 +13,7 @@ use crate::SnapshotDraft as Snapshot;
 
 mod telemetry_signals {
     use super::{BTreeMap, Deserialize, Serialize, Snapshot, TS};
-    use culprit_model::resources::{CountBaseline, SizeBaseline};
+    use culprit_model::resources::SizeBaseline;
     use culprit_yugabyte_knowledge::catalog_scan::DocdbTable;
 
     use culprit_mssql::query_store::compilation::CompileHistory;
@@ -182,34 +182,6 @@ mod telemetry_signals {
         )
     }
 
-    /// Compare a provider's cumulative setting across scans of one database.
-    /// Identified counters require a matching source and clock in both scans.
-    pub fn setting_baseline(previous: &Snapshot, current: &Snapshot, name: &str) -> Option<CountBaseline> {
-        if !previous.same_database(current)
-            || culprit_model::format::epoch_seconds(&previous.taken_at)?
-                > culprit_model::format::epoch_seconds(&current.taken_at)?
-        {
-            return None;
-        }
-        let read = |s: &Snapshot| s.setting(name).and_then(|s| s.value.trim().parse::<f64>().ok());
-        let (then, now) = (read(previous)?, read(current)?);
-        let referenced = |mut baseline: CountBaseline| {
-            baseline.reference = Some(culprit_model::identity::ScanReference::from(previous));
-            baseline
-        };
-        match (previous.identified_measurement(), current.identified_measurement()) {
-            (Some(a), Some(b)) => {
-                return CountBaseline::in_context(&previous.taken_at, then, now, &a, &b).map(referenced);
-            }
-            (None, None) => {}
-            _ => return None,
-        }
-        fn start(snapshot: &Snapshot) -> Option<&str> {
-            snapshot.workload.as_ref()?.window_start.as_deref()
-        }
-        Some(referenced(CountBaseline::between(&previous.taken_at, then, now, start(previous), start(current))))
-    }
-
     impl EscalationBaseline {
         /// Retain only table populations whose per-index native owners, generations and membership agree with `current`.
         /// A separately observed server start or a digest's table sum cannot establish these native counter lifetimes.
@@ -376,7 +348,8 @@ mod telemetry_signals {
 
     #[cfg(test)]
     mod merge_tests {
-        use super::{CountBaseline, Snapshot, TableStorage, setting_baseline};
+        use super::{Snapshot, TableStorage};
+        use crate::analysis::history::eviction_comparison;
         #[test]
         fn trigger_names_may_contain_the_event_separator_and_malformed_entries_are_not_facts() {
             let storage = TableStorage {
@@ -397,50 +370,35 @@ mod telemetry_signals {
         }
 
         #[test]
-        fn a_count_that_shrank_or_whose_statistics_were_reset_started_over() {
+        fn a_counter_may_only_restart_when_the_source_reports_a_reset() {
             let demo: Snapshot = serde_json::from_str(include_str!("../../../fixtures/postgres-demo.json")).unwrap();
-            let scan = |taken_at: &str, dealloc: &str, reset: &str| {
+            let scan = |taken_at: &str, dealloc: u64, reset: &str| {
                 let mut s = demo.clone();
                 s.taken_at = taken_at.into();
-                s.settings.retain(|x| x.name != "pg_stat_statements.dealloc");
-                s.settings.push(culprit_model::catalog::Setting {
-                    name: "pg_stat_statements.dealloc".into(),
-                    value: dealloc.into(),
-                    default_value: None,
-                    scope: "server".into(),
-                });
+                s.workload.as_mut().unwrap().eviction_rounds = Some(culprit_model::Counter::new(dealloc));
                 s.workload.as_mut().unwrap().window_start = Some(reset.into());
                 s
             };
-            let name = "pg_stat_statements.dealloc";
-            let before = scan("2026-10-15T10:00:00Z", "40", "2023-04-17T10:00:21Z");
-            let grew = setting_baseline(&before, &scan("2026-10-17T10:00:00Z", "52", "2023-04-17T10:00:21Z"), name);
-            assert_eq!(
-                grew,
-                Some(CountBaseline {
-                    taken_at: before.taken_at.clone(),
-                    count: 40.0,
-                    restarted: false,
-                    reference: Some(culprit_model::identity::ScanReference::from(&before)),
-                    // The earlier scan's context: both scans know which database they read.
-                    measurement: before.identified_measurement(),
-                })
-            );
-            let shrank = setting_baseline(&before, &scan("2026-10-17T10:00:00Z", "3", "2023-04-17T10:00:21Z"), name);
+            let before = scan("2026-10-15T10:00:00Z", 40, "2023-04-17T10:00:21Z");
+            let grew = eviction_comparison(&before, &scan("2026-10-17T10:00:00Z", 52, "2023-04-17T10:00:21Z")).unwrap();
+            assert_eq!(grew.reference, culprit_model::identity::ScanReference::from(&before));
+            assert_eq!(grew.count.get(), 40);
+            assert!(!grew.restarted);
+            assert_eq!(grew.measurement, before.identified_measurement().unwrap());
+            let shrank = eviction_comparison(&before, &scan("2026-10-17T10:00:00Z", 3, "2023-04-17T10:00:21Z"));
             // With no reset on record, a count that shrank can't be read: it isn't taken for a fresh start.
             assert_eq!(shrank, None);
-            let reset = setting_baseline(&before, &scan("2026-10-17T10:00:00Z", "52", "2026-10-16T08:00:00Z"), name);
+            let reset = eviction_comparison(&before, &scan("2026-10-17T10:00:00Z", 52, "2026-10-16T08:00:00Z"));
             assert!(reset.is_some_and(|b| b.restarted), "reset after the earlier scan, then more rounds than before");
-            let mut unread = scan("2026-10-17T10:00:00Z", "52", "2023-04-17T10:00:21Z");
-            unread.settings.clear();
-            assert_eq!(setting_baseline(&before, &unread, name), None);
+            let mut unread = scan("2026-10-17T10:00:00Z", 52, "2023-04-17T10:00:21Z");
+            unread.workload.as_mut().unwrap().eviction_rounds = None;
+            assert_eq!(eviction_comparison(&before, &unread), None);
         }
     }
 }
 
 pub use telemetry_signals::{
-    ContentionBaseline, EscalationBaseline, QueryCosts, TableStorage, escalations_by_table, setting_baseline,
-    size_baseline,
+    ContentionBaseline, EscalationBaseline, QueryCosts, TableStorage, escalations_by_table, size_baseline,
 };
 
 #[cfg(test)]

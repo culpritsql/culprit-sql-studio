@@ -309,6 +309,7 @@ pub async fn read(
             role = probe.statement_role.map(|role| role.to_string()).unwrap_or_default()
         ))),
         counter_set: Some(counter_set),
+        eviction_rounds: None,
     })
 }
 

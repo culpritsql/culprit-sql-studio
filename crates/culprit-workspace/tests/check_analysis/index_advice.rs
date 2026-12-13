@@ -736,9 +736,9 @@ fn health_settings_per_engine() {
     pg.settings.extend([
         setting("autovacuum", "off", "server"),
         setting("pg_stat_statements.track", "none", "server"),
-        setting("pg_stat_statements.dealloc", "4200", "status"),
         setting("pg_stat_statements.max", "5000", "server"),
     ]);
+    pg.workload.as_mut().unwrap().eviction_rounds = Some(culprit_model::Counter::new(4_200));
     super::native_inputs::autovacuum_settings(&mut pg);
     let found = ids(pg);
     for id in ["config:autovacuum", "config:pg_stat_statements.track", "config:pg_stat_statements.max"] {

@@ -355,6 +355,7 @@ pub fn workload(
             population_catalog: None,
             source_label: None,
             counter_set: None,
+            eviction_rounds: None,
             history_inputs: Vec::new(),
             source: SOURCE.into(),
             kind: Some(culprit_model::WorkloadKind::SlowLog),

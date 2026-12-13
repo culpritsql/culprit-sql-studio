@@ -137,63 +137,6 @@ pub fn wal_buffers(full_per_day: Option<f64>, size: Option<f64>) -> Option<Verdi
     .then(|| Verdict::improve(Severity::Low, Confidence::Medium))
 }
 
-/// A qualified same-generation delta can supersede an older lifetime count.
-pub struct EvictionDelta {
-    pub new_rounds: f64,
-    pub days: f64,
-}
-
-pub struct Evictions {
-    pub per_round: f64,
-    pub entries: f64,
-    pub per_day: Option<f64>,
-    pub since_reset: Option<f64>,
-    pub verdict: Verdict,
-}
-
-pub fn evictions(
-    rounds: f64,
-    limit: Option<f64>,
-    default_limit: Option<f64>,
-    local_entries: Option<f64>,
-    epoch_hours: Option<f64>,
-    since: Option<EvictionDelta>,
-) -> Option<Evictions> {
-    if !rounds.is_finite() || rounds <= 0.0 {
-        return None;
-    }
-    let limit = limit.filter(|limit| limit.is_finite() && *limit > 0.0);
-    let raised_from = default_limit
-        .zip(limit)
-        .filter(|(default, limit)| default.is_finite() && *default > 0.0 && default < limit)
-        .map(|(default, _)| default);
-    let per_round = raised_from.or(limit).map_or(10.0, |room| (room * 0.05).floor().max(10.0).min(room));
-    let entries = rounds * per_round;
-    let all = epoch_hours.filter(|hours| hours.is_finite() && *hours >= 1.0).map(|hours| entries / hours * 24.0);
-    let since = since.filter(|delta| {
-        delta.days.is_finite() && delta.days >= 1.0 / 24.0 && delta.new_rounds.is_finite() && delta.new_rounds >= 0.0
-    });
-    let new_rate =
-        since.as_ref().filter(|delta| delta.new_rounds > 0.0).map(|delta| delta.new_rounds * per_round / delta.days);
-    let over_scans = since.as_ref().is_some_and(|delta| delta.new_rounds > 0.0 && delta.days >= 20.0 / 24.0);
-    let per_day = if over_scans { new_rate } else { all };
-    let room = raised_from.zip(limit).map_or(0.0, |(default, limit)| limit - default);
-    let fill_days = if room <= 0.0 { 0.0 } else { per_day.filter(|rate| *rate > 0.0).map_or(7.0, |rate| room / rate) };
-    if since.as_ref().is_some_and(|delta| delta.new_rounds == 0.0 && delta.days >= fill_days.clamp(20.0 / 24.0, 7.0)) {
-        return None;
-    }
-    let fills = local_entries.zip(limit).is_some_and(|(local, limit)| local * 4.0 > limit);
-    let losing = new_rate
-        .map_or_else(|| raised_from.is_none() && per_day.is_some_and(|rate| rate >= 1000.0), |rate| rate >= 1000.0);
-    Some(Evictions {
-        per_round,
-        entries,
-        per_day,
-        since_reset: if over_scans { all } else { None },
-        verdict: Verdict::improve(if fills && losing { Severity::Medium } else { Severity::Low }, Confidence::Medium),
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

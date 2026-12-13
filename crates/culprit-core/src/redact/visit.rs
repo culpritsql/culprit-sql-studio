@@ -121,7 +121,7 @@ pub fn visit_snapshot_sensitive(snapshot: &Snapshot, visit: &mut dyn FnMut(Sensi
         .filter_map(|b| b.reference.as_ref())
         .chain(snapshot.contention_before.iter().filter_map(|b| b.reference.as_ref()))
         .chain(snapshot.sizes_before.iter().filter_map(|b| b.reference.as_ref()))
-        .chain(snapshot.evictions_before.iter().filter_map(|b| b.reference.as_ref()))
+        .chain(snapshot.evictions_before.iter().map(|b| &b.reference))
         .chain(snapshot.compilations_before.iter().filter_map(|b| b.reference.as_ref()))
     {
         visit_reference(reference, visit);
@@ -131,7 +131,7 @@ pub fn visit_snapshot_sensitive(snapshot: &Snapshot, visit: &mut dyn FnMut(Sensi
             visit_reference(reference, visit);
         }
     }
-    if let Some(measurement) = snapshot.evictions_before.as_ref().and_then(|b| b.measurement.as_ref()) {
+    if let Some(measurement) = snapshot.evictions_before.as_ref().map(|b| &b.measurement) {
         visit_measurement(measurement, visit);
     }
     if let Some(w) = &snapshot.workload {
