@@ -1,24 +1,29 @@
 //! Interpret heap update counters where index maintenance is measured.
 
+use culprit_check_kit::index_findings::enforced_foreign_keys;
 use culprit_check_kit::{
-    Applicability, CheckDecl, Contributed, Decision, Diagnosis, Evidence, Scan, Tense, Verdict, Wording, Words,
+    Applicability, CheckDecl, Decision, Diagnosis, Evidence, Scan, Tense, Verdict, Wording, Words,
     severity_score as base_score, workload_finding::number,
 };
 use culprit_model::catalog::{ForeignKey, IndexStat, TableStat};
 use culprit_model::finding::{Category, Confidence, FindingCause, FindingFacts, Subject, SubjectKind};
-use culprit_model::{CheckId, EngineRefusal, Fix, Result, Severity, Unit, format, key, t};
+use culprit_model::{CheckId, Fix, Result, Severity, Unit, format, key, t};
 
 pub struct HotUpdatesDiagnosis {
     declaration: CheckDecl,
-    enforced_foreign_keys: Contributed<Vec<usize>>,
 }
 
 impl HotUpdatesDiagnosis {
-    pub fn bind(enforced_foreign_keys: Contributed<Vec<usize>>) -> Self {
-        let mut declaration =
-            CheckDecl::new(CheckId::parse("hot-updates").expect("declared check ID"), Category::Maintenance);
+    pub fn id() -> CheckId {
+        CheckId::parse("hot-updates").expect("declared check ID")
+    }
+}
+
+impl Default for HotUpdatesDiagnosis {
+    fn default() -> Self {
+        let mut declaration = CheckDecl::new(Self::id(), Category::Maintenance);
         declaration.applicability = Applicability::Where(|owner| owner.id() == crate::ID);
-        Self { declaration, enforced_foreign_keys }
+        Self { declaration }
     }
 }
 
@@ -30,12 +35,8 @@ impl Diagnosis for HotUpdatesDiagnosis {
     }
 
     fn decide<'s>(&self, scan: &Scan<'s>) -> Result<Vec<Decision<Self::Case<'s>>>> {
-        let keys = scan.contribution(&self.enforced_foreign_keys)?;
         let fields = scan.base().fields();
-        let enforced = keys
-            .iter()
-            .map(|position| fields.foreign_keys.get(*position).ok_or(EngineRefusal::InvalidSource.into()))
-            .collect::<Result<Vec<_>>>()?;
+        let enforced: Vec<_> = enforced_foreign_keys(&fields.foreign_keys, &fields.constraints).collect();
         Ok(cold_updates_from(&fields.tables, &fields.indexes, &enforced).into_iter().map(evidence).collect())
     }
 

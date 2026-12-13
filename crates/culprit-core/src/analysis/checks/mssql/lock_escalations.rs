@@ -1,5 +1,6 @@
 //! Bind measured lock counters and admitted statement candidates to SQL Server's escalation diagnosis.
 
+use culprit_check_kit::index_findings::enforced_foreign_keys;
 use culprit_check_kit::statement_handle::{first_verb, writes_table_in};
 use culprit_model::{
     engine_access::EngineAccess,
@@ -112,7 +113,7 @@ pub(crate) fn bind(
                     (position, verb)
                 })
                 .collect();
-            let foreign_keys = crate::analysis::indexes::enforced_foreign_keys(snapshot)
+            let foreign_keys = enforced_foreign_keys(&snapshot.foreign_keys, &snapshot.constraints)
                 .filter(|fk| {
                     fk.schema.eq_ignore_ascii_case(schema)
                         && fk.table.eq_ignore_ascii_case(table)
