@@ -169,10 +169,11 @@ fn zero_calls_cannot_connect_statement_windows_across_native_owners() {
     let comparable = |sample: &StatementCounterSample| {
         let rows = [StatementCounterRow { position: 0, record_id: None, sample }];
         let point = CounterPoint::guarded(&later, &rows).unwrap();
-        previous
-            .interval_until(point, &Definitions::default(), |_| panic!("new entry has no prior receipt"))
-            .unwrap()
-            .is_some()
+        let interval = previous.interval_until(point, &Definitions::default()).unwrap();
+        if let Some(window) = &interval {
+            assert!(window.samples.values().all(|(_, position)| position.is_none()), "new entry has no prior receipt");
+        }
+        interval.is_some()
     };
     assert!(comparable(&current));
     for (field, value) in [("dbid", "16385"), ("postmaster_started_at", "2026-10-01T02:00:01.000000000Z")] {
@@ -237,16 +238,14 @@ fn an_evicted_entry_with_unknown_origin_withholds_the_interval_until_proven_inte
     let earlier_point = CounterPoint::guarded(&earlier, &previous).unwrap();
     let current_point = CounterPoint::guarded(&later, &[]).unwrap();
     let mut definitions = Definitions::default();
-    fn no_reference(_: usize) -> culprit_model::Result<culprit_protocol::DiagnosticEvidenceRef> {
-        panic!("there is no surviving native row")
-    }
-    assert!(earlier_point.interval_until(current_point, &definitions, no_reference).unwrap().is_none());
+    assert!(earlier_point.interval_until(current_point, &definitions).unwrap().is_none());
     let sql =
         DefinitionPayload::sql_with_grammar("/* culprit */ SELECT 1", culprit_postgres_portable::PROFILE.grammar());
     definitions
         .record(Definition { position: 0, identity: &evicted.identity, origin: StatementOrigin::Culprit, sql: &sql })
         .unwrap();
-    let interval = earlier_point.interval_until(current_point, &definitions, no_reference).unwrap().unwrap();
+    let interval = earlier_point.interval_until(current_point, &definitions).unwrap().unwrap();
+    assert!(interval.samples.is_empty(), "evicted entries cannot supply any earlier measurement");
     let windows = StatementWindows::from_current(interval, || panic!("over one hour")).unwrap();
     let different = context(3, 4);
     let point = CounterPoint::guarded(&different, &[]).unwrap();

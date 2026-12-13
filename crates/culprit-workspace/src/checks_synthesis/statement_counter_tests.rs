@@ -892,6 +892,8 @@ async fn a_counter_projection_can_only_issue_receipts_for_the_selected_native_en
     let counters = CounterRoster::open::<NativeRange>(&primary).unwrap();
     let originals = [&primary as &dyn OriginalProjection<NativeProjection>, &definitions];
     let selected = counters.definitions::<NativeRange>(&originals).unwrap().unwrap();
+    assert!(selected.earlier().is_none());
+    assert!(selected.open_baseline::<NativeRange>().unwrap().is_none());
     let measured = || StatementContribution {
         id: counters.entry_id(&counters.rows()[0].sample.identity).unwrap(),
         definition: 0,
@@ -904,9 +906,9 @@ async fn a_counter_projection_can_only_issue_receipts_for_the_selected_native_en
         StatementContribution { definition: 1, ..measured() },
         StatementContribution { counter: 1, ..measured() },
         StatementContribution { id: "another owner".into(), ..measured() },
-        StatementContribution { baseline: Some(primary.reference(0).unwrap()), ..measured() },
-        StatementContribution { earlier: Some(primary.reference(0).unwrap()), ..measured() },
-        StatementContribution { earlier: Some(definitions.reference(0).unwrap()), ..measured() },
+        StatementContribution { baseline: Some(0), ..measured() },
+        StatementContribution { earlier: Some(0), ..measured() },
+        StatementContribution { earlier: Some(0), baseline: Some(0), ..measured() },
     ] {
         assert!(selected.bind(vec![substituted]).is_err());
     }
@@ -941,10 +943,12 @@ async fn three_guarded_statement_points_compare_latency_and_per_call_work_with_a
     let defs =
         seal_stream(source, rows, EvidenceFamily::ObjectDefinitions, "2020-01-01T10:50:00Z", "2020-01-01T10:50:01Z")
             .await;
+    let receipts =
+        [end, &defs, middle, start].map(|capture| capture.verified_original().unwrap().reference(0).unwrap());
     let result = project_with_context(end, &[&defs, middle, start]);
     for check in ["temp-spill", "parallel-worker-shortfall"] {
         let finding = result.findings.iter().find(|row| row.finding.check == check).unwrap();
-        assert_eq!(finding.inputs.len(), 4);
+        assert_eq!(finding.inputs, receipts);
         assert!(
             finding.finding.summary.contains("30 calls averaged 10 ms")
                 && finding.finding.summary.contains("20 calls averaged 80 ms"),
