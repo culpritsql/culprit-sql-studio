@@ -29,6 +29,8 @@ use super::*;
 #[cfg(test)]
 use crate::activity::{IdentityDetail, ReadOptions};
 #[cfg(test)]
+use culprit_mssql_knowledge::request_work::page_waits::MappedPageIdentity;
+#[cfg(test)]
 use culprit_protocol::SourceShutdown;
 
 #[cfg(test)]

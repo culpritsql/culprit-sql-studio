@@ -31,8 +31,7 @@ use culprit_protocol::CollectionStop;
 #[cfg(test)]
 use culprit_protocol::{CollectionTarget, NativeReadContext, SourcePartition};
 #[cfg(test)]
-use rows::HeaderRecord;
-use rows::PageAddress;
+use rows::{HeaderRecord, PageAddress};
 #[cfg(test)]
 use std::collections::BTreeSet;
 
