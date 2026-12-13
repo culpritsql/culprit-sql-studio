@@ -41,7 +41,7 @@ use crate::retained_synthesis::{
     },
     report_parts::ReportPartsBuilder,
 };
-use culprit_evidence::original_projection::references::ReferencedRows;
+type IncidentReferences<'a> = culprit_evidence::original_projection::references::ReferenceIndex<'a, TelemetryRecord>;
 use culprit_protocol::{
     EvaluationSink, ProjectedEvidence, ReplayOrigin, ReplaySource, SynthesisProjection,
     synthesis_output_budget::OutputBudget,
@@ -105,8 +105,7 @@ impl ChecksSynthesizer {
         let originals = selection.all();
         let revisions = if matches!(primary.source().observation, SourceObservation::Diagnostics(_)) {
             let revisions = super::incident_history::retained(primary)?;
-            incidents::validate_contributing_originals(&revisions, originals)?;
-            Some(revisions)
+            Some(incidents::Batch::prepare(revisions, originals)?)
         } else {
             None
         };
@@ -157,7 +156,7 @@ impl ReplaySource for CollectionDescription {
 
 pub struct NativeReplay<'a> {
     selection: SelectedOriginals<'a, NativeProjection>,
-    revisions: Option<ReferencedRows<'a, DiagnosticRevision>>,
+    revisions: Option<incidents::Batch<'a>>,
     builder: &'a dyn ReportPartsBuilder,
     native_meaning: &'a NativeMeaning,
     engine: RetainedAccess<'a>,

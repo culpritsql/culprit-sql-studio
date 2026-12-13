@@ -1,5 +1,5 @@
 //! A native overflow state is a transaction candidate, never proof that its current SQL caused the wait.
-use crate::evidence::NativeProjection;
+use crate::retained_synthesis::checks_synthesis::IncidentReferences;
 use crate::retained_synthesis::checks_synthesis::{invalid, queries};
 use culprit_model::message;
 
@@ -18,10 +18,10 @@ use culprit_postgres_knowledge::transaction_metadata::{PostgresSlruChange, Trans
 use culprit_postgres_portable::capture::PostgresQuestion;
 use culprit_protocol::reports::incident_history_report::IncidentHistoryEvidence;
 mod postgres;
-use super::{DiagnosticEpisode, Explanation, OriginalProjection, PostgresAnswer, Result};
+use super::{DiagnosticEpisode, Explanation, PostgresAnswer, Result};
 use postgres::{resolved_point, slru_inputs};
 pub fn append(
-    originals: &[&dyn OriginalProjection<NativeProjection>],
+    originals: &IncidentReferences<'_>,
     episode: &DiagnosticEpisode,
     answer: &TransactionMetadataAnswer,
     explanation: &mut Explanation,
@@ -101,7 +101,7 @@ pub fn append(
 }
 
 fn retain_recorded_points(
-    originals: &[&dyn OriginalProjection<NativeProjection>],
+    originals: &IncidentReferences<'_>,
     episode: &DiagnosticEpisode,
     explanation: &mut Explanation,
 ) -> Result<()> {
@@ -131,7 +131,7 @@ fn retain_recorded_points(
 }
 
 fn comparison_inputs<'a>(
-    originals: &[&'a dyn OriginalProjection<NativeProjection>],
+    originals: &IncidentReferences<'a>,
     episode: &DiagnosticEpisode,
     initial: &TransactionMetadataAnswer,
 ) -> Result<Vec<culprit_core::analysis::transaction_metadata::SlruOriginal<'a>>> {
@@ -158,7 +158,7 @@ fn continuation_stage(episode: &DiagnosticEpisode) -> Option<&SourceReadStage> {
     .then_some(stage)
 }
 fn continuation_answer<'a>(
-    originals: &[&dyn OriginalProjection<NativeProjection>],
+    originals: &IncidentReferences<'_>,
     episode: &'a DiagnosticEpisode,
 ) -> Result<Option<&'a TransactionMetadataAnswer>> {
     let Some(stage) = continuation_stage(episode) else { return Ok(None) };
@@ -171,7 +171,7 @@ fn continuation_answer<'a>(
     Ok(super::super::has_original(originals, &stage.focus, answer)?.then_some(value))
 }
 fn append_continuation_context(
-    originals: &[&dyn OriginalProjection<NativeProjection>],
+    originals: &IncidentReferences<'_>,
     episode: &DiagnosticEpisode,
     explanation: &mut Explanation,
 ) -> Result<()> {

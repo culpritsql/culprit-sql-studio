@@ -1,12 +1,12 @@
-use super::{CollectionDescription, DiagnosticEpisode, Explanation, OriginalProjection, PostgresAnswer, Result};
-use crate::evidence::NativeProjection;
+use super::{CollectionDescription, DiagnosticEpisode, Explanation, PostgresAnswer, Result};
+use crate::retained_synthesis::checks_synthesis::IncidentReferences;
 use culprit_protocol::NativeReadContext;
 mod transaction_metadata;
 
 impl PostgresAnswer {
     pub(super) fn append_retained(
         &self,
-        originals: &[&dyn OriginalProjection<NativeProjection>],
+        originals: &IncidentReferences<'_>,
         episode: &DiagnosticEpisode,
         followup: &mut Explanation,
     ) -> Result<()> {

@@ -4,10 +4,13 @@ use super::{
     OriginalProjectionTypes, invalid,
 };
 use crate::analytical::evidence::{EvidenceCapture, EvidenceDomain, VerifiedEvidenceRecord};
-use culprit_model::{Result, error_detail::DeliveryProblem, locate_error, time::ObservationBounds, valid_digest};
+use culprit_model::{
+    CaptureIdentity, Result, error_detail::DeliveryProblem, locate_error, time::ObservationBounds, valid_digest,
+};
 use culprit_protocol::{
     DiagnosticCaptureRef, DiagnosticEvidenceRef, EvidenceGap, ExportedRecord, RetainedRecord, TelemetryStream,
 };
+use std::{collections::HashMap, sync::OnceLock};
 
 pub fn validate_capture<D: EvidenceDomain>(capture: &EvidenceCapture<D>) -> Result<()> {
     if !valid_digest(capture.range_id())
@@ -77,7 +80,8 @@ pub fn selected_record<'a, D: EvidenceDomain>(
     validate_capture_reference(capture, &reference.capture_ref())?;
     let matches = capture.records().iter().filter(|record| {
         record.row().record.stream() == reference.stream
-            && record.row_ordinal().checked_sub(1) == Some(reference.row_ordinal)
+            && (record.row_ordinal().checked_sub(1) == Some(reference.row_ordinal)
+                || record.row().record_id.as_deref() == Some(reference.record_id.as_str()))
     });
     let count = capture.captured_rows(reference.stream);
     let Some(record) = unique_position(reference, count, capture.gaps(), matches)? else { return Ok(None) };
@@ -87,40 +91,117 @@ pub fn selected_record<'a, D: EvidenceDomain>(
     Ok(Some(record))
 }
 
-type ResolvedPosition<'a, Row> = (&'a dyn OriginalProjection<ExportProjection<Row>>, usize);
+type Original<'a, Row> = &'a dyn OriginalProjection<ExportProjection<Row>>;
+type ResolvedPosition<'a, Row> = (Original<'a, Row>, usize);
 
-/// A referenced original or family may not have been opened. Once selected,
-/// resolve the exact native row and retain its position in the caller's slice.
-pub fn resolve<'a, Row: RetainedRecord>(
-    originals: &[&'a dyn OriginalProjection<ExportProjection<Row>>],
-    reference: &DiagnosticEvidenceRef,
-) -> Result<Option<ResolvedPosition<'a, Row>>> {
-    if !reference.is_valid() {
-        return Err(locate_error!(invalid()));
+/// A replay selects immutable originals in caller order. Only streams used by a receipt
+/// need an index. The index establishes position, never authority over the row's contents.
+pub struct ReferenceIndex<'a, Row: RetainedRecord> {
+    originals: &'a [Original<'a, Row>],
+    captures: HashMap<&'a CaptureIdentity, Option<IndexedCapture<'a, Row>>>,
+}
+
+struct IndexedCapture<'a, Row: RetainedRecord> {
+    original: Original<'a, Row>,
+    streams: HashMap<TelemetryStream, OnceLock<Option<Positions<'a>>>>,
+}
+
+#[derive(Default)]
+struct Positions<'a> {
+    by_ordinal: HashMap<u32, usize>,
+    by_record: HashMap<&'a str, usize>,
+}
+
+impl<'a> Positions<'a> {
+    fn index<Row: RetainedRecord + 'a>(original: Original<'a, Row>, stream: TelemetryStream) -> Option<Self> {
+        let count = original.captured_rows(stream)?;
+        let mut positions = Self::default();
+        for (position, row) in original.records().iter().enumerate() {
+            if row.row().record.stream() != stream {
+                continue;
+            }
+            if row.row_ordinal() >= count
+                || positions.by_ordinal.insert(row.row_ordinal(), position).is_some()
+                || row.row().record_id.as_deref().is_some_and(|id| positions.by_record.insert(id, position).is_some())
+            {
+                return None;
+            }
+        }
+        Some(positions)
     }
-    let mut matching = originals.iter().copied().filter(|original| original.capture() == &reference.capture);
-    let Some(original) = matching.next() else { return Ok(None) };
-    if matching.next().is_some() || original.original() != &reference.capture_ref() {
-        return Err(locate_error!(invalid()));
+
+    fn lookup(&self, reference: &DiagnosticEvidenceRef) -> Result<Option<usize>> {
+        let position = self.by_ordinal.get(&reference.row_ordinal);
+        if position != self.by_record.get(reference.record_id.as_str()) {
+            return Err(locate_error!(invalid()));
+        }
+        Ok(position.copied())
     }
-    if !original.selected_streams().any(|stream| stream == reference.stream) {
-        return Ok(None);
+}
+
+impl<'a, Row: RetainedRecord + 'a> ReferenceIndex<'a, Row> {
+    pub fn new(originals: &'a [Original<'a, Row>]) -> Self {
+        let mut captures = HashMap::new();
+        for &original in originals {
+            let streams = original.selected_streams().map(|stream| (stream, OnceLock::new())).collect();
+            // The same capture identity twice is ambiguous even if both manifests agree.
+            captures
+                .entry(original.capture())
+                .and_modify(|entry| *entry = None)
+                .or_insert(Some(IndexedCapture { original, streams }));
+        }
+        Self { originals, captures }
     }
-    let matches =
-        original.records().iter().enumerate().filter(|(_, row)| {
-            row.row().record.stream() == reference.stream && row.row_ordinal() == reference.row_ordinal
-        });
-    let count = original.captured_rows(reference.stream);
-    let Some((position, row)) = unique_position(reference, count, original.gaps(), matches)? else {
-        return Ok(None);
-    };
-    // A public projection cannot attest to its own payload by supplying a copied hash.
-    let actual = ExportProjection::<Row>::reference(original.source(), original.original(), row)
-        .map_err(|_| locate_error!(invalid()))?;
-    if &actual != reference {
-        return Err(locate_error!(invalid()));
+
+    pub fn all(&self) -> &'a [Original<'a, Row>] {
+        self.originals
     }
-    Ok(Some((original, position)))
+
+    fn selected(&self, capture: &CaptureIdentity) -> Result<Option<&IndexedCapture<'a, Row>>> {
+        self.captures
+            .get(capture)
+            .map(|selection| selection.as_ref().ok_or_else(|| locate_error!(invalid())))
+            .transpose()
+    }
+
+    pub fn capture(&self, reference: &DiagnosticCaptureRef) -> Result<Option<Original<'a, Row>>> {
+        if !reference.is_valid() {
+            return Err(locate_error!(invalid()));
+        }
+        let Some(selected) = self.selected(&reference.capture)? else { return Ok(None) };
+        if selected.original.original() != reference {
+            return Err(locate_error!(invalid()));
+        }
+        Ok(Some(selected.original))
+    }
+
+    /// Missing originals, unselected streams and explicit gaps cannot supply a row.
+    /// Once selected, the receipt must match both its ordinal and its canonical payload.
+    pub fn resolve(&self, reference: &DiagnosticEvidenceRef) -> Result<Option<ResolvedPosition<'a, Row>>> {
+        if !reference.is_valid() {
+            return Err(locate_error!(invalid()));
+        }
+        let Some(selected) = self.selected(&reference.capture)? else { return Ok(None) };
+        let original = selected.original;
+        if !reference.belongs_to(original.original()) {
+            return Err(locate_error!(invalid()));
+        }
+        let Some(index) = selected.streams.get(&reference.stream) else { return Ok(None) };
+        let positions = index
+            .get_or_init(|| Positions::index(original, reference.stream))
+            .as_ref()
+            .ok_or_else(|| locate_error!(invalid()))?;
+        let matches = positions.lookup(reference)?.into_iter();
+        let count = original.captured_rows(reference.stream);
+        let Some(position) = unique_position(reference, count, original.gaps(), matches)? else { return Ok(None) };
+        let row = original.records().get(position).ok_or_else(|| locate_error!(invalid()))?;
+        let actual = ExportProjection::<Row>::reference(original.source(), original.original(), row)
+            .map_err(|_| locate_error!(invalid()))?;
+        if &actual != reference {
+            return Err(locate_error!(invalid()));
+        }
+        Ok(Some((original, position)))
+    }
 }
 
 /// The pointer is zero-based. Warehouse gaps use the one-based batch ordinal.

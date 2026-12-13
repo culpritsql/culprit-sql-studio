@@ -1,6 +1,6 @@
 //! Matched current-execution context belongs to the affected/candidate request. It never becomes a culprit.
-use super::super::{Explanation, OriginalProjection, Result, TelemetryRecord, invalid, resolve};
-use crate::evidence::NativeProjection;
+use super::super::{Explanation, Result, TelemetryRecord, invalid};
+use crate::retained_synthesis::checks_synthesis::IncidentReferences;
 use crate::retained_synthesis::checks_synthesis::queries;
 use culprit_mssql::source_read::execution_profile::CurrentExecutionProfileAnswer;
 
@@ -8,11 +8,11 @@ use crate::{DerivedIncidentQuery, DerivedQueryIdentity};
 use culprit_model::identity::{FocusedRequestBinding, FocusedRequestMembership};
 use culprit_model::locate_error;
 pub fn append(
-    originals: &[&dyn OriginalProjection<NativeProjection>],
+    originals: &IncidentReferences<'_>,
     answer: &CurrentExecutionProfileAnswer,
     explanation: &mut Explanation,
 ) -> Result<()> {
-    let Some((original, position)) = resolve(originals, &answer.observation)? else { return Ok(()) };
+    let Some((original, position)) = originals.resolve(&answer.observation)? else { return Ok(()) };
     if original.original() != &answer.result
         || original.source().observation.execution_context() != Some(&answer.result_context)
     {

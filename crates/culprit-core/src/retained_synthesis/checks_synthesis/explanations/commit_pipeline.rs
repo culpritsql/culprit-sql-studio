@@ -1,7 +1,7 @@
 //! Native stage words and selected producer candidates reuse the one pure view; no source acquisition/detector.
 use super::{
-    DefinitionPayload, DerivedCaller, DerivedIncidentQuery, DiagnosticEpisode, Explanation, OriginalProjection,
-    ResolvedEngine, Result, TelemetryRecord, invalid, resolve,
+    DefinitionPayload, DerivedCaller, DerivedIncidentQuery, DiagnosticEpisode, Explanation, IncidentReferences,
+    OriginalProjection, ResolvedEngine, Result, TelemetryRecord, invalid,
 };
 use crate::DerivedQueryIdentity;
 use crate::analysis::commit_pipeline::{Original, OriginalRow};
@@ -13,22 +13,13 @@ use culprit_model::plan::PayloadUnavailable;
 use culprit_protocol::ActivityWaitClass;
 use culprit_protocol::{DiagnosticCaptureRef, TelemetryStream};
 
-pub fn append_in(
-    originals: &[&dyn OriginalProjection<NativeProjection>],
+pub(super) fn append_in(
+    originals: &IncidentReferences<'_>,
     episode: &DiagnosticEpisode,
     owner: ResolvedEngine,
     explanation: &mut Explanation,
 ) -> Result<()> {
-    append_impl(originals, episode, explanation, owner)
-}
-
-fn append_impl(
-    originals: &[&dyn OriginalProjection<NativeProjection>],
-    episode: &DiagnosticEpisode,
-    explanation: &mut Explanation,
-    owner: ResolvedEngine,
-) -> Result<()> {
-    let Some((basis, position)) = resolve(originals, &episode.first)? else { return Ok(()) };
+    let Some((basis, position)) = originals.resolve(&episode.first)? else { return Ok(()) };
     let TelemetryRecord::Activity(actor) = &basis.records()[position].row().record else { return Ok(()) };
     let saved_id = basis.source().target.engine();
     let access = EngineAccess::admitted(owner);
@@ -43,7 +34,7 @@ fn append_impl(
     if !supported {
         return Ok(());
     };
-    let inputs = inputs(originals, basis.original())?;
+    let inputs = inputs(originals.all(), basis.original())?;
     let report = culprit_core::analysis::commit_pipeline::explain_in(&inputs, &episode.first, access)?;
     let Some(mechanism) = &report.mechanism else {
         explanation.limitations.push(report.summary.into_message());
@@ -60,7 +51,7 @@ fn append_impl(
         else {
             continue;
         };
-        let Some((original, position)) = resolve(originals, &producer.reference)? else { continue };
+        let Some((original, position)) = originals.resolve(&producer.reference)? else { continue };
         let TelemetryRecord::Activity(actor) = &original.records()[position].row().record else {
             return Err(locate_error!(invalid()));
         };

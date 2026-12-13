@@ -1031,7 +1031,7 @@ async fn referenced_rows_keep_exact_ordinals_across_reordering_and_explicit_gaps
 
 #[tokio::test]
 async fn incident_resolution_requires_one_canonical_row_at_a_possible_original_position() {
-    use culprit_evidence::original_projection::references::resolve;
+    use culprit_evidence::original_projection::references::ReferenceIndex;
     use culprit_protocol::DiagnosticEvidenceRef;
 
     let (source, rows) = captures::orders_history();
@@ -1044,18 +1044,27 @@ async fn incident_resolution_requires_one_canonical_row_at_a_possible_original_p
     let row = &original.records()[0];
     assert_eq!(skipped.original(), original.original());
     let absent: &[&dyn OriginalProjection<NativeProjection>] = &[];
-    assert!(resolve(absent, &reference).unwrap().is_none());
-    assert!(resolve(&[&skipped], &reference).unwrap().is_none());
-    assert_eq!(resolve(&[&original], &reference).unwrap().unwrap().1, 0);
-    assert!(resolve(&[&original, &original], &reference).is_err());
+    assert!(ReferenceIndex::new(absent).resolve(&reference).unwrap().is_none());
+    assert!(ReferenceIndex::new(&[&skipped]).resolve(&reference).unwrap().is_none());
+    let selected: [&dyn OriginalProjection<NativeProjection>; 1] = [&original];
+    let index = ReferenceIndex::new(&selected);
+    assert_eq!(index.resolve(&reference).unwrap().unwrap().1, 0);
+    let mut stale = reference.clone();
+    stale.payload_sha256 = digest(b"foreign payload");
+    assert!(index.resolve(&stale).is_err());
+    let mut replaced = reference.capture_ref();
+    replaced.manifest_sha256 = digest(b"another manifest");
+    assert!(index.capture(&replaced).is_err());
+    assert_eq!(index.resolve(&reference).unwrap().unwrap().1, 0);
+    assert!(ReferenceIndex::new(&[&original, &original]).resolve(&reference).is_err());
     let mut reordered = BorrowedProjection::from_proof(&original);
     reordered.rows.as_mut().unwrap().reverse();
-    let (_, position) = resolve(&[&reordered], &reference).unwrap().unwrap();
+    let (_, position) = ReferenceIndex::new(&[&reordered]).resolve(&reference).unwrap().unwrap();
     assert_eq!(position, reordered.records().len() - 1);
 
     let mut accepted = Vec::new();
     let mut reject = |case, input: &BorrowedProjection<'_>, pointer: &DiagnosticEvidenceRef| {
-        if resolve(&[input], pointer).is_ok() {
+        if ReferenceIndex::new(&[input]).resolve(pointer).is_ok() {
             accepted.push(case);
         }
     };
@@ -1101,7 +1110,7 @@ async fn incident_resolution_requires_one_canonical_row_at_a_possible_original_p
         row_ordinal: Some(reference.row_ordinal + 1),
         reason: culprit_protocol::EvidenceGapReason::MissingRows,
     });
-    assert!(resolve(&[&missing], &reference).unwrap().is_none());
+    assert!(ReferenceIndex::new(&[&missing]).resolve(&reference).unwrap().is_none());
     reject("out of range despite gap", &missing, &outside);
     missing.gaps[0].row_ordinal = Some(reference.row_ordinal + 2);
     reject("unrelated gap", &missing, &reference);

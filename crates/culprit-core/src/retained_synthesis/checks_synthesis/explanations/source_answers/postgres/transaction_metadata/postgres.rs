@@ -1,20 +1,19 @@
-use super::{OriginalProjection, Result};
-use crate::evidence::NativeProjection;
+use super::Result;
+use crate::retained_synthesis::checks_synthesis::IncidentReferences;
 use crate::retained_synthesis::checks_synthesis::invalid;
 use crate::telemetry::NativeDataset;
 use crate::telemetry::{
     PostgresTransactionMetadata, SnapshotCaptureHeader, SnapshotDataset, SourceObservation, TelemetryRecord,
 };
-use culprit_evidence::original_projection::references::resolve;
 use culprit_model::locate_error;
 use culprit_postgres_knowledge::transaction_metadata::TransactionMetadataAnswer;
 use culprit_postgres_portable::capture::PostgresDataset;
 
 pub(super) fn slru_inputs<'a>(
-    originals: &[&'a dyn OriginalProjection<NativeProjection>],
+    originals: &IncidentReferences<'a>,
 ) -> Result<Vec<crate::analysis::transaction_metadata::SlruOriginal<'a>>> {
     let mut inputs = Vec::new();
-    for original in originals.iter().copied().filter(|original| {
+    for original in originals.all().iter().copied().filter(|original| {
         matches!(
             &original.source().observation,
             SourceObservation::Snapshot {
@@ -48,10 +47,10 @@ pub(super) fn slru_inputs<'a>(
 }
 
 pub(super) fn resolved_point<'a>(
-    originals: &[&'a dyn OriginalProjection<NativeProjection>],
+    originals: &IncidentReferences<'a>,
     answer: &TransactionMetadataAnswer,
 ) -> Result<Option<&'a PostgresTransactionMetadata>> {
-    let selected = answer.observation.as_ref().map(|reference| resolve(originals, reference)).transpose()?.flatten();
+    let selected = answer.observation.as_ref().map(|reference| originals.resolve(reference)).transpose()?.flatten();
     let point = selected
         .map(|(original, position)| {
             if original.original() != &answer.result
