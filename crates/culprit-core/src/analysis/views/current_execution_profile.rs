@@ -36,7 +36,7 @@ pub fn explain_recorded(
             mechanism_messages.push(crate::message!(
                 "view.execution_profile.uneven",
                 node = digits(node.node_id),
-                threads = digits(node.rows_returned.observed),
+                threads = node.rows_returned.observed,
                 minimum = digits(minimum),
                 maximum = digits(maximum)
             ));
@@ -113,8 +113,8 @@ pub fn summary(answer: &CurrentExecutionProfileAnswer) -> Message {
         ExecutionProfileAvailability::NotObserved => crate::message!("view.execution_profile.not_observed"),
         _ => crate::message!(
             "view.execution_profile.summary",
-            threads = digits(answer.evidence.profile_rows),
-            nodes = digits(answer.evidence.profile_nodes)
+            threads = answer.evidence.profile_rows,
+            nodes = answer.evidence.profile_nodes
         ),
     }
 }
