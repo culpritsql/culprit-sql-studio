@@ -57,22 +57,24 @@ pub trait AgentObservation {
     fn agent_sample(&self) -> Option<AgentSampleRef<'_>>;
 }
 
-#[derive(serde::Serialize, serde::Deserialize, ts_rs::TS, Clone, Debug, PartialEq, culprit_model::EngineOwners)]
-#[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = crate::ID)]
-pub struct MssqlAgentJobsSnapshot<Row> {
-    pub context: NativeReadContext,
-    pub metadata: MssqlAgentJobsMetadata,
-    pub sources: Vec<StateSourceCoverage>,
-    pub observations: Vec<Row>,
-}
+pub type MssqlAgentJobsSnapshot<Row> = culprit_protocol::scheduler::SchedulerSnapshot<MssqlAgentJobsMetadata, Row>;
 
-impl<Row: AgentObservation> MssqlAgentJobsSnapshot<Row> {
-    pub fn is_valid_read(&self, read_complete: bool) -> bool {
-        let Some(records) = self.sources.iter().try_fold(0u32, |sum, source| sum.checked_add(source.records)) else {
+impl<Row: AgentObservation> culprit_protocol::scheduler::SchedulerMetadata<Row> for MssqlAgentJobsMetadata {
+    fn accepts_snapshot(snapshot: &MssqlAgentJobsSnapshot<Row>, read_complete: bool) -> bool {
+        let Some(records) = snapshot.sources.iter().try_fold(0u32, |sum, source| sum.checked_add(source.records))
+        else {
             return false;
         };
-        let samples = self.observations.iter().map(AgentObservation::agent_sample);
-        AgentRows::from_original(&self.context, &self.metadata, records, &self.sources, read_complete, samples).is_ok()
+        let samples = snapshot.observations.iter().map(AgentObservation::agent_sample);
+        AgentRows::from_original(
+            &snapshot.context,
+            &snapshot.metadata,
+            records,
+            &snapshot.sources,
+            read_complete,
+            samples,
+        )
+        .is_ok()
     }
 }
 

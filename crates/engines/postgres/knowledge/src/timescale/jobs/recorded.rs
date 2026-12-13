@@ -30,7 +30,7 @@ pub struct TimescaleExecutionDiagnostics {
     pub sql_state: Option<String>,
 }
 
-use super::evidence::{TIMESCALE_JOBS_SOURCE, TimescaleJobRun, TimescaleJobsSnapshot};
+use super::evidence::{TIMESCALE_JOBS_SOURCE, TimescaleJobRun, TimescaleJobsMetadata};
 use culprit_model::{Result, time::canonical_time};
 
 impl TimescaleHistoryIdentity {
@@ -89,13 +89,13 @@ impl TimescaleJobRun {
     }
 }
 
-impl<Row> TimescaleJobsSnapshot<Row> {
+impl TimescaleJobsMetadata {
     pub fn execution_namespace(&self) -> Result<Vec<u8>> {
         serde_json::to_vec(&(
             TIMESCALE_JOBS_SOURCE,
-            &self.metadata.extension,
-            self.metadata.run_view,
-            self.metadata.run_view.and_then(|view| self.metadata.view(view)),
+            &self.extension,
+            self.run_view,
+            self.run_view.and_then(|view| self.view(view)),
         ))
         .map_err(|_| culprit_model::Error::invalid(culprit_model::t!("view.jobs.invalid")))
     }

@@ -65,68 +65,62 @@ impl ScheduledEventRecord for Sample<MysqlScheduledEvent> {
     }
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
-#[serde(deny_unknown_fields)]
-#[derive(culprit_model::EngineOwners)]
-#[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = crate::ID)]
-pub struct MysqlEventsSnapshot<Row> {
-    pub context: NativeReadContext,
-    pub metadata: MysqlEventsMetadata,
-    pub sources: Vec<StateSourceCoverage>,
-    pub observations: Vec<Row>,
-}
+pub type MysqlEventsSnapshot<Row> = culprit_protocol::scheduler::SchedulerSnapshot<MysqlEventsMetadata, Row>;
 
-impl<Row: ScheduledEventRecord> MysqlEventsSnapshot<Row> {
-    pub fn is_valid_read(&self, read_complete: bool) -> bool {
-        let [coverage] = self.sources.as_slice() else { return false };
-        if !self.metadata.matches_context(&self.context)
-            || self.context.observed_from.len() > 64
-            || self.context.observed_until.len() > 64
-            || !self.metadata.matches_population(
-                &self.context.observed_from,
-                &self.context.observed_until,
+impl<Row: ScheduledEventRecord> culprit_protocol::scheduler::SchedulerMetadata<Row> for MysqlEventsMetadata {
+    fn accepts_snapshot(snapshot: &MysqlEventsSnapshot<Row>, read_complete: bool) -> bool {
+        let [coverage] = snapshot.sources.as_slice() else { return false };
+        if !snapshot.metadata.matches_context(&snapshot.context)
+            || snapshot.context.observed_from.len() > 64
+            || snapshot.context.observed_until.len() > 64
+            || !snapshot.metadata.matches_population(
+                &snapshot.context.observed_from,
+                &snapshot.context.observed_until,
                 coverage.records,
-                &self.sources,
+                &snapshot.sources,
             )
-            || self.observations.len() > MAX_EVENTS as usize
-            || self.observations.len() > coverage.records as usize
-            || read_complete && self.observations.len() != coverage.records as usize
+            || snapshot.observations.len() > MAX_EVENTS as usize
+            || snapshot.observations.len() > coverage.records as usize
+            || read_complete && snapshot.observations.len() != coverage.records as usize
         {
             return false;
         }
         let mut keys = BTreeSet::new();
-        self.observations.iter().all(|row| {
+        snapshot.observations.iter().all(|row| {
             row.scheduled_event().is_some_and(|(source, key, event)| {
                 source == SOURCE
-                    && self.metadata.admits_event(&self.context, event)
+                    && snapshot.metadata.admits_event(&snapshot.context, event)
                     && keys.insert(key)
                     && matches!(coverage.state, SourceState::Collected | SourceState::Partial)
                     && (!coverage.complete_scope || event.understood())
             })
         })
     }
+}
 
-    /// Reopen the current retained envelope as the owner's read for Jobs presentation.
-    pub fn declared_read(&self, read_complete: bool) -> Result<CapturedRead<ScheduledEvents>> {
-        if !self.is_valid_read(read_complete) {
-            return Err(invalid());
-        }
-        let description = description(&self.context, &self.metadata, &self.sources)?;
-        let rows = self
-            .observations
-            .iter()
-            .map(|sample| {
-                let (source, key, row) = sample.scheduled_event().ok_or_else(invalid)?;
-                Ok(Sample {
-                    source: SourceId::parse(source)?,
-                    key: key.to_owned(),
-                    observed_at: row.observed_at.clone(),
-                    row: row.clone(),
-                })
-            })
-            .collect::<Result<_>>()?;
-        Ok(CapturedReadFields { description, rows, read_complete })
+/// Reopen the current retained envelope as the owner's read for Jobs presentation.
+pub fn declared_event_read<Row: ScheduledEventRecord>(
+    snapshot: &MysqlEventsSnapshot<Row>,
+    read_complete: bool,
+) -> Result<CapturedRead<ScheduledEvents>> {
+    if !snapshot.is_valid_read(read_complete) {
+        return Err(invalid());
     }
+    let description = description(&snapshot.context, &snapshot.metadata, &snapshot.sources)?;
+    let rows = snapshot
+        .observations
+        .iter()
+        .map(|sample| {
+            let (source, key, row) = sample.scheduled_event().ok_or_else(invalid)?;
+            Ok(Sample {
+                source: SourceId::parse(source)?,
+                key: key.to_owned(),
+                observed_at: row.observed_at.clone(),
+                row: row.clone(),
+            })
+        })
+        .collect::<Result<_>>()?;
+    Ok(CapturedReadFields { description, rows, read_complete })
 }
 
 pub fn acquire_events(

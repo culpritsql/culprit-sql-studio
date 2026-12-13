@@ -90,7 +90,7 @@ impl NativeDataset {
             UnscopedRead::Refused => false,
             UnscopedRead::Processor(read) => source.accepts_processor_row(read, row),
             UnscopedRead::ChangeCapture(family) => {
-                matches!(&row.body, ObservationBody::Engine(crate::facts::EngineFact::Mssql(fact))
+                matches!(&row.body, ObservationBody::Engine(fact)
                     if fact.change_capture_family() == Some(family))
                     && super::unscoped_operational_row_fits(row, source)?
             }

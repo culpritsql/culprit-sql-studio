@@ -151,7 +151,6 @@ fn export_engine_declarations() {
     crate::agent_jobs::MssqlAgentVisibility::export(&config).unwrap();
     crate::agent_jobs::MssqlAgentMetadataRecheck::export(&config).unwrap();
     crate::agent_jobs::MssqlAgentJobsMetadata::export(&config).unwrap();
-    crate::agent_jobs::MssqlAgentJobsSnapshot::<()>::export(&config).unwrap();
     crate::agent_jobs::recorded::AgentHistoryIdentity::export(&config).unwrap();
     crate::agent_jobs::recorded::AgentActiveIdentity::export(&config).unwrap();
     crate::agent_jobs::recorded::AgentActiveTime::export(&config).unwrap();

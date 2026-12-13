@@ -13,7 +13,7 @@ pub(crate) fn explain(
     access: culprit_model::engine_access::EngineAccess,
     roster: &culprit_model::Roster,
 ) -> Result<JobsReport> {
-    let typed = read.declared_read(read_complete)?;
+    let typed = culprit_mysql_knowledge::jobs::declared_event_read(read, read_complete)?;
     access.require_owner(read.context.target.engine())?;
     let limit = max_entries.min(MAX_JOB_EXECUTION_ENTRIES);
     let presentation =

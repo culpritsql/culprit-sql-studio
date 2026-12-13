@@ -81,7 +81,7 @@ pub enum MssqlAgentMetadataRecheck {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[derive(culprit_model::EngineOwners)]
-#[engine_owners(api = culprit_model)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = crate::ID)]
 pub struct MssqlAgentJobsMetadata {
     pub engine_edition: u32,
     pub major_version: u32,

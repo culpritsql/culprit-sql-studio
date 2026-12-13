@@ -1,0 +1,53 @@
+//! One scheduler inventory carries the observed rows and original source populations.
+//! The metadata owner verifies what constitutes a valid job, run or event for that inventory.
+use crate::NativeReadContext;
+use culprit_model::StateSourceCoverage;
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
+#[serde(deny_unknown_fields)]
+pub struct SchedulerSnapshot<Metadata, Row> {
+    pub context: NativeReadContext,
+    pub metadata: Metadata,
+    pub sources: Vec<StateSourceCoverage>,
+    pub observations: Vec<Row>,
+}
+
+pub trait SchedulerMetadata<Row>: Sized {
+    fn accepts_snapshot(snapshot: &SchedulerSnapshot<Self, Row>, read_complete: bool) -> bool;
+}
+
+impl<M: SchedulerMetadata<Row>, Row> SchedulerSnapshot<M, Row> {
+    pub fn is_valid(&self) -> bool {
+        self.is_valid_read(true)
+    }
+
+    pub fn is_valid_read(&self, read_complete: bool) -> bool {
+        M::accepts_snapshot(self, read_complete)
+    }
+}
+
+/// A verified source supplies all coordinates together before its native scope binds the metadata.
+pub struct SchedulerRows<Row> {
+    pub context: NativeReadContext,
+    pub sources: Vec<StateSourceCoverage>,
+    pub observations: Vec<Row>,
+}
+
+impl<Row> SchedulerRows<Row> {
+    pub fn with_metadata<M: SchedulerMetadata<Row>>(
+        self,
+        metadata: M,
+        read_complete: bool,
+    ) -> Option<Box<SchedulerSnapshot<M, Row>>> {
+        let snapshot = SchedulerSnapshot {
+            context: self.context,
+            metadata,
+            sources: self.sources,
+            observations: self.observations,
+        };
+        snapshot.is_valid_read(read_complete).then(|| Box::new(snapshot))
+    }
+}
