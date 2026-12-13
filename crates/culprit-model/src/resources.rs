@@ -789,7 +789,7 @@ pub struct FileReference {
 impl file_identity::ProjectedFile {
     /// Match the canonical wire identity of a fully projected file, excluding measured counters.
     fn key(self) -> Option<String> {
-        serde_json::to_vec(&self).ok().map(|bytes| crate::plan::digest(&bytes))
+        crate::Digest::json(&self).ok().map(crate::Digest::into_string)
     }
 }
 
@@ -1361,6 +1361,11 @@ pub enum LowSequenceHeadroom {
 
 impl LowSequenceHeadroom {
     pub const FEW_STEPS_LIMIT: u16 = 10_000;
+
+    /// A missing count on a boundary means no remaining steps.
+    pub fn accepts_steps(steps: Option<std::num::NonZeroU16>) -> bool {
+        steps.is_none_or(|steps| steps.get() <= Self::FEW_STEPS_LIMIT)
+    }
 }
 
 impl SequenceCapacity {

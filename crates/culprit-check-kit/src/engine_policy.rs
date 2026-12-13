@@ -7,7 +7,9 @@ use culprit_model::finding::BriefRules;
 use culprit_model::plan::PlanRuleId;
 use culprit_model::{Engine, EngineId, PlanPolicy, RosterBuildError};
 
+use crate::index_remedy::{ExistingIndexAdvice, ExistingIndexChange};
 use crate::plan_rule_labels::{InsightRule, PORTABLE_RULES, RuleLabel};
+use crate::statistics::{StatisticsAssessment, StatisticsCatalog};
 
 /// Engine-declared plan-advice and plan-catalog enrichment decisions.
 #[derive(Clone)]
@@ -16,6 +18,8 @@ pub struct PlanAnalysisPolicy {
     pub advice_downgrade_rules: &'static [PlanRuleId],
     /// Only these additional rules can contribute native interpretations to findings.
     pub insight_rules: &'static [InsightRule],
+    /// Native expression names omitted from lookup projections because they are not catalog columns.
+    pub synthetic_column_prefixes: &'static [&'static str],
     /// Operation name stamped on plans that represent an engine-native statistics-maintenance statement.
     pub statistics_maintenance_operation: fn(&str) -> Option<&'static str>,
     /// Whether catalog enrichment recomputes implicit-conversion context from current column types.
@@ -32,6 +36,7 @@ impl PlanAnalysisPolicy {
     pub const DEFAULT: Self = Self {
         advice_downgrade_rules: &[],
         insight_rules: &[],
+        synthetic_column_prefixes: &[],
         statistics_maintenance_operation: |_| None,
         checks_changed_columns: false,
         expands_possible_keys: false,
@@ -56,6 +61,14 @@ impl PlanAnalysisPolicy {
 /// through an admitted engine handle or roster without consulting a closed engine-id table.
 pub trait EngineAnalysisPolicyProvider: Send + Sync {
     fn engine_id(&self) -> &'static EngineId;
+    /// Assess only statistics that the source can attribute to a native refresh threshold.
+    fn assess_statistics(&self, _catalog: StatisticsCatalog<'_>) -> StatisticsAssessment {
+        StatisticsAssessment::default()
+    }
+    /// Change the recorded definition in place only where the engine permits it.
+    fn modify_existing_index(&self, change: &ExistingIndexChange<'_>) -> ExistingIndexAdvice {
+        change.unsupported()
+    }
     fn plan_analysis(&self) -> &'static PlanAnalysisPolicy {
         &PlanAnalysisPolicy::DEFAULT
     }
@@ -79,6 +92,8 @@ pub trait EngineAnalysisPolicyProvider: Send + Sync {
 /// Static value supplied by an engine for portable plan-analysis and agent-brief rules.
 pub struct EngineAnalysisPolicy {
     pub id: &'static EngineId,
+    pub assess_statistics: fn(StatisticsCatalog<'_>) -> StatisticsAssessment,
+    pub modify_existing_index: fn(&ExistingIndexChange<'_>) -> ExistingIndexAdvice,
     pub plan: &'static PlanAnalysisPolicy,
     pub brief_rules: &'static BriefRules,
     pub non_config_settings: &'static [&'static str],
@@ -90,6 +105,8 @@ impl EngineAnalysisPolicy {
     pub const fn default_for(id: &'static EngineId) -> Self {
         Self {
             id,
+            assess_statistics: |_| StatisticsAssessment::default(),
+            modify_existing_index: |change| change.unsupported(),
             plan: &PlanAnalysisPolicy::DEFAULT,
             brief_rules: &BriefRules::EMPTY,
             non_config_settings: &[],
@@ -102,6 +119,14 @@ impl EngineAnalysisPolicy {
 impl EngineAnalysisPolicyProvider for EngineAnalysisPolicy {
     fn engine_id(&self) -> &'static EngineId {
         self.id
+    }
+
+    fn modify_existing_index(&self, change: &ExistingIndexChange<'_>) -> ExistingIndexAdvice {
+        (self.modify_existing_index)(change)
+    }
+
+    fn assess_statistics(&self, catalog: StatisticsCatalog<'_>) -> StatisticsAssessment {
+        (self.assess_statistics)(catalog)
     }
 
     fn plan_analysis(&self) -> &'static PlanAnalysisPolicy {
@@ -155,6 +180,38 @@ impl AnalysisPolicies {
             return Err(RosterBuildError::DuplicateId(id.clone()));
         }
         Ok(self)
+    }
+
+    pub fn modify_existing_index(
+        &self,
+        server: &culprit_model::ServerInfo,
+        engine: Engine,
+        index: &culprit_model::catalog::IndexStat,
+        requested: &[String],
+    ) -> ExistingIndexAdvice {
+        let Ok(server) = culprit_model::ResolvedServer::open(server, engine) else {
+            return ExistingIndexAdvice::Refused(culprit_model::t!("view.plan_advice.index.definitions_unavailable"));
+        };
+        let change = ExistingIndexChange::new(server, index, requested);
+        self.entries
+            .get(engine.id().as_str())
+            .map_or_else(|| change.unsupported(), |entry| entry.modify_existing_index(&change))
+    }
+
+    pub fn assess_statistics(&self, engine: Engine, base: &culprit_model::SnapshotBase) -> StatisticsAssessment {
+        let fields = base.fields();
+        let owner = engine.id();
+        if fields.server.engine != owner {
+            return StatisticsAssessment::default();
+        }
+        let Some(entry) = self.entries.get(owner.as_str()) else {
+            return StatisticsAssessment::default();
+        };
+        entry.assess_statistics(StatisticsCatalog {
+            tables: &fields.tables,
+            settings: &fields.settings,
+            statistics: &fields.statistics,
+        })
     }
 
     pub fn plan_for_engine(&self, engine: Engine) -> &'static PlanAnalysisPolicy {
@@ -235,6 +292,7 @@ mod tests {
     static SEVENTH_DOWNGRADE: [PlanRuleId; 1] = [PlanRuleId::from_static("seventh-downgrade")];
     static SEVENTH_PLAN: PlanAnalysisPolicy = PlanAnalysisPolicy {
         advice_downgrade_rules: &SEVENTH_DOWNGRADE,
+        synthetic_column_prefixes: &["computed_"],
         insight_rules: &[InsightRule::new(
             PlanRuleId::from_static("seventh-missing-index"),
             catalog_key!("insight.missing_index_hint.rule"),
@@ -248,12 +306,10 @@ mod tests {
     };
     static SEVENTH_BRIEF: BriefRules = BriefRules { total_wait_metrics: &["seventh.wait.total"], ..BriefRules::EMPTY };
     static SEVENTH_POLICY: EngineAnalysisPolicy = EngineAnalysisPolicy {
-        id: &SEVENTH_ID,
         plan: &SEVENTH_PLAN,
         brief_rules: &SEVENTH_BRIEF,
         non_config_settings: &["seventh.measured_bytes"],
-        short_plan_rule_labels: &[],
-        connection_detail_signals: &[],
+        ..EngineAnalysisPolicy::default_for(&SEVENTH_ID)
     };
 
     #[test]
@@ -307,6 +363,7 @@ mod tests {
         assert_eq!(plan.hypertable_chunk_table_kind, Some("time_shard"));
         assert_eq!(plan.preserved_table_kinds, &["time_shard"]);
         assert_eq!(policies.plan_for_policy(admitted.plan_policy()).hypertable_chunk_table_kind, Some("time_shard"));
+        assert_eq!(policies.plan_for_engine(admitted).synthetic_column_prefixes, &["computed_"]);
 
         let (owner_rules, all) = policies.brief_rules_with_owner(admitted);
         assert_eq!(owner_rules.total_wait_metrics, &["seventh.wait.total"]);
@@ -316,6 +373,7 @@ mod tests {
         // Unregistered engines receive neutral defaults cleanly.
         let default_plan = policies.plan_for_engine(base_engine);
         assert!(default_plan.advice_downgrade_rules.is_empty());
+        assert!(default_plan.synthetic_column_prefixes.is_empty());
         assert!(default_plan.insight(&hint).is_none());
         assert_eq!(default_plan.insight(&PortablePlanRule::ScanFilter.id()).unwrap().role, InsightRole::Covered);
         assert!(!default_plan.checks_changed_columns);

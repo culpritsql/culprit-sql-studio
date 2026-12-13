@@ -41,15 +41,7 @@ fn bind_row(row: SelectedRow) -> Result<TelemetryRecord> {
             counters.key()?,
             ObservationBody::CounterSet(counters),
         )),
-        SelectedRow::CatalogCounters(point) => TelemetryRecord::Operational(Observation::sample(
-            reads::SCHEMA_SOURCE,
-            point.catalog.key()?,
-            ObservationBody::CatalogCounters(point),
-        )),
-        SelectedRow::Catalog(catalog) => TelemetryRecord::ObjectDefinition(ObjectDefinitionRecord::new(
-            reads::SCHEMA_SOURCE.into(),
-            ObjectDefinitionFact::NativeCatalog(catalog),
-        )?),
+        SelectedRow::Catalog(evidence) => TelemetryRecord::from_catalog(reads::SCHEMA_SOURCE, evidence)?,
     })
 }
 

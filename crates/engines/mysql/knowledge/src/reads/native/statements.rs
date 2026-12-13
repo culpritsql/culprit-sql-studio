@@ -1,10 +1,7 @@
 //! Digest layout is discovered once; counters never fetch statement bodies or application samples.
 use super::*;
 use crate::reads::session::Value;
-use crate::{
-    digest_history::{DigestCounters, DigestDefinition},
-    workload,
-};
+use crate::{digest_history::DigestDefinition, workload};
 use culprit_model::{
     Counter,
     waits::{WaitClass, WaitStat},
@@ -121,7 +118,7 @@ pub async fn columns<R: QueryRead>(reader: &mut R) -> Result<BTreeSet<String>> {
 fn identity(row: &Rec, database: &str) -> Result<NativeQueryIdentity> {
     crate::scan::statement_outcomes::digest_identity(row, database, row.has_column("first_seen_us"))
 }
-pub fn counters(row: &Rec, layout: &Layout, database: &str) -> Result<DigestCounters> {
+pub fn counters(row: &Rec, layout: &Layout, database: &str) -> Result<culprit_protocol::StatementCounterSample> {
     use crate::workload::DigestRow;
     use culprit_model::{Counter, UtcInstant};
 
@@ -167,7 +164,7 @@ pub fn counters(row: &Rec, layout: &Layout, database: &str) -> Result<DigestCoun
     if !measured.valid_for(database) {
         return Err(invalid());
     }
-    Ok(DigestCounters::from_row(identity, measured))
+    measured.into_counters(identity)
 }
 
 /// The ordinary digest read supplies a partial roster and its own native clock.

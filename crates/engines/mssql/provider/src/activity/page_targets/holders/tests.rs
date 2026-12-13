@@ -28,7 +28,7 @@ fn native_wire_size(row: &NativeHolderObservation, limit: usize) -> Result<usize
             "database": point.database,
         })
     });
-    culprit_model::plan::json_size(&encoded, limit).map_err(|_| CollectionStop::ByteLimit.error())
+    culprit_model::serialization::json_size(&encoded, limit).map_err(|_| CollectionStop::ByteLimit.error())
 }
 
 async fn holder_lookup() -> HolderLookup {

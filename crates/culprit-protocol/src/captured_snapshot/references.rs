@@ -2,9 +2,8 @@
 //! An unresolved statement has a physical position but cannot become a diagnostic receipt.
 use super::{CapturedSource, CapturedStreamRows};
 use crate::{
-    DiagnosticEvidenceRef, ExportedRecord, RetainedRecord, TelemetryStream,
-    custody::{canonical::CanonicalRecord, digest_value},
-    invalid_page as invalid,
+    DiagnosticEvidenceRef, ExportedRecord, RetainedRecord, TelemetryStream, capture_digest,
+    custody::canonical::CanonicalRecord, invalid_page as invalid,
 };
 use culprit_model::{CaptureIdentity, Result, valid_digest};
 use serde::{Deserialize, Serialize};
@@ -29,7 +28,7 @@ impl CapturedReadRef {
         manifest_sha256: String,
         streams: Vec<CapturedStreamRows>,
     ) -> Result<Self> {
-        let value = Self { capture, manifest_sha256, source_sha256: digest_value(source)?, streams };
+        let value = Self { capture, manifest_sha256, source_sha256: capture_digest(source)?, streams };
         value.validate_source(source)?;
         Ok(value)
     }
@@ -63,7 +62,7 @@ impl CapturedReadRef {
         let streams = source.selected_streams()?;
         let scope_id = S::Record::receipt_scope_id(source)?;
         let population = S::Record::declared_population(source);
-        if digest_value(source)? != self.source_sha256
+        if capture_digest(source)? != self.source_sha256
             || self.streams.iter().any(|selected| {
                 !streams.contains(&selected.stream)
                     || population

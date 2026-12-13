@@ -6,7 +6,7 @@ use culprit_model::derived_diagnosis::{
     CollectedAnalysisLimitation, CollectedQueryInput, CollectedQueryPopulation, runtime::CapturedTotals,
 };
 use culprit_model::workload::{PlanVariant, QueryStat, Workload};
-use culprit_model::{Result, error_detail::DeliveryProblem, locate_error, plan::JsonSizeError};
+use culprit_model::{Result, error_detail::DeliveryProblem, locate_error, serialization::JsonSizeError};
 use culprit_protocol::{
     CapturedRange, MAX_COLLECTED_WINDOW_INPUT_BYTES, MAX_COLLECTED_WINDOW_INPUTS, MAX_COLLECTED_WINDOW_ROWS,
     PublishedResourceWindow,
@@ -132,7 +132,7 @@ impl<'a> WindowRequest<'a> {
 }
 
 fn admit_input(value: &impl serde::Serialize, remaining: &mut usize) -> Result<()> {
-    let bytes = culprit_model::plan::json_size(value, *remaining).map_err(|error| match error {
+    let bytes = culprit_model::serialization::json_size(value, *remaining).map_err(|error| match error {
         JsonSizeError::LimitExceeded => DeliveryProblem::Capacity.error(),
         JsonSizeError::Serialization => locate_error!(DeliveryProblem::Integrity.error()),
     })?;

@@ -1,10 +1,7 @@
 //! One row decoded from the active native snapshot query, before host publication.
 
 use crate::{
-    catalog::{Kind as CatalogKind, RetainedCatalogRow},
-    digest_history::{DigestCounters, DigestDefinition},
-    reads::Flavor,
-    settings::GlobalVariableReading,
+    catalog::Kind as CatalogKind, digest_history::DigestDefinition, reads::Flavor, settings::GlobalVariableReading,
 };
 use culprit_model::{DatabaseIdentity, native_counters::NativeCounterSet};
 use culprit_protocol::NativeReadContext;
@@ -24,7 +21,7 @@ pub struct MysqlPagedHeader {
     pub kind: MysqlSnapshotKind,
     pub database: DatabaseIdentity,
     pub observed_from: String,
-    pub sources: Vec<&'static str>,
+    pub(crate) recipes: std::sync::Arc<[crate::reads::capture::paged::Recipe]>,
     pub execution: Option<Box<NativeReadContext>>,
     pub settings: Option<MysqlSettingsFrame>,
 }
@@ -37,10 +34,10 @@ pub struct MysqlSettingsFrame {
 
 #[derive(Clone)]
 pub enum MysqlSnapshotRow {
-    Catalog(RetainedCatalogRow),
+    Catalog(CatalogKind, culprit_model::catalog::CatalogEvidence),
     Replication(NativeCounterSet),
     Operational(NativeCounterSet),
-    StatementCounters(DigestCounters),
+    StatementCounters(Box<culprit_protocol::StatementCounterSample>),
     StatementDefinition(DigestDefinition),
     Setting(GlobalVariableReading),
 }

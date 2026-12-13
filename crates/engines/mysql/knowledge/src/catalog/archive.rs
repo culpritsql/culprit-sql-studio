@@ -12,9 +12,11 @@ use culprit_model::{
 use culprit_protocol::{ProjectedCatalog as Projection, ProjectedCatalogRow as Row};
 use std::collections::BTreeMap;
 
-fn belongs_to(row: &NativeCatalogDefinition, database: &str, kind: Kind) -> bool {
-    row.object_type == kind.object_type()
-        && row.identity.qualifiers.get("schema").is_some_and(|schema| schema == database)
+impl Kind {
+    pub(crate) fn owns(self, row: &NativeCatalogDefinition, database: &str) -> bool {
+        row.object_type == self.object_type()
+            && row.identity.qualifiers.get("schema").is_some_and(|schema| schema == database)
+    }
 }
 
 fn required<'a>(row: &'a NativeCatalogDefinition, key: &str) -> Option<&'a str> {
@@ -29,7 +31,7 @@ impl TableEngines {
     ) -> Projection {
         Projection::from_rows(rows, |native| {
             let row = &native.catalog;
-            if !belongs_to(row, database, Kind::Tables) {
+            if !Kind::Tables.owns(row, database) {
                 return None;
             }
             let name = required(row, "name")?.to_owned();
@@ -138,7 +140,7 @@ pub fn columns<'a>(database: &str, rows: impl IntoIterator<Item = Option<&'a Nat
     let mut collations = Vec::new();
     let mut complete = true;
     for (position, row) in rows.into_iter().enumerate() {
-        let Some(row) = row.filter(|row| belongs_to(row, database, Kind::Columns)) else {
+        let Some(row) = row.filter(|row| Kind::Columns.owns(row, database)) else {
             complete = false;
             continue;
         };
@@ -179,7 +181,7 @@ fn column(database: &str, row: &NativeCatalogDefinition) -> Option<ColumnInfo> {
 
 pub fn checks<'a>(database: &str, rows: impl IntoIterator<Item = Option<&'a NativeCatalogDefinition>>) -> Projection {
     Projection::from_rows(rows, |row| {
-        if !belongs_to(row, database, Kind::Checks) {
+        if !Kind::Checks.owns(row, database) {
             return None;
         }
         Some(Row::ConstraintName {
@@ -193,7 +195,7 @@ pub fn checks<'a>(database: &str, rows: impl IntoIterator<Item = Option<&'a Nati
 pub fn sequences<'a>(database: &str, rows: impl IntoIterator<Item = Option<&'a NativeCatalogCounters>>) -> Projection {
     Projection::from_rows(rows, |native| {
         let row = &native.catalog;
-        if !belongs_to(row, database, Kind::Sequences) {
+        if !Kind::Sequences.owns(row, database) {
             return None;
         }
         let current = native.counters.counters.iter().find(|c| c.key == "next_value")?.value.integer()?;
@@ -271,7 +273,7 @@ fn grouped<'a>(
     let mut groups = BTreeMap::<(&str, &str), Vec<Part<'a>>>::new();
     let mut output = Projection { rows: Vec::new(), complete: true };
     for (position, row) in rows.into_iter().enumerate() {
-        let Some(row) = row.filter(|row| belongs_to(row, database, kind)) else {
+        let Some(row) = row.filter(|row| kind.owns(row, database)) else {
             output.complete = false;
             continue;
         };
@@ -299,7 +301,7 @@ fn grouped<'a>(
 
 #[cfg(test)]
 mod tests {
-    use super::{Kind, NativeCatalogCounters, NativeCatalogDefinition, Row, TableEngines, foreign_keys, sequences};
+    use super::{Kind, NativeCatalogDefinition, Row, TableEngines, foreign_keys, sequences};
     use crate::catalog::CatalogRow;
     use culprit_model::{Counter, NativeIdentity, native_counters::MeasurementValue};
 
@@ -405,21 +407,14 @@ mod tests {
                 ))
             })
             .unwrap();
-        let mut sample = NativeCatalogCounters {
-            catalog: NativeCatalogDefinition {
-                identity: retained.identity,
-                properties: retained.properties,
-                object_type: retained.kind.object_type().into(),
-                definition: None,
-                predicate: None,
-            },
-            counters: retained.counters.unwrap(),
+        let culprit_model::catalog::CatalogEvidence::Counters(mut sample) = retained else {
+            panic!("native sequence measurement")
         };
-        let projected = sequences("sales", [Some(&sample)]);
+        let projected = sequences("sales", [Some(sample.as_ref())]);
         let [(_, Row::Sequence(value))] = projected.rows.as_slice() else { panic!("allocation") };
         assert_eq!(value.current, u64::MAX.to_string());
         sample.counters.counters[0].value = MeasurementValue::Real(0.5);
-        let invalid = sequences("sales", [Some(&sample)]);
+        let invalid = sequences("sales", [Some(sample.as_ref())]);
         assert!(!invalid.complete && invalid.rows.is_empty());
     }
 }

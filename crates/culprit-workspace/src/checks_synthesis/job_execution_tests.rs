@@ -406,7 +406,7 @@ async fn sql_agent_tsql_step_caller_correlates_blocking_query_without_blaming_un
     assert_eq!(explanation.culprits.len(), 1);
     let culprit = &explanation.culprits[0];
     assert_eq!(
-        culprit.caller.as_ref().and_then(|caller| caller.reported_agent_step()),
+        culprit.caller.as_ref().and_then(culprit_core::telemetry::SessionNativeContext::reported_agent_step),
         Some(ReportedMssqlAgentStep { job_id: "10111213-2021-3031-4041-505152535455".into(), step_id: "2".into() })
     );
     assert!(

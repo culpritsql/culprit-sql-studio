@@ -180,3 +180,44 @@ async fn retained_native_failures_across_mssql_postgres_and_mysql_project_to_gol
     assert_eq!(routine_report.entries.len(), 2, "ordinary handled errors remain readable in retained diagnostics");
     assert!(observe_all(&routine_basis, "2020-01-01T12:00:02Z").is_empty(), "routine errors do not open incidents");
 }
+
+#[tokio::test]
+async fn blank_native_event_text_cannot_supply_a_candidate_but_an_observed_client_keeps_its_exact_receipt() {
+    use culprit_core::facts::{EngineFact, MssqlFact};
+    use culprit_model::plan::{DefinitionPayload, PayloadUnavailable};
+
+    let (source, mut records) = diagnostic_original_evidence(Case::MssqlExtendedEvent);
+    for record in &mut records {
+        let TelemetryRecord::Operational(point) = record else { panic!("native event fixture") };
+        let culprit_core::ObservationBody::Engine(EngineFact::Mssql(MssqlFact::MssqlExtendedEvent(event))) =
+            &mut point.body
+        else {
+            panic!("native event fixture")
+        };
+        event.statement = DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected };
+        match event.position {
+            0 => event.client.as_mut().unwrap().application = Some("  \t".into()),
+            1 => {
+                event.client = None;
+                event.statement = DefinitionPayload::from_redacted_text(" \n".into());
+            }
+            2 => {} // A native client label without a statement is independent positive evidence.
+            _ => panic!("unexpected event position"),
+        }
+    }
+    let basis = retained(source, records, 941_060).await;
+    let original = basis.verified_original().unwrap();
+    let client_event = original.reference(2).unwrap();
+    let revisions = history_many(observe_all(&basis, "2020-01-01T12:00:02Z"), 941_061).await;
+    let output = project(&[&revisions, &basis], vec![]).unwrap();
+    output.validate().unwrap();
+    assert_eq!(output.incidents.len(), 3);
+    let mut candidates = output.incidents.iter().flat_map(|incident| &incident.candidate_queries);
+    let candidate = candidates.next().expect("the labelled client is still observed");
+    assert!(candidates.next().is_none(), "blank event labels and statements cannot identify candidates");
+    assert_eq!(candidate.evidence, [client_event.clone()]);
+    assert!(!candidate.sql.is_available());
+    let caller = candidate.caller.as_ref().unwrap();
+    assert_eq!(caller.evidence, client_event);
+    assert_eq!(caller.client.as_ref().unwrap().application.as_deref(), Some("native-client-label"));
+}

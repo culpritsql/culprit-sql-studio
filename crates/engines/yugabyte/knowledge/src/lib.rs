@@ -7,6 +7,7 @@ pub use family_knowledge as family;
 pub mod activity;
 pub mod activity_report;
 pub mod dashboard;
+pub mod diagnostic_incident;
 pub mod docdb;
 pub mod evidence;
 pub mod evidence_rules;
@@ -120,6 +121,7 @@ pub mod paged_capture;
 pub mod plan_capture;
 pub mod probe;
 
+pub mod index_advice;
 pub mod interactive;
 
 pub mod operational;

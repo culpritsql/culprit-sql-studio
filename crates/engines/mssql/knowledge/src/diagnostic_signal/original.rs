@@ -69,6 +69,10 @@ impl MssqlOriginalCondition {
         }
     }
 
+    pub fn group_namespace(&self) -> Option<&'static str> {
+        self.query_history().map(|_| "diagnostic-original-history-population-v1")
+    }
+
     pub fn query_history(&self) -> Option<QueryHistoryFailure<'_>> {
         let Self::QueryHistory { execution_type, query, plan, cohort } = self else { return None };
         Some(QueryHistoryFailure { execution_type: *execution_type, query, plan, cohort })

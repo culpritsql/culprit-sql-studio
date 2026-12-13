@@ -92,6 +92,14 @@ pub fn mentions_word(text: &str, word: &str) -> bool {
     false
 }
 
+/// One admitted relation match covers both the workload reference and the type of access observed.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum TableAccess {
+    PlanScan,
+    OtherPlanStep,
+    Statement,
+}
+
 /// Bind the target once for all statements in a snapshot. A bare table name in
 /// SQL text is evidence only when the catalog identifies a single target.
 pub struct TableTarget {
@@ -104,6 +112,10 @@ pub struct TableTarget {
 impl TableTarget {
     pub fn new(database: &str, schema: &str, table: &str, unambiguous: bool) -> Self {
         Self { database: database.to_owned(), schema: schema.to_owned(), table: table.to_owned(), unambiguous }
+    }
+
+    pub fn schema_table(&self) -> (&str, &str) {
+        (&self.schema, &self.table)
     }
 
     /// Match decoded identifiers without losing quoted dots or treating a foreign catalog as local.
@@ -136,18 +148,27 @@ impl TableTarget {
             && references_table_for_grammar(text, grammar, &self.database, &self.schema, &self.table, self.unambiguous)
     }
 
-    pub fn touched_by<P, C, V, W, F: NativePlanFacts>(
+    /// When a plan is present, only its decoded references establish the relation.
+    /// A scan takes precedence over other uses of the same table in the statement.
+    pub fn access(
         &self,
-        query: &QueryStat<P, C, V, W>,
-        plan: Option<&PlanWire<F>>,
+        statement: &str,
+        plan: Option<&culprit_model::plan::PortablePlan>,
         grammar: &GrammarProfile,
-    ) -> bool {
-        if let Some(plan) = plan {
-            return plan.nodes().iter().any(|node| {
-                node.object.as_deref().is_some_and(|object| names_table(object, &self.schema, &self.table))
-            });
+    ) -> Option<TableAccess> {
+        let Some(plan) = plan else {
+            return self.mentioned_in(statement, grammar).then_some(TableAccess::Statement);
+        };
+        let mut matched = None;
+        for node in plan.nodes() {
+            if node.names.relation.as_ref().is_some_and(|relation| self.matches_relation(relation)) {
+                if node.kind == NodeKind::Scan {
+                    return Some(TableAccess::PlanScan);
+                }
+                matched = Some(TableAccess::OtherPlanStep);
+            }
         }
-        self.mentioned_in(&query.text, grammar)
+        matched
     }
 }
 

@@ -3,17 +3,12 @@ use super::{PLAN_CACHE, PageHeader, PageRead, PageRow, RetainedPlanRow, SchemaRe
 use crate::{catalog_scan::OriginalRelation, reads::native::invalid};
 use culprit_model::{
     MeasurementScope, NativeIdentity, Result,
-    catalog::{NativeCatalogCounters, NativeCatalogDefinition},
+    catalog::{CatalogEvidence, NativeCatalogDefinition},
     native_counters::{CounterUnit, NativeCounterSample, NativeCounterSet},
     runtime_measurement::MeasurementValue,
 };
 use culprit_protocol::CatalogDefinitionKind;
 use std::collections::BTreeMap;
-
-pub enum CatalogEvidence {
-    Definition(Box<NativeCatalogDefinition>),
-    Counters(Box<NativeCatalogCounters>),
-}
 
 impl PageHeader {
     pub fn source(&self) -> String {
@@ -23,9 +18,9 @@ impl PageHeader {
         }
     }
 
-    pub fn catalog(&self, row: &PageRow) -> Result<CatalogEvidence> {
+    pub fn catalog(&self, row: PageRow) -> Result<CatalogEvidence> {
         let (mut catalog, estimate, with_counters) = match (self.read, row) {
-            (PageRead::Schema(SchemaRead::Catalog(kind)), PageRow::Catalog(observed, row)) if kind == *observed => {
+            (PageRead::Schema(SchemaRead::Catalog(kind)), PageRow::Catalog(observed, row)) if kind == observed => {
                 let definition = row.bind(kind, &self.database_oid.to_string())?;
                 (definition, None, kind == CatalogDefinitionKind::Statistics)
             }
@@ -36,9 +31,9 @@ impl PageHeader {
                 ) =>
             {
                 let definition = NativeCatalogDefinition {
-                    identity: row.identity.clone(),
+                    identity: row.identity,
                     object_type: row.relation.object_type().into(),
-                    properties: row.properties.clone(),
+                    properties: row.properties,
                     definition: None,
                     predicate: None,
                 };
@@ -55,12 +50,12 @@ impl PageHeader {
         if !with_counters {
             return Ok(CatalogEvidence::Definition(Box::new(catalog)));
         }
-        Ok(CatalogEvidence::Counters(Box::new(counters(catalog, estimate))))
+        Ok(catalog.measured(MeasurementScope::Node, measurements(estimate)))
     }
 }
 
-fn counters(catalog: NativeCatalogDefinition, estimate: Option<f64>) -> NativeCatalogCounters {
-    let counters = estimate
+fn measurements(estimate: Option<f64>) -> Vec<NativeCounterSample> {
+    estimate
         .into_iter()
         .map(|value| NativeCounterSample {
             value: MeasurementValue::Real(value),
@@ -73,17 +68,7 @@ fn counters(catalog: NativeCatalogDefinition, estimate: Option<f64>) -> NativeCa
                 "reltuples",
             )
         })
-        .collect();
-    let counters = NativeCounterSet {
-        ratios: Vec::new(),
-        ratio_gaps: Vec::new(),
-        identity: catalog.identity.clone(),
-        scope: MeasurementScope::Node,
-        counters,
-        properties: BTreeMap::from([("object_type".into(), catalog.object_type.clone())]),
-    };
-
-    NativeCatalogCounters { catalog, counters }
+        .collect()
 }
 
 impl RetainedPlanRow {

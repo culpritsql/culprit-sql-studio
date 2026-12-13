@@ -26,8 +26,7 @@ pub fn explain(
     let maintenance =
         super::maintenance_progress::explain_recorded(progress.source, progress.observations, progress.read_complete)?;
     let rows = blocking.rows().collect::<Vec<_>>();
-    let closure =
-        super::focused_blocking::explain_in_roster(blocking.source(), &rows, blocking.read_complete(), roster)?;
+    let closure = super::focused_blocking::explain_frame_in_roster(blocking, &rows, roster)?;
     Ok(culprit_checks::views::focused_blocking::paired_report(
         focus.parent.clone(),
         progress.observation.cloned(),

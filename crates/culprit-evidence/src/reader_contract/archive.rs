@@ -6,13 +6,13 @@ use crate::analytical::{
 };
 use culprit_model::{
     EngineId, EngineOwners, ResolvedEngine, Result, Roster, SharedResourceKind, TelemetryInterval,
-    derived_diagnosis::DerivedCatalogProvenance,
+    derived_diagnosis::DerivedCatalogProvenance, plan::DefinitionPayload,
 };
 use culprit_protocol::{
     DefinitionReference, DiagnosticAncestryReference, DiagnosticAncestryRole, DiagnosticCaptureRef,
     DiagnosticEvidenceRef, ExportedRecord, IncidentDatabaseSelector, PublishedResourceWindow, SourcePartition,
     WarehouseIncidentReplies, WindowNativeClock, WindowRowPlacement,
-    derived_diagnosis::DerivedDiagnosisDescription,
+    derived_diagnosis::{CachedStatementEvidence, DerivedDiagnosisDescription, DerivedIncident, DerivedQueryIdentity},
     reports::incident_history_report::{IncidentHistoryEntry, IncidentHistoryReport},
 };
 use serde::Serialize;
@@ -29,6 +29,16 @@ pub struct WindowArtifactChoice<'a> {
     pub title: &'a str,
     pub references: Vec<&'a DiagnosticEvidenceRef>,
     pub sql_sha256: Option<&'a str>,
+}
+
+impl<'a> WindowArtifactChoice<'a> {
+    pub fn query(title: &'a str, references: &'a [DiagnosticEvidenceRef], sql: &'a DefinitionPayload) -> Self {
+        let sql_sha256 = match sql {
+            DefinitionPayload::Available { sha256, .. } => Some(sha256.as_str()),
+            DefinitionPayload::Unavailable { .. } => None,
+        };
+        Self { title, references: references.iter().collect(), sql_sha256 }
+    }
 }
 
 /// Keep presentation order identical when the selected rows are reopened for a detail read.
@@ -57,6 +67,52 @@ pub trait ArchivedIncident: Clone + PartialEq + Serialize + EngineOwners<EngineI
     fn fits_description(&self, description: &DerivedDiagnosisDescription) -> bool;
     fn shared_member(&self) -> Option<(SharedResourceKind, &str)>;
     fn artifacts<'a>(&'a self, choices: &mut Vec<WindowArtifactChoice<'a>>);
+}
+
+impl<Session: Serialize, Cached: CachedStatementEvidence> ArchivedIncident for DerivedIncident<Session, Cached>
+where
+    Self: Clone + PartialEq + Serialize + EngineOwners<EngineId> + Send + Sync,
+{
+    fn analysis_id(&self) -> &str {
+        &self.analysis_id
+    }
+    fn database(&self) -> Option<&IncidentDatabaseSelector> {
+        self.database.as_ref()
+    }
+    fn refresh_language(&mut self) -> Result<()> {
+        DerivedIncident::refresh_language(self)
+    }
+    fn entry(&self) -> &IncidentHistoryEntry {
+        &self.entry
+    }
+    fn original_interval(&self) -> Option<&TelemetryInterval> {
+        self.original_interval.as_ref()
+    }
+    fn revision_reference(&self) -> &DiagnosticEvidenceRef {
+        &self.revision_reference
+    }
+
+    fn fits_description(&self, description: &DerivedDiagnosisDescription) -> bool {
+        DerivedIncident::fits_description(self, description)
+    }
+    fn shared_member(&self) -> Option<(SharedResourceKind, &str)> {
+        self.culprit_queries.iter().chain(&self.affected_queries).chain(&self.candidate_queries).find_map(|query| {
+            match &query.identity {
+                Some(DerivedQueryIdentity::SharedActivity { member_id, member_kind, .. }) => {
+                    Some((*member_kind, member_id.as_str()))
+                }
+                _ => None,
+            }
+        })
+    }
+
+    fn artifacts<'a>(&'a self, choices: &mut Vec<WindowArtifactChoice<'a>>) {
+        for query in self.queries() {
+            if !query.evidence.is_empty() {
+                choices.push(WindowArtifactChoice::query(&self.entry.title, &query.evidence, &query.sql));
+            }
+        }
+    }
 }
 
 pub trait ArchivedFinding: Send + Sync {

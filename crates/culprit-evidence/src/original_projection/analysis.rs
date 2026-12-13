@@ -5,7 +5,8 @@ use culprit_model::{
     error_detail::DeliveryProblem,
     finding::Finding,
     locate_error,
-    plan::{JsonSizeError, NativePlanFacts, PlanWire, json_size},
+    plan::{NativePlanFacts, PlanWire},
+    serialization::{JsonSizeError, json_size},
     workload::Workload,
 };
 use culprit_protocol::derived_diagnosis::DerivedFindingScope;

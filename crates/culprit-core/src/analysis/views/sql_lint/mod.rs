@@ -5,7 +5,6 @@ mod tests;
 
 use std::sync::LazyLock;
 
-use crate::analysis::plan_presentation::PlanInput;
 use crate::{Finding, SnapshotDraft as Snapshot};
 use culprit_check_kit::sql_lint::{
     LintIndex, LintTable, MAX_LINT_SQL_BYTES, SqlLintCatalog, SqlLintLimitation, SqlLintRefusal, SqlLintWorkload,
@@ -69,7 +68,7 @@ impl SqlLintWorkload for SnapshotWorkload<'_> {
                 });
                 continue;
             }
-            if !target.touched_by(q, plan.map(PlanInput::wire), grammar) {
+            if target.access(&q.text, plan.map(|plan| plan.wire().portable()), grammar).is_none() {
                 continue;
             }
             match column {

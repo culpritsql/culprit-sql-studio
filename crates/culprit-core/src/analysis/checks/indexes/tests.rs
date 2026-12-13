@@ -1,10 +1,10 @@
+use super::diagnosis::search_index;
 use super::{
     Snapshot, counters_may_be_reset, duplicate_index, filtered_scan, unindexed_fk, unused_index, watched_long_enough,
     widen_fix, widen_index, write_cost, write_cost_of,
 };
-use crate::analysis::support::fits_index_filter;
-use crate::engines::ExistingIndexAdvice as Widening;
 use culprit_check_kit::index_filter::{compared_to, filter_equalities, same_literal};
+use culprit_check_kit::index_remedy::ExistingIndexAdvice as Widening;
 use culprit_model::plan::NodeKind;
 mod filter_proof;
 mod usage_scope;
@@ -88,7 +88,10 @@ fn hiding_filter_literals_preserves_equality_and_statement_coverage() {
     let grammar = crate::analysis::test_engine_access(&s).grammar();
     for (original, hidden) in s.indexes.iter().zip(&shared.indexes) {
         for (query, hidden_query) in s.queries().iter().zip(shared.queries()) {
-            assert_eq!(fits_index_filter(grammar, original, query), fits_index_filter(grammar, hidden, hidden_query));
+            assert_eq!(
+                search_index(original).fits_filter(grammar, (&query.id, &query.text)),
+                search_index(hidden).fits_filter(grammar, (&hidden_query.id, &hidden_query.text))
+            );
         }
     }
     assert_eq!(

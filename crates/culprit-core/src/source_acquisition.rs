@@ -57,7 +57,7 @@ impl CapturedSourceAcquisition {
             && self.summary.capture.is_valid()
             && self.summary.is_valid()
             && (self.seal != SourceAcquisitionSeal::Sealed || self.summary.finished_at.is_some())
-            && culprit_model::plan::json_size(self, MAX_SAVED_SUMMARY_BYTES).is_ok()
+            && culprit_model::serialization::json_size(self, MAX_SAVED_SUMMARY_BYTES).is_ok()
     }
     pub fn is_saveable(&self) -> bool {
         self.seal == SourceAcquisitionSeal::Sealed && self.is_valid()

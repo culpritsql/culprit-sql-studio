@@ -5,8 +5,8 @@ use crate::{
     activity, instance,
     lock_capture::{self, SelectedLockFamily},
     metadata_locks,
+    paged_capture::MysqlSnapshotKind,
     read_request::{ReadDeclaration, ReadKind},
-    reads::capture::paged::Recipe,
     request_work,
 };
 use culprit_model::Result;
@@ -44,7 +44,7 @@ impl ReadDeclaration {
             ReadKind::Activity
             | ReadKind::Blocking
             | ReadKind::MetadataLocks
-            | ReadKind::Snapshot(Recipe::Settings) => {
+            | ReadKind::Snapshot(MysqlSnapshotKind::Settings) => {
                 push(instance::process_started_sql(flavor).into());
                 push(instance::visibility_sql(member, false));
                 if matches!(self.kind, ReadKind::Snapshot(_)) {

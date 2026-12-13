@@ -414,6 +414,8 @@ fn export_protocol_declarations() {
     Sample::<()>::export(&config).unwrap();
     ObservationFrame::export(&config).unwrap();
     DiagnosticInputIneligibility::export(&config).unwrap();
+    DiagnosticInputQualification::<()>::export(&config).unwrap();
+    reports::retained_failure_report::RetainedFailureReport::<()>::export(&config).unwrap();
     DiagnosticLifecycle::export(&config).unwrap();
     query_progress::StatementEstimate::export(&config).unwrap();
     query_progress::QueryProgress::<(), (), ()>::export(&config).unwrap();
@@ -590,9 +592,9 @@ fn export_protocol_declarations() {
     wait_semantics::WaitCounterObservation::export(&config).unwrap();
     wait_semantics::snapshot::WaitCounterSnapshot::<()>::export(&config).unwrap();
     ActivityPolicy::export(&config).unwrap();
-    FleetInventory::<(), ()>::export(&config).unwrap();
+    FleetInventory::<()>::export(&config).unwrap();
     FleetSchedule::<()>::export(&config).unwrap();
-    FleetTarget::<(), ()>::export(&config).unwrap();
+    FleetTarget::<()>::export(&config).unwrap();
     IntervalDiscoveryPage::export(&config).unwrap();
     IntervalDiscoveryRequest::export(&config).unwrap();
     MonitoringPolicy::export(&config).unwrap();
@@ -658,6 +660,10 @@ fn export_protocol_declarations() {
     derived_diagnosis::DerivedFindingScope::export(&config).unwrap();
     derived_diagnosis::DerivedChangeEvaluation::export(&config).unwrap();
     derived_diagnosis::DerivedChange::<()>::export(&config).unwrap();
+    derived_diagnosis::DerivedCaller::<()>::export(&config).unwrap();
+    derived_diagnosis::DerivedIncident::<(), ()>::export(&config).unwrap();
+    derived_diagnosis::DerivedQueryIdentity::<()>::export(&config).unwrap();
+    derived_diagnosis::DerivedIncidentQuery::<(), ()>::export(&config).unwrap();
     derived_diagnosis::DerivedQuery::export(&config).unwrap();
     derived_diagnosis::DerivedCause::export(&config).unwrap();
     derived_diagnosis::messages::DerivedIncidentMessages::export(&config).unwrap();

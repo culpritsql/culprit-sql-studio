@@ -1,6 +1,6 @@
 //! PostgreSQL, including the managed services (RDS, Aurora, Azure, Cloud SQL).
 
-use super::{ExistingIndexAdvice, ExistingIndexChange, NativeEngineSpec, OperationalDashboard, key, t};
+use super::{NativeEngineSpec, OperationalDashboard, key};
 use crate::retained_synthesis::collected_evidence::catalogs;
 
 use culprit_postgres_portable as portable;
@@ -19,6 +19,8 @@ static PLAN_ANALYSIS_POLICY: culprit_check_kit::engine_policy::PlanAnalysisPolic
 pub(crate) static ANALYSIS_POLICY: culprit_check_kit::engine_policy::EngineAnalysisPolicy =
     culprit_check_kit::engine_policy::EngineAnalysisPolicy {
         id: &portable::ID,
+        assess_statistics: culprit_postgres_knowledge::stale_statistics::assess,
+        modify_existing_index: culprit_postgres_knowledge::index_advice::modify_existing_index,
         plan: &PLAN_ANALYSIS_POLICY,
         brief_rules: &portable::BRIEF_RULES,
         non_config_settings: &["datfrozenxid_age", culprit_postgres_knowledge::statements::EVICTIONS_SETTING],
@@ -171,27 +173,6 @@ impl NativeEngineSpec for Postgres {
         )?)))
     }
 
-    fn stale_statistics(&self, snapshot: &crate::SnapshotDraft) -> Vec<culprit_check_kit::statistics::StaleStatistics> {
-        snapshot
-            .tables
-            .iter()
-            .filter_map(|table| {
-                let rows = table.rows?;
-                let options = table.storage.as_ref().map(|storage| storage.parsed_options()).unwrap_or_default();
-                let trigger = culprit_postgres_knowledge::autovacuum::Autovacuum::new(options, &snapshot.settings)
-                    .analyze_trigger(rows);
-                culprit_postgres_knowledge::stale_statistics::assess(
-                    &table.schema,
-                    &table.name,
-                    rows,
-                    table.modifications_since_analyze?,
-                    table.last_analyze.as_deref(),
-                    trigger,
-                )
-            })
-            .collect()
-    }
-
     fn recognizes_public_setting(&self, scope: &str, name: &str) -> bool {
         match scope {
             "server" if name == culprit_model::catalog::REPLICA_SETTING => true,
@@ -278,28 +259,5 @@ impl NativeEngineSpec for Postgres {
             source.is_unique,
             &source.key_names(),
         )
-    }
-
-    fn modify_existing_index(&self, change: &ExistingIndexChange<'_>) -> ExistingIndexAdvice {
-        if !change.index.is_disabled {
-            return change.separate_index(|| t!("common.widen_index.postgres", index = &change.index.name));
-        }
-        use portable::advice_fragments as sql;
-        let index = &change.index.name;
-        let (action, summary) = if culprit_model::version_at_least(&change.server().version, [12, 0, 0]) {
-            (sql::REINDEX_CONCURRENTLY, t!("common.bring_back.postgres", index = index))
-        } else {
-            (sql::REINDEX, t!("common.bring_back.postgres_not_concurrently", index = index))
-        };
-        let mut builder = culprit_model::AdviceSql::builder();
-        builder
-            .fragment(action)
-            .qualified_object(
-                &[&change.index.schema, index],
-                &sql::ADVICE_SYNTAX,
-                culprit_model::AdviceIdentifierQuote::Engine,
-            )
-            .fragment(sql::family::SEMICOLON);
-        change.restore(Some(builder.build().into()), summary)
     }
 }

@@ -76,6 +76,7 @@ pub mod runtime_measurement;
 mod secret;
 #[cfg(not(culprit_browser_catalog))]
 pub mod sections;
+pub mod serialization;
 pub mod server;
 #[cfg(not(culprit_browser_catalog))]
 pub use sections::*;

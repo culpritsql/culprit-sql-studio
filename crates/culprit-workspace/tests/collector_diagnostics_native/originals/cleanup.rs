@@ -6,6 +6,7 @@ use culprit_model::{
     NativeActivityIdentity, coverage::StateSourceCoverage, identity::NativeIdentity, plan::PayloadUnavailable,
     resources::CLEANUP_ATTENTION_AGE_SECONDS, time::SourceContinuity,
 };
+use culprit_postgres_knowledge::diagnostic_incident::PostgresDiagnosticIncident;
 use culprit_postgres_knowledge::retention::{
     CleanupHorizon, RetentionCoverage, RetentionHorizon, RetentionObservation, RetentionTransactionContext,
 };
@@ -113,7 +114,9 @@ fn complete_cleanup_capture_preserves_tied_holders_and_the_separate_catalog_boun
         let episode = revision.episode;
         let DiagnosticSignal::OriginalObservation {
             condition:
-                DiagnosticOriginalCondition::Provider { incident: ProviderIncident::PostgresCleanupHorizon { pin } },
+                DiagnosticOriginalCondition::Provider {
+                    incident: ProviderIncident::Postgres(PostgresDiagnosticIncident::PostgresCleanupHorizon { pin }),
+                },
             ..
         } = &episode.signal
         else {

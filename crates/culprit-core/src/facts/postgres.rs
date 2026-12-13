@@ -14,7 +14,6 @@ use culprit_model::{
     error_detail::CollectionStop,
     identity::{BlockingRequestState, FocusedRequestBinding, FocusedRequestMembership},
     native_counters::NativeCounterSet,
-    plan::{ActivityClient, DefinitionPayload},
     replication::NativeReplicationSample,
     time::ObservationBounds,
 };
@@ -61,7 +60,6 @@ pub(super) trait PostgresRecords {
         &self,
         row: &mut crate::telemetry::publication::PreparedNative,
     ) -> culprit_model::error::Result<()>;
-    fn failure_context(&self) -> Option<(u32, DefinitionPayload, Option<ActivityClient>)>;
 
     fn accepts_scoped_operational_row(
         &self,
@@ -105,8 +103,6 @@ pub(super) trait PostgresRecords {
         snapshot: &StateSnapshotDescription,
         request: &CollectionRequest,
     ) -> bool;
-    fn native_failure_descriptor(&self)
-    -> Option<crate::analysis::views::native_failures::NativeFailureDescriptor<'_>>;
     fn native_schedule(&self) -> Option<(&dyn crate::analysis::jobs::NativeSchedule, bool)>;
     fn request_work_entry(
         &self,
@@ -133,13 +129,6 @@ impl PostgresRecords for PostgresFact {
         row: &mut crate::telemetry::publication::PreparedNative,
     ) -> culprit_model::error::Result<()> {
         crate::telemetry::publication::prepare_postgres_publication(self, row)
-    }
-
-    fn failure_context(&self) -> Option<(u32, DefinitionPayload, Option<ActivityClient>)> {
-        match self {
-            PostgresFact::PostgresLog(row) => Some((row.position, row.statement.clone(), None)),
-            _ => None,
-        }
     }
 
     fn accepts_scoped_operational_row(
@@ -302,33 +291,6 @@ impl PostgresRecords for PostgresFact {
             ) => timescale_metadata_matches_source(metadata, source, snapshot),
             _ => false,
         }
-    }
-
-    fn native_failure_descriptor(
-        &self,
-    ) -> Option<crate::analysis::views::native_failures::NativeFailureDescriptor<'_>> {
-        use crate::analysis::views::native_failures::{NativeFailureDescriptor, explanation_entry};
-        let PostgresFact::LogFailures(evidence) = self else { return None };
-        Some(NativeFailureDescriptor {
-            source: &evidence.source,
-            has_resource: evidence.resource.is_some(),
-            is_valid: evidence.is_valid(),
-            engine_limitations: culprit_postgres_knowledge::native_failures::limitations(
-                !evidence.observations.is_empty(),
-                evidence.observations.iter().any(|row| row.timestamp_utc.is_none()),
-            ),
-            entries: evidence
-                .observations
-                .iter()
-                .map(|row| {
-                    let (title, explanation, investigation) = culprit_postgres_knowledge::native_failures::explanation(
-                        row.kind(),
-                        row.deadlock.as_ref().map(|graph| graph.pattern),
-                    );
-                    explanation_entry(row.position, title, explanation, investigation)
-                })
-                .collect(),
-        })
     }
 
     fn native_schedule(&self) -> Option<(&dyn crate::analysis::jobs::NativeSchedule, bool)> {
@@ -632,7 +594,7 @@ pub fn bind_timescale_job_read(
     read: culprit_postgres_knowledge::timescale::jobs::acquisition::JobRead,
     byte_limit: usize,
 ) -> culprit_model::error::Result<crate::telemetry::TimescaleJobsSnapshot> {
-    use culprit_model::plan::{JsonSizeError, json_size};
+    use culprit_model::serialization::{JsonSizeError, json_size};
     use culprit_postgres_knowledge::timescale::jobs::{
         acquisition::JobValue,
         evidence::{TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE, TIMESCALE_JOB_RUNS_SOURCE, TIMESCALE_JOBS_SOURCE},

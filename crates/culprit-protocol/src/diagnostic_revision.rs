@@ -1,6 +1,6 @@
 //! Immutable diagnostic history. The episode owns native eligibility while this module
 //! owns sequence, event installation, original receipts and the stable revision digest.
-use crate::{DiagnosticAncestryReference, DiagnosticEvidenceRef, custody::digest_value, invalid_page};
+use crate::{DiagnosticAncestryReference, DiagnosticEvidenceRef, capture_digest, invalid_page};
 use culprit_model::{Result, error_detail::DeliveryProblem, parse_utc_instant};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -89,7 +89,7 @@ impl<Episode: RevisionEpisode<Event>, Event: RevisionEvent<Episode>> DiagnosticR
     }
 
     pub fn expected_id(&self) -> Result<String> {
-        digest_value(&(
+        capture_digest(&(
             "diagnostic-revision-v1",
             self.controller_version,
             &self.episode,

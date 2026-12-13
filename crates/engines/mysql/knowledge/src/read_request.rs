@@ -1,9 +1,6 @@
 //! Native reads that can run under a source-issued safety profile.
 
-use crate::{
-    blocking_capture::BlockingDetail, paged_capture::MysqlSnapshotKind, reads::capture::paged::Recipe,
-    resource_discovery::InstanceRead,
-};
+use crate::{blocking_capture::BlockingDetail, paged_capture::MysqlSnapshotKind, resource_discovery::InstanceRead};
 use culprit_model::{ActivityKey, NativeIdentity, Result, SharedResourceIdentity};
 use culprit_protocol::{
     CollectionBudget, LocalResourceReadScope,
@@ -20,7 +17,7 @@ pub enum ReadKind {
     Jobs,
     Instance(InstanceRead),
     CurrentRequestWork,
-    Snapshot(Recipe),
+    Snapshot(MysqlSnapshotKind),
 }
 
 mod catalog;
@@ -31,7 +28,7 @@ impl ReadKind {
             (id, self),
             ("mysql.activity", Self::Activity)
                 | ("mysql.deadlock-history", Self::DeadlockHistory)
-                | ("mysql.settings", Self::Snapshot(Recipe::Settings))
+                | ("mysql.settings", Self::Snapshot(MysqlSnapshotKind::Settings))
                 | ("mysql.blocking", Self::Blocking)
                 | ("mysql.metadata-lock-context", Self::MetadataLocks)
                 | ("mysql.current-request-work", Self::CurrentRequestWork)

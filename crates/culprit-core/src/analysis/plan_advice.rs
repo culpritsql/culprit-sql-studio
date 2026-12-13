@@ -1,21 +1,19 @@
 //! A plan's structural observations, checked against the scan's catalog and measured workload. The shape remains
 //! visible when cheap or historical; urgency and executable changes require current supporting evidence.
 
-use culprit_check_kit::index_remedy::{IndexShape, MAX_INCLUDE};
-use culprit_check_kit::plan_rule_labels::InsightRole;
-use culprit_check_kit::predicate_columns::predicate_columns;
-use culprit_checks::indexes::filtered_scan::{plan_target_in, relation_target_in};
-use culprit_model::finding::FindingCause;
-
 use crate::analysis::plan_presentation::PlanInput;
 use crate::{QueryStat, SnapshotDraft as Snapshot};
+use culprit_check_kit::index_remedy::{IndexFix, IndexShape};
+use culprit_check_kit::plan_rule_labels::InsightRole;
+use culprit_checks::plan_advice::catalog::{CatalogAdvice, IndexChanges};
+use culprit_model::Fix;
 use culprit_model::engine_access::{CheckPlans, EngineAccess};
-use culprit_model::{Severity, t};
-use culprit_model::{i18n::ReportText, message};
 use culprit_plans::insights::{PlanInsight, PlanInsights};
 use culprit_portable_roster::BuiltinPlan as Plan;
 
-use crate::analysis::{indexes::*, support::*};
+use crate::analysis::indexes::{IndexCatalogRows, catalog};
+use crate::analysis::support::{check_query_plan, drop_large_includes_in, index_work_is_material};
+use culprit_check_kit::index_remedy::ExistingIndexAdvice;
 
 pub fn annotate_admitted_plans(
     snapshot: &mut Snapshot,
@@ -140,40 +138,23 @@ pub fn query_plan_insights_with_policies(
     if let Some(note) = native_statistics_note(input, &query.text, policies) {
         return PlanInsights { scan_context: Some(true), items: Vec::new(), note: Some(note) };
     }
-    let mut items = catalog_insights_with_policies(snapshot, query, input, engine, policies);
+    let advice = catalog_advice(snapshot, query, input, engine, policies);
+    let mut items =
+        crate::analysis::plan_presentation::insights_in(input).map_or_else(|_| Vec::new(), |insights| insights.items);
+    for insight in &mut items {
+        advice.qualify(plan.portable(), insight);
+    }
     if let Some(rewrite) = crate::analysis::queries::late_filter_rewrite_in(snapshot, query, input, engine) {
         items.push(rewrite);
     }
-    let history = crate::analysis::query_is_history(snapshot, query);
-    let material = index_work_is_material(snapshot, &[query]);
-    let downgrade_rules = policies.plan_for_policy(input.policy()).advice_downgrade_rules;
     culprit_checks::plan_advice::compose_plan_insights(
         input.portable(),
         plan,
         items,
-        history,
-        material,
-        downgrade_rules,
+        crate::analysis::query_is_history(snapshot, query),
+        advice.material,
+        advice.rules.advice_downgrade_rules,
     )
-}
-
-/// Catalog safety is also used during detection, before the pipeline decides whether a finding is history.
-fn catalog_insights_with_policies(
-    snapshot: &Snapshot,
-    query: &QueryStat,
-    input: PlanInput<'_>,
-    engine: Option<EngineAccess>,
-    policies: &culprit_check_kit::engine_policy::AnalysisPolicies,
-) -> Vec<PlanInsight> {
-    if native_statistics_note(input, &query.text, policies).is_some() {
-        return Vec::new();
-    }
-    let mut found =
-        crate::analysis::plan_presentation::insights_in(input).map_or_else(|_| Vec::new(), |insights| insights.items);
-    for insight in &mut found {
-        qualify_catalog_insight(snapshot, query, input, engine, policies, insight);
-    }
-    found
 }
 
 /// Keep the working step and lookup evidence from the same admitted plan pass.
@@ -196,7 +177,7 @@ pub(crate) fn working_lookup(
         policy.insight(&item.rule).is_some_and(|rule| rule.role == InsightRole::KeyLookup)
             && item.nodes.contains(&working.id)
     })?;
-    qualify_catalog_insight(snapshot, query, input, Some(engine), policies, &mut lookup);
+    catalog_advice(snapshot, query, input, Some(engine), policies).qualify(input.wire().portable(), &mut lookup);
     Some(lookup)
 }
 
@@ -207,187 +188,79 @@ pub(crate) fn catalog_insights_with_shares_in(
     engine: Option<EngineAccess>,
     policies: &culprit_check_kit::engine_policy::AnalysisPolicies,
 ) -> Vec<(PlanInsight, Option<f64>)> {
-    if native_statistics_note(PlanInput::from_view(view), &query.text, policies).is_some() {
+    let input = PlanInput::from_view(view);
+    if native_statistics_note(input, &query.text, policies).is_some() {
         return Vec::new();
     }
     let mut found = crate::analysis::plan_presentation::insight_set_in(view)
         .map_or_else(|_| Vec::new(), |insights| insights.into_items_with_shares());
+    let advice = catalog_advice(snapshot, query, input, engine, policies);
     for (insight, _) in &mut found {
-        qualify_catalog_insight(snapshot, query, PlanInput::from_view(view), engine, policies, insight);
+        advice.qualify(input.wire().portable(), insight);
     }
     found
 }
 
-fn qualify_catalog_insight(
-    snapshot: &Snapshot,
-    query: &QueryStat,
+fn catalog_advice<'a>(
+    snapshot: &'a Snapshot,
+    query: &'a QueryStat,
     input: PlanInput<'_>,
-    engine: Option<EngineAccess>,
-    policies: &culprit_check_kit::engine_policy::AnalysisPolicies,
-    i: &mut PlanInsight,
-) {
-    let plan = input.wire();
-    if i.area == culprit_plans::insights::InsightArea::Index {
-        i.scan_context = Some(true);
+    access: Option<EngineAccess>,
+    policies: &'a culprit_check_kit::engine_policy::AnalysisPolicies,
+) -> CatalogAdvice<'a, IndexCatalogRows<'a>, PlanChanges<'a>> {
+    CatalogAdvice {
+        catalog: IndexCatalogRows::from_snapshot(snapshot),
+        columns: &snapshot.columns,
+        statement: (&query.id, &query.text),
+        material: index_work_is_material(snapshot, &[query]),
+        changes: PlanChanges { snapshot, query, policies },
+        access,
+        policy: input.policy(),
+        rules: policies.plan_for_policy(input.policy()),
     }
-    if i.area == culprit_plans::insights::InsightArea::Index
-        && engine.is_some_and(|access| crate::analysis::evidence::index_catalog_in(snapshot, access).is_some())
-    {
-        i.severity = Severity::Low;
-        i.fix_sql = None;
-        i.fix = message!("view.plan_advice.index.definitions_unavailable").into();
-        return;
-    }
-    let Some(rule) = policies.plan_for_policy(input.policy()).insight(&i.rule) else { return };
-    let request = match rule.role {
-        InsightRole::KeyLookup => {
-            lookup_advice(snapshot, query, plan, i, engine, input.policy());
-            return;
-        }
-        InsightRole::Cause(FindingCause::IndexRequest) => i.index_hint.as_ref().and_then(|hint| {
-            let (schema, table) = relation_target_in(&snapshot.server.database, hint.target.as_ref()?)?;
-            let columns =
-                |items: &[culprit_model::SqlIdent]| items.iter().map(|column| column.as_str().to_owned()).collect();
-            Some((schema, table, columns(&hint.equality), columns(&hint.inequality), columns(&hint.include)))
-        }),
-        InsightRole::Covered if i.rule == culprit_model::PortablePlanRule::ScanFilter.id() => {
-            i.nodes.first().and_then(|id| plan.nodes().into_iter().find(|n| n.id == *id)).and_then(|n| {
-                let (s, t) = plan_target_in(&snapshot.server.database, input.policy().plan, n)?;
-                let combined = culprit_checks::plan_advice::scan_filter_predicate(n)?;
-                let cols = predicate_columns(&combined);
-                Some((s, t, cols.equality, cols.range.into_iter().take(1).collect(), Vec::new()))
-            })
-        }
-        _ => return,
-    };
-    let Some((schema, table, equality, inequality, mut include)) = request else {
-        i.fix_sql = None;
-        i.fix = message!("view.plan_advice.index.predicate_unknown").into();
-        return;
-    };
-    let note = match engine {
-        Some(access) => {
-            crate::analysis::indexes::drop_large_includes_in(snapshot, access.id(), &schema, &table, &mut include)
-        }
-        None => drop_large_includes(snapshot, &schema, &table, &mut include),
-    };
-    let wide = include.len() > MAX_INCLUDE;
-    if wide {
-        include.clear();
-    }
-    let shape =
-        IndexShape { schema: &schema, table: &table, equality: &equality, inequality: &inequality, include: &include };
-    if shape.equality.is_empty() && shape.inequality.is_empty() {
-        i.fix_sql = None;
-        i.fix = message!("view.plan_advice.index.no_keys").into();
-        return;
-    }
-    if catalog::table_gone(snapshot, &table, snapshot.workload.as_ref(), &[query]) {
-        i.severity = Severity::Low;
-        i.fix_sql = None;
-        i.fix = message!("view.plan_advice.index.table_gone").into();
-        return;
-    }
-    let Some(access) = engine else { return };
-    let fixed = catalog::fix(snapshot, shape, snapshot.workload.as_ref(), &[query], access);
-    if fixed.fix.sql.is_none() && fixed.widens.is_some() {
-        i.severity = Severity::Low;
-        let object = format!("{schema}.{table}");
-        i.title = if i.rule == culprit_model::PortablePlanRule::ScanFilter.id() {
-            t!("view.plan_advice.index.matched_scan", table = object)
-        } else {
-            t!("view.plan_advice.index.matched_request", table = object)
-        };
-    }
-    // A recommendation qualified by this scan's catalog is display-only. Retained
-    // synthesis requires the portable plan's original, independently bound recipe.
-    let mut fix = vec![fixed.fix.summary];
-    i.fix_sql = fixed.fix.sql.as_ref().and_then(culprit_model::SuggestedSql::as_advice).cloned();
-    fix.extend(note);
-    if wide {
-        fix.push(t!("view.plan_advice.index.wide_include"));
-    }
-    i.fix = ReportText::display_only(fix.join(" "));
-    i.verify = message!("view.plan_advice.index.verify").into();
 }
 
-fn lookup_advice(
-    snapshot: &Snapshot,
-    query: &QueryStat,
-    plan: &Plan,
-    i: &mut PlanInsight,
-    engine: Option<EngineAccess>,
-    policy: culprit_model::PlanPolicy,
-) {
-    let nodes = plan.nodes();
-    let Some(lookup) = i.nodes.first().and_then(|id| nodes.iter().find(|n| n.id == *id)) else { return };
-    let Some((schema, table)) = plan_target_in(&snapshot.server.database, policy.plan, lookup) else { return };
-    let catalog: Vec<_> = snapshot
-        .columns
-        .iter()
-        .filter(|column| column.schema.eq_ignore_ascii_case(&schema) && column.table.eq_ignore_ascii_case(&table))
-        .map(|column| column.name.as_str())
-        .collect();
-    let (mut include, unknown) = culprit_checks::plan_advice::lookup_output_columns(
-        policy.grammar(),
-        &catalog,
-        lookup.facts().output_columns.as_deref().unwrap_or_default(),
-        crate::engines::native_spec_for_id(policy.id).synthetic_plan_column_prefixes(),
-    );
-    let note = match engine {
-        Some(access) => {
-            crate::analysis::indexes::drop_large_includes_in(snapshot, access.id(), &schema, &table, &mut include)
-        }
-        None => drop_large_includes(snapshot, &schema, &table, &mut include),
-    };
-    let wide = include.len() > MAX_INCLUDE;
-    // A lookup can be appropriate for large payloads; never recommend copying the entire row blindly.
-    let mut fix = vec![t!("view.plan_advice.lookup.fix")];
-    i.fix_sql = None;
-    fix.extend(note);
-    if wide {
-        fix.push(t!("view.plan_advice.lookup.wide"));
+struct PlanChanges<'a> {
+    snapshot: &'a Snapshot,
+    query: &'a QueryStat,
+    policies: &'a culprit_check_kit::engine_policy::AnalysisPolicies,
+}
+
+impl IndexChanges for PlanChanges<'_> {
+    fn definitions_unavailable(&self, access: EngineAccess) -> bool {
+        crate::analysis::evidence::index_catalog_in(self.snapshot, access).is_some()
     }
-    if unknown {
-        fix.push(t!("view.plan_advice.lookup.unknown_columns"));
+
+    fn omit_large(&self, schema: &str, table: &str, include: &mut Vec<String>) -> Option<String> {
+        drop_large_includes_in(self.snapshot, self.snapshot.server.engine.clone(), schema, table, include)
     }
-    if !unknown
-        && !wide
-        && !include.is_empty()
-        && index_work_is_material(snapshot, &[query])
-        && let Some(access) = engine
-    {
-        let index = i
-            .nodes
-            .iter()
-            .skip(1)
-            .filter_map(|id| nodes.iter().find(|n| n.id == *id))
-            .filter_map(|n| n.names.index.as_ref().map(culprit_model::SqlIdent::as_str))
-            .find_map(|name| {
-                snapshot.indexes.iter().find(|ix| {
-                    ix.schema.eq_ignore_ascii_case(&schema)
-                        && ix.table.eq_ignore_ascii_case(&table)
-                        && ix.name.eq_ignore_ascii_case(name)
-                        && fits_index_filter(access.grammar(), ix, query)
-                })
-            });
-        if let Some(index) = index
-            && let Widening::Applicable(widened) =
-                crate::analysis::indexes::widen_index_in(snapshot, access, index, &include)
-        {
-            fix.push(widened.summary);
-            i.fix_sql = widened.sql.as_ref().and_then(culprit_model::SuggestedSql::as_advice).cloned();
+
+    fn table_gone(&self, table: &str) -> bool {
+        catalog::table_gone(self.snapshot, table, self.snapshot.workload.as_ref(), &[self.query])
+    }
+
+    fn fix(&self, shape: IndexShape<'_>, access: EngineAccess) -> IndexFix {
+        catalog::fix(self.snapshot, shape, self.snapshot.workload.as_ref(), &[self.query], access, self.policies)
+    }
+
+    fn widen(
+        &self,
+        definition: &culprit_model::catalog::IndexStat,
+        include: &[String],
+        access: EngineAccess,
+    ) -> Option<Fix> {
+        match self.policies.modify_existing_index(&self.snapshot.server, access.resolved(), definition, include) {
+            ExistingIndexAdvice::Applicable(fix) => Some(fix),
+            ExistingIndexAdvice::Refused(_) => None,
         }
     }
-    i.fix = ReportText::display_only(fix.join(" "));
-    i.verify = message!("view.plan_advice.lookup.verify").into();
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{PlanInsights, Severity, Snapshot, lookup_advice};
-    use culprit_model::EngineId;
+    use super::{PlanInput, PlanInsights, Snapshot};
     use culprit_model::plan::{NodeKind, PlanIndexHint};
+    use culprit_model::{EngineId, Severity};
 
     fn workload(engine: EngineId, hours: f64, mean: f64) -> Snapshot {
         let mut s: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.json")).unwrap();
@@ -816,6 +689,99 @@ mod tests {
         assert!(!c.verify.iter().any(|v| v.contains("becomes a seek") || v.contains("share of database time drops")));
     }
 
+    fn prepared_lookup(snapshot: &Snapshot) -> (super::Plan, culprit_plans::insights::PlanInsight) {
+        let mut plan = snapshot.queries()[0].plan.clone().unwrap();
+        let mut insight = read(snapshot).items.remove(0);
+        let mut seek = plan.root.clone();
+        seek.id = 401;
+        seek.kind = NodeKind::Seek;
+        seek.index = Some(snapshot.indexes[0].name.clone());
+        insight.rule = culprit_mssql_portable::plan::MssqlPlanRule::KeyLookups.id();
+        crate::analysis::plan_fixture::edit(&mut plan, |plan| {
+            plan.root.children.push(seek);
+            plan.root.id = 400;
+            plan.root.kind = NodeKind::Lookup;
+            plan.root.op = "Key Lookup".into();
+            plan.root.facts_mut().output_columns = Some(vec!["customer_id".into()]);
+        });
+        insight.nodes = vec![400, 401];
+        (plan, insight)
+    }
+
+    fn qualify_lookup(snapshot: &Snapshot, plan: &super::Plan, insight: &mut culprit_plans::insights::PlanInsight) {
+        let access = crate::analysis::test_engine_access(snapshot);
+        let view = crate::engines::PlanView::open(plan, access.resolved().plan_policy()).unwrap();
+        super::catalog_advice(
+            snapshot,
+            &snapshot.queries()[0],
+            PlanInput::from_view(view),
+            Some(access),
+            crate::engines::builtin_analysis_policies(),
+        )
+        .qualify(plan.portable(), insight)
+    }
+
+    fn lookup_sql(snapshot: &Snapshot, plan: &super::Plan, mut insight: culprit_plans::insights::PlanInsight) -> bool {
+        qualify_lookup(snapshot, plan, &mut insight);
+        insight.fix_sql.is_some()
+    }
+
+    #[test]
+    fn existing_index_changes_require_the_admitted_server_and_registered_owner() {
+        use culprit_check_kit::engine_policy::AnalysisPolicies;
+        use culprit_check_kit::index_remedy::ExistingIndexAdvice;
+
+        let snapshot = indexed_with_payload();
+        let owner = crate::analysis::test_engine_access(&snapshot).resolved();
+        let index = &snapshot.indexes[0].base;
+        let requested = ["customer_id".to_owned()];
+        let builtin = crate::engines::builtin_analysis_policies();
+        assert!(builtin.modify_existing_index(&snapshot.server, owner, index, &requested).into_fix().sql.is_some());
+        assert!(matches!(
+            AnalysisPolicies::default().modify_existing_index(&snapshot.server, owner, index, &requested),
+            ExistingIndexAdvice::Refused(_)
+        ));
+
+        let mut unrelated = snapshot.server.clone();
+        unrelated.engine = culprit_portable_roster::engine_ids::POSTGRES;
+        assert!(matches!(
+            builtin.modify_existing_index(&unrelated, owner, index, &requested),
+            ExistingIndexAdvice::Refused(_)
+        ));
+    }
+
+    #[test]
+    fn only_a_seek_on_the_same_typed_relation_can_authorize_covering_sql() {
+        let snapshot = indexed_with_payload();
+        let (original, insight) = prepared_lookup(&snapshot);
+        assert!(lookup_sql(&snapshot, &original, insight.clone()));
+        for target in ["archive.orders", "shop.other", "other_db.shop.orders", ""] {
+            let mut plan = original.clone();
+            crate::analysis::plan_fixture::edit(&mut plan, |plan| {
+                plan.root.children[0].names.relation = crate::analysis::plan_fixture::relation(target);
+            });
+            assert!(!lookup_sql(&snapshot, &plan, insight.clone()), "{target}");
+        }
+        let mut alias = original;
+        crate::analysis::plan_fixture::edit(&mut alias, |plan| {
+            plan.root.children[0].names.alias = Some(culprit_model::SqlIdent::new("other_reference").unwrap());
+        });
+        assert!(!lookup_sql(&snapshot, &alias, insight));
+    }
+
+    #[test]
+    fn ambiguous_lookup_index_definitions_never_authorize_covering_sql_in_either_order() {
+        let mut snapshot = indexed_with_payload();
+        let (plan, insight) = prepared_lookup(&snapshot);
+        assert!(lookup_sql(&snapshot, &plan, insight.clone()));
+        let mut conflicting = snapshot.indexes[0].clone();
+        conflicting.columns = vec!["another_key".into()];
+        snapshot.indexes.push(conflicting);
+        assert!(!lookup_sql(&snapshot, &plan, insight.clone()));
+        snapshot.indexes.reverse();
+        assert!(!lookup_sql(&snapshot, &plan, insight));
+    }
+
     #[test]
     fn lookup_projection_uses_typed_columns_never_the_display_list() {
         let original: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.json")).unwrap();
@@ -824,38 +790,11 @@ mod tests {
         index.columns = vec!["status".into()];
         index.include.clear();
         index.filter = None;
-        s.indexes.push(index.clone());
+        s.indexes.push(index);
         let mut dotted = s.columns.iter().find(|c| c.table == "orders" && c.name == "customer_id").unwrap().clone();
         dotted.name = "name.with.dot".into();
         s.columns.push(dotted);
-        let q = &s.queries()[0];
-        let mut plan = q.plan.clone().unwrap();
-        let mut insight = {
-            let snapshot: &crate::SnapshotDraft = &s;
-            let plan: &culprit_portable_roster::BuiltinPlan = &plan;
-            assert_eq!(snapshot.server.engine, plan.engine);
-            let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&plan.engine)).unwrap();
-            let owner = roster.require(&snapshot.server.engine).unwrap();
-            let view = crate::engines::PlanView::resolve(plan, &roster).unwrap();
-            crate::analysis::query_plan_insights_in(
-                snapshot,
-                q,
-                crate::analysis::plan_presentation::PlanInput::from_view(view),
-                Some(culprit_model::engine_access::EngineAccess::admitted(owner)),
-            )
-        }
-        .items[0]
-            .clone();
-        let mut seek = plan.root.clone();
-        seek.id = 401;
-        seek.index = Some(index.base.name);
-        crate::analysis::plan_fixture::edit(&mut plan, |plan| {
-            plan.root.children.push(seek);
-            plan.root.id = 400;
-            plan.root.kind = NodeKind::Lookup;
-            plan.root.op = "Key Lookup".into();
-        });
-        insight.nodes = vec![400, 401];
+        let (mut plan, insight) = prepared_lookup(&s);
         for (output, display, expected) in [
             (vec!["customer_id".into()], "stale_not_a_column", Some("[customer_id]")),
             (vec!["name.with.dot".into()], "stale_not_a_column", Some("[name.with.dot]")),
@@ -867,8 +806,7 @@ mod tests {
                 plan.root.props.insert("OutputList".into(), display.into());
             });
             let mut finding = insight.clone();
-            let access = crate::analysis::test_engine_access(&s);
-            lookup_advice(&s, q, &plan, &mut finding, Some(access), access.resolved().plan_policy());
+            qualify_lookup(&s, &plan, &mut finding);
             match expected {
                 Some(column) => {
                     assert!(
@@ -1104,34 +1042,7 @@ note: Estimated plan: misestimates, spills, unused memory grants and uneven thre
     fn lookup_advice_says_what_covering_costs_in_english() {
         let mut s = indexed_with_payload();
         s.indexes.last_mut().unwrap().name = "ix_orders_status".into();
-        let q = &s.queries()[0];
-        let mut plan = q.plan.clone().unwrap();
-        let mut insight = {
-            let snapshot: &crate::SnapshotDraft = &s;
-            let plan: &culprit_portable_roster::BuiltinPlan = &plan;
-            assert_eq!(snapshot.server.engine, plan.engine);
-            let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&plan.engine)).unwrap();
-            let owner = roster.require(&snapshot.server.engine).unwrap();
-            let view = crate::engines::PlanView::resolve(plan, &roster).unwrap();
-            crate::analysis::query_plan_insights_in(
-                snapshot,
-                q,
-                crate::analysis::plan_presentation::PlanInput::from_view(view),
-                Some(culprit_model::engine_access::EngineAccess::admitted(owner)),
-            )
-        }
-        .items[0]
-            .clone();
-        let mut seek = plan.root.clone();
-        seek.id = 401;
-        seek.index = Some("ix_orders_status".into());
-        crate::analysis::plan_fixture::edit(&mut plan, |plan| {
-            plan.root.children.push(seek);
-            plan.root.id = 400;
-            plan.root.kind = NodeKind::Lookup;
-            plan.root.op = "Key Lookup".into();
-        });
-        insight.nodes = vec![400, 401];
+        let (mut plan, insight) = prepared_lookup(&s);
         let mut out = Vec::new();
         for output in [
             vec!["customer_id"],
@@ -1143,8 +1054,7 @@ note: Estimated plan: misestimates, spills, unused memory grants and uneven thre
                 plan.root.facts_mut().output_columns = Some(output.iter().map(|c| c.to_string()).collect())
             });
             let mut finding = insight.clone();
-            let access = crate::analysis::test_engine_access(&s);
-            lookup_advice(&s, q, &plan, &mut finding, Some(access), access.resolved().plan_policy());
+            qualify_lookup(&s, &plan, &mut finding);
             out.push(format!("fix: {}\nverify: {}", finding.fix, finding.verify));
         }
         same(

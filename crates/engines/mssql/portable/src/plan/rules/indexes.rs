@@ -45,18 +45,15 @@ pub(super) fn key_lookups(cx: &Cx) -> Vec<Draft> {
         let cols = output_columns(n);
         let seek = cx
             .parent(n)
-            .and_then(|p| p.children.first())
-            .filter(|s| s.id != n.id && (s.names.index.is_some() || s.index.is_some()));
-        let index = seek.and_then(|s| {
-            s.names
-                .index
-                .as_ref()
-                .map(|idx| culprit_model::plan::format_plan_ident_for_grammar(idx.as_str(), grammar))
-                .or_else(|| s.index.clone())
-        });
+            .and_then(PlanNode::direct_index_lookup)
+            .filter(|(_, lookup)| lookup.id == n.id)
+            .map(|(access, _)| access);
+        let index = seek
+            .and_then(|access| access.names.index.as_ref())
+            .map(|name| culprit_model::plan::format_plan_ident_for_grammar(name.as_str(), grammar));
         let impact = cx.share(n) + cx.parent(n).filter(|p| p.kind == NodeKind::Join).map_or(0.0, |p| cx.share(p));
         let mut nodes = vec![n.id];
-        nodes.extend(seek.map(|s| s.id));
+        nodes.extend(seek.map(|access| access.id));
         // The share only where the plan states one (`stated_share`).
         let together = cx
             .states_share(&nodes)

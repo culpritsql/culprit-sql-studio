@@ -10,6 +10,8 @@ use culprit_model::{
     NativeIdentity, SharedResourceIdentity, SharedResourceKind, SourceContinuity, StateSourceCoverage,
 };
 use culprit_mssql::replication::samples::{AvailabilityMovement, AvailabilityReplicaSample};
+use culprit_mysql_knowledge::incidents::MysqlIncidentFamily;
+use culprit_postgres_knowledge::incident_history::PostgresIncidentFamily;
 use culprit_postgres_knowledge::replication::slot::SlotLoss;
 #[cfg(test)]
 use culprit_protocol::SourcePartition;
@@ -51,12 +53,12 @@ impl ReplicationIncident {
             return None;
         }
         match (family, &row.fact) {
-            (ProviderIncidentSource::PostgresSlots, ReplicationFact::Native(point)) => {
+            (ProviderIncidentSource::Postgres(PostgresIncidentFamily::Slots), ReplicationFact::Native(point)) => {
                 let bounds = ObservationBounds::new(&snapshot.observed_from, &snapshot.observed_until)?;
                 let loss = SlotLoss::from_record(&row.source, point, &bounds)?;
                 Some(Self::SlotLost { slot: loss.slot.to_owned(), reason: loss.reason.map(str::to_owned) })
             }
-            (ProviderIncidentSource::MysqlChannels, ReplicationFact::Native(point))
+            (ProviderIncidentSource::Mysql(MysqlIncidentFamily::Channels), ReplicationFact::Native(point))
                 if row.source == culprit_mysql_knowledge::replication_trends::CHANNEL_SOURCE =>
             {
                 let failure = culprit_mysql_knowledge::incidents::channel_failure(&point.measurements)?;
@@ -84,8 +86,8 @@ impl ReplicationIncident {
     }
     pub(super) fn source(&self) -> ProviderIncidentSource {
         match self {
-            Self::SlotLost { .. } => ProviderIncidentSource::PostgresSlots,
-            Self::ChannelStopped { .. } => ProviderIncidentSource::MysqlChannels,
+            Self::SlotLost { .. } => ProviderIncidentSource::Postgres(PostgresIncidentFamily::Slots),
+            Self::ChannelStopped { .. } => ProviderIncidentSource::Mysql(MysqlIncidentFamily::Channels),
             Self::MovementSuspended { .. } => ProviderIncidentSource::AvailabilityGroups,
         }
     }

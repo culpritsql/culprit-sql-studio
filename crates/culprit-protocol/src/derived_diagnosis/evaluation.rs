@@ -102,6 +102,6 @@ impl DerivedFindingEvaluations {
                     .len()
                     == assessment.checks.len()
                 && serde_json::to_vec(&(assessment.input, &assessment.scope)).is_ok_and(|key| scopes.insert(key))
-        }) && culprit_model::plan::json_size(self, MAX_DERIVED_EVALUATION_BYTES).is_ok()
+        }) && culprit_model::serialization::json_size(self, MAX_DERIVED_EVALUATION_BYTES).is_ok()
     }
 }

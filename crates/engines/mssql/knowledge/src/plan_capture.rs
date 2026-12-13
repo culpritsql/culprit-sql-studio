@@ -3,7 +3,6 @@ pub mod cache;
 mod evidence;
 pub mod layout;
 mod statement;
-pub mod statistics;
 pub use evidence::{DefinitionRead, OriginalStatementEvidence, PlanInputOrigin};
 pub use statement::{native_statement_from_prefix, statement_from_prefix};
 

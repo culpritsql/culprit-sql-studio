@@ -3,7 +3,7 @@ use crate::{CollectionStop, CollectionTarget, NativeReadContext, SourcePartition
 use culprit_model::{
     ActivityKey, ActivityScopeBasis, NativeIdentity, ObservationBounds, Result, SourceState, StateSourceCoverage,
     identity::{FocusedRequestBinding, FocusedRequestMembership},
-    plan::{DefinitionPayload, digest},
+    plan::DefinitionPayload,
     time::canonical_time,
 };
 
@@ -43,9 +43,7 @@ pub fn request_work_key(
     if !valid {
         return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
     }
-    serde_json::to_vec(&(actor, statement_identity, database, scope))
-        .map(|value| digest(&value))
-        .map_err(|_| culprit_model::locate_error!(CollectionStop::InvalidPage.error()))
+    crate::capture_digest(&(actor, statement_identity, database, scope))
 }
 
 pub fn redact_request_statement(statement: &mut DefinitionPayload, grammar: &culprit_model::GrammarProfile) {

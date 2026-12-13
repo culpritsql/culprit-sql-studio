@@ -62,7 +62,14 @@ fn bind(
             Remedy::Filtered { filter, remainder, sql }
         }
         None => {
-            let fix = catalog::fix(snapshot, candidate.shape(), snapshot.workload.as_ref(), &linked, engine);
+            let fix = catalog::fix(
+                snapshot,
+                candidate.shape(),
+                snapshot.workload.as_ref(),
+                &linked,
+                engine,
+                crate::engines::builtin_analysis_policies(),
+            );
             let rebuilt = fix.rebuilt_row.map(|row| selected_index(row, &snapshot.indexes[row]));
             Remedy::Catalog { fix, rebuilt }
         }

@@ -22,6 +22,7 @@ pub mod checkpoint_pressure;
 pub mod checks;
 pub mod commit_evidence;
 pub mod dead_rows;
+pub mod diagnostic_incident;
 pub mod diagnostic_signal;
 pub mod facts;
 pub mod json_columns;
@@ -150,6 +151,7 @@ pub mod connection_outcomes;
 pub mod incident_history;
 
 pub mod hot_updates;
+pub mod index_advice;
 pub mod jit_overhead;
 
 pub mod table_bloat;

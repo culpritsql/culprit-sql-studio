@@ -1,65 +1,13 @@
-//! Bind retained native findings and incidents to the portable archive reader.
-use crate::{
-    DerivedChange, DerivedFinding, DerivedIncident, DerivedQueryIdentity, WindowPublishedAnalysis,
-    WindowPublishedChange, WindowPublishedFinding,
-};
+//! Bind retained native findings and publisher output to the portable archive reader.
+use crate::{DerivedChange, DerivedFinding, WindowPublishedAnalysis, WindowPublishedChange, WindowPublishedFinding};
 use culprit_evidence::reader_contract::archive::{
-    AnalysisContext, ArchivedFinding, ArchivedIncident, PublishedAnswers, WindowArtifactChoice,
+    AnalysisContext, ArchivedFinding, PublishedAnswers, WindowArtifactChoice,
 };
-use culprit_model::{EngineId, Result, Severity, SharedResourceKind, TelemetryInterval, plan::DefinitionPayload};
-use culprit_protocol::WindowPublishedRules;
+use culprit_model::{EngineId, Result, Severity};
 use culprit_protocol::{
-    DiagnosticCaptureRef, DiagnosticEvidenceRef, IncidentDatabaseSelector, PublishedResourceWindow, WindowNativeClock,
+    DiagnosticCaptureRef, DiagnosticEvidenceRef, PublishedResourceWindow, WindowNativeClock, WindowPublishedRules,
     WindowRowPlacement, derived_diagnosis::DerivedDiagnosisDescription,
-    reports::incident_history_report::IncidentHistoryEntry,
 };
-
-impl ArchivedIncident for DerivedIncident {
-    fn analysis_id(&self) -> &str {
-        &self.analysis_id
-    }
-    fn database(&self) -> Option<&IncidentDatabaseSelector> {
-        self.database.as_ref()
-    }
-    fn refresh_language(&mut self) -> Result<()> {
-        DerivedIncident::refresh_language(self)
-    }
-    fn entry(&self) -> &IncidentHistoryEntry {
-        &self.entry
-    }
-    fn original_interval(&self) -> Option<&TelemetryInterval> {
-        self.original_interval.as_ref()
-    }
-    fn revision_reference(&self) -> &DiagnosticEvidenceRef {
-        &self.revision_reference
-    }
-
-    fn fits_description(&self, description: &DerivedDiagnosisDescription) -> bool {
-        DerivedIncident::fits_description(self, description)
-    }
-    fn shared_member(&self) -> Option<(SharedResourceKind, &str)> {
-        self.culprit_queries.iter().chain(&self.affected_queries).chain(&self.candidate_queries).find_map(|query| {
-            match &query.identity {
-                Some(DerivedQueryIdentity::SharedActivity { member_id, member_kind, .. }) => {
-                    Some((*member_kind, member_id.as_str()))
-                }
-                _ => None,
-            }
-        })
-    }
-
-    fn artifacts<'a>(&'a self, choices: &mut Vec<WindowArtifactChoice<'a>>) {
-        for query in self.affected_queries.iter().chain(&self.culprit_queries).chain(&self.candidate_queries) {
-            if !query.evidence.is_empty() {
-                choices.push(WindowArtifactChoice {
-                    title: &self.entry.title,
-                    references: query.evidence.iter().collect(),
-                    sql_sha256: payload_sha(&query.sql),
-                });
-            }
-        }
-    }
-}
 
 impl ArchivedFinding for DerivedFinding {
     fn references(&self) -> impl Iterator<Item = &DiagnosticEvidenceRef> {
@@ -138,11 +86,11 @@ impl PublishedAnswers for WindowPublishedAnalysis {
         for row in &self.findings {
             let finding = &row.finding;
             if let Some(query) = &finding.query {
-                choices.push(WindowArtifactChoice {
-                    title: &finding.finding.title,
-                    references: vec![&query.reference],
-                    sql_sha256: payload_sha(&query.sql),
-                });
+                choices.push(WindowArtifactChoice::query(
+                    &finding.finding.title,
+                    std::slice::from_ref(&query.reference),
+                    &query.sql,
+                ));
             } else if !finding.inputs.is_empty() {
                 choices.push(WindowArtifactChoice {
                     title: &finding.finding.title,
@@ -160,12 +108,5 @@ impl PublishedAnswers for WindowPublishedAnalysis {
                 });
             }
         }
-    }
-}
-
-fn payload_sha(payload: &DefinitionPayload) -> Option<&str> {
-    match payload {
-        DefinitionPayload::Available { sha256, .. } => Some(sha256),
-        _ => None,
     }
 }

@@ -99,12 +99,12 @@ impl From<SqliteFact> for EngineFact {
     }
 }
 
-fn native_failure_rows<T: Clone>(
-    observations: &[crate::Observation],
+pub(crate) fn native_failure_rows<'a, T: Clone + 'a>(
+    observations: impl IntoIterator<Item = &'a crate::Observation>,
     point: impl Fn(&EngineFact) -> Option<&T>,
 ) -> culprit_model::error::Result<Vec<T>> {
     observations
-        .iter()
+        .into_iter()
         .map(|observation| {
             observation.body.engine_fact().and_then(&point).cloned().ok_or_else(|| CollectionStop::InvalidPage.error())
         })
@@ -312,13 +312,13 @@ impl EngineFact {
         }
     }
 
-    pub fn native_failures_from_observations(
+    pub fn native_failures_from_observations<'a>(
         engine: culprit_model::EngineId,
         source: String,
         observed_from: String,
         observed_until: String,
         resource: Option<culprit_model::identity::SharedResourceIdentity>,
-        observations: &[crate::Observation],
+        observations: impl IntoIterator<Item = &'a crate::Observation>,
     ) -> culprit_model::error::Result<Self> {
         use culprit_mssql::native_failures::extended_events::MssqlExtendedEventsSnapshot;
         use culprit_mysql_knowledge::native_failures::error_log::MysqlErrorLogSnapshot;
@@ -370,21 +370,11 @@ impl EngineFact {
     }
 
     pub fn is_valid_native_failures_read(&self) -> bool {
-        match self {
-            Self::Mssql(fact) => fact.is_valid_native_failures_read(),
-            Self::Postgres(fact) => fact.is_valid_native_failures_read(),
-            Self::Mysql(fact) => fact.is_valid_native_failures_read(),
-            Self::Yugabyte(_) | Self::Clickhouse(_) | Self::Sqlite(_) => false,
-        }
+        self.native_failure_buffer().is_some_and(|buffer| buffer.is_valid())
     }
 
     pub fn native_failures_count(&self) -> Option<usize> {
-        match self {
-            Self::Mssql(fact) => fact.native_failures_count(),
-            Self::Postgres(fact) => fact.native_failures_count(),
-            Self::Mysql(fact) => fact.native_failures_count(),
-            Self::Yugabyte(_) | Self::Clickhouse(_) | Self::Sqlite(_) => None,
-        }
+        self.native_failure_buffer().map(|buffer| buffer.source().count)
     }
 
     pub fn is_operational_health(&self) -> bool {
@@ -408,12 +398,7 @@ impl EngineFact {
     }
 
     pub fn is_native_failures_fact(&self) -> bool {
-        match self {
-            Self::Mssql(fact) => fact.is_native_failures_fact(),
-            Self::Postgres(fact) => fact.is_native_failures_fact(),
-            Self::Mysql(fact) => fact.is_native_failures_fact(),
-            Self::Yugabyte(_) | Self::Clickhouse(_) | Self::Sqlite(_) => false,
-        }
+        self.native_failure_buffer().is_some()
     }
 
     pub fn maintenance_progress(&self) -> Option<&crate::telemetry::MaintenanceProgressSnapshot> {
@@ -1098,14 +1083,14 @@ impl EngineFact {
         }
     }
 
-    pub(crate) fn native_failure_descriptor(
+    pub(crate) fn native_failure_buffer(
         &self,
-    ) -> Option<crate::analysis::views::native_failures::NativeFailureDescriptor<'_>> {
+    ) -> Option<&dyn culprit_check_kit::sections::failures::NativeFailureBuffer> {
         match self {
-            Self::Mysql(fact) => fact.native_failure_descriptor(),
-            Self::Postgres(fact) => fact.native_failure_descriptor(),
-            Self::Mssql(fact) => fact.native_failure_descriptor(),
-            _ => None,
+            Self::Mysql(fact) => fact.native_failure_buffer(),
+            Self::Postgres(fact) => fact.native_failure_buffer(),
+            Self::Mssql(fact) => fact.native_failure_buffer(),
+            Self::Yugabyte(_) | Self::Clickhouse(_) | Self::Sqlite(_) => None,
         }
     }
 

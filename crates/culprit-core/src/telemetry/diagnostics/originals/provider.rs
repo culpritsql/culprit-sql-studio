@@ -1,144 +1,57 @@
 //! Positive provider verdicts from a sealed source. Classification never opens a connection.
-use crate::telemetry::valid_key;
-use culprit_mssql::agent_jobs::MssqlAgentHistory;
-use culprit_mysql_knowledge::{galera::MARIADB_GALERA_SOURCE, group_replication::MYSQL_GROUP_MEMBERS_SOURCE};
-use culprit_protocol::replication_pressure::ReplicationMeasurement;
-pub(super) mod postgres;
-mod recovery;
-mod replication;
-mod sequences;
 use super::{
     CollectionDescription, CounterIncidentInterval, Deserialize, NativeRecordIdentity, ObservationBounds,
     ReplicationPressureTrigger, Serialize, TS, TelemetryRecord,
 };
 use crate::telemetry::StorageWaitObservation;
-use crate::telemetry::diagnostics::positive;
-use crate::telemetry::replication_trends::ReplicationMemberReceipt;
 use culprit_model::MeasurementScope;
-use culprit_model::valid_digest;
-use culprit_mysql_knowledge::{
-    admission_history::MysqlConnectionRefusalInterval,
-    digest_history::{MYSQL_DIGEST_SOURCE, MysqlDigestRegression},
-    innodb_purge::InnodbPurgeBacklog,
-    innodb_waits::InnodbWaitInterval,
-    operations::INNODB_METRICS,
+use culprit_mssql::diagnostic_incident::MssqlDiagnosticIncident;
+use culprit_mysql_knowledge::diagnostic_incident::MysqlDiagnosticIncident;
+use culprit_mysql_knowledge::incidents::MysqlIncidentFamily;
+use culprit_postgres_knowledge::diagnostic_incident::PostgresDiagnosticIncident;
+use culprit_postgres_knowledge::incident_history::PostgresIncidentFamily;
+use culprit_postgres_knowledge::incident_history::counter_events::{
+    FailurePopulation, qualified_sequence, recorded_failure,
 };
-use culprit_mysql_knowledge::{member_history::ReplicationMemberInterval, thread_pool::MARIADB_THREAD_POOL_GROUPS};
-use culprit_postgres_knowledge::retention::cleanup::PostgresCleanupPin;
-use culprit_postgres_knowledge::{
-    incident_history::counter_events::{CounterFailure, FailurePopulation, qualified_sequence, recorded_failure},
-    timescale::jobs::evidence::SchedulerIncident,
-};
-use culprit_postgres_knowledge::{
-    replication_errors::PostgresErrorInterval,
-    timescale::jobs::evidence::{
-        TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE, TIMESCALE_JOB_RUNS_SOURCE, TimescaleRelationLabel,
-    },
-};
-use culprit_protocol::canonical_time;
-use culprit_yugabyte_knowledge::evidence::incidents::node_at_hard_limit;
+use culprit_protocol::replication_pressure::ReplicationMeasurement;
+use culprit_yugabyte_knowledge::diagnostic_incident::YugabyteDiagnosticIncident;
 use culprit_yugabyte_knowledge::{
     evidence::{YB_SERVERS_METRICS_SOURCE, YB_TERMINATED_QUERIES_SOURCE},
-    storage_wait::{YSQL_ASH_SOURCE, YsqlStorageRequest, YsqlStorageWaitEvidence},
+    storage_wait::{YSQL_ASH_SOURCE, YsqlStorageWaitEvidence},
 };
-use culprit_yugabyte_portable::reports::TerminationReason;
-pub use replication::{ReplicationIncident, mysql_purged_gtids_from_observation};
+
+pub(super) mod postgres;
+mod presentation;
+mod recovery;
+mod replication;
+mod sequences;
+mod source;
 mod verdict;
+
+pub use presentation::OriginalIncidentDetail;
+pub use replication::{ReplicationIncident, mysql_purged_gtids_from_observation};
+pub use source::ProviderIncidentSource;
 pub use verdict::OriginalObservationVerdict;
 
-mod source;
-pub use source::ProviderIncidentSource;
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 #[ts(export)]
-#[derive(culprit_model::EngineOwners)]
 #[engine_owners(owner = Self::admission_owner)]
 pub enum ProviderIncident {
-    MysqlDigestRegression {
-        regression: Box<MysqlDigestRegression>,
-    },
-    PostgresCleanupHorizon {
-        pin: Box<PostgresCleanupPin>,
-    },
-    ConnectionRefusals {
-        interval: Box<MysqlConnectionRefusalInterval>,
-    },
-    InnodbPurgeBacklog {
-        crossing: Box<InnodbPurgeBacklog>,
-    },
-    InnodbWaits {
-        interval: Box<InnodbWaitInterval>,
-    },
-    PostgresReplicationErrors {
-        interval: Box<PostgresErrorInterval>,
-    },
-    ReplicationMemberChange {
-        interval: Box<ReplicationMemberInterval>,
-    },
     ReplicationPressure {
         trigger: Box<ReplicationPressureTrigger>,
-    },
-    SequenceBoundary {
-        sequence: String,
-        /// Older boundary records carry zero remaining steps in their discriminator alone.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        #[ts(optional)]
-        remaining_steps: Option<std::num::NonZeroU16>,
-    },
-    AutoIncrementBoundary {
-        column: String,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        #[ts(optional)]
-        remaining_steps: Option<std::num::NonZeroU16>,
-    },
-    ChecksumFailure {
-        at: String,
-    },
-    ArchiveFailure {
-        at: String,
-        wal: String,
     },
     Replication {
         problem: ReplicationIncident,
     },
-    YsqlStorageWait {
-        request: Box<YsqlStorageRequest>,
-    },
-    TserverMemoryLimit {
-        node: String,
-    },
-    YsqlTermination {
-        node: String,
-        reason: TerminationReason,
-        ended_at: String,
-    },
-    TimescaleMaterializationLate {
-        view: TimescaleRelationLabel,
-        max_lag_minutes: u32,
-    },
-    TimescaleJobFailed {
-        job: String,
-        started_at: String,
-        finished_at: String,
-        sql_state: Option<String>,
-        extension: String,
-        native_run_id: Option<String>,
-    },
-    AgentJobFailed {
-        job: String,
-        run: String,
-    },
-    ThreadPoolGroupStalled {
-        group: u32,
-    },
-    GaleraNonPrimary,
-    GaleraDisconnected,
-    GroupMemberUnreachable {
-        member: String,
-    },
-    GroupMemberError {
-        member: String,
-    },
+    #[serde(untagged)]
+    Postgres(PostgresDiagnosticIncident),
+    #[serde(untagged)]
+    Mysql(MysqlDiagnosticIncident),
+    #[serde(untagged)]
+    Yugabyte(YugabyteDiagnosticIncident),
+    #[serde(untagged)]
+    Mssql(MssqlDiagnosticIncident),
 }
 
 impl ProviderIncident {
@@ -152,12 +65,31 @@ impl ProviderIncident {
 
     pub(super) fn counter_interval(&self) -> Option<CounterIncidentInterval<'_>> {
         match self {
-            Self::ReplicationMemberChange { interval } => Some(CounterIncidentInterval::ReplicationMember(interval)),
-            Self::PostgresReplicationErrors { interval } => Some(CounterIncidentInterval::Postgres(interval)),
-            Self::InnodbWaits { interval } => Some(CounterIncidentInterval::Innodb(interval)),
-            Self::InnodbPurgeBacklog { crossing } => Some(CounterIncidentInterval::PurgeBacklog(crossing)),
-            Self::MysqlDigestRegression { regression } => Some(CounterIncidentInterval::MysqlDigest(regression)),
-            Self::ConnectionRefusals { interval } => Some(CounterIncidentInterval::ConnectionRefusals(interval)),
+            Self::Mysql(MysqlDiagnosticIncident::ReplicationMemberChange { interval }) => {
+                Some(CounterIncidentInterval::ReplicationMember(interval))
+            }
+            Self::Postgres(PostgresDiagnosticIncident::PostgresReplicationErrors { interval }) => {
+                Some(CounterIncidentInterval::Postgres(interval))
+            }
+            Self::Mysql(MysqlDiagnosticIncident::InnodbWaits { interval }) => {
+                Some(CounterIncidentInterval::Innodb(interval))
+            }
+            Self::Mysql(MysqlDiagnosticIncident::InnodbPurgeBacklog { crossing }) => {
+                Some(CounterIncidentInterval::PurgeBacklog(crossing))
+            }
+            Self::Mysql(MysqlDiagnosticIncident::MysqlDigestRegression { regression }) => {
+                Some(CounterIncidentInterval::MysqlDigest(regression))
+            }
+            Self::Mysql(MysqlDiagnosticIncident::ConnectionRefusals { interval }) => {
+                Some(CounterIncidentInterval::ConnectionRefusals(interval))
+            }
+            _ => None,
+        }
+    }
+
+    pub(super) fn group_namespace(&self) -> Option<&'static str> {
+        match self {
+            Self::Postgres(incident) => incident.group_namespace(),
             _ => None,
         }
     }
@@ -172,7 +104,7 @@ impl ProviderIncident {
             return interval.matches_after(source, row);
         }
         match self {
-            Self::PostgresCleanupHorizon { pin } => source
+            Self::Postgres(PostgresDiagnosticIncident::PostgresCleanupHorizon { pin }) => source
                 .cleanup_capture()
                 .zip(row.cleanup_row())
                 .is_some_and(|(capture, input)| capture.matches_pin(input, pin)),
@@ -180,110 +112,40 @@ impl ProviderIncident {
             _ => Self::from_record(self.source(), source, row).as_ref() == Some(self),
         }
     }
+
     pub(super) fn source(&self) -> ProviderIncidentSource {
         match self {
-            Self::MysqlDigestRegression { .. } => ProviderIncidentSource::MysqlDigests,
-            Self::ThreadPoolGroupStalled { .. } => ProviderIncidentSource::MariaThreadPool,
-            Self::PostgresCleanupHorizon { .. } => ProviderIncidentSource::PostgresCleanup,
-            Self::InnodbWaits { .. } | Self::ConnectionRefusals { .. } | Self::InnodbPurgeBacklog { .. } => {
-                ProviderIncidentSource::MysqlOperational
-            }
-            Self::SequenceBoundary { .. } => ProviderIncidentSource::PostgresSequences,
-            Self::AutoIncrementBoundary { .. } => ProviderIncidentSource::MysqlAllocators,
-            Self::ChecksumFailure { .. } | Self::PostgresReplicationErrors { .. } => {
-                ProviderIncidentSource::PostgresDatabase
-            }
-            Self::ArchiveFailure { .. } => ProviderIncidentSource::PostgresArchiver,
+            Self::Postgres(incident) => ProviderIncidentSource::Postgres(incident.family()),
+            Self::Mysql(incident) => ProviderIncidentSource::Mysql(incident.family()),
+            Self::Mssql(_) => ProviderIncidentSource::AgentJobs,
+            Self::Yugabyte(_) => ProviderIncidentSource::YsqlOperational,
             Self::Replication { problem } => problem.source(),
-            Self::ReplicationMemberChange { interval } => interval.source(),
             Self::ReplicationPressure { trigger } => trigger.gauge.incident_source(),
-            Self::YsqlStorageWait { .. } | Self::TserverMemoryLimit { .. } | Self::YsqlTermination { .. } => {
-                ProviderIncidentSource::YsqlOperational
-            }
-            Self::GaleraNonPrimary | Self::GaleraDisconnected => ProviderIncidentSource::GaleraComponent,
-            Self::TimescaleMaterializationLate { .. } | Self::TimescaleJobFailed { .. } => {
-                ProviderIncidentSource::TimescaleJobs
-            }
-            Self::AgentJobFailed { .. } => ProviderIncidentSource::AgentJobs,
-            Self::GroupMemberError { .. } | Self::GroupMemberUnreachable { .. } => {
-                ProviderIncidentSource::GroupMembership
-            }
         }
     }
+
     pub(super) fn valid(&self) -> bool {
         match self {
-            Self::MysqlDigestRegression { regression } => regression.is_valid(),
-            Self::SequenceBoundary { sequence: name, remaining_steps }
-            | Self::AutoIncrementBoundary { column: name, remaining_steps } => {
-                valid_key(name)
-                    && remaining_steps.is_none_or(|steps| {
-                        steps.get() <= culprit_model::resources::LowSequenceHeadroom::FEW_STEPS_LIMIT
-                    })
-            }
-            Self::ChecksumFailure { at } => canonical_time(at).is_ok(),
-            Self::PostgresCleanupHorizon { pin } => pin.is_valid(),
-            Self::InnodbWaits { interval } => interval.increase().is_some(),
-            Self::InnodbPurgeBacklog { crossing } => crossing.exceeded_limit(),
-            Self::ConnectionRefusals { interval } => interval.increase().is_some(),
-            Self::PostgresReplicationErrors { interval } => interval.increase().is_some(),
-            Self::ArchiveFailure { at, wal } => canonical_time(at).is_ok() && valid_key(wal),
             Self::Replication { problem } => problem.valid(),
-            Self::ReplicationMemberChange { interval } => interval.is_valid(),
             Self::ReplicationPressure { trigger } => trigger.is_valid(),
-            Self::YsqlTermination { node, reason, ended_at } => {
-                *reason != TerminationReason::Other
-                    && culprit_yugabyte_knowledge::statements::node_member(node).is_some()
-                    && canonical_time(ended_at).is_ok()
-            }
-            Self::YsqlStorageWait { request } => request.is_valid(),
-            Self::TserverMemoryLimit { node } => culprit_yugabyte_knowledge::statements::node_member(node).is_some(),
-            Self::ThreadPoolGroupStalled { .. } | Self::GaleraNonPrimary | Self::GaleraDisconnected => true,
-            Self::TimescaleMaterializationLate { view, max_lag_minutes } => view.is_valid() && *max_lag_minutes > 0,
-            Self::TimescaleJobFailed { job, started_at, finished_at, sql_state, extension, native_run_id } => {
-                positive(job).is_some()
-                    && ObservationBounds::new(started_at, finished_at).is_some()
-                    && native_run_id.as_deref().is_none_or(|id| id.parse::<u64>().is_ok_and(|n| n.to_string() == id))
-                    && valid_digest(extension)
-                    && sql_state
-                        .as_deref()
-                        .is_none_or(|s| s.len() == 5 && s.bytes().all(|b| b.is_ascii_uppercase() || b.is_ascii_digit()))
-            }
-            Self::AgentJobFailed { job, run } => MssqlAgentHistory::valid_run(job, run),
-            Self::GroupMemberError { member } | Self::GroupMemberUnreachable { member } => valid_key(member),
+            Self::Postgres(incident) => incident.is_valid(),
+            Self::Mysql(incident) => incident.is_valid(),
+            Self::Yugabyte(incident) => incident.is_valid(),
+            Self::Mssql(incident) => incident.is_valid(),
         }
     }
+
     pub(super) fn accepts_identity(&self, identity: &NativeRecordIdentity) -> bool {
-        if let Self::ReplicationPressure { trigger } = self {
-            return trigger.gauge.accepts_identity(identity);
+        match self {
+            Self::Replication { problem } => problem.accepts_identity(identity),
+            Self::ReplicationPressure { trigger } => trigger.gauge.accepts_identity(identity),
+            Self::Postgres(incident) => incident.accepts_identity(identity),
+            Self::Mysql(incident) => incident.accepts_identity(identity),
+            Self::Yugabyte(incident) => incident.accepts_identity(identity),
+            Self::Mssql(incident) => incident.accepts_identity(identity),
         }
-        if let Self::Replication { problem } = self {
-            return problem.accepts_identity(identity);
-        }
-        let NativeRecordIdentity::Operational { source, .. } = identity else { return false };
-        source
-            == match self {
-                Self::MysqlDigestRegression { .. } => MYSQL_DIGEST_SOURCE,
-                Self::SequenceBoundary { .. } => culprit_postgres_knowledge::catalog_scan::SEQUENCES_SOURCE,
-                Self::AutoIncrementBoundary { .. } => culprit_mysql_knowledge::incidents::ALLOCATOR_SOURCE,
-                Self::ThreadPoolGroupStalled { .. } => MARIADB_THREAD_POOL_GROUPS,
-                Self::ChecksumFailure { .. } => culprit_postgres_knowledge::operational::SESSIONS_SOURCE,
-                Self::PostgresCleanupHorizon { pin } => pin.native_source(),
-                Self::InnodbWaits { .. } | Self::InnodbPurgeBacklog { .. } => INNODB_METRICS,
-                Self::ReplicationMemberChange { interval } => interval.native_source(),
-                Self::ConnectionRefusals { .. } => culprit_mysql_knowledge::operations::GLOBAL_STATUS,
-                Self::PostgresReplicationErrors { interval } => interval.error.native_source(),
-                Self::ArchiveFailure { .. } => culprit_postgres_knowledge::operational::ARCHIVER_SOURCE,
-                Self::Replication { .. } | Self::ReplicationPressure { .. } => return false,
-                Self::YsqlStorageWait { .. } => YSQL_ASH_SOURCE,
-                Self::YsqlTermination { .. } => YB_TERMINATED_QUERIES_SOURCE,
-                Self::TserverMemoryLimit { .. } => YB_SERVERS_METRICS_SOURCE,
-                Self::GaleraNonPrimary | Self::GaleraDisconnected => MARIADB_GALERA_SOURCE,
-                Self::TimescaleMaterializationLate { .. } => TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE,
-                Self::TimescaleJobFailed { .. } => TIMESCALE_JOB_RUNS_SOURCE,
-                Self::AgentJobFailed { run, .. } => return MssqlAgentHistory::matches_run(run, identity),
-                Self::GroupMemberError { .. } | Self::GroupMemberUnreachable { .. } => MYSQL_GROUP_MEMBERS_SOURCE,
-            }
     }
+
     pub(super) fn from_record(
         family: ProviderIncidentSource,
         header: &CollectionDescription,
@@ -299,120 +161,97 @@ impl ProviderIncident {
             return None;
         }
         let incident = match (family, &row.body) {
-            (ProviderIncidentSource::MariaThreadPool, crate::ObservationBody::CounterSet(_)) => {
+            (ProviderIncidentSource::Mysql(MysqlIncidentFamily::ThreadPool), crate::ObservationBody::CounterSet(_)) => {
                 let point = row.recorded_thread_group(snapshot)?;
-                if !point.stalled_with_waiters() {
-                    return None;
-                }
-                Self::ThreadPoolGroupStalled { group: point.group }
+                Self::Mysql(MysqlDiagnosticIncident::from_thread_group(&point)?)
             }
-            (ProviderIncidentSource::TimescaleJobs, _) => match header.timescale_original()?.incident(row)? {
-                SchedulerIncident::MaterializationLate { point, max_lag_minutes } => {
-                    Self::TimescaleMaterializationLate { view: point.view.clone(), max_lag_minutes }
-                }
-                SchedulerIncident::JobFailed { run, extension, finished_at } => Self::TimescaleJobFailed {
-                    job: run.job_id.clone(),
-                    started_at: run.started_at.clone(),
-                    finished_at: finished_at.into(),
-                    sql_state: run.sql_state.clone(),
-                    extension,
-                    native_run_id: run.native_run_id.clone(),
-                },
-            },
-            (ProviderIncidentSource::PostgresSequences, crate::ObservationBody::CatalogCounters(point)) => {
-                let sequence = qualified_sequence(&row.source, point)?;
-                let steps = sequences::capacity_steps(row, point, &sequence)?;
-                Self::SequenceBoundary { sequence: sequence.name, remaining_steps: std::num::NonZeroU16::new(steps) }
+            (ProviderIncidentSource::Postgres(PostgresIncidentFamily::TimescaleJobs), _) => {
+                let original = header.timescale_original()?.incident(row)?;
+                Self::Postgres(PostgresDiagnosticIncident::from_scheduler(original)?)
             }
             (
-                ProviderIncidentSource::PostgresDatabase | ProviderIncidentSource::PostgresArchiver,
+                ProviderIncidentSource::Postgres(PostgresIncidentFamily::Sequences),
+                crate::ObservationBody::CatalogCounters(point),
+            ) => {
+                let sequence = qualified_sequence(&row.source, point)?;
+                let steps = sequences::capacity_steps(row, point, &sequence)?;
+                Self::Postgres(PostgresDiagnosticIncident::SequenceBoundary {
+                    sequence: sequence.name,
+                    remaining_steps: std::num::NonZeroU16::new(steps),
+                })
+            }
+            (
+                ProviderIncidentSource::Postgres(PostgresIncidentFamily::Database)
+                | ProviderIncidentSource::Postgres(PostgresIncidentFamily::Archiver),
                 crate::ObservationBody::CounterSet(point),
             ) => {
                 if point.key().ok()? != row.key {
                     return None;
                 }
                 let population = match family {
-                    ProviderIncidentSource::PostgresDatabase => {
+                    ProviderIncidentSource::Postgres(PostgresIncidentFamily::Database) => {
                         FailurePopulation::Database(&header.target.database()?.database)
                     }
                     _ => FailurePopulation::Archiver,
                 };
                 let failure = recorded_failure(population, &row.source, point, &snapshot.observed_until)?;
-                match failure {
-                    CounterFailure::Checksum { at } => Self::ChecksumFailure { at },
-                    CounterFailure::Archive { at, wal } => Self::ArchiveFailure { at, wal },
-                }
+                Self::Postgres(PostgresDiagnosticIncident::from_failure(failure)?)
             }
-            (ProviderIncidentSource::YsqlOperational, _) if row.source == YSQL_ASH_SOURCE => Self::YsqlStorageWait {
-                request: Box::new(YsqlStorageWaitEvidence::from_original(header, row)?.request),
-            },
+            (ProviderIncidentSource::YsqlOperational, _) if row.source == YSQL_ASH_SOURCE => {
+                let request = Box::new(YsqlStorageWaitEvidence::from_original(header, row)?.request);
+                Self::Yugabyte(YugabyteDiagnosticIncident::YsqlStorageWait { request })
+            }
             (ProviderIncidentSource::YsqlOperational, crate::ObservationBody::CounterSet(point))
                 if row.source == YB_SERVERS_METRICS_SOURCE && point.key().ok()? == row.key =>
             {
-                let node = node_at_hard_limit(point, &snapshot.observed_from, &snapshot.observed_until)?;
-                Self::TserverMemoryLimit { node: node.into() }
+                Self::Yugabyte(YugabyteDiagnosticIncident::from_memory(
+                    point,
+                    &snapshot.observed_from,
+                    &snapshot.observed_until,
+                )?)
             }
             (ProviderIncidentSource::YsqlOperational, body) if row.source == YB_TERMINATED_QUERIES_SOURCE => {
                 let point = body.terminated_query()?;
-                if point.key().ok()? != row.key
-                    || !point.confirms_local_termination(
-                        &header.target,
-                        &header.partition,
-                        &header.source,
-                        &snapshot.observed_until,
-                    )
-                {
+                if point.key().ok()? != row.key {
                     return None;
                 }
-                Self::YsqlTermination {
-                    node: point.node.clone(),
-                    reason: point.reason,
-                    ended_at: point.ended_at.clone(),
-                }
+                Self::Yugabyte(YugabyteDiagnosticIncident::from_termination(
+                    point,
+                    &header.target,
+                    &header.partition,
+                    &header.source,
+                    &snapshot.observed_until,
+                )?)
             }
             (ProviderIncidentSource::AgentJobs, _) => {
                 let run = header.agent_original()?.failed_run(row)?;
-                Self::AgentJobFailed { job: run.job.into(), run: run.run.into() }
+                Self::Mssql(MssqlDiagnosticIncident::from_run(run))
             }
-            (ProviderIncidentSource::MysqlAllocators, crate::ObservationBody::CatalogCounters(point)) => {
+            (
+                ProviderIncidentSource::Mysql(MysqlIncidentFamily::Allocators),
+                crate::ObservationBody::CatalogCounters(point),
+            ) => {
                 let sequence = culprit_mysql_knowledge::incidents::recorded_allocator(
                     &header.target.database()?.database,
                     &row.source,
                     point,
                 )?;
                 let steps = sequences::capacity_steps(row, point, &sequence)?;
-                Self::AutoIncrementBoundary { column: sequence.name, remaining_steps: std::num::NonZeroU16::new(steps) }
+                Self::Mysql(MysqlDiagnosticIncident::AutoIncrementBoundary {
+                    column: sequence.name,
+                    remaining_steps: std::num::NonZeroU16::new(steps),
+                })
             }
-            (ProviderIncidentSource::GaleraComponent | ProviderIncidentSource::GroupMembership, _) => {
-                use culprit_mysql_knowledge::{
-                    incidents::{GaleraFailure, GroupMemberFailure},
-                    replication_trends::ReplicationMemberFailure,
-                };
-                match (family, header.replication_original()?.recorded_member(row)?.failure()?) {
-                    (
-                        ProviderIncidentSource::GaleraComponent,
-                        ReplicationMemberFailure::Galera(GaleraFailure::NonPrimary),
-                    ) => Self::GaleraNonPrimary,
-                    (
-                        ProviderIncidentSource::GaleraComponent,
-                        ReplicationMemberFailure::Galera(GaleraFailure::Disconnected),
-                    ) => Self::GaleraDisconnected,
-                    (
-                        ProviderIncidentSource::GroupMembership,
-                        ReplicationMemberFailure::Group { member, failure: GroupMemberFailure::Error },
-                    ) => Self::GroupMemberError { member: member.into() },
-                    (
-                        ProviderIncidentSource::GroupMembership,
-                        ReplicationMemberFailure::Group { member, failure: GroupMemberFailure::Unreachable },
-                    ) => Self::GroupMemberUnreachable { member: member.into() },
-                    _ => return None,
-                }
+            (
+                ProviderIncidentSource::Mysql(MysqlIncidentFamily::Galera)
+                | ProviderIncidentSource::Mysql(MysqlIncidentFamily::Group),
+                _,
+            ) => {
+                let failure = header.replication_original()?.recorded_member(row)?.failure()?;
+                Self::Mysql(MysqlDiagnosticIncident::from_failure(failure))
             }
             _ => return None,
         };
-        incident.valid().then_some(incident)
+        (incident.source() == family && incident.valid()).then_some(incident)
     }
 }
-
-mod presentation;
-pub use presentation::OriginalIncidentDetail;

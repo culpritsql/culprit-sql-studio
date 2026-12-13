@@ -1,7 +1,7 @@
 //! SQLite: a file the application opens itself, which Culprit opens read-only. No server to hold sessions, waits or
 //! deadlocks; EXPLAIN QUERY PLAN has the access path only; a query log is one period, with none to compare.
 
-use super::{ExistingIndexAdvice, ExistingIndexChange, NativeEngineSpec, OperationalDashboard};
+use super::{NativeEngineSpec, OperationalDashboard};
 
 use crate::analysis::DeclaredScanCheck;
 use crate::facts::sqlite::selected;
@@ -65,6 +65,8 @@ static PLAN_ANALYSIS_POLICY: culprit_check_kit::engine_policy::PlanAnalysisPolic
 pub(crate) static ANALYSIS_POLICY: culprit_check_kit::engine_policy::EngineAnalysisPolicy =
     culprit_check_kit::engine_policy::EngineAnalysisPolicy {
         id: &portable::ID,
+        assess_statistics: |_| Default::default(),
+        modify_existing_index: culprit_sqlite_knowledge::guidance::modify_existing_index,
         plan: &PLAN_ANALYSIS_POLICY,
         brief_rules: &portable::BRIEF_RULES,
         non_config_settings: &[],
@@ -127,18 +129,6 @@ impl NativeEngineSpec for Sqlite {
 
     fn waits(&self) -> &'static culprit_check_kit::wait_policy::WaitPolicy {
         &culprit_sqlite_knowledge::wait_policy::WAITS
-    }
-
-    fn modify_existing_index(&self, change: &ExistingIndexChange<'_>) -> ExistingIndexAdvice {
-        match guidance::existing_index_change(
-            change.server(),
-            change.index.is_disabled,
-            &change.index.name,
-            &change.index.schema,
-        ) {
-            guidance::ExistingIndexChange::Separate { reason } => change.separate_index(|| reason),
-            guidance::ExistingIndexChange::Restore { sql, summary } => change.restore(Some(sql.into()), summary),
-        }
     }
 
     fn compare_engine_observations(&self, previous: &crate::SnapshotDraft, current: &mut crate::SnapshotDraft) {

@@ -10,7 +10,7 @@ use culprit_model::{
     error::Result,
     error_detail::CollectionStop,
     identity::DatabaseIdentity,
-    plan::{JsonSizeError, json_size},
+    serialization::{JsonSizeError, json_size},
     snapshot_options::SnapshotOptions,
 };
 use serde::{Deserialize, Serialize};

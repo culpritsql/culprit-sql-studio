@@ -1,5 +1,5 @@
 //! Bound projected output independently of the read budget and of native record representation.
-use culprit_model::{Result, error_detail::DeliveryProblem, plan::json_size};
+use culprit_model::{Result, error_detail::DeliveryProblem, serialization::json_size};
 use serde::Serialize;
 
 pub mod incident_queries;

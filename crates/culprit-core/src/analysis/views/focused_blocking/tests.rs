@@ -293,10 +293,10 @@ fn a_wrong_owner_refuses_before_relationship_projection() {
     let rows = rows.iter().map(|observation| ActivityFrameRow { observation, reference: None }).collect::<Vec<_>>();
     let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::SQLITE]).unwrap();
     let wrong = roster.require(&culprit_portable_roster::engine_ids::SQLITE).unwrap();
+    let frame = super::ActivityFrameEvidence::new(&source, &rows, true).unwrap();
     let result = explain_with(
-        &source,
+        &frame,
         &rows,
-        true,
         |id| {
             EngineAccess::admitted(wrong).require_owner(id)?;
             Ok(wrong)

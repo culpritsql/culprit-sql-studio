@@ -475,19 +475,18 @@ pub fn scan_rows_in(
     schema: &str,
     table: &str,
 ) -> Option<f64> {
-    let filtered = || {
-        node.index.as_deref().is_some_and(|index| {
-            let name = index.trim_matches(['[', ']', '"']);
-            catalog.indexes().any(|row| {
-                row.index.schema.eq_ignore_ascii_case(schema)
-                    && row.index.table.eq_ignore_ascii_case(table)
-                    && row.index.name.eq_ignore_ascii_case(name)
-                    && row.index.filter.is_some()
-            })
-        })
-    };
-    if node.kind == culprit_model::plan::NodeKind::Seek || filtered() {
-        return node.rows_read.map(|read| read / node.runs());
+    let separate_access = || node.rows_read.map(|read| read / node.runs());
+    if node.kind == culprit_model::plan::NodeKind::Seek {
+        return separate_access();
+    }
+    if let Some(name) = &node.names.index {
+        let definition = catalog.named_index(schema, table, name.as_str())?;
+        if definition.index.filter.is_some() {
+            return separate_access();
+        }
+    } else if node.index.is_some() {
+        // A display-only index label establishes neither a table scan nor its coverage.
+        return None;
     }
     node.table_rows.or_else(|| catalog.table_rows(schema, table))
 }

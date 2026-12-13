@@ -181,7 +181,7 @@ pub struct CatalogRow {
 impl CatalogRow {
     /// Bind one selected family row to its admitted database. Retained catalogs never carry private DDL.
     pub fn bind(
-        &self,
+        self,
         kind: DefinitionKind,
         database_oid: &str,
     ) -> Result<culprit_model::catalog::NativeCatalogDefinition> {
@@ -198,9 +198,9 @@ impl CatalogRow {
             payload: DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected },
         });
         let value = NativeCatalogDefinition {
-            identity: NativeIdentity::new(&self.native_id).qualified("database_oid", database_oid),
+            identity: NativeIdentity::new(self.native_id).qualified("database_oid", database_oid),
             object_type: kind.object_type().into(),
-            properties: self.properties.clone(),
+            properties: self.properties,
             definition,
             predicate: None,
         };
@@ -723,7 +723,7 @@ mod family_catalog_tests {
             definition: None,
             has_definition: true,
         };
-        let bound = row.bind(DefinitionKind::Columns, "12").unwrap();
+        let bound = row.clone().bind(DefinitionKind::Columns, "12").unwrap();
         assert_eq!(bound.identity, NativeIdentity::new("42:1").qualified("database_oid", "12"));
         assert_eq!(bound.object_type, "column");
         let expression = bound.definition.unwrap();

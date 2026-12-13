@@ -1,29 +1,14 @@
 //! Reuse the existing SQL/prose sanitizer once at canonical export. Derived SQL is retained for direct reading;
 //! it is not a native full-definition payload or executable current-catalog authority.
-use super::{DerivedFinding, DerivedIncident};
+use super::DerivedFinding;
 use crate::redact::redact_finding_for_profile;
 use culprit_model::dialect::grammar::GrammarProfile;
-use culprit_model::plan::DefinitionPayload;
 use culprit_model::sql::{ProseSource, redact_prose_for_grammar};
 
-fn sql(payload: &mut DefinitionPayload, grammar: &GrammarProfile) {
-    payload.redact_for_grammar(grammar);
-}
 fn words(value: &mut String, grammar: &GrammarProfile, source: ProseSource) {
     *value = redact_prose_for_grammar(value, grammar, source);
 }
 
-impl DerivedIncident {
-    pub fn redact_for_grammar(&mut self, grammar: &GrammarProfile) -> culprit_model::error::Result<()> {
-        self.project_wording(grammar)?;
-        for query in
-            self.affected_queries.iter_mut().chain(&mut self.culprit_queries).chain(&mut self.candidate_queries)
-        {
-            sql(&mut query.sql, grammar);
-        }
-        Ok(())
-    }
-}
 impl DerivedFinding {
     pub fn redact_for_profile(&mut self, profile: &culprit_model::Profile) -> culprit_model::error::Result<()> {
         self.require_advice_owner(profile.id)?;
@@ -37,7 +22,7 @@ impl DerivedFinding {
         self.bind_advice_owner(profile);
         let grammar = profile.grammar();
         if let Some(query) = &mut self.query {
-            sql(&mut query.sql, grammar);
+            query.sql.redact_for_grammar(grammar);
         }
         if let Some(cause) = &mut self.cause {
             words(&mut cause.summary, grammar, ProseSource::Engine);

@@ -15,7 +15,7 @@ use std::collections::BTreeMap;
 pub mod connections;
 mod innodb;
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
     Status,
     InnoDb,

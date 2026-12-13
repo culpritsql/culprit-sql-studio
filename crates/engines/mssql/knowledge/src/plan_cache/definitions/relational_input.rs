@@ -3,8 +3,8 @@ use super::{binding::PayloadBinding, *};
 use culprit_model::plan::{
     digest,
     facts::{RelationalInput, RelationalInputKind, RelationalInputProvenance},
-    json_size,
 };
+use culprit_model::serialization::json_size;
 use serde::{
     Deserializer,
     de::{SeqAccess, Visitor},

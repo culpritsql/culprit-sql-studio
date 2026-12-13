@@ -4,7 +4,7 @@ use culprit_checks::views::focused_blocking::{FocusedClosure, metadata_queue, ou
 use culprit_model::{
     EngineId, ResolvedEngine, Result, Roster, engine_access::EngineAccess, error_detail::CollectionStop, locate_error,
 };
-use culprit_protocol::{ActivitySnapshotDescription, BlockingObservation};
+use culprit_protocol::BlockingObservation;
 
 pub fn explain_in(
     source: &CollectionDescription,
@@ -12,10 +12,10 @@ pub fn explain_in(
     read_complete: bool,
     owner: ResolvedEngine,
 ) -> Result<BlockingReport> {
+    let frame = ActivityFrameEvidence::new(source, rows, read_complete)?;
     explain_with(
-        source,
+        &frame,
         rows,
-        read_complete,
         |id| {
             EngineAccess::admitted(owner).require_owner(id)?;
             Ok(owner)
@@ -31,10 +31,30 @@ pub fn explain_in_roster(
     read_complete: bool,
     roster: &Roster,
 ) -> Result<BlockingReport> {
+    report_and_frame(source, rows, read_complete, roster).map(|(report, _)| report)
+}
+
+/// Retained incidents bind each actor to this exact report population.
+pub(crate) fn report_and_frame<'a>(
+    source: &'a CollectionDescription,
+    rows: &[ActivityFrameRow<'a>],
+    read_complete: bool,
+    roster: &Roster,
+) -> Result<(BlockingReport, ActivityFrameEvidence<'a>)> {
+    let frame = ActivityFrameEvidence::new(source, rows, read_complete)?;
+    let report = explain_frame_in_roster(&frame, rows, roster)?;
+    Ok((report, frame))
+}
+
+pub(super) fn explain_frame_in_roster<'a>(
+    frame: &ActivityFrameEvidence<'a>,
+    rows: &[ActivityFrameRow<'a>],
+    roster: &Roster,
+) -> Result<BlockingReport> {
+    let source = frame.source();
     explain_with(
-        source,
+        frame,
         rows,
-        read_complete,
         |id| {
             roster.admit_value(source)?;
             for row in rows {
@@ -55,16 +75,16 @@ pub fn validate(source: &CollectionDescription, rows: &[ActivityFrameRow<'_>], r
 fn focused_membership<'a>(
     source: &'a CollectionDescription,
     frame: &ActivityFrameEvidence<'_>,
-) -> Result<(&'a ActivitySnapshotDescription, &'a ActivityBlockingFocusResult)> {
+) -> Result<&'a ActivityBlockingFocusResult> {
     validate_activity_owners(source.target.engine(), frame)?;
-    if let Some((snapshot, result)) = source.observation.focused_blocking_result()
+    if let Some((_, result)) = source.observation.focused_blocking_result()
         && frame.accepts_focused_blocking(result)
     {
-        Ok((snapshot, result))
-    } else if let Some((snapshot, _, result)) = source.metadata_lock_context()
+        Ok(result)
+    } else if let Some((_, _, result)) = source.metadata_lock_context()
         && result.accepts_frame(frame)
     {
-        Ok((snapshot, &result.request))
+        Ok(&result.request)
     } else {
         Err(locate_error!(CollectionStop::InvalidPage.error()))
     }
@@ -92,28 +112,27 @@ fn validate_activity_owners(engine: EngineId, frame: &ActivityFrameEvidence<'_>)
     Ok(())
 }
 
-fn explain_with(
-    source: &CollectionDescription,
-    rows: &[ActivityFrameRow<'_>],
-    read_complete: bool,
+fn explain_with<'a>(
+    frame: &ActivityFrameEvidence<'a>,
+    rows: &[ActivityFrameRow<'a>],
     resolve_owner: impl FnOnce(EngineId) -> Result<ResolvedEngine>,
     relationships_from: impl FnOnce(&ActivityFrameEvidence<'_>) -> Vec<BlockingObservation>,
 ) -> Result<BlockingReport> {
-    let frame = ActivityFrameEvidence::new(source, rows, read_complete)?;
-    let (_, result) = focused_membership(source, &frame)?;
+    let source = frame.source();
+    let result = focused_membership(source, frame)?;
     let owner = resolve_owner(source.target.engine())?;
-    let relationships = relationships_from(&frame);
-    let blocking = crate::blocking::analyze_activity_in(&frame, owner)?.map(Box::new);
-    let maintenance = super::maintenance::explain_frame(&frame, rows)?;
-    let metadata_queue = metadata_queue::report(crate::blocking::metadata_queue(&frame)?);
-    let output_retention = output_retention::report(crate::blocking::output_blocking_in(&frame, owner)?);
+    let relationships = relationships_from(frame);
+    let blocking = crate::blocking::analyze_activity_in(frame, owner)?.map(Box::new);
+    let maintenance = super::maintenance::explain_frame(frame, rows)?;
+    let metadata_queue = metadata_queue::report(crate::blocking::metadata_queue(frame)?);
+    let output_retention = output_retention::report(crate::blocking::output_blocking_in(frame, owner)?);
     let maintenance_progress = if frame.row(&result.focus.original.key).is_some() {
         crate::analysis::views::maintenance_progress::blocking_entry(source)?.map(Box::new)
     } else {
         None
     };
 
-    let closure = FocusedClosure { frame: super::activity_read(&frame), result };
+    let closure = FocusedClosure { frame: super::activity_read(frame), result };
     closure.report(relationships, blocking, maintenance, maintenance_progress, metadata_queue, output_retention)
 }
 

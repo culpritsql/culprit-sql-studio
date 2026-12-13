@@ -186,7 +186,7 @@ pub fn retain_populations<S: serde::Serialize>(
 }
 
 pub fn serialized_size(value: &impl serde::Serialize, limit: usize) -> Result<usize> {
-    use culprit_model::plan::{JsonSizeError, json_size};
+    use culprit_model::serialization::{JsonSizeError, json_size};
     json_size(value, limit).map_err(|error| match error {
         JsonSizeError::LimitExceeded => CollectionStop::ByteLimit.error(),
         JsonSizeError::Serialization => crate::row::invalid_data(),

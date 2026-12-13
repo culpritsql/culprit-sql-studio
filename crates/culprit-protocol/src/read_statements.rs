@@ -67,14 +67,18 @@ pub fn valid_read_templates(templates: &[ReadQueryMetrics]) -> bool {
                 DefinitionPayload::Available { text, .. } => text.len() <= MAX_READ_TEMPLATE_TEXT_BYTES,
                 DefinitionPayload::Unavailable { .. } => true,
             };
-            let preview_bounded = serde_json::to_vec(&metric.statement).is_ok_and(|bytes| {
-                preview_bytes = preview_bytes.saturating_add(bytes.len());
-                preview_bytes <= MAX_READ_TEMPLATE_PREVIEW_BYTES
-            });
+            if !text_bounded {
+                return false;
+            }
+            let Ok(size) = culprit_model::serialization::json_size(
+                &metric.statement,
+                MAX_READ_TEMPLATE_PREVIEW_BYTES - preview_bytes,
+            ) else {
+                return false;
+            };
+            preview_bytes += size;
             valid_digest(&metric.template_id)
                 && ids.insert(&metric.template_id)
-                && text_bounded
-                && preview_bounded
                 && metric.statement.is_valid()
                 && metric.client_elapsed_ms.is_finite()
                 && metric.client_elapsed_ms >= 0.0

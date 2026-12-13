@@ -9,7 +9,6 @@ use culprit_mysql_knowledge::{
     source_question::MysqlQuestion,
 };
 
-use culprit_model::plan::{ActivityClient, DefinitionPayload, PayloadUnavailable};
 use culprit_protocol::{ActivitySnapshotDescription, NativeReadContext, SourceReadHeader};
 
 use crate::facts::{
@@ -70,14 +69,11 @@ pub(super) trait MysqlRecords: Sized {
         context: &NativeReadContext,
         result: &FocusedRequestResult,
     ) -> bool;
-    fn native_failure_descriptor(&self)
-    -> Option<crate::analysis::views::native_failures::NativeFailureDescriptor<'_>>;
     fn request_work_entry(
         &self,
         context: &culprit_protocol::NativeReadContext,
     ) -> culprit_model::Result<culprit_protocol::reports::current_request_work_report::CurrentRequestWorkEntry>;
     fn native_schedule(&self) -> Option<(&dyn crate::analysis::jobs::NativeSchedule, bool)>;
-    fn failure_context(&self) -> Option<(u32, DefinitionPayload, Option<ActivityClient>)>;
 }
 
 impl MysqlRecords for MysqlFact {
@@ -252,32 +248,6 @@ impl MysqlRecords for MysqlFact {
         }
     }
 
-    fn native_failure_descriptor(
-        &self,
-    ) -> Option<crate::analysis::views::native_failures::NativeFailureDescriptor<'_>> {
-        use crate::analysis::views::native_failures::{NativeFailureDescriptor, explanation_entry};
-        let Self::ErrorLog(evidence) = self else { return None };
-        Some(NativeFailureDescriptor {
-            source: &evidence.source,
-            has_resource: evidence.resource.is_some(),
-            is_valid: evidence.is_valid(),
-            engine_limitations: Vec::new(),
-            entries: evidence
-                .observations
-                .iter()
-                .map(|row| {
-                    let (title, explanation, investigation) = culprit_mysql_knowledge::native_failures::explanation(
-                        row.error_code.as_deref(),
-                        row.subsystem.as_deref(),
-                        &row.priority,
-                    )
-                    .unwrap_or_else(culprit_check_kit::sections::unclassified_failure_texts);
-                    explanation_entry(row.position, title, explanation, investigation)
-                })
-                .collect(),
-        })
-    }
-
     fn request_work_entry(
         &self,
         context: &culprit_protocol::NativeReadContext,
@@ -300,11 +270,6 @@ impl MysqlRecords for MysqlFact {
             Self::ScheduledEvents { snapshot, read_complete } => Some((snapshot.as_ref(), *read_complete)),
             _ => None,
         }
-    }
-
-    fn failure_context(&self) -> Option<(u32, DefinitionPayload, Option<ActivityClient>)> {
-        let Self::MysqlErrorLog(row) = self else { return None };
-        Some((row.position, DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected }, None))
     }
 }
 

@@ -222,9 +222,9 @@ pub struct NativeIdentity {
 impl NativeIdentity {
     /// Content key for the recorded native identifier and its qualifiers.
     pub fn key(&self) -> crate::Result<String> {
-        let bytes = serde_json::to_vec(self)
-            .map_err(|_| crate::locate_error!(crate::error_detail::CollectionStop::InvalidPage.error()))?;
-        Ok(crate::plan::digest(&bytes))
+        crate::Digest::json(self)
+            .map(crate::Digest::into_string)
+            .map_err(|_| crate::locate_error!(crate::error_detail::CollectionStop::InvalidPage.error()))
     }
 
     pub fn new(id: impl Into<String>) -> Self {
@@ -252,8 +252,8 @@ pub struct NativeQueryIdentity {
 
 impl NativeQueryIdentity {
     pub fn statement_counter_key(&self) -> crate::Result<String> {
-        serde_json::to_vec(self)
-            .map(|bytes| crate::plan::digest(&bytes))
+        crate::Digest::json(self)
+            .map(crate::Digest::into_string)
             .map_err(|_| crate::locate_error!(crate::error_detail::CollectionStop::InvalidPage.error()))
     }
 
@@ -314,9 +314,9 @@ impl SharedResourceIdentity {
         if !self.is_valid() {
             return Err(crate::locate_error!(crate::error_detail::CollectionStop::InvalidPage.error()));
         }
-        let bytes = serde_json::to_vec(&("shared-resource-v1", self))
-            .map_err(|_| crate::locate_error!(crate::error_detail::CollectionStop::InvalidPage.error()))?;
-        Ok(crate::plan::digest(&bytes))
+        crate::Digest::json(&("shared-resource-v1", self))
+            .map(crate::Digest::into_string)
+            .map_err(|_| crate::locate_error!(crate::error_detail::CollectionStop::InvalidPage.error()))
     }
 }
 

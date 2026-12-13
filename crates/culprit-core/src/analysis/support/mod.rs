@@ -16,7 +16,7 @@ pub(crate) use handles::{
 
 #[cfg(test)]
 use crate::{Finding, FindingFacts};
-use crate::{IndexStat, QueryStat, SnapshotDraft as Snapshot};
+use crate::{QueryStat, SnapshotDraft as Snapshot};
 #[cfg(test)]
 pub(crate) use culprit_check_kit::index_findings::subject;
 #[cfg(test)]
@@ -140,16 +140,6 @@ pub fn apply_query_impact(f: &mut Finding, impact: &QueryImpact) {
     f.impact.set_keyed_label(key!("support.impact.share"), format::database_time_share(impact.share));
 }
 
-pub(crate) fn fits_index_filter(grammar: &culprit_model::GrammarProfile, index: &IndexStat, query: &QueryStat) -> bool {
-    culprit_check_kit::index_filter::fits_index_filter_parts(
-        grammar,
-        &index.table,
-        index.filter.as_deref(),
-        index.filter_facts.as_ref(),
-        &[(query.id.as_str(), query.text.as_str())],
-    )
-}
-
 pub(crate) fn writes_per_day(snapshot: &Snapshot, schema: &str, table: &str) -> Option<f64> {
     let (total, days) = crate::analysis::indexes::measured_writes(snapshot, schema, table)?;
     culprit_check_kit::index_findings::table_writes_per_day(total, days)
@@ -178,15 +168,6 @@ pub(crate) fn large_includes_in(
 }
 
 /// [`large_includes_in`], and the sentence that says what was left out.
-pub(crate) fn drop_large_includes(
-    snapshot: &Snapshot,
-    schema: &str,
-    table: &str,
-    include: &mut Vec<String>,
-) -> Option<String> {
-    drop_large_includes_in(snapshot, snapshot.server.engine.clone(), schema, table, include)
-}
-
 pub(crate) fn drop_large_includes_in(
     snapshot: &Snapshot,
     id: EngineId,

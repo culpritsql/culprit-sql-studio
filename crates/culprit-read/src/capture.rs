@@ -1,15 +1,4 @@
-//! Snapshot ownership survives retired futures: only a new owner may describe, and only a drained owner may verify.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum SourceProgress {
-    New,
-    Ready,
-    Reading,
-    Complete,
-    Failed,
-    Closed,
-    Finished,
-}
-
+//! Only a fully drained source can verify. Dropping an in-flight transition retires the reader until native close.
 use culprit_model::{Error, ErrorCode, ErrorDetail, Result, t};
 use culprit_protocol::{CollectionReadFields, CollectionStop, SourceShutdown, TelemetryStream};
 
@@ -18,82 +7,112 @@ pub fn invalid_source() -> Error {
         .with_detail(ErrorDetail::CollectionStopped(CollectionStop::InvalidPage))
 }
 
-/// Owns stream positions and verification admission across asynchronous history reads.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Phase {
+    New,
+    Reading,
+    Drained,
+    Retired,
+}
+
+/// Holds the cursors for a single source across all of its native streams.
 pub struct PagedProgress {
-    phase: SourceProgress,
+    phase: Phase,
     streams: Vec<StreamPosition>,
 }
+
 struct StreamPosition {
     stream: TelemetryStream,
     cursor: Option<String>,
     drained: bool,
 }
+
 impl PagedProgress {
     pub fn new(streams: &[TelemetryStream]) -> Self {
         Self {
-            phase: SourceProgress::New,
+            phase: Phase::New,
             streams: streams
                 .iter()
                 .map(|stream| StreamPosition { stream: *stream, cursor: None, drained: false })
                 .collect(),
         }
     }
-    pub fn describing(&mut self) -> Result<()> {
-        if self.phase != SourceProgress::New {
+
+    pub fn describing(&mut self) -> Result<PendingDescription<'_>> {
+        if self.phase != Phase::New || self.streams.is_empty() {
             return Err(invalid_source());
         }
-        self.phase = SourceProgress::Failed;
-        Ok(())
+        self.phase = Phase::Retired;
+        Ok(PendingDescription(&mut self.phase))
     }
-    pub fn described(&mut self) {
-        self.phase = SourceProgress::Ready;
-    }
-    pub fn reading(&mut self, stream: TelemetryStream, cursor: Option<&str>) -> Result<()> {
-        if !matches!(self.phase, SourceProgress::Ready | SourceProgress::Reading) {
+
+    pub fn reading(&mut self, stream: TelemetryStream, cursor: Option<&str>) -> Result<PendingPage<'_>> {
+        if std::mem::replace(&mut self.phase, Phase::Retired) != Phase::Reading {
             return Err(invalid_source());
         }
-        self.phase = SourceProgress::Failed; // A dropped future retains ownership until native close.
-        if !self
+        let index = self
             .streams
             .iter()
-            .any(|position| position.stream == stream && !position.drained && position.cursor.as_deref() == cursor)
-        {
-            return Err(invalid_source());
-        }
-        Ok(())
+            .position(|position| position.stream == stream && !position.drained && position.cursor.as_deref() == cursor)
+            .ok_or_else(invalid_source)?;
+        Ok(PendingPage { progress: self, index })
     }
-    pub fn read<R>(
-        &mut self,
-        stream: TelemetryStream,
-        result: Result<CollectionReadFields<R, String>>,
-    ) -> Result<CollectionReadFields<R, String>> {
-        if let Ok(CollectionReadFields::Page { next_cursor, .. }) = &result {
-            let position =
-                self.streams.iter_mut().find(|position| position.stream == stream).ok_or_else(invalid_source)?;
-            position.cursor = next_cursor.clone();
-            position.drained = next_cursor.is_none();
-            self.phase = if self.streams.iter().all(|position| position.drained) {
-                SourceProgress::Complete
-            } else {
-                SourceProgress::Reading
-            };
-        }
-        result
-    }
+
+    /// The final recheck is single-use, even if its native future is cancelled or returns a changed owner.
     pub fn verifying(&mut self) -> Result<()> {
-        if self.phase != SourceProgress::Complete {
+        if self.phase != Phase::Drained {
             return Err(invalid_source());
         }
-        self.phase = SourceProgress::Failed;
+        self.phase = Phase::Retired;
         Ok(())
     }
-    pub fn verified(&mut self) {
-        self.phase = SourceProgress::Finished;
-    }
+
     pub fn close(&mut self) {
-        self.phase = SourceProgress::Closed;
+        self.phase = Phase::Retired;
     }
 }
+
+#[must_use = "accept the description only after the native source matches the request"]
+pub struct PendingDescription<'a>(&'a mut Phase);
+
+impl PendingDescription<'_> {
+    pub fn accept(self) {
+        *self.0 = Phase::Reading;
+    }
+}
+
+#[must_use = "a dropped page retires the reader"]
+pub struct PendingPage<'a> {
+    progress: &'a mut PagedProgress,
+    index: usize,
+}
+
+impl PendingPage<'_> {
+    /// Only this stream can advance. Errors, stops and a cursor that makes no progress leave the source retired.
+    pub fn deliver<R>(
+        self,
+        result: Result<CollectionReadFields<R, String>>,
+    ) -> Result<CollectionReadFields<R, String>> {
+        let read = result?;
+        if let CollectionReadFields::Page { next_cursor, .. } = &read {
+            let position = &mut self.progress.streams[self.index];
+            if next_cursor.is_some() && *next_cursor == position.cursor {
+                return Err(invalid_source());
+            }
+            position.cursor.clone_from(next_cursor);
+            position.drained = next_cursor.is_none();
+            self.progress.phase = if self.progress.streams.iter().all(|position| position.drained) {
+                Phase::Drained
+            } else {
+                Phase::Reading
+            };
+        }
+        Ok(read)
+    }
+}
+
+#[cfg(test)]
+mod tests;
 
 /// A bounded native acquisition and its own final check, before the host attaches a wire envelope.
 #[async_trait::async_trait]

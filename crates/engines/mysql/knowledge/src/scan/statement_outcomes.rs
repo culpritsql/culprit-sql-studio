@@ -80,10 +80,8 @@ impl StatementOutcomeRead {
         }
         let mut keys = BTreeSet::new();
         for point in &points {
-            if !point.identity.is_valid()
-                || !crate::workload::native_digest(&point.identity.query_id)
+            if !crate::digest_history::matches_schema(&point.identity, &database.database)
                 || point.observed_at.len() > 64
-                || point.identity.qualifiers.get("schema") != Some(&database.database)
                 || !keys.insert(point.identity.statement_counter_key()?)
             {
                 return Err(invalid());

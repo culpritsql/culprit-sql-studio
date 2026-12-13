@@ -1,9 +1,10 @@
 //! Allowlisted catalog projections. Defaults, histogram values and stored program bodies are never metadata.
 use super::*;
+use crate::catalog::CatalogRow;
 pub use crate::catalog::Kind;
-use crate::catalog::{CatalogRow, RetainedCatalogRow};
 use crate::reads::Flavor;
 use culprit_model::Counter;
+use culprit_model::catalog::CatalogEvidence;
 
 pub fn decode_declared(kind: Kind, row: &Rec) -> Result<CatalogRow> {
     use CatalogRow::*;
@@ -105,7 +106,7 @@ pub fn decode_declared(kind: Kind, row: &Rec) -> Result<CatalogRow> {
     };
     decoded.valid_for(kind).then_some(decoded).ok_or_else(invalid)
 }
-pub fn retained(kind: Kind, row: &Rec, database: &str) -> Result<RetainedCatalogRow> {
+pub fn retained(kind: Kind, row: &Rec, database: &str) -> Result<CatalogEvidence> {
     let declared = decode_declared(kind, row)?;
     kind.retained_row(database, &declared, |column| row.native_text(column))
 }
@@ -136,11 +137,14 @@ mod tests {
             ("has_pk", "1".into()),
             ("table_type", "BASE TABLE".into()),
         ]);
-        let native = retained(Kind::Tables, &row, "warehouse").unwrap();
+        let CatalogEvidence::Counters(native) = retained(Kind::Tables, &row, "warehouse").unwrap() else {
+            panic!("table measurements")
+        };
         let identity = NativeIdentity::new(r#"["orders"]"#).qualified("schema", "warehouse");
-        assert_eq!(native.identity, identity);
-        assert_eq!(native.properties.get("has_pk").map(String::as_str), Some("1"));
-        let counters = &native.counters.as_ref().unwrap().counters;
+        assert_eq!(native.catalog.identity, identity);
+        assert_eq!(native.counters.identity, identity);
+        assert_eq!(native.catalog.properties.get("has_pk").map(String::as_str), Some("1"));
+        let counters = &native.counters.counters;
         assert_eq!(counters.len(), 2);
         assert_eq!(counters[0].value, MeasurementValue::Integer("9007199254740993".into()));
         assert_eq!(counters[1].value, MeasurementValue::Integer("0".into()));
@@ -158,8 +162,9 @@ mod tests {
                 ("sql_data_access", "READS SQL DATA".into()),
                 ("routine_definition", "SELECT 12".into()),
             ]);
-            let native = retained(Kind::Objects, &row, "warehouse").unwrap();
-            assert!(native.counters.is_none());
+            let CatalogEvidence::Definition(native) = retained(Kind::Objects, &row, "warehouse").unwrap() else {
+                panic!("routine metadata")
+            };
             assert!(!native.properties.contains_key("routine_definition"));
             native.identity
         };

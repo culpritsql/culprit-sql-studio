@@ -1,0 +1,193 @@
+//! Incidents, their original evidence and operator guidance belong to the same native owner.
+use crate::{
+    admission_history::MysqlConnectionRefusalInterval,
+    digest_history::MysqlDigestRegression,
+    incidents::{GaleraFailure, GroupMemberFailure, MysqlIncidentFamily},
+    innodb_purge::InnodbPurgeBacklog,
+    innodb_waits::InnodbWaitInterval,
+    member_history::{ReplicationMemberIdentity, ReplicationMemberInterval},
+    replication_trends::ReplicationMemberFailure,
+    thread_pool,
+};
+use culprit_model::{i18n::Message, message};
+use culprit_model::{ids::valid_evidence_key as valid_key, resources::LowSequenceHeadroom};
+use culprit_protocol::NativeRecordIdentity;
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
+#[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
+#[engine_owners(api = culprit_model, fixed = crate::ID)]
+pub enum MysqlDiagnosticIncident {
+    MysqlDigestRegression {
+        regression: Box<MysqlDigestRegression>,
+    },
+    ConnectionRefusals {
+        interval: Box<MysqlConnectionRefusalInterval>,
+    },
+    InnodbPurgeBacklog {
+        crossing: Box<InnodbPurgeBacklog>,
+    },
+    InnodbWaits {
+        interval: Box<InnodbWaitInterval>,
+    },
+    ReplicationMemberChange {
+        interval: Box<ReplicationMemberInterval>,
+    },
+    AutoIncrementBoundary {
+        column: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        remaining_steps: Option<std::num::NonZeroU16>,
+    },
+    ThreadPoolGroupStalled {
+        group: u32,
+    },
+    GaleraNonPrimary,
+    GaleraDisconnected,
+    GroupMemberUnreachable {
+        member: String,
+    },
+    GroupMemberError {
+        member: String,
+    },
+}
+
+impl MysqlDiagnosticIncident {
+    pub fn is_valid(&self) -> bool {
+        match self {
+            Self::MysqlDigestRegression { regression } => regression.is_valid(),
+            Self::AutoIncrementBoundary { column, remaining_steps } => {
+                valid_key(column) && LowSequenceHeadroom::accepts_steps(*remaining_steps)
+            }
+            Self::InnodbWaits { interval } => interval.increase().is_some(),
+            Self::InnodbPurgeBacklog { crossing } => crossing.exceeded_limit(),
+            Self::ConnectionRefusals { interval } => interval.increase().is_some(),
+            Self::ReplicationMemberChange { interval } => interval.is_valid(),
+            Self::ThreadPoolGroupStalled { .. } | Self::GaleraNonPrimary | Self::GaleraDisconnected => true,
+            Self::GroupMemberError { member } | Self::GroupMemberUnreachable { member } => valid_key(member),
+        }
+    }
+
+    pub fn family(&self) -> MysqlIncidentFamily {
+        match self {
+            Self::MysqlDigestRegression { .. } => MysqlIncidentFamily::Digests,
+            Self::AutoIncrementBoundary { .. } => MysqlIncidentFamily::Allocators,
+            Self::InnodbWaits { .. } | Self::InnodbPurgeBacklog { .. } | Self::ConnectionRefusals { .. } => {
+                MysqlIncidentFamily::GlobalStatus
+            }
+            Self::ThreadPoolGroupStalled { .. } => MysqlIncidentFamily::ThreadPool,
+            Self::ReplicationMemberChange { interval } => match interval.after.member {
+                ReplicationMemberIdentity::Galera { .. } => MysqlIncidentFamily::Galera,
+                ReplicationMemberIdentity::MysqlGroup { .. } => MysqlIncidentFamily::Group,
+            },
+            Self::GaleraNonPrimary | Self::GaleraDisconnected => MysqlIncidentFamily::Galera,
+            Self::GroupMemberError { .. } | Self::GroupMemberUnreachable { .. } => MysqlIncidentFamily::Group,
+        }
+    }
+
+    pub fn accepts_identity(&self, identity: &NativeRecordIdentity) -> bool {
+        let NativeRecordIdentity::Operational { source, .. } = identity else { return false };
+        match self {
+            Self::MysqlDigestRegression { regression } => &regression.end.reference.native_key == identity,
+            Self::InnodbWaits { interval } => &interval.after.reference.native_key == identity,
+            Self::InnodbPurgeBacklog { crossing } => &crossing.after.reference.native_key == identity,
+            Self::ConnectionRefusals { interval } => &interval.after.reference.native_key == identity,
+            Self::ReplicationMemberChange { interval } => &interval.after.reference.native_key == identity,
+            Self::AutoIncrementBoundary { .. } => source == crate::incidents::ALLOCATOR_SOURCE,
+            Self::ThreadPoolGroupStalled { .. } => source == thread_pool::MARIADB_THREAD_POOL_GROUPS,
+            Self::GaleraNonPrimary | Self::GaleraDisconnected => source == crate::galera::MARIADB_GALERA_SOURCE,
+            Self::GroupMemberError { .. } | Self::GroupMemberUnreachable { .. } => {
+                source == crate::group_replication::MYSQL_GROUP_MEMBERS_SOURCE
+            }
+        }
+    }
+
+    pub fn from_thread_group(point: &thread_pool::MariadbThreadGroup) -> Option<Self> {
+        (point.is_valid() && point.stalled_with_waiters())
+            .then_some(Self::ThreadPoolGroupStalled { group: point.group })
+    }
+
+    pub fn from_failure(failure: ReplicationMemberFailure<'_>) -> Self {
+        match failure {
+            ReplicationMemberFailure::Galera(GaleraFailure::NonPrimary) => Self::GaleraNonPrimary,
+            ReplicationMemberFailure::Galera(GaleraFailure::Disconnected) => Self::GaleraDisconnected,
+            ReplicationMemberFailure::Group { member, failure: GroupMemberFailure::Error } => {
+                Self::GroupMemberError { member: member.into() }
+            }
+            ReplicationMemberFailure::Group { member, failure: GroupMemberFailure::Unreachable } => {
+                Self::GroupMemberUnreachable { member: member.into() }
+            }
+        }
+    }
+
+    pub fn tracks_current_state(&self) -> bool {
+        matches!(
+            self,
+            Self::ThreadPoolGroupStalled { .. }
+                | Self::GaleraNonPrimary
+                | Self::GaleraDisconnected
+                | Self::GroupMemberUnreachable { .. }
+                | Self::GroupMemberError { .. }
+        )
+    }
+
+    pub fn recorded_details(&self) -> Vec<Message> {
+        match self {
+            Self::MysqlDigestRegression { regression } => regression.recorded_details(),
+            Self::ReplicationMemberChange { interval } => interval.recorded_details(),
+            _ => Vec::new(),
+        }
+    }
+
+    pub fn title(&self) -> Message {
+        match self {
+            Self::ThreadPoolGroupStalled { group } => thread_pool::stalled_title(*group),
+            Self::AutoIncrementBoundary { column, remaining_steps } => {
+                crate::auto_increment::title(column, *remaining_steps)
+            }
+            Self::InnodbWaits { interval } => interval.title(),
+            Self::MysqlDigestRegression { regression } => regression.title(),
+            Self::InnodbPurgeBacklog { crossing } => crossing.title(),
+            Self::ConnectionRefusals { interval } => interval.title(),
+            Self::ReplicationMemberChange { interval } => interval.title(),
+            Self::GaleraNonPrimary => GaleraFailure::NonPrimary.title(),
+            Self::GaleraDisconnected => GaleraFailure::Disconnected.title(),
+            Self::GroupMemberUnreachable { member } => GroupMemberFailure::Unreachable.title(member),
+            Self::GroupMemberError { member } => GroupMemberFailure::Error.title(member),
+        }
+    }
+
+    pub fn guidance(&self) -> Message {
+        match self {
+            Self::ThreadPoolGroupStalled { .. } => thread_pool::stalled_guidance(),
+            Self::AutoIncrementBoundary { .. } => {
+                message!("incident.native.sequence.next")
+            }
+            Self::InnodbWaits { interval } => interval.wait.guidance(),
+            Self::MysqlDigestRegression { regression } => regression.guidance(),
+            Self::InnodbPurgeBacklog { crossing } => crossing.guidance(),
+            Self::ConnectionRefusals { interval } => interval.guidance(),
+            Self::ReplicationMemberChange { interval } => interval.guidance(),
+            Self::GaleraNonPrimary | Self::GaleraDisconnected => GaleraFailure::guidance(),
+            Self::GroupMemberUnreachable { .. } => GroupMemberFailure::Unreachable.guidance(),
+            Self::GroupMemberError { .. } => GroupMemberFailure::Error.guidance(),
+        }
+    }
+
+    pub fn verification(&self) -> Message {
+        match self {
+            Self::ThreadPoolGroupStalled { .. } => thread_pool::stalled_verification(),
+            Self::AutoIncrementBoundary { .. } => {
+                message!("incident.native.sequence.verify")
+            }
+            Self::InnodbWaits { interval } => interval.wait.verification(),
+            Self::MysqlDigestRegression { regression } => regression.verification(),
+            Self::InnodbPurgeBacklog { crossing } => crossing.verification(),
+            Self::ConnectionRefusals { interval } => interval.verification(),
+            Self::ReplicationMemberChange { interval } => interval.verification(),
+            Self::GroupMemberError { .. } | Self::GroupMemberUnreachable { .. } => GroupMemberFailure::verification(),
+            Self::GaleraNonPrimary | Self::GaleraDisconnected => GaleraFailure::verification(),
+        }
+    }
+}

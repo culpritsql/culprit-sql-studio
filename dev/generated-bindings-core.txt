@@ -8,9 +8,6 @@ ActivityReferenceCoverage.ts
 AdviceDisposition.ts AdviceFacts.ts
 ApplicationAdvice.ts AutomaticTuningOption.ts
 CachedPlanIdentity.ts
-CachedRuntimeRead.ts CachedRuntimeReadOrigin.ts
-CapturedManagedInstanceResourceRead.ts CapturedOperationalRead.ts CapturedPoolSettingsRead.ts
-CapturedQueryHistoryRead.ts CapturedQueryHistoryRow.ts
 CapturedSourceAcquisition.ts
 CatalogObjectRef.ts Category.ts CategoryCount.ts
 CleanupHolder.ts
@@ -46,15 +43,12 @@ CurrentRequestWorkProfile.ts
 CurrentRequestWorkSnapshot.ts DashboardLive.ts DataIoAccounting.ts
 DeclaredSample.ts
 DefinitionCoverage.ts
-DerivedCaller.ts
 DerivedDiagnosis.ts
 DerivedFinding.ts
-DerivedIncident.ts DerivedIncidentQuery.ts
-DerivedQueryIdentity.ts
 DiagnosticAnalysisIssue.ts DiagnosticAttemptReceipt.ts
 DiagnosticCaptureRef.ts
 DiagnosticEpisode.ts DiagnosticEvidenceRef.ts DiagnosticExecutionBinding.ts DiagnosticFocus.ts
-DiagnosticInputQualification.ts DiagnosticInvestigationEvent.ts
+DiagnosticInvestigationEvent.ts
 DiagnosticInvestigationIntent.ts DiagnosticInvestigationLineage.ts DiagnosticInvestigationOutcome.ts
 DiagnosticOriginalCondition.ts
 DiagnosticReport.ts DiagnosticSignal.ts DiagnosticSourceKind.ts
@@ -80,7 +74,6 @@ LogRateGovernanceReason.ts
 MetadataQueueResource.ts
 MssqlAnswer.ts
 MssqlCaptureAnalysis.ts
-MssqlPoolOperationalRead.ts
 MysqlCaptureAnalysis.ts
 NativeLockEvidence.ts NativeLogAnalysis.ts
 NativeLogArtifact.ts NativeLogFormat.ts
@@ -102,7 +95,7 @@ Pressure.ts
 ProviderAcquisitionReport.ts
 ProviderIncident.ts ProviderIncidentSource.ts
 QueryCosts.ts
-QueryHint.ts QueryHistoryFragment.ts
+QueryHint.ts
 QueryRef.ts
 QueryStat.ts
 QueryVariantFamily.ts QueryWaitCoverage.ts
@@ -122,7 +115,6 @@ ReplicationReadContext.ts ReplicationSnapshot.ts Report.ts
 ResourceDiscoveryRequest.ts
 ResourceSampleRecord.ts
 RetainedActualPlan.ts
-RetainedFailureReport.ts
 RunsSaid.ts RuntimeDistribution.ts
 RuntimeDistributionIssue.ts RuntimeDistributionOrigin.ts
 RuntimeDuration.ts RuntimeHistogramBucket.ts
@@ -158,7 +150,6 @@ TimescaleReportedJobState.ts TransactionActivity.ts
 TuningAdvice.ts TuningFact.ts TuningObservation.ts
 TuningRecommendation.ts
 VerificationBasis.ts WaitClass.ts
-WaitCounterSnapshot.ts
 WaitMechanism.ts
 WarehouseAnalysisLimitations.ts WarehouseAwsProfile.ts WarehouseAzureProfile.ts WarehouseConnectionInfo.ts
 WarehouseConnectionRef.ts WarehouseConnectionSettings.ts WarehouseEndpoint.ts WarehouseIncidentView.ts

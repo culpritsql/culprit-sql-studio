@@ -3,10 +3,7 @@
 
 pub(crate) use crate::analysis::support::{amount_severity_of, app_queries_in, query_impact};
 pub(crate) use crate::{Finding, SnapshotDraft as Snapshot};
-pub(crate) use culprit_check_kit::{
-    predicate_columns::predicate_columns,
-    statement_handle::{first_verb, names_table},
-};
+pub(crate) use culprit_check_kit::statement_handle::first_verb;
 pub(crate) use culprit_model::finding::{Category, CheckInfo};
 pub(crate) use culprit_model::sql::main_statement;
 pub(crate) use culprit_model::{Capability, Severity, t};

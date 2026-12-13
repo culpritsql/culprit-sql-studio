@@ -218,19 +218,23 @@ pub struct TimescaleJobRun {
     pub sql_state: Option<String>,
 }
 impl TimescaleJobRun {
+    pub(crate) fn valid_identifiers(job: &str, native_run_id: Option<&str>, sql_state: Option<&str>) -> bool {
+        oid(job)
+            && native_run_id.is_none_or(counter)
+            && sql_state.is_none_or(|code| {
+                code.len() == 5 && code.bytes().all(|value| value.is_ascii_digit() || value.is_ascii_uppercase())
+            })
+    }
+
     pub fn is_valid(&self) -> bool {
         self.position > 0
             && self.position as usize <= MAX_TIMESCALE_JOB_OBSERVATIONS
             && canonical_time(&self.observed_at).is_ok()
-            && oid(&self.job_id)
-            && self.native_run_id.as_deref().is_none_or(counter)
+            && Self::valid_identifiers(&self.job_id, self.native_run_id.as_deref(), self.sql_state.as_deref())
             && self.procedure.as_ref().is_none_or(|procedure| procedure.label.is_valid())
             && self.process_id.as_deref().is_none_or(oid)
             && canonical_time(&self.started_at).is_ok()
             && self.finished_at.as_ref().is_none_or(|until| ObservationBounds::new(&self.started_at, until).is_some())
-            && self.sql_state.as_ref().is_none_or(|code| {
-                code.len() == 5 && code.bytes().all(|value| value.is_ascii_digit() || value.is_ascii_uppercase())
-            })
     }
     pub fn key(&self) -> Result<String> {
         if !self.is_valid() {

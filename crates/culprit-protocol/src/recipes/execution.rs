@@ -1,7 +1,7 @@
 //! An approved investigation uses either the registered built-in policy or the exact measured receipt.
 use super::{BuiltinRecipeSafety, RecipeAdmission, RecipeCostReceipt, RecipeDescriptor, RecipeSelection};
 use crate::{CollectionBudget, DiagnosticEvidenceRef, RecipePurpose};
-use culprit_model::{Result, error_detail::CollectionStop, plan::digest};
+use culprit_model::{Result, error_detail::CollectionStop};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -131,9 +131,7 @@ impl<S: RecipeSelection> RecipeExecutionAdmission<S, S::Scope, S::Work> {
         }
         match self {
             Self::Measured { receipt } => receipt.key(),
-            Self::BuiltinSafety { .. } => serde_json::to_vec(&("builtin-execution-admission-v1", self))
-                .map(|bytes| digest(&bytes))
-                .map_err(|_| culprit_model::locate_error!(CollectionStop::InvalidPage.error())),
+            Self::BuiltinSafety { .. } => crate::capture_digest(&("builtin-execution-admission-v1", self)),
         }
     }
 }

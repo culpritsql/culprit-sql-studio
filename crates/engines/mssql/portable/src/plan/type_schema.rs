@@ -1,7 +1,7 @@
 //! Current catalog context is independent of an original module declaration or compilation schema.
 use super::catalog_identity::{MssqlCatalogIndexColumn, MssqlObjectIdentity};
 use super::native_clock::{valid_local_time, valid_utc_instant};
-use culprit_model::plan::json_size;
+use culprit_model::serialization::json_size;
 use serde::{
     Deserialize, Deserializer, Serialize,
     de::{SeqAccess, Visitor},

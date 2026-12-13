@@ -2,7 +2,7 @@
 
 use super::{
     Capability, Category, CheckInfo, Finding, Severity, amount_severity_of, app_queries_in, first_verb, main_statement,
-    names_table, predicate_columns, query_impact, t,
+    query_impact, t,
 };
 use crate::QueryStat;
 use crate::SnapshotDraft as Snapshot;
@@ -10,7 +10,7 @@ use crate::analysis::evidence::Requirement as Evidence;
 use culprit_check_kit::{Contributed, Scan};
 use culprit_checks::stale_statistics::{self, StaleStatsDiagnosis, StatisticsEvidence, StatisticsReading};
 use culprit_model::{CheckId, SnapshotBase};
-use culprit_mssql::plan_capture::statistics::plan_statistics;
+use culprit_portable_roster::BuiltinPlanExt;
 
 const ID: &str = "stale-stats";
 
@@ -31,9 +31,9 @@ pub(crate) fn bind(source: crate::ResolvedSnapshot<'_>, base: &SnapshotBase) -> 
     let snapshot = source.wire();
     let access = culprit_model::engine_access::EngineAccess::admitted(source.engine());
     let plans = crate::CheckEngines::Admitted(source.roster()).plans();
-    let owner = crate::native_spec(source.engine());
-    let automatic_updates = owner.automatic_statistics_updates(snapshot);
-    let readings = stale_statistics::highest_change_ratios(owner.stale_statistics(snapshot))
+    let assessment = crate::engines::builtin_analysis_policies().assess_statistics(source.engine(), base);
+    let automatic_updates = assessment.automatic_updates;
+    let readings = stale_statistics::highest_change_ratios(assessment.stale)
         .map(|statistic| {
             let (schema, table) = (&statistic.schema, &statistic.table);
             let referencing_queries = if automatic_updates {
@@ -83,50 +83,26 @@ fn saved_plans_referencing<'a>(
     table: &str,
     names: &[String],
 ) -> Vec<&'a QueryStat> {
+    let catalog = crate::analysis::indexes::IndexCatalogRows::from_snapshot(snapshot);
+    let target = crate::analysis::support::table_target(snapshot, schema, table);
     app_queries_in(snapshot, access)
         .filter(|q| crate::analysis::query_stopped(snapshot, q).is_none())
         .filter(|q| {
             let Some(plan) = crate::analysis::support::check_query_plan(q, Some(plans)).map(|p| p.wire()) else {
                 return false;
             };
-            !only_unique_lookups(snapshot, plan, schema, table)
-                && plan_statistics(plan).into_iter().any(|s| {
-                    s.schema.eq_ignore_ascii_case(schema)
-                        && s.table.eq_ignore_ascii_case(table)
-                        && names.iter().any(|n| n.eq_ignore_ascii_case(&s.name))
+            access.require_owner(plan.engine_id()).is_ok()
+                && plan.mssql_facts().is_some_and(|facts| {
+                    stale_statistics::references_statistic(
+                        &catalog,
+                        plan.portable(),
+                        &target,
+                        names,
+                        facts.statistics.iter().map(|statistic| (&statistic.relation, &statistic.name)),
+                    )
                 })
         })
         .collect()
-}
-
-/// A full equality on a unique key finds at most one row independently of its statistics. The stored plan's list of
-/// statistics alone is no reason to refresh them for that access path.
-fn only_unique_lookups(
-    snapshot: &Snapshot,
-    plan: &culprit_portable_roster::BuiltinPlan,
-    schema: &str,
-    table: &str,
-) -> bool {
-    let nodes: Vec<_> = plan
-        .nodes()
-        .into_iter()
-        .filter(|n| n.object.as_deref().is_some_and(|o| names_table(o, schema, table)))
-        .collect();
-    !nodes.is_empty()
-        && nodes.iter().all(|n| {
-            if n.kind != culprit_model::plan::NodeKind::Seek {
-                return false;
-            }
-            let Some(index) = n.index.as_deref() else { return false };
-            let name = index.rsplit('.').next().unwrap_or(index).trim_matches(['[', ']', '"']);
-            let equality = predicate_columns(n.seek_predicate.as_deref().unwrap_or_default()).equality;
-            snapshot.indexes_on(schema, table).any(|i| {
-                i.is_unique
-                    && i.name.eq_ignore_ascii_case(name)
-                    && !i.columns.is_empty()
-                    && i.key_names().iter().all(|c| equality.iter().any(|e| e.eq_ignore_ascii_case(c)))
-            })
-        })
 }
 
 /// Whether statements that read `schema.table`, not the monitoring tools' and each a material share of database time
@@ -153,7 +129,7 @@ fn heavy_reads(
 
 #[cfg(test)]
 mod tests {
-    use super::{Finding, stale_stats};
+    use super::{Finding, Snapshot, stale_stats};
     use culprit_model::catalog::{Setting, StatisticsInfo};
 
     fn stale_products(settings: &[(&str, &str)]) -> Finding {
@@ -199,11 +175,19 @@ mod tests {
         assert!(f.summary.contains("Check current estimates against actual rows"));
     }
 
-    // A staging SQL Server reading: "no query has used it since it fell behind" for a statistic a plan that ran 6.3K
-    // times in the window lists in its StatisticsInfo. A cached plan reused doesn't compile, so it runs on with the
-    // statistic as it was; "No update is needed" was wrong for it.
-    #[test]
-    fn a_saved_statistics_reference_does_not_prove_current_use() {
+    const PRODUCTS_STATISTIC: &str = r#"<StatisticsInfo LastUpdate="2026-10-01T00:00:00.00" ModificationCount="10" SamplingPercent="100" Statistics="[st_products]" Table="[products]" Schema="[shop]" Database="[culprit_demo]" />"#;
+
+    fn products_statement(hash: &str, statistics: &str) -> String {
+        format!(
+            r#"<StmtSimple QueryHash="{hash}" StatementText="SELECT * FROM shop.products"><QueryPlan>
+            <OptimizerStatsUsage>{statistics}</OptimizerStatsUsage>
+            <RelOp NodeId="1" PhysicalOp="Index Scan" LogicalOp="Index Scan" EstimateRows="10">
+                <IndexScan><Object Database="[culprit_demo]" Schema="[shop]" Table="[products]" /></IndexScan>
+            </RelOp></QueryPlan></StmtSimple>"#
+        )
+    }
+
+    fn compiled_products(statistics: &str, other_statement: &str) -> Snapshot {
         let mut s = crate::analysis::waits::snapshot_with(culprit_portable_roster::engine_ids::MSSQL);
         s.statistics = vec![StatisticsInfo {
             schema: "shop".into(),
@@ -217,13 +201,66 @@ mod tests {
         }];
         let q =
             s.workload.as_mut().unwrap().queries.iter_mut().find(|q| q.id == "6").expect("the demo's read of products");
+        let xml = format!("<ShowPlanXML>{other_statement}{}</ShowPlanXML>", products_statement("0x01", statistics));
+        q.plan = Some(crate::analysis::mssql_plan_capture::parse_native_statement(&xml, Some("0x01")).unwrap());
+        s
+    }
+
+    fn references_products(s: &Snapshot) -> bool {
+        stale_stats(s)
+            .into_iter()
+            .find(|f| f.id == "stale-stats:shop.products")
+            .unwrap()
+            .queries
+            .iter()
+            .any(|r| r.id == "6")
+    }
+
+    #[test]
+    fn only_the_selected_compilation_can_witness_a_statistics_reference() {
+        let other = products_statement("0x02", PRODUCTS_STATISTIC);
+        assert!(references_products(&compiled_products(PRODUCTS_STATISTIC, &other)));
+        assert!(!references_products(&compiled_products("", &other)));
+        assert!(!references_products(&compiled_products(&format!("<!-- {PRODUCTS_STATISTIC} -->"), "")));
+    }
+
+    #[test]
+    fn statistics_references_must_identify_the_captured_catalog_and_schema() {
+        for statistic in [
+            PRODUCTS_STATISTIC.replace("[culprit_demo]", "[another_database]"),
+            PRODUCTS_STATISTIC.replace(r#"Database="[culprit_demo]""#, ""),
+            PRODUCTS_STATISTIC.replace(r#"Schema="[shop]""#, ""),
+            PRODUCTS_STATISTIC.replace("[shop]", "[other]"),
+            PRODUCTS_STATISTIC.replace("[products]", "[orders]"),
+            PRODUCTS_STATISTIC.replace("[st_products]", "[other_stat]"),
+        ] {
+            assert!(!references_products(&compiled_products(&statistic, "")), "{statistic}");
+        }
+    }
+
+    #[test]
+    fn statistics_references_do_not_survive_sharing_or_come_from_raw_plan_text() {
+        let mut s = compiled_products(PRODUCTS_STATISTIC, "");
+        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&s.server.engine)).unwrap();
+        let q = s.workload.as_mut().unwrap().queries.iter_mut().find(|q| q.id == "6").unwrap();
+        let plan = q.plan.as_mut().unwrap();
+        let shared = crate::redact::redact_plan_in(crate::test_support::plan(&roster, plan));
+        assert!(plan.native().is_some());
+        assert!(shared.native().is_none());
+        plan.set_native(None).unwrap();
+        assert!(plan.raw.as_deref().unwrap().contains(PRODUCTS_STATISTIC));
+        assert!(!references_products(&s));
+    }
+
+    // A staging SQL Server reading: "no query has used it since it fell behind" for a statistic a plan that ran 6.3K
+    // times in the window lists in its StatisticsInfo. A cached plan reused doesn't compile, so it runs on with the
+    // statistic as it was; "No update is needed" was wrong for it.
+    #[test]
+    fn a_saved_statistics_reference_does_not_prove_current_use() {
+        let mut s = compiled_products(PRODUCTS_STATISTIC, "");
+        let q = s.workload.as_mut().unwrap().queries.iter_mut().find(|q| q.id == "6").unwrap();
         crate::analysis::plan_fixture::edit(q.plan.as_mut().unwrap(), |plan| {
             plan.root.seek_predicate = Some("[id] > [@P1]".into())
-        });
-        crate::analysis::plan_fixture::edit(q.plan.as_mut().expect("a plan"), |plan| {
-            plan.raw = Some(
-            r#"<ShowPlanXML><StatisticsInfo LastUpdate="2026-10-01T00:00:00.00" ModificationCount="10" SamplingPercent="100" Statistics="[st_products]" Table="[products]" Schema="[shop]" Database="[culprit_demo]" /></ShowPlanXML>"#.into(),
-        )
         });
         let f = stale_stats(&s).into_iter().find(|f| f.id == "stale-stats:shop.products").expect("finding");
         assert!(f.summary.contains("captured compilation"), "{}", f.summary);
@@ -247,6 +284,21 @@ mod tests {
         let f = stale_stats(&s).into_iter().find(|f| f.id == "stale-stats:shop.products").unwrap();
         assert!(f.queries.is_empty());
         assert!(f.fix.as_ref().unwrap().sql.is_none());
+
+        // Losing the typed identity or the catalog proof removes the unique-key exemption.
+        let mut stale_label = s.clone();
+        let q = stale_label.workload.as_mut().unwrap().queries.iter_mut().find(|q| q.id == "6").unwrap();
+        crate::analysis::plan_fixture::edit(q.plan.as_mut().unwrap(), |plan| {
+            plan.root.names.index = Some(culprit_model::SqlIdent::new("different_index").unwrap());
+        });
+        assert!(references_products(&stale_label), "the display label cannot establish a unique access path");
+
+        let mut duplicate = s.indexes.iter().find(|index| index.name == "pk_products").unwrap().clone();
+        duplicate.is_unique = false;
+        s.indexes.push(duplicate);
+        assert!(references_products(&s), "competing definitions cannot prove uniqueness");
+        s.indexes.reverse();
+        assert!(references_products(&s));
     }
 
     // A staging SQL Server reading: "26K rows changed (2026-09-08)" for two statistics, the count and the date of one of
@@ -274,5 +326,15 @@ mod tests {
         );
         assert!(f.title.contains("26K recorded changes"), "{}", f.title);
         assert_eq!(f.impact.label, "26K changes");
+
+        // A different statistic can have its own older row estimate. It is not the
+        // denominator for the statistic whose changes and timestamp we report.
+        s.statistics[0].rows = Some(30_000.0);
+        for _ in 0..2 {
+            let reordered = stale_stats(&s).into_iter().find(|f| f.id == "stale-stats:shop.products").unwrap();
+            assert_eq!(reordered.summary, f.summary);
+            assert_eq!(reordered.impact.score, f.impact.score);
+            s.statistics.reverse();
+        }
     }
 }

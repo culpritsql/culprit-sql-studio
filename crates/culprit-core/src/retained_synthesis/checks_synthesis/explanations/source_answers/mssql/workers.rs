@@ -1,9 +1,8 @@
 //! Bind the qualified worker participants to the authenticated shared member and original point.
 use super::super::{Explanation, Result, TelemetryRecord, invalid};
-use crate::DerivedQueryIdentity;
 use crate::retained_synthesis::checks_synthesis::IncidentReferences;
 use crate::retained_synthesis::checks_synthesis::causal_actors::actor;
-use crate::retained_synthesis::checks_synthesis::queries;
+use crate::{DerivedCaller, DerivedIncidentQuery, DerivedQueryIdentity};
 use culprit_model::derived_diagnosis::DerivedCausalRoleKind;
 use culprit_model::locate_error;
 use culprit_mssql::source_read::workers::WorkerStarvationAnswer;
@@ -42,23 +41,21 @@ pub fn append(
     };
     let mut resolved = incident.try_map_queries(|participant| match participant {
         WorkerParticipant::Current(request) => {
-            let mut query = queries::from_qualified_request(request, answer.point.clone());
+            let mut query = DerivedIncidentQuery::from_qualified_request(request, answer.point.clone());
             query.identity = Some(identity(request, request.statement_identity.clone()));
             Ok(query)
         }
         WorkerParticipant::Assigned(request) => actor(
-            original,
-            position,
+            answer.point.clone(),
             identity(request, None),
             DerivedCausalRoleKind::AssignedWorkerContributor,
-            queries::qualified_caller(request, &answer.point),
+            DerivedCaller::from_qualified_request(request, &answer.point),
         ),
         WorkerParticipant::Blocking { owner, caller } => actor(
-            original,
-            position,
+            answer.point.clone(),
             DerivedQueryIdentity::NativeWaitOwner(owner.clone()),
             DerivedCausalRoleKind::NativeBlockingOwner,
-            caller.and_then(|request| queries::qualified_caller(request, &answer.point)),
+            caller.and_then(|request| DerivedCaller::from_qualified_request(request, &answer.point)),
         ),
     })?;
     deduplicate(&mut resolved.affected)?;

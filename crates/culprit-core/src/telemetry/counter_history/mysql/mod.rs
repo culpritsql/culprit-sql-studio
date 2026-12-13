@@ -3,6 +3,7 @@ use super::{
     CollectionDescription, CollectionStop, CounterHistorySource, CounterIncidentInterval, DiagnosticOriginalRow,
     ProviderIncident, Result, TelemetryRecord, counter_history_predecessor,
 };
+use culprit_mysql_knowledge::diagnostic_incident::MysqlDiagnosticIncident;
 use culprit_mysql_knowledge::{
     admission_history::{MysqlAdmissionFrame, MysqlConnectionRefusalInterval, SOURCE as GLOBAL_STATUS},
     innodb_history::InnodbHistory,
@@ -82,13 +83,19 @@ impl MysqlOperationalFrame {
             .waits()
             .changes_since(before.innodb.waits())
             .into_iter()
-            .map(|interval| ProviderIncident::InnodbWaits { interval: Box::new(interval) })
+            .map(|interval| {
+                ProviderIncident::Mysql(MysqlDiagnosticIncident::InnodbWaits { interval: Box::new(interval) })
+            })
             .collect();
         if let Some(interval) = self.refusal_change(before) {
-            incidents.push(ProviderIncident::ConnectionRefusals { interval: Box::new(interval) });
+            incidents.push(ProviderIncident::Mysql(MysqlDiagnosticIncident::ConnectionRefusals {
+                interval: Box::new(interval),
+            }));
         }
         if let Some(crossing) = self.innodb.purge_change(&before.innodb) {
-            incidents.push(ProviderIncident::InnodbPurgeBacklog { crossing: Box::new(crossing) });
+            incidents.push(ProviderIncident::Mysql(MysqlDiagnosticIncident::InnodbPurgeBacklog {
+                crossing: Box::new(crossing),
+            }));
         }
         Ok(incidents)
     }

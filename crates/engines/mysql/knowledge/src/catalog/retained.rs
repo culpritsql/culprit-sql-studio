@@ -4,17 +4,10 @@ use super::{CatalogRow, Kind};
 use crate::invalid;
 use culprit_model::{
     Counter, MeasurementScope, NativeIdentity, Result,
-    native_counters::{CounterUnit, NativeCounterSample, NativeCounterSet},
+    catalog::{CatalogEvidence, NativeCatalogDefinition},
+    native_counters::{CounterUnit, NativeCounterSample},
 };
 use std::collections::BTreeMap;
-
-#[derive(Clone)]
-pub struct RetainedCatalogRow {
-    pub kind: Kind,
-    pub identity: NativeIdentity,
-    pub properties: BTreeMap<String, String>,
-    pub counters: Option<NativeCounterSet>,
-}
 
 impl Kind {
     /// Select only the native columns declared for this recipe. Keep the original text spelling
@@ -24,7 +17,7 @@ impl Kind {
         database: &str,
         row: &CatalogRow,
         column: impl Fn(&str) -> Result<Option<String>>,
-    ) -> Result<RetainedCatalogRow> {
+    ) -> Result<CatalogEvidence> {
         if !row.valid_for(self) {
             return Err(invalid());
         }
@@ -51,18 +44,21 @@ impl Kind {
         }
         let identity = NativeIdentity::new(serde_json::to_string(&identity_parts).map_err(|_| invalid())?)
             .qualified("schema", database);
-        let counters =
-            matches!(self, Self::Tables | Self::Indexes | Self::Statistics | Self::Histograms | Self::Sequences).then(
-                || NativeCounterSet {
-                    ratios: Vec::new(),
-                    ratio_gaps: Vec::new(),
-                    identity: identity.clone(),
-                    scope: MeasurementScope::Database,
-                    counters: self.counters(row),
-                    properties: BTreeMap::from([("object_type".into(), self.object_type().into())]),
-                },
-            );
-        Ok(RetainedCatalogRow { kind: self, identity, properties, counters })
+        let catalog = NativeCatalogDefinition {
+            identity,
+            object_type: self.object_type().into(),
+            properties,
+            definition: None,
+            predicate: None,
+        };
+        Ok(match self {
+            Self::Tables | Self::Indexes | Self::Statistics | Self::Histograms | Self::Sequences => {
+                catalog.measured(MeasurementScope::Database, self.counters(row))
+            }
+            Self::Columns | Self::ForeignKeys | Self::Checks | Self::Objects | Self::Triggers | Self::Partitions => {
+                CatalogEvidence::Definition(Box::new(catalog))
+            }
+        })
     }
 
     pub fn object_type(self) -> &'static str {

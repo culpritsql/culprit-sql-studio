@@ -1,56 +1,19 @@
 //! One original-input scope policy serves the queue and its source-free qualification disclosure.
 use super::{
-    CollectionDescription, CollectionTarget, Deserialize, DiagnosticOriginalCondition, DiagnosticPopulation,
-    DiagnosticScope, DiagnosticSourceKind, ProviderIncidentSource, Serialize, SnapshotDataset, SourcePartition, TS,
+    CollectionDescription, CollectionTarget, DiagnosticOriginalCondition, DiagnosticPopulation, DiagnosticScope,
+    DiagnosticSourceKind, ProviderIncidentSource, SnapshotDataset, SourcePartition,
 };
 use crate::telemetry::NativeDataset;
 use crate::telemetry::SourceObservation;
 use culprit_clickhouse_knowledge::health::original::{owns_operational_source, qualifies_diagnostic_target};
-use culprit_model::{EngineId, MeasurementScope, SharedResourceKind, t};
+use culprit_model::{EngineId, MeasurementScope, SharedResourceKind};
 use culprit_mssql::dataset::IncidentFamily;
 use culprit_mssql::diagnostic_signal::original::MssqlOriginalCondition;
 use culprit_mssql::query_store::identity::{qualify_query_history_namespace, qualify_query_history_owner};
 use culprit_protocol::DiagnosticInputIneligibility;
 
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
-#[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
-#[ts(export)]
-#[derive(culprit_model::EngineOwners)]
-pub enum DiagnosticInputQualification {
-    Qualified { source: DiagnosticSourceKind },
-    Ineligible { reason: DiagnosticInputIneligibility },
-}
-impl DiagnosticInputQualification {
-    pub fn source(self) -> Option<DiagnosticSourceKind> {
-        match self {
-            Self::Qualified { source } => Some(source),
-            Self::Ineligible { .. } => None,
-        }
-    }
-    pub fn explanation(self) -> String {
-        match self {
-            Self::Qualified { .. } => t!("view.incident_input.qualified"),
-            Self::Ineligible { reason } => match reason {
-                DiagnosticInputIneligibility::OriginalSourceUnavailable => {
-                    t!("view.incident_input.original_unavailable")
-                }
-                DiagnosticInputIneligibility::SharedOwnershipUnavailable => {
-                    t!("view.incident_input.shared_unavailable")
-                }
-                DiagnosticInputIneligibility::SharedOwnerMismatch => t!("view.incident_input.shared_mismatch"),
-                DiagnosticInputIneligibility::NativeEpochUnavailable => t!("view.incident_input.epoch_unavailable"),
-                DiagnosticInputIneligibility::DatabaseReadOwnerUnavailable => {
-                    t!("view.incident_input.read_owner_unavailable")
-                }
-                DiagnosticInputIneligibility::HistoricalNamespaceUnavailable => {
-                    t!("view.incident_input.history_namespace_unavailable")
-                }
-                DiagnosticInputIneligibility::UnsupportedSource => t!("view.incident_input.unsupported"),
-                DiagnosticInputIneligibility::InvalidSource => t!("view.incident_input.invalid"),
-            },
-        }
-    }
-}
+pub type DiagnosticInputQualification = culprit_protocol::DiagnosticInputQualification<DiagnosticSourceKind>;
+
 pub fn diagnostic_original_input_qualification(source: Option<&CollectionDescription>) -> DiagnosticInputQualification {
     let result = source.ok_or(DiagnosticInputIneligibility::OriginalSourceUnavailable).and_then(qualify);
     match result {

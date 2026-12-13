@@ -14,16 +14,10 @@ use crate::{
     },
 };
 use culprit_model::{
-    catalog::{NativeCatalogCounters, NativeCatalogDefinition},
-    coverage::StateSourceCoverage,
-    error::Result,
-    error_detail::CollectionStop,
-    time::SourceContinuity,
+    coverage::StateSourceCoverage, error::Result, error_detail::CollectionStop, time::SourceContinuity,
 };
 use culprit_mysql_knowledge::{
     blocking_capture::{BlockingCapture, BlockingDetail},
-    catalog::RetainedCatalogRow,
-    digest_history::{DigestCounters, DigestDefinition},
     frozen_capture::{FrozenCapture, InstanceCapture},
     paged_capture::{MysqlPagedHeader, MysqlSettingsFrame, MysqlSnapshotRow},
     read_request::{BlockingRequest, CaptureSelection, ReadDeclaration, ReadKind},
@@ -107,13 +101,13 @@ fn mysql_capture_selection(
             }
             if matches!(kind, ReadKind::Jobs) { CaptureSelection::Jobs } else { CaptureSelection::RuntimeDistributions }
         }
-        ReadKind::Snapshot(recipe) => {
+        ReadKind::Snapshot(kind) => {
             request.subject.require_database()?;
-            if request.selection != CollectionSelection::plain_snapshot(recipe.snapshot_kind().dataset()) {
+            if request.selection != CollectionSelection::plain_snapshot(kind.dataset()) {
                 return Err(culprit_read::invalid_source());
             }
             database()?;
-            CaptureSelection::Paged(recipe.snapshot_kind())
+            CaptureSelection::Paged(kind)
         }
         ReadKind::Instance(read) => {
             let dataset = read.dataset();
@@ -282,11 +276,14 @@ where
         >,
 {
     fn description(&self, header: &MysqlPagedHeader) -> Result<CollectionDescription> {
-        let native_source = header.sources.first().ok_or_else(culprit_read::invalid_source)?;
+        if header.database.engine != culprit_mysql_knowledge::ID {
+            return Err(culprit_read::invalid_source());
+        }
+        let native_source = header.sources().next().ok_or_else(culprit_read::invalid_source)?;
         let snapshot = crate::telemetry::PagedSnapshotDescription {
             dataset: header.kind.dataset(),
             observed_from: header.observed_from.clone(),
-            sources: header.sources.iter().map(|source| (*source).into()).collect(),
+            sources: header.sources().map(String::from).collect(),
         };
         let partition = header
             .execution
@@ -313,9 +310,12 @@ where
     fn record(
         &self,
         row: SnapshotRecord<MysqlSnapshotRow>,
-        _: &MysqlPagedHeader,
+        header: &MysqlPagedHeader,
         description: &CollectionDescription,
     ) -> Result<super::SnapshotRecord> {
+        if !header.accepts(&row.source, &row.record) {
+            return Err(culprit_read::invalid_source());
+        }
         let record = bind_mysql_snapshot_row(row.record, &row.source, description)?;
         Ok(super::SnapshotRecord { source: row.source, record, complete_scope: row.complete_scope })
     }
@@ -332,7 +332,7 @@ fn mysql_settings_context(settings: MysqlSettingsFrame) -> crate::telemetry::Nat
     }
 }
 
-pub fn bind_mysql_snapshot_row(
+fn bind_mysql_snapshot_row(
     row: MysqlSnapshotRow,
     source: &str,
     description: &CollectionDescription,
@@ -340,65 +340,28 @@ pub fn bind_mysql_snapshot_row(
     use crate::{ObservationBody, telemetry::mysql_channel_observation};
 
     match row {
-        MysqlSnapshotRow::Catalog(row) => bind_mysql_catalog(row),
+        MysqlSnapshotRow::Catalog(kind, row) => TelemetryRecord::from_catalog(kind.source(), row),
         MysqlSnapshotRow::Replication(row) => mysql_channel_observation(row).map(TelemetryRecord::Replication),
         MysqlSnapshotRow::Operational(row) => Ok(TelemetryRecord::Operational(Observation::sample(
             source,
             row.key()?,
             ObservationBody::CounterSet(Box::new(row)),
         ))),
-        MysqlSnapshotRow::StatementCounters(row) => {
-            let sample = bind_mysql_digest_counters(row)?;
-            Ok(TelemetryRecord::Operational(Observation::sample(
-                source,
-                sample.key()?,
-                ObservationBody::StatementCounters(Box::new(sample)),
-            )))
-        }
+        MysqlSnapshotRow::StatementCounters(sample) => Ok(TelemetryRecord::Operational(Observation::sample(
+            source,
+            sample.key()?,
+            ObservationBody::StatementCounters(sample),
+        ))),
         MysqlSnapshotRow::StatementDefinition(row) => {
             Ok(TelemetryRecord::ObjectDefinition(ObjectDefinitionRecord::new(
                 source.into(),
-                ObjectDefinitionFact::Statement(Box::new(bind_mysql_digest_definition(row, description)?)),
+                ObjectDefinitionFact::Statement(Box::new(row.bind(description)?)),
             )?))
         }
         MysqlSnapshotRow::Setting(row) => {
             row.into_observation().map(TelemetryRecord::Setting).ok_or_else(|| CollectionStop::InvalidPage.error())
         }
     }
-}
-
-pub fn bind_mysql_digest_counters(row: DigestCounters) -> Result<culprit_protocol::StatementCounterSample> {
-    let sample = culprit_protocol::StatementCounterSample {
-        member: None,
-        scope: culprit_model::MeasurementScope::Database,
-        identity: row.identity,
-        observed_at: row.observed_at,
-        reset: culprit_model::time::ResetMarker::Unknown,
-        totals: row.totals,
-        distributions: vec![],
-    };
-    sample.is_valid().then_some(sample).ok_or_else(|| CollectionStop::InvalidPage.error())
-}
-
-pub fn bind_mysql_digest_definition(
-    row: DigestDefinition,
-    source: &CollectionDescription,
-) -> Result<culprit_protocol::query_definitions::QueryDefinition> {
-    use culprit_model::workload::StatementOrigin;
-    use culprit_protocol::query_definitions::{NativeDefinitionIdentity, QueryDefinition};
-
-    Ok(QueryDefinition {
-        id: row.identity.definition_id(source)?,
-        identity: row.identity,
-        sql: row.sql,
-        // Normalization merges sessions and removes comments. A digest cannot establish its owner.
-        origin: StatementOrigin::Unknown,
-        monitoring_template_id: None,
-        variant_family: None,
-        context: Default::default(),
-        context_available: false,
-        source_text_bytes: row.source_text_bytes,
-    })
 }
 
 pub fn bind_mysql_progress(read: MysqlProgress) -> Result<crate::QueryProgress> {
@@ -418,34 +381,6 @@ pub fn bind_mysql_progress(read: MysqlProgress) -> Result<crate::QueryProgress> 
         read.current_work.map(|work| bind_mysql_current_request(*work, None).map(Box::new)).transpose()?;
     progress.session_context = read.session_context;
     Ok(progress)
-}
-
-pub fn bind_mysql_catalog(row: RetainedCatalogRow) -> Result<TelemetryRecord> {
-    let catalog = NativeCatalogDefinition {
-        identity: row.identity,
-        object_type: row.kind.object_type().into(),
-        properties: row.properties,
-        definition: None,
-        predicate: None,
-    };
-    let source = row.kind.source();
-    match row.counters {
-        Some(counters) => {
-            let record = NativeCatalogCounters { catalog, counters };
-            if !record.is_valid() {
-                return Err(CollectionStop::InvalidPage.error());
-            }
-            Ok(TelemetryRecord::Operational(Observation::sample(
-                source,
-                record.catalog.key()?,
-                crate::ObservationBody::CatalogCounters(Box::new(record)),
-            )))
-        }
-        None => Ok(TelemetryRecord::ObjectDefinition(ObjectDefinitionRecord::new(
-            source.into(),
-            ObjectDefinitionFact::NativeCatalog(Box::new(catalog)),
-        )?)),
-    }
 }
 
 pub fn bind_mysql_activity_point(

@@ -1,8 +1,28 @@
 //! Source-owned catalog attributes and the measurements for the same object identity.
 use super::CatalogExpression;
-use crate::{NativeIdentity, ids::valid_evidence_key, native_counters::NativeCounterSet};
+use crate::{
+    MeasurementScope, NativeIdentity,
+    ids::valid_evidence_key,
+    native_counters::{NativeCounterSample, NativeCounterSet},
+};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
+
+/// A catalog read either defines an object or measures that same object. The owner's dataset decides which.
+#[derive(Clone, Debug)]
+pub enum CatalogEvidence {
+    Definition(Box<NativeCatalogDefinition>),
+    Counters(Box<NativeCatalogCounters>),
+}
+
+impl CatalogEvidence {
+    pub fn catalog(&self) -> &NativeCatalogDefinition {
+        match self {
+            Self::Definition(catalog) => catalog,
+            Self::Counters(measured) => &measured.catalog,
+        }
+    }
+}
 
 /// Exact native catalog attributes. SQL is retained only in the inventoried expression fields.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, crate::EngineOwners)]
@@ -15,6 +35,19 @@ pub struct NativeCatalogDefinition {
     pub predicate: Option<CatalogExpression>,
 }
 impl NativeCatalogDefinition {
+    /// Catalog measurements inherit their object's identity and type, including native qualifiers.
+    pub fn measured(self, scope: MeasurementScope, counters: Vec<NativeCounterSample>) -> CatalogEvidence {
+        let counters = NativeCounterSet {
+            identity: self.identity.clone(),
+            scope,
+            counters,
+            ratios: Vec::new(),
+            ratio_gaps: Vec::new(),
+            properties: std::collections::BTreeMap::from([("object_type".into(), self.object_type.clone())]),
+        };
+        CatalogEvidence::Counters(Box::new(NativeCatalogCounters { catalog: self, counters }))
+    }
+
     pub fn key(&self) -> crate::Result<String> {
         self.identity.key()
     }

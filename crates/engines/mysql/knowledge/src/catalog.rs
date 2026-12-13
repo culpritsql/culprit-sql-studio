@@ -25,7 +25,6 @@ pub use index_pages::IndexPages;
 pub use innodb_dictionary::{InnoDbDictionary, InnoDbLeaf};
 pub use innodb_filename::innodb_schema_path;
 pub use projection::{apply_mixed_collations, delete_rule, index_key_part};
-pub use retained::RetainedCatalogRow;
 
 pub const TABLE_IO_SUMMARY_SQL: &str =
     "SELECT OBJECT_NAME AS name, COUNT_INSERT AS inserts, COUNT_UPDATE AS updates, COUNT_DELETE AS deletes

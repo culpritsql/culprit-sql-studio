@@ -10,6 +10,7 @@ use crate::telemetry::{
 use culprit_model::SourceContinuity;
 use culprit_model::{CaptureIdentity, NativeIdentity, SharedResourceIdentity, SharedResourceKind, StateSourceCoverage};
 use culprit_mysql_knowledge::capture_dataset::MysqlCaptureDataset as MysqlDataset;
+use culprit_mysql_knowledge::diagnostic_incident::MysqlDiagnosticIncident;
 use culprit_mysql_knowledge::galera::MARIADB_GALERA_SOURCE;
 use culprit_mysql_knowledge::galera::{MARIADB_GALERA_FIELDS, MariadbGaleraMetadata, MariadbGaleraPoint};
 use culprit_protocol::{CollectionBudget, CollectionSubject, CollectionTarget, SourcePartition};
@@ -268,7 +269,9 @@ fn incident_verdict_requires_an_enabled_member_in_a_non_primary_component() {
     p.component_status = Some("non-Primary".into());
     assert_eq!(
         DiagnosticOriginalCondition::from_record(&header, &record(p.clone())),
-        Some(DiagnosticOriginalCondition::Provider { incident: ProviderIncident::GaleraNonPrimary })
+        Some(DiagnosticOriginalCondition::Provider {
+            incident: ProviderIncident::Mysql(MysqlDiagnosticIncident::GaleraNonPrimary)
+        })
     );
     let SourceObservation::Snapshot {
         header: None,

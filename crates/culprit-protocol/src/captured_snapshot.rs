@@ -2,8 +2,7 @@
 //! change the declared population or invent an identity for an unresolved row.
 use crate::{
     CollectionBudget, DiagnosticCaptureRef, DiagnosticEvidenceRef, ExportedRecord, RetainedRecord, TelemetryStream,
-    custody::{canonical::CanonicalRecord, digest_value},
-    invalid_page as invalid,
+    capture_digest, custody::canonical::CanonicalRecord, invalid_page as invalid,
 };
 use culprit_model::{Result, valid_digest};
 use serde::{Deserialize, Serialize};
@@ -65,7 +64,7 @@ impl CapturedSnapshotOrigin {
         capture: DiagnosticCaptureRef,
         positions: Vec<CapturedSnapshotPosition>,
     ) -> Result<Self> {
-        Ok(Self { capture, source_sha256: digest_value(source)?, positions })
+        Ok(Self { capture, source_sha256: capture_digest(source)?, positions })
     }
 
     pub fn validate<S: CapturedSource>(
@@ -124,7 +123,7 @@ impl CapturedSnapshotOrigin {
         let mut ordinals = BTreeSet::new();
         if !self.capture.is_valid()
             || !valid_digest(&self.source_sha256)
-            || digest_value(source)? != self.source_sha256
+            || capture_digest(source)? != self.source_sha256
             || S::Record::receipt_scope_id(source)? != self.capture.source_scope_id
             || self.positions.len() > CollectionBudget::upper_limits().max_snapshot_rows as usize
             || self.positions.iter().any(|position| {

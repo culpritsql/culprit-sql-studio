@@ -1,11 +1,10 @@
 //! A recovery sample belongs to an observed read-only request on a qualified local member.
 //! Engines validate the pair of native endpoints before exposing the verified window.
-use crate::{CollectionStop, DiagnosticEvidenceRef, NativeReadContext};
+use crate::{DiagnosticEvidenceRef, NativeReadContext};
 use culprit_model::{
     ActivityKey, NativeActivityIdentity, NativeIdentity, ObservationBounds, Result,
     i18n::ReportText,
     identity::{BlockingRequestState, FocusedRequestBinding, FocusedRequestMembership},
-    plan::digest,
 };
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -134,7 +133,7 @@ impl<'a, Focus> RecoveryWindow<'a, Focus> {
     }
 
     pub fn key(&self) -> Result<String> {
-        serde_json::to_vec(&(
+        crate::capture_digest(&(
             "readable-secondary-recovery-v1",
             self.context(),
             self.request.parent,
@@ -142,7 +141,5 @@ impl<'a, Focus> RecoveryWindow<'a, Focus> {
             self.request.statement,
             self.selection.observed_at,
         ))
-        .map(|bytes| digest(&bytes))
-        .map_err(|_| culprit_model::locate_error!(CollectionStop::InvalidPage.error()))
     }
 }

@@ -1,6 +1,6 @@
 //! MySQL and MariaDB, told apart by the server's product where they differ.
 
-use super::{ExistingIndexAdvice, ExistingIndexChange, NativeEngineSpec, OperationalDashboard, key};
+use super::{NativeEngineSpec, OperationalDashboard, key};
 use crate::retained_synthesis::collected_evidence::catalogs;
 
 #[cfg(test)]
@@ -18,6 +18,8 @@ static PLAN_ANALYSIS_POLICY: culprit_check_kit::engine_policy::PlanAnalysisPolic
 pub(crate) static ANALYSIS_POLICY: culprit_check_kit::engine_policy::EngineAnalysisPolicy =
     culprit_check_kit::engine_policy::EngineAnalysisPolicy {
         id: &culprit_mysql_portable::ID,
+        assess_statistics: |_| Default::default(),
+        modify_existing_index: culprit_mysql_knowledge::index_advice::modify_existing_index,
         plan: &PLAN_ANALYSIS_POLICY,
         brief_rules: &culprit_mysql_portable::BRIEF_RULES,
         non_config_settings: &["performance_schema_digest_lost"],
@@ -166,20 +168,5 @@ impl NativeEngineSpec for Mysql {
         counters: &culprit_model::native_counters::NativeCounterSet,
     ) -> Option<culprit_model::resources::ConnectionOutcomeProfile> {
         culprit_mysql_knowledge::operations::connection_outcome_profile(source, counters)
-    }
-
-    fn modify_existing_index(&self, change: &ExistingIndexChange<'_>) -> ExistingIndexAdvice {
-        if !change.index.is_disabled {
-            return change
-                .separate_index(|| culprit_mysql_knowledge::histograms::cannot_include_columns(change.server()));
-        }
-        let index = change.index;
-        let fix = culprit_mysql_knowledge::histograms::restore_index_visibility(
-            change.server(),
-            &index.schema,
-            &index.table,
-            &index.name,
-        );
-        change.restore(fix.sql, fix.summary)
     }
 }

@@ -90,7 +90,7 @@ impl<R: ObservationReader> FrozenSource<R> {
 #[async_trait::async_trait]
 impl<R: ObservationReader> TelemetrySource for FrozenSource<R> {
     async fn describe(&mut self) -> Result<CollectionDescription> {
-        self.progress.describing()?;
+        let pending = self.progress.describing()?;
         let frame = self.reader.observe(&self.request).await?;
         if let Err(mismatch) = frame.description.matches_request(&self.request) {
             return Err(invalid_source().with_diagnostic_from(&mismatch));
@@ -109,7 +109,7 @@ impl<R: ObservationReader> TelemetrySource for FrozenSource<R> {
         }
         self.streams = streams;
         self.description = Some(frame.description.clone());
-        self.progress.described();
+        pending.accept();
         Ok(frame.description)
     }
     fn query_count(&self) -> u32 {
@@ -119,21 +119,20 @@ impl<R: ObservationReader> TelemetrySource for FrozenSource<R> {
         self.reader.read_metrics()
     }
     async fn read_page(&mut self, stream: TelemetryStream, cursor: Option<&str>) -> Result<CollectionRead> {
+        let pending = self.progress.reading(stream, cursor)?;
         self.reader.check_lifetime()?;
-        self.progress.reading(stream, cursor)?;
         let result = self
             .streams
             .iter_mut()
             .find(|family| family.stream() == stream)
             .ok_or_else(invalid_source)?
             .page(cursor, &self.request.budget);
-        self.progress.read(stream, result)
+        pending.deliver(result)
     }
     async fn finish(&mut self) -> Result<SourceCompletion> {
         self.progress.verifying()?;
         let description = self.description.as_ref().ok_or_else(invalid_source)?;
         let unchanged = self.reader.verify(description).await?;
-        self.progress.verified();
         if !unchanged || !self.streams.iter().all(FrozenStream::is_drained) {
             return Ok(SourceCompletion::Changed);
         }
@@ -148,6 +147,8 @@ impl<R: ObservationReader> TelemetrySource for FrozenSource<R> {
     }
     async fn close(&mut self) -> SourceShutdown {
         self.progress.close();
+        self.streams.clear();
+        self.description = None;
         self.reader.close().await
     }
 }

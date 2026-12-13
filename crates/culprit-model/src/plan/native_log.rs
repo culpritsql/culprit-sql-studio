@@ -12,8 +12,8 @@ pub fn failure_position_key(native: &str, position: u32) -> Result<String> {
     if position as usize >= MAX_NATIVE_FAILURE_OBSERVATIONS {
         return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
     }
-    serde_json::to_vec(&(native, position))
-        .map(|bytes| super::digest(&bytes))
+    crate::Digest::json(&(native, position))
+        .map(crate::Digest::into_string)
         .map_err(|_| crate::locate_error!(CollectionStop::InvalidPage.error()))
 }
 

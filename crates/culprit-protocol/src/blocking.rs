@@ -13,6 +13,7 @@ use crate::activity::{ActivityWaitOwner, LockWait, TransactionWaitOwner};
 mod activity;
 mod focus;
 pub mod output;
+pub mod participants;
 pub mod queue;
 pub use activity::from_activity;
 pub use focus::FocusedRoot;

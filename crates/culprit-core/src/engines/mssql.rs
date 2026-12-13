@@ -1,6 +1,6 @@
 //! SQL Server and Azure SQL.
 
-use super::{ExistingIndexAdvice, ExistingIndexChange, NativeEngineSpec, OperationalDashboard, key, t};
+use super::{NativeEngineSpec, OperationalDashboard, key};
 use crate::retained_synthesis::collected_evidence::catalogs;
 use culprit_mssql_portable as portable;
 pub(super) use portable::PRIMARY_PRODUCT;
@@ -13,6 +13,7 @@ static PLAN_ANALYSIS_POLICY: culprit_check_kit::engine_policy::PlanAnalysisPolic
     culprit_check_kit::engine_policy::PlanAnalysisPolicy {
         insight_rules: culprit_mssql::plan_labels::PLAN_RULES,
         advice_downgrade_rules: portable::plan::ADVICE_DOWNGRADE_RULES,
+        synthetic_column_prefixes: portable::plan::SYNTHETIC_COLUMN_PREFIXES,
         statistics_maintenance_operation: |statement| {
             portable::mssql_statistics_target(statement).map(|_| portable::plan::STATISTICS_MAINTENANCE_OPERATION)
         },
@@ -23,6 +24,8 @@ static PLAN_ANALYSIS_POLICY: culprit_check_kit::engine_policy::PlanAnalysisPolic
 pub(crate) static ANALYSIS_POLICY: culprit_check_kit::engine_policy::EngineAnalysisPolicy =
     culprit_check_kit::engine_policy::EngineAnalysisPolicy {
         id: &portable::ID,
+        assess_statistics: culprit_mssql::stale_statistics::assess,
+        modify_existing_index: culprit_mssql::index_widening::modify_existing_index,
         plan: &PLAN_ANALYSIS_POLICY,
         brief_rules: &portable::BRIEF_RULES,
         non_config_settings: &[culprit_mssql::query_store::settings::SIZE_MB],
@@ -93,10 +96,6 @@ impl NativeEngineSpec for Mssql {
 
     fn signal_rules(&self) -> &'static [culprit_model::resources::SignalRule] {
         portable::SIGNAL_RULES
-    }
-
-    fn synthetic_plan_column_prefixes(&self) -> &'static [&'static str] {
-        portable::plan::SYNTHETIC_COLUMN_PREFIXES
     }
 
     fn evidence_policy(&self) -> culprit_check_kit::evidence::requirements::EvidencePolicy {
@@ -233,19 +232,6 @@ impl NativeEngineSpec for Mssql {
         assess(waiting, total, snapshot.pressure.as_ref().and_then(|pressure| pressure.uptime_hours), database_history)
     }
 
-    fn stale_statistics(&self, snapshot: &crate::SnapshotDraft) -> Vec<culprit_check_kit::statistics::StaleStatistics> {
-        let level = snapshot.setting("compatibility_level").and_then(|setting| setting.value.trim().parse().ok());
-        culprit_mssql::stale_statistics::assess(&snapshot.statistics, level, |schema, table| {
-            snapshot.table(schema, table).and_then(|table| table.rows)
-        })
-    }
-
-    fn automatic_statistics_updates(&self, snapshot: &crate::SnapshotDraft) -> bool {
-        culprit_mssql::stale_statistics::automatic_updates(
-            snapshot.setting("is_auto_update_stats_on").map(|setting| setting.value.as_str()),
-        )
-    }
-
     fn supplies_setting_evidence(
         &self,
         setting: &culprit_protocol::settings::SettingObservation,
@@ -287,7 +273,8 @@ impl NativeEngineSpec for Mssql {
                     .is_some_and(|read| answers(&read.source.source) && read.is_valid())
                     || mssql::memory_clerks(snapshot).is_some_and(|read| {
                         read.description.target.engine() == snapshot.server.engine
-                            && read.memory_clerk_source().is_ok_and(|coverage| answers(&coverage.source))
+                            && crate::analysis::memory_clerks::captured_coverage(read)
+                                .is_ok_and(|coverage| answers(&coverage.source))
                     })
             }
             SessionMemory => false,
@@ -366,53 +353,6 @@ impl NativeEngineSpec for Mssql {
     fn requires_local_catalog_owner_without_incarnation(&self) -> bool {
         true
     }
-
-    fn modify_existing_index(&self, change: &ExistingIndexChange<'_>) -> ExistingIndexAdvice {
-        match mssql_widening(change) {
-            Ok(advice) => advice,
-            Err(_) => change.separate_index(|| t!("view.plan_advice.index.definitions_unavailable")),
-        }
-    }
-}
-
-fn mssql_widening(change: &ExistingIndexChange<'_>) -> culprit_model::error::Result<ExistingIndexAdvice> {
-    use culprit_model::SqlIdent;
-    use culprit_mssql::index_widening::{
-        ExistingIndex, IndexFilter, IndexKey, IndexTarget, WideningDecision, assess_widening,
-    };
-
-    let index = change.index;
-    let schema = SqlIdent::new(&index.schema)?;
-    let table = SqlIdent::new(&index.table)?;
-    let name = SqlIdent::new(&index.name)?;
-    let target = IndexTarget { schema: &schema, table: &table, name: &name };
-    let keys = index
-        .columns
-        .iter()
-        .map(|key| {
-            let (column, descending) = key.strip_suffix(" DESC").map_or((key.as_str(), false), |column| (column, true));
-            Ok(IndexKey { column: SqlIdent::new(column)?, descending })
-        })
-        .collect::<culprit_model::error::Result<Vec<_>>>()?;
-    let identifiers =
-        |names: &[String]| names.iter().map(SqlIdent::new).collect::<culprit_model::error::Result<Vec<_>>>();
-    let includes = identifiers(&index.include)?;
-    let requested = identifiers(change.requested)?;
-    let existing = ExistingIndex {
-        target,
-        keys: &keys,
-        includes: &includes,
-        filter: index.filter.as_deref().map_or(IndexFilter::Unfiltered, IndexFilter::CatalogPredicate),
-        unique: index.is_unique,
-        clustered: index.is_clustered,
-        primary_key: index.is_primary_key,
-        disabled: index.is_disabled,
-        size_bytes: index.size_bytes,
-    };
-    Ok(match assess_widening(change.admitted_server(), &existing, &requested)? {
-        WideningDecision::Applicable(assessment) => ExistingIndexAdvice::Applicable(assessment.word()),
-        WideningDecision::Refused(refusal) => ExistingIndexAdvice::Refused(refusal.word(target, &requested)),
-    })
 }
 
 #[cfg(test)]

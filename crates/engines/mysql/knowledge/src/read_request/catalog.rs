@@ -68,7 +68,7 @@ impl ReadKind {
             }
             Self::Jobs => TelemetryCollection::Snapshot(DatasetFields::Jobs),
             Self::Instance(read) => TelemetryCollection::Snapshot(read.dataset()),
-            Self::Snapshot(recipe) => TelemetryCollection::Snapshot(recipe.snapshot_kind().dataset()),
+            Self::Snapshot(kind) => TelemetryCollection::Snapshot(kind.dataset()),
         }
     }
 }

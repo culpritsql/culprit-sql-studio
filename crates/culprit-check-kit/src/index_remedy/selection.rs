@@ -1,21 +1,55 @@
 //! Match an access shape against the catalog and its statement evidence.
-use super::{CreateNote, ExactMatch, FilterEvidence, Has, IndexFix, IndexShape, Remedy, select_remedy, word_remedy};
-use culprit_model::{Fix, catalog::missing_index_includes};
+use super::{CreateNote, ExistingIndexAdvice, FilterEvidence, Has, IndexFix, IndexShape, Remedy, word_remedy};
+use culprit_model::{
+    Fix,
+    catalog::{IndexStat, missing_index_includes},
+};
 
 /// Native applicability and filter observations stay tied to the catalog row selected by the caller.
 pub struct CatalogIndex<'a> {
-    pub row: usize,
-    pub schema: &'a str,
-    pub table: &'a str,
-    pub name: &'a str,
-    pub keys: Vec<&'a str>,
-    pub include: &'a [String],
-    pub filter: FilterEvidence,
-    pub equality_usable: bool,
-    pub is_disabled: bool,
-    pub is_clustered: bool,
-    pub is_primary_key: bool,
-    pub is_unique: bool,
+    pub(super) row: usize,
+    pub(super) definition: &'a IndexStat,
+    keys: Vec<&'a str>,
+    pub(super) filter: FilterEvidence,
+    equality_usable: bool,
+}
+
+impl<'a> CatalogIndex<'a> {
+    pub fn from_observation(
+        row: usize,
+        definition: &'a IndexStat,
+        equality_usable: bool,
+        grammar: &culprit_model::GrammarProfile,
+        asking: &[(&str, &str)],
+    ) -> Self {
+        Self {
+            row,
+            definition,
+            keys: definition.key_names(),
+            equality_usable,
+            filter: FilterEvidence::from_queries(
+                grammar,
+                &definition.table,
+                definition.filter.as_deref(),
+                definition.filter_facts.as_ref(),
+                asking,
+            ),
+        }
+    }
+
+    fn concerns(&self, shape: IndexShape<'_>) -> bool {
+        shape.targets(&self.definition.schema, &self.definition.table)
+    }
+
+    fn has_keys(&self, shape: IndexShape<'_>) -> bool {
+        self.concerns(shape) && self.equality_usable && shape.matches_prefix(&self.keys)
+    }
+
+    fn needs_change(&self, include: &[String]) -> bool {
+        self.definition.is_disabled
+            || (!self.definition.is_clustered
+                && !missing_index_includes(&self.keys, &self.definition.include, include).is_empty())
+    }
 }
 
 /// An existing index whose leading keys already match the suggestion: the fix is to widen it (or, disabled, to bring
@@ -23,7 +57,7 @@ pub struct CatalogIndex<'a> {
 /// (`is_deleted = 0` in the query): widening an index the queries can't use wouldn't help them, and with no query to
 /// show, nothing says they can. An enabled index is preferred to a disabled one with the same keys.
 fn existing_match<'a>(indexes: &'a [CatalogIndex<'_>], shape: IndexShape<'_>) -> Option<&'a CatalogIndex<'a>> {
-    indexes.iter().filter(|i| i.has_keys(shape)).filter(|i| i.filter.applies()).min_by_key(|i| i.is_disabled)
+    indexes.iter().filter(|i| i.has_keys(shape)).filter(|i| i.filter.applies()).min_by_key(|i| i.definition.is_disabled)
 }
 
 /// A filtered index that would serve the suggestion but that [`existing_match`] and [`overlapping_index`] passed over,
@@ -37,7 +71,7 @@ fn filtered_bystander<'a>(
     if let Some(i) = indexes.iter().filter(|i| i.has_keys(shape)).find(passed_over) {
         return Some((i, Has::Keys));
     }
-    indexes.iter().filter(|i| shape.targets(i.schema, i.table) && !i.is_disabled).filter(passed_over).find_map(|i| {
+    indexes.iter().filter(|i| i.concerns(shape) && !i.definition.is_disabled).filter(passed_over).find_map(|i| {
         let overlap = overlap(i, shape).filter(Overlap::serves)?;
         Some((i, Has::Leads(overlap.seeks)))
     })
@@ -121,7 +155,7 @@ fn lacks_only_the_range<'a>(
 ) -> Option<(&'a CatalogIndex<'a>, Overlap)> {
     indexes
         .iter()
-        .filter(|i| shape.targets(i.schema, i.table) && !i.is_disabled)
+        .filter(|i| i.concerns(shape) && !i.definition.is_disabled)
         .filter(|i| i.filter.applies())
         .filter_map(|i| {
             let o = overlap(i, shape).filter(|o| o.range_missing && o.missing.len() == 1 && o.serves())?;
@@ -136,7 +170,7 @@ fn lacks_only_the_range<'a>(
 pub fn serving_index(indexes: &[CatalogIndex<'_>], shape: IndexShape<'_>) -> Option<(usize, Vec<String>)> {
     indexes
         .iter()
-        .filter(|i| shape.targets(i.schema, i.table) && !i.is_disabled)
+        .filter(|i| i.concerns(shape) && !i.definition.is_disabled)
         .filter_map(|i| Some((i, overlap(i, shape).filter(Overlap::serves)?)))
         .max_by_key(|(i, o)| o.preference(i))
         .map(|(index, overlap)| (index.row, overlap.seeks))
@@ -155,7 +189,11 @@ fn overlapping_index<'a>(
     indexes
         .iter()
         .filter(|i| {
-            shape.targets(i.schema, i.table) && !i.is_disabled && !i.is_clustered && !i.is_primary_key && !i.is_unique
+            i.concerns(shape)
+                && !i.definition.is_disabled
+                && !i.definition.is_clustered
+                && !i.definition.is_primary_key
+                && !i.definition.is_unique
         })
         .filter(|i| i.filter.applies())
         .filter_map(|i| {
@@ -163,60 +201,52 @@ fn overlapping_index<'a>(
             // columns find can cost what the range was asked for to spare.
             let overlap = overlap(i, shape).filter(|o| o.serves() && !o.range_missing)?;
             let include: Vec<String> = overlap.missing.iter().chain(shape.include).cloned().collect();
-            let add = missing_index_includes(&i.keys, i.include, &include);
+            let add = missing_index_includes(&i.keys, &i.definition.include, &include);
             (!add.is_empty()).then_some((i, overlap, add))
         })
         .max_by_key(|(i, o, _)| o.preference(i))
 }
 
-impl CatalogIndex<'_> {
-    fn has_keys(&self, shape: IndexShape<'_>) -> bool {
-        shape.targets(self.schema, self.table) && self.equality_usable && shape.matches_prefix(&self.keys)
-    }
-}
-
-/// Resolve the same catalog remedy for a plan, a scan or an advisor.
+/// Choose one permitted change for the recorded definition. A refusal on an exact
+/// key match explains the create path. It must not trigger another attempt to widen.
 pub fn choose_fix(
     indexes: &[CatalogIndex<'_>],
     shape: IndexShape<'_>,
     linked_count: usize,
-    can_widen: impl Fn(usize, &[String]) -> bool,
-    widen: impl Fn(usize, &[String]) -> Fix,
-    create: impl Fn(&[String], &[String], String) -> Fix,
+    assess: impl FnOnce(&IndexStat, &[String]) -> ExistingIndexAdvice,
+    create: impl FnOnce(&[String], &[String], String) -> Fix,
 ) -> IndexFix {
-    let exact = existing_match(indexes, shape).map(|existing| {
-        let needs_widen = existing.is_disabled
-            || (!missing_index_includes(&existing.keys, existing.include, shape.include).is_empty()
-                && !existing.is_clustered);
-        if !needs_widen {
-            ExactMatch::AlreadyServes(existing)
-        } else if can_widen(existing.row, shape.include) {
-            ExactMatch::CanWiden(existing)
-        } else {
-            ExactMatch::CannotWiden(existing)
-        }
-    });
-    let remedy = select_remedy(
-        exact,
-        || {
-            let (index, overlap, add) = overlapping_index(indexes, shape)?;
-            if can_widen(index.row, &add) {
-                Some(Remedy::WidenOverlap { index, seeks: overlap.seeks, missing: overlap.missing, add })
-            } else {
-                None
-            }
-        },
-        || {
+    let propose_index = |refused| {
+        let note =
             filtered_bystander(indexes, shape).map(|(index, has)| CreateNote::Bystander(index, has)).or_else(|| {
                 lacks_only_the_range(indexes, shape).map(|(index, overlap)| CreateNote::LacksRange {
                     index,
                     seeks: overlap.seeks,
                     missing: overlap.missing,
                 })
-            })
-        },
-    );
-    word_remedy(shape, linked_count, &remedy, widen, create)
+            });
+        Remedy::Create { refused, note }
+    };
+    let remedy = if let Some(index) = existing_match(indexes, shape) {
+        if index.needs_change(shape.include) {
+            match assess(index.definition, shape.include) {
+                ExistingIndexAdvice::Applicable(fix) => Remedy::Widen(index, fix),
+                ExistingIndexAdvice::Refused(reason) => propose_index(Some(reason)),
+            }
+        } else {
+            Remedy::Starts(index)
+        }
+    } else if let Some((index, overlap, add)) = overlapping_index(indexes, shape) {
+        match assess(index.definition, &add) {
+            ExistingIndexAdvice::Applicable(fix) => {
+                Remedy::WidenOverlap { index, seeks: overlap.seeks, missing: overlap.missing, add, fix }
+            }
+            ExistingIndexAdvice::Refused(_) => propose_index(None),
+        }
+    } else {
+        propose_index(None)
+    };
+    word_remedy(shape, linked_count, remedy, create)
 }
 
 #[cfg(test)]
@@ -232,14 +262,12 @@ mod tests {
             inequality: &[],
             include: &[],
         };
-        let unavailable = |_: usize, _: &[String]| panic!("no widening is needed for exact keys");
+        let unavailable = |_: &IndexStat, _: &[String]| panic!("no widening is needed for exact keys");
+        let index = crate::index_remedy::test_index("ix_active_tenant", &["tenant_id"], Some("archived = 0"));
         let mut indexes = [CatalogIndex {
             row: 3,
-            schema: "dbo",
-            table: "invoice",
-            name: "ix_active_tenant",
-            keys: vec!["tenant_id"],
-            include: &[],
+            definition: &index,
+            keys: index.key_names(),
             filter: FilterEvidence {
                 predicate: Some(crate::index_remedy::FilterPredicate {
                     description: "archived = 0".into(),
@@ -248,17 +276,13 @@ mod tests {
                 fixed_columns: vec!["archived".into()],
             },
             equality_usable: true,
-            is_disabled: false,
-            is_clustered: false,
-            is_primary_key: false,
-            is_unique: false,
         }];
         let create = |_: &[String], _: &[String], summary: String| Fix { summary, sql: None, cost: None };
-        let matched = choose_fix(&indexes, shape, 1, |_, _| false, unavailable, create);
+        let matched = choose_fix(&indexes, shape, 1, unavailable, create);
         assert_eq!(matched.widens.as_deref(), Some("ix_active_tenant"));
         assert!(matched.fix.sql.is_none());
         indexes[0].filter.predicate.as_mut().unwrap().applies = false;
-        let unknown = choose_fix(&indexes, shape, 1, |_, _| false, unavailable, create);
+        let unknown = choose_fix(&indexes, shape, 1, unavailable, create);
         assert!(unknown.widens.is_none());
         assert!(unknown.fix.summary.contains("ix_active_tenant"));
     }

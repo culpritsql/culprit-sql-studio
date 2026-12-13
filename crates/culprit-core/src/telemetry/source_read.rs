@@ -3,7 +3,7 @@ use super::{
     ActivityRequestFocus, CollectionDescription, Deserialize, Error, ExportedRecord, RequestFocusPolicy, Result,
     Serialize, TS, TelemetryRecord,
 };
-use culprit_model::{error_detail::CollectionStop, identity::SharedResourceKind, plan::digest, time::canonical_time};
+use culprit_model::{error_detail::CollectionStop, identity::SharedResourceKind, time::canonical_time};
 use culprit_mssql::operations::compiler_receipts::CompilationAdmissionReport;
 use culprit_protocol::{CollectionTarget, DiagnosticEvidenceRef, NativeReadContext, SourcePartition, TelemetryStream};
 
@@ -172,7 +172,13 @@ impl SourceReadFocus {
         if !self.is_valid() {
             return Err(culprit_model::locate_error!(invalid()));
         }
-        hash(&("source-read-focus-v1", &self.basis, self.target.telemetry_id()?, self.question, &self.prerequisite))
+        culprit_protocol::capture_digest(&(
+            "source-read-focus-v1",
+            &self.basis,
+            self.target.telemetry_id()?,
+            self.question,
+            &self.prerequisite,
+        ))
     }
     /// Consistency over separately caller-authenticated original bodies. The existing native request key
     /// compares full source/request/statement ownership, without using display SQL, IDs alone or poll clocks.
@@ -302,9 +308,6 @@ impl SourceReadFocus {
 
 pub(in crate::telemetry) fn same_time(left: &str, right: &str) -> bool {
     canonical_time(left).ok().zip(canonical_time(right).ok()).is_some_and(|(left, right)| left == right)
-}
-fn hash(value: &impl Serialize) -> Result<String> {
-    serde_json::to_vec(value).map(|bytes| digest(&bytes)).map_err(|_| culprit_model::locate_error!(invalid()))
 }
 fn invalid() -> Error {
     CollectionStop::InvalidPage.error()

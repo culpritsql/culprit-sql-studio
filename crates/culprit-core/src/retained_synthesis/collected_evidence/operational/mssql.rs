@@ -138,6 +138,19 @@ impl Snapshot {
         Ok(())
     }
 
+    pub(super) fn apply_cleanup_snapshot(&mut self, read: &CapturedOperationalRead) -> Result<()> {
+        if self.server.engine != culprit_portable_roster::engine_ids::MSSQL {
+            return Ok(());
+        }
+        let header = read.description.observation.snapshot().ok_or_else(|| locate_error!(invalid()))?;
+        for coverage in &header.sources {
+            if culprit_mssql::operations::reads::cleanup::CleanupFamily::declared(&coverage.source).is_some() {
+                set_source_state(self, &coverage.source, coverage.state, read.read_complete);
+            }
+        }
+        self.apply_retained_cleanup(read)
+    }
+
     fn apply_retained_cleanup(&mut self, read: &CapturedOperationalRead) -> Result<()> {
         if self.server.engine != culprit_portable_roster::engine_ids::MSSQL {
             return Ok(());

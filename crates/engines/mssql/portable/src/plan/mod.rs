@@ -47,7 +47,7 @@ pub use catalog_identity::{MssqlCatalogIndexColumn, MssqlObjectIdentity};
 pub type MssqlPlan = culprit_model::plan::PlanWire<MssqlPlanFacts>;
 pub use conversion::{convert_calls, convert_operands, converts_column, is_column_operand};
 pub use event_types::*;
-pub use native::MssqlPlanFacts;
+pub use native::{MssqlPlanFacts, MssqlPlanStatistic};
 pub use ownership::claim_portable_plan;
 pub use page_server_io::{PlanPageServerIo, PlanPageServerIoIssue, PlanPageServerMetric};
 pub use parameter_types::redact as redact_parameter_type;

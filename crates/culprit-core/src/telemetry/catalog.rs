@@ -4,7 +4,7 @@ export_bindings!(ObjectDefinitionFact, ObjectDefinitionRecord,);
 
 use super::{Deserialize, NativeRetainedPlan, Result, Serialize, TS};
 use crate::telemetry::valid_key;
-use culprit_model::{error_detail::CollectionStop, plan::digest, valid_digest};
+use culprit_model::{error_detail::CollectionStop, valid_digest};
 #[cfg(test)]
 use culprit_mssql_portable::plan::MssqlObjectIdentity;
 use culprit_protocol::query_definitions::QueryDefinition;
@@ -12,7 +12,25 @@ mod mssql;
 pub(in crate::telemetry) use super::primitives::valid_local_time as local_time;
 pub(crate) use mssql::MssqlDefinitionFact;
 
-use culprit_model::catalog::NativeCatalogDefinition;
+use culprit_model::catalog::{CatalogEvidence, NativeCatalogDefinition};
+
+impl super::TelemetryRecord {
+    /// Preserve the source's choice of a versioned definition or a measured catalog population.
+    pub fn from_catalog(source: &str, evidence: CatalogEvidence) -> Result<Self> {
+        match evidence {
+            CatalogEvidence::Definition(catalog) => Ok(Self::ObjectDefinition(ObjectDefinitionRecord::new(
+                source.into(),
+                ObjectDefinitionFact::NativeCatalog(catalog),
+            )?)),
+            CatalogEvidence::Counters(point) if point.is_valid() => Ok(Self::Operational(crate::Observation::sample(
+                source,
+                point.catalog.key()?,
+                crate::ObservationBody::CatalogCounters(point),
+            ))),
+            CatalogEvidence::Counters(_) => Err(CollectionStop::InvalidPage.error()),
+        }
+    }
+}
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(tag = "kind", content = "data", rename_all = "kebab-case")]
@@ -28,9 +46,7 @@ impl ObjectDefinitionFact {
         match self {
             Self::NativeCatalog(catalog) => catalog.key(),
             Self::RetainedPlan(plan) => Ok(plan.definition.id.clone()),
-            Self::Statement(statement) => serde_json::to_vec(&statement.identity)
-                .map(|bytes| digest(&bytes))
-                .map_err(|_| culprit_model::locate_error!(CollectionStop::InvalidPage.error())),
+            Self::Statement(statement) => culprit_protocol::capture_digest(&statement.identity),
             Self::Engine(fact) => fact.definition_key(),
         }
     }
@@ -74,16 +90,15 @@ impl ObjectDefinitionRecord {
         Self::new(self.source.clone(), fact)
     }
     pub fn new(source: String, fact: ObjectDefinitionFact) -> Result<Self> {
-        let key = fact.key()?;
-        let version = digest(
-            &serde_json::to_vec(&fact)
-                .map_err(|_| culprit_model::locate_error!(CollectionStop::InvalidPage.error()))?,
-        );
-        let record = Self { source, key, version, fact };
-        if !record.is_valid() {
+        if !valid_key(&source) || !fact.is_valid() {
             return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
         }
-        Ok(record)
+        let key = fact.key()?;
+        if !valid_digest(&key) {
+            return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
+        }
+        let version = culprit_protocol::capture_digest(&fact)?;
+        Ok(Self { source, key, version, fact })
     }
     pub fn is_valid(&self) -> bool {
         valid_key(&self.source)
@@ -91,7 +106,7 @@ impl ObjectDefinitionRecord {
             && valid_digest(&self.version)
             && self.fact.is_valid()
             && self.fact.key().is_ok_and(|key| key == self.key)
-            && serde_json::to_vec(&self.fact).is_ok_and(|bytes| digest(&bytes) == self.version)
+            && culprit_model::Digest::json(&self.fact).is_ok_and(|digest| digest == self.version)
     }
 }
 

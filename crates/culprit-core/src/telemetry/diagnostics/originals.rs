@@ -3,7 +3,7 @@
 use super::{
     CollectionDescription, CollectionTarget, DIAGNOSTICS_SOURCE, Deserialize, DiagnosticEpisode, DiagnosticReport,
     DiagnosticRevision, DiagnosticScope, DiagnosticSignal, NativeRecordIdentity, ObservationBounds, Result, Serialize,
-    SourcePartition, TS, TelemetryRecord, diagnostic_baseline_can_resolve, digest_value, invalid,
+    SourcePartition, TS, TelemetryRecord, diagnostic_baseline_can_resolve, invalid,
 };
 use crate::telemetry::NativeDataset;
 use culprit_model::{
@@ -176,15 +176,31 @@ impl DiagnosticOriginalCondition {
         }
     }
 
-    pub(super) fn groups_originals(&self) -> bool {
+    /// An owner may group multiple rows under one typed subject. Counter crossings
+    /// retain the exact row, except for a replication trend's qualified span.
+    fn group_namespace(&self) -> Option<&'static str> {
         match self {
-            Self::ClickHouse(condition) => condition.groups_originals(),
-            Self::Mssql(condition) => condition.query_history().is_some(),
-            Self::Provider {
-                incident: ProviderIncident::TimescaleJobFailed { .. } | ProviderIncident::ReplicationPressure { .. },
-            } => true,
-            _ => false,
+            Self::ClickHouse(condition) => condition.group_namespace(),
+            Self::Mssql(condition) => condition.group_namespace(),
+            Self::Provider { incident } => incident.group_namespace(),
+            _ => None,
         }
+    }
+
+    pub(super) fn groups_originals(&self) -> bool {
+        self.group_namespace().is_some() || self.replication_pressure().is_some()
+    }
+
+    pub(super) fn group_digest(&self) -> Option<Result<String>> {
+        if let Some(trigger) = self.replication_pressure() {
+            return Some(culprit_protocol::capture_digest(&(
+                "diagnostic-replication-pressure-v1",
+                trigger.gauge,
+                &trigger.binding,
+                trigger.database_writable,
+            )));
+        }
+        self.group_namespace().map(|namespace| culprit_protocol::capture_digest(&(namespace, self)))
     }
 
     pub(super) fn has_current_lifecycle(&self) -> bool {
@@ -405,7 +421,7 @@ impl DiagnosticSignal {
         if !matches!(self, Self::OriginalObservation { .. }) || !self.is_valid() {
             return Err(culprit_model::locate_error!(invalid()));
         }
-        digest_value(&("diagnostic-original-group-v1", scope.key()?, self.key()?))
+        culprit_protocol::capture_digest(&("diagnostic-original-group-v1", scope.key()?, self.key()?))
     }
 }
 

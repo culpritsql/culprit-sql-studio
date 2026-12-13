@@ -21,6 +21,7 @@ pub mod frozen_capture;
 pub mod galera;
 pub mod group_replication;
 pub mod histograms;
+pub mod index_advice;
 pub mod instance;
 pub mod jobs;
 pub mod native_failures;
@@ -61,6 +62,7 @@ fn label(value: &str) -> bool {
 #[cfg(test)]
 mod tests;
 
+pub mod diagnostic_incident;
 pub mod incident_history;
 pub mod incidents;
 pub mod innodb_history;

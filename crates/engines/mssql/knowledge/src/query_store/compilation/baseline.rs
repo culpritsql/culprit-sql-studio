@@ -3,7 +3,7 @@ use super::{MssqlQueryCompilation, valid_counter};
 use culprit_model::{
     Comparison, DatabaseIdentity, NativeQueryIdentity, ResetMarker, Result, ScanReference, SourceState,
     ids::valid_evidence_key as valid_key,
-    plan::{JsonSizeError, json_size},
+    serialization::{JsonSizeError, json_size},
     time::{canonical_time, valid_reset},
 };
 use culprit_protocol::{CollectionStop, NativeReadContext, SourcePartition, database_resource_id};

@@ -1,4 +1,4 @@
-//! Native digest totals and text before the host binds a retained source header.
+//! Native digest samples and definitions preserve their source units, reset uncertainty and normalized origin.
 
 use crate::workload::DigestRow;
 use culprit_model::{
@@ -9,17 +9,25 @@ use culprit_model::{
 
 pub const LOCK_TIME_METRIC: &str = "mysql.lock-time";
 
-#[derive(Clone)]
-pub struct DigestCounters {
-    pub identity: NativeQueryIdentity,
-    pub observed_at: String,
-    pub totals: Vec<StatementCounter>,
-}
-
-impl DigestCounters {
-    pub fn from_row(identity: NativeQueryIdentity, row: DigestRow) -> Self {
-        let totals = project_totals(&row);
-        Self { identity, observed_at: row.observed_at.into(), totals }
+impl DigestRow {
+    pub(crate) fn into_counters(
+        self,
+        identity: NativeQueryIdentity,
+    ) -> Result<culprit_protocol::StatementCounterSample> {
+        if self.digest != identity.query_id || !super::matches_schema(&identity, &self.schema) {
+            return Err(crate::invalid());
+        }
+        let totals = project_totals(&self);
+        let sample = culprit_protocol::StatementCounterSample {
+            member: None,
+            scope: culprit_model::MeasurementScope::Database,
+            identity,
+            observed_at: self.observed_at.into(),
+            reset: culprit_model::time::ResetMarker::Unknown,
+            totals,
+            distributions: vec![],
+        };
+        sample.is_valid().then_some(sample).ok_or_else(crate::invalid)
     }
 }
 
@@ -31,6 +39,25 @@ pub struct DigestDefinition {
 }
 
 impl DigestDefinition {
+    pub fn bind(
+        self,
+        source: &impl culprit_protocol::query_definitions::DefinitionSource,
+    ) -> Result<culprit_protocol::query_definitions::QueryDefinition> {
+        use culprit_protocol::query_definitions::{NativeDefinitionIdentity, QueryDefinition};
+        Ok(QueryDefinition {
+            id: self.identity.definition_id(source)?,
+            identity: self.identity,
+            sql: self.sql,
+            // A normalized digest merges sessions and removes comments. It cannot establish an owner.
+            origin: culprit_model::workload::StatementOrigin::Unknown,
+            monitoring_template_id: None,
+            variant_family: None,
+            context: Default::default(),
+            context_available: false,
+            source_text_bytes: self.source_text_bytes,
+        })
+    }
+
     pub fn from_row(
         identity: NativeQueryIdentity,
         bytes: Option<u64>,

@@ -2,7 +2,7 @@
 use super::question::ReadAuthority;
 use super::{
     CollectionDescription, CollectionTarget, Deserialize, NativeReadContext, Result, Serialize, SourcePartition,
-    SourceReadQuestion, TS, hash, invalid,
+    SourceReadQuestion, TS, invalid,
 };
 use culprit_mssql::source_read::SharedResourceReadScope;
 use culprit_protocol::CollectionSubject;
@@ -113,7 +113,7 @@ impl SourceReadExecutionScope {
         if !self.is_valid() {
             return Err(culprit_model::locate_error!(invalid()));
         }
-        hash(&("source-read-execution-scope-v1", self))
+        culprit_protocol::capture_digest(&("source-read-execution-scope-v1", self))
     }
     pub fn matches_context(&self, context: &NativeReadContext) -> bool {
         match self {

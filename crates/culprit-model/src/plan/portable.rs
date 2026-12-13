@@ -191,6 +191,26 @@ impl PlanNode {
         }
     }
 
+    /// Join children in access order, only when this direct lookup identifies its source index.
+    pub fn direct_index_lookup(&self) -> Option<(&Self, &Self)> {
+        let [access, lookup] = self.children.as_slice() else { return None };
+        if self.kind != NodeKind::Join {
+            return None;
+        }
+        lookup.lookup_index_from(access)?;
+        Some((access, lookup))
+    }
+
+    /// Only typed access on the lookup's own relation can identify an index worth covering.
+    pub fn lookup_index_from<'a>(&self, access: &'a Self) -> Option<&'a crate::SqlIdent> {
+        (self.kind == NodeKind::Lookup
+            && self.id != access.id
+            && matches!(access.kind, NodeKind::Scan | NodeKind::Seek)
+            && self.names.same_relation_binding(&access.names))
+        .then_some(access.names.index.as_ref())
+        .flatten()
+    }
+
     /// Use the native proof and the decoded identity together. An intermediate
     /// row set still has an index and keys, but no permanent replacement.
     pub fn automatic_index_target(&self) -> Option<(&crate::PlanRelationName, &[String])> {

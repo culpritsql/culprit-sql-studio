@@ -6,6 +6,8 @@ use ts_rs::{Config, TS};
 fn export_engine_declarations() {
     let Some(directory) = std::env::var_os("CULPRIT_POSTGRES_KNOWLEDGE_EXPORT_DIR") else { return };
     let config = Config::from_env().with_out_dir(directory);
+    crate::diagnostic_incident::PostgresDiagnosticIncident::export(&config).unwrap();
+    crate::incident_history::PostgresIncidentFamily::export(&config).unwrap();
     crate::facts::PostgresFact::<(), (), (), (), (), (), ()>::export(&config).unwrap();
     crate::timescale::HypertableStorage::export(&config).unwrap();
     crate::timescale::HypertableChunk::export(&config).unwrap();

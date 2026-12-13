@@ -2,9 +2,7 @@
 use super::{ActivityLock, ActivityPoint, ActivitySessionContext, ActivitySnapshotDescription, NativeSessionDetails};
 use crate::{
     CollectionSubject, CollectionTarget, DiagnosticEvidenceRef, NativeReadContext, NativeRecordIdentity,
-    SourcePartition, StatementPayload, TelemetryStream,
-    custody::digest_value,
-    invalid_page,
+    SourcePartition, StatementPayload, TelemetryStream, capture_digest, invalid_page,
     request_work::RequestOrigin,
     secondary_recovery::{RecoveryFocus, RecoveryRequest},
     valid_key,
@@ -299,5 +297,5 @@ fn focus_key(focus: &impl Serialize, valid: bool) -> Result<String> {
     if !valid {
         return Err(culprit_model::locate_error!(invalid_page()));
     }
-    digest_value(focus)
+    capture_digest(focus)
 }

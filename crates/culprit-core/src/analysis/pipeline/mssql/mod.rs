@@ -46,7 +46,11 @@ pub(crate) mod tempdb_metadata_memory;
 pub(super) fn explained_memory_failures(snapshot: &mut Snapshot) -> Option<crate::RetainedFailureReport> {
     let captured = crate::facts::mssql::memory_failures(snapshot)?;
     let source = snapshot.sources.iter().find(|source| *source.source == *captured.source);
-    let result = crate::analysis::memory_failures::explain(captured, source);
+    let result = culprit_mssql::memory_failures::explain(
+        captured,
+        source,
+        crate::telemetry::diagnostic_original_input_qualification(None),
+    );
     let source_id = captured.source.clone();
     admit_explanation(snapshot, source_id, culprit_model::message!("view.memory_failures.invalid_capture"), result)
 }

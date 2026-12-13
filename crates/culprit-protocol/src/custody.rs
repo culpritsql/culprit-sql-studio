@@ -2,7 +2,7 @@
 use crate::{CollectionStop, TelemetrySemantics, TelemetryStream, valid_key};
 use culprit_model::{
     ActivityKey, CaptureIdentity, Error, ErrorCode, NativeIdentity, Result, TelemetryInterval, parse_utc_instant,
-    plan::digest, valid_digest,
+    valid_digest,
 };
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -215,9 +215,7 @@ impl<Row: serde::de::DeserializeOwned> ExportedRecord<Row> {
 impl<Row: Serialize> ExportedRecord<Row> {
     /// Digest of the canonical exported record, excluding its NDJSON line terminator.
     pub fn payload_sha256(&self) -> Result<String> {
-        serde_json::to_vec(self)
-            .map(|bytes| digest(&bytes))
-            .map_err(|_| culprit_model::locate_error!(CollectionStop::InvalidPage.error()))
+        capture_digest(self)
     }
 }
 
@@ -388,9 +386,7 @@ impl NativeRecordIdentity {
 }
 
 pub fn batch_id(observation_id: &str, stream: TelemetryStream) -> Result<String> {
-    let bytes = serde_json::to_vec(&("capture-batch-v1", observation_id, stream))
-        .map_err(|_| Error::internal(culprit_model::t!("collection.invalid_source")))?;
-    Ok(digest(&bytes))
+    capture_digest(&("capture-batch-v1", observation_id, stream))
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
@@ -411,7 +407,7 @@ impl DiagnosticCaptureRef {
         if !self.is_valid() {
             return Err(culprit_model::locate_error!(invalid()));
         }
-        digest_value(&(&self.capture, &self.manifest_sha256, &self.source_scope_id))
+        capture_digest(&(&self.capture, &self.manifest_sha256, &self.source_scope_id))
     }
 }
 
@@ -465,13 +461,17 @@ impl DiagnosticEvidenceRef {
         if !self.is_valid() {
             return Err(culprit_model::locate_error!(invalid()));
         }
-        digest_value(self)
+        capture_digest(self)
     }
 }
 
-pub(super) fn digest_value(value: &impl Serialize) -> Result<String> {
-    serde_json::to_vec(value).map(|bytes| digest(&bytes)).map_err(|_| culprit_model::locate_error!(invalid()))
+/// One compact JSON fingerprint for capture identities and authenticated payloads.
+pub fn capture_digest(value: &(impl Serialize + ?Sized)) -> Result<String> {
+    culprit_model::Digest::json(value)
+        .map(culprit_model::Digest::into_string)
+        .map_err(|_| culprit_model::locate_error!(invalid()))
 }
+
 fn invalid() -> Error {
     CollectionStop::InvalidPage.error()
 }

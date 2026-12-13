@@ -86,7 +86,11 @@ fn uncovered(indexes: &[IndexStat], index: &IndexStat, output: &[String]) -> Vec
         .collect();
     output
         .iter()
-        .filter(|c| !c.is_empty() && !c.starts_with("Expr") && !held.contains(&c.to_ascii_lowercase()))
+        .filter(|c| {
+            !c.is_empty()
+                && !culprit_mssql_portable::plan::SYNTHETIC_COLUMN_PREFIXES.iter().any(|prefix| c.starts_with(prefix))
+                && !held.contains(&c.to_ascii_lowercase())
+        })
         .cloned()
         .collect()
 }

@@ -18,7 +18,7 @@ mod read;
 pub use read::{NATIVE_OBJECT, PLATFORM_SQL, history_sql, qualify_read_error};
 
 mod meaning;
-pub use meaning::{MemoryFailureMeaning, explain};
+pub use meaning::explain;
 
 pub const REPORT_TITLE: culprit_check_kit::sections::SectionTitle =
     culprit_check_kit::sections::SectionTitle::new(culprit_model::catalog_key!("view.memory_failures.title"));
@@ -211,6 +211,37 @@ pub struct MemoryFailureSnapshot {
 }
 
 impl MemoryFailureSnapshot {
+    fn hosting_scope(resource: &SharedResourceIdentity) -> Option<MeasurementScope> {
+        if resource.engine != ID {
+            return None;
+        }
+        match resource.kind {
+            SharedResourceKind::Instance => Some(MeasurementScope::Server),
+            SharedResourceKind::Pool => Some(MeasurementScope::Pool),
+            _ => None,
+        }
+    }
+
+    /// A native buffer belongs to a hosting resource, never the database used to reach it.
+    pub fn retained_resource(target: &culprit_protocol::CollectionTarget) -> Option<&SharedResourceIdentity> {
+        let culprit_protocol::CollectionTarget::Shared(resource) = target else { return None };
+        Self::hosting_scope(resource).map(|_| resource)
+    }
+
+    /// The native position is independent of batch order and the offset-free event clock.
+    pub fn from_observations(
+        source: String,
+        observed_from: String,
+        observed_until: String,
+        resource: SharedResourceIdentity,
+        mut observations: Vec<MssqlOutOfMemoryObservation>,
+    ) -> Result<Self> {
+        observations.sort_by_key(|row| row.position);
+        let scope = Self::hosting_scope(&resource).ok_or_else(|| CollectionStop::InvalidPage.error())?;
+        let snapshot = Self { source, observed_from, observed_until, scope, resource: Some(resource), observations };
+        snapshot.valid_capture_shape().then_some(snapshot).ok_or_else(|| CollectionStop::InvalidPage.error())
+    }
+
     fn validate_admission(&self, visitor: &mut OwnerVisitor<'_, EngineId>) -> OwnerWalkResult {
         visitor.check_integrity(self.valid_capture_shape())
     }
@@ -222,18 +253,13 @@ impl MemoryFailureSnapshot {
     }
 
     fn valid_capture_shape(&self) -> bool {
-        let resource_matches = match self.scope {
-            MeasurementScope::Server => SharedResourceKind::Instance,
-            MeasurementScope::Pool => SharedResourceKind::Pool,
-            _ => return false,
-        };
         let mut positions = BTreeSet::new();
         valid_evidence_key(&self.source)
             // Retain readable raw clocks so the view can report a reversed interval against its own source.
             && culprit_model::UtcInstant::parse(&self.observed_from).is_ok()
             && culprit_model::UtcInstant::parse(&self.observed_until).is_ok()
             && match &self.resource {
-                Some(resource) => resource.is_valid() && resource.kind == resource_matches && resource.engine == ID,
+                Some(resource) => resource.is_valid() && Self::hosting_scope(resource) == Some(self.scope),
                 None => self.scope == MeasurementScope::Server,
             }
             && self.observations.len() <= MAX_MEMORY_FAILURE_OBSERVATIONS

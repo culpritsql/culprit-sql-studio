@@ -7,7 +7,7 @@ use ts_rs::TS;
 
 use crate::{
     CollectionTarget, DiagnosticCaptureRef, DiagnosticEvidenceRef, MAX_DIAGNOSTIC_EPISODES, NativeRecordIdentity,
-    SourcePartition, canonical_time, custody::digest_value, diagnostic_revision::RevisionEvidence, invalid_page,
+    SourcePartition, canonical_time, capture_digest, diagnostic_revision::RevisionEvidence, invalid_page,
     replication_pressure::ReplicationPressurePoint,
 };
 
@@ -39,6 +39,49 @@ impl DiagnosticAnalysisStatus {
     }
 }
 
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api=culprit_model)]
+pub enum DiagnosticInputQualification<Source> {
+    Qualified { source: Source },
+    Ineligible { reason: DiagnosticInputIneligibility },
+}
+impl<Source> DiagnosticInputQualification<Source> {
+    pub fn source(self) -> Option<Source> {
+        match self {
+            Self::Qualified { source } => Some(source),
+            Self::Ineligible { .. } => None,
+        }
+    }
+    pub fn explanation(&self) -> String {
+        match self {
+            Self::Qualified { .. } => culprit_model::t!("view.incident_input.qualified"),
+            Self::Ineligible { reason } => match reason {
+                DiagnosticInputIneligibility::OriginalSourceUnavailable => {
+                    culprit_model::t!("view.incident_input.original_unavailable")
+                }
+                DiagnosticInputIneligibility::SharedOwnershipUnavailable => {
+                    culprit_model::t!("view.incident_input.shared_unavailable")
+                }
+                DiagnosticInputIneligibility::SharedOwnerMismatch => {
+                    culprit_model::t!("view.incident_input.shared_mismatch")
+                }
+                DiagnosticInputIneligibility::NativeEpochUnavailable => {
+                    culprit_model::t!("view.incident_input.epoch_unavailable")
+                }
+                DiagnosticInputIneligibility::DatabaseReadOwnerUnavailable => {
+                    culprit_model::t!("view.incident_input.read_owner_unavailable")
+                }
+                DiagnosticInputIneligibility::HistoricalNamespaceUnavailable => {
+                    culprit_model::t!("view.incident_input.history_namespace_unavailable")
+                }
+                DiagnosticInputIneligibility::UnsupportedSource => culprit_model::t!("view.incident_input.unsupported"),
+                DiagnosticInputIneligibility::InvalidSource => culprit_model::t!("view.incident_input.invalid"),
+            },
+        }
+    }
+}
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[derive(culprit_model::EngineOwners)]
@@ -194,7 +237,7 @@ impl<Scope: DiagnosticScopeKey> DiagnosticCaptureDescription<Scope> {
             && self.scope_bindings.iter().all(|(key, scope)| scope.scope_key().is_ok_and(|expected| &expected == key))
     }
     pub fn work_key(&self) -> Result<String> {
-        digest_value(&(&self.parent, self.controller_version, &self.step_id))
+        capture_digest(&(&self.parent, self.controller_version, &self.step_id))
     }
 }
 
@@ -242,7 +285,7 @@ impl<Episode: CheckpointEpisode> DiagnosticCheckpoint<Episode> {
         if !self.is_valid() {
             return Err(culprit_model::locate_error!(invalid_page()));
         }
-        digest_value(&("diagnostic-checkpoint-v1", self.target.telemetry_id()?, self.controller_version))
+        capture_digest(&("diagnostic-checkpoint-v1", self.target.telemetry_id()?, self.controller_version))
     }
 }
 
@@ -276,7 +319,7 @@ impl<Episode: CheckpointEpisode> DiagnosticCheckpointPart<Episode> {
         Ok(self.id.clone())
     }
     pub fn expected_id(&self) -> Result<String> {
-        digest_value(&(
+        capture_digest(&(
             "diagnostic-checkpoint-part-v1",
             self.target.telemetry_id()?,
             self.controller_version,

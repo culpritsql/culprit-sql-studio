@@ -1,4 +1,4 @@
-use super::{ExistingIndexAdvice, ExistingIndexChange, OperationalDashboard};
+use super::OperationalDashboard;
 use culprit_model::Engine;
 use culprit_model::reports::dashboard::{Tile, TileStatus};
 use culprit_protocol::editor::EditorCatalogQueries;
@@ -69,11 +69,6 @@ pub trait NativeEngineSpec: Send + Sync {
     /// key cannot be dropped when the storage engine requires a backing index.
     fn required_foreign_key_index_note(&self) -> Option<culprit_model::i18n::CatalogKey<'static>> {
         None
-    }
-
-    /// Synthetic computed-expression output column prefixes omitted from lookup include suggestions.
-    fn synthetic_plan_column_prefixes(&self) -> &'static [&'static str] {
-        &[]
     }
 
     /// Engine-declared source IDs used by portable evidence rules.
@@ -199,18 +194,6 @@ pub trait NativeEngineSpec: Send + Sync {
 
     fn permits_table_index_advice(&self, _snapshot: &crate::SnapshotDraft, _schema: &str, _table: &str) -> bool {
         true
-    }
-
-    /// Statistics age rules supplied by the native owner for a selected catalog.
-    fn stale_statistics(
-        &self,
-        _snapshot: &crate::SnapshotDraft,
-    ) -> Vec<culprit_check_kit::statistics::StaleStatistics> {
-        Vec::new()
-    }
-
-    fn automatic_statistics_updates(&self, _snapshot: &crate::SnapshotDraft) -> bool {
-        false
     }
 
     /// Native worker queue and source-qualified accumulated waits.
@@ -369,9 +352,6 @@ pub trait NativeEngineSpec: Send + Sync {
         None
     }
 
-    /// A safe edit of the recorded definition, or the reason a separate index is needed.
-    fn modify_existing_index(&self, change: &ExistingIndexChange<'_>) -> ExistingIndexAdvice;
-
     /// Attach prior-scan baselines to engine-specific operational observations when comparing two snapshots.
     fn compare_engine_observations(&self, _previous: &crate::SnapshotDraft, _current: &mut crate::SnapshotDraft) {}
 
@@ -493,12 +473,6 @@ impl NativeEngineSpec for UnregisteredNativeSpec {
 
     fn waits(&self) -> &'static culprit_check_kit::wait_policy::WaitPolicy {
         &culprit_check_kit::wait_policy::WaitPolicy::UNAVAILABLE
-    }
-
-    fn modify_existing_index(&self, change: &ExistingIndexChange<'_>) -> ExistingIndexAdvice {
-        change.separate_index(|| {
-            culprit_model::t!("common.widen_index.no_include", engine = change.server().engine.as_str())
-        })
     }
 }
 

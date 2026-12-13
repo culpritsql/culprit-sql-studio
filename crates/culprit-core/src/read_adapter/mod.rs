@@ -6,8 +6,6 @@ mod paged;
 pub use paged::{BoundPagedReader, PageBinding};
 mod pgwire_activity;
 mod profile;
-#[cfg(test)]
-mod progress;
 mod snapshot;
 pub use pgwire_activity::{bind_postgres_activity, bind_yugabyte_activity};
 mod yugabyte;
@@ -19,13 +17,12 @@ pub use yugabyte::{
 use culprit_read::invalid_source;
 pub use frozen::{BoundFrozenReader, FrozenObservation, FrozenSource, ObservationReader};
 pub use mysql::{
-    MysqlPageBinding, bind_mysql_activity_point, bind_mysql_catalog, bind_mysql_current_request,
-    bind_mysql_digest_counters, bind_mysql_digest_definition, bind_mysql_frozen, bind_mysql_instance,
+    MysqlPageBinding, bind_mysql_activity_point, bind_mysql_current_request, bind_mysql_frozen, bind_mysql_instance,
     bind_mysql_progress, mysql_instance_discovery_budget, mysql_profile_selectors, mysql_read_catalog,
     prepare_mysql_capture, prepare_mysql_profile,
 };
 pub use profile::{GuardedTelemetrySource, SourceProfileGuard};
-pub use snapshot::{SnapshotBuffer, SnapshotReader, SnapshotRecheck, SnapshotRecord, SnapshotSource};
+pub use snapshot::{SnapshotReader, SnapshotRecheck, SnapshotRecord, SnapshotSource};
 
 mod postgres;
 pub use postgres::{
