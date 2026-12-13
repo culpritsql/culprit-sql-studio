@@ -91,7 +91,7 @@ async fn report_exports_read_a_saved_original_and_withhold_values_by_default() {
 async fn cli_and_mcp_publish_the_same_saved_sections_from_the_original() {
     use culprit_core::Report;
     use culprit_core::telemetry::TelemetryRecord;
-    use culprit_model::AuthKind;
+    use culprit_model::{AuthKind, SensitiveKind};
     use culprit_portable_roster::engine_ids;
     use culprit_workspace::fixture_admission::{cases::MssqlAgentJobsCase, recorded::mssql_agent_jobs_evidence};
     use culprit_workspace::{AgentAccess, NewConnection, reports};
@@ -183,6 +183,7 @@ async fn cli_and_mcp_publish_the_same_saved_sections_from_the_original() {
             .any(|metric| { metric["key"] == "view.mssql_agent_jobs.field.service_status" && metric["text"] == "4" })
     );
     assert!(!jobs.to_string().contains("private-recorded-server"));
+    let masker = ws.require_local_saved_report(name).unwrap().identity_masker().unwrap();
 
     ws.set_agent_access(name, AgentAccess::Query).unwrap();
     let reply = server.handle("contract", "waits", arguments).await;
@@ -197,10 +198,16 @@ async fn cli_and_mcp_publish_the_same_saved_sections_from_the_original() {
     for (private, public) in original_rows.iter().zip(rows) {
         assert_eq!(public["state"], private["state"]);
         assert_eq!(public["occurred_at"], private["occurred_at"]);
-        assert_eq!(public["observation_key"], "[redacted]");
-        if private["job_id"].is_string() {
-            assert_eq!(public["job_id"], "[redacted]");
-            assert_ne!(private["job_id"], public["job_id"]);
+        let observation = private["observation_key"].as_str().unwrap();
+        let token = masker.stamp(SensitiveKind::ObservationId, observation).unwrap();
+        assert_eq!(public["observation_key"], token.as_str());
+        assert_ne!(public["observation_key"], observation);
+        if let Some(id) = private["job_id"].as_str() {
+            let token = masker.stamp(SensitiveKind::NativeIdentity, id).unwrap();
+            assert_eq!(public["job_id"], token.as_str());
+            assert_ne!(public["job_id"], id);
+        } else {
+            assert!(private["job_id"].is_null() && public["job_id"].is_null());
         }
     }
 }

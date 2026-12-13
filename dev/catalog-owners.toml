@@ -3201,6 +3201,7 @@ keys = [
   "common.bytes.kb",
   "common.bytes.mb",
   "common.bytes.tb",
+  "common.date.hour_minute",
   "common.date.month_day",
   "common.date.month_day_year",
   "common.days",
