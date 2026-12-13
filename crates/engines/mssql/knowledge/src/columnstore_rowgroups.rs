@@ -52,7 +52,9 @@ pub const MAX_ROWS: u32 = 128;
 pub const SCAN: ScanPolicy = ScanPolicy::Never;
 
 pub const fn available(version: SqlServerVersion, route: ReadRoute) -> bool {
-    SCAN.allows(route) && version.engine_edition().supports_current_type_schema(Some(version.major))
+    SCAN.allows(route)
+        && version.supports_catalog()
+        && version.engine_edition().supports_current_type_schema(Some(version.major.get()))
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS, culprit_model::EngineOwners)]

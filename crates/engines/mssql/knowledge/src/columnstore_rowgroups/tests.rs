@@ -1,9 +1,7 @@
 use super::*;
-use crate::authority::fixture::{LOCAL, local, point};
+use crate::authority::fixture::{BOXED_2022, LOCAL, local, point};
 use culprit_model::EngineId;
 use culprit_protocol::CollectionTarget;
-
-const VERSION: SqlServerVersion = SqlServerVersion { edition: 3, major: 16 };
 
 fn probe() -> ColumnstoreTargetProbe {
     ColumnstoreTargetProbe {
@@ -68,32 +66,32 @@ fn version_admission_selected_columnstore_requires_the_catalog_edition_and_gramm
 
 #[test]
 fn catalog_owner_and_selected_metadata_must_match_exactly() {
-    assert!(!available(VERSION, ReadRoute::Scan));
-    assert!(!available(VERSION, ReadRoute::OptInScan));
-    assert!(available(VERSION, ReadRoute::Selected));
+    assert!(!available(BOXED_2022, ReadRoute::Scan));
+    assert!(!available(BOXED_2022, ReadRoute::OptInScan));
+    assert!(available(BOXED_2022, ReadRoute::Selected));
 
     let (owner, _) = local();
     let original = probe();
     let verified = &original.target;
-    assert!(ColumnstoreWitness::bind(VERSION, owner.clone(), 7, verified, original.clone()).is_ok());
-    assert!(ColumnstoreWitness::bind(VERSION, owner.clone(), 8, verified, original.clone()).is_err());
+    assert!(ColumnstoreWitness::bind(BOXED_2022, owner.clone(), 7, verified, original.clone()).is_ok());
+    assert!(ColumnstoreWitness::bind(BOXED_2022, owner.clone(), 8, verified, original.clone()).is_err());
     let mut renamed = original.clone();
     renamed.target.schema = SqlIdent::new("archive").unwrap();
-    assert!(ColumnstoreWitness::bind(VERSION, owner.clone(), 7, verified, renamed).is_err());
+    assert!(ColumnstoreWitness::bind(BOXED_2022, owner.clone(), 7, verified, renamed).is_err());
     let mut old = original.clone();
     old.target.table_modified_without_offset = "2026-10-01T11:00:00.001".into();
-    assert!(ColumnstoreWitness::bind(VERSION, owner.clone(), 7, verified, old).is_err());
+    assert!(ColumnstoreWitness::bind(BOXED_2022, owner.clone(), 7, verified, old).is_err());
     let mut foreign = owner;
     let CollectionTarget::Database(database) = &mut foreign.target else { unreachable!() };
     database.engine = EngineId::from_static("test-engine");
-    assert!(ColumnstoreWitness::bind(VERSION, foreign, 7, verified, original.clone()).is_err());
+    assert!(ColumnstoreWitness::bind(BOXED_2022, foreign, 7, verified, original.clone()).is_err());
 }
 
 #[test]
 fn exact_partition_and_clocks_are_checked_on_all_rows_including_lookahead() {
     let (owner, _) = local();
     let probe = probe();
-    let witness = ColumnstoreWitness::bind(VERSION, owner, 7, &probe.target, probe.clone()).unwrap();
+    let witness = ColumnstoreWitness::bind(BOXED_2022, owner, 7, &probe.target, probe.clone()).unwrap();
     let a = row();
     let b = ColumnstoreRowgroup { row_group_id: 1, ..row() };
     let rows = [a.clone(), b.clone()];
@@ -117,17 +115,17 @@ fn exact_partition_and_clocks_are_checked_on_all_rows_including_lookahead() {
 fn final_target_and_database_recheck_cannot_cross_the_read_clock() {
     let (owner, _) = local();
     let probe = probe();
-    let witness = ColumnstoreWitness::bind(VERSION, owner.clone(), 7, &probe.target, probe.clone()).unwrap();
+    let witness = ColumnstoreWitness::bind(BOXED_2022, owner.clone(), 7, &probe.target, probe.clone()).unwrap();
     let after = NativeReadContext { observed_until: point(8).to_string(), ..owner };
     let new_probe = ColumnstoreTargetProbe { observed_at: point(7), ..probe };
-    assert!(witness.recheck(&new_probe, &after, VERSION).is_ok());
+    assert!(witness.recheck(&new_probe, &after, BOXED_2022).is_ok());
     let past = ColumnstoreTargetProbe { observed_at: point(4), ..new_probe.clone() };
     let future = ColumnstoreTargetProbe { observed_at: point(9), ..new_probe.clone() };
     for bad in [past, future] {
-        assert!(witness.recheck(&bad, &after, VERSION).is_err());
+        assert!(witness.recheck(&bad, &after, BOXED_2022).is_err());
     }
     let different_index_kind = ColumnstoreTargetProbe { index_type: 6, ..new_probe };
-    assert!(witness.recheck(&different_index_kind, &after, VERSION).is_err());
+    assert!(witness.recheck(&different_index_kind, &after, BOXED_2022).is_err());
 }
 
 #[test]

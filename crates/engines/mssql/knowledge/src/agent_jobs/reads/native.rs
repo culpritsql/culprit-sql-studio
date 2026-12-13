@@ -64,7 +64,7 @@ pub async fn capture<R: SqlServerSession>(
     if matches!(subject,ReadSubject::Selected(expected) if !expected.accepts(&target)) {
         return Err(CollectionStop::SourceChanged.error());
     }
-    let edition = version.edition;
+    let edition = version.edition.get();
     let original_authority = instance_authority(&before)?;
     let partition =
         SourcePartition::InstanceLocal { member: Some(before.identity.clone()), epoch: Some(before.capture_epoch()?) };
@@ -184,7 +184,7 @@ fn verify_declared(
     witness.recheck(
         &read_contract::context(&read.context)?,
         &current,
-        SqlServerVersion { edition: read.metadata.engine_edition, major: read.metadata.major_version },
+        read.metadata.version()?,
         &UtcInstant::parse(&read.context.observed_until)?,
     )?;
     Ok(read)
@@ -419,7 +419,7 @@ fn not_applicable(
             observed_from: from,
             observed_until: until,
         },
-        metadata: layout::unavailable(version.edition, version.major, MssqlAgentAccess::NotApplicable),
+        metadata: layout::unavailable(version.edition.get(), version.major.get(), MssqlAgentAccess::NotApplicable),
         sources: agent_jobs::SOURCES
             .into_iter()
             .map(|source| StateSourceCoverage::not_applicable(source.into()))

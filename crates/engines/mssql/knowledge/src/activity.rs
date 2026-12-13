@@ -274,14 +274,14 @@ OPTION(MAXDOP 1,LOOP JOIN)"#
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{SqlServerVersion, agent_jobs, backup_history, declared_read::ReadRoute};
+    use crate::{agent_jobs, backup_history, declared_read::ReadRoute};
 
     #[test]
     fn permission_to_inspect_workload_groups_is_distinct_from_role_and_scan_opt_in() {
         assert!(supports_workload_group(3, 17));
         assert!(!supports_workload_group(3, 16));
         assert!(!supports_workload_group(5, 17));
-        let boxed = SqlServerVersion { edition: 3, major: 16 };
+        let boxed = crate::authority::fixture::BOXED_2022;
         assert!(!agent_jobs::available(boxed, ReadRoute::Scan));
         assert!(agent_jobs::available(boxed, ReadRoute::OptInScan));
         assert!(!backup_history::available(boxed, ReadRoute::OptInScan));
