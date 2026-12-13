@@ -2,6 +2,7 @@
 import type { CollectionTarget } from "./CollectionTarget";
 import type { ConnectionOutcomeEntry } from "./ConnectionOutcomeEntry";
 import type { ObservationReadContext } from "./ObservationReadContext";
+import type { ReportText } from "./ReportText";
 import type { SourceOutcome } from "./SourceOutcome";
 
-export type ConnectionOutcomeReport = { target: CollectionTarget, context: ObservationReadContext, sources: Array<SourceOutcome>, read_complete: boolean, native_rows: number, observed_rows: number, mapped_rows: number, entries_limited: boolean, title: string, summary: string, limitations: Array<string>, entries: Array<ConnectionOutcomeEntry>, };
+export type ConnectionOutcomeReport = { target: CollectionTarget, context: ObservationReadContext, sources: Array<SourceOutcome>, read_complete: boolean, native_rows: number, observed_rows: number, mapped_rows: number, entries_limited: boolean, title: ReportText, summary: string, limitations: Array<string>, entries: Array<ConnectionOutcomeEntry>, };

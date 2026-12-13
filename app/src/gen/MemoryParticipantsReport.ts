@@ -4,7 +4,7 @@ import type { MemoryParticipantExplanation } from "./MemoryParticipantExplanatio
 import type { ReportText } from "./ReportText";
 import type { SourceState } from "./SourceState";
 
-export type MemoryParticipantsReport = { source_state: SourceState | null, source_reason: string | null, title: string, summary: string, limitations: Array<ReportText>, entries: Array<MemoryParticipantExplanation>, 
+export type MemoryParticipantsReport = { source_state: SourceState | null, source_reason: ReportText | null, title: ReportText, summary: string, limitations: Array<ReportText>, entries: Array<MemoryParticipantExplanation>, 
 /**
  * Each independently verified resource roster is retained once for this read, never once per waiter.
  */

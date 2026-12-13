@@ -5,7 +5,7 @@ import type { QueryStoreDefinitionRead } from "./QueryStoreDefinitionRead";
 import type { ReportText } from "./ReportText";
 import type { SourceState } from "./SourceState";
 
-export type CompilationReport<EvidenceRef> = { source_state: SourceState | null, source_reason: string | null, title: string, summary: string, limitations: Array<ReportText>, entries: Array<CompilationExplanation<EvidenceRef>>, 
+export type CompilationReport<EvidenceRef> = { source_state: SourceState | null, source_reason: ReportText | null, title: ReportText, summary: string, limitations: Array<ReportText>, entries: Array<CompilationExplanation<EvidenceRef>>, 
 /**
  * The optional definition selection has its own archive coverage. Its runtime history interval is not an
  * acquisition clock or a compilation population; the SDK retains the complete original capture context.

@@ -3,6 +3,7 @@ import type { InstanceResourceGroup } from "./InstanceResourceGroup";
 import type { NumaNodeReport } from "./NumaNodeReport";
 import type { ProcessCpuIntervalReport } from "./ProcessCpuIntervalReport";
 import type { ProcessCpuReport } from "./ProcessCpuReport";
+import type { ReportText } from "./ReportText";
 import type { SchedulerReport } from "./SchedulerReport";
 import type { SourceState } from "./SourceState";
 import type { StateSourceCoverage } from "./StateSourceCoverage";
@@ -27,4 +28,4 @@ schedulers: SchedulerReport<ObservationContext> | null, context: ObservationCont
 /**
  * This describes the bounded source populations, independently of body or optional-read admission.
  */
-native_populations_complete: boolean | null, title: string, summary: string, limitations: Array<string>, groups: Array<InstanceResourceGroup>, };
+native_populations_complete: boolean | null, title: ReportText, summary: string, limitations: Array<string>, groups: Array<InstanceResourceGroup>, };

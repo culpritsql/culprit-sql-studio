@@ -15,6 +15,7 @@ import type { IndexStat } from "./IndexStat";
 import type { MissingIndex } from "./MissingIndex";
 import type { NativeIdentity } from "./NativeIdentity";
 import type { Observation } from "./Observation";
+import type { PageServerReadSummary } from "./PageServerReadSummary";
 import type { Plan } from "./Plan";
 import type { PlanCacheUse } from "./PlanCacheUse";
 import type { PlanVariant } from "./PlanVariant";
@@ -28,7 +29,6 @@ import type { ServerInfo } from "./ServerInfo";
 import type { Setting } from "./Setting";
 import type { SizeBaseline } from "./SizeBaseline";
 import type { SourceOutcome } from "./SourceOutcome";
-import type { StatementTemporaryWork } from "./StatementTemporaryWork";
 import type { StatisticsInfo } from "./StatisticsInfo";
 import type { SuspectPageRow } from "./SuspectPageRow";
 import type { SuspectPagesScope } from "./SuspectPagesScope";
@@ -43,7 +43,7 @@ export type Snapshot = { observations?: Array<Observation>, suspect_pages?: Capt
  * Alternatives discovered by the native workload source, even when no workload could be read.
  * A catalog is neither a selected population nor proof of current physical-replica ownership.
  */
-runtime_populations?: RuntimePopulationCatalog, workload: Workload<Plan, QueryCosts, PlanVariant, WaitStat, StatementTemporaryWork> | null, tables: Array<TableStat>, indexes: Array<IndexStat>, columns: Array<ColumnInfo>, foreign_keys: Array<ForeignKey>, missing_indexes: Array<MissingIndex>, statistics: Array<StatisticsInfo>, waits: Array<WaitStat>, resources: Array<ResourceSample>, settings: Array<Setting>, notes: Array<CollectorNote>, 
+runtime_populations?: RuntimePopulationCatalog, workload: Workload<Plan, QueryCosts, PlanVariant<PageServerReadSummary>, WaitStat> | null, tables: Array<TableStat>, indexes: Array<IndexStat>, columns: Array<ColumnInfo>, foreign_keys: Array<ForeignKey>, missing_indexes: Array<MissingIndex>, statistics: Array<StatisticsInfo>, waits: Array<WaitStat>, resources: Array<ResourceSample>, settings: Array<Setting>, notes: Array<CollectorNote>, 
 /**
  * Pressure signals from cheap counters (compiles, memory grants, cache hits, open transactions).
  */

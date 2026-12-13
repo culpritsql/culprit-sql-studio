@@ -26,7 +26,7 @@ tables: Array<string>,
 object: string | null, 
 /**
  * Share of database time, 0–1, as every surface states it: over Culprit's scans where they measured it (a source
- * of running totals), otherwise over the window ([`crate::Workload::statement_share`]).
+ * of running totals), otherwise over the window ([`crate::workload::Workload::statement_share`]).
  */
 db_time_share: number | null, 
 /**
@@ -34,7 +34,7 @@ db_time_share: number | null,
  */
 total_ms: number, runs: number, 
 /**
- * Its average run, the same way as its share ([`crate::Workload::statement_mean_ms`]).
+ * Its average run, the same way as its share ([`crate::workload::Workload::statement_mean_ms`]).
  */
 mean_ms: number, 
 /**

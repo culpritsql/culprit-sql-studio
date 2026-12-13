@@ -4,4 +4,4 @@ import type { CleanupExplanation } from "./CleanupExplanation";
 import type { ReportText } from "./ReportText";
 import type { SourceOutcome } from "./SourceOutcome";
 
-export type CleanupReport = { sources: Array<SourceOutcome>, title: string, summary: string, limitations: Array<ReportText>, boundaries: Array<CleanupBoundary>, entries: Array<CleanupExplanation>, };
+export type CleanupReport = { sources: Array<SourceOutcome>, title: ReportText, summary: string, limitations: Array<ReportText>, boundaries: Array<CleanupBoundary>, entries: Array<CleanupExplanation>, };
