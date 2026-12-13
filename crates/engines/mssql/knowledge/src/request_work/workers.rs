@@ -531,10 +531,12 @@ mod tests {
                 assert!(evidence.contributions.is_empty());
                 assert!(evidence.affected_requests.is_empty());
                 assert_eq!(evidence.unassigned_threadpool_waits, 1);
+                assert_eq!(evidence.unqualified_requests, 2);
             } else {
                 assert_eq!(evidence.contributions.len(), 1);
                 assert_eq!(evidence.affected_requests, [request]);
                 assert_eq!(evidence.unassigned_threadpool_waits, 0);
+                assert_eq!(evidence.unqualified_requests, 1);
             }
         }
     }
