@@ -141,6 +141,7 @@ fn one_exhaustive_reference_owner_retains_prerequisites_and_still_obeys_revision
     let mut missing = revision.clone();
     let detail = compiler.focus.prerequisite.references().next().unwrap();
     missing.inputs.retain(|reference| reference != detail);
+    missing.id = missing.expected_id().unwrap();
     assert!(!missing.is_valid());
     let mut overflowing = revision;
     for ordinal in 0..MAX_DIAGNOSTIC_INPUTS {
@@ -152,6 +153,7 @@ fn one_exhaustive_reference_owner_retains_prerequisites_and_still_obeys_revision
         }
     }
     assert!(overflowing.inputs.len() > MAX_DIAGNOSTIC_INPUTS);
+    overflowing.id = overflowing.expected_id().unwrap();
     assert!(!overflowing.is_valid());
 }
 #[test]

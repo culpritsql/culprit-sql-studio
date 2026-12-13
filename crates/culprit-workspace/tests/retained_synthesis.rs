@@ -276,6 +276,29 @@ async fn pure_window_cancellation_and_input_ceiling_refuse_output_without_reopen
 }
 
 #[tokio::test]
+async fn borrowed_window_inputs_enforce_the_same_window_and_capacity_before_grouping() {
+    use culprit_evidence::original_projection::OriginalProjection;
+    let capture = standard(6, 1).await;
+    let verified = capture.verified_original().unwrap();
+    let original = &verified as &dyn OriginalProjection<culprit_core::evidence::NativeProjection>;
+    let analyze = |count, requested: &PublishedResourceWindow| {
+        analyze_originals(
+            &vec![original; count],
+            requested,
+            &culprit_core::analysis::Pipeline::builtin(),
+            crate::fixture_admission::fixture_roster(),
+            &|| Ok(()),
+        )
+    };
+    let invalid = window(6, 6);
+    assert_eq!(analyze(0, &invalid).unwrap_err().detail, DeliveryProblem::InvalidContract.error().detail);
+    assert_eq!(
+        analyze(MAX_COLLECTED_WINDOW_INPUTS + 1, &window(6, 7)).unwrap_err().detail,
+        DeliveryProblem::Capacity.error().detail
+    );
+}
+
+#[tokio::test]
 async fn exact_execution_sum_can_exceed_a_native_u64_without_inventing_a_float_denominator() {
     let mut captures = Vec::new();
     for (hour, sequence) in [(6, 1), (7, 2)] {

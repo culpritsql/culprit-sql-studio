@@ -243,11 +243,12 @@ fn completed_second_observation_keeps_both_receipts_and_cannot_nominate_a_third(
     let answer = focus
         .transaction_metadata_answer(&source, &row, &result_source, &receipt.capture_ref(), &[(&receipt, &result)])
         .unwrap();
-    let completed = episode
+    let collecting = episode
         .enroll_source_read(focus.clone())
         .unwrap()
         .transition_source_read(&focus, SourceReadStageState::Collecting)
-        .unwrap()
+        .unwrap();
+    let completed = collecting
         .transition_source_read(
             &focus,
             SourceReadStageState::Answered {
@@ -258,6 +259,13 @@ fn completed_second_observation_keeps_both_receipts_and_cannot_nominate_a_third(
         )
         .unwrap();
     assert_eq!(completed.source_read_captures().collect::<Vec<_>>(), vec![&trial.answer.result, &answer.result]);
+    let mut revision =
+        DiagnosticRevision::between(Some(&collecting), completed.clone(), "2020-01-01T12:01:14Z").unwrap().unwrap();
+    assert_eq!(revision.inputs.first(), Some(&completed.latest));
+    assert_eq!(revision.inputs.iter().filter(|input| *input == &receipt).count(), 1);
+    revision.inputs.retain(|input| input != &receipt);
+    revision.id = revision.expected_id().unwrap();
+    assert!(!revision.is_valid(), "the second answer needs its own observation receipt");
     assert!(!completed.has_owed_question());
     let first = completed.source_reads.get(focus.question).unwrap().clone();
     let mut forged = answer;
