@@ -16,11 +16,25 @@ pub enum JobTimeline<'a> {
     Unplaced,
 }
 
+/// Scheduler-owned interpretation of a validated native record.
+pub struct JobSubject<'a> {
+    pub id: std::borrow::Cow<'a, str>,
+    pub kind: JobExecutionKind,
+    pub timeline: JobTimeline<'a>,
+}
+
 pub trait NativeJobIdentity: Serialize {
-    fn is_valid(&self) -> bool;
-    fn kind(&self) -> JobExecutionKind;
-    fn job_id(&self) -> String;
-    fn timeline(&self) -> JobTimeline<'_>;
+    fn subject(&self) -> Option<JobSubject<'_>>;
+}
+
+/// An engine supplies the verdict and clock while the host owns acquisition coordinates.
+pub struct NativeExecution<Identity, Time, Diagnostics> {
+    pub identity: Identity,
+    pub time: Time,
+    pub diagnostics: Diagnostics,
+    pub status: JobExecutionStatus,
+    pub label: Option<JobExecutionLabel>,
+    pub placement: super::JobExecutionPlacement,
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
@@ -37,9 +51,14 @@ impl<Identity: NativeJobIdentity> JobExecutionReference<Identity> {
     /// Deterministic recorded reference, never a globally unique execution or current authority.
     /// Positional/error records without a native run identity are kept off the UTC timeline.
     pub fn key(&self) -> crate::error::Result<String> {
-        if !self.is_valid() {
+        self.verified().map(|(key, _)| key)
+    }
+
+    pub fn verified(&self) -> crate::error::Result<(String, JobSubject<'_>)> {
+        if !self.acquisition.is_valid() || !label(&self.source) || !valid_digest(&self.observation_key) {
             return Err(CollectionStop::InvalidPage.error());
         }
+        let subject = self.native.subject().ok_or_else(|| CollectionStop::InvalidPage.error())?;
         serde_json::to_vec(&(
             "job-execution-reference-v1",
             &self.acquisition.target_id,
@@ -49,14 +68,8 @@ impl<Identity: NativeJobIdentity> JobExecutionReference<Identity> {
             &self.source,
             &self.native,
         ))
-        .map(|bytes| digest(&bytes))
+        .map(|bytes| (digest(&bytes), subject))
         .map_err(|_| CollectionStop::InvalidPage.error())
-    }
-    pub fn is_valid(&self) -> bool {
-        self.acquisition.is_valid()
-            && label(&self.source)
-            && valid_digest(&self.observation_key)
-            && self.native.is_valid()
     }
 }
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]

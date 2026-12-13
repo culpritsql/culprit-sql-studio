@@ -33,8 +33,9 @@ pub fn project<'a, Identity: NativeJobIdentity + Clone, Time: ExecutionTime, Dia
     read_complete: bool,
     maximum: usize,
 ) -> Result<JobExecutionProjection<Identity, Time, Diagnostics>> {
-    let keys = qualify_entries(&mut entries)?;
-    let events = entries.iter().zip(keys).filter_map(|(entry, key)| event(entry, &key)).collect::<Result<Vec<_>>>()?;
+    let records = qualify_entries(&mut entries)?;
+    let events =
+        entries.iter().zip(&records).filter_map(|(entry, record)| event(entry, record)).collect::<Result<Vec<_>>>()?;
     let sources = source_coverage(coverage, observations)?;
     let mut assessment = JobExecutionAssessment {
         read_complete,
@@ -48,8 +49,8 @@ pub fn project<'a, Identity: NativeJobIdentity + Clone, Time: ExecutionTime, Dia
         unplaced_records: (entries.len() - events.len()) as u32,
         omitted_entries: entries.len().saturating_sub(maximum.min(MAX_JOB_EXECUTION_ENTRIES)) as u32,
     };
-    for entry in &entries {
-        match entry.reference.native.kind() {
+    for record in &records {
+        match record.kind {
             JobExecutionKind::Run | JobExecutionKind::Summary => assessment.run_records += 1,
             JobExecutionKind::Step => assessment.step_records += 1,
             JobExecutionKind::ErrorRecord => assessment.error_records += 1,
@@ -96,21 +97,33 @@ fn source_coverage<'a>(
     Ok(sources)
 }
 
+struct VerifiedExecution {
+    key: String,
+    kind: JobExecutionKind,
+    job: String,
+}
+
 fn qualify_entries<Identity: NativeJobIdentity, Time, Diagnostics>(
     entries: &mut [JobExecution<Identity, Time, Diagnostics>],
-) -> Result<Vec<String>> {
+) -> Result<Vec<VerifiedExecution>> {
     if entries.len() > MAX_JOB_EXECUTION_RECORDS {
         return Err(locate_error!(invalid()));
     }
-    let keys = entries.iter().map(|entry| entry.reference.key()).collect::<Result<Vec<_>>>()?;
+    let records = entries
+        .iter()
+        .map(|entry| {
+            let (key, subject) = entry.reference.verified()?;
+            Ok(VerifiedExecution { key, kind: subject.kind, job: subject.id.into_owned() })
+        })
+        .collect::<Result<Vec<_>>>()?;
     let mut positions = BTreeMap::new();
-    for (index, key) in keys.iter().enumerate() {
-        if let Some(previous) = positions.insert(key, index) {
+    for (index, record) in records.iter().enumerate() {
+        if let Some(previous) = positions.insert(&record.key, index) {
             entries[previous].placement = JobExecutionPlacement::AmbiguousNativeIdentity;
             entries[index].placement = JobExecutionPlacement::AmbiguousNativeIdentity;
         }
     }
-    Ok(keys)
+    Ok(records)
 }
 
 pub fn acquisition(context: &NativeReadContext, namespace: &[u8]) -> Result<JobAcquisitionReference> {
@@ -136,7 +149,7 @@ pub fn matches_events<Identity: NativeJobIdentity + PartialEq, Time: ExecutionTi
     mut entries: Vec<JobExecution<Identity, Time, Diagnostics>>,
     events: &[&ChangeEvent<Identity>],
 ) -> Result<bool> {
-    qualify_entries(&mut entries)?;
+    let records = qualify_entries(&mut entries)?;
     let by_observation = execution_index(&entries);
     for event in events {
         if !event.job_execution_is_valid() {
@@ -145,7 +158,8 @@ pub fn matches_events<Identity: NativeJobIdentity + PartialEq, Time: ExecutionTi
         let Some(job) = &event.job_execution else { return Ok(false) };
         let actual = &job.reference.acquisition;
         let key = (job.reference.source.as_str(), job.reference.observation_key.as_str());
-        let Some(Some(entry)) = by_observation.get(&key) else { return Ok(false) };
+        let Some(&Some(index)) = by_observation.get(&key) else { return Ok(false) };
+        let entry = &entries[index];
         if expected.target_id != actual.target_id
             || expected.namespace != actual.namespace
             || expected.member_id != actual.member_id
@@ -165,7 +179,7 @@ pub fn matches_events<Identity: NativeJobIdentity + PartialEq, Time: ExecutionTi
         };
         if !same_instant(&event.at, &at)
             || !matching_end
-            || event.id != format!("{}:{}:{at}", EventKind::JobExecution.slug(), entry.reference.key()?)
+            || event.id != format!("{}:{}:{at}", EventKind::JobExecution.slug(), records[index].key)
         {
             return Ok(false);
         }
@@ -199,16 +213,16 @@ fn event_bounds<Identity, Time: ExecutionTime, Diagnostics>(
 
 fn event<Identity: NativeJobIdentity + Clone, Time: ExecutionTime, Diagnostics>(
     entry: &JobExecution<Identity, Time, Diagnostics>,
-    subject: &str,
+    record: &VerifiedExecution,
 ) -> Option<Result<ChangeEvent<Identity>>> {
     let (at, until) = match event_bounds(entry) {
         Ok(bounds) => bounds?,
         Err(error) => return Some(Err(error)),
     };
-    let job = entry.reference.native.job_id();
+    let job = &record.job;
     let (title, detail) = if entry.placement == JobExecutionPlacement::SourceQualifiedWindow {
         (
-            culprit_model::message!("view.jobs.execution.event.active_title", job = &job),
+            culprit_model::message!("view.jobs.execution.event.active_title", job = job),
             culprit_model::message!("view.jobs.execution.event.active_detail"),
         )
     } else {
@@ -220,14 +234,14 @@ fn event<Identity: NativeJobIdentity + Clone, Time: ExecutionTime, Diagnostics>(
         (
             culprit_model::message!(
                 "view.jobs.execution.event.title",
-                job = &job,
+                job = job,
                 status = culprit_model::i18n::MessageValue::keyword(status)
             ),
             culprit_model::message!("view.jobs.execution.event.detail"),
         )
     };
     let mut event =
-        ChangeEvent::new(EventKind::JobExecution, EventSource::Database, subject, &at, title).detail(detail);
+        ChangeEvent::new(EventKind::JobExecution, EventSource::Database, &record.key, &at, title).detail(detail);
     event.until = until;
     event.job_execution = Some(JobExecutionEvent { reference: entry.reference.clone(), status: entry.status });
     Some(Ok(event))
@@ -240,21 +254,21 @@ pub fn place_executions<'a, Identity, Time: ExecutionTime, Diagnostics>(
     let by_observation = execution_index(executions);
     for row in rows {
         let key = (row.source.as_str(), row.observation_key.as_str());
-        if let Some(Some(execution)) = by_observation.get(&key) {
-            (row.state, row.occurred_at) = placement(execution)?;
+        if let Some(&Some(index)) = by_observation.get(&key) {
+            (row.state, row.occurred_at) = placement(&executions[index])?;
         }
     }
     Ok(())
 }
 
-type ObservationIndex<'a, Entry> = BTreeMap<(&'a str, &'a str), Option<&'a Entry>>;
+type ObservationIndex<'a> = BTreeMap<(&'a str, &'a str), Option<usize>>;
 fn execution_index<Identity, Time, Diagnostics>(
     entries: &[JobExecution<Identity, Time, Diagnostics>],
-) -> ObservationIndex<'_, JobExecution<Identity, Time, Diagnostics>> {
+) -> ObservationIndex<'_> {
     let mut exact = BTreeMap::new();
-    for entry in entries {
+    for (index, entry) in entries.iter().enumerate() {
         let key = (entry.reference.source.as_str(), entry.reference.observation_key.as_str());
-        exact.entry(key).and_modify(|previous| *previous = None).or_insert(Some(entry));
+        exact.entry(key).and_modify(|previous| *previous = None).or_insert(Some(index));
     }
     exact
 }

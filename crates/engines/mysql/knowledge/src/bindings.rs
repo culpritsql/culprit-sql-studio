@@ -61,6 +61,8 @@ fn export_engine_declarations() {
     crate::jobs::MysqlEventsMetadata::export(&config).unwrap();
     crate::jobs::MysqlEventsSnapshot::<()>::export(&config).unwrap();
     MysqlScheduledEvent::export(&config).unwrap();
+    crate::jobs::recorded::EventStartIdentity::export(&config).unwrap();
+    crate::jobs::recorded::EventLocalTime::export(&config).unwrap();
     SessionMemoryContext::export(&config).unwrap();
     SessionMemoryObservation::export(&config).unwrap();
     SessionMemorySnapshot::export(&config).unwrap();
