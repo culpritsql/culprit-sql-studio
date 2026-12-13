@@ -1,6 +1,9 @@
 //! What actually happened when a statement ran: runtime counters on plan operators (actual plans, the last actual plan
 //! SQL Server kept, live progress), and the progress of a statement that is still running.
 
+#[cfg(test)]
+export_bindings!(QueryProgress,);
+
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -16,9 +19,7 @@ use culprit_model::actual::{ActualSummary, NodeProgress, NodeState, TriggerTimin
 use culprit_model::plan::actual::own_times;
 
 /// A statement that is running right now, as far along as the engine can say.
-#[derive(Serialize, Deserialize, TS, Clone, Debug)]
-#[ts(export)]
-#[derive(culprit_model::EngineOwners)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, culprit_model::EngineOwners)]
 pub struct QueryProgress {
     pub session: String,
     pub engine: EngineId,

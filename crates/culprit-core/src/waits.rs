@@ -2,6 +2,9 @@
 //! pressure signals every engine reports in its own way. SQL Server, PostgreSQL and MySQL fill the same shapes; what an
 //! engine can't measure is left out and said so, never guessed.
 
+#[cfg(test)]
+export_bindings!(WaitSample, Pressure,);
+
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -12,7 +15,6 @@ use culprit_model::waits::WaitClass;
 
 /// A live sample retains the source's native category names, like live and captured wait rows.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, culprit_model::EngineOwners)]
-#[ts(export)]
 pub struct WaitSample {
     pub engine: culprit_model::EngineId,
     pub taken_at: String,
@@ -62,9 +64,7 @@ impl WaitSample {
 }
 
 /// Pressure signals from cheap counters, collected with every scan.
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Default)]
-#[ts(export)]
-#[derive(culprit_model::EngineOwners)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Default, culprit_model::EngineOwners)]
 pub struct Pressure {
     #[serde(flatten)]
     #[ts(flatten)]

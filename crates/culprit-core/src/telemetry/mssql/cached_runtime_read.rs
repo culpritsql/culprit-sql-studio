@@ -1,4 +1,7 @@
 //! Original per-entry cache observations stay separate from query-hash workload aggregates.
+#[cfg(test)]
+export_bindings!(CachedRuntimeRead,);
+
 use super::{CollectionDescription, Result, SnapshotDataset};
 use crate::telemetry::valid_key;
 use crate::telemetry::{SourceObservation, StateSnapshotDescription};
@@ -19,7 +22,6 @@ pub use culprit_mssql::plan_capture::cache::CACHED_RUNTIME_READ_SOURCE;
 /// One completed per-entry source read. The caller owns source admission and shutdown; this type creates neither.
 /// Native detail variants establish counter semantics. The database label or query hash never does.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
-#[ts(export)]
 #[serde(deny_unknown_fields)]
 #[derive(culprit_model::EngineOwners)]
 pub struct CachedRuntimeRead {

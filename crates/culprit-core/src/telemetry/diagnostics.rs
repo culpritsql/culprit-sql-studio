@@ -1,4 +1,15 @@
 //! Durable diagnostic state references immutable native evidence. Lifecycle and analysis are independent facts.
+#[cfg(test)]
+export_bindings!(
+    DiagnosticScope,
+    DiagnosticRecoveryProof,
+    DiagnosticSignal,
+    DiagnosticEpisode,
+    CompilationAdmissionReport,
+    DiagnosticReport,
+    DiagnosticRevision,
+);
+
 use super::captured_snapshot::exported_bytes_end_with_record;
 use super::{
     ActivityCaptureHeader, ActivityRequestFocus, ActivityRequestSelector, ActivityWaitFocus, CollectionDescription,
@@ -148,7 +159,6 @@ pub(super) fn validate_canonical_record(
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
-#[ts(export)]
 #[derive(culprit_model::EngineOwners)]
 pub struct DiagnosticScope {
     pub target: CollectionTarget,
@@ -222,7 +232,6 @@ use culprit_protocol::collector_fleet::DiagnosticAnalysisIssue;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
-#[ts(export)]
 #[derive(culprit_model::EngineOwners)]
 pub enum DiagnosticRecoveryProof {
     CompleteScope {
@@ -374,7 +383,6 @@ impl DiagnosticRecoveryProof {
 /// The implemented native questions retain typed evidence; hashes are storage indexes, never diagnostic policy.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
-#[ts(export)]
 #[derive(culprit_model::EngineOwners)]
 #[engine_owners(owner = Self::admission_owner, validate = Self::validate_admission_source)]
 pub enum DiagnosticSignal {
@@ -559,7 +567,6 @@ impl DiagnosticSignal {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
-#[ts(export)]
 #[derive(culprit_model::EngineOwners)]
 #[engine_owners(owner = Self::admission_owner, validate = Self::validate_admission_structure)]
 pub struct DiagnosticEpisode {
@@ -604,7 +611,6 @@ impl DiagnosticEpisode {
 /// Closed original compiler context. It contains bounded receipts only, never SQL, Activity frames, or history rows.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
-#[ts(export)]
 #[derive(culprit_model::EngineOwners)]
 pub struct CompilationAdmissionReport {
     pub observation: DiagnosticEvidenceRef,
@@ -652,7 +658,6 @@ impl CompilationAdmissionReport {
 /// A typed reference to a durable result keeps rendering language-neutral and avoids copying native evidence.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
-#[ts(export)]
 #[derive(culprit_model::EngineOwners)]
 pub enum DiagnosticReport {
     /// Interpretation of the exact original row, including a source-reported reason when available.
@@ -1034,7 +1039,6 @@ fn unique_references(references: &[DiagnosticEvidenceRef]) -> bool {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
-#[ts(export)]
 #[derive(culprit_model::EngineOwners)]
 pub struct DiagnosticRevision {
     pub id: String,

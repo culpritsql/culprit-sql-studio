@@ -1,4 +1,7 @@
 //! One selected original resource-history read; native history never becomes an Operational snapshot.
+#[cfg(test)]
+export_bindings!(CapturedManagedInstanceResourceRead, RecordedManagedInstanceResourceRead,);
+
 use super::{
     CollectionDescription, MssqlManagedInstanceResourceHistory, MssqlManagedInstanceResourceSample, SourceObservation,
 };
@@ -37,7 +40,6 @@ fn validate_managed_instance_resource_rows<'a>(
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
-#[ts(export)]
 #[derive(culprit_model::EngineOwners)]
 pub struct CapturedManagedInstanceResourceRead {
     pub origin: CapturedSnapshotOrigin,
@@ -74,7 +76,6 @@ impl CapturedManagedInstanceResourceRead {
 /// A single explicitly selected history original, or complete withdrawal of that original when sharing.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
-#[ts(export)]
 #[derive(culprit_model::EngineOwners)]
 pub enum RecordedManagedInstanceResourceRead {
     Captured { read: Box<CapturedManagedInstanceResourceRead> },

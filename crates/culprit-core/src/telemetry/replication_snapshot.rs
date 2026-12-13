@@ -1,4 +1,7 @@
 //! A completed replication read preserves native facts, source visibility and the authority of its clocks.
+#[cfg(test)]
+export_bindings!(ReplicationReadContext, ReplicationSnapshot,);
+
 use super::{
     CollectionDescription, Deserialize, Error, MssqlReplicationScope, ReplicationObservation, Result, Serialize,
     SnapshotDataset, SourceObservation, TS,
@@ -9,7 +12,6 @@ use culprit_protocol::{NativeReadContext, ObservationReadContext};
 /// A held SQL Server topology reader binds its database and replica to the native acquisition clock.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
-#[ts(export)]
 pub enum ReplicationReadContext {
     Observation { context: ObservationReadContext },
     Hyperscale { context: Box<NativeReadContext>, scope: Box<MssqlReplicationScope> },
@@ -58,9 +60,7 @@ impl ReplicationReadContext {
     }
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
-#[ts(export)]
-#[derive(culprit_model::EngineOwners)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, culprit_model::EngineOwners)]
 pub struct ReplicationSnapshot {
     pub context: ReplicationReadContext,
     pub sources: Vec<StateSourceCoverage>,

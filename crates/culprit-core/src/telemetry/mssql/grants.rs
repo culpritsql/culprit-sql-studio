@@ -1,4 +1,7 @@
 //! SQL Server's retained statement-cache counters. Entry identity does not establish continuity after eviction.
+#[cfg(test)]
+export_bindings!(StatementGrantSnapshot,);
+
 use super::{CollectionDescription, Result, SnapshotDataset};
 use crate::telemetry::valid_key;
 use crate::telemetry::{SourceObservation, StateSnapshotDescription};
@@ -17,9 +20,7 @@ impl crate::StatementGrantReference {
 pub use culprit_mssql::plan_cache::grants::StatementGrantStatistics;
 
 /// Independent original reads are retained separately, including source coverage and native observation bounds.
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
-#[ts(export)]
-#[derive(culprit_model::EngineOwners)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, culprit_model::EngineOwners)]
 pub struct StatementGrantSnapshot {
     /// Caller-owned read identity, distinct from native member/epoch authority. Archive reads use their capture ID.
     pub capture: CaptureIdentity,

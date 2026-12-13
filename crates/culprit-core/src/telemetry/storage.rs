@@ -1,4 +1,7 @@
 //! Exact storage points keep allocation populations separate from a visible database-file census.
+#[cfg(test)]
+export_bindings!(StoragePointRef, StorageRead,);
+
 use super::{
     CollectionDescription, Deserialize, Error, OperationalSpace, PagedCaptureHeader, Result, Serialize,
     SnapshotDataset, SourceObservation, TS,
@@ -13,7 +16,6 @@ use culprit_mssql::resources::space::read::{self as storage, StorageObservationR
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
-#[ts(export)]
 #[derive(culprit_model::EngineOwners)]
 pub struct StoragePointRef {
     pub source: String,
@@ -22,7 +24,6 @@ pub struct StoragePointRef {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
-#[ts(export)]
 #[derive(culprit_model::EngineOwners)]
 pub struct StorageRead {
     pub target: CollectionTarget,

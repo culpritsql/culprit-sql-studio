@@ -1,4 +1,7 @@
 //! Immutable owner events describe admission and attempt history; they never approve native source work.
+#[cfg(test)]
+export_bindings!(DiagnosticInvestigationOutcome, DiagnosticInvestigationEvent,);
+
 use super::diagnostics::digest_value;
 use super::{Deserialize, DiagnosticEpisode, DiagnosticInvestigationIntent, Result, Serialize, TS};
 use culprit_model::error_detail::CollectionStop;
@@ -8,7 +11,6 @@ use culprit_protocol::collector_fleet::DiagnosticAttemptReceipt;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
-#[ts(export)]
 #[derive(culprit_model::EngineOwners)]
 pub enum DiagnosticInvestigationOutcome {
     Admitted,
@@ -18,7 +20,6 @@ pub enum DiagnosticInvestigationOutcome {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
-#[ts(export)]
 #[derive(culprit_model::EngineOwners)]
 pub struct DiagnosticInvestigationEvent {
     pub intent: Box<DiagnosticInvestigationIntent>,

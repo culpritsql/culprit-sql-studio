@@ -1,4 +1,7 @@
 //! Original Activity headers and rows retained for informational session census and offline reanalysis.
+#[cfg(test)]
+export_bindings!(ActivityCensusRead,);
+
 use super::{
     ActivityFrameEvidence, ActivityFrameRow, ActivityObservation, CollectionDescription, Deserialize, Error, Result,
     Serialize, TS,
@@ -13,7 +16,6 @@ use {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
-#[ts(export)]
 #[derive(culprit_model::EngineOwners)]
 #[engine_owners(owner = Self::admission_owner)]
 pub struct ActivityCensusRead {

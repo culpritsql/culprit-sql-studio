@@ -1,4 +1,7 @@
 //! Canonical OperationalSamples snapshot positions; independent of live observations and native read rights.
+#[cfg(test)]
+export_bindings!(CapturedOperationalRead, RecordedOperationalRead,);
+
 use super::{
     CapturedSnapshotOrigin, CapturedSnapshotPosition, CollectionDescription, Deserialize, Error, Result, Serialize,
     SourceObservation, TS, TelemetryRecord,
@@ -16,7 +19,6 @@ use std::collections::{BTreeMap, BTreeSet, btree_map::Entry};
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
-#[ts(export)]
 #[derive(culprit_model::EngineOwners)]
 pub struct CapturedOperationalRead {
     pub origin: CapturedSnapshotOrigin,
@@ -119,7 +121,6 @@ mod tests;
 /// A saved family retains complete original evidence or an explicit withdrawal; no masked receipt is issued.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
-#[ts(export)]
 #[derive(culprit_model::EngineOwners)]
 pub enum RecordedOperationalRead {
     Captured { read: Box<CapturedOperationalRead> },

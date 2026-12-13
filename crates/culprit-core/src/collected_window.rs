@@ -1,5 +1,16 @@
 //! Selected native windows retain independent source/population/generation and each original measurement.
 //! A joined section is a derived workload, never a manufactured native capture or current action authority.
+#[cfg(test)]
+export_bindings!(
+    CollectedWindowInput,
+    CollectedWindowSection,
+    CollectedWindowGap,
+    CollectedWindowSupersession,
+    CollectedQueryWindowAnalysis,
+    CollectedComparisonGap,
+    CollectedWindowComparison,
+);
+
 use crate::collected_analysis::CollectedQueryAnalysisResult;
 use culprit_model::{
     derived_diagnosis::{CollectedQueryInput, CollectedQueryPopulation, DerivedContextIssue},
@@ -12,9 +23,7 @@ use ts_rs::TS;
 pub const MAX_COLLECTED_WINDOW_ROWS: usize = 100_000;
 pub const MAX_COLLECTED_WINDOW_INPUT_BYTES: usize = 64 * 1024 * 1024;
 
-#[derive(Clone, Debug, Serialize, TS)]
-#[ts(export)]
-#[derive(culprit_model::EngineOwners)]
+#[derive(Clone, Debug, Serialize, TS, culprit_model::EngineOwners)]
 pub struct CollectedWindowInput {
     pub original: DiagnosticCaptureRef,
     pub interval: TelemetryInterval,
@@ -24,9 +33,7 @@ pub struct CollectedWindowInput {
     /// Original cohort, outcome, replica and fragment keys remain attached to their own capture.
     pub queries: Vec<CollectedQueryInput>,
 }
-#[derive(Clone, Debug, Serialize, TS)]
-#[ts(export)]
-#[derive(culprit_model::EngineOwners)]
+#[derive(Clone, Debug, Serialize, TS, culprit_model::EngineOwners)]
 pub struct CollectedWindowSection {
     pub analysis_id: String,
     pub scope_id: String,
@@ -44,7 +51,6 @@ pub struct CollectedWindowSection {
 }
 #[derive(Clone, Debug, Serialize, TS)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
-#[ts(export)]
 #[derive(culprit_model::EngineOwners)]
 pub enum CollectedWindowGap {
     NoNativeIntervals,
@@ -76,16 +82,12 @@ pub enum CollectedWindowGap {
         originals: Vec<DiagnosticCaptureRef>,
     },
 }
-#[derive(Clone, Debug, Serialize, TS)]
-#[ts(export)]
-#[derive(culprit_model::EngineOwners)]
+#[derive(Clone, Debug, Serialize, TS, culprit_model::EngineOwners)]
 pub struct CollectedWindowSupersession {
     pub previous: DiagnosticCaptureRef,
     pub selected: DiagnosticCaptureRef,
 }
-#[derive(Clone, Debug, Serialize, TS)]
-#[ts(export)]
-#[derive(culprit_model::EngineOwners)]
+#[derive(Clone, Debug, Serialize, TS, culprit_model::EngineOwners)]
 pub struct CollectedQueryWindowAnalysis {
     pub rules_version: String,
     pub requested: PublishedResourceWindow,
@@ -97,7 +99,6 @@ pub struct CollectedQueryWindowAnalysis {
 
 #[derive(Clone, Debug, Serialize, TS)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
-#[ts(export)]
 #[derive(culprit_model::EngineOwners)]
 pub enum CollectedComparisonGap {
     TooFewIntervals,
@@ -110,9 +111,7 @@ pub enum CollectedComparisonGap {
     QueryMissingFromPeriod { query_id: String },
     PlanMixUnestablished { query_id: String },
 }
-#[derive(Clone, Debug, Serialize, TS)]
-#[ts(export)]
-#[derive(culprit_model::EngineOwners)]
+#[derive(Clone, Debug, Serialize, TS, culprit_model::EngineOwners)]
 pub struct CollectedWindowComparison {
     pub rules_version: String,
     pub baseline_inputs: Vec<DiagnosticCaptureRef>,

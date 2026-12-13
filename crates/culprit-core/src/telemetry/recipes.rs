@@ -1,4 +1,7 @@
 //! Source providers own one registration catalog. Common scheduling never interprets engine identity as support.
+#[cfg(test)]
+export_bindings!(FocusedRecipeKind, RecipeSelector, RecipeSubject, RecipeAdmission, RecipePurpose, RecipeDescriptor,);
+
 use super::{
     BuiltinRecipeSafety, CollectionRequest, Deserialize, RecipeCostReceipt, Serialize, SourceReadQuestion, TS,
     TelemetryCollection,
@@ -28,7 +31,6 @@ pub fn recipe_catalog_is_valid(recipes: &[RecipeDescriptor]) -> bool {
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
-#[ts(export)]
 #[derive(culprit_model::EngineOwners)]
 #[engine_owners(owner = Self::admission_owner)]
 pub enum FocusedRecipeKind {
@@ -59,7 +61,6 @@ impl FocusedRecipeKind {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "kind", content = "data", rename_all = "kebab-case")]
-#[ts(export)]
 #[derive(culprit_model::EngineOwners)]
 pub enum RecipeSelector {
     Collection(TelemetryCollection),
@@ -104,7 +105,6 @@ impl RecipeSelector {
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(tag = "kind", content = "resource", rename_all = "kebab-case")]
-#[ts(export)]
 pub enum RecipeSubject {
     Database,
     Shared(SharedResourceKind),
@@ -122,7 +122,6 @@ impl RecipeSubject {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(rename_all = "kebab-case")]
-#[ts(export)]
 pub enum RecipeAdmission {
     /// Bounded rows, read-only SQL and a passing local fixture are not production work-cost qualification.
     Unqualified,
@@ -145,7 +144,6 @@ impl RecipeAdmission {
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
-#[ts(export)]
 #[derive(culprit_model::EngineOwners)]
 pub enum RecipePurpose {
     Baseline,
@@ -154,7 +152,6 @@ pub enum RecipePurpose {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
-#[ts(export)]
 pub struct RecipeDescriptor {
     pub id: String,
     pub version: u32,

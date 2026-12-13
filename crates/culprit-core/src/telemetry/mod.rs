@@ -1,5 +1,8 @@
 //! Bounded source observations. Export completeness describes reads, never atomicity or proven source continuity.
 
+#[cfg(test)]
+export_bindings!(CollectionRequest, TelemetryRecord,);
+
 use culprit_mssql::dataset::DatasetRules;
 
 pub use culprit_mssql::request_work::page_waits::capture::ActivityRequestSelector;
@@ -518,7 +521,6 @@ pub use yugabyte::{
 };
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
-#[ts(export)]
 pub struct CollectionRequest {
     pub subject: CollectionSubject,
     pub selection: CollectionSelection,
@@ -674,7 +676,6 @@ impl CollectionRequest {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(tag = "stream", content = "data", rename_all = "kebab-case")]
-#[ts(export)]
 #[derive(culprit_model::EngineOwners)]
 pub enum TelemetryRecord {
     QueryRuntime(RuntimeMeasurement),

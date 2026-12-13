@@ -1,5 +1,8 @@
 //! A current pool anchor proves a bounded native population, never a portable compute/pool incarnation.
 //! Native counter scope is retained: an engine-instance clerk/scheduler is not a selected database allocation.
+#[cfg(test)]
+export_bindings!(MssqlPoolOperationalRead,);
+
 use super::{
     CollectionDescription, MssqlPoolCurrentAuthority, mssql_pool_current_authority, pool_authority_matches_snapshot,
 };
@@ -42,7 +45,6 @@ pub(crate) fn pool_accepts_operational(
 /// Same native read projection for an opt-in ordinary scan and a completed collector original. No capture is invented.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
-#[ts(export)]
 pub struct MssqlPoolOperationalRead {
     pub source: CollectionDescription,
     pub observations: Vec<crate::Observation>,
