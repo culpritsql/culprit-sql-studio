@@ -1,6 +1,8 @@
 {
   "_meta": {
     "source_hashes": {
+      "check.untrusted_constraint.title.deferred": "69f170c580a6c11c20dfcd3e33d048fabe255087bc32eec1893a554d2ccfc9fc",
+      "check.untrusted_constraint.title.deferred_many": "7954ce64ef910121a8e8fcc8953bbc096f4078af05182abccf19a6099b926029",
       "core.engines.yugabyte.accepts": "2504f56fd85057b1ea1b198a31dffb7b4844aec82cd2420e84983f497f391e28",
       "core.engines.yugabyte.change_setting": "ee520608e466f1a28a4bbcfdef0d411eeb7399ac40532b02237b41d856281d61",
       "core.engines.yugabyte.database_setting": "96c266ab662040452f480fe7571b79bebeb38da62abc20142475fe943cacffd1",
@@ -34,6 +36,8 @@
       "ui.waits_panel.no_history.yugabyte": "c6359789f999ed57c671d728c07ddf9ae288e3aa04c454477b648a63cec1d92a"
     }
   },
+  "check.untrusted_constraint.title.deferred": "A {kind, select, foreign_key {chave estrangeira} other {restrição CHECK}} {name} em {table} nunca foi validada",
+  "check.untrusted_constraint.title.deferred_many": "{count} restrições em {table} nunca foram validadas",
   "core.engines.yugabyte.accepts": "Uma URL YSQL postgres:// ou yugabyte://, parâmetros libpq ou host:porta/banco.",
   "core.engines.yugabyte.change_setting": "Configure o parâmetro suportado do YSQL ou DocDB {name} pelas ferramentas administrativas do YugabyteDB; revise seu escopo e se exige reinicialização.",
   "core.engines.yugabyte.database_setting": "Defina {name} para novas conexões YSQL a este banco de dados.",

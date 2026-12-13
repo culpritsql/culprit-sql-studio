@@ -470,7 +470,24 @@ pub struct CapabilityProfile {
     pub character_types_share_fk_text_family: bool,
 }
 
+/// Recorded facts that can affect whether validation helps the planner.
+#[derive(Clone, Copy)]
+pub struct ConstraintContext {
+    pub inheritance_child: bool,
+    pub exclusion_on: bool,
+}
+
+/// Native wording for a supported constraint check. The browser only needs the validation semantics.
+pub struct ConstraintGuidance {
+    pub title: CatalogKey<'static>,
+    pub title_many: CatalogKey<'static>,
+    pub summary: fn(ConstraintContext) -> CatalogKey<'static>,
+    pub fix: CatalogKey<'static>,
+    pub cost: CatalogKey<'static>,
+}
+
 pub struct NativeReadingPresentation {
+    pub constraints: Option<&'static ConstraintGuidance>,
     pub scoped_signal_label: fn(&str, crate::SignalScope) -> Option<crate::i18n::Message>,
     pub storage_file_label: fn(crate::FileKind, Option<&str>, &str) -> String,
     pub wait_report_scope_and_source: fn(WaitPolicyPeriod<'_>, bool) -> (crate::WaitScope, String),

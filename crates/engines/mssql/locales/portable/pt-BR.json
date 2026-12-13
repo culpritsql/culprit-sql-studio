@@ -1,6 +1,8 @@
 {
   "_meta": {
     "source_hashes": {
+      "check.untrusted_constraint.title.untrusted": "b8a3ee04e38e0314f8113cd67f37f46a3de293ebacccb7254794d1b7ed7990af",
+      "check.untrusted_constraint.title.untrusted_many": "6fcd363da54744c687687e1c364fb446007c7b462f4b24e902c492ab9650f5ba",
       "core.blocking.advice.prevent.mssql": "5befe119f6d3c4c4cf658998c5ca274aaf6016bb9888e1ade273313f108ceebc",
       "core.blocking.advice.readers_rcsi": "da028b0482fe178917896ac27f2b113e7aa1b1eef3d152eccc79983cbc0cebf3",
       "core.engines.mssql.accepts": "60d293f4606705d6d850bfff561c0a4ef7023e02db7e37a6751632ef36ec7442",
@@ -50,6 +52,8 @@
       "view.plan_type_schema.title": "c979ec5ea32b9a57647d674a53ee90f091353ecddfe7dfca8719f5fa395498b7"
     }
   },
+  "check.untrusted_constraint.title.untrusted": "O SQL Server não confia na {kind, select, foreign_key {chave estrangeira} other {restrição CHECK}} {name} em {table}",
+  "check.untrusted_constraint.title.untrusted_many": "O SQL Server não confia em {count} restrições em {table}",
   "core.blocking.advice.prevent.mssql": "Definir SET XACT_ABORT ON na aplicação faz um erro reverter a transação em vez de deixá-la aberta.",
   "core.blocking.advice.readers_rcsi": "As sessões em espera querem apenas ler: com READ_COMMITTED_SNAPSHOT ativado, leitores usam versões de linha e deixam de aguardar gravadores.",
   "core.engines.mssql.accepts": "Uma string de conexão ADO.NET, uma URL mssql:// ou JDBC, ou host,porta/banco. O Azure SQL sem nome de usuário entra com seu az login (Entra ID).",

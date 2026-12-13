@@ -477,7 +477,7 @@ pub(crate) static CAPABILITIES: CapabilityProfile = CapabilityProfile {
         query_plans_or_regression: true,
         failing_query: false,
         large_rows_or_log_or_planning: true,
-        untrusted_or_query_family: true,
+        query_family: true,
     },
     preserves_generated_index_name_case: PRESERVES_INDEX_NAME_CASE,
     requires_sharding_for_index_catalog: REQUIRES_SHARDING_FOR_INDEX_CATALOG,
@@ -487,6 +487,23 @@ pub(crate) static CAPABILITIES: CapabilityProfile = CapabilityProfile {
     tracks_heap_hot_updates: true,
     compresses_large_values_out_of_line: true,
     character_types_share_fk_text_family: true,
+};
+
+#[cfg(feature = "native-profile")]
+static CONSTRAINT_GUIDANCE: culprit_model::profile::ConstraintGuidance = culprit_model::profile::ConstraintGuidance {
+    title: catalog_key!("check.untrusted_constraint.title.not_valid"),
+    title_many: catalog_key!("check.untrusted_constraint.title.not_valid_many"),
+    summary: |context| {
+        if context.inheritance_child {
+            catalog_key!("check.untrusted_constraint.summary.planner_child")
+        } else if context.exclusion_on {
+            catalog_key!("check.untrusted_constraint.summary.planner_on")
+        } else {
+            catalog_key!("check.untrusted_constraint.summary.data_only")
+        }
+    },
+    fix: catalog_key!("check.untrusted_constraint.fix.validate"),
+    cost: catalog_key!("check.untrusted_constraint.fix.cost_reads"),
 };
 
 pub(crate) static REPORTING: ReportingProfile = ReportingProfile {
@@ -517,6 +534,7 @@ pub(crate) static REPORTING: ReportingProfile = ReportingProfile {
     signal_scope,
     #[cfg(feature = "native-profile")]
     native_readings: Some(&culprit_model::profile::NativeReadingPresentation {
+        constraints: Some(&CONSTRAINT_GUIDANCE),
         scoped_signal_label: family::scoped_signal_label,
         storage_file_label,
         wait_report_scope_and_source,

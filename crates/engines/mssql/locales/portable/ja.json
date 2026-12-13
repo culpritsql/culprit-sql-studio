@@ -1,6 +1,8 @@
 {
   "_meta": {
     "source_hashes": {
+      "check.untrusted_constraint.title.untrusted": "b8a3ee04e38e0314f8113cd67f37f46a3de293ebacccb7254794d1b7ed7990af",
+      "check.untrusted_constraint.title.untrusted_many": "6fcd363da54744c687687e1c364fb446007c7b462f4b24e902c492ab9650f5ba",
       "core.blocking.advice.prevent.mssql": "5befe119f6d3c4c4cf658998c5ca274aaf6016bb9888e1ade273313f108ceebc",
       "core.blocking.advice.readers_rcsi": "da028b0482fe178917896ac27f2b113e7aa1b1eef3d152eccc79983cbc0cebf3",
       "core.engines.mssql.accepts": "60d293f4606705d6d850bfff561c0a4ef7023e02db7e37a6751632ef36ec7442",
@@ -50,6 +52,8 @@
       "view.plan_type_schema.title": "c979ec5ea32b9a57647d674a53ee90f091353ecddfe7dfca8719f5fa395498b7"
     }
   },
+  "check.untrusted_constraint.title.untrusted": "SQL Server が {table} の{kind, select, foreign_key {外部キー} other {CHECK 制約}} {name} を信頼していません",
+  "check.untrusted_constraint.title.untrusted_many": "SQL Server が {table} の {count} 個の制約を信頼していません",
   "core.blocking.advice.prevent.mssql": "アプリケーションで SET XACT_ABORT ON を設定すると、エラー発生時にトランザクションが開いたままにならず自動的にロールバックされます。",
   "core.blocking.advice.readers_rcsi": "待機しているセッションは読み取りのみを求めています。READ_COMMITTED_SNAPSHOT を有効にすると、読み取り側は行バージョンを使用するようになり、書き込み側を待たなくなります。",
   "core.engines.mssql.accepts": "ADO.NET 接続文字列、mssql:// または JDBC URL、あるいは host,port/database を指定できます。ユーザー名なしの Azure SQL では az login（Entra ID）でサインインします。",

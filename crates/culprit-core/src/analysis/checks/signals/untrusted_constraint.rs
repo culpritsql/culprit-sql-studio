@@ -3,18 +3,25 @@
 use crate::Finding;
 use crate::analysis::evidence::Requirement as Evidence;
 use culprit_check_kit::{Contributed, Scan};
-use culprit_checks::untrusted_constraint::UntrustedConstraintDiagnosis;
+use culprit_checks::untrusted_constraint::{self, UntrustedConstraintDiagnosis};
 use culprit_model::finding::{Category, CheckInfo};
 use culprit_model::{CheckId, SnapshotBase, t};
 
 const ID: &str = "untrusted-constraint";
 
 pub fn untrusted_constraint_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
+    let id = CheckId::parse(ID).expect("declared check ID");
+    let declaration = untrusted_constraint::declaration(id.clone());
     CheckInfo {
-        id: culprit_model::CheckId::parse(ID).expect("declared check ID"),
+        id,
         title: t!("check.untrusted_constraint.info.title"),
         category: Category::Maintenance,
-        engines: engines.where_supported(|s| s.untrusted_or_query_family),
+        engines: engines
+            .roster()
+            .engines()
+            .filter(|owner| declaration.applies(*owner))
+            .map(|owner| owner.id())
+            .collect(),
         requires: vec![],
         description: t!("check.untrusted_constraint.info.description"),
     }
@@ -59,5 +66,7 @@ mod tests {
         let roster = Roster::new([&VALIDATION_ONLY, &OTHER_CHECKS_ONLY], &[]).unwrap();
         let info = untrusted_constraint_info(crate::CheckEngines::Admitted(&roster));
         assert_eq!(info.engines, vec![VALIDATION_ONLY.id.clone()]);
+        let families = crate::analysis::checks::tuning::query_family_info(crate::CheckEngines::Admitted(&roster));
+        assert_eq!(families.engines, vec![OTHER_CHECKS_ONLY.id.clone()]);
     }
 }

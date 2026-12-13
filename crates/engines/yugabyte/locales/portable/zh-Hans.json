@@ -1,6 +1,8 @@
 {
   "_meta": {
     "source_hashes": {
+      "check.untrusted_constraint.title.deferred": "69f170c580a6c11c20dfcd3e33d048fabe255087bc32eec1893a554d2ccfc9fc",
+      "check.untrusted_constraint.title.deferred_many": "7954ce64ef910121a8e8fcc8953bbc096f4078af05182abccf19a6099b926029",
       "core.engines.yugabyte.accepts": "2504f56fd85057b1ea1b198a31dffb7b4844aec82cd2420e84983f497f391e28",
       "core.engines.yugabyte.change_setting": "ee520608e466f1a28a4bbcfdef0d411eeb7399ac40532b02237b41d856281d61",
       "core.engines.yugabyte.database_setting": "96c266ab662040452f480fe7571b79bebeb38da62abc20142475fe943cacffd1",
@@ -34,6 +36,8 @@
       "ui.waits_panel.no_history.yugabyte": "c6359789f999ed57c671d728c07ddf9ae288e3aa04c454477b648a63cec1d92a"
     }
   },
+  "check.untrusted_constraint.title.deferred": "{table} 上的{kind, select, foreign_key {外键} other {检查约束}} {name} 从未验证",
+  "check.untrusted_constraint.title.deferred_many": "{table} 上有 {count} 个约束从未验证",
   "core.engines.yugabyte.accepts": "支持 YSQL postgres:// 或 yugabyte:// URL、libpq 参数，或 host:port/database。",
   "core.engines.yugabyte.change_setting": "请通过 YugabyteDB 管理工具配置受支持的 YSQL 或 DocDB 参数 {name}；修改前请确认其生效范围与重启要求。",
   "core.engines.yugabyte.database_setting": "为连向当前数据库的新 YSQL 连接设置 {name}。",

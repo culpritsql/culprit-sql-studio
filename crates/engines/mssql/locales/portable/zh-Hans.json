@@ -1,6 +1,8 @@
 {
   "_meta": {
     "source_hashes": {
+      "check.untrusted_constraint.title.untrusted": "b8a3ee04e38e0314f8113cd67f37f46a3de293ebacccb7254794d1b7ed7990af",
+      "check.untrusted_constraint.title.untrusted_many": "6fcd363da54744c687687e1c364fb446007c7b462f4b24e902c492ab9650f5ba",
       "core.blocking.advice.prevent.mssql": "5befe119f6d3c4c4cf658998c5ca274aaf6016bb9888e1ade273313f108ceebc",
       "core.blocking.advice.readers_rcsi": "da028b0482fe178917896ac27f2b113e7aa1b1eef3d152eccc79983cbc0cebf3",
       "core.engines.mssql.accepts": "60d293f4606705d6d850bfff561c0a4ef7023e02db7e37a6751632ef36ec7442",
@@ -50,6 +52,8 @@
       "view.plan_type_schema.title": "c979ec5ea32b9a57647d674a53ee90f091353ecddfe7dfca8719f5fa395498b7"
     }
   },
+  "check.untrusted_constraint.title.untrusted": "SQL Server 不信任 {table} 上的{kind, select, foreign_key {外键} other {检查约束}} {name}",
+  "check.untrusted_constraint.title.untrusted_many": "SQL Server 不信任 {table} 上的 {count} 个约束",
   "core.blocking.advice.prevent.mssql": "在应用程序中设置 SET XACT_ABORT ON，可在出错时自动回滚事务，避免事务悬而未决。",
   "core.blocking.advice.readers_rcsi": "等待会话仅需读取数据：开启 READ_COMMITTED_SNAPSHOT 后，读取操作将使用行版本，不再等待写入事务。",
   "core.engines.mssql.accepts": "支持 ADO.NET 连接字符串、mssql:// 或 JDBC URL，或 host,port/database。未填写用户名的 Azure SQL 将使用您的 az login（Entra ID）登录。",

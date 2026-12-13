@@ -342,6 +342,8 @@ fn constraint_semantics_are_explicit_for_every_engine() {
     for (engine, constraints) in cases {
         let spec = crate::test_support::engine(&roster, &engine).spec();
         assert_eq!(spec.constraint_validation(), constraints, "{engine:?}");
+        let guidance = spec.reporting.native_readings.and_then(|readings| readings.constraints);
+        assert_eq!(guidance.is_some(), constraints != Unsupported, "{engine:?}");
         let facts = crate::test_support::engine(&roster, &engine).facts();
         assert_eq!(facts.constraint_validation, constraints);
     }

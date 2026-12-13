@@ -409,7 +409,7 @@ static CAPABILITIES: CapabilityProfile = CapabilityProfile {
         query_plans_or_regression: true,
         failing_query: true,
         large_rows_or_log_or_planning: false,
-        untrusted_or_query_family: false,
+        query_family: false,
     },
     preserves_generated_index_name_case: PLAN_POLICY.preserves_generated_index_name_case,
     requires_sharding_for_index_catalog: PLAN_POLICY.requires_sharding_for_index_catalog,
@@ -449,6 +449,7 @@ static REPORTING: ReportingProfile = ReportingProfile {
     signal_scope,
     #[cfg(feature = "native-profile")]
     native_readings: Some(&culprit_model::profile::NativeReadingPresentation {
+        constraints: None,
         scoped_signal_label,
         storage_file_label: storage_file_name,
         wait_report_scope_and_source,

@@ -280,7 +280,7 @@ const fn capabilities(requires_sharding_for_index_catalog: bool) -> CapabilityPr
             query_plans_or_regression: false,
             failing_query: false,
             large_rows_or_log_or_planning: false,
-            untrusted_or_query_family: false,
+            query_family: false,
         },
         preserves_generated_index_name_case: false,
         requires_sharding_for_index_catalog,
@@ -323,6 +323,7 @@ const fn reporting(per_node_index_usage_resets: bool) -> ReportingProfile {
         wait_sampling: None,
         signal_scope: |_, _| MeasurementScope::Database,
         native_readings: Some(&culprit_model::profile::NativeReadingPresentation {
+            constraints: None,
             scoped_signal_label: |_, _| None,
             storage_file_label: |_, _, _| unreachable!(),
             wait_report_scope_and_source: |_, _| unreachable!(),

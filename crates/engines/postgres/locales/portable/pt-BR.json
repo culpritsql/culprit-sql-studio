@@ -1,6 +1,8 @@
 {
   "_meta": {
     "source_hashes": {
+      "check.untrusted_constraint.title.not_valid": "1b140bdcbba34616a1b8582f5aa71c48c9ad3a170e8ec882c811270296e14138",
+      "check.untrusted_constraint.title.not_valid_many": "6861728085abcd9216a89106f8bfe4626b2bc4977e18d0336c9d66e4817e3e4b",
       "core.engines.pg_stat_statements.runtime_note": "caf75e166e03216408dac7ffe95a601fde4b5059a0eb621d905ee0e5f6780f6f",
       "core.engines.postgres.accepts": "792ab16308bb9c482cf0342b25c9d218387e90dc66da6373eadeed16560a2674",
       "core.engines.postgres.change_setting": "49fc02fe5618fa0b2c8e790a2edbf360fc8ea029ad3d6b2265127428252c6cca",
@@ -33,6 +35,8 @@
       "view.dashboard.storage.postgres_untimed": "7484496ebd145032304ad2e35c639d25a9ab5ff945e199230b8a845095fc2045"
     }
   },
+  "check.untrusted_constraint.title.not_valid": "A restrição CHECK {name} em {table} nunca foi validada",
+  "check.untrusted_constraint.title.not_valid_many": "{count} restrições CHECK em {table} nunca foram validadas",
   "core.engines.pg_stat_statements.runtime_note": "{engine} guarda o menor tempo, a média, o maior tempo e a dispersão por instrução: o suficiente para ver uma cauda longa, mas não quais valores a causaram.",
   "core.engines.postgres.accepts": "Uma URL postgres:// ou JDBC, pares chave=valor do libpq, uma string de conexão Npgsql ou host:porta/banco.",
   "core.engines.postgres.change_setting": "Defina {name} como {value} e recarregue a configuração (parâmetros marcados como exigindo reinicialização só entram em vigor após reiniciar).",

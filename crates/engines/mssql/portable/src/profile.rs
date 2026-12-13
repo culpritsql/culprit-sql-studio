@@ -437,7 +437,7 @@ static CAPABILITIES: CapabilityProfile = CapabilityProfile {
         query_plans_or_regression: true,
         failing_query: true,
         large_rows_or_log_or_planning: true,
-        untrusted_or_query_family: true,
+        query_family: true,
     },
     preserves_generated_index_name_case: PLAN_POLICY.preserves_generated_index_name_case,
     requires_sharding_for_index_catalog: PLAN_POLICY.requires_sharding_for_index_catalog,
@@ -447,6 +447,15 @@ static CAPABILITIES: CapabilityProfile = CapabilityProfile {
     tracks_heap_hot_updates: false,
     compresses_large_values_out_of_line: false,
     character_types_share_fk_text_family: false,
+};
+
+#[cfg(feature = "native-profile")]
+static CONSTRAINT_GUIDANCE: culprit_model::profile::ConstraintGuidance = culprit_model::profile::ConstraintGuidance {
+    title: catalog_key!("check.untrusted_constraint.title.untrusted"),
+    title_many: catalog_key!("check.untrusted_constraint.title.untrusted_many"),
+    summary: |_| catalog_key!("check.untrusted_constraint.summary.nocheck"),
+    fix: catalog_key!("check.untrusted_constraint.fix.check"),
+    cost: catalog_key!("check.untrusted_constraint.fix.cost_reads"),
 };
 
 static REPORTING: ReportingProfile = ReportingProfile {
@@ -477,6 +486,7 @@ static REPORTING: ReportingProfile = ReportingProfile {
     signal_scope,
     #[cfg(feature = "native-profile")]
     native_readings: Some(&culprit_model::profile::NativeReadingPresentation {
+        constraints: Some(&CONSTRAINT_GUIDANCE),
         scoped_signal_label,
         storage_file_label,
         wait_report_scope_and_source,

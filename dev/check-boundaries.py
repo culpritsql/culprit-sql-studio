@@ -2865,6 +2865,7 @@ PROFILE_RECORDS = {
         "Profile", "ConnectionProfile", "PlanProfile", "XmlPlanRedaction", "CatalogProfile", "CapabilityProfile", "ReportingProfile",
         "ConnectValues", "FileConnection", "EvidenceValues", "TlsValues", "TlsModeValues", "StatementMetricValues", "RefusalKeys",
         "ConnectionAuthentication", "ConnectionDisplay", "TableDdlProfile", "NativeReadingPresentation",
+        "ConstraintGuidance", "ConstraintContext",
     )
 } | {
     ("dialect", "grammar", name) for name in (
