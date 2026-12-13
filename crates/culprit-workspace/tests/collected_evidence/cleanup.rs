@@ -460,6 +460,25 @@ async fn operational_cleanup_cannot_exchange_the_horizon_and_version_store_sourc
 }
 
 #[tokio::test]
+async fn operational_cleanup_cannot_hide_a_native_point_in_an_unrelated_source() {
+    let (mut source, mut records) = cleanup_evidence(CleanupCase::PersistentVersions);
+    let SourceObservation::Snapshot { snapshot, .. } = &mut source.observation else { panic!() };
+    let TelemetryRecord::Operational(store) = &mut records[0] else { panic!() };
+    assert_eq!(store.source, source_id::PERSISTENT_VERSION_STORE);
+    let declared = snapshot.sources.iter_mut().find(|row| row.source == source_id::PERSISTENT_VERSION_STORE).unwrap();
+    store.source = "unrelated-operational".into();
+    declared.source = store.source.to_string();
+    let fixture = Fixture::new(source, records).await;
+    let capture =
+        fixture.read_families(&[culprit_evidence::analytical::evidence::EvidenceFamily::OperationalSamples]).await;
+    assert_eq!(capture.records().len(), 2);
+    assert_eq!(
+        collected_resources::cleanup(&capture).unwrap_err().detail,
+        Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Integrity))
+    );
+}
+
+#[tokio::test]
 async fn cleanup_rejects_unrelated_datasets_and_operational_populations_without_a_declared_cleanup_family() {
     let (source, records) = crate::capture_fixtures::queries::query_evidence();
     let fixture = Fixture::new(source, records).await;
