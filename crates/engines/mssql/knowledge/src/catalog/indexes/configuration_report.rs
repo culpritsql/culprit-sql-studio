@@ -240,7 +240,7 @@ pub fn apply_missing_configurations(source: &SourceOutcome, configurations: usiz
     let mut source = source.clone();
     if missing > 0 {
         source.state = if configurations == 0 { SourceState::Unavailable } else { SourceState::Partial };
-        source.reason = Some(t!("view.index_configuration.not_retained").into());
+        source.reason = Some(message!("view.index_configuration.not_retained").into());
     }
     source
 }
@@ -279,6 +279,7 @@ mod tests {
         assert_eq!(apply_missing_configurations(&base, 2, 0).state, SourceState::Collected);
         let partial = apply_missing_configurations(&base, 2, 1);
         assert_eq!(partial.state, SourceState::Partial);
+        assert_eq!(partial.reason.as_ref().unwrap().source(), Some(&message!("view.index_configuration.not_retained")));
         assert_eq!(partial.reason_text(), Some(t!("view.index_configuration.not_retained").as_str()));
         let unavailable = apply_missing_configurations(&base, 0, 1);
         assert_eq!(unavailable.state, SourceState::Unavailable);

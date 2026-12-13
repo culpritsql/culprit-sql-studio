@@ -1,5 +1,5 @@
 use super::*;
-use culprit_model::{LocalizedText, Metric, SourceOutcome, SourceState, format, t};
+use culprit_model::{LocalizedText, Metric, SourceOutcome, SourceState, format, message, t};
 
 pub fn explain<'a>(
     context: NativeReadContext,
@@ -38,11 +38,9 @@ pub fn explain<'a>(
         coverage.state
     };
     let reason = if missing {
-        Some(t!("view.columnstore_rowgroups.partial"))
-    } else if let Some(stop) = coverage.stopped {
-        Some(stop.error().message)
+        Some(message!("view.columnstore_rowgroups.partial"))
     } else {
-        coverage.error_code.map(|_| t!("view.columnstore_rowgroups.unavailable"))
+        coverage.failure_message(|_| message!("view.columnstore_rowgroups.unavailable"))
     };
     let mut limitations = vec![
         t!("view.columnstore_rowgroups.limit.point"),
@@ -90,7 +88,7 @@ pub fn explain<'a>(
     Ok(ColumnstoreRowgroupReport {
         context,
         target: target.clone(),
-        source: SourceOutcome { source: coverage.source_id()?, state, reason: reason.map(LocalizedText::raw) },
+        source: SourceOutcome { source: coverage.source_id()?, state, reason: reason.map(LocalizedText::new) },
         read_complete,
         native_rows: coverage.records,
         observed_rows: points.len() as u32,

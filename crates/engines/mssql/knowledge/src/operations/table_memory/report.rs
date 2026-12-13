@@ -4,7 +4,7 @@ use culprit_model::{
     Error, ErrorCode, LocalizedText, Metric, Result, SourceId, SourceOutcome, SourceState, StateSourceCoverage,
     catalog_key, format,
     i18n::{CatalogKey, Message},
-    locate_error, t,
+    locate_error, message, t,
 };
 use culprit_mssql_portable::plan::MssqlObjectIdentity;
 use culprit_protocol::NativeReadContext;
@@ -63,14 +63,12 @@ impl<'a> TableMemoryRead<'a> {
             coverage.state
         };
         let reason = if missing {
-            Some(t!("view.table_memory.partial"))
-        } else if let Some(stop) = coverage.stopped {
-            Some(stop.error().message)
+            Some(message!("view.table_memory.partial"))
         } else {
-            coverage.error_code.map(|code| match code {
-                ErrorCode::PermissionDenied => t!("view.table_memory.permission"),
-                ErrorCode::Unsupported => t!("view.table_memory.unsupported"),
-                _ => t!("view.table_memory.unavailable"),
+            coverage.failure_message(|code| match code {
+                ErrorCode::PermissionDenied => message!("view.table_memory.permission"),
+                ErrorCode::Unsupported => message!("view.table_memory.unsupported"),
+                _ => message!("view.table_memory.unavailable"),
             })
         };
         let summary = if point.is_some() {
@@ -104,7 +102,7 @@ impl<'a> TableMemoryRead<'a> {
         }
         Ok(TableMemoryReport {
             original: Some(TableMemoryOrigin { context, target: target.clone(), metadata: metadata.clone() }),
-            source: SourceOutcome { source: coverage.source_id()?, state, reason: reason.map(LocalizedText::raw) },
+            source: SourceOutcome { source: coverage.source_id()?, state, reason: reason.map(LocalizedText::new) },
             read_complete,
             native_rows: Some(coverage.records),
             observed_rows: observed,

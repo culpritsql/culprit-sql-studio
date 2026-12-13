@@ -42,14 +42,10 @@ pub fn job_source_outcome(source: &StateSourceCoverage, rows: usize, read_comple
     let missing = readable && (!read_complete || rows != source.records as usize);
     let reason = if missing {
         Some(message!("view.jobs.limit.read"))
-    } else if let Some(stop) = source.stopped {
-        Some(stop.message())
-    } else if source.error_code.is_some() {
-        Some(message!("view.jobs.source.unavailable"))
-    } else if source.state == SourceState::Partial {
-        Some(message!("view.jobs.source.partial"))
     } else {
-        None
+        source
+            .failure_message(|_| message!("view.jobs.source.unavailable"))
+            .or_else(|| (source.state == SourceState::Partial).then(|| message!("view.jobs.source.partial")))
     };
     Ok(SourceOutcome {
         source: source.source_id()?,
