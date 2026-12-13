@@ -330,10 +330,14 @@ fn collect_advisor_notes(
         })
         .map(|f| {
             let threshold = crate::analysis::indexes::FK_OWN_FINDING_ROWS;
-            let small = crate::analysis::indexes::unindexed_foreign_keys_in(s, scope.engine)
-                .iter()
-                .filter(|(_, rows)| rows.is_some_and(|r| r < threshold))
-                .count();
+            let small = catalog.small_unindexed_key_count(
+                culprit_check_kit::index_findings::enforced_foreign_keys(&s.foreign_keys, &s.constraints),
+                |key| {
+                    crate::analysis::evidence::index_catalog_for_table_in(s, &key.schema, &key.table, scope.engine)
+                        .is_none()
+                },
+                |key| s.table(&key.schema, &key.table).map(|row| (row.partition_of.is_some(), row.rows)),
+            );
             (small, threshold, f.title.as_str())
         });
     portable::collect_notes(

@@ -220,18 +220,18 @@ impl TableIndexes {
 pub(super) fn cases<'a>(
     base: &'a SnapshotBase,
     profile: &culprit_model::profile::Profile,
-    facts: &CatalogFacts<'_>,
+    reading: CounterReading,
     catalog: &CatalogReview<'a>,
     cleanup: impl Fn(usize) -> IndexCleanup,
 ) -> Vec<Decision<IndexCase<OverIndexed<'a>>>> {
-    let Some(days) = facts.reading.days else { return Vec::new() };
+    let Some(days) = reading.days else { return Vec::new() };
     let fields = base.fields();
     let rows = &catalog.rows;
     let accounting = profile.index_write_accounting();
     let invalid = profile
         .server_policy(&fields.server)
         .is_ok_and(|policy| profile.inactive_index_state(policy) == culprit_model::IndexState::Invalid);
-    let measured = facts.reading.say_per_day;
+    let measured = reading.say_per_day;
     let mut cases = Vec::new();
     for table in fields.tables.iter().filter(|table| table.partition_of.is_none()) {
         let row_writes =
@@ -250,7 +250,7 @@ pub(super) fn cases<'a>(
                     let key = &rows[*i];
                     key.identity() == row.identity()
                 });
-                let may_remove = facts.usage.proves_unused(row, since)
+                let may_remove = catalog.usage.proves_unused(row, since)
                     || redundant
                     || (row.disabled
                         && row.maintained == Some(true)
@@ -262,7 +262,7 @@ pub(super) fn cases<'a>(
             .collect();
         let severity = if idle.is_empty() { Severity::Low } else { Severity::Medium };
         cases.push(decide(OverIndexed {
-            period: facts.reading.period,
+            period: reading.period,
             cleanup: idle.iter().copied().map(&cleanup).collect(),
             table,
             secondary: indexes.secondary.len(),

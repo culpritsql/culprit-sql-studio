@@ -1,6 +1,7 @@
 //! Catalog key comparisons over the recorded access shape and observation window.
 use culprit_model::catalog::{ForeignKey, IndexFilterFacts, IndexStat};
 use culprit_model::{EngineOwners, IndexState, Profile, format::epoch_seconds};
+use std::sync::OnceLock;
 
 /// Both an index and the counters watching it must have existed for a week before absence is evidence.
 const MIN_INDEX_DAYS: f64 = 7.0;
@@ -87,6 +88,21 @@ impl<'a> SearchIndex<'a> {
         }
     }
 
+    /// Equality columns may occur in any order in the prefix. A hash group
+    /// must have every member bound before the ordered suffix can be sought.
+    pub(super) fn leads_with(&self, equality: &[String], wanted: &[String]) -> bool {
+        self.columns.len() >= wanted.len()
+            && self.layout.can_seek(equality)
+            && same_key_set(self.keys().take(wanted.len()), wanted)
+    }
+
+    pub(super) fn leads_foreign_key(&self, fk: &ForeignKey) -> bool {
+        self.schema.eq_ignore_ascii_case(&fk.schema)
+            && self.table.eq_ignore_ascii_case(&fk.table)
+            && !fk.columns.is_empty()
+            && self.leads_with(&fk.columns, &fk.columns)
+    }
+
     pub fn same_keys(&self, other: &Self) -> bool {
         self.columns.len() == other.columns.len() && self.matches_prefix(other)
     }
@@ -124,7 +140,7 @@ impl<'a> SearchIndex<'a> {
         (self.schema, self.table, self.name)
     }
 
-    pub(crate) fn keys(&self) -> impl Iterator<Item = &str> {
+    pub(crate) fn keys(&self) -> impl Iterator<Item = &str> + Clone {
         self.columns.iter().map(|column| culprit_model::dialect::strip_direction(column))
     }
 
@@ -165,6 +181,12 @@ impl<'a> SearchIndex<'a> {
                     .any(|held| held.eq_ignore_ascii_case(column))
             })
     }
+}
+
+/// Compare borrowed key names without allocating sorted copies of both sets.
+pub(super) fn same_key_set<'a>(left: impl Iterator<Item = &'a str> + Clone, right: &[String]) -> bool {
+    left.clone().all(|l| right.iter().any(|r| r.eq_ignore_ascii_case(l)))
+        && right.iter().all(|r| left.clone().any(|l| l.eq_ignore_ascii_case(r)))
 }
 
 /// Scope and age of the index counters, supplied by the admitted owner.
@@ -210,7 +232,7 @@ pub struct CatalogReview<'a> {
     pub(crate) taken_at: &'a str,
     pub(crate) profile: &'a Profile,
     foreign_keys: &'a [ForeignKey],
-    covered: Vec<(usize, usize)>,
+    covered: OnceLock<Vec<(usize, usize)>>,
 }
 
 impl<'a> CatalogReview<'a> {
@@ -221,21 +243,24 @@ impl<'a> CatalogReview<'a> {
         taken_at: &'a str,
         profile: &'a Profile,
     ) -> Self {
-        let covered = redundant(&rows, usage, taken_at, profile.supports_vacuum_and_not_valid_constraints());
-        Self { rows, usage, taken_at, profile, foreign_keys, covered }
+        Self { rows, usage, taken_at, profile, foreign_keys, covered: OnceLock::new() }
     }
 
+    /// The four catalog diagnoses share one comparison for this observation.
+    /// Checking the scan identity and coverage comes before that quadratic pass.
     pub fn covered(&self) -> &[(usize, usize)] {
-        &self.covered
+        self.covered.get_or_init(|| {
+            redundant(&self.rows, self.usage, self.taken_at, self.profile.supports_vacuum_and_not_valid_constraints())
+        })
     }
 
     pub fn overlapping(&self) -> Vec<(usize, usize)> {
-        overlapping(&self.rows, self.usage, self.taken_at, &self.covered)
+        overlapping(&self.rows, self.usage, self.taken_at, self.covered())
     }
 
     pub(crate) fn unused(&self) -> Vec<usize> {
         let required = self.profile.foreign_key_requires_backing_index();
-        unused(&self.rows, self.usage, self.taken_at, &self.covered, |position| {
+        unused(&self.rows, self.usage, self.taken_at, self.covered(), |position| {
             required && self.backing_foreign_key(position).is_some()
         })
     }
@@ -245,13 +270,7 @@ impl<'a> CatalogReview<'a> {
             return None;
         }
         let index = &self.rows[position];
-        let keys = index.keys().collect::<Vec<_>>();
-        self.foreign_keys.iter().find(|fk| {
-            fk.schema.eq_ignore_ascii_case(index.schema)
-                && fk.table.eq_ignore_ascii_case(index.table)
-                && !fk.columns.is_empty()
-                && super::foreign_keys::leads_with_keys(&keys, index.layout.can_seek(&fk.columns), &fk.columns)
-        })
+        self.foreign_keys.iter().find(|fk| index.leads_foreign_key(fk))
     }
 }
 

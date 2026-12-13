@@ -47,7 +47,7 @@ pub(crate) use unindexed_fk::bind_foreign_keys;
 pub(crate) use unindexed_fk::unindexed_fk;
 pub(crate) use unindexed_fk::{
     FK_OWN_FINDING_ROWS, UnindexedFkCheck, fk_is_indexed, parent_never_deletes_in, through_foreign_key_in,
-    unindexed_fk_finding_id, unindexed_foreign_keys_in,
+    unindexed_fk_finding_id,
 };
 pub(crate) use unused_index::bind_unused;
 #[cfg(test)]
