@@ -152,6 +152,9 @@ def write_harness():
     serde_version = json.dumps(shared["serde"]["version"])
     json_version = json.dumps(shared["serde_json"]["version"])
     directory.mkdir(parents=True, exist_ok=True)
+    # Start offline resolution with the exact dependency versions already admitted by the workspace.
+    # Cargo prunes unrelated packages when it resolves the smaller, independent consumer.
+    shutil.copyfile(ROOT / "Cargo.lock", directory / "Cargo.lock")
     path.write_text(f"""[workspace]
 
 [package]
