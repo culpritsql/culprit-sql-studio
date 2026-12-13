@@ -2,15 +2,15 @@
 pub mod cache;
 mod evidence;
 pub mod layout;
+mod statement;
 pub mod statistics;
 pub use evidence::{DefinitionRead, OriginalStatementEvidence, PlanInputOrigin};
+pub use statement::{native_statement_from_prefix, statement_from_prefix};
 
 #[cfg(feature = "plan-codecs")]
 mod codec;
 #[cfg(feature = "plan-codecs")]
 mod input;
-#[cfg(feature = "plan-codecs")]
-mod statement;
 
 #[cfg(feature = "plan-codecs")]
 pub use codec::{
@@ -20,5 +20,3 @@ pub use codec::{
 };
 #[cfg(feature = "plan-codecs")]
 pub use input::{CachedInputContext, original_statement_evidence, parse_cached_statement};
-#[cfg(feature = "plan-codecs")]
-pub use statement::{native_statement_from_prefix, statement_from_prefix};

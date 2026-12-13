@@ -3,6 +3,7 @@
 use crate::evidence::EvidenceCapture;
 use crate::evidence::NativeProjection;
 use crate::retained_synthesis::checks_synthesis::explanations::Explanation;
+use crate::telemetry::publication::SelectedContext;
 use crate::{
     Finding, LocalCaptureAnalysisKind, LocalSnapshotReport, SnapshotDraft as Snapshot, WindowTelemetry, telemetry::*,
 };
@@ -78,7 +79,7 @@ pub(crate) enum ReadProjection {
     Selected {
         source: &'static str,
         kind: LocalCaptureAnalysisKind,
-        publish: fn(&CollectionDescription) -> Result<serde_json::Value>,
+        publish: fn(&CollectionDescription) -> Result<SelectedContext<'_>>,
         project: fn(&CapturedOperationalRead) -> Result<LocalSnapshotReport>,
     },
     Catalog {
@@ -182,7 +183,7 @@ pub(crate) fn check_declared_row(source: &CollectionDescription, record: &Teleme
     Ok(())
 }
 
-pub(crate) fn selected_publication(source: &CollectionDescription) -> Result<Option<serde_json::Value>> {
+pub(crate) fn selected_publication(source: &CollectionDescription) -> Result<Option<SelectedContext<'_>>> {
     let Some(read) = DeclaredCapture::from_description(source)? else { return Ok(None) };
     let ReadProjection::Selected { publish, .. } = read.registration.meaning else { return Ok(None) };
     publish(source).map(Some)

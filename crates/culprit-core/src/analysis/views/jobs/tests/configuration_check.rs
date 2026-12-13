@@ -105,8 +105,8 @@ fn partial_statistics_and_read_coverage_retain_the_recorded_check_but_invalid_na
     snapshot.metadata.views.iter_mut().find(|view| view.kind == TimescaleJobViewKind::Statistics).unwrap().state =
         TimescaleJobViewState::PermissionDenied;
     let report = explain_native(&snapshot, false).unwrap();
-    assert!(report.limitations.contains(&t!("view.jobs.limit.statistics")));
-    assert!(report.limitations.contains(&t!("view.jobs.limit.read")));
+    assert!(report.limitations.iter().any(|line| line == &t!("view.jobs.limit.statistics")));
+    assert!(report.limitations.iter().any(|line| line == &t!("view.jobs.limit.read")));
     assert!(
         report.entries.iter().any(|entry| entry
             .row
@@ -134,4 +134,40 @@ fn partial_statistics_and_read_coverage_retain_the_recorded_check_but_invalid_na
         }
         assert!(explain_native(&invalid, false).is_err(), "{change}");
     }
+}
+
+#[test]
+fn the_retained_scheduler_section_keeps_replayable_sentences_while_immediate_reports_serialize_strings() {
+    use culprit_model::i18n::{LanguageContext, Message};
+    use culprit_model::message;
+
+    let report = explain_native(&with_state(Some(check())), true).unwrap();
+    let wire = serde_json::to_value(&report).unwrap();
+    assert_eq!(wire["title"], report.title.as_str());
+    assert_eq!(wire["summary"], report.summary.as_str());
+    assert!(wire["limitations"].as_array().unwrap().iter().all(serde_json::Value::is_string));
+    let roster = culprit_portable_roster::builtin_roster();
+    let owner = roster.require(&report.context.target.engine()).unwrap();
+    let section = crate::analysis::views::jobs::retained_section(owner, &report).unwrap();
+    assert_eq!(section.header.title.source(), Some(&message!("view.jobs.title")));
+    assert!(!section.header.limitations.is_empty());
+    assert!(section.header.limitations.iter().all(|line| line.source().is_some()));
+    let row = section
+        .rows
+        .iter()
+        .find(|row| row.entry.title.source() == Some(&message!("view.jobs.state.title", job = "1000")))
+        .unwrap();
+    let mut recorded: culprit_model::SectionEntry =
+        serde_json::from_slice(&serde_json::to_vec(&row.entry).unwrap()).unwrap();
+    let expected = Message::paragraph(vec![
+        message!("view.jobs.state.unknown"),
+        message!("view.jobs.configuration_check.recorded"),
+        message!("view.jobs.state.no_statistics"),
+    ]);
+    assert_eq!(recorded.explanation.source(), Some(&expected));
+    let language = LanguageContext::new("de");
+    recorded.explanation.clear_rendered();
+    language.run(|| recorded.explanation.render());
+    assert_eq!(recorded.explanation.text(), expected.render_in(&language));
+    assert_eq!(report.title.as_str(), t!("view.jobs.title"));
 }

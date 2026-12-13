@@ -81,9 +81,9 @@ pub fn retained_section(owner: Engine, report: &JobsReport) -> Result<JobsSectio
 
 fn public_content(report: &JobsReport) -> JobsContent<JobEntryRow> {
     JobsContent {
-        title: LocalizedText::raw(report.title.clone()),
+        title: LocalizedText::new(report.title.message()),
         observed_rows: report.observed_rows,
-        limitations: report.limitations.iter().map(LocalizedText::raw).collect(),
+        limitations: report.limitations.iter().map(|line| LocalizedText::new(line.message())).collect(),
         rows: report.entries.iter().map(|entry| entry.row.clone()).collect(),
     }
 }

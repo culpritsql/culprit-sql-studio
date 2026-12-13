@@ -29,7 +29,7 @@ fn agent_brief_preserves_exact_native_tokens_scope_limits_and_safe_verification_
     assert!(text.contains(&report.context.observed_from));
     assert!(text.contains(&report.context.observed_until));
     for limitation in &report.limitations {
-        assert!(text.contains(limitation));
+        assert!(text.contains(limitation.as_str()));
     }
     assert_guidance_is_included(&text, &report.entries[0].row.entry);
     assert!(!text.contains("sp_start_job"));

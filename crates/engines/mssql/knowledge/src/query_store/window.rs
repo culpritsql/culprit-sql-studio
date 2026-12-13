@@ -15,7 +15,7 @@ use culprit_protocol::{CollectionStop, NativeReadContext, SourcePartition, wait_
 use std::collections::BTreeMap;
 
 mod filter;
-pub use filter::IntervalFilter;
+pub use crate::query_store::sql::IntervalFilter;
 const MAX_INTERVAL_XML_BYTES: usize = MAX_INTERVALS * 256;
 
 #[derive(Clone, Debug, PartialEq, Eq)]

@@ -9,7 +9,6 @@ use culprit_model::plan::digest;
 use culprit_model::time::canonical_time;
 use culprit_model::{Error, ErrorCode, Result, t};
 
-const MIN_NATIVE_MAJOR: u32 = 14;
 const MAX_CONFIGURED_PATH_BYTES: i64 = 8_000;
 const MAX_SAFE_FILE_SIZE_MB: i64 = 10;
 const MAX_SAFE_ROLLOVER_FILES: i64 = 10;
@@ -39,10 +38,6 @@ WHERE c.name=N'system_health' AND target.name=N'event_file' AND target.package=N
  AND EXISTS(SELECT 1 FROM sys.server_event_session_events e
   WHERE e.event_session_id=c.event_session_id AND e.name=N'xml_deadlock_report' AND e.package=N'sqlserver')
 OPTION(MAXDOP 1,LOOP JOIN)"#;
-
-pub fn supported(instance: &instance::Context) -> bool {
-    instance.major >= MIN_NATIVE_MAJOR
-}
 
 pub struct ConfiguredTarget {
     at: String,

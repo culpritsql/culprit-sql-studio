@@ -6,6 +6,7 @@ use culprit_model::{
     plan::{Claim, CodecRegistration, DeadlockRegistration, EventRegistration, PlanContributions, Probe},
 };
 
+mod batch_slice;
 mod catalog_identity;
 mod conversion;
 mod event_types;
@@ -39,6 +40,7 @@ mod xel;
 #[cfg(feature = "plan-codecs")]
 mod xml_failure;
 
+pub use batch_slice::{BatchSlice, BatchSliceError};
 pub use catalog_identity::{MssqlCatalogIndexColumn, MssqlObjectIdentity};
 
 /// Portable operator tree with its SQL Server statement facts.

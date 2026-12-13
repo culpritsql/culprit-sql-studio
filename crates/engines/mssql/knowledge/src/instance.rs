@@ -7,6 +7,7 @@ use culprit_model::time::canonical_time;
 use culprit_model::{Error, ErrorCode, NativeIdentity, Result, SharedResourceIdentity, SharedResourceKind};
 
 const MIN_SUPPORTED_MAJOR: u32 = 11;
+const MIN_SYSTEM_HEALTH_MAJOR: u32 = 14;
 pub use crate::platform::INSTANCE_RESOURCE_EDITIONS as SUPPORTED_EDITIONS;
 
 pub fn supports_profile(edition: i64, major: u32) -> bool {
@@ -73,6 +74,10 @@ impl Observation {
     }
 }
 impl Context {
+    pub fn supports_system_health(&self) -> bool {
+        self.major >= MIN_SYSTEM_HEALTH_MAJOR
+    }
+
     pub fn engine_edition(&self) -> i64 {
         self.edition
     }
