@@ -3,8 +3,6 @@ use culprit_model::i18n::ReportText;
 use culprit_model::{i18n::Message, message};
 use std::collections::BTreeMap;
 
-use culprit_model::t;
-
 use crate::timescale::jobs::evidence::{
     TimescaleContinuousAggregate, TimescaleJobProcedure, TimescaleJobProcedureOrigin, TimescaleJobRun,
     TimescaleJobState, TimescaleReportedJobProcedure,
@@ -71,7 +69,7 @@ impl<'a> TimescalePolicyCatalog<'a> {
                 aggregate.attach_pending(&mut out);
             }
             policy(&definition.state.procedure)
-                .map(|advice| t!("incident.timescale.policy.current_advice", advice = advice))
+                .map(|advice| message!("incident.timescale.policy.current_advice", advice = advice))
         } else {
             None
         };

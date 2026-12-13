@@ -1,7 +1,6 @@
 //! Presentation uses the persisted answer; it never rebinds a query or infers a failed execution's cause.
 use super::{QueryCompilationAnswer, QueryCompilationGap, QueryCompilationSelection};
 use culprit_model::coverage::SourceState;
-use culprit_model::t;
 use culprit_model::{
     i18n::{Message, MessageValue},
     message,

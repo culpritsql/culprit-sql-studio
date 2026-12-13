@@ -339,7 +339,7 @@ mod tests {
         };
         let report = explain(&[&obs], Some(&outcome), grammar).unwrap();
         assert_eq!(report.entries[0].activity, TaskAllocationActivity::Mixed);
-        assert!(report.limitations.contains(&t!("view.task_space.limit.incomplete_counters")));
+        assert!(report.limitations.iter().any(|text| text == &t!("view.task_space.limit.incomplete_counters")));
 
         let mut zero = row();
         zero.user_allocated_pages = Some("0".into());
@@ -347,6 +347,6 @@ mod tests {
         zero.internal_deallocated_pages = Some("0".into());
         let zero_report = explain(&[&zero], None, grammar).unwrap();
         assert_eq!(zero_report.entries[0].activity, TaskAllocationActivity::NoRecordedActivity);
-        assert!(zero_report.limitations.contains(&t!("view.task_space.limit.source_unknown")));
+        assert!(zero_report.limitations.iter().any(|text| text == &t!("view.task_space.limit.source_unknown")));
     }
 }

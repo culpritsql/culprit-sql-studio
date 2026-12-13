@@ -62,7 +62,7 @@ pub fn render_participants<Request: RequestObservation>(
     let resources = admission_resources(context, &cases, source, &is_index_rebuild);
     let mut limitations = limitations(context, observations, source);
     if resources.iter().any(|resource| resource.demand.is_some()) {
-        limitations.push(t!("view.request_memory.demand.limit"));
+        limitations.push(message!("view.request_memory.demand.limit").into());
     }
     RequestMemoryPresentation {
         source_state: source.map(|source| source.state),
@@ -247,12 +247,12 @@ fn render<Request: RequestObservation>(
     let admission = participant.resource().and_then(|identity| {
         resources.binary_search_by(|group| group.admission.resource.cmp(identity)).ok().map(|index| &resources[index])
     });
-    let mut words = participant_words(&participant, admission.and_then(|resource| resource.demand.as_ref()));
-    append_maintenance_context(
+    let words = participant_words(&participant, admission.and_then(|resource| resource.demand.as_ref()));
+    let mut words = with_maintenance_context(
         &participant,
         admission.map(|resource| &resource.rebuild_reservations),
         is_index_rebuild,
-        &mut words,
+        words,
     );
     let mut details = vec![words.explanation, request_context(&participant)];
     if let Some(group) = explain_workload_group_tempdb(&participant) {
@@ -494,20 +494,20 @@ impl MaintenanceRole {
     }
 }
 
-fn append_maintenance_context<Request: RequestObservation>(
+fn with_maintenance_context<Request: RequestObservation>(
     participant: &Participant<'_, Request>,
     reservations: Option<&RebuildReservations>,
     is_index_rebuild: &impl Fn(&Request) -> bool,
-    words: &mut ParticipantWords,
-) {
+    mut words: ParticipantWords,
+) -> ParticipantWords {
     if participant.mechanism().is_some() {
-        return;
+        return words;
     }
     let role = MaintenanceRole::of(participant, is_index_rebuild);
     let other_reservation = participant.admission_relation().is_some()
         && reservations.is_some_and(|reservations| reservations.has_other_request(participant));
     if role.is_none() && !other_reservation {
-        return;
+        return words;
     }
     if let Some(role) = role {
         words.explanation = Message::append_paragraph(words.explanation, role.explanation());
@@ -519,6 +519,7 @@ fn append_maintenance_context<Request: RequestObservation>(
     words.investigation =
         Message::append_paragraph(words.investigation, message!("view.request_memory.maintenance.investigate"));
     words.verify = Message::append_paragraph(words.verify, message!("view.request_memory.maintenance.verify"));
+    words
 }
 
 fn explain_workload_group_tempdb<Request>(participant: &Participant<'_, Request>) -> Option<Message> {
@@ -639,7 +640,7 @@ mod tests {
         assert_eq!(presentation.entries.len(), 2);
         assert_eq!(presentation.entries[0].observation_identity.id, "2");
         assert!(presentation.entries[0].explanation.contains(&t!("view.request_memory.queue.next")));
-        assert!(presentation.limitations.contains(&t!("view.request_memory.limit.unowned")));
+        assert!(presentation.limitations.iter().any(|text| text == &t!("view.request_memory.limit.unowned")));
     }
 
     #[test]

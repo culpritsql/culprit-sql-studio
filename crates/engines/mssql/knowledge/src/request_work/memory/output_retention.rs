@@ -1,6 +1,5 @@
 //! Pure wording and limitation rules for client-output-wait memory-grant retention.
 use culprit_model::i18n::ReportText;
-use culprit_model::t;
 use culprit_model::{i18n::MessageValue, message};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -67,6 +66,7 @@ pub fn render(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use culprit_model::t;
 
     #[test]
     fn includes_absence_and_missing_duration_limitations_when_not_observed() {
