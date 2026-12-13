@@ -26,6 +26,15 @@ async fn scenario_with_peer_count(
     sequence: u64,
     peer_count: usize,
 ) -> (EvidenceCapture, EvidenceCapture, DiagnosticEpisode, OutputGrantRetentionAnswer) {
+    scenario_with_grants(case, sequence, peer_count, |_| {}).await
+}
+
+async fn scenario_with_grants(
+    case: Case,
+    sequence: u64,
+    peer_count: usize,
+    prepare: impl FnOnce(&mut [TelemetryRecord]),
+) -> (EvidenceCapture, EvidenceCapture, DiagnosticEpisode, OutputGrantRetentionAnswer) {
     let input = output_grant_original();
     let basis = retained(input.source, vec![input.original.record], sequence).await;
     let original = basis.verified_original().unwrap();
@@ -93,6 +102,7 @@ async fn scenario_with_peer_count(
         snapshot.sources[0] =
             StateSourceCoverage::observed(snapshot.sources[0].source.clone(), rows.len() as u32, true);
     }
+    prepare(&mut rows);
     let result = retained(source, rows, sequence + 1).await;
     let captured = result.verified_original().unwrap();
     let references =
@@ -163,6 +173,56 @@ async fn canonical_output_wait_plus_same_request_positive_reservation_reuses_the
         assert!(output.findings.is_empty(), "a point observation cannot become a network-health finding");
     }
 }
+#[tokio::test]
+async fn an_output_wait_peer_needs_a_measured_reservation_and_its_own_statement_proof() {
+    use culprit_mssql_portable::reports::admission::GrantStatementRelationship::{
+        ObservedCurrentStatement, Unresolved,
+    };
+
+    for (index, (relationship, granted, expected)) in [
+        (ObservedCurrentStatement, Some("1024"), true),
+        (Unresolved, Some("1024"), false),
+        (ObservedCurrentStatement, Some("0"), false),
+        (ObservedCurrentStatement, None, false),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let sequence = 927_000 + 10 * index as u64;
+        let (basis, result, episode, answer) = scenario_with_grants(Case::Peer, sequence, 1, |rows| {
+            let TelemetryRecord::Operational(row) = &mut rows[1] else { panic!("grant peer") };
+            let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::ExecutionGrant(grant),
+            )) = &mut row.body
+            else {
+                panic!("execution grant")
+            };
+            assert!(grant.request.as_ref().unwrap().statement.is_available());
+            grant.statement_relationship = relationship;
+            grant.granted_kibibytes = granted.map(str::to_owned);
+            if granted.is_none() {
+                grant.native_null_columns.push("granted_memory_kb".into());
+            }
+            assert!(row.is_valid());
+        })
+        .await;
+        let receipt = result.verified_original().unwrap().reference(1).unwrap();
+        assert_eq!(answer.peers.as_slice(), std::slice::from_ref(&receipt));
+        let revisions = history(episode, sequence + 2).await;
+        let output = project(&[&revisions, &basis, &result], vec![]).unwrap();
+        output.validate().unwrap();
+        let [incident] = output.incidents.as_slice() else { panic!("output wait incident") };
+        assert!(incident.mechanism.is_some());
+        assert_eq!(incident.affected_queries.len(), 1);
+        assert!(incident.culprit_queries.is_empty());
+        assert_eq!(incident.candidate_queries.len(), usize::from(expected), "{relationship:?} {granted:?}");
+        if expected {
+            assert_eq!(incident.candidate_queries[0].evidence, vec![receipt]);
+            assert!(incident.candidate_queries[0].causal_role.is_none());
+        }
+    }
+}
+
 #[tokio::test]
 async fn changed_wait_zero_null_or_missing_reservation_retains_the_original_symptom_without_healthy_or_culprit_inference()
  {
