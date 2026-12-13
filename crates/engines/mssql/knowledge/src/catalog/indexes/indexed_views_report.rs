@@ -20,7 +20,7 @@ pub fn unavailable(reason: &Message) -> IndexedViewsReport {
     let source = SourceOutcome {
         source: SourceId::parse(crate::read_sources::catalog::INDEXES.id).expect("a valid source identifier"),
         state: SourceState::Unavailable,
-        reason: Some(LocalizedText::raw(reason.render())),
+        reason: Some(LocalizedText::new(reason.clone())),
     };
     // An explicit withdrawn carrier has no retained native population or replacement current scope.
     report(source, Some(false), Vec::new(), 0)
@@ -82,7 +82,7 @@ fn report(
         observed_index_rows: 0,
         observed_view_indexes: observed,
         entries_limited: entries.len() < observed as usize,
-        title: t!("view.indexed_views.title"),
+        title: culprit_model::message!("view.indexed_views.title").into(),
         summary,
         qualification: t!("view.indexed_views.qualification"),
         entries,
@@ -157,6 +157,14 @@ pub fn invalid() -> Error {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unavailable_index_history_keeps_the_qualified_reason_for_a_language_change() {
+        let reason = source_error_message(ErrorCode::PermissionDenied);
+        let retained = unavailable(&reason).source.reason.unwrap();
+        assert_eq!(retained.text(), reason.render());
+        assert_eq!(retained.source(), Some(&reason));
+    }
 
     #[test]
     fn snapshot_limitations_and_source_error_reasons_follow_owner_rules() {

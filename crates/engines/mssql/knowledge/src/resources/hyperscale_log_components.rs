@@ -296,13 +296,13 @@ pub fn explain(read: &ComponentRead<'_>) -> Result<HyperscaleLogComponentReport>
         native_source: source.clone(),
         source_state: if partial { SourceState::Partial } else { source.state },
         source_reason: (source.state == SourceState::Unavailable)
-            .then(|| t!("view.hyperscale_log_components.unavailable")),
+            .then(|| culprit_model::message!("view.hyperscale_log_components.unavailable").into()),
         read_complete: read.read_complete,
         native_rows: source.records,
         observed_rows: read.points.len() as u32,
         presented_rows: entries.len() as u32,
         entries_limited: limited,
-        title: t!("view.hyperscale_log_components.title"),
+        title: culprit_model::message!("view.hyperscale_log_components.title").into(),
         summary: if !readable {
             t!("view.hyperscale_log_components.summary.unavailable")
         } else if partial {

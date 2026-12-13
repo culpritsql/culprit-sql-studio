@@ -116,6 +116,12 @@ fn each_native_history_status_has_its_own_explanation_without_current_failure_or
         let original = serde_json::to_value(&read).unwrap();
         let report = explain_agent(read.clone(), true).unwrap();
         assert_eq!(report.entries[0].row.entry.explanation.text(), expected);
+        let entry = &report.entries[0].row.entry;
+        assert_eq!(entry.explanation.source().unwrap().render(), expected);
+        assert_eq!(entry.title.source(), Some(&culprit_model::message!("view.mssql_agent_jobs.history.title")));
+        assert!(report.title.source().is_some());
+        assert!(report.summary.source().is_some());
+        assert!(report.limitations.iter().all(|line| line.source().is_some()));
         assert_eq!(report.context, read.context);
         let typed = &report.executions.entries[0];
         assert_eq!(typed.status, expected_status);
@@ -127,8 +133,8 @@ fn each_native_history_status_has_its_own_explanation_without_current_failure_or
         assert_eq!(report.entries[0].row.observation_key, read.observations[0].key);
         assert!(report.entries[0].row.metrics.iter().any(|metric| metric.text.as_deref() == Some("250101")));
         assert!(report.entries[0].row.metrics.iter().any(|metric| metric.text.as_deref() == Some("0")));
-        assert!(report.limitations.contains(&t!("view.mssql_agent_jobs.limit.local_clock")));
-        assert!(report.limitations.contains(&t!("view.mssql_agent_jobs.limit.definition")));
+        assert!(report.limitations.iter().any(|line| line == &t!("view.mssql_agent_jobs.limit.local_clock")));
+        assert!(report.limitations.iter().any(|line| line == &t!("view.mssql_agent_jobs.limit.definition")));
         assert_eq!(serde_json::to_value(read).unwrap(), original);
     }
 }
@@ -144,7 +150,7 @@ fn native_denial_bounded_history_and_missing_archive_bodies_keep_independent_qua
     assert!(report.entries.is_empty());
     assert_eq!(report.sources[2].state, SourceState::Partial);
     assert_eq!(report.sources[3].state, SourceState::Unavailable);
-    assert!(report.limitations.contains(&t!("view.jobs.limit.read")));
+    assert!(report.limitations.iter().any(|line| line == &t!("view.jobs.limit.read")));
 }
 #[test]
 fn bounded_presentation_validates_the_unpresented_tail_and_never_changes_original_counts() {

@@ -62,8 +62,8 @@ fn data() -> Report {
     );
     data.put_native_fixture(culprit_core::NativeDetail::CompilerAdmission(Box::new(CompilerAdmissionReport {
         source_state: Some(SourceState::Partial),
-        source_reason: Some("Synthetic partial native gateway read.".into()),
-        title: t!("view.compiler_admission.title"),
+        source_reason: Some(culprit_model::i18n::ReportText::display_only("Synthetic partial native gateway read.")),
+        title: culprit_model::message!("view.compiler_admission.title").into(),
         summary: t!("view.compiler_admission.summary.waiter"),
         limitations: vec![culprit_model::message!("view.compiler_admission.limit.ownership").into()],
         waiters: (0..COMPILER_ADMISSION_ENTRIES + 3)

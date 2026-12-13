@@ -79,7 +79,7 @@ pub fn explain_populations(
         return Err(locate_error!(invalid()));
     }
     let mut report = super::unavailable();
-    report.title = t!("view.numa_nodes.title");
+    report.title = culprit_model::message!("view.numa_nodes.title").into();
     report.summary = t!("view.numa_nodes.summary");
     report.limitations = limits();
     report.read_complete = Some(complete);
@@ -100,7 +100,7 @@ pub fn explain_populations(
         scope: MeasurementScope::Server,
         context: Some(ObservationReadContext::Native { context: Box::new(context) }),
         read_complete: complete,
-        title: report.title.clone(),
+        title: report.title.as_str().to_owned(),
         summary: report.summary.clone(),
         limitations: report.limitations.clone(),
         populations,
@@ -157,14 +157,14 @@ fn limits() -> Vec<String> {
 
 pub fn unavailable(reason: &Message) -> InstanceResourceReport {
     let mut report = super::unavailable();
-    report.title = t!("view.numa_nodes.title");
+    report.title = culprit_model::message!("view.numa_nodes.title").into();
     report.summary = reason.render();
     report.limitations = limits();
     report.numa_nodes = Some(Box::new(NumaNodeReport {
         scope: MeasurementScope::Server,
         context: None,
         read_complete: false,
-        title: report.title.clone(),
+        title: report.title.as_str().to_owned(),
         summary: report.summary.clone(),
         limitations: report.limitations.clone(),
         populations: vec![],

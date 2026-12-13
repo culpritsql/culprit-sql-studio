@@ -12,8 +12,8 @@ use ts_rs::TS;
 #[engine_owners(api = culprit_model)]
 pub struct CompilerAdmissionReport {
     pub source_state: Option<SourceState>,
-    pub source_reason: Option<String>,
-    pub title: String,
+    pub source_reason: Option<ReportText>,
+    pub title: ReportText,
     pub summary: String,
     pub limitations: Vec<ReportText>,
     pub waiters: Vec<CompilerWaiterExplanation>,

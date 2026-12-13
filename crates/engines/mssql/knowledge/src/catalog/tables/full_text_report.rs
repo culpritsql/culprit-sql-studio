@@ -74,12 +74,13 @@ pub fn report(
         limitations.push(t!("view.table_full_text.limit.read"));
     }
     TableFullTextReport {
-        title: t!("view.table_full_text.title"),
+        title: culprit_model::message!("view.table_full_text.title").into(),
         summary: t!("view.table_full_text.summary", count = format::digits(entries.len().to_string())),
         source_state: source.map(|source| source.state),
         source_reason: source.and_then(|source| {
-            source.reason_text().map(str::to_owned).or_else(|| {
-                (source.state == SourceState::Unavailable).then(|| t!("view.table_full_text.source.unavailable"))
+            source.report_reason().or_else(|| {
+                (source.state == SourceState::Unavailable)
+                    .then(|| culprit_model::message!("view.table_full_text.source.unavailable").into())
             })
         }),
         observed_from: original.as_ref().map(|original| original.context.observed_from.clone()),

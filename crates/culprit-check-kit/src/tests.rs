@@ -295,6 +295,33 @@ fn external_check_preserves_decision_verdict_and_wording_order() {
 }
 
 #[test]
+fn job_source_outcomes_retain_the_reason_for_each_coverage_gap() {
+    use crate::sections::job_source_outcome;
+    use culprit_model::{ErrorCode, StateSourceCoverage, error_detail::CollectionStop, message};
+
+    let stopped = CollectionStop::TimedOut;
+    for (coverage, expected) in [
+        (StateSourceCoverage::collected(SOURCE.name.into(), 2), message!("view.jobs.limit.read")),
+        (StateSourceCoverage::observed(SOURCE.name.into(), 1, false), message!("view.jobs.source.partial")),
+        (
+            StateSourceCoverage::unavailable(SOURCE.name.into(), ErrorCode::PermissionDenied, None),
+            message!("view.jobs.source.unavailable"),
+        ),
+        (
+            StateSourceCoverage::unavailable(SOURCE.name.into(), ErrorCode::Timeout, Some(stopped)),
+            message!("model.limits.timeout"),
+        ),
+    ] {
+        let outcome = job_source_outcome(&coverage, 1, true).unwrap();
+        let reason = outcome.reason.unwrap();
+        assert_eq!(reason.source(), Some(&expected));
+        assert_eq!(reason.text(), expected.render());
+    }
+    let complete = StateSourceCoverage::collected(SOURCE.name.into(), 1);
+    assert!(job_source_outcome(&complete, 1, true).unwrap().reason.is_none());
+}
+
+#[test]
 fn generic_sections_preserve_coverage_states_and_allowlisted_columns() {
     let source = SourceId::parse(SOURCE.name).unwrap();
     let sources = [source];

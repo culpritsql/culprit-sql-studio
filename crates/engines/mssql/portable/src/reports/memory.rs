@@ -42,7 +42,7 @@ pub struct MemoryClerkReport<ObservationContext> {
     /// Original native coverage is independent from missing retained bodies and presentation limits.
     pub native_source: Option<StateSourceCoverage>,
     pub source_state: Option<SourceState>,
-    pub source_reason: Option<String>,
+    pub source_reason: Option<culprit_model::i18n::ReportText>,
     /// None when a snapshot retained no original body-completion declaration.
     pub read_complete: Option<bool>,
     /// Native group rows, never the sum of clerk_count or allocation dimensions.
@@ -50,7 +50,7 @@ pub struct MemoryClerkReport<ObservationContext> {
     pub observed_rows: u32,
     pub presented_rows: u32,
     pub entries_limited: bool,
-    pub title: String,
+    pub title: culprit_model::i18n::ReportText,
     pub summary: String,
     pub limitations: Vec<String>,
     pub entries: Vec<MemoryClerkEntry>,
@@ -95,7 +95,7 @@ pub struct TempdbMetadataMemoryReport<ObservationContext> {
     /// Source rows include the independent native feature point; they are not consumer totals.
     pub native_rows: u32,
     pub observed_rows: u32,
-    pub title: String,
+    pub title: culprit_model::i18n::ReportText,
     pub summary: String,
     pub limitations: Vec<String>,
     pub entries: Vec<TempdbMetadataMemoryEntry>,

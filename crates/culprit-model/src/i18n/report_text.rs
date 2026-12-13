@@ -17,6 +17,24 @@ impl ReportText {
         Self(LocalizedText::raw(text))
     }
 
+    /// Forward the producer's recipe to a retained section without reinterpreting displayed text.
+    pub fn localized(&self) -> &LocalizedText {
+        &self.0
+    }
+
+    /// Compare a display-only wire value with a separately recorded message. Never
+    /// replace an existing producer's recipe or infer one from the displayed words.
+    pub fn matching_localized<'a>(&'a self, stored: Option<&'a LocalizedText>) -> &'a LocalizedText {
+        if self.source().is_none()
+            && let Some(recorded) = stored
+            && recorded.text() == self.as_str()
+            && recorded.source().is_some_and(|recipe| recipe.matches_rendering(recorded.text()))
+        {
+            return recorded;
+        }
+        self.localized()
+    }
+
     pub fn as_str(&self) -> &str {
         self.0.text()
     }
@@ -48,6 +66,15 @@ impl From<&ReportText> for super::Arg {
 impl From<ReportText> for super::Arg {
     fn from(value: ReportText) -> Self {
         value.as_str().into()
+    }
+}
+
+impl From<&LocalizedText> for ReportText {
+    fn from(value: &LocalizedText) -> Self {
+        match value.source() {
+            Some(recipe) if recipe.matches_rendering(value.text()) => Self(value.clone()),
+            _ => Self::display_only(value.text()),
+        }
     }
 }
 
@@ -107,6 +134,22 @@ impl<'de> Deserialize<'de> for ReportText {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn report_projection_preserves_only_authenticated_recorded_words() {
+        let recipe = crate::message!("view.jobs.source.partial");
+        let recorded = LocalizedText::new(recipe.clone());
+        let shown = ReportText::from(&recorded);
+        assert_eq!(shown.localized().source(), Some(&recipe));
+        let raw = LocalizedText::raw(recorded.text());
+        let mut stale = serde_json::to_value(&recorded).unwrap();
+        stale["text"] = "stale-source-reason".into();
+        for untrusted in [raw, serde_json::from_value(stale).unwrap()] {
+            let shown = ReportText::from(&untrusted);
+            assert_eq!(shown.as_str(), untrusted.text());
+            assert!(shown.localized().source().is_none());
+        }
+    }
 
     #[test]
     fn only_a_producer_has_the_recipe_behind_a_display_string() {

@@ -80,6 +80,10 @@ fn missing_body_retains_native_counts_and_original_coverage_instead_of_a_healthy
     assert_eq!(report.native_rows, 1);
     assert_eq!(report.native_source.state, SourceState::Collected);
     assert_eq!(report.sources[0].state, SourceState::Partial);
+    assert_eq!(
+        report.sources[0].reason.as_ref().unwrap().source(),
+        Some(&culprit_model::message!("view.session_census.limit.read"))
+    );
     assert_eq!(report.observed_sessions, 0);
     assert!(!report.read_complete);
     read.read_complete = true;

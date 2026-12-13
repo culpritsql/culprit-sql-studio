@@ -138,13 +138,13 @@ pub fn explain(snapshot: &ConnectionOutcomeSnapshot, read_complete: bool) -> Res
                 source: source.source_id()?,
                 state: if gap { SourceState::Partial } else { source.state },
                 reason: (if gap {
-                    Some(t!("view.connection_outcomes.limit.read"))
+                    Some(culprit_model::message!("view.connection_outcomes.limit.read"))
                 } else if source.error_code.is_some() {
-                    Some(t!("view.connection_outcomes.limit.source"))
+                    Some(culprit_model::message!("view.connection_outcomes.limit.source"))
                 } else {
                     None
                 })
-                .map(culprit_model::LocalizedText::raw),
+                .map(culprit_model::LocalizedText::new),
             })
         })
         .collect::<Result<Vec<_>>>()?;
@@ -157,7 +157,7 @@ pub fn explain(snapshot: &ConnectionOutcomeSnapshot, read_complete: bool) -> Res
         observed_rows: snapshot.observations.len() as u32,
         mapped_rows: mapped_rows as u32,
         entries_limited,
-        title: t!("view.connection_outcomes.title"),
+        title: culprit_model::message!("view.connection_outcomes.title").into(),
         summary: t!(
             "view.connection_outcomes.summary",
             count = format::digits(mapped_rows.to_string()),

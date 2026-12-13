@@ -15,12 +15,12 @@ fn report() -> Report {
     .unwrap();
     report.put_shared_fixture(culprit_core::SharedDetail::CounterRatios(Box::new(CounterRatioReport {
         source_state: Some(SourceState::Partial),
-        source_reason: Some("private-native-failure-transcript".into()),
+        source_reason: Some(culprit_model::i18n::ReportText::display_only("private-native-failure-transcript")),
         read_complete: false,
         declared_ratios: 25,
         presented_ratios: 25,
         entries_limited: false,
-        title: culprit_model::t!("view.counter_ratios.title"),
+        title: culprit_model::message!("view.counter_ratios.title").into(),
         summary: culprit_model::t!("view.counter_ratios.summary.partial"),
         limitations: vec![culprit_model::t!("view.counter_ratios.limit.aggregate")],
         entries: (0..25)

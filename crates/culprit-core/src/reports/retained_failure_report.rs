@@ -14,8 +14,8 @@ pub struct RetainedFailureReport {
     pub incident_input: DiagnosticInputQualification,
     pub incident_input_explanation: String,
     pub source_state: Option<SourceState>,
-    pub source_reason: Option<String>,
-    pub title: String,
+    pub source_reason: Option<ReportText>,
+    pub title: ReportText,
     pub summary: String,
     pub limitations: Vec<ReportText>,
     /// One explanation per native row. Equal native observations retain distinct capture-local positions.

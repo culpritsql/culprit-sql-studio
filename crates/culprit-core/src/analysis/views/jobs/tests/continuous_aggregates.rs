@@ -49,7 +49,7 @@ fn current_configuration_has_no_job_binding_and_does_not_attach_to_the_retained_
     let run = report.entries.iter().find(|entry| entry.kind == JobEntryKind::RetainedRun).unwrap();
     assert!(run.row.metrics.iter().all(|metric| !metric.is("view.jobs.continuous_aggregates.source")
         && !metric.is("view.jobs.continuous_aggregates.materialization")));
-    assert!(report.limitations.contains(&t!("view.jobs.continuous_aggregates.limit")));
+    assert!(report.limitations.iter().any(|line| line == &t!("view.jobs.continuous_aggregates.limit")));
     assert_eq!((report.native_rows, report.observed_rows), (2, 2));
     assert_eq!(read, original);
 }
@@ -67,7 +67,7 @@ fn missing_configured_rows_remain_a_read_gap_without_an_empty_catalog_or_refresh
             .any(|source| source.source == TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE
                 && source.state == SourceState::Partial)
     );
-    assert!(report.limitations.contains(&t!("view.jobs.limit.read")));
+    assert!(report.limitations.iter().any(|line| line == &t!("view.jobs.limit.read")));
     assert!(explain_native(&read, true).is_err());
 }
 #[test]

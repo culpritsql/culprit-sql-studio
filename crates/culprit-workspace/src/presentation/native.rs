@@ -829,7 +829,7 @@ mod tests {
             definition_read: None,
             source_state: Some(SourceState::Collected),
             source_reason: None,
-            title: "Retained compilations".into(),
+            title: culprit_model::i18n::ReportText::display_only("Retained compilations"),
             summary: "Native lifetime entries.".into(),
             limitations: vec![],
             entries: vec![],
@@ -906,7 +906,7 @@ mod tests {
             state_rows: 1,
             presented_rows: 5,
             entries_limited: false,
-            title: "Native replication".into(),
+            title: culprit_model::i18n::ReportText::display_only("Native replication"),
             summary: "Five original points.".into(),
             limitations: vec![
                 "A recorded error is not an application owner.".into(),
@@ -1055,7 +1055,7 @@ mod tests {
     #[test]
     fn cleanup_text_keeps_native_mechanisms_and_source_failures_with_a_bounded_entry_list() {
         let mut report = culprit_model::cleanup_report::CleanupReport {
-            title: "Cleanup evidence".into(),
+            title: culprit_model::i18n::ReportText::display_only("Cleanup evidence"),
             summary: "Eight native observations.".into(),
             sources: vec![SourceOutcome {
                 source: culprit_model::SourceId::parse("cleanup-source").expect("a valid source identifier"),
@@ -1200,8 +1200,8 @@ mod tests {
             incident_input,
             incident_input_explanation: incident_input.explanation(),
             source_state: None,
-            source_reason: Some("native source reason".into()),
-            title: "retained diagnostics".into(),
+            source_reason: Some(culprit_model::i18n::ReportText::display_only("native source reason")),
+            title: culprit_model::i18n::ReportText::display_only("retained diagnostics"),
             summary: "observations are not incident counts".into(),
             limitations: vec![ReportText::display_only("native retained-buffer limitation")],
             entries: vec![],
@@ -1225,8 +1225,8 @@ mod tests {
     fn participant_summaries_keep_partial_source_qualification_and_bound_native_entry_titles() {
         let report = MemoryParticipantsReport {
             source_state: Some(SourceState::Partial),
-            source_reason: Some("native ownership remains unresolved".into()),
-            title: "observed request-memory participants".into(),
+            source_reason: Some(culprit_model::i18n::ReportText::display_only("native ownership remains unresolved")),
+            title: culprit_model::i18n::ReportText::display_only("observed request-memory participants"),
             summary: "one waiter and one reservation".into(),
             limitations: vec![ReportText::display_only("only the recorded observation is covered")],
             admission_resources: vec![],
@@ -1263,7 +1263,7 @@ mod tests {
     fn task_space_summaries_preserve_source_limits_and_bound_details_without_native_payload_copies() {
         let report = TaskSpaceReport {
             source_state: Some(SourceState::Partial),
-            source_reason: Some("request context was incomplete".into()),
+            source_reason: Some(culprit_model::i18n::ReportText::display_only("request context was incomplete")),
             title: ReportText::display_only("native task space"),
             summary: ReportText::display_only("allocation counters are not current footprint"),
             limitations: vec![ReportText::display_only(
@@ -1312,8 +1312,8 @@ mod tests {
     fn page_wait_summary_names_observed_session_and_resource_without_repeating_native_payloads() {
         let report = PageWaitReport {
             source_state: Some(SourceState::Partial),
-            source_reason: Some("page metadata visibility was partial".into()),
-            title: "observed page waits".into(),
+            source_reason: Some(culprit_model::i18n::ReportText::display_only("page metadata visibility was partial")),
+            title: culprit_model::i18n::ReportText::display_only("observed page waits"),
             summary: "one original waiter".into(),
             recorded_incident: None,
             limitations: vec![ReportText::display_only("an observed waiter is not a transient latch owner")],
@@ -1356,8 +1356,8 @@ mod tests {
             source: "native-counters".into(),
             context: None,
             source_state: Some(SourceState::Partial),
-            source_reason: Some("native source is incomplete".into()),
-            title: "native statement work".into(),
+            source_reason: Some(culprit_model::i18n::ReportText::display_only("native source is incomplete")),
+            title: culprit_model::i18n::ReportText::display_only("native statement work"),
             summary: "counter points, not a measured interval".into(),
             limitations: vec!["native reset remains unknown".into()],
             entries: (0..8)

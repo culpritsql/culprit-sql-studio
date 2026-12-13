@@ -31,7 +31,7 @@ pub struct DatabasePropertiesReport<Target, ObservationContext> {
     pub observation_key: Option<String>,
     pub observed_at: Option<String>,
     pub native_database_id: Option<String>,
-    pub title: String,
+    pub title: culprit_model::i18n::ReportText,
     pub summary: String,
     pub limitations: Vec<String>,
     pub fields: Vec<DatabasePropertyField>,
@@ -131,7 +131,7 @@ pub struct IndexedViewsReport<NativeContext> {
     pub observed_index_rows: u32,
     pub observed_view_indexes: u32,
     pub entries_limited: bool,
-    pub title: String,
+    pub title: culprit_model::i18n::ReportText,
     pub summary: String,
     pub qualification: String,
     pub entries: Vec<IndexedViewIndexEntry>,
@@ -184,10 +184,10 @@ pub struct TableFullTextEntry {
 #[engine_owners(api = culprit_model, fixed = crate::ID)]
 #[ts(export)]
 pub struct TableFullTextReport {
-    pub title: String,
+    pub title: culprit_model::i18n::ReportText,
     pub summary: String,
     pub source_state: Option<SourceState>,
-    pub source_reason: Option<String>,
+    pub source_reason: Option<culprit_model::i18n::ReportText>,
     pub observed_from: Option<String>,
     pub observed_until: Option<String>,
     pub native_rows: Option<u32>,
@@ -221,10 +221,10 @@ pub struct TableTemporalEntry {
 #[engine_owners(api = culprit_model, fixed = crate::ID)]
 #[ts(export)]
 pub struct TableTemporalReport {
-    pub title: String,
+    pub title: culprit_model::i18n::ReportText,
     pub summary: String,
     pub source_state: Option<SourceState>,
-    pub source_reason: Option<String>,
+    pub source_reason: Option<culprit_model::i18n::ReportText>,
     pub observed_from: Option<String>,
     pub observed_until: Option<String>,
     pub native_rows: Option<u32>,

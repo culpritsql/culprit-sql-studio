@@ -44,6 +44,16 @@ fn mask_string(value: &mut String, policy: SqlDisclosure) {
     *value = policy.opaque(value).into();
 }
 
+fn project_source_reason(
+    reason: &mut Option<culprit_model::i18n::ReportText>,
+    policy: SqlDisclosure,
+    masker: &IdentityMasker<'_>,
+) {
+    if let Some(text) = reason {
+        *text = project_report_text(text, policy, masker);
+    }
+}
+
 fn mask_opt_string(value: &mut Option<String>, policy: SqlDisclosure) {
     if let Some(text) = value {
         *text = policy.opaque(text).into();
@@ -157,7 +167,7 @@ fn project_query_store_statement(
 
 fn project_task_space(report: &mut TaskSpaceReport, policy: SqlDisclosure, masker: &IdentityMasker<'_>) {
     let TaskSpaceReport { source_state: _, source_reason, title, summary, limitations, entries } = report;
-    mask_opt_string(source_reason, policy);
+    project_source_reason(source_reason, policy, masker);
     *title = project_report_text(title, policy, masker);
     *summary = project_report_text(summary, policy, masker);
     for limitation in limitations {
@@ -195,8 +205,8 @@ fn project_task_space(report: &mut TaskSpaceReport, policy: SqlDisclosure, maske
 fn project_page_waits(report: &mut PageWaitReport, policy: SqlDisclosure, masker: &IdentityMasker<'_>) {
     let PageWaitReport { source_state: _, source_reason, title, summary, recorded_incident, limitations, entries } =
         report;
-    mask_opt_string(source_reason, policy);
-    mask_string(title, policy);
+    project_source_reason(source_reason, policy, masker);
+    *title = project_report_text(title, policy, masker);
     mask_string(summary, policy);
     for limitation in limitations {
         *limitation = project_report_text(limitation, policy, masker);
@@ -257,8 +267,8 @@ fn project_query_compilation(report: &mut CompilationReport, policy: SqlDisclosu
         definition_read,
         comparison,
     } = report;
-    mask_opt_string(source_reason, policy);
-    mask_string(title, policy);
+    project_source_reason(source_reason, policy, masker);
+    *title = project_report_text(title, policy, masker);
     mask_string(summary, policy);
     for limitation in limitations {
         *limitation = project_report_text(limitation, policy, masker);
@@ -312,8 +322,8 @@ fn project_page_server_reads(report: &mut PageServerReadReport, policy: SqlDiscl
         definition_read,
     } = report;
     mask_string(source, policy);
-    mask_opt_string(source_reason, policy);
-    mask_string(title, policy);
+    project_source_reason(source_reason, policy, masker);
+    *title = project_report_text(title, policy, masker);
     mask_string(summary, policy);
     mask_strings(limitations, policy);
     *runtime_read = None;

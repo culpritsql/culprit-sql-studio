@@ -6,8 +6,8 @@ use super::{
 use culprit_model::{
     ErrorCode, LocalizedText, Metric, Result, SourceId, SourceOutcome, SourceState, StateSourceCoverage, catalog_key,
     format,
-    i18n::{CatalogKey, Message},
-    locate_error, t,
+    i18n::{CatalogKey, Message, MessageValue},
+    locate_error, message, t,
 };
 use culprit_protocol::NativeReadContext;
 use std::collections::BTreeSet;
@@ -78,18 +78,16 @@ impl<'a> FullTextPopulationRead<'a> {
             coverage.state
         };
         let reason = if missing {
-            Some(t!("view.full_text_populations.partial"))
-        } else if let Some(stop) = coverage.stopped {
-            Some(stop.error().message)
+            Some(message!("view.full_text_populations.partial"))
         } else {
-            coverage.error_code.map(|code| {
-                t!(
+            coverage.failure_message(|code| {
+                message!(
                     "view.full_text_populations.unavailable_reason",
-                    reason = match code {
+                    reason = MessageValue::keyword(match code {
                         ErrorCode::PermissionDenied => "permission",
                         ErrorCode::Unsupported => "unsupported",
                         _ => "read",
-                    }
+                    })
                 )
             })
         };
@@ -170,11 +168,11 @@ impl<'a> FullTextPopulationRead<'a> {
             .collect();
         Ok(FullTextPopulationReport {
             original: Some(FullTextPopulationOrigin { metadata: metadata.clone(), context, target: target.clone() }),
-            source: SourceOutcome { source: coverage.source_id()?, state, reason: reason.map(LocalizedText::raw) },
+            source: SourceOutcome { source: coverage.source_id()?, state, reason: reason.map(LocalizedText::new) },
             read_complete,
             native_rows: Some(coverage.records),
             observed_rows: points.len() as u32,
-            title: t!("view.full_text_populations.title"),
+            title: culprit_model::message!("view.full_text_populations.title").into(),
             summary: if state == SourceState::Partial {
                 t!("view.full_text_populations.partial_summary", count = format::digits(points.len().to_string()))
             } else if !matches!(state, SourceState::Collected | SourceState::Empty) {
@@ -203,7 +201,7 @@ pub fn unavailable(reason: &Message) -> FullTextPopulationReport {
         read_complete: false,
         native_rows: None,
         observed_rows: 0,
-        title: t!("view.full_text_populations.title"),
+        title: culprit_model::message!("view.full_text_populations.title").into(),
         summary: reason.render(),
         limitations: vec![
             t!("view.full_text_populations.limit.point"),

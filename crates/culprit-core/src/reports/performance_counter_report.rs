@@ -20,7 +20,7 @@ pub struct PerformanceCounterReport {
     pub context: Option<ObservationReadContext>,
     pub native_source: Option<StateSourceCoverage>,
     pub source_state: Option<SourceState>,
-    pub source_reason: Option<String>,
+    pub source_reason: Option<culprit_model::i18n::ReportText>,
     pub read_complete: Option<bool>,
     /// Source observations are aggregate sets, independently from the native DMV counter rows inside them.
     pub native_observations: Option<u32>,
@@ -32,7 +32,7 @@ pub struct PerformanceCounterReport {
     pub fields_withheld: bool,
     /// Requested fields/instances without a retained value, never invented native rows or measured zeroes.
     pub missing_fields: Vec<Metric>,
-    pub title: String,
+    pub title: culprit_model::i18n::ReportText,
     pub summary: String,
     pub limitations: Vec<String>,
     pub entries: Vec<PerformanceCounterEntry>,

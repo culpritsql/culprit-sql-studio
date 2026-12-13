@@ -60,8 +60,8 @@ pub fn explain(evidence: &EngineFact, source: Option<&SourceOutcome>) -> Result<
         incident_input,
         incident_input_explanation: incident_input.explanation(),
         source_state: source.map(|source| source.state),
-        source_reason: source.and_then(|source| source.reason_text().map(str::to_owned)),
-        title: t!("view.native_failures.title"),
+        source_reason: source.and_then(SourceOutcome::report_reason),
+        title: culprit_model::message!("view.native_failures.title").into(),
         summary: if count == 0 {
             t!("view.native_failures.summary.empty")
         } else {

@@ -74,11 +74,11 @@ pub fn explain_frame(frame: &ActivityFrameEvidence<'_>) -> Result<SessionCensusR
             source: native.coverage.source_id()?,
             state: source_state,
             reason: (if gap {
-                Some(t!("view.session_census.limit.read"))
+                Some(culprit_model::message!("view.session_census.limit.read"))
             } else {
-                native.coverage.stopped.map(|stop| stop.error().message)
+                native.coverage.stopped.map(|stop| stop.message())
             })
-            .map(culprit_model::LocalizedText::raw),
+            .map(culprit_model::LocalizedText::new),
         }],
         native_rows: native.native_rows,
         observed_rows: rows.len() as u32,

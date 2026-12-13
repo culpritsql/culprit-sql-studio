@@ -60,12 +60,12 @@ pub(super) fn explain_borrowed(
     }
     Ok(CounterRatioReport {
         source_state: source.map(|source| source.state),
-        source_reason: source.and_then(|source| source.reason_text().map(str::to_owned)),
+        source_reason: source.and_then(SourceOutcome::report_reason),
         read_complete,
         declared_ratios: observed as u32,
         presented_ratios: entries.len() as u32,
         entries_limited: limited,
-        title: t!("view.counter_ratios.title"),
+        title: culprit_model::message!("view.counter_ratios.title").into(),
         summary: if !read_complete
             || source.is_some_and(|source| matches!(source.state, SourceState::Partial | SourceState::Unavailable))
         {

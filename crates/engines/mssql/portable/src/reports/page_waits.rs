@@ -96,8 +96,8 @@ pub struct PageWaitBlockingParticipation<EvidenceRef, NativeContext, WaitOwner> 
 #[engine_owners(api = culprit_model, fixed = crate::ID)]
 pub struct PageWaitReport<EvidenceRef, NativeContext, WaitOwner> {
     pub source_state: Option<SourceState>,
-    pub source_reason: Option<String>,
-    pub title: String,
+    pub source_reason: Option<ReportText>,
+    pub title: ReportText,
     pub summary: String,
     /// Authenticated original waiter context, independent of a later changed or missing request/page lookup.
     /// This records an incident; it establishes no current statement, physical target or latch ownership.

@@ -10,8 +10,8 @@ use ts_rs::TS;
 #[derive(culprit_model::EngineOwners)]
 pub struct MemoryParticipantsReport {
     pub source_state: Option<SourceState>,
-    pub source_reason: Option<String>,
-    pub title: String,
+    pub source_reason: Option<ReportText>,
+    pub title: ReportText,
     pub summary: String,
     pub limitations: Vec<ReportText>,
     pub entries: Vec<MemoryParticipantExplanation>,

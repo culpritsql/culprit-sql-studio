@@ -6,6 +6,7 @@ use culprit_model::{
     coverage::consistent_source,
     format, locate_error,
     measurement::CounterUnit,
+    message,
     native_counters::{CounterNature, MeasurementValue, NativeCounterSet},
     plan::digest,
     t,
@@ -39,8 +40,8 @@ pub fn explain_captured_samples(
     let source = SourceOutcome {
         source: coverage.source_id()?,
         state: if missing { SourceState::Partial } else { coverage.state },
-        reason: (if missing { Some(t!("collected.memory_clerks.limit.read")) } else { source_reason(coverage) })
-            .map(LocalizedText::raw),
+        reason: (if missing { Some(message!("collected.memory_clerks.limit.read")) } else { source_reason(coverage) })
+            .map(LocalizedText::new),
     };
     let mut report = render(samples, Some(&source), Some(read_complete))?;
     report.context = Some(ObservationReadContext::Native { context: Box::new(context.clone()) });
@@ -110,13 +111,13 @@ fn render(
         context: None,
         native_source: None,
         source_state: source.map(|source| source.state),
-        source_reason: source.and_then(|source| source.reason_text().map(str::to_owned)),
+        source_reason: source.and_then(SourceOutcome::report_reason),
         read_complete,
         native_rows: None,
         observed_rows: samples.len() as u32,
         presented_rows: entries.len() as u32,
         entries_limited,
-        title: t!("collected.memory_clerks.title"),
+        title: culprit_model::message!("collected.memory_clerks.title").into(),
         summary: if unavailable {
             t!("collected.memory_clerks.summary.unavailable")
         } else if partial {
@@ -283,16 +284,10 @@ fn entry(group: &Group<'_>) -> MemoryClerkEntry {
     }
 }
 
-fn source_reason(source: &StateSourceCoverage) -> Option<String> {
-    if let Some(stop) = source.stopped {
-        Some(stop.error().message)
-    } else if source.error_code.is_some() {
-        Some(t!("collected.memory_clerks.source.unavailable"))
-    } else if source.state == SourceState::Partial {
-        Some(t!("collected.memory_clerks.limit.partial"))
-    } else {
-        None
-    }
+fn source_reason(source: &StateSourceCoverage) -> Option<culprit_model::i18n::Message> {
+    source
+        .failure_message(|_| message!("collected.memory_clerks.source.unavailable"))
+        .or_else(|| (source.state == SourceState::Partial).then(|| message!("collected.memory_clerks.limit.partial")))
 }
 
 pub fn invalid() -> Error {

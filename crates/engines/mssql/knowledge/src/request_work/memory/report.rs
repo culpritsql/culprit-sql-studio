@@ -18,8 +18,8 @@ use crate::request_work::participant::RequestObservation;
 
 pub struct RequestMemoryPresentation {
     pub source_state: Option<SourceState>,
-    pub source_reason: Option<String>,
-    pub title: String,
+    pub source_reason: Option<ReportText>,
+    pub title: ReportText,
     pub summary: String,
     pub limitations: Vec<ReportText>,
     pub entries: Vec<RequestMemoryEntry>,
@@ -66,8 +66,8 @@ pub fn render_participants<Request: RequestObservation>(
     }
     RequestMemoryPresentation {
         source_state: source.map(|source| source.state),
-        source_reason: source.and_then(|source| source.reason_text().map(str::to_owned)),
-        title: t!("view.request_memory.title"),
+        source_reason: source.and_then(SourceOutcome::report_reason),
+        title: culprit_model::message!("view.request_memory.title").into(),
         summary: crate::request_work::participant_summary(observations.len(), waiting),
         limitations,
         entries: cases.into_iter().map(|participant| render(participant, &resources, &is_index_rebuild)).collect(),

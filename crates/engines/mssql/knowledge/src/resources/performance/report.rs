@@ -79,7 +79,7 @@ pub struct PerformanceCounterEntry {
 pub struct PerformanceCounterPresentation {
     pub population: PerformanceCounterPopulation,
     pub source_state: Option<SourceState>,
-    pub source_reason: Option<String>,
+    pub source_reason: Option<culprit_model::i18n::ReportText>,
     pub read_complete: Option<bool>,
     pub observed_observations: u32,
     pub native_counter_rows: Option<u32>,
@@ -88,7 +88,7 @@ pub struct PerformanceCounterPresentation {
     pub entries_limited: bool,
     pub fields_withheld: bool,
     pub missing_fields: Vec<Metric>,
-    pub title: String,
+    pub title: culprit_model::i18n::ReportText,
     pub summary: String,
     pub limitations: Vec<String>,
     pub entries: Vec<PerformanceCounterEntry>,
@@ -101,14 +101,11 @@ pub fn captured_source_outcome(coverage: &StateSourceCoverage, read_complete: bo
         source: coverage.source_id()?,
         state: if missing { SourceState::Partial } else { coverage.state },
         reason: (if missing {
-            Some(t!("view.performance_counters.limit.read"))
+            Some(culprit_model::message!("view.performance_counters.limit.read"))
         } else {
-            coverage
-                .stopped
-                .map(|stop| stop.error().message)
-                .or_else(|| coverage.error_code.map(|_| t!("view.performance_counters.summary.unavailable")))
+            coverage.failure_message(|_| culprit_model::message!("view.performance_counters.summary.unavailable"))
         })
-        .map(LocalizedText::raw),
+        .map(LocalizedText::new),
     })
 }
 
@@ -119,7 +116,7 @@ pub fn unavailable_presentation(
     PerformanceCounterPresentation {
         population,
         source_state: Some(SourceState::Unavailable),
-        source_reason: Some(reason.render()),
+        source_reason: Some(reason.clone().into()),
         read_complete: None,
         observed_observations: 0,
         native_counter_rows: None,
@@ -128,7 +125,7 @@ pub fn unavailable_presentation(
         entries_limited: false,
         fields_withheld: false,
         missing_fields: Vec::new(),
-        title: t!("view.performance_counters.title"),
+        title: culprit_model::message!("view.performance_counters.title").into(),
         summary: reason.render(),
         limitations: match population {
             PerformanceCounterPopulation::SelectedDatabase => vec![
@@ -242,7 +239,7 @@ pub fn render_samples(
     Ok(PerformanceCounterPresentation {
         population,
         source_state: source.map(|source| source.state),
-        source_reason: source.and_then(|source| source.reason_text().map(str::to_owned)),
+        source_reason: source.and_then(SourceOutcome::report_reason),
         read_complete,
         observed_observations: samples.len() as u32,
         native_counter_rows: native_rows,
@@ -251,7 +248,7 @@ pub fn render_samples(
         entries_limited: limited,
         fields_withheld: withheld,
         missing_fields,
-        title: t!("view.performance_counters.title"),
+        title: culprit_model::message!("view.performance_counters.title").into(),
         summary: if unavailable {
             t!("view.performance_counters.summary.unavailable")
         } else if withheld {

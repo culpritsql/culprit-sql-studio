@@ -95,7 +95,7 @@ fn connection_outcomes(
         })
         .collect();
     let mut value =
-        summary(&report.title, &report.summary, None, &None, &report.limitations, report.entries.len(), entries);
+        summary(&report.title, &report.summary, None, None, &report.limitations, report.entries.len(), entries);
     value["mapped_rows"] = json!(report.mapped_rows);
     value["entries_limited"] = json!(report.entries_limited || report.entries.len() > ENTRY_LIMIT);
 
@@ -134,16 +134,14 @@ fn jobs(
             }))
         })
         .collect::<Result<Vec<_>>>()?;
-    let summary_text = match policy.filter(|policy| !policy.allows_original()) {
-        Some(policy) => policy.opaque(&report.summary).to_owned(),
-        None => report.summary.clone(),
+    let project = |value: &culprit_model::i18n::ReportText| match policy {
+        Some(policy) => crate::presentation::mask::project_report_text(value, policy, masker),
+        None => value.clone(),
     };
-    let limitations = match policy.filter(|policy| !policy.allows_original()) {
-        Some(policy) => report.limitations.iter().map(|line| policy.opaque(line).to_owned()).collect::<Vec<_>>(),
-        None => report.limitations.clone(),
-    };
+    let summary_text = project(&report.summary);
+    let limitations = report.limitations.iter().map(project).collect::<Vec<_>>();
     let mut value =
-        summary(section.header.title.text(), &summary_text, None, &None, &limitations, section.rows.len(), entries);
+        summary(section.header.title.text(), &summary_text, None, None, &limitations, section.rows.len(), entries);
     value["coverage"] = json!(section.header);
     value["entries_limited"] = json!(report.entries_limited || section.rows.len() > ENTRY_LIMIT);
     Ok(value)
@@ -168,7 +166,7 @@ fn current_request_work(
         &report.title,
         &report.summary,
         Some(report.source_state),
-        &report.source_reason,
+        report.source_reason.as_deref(),
         &report.limitations,
         report.entries.len(),
         entries,
@@ -180,7 +178,7 @@ fn current_request_work(
 }
 
 fn maintenance_progress(analysis: &LocalSnapshotAnalysis, report: &culprit_core::MaintenanceProgressReport) -> Value {
-    let mut value = summary(&report.title,&report.summary,Some(report.source_state),&report.source_reason,&report.limitations,report.entries.len(),
+    let mut value = summary(&report.title,&report.summary,Some(report.source_state),report.source_reason.as_deref(),&report.limitations,report.entries.len(),
                 report.entries.iter().take(ENTRY_LIMIT).map(|entry|json!({
                     "reference":reference(analysis,&entry.observation_key),"actor":entry.actor,"command":entry.command,"phase":entry.phase,
                     "title":entry.title,"explanation":entry.explanation,"metrics":entry.metrics,
@@ -198,7 +196,7 @@ fn storage(analysis: &LocalSnapshotAnalysis, report: &crate::reports::mssql::Sto
         &report.title,
         &report.summary,
         Some(report.source_state),
-        &None,
+        None,
         &report.limitations,
         report.entries.len(),
         report

@@ -171,7 +171,7 @@ fn compilation(analysis: &LocalSnapshotAnalysis, report: &crate::reports::mssql:
         &report.title,
         &report.summary,
         report.source_state,
-        &report.source_reason,
+        report.source_reason.as_deref(),
         &report.limitations,
         report.entries.len(),
         report
@@ -247,7 +247,7 @@ fn request_memory(analysis: &LocalSnapshotAnalysis, report: &culprit_core::Memor
         &report.title,
         &report.summary,
         report.source_state,
-        &report.source_reason,
+        report.source_reason.as_deref(),
         &report.limitations,
         report.entries.len(),
         entries,
@@ -310,7 +310,7 @@ fn task_space(
         &report.title,
         &report.summary,
         report.source_state,
-        &report.source_reason,
+        report.source_reason.as_deref(),
         &report.limitations,
         report.entries.len(),
         entries,
@@ -331,7 +331,7 @@ fn completed_spills(
             Ok(value)
         })
         .collect::<Result<Vec<_>>>()?;
-    Ok(summary(&report.title, &report.summary, None, &None, &report.limitations, report.entries.len(), entries))
+    Ok(summary(&report.title, &report.summary, None, None, &report.limitations, report.entries.len(), entries))
 }
 
 fn qualified_grant_request<'a>(
