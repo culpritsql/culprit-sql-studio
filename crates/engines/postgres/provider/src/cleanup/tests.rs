@@ -42,11 +42,14 @@ impl QueryRead for Reader {
         self.result.take().expect("one bounded query, no retry")
     }
 }
-#[async_trait::async_trait]
-impl NativeRead for Reader {
+impl culprit_protocol::text_query::MeteredQuery for Reader {
     fn queries(&self) -> u32 {
         self.calls as u32
     }
+}
+
+#[async_trait::async_trait]
+impl NativeRead for Reader {
     fn metrics(&self) -> Option<culprit_read::ClientReadMetrics> {
         None
     }

@@ -87,8 +87,7 @@ impl QueryRead for BorrowedQuery<'_, Client> {
     }
 }
 #[async_trait::async_trait]
-pub trait NativeRead: QueryRead {
-    fn queries(&self) -> u32;
+pub trait NativeRead: culprit_protocol::text_query::MeteredQuery {
     fn metrics(&self) -> Option<ClientReadMetrics>;
     async fn close(&mut self) -> SourceShutdown;
 }
@@ -96,9 +95,6 @@ pub trait NativeRead: QueryRead {
 #[cfg(feature = "native-test-support")]
 #[async_trait::async_trait]
 impl NativeRead for culprit_protocol::text_query::scripted::Reader {
-    fn queries(&self) -> u32 {
-        self.calls.len() as u32
-    }
     fn metrics(&self) -> Option<culprit_read::ClientReadMetrics> {
         None
     }
@@ -486,11 +482,14 @@ impl QueryRead for ReadSession {
     }
 }
 
-#[async_trait::async_trait]
-impl NativeRead for ReadSession {
+impl culprit_protocol::text_query::MeteredQuery for ReadSession {
     fn queries(&self) -> u32 {
         self.queries
     }
+}
+
+#[async_trait::async_trait]
+impl NativeRead for ReadSession {
     fn metrics(&self) -> Option<ClientReadMetrics> {
         let mut metrics = self.metrics.snapshot()?;
         metrics.connection_work = self.connection_work.as_ref().and_then(|work| work.snapshot()).map(Box::new);

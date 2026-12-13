@@ -10,6 +10,7 @@ use culprit_pgwire::rows::Row;
 use culprit_pgwire_host::{Connector, NativeRead, QueryRead, ReadSession};
 use culprit_postgres_provider::native_test_support::case;
 use culprit_protocol::connection::ConnectionSpec;
+use culprit_protocol::text_query::MeteredQuery as _;
 use culprit_protocol::{CollectionBudget, SourceShutdown};
 use culprit_read::cancellation::CollectionCancellation;
 use futures_util::{FutureExt, future::LocalBoxFuture};

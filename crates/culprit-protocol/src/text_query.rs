@@ -90,6 +90,11 @@ pub trait QueryRead: Send {
     }
 }
 
+/// Actual dispatches charged to the current read, including setup and identity checks.
+pub trait MeteredQuery: QueryRead {
+    fn queries(&self) -> u32;
+}
+
 /// A declaration's hard SQL cap can hide the lookahead row at the largest budget.
 pub fn check_declaration_limit(rows: usize, requested: usize) -> Result<()> {
     let maximum = CollectionBudget::upper_limits().max_snapshot_rows as usize;

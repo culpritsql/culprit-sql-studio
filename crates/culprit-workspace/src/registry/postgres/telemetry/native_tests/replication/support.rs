@@ -14,6 +14,7 @@ use culprit_pgwire_host::NativeRead;
 use culprit_portable_roster::engine_ids;
 use culprit_postgres_provider::native_test_support::inspection::quote_ident;
 use culprit_protocol::connection::ConnectionSpec;
+use culprit_protocol::text_query::MeteredQuery as _;
 use culprit_protocol::{CollectionBudget, CollectionStatus, CollectionSubject, SourceShutdown, TelemetryStream};
 use culprit_read::cancellation::CollectionCancellation;
 use futures_util::{FutureExt, future::LocalBoxFuture};

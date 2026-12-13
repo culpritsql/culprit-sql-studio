@@ -10,6 +10,12 @@ pub struct Reader {
     pub unconfirmed: bool,
     pub query_limit: Option<usize>,
 }
+impl super::MeteredQuery for Reader {
+    fn queries(&self) -> u32 {
+        self.calls.len() as u32
+    }
+}
+
 #[async_trait::async_trait]
 impl QueryRead for Reader {
     async fn query(&mut self, sql: &str, _: usize) -> Result<Vec<Row>> {

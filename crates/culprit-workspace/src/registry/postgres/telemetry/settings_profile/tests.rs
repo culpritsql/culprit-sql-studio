@@ -75,11 +75,14 @@ impl QueryRead for Read {
         result
     }
 }
-#[async_trait::async_trait]
-impl NativeRead for Read {
+impl culprit_protocol::text_query::MeteredQuery for Read {
     fn queries(&self) -> u32 {
         self.original.queries() + u32::from(self.setup_charged)
     }
+}
+
+#[async_trait::async_trait]
+impl NativeRead for Read {
     fn metrics(&self) -> Option<culprit_read::ClientReadMetrics> {
         None
     }

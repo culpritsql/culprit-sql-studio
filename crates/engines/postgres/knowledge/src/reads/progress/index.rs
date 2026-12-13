@@ -9,7 +9,7 @@ use culprit_protocol::CollectionBudget;
 /// Inspect only a selected virtual-transaction locker wait. Permission or version limitations leave
 /// the independently observed blocker graph usable. Cancellation and source changes propagate.
 pub(crate) async fn read_wait(
-    reader: &mut impl crate::reads::read::QueryRead,
+    reader: &mut impl culprit_protocol::text_query::MeteredQuery,
     database_oid: &str,
     original_database_oid: Option<&str>,
     actor: &ActivityKey,

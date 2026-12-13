@@ -5,6 +5,7 @@ use culprit_model::ActivityScopeBasis;
 use culprit_pgwire_host::{NativeRead, ReadSession};
 use culprit_protocol::CollectionBudget;
 use culprit_protocol::connection::ConnectionSpec;
+use culprit_protocol::text_query::MeteredQuery as _;
 use inspection::quote_ident;
 
 use culprit_model::plan::DefinitionPayload;
