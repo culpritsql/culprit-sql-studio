@@ -9,6 +9,7 @@ use culprit_model::{
     plan::{PayloadUnavailable, digest},
     t,
 };
+use culprit_mssql::plan_cache::runtime::read::cached_statement_read_id;
 use culprit_protocol::DiagnosticEvidenceRef;
 
 fn report() -> CompletedSpillReport {

@@ -1,6 +1,5 @@
 use super::{
-    CachedRuntimeReadOrigin, CollectionDescription, CompletedSpillEvidence, CompletedSpillRecord, SourceObservation,
-    TelemetryRecord, cached_statement_read_id, explain,
+    CollectionDescription, CompletedSpillEvidence, CompletedSpillRecord, SourceObservation, TelemetryRecord, explain,
 };
 use crate::telemetry::NativeDataset;
 use crate::telemetry::{
@@ -16,6 +15,7 @@ use culprit_model::{
     plan::{DefinitionPayload, PayloadUnavailable, digest},
     workload::StatementOrigin,
 };
+use culprit_mssql::plan_cache::runtime::read::{CachedRuntimeReadOrigin, cached_statement_read_id};
 use culprit_mssql::plan_cache::runtime::spills_report::CompletedSpillReport;
 use culprit_mssql::plan_cache::runtime::{
     CachedCounterDistribution, CachedStatementContext, CachedStatementIdentity, CachedStatementRuntime,

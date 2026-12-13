@@ -1,8 +1,9 @@
 use super::{
-    CachedRuntimeRead, CachedRuntimeReadOrigin, CompletedSpillRecord, CompletedSpillReference,
-    CompletedSpillRenderInput, CompletedSpillReport, CompletedSpillRuntimeRow, Result, invalid, owner,
+    CachedRuntimeRead, CompletedSpillRecord, CompletedSpillReference, CompletedSpillRenderInput, CompletedSpillReport,
+    CompletedSpillRuntimeRow, Result, invalid, owner,
 };
 use culprit_model::locate_error;
+use culprit_mssql::plan_cache::runtime::read::RuntimeSample;
 use std::collections::BTreeMap;
 
 /// The original read validates the whole population and reconstructs captured receipts. Native rows
@@ -29,7 +30,10 @@ pub fn explain_read(read: &CachedRuntimeRead) -> Result<CompletedSpillReport> {
     let mut rows = Vec::with_capacity(read.observations.len());
     for (row, reference) in read.observations.iter().zip(&references) {
         *counts.entry(&row.source).or_default() += 1;
-        rows.push(CompletedSpillRuntimeRow { reference, sample: CachedRuntimeRead::sample(row)? });
+        rows.push(CompletedSpillRuntimeRow {
+            reference,
+            sample: row.cached_runtime().ok_or_else(|| locate_error!(invalid()))?,
+        });
     }
     let sources = owner::native_source_outcomes(&snapshot.sources, &counts, read.read_complete)?;
     owner::render(CompletedSpillRenderInput {
@@ -49,8 +53,8 @@ pub fn explain_read(read: &CachedRuntimeRead) -> Result<CompletedSpillReport> {
 /// A known database/engine/endpoint/incarnation conflict cannot borrow the scan's namespace.
 pub fn explain_snapshot(snapshot: &crate::SnapshotDraft) -> Result<Option<CompletedSpillReport>> {
     let Some(read) = crate::facts::mssql::cached_runtime(snapshot) else { return Ok(None) };
-    if matches!(read.origin, CachedRuntimeReadOrigin::Captured(_)) {
-        return if read.matches_native_database(snapshot) {
+    if read.is_captured() {
+        return if snapshot.matches_captured_database(&read.description.target) {
             explain_read(read).map(Some)
         } else {
             Err(locate_error!(invalid()))

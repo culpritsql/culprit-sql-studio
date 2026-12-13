@@ -24,7 +24,6 @@ mod hyperscale_replicas;
 #[cfg(test)]
 mod indexes;
 mod instance_resources;
-mod memory_clerks;
 mod memory_failures;
 mod page_waits;
 mod pool_current;
@@ -40,9 +39,7 @@ pub(crate) use backup_history::{backup_history_point_fits_source, qualified_back
 pub use cached_definitions::{
     bind_retained_parameter_context, parameter_context_matches_source, source_supports_parameter_context,
 };
-pub use cached_runtime_read::{
-    CachedRuntimeRead, CachedRuntimeReadOrigin, cached_statement_read_id, cached_statement_read_key,
-};
+pub use cached_runtime_read::CachedRuntimeRead;
 pub use cdc::cdc_header_is_valid;
 pub use cdc::cdc_point_fits_source;
 pub use change_capture::{

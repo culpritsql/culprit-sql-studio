@@ -142,8 +142,8 @@ fn populate_operational(
     snapshot: &mut Snapshot,
     measured: &mut OperationalEvidence,
 ) -> Result<()> {
-    crate::retained_synthesis::original_projection::operational_read(original)?
-        .apply_retained_posture(original, snapshot, measured)
+    let read = crate::retained_synthesis::original_projection::operational_read(original)?;
+    snapshot.apply_retained_posture(original, &read, measured)
 }
 
 fn record_posture_collected(snapshot: &mut Snapshot) {

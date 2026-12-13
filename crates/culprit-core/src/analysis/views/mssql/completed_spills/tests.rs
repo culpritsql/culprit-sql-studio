@@ -10,6 +10,9 @@ use culprit_model::{
     plan::{DefinitionPayload, PayloadUnavailable, digest},
     workload::StatementOrigin,
 };
+use culprit_mssql::plan_cache::runtime::read::{
+    CachedRuntimeReadOrigin, cached_statement_read_id, cached_statement_read_key,
+};
 use culprit_mssql::plan_cache::{
     definitions::{MssqlCachedDefinition, MssqlCachedPayload},
     runtime::CachedRuntimeMetric,

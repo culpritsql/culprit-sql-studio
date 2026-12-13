@@ -7,9 +7,8 @@ use culprit_core::{
     facts::mssql as facts,
     local_capture_analysis::MssqlCaptureAnalysis as Analysis,
     telemetry::{
-        self, CachedRuntimeRead, CachedRuntimeReadOrigin, CapturedManagedInstanceResourceRead,
-        CapturedPoolSettingsRead, RecordedManagedInstanceResourceRead, RecordedOperationalRead,
-        RecordedPoolSettingsRead,
+        self, CachedRuntimeRead, CapturedManagedInstanceResourceRead, CapturedPoolSettingsRead,
+        RecordedManagedInstanceResourceRead, RecordedOperationalRead, RecordedPoolSettingsRead,
     },
 };
 use culprit_model::{error::Result, error_detail::DeliveryProblem};
@@ -136,10 +135,10 @@ pub(in crate::scan) const HYPERSCALE_LOG_COMPONENTS: Operational = Operational {
 
 pub(in crate::scan) const CACHED_RUNTIME: RegisteredRead<CachedRuntimeRead> = RegisteredRead {
     engine: engine_ids::MSSQL,
-    validate: |read, _| require_valid(matches!(read.origin, CachedRuntimeReadOrigin::Captured(_)) && read.is_valid()),
+    validate: |read, _| require_valid(read.is_captured() && read.is_valid()),
     append: |snapshot, read| {
         require_empty(facts::cached_runtime(snapshot))?;
-        require_valid(read.matches_native_database(snapshot))?;
+        require_valid(snapshot.matches_captured_database(&read.description.target))?;
         facts::set_cached_runtime(snapshot, Some(read));
         Ok(())
     },

@@ -12,3 +12,15 @@ pub fn memory_clerk_candidate(sample: &NativeCounterSet) -> bool {
 pub fn memory_clerk_source_is_valid(source: &StateSourceCoverage) -> bool {
     source.source == crate::read_sources::resources::MEMORY_CLERKS.id && source.is_valid()
 }
+
+/// A memory clerk population belongs to the original instance or a qualified
+/// current pool. A database label, an unknown member or another engine cannot supply it.
+pub fn owns_population(
+    target: &culprit_protocol::CollectionTarget,
+    pool: Option<&super::pool::MssqlPoolCurrentAuthority>,
+) -> bool {
+    target.engine() == crate::ID
+        && (matches!(target,culprit_protocol::CollectionTarget::Shared(resource)
+                if resource.kind==culprit_model::identity::SharedResourceKind::Instance)
+            || pool.is_some_and(|authority| authority.native.is_some()))
+}

@@ -1,169 +1,48 @@
-//! Original per-entry cache observations stay separate from query-hash workload aggregates.
-use crate::telemetry::NativeDataset;
-#[cfg(test)]
-export_bindings!(CachedRuntimeRead,);
-
-use super::{CollectionDescription, Result, SnapshotDataset};
-use crate::telemetry::valid_key;
-use crate::telemetry::{SourceObservation, StateSnapshotDescription};
-use culprit_model::error::Error;
-use culprit_model::plan::digest;
-use culprit_model::{CaptureIdentity, valid_digest};
+//! Bind the closed observation and tagged dataset to the native cache authority.
+use super::{CollectionDescription, SnapshotDataset};
+use crate::telemetry::{NativeDataset, SourceObservation};
+use culprit_mssql::plan_cache::runtime::{
+    CachedStatementRuntime,
+    read::{RuntimeSample, StatementSnapshot, StatementSource},
+};
 use culprit_mssql_portable::capture::MssqlDataset;
-use culprit_protocol::{CollectionStop, DiagnosticEvidenceRef, canonical_time};
-use serde::{Deserialize, Serialize};
-use ts_rs::TS;
+use culprit_protocol::DatasetFields;
 
-mod origin;
-pub use origin::CachedRuntimeReadOrigin;
+pub type CachedRuntimeRead =
+    culprit_mssql::plan_cache::runtime::read::CachedRuntimeRead<CollectionDescription, crate::Observation>;
 
-/// One completed per-entry source read. The caller owns source admission and shutdown; this type creates neither.
-/// Native detail variants establish counter semantics. The database label or query hash never does.
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
-#[serde(deny_unknown_fields)]
-#[derive(culprit_model::EngineOwners)]
-pub struct CachedRuntimeRead {
-    pub origin: CachedRuntimeReadOrigin,
-    pub description: CollectionDescription,
-    pub observations: Vec<crate::Observation>,
-    /// Whether this carrier reconstructed every selected original row; native scope remains in the descriptor.
-    pub read_complete: bool,
+impl StatementSource for CollectionDescription {
+    type Dataset = SnapshotDataset;
+
+    fn statement_snapshot(&self) -> Option<StatementSnapshot<'_, Self::Dataset>> {
+        Some(StatementSnapshot {
+            snapshot: self.observation.snapshot()?,
+            target: &self.target,
+            partition: &self.partition,
+            source: &self.source,
+            continuity: &self.continuity,
+            plain: matches!(self.observation, SourceObservation::Snapshot { header: None, scope: None, .. }),
+        })
+    }
+
+    fn cache_dataset(dataset: &Self::Dataset) -> Option<DatasetFields<MssqlDataset>> {
+        dataset.try_map_native(NativeDataset::mssql)
+    }
+
+    fn partition_is_consistent(&self) -> bool {
+        self.partition_is_consistent()
+    }
 }
 
-impl CachedRuntimeRead {
-    pub fn matches_source(description: &CollectionDescription) -> bool {
-        runtime_snapshot(description).is_some()
-    }
-
-    pub fn is_valid(&self) -> bool {
-        Self::accepts_rows(&self.description, &self.observations, self.read_complete)
-            && self.origin.matches(&self.description, &self.observations, self.read_complete)
-    }
-
-    pub fn accepts_rows<'a>(
-        description: &CollectionDescription,
-        observations: impl IntoIterator<Item = &'a crate::Observation>,
-        read_complete: bool,
-    ) -> bool {
-        let Some(snapshot) = runtime_snapshot(description) else { return false };
-        if !valid_description(description, snapshot) {
-            return false;
-        }
-        let rows = observations.into_iter().map(|row| {
-            if !row.is_valid() {
-                return Err(culprit_model::locate_error!(invalid()));
-            }
-            Self::sample(row)?;
-            Ok((row.source.as_str(), row.key.as_str()))
-        });
-        culprit_protocol::captured_snapshot::population::validate(&snapshot.sources, read_complete, rows, None).is_ok()
-    }
-
-    pub(crate) fn sample(
-        row: &crate::Observation,
-    ) -> Result<&culprit_mssql::plan_cache::runtime::CachedStatementRuntime> {
-        match &row.body {
+impl RuntimeSample for crate::Observation {
+    fn cached_runtime(&self) -> Option<&CachedStatementRuntime> {
+        match &self.body {
             crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
                 crate::facts::MssqlFact::MssqlCachedRuntime(sample),
-            )) => Ok(sample),
-            _ => Err(culprit_model::locate_error!(invalid())),
+            )) => Some(sample),
+            _ => None,
         }
     }
-
-    /// An opaque reference to this original read, not a native incarnation or an authenticated archive receipt.
-    pub fn read_key(&self) -> Result<String> {
-        cached_statement_read_key(&self.read_id()?, &self.description)
-    }
-
-    /// Derive the opaque owner identity from the recorded original; it grants no authentication by itself.
-    pub fn read_id(&self) -> Result<String> {
-        self.origin.read_id()
-    }
-
-    /// A native database incarnation may survive a rename or endpoint alias. Labels and routes alone never
-    /// authorize attaching an independent captured population to a scan; body/provenance validation is separate.
-    pub fn matches_native_database(&self, snapshot: &crate::SnapshotDraft) -> bool {
-        snapshot.matches_captured_database(&self.description.target)
-    }
-
-    /// Structural matching of an original captured row. The input owner must authenticate the manifest separately.
-    pub fn captured_references(&self) -> Result<Option<Vec<DiagnosticEvidenceRef>>> {
-        if !Self::accepts_rows(&self.description, &self.observations, self.read_complete) {
-            return Err(culprit_model::locate_error!(invalid()));
-        }
-        self.origin.references(&self.description, &self.observations, self.read_complete)
-    }
-}
-
-fn runtime_snapshot(description: &CollectionDescription) -> Option<&StateSnapshotDescription> {
-    match &description.observation {
-        SourceObservation::Snapshot { snapshot, header: None, scope: None }
-            if snapshot.dataset == SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CachedRuntime)) =>
-        {
-            Some(snapshot)
-        }
-        _ => None,
-    }
-}
-
-fn valid_description(description: &CollectionDescription, snapshot: &StateSnapshotDescription) -> bool {
-    description.target.database().is_some_and(|database| database.engine == culprit_portable_roster::engine_ids::MSSQL)
-        && valid_key(&description.source)
-        && description.partition_is_consistent()
-        && snapshot.is_valid()
-}
-
-/// This source-owned read key covers runtime or separately acquired definition observations. It grants no archive authority.
-pub fn cached_statement_read_key(read_id: &str, description: &CollectionDescription) -> Result<String> {
-    let snapshot = description.observation.snapshot().ok_or_else(|| culprit_model::locate_error!(invalid()))?;
-    if !valid_digest(read_id)
-        || !matches!(
-            snapshot.dataset,
-            SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CachedRuntime))
-                | SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CachedDefinitions))
-                | SnapshotDataset::RetainedPlans
-        )
-        || !description.target.is_valid()
-        || !description.partition_is_consistent()
-        || !snapshot.is_valid()
-    {
-        return Err(culprit_model::locate_error!(invalid()));
-    }
-    let from = canonical_time(&snapshot.observed_from)?;
-    let until = canonical_time(&snapshot.observed_until)?;
-    serde_json::to_vec(&(
-        "native-cached-statement-read-v1",
-        read_id,
-        &description.target,
-        &description.partition,
-        &description.source,
-        &description.continuity,
-        snapshot.dataset,
-        from,
-        until,
-        &snapshot.sources,
-    ))
-    .map(|bytes| digest(&bytes))
-    .map_err(|_| culprit_model::locate_error!(invalid()))
-}
-
-/// The completed source owner supplies its actual identity. Hashing it neither authenticates a capture nor
-/// establishes native continuity. Unknown members remain isolated to this independently owned read.
-pub fn cached_statement_read_id(capture: &CaptureIdentity) -> Result<String> {
-    if !valid_key(&capture.observation_id)
-        || capture.revision.as_ref().is_some_and(|revision| {
-            ![&revision.outbox_id, &revision.owner_epoch, &revision.sequence].into_iter().all(|field| valid_key(field))
-        })
-    {
-        return Err(culprit_model::locate_error!(invalid()));
-    }
-    serde_json::to_vec(&("cached-statement-read-owner-v1", capture))
-        .map(|bytes| digest(&bytes))
-        .map_err(|_| culprit_model::locate_error!(invalid()))
-}
-
-fn invalid() -> Error {
-    CollectionStop::InvalidPage.error()
 }
 
 #[cfg(test)]

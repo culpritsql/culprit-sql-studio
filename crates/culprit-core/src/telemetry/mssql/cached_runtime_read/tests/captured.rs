@@ -1,10 +1,10 @@
 use super::{
-    CACHED_RUNTIME_READ_SOURCE, CachedRuntimeMetric, CachedRuntimeRead, CachedRuntimeReadOrigin, CaptureIdentity,
-    CollectionTarget, SourceObservation, SourcePartition, StateSourceCoverage, cached_statement_read_id, digest, read,
-    snapshot,
+    CACHED_RUNTIME_READ_SOURCE, CachedRuntimeMetric, CachedRuntimeRead, CaptureIdentity, CollectionTarget,
+    SourceObservation, SourcePartition, StateSourceCoverage, digest, read, snapshot,
 };
 use crate::telemetry::{ExportedRecord, TelemetryRecord};
 use culprit_model::CaptureRevision;
+use culprit_mssql::plan_cache::runtime::read::{CachedRuntimeReadOrigin, cached_statement_read_id};
 use culprit_protocol::DiagnosticCaptureRef;
 use culprit_protocol::captured_snapshot::{CapturedSnapshotOrigin, CapturedSnapshotPosition};
 

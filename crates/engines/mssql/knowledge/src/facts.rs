@@ -12,7 +12,7 @@ use crate::operations::change_capture::history::RecordedChangeCaptureHistories;
 use crate::plan_cache::definitions::{MssqlCachedDefinition, MssqlRetainedPlanDefinition};
 use crate::plan_cache::grants::StatementGrantStatistics;
 use crate::plan_cache::memory::{CacheEntryMemoryFocus, MssqlCacheEntryMemory};
-use crate::plan_cache::runtime::CachedStatementRuntime;
+use crate::plan_cache::runtime::{CachedStatementRuntime, read::CachedRuntimeRead};
 use crate::query_store::compilation::MssqlQueryCompilation;
 use crate::request_work::compiler::CompilerWaiterObservation;
 use crate::request_work::execution_profile::{ExecutionFocusRedaction, MssqlCurrentExecutionProfilePoint};
@@ -35,7 +35,9 @@ use crate::workload_advice::capture::TuningEvidence;
 use crate::workload_advice::originals::{NativeForcedPlan, NativeQueryHint, NativeTuningRecommendation};
 use culprit_model::plan::DefinitionPayload;
 use culprit_model::resources::FileIoCounters;
-use culprit_protocol::capture_history::RecordedRead;
+use culprit_protocol::{
+    capture_history::RecordedRead, captured_snapshot::CapturedSnapshotRead, settings::SettingObservation,
+};
 
 use crate::backup_history::{MssqlBackupHistoryObservation, MssqlBackupHistoryScope};
 use crate::catalog::check_constraints::MssqlCheckConstraint;
@@ -65,7 +67,7 @@ use crate::replication::hyperscale::{MssqlHyperscaleReplica, MssqlReplicationSco
 use crate::replication::samples::{AvailabilityReplicaSample, GeoReplicationSample, MssqlAzureReplicaState};
 use crate::resources::hyperscale_log_components::HyperscaleLogComponent;
 use crate::resources::log_rates::ConfiguredLogRateLimits;
-use crate::resources::managed_instance::MssqlManagedInstanceResourceHistory;
+use crate::resources::managed_instance::{MssqlManagedInstanceResourceHistory, MssqlManagedInstanceResourceSample};
 use crate::source_read::MssqlQuestion;
 use crate::workload_advice::AutomaticTuningOption;
 use culprit_model::NativeIdentity;
@@ -95,16 +97,7 @@ use ts_rs::TS;
 #[serde(tag = "kind", content = "data", rename_all = "kebab-case")]
 #[derive(culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = crate::ID)]
-pub enum MssqlFact<
-    Request,
-    CapturedManagedInstanceResourceRead,
-    CapturedPoolSettingsRead,
-    CachedRuntimeRead,
-    CapturedOperationalRead,
-    Row,
-    CapturedQueryHistoryRead,
-    Session,
-> {
+pub enum MssqlFact<Request, Source, Row, CapturedQueryHistoryRead, Session> {
     SourceQuestion(MssqlQuestion),
     FocusedRequestMemoryScope {
         result: Box<ActivityRequestMemoryFocusResult<Request>>,
@@ -112,19 +105,19 @@ pub enum MssqlFact<
     ReadableSecondaryRecoveryScope,
     // Snapshot & read containers
     IndexedViews(Box<MssqlIndexedViewCatalog>),
-    IndexedViewOriginal(RecordedRead<CapturedOperationalRead>),
-    IndexConfiguration(RecordedRead<CapturedOperationalRead>),
-    ManagedInstanceResources(Box<RecordedRead<CapturedManagedInstanceResourceRead>>),
-    PoolSettings(Box<RecordedRead<CapturedPoolSettingsRead>>),
-    CachedRuntime(Box<CachedRuntimeRead>),
-    MemoryClerks(Box<CapturedOperationalRead>),
-    TableMemory(RecordedRead<CapturedOperationalRead>),
-    FullTextPopulation(RecordedRead<CapturedOperationalRead>),
-    ChangeCapture(Box<RecordedChangeCaptureHistories<CapturedOperationalRead>>),
-    NumaNodes(RecordedRead<CapturedOperationalRead>),
-    ProcessCpuOriginal(RecordedRead<CapturedOperationalRead>),
-    TempdbMetadataMemory(Box<CapturedOperationalRead>),
-    HyperscaleLogComponents(Box<CapturedOperationalRead>),
+    IndexedViewOriginal(RecordedRead<CapturedSnapshotRead<Source, Row>>),
+    IndexConfiguration(RecordedRead<CapturedSnapshotRead<Source, Row>>),
+    ManagedInstanceResources(Box<RecordedRead<CapturedSnapshotRead<Source, MssqlManagedInstanceResourceSample>>>),
+    PoolSettings(Box<RecordedRead<CapturedSnapshotRead<Source, SettingObservation>>>),
+    CachedRuntime(Box<CachedRuntimeRead<Source, Row>>),
+    MemoryClerks(Box<CapturedSnapshotRead<Source, Row>>),
+    TableMemory(RecordedRead<CapturedSnapshotRead<Source, Row>>),
+    FullTextPopulation(RecordedRead<CapturedSnapshotRead<Source, Row>>),
+    ChangeCapture(Box<RecordedChangeCaptureHistories<CapturedSnapshotRead<Source, Row>>>),
+    NumaNodes(RecordedRead<CapturedSnapshotRead<Source, Row>>),
+    ProcessCpuOriginal(RecordedRead<CapturedSnapshotRead<Source, Row>>),
+    TempdbMetadataMemory(Box<CapturedSnapshotRead<Source, Row>>),
+    HyperscaleLogComponents(Box<CapturedSnapshotRead<Source, Row>>),
     QueryCompilation(Box<CompilationSnapshot<Row>>),
     AgentJobs {
         snapshot: Box<MssqlAgentJobsSnapshot<Row>>,
@@ -138,7 +131,7 @@ pub enum MssqlFact<
     PageWaits(Box<PageWaitSnapshot<Request>>),
     TaskSpaceRead(Box<TaskSpaceSnapshot<Request>>),
     CompilerAdmission(Box<CompilerAdmissionSnapshot<Row>>),
-    DatabasePerformanceCounters(Box<RecordedRead<CapturedOperationalRead>>),
+    DatabasePerformanceCounters(Box<RecordedRead<CapturedSnapshotRead<Source, Row>>>),
     RuntimeFragments(Box<RecordedRead<CapturedQueryHistoryRead>>),
     QueryWaitFragments(Box<RecordedRead<CapturedQueryHistoryRead>>),
 
@@ -283,27 +276,8 @@ pub enum MssqlFact<
     PageTaskHoldersSelection(Box<PageTaskHolderFocus<Request>>),
 }
 
-impl<
-    NativeSession: RequestSession,
-    Lock: ActivityLock,
-    CapturedManagedInstanceResourceRead,
-    CapturedPoolSettingsRead,
-    CachedRuntimeRead,
-    CapturedOperationalRead,
-    Row,
-    CapturedQueryHistoryRead,
-    Session,
->
-    MssqlFact<
-        RequestPoint<NativeSession, Lock>,
-        CapturedManagedInstanceResourceRead,
-        CapturedPoolSettingsRead,
-        CachedRuntimeRead,
-        CapturedOperationalRead,
-        Row,
-        CapturedQueryHistoryRead,
-        Session,
-    >
+impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row, CapturedQueryHistoryRead, Session>
+    MssqlFact<RequestPoint<NativeSession, Lock>, Source, Row, CapturedQueryHistoryRead, Session>
 {
     pub fn retained_catalog_dataset<D>(&self) -> Option<culprit_protocol::DatasetFields<D>> {
         match self {

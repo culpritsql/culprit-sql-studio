@@ -8,10 +8,10 @@ use culprit_model::{
     coverage::{SourceOutcome, StateSourceCoverage},
     native_counters::NativeCounterSet,
 };
-use culprit_mssql::resources::memory_clerks::memory_clerk_source_is_valid;
 use culprit_mssql::resources::memory_clerks::report::{
     self as owner, MemoryClerkReport, explain_captured_samples, explain_snapshot_samples,
 };
+use culprit_mssql::resources::memory_clerks::{memory_clerk_source_is_valid, owns_population};
 use culprit_protocol::NativeReadContext;
 
 /// Acquisition domains remain explicit; a saved snapshot cannot invent original read clocks or counts.
@@ -43,9 +43,19 @@ pub fn explain_snapshot(snapshot: &Snapshot) -> Result<Option<MemoryClerkReport>
     explain(MemoryClerkEvidence::Snapshot { samples: &samples, source }).map(Some)
 }
 
+/// Only the authenticated operational source can name the memory-clerk population.
+pub fn captured_coverage(read: &CapturedOperationalRead) -> Result<&StateSourceCoverage> {
+    let pool = crate::telemetry::mssql_pool_current_authority(&read.description)?;
+    if !read.is_valid() || !owns_population(&read.description.target, pool) {
+        return Err(locate_error!(culprit_protocol::CollectionStop::InvalidPage.error()));
+    }
+    read.source_coverage(crate::source_id::MEMORY_CLERKS)
+        .ok_or_else(|| locate_error!(culprit_protocol::CollectionStop::InvalidPage.error()))
+}
+
 /// Interpret one original shared capture. Structural binding is separate from the input owner's authentication.
 pub fn explain_captured(read: &CapturedOperationalRead) -> Result<MemoryClerkReport> {
-    let coverage = read.memory_clerk_source()?;
+    let coverage = captured_coverage(read)?;
     let observations = read.observations.iter().filter(|row| row.source == coverage.source).collect::<Vec<_>>();
     explain_source(&read.description, coverage, &observations, read.read_complete)
 }
@@ -57,10 +67,7 @@ pub fn explain_source(
     read_complete: bool,
 ) -> Result<MemoryClerkReport> {
     let pool = crate::telemetry::mssql_pool_current_authority(source)?.filter(|authority| authority.native.is_some());
-    if !matches!(&source.target, culprit_protocol::CollectionTarget::Shared(resource)
-            if resource.kind == culprit_model::identity::SharedResourceKind::Instance)
-        && pool.is_none()
-    {
+    if !owns_population(&source.target, pool) {
         return Err(locate_error!(owner::invalid()));
     }
     let snapshot = source.observation.snapshot().ok_or_else(|| locate_error!(owner::invalid()))?;
