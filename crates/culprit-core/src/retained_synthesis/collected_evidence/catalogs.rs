@@ -31,7 +31,7 @@ pub struct CatalogContext {
     constraints: Vec<ConstraintIssue>,
     sequences: Vec<culprit_model::resources::SequenceCapacity>,
     coverage: CatalogCoverage<SnapshotDataset>,
-    provenance: CatalogProvenance,
+    pub(in crate::retained_synthesis) provenance: CatalogProvenance,
 }
 impl CatalogContext {
     pub fn from_originals_in(
