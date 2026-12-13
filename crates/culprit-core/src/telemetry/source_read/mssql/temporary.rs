@@ -18,37 +18,29 @@ impl SourceReadFocus {
         capture: &DiagnosticCaptureRef,
         rows: &[(&DiagnosticEvidenceRef, &ExportedRecord)],
     ) -> Result<TemporaryResourceAnswer> {
-        let basis_context = self.original_context(original_source)?;
         let result = self.snapshot_result(
             SourceReadQuestion::Mssql(MssqlQuestion::TemporarySpaceContributors),
             original_source,
             original,
             source,
             capture,
+            rows,
         )?;
-        if result.snapshot.records as usize != rows.len() || rows.len() > MAX_TEMPORARY_ANSWER_TASKS {
+        if rows.len() > MAX_TEMPORARY_ANSWER_TASKS {
             return Err(culprit_model::locate_error!(invalid()));
         }
         let TelemetryRecord::Operational(row) = &original.record else {
             return Err(culprit_model::locate_error!(invalid()));
         };
         let (_, boundary) = row.cleanup_boundary().ok_or_else(|| culprit_model::locate_error!(invalid()))?;
-        let tasks = rows
-            .iter()
-            .map(|(receipt, row)| {
-                let point = result.point(receipt, row)?;
+        let tasks = result
+            .points()
+            .map(|row| {
+                let (receipt, point) = row?;
                 let task = point.body.task_allocation().ok_or_else(|| culprit_model::locate_error!(invalid()))?;
-                Ok((*receipt, task))
+                Ok((receipt, task))
             })
             .collect::<Result<Vec<_>>>()?;
-        TemporaryResourceAnswer::from_tasks(
-            &self.basis,
-            basis_context,
-            boundary,
-            capture,
-            result.context,
-            result.snapshot.coverage_state()?,
-            &tasks,
-        )
+        TemporaryResourceAnswer::from_tasks(result.receipts, boundary, &tasks)
     }
 }

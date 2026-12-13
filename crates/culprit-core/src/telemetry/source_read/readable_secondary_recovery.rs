@@ -79,31 +79,27 @@ impl ReadableSecondaryRecoveryAnswer {
             original,
             source,
             capture,
+            rows,
         )?;
-        if result.snapshot.records as usize != rows.len() || rows.len() > 1 {
-            return Err(culprit_model::locate_error!(invalid()));
-        }
-        let observation = match rows {
-            [] => None,
-            [(reference, row)] => {
-                let crate::Observation { body: crate::ObservationBody::Engine(fact), .. } =
-                    result.point(reference, row)?
-                else {
+        let observation = match result.optional_point()? {
+            Some((receipt, point)) => {
+                let crate::ObservationBody::Engine(fact) = &point.body else {
                     return Err(culprit_model::locate_error!(invalid()));
                 };
-                if reference.row_ordinal != 0 || !fact.fits_readable_secondary_recovery_request(request, source) {
+                if !fact.fits_readable_secondary_recovery_request(request, source) {
                     return Err(culprit_model::locate_error!(invalid()));
                 }
-                Some((*reference).clone())
+                Some(receipt.clone())
             }
-            _ => return Err(culprit_model::locate_error!(invalid())),
+            None => None,
         };
+        let read = result.receipts;
         let answer = Self {
-            basis: focus.basis.as_ref().clone(),
-            basis_context: focus.original_context(original_source)?,
-            result: capture.clone(),
-            result_context: result.context.clone(),
-            source_state: result.snapshot.coverage_state()?,
+            basis: read.basis,
+            basis_context: read.basis_context,
+            result: read.result,
+            result_context: read.result_context,
+            source_state: read.source_state,
             observation,
         };
         if !answer.is_valid() {

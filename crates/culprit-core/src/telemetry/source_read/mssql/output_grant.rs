@@ -1,18 +1,15 @@
 //! A result-output request can ask about its reservation; the answer never identifies a slow client or network cause.
 use super::MssqlPrerequisite;
-use crate::telemetry::NativeDataset;
 use crate::telemetry::RequestFocusPolicy;
 use crate::telemetry::source_read::invalid;
 use crate::telemetry::{
-    ActivityRequestFocus, CollectionDescription, DiagnosticEpisode, ExportedRecord, SnapshotDataset, SourceReadFocus,
+    ActivityRequestFocus, CollectionDescription, DiagnosticEpisode, ExportedRecord, SourceReadFocus,
     SourceReadPrerequisite, SourceReadQuestion,
 };
 use culprit_model::{error::Result, waits::WaitMechanism};
 use culprit_mssql::request_work::memory::MAX_REQUEST_MEMORY_OBSERVATIONS;
-use culprit_mssql::request_work::participant::MssqlRequestFocus;
-use culprit_mssql::source_read::output_grant::{OutputGrantRetentionAnswer, OutputRequest};
+use culprit_mssql::source_read::output_grant::OutputGrantRetentionAnswer;
 use culprit_mssql::source_read::prerequisite::selection::ReadTrigger;
-use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::capture::MssqlQuestion;
 use culprit_protocol::source_read::ReadQuestion;
 use culprit_protocol::{DiagnosticCaptureRef, DiagnosticEvidenceRef};
@@ -25,14 +22,6 @@ impl DiagnosticEpisode {
         culprit_mssql::source_read::from_observed_wait(output.class(), Some(output))
             .map(SourceReadQuestion::Mssql)
             .filter(|question| question.admission_owner() == Some(self.scope.target.engine()))
-    }
-}
-
-fn output_wait_context(request: &ActivityRequestFocus) -> OutputRequest<'_> {
-    OutputRequest {
-        receipt: &request.parent,
-        origin: request.request_origin(),
-        elapsed_ms: request.original.wait.as_ref().and_then(|wait| wait.elapsed_ms.as_deref()),
     }
 }
 
@@ -101,16 +90,14 @@ impl SourceReadFocus {
             original,
             source,
             capture,
+            rows,
         )?;
-        if result.snapshot.dataset != SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CurrentRequestMemory))
-            || rows.len() != result.snapshot.records as usize
-            || rows.len() > MAX_REQUEST_MEMORY_OBSERVATIONS
-        {
+        if rows.len() > MAX_REQUEST_MEMORY_OBSERVATIONS {
             return Err(culprit_model::locate_error!(invalid()));
         }
         let mut grants = Vec::with_capacity(rows.len());
-        for (receipt, row) in rows {
-            let original = result.point(receipt, row)?;
+        for point in result.points() {
+            let (receipt, original) = point?;
             let crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
                 crate::facts::MssqlFact::ExecutionGrant(grant),
             )) = &original.body
@@ -120,21 +107,13 @@ impl SourceReadFocus {
             if !crate::telemetry::request_grant_fits_source(grant, source) {
                 return Err(culprit_model::locate_error!(invalid()));
             }
-            grants.push((*receipt, grant.as_ref()));
+            grants.push((receipt, grant.as_ref()));
         }
-        OutputGrantRetentionAnswer::from_grants(
-            output_wait_context(request),
-            self.original_context(original_source)?,
-            capture,
-            result.context,
-            result.snapshot.coverage_state()?,
-            &grants,
-            |request| request.wait.as_ref(),
-        )
+        OutputGrantRetentionAnswer::from_grants(result.receipts, request, &grants)
     }
 
     pub fn matches_output_grant_answer(&self, answer: &OutputGrantRetentionAnswer) -> bool {
         matches!(&self.prerequisite, SourceReadPrerequisite::Mssql(MssqlPrerequisite::ObservedClientOutputWait { request })
-            if request.output_memory_wait().is_some() && answer.matches_request(output_wait_context(request)))
+            if answer.matches_request(request))
     }
 }

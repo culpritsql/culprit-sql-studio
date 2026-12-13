@@ -3,6 +3,16 @@
 use crate::{DiagnosticCaptureRef, DiagnosticEvidenceRef, NativeReadContext};
 use culprit_model::{EngineId, ObservationBounds};
 
+/// Shared input for a native answer. The host authenticates the two exports and coverage.
+/// Each answer still proves its own native scope, timing and participant on construction and replay.
+pub struct SnapshotReceipts {
+    pub basis: DiagnosticEvidenceRef,
+    pub basis_context: NativeReadContext,
+    pub result: DiagnosticCaptureRef,
+    pub result_context: NativeReadContext,
+    pub source_state: culprit_model::SourceState,
+}
+
 impl DiagnosticCaptureRef {
     pub fn is_source_result_for(&self, basis: &DiagnosticEvidenceRef) -> bool {
         self.is_valid()

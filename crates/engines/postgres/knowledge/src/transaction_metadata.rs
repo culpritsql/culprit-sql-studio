@@ -487,6 +487,10 @@ impl<Actor: TransactionActor> PostgresTransactionMetadata<Actor> {
             })
     }
 
+    pub fn matches_result(&self, execution: &NativeReadContext, state: SourceState) -> bool {
+        self.matches_execution(execution) && (state != SourceState::Collected || self.observation_is_complete())
+    }
+
     pub fn overflowed_backends(&self) -> Vec<culprit_model::NativeActivityIdentity> {
         self.caches
             .iter()
