@@ -220,7 +220,7 @@ fn qualify(
         issues.insert(OutputBlockingIssue::UnknownNativeWait);
         return Ok(None);
     };
-    if crate::engines::native_spec_for_id(&id).waits().rules.mechanism(native)
+    if crate::engines::native_spec_for_id(&id).wait_rules().mechanism(native)
         != Some(culprit_model::waits::WaitMechanism::ClientResultOutput)
     {
         return Ok(None);

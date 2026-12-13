@@ -29,7 +29,7 @@ pub(super) fn append_in(
             || wait
                 .native_type
                 .as_deref()
-                .is_some_and(|native| crate::native_spec(owner).waits().rules.commit_stage(native).is_some())
+                .is_some_and(|native| crate::native_spec(owner).wait_rules().commit_stage(native).is_some())
     });
     if !supported {
         return Ok(());

@@ -4,14 +4,15 @@ use culprit_check_kit::wait_policy::{MissingWaitEvidence, WaitPolicy, WaitReport
 use culprit_model::t;
 use culprit_protocol::wait_semantics::WaitRules;
 
+pub static RULES: WaitRules = WaitRules {
+    client_output: Some("Client: ClientWrite"),
+    mechanism_for: |_| None,
+    class_for: crate::family::activity::wait_class,
+    commit_stage_for: crate::commit_evidence::wait_stage,
+    commit_counter_for: crate::commit_evidence::counter_kind,
+};
+
 pub static WAITS: WaitPolicy = WaitPolicy {
-    rules: WaitRules {
-        client_output: Some("Client: ClientWrite"),
-        mechanism_for: |_| None,
-        class_for: crate::family::activity::wait_class,
-        commit_stage_for: crate::commit_evidence::wait_stage,
-        commit_counter_for: crate::commit_evidence::counter_kind,
-    },
     missing: MissingWaitEvidence::SampledSessions,
     history: IntervalHistoryPolicy::NONE,
     local_words: None,

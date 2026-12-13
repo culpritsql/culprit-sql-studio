@@ -6,7 +6,6 @@ use culprit_model::catalog::Setting;
 use culprit_model::coverage::SourceOutcome;
 use culprit_model::i18n::CatalogKey;
 use culprit_model::waits::{NamedWait, WaitScope};
-use culprit_protocol::wait_semantics::WaitRules;
 
 pub struct WaitReportInput<'a> {
     pub server: &'a ServerInfo,
@@ -35,7 +34,6 @@ pub enum MissingWaitEvidence {
 }
 
 pub struct WaitPolicy {
-    pub rules: WaitRules,
     pub missing: MissingWaitEvidence,
     pub history: IntervalHistoryPolicy,
     pub local_words: Option<fn() -> String>,
@@ -46,7 +44,6 @@ pub struct WaitPolicy {
 
 impl WaitPolicy {
     pub const UNAVAILABLE: Self = Self {
-        rules: WaitRules::NONE,
         missing: MissingWaitEvidence::Unavailable {
             explanation: culprit_model::key!("view.dashboard.waits.none"),
             source: None,

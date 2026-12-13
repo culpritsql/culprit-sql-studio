@@ -5,8 +5,9 @@ use culprit_check_kit::wait_policy::{MissingWaitEvidence, WaitPolicy, WaitReport
 use culprit_model::coverage::SourceOutcome;
 use culprit_model::t;
 
+pub use crate::activity::waits::RULES;
+
 pub static WAITS: WaitPolicy = WaitPolicy {
-    rules: crate::activity::waits::RULES,
     missing: MissingWaitEvidence::WaitCounters,
     history: IntervalHistoryPolicy {
         is_interval_history: |kind| matches!(kind, Some(culprit_model::WorkloadKind::IntervalHistory)),

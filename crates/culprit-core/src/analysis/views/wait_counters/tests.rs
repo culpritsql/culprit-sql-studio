@@ -18,8 +18,7 @@ fn read() -> WaitCounterSnapshot {
             mechanism: crate::native_spec(
                 culprit_portable_roster::builtin_roster().require(&culprit_portable_roster::engine_ids::MSSQL).unwrap(),
             )
-            .waits()
-            .rules
+            .wait_rules()
             .mechanism(name),
             scope: MeasurementScope::Server,
             reset: ResetMarker::Unknown,
@@ -245,8 +244,7 @@ fn unknown_original_namespace_keeps_independent_waits_with_an_explicit_qualifica
     let mechanism = crate::native_spec(
         culprit_portable_roster::builtin_roster().require(&culprit_portable_roster::engine_ids::MSSQL).unwrap(),
     )
-    .waits()
-    .rules
+    .wait_rules()
     .mechanism("RBIO_RG_STORAGE")
     .unwrap();
     assert!(report.entries[2].explanation.contains(&mechanism.label()));

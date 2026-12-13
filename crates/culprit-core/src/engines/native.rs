@@ -229,6 +229,8 @@ pub trait NativeEngineSpec: Send + Sync {
         false
     }
 
+    fn wait_rules(&self) -> &'static culprit_protocol::wait_semantics::WaitRules;
+
     fn waits(&self) -> &'static culprit_check_kit::wait_policy::WaitPolicy;
 
     fn operational_dashboard(&self) -> OperationalDashboard {
@@ -474,6 +476,10 @@ static UNREGISTERED_NATIVE_SPEC: UnregisteredNativeSpec = UnregisteredNativeSpec
 impl NativeEngineSpec for UnregisteredNativeSpec {
     fn scan_sources(&self) -> &'static ScanSources<&'static [&'static str]> {
         &ScanSources { archive: &[], retained_plans: None, optional: OptionalSources::NONE }
+    }
+
+    fn wait_rules(&self) -> &'static culprit_protocol::wait_semantics::WaitRules {
+        &culprit_protocol::wait_semantics::WaitRules::NONE
     }
 
     fn waits(&self) -> &'static culprit_check_kit::wait_policy::WaitPolicy {

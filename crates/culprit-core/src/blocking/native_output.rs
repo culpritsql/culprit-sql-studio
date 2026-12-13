@@ -5,8 +5,7 @@ mod tests {
         let roster = culprit_portable_roster::builtin_roster();
         assert_eq!(
             crate::engines::native_spec_for_id(&culprit_portable_roster::engine_ids::MSSQL)
-                .waits()
-                .rules
+                .wait_rules()
                 .mechanism("ASYNC_NETWORK_IO"),
             Some(culprit_model::waits::WaitMechanism::ClientResultOutput)
         );
@@ -14,12 +13,12 @@ mod tests {
             let expected = (engine == culprit_portable_roster::engine_ids::POSTGRES)
                 .then_some(culprit_model::waits::WaitMechanism::ClientResultOutput);
             assert_eq!(
-                crate::engines::native_spec_for_id(&engine).waits().rules.mechanism("Client: ClientWrite"),
+                crate::engines::native_spec_for_id(&engine).wait_rules().mechanism("Client: ClientWrite"),
                 expected,
                 "{engine:?}"
             );
             assert_eq!(
-                crate::engines::native_spec_for_id(&engine).waits().rules.mechanism("Client: ClientRead"),
+                crate::engines::native_spec_for_id(&engine).wait_rules().mechanism("Client: ClientRead"),
                 None,
                 "{engine:?}"
             );

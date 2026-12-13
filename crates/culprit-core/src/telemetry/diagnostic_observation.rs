@@ -224,7 +224,7 @@ fn signals(
     }
     if row.scope == ActivityScopeBasis::RequestDatabase
         && row.wait.as_ref().and_then(|wait| wait.native_type.as_deref()).is_some_and(|wait| {
-            crate::engines::native_spec_for_id(&engine).waits().rules.mechanism(wait)
+            crate::engines::native_spec_for_id(&engine).wait_rules().mechanism(wait)
                 == Some(WaitMechanism::ClientResultOutput)
         })
     {
