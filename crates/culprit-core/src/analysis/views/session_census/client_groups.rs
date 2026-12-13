@@ -1,11 +1,11 @@
 //! One original census owns both session deduplication and observed client-label totals.
 
-use super::{field, number};
 use crate::telemetry::*;
 use culprit_model::NativeActivityIdentity;
 use culprit_model::{format, t};
 use culprit_protocol::reports::session_census_report::{
-    SessionCensusClientGroup, SessionCensusClientGroups, SessionClientDatabase, SessionClientGroupKey,
+    SessionCensusClientGroup, SessionCensusClientGroups, SessionCensusField as Field, SessionClientDatabase,
+    SessionClientGroupKey,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -42,10 +42,7 @@ impl<'a> SessionFacts<'a> {
         let context = row.session_context.as_deref()?;
         let native = context.native.as_deref()?;
         let database = match native {
-            SessionNativeContext::Mssql(native) => SessionClientDatabase::CurrentSession {
-                native_id: native.session_database_id.as_deref().filter(|id| *id != "0")?.into(),
-                name: native.session_database_name.clone(),
-            },
+            SessionNativeContext::Mssql(native) => native.client_database()?,
             SessionNativeContext::Postgres(native) if native.is_client_backend() => SessionClientDatabase::Backend {
                 native_id: native.database_oid.as_deref().filter(|id| *id != "0")?.into(),
                 name: native.database_name.clone(),
@@ -208,9 +205,6 @@ fn retain_request_connection<'a>(row: &'a ActivityObservation, connections: &mut
 }
 
 fn entry(key: SessionClientGroupKey, group: Group<'_, '_>, details: GroupDetails) -> SessionCensusClientGroup {
-    let reads = sum(&group.sessions, |session| session.facts.logical_reads);
-    let writes = sum(&group.sessions, |session| session.facts.writes);
-    let elapsed = sum(&group.sessions, |session| session.facts.elapsed_ms);
     let mut limitations = if group.sessions.iter().any(|session| {
         session.facts.elapsed_ms.is_some_and(|value| value.parse::<i32>().is_ok_and(|native| native < 0))
     }) {
@@ -227,26 +221,30 @@ fn entry(key: SessionClientGroupKey, group: Group<'_, '_>, details: GroupDetails
     }
     let observed_sessions = group.sessions.len() as u32;
     let mut fields = vec![
-        field(
+        Field::text(
             "session_database_id",
             t!("view.session_census.field.session_database_id"),
             key.database.native_id().map(str::to_owned),
         ),
-        field(
+        Field::text(
             "session_database_name",
             t!("view.session_census.field.session_database_name"),
             key.database.name().map(str::to_owned),
         ),
-        field("host", t!("view.session_census.field.host"), key.host.clone()),
-        field("application", t!("view.session_census.field.application"), key.application.clone()),
-        field("library", t!("view.session_census.field.library"), key.library.clone()),
-        number(
+        Field::text("host", t!("view.session_census.field.host"), key.host.clone()),
+        Field::text("application", t!("view.session_census.field.application"), key.application.clone()),
+        Field::text("library", t!("view.session_census.field.library"), key.library.clone()),
+        Field::number(
             "observed_sessions",
             t!("view.session_census.groups.field.sessions"),
             Some(&observed_sessions.to_string()),
         ),
-        number("observed_requests", t!("view.session_census.groups.field.requests"), Some(&group.requests.to_string())),
-        field(
+        Field::number(
+            "observed_requests",
+            t!("view.session_census.groups.field.requests"),
+            Some(&group.requests.to_string()),
+        ),
+        Field::text(
             "database_basis",
             t!("view.session_census.groups.field.database_basis"),
             Some(match &key.database {
@@ -262,9 +260,21 @@ fn entry(key: SessionClientGroupKey, group: Group<'_, '_>, details: GroupDetails
     ];
     fields.extend(time_fields(&group.sessions));
     fields.extend([
-        number("session_logical_reads", t!("view.session_census.groups.field.logical_reads"), reads.as_deref()),
-        number("session_writes", t!("view.session_census.groups.field.writes"), writes.as_deref()),
-        number("session_age_ms", t!("view.session_census.groups.field.elapsed"), elapsed.as_deref()),
+        Field::total(
+            "session_logical_reads",
+            t!("view.session_census.groups.field.logical_reads"),
+            group.sessions.iter().map(|session| session.facts.logical_reads),
+        ),
+        Field::total(
+            "session_writes",
+            t!("view.session_census.groups.field.writes"),
+            group.sessions.iter().map(|session| session.facts.writes),
+        ),
+        Field::total(
+            "session_age_ms",
+            t!("view.session_census.groups.field.elapsed"),
+            group.sessions.iter().map(|session| session.facts.elapsed_ms),
+        ),
     ]);
     if matches!(details, GroupDetails::Recent) {
         fields.extend(recent::fields(&group.sessions));
@@ -272,9 +282,7 @@ fn entry(key: SessionClientGroupKey, group: Group<'_, '_>, details: GroupDetails
     SessionCensusClientGroup { key, observed_sessions, observed_requests: group.requests, limitations, fields }
 }
 
-fn time_fields(
-    sessions: &[&ClientSession<'_>],
-) -> Vec<culprit_protocol::reports::session_census_report::SessionCensusField> {
+fn time_fields(sessions: &[&ClientSession<'_>]) -> Vec<Field> {
     match sessions.first().map(|session| session.facts.times) {
         Some(SessionTimes::OffsetFree { .. }) => {
             let login = sessions
@@ -294,8 +302,8 @@ fn time_fields(
                 .collect::<Option<Vec<_>>>()
                 .and_then(|times| times.into_iter().max().map(str::to_owned));
             vec![
-                field("earliest_login", t!("view.session_census.groups.field.earliest_login"), login),
-                field("latest_end", t!("view.session_census.groups.field.latest_end"), end),
+                Field::text("earliest_login", t!("view.session_census.groups.field.earliest_login"), login),
+                Field::text("latest_end", t!("view.session_census.groups.field.latest_end"), end),
             ]
         }
         Some(SessionTimes::BackendUtc { .. }) => {
@@ -307,18 +315,14 @@ fn time_fields(
                 })
                 .collect::<Option<Vec<_>>>()
                 .and_then(|times| times.into_iter().min().map(str::to_owned));
-            vec![field("earliest_backend_start_utc", t!("view.session_census.groups.field.backend_start"), started)]
+            vec![Field::text(
+                "earliest_backend_start_utc",
+                t!("view.session_census.groups.field.backend_start"),
+                started,
+            )]
         }
         _ => Vec::new(),
     }
-}
-
-/// At most MAX_ACTIVITY_FRAME_OBSERVATIONS u64 values fit exactly in u128. Missing/overflow never becomes zero.
-fn sum<'a>(sessions: &[&ClientSession<'a>], value: impl Fn(&ClientSession<'a>) -> Option<&'a str>) -> Option<String> {
-    sessions
-        .iter()
-        .try_fold(0u128, |total, session| total.checked_add(value(session)?.parse::<u128>().ok()?))
-        .map(|total| total.to_string())
 }
 
 #[cfg(test)]
