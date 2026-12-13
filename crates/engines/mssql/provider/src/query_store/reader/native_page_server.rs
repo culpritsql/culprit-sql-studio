@@ -67,12 +67,7 @@ async fn owned_page_server_runtime_projection_keeps_native_profile_and_settles_t
     };
     assert_eq!(shutdown, SourceShutdown::Quiescent, "unconfirmed shutdown is not compatibility success");
     assert!(quiet.unwrap());
-    assert!(
-        !reader
-            .source_metrics()
-            .unwrap()
-            .has_unconfirmed_work(culprit_protocol::read_metrics::ClientReadMetrics::has_unconfirmed_work)
-    );
+    assert!(!reader.source_metrics().unwrap().has_unconfirmed_work());
 }
 
 async fn projection(reader: &mut Reader<MeasuredRead>) -> Result<Value> {

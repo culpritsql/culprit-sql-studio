@@ -1,12 +1,13 @@
 //! Paid SQL Server read phases. Preparation and observation each own unqualified session work and actual SET work.
 use super::{MssqlSessionReadWork, SourceSessionWork};
 use culprit_protocol::CollectionBudget;
+use culprit_protocol::read_metrics::ClientReadMetrics;
 use serde::Serialize;
 
 #[derive(Serialize)]
-struct WireReadMetrics<'a, C, W> {
+struct WireReadMetrics<'a, W> {
     #[serde(flatten)]
-    client: &'a C,
+    client: &'a ClientReadMetrics,
     native_session_work: Option<NativeSessionEnvelope<W>>,
 }
 
@@ -63,20 +64,20 @@ impl<'a> From<&'a SourceSessionWork> for UnqualifiedWork<'a> {
 }
 
 #[derive(Clone, Debug, PartialEq)]
-pub struct Phase<C> {
+pub struct Phase {
     pub queries: u32,
-    pub client: C,
+    pub client: ClientReadMetrics,
     pub session: Option<SourceSessionWork>,
-    pub session_setup: C,
+    pub session_setup: ClientReadMetrics,
 }
 
-impl<C: Serialize> Serialize for Phase<C> {
+impl Serialize for Phase {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         #[derive(Serialize)]
-        struct WirePhase<'a, C> {
+        struct WirePhase<'a> {
             queries: u32,
-            metrics: WireReadMetrics<'a, C, UnqualifiedWork<'a>>,
-            session_setup: WireReadMetrics<'a, C, ()>,
+            metrics: WireReadMetrics<'a, UnqualifiedWork<'a>>,
+            session_setup: WireReadMetrics<'a, ()>,
         }
         WirePhase {
             queries: self.queries,
@@ -90,34 +91,26 @@ impl<C: Serialize> Serialize for Phase<C> {
     }
 }
 
-impl<C> Phase<C> {
+impl Phase {
     /// Apply the archive's original size and preview rules before the held reader transfers to the source phase.
-    pub fn admit(
-        mut self,
-        valid_client: impl Fn(&C) -> bool,
-        restrict_client: impl Fn(&C) -> culprit_model::Result<C>,
-        valid_session: impl Fn(&SourceSessionWork) -> bool,
-    ) -> Option<Self> {
-        if !valid_client(&self.client)
-            || !valid_client(&self.session_setup)
-            || !self.session.as_ref().is_none_or(&valid_session)
-        {
+    pub fn admit(mut self) -> Option<Self> {
+        if !self.session.as_ref().is_none_or(valid_source_session_work) {
             return None;
         }
-        self.client = restrict_client(&self.client).ok()?;
-        self.session_setup = restrict_client(&self.session_setup).ok()?;
-        (valid_client(&self.client) && valid_client(&self.session_setup)).then_some(self)
+        self.client = self.client.restricted().ok()?;
+        self.session_setup = self.session_setup.restricted().ok()?;
+        (self.client.is_valid() && self.session_setup.is_valid()).then_some(self)
     }
 
-    pub fn is_valid(&self, valid_client: impl Fn(&C) -> bool, tasks: impl Fn(&C) -> u64) -> bool {
+    pub fn is_valid(&self) -> bool {
         let session_valid = self.session.as_ref().is_none_or(valid_source_session_work);
         valid_phase_accounting(
             self.queries,
             true,
             true,
-            valid_client(&self.client) && session_valid,
-            valid_client(&self.session_setup),
-            tasks(&self.client),
+            self.client.is_valid() && session_valid,
+            self.session_setup.is_valid(),
+            self.client.task_count(),
         )
     }
 }
@@ -146,13 +139,13 @@ pub fn valid_qualification_accounting(
     aggregate_budget.validate().is_ok() && preparation_valid && observer_valid
 }
 
-pub fn valid_source_session_work(work: &SourceSessionWork) -> bool {
+fn valid_source_session_work(work: &SourceSessionWork) -> bool {
     work.is_valid(|never| match *never {})
         && serde_json::to_vec(&NativeSessionEnvelope::new(UnqualifiedWork::from(work)))
             .is_ok_and(|bytes| bytes.len() <= super::MAX_NATIVE_SESSION_WORK_BYTES)
 }
 
-/// Engine-owned qualification accounting view shared by Knowledge's `Qualification<C>` and Core's
+/// Engine-owned qualification accounting view shared by Knowledge's `Qualification` and Core's
 /// `MssqlQualificationReadWork`.
 pub struct AccountingView<'a> {
     pub valid: bool,
@@ -224,29 +217,25 @@ pub fn covers_source_window(
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
-pub struct Qualification<C> {
+pub struct Qualification {
     pub aggregate_budget: CollectionBudget,
-    pub preparation: Phase<C>,
-    pub observer: Phase<C>,
+    pub preparation: Phase,
+    pub observer: Phase,
 }
 
-impl<C> Qualification<C> {
-    pub fn is_valid(&self, valid_client: impl Fn(&C) -> bool, tasks: impl Fn(&C) -> u64) -> bool {
-        valid_qualification_accounting(
-            &self.aggregate_budget,
-            self.preparation.is_valid(&valid_client, &tasks),
-            self.observer.is_valid(&valid_client, &tasks),
-        )
+impl Qualification {
+    pub fn is_valid(&self) -> bool {
+        valid_qualification_accounting(&self.aggregate_budget, self.preparation.is_valid(), self.observer.is_valid())
     }
 }
 
 #[derive(Clone, Debug, PartialEq)]
-pub struct CapturedRead<C> {
-    pub client: C,
-    pub session: Option<MssqlSessionReadWork<Qualification<C>>>,
+pub struct SourceReadMetrics {
+    pub client: ClientReadMetrics,
+    pub session: Option<MssqlSessionReadWork<Qualification>>,
 }
 
-impl<C: Serialize> Serialize for CapturedRead<C> {
+impl Serialize for SourceReadMetrics {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         WireReadMetrics {
             client: &self.client,
@@ -256,23 +245,21 @@ impl<C: Serialize> Serialize for CapturedRead<C> {
     }
 }
 
-impl<C> CapturedRead<C> {
-    pub fn unqualified(client: C, session: Option<SourceSessionWork>) -> Self {
+impl SourceReadMetrics {
+    pub fn unqualified(client: ClientReadMetrics, session: Option<SourceSessionWork>) -> Self {
         Self { client, session: session.map(SourceSessionWork::into_unqualified) }
     }
 
-    pub fn has_unconfirmed_work(&self, client_unconfirmed: impl FnOnce(&C) -> bool) -> bool {
-        client_unconfirmed(&self.client)
+    pub fn has_unconfirmed_work(&self) -> bool {
+        self.client.has_unconfirmed_work()
             || self.session.as_ref().is_some_and(MssqlSessionReadWork::has_unconfirmed_work)
     }
-}
 
-impl<C: Serialize> CapturedRead<C> {
-    /// Applies the same client, qualification and encoded session-work size checks as Core's `ReadWorkMetrics::is_valid`.
-    pub fn is_valid(&self, valid_client: impl Fn(&C) -> bool, tasks: impl Fn(&C) -> u64) -> bool {
-        valid_client(&self.client)
+    /// Apply the archived limits to the full live session proof before handing it to the host.
+    pub fn is_valid(&self) -> bool {
+        self.client.is_valid()
             && self.session.as_ref().is_none_or(|work| {
-                work.is_valid(|paid| paid.is_valid(&valid_client, &tasks))
+                work.is_valid(Qualification::is_valid)
                     && serde_json::to_vec(&NativeSessionEnvelope::new(work))
                         .is_ok_and(|bytes| bytes.len() <= super::MAX_NATIVE_SESSION_WORK_BYTES)
             })
@@ -341,31 +328,11 @@ mod tests {
     use crate::resources::session_read::{
         MssqlSessionReadInterval, MssqlSessionReadPoint, NativeReadSettlement, NativeReadWorkIssue,
     };
-    use culprit_model::{DatabaseIdentity, Error, ErrorCode, NativeActivityIdentity};
+    use culprit_model::{
+        DatabaseIdentity, NativeActivityIdentity,
+        plan::{DefinitionPayload, PayloadUnavailable, digest},
+    };
     use culprit_protocol::{NativeReadContext, SourcePartition};
-
-    #[derive(Clone, Debug, PartialEq, Serialize)]
-    struct DummyClient {
-        valid: bool,
-        restricted: bool,
-        allow_restrict: bool,
-        post_restrict_valid: bool,
-    }
-
-    impl DummyClient {
-        fn ok() -> Self {
-            Self { valid: true, restricted: false, allow_restrict: true, post_restrict_valid: true }
-        }
-        fn is_valid(&self) -> bool {
-            self.valid
-        }
-        fn restrict(&self) -> culprit_model::Result<Self> {
-            if !self.allow_restrict {
-                return Err(Error::new(ErrorCode::Internal, "restrict failed"));
-            }
-            Ok(Self { valid: self.post_restrict_valid, restricted: true, ..self.clone() })
-        }
-    }
 
     fn context(database: &str, from: &str, until: &str) -> NativeReadContext {
         let target = DatabaseIdentity::server(crate::ID, database, "fixture.invalid", 1433, Some("incarnation".into()));
@@ -425,56 +392,62 @@ mod tests {
 
     #[test]
     fn phase_admit_exercises_every_validation_and_restriction_branch() {
+        let client = || ClientReadMetrics {
+            connection_work: None,
+            active_tasks: 0,
+            untracked_tasks: 0,
+            templates: vec![culprit_protocol::ReadQueryMetrics {
+                template_id: digest(b"statement"),
+                statement: DefinitionPayload::from_redacted_text("private-phase-canary".into()),
+                completed_tasks: 1,
+                failures: 0,
+                timeouts: 0,
+                cancellations: 0,
+                unconfirmed_cancellations: 0,
+                stop_causes: vec![],
+                rows_decoded: "1".into(),
+                charged_value_bytes: "16".into(),
+                client_elapsed_ms: 2.0,
+            }],
+        };
         let base = |session: Option<SourceSessionWork>| Phase {
             queries: 2,
-            client: DummyClient::ok(),
+            client: client(),
             session,
-            session_setup: DummyClient::ok(),
+            session_setup: client(),
         };
 
-        let admitted_none = base(None).admit(DummyClient::is_valid, DummyClient::restrict, |_| true).unwrap();
-        assert!(admitted_none.client.restricted);
-        assert!(admitted_none.session_setup.restricted);
-
-        let work =
+        let mut work =
             settled_source_session(interval("51", "1", "2020-01-01T06:00:00Z", "2020-01-01T06:00:01Z", 0, Some(2)));
-        let admitted_some = base(Some(work.clone()))
-            .admit(DummyClient::is_valid, DummyClient::restrict, valid_source_session_work)
-            .unwrap();
-        assert!(admitted_some.client.restricted && admitted_some.session_setup.restricted);
+        for session in [None, Some(work.clone())] {
+            let admitted = base(session.clone()).admit().unwrap();
+            assert_eq!(admitted.session, session);
+            for measured in [&admitted.client, &admitted.session_setup] {
+                assert!(measured.is_valid());
+                assert_eq!(
+                    measured.templates[0].statement,
+                    DefinitionPayload::Unavailable { reason: PayloadUnavailable::Restricted }
+                );
+                assert_eq!(measured.charged_bytes(), Some(16));
+            }
+            assert!(!serde_json::to_string(&admitted).unwrap().contains("private-phase-canary"));
+        }
+        // Unavailable text must not hide an invalid original or an invalid setup receipt.
+        for setup in [false, true] {
+            let mut phase = base(None);
+            let metrics = if setup { &mut phase.session_setup } else { &mut phase.client };
+            metrics.templates[0].template_id.clear();
+            assert!(metrics.restricted().is_err());
+            assert!(phase.admit().is_none());
 
-        // Pre-restrict client invalid.
-        let mut phase = base(None);
-        phase.client.valid = false;
-        assert!(phase.admit(DummyClient::is_valid, DummyClient::restrict, |_| true).is_none());
-
-        // Pre-restrict session_setup invalid.
-        let mut phase = base(None);
-        phase.session_setup.valid = false;
-        assert!(phase.admit(DummyClient::is_valid, DummyClient::restrict, |_| true).is_none());
-
-        // Session validation fails.
-        assert!(base(Some(work)).admit(DummyClient::is_valid, DummyClient::restrict, |_| false).is_none());
-
-        // Restrict fails on client.
-        let mut phase = base(None);
-        phase.client.allow_restrict = false;
-        assert!(phase.admit(DummyClient::is_valid, DummyClient::restrict, |_| true).is_none());
-
-        // Restrict fails on session_setup.
-        let mut phase = base(None);
-        phase.session_setup.allow_restrict = false;
-        assert!(phase.admit(DummyClient::is_valid, DummyClient::restrict, |_| true).is_none());
-
-        // Post-restrict client invalid.
-        let mut phase = base(None);
-        phase.client.post_restrict_valid = false;
-        assert!(phase.admit(DummyClient::is_valid, DummyClient::restrict, |_| true).is_none());
-
-        // Post-restrict session_setup invalid.
-        let mut phase = base(None);
-        phase.session_setup.post_restrict_valid = false;
-        assert!(phase.admit(DummyClient::is_valid, DummyClient::restrict, |_| true).is_none());
+            let mut phase = base(None);
+            let metrics = if setup { &mut phase.session_setup } else { &mut phase.client };
+            let oversized = "a".repeat(culprit_protocol::MAX_READ_TEMPLATE_TEXT_BYTES + 1);
+            metrics.templates[0].statement = DefinitionPayload::from_redacted_text(oversized);
+            assert!(phase.admit().is_none());
+        }
+        work.interval = None;
+        assert!(base(Some(work)).admit().is_none());
     }
 
     struct WindowFixture {

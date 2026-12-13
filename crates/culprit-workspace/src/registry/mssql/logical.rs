@@ -40,11 +40,7 @@ impl MssqlBinding {
             return Err(culprit_protocol::CollectionStop::InvalidPage.error());
         }
         let (binding, focus) = LogicalBinding::admit(request, read, bind_source_metrics)?;
-        let native = self.0.measure_compilation(
-            &request.budget,
-            focus,
-            culprit_core::facts::mssql::admit_qualification_phase,
-        )?;
+        let native = self.0.measure_compilation(&request.budget, focus)?;
         Ok(Box::new(binding.bind(native, request)?))
     }
 }

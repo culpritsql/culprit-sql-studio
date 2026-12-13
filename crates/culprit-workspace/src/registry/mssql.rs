@@ -886,8 +886,9 @@ mod tests {
             let observer = ReadObservation(context).reader_started(engine);
             let metrics =
                 measured.then(|| culprit_read::ReadMetricsRecorder::with_grammar(engine.grammar()).snapshot().unwrap());
-            let source =
-                metrics.clone().map(|client| culprit_mssql_provider::SourceReadMetrics { client, session: None });
+            let source = metrics.clone().map(|client| {
+                culprit_mssql::resources::session_read::qualification::SourceReadMetrics { client, session: None }
+            });
             (observer.checkpoint)(0, Some(ReaderWork { source, setup: Some((0, metrics)) }));
             if disposition == ProviderReaderDisposition::Quiescent {
                 (observer.settle)(SourceShutdown::Quiescent);

@@ -59,7 +59,7 @@ pub use grant_capture::{bind_grant_capture, bind_grant_participants, grant_looku
 pub use worker_capture::{bind_worker_capture, worker_request};
 mod query_store_history;
 mod reader_work;
-pub use reader_work::{admit_qualification_phase, bind_reader_work};
+pub use reader_work::bind_reader_work;
 mod query_store_source;
 pub use query_store_source::QueryStoreSource;
 const STATE_RECORD_ENVELOPE: culprit_read::RecordEnvelope =

@@ -1,5 +1,6 @@
 //! Bind the original SQL Server catalog reader to its portable selection and host records.
 
+use culprit_mssql::resources::session_read::qualification::SourceReadMetrics;
 use culprit_mssql_portable::reports::catalog::{MssqlCatalogAvailability, MssqlIndexUsage};
 
 use super::*;
@@ -13,7 +14,7 @@ use culprit_model::{
     catalog::CatalogExpression,
     plan::{DefinitionPayload, PayloadUnavailable, REDACTION_VERSION},
 };
-use culprit_mssql_provider::{CatalogCapture, CatalogRead, SourceReadMetrics, sources};
+use culprit_mssql_provider::{CatalogCapture, CatalogRead, sources};
 use culprit_protocol::{CollectionBudget, CollectionSubject, SourceShutdown, TelemetryStream};
 use culprit_read::ReadBatch;
 use scripted::{StreamReply, StreamScript, catalog as native};

@@ -1,6 +1,7 @@
 //! Exercise the native Hyperscale log-components reader and its host binding on standalone and source-read scopes.
 
 use culprit_core::telemetry::NativeDataset;
+use culprit_mssql::resources::session_read::qualification::SourceReadMetrics;
 use culprit_mssql_portable::capture::{MssqlDataset, MssqlQuestion};
 
 use super::*;
@@ -12,7 +13,7 @@ use culprit_core::{
 use culprit_model::{
     CaptureIdentity, CaptureRevision, coverage::StateSourceCoverage, plan::digest, time::SourceContinuity,
 };
-use culprit_mssql_provider::{LogicalCapture, LogicalRead::HyperscaleLogComponents, SourceReadMetrics};
+use culprit_mssql_provider::{LogicalCapture, LogicalRead::HyperscaleLogComponents};
 use culprit_protocol::{
     ActivityPopulation, ActivitySnapshotDescription, ActivityWaitClass, CollectionBudget, CollectionSubject,
     DiagnosticEvidenceRef, NativeSourceReadScope, SourcePartition, SourceShutdown,
