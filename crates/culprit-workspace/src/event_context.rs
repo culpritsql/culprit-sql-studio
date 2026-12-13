@@ -97,12 +97,24 @@ impl Timeline<'_> {
                     }
                     let compare_name = name.to_owned();
                     let compare_options = options.clone();
-                    let mut out = crate::run_blocking(move || {
-                        Ok(culprit_core::changes::compare_in(&compare_name, engine, data, &compare_options))
-                    })
-                    .await?;
+                    let mut out = self
+                        .reports
+                        .blocking
+                        .run(move || {
+                            Ok(culprit_core::changes::compare_in(&compare_name, engine, data, &compare_options))
+                        })
+                        .await?;
                     let authorize = || self.connections.require_current_route(route);
-                    changes::describe_switches(&mut out, provider, 5, engine, self.reports.roster, &authorize).await?;
+                    changes::describe_switches(
+                        &self.reports.blocking,
+                        &mut out,
+                        provider,
+                        5,
+                        engine,
+                        self.reports.roster,
+                        &authorize,
+                    )
+                    .await?;
                     authorize()?;
                     // Query Store periods run up to now; what the database dated since the last scan isn't saved yet.
                     let last_scan = context.taken_at.clone().unwrap_or_else(|| recent.start.clone());
@@ -184,13 +196,16 @@ impl Timeline<'_> {
         let directory = self.reports.paths.reports_dir(&route.stored.id);
         let saved_dir = directory.clone();
         let roster = self.reports.roster.clone();
-        let mut events = match crate::run_blocking(move || {
-            let mut events: Vec<culprit_core::ChangeEvent> =
-                marks::list(&saved_dir).iter().map(marks::Mark::event).collect();
-            events.extend(history::events(&saved_dir, start, end, &roster)?);
-            Ok(events)
-        })
-        .await
+        let mut events = match self
+            .reports
+            .blocking
+            .run(move || {
+                let mut events: Vec<culprit_core::ChangeEvent> =
+                    marks::list(&saved_dir).iter().map(marks::Mark::event).collect();
+                events.extend(history::events(&saved_dir, start, end, &roster)?);
+                Ok(events)
+            })
+            .await
         {
             Ok(events) => events,
             Err(error) => {

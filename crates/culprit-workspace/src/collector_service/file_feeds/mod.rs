@@ -139,6 +139,7 @@ pub(super) struct Assignments {
 
 #[derive(Clone)]
 struct BoundFeed {
+    blocking: crate::BlockingPool,
     config: FileFeedConfig,
     resource: SharedResourceIdentity,
     route_revision: String,
@@ -170,6 +171,7 @@ impl Assignments {
             assignments.feeds.insert(
                 key,
                 BoundFeed {
+                    blocking: workspace.blocking().clone(),
                     config: feed.clone(),
                     resource: resource.clone(),
                     route_revision,
@@ -268,24 +270,26 @@ impl BoundFeed {
         let stop = cancellation.clone();
         // Joining this worker closes every source handle before the outbox starts writing.
         *source_work = SourceWorkState::Active;
-        let result = crate::run_blocking(move || {
-            window.check_start()?;
-            if stop.is_cancelled() {
-                return Err(CollectionStop::Cancelled.error());
-            }
-            if let Some(authority) = &authority {
-                authority.recheck()?;
-            }
-            let page = segments::read(&feed, previous, limits)?;
-            if tokio::time::Instant::now() >= window.finish_before() {
-                return Err(CollectionStop::TimedOut.error());
-            }
-            if stop.is_cancelled() {
-                return Err(CollectionStop::Cancelled.error());
-            }
-            Ok((page, authority))
-        })
-        .await;
+        let result = self
+            .blocking
+            .run(move || {
+                window.check_start()?;
+                if stop.is_cancelled() {
+                    return Err(CollectionStop::Cancelled.error());
+                }
+                if let Some(authority) = &authority {
+                    authority.recheck()?;
+                }
+                let page = segments::read(&feed, previous, limits)?;
+                if tokio::time::Instant::now() >= window.finish_before() {
+                    return Err(CollectionStop::TimedOut.error());
+                }
+                if stop.is_cancelled() {
+                    return Err(CollectionStop::Cancelled.error());
+                }
+                Ok((page, authority))
+            })
+            .await;
         *source_work = SourceWorkState::Quiescent;
         match result {
             Ok(((source, records), authority)) if !cancellation.is_cancelled() => match authority {

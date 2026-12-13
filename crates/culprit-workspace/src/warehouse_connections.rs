@@ -254,7 +254,7 @@ impl Workspace {
             let secrets = self.secrets.clone();
             let preparing = cancellation.clone();
             let service =
-                crate::run_blocking(move || manager.prepare(&selected, secrets, &preparing, deadline)).await?;
+                self.blocking().run(move || manager.prepare(&selected, secrets, &preparing, deadline)).await?;
             self.require_warehouse(reference).await?;
             check(cancellation, deadline)?;
             Ok::<_, Error>(service)
@@ -276,7 +276,7 @@ impl Workspace {
     async fn require_warehouse(&self, reference: &WarehouseConnectionRef) -> Result<()> {
         let storage = self.warehouse.storage.clone();
         let reference = reference.clone();
-        crate::run_blocking(move || storage.current(&reference).map(|_| ())).await
+        self.blocking().run(move || storage.current(&reference).map(|_| ())).await
     }
 }
 fn check(cancellation: &CollectionCancellation, deadline: Instant) -> Result<()> {

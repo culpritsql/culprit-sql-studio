@@ -11,7 +11,7 @@ async fn cancellation_waits_for_the_same_admitted_cpu_owner_before_reusing_its_p
     let (started, ready) = oneshot::channel();
     let (release, released) = std::sync::mpsc::channel();
     let task = tokio::spawn(async move {
-        settle_import(Some(permit), &token, move |operation| {
+        settle_import(&culprit_workspace::BlockingPool::default(), Some(permit), &token, move |operation| {
             started.send(()).unwrap();
             released.recv_timeout(Duration::from_secs(2)).unwrap();
             culprit_workspace::native_logs::analyze_bytes_with(
@@ -40,16 +40,21 @@ async fn caller_drop_cannot_release_a_slot_while_the_actual_blocking_worker_is_s
     let (started, ready) = oneshot::channel();
     let (release, released) = std::sync::mpsc::channel();
     let task = tokio::spawn(async move {
-        settle_import(Some(permit), &CollectionCancellation::default(), move |operation| {
-            started.send(()).unwrap();
-            released.recv_timeout(Duration::from_secs(2)).unwrap();
-            culprit_workspace::native_logs::analyze_bytes_with(
-                b"<events/>",
-                NativeLogFormat::MssqlExtendedEventsXml,
-                Default::default(),
-                operation,
-            )
-        })
+        settle_import(
+            &culprit_workspace::BlockingPool::default(),
+            Some(permit),
+            &CollectionCancellation::default(),
+            move |operation| {
+                started.send(()).unwrap();
+                released.recv_timeout(Duration::from_secs(2)).unwrap();
+                culprit_workspace::native_logs::analyze_bytes_with(
+                    b"<events/>",
+                    NativeLogFormat::MssqlExtendedEventsXml,
+                    Default::default(),
+                    operation,
+                )
+            },
+        )
         .await
     });
     ready.await.unwrap();
@@ -73,14 +78,19 @@ async fn selected_path_uses_the_canonical_engine_reader_and_bounds_without_retur
     let xml = b"<event name=\"attention\" package=\"sqlserver\" timestamp=\"2020-01-01T12:00:00Z\"/>";
     std::fs::write(&path, xml).unwrap();
     let selected = path.clone();
-    let result = settle_import(None, &CollectionCancellation::default(), move |operation| {
-        culprit_workspace::native_logs::analyze_file_with(
-            &selected,
-            NativeLogFormat::MssqlExtendedEventsXml,
-            Default::default(),
-            operation,
-        )
-    })
+    let result = settle_import(
+        &culprit_workspace::BlockingPool::default(),
+        None,
+        &CollectionCancellation::default(),
+        move |operation| {
+            culprit_workspace::native_logs::analyze_file_with(
+                &selected,
+                NativeLogFormat::MssqlExtendedEventsXml,
+                Default::default(),
+                operation,
+            )
+        },
+    )
     .await;
     std::fs::remove_file(&path).unwrap();
     let result = result.unwrap();
@@ -98,7 +108,7 @@ async fn selected_path_uses_the_canonical_engine_reader_and_bounds_without_retur
     assert!(!serde_json::to_string(&result).unwrap().contains(&path.display().to_string()));
     let cancellation = CollectionCancellation::default();
     cancellation.cancel();
-    let result = settle_import(None, &cancellation, move |operation| {
+    let result = settle_import(&culprit_workspace::BlockingPool::default(), None, &cancellation, move |operation| {
         culprit_workspace::native_logs::analyze_file_with(
             &path,
             NativeLogFormat::MssqlExtendedEventsXml,
@@ -130,9 +140,14 @@ async fn selected_xel_path_dispatches_binary_decoder_without_cross_fallback_or_r
     std::fs::write(&path, SAMPLE_XEL).unwrap();
     let format = format_for_path(&path).unwrap();
     let selected = path.clone();
-    let result = settle_import(None, &CollectionCancellation::default(), move |operation| {
-        culprit_workspace::native_logs::analyze_file_with(&selected, format, Default::default(), operation)
-    })
+    let result = settle_import(
+        &culprit_workspace::BlockingPool::default(),
+        None,
+        &CollectionCancellation::default(),
+        move |operation| {
+            culprit_workspace::native_logs::analyze_file_with(&selected, format, Default::default(), operation)
+        },
+    )
     .await;
     std::fs::remove_file(&path).unwrap();
     let result = result.unwrap();

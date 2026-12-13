@@ -1,7 +1,7 @@
 use super::*;
 use crate::commands::localization::{AppLanguage, set_language};
 use culprit_core::ErrorCode;
-use culprit_workspace::{Workspace, run_blocking};
+use culprit_workspace::Workspace;
 use std::future::Future;
 use std::pin::pin;
 use std::sync::{Arc, mpsc};
@@ -66,12 +66,12 @@ async fn queued_plan_commands_keep_their_language_boundaries() {
     })
     .unwrap();
 
-    // Fill the shared pool with real work and wait for both workers to confirm they own a permit.
+    // Fill this workspace’s pool with real work and wait for both workers to confirm they own a permit.
     let mut blockers = Vec::new();
     for _ in 0..2 {
         let (release, wait) = mpsc::channel();
         let (started, ready) = tokio::sync::oneshot::channel();
-        let worker = tokio::spawn(run_blocking(move || {
+        let worker = tokio::spawn(ws().blocking().run(move || {
             started.send(()).unwrap();
             wait.recv_timeout(Duration::from_secs(10)).unwrap();
             Ok(())

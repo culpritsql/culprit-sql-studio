@@ -39,6 +39,7 @@ fn readable_names(text: &str) -> String {
 
 /// Explain plan switches the source can show both plans for (Query Store), most important first.
 pub(crate) async fn describe_switches(
+    blocking: &crate::BlockingPool,
     changes: &mut Changes,
     provider: &dyn culprit_core::Provider,
     limit: usize,
@@ -69,13 +70,14 @@ pub(crate) async fn describe_switches(
         let before = PlanView::resolve(&a, roster)?.policy();
         let after = PlanView::resolve(&b, roster)?.policy();
         let roster = roster.clone();
-        let (from_label, to_label, what) = crate::run_blocking(move || {
-            let a = PlanView::open(&a, before)?;
-            let b = PlanView::open(&b, after)?;
-            let what = what_differs(a, b, &roster)?;
-            Ok((a.wire().hottest().map(|n| n.op.clone()), b.wire().hottest().map(|n| n.op.clone()), what))
-        })
-        .await?;
+        let (from_label, to_label, what) = blocking
+            .run(move || {
+                let a = PlanView::open(&a, before)?;
+                let b = PlanView::open(&b, after)?;
+                let what = what_differs(a, b, &roster)?;
+                Ok((a.wire().hottest().map(|n| n.op.clone()), b.wire().hottest().map(|n| n.op.clone()), what))
+            })
+            .await?;
         switch.from_label = from_label;
         switch.to_label = to_label;
         switch.what = what;

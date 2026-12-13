@@ -70,7 +70,7 @@ pub(crate) async fn open_native_events(
                     let Some(picked) = picked else { return Ok(None) };
                     let path = picked.into_path().map_err(|_| unreadable())?;
                     let format = format_for_path(&path)?;
-                    let analysis = settle_import(permit, &cancellation, move |operation| {
+                    let analysis = settle_import(ws.blocking(), permit, &cancellation, move |operation| {
                         culprit_workspace::native_logs::analyze_file_with(
                             &path,
                             format,
@@ -94,6 +94,7 @@ pub(crate) async fn open_native_events(
 
 /// The SAME request slot follows admitted CPU/file work through settlement, including caller drop.
 async fn settle_import(
+    blocking: &culprit_workspace::BlockingPool,
     permit: Option<OwnedSemaphorePermit>,
     cancellation: &CollectionCancellation,
     read: impl FnOnce(&OperationHandle) -> Result<NativeLogAnalysis> + Send + 'static,
@@ -101,7 +102,7 @@ async fn settle_import(
     let guard = OperationGuard::new(culprit_workspace::native_logs::LOG_IMPORT_TIMEOUT)?;
     let operation = guard.handle();
     let language = culprit_core::i18n::LanguageContext::current();
-    let work = culprit_workspace::run_blocking(move || {
+    let work = blocking.run(move || {
         let _permit = permit;
         operation.check()?;
         language.run(|| read(&operation))

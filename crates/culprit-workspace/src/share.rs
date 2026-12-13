@@ -405,13 +405,14 @@ impl Workspace {
                         .unwrap_or_else(|| if allows_original { requested.clone() } else { "[unknown]".to_owned() })
                     })
                     .collect();
-                crate::run_blocking(move || {
-                    Ok(crate::agent::AgentVerification {
-                        verification: compare_reports(before.as_ref(), after.requested.as_ref(), &resolved_ids),
-                        masked_finding_ids,
+                self.blocking()
+                    .run(move || {
+                        Ok(crate::agent::AgentVerification {
+                            verification: compare_reports(before.as_ref(), after.requested.as_ref(), &resolved_ids),
+                            masked_finding_ids,
+                        })
                     })
-                })
-                .await
+                    .await
             }
             Err(error) => Err(error),
         };

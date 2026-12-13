@@ -131,14 +131,15 @@ pub(crate) async fn parse_deadlock(
 ) -> Result<culprit_model::PresentedJson> {
     let ws = ws.inner().clone();
     let language = lang.current();
-    culprit_workspace::run_blocking(move || {
-        language.run(|| {
-            let (deadlocks, policy) = culprit_workspace::plan_io::deadlocks_with_policy(&text, ws.roster())?;
-            let presentation = culprit_model::AdvicePresentation::granted_for(*policy);
-            culprit_model::present_json_value(&deadlocks, presentation).map(culprit_model::PresentedJson)
+    ws.blocking()
+        .run(move || {
+            language.run(|| {
+                let (deadlocks, policy) = culprit_workspace::plan_io::deadlocks_with_policy(&text, ws.roster())?;
+                let presentation = culprit_model::AdvicePresentation::granted_for(*policy);
+                culprit_model::present_json_value(&deadlocks, presentation).map(culprit_model::PresentedJson)
+            })
         })
-    })
-    .await
+        .await
 }
 
 #[cfg(test)]

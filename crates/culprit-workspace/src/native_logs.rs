@@ -43,6 +43,7 @@ pub fn prepare_presentation(
 
 /// The existing blocking-work owner retains the file/permit while a dropped caller cancels the bounded intake.
 pub async fn open_selected_file(
+    blocking: &crate::BlockingPool,
     path: std::path::PathBuf,
     format: NativeLogFormat,
     limits: NativeLogLimits,
@@ -54,7 +55,7 @@ pub async fn open_selected_file(
     let language = culprit_core::i18n::current();
     tokio::time::timeout(
         remaining,
-        crate::run_blocking(move || {
+        blocking.run(move || {
             culprit_core::i18n::scope(&language.code, || analyze_file_with(&path, format, limits, &operation))
         }),
     )

@@ -184,6 +184,7 @@ pub struct DigestOptions<'a> {
 }
 
 pub struct Reports<'a> {
+    pub(crate) blocking: crate::BlockingPool,
     pub(crate) paths: &'a Paths,
     pub(crate) store: &'a crate::store::Store,
     pub(crate) roster: &'a Arc<culprit_core::Roster>,
@@ -255,11 +256,20 @@ impl Reports<'_> {
         let checks = self.checks.to_vec();
         let roster = self.roster.clone();
         let secrets = self.secrets.cloned();
-        crate::run_blocking(move || {
-            let store = crate::store::Store::new(&paths);
-            read(Reports { paths: &paths, store: &store, roster: &roster, checks: &checks, secrets: secrets.as_ref() })
-        })
-        .await
+        let blocking = self.blocking.clone();
+        self.blocking
+            .run(move || {
+                let store = crate::store::Store::new(&paths);
+                read(Reports {
+                    blocking,
+                    paths: &paths,
+                    store: &store,
+                    roster: &roster,
+                    checks: &checks,
+                    secrets: secrets.as_ref(),
+                })
+            })
+            .await
     }
 
     /// Re-run the checks on a snapshot or report file, so improved checks apply to old scans and shared snapshots.

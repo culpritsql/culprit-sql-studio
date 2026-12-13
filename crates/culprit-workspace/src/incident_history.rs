@@ -11,14 +11,17 @@ pub const MAX_HISTORY_FILE_RECORDS: usize = 4_096;
 pub const HISTORY_IMPORT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 
 /// The existing blocking-work pool retains the file and its permit after caller cancellation. No native owner exists.
-pub async fn open_selected_file(path: std::path::PathBuf) -> Result<IncidentHistoryReport> {
+pub async fn open_selected_file(
+    blocking: &crate::BlockingPool,
+    path: std::path::PathBuf,
+) -> Result<IncidentHistoryReport> {
     let guard = culprit_core::limits::OperationGuard::new(HISTORY_IMPORT_TIMEOUT)?;
     let operation = guard.handle();
     let remaining = operation.remaining();
     let language = culprit_core::i18n::current();
     tokio::time::timeout(
         remaining,
-        crate::run_blocking(move || culprit_core::i18n::scope(&language.code, || import_file(&path, &operation))),
+        blocking.run(move || culprit_core::i18n::scope(&language.code, || import_file(&path, &operation))),
     )
     .await
     .map_err(|_| CollectionStop::TimedOut.error())?
