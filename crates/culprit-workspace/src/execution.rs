@@ -55,13 +55,14 @@ impl PreparedDashboard {
     pub fn present(
         mut self,
         policy: culprit_model::disclosure::SqlDisclosure,
-        masker: &crate::presentation::mask::IdentityMasker<'_>,
+        route_masker: impl FnOnce() -> Result<crate::presentation::mask::IdentityMasker<'static>>,
     ) -> Result<culprit_core::Dashboard> {
+        let masker = self.identities.publication_masker(route_masker)?;
         crate::presentation::dashboard::project(
             &mut self.dashboard,
             self.engine,
             policy.for_owner(self.engine),
-            masker,
+            &masker,
             &self.identities,
         )?;
         Ok(self.dashboard)
@@ -212,7 +213,11 @@ impl Execution<'_> {
         // An engine without sessions (SQLite) has none to read; its tile says so already.
         self.connections.require_current_route(route)?;
         if live && selected.engine.spec().abilities().sessions {
-            selected.dashboard = self.dashboard_live_on(route, selected.dashboard).await?.dashboard;
+            let refreshed = self.dashboard_live_on(route, selected.dashboard).await?;
+            if refreshed.live.is_some() {
+                selected.identities.include_live_tile();
+            }
+            selected.dashboard = refreshed.dashboard;
         }
         Ok(selected)
     }
