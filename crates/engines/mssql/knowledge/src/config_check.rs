@@ -21,6 +21,7 @@ use culprit_model::{
 use culprit_mssql_portable::advice_fragments as frag;
 
 pub mod query_store;
+pub mod subjects;
 
 pub(crate) fn alter_database(database: &str) -> AdviceSqlBuilder {
     let mut sql = AdviceSql::builder();
@@ -197,19 +198,19 @@ fn verdict(case: &Case<'_>) -> Verdict {
 fn evidence(case: Case<'_>) -> Decision<Case<'_>> {
     let severity = verdict(&case).severity;
     let (key, metric) = match case {
-        Case::AutoStatistics { create: true } => ("auto_create_statistics", None),
-        Case::AutoStatistics { create: false } => ("auto_update_statistics", None),
+        Case::AutoStatistics { create: true } => (subjects::AUTO_CREATE_STATISTICS, None),
+        Case::AutoStatistics { create: false } => (subjects::AUTO_UPDATE_STATISTICS, None),
         Case::CompatibilityLevel { level, .. } => (
-            "compatibility-level",
+            subjects::COMPATIBILITY_LEVEL,
             Some(text_metric(catalog_key!("check.config.compatibility_level.metric.current"), level.to_string())),
         ),
-        Case::CostThreshold => ("cost-threshold-for-parallelism", None),
-        Case::LegacyCardinalityEstimation => ("legacy-cardinality-estimation", None),
+        Case::CostThreshold => (subjects::COST_THRESHOLD, None),
+        Case::LegacyCardinalityEstimation => (subjects::LEGACY_CARDINALITY, None),
         Case::Maxdop { cpus, .. } => {
-            ("maxdop", Some(numeric(catalog_key!("check.config.maxdop.metric.processors"), cpus, Unit::Count)))
+            (subjects::MAXDOP, Some(numeric(catalog_key!("check.config.maxdop.metric.processors"), cpus, Unit::Count)))
         }
         Case::ReadCommittedSnapshot(ref case) => (
-            "read-committed-snapshot",
+            subjects::READ_COMMITTED_SNAPSHOT,
             matches!(case.evidence, RcsiEvidence::AggregateReadLocks { .. }).then(|| {
                 numeric(
                     catalog_key!("check.config.read_committed_snapshot.metric.reads_waiting"),

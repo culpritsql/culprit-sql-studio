@@ -6,6 +6,8 @@ use culprit_model::{
     ids::valid_evidence_key,
 };
 
+pub(crate) const QUERY_STORE_PREFIX: &str = "query_store_options.";
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SettingsCatalog {
     Database,
@@ -73,7 +75,7 @@ impl SettingsCatalog {
             _ => return None,
         };
         Some(Setting {
-            name: if self == Self::QueryStore { format!("query_store_options.{name}") } else { name.to_owned() },
+            name: if self == Self::QueryStore { format!("{QUERY_STORE_PREFIX}{name}") } else { name.to_owned() },
             value: value.to_owned(),
             default_value: default_value.map(str::to_owned),
             scope: scope.into(),
@@ -130,7 +132,7 @@ pub fn recognizes_public_setting(scope: &str, name: &str) -> bool {
     if scope != "database" {
         return false;
     }
-    if let Some(field) = name.strip_prefix("query_store_options.") {
+    if let Some(field) = name.strip_prefix(QUERY_STORE_PREFIX) {
         return crate::query_store::options::fields().any(|(key, _)| key == field);
     }
     name == culprit_model::catalog::REPLICA_SETTING || DATABASE_FIELDS.contains(&name) || SCOPED_FIELDS.contains(&name)

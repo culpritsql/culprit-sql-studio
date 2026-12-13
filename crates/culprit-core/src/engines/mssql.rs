@@ -356,6 +356,12 @@ impl NativeEngineSpec for Mssql {
         )
     }
 
+    fn supplies_setting_evidence(&self, setting: &crate::telemetry::SettingObservation, subject: &str) -> bool {
+        setting.mssql_settings_catalog().is_some_and(|catalog| {
+            culprit_mssql::config_check::subjects::includes_field(subject, catalog, &setting.name)
+        })
+    }
+
     fn recognizes_public_setting(&self, scope: &str, name: &str) -> bool {
         culprit_mssql::catalog::settings::recognizes_public_setting(scope, name)
     }
