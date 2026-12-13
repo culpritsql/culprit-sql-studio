@@ -146,7 +146,7 @@ fn a_focused_receipt_accepts_only_its_request_and_its_named_table_and_time() {
         observation: super::operational_observation(window.clone(), Some(&scope)),
     };
     assert_eq!(
-        crate::telemetry::publication::observation(&source.observation).unwrap(),
+        crate::telemetry::publication::observation(&source).unwrap(),
         serde_json::json!({
             "kind": "click-house-investigation",
             "data": { "snapshot": &window, "focus_key": focus_key },

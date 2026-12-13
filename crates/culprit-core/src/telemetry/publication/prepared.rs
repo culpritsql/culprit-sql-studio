@@ -8,7 +8,10 @@ use culprit_protocol::DeadlockEvent;
 mod mssql;
 pub(crate) use mssql::MssqlPreparedFact;
 mod postgres;
-use crate::telemetry::*;
+use crate::telemetry::{
+    MssqlCurrentExecutionProfilePoint, MssqlReadableSecondaryRecoveryPoint, MssqlWorkerStarvationPoint,
+    PostgresReadableSecondaryRecoveryPoint, SourceReadExecutionScope, SourceReadQuestion, TelemetryRecord,
+};
 use culprit_model::Result;
 use culprit_model::error_detail::DeliveryProblem;
 use culprit_model::locate_error;
@@ -19,31 +22,54 @@ use serde_json::{Value, json};
 const MAX_PREVIEW_BYTES: usize = 1024;
 const MAX_INLINE_DETAIL_BYTES: usize = 128 * 1024;
 
-/// Recovery locators are needed inside opaque native details. Scalar columns come
-/// directly from the typed row and never depend on the serialized path.
-pub(super) fn project_references(record: &TelemetryRecord, output: &mut ProjectedRow) -> Result<Value> {
-    let mut native = match record {
-        TelemetryRecord::Activity(_)
-        | TelemetryRecord::Operational(_)
-        | TelemetryRecord::Replication(_)
-        | TelemetryRecord::Tuning(_)
-        | TelemetryRecord::ObjectDefinition(_) => json!({"record": super::columns::cell(record)?}),
-        _ => Value::Null,
-    };
-    let mut references = Vec::new();
-    for field in record.definition_payloads() {
-        let mut reference = payload_reference(&mut super::columns::cell(field.payload)?)?;
-        reference["pointer"] = json!(field.pointer);
-        if !native.is_null() {
-            let payload = native
-                .pointer_mut(field.pointer.as_ref())
-                .ok_or_else(|| locate_error!(invalid(), "evidence.row_preparation.payload_pointer"))?;
-            *payload = reference.clone();
+/// Opaque detail references are assembled with the native row. A projector
+/// that replaces a private subtree must withdraw its locators before publication.
+pub(crate) struct PreparedNative {
+    pub(super) document: Value,
+    references: Vec<Reference>,
+}
+
+struct Reference {
+    location: std::borrow::Cow<'static, str>,
+    public: Value,
+}
+
+impl PreparedNative {
+    pub(super) fn from_record(record: &TelemetryRecord) -> Result<Self> {
+        let mut document = match record {
+            TelemetryRecord::Activity(_)
+            | TelemetryRecord::Operational(_)
+            | TelemetryRecord::Replication(_)
+            | TelemetryRecord::Tuning(_)
+            | TelemetryRecord::ObjectDefinition(_) => json!({"record": super::columns::cell(record)?}),
+            _ => Value::Null,
+        };
+        let mut references = Vec::new();
+        for field in record.definition_payloads() {
+            let mut public = payload_reference(&mut super::columns::cell(field.payload)?)?;
+            public["pointer"] = json!(field.pointer);
+            if !document.is_null() {
+                let payload = document
+                    .pointer_mut(field.pointer.as_ref())
+                    .ok_or_else(|| locate_error!(invalid(), "evidence.row_preparation.payload_pointer"))?;
+                *payload = public.clone();
+            }
+            references.push(Reference { location: field.pointer, public });
         }
-        references.push(reference);
+        Ok(Self { document, references })
     }
-    DefinitionInventory { definition_payloads: Value::Array(references) }.append_to(output)?;
-    Ok(native)
+
+    pub(super) fn withhold_subtree(&mut self, root: &str) {
+        self.references.retain(|reference| {
+            let location = reference.location.as_ref();
+            location != root && !location.strip_prefix(root).is_some_and(|suffix| suffix.starts_with('/'))
+        });
+    }
+
+    pub(super) fn finish(self, output: &mut ProjectedRow) -> Result<()> {
+        let payloads = self.references.into_iter().map(|reference| reference.public).collect();
+        DefinitionInventory { definition_payloads: Value::Array(payloads) }.append_to(output)
+    }
 }
 
 fn payload_reference(payload: &mut Value) -> Result<Value> {
@@ -104,11 +130,16 @@ fn tagged_payload(tagged: &Value) -> Result<(String, Value)> {
         Ok((kind.to_owned(), details))
     }
 }
-pub(super) fn operational(input: &mut Value, row: &crate::Observation, output: &mut ProjectedRow) -> Result<()> {
+pub(super) fn operational(
+    native: &mut PreparedNative,
+    row: &crate::Observation,
+    output: &mut ProjectedRow,
+) -> Result<()> {
     use crate::ObservationBody;
     if let Some(fact) = row.body.engine_fact() {
-        fact.prepare_publication(input)?;
+        fact.prepare_publication(native)?;
     }
+    let input = &mut native.document;
     if let ObservationBody::CounterSet(sample) = &row.body
         && culprit_mssql::publication_references::uses_database_performance_identity(
             sample.properties.get(PERFORMANCE_COUNTER_PROFILE_PROPERTY).map(String::as_str),
@@ -219,4 +250,31 @@ fn detail(details: Value) -> Result<Detail> {
 }
 fn invalid() -> culprit_model::Error {
     DeliveryProblem::Integrity.error()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{PreparedNative, Reference};
+    use culprit_evidence::analytical::schema::ProjectedRow;
+    use serde_json::{Value, json};
+
+    #[test]
+    fn withholding_a_private_focus_keeps_sibling_locators_and_their_order() {
+        let paths = ["/statement", "/focus", "/focus/activity/plan", "/focus_key", "/work/focus"];
+        let references = paths
+            .into_iter()
+            .map(|location| Reference { location: location.into(), public: json!({"pointer":location}) })
+            .collect();
+        let mut native = PreparedNative { document: Value::Null, references };
+        native.withhold_subtree("/focus");
+        native.withhold_subtree("/focus");
+        let mut row = ProjectedRow::default();
+        native.finish(&mut row).unwrap();
+        assert_eq!(
+            row.get("DefinitionPayloads").unwrap(),
+            &json!([
+                {"pointer":"/statement"}, {"pointer":"/focus_key"}, {"pointer":"/work/focus"},
+            ])
+        );
+    }
 }

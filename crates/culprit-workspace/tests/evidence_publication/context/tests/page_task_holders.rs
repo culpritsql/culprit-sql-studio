@@ -33,7 +33,7 @@ fn page_population_context_retains_its_role_and_only_an_opaque_original_activity
             panic!()
         };
         *original_activity = original.clone();
-        let public = observation(&source.observation).unwrap();
+        let public = observation(&source).unwrap();
         assert_eq!(public["kind"], "page-wait-targets-context");
         assert_eq!(public["data"]["database_writable"], true);
         assert_eq!(

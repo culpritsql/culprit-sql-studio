@@ -1970,7 +1970,18 @@
 }
 
 .culprit-pv .ops-table th.sortable {
-  cursor: pointer;
+  padding: 0;
+}
+
+.culprit-pv .ops-table th.sortable button {
+  display: block;
+  width: 100%;
+  padding: 7px 8px;
+  text-align: inherit;
+}
+
+.culprit-pv .ops-table th.sortable button:focus-visible {
+  outline-offset: -2px;
 }
 
 .culprit-pv .ops-table th.sortable:hover {

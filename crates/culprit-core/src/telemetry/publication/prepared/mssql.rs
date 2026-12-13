@@ -8,16 +8,17 @@ use culprit_model::locate_error;
 use culprit_mssql::request_work::page_waits::PageTargetScope;
 use culprit_mssql_portable::capture::MssqlQuestion;
 pub(crate) trait MssqlPreparedFact {
-    fn prepare_publication(&self, input: &mut Value) -> Result<()>;
+    fn prepare_publication(&self, input: &mut super::PreparedNative) -> Result<()>;
 }
 
 impl MssqlPreparedFact for MssqlFact {
-    fn prepare_publication(&self, input: &mut Value) -> Result<()> {
+    fn prepare_publication(&self, input: &mut super::PreparedNative) -> Result<()> {
         match self {
             MssqlFact::ReadableSecondaryRecovery(point) => project_mssql_recovery(input, point)?,
             MssqlFact::MssqlCurrentExecutionProfile(point) => project_execution_profile(input, point)?,
             MssqlFact::MssqlWorkerStarvation(point) => project(
                 input
+                    .document
                     .pointer_mut("/record/data/body/data/fact/data")
                     .ok_or_else(|| locate_error!(invalid(), "evidence.mssql_preparation.worker_details"))?,
                 point,
@@ -27,6 +28,7 @@ impl MssqlPreparedFact for MssqlFact {
                     && let PageTargetScope::SharedResource { context } = &target.scope
                 {
                     *input
+                        .document
                         .pointer_mut("/record/data/body/data/fact/data/target/scope/context")
                         .ok_or_else(|| locate_error!(invalid(), "evidence.mssql_preparation.page_target_context"))? =
                         page_target_contexts::project(context)?;
@@ -55,7 +57,10 @@ fn project(details: &mut Value, point: &MssqlWorkerStarvationPoint) -> Result<()
         json!({"key":point.worker_scope.telemetry_id()?});
     Ok(())
 }
-fn project_execution_profile(input: &mut Value, point: &MssqlCurrentExecutionProfilePoint) -> Result<()> {
+fn project_execution_profile(
+    input: &mut super::PreparedNative,
+    point: &MssqlCurrentExecutionProfilePoint,
+) -> Result<()> {
     if !point.is_valid() {
         return Err(locate_error!(invalid(), "evidence.mssql_preparation.execution_profile"));
     }
@@ -67,7 +72,10 @@ fn project_execution_profile(input: &mut Value, point: &MssqlCurrentExecutionPro
         &point.focus,
     )
 }
-fn project_mssql_recovery(input: &mut Value, point: &MssqlReadableSecondaryRecoveryPoint) -> Result<()> {
+fn project_mssql_recovery(
+    input: &mut super::PreparedNative,
+    point: &MssqlReadableSecondaryRecoveryPoint,
+) -> Result<()> {
     if !point.is_valid() {
         return Err(locate_error!(invalid(), "evidence.mssql_preparation.secondary_recovery"));
     }

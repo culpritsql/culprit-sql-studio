@@ -23,7 +23,7 @@ pub struct NativePublication;
 
 impl PublicationDomain<CollectionDescription, ExportedRecord> for NativePublication {
     fn observation(&self, source: PublicationSource<'_, CollectionDescription>) -> Result<Value> {
-        crate::telemetry::publication::observation(&source.source().observation)
+        crate::telemetry::publication::observation(source.source())
     }
 
     fn prepare_row(

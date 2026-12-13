@@ -96,7 +96,7 @@ async fn from_connection(
     }
     let selected = source.dashboard(window, !args.no_live).await?;
     let policy = SqlDisclosure::redacted(selected.engine());
-    let dashboard = selected.present(policy, &source.identity_masker()?)?;
+    let dashboard = selected.present(policy, || source.identity_masker())?;
     source.require_current()?;
     Ok(dashboard)
 }

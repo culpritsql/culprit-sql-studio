@@ -1,7 +1,7 @@
-import { expect, test } from "@playwright/test";
+import { expect, type Page, test } from "@playwright/test";
 import { openConnection, section } from "./demo";
 
-test("A sample plan draws its steps, a step explains itself, and the view tabs follow the arrow keys", async ({ page }) => {
+async function openSamplePlan(page: Page) {
   await openConnection(page, "pg-demo");
   await page.keyboard.press("7");
   await expect(section(page)).toHaveText("Plans");
@@ -10,7 +10,11 @@ test("A sample plan draws its steps, a step explains itself, and the view tabs f
   await page.getByRole("button", { name: "One plan" }).click();
   const main = page.getByRole("main");
   await expect(main.getByRole("heading", { level: 2, name: /^Plan \d+$/ })).toBeVisible();
+  return main;
+}
 
+test("A sample plan draws its steps, a step explains itself, and the view tabs follow the arrow keys", async ({ page }) => {
+  const main = await openSamplePlan(page);
   const assessment = main.locator(".ins-context");
   await expect(assessment.locator("summary")).toHaveText("Assessment notes");
   await expect(assessment.locator(".ins-note")).toBeHidden();
@@ -29,6 +33,33 @@ test("A sample plan draws its steps, a step explains itself, and the view tabs f
   await page.keyboard.press("ArrowRight");
   await expect(views.getByRole("tab", { name: "Tree" })).toHaveAttribute("aria-selected", "true");
   await expect(views.getByRole("tab", { name: "Tree" })).toBeFocused();
+});
+
+test("Operation headers sort the plan with Enter and Space and keep keyboard focus", async ({ page }) => {
+  const main = await openSamplePlan(page);
+  await main.getByRole("tablist", { name: "Plan view" }).getByRole("tab", { name: "Operations" }).click();
+  const table = main.locator(".ops-table");
+  const operators = table.locator("tbody tr td:first-child");
+  const self = table.getByRole("columnheader", { name: "Self", exact: true });
+  // The next visible column depends on how much room the operator details leave for the table.
+  const nextSort = table.getByRole("columnheader").filter({ has: page.getByRole("button") }).nth(1);
+  await expect(self).toHaveAttribute("aria-sort", "descending");
+  const initial = await operators.allTextContents();
+  await main.locator(".ops-scroll").focus();
+  await page.keyboard.press("Tab");
+  await expect(self.getByRole("button")).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(self).toHaveAttribute("aria-sort", "ascending");
+  await expect(operators).not.toHaveText(initial);
+  await page.keyboard.press("Space");
+  await expect(self).toHaveAttribute("aria-sort", "descending");
+  await expect(operators).toHaveText(initial);
+  await page.keyboard.press("Tab");
+  await expect(nextSort.getByRole("button")).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(nextSort).toHaveAttribute("aria-sort", "descending");
+  await expect(self).toHaveAttribute("aria-sort", "none");
+  await expect(nextSort.getByRole("button")).toBeFocused();
 });
 
 test("The plan catalogue keeps its format rows and sample labels in product order", async ({ page }) => {

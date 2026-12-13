@@ -187,7 +187,7 @@ fn diagnostic_analysis_time_remains_typed_context_and_never_becomes_a_native_obs
     };
     assert!(description.is_valid());
     manifest.source.observation = SourceObservation::Diagnostics(description.clone());
-    let public = observation(&manifest.source.observation).unwrap();
+    let public = observation(&manifest.source).unwrap();
     assert_eq!(public["kind"], "diagnostic-context");
     let mut expected = serde_json::to_value(&description).unwrap();
     expected.as_object_mut().unwrap().remove("scope_bindings");
@@ -314,7 +314,7 @@ async fn native_source_work_publication_and_capture_context_never_embed_private_
 #[test]
 fn managed_instance_history_publication_keeps_native_availability_without_current_reader_authority() {
     let (source, rows) = crate::capture_fixtures::managed_instance_resources::managed_instance_resource_evidence();
-    let public = observation(&source.observation).unwrap();
+    let public = observation(&source).unwrap();
     assert_eq!(public["kind"], "mssql-managed-instance-resources");
     assert_eq!(public["data"]["native_engine_edition"], 8);
     assert_eq!(public["data"]["layout"]["hardware_generation"], "unsupported");
