@@ -1,14 +1,13 @@
-use crate::telemetry::NativeDataset;
 use crate::{
     read_adapter::{BoundFrozenReader, FrozenObservation, FrozenSource},
     telemetry::*,
 };
 use culprit_model::error::Result;
-use culprit_model::{error_detail::CollectionStop, time::SourceContinuity};
+use culprit_model::error_detail::CollectionStop;
 use culprit_mssql::operations::table_memory::TableMemoryCoverage;
 use culprit_mssql::resources::session_read::qualification::SourceReadMetrics;
 use culprit_mssql::{
-    operations::table_memory::{MSSQL_TABLE_MEMORY_SOURCE, TableMemoryFrame, TableMemoryOrigin},
+    operations::table_memory::{TableMemoryFrame, TableMemoryOrigin},
     row::invalid_data,
 };
 use culprit_mssql_portable::capture::MssqlDataset;
@@ -28,41 +27,19 @@ fn bind_frame(frame: TableMemoryFrame, request: &CollectionRequest) -> Result<Fr
     if table_memory_target(request)? != &target {
         return Err(CollectionStop::SourceChanged.error());
     }
-    let records = frame
-        .point
-        .into_iter()
-        .map(|point| {
-            Ok(TelemetryRecord::Operational(crate::Observation::sample(
-                MSSQL_TABLE_MEMORY_SOURCE,
-                point.key()?,
-                crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
-                    crate::facts::MssqlFact::MssqlTableMemory(Box::new(point)),
-                )),
-            )))
-        })
-        .collect::<Result<Vec<_>>>()?;
-    let outcome = metadata.coverage(records.len() as u32);
-    let description = CollectionDescription {
-        target: context.target,
-        partition: context.partition,
-        source: MSSQL_TABLE_MEMORY_SOURCE.into(),
-        continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::engine_snapshot(
-            StateSnapshotDescription {
-                dataset: SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::TableMemory)),
-                observed_from: context.observed_from,
-                observed_until: context.observed_until,
-                records: records.len() as u32,
-                sources: vec![outcome],
-            },
-            crate::facts::MssqlFact::TableMemoryScope {
-                target: Box::new(target),
-                metadata: Box::new(metadata),
-                database_writable: context.database_writable.ok_or_else(invalid_data)?,
-            },
-        ),
+    let coverage = metadata.coverage(u32::from(frame.point.is_some()));
+    let scope = super::MssqlFact::TableMemoryScope {
+        target: Box::new(target),
+        metadata: Box::new(metadata),
+        database_writable: context.database_writable.ok_or_else(invalid_data)?,
     };
-    super::selected_snapshot::bounded_observation(description, records, &request.budget)
+    let observation = super::selected_snapshot::selected_observation(
+        context,
+        coverage,
+        scope,
+        frame.point.into_iter().map(|point| super::MssqlFact::MssqlTableMemory(Box::new(point))),
+    )?;
+    super::selected_snapshot::bounded_observation(observation, &request.budget)
 }
 
 pub fn bind_table_memory_capture(

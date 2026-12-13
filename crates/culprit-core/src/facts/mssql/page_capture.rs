@@ -108,7 +108,6 @@ fn bind_page_read(
     original_activity: Option<culprit_protocol::DiagnosticCaptureRef>,
 ) -> culprit_model::error::Result<FrozenObservation> {
     use crate::telemetry::*;
-    use culprit_mssql_portable::capture::MssqlDataset;
     let coverage = read.coverage()?;
     let PagePopulationRead { context, snapshot, .. } = read;
     let scope = match focus {
@@ -117,18 +116,16 @@ fn bind_page_read(
             super::MssqlFact::PageWaitTargetsScope { database_writable: context.database_writable, original_activity }
         }
     };
-    let description =
-        super::operational_capture::scoped_snapshot(context, MssqlDataset::PageWaitTargets, coverage, scope);
+    let description = super::operational_capture::scoped_snapshot(context, coverage, scope)?;
     let records = snapshot
         .observations
         .into_iter()
         .map(|row| {
-            let key = row.key()?;
-            Ok(TelemetryRecord::Operational(crate::Observation::engine_sample(
+            super::operational_capture::native_sample(
                 crate::source_id::PAGE_WAIT_TARGETS,
-                key,
-                super::MssqlFact::PageWait(Box::new(bind_page_wait(row))).into(),
-            )))
+                super::MssqlFact::PageWait(Box::new(bind_page_wait(row))),
+            )
+            .map(TelemetryRecord::Operational)
         })
         .collect::<culprit_model::error::Result<_>>()?;
     Ok(FrozenObservation { description, records })

@@ -7,7 +7,6 @@ use culprit_mssql_portable::capture::MssqlDataset;
 
 use super::{MssqlFact, bind_activity_point};
 use crate::{
-    Observation,
     read_adapter::{BoundFrozenReader, FrozenObservation, FrozenSource},
     telemetry::*,
 };
@@ -65,17 +64,15 @@ fn bind_writer_read(read: WriterRead, request: &CollectionRequest) -> Result<Fro
     let coverage = read.coverage();
     let WriterRead { context, observation } = read;
     let observation = bind_writer_observation(observation, &context, focus, &request.budget)?;
-    let record = TelemetryRecord::Operational(Observation::engine_sample(
+    let record = TelemetryRecord::Operational(super::operational_capture::native_sample(
         crate::source_id::PAGE_WAIT_TARGETS,
-        observation.key()?,
-        MssqlFact::PageWaitWriters(Box::new(observation)).into(),
-    ));
+        MssqlFact::PageWaitWriters(Box::new(observation)),
+    )?);
     let scope = MssqlFact::PageWaitWritersScope {
         focus: Box::new(focus.clone()),
         database_writable: context.database_writable,
     };
-    let description =
-        super::operational_capture::scoped_snapshot(context, MssqlDataset::PageWaitWriters, coverage, scope);
+    let description = super::operational_capture::scoped_snapshot(context, coverage, scope)?;
     Ok(FrozenObservation { description, records: vec![record] })
 }
 

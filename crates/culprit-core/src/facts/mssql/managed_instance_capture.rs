@@ -36,5 +36,5 @@ fn bind_frame(frame: ManagedInstanceHistoryFrame, request: &CollectionRequest) -
         observation: managed_instance_observation(frame.history),
     };
     let records = frame.samples.into_iter().map(TelemetryRecord::from).collect::<Vec<_>>();
-    super::selected_snapshot::bounded_observation(description, records, &request.budget)
+    super::selected_snapshot::bounded_observation(FrozenObservation { description, records }, &request.budget)
 }

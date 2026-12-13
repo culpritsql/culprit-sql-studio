@@ -9,24 +9,35 @@ use crate::{
 use culprit_model::time::SourceContinuity;
 use culprit_model::{StateSourceCoverage, error::Result};
 use culprit_mssql::operations::current::OperationalFrame;
-use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::NativeReadContext;
+
+/// Live rows use the same source and key rules as their replayed native facts.
+pub(super) fn native_sample(
+    source: impl Into<culprit_model::SourceId>,
+    fact: super::MssqlFact,
+) -> Result<crate::Observation> {
+    let source = source.into();
+    if !fact.matches_sample_source(source.as_str()) {
+        return Err(culprit_mssql::row::invalid_data());
+    }
+    Ok(crate::Observation::engine_sample(source, fact.sample_key()?, fact.into()))
+}
 
 /// Single-source native captures publish the clock and population of the same original read.
 pub(super) fn scoped_snapshot(
     context: NativeReadContext,
-    dataset: MssqlDataset,
     coverage: StateSourceCoverage,
     scope: super::MssqlFact,
-) -> CollectionDescription {
-    CollectionDescription {
+) -> Result<CollectionDescription> {
+    let dataset = scope.snapshot_dataset().ok_or_else(culprit_mssql::row::invalid_data)?;
+    Ok(CollectionDescription {
         target: context.target,
         partition: context.partition,
         source: coverage.source.clone(),
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::engine_snapshot(
             StateSnapshotDescription {
-                dataset: SnapshotDataset::Native(NativeDataset::Mssql(dataset)),
+                dataset,
                 observed_from: context.observed_from,
                 observed_until: context.observed_until,
                 records: coverage.records,
@@ -34,7 +45,7 @@ pub(super) fn scoped_snapshot(
             },
             scope,
         ),
-    }
+    })
 }
 
 pub fn bind_operational_capture(
