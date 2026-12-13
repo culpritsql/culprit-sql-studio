@@ -113,9 +113,9 @@ impl Files {
             observation: SourceObservation::DerivedDiagnosis(Box::new(description)),
         })?;
         let streams = [
-            incidents.into_iter().map(|row| TelemetryRecord::DerivedIncident(Box::new(row))).collect::<Vec<_>>(),
-            findings.into_iter().map(|row| TelemetryRecord::DerivedFinding(Box::new(row))).collect(),
-            changes.into_iter().map(|row| TelemetryRecord::DerivedChange(Box::new(row))).collect(),
+            incidents.into_iter().map(TelemetryRecord::from).collect::<Vec<_>>(),
+            findings.into_iter().map(TelemetryRecord::from).collect(),
+            changes.into_iter().map(TelemetryRecord::from).collect(),
         ];
         for (index, rows) in streams.into_iter().enumerate() {
             check()?;

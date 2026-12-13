@@ -80,24 +80,8 @@ impl SynthesisInput {
             }
         }
         let rows = AuthenticatedRows(authenticated_rows);
-        let selected = |reference: &DiagnosticEvidenceRef| rows.owner(reference).map(|_| ());
-        for incident in &diagnosis.incidents {
-            for reference in incident.referenced_evidence() {
-                selected(reference)?;
-            }
-        }
-        for finding in &diagnosis.findings {
-            for reference in finding.inputs.iter().chain(finding.cause.iter().flat_map(|cause| &cause.evidence)) {
-                selected(reference)?;
-            }
-            if let Some(query) = &finding.query {
-                selected(&query.reference)?;
-            }
-        }
-        for change in &diagnosis.changes {
-            for reference in &change.inputs {
-                selected(reference)?;
-            }
+        for reference in diagnosis.referenced_evidence() {
+            rows.owner(reference)?;
         }
         Ok(rows)
     }
