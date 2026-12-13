@@ -243,6 +243,27 @@ mod tests {
     }
 
     #[test]
+    fn a_source_table_label_cannot_identify_a_column_definition() {
+        let kind = DefinitionKind::Columns;
+        let mut row = definition(
+            kind,
+            &[
+                ("relation_oid", "42"),
+                ("schema_name", "sales"),
+                ("table_name", "invoice"),
+                ("column_name", "account"),
+                ("ordinal", "1"),
+            ],
+        );
+        let mut relations = Relations::default();
+        assert!(relations.columns([Some(&row)]).complete);
+        row.object_type = kind.source().into();
+        let mismatched = relations.columns([Some(&row)]);
+        assert!(!mismatched.complete && mismatched.rows.is_empty());
+        assert!(relations.names.is_empty());
+    }
+
+    #[test]
     fn the_same_attribute_of_different_relations_does_not_collide_but_ambiguous_names_are_not_joined() {
         let column = |oid: &str, name: &str| {
             definition(

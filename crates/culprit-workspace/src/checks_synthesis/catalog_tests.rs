@@ -852,10 +852,11 @@ async fn postgres_archive_index_synthesis_preserves_opclasses_and_isolates_sibli
     )
     .await;
 
+    use culprit_postgres_knowledge::family::catalog::{CatalogRow, DefinitionIdentity};
+    let columns = culprit_protocol::CatalogDefinitionKind::Columns;
     let pg_col = |name: &str, ord: &str| {
-        let def = NativeCatalogDefinition {
-            identity: NativeIdentity::new(format!("50000:{ord}")).qualified("database_oid", "16384"),
-            object_type: "pg_attribute".into(),
+        let raw = CatalogRow {
+            native_id: format!("50000:{ord}"),
             properties: std::collections::BTreeMap::from([
                 ("relation_oid".into(), "50000".into()),
                 ("schema_name".into(), "public".into()),
@@ -866,15 +867,16 @@ async fn postgres_archive_index_synthesis_preserves_opclasses_and_isolates_sibli
                 ("ordinal".into(), ord.into()),
             ]),
             definition: None,
-            predicate: None,
+            has_definition: false,
         };
+        let def = culprit_core::telemetry::bind_family_catalog(columns, raw, "16384").unwrap();
         TelemetryRecord::ObjectDefinition(
-            ObjectDefinitionRecord::new("pg_attribute".into(), ObjectDefinitionFact::NativeCatalog(Box::new(def)))
+            ObjectDefinitionRecord::new(columns.source().into(), ObjectDefinitionFact::NativeCatalog(Box::new(def)))
                 .unwrap(),
         )
     };
     let col_cap = capture(
-        pg_snap(SnapshotDataset::Columns, "pg_attribute", 2),
+        pg_snap(SnapshotDataset::Columns, columns.source(), 2),
         vec![pg_col("email", "1"), pg_col("tenant", "2")],
         311,
         "2020-01-01T10:00:00Z",
