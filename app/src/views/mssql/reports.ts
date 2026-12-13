@@ -11,6 +11,8 @@ export type DatabasePropertiesReport = NativeBody<"database_properties">;
 export type FullTextPopulationReport = NativeBody<"full_text_populations">[number];
 export type IndexConfigurationReport = NativeBody<"index_configuration">[number];
 export type IndexedViewsReport = NativeBody<"indexed_views">[number];
+export type QueryRuntimeFragmentReport = NativeBody<"runtime_fragments">;
+export type QueryWaitFragmentReport = NativeBody<"query_wait_fragments">;
 export type StorageReport = NativeBody<"storage">;
 export type TableMemoryReport = NativeBody<"table_memory">[number];
 
