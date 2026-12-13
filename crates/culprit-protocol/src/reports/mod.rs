@@ -5,6 +5,7 @@ pub mod commit_pipeline;
 pub mod connection_outcome_report;
 pub mod current_request_work_report;
 pub mod incident_history_report;
+pub mod maintenance_progress_report;
 pub mod replication_report;
 pub mod session_census_report;
 pub mod wait_counter_report;
