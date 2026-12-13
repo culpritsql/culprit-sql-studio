@@ -227,6 +227,7 @@ PROTOCOL = frozenset(name + ".ts" for name in """
     CurrentRequestWorkEntry CurrentRequestWorkReport
     SessionCensusField SessionCensusEntry SessionCensusReport SessionClientGroupKey SessionCensusClientGroup
     MaintenanceProgressEntry MaintenanceProgressReport
+    ReplicationPressurePoint ReplicationPressureTrigger
     ReplicationReport
     SessionCensusClientGroups SessionClientDatabase RecentClientPopulationCoverage SessionCensusRecentClients
     DerivedDiagnosisDescription DerivedFindingAssessment DerivedFindingEvaluations DerivedFindingScope
@@ -368,7 +369,7 @@ def binding_owners():
             PostgresCopyIo PostgresCopyProgress PostgresIndexBuildProgress PostgresIndexBuildWait
             PostgresIndexWaitPhase PostgresLogDeadlock PostgresLogDeadlockProcess
             PostgresLogDeadlockResource PostgresLogFailureObservation PostgresLogFailuresSnapshot
-            PostgresMaintenanceProgressObservation PostgresMaintenanceWork PostgresRecoveryConflictKind PostgresReplicationError PostgresSubscriptionConflict
+            PostgresReplicationGauge PostgresMaintenanceProgressObservation PostgresMaintenanceWork PostgresRecoveryConflictKind PostgresReplicationError PostgresSubscriptionConflict
             PostgresVacuumProgress RecoveryConflictChange RecoveryConflictDeltaGap RetentionCoverage
             RetentionHorizon RetentionObservation RetentionQueryContext RetentionQueryRelationship
             RetentionSnapshot RetentionSourceCoverage RetentionTransactionContext
@@ -478,7 +479,7 @@ def binding_owners():
             MysqlFact MysqlEventsMetadata
             MysqlScheduledEvent MysqlEventCatalogLayout MysqlEventStatus MysqlEventType MysqlEventSchedulerSetting
             EventStartIdentity EventLocalTime
-            MysqlGroupMember MysqlGroupReplicationMetadata MysqlGroupReplicationPoint MysqlGroupStatistics
+            MysqlReplicationGauge MysqlGroupMember MysqlGroupReplicationMetadata MysqlGroupReplicationPoint MysqlGroupStatistics
             ClusterHealth MariadbGaleraMetadata MariadbGaleraPoint InnodbPurgeBacklog InnodbPurgeReading
             InnodbWait InnodbWaitInterval InnodbWaitReading
         """.split()),

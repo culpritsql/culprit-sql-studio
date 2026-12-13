@@ -2,6 +2,7 @@
 use crate::telemetry::valid_key;
 use culprit_mssql::agent_jobs::MssqlAgentHistory;
 use culprit_mysql_knowledge::{galera::MARIADB_GALERA_SOURCE, group_replication::MYSQL_GROUP_MEMBERS_SOURCE};
+use culprit_protocol::replication_pressure::ReplicationMeasurement;
 pub(super) mod postgres;
 mod recovery;
 mod replication;
@@ -175,7 +176,7 @@ impl ProviderIncident {
                 .cleanup_capture()
                 .zip(row.cleanup_row())
                 .is_some_and(|(capture, input)| capture.matches_pin(input, pin)),
-            Self::ReplicationPressure { trigger } => trigger.persists(source, row),
+            Self::ReplicationPressure { trigger } => source.replication_pressure_persists(trigger, row),
             _ => Self::from_record(self.source(), source, row).as_ref() == Some(self),
         }
     }

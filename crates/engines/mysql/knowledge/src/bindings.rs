@@ -18,6 +18,7 @@ fn export_engine_declarations() {
     let Some(directory) = std::env::var_os("CULPRIT_MYSQL_KNOWLEDGE_EXPORT_DIR") else { return };
     let config = Config::from_env().with_out_dir(directory);
     crate::request_work::MysqlCurrentRequestWorkObservation::export(&config).unwrap();
+    crate::replication_trends::MysqlReplicationGauge::export(&config).unwrap();
     crate::request_work::MysqlCurrentRequestWork::export(&config).unwrap();
     crate::request_work::MysqlStageEvent::export(&config).unwrap();
     crate::request_work::MysqlStageObservation::export(&config).unwrap();

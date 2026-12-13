@@ -101,13 +101,7 @@ impl DiagnosticEpisode {
     fn replication_recovered(&self, proof: &DiagnosticRecoveryProof) -> bool {
         match (self.signal.replication_pressure(), proof) {
             (Some(trigger), DiagnosticRecoveryProof::ReplicationGaugeReturned { point, .. }) => {
-                trigger.gauge.accepts_identity(&point.reference.native_key)
-                    && point
-                        .value
-                        .parse::<u64>()
-                        .ok()
-                        .zip(trigger.baseline.value.parse::<u64>().ok())
-                        .is_some_and(|(now, baseline)| now <= baseline)
+                trigger.accepts_recovery(point)
             }
             (Some(_), _) | (None, DiagnosticRecoveryProof::ReplicationGaugeReturned { .. }) => false,
             (None, _) => true,

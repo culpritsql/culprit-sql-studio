@@ -6,6 +6,7 @@ use super::{
 };
 use crate::collector::capture::collect_once;
 use culprit_admission::SourceGate;
+use culprit_core::telemetry::MysqlReplicationGauge;
 use culprit_core::telemetry::*;
 use culprit_model::time::SourceContinuity;
 use culprit_mysql_knowledge::reads::Flavor;
@@ -106,7 +107,8 @@ async fn observe(
                 .records
                 .iter()
                 .flat_map(|row| ReplicationGaugeSample::from_record(source, &row.record))
-                .any(|sample| sample.gauge == ReplicationGauge::ChannelLag && sample.subject == topology.channel)
+                .any(|sample| sample.gauge == ReplicationGauge::Mysql(MysqlReplicationGauge::ChannelLag)
+                    && sample.subject == topology.channel)
         );
     }
     let samples = channel_replication::capture::samples(&captured.records);

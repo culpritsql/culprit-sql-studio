@@ -1,6 +1,7 @@
 use super::*;
 use culprit_core::evidence::EvidenceCapture;
 use culprit_core::evidence::NativeProjection;
+use culprit_core::telemetry::MysqlReplicationGauge;
 use culprit_model::events::EventKind;
 use culprit_mysql_knowledge::incidents::MysqlPurgedGtids;
 
@@ -181,7 +182,7 @@ fn sustained_pressure_requires_two_material_observations_of_the_same_queue() {
     let confirmations = plateau.confirmed(&baseline, &spike).collect::<Vec<_>>();
     assert_eq!(confirmations.len(), 1);
     let cause = &confirmations[0];
-    assert_eq!(cause.key.gauge, ReplicationGauge::GaleraReceiveQueue);
+    assert_eq!(cause.key.gauge, ReplicationGauge::Mysql(MysqlReplicationGauge::GaleraReceiveQueue));
     assert_eq!((cause.baseline.value, cause.increase.value, cause.current.value), (9, 110, 109));
     assert_eq!(cause.current.subject, cause.baseline.subject);
     assert!(smaller.confirmed(&baseline, &spike).next().is_none());
