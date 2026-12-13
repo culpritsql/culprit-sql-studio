@@ -161,6 +161,12 @@ impl<D> StatementSnapshot<'_, D> {
         valid_cache_target(self.target) && valid_key(self.source) && self.snapshot.is_valid()
     }
 
+    /// Cache evidence accepts a plain snapshot only. It carries no database role claim.
+    pub(in crate::plan_cache) fn read_context(&self) -> Result<culprit_protocol::NativeReadContext> {
+        let context = self.snapshot.read_context(self.target, self.partition, None);
+        (self.plain && context.is_valid()).then_some(context).ok_or_else(|| culprit_model::locate_error!(invalid()))
+    }
+
     pub(in crate::plan_cache) fn canonical_interval(&self) -> Result<(String, String)> {
         Ok((canonical_time(&self.snapshot.observed_from)?, canonical_time(&self.snapshot.observed_until)?))
     }

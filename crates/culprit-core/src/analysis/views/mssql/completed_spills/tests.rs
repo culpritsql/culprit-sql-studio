@@ -1,4 +1,4 @@
-use super::{CompletedSpillEvidence, CompletedSpillRecord, CompletedSpillReference, explain, explain_read};
+use super::{CompletedSpillEvidence, CompletedSpillRecord, CompletedSpillReference, explain};
 use crate::telemetry::*;
 use culprit_model::coverage::SourceState;
 use culprit_model::t;
@@ -13,6 +13,7 @@ use culprit_model::{
 use culprit_mssql::plan_cache::runtime::read::{
     CachedRuntimeReadOrigin, cached_statement_read_id, cached_statement_read_key,
 };
+use culprit_mssql::plan_cache::runtime::spills_report::explain_read;
 use culprit_mssql::plan_cache::{
     definitions::{MssqlCachedDefinition, MssqlCachedPayload},
     runtime::CachedRuntimeMetric,

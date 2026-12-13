@@ -2,9 +2,9 @@ use super::{
     CollectionDescription, CompletedSpillDefinitionRow, CompletedSpillReference, CompletedSpillRuntimeRow, Result,
     TelemetryRecord, invalid,
 };
-use culprit_model::{locate_error, plan::digest};
+use culprit_model::locate_error;
 use culprit_mssql::plan_cache::runtime::read::RuntimeSample;
-use culprit_protocol::{DiagnosticEvidenceRef, NativeRecordIdentity};
+use culprit_protocol::DiagnosticEvidenceRef;
 
 /// The storage owner authenticates the original. Keep its exact row for canonical receipt checks.
 pub struct CompletedSpillRecord<'a> {
@@ -83,12 +83,11 @@ impl<'a> CompletedSpillRecord<'a> {
 
 impl Original<'_> {
     fn native_key(self) -> Result<String> {
-        let identity = match self {
-            Self::Native(row) => {
-                NativeRecordIdentity::Operational { source: row.source.to_string(), key: row.key.clone() }
+        match self {
+            Self::Native(row) => culprit_mssql::plan_cache::runtime::spills_report::observation_key(row),
+            Self::Captured(record) => {
+                culprit_protocol::capture_digest(&record.native_identity()).map_err(|_| locate_error!(invalid()))
             }
-            Self::Captured(record) => record.native_identity(),
-        };
-        serde_json::to_vec(&identity).map(|bytes| digest(&bytes)).map_err(|_| locate_error!(invalid()))
+        }
     }
 }
