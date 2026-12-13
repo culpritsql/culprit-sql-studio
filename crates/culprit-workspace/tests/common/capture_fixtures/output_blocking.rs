@@ -99,12 +99,14 @@ pub fn output_blocking_fixture(case: OutputBlockingCaseFixture) -> OutputBlockin
         user: Some("native-owner-login".into()),
         host: None,
     });
-    owner.statement = if case == OutputBlockingCaseFixture::MissingSql {
-        DefinitionPayload::Unavailable { reason: PayloadUnavailable::Restricted }
+    (owner.statement, owner.statement_maintenance) = if case == OutputBlockingCaseFixture::MissingSql {
+        (DefinitionPayload::Unavailable { reason: PayloadUnavailable::Restricted }, None)
     } else {
-        DefinitionPayload::sql_with_grammar(
-            "SELECT value FROM current_context WHERE token='output-lock-private-canary'",
-            roster.require(&original_source.target.engine()).unwrap().grammar(),
+        let sql = "SELECT value FROM current_context WHERE token='output-lock-private-canary'";
+        let grammar = roster.require(&original_source.target.engine()).unwrap().grammar();
+        (
+            DefinitionPayload::sql_with_grammar(sql, grammar),
+            Some(culprit_model::StatementMaintenance::classify_for_grammar(sql, grammar)),
         )
     };
     let identity = ActivityWaitOwner::Session {

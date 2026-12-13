@@ -255,8 +255,18 @@ pub fn relational_input_result_evidence_cases() -> Vec<(CollectionDescription, V
             // The selected records must still trace back to the captured activity and its follow-up.
             assert_eq!(fixture.episode.scope, DiagnosticScope::from_source(&fixture.activity_source).unwrap());
             assert_eq!(fixture.episode.first.capture, fixture.activity_row.capture);
-            assert_eq!(*fixture.focus.basis, fixture.work_ref);
-            assert!(fixture.focus.matches_original_structure(&fixture.work_source, &fixture.work_row));
+            assert_eq!(fixture.focus.references().collect::<Vec<_>>(), [&fixture.episode.first, &fixture.work_ref]);
+            assert!(fixture.focus.matches_original_structure(&fixture.activity_source, &fixture.activity_row));
+            assert!(!fixture.focus.matches_original_structure(&fixture.work_source, &fixture.work_row));
+            let work = DiagnosticEvidenceRef::from_export(
+                &fixture.work_source,
+                &fixture.work_ref.manifest_sha256,
+                &fixture.work_row,
+                0,
+            )
+            .unwrap();
+            assert_eq!(fixture.work_ref, work);
+            assert_eq!(fixture.episode.report, Some(DiagnosticReport::CurrentRequestWork { observation: work }));
             (fixture.source, fixture.records)
         })
         .collect()
