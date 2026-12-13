@@ -2,6 +2,7 @@ use super::*;
 use crate::connect::{COLLECTOR, INTERACTIVE};
 use crate::fixture as engine_ids;
 use culprit_protocol::connection::ConnectionSpec;
+use culprit_protocol::text_query::MeteredQuery as _;
 
 fn connector() -> Connector {
     let roster = crate::fixture::roster();
