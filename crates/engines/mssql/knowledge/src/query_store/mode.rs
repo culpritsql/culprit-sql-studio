@@ -22,6 +22,24 @@ impl QueryStoreReadMode {
     }
 }
 
+/// Settings are case-insensitive. Only whole native states carry meaning.
+/// Raw collector rows still require the precise native spelling.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum RecordedMode {
+    Off,
+    Readable(QueryStoreReadMode),
+}
+
+impl RecordedMode {
+    pub(crate) fn from_setting(value: &str) -> Option<Self> {
+        if value.eq_ignore_ascii_case("OFF") {
+            Some(Self::Off)
+        } else {
+            QueryStoreReadMode::from_native(&value.to_ascii_uppercase()).map(Self::Readable)
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

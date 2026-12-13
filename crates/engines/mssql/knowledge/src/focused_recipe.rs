@@ -1,5 +1,22 @@
 //! SQL Server focused acquisition kinds and their execution requirements.
+use crate::dataset::MssqlDataset;
 pub use culprit_mssql_portable::capture::MssqlFocusedRecipeKind;
+pub mod diagnostic;
+
+/// A target and an activity question must choose the same native dataset as the recipe.
+pub fn dataset(kind: MssqlFocusedRecipeKind) -> MssqlDataset {
+    match kind {
+        MssqlFocusedRecipeKind::PageWait | MssqlFocusedRecipeKind::PageWaitTasks => MssqlDataset::PageWaitTargets,
+        MssqlFocusedRecipeKind::PageWaitWriters => MssqlDataset::PageWaitWriters,
+        MssqlFocusedRecipeKind::PageTaskHolders => MssqlDataset::PageTaskHolders,
+        MssqlFocusedRecipeKind::RequestMemory => MssqlDataset::CurrentRequestMemory,
+        MssqlFocusedRecipeKind::CompilationAdmission => MssqlDataset::CompilerAdmission,
+        MssqlFocusedRecipeKind::CacheEntryMemory => MssqlDataset::CacheEntryMemory,
+        MssqlFocusedRecipeKind::TableMemory => MssqlDataset::TableMemory,
+        MssqlFocusedRecipeKind::ColumnstoreRowgroups => MssqlDataset::ColumnstoreRowgroups,
+        MssqlFocusedRecipeKind::FullTextPopulations => MssqlDataset::FullTextPopulations,
+    }
+}
 
 pub const fn allows_cost_receipt(kind: MssqlFocusedRecipeKind) -> bool {
     match kind {

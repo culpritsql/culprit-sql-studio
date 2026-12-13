@@ -1,5 +1,5 @@
 //! ClickHouse describes logged executions and MergeTree parts. Conventional B-tree index advice does not apply.
-use super::{ExistingIndexAdvice, ExistingIndexChange, MissingWaitEvidence, NativeEngineSpec};
+use super::{ExistingIndexAdvice, ExistingIndexChange, NativeEngineSpec};
 use crate::analysis::DeclaredScanCheck;
 use crate::facts::clickhouse::{retained::Projection, validation};
 use crate::retained_synthesis::collected_evidence::native_operations::{CaptureRegistration, ReadProjection};
@@ -83,8 +83,12 @@ impl NativeEngineSpec for ClickHouse {
         Some(reads::TERMINAL_HISTORY_WORDING)
     }
 
-    fn missing_wait_evidence(&self) -> MissingWaitEvidence {
-        MissingWaitEvidence::Unavailable { explanation: guidance::MISSING_WAIT_EVIDENCE, source: None }
+    fn wait_rules(&self) -> &'static culprit_protocol::wait_semantics::WaitRules {
+        &culprit_clickhouse_knowledge::wait_policy::RULES
+    }
+
+    fn waits(&self) -> &'static culprit_check_kit::wait_policy::WaitPolicy {
+        &culprit_clickhouse_knowledge::wait_policy::WAITS
     }
 
     fn modify_existing_index(&self, _change: &ExistingIndexChange<'_>) -> ExistingIndexAdvice {

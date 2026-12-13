@@ -1,7 +1,7 @@
 //! SQLite: a file the application opens itself, which Culprit opens read-only. No server to hold sessions, waits or
 //! deadlocks; EXPLAIN QUERY PLAN has the access path only; a query log is one period, with none to compare.
 
-use super::{ExistingIndexAdvice, ExistingIndexChange, MissingWaitEvidence, NativeEngineSpec, OperationalDashboard};
+use super::{ExistingIndexAdvice, ExistingIndexChange, NativeEngineSpec, OperationalDashboard};
 
 use crate::analysis::DeclaredScanCheck;
 use crate::facts::sqlite::selected;
@@ -77,10 +77,6 @@ impl NativeEngineSpec for Sqlite {
         &culprit_sqlite_knowledge::sql_lint::CONTRIBUTION
     }
 
-    fn local_wait_words(&self) -> Option<fn() -> String> {
-        Some(culprit_sqlite_knowledge::checks::run_variation_words)
-    }
-
     fn cleanup_check_words(&self) -> Option<culprit_check_kit::maintenance::CleanupWords> {
         Some(culprit_sqlite_knowledge::checks::CLEANUP_CHECK_WORDS)
     }
@@ -125,8 +121,12 @@ impl NativeEngineSpec for Sqlite {
         }
     }
 
-    fn missing_wait_evidence(&self) -> MissingWaitEvidence {
-        MissingWaitEvidence::Unavailable { explanation: guidance::WAIT_UNAVAILABLE, source: None }
+    fn wait_rules(&self) -> &'static culprit_protocol::wait_semantics::WaitRules {
+        &culprit_sqlite_knowledge::wait_policy::RULES
+    }
+
+    fn waits(&self) -> &'static culprit_check_kit::wait_policy::WaitPolicy {
+        &culprit_sqlite_knowledge::wait_policy::WAITS
     }
 
     fn modify_existing_index(&self, change: &ExistingIndexChange<'_>) -> ExistingIndexAdvice {

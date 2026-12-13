@@ -1,10 +1,7 @@
 //! MySQL and MariaDB, told apart by the server's product where they differ.
 
-use super::{
-    ExistingIndexAdvice, ExistingIndexChange, MissingWaitEvidence, NativeEngineSpec, OperationalDashboard, key,
-};
+use super::{ExistingIndexAdvice, ExistingIndexChange, NativeEngineSpec, OperationalDashboard, key};
 use crate::retained_synthesis::collected_evidence::catalogs;
-use culprit_model::SettingChange;
 
 #[cfg(test)]
 mod connection_outcome_tests;
@@ -148,15 +145,6 @@ impl NativeEngineSpec for Mysql {
         Some(culprit_mysql_knowledge::catalog::EDITOR_CATALOG)
     }
 
-    fn commit_counter_kind(
-        &self,
-        source: &str,
-        _set: &culprit_model::native_counters::NativeCounterSet,
-        counter: &culprit_model::native_counters::NativeCounterSample,
-    ) -> Option<culprit_protocol::reports::commit_pipeline::CommitPipelineCounterKind> {
-        culprit_mysql_knowledge::operations::redo_counter(source, counter)
-    }
-
     fn operational_dashboard(&self) -> OperationalDashboard {
         OperationalDashboard::ReplicaLag {
             empty_status: culprit_model::reports::dashboard::TileStatus::Good,
@@ -164,12 +152,12 @@ impl NativeEngineSpec for Mysql {
         }
     }
 
-    fn missing_wait_evidence(&self) -> MissingWaitEvidence {
-        MissingWaitEvidence::InstrumentedWaits
+    fn wait_rules(&self) -> &'static culprit_protocol::wait_semantics::WaitRules {
+        &culprit_mysql_knowledge::wait_policy::RULES
     }
 
-    fn native_wait_class(&self, native_type: &str) -> Option<culprit_model::waits::WaitClass> {
-        culprit_mysql_knowledge::activity::native_wait_class(native_type)
+    fn waits(&self) -> &'static culprit_check_kit::wait_policy::WaitPolicy {
+        &culprit_mysql_knowledge::wait_policy::WAITS
     }
 
     fn connection_outcome_profile(
@@ -193,14 +181,5 @@ impl NativeEngineSpec for Mysql {
             &index.name,
         );
         change.restore(fix.sql, fix.summary)
-    }
-
-    fn wait_report_notes(
-        &self,
-        snapshot: &crate::SnapshotDraft,
-        _scope: culprit_model::waits::WaitScope,
-        _io_timing_change: Option<&SettingChange>,
-    ) -> Vec<String> {
-        culprit_mysql_knowledge::checks::wait_report_notes(&snapshot.server)
     }
 }

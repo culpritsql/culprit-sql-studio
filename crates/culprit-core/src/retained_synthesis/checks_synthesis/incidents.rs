@@ -5,6 +5,7 @@ use super::{
 };
 use crate::evidence::NativeProjection;
 use crate::telemetry::DiagnosticRevision;
+use crate::telemetry::MssqlDiagnosticSignal;
 use culprit_model::i18n::Message;
 use culprit_protocol::{
     DiagnosticEvidenceRef, IncidentDatabaseSelector, TelemetryRange, derived_diagnosis::DerivedDiagnosisDescription,
@@ -94,7 +95,8 @@ fn contributes_to_episode(
     {
         return Ok(report.matches_observation(episode, source, row));
     }
-    if let DiagnosticSignal::PageTaskWait { parent, key, statement_identity, .. } = &episode.signal
+    if let DiagnosticSignal::Mssql(MssqlDiagnosticSignal::PageTaskWait { parent, key, statement_identity, .. }) =
+        &episode.signal
         && parent.as_ref() == reference
     {
         return Ok(source.target.telemetry_id()? == scope.target.telemetry_id()?
@@ -189,14 +191,14 @@ fn affected(originals: &IncidentReferences<'_>, episode: &DiagnosticEpisode) -> 
     // A task-point episode starts at the page receipt. Its explicit Activity parent owns the affected
     // historical statement; no later request or SQL-by-name join can substitute for that parent.
     let reference = match &episode.signal {
-        DiagnosticSignal::PageTaskWait { parent, .. } => parent.as_ref(),
+        DiagnosticSignal::Mssql(MssqlDiagnosticSignal::PageTaskWait { parent, .. }) => parent.as_ref(),
         _ => &episode.first,
     };
     let Some((original, position)) = originals.resolve(reference)? else { return Ok(vec![]) };
     let row = &original.records()[position].row().record;
     if let TelemetryRecord::Activity(observation) = row
         && (episode.signal.activity_key() != Some(&observation.key)
-            || matches!(&episode.signal, DiagnosticSignal::PageTaskWait { statement_identity, .. }
+            || matches!(&episode.signal, DiagnosticSignal::Mssql(MssqlDiagnosticSignal::PageTaskWait { statement_identity, .. })
                 if observation.statement_identity.as_ref() != Some(statement_identity)))
     {
         return Err(locate_error!(invalid()));

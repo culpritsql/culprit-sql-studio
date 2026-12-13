@@ -6,6 +6,7 @@ use super::{
     StateSnapshotDescription, StateSourceCoverage, TelemetryRecord, actor, digest, observe,
 };
 use crate::telemetry::DiagnosticFocusPlan;
+use crate::telemetry::MssqlDiagnosticSignal;
 use crate::telemetry::NativeDataset;
 use crate::telemetry::NativeDiagnosticReport;
 use crate::telemetry::{
@@ -226,7 +227,10 @@ fn a_typed_execution_grant_wait_creates_a_question_without_parsing_native_wait_n
     let baseline = memory_frame(1, vec![memory_actor()], false);
     let observed = observe(&baseline, None);
     assert_eq!(observed.checkpoint.episodes.len(), 1);
-    assert!(matches!(observed.checkpoint.episodes[0].signal, DiagnosticSignal::RequestMemory { .. }));
+    assert!(matches!(
+        observed.checkpoint.episodes[0].signal,
+        DiagnosticSignal::Mssql(MssqlDiagnosticSignal::RequestMemory { .. })
+    ));
     assert_eq!(focus(&observed).original, baseline.2[0].1);
     let mut unclassified = memory_actor();
     let wait = unclassified.wait.as_mut().unwrap();

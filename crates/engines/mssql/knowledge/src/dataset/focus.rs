@@ -66,7 +66,7 @@ impl<N: RequestSession, L: ActivityLock> FocusedSelection<'_, RequestPoint<N, L>
                 } else if *subject != CollectionSubject::Database {
                     return Err(locate_error!(CollectionStop::InvalidPage.error()));
                 }
-                wait.is_valid()
+                wait.participant().target.engine() == crate::ID && wait.is_valid()
             }
         };
         valid.then_some(()).ok_or_else(|| locate_error!(CollectionStop::InvalidPage.error()))

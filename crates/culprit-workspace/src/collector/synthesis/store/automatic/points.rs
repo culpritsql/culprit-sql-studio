@@ -265,7 +265,7 @@ fn activity_purpose(row: &TelemetryRecord, is_commit_wait: impl FnOnce(&str) -> 
     .then_some(Purpose::CommitPipeline)
 }
 fn commit_wait(owner: culprit_model::ResolvedEngine, native: &str) -> bool {
-    culprit_core::native_spec(owner).commit_wait_stage(native).is_some()
+    culprit_core::native_spec(owner).wait_rules().commit_stage(native).is_some()
 }
 fn anchor(capture: &SynthesisCapture, owner: culprit_model::ResolvedEngine) -> Result<AnchorSelection> {
     let is_commit_wait = |native: &str| commit_wait(owner, native);

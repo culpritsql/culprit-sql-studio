@@ -6,6 +6,7 @@ use super::{
     transaction_metadata_result_at,
 };
 use culprit_core::telemetry::DiagnosticCheckpointPart;
+use culprit_core::telemetry::PostgresDiagnosticSignal;
 use culprit_core::telemetry::{
     DIAGNOSTIC_CONTROLLER_VERSION, DIAGNOSTICS_SOURCE, DiagnosticCaptureDescription, DiagnosticCheckpoint,
     DiagnosticRevision, DiagnosticSignal, PostgresAnswer, SourceReadAnswer, SourceReadStageState,
@@ -217,7 +218,12 @@ pub fn transaction_metadata_continuation_history(
         .checkpoint
         .episodes
         .into_iter()
-        .find(|episode| matches!(episode.signal, DiagnosticSignal::TransactionMetadataWait { .. }))
+        .find(|episode| {
+            matches!(
+                episode.signal,
+                DiagnosticSignal::Postgres(PostgresDiagnosticSignal::TransactionMetadataWait { .. })
+            )
+        })
         .unwrap();
     let focus = SourceReadFocus::from_followup_input(
         SourceReadQuestion::Postgres(PostgresQuestion::TransactionMetadata),

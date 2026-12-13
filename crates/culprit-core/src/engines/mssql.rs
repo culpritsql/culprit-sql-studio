@@ -1,10 +1,7 @@
 //! SQL Server and Azure SQL.
 
-use super::{
-    ExistingIndexAdvice, ExistingIndexChange, MissingWaitEvidence, NativeEngineSpec, OperationalDashboard, key, t,
-};
+use super::{ExistingIndexAdvice, ExistingIndexChange, NativeEngineSpec, OperationalDashboard, key, t};
 use crate::retained_synthesis::collected_evidence::catalogs;
-use culprit_model::SettingChange;
 use culprit_mssql_portable as portable;
 pub(super) use portable::PRIMARY_PRODUCT;
 
@@ -28,7 +25,7 @@ pub(crate) static ANALYSIS_POLICY: culprit_check_kit::engine_policy::EngineAnaly
         id: &portable::ID,
         plan: &PLAN_ANALYSIS_POLICY,
         brief_rules: &portable::BRIEF_RULES,
-        non_config_settings: &[culprit_mssql::agent_jobs::query_store::SIZE_MB],
+        non_config_settings: &[culprit_mssql::query_store::settings::SIZE_MB],
         short_plan_rule_labels: culprit_mssql::plan_labels::SHORT_PLAN_RULE_LABELS,
         connection_detail_signals: &[
             culprit_model::resources::signal_id::SESSION_LENGTH,
@@ -136,18 +133,6 @@ impl NativeEngineSpec for Mssql {
             Box::new(lock_escalations::bind(source, base)),
         ]);
         Ok(checks)
-    }
-
-    fn interval_history_policy(&self) -> culprit_check_kit::recorded_waits::IntervalHistoryPolicy {
-        culprit_check_kit::recorded_waits::IntervalHistoryPolicy {
-            is_interval_history: |kind| matches!(kind, Some(culprit_model::WorkloadKind::IntervalHistory)),
-            chatty_locks_key: Some(culprit_model::catalog_key!("check.chatty_query.locks.query_store")),
-            planning_caveat_key: Some(culprit_model::catalog_key!("check.planning_time.caveat.query_store")),
-            unstable_verify_key: Some(culprit_model::catalog_key!("check.unstable_query.verify.query_store")),
-            unstable_waits_fix_key: Some(culprit_model::catalog_key!("check.unstable_query.fix.query_store_waits")),
-            prefers_interval_waits_fix: true,
-            interval_window_key: Some(culprit_model::catalog_key!("support.window.query_store_intervals")),
-        }
     }
 
     fn check_plan_warnings(
@@ -309,27 +294,11 @@ impl NativeEngineSpec for Mssql {
         Some(culprit_mssql::catalog::EDITOR_CATALOG)
     }
 
-    fn commit_counter_kind(
-        &self,
-        source: &str,
-        set: &culprit_model::native_counters::NativeCounterSet,
-        counter: &culprit_model::native_counters::NativeCounterSample,
-    ) -> Option<culprit_protocol::reports::commit_pipeline::CommitPipelineCounterKind> {
-        culprit_mssql::commit_evidence::counter_kind(source, set, counter)
-    }
-
-    fn commit_wait_stage(
-        &self,
-        native_type: &str,
-    ) -> Option<culprit_protocol::reports::commit_pipeline::CommitPipelineStage> {
-        culprit_mssql::commit_evidence::wait_stage(native_type)
-    }
-
     fn statistics_storage_warning(
         &self,
         settings: &[culprit_model::catalog::Setting],
     ) -> Option<culprit_model::i18n::Message> {
-        culprit_mssql::agent_jobs::query_store::storage_warning(settings)
+        culprit_mssql::query_store::settings::storage_warning(settings)
     }
 
     fn operational_dashboard(&self) -> OperationalDashboard {
@@ -339,8 +308,21 @@ impl NativeEngineSpec for Mssql {
         }
     }
 
-    fn missing_wait_evidence(&self) -> MissingWaitEvidence {
-        MissingWaitEvidence::WaitCounters
+    fn observe_request_waits(&self, observation: crate::telemetry::RequestWaitObservation<'_>) {
+        use crate::telemetry::{DiagnosticSignal, MssqlDiagnosticSignal as Signal};
+        let point = observation.point();
+        observation.record(
+            Signal::request(point).map(DiagnosticSignal::Mssql),
+            Signal::pages(point).map(DiagnosticSignal::Mssql),
+        );
+    }
+
+    fn wait_rules(&self) -> &'static culprit_protocol::wait_semantics::WaitRules {
+        &culprit_mssql::wait_policy::RULES
+    }
+
+    fn waits(&self) -> &'static culprit_check_kit::wait_policy::WaitPolicy {
+        &culprit_mssql::wait_policy::WAITS
     }
 
     fn normalize_native_settings_version(
@@ -365,10 +347,6 @@ impl NativeEngineSpec for Mssql {
         }
     }
 
-    fn client_result_output_wait_type(&self) -> Option<&'static str> {
-        Some(culprit_mssql::activity::waits::CLIENT_RESULT_OUTPUT_WAIT)
-    }
-
     fn focused_lock_guidance(
         &self,
         head: &culprit_model::ActivityKey,
@@ -381,14 +359,6 @@ impl NativeEngineSpec for Mssql {
         })
     }
 
-    fn native_wait_mechanism(&self, native_type: &str) -> Option<culprit_model::waits::WaitMechanism> {
-        culprit_mssql::activity::waits::mechanism(native_type)
-    }
-
-    fn native_wait_class(&self, native_type: &str) -> Option<culprit_model::waits::WaitClass> {
-        culprit_mssql::activity::waits::native_class(native_type)
-    }
-
     fn requires_local_catalog_owner_without_incarnation(&self) -> bool {
         true
     }
@@ -399,78 +369,7 @@ impl NativeEngineSpec for Mssql {
             Err(_) => change.separate_index(|| t!("view.plan_advice.index.definitions_unavailable")),
         }
     }
-
-    fn wait_report_notes(
-        &self,
-        snapshot: &crate::SnapshotDraft,
-        scope: culprit_model::waits::WaitScope,
-        _io_timing_change: Option<&SettingChange>,
-    ) -> Vec<String> {
-        use culprit_model::coverage::SourceState::{Collected, Empty, Unavailable};
-
-        if scope != culprit_model::waits::WaitScope::SinceStartup {
-            return Vec::new();
-        }
-        let totals = if snapshot.server.platform().is_some_and(|p| p.is_azure_sql_database()) {
-            t!("view.waits.query_store.database_totals")
-        } else {
-            t!("view.waits.query_store.totals")
-        };
-        let state = snapshot.setting("query_store_options.actual_state_desc").map(|s| s.value.to_ascii_uppercase());
-        let mode = state.as_deref().and_then(QueryStoreReadMode::from_native);
-        let options = snapshot.source_outcome(crate::source_id::QUERY_STORE_SETTINGS);
-        let saved_reason = |source: &culprit_model::coverage::SourceOutcome| {
-            source.reason.as_ref().map(|reason| reason.message().render())
-        };
-        let azure = snapshot.server.platform().is_some_and(|p| p.is_azure_sql());
-        let major: u32 = snapshot.server.version.split('.').next().and_then(|v| v.parse().ok()).unwrap_or(0);
-        let sentences = if let Some(source) = options.filter(|source| source.state == Unavailable) {
-            let reason = saved_reason(source).unwrap_or_else(|| t!("provider.mssql.capability.query_store_options"));
-            vec![totals, reason]
-        } else if !azure && major > 0 && major < 14 {
-            vec![totals, t!("view.waits.query_store.old_version", product = &snapshot.server.product)]
-        } else if state.as_deref() == Some("OFF") {
-            let sql = "ALTER DATABASE CURRENT SET QUERY_STORE = ON (OPERATION_MODE = READ_WRITE, WAIT_STATS_CAPTURE_MODE = ON);";
-            vec![totals, t!("view.waits.query_store.off", sql = sql)]
-        } else if mode.is_none() {
-            let reason = match state {
-                Some(native) => t!("provider.mssql.capability.query_store_state", state = &native, native = &native),
-                None => t!("provider.mssql.capability.query_store_options"),
-            };
-            vec![totals, reason]
-        } else {
-            let capture = snapshot.setting("query_store_options.wait_stats_capture_mode_desc");
-            match capture.map(|setting| setting.value.to_ascii_uppercase()).as_deref() {
-                Some("ON") => match snapshot.source_outcome(culprit_model::coverage::sources::QUERY_WAITS) {
-                    Some(source) if matches!(source.state, Collected | Empty) => {
-                        vec![t!("view.waits.query_store.no_waits"), totals]
-                    }
-                    Some(source) if let Some(reason) = saved_reason(source) => vec![totals, reason],
-                    _ => vec![totals],
-                },
-                Some("OFF") if mode == Some(QueryStoreReadMode::ReadCaptureSecondary) => {
-                    vec![totals, t!("common.query_store.primary_configuration")]
-                }
-                Some("OFF") => {
-                    let sql = "ALTER DATABASE CURRENT SET QUERY_STORE (WAIT_STATS_CAPTURE_MODE = ON);";
-                    vec![
-                        t!("view.waits.query_store.not_capturing"),
-                        totals,
-                        t!("view.waits.query_store.turn_on", sql = sql),
-                    ]
-                }
-                _ => {
-                    let reason =
-                        options.and_then(saved_reason).unwrap_or_else(|| t!("provider.mssql.query_waits.not_captured"));
-                    vec![totals, reason]
-                }
-            }
-        };
-        vec![sentences.join(" ")]
-    }
 }
-
-use culprit_mssql::query_store::QueryStoreReadMode;
 
 fn mssql_widening(change: &ExistingIndexChange<'_>) -> culprit_model::error::Result<ExistingIndexAdvice> {
     use culprit_model::SqlIdent;

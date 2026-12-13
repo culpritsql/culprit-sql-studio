@@ -22,13 +22,7 @@ fn original(source: &CollectionDescription) -> Result<TableMemoryRead<'_>> {
     else {
         return Err(culprit_model::locate_error!(invalid()));
     };
-    let context = NativeReadContext {
-        target: source.target.clone(),
-        partition: source.partition.clone(),
-        observed_from: snapshot.observed_from.clone(),
-        observed_until: snapshot.observed_until.clone(),
-        database_writable: Some(*database_writable),
-    };
+    let context = snapshot.read_context(&source.target, &source.partition, Some(*database_writable));
     if source.source != MSSQL_TABLE_MEMORY_SOURCE
         || source.continuity != SourceContinuity::Unverified
         || !source.observation.covers_request()

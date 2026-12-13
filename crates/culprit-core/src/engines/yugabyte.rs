@@ -1,9 +1,6 @@
 //! YugabyteDB: PostgreSQL's SQL grammar over DocDB's distributed LSM storage.
-use super::{
-    ExistingIndexAdvice, ExistingIndexChange, MissingWaitEvidence, NativeEngineSpec, OperationalDashboard, key, t,
-};
+use super::{ExistingIndexAdvice, ExistingIndexChange, NativeEngineSpec, OperationalDashboard, key, t};
 use crate::retained_synthesis::collected_evidence::catalogs;
-use culprit_model::SettingChange;
 
 use culprit_yugabyte_portable as portable;
 
@@ -91,15 +88,12 @@ impl NativeEngineSpec for Yugabyte {
         }
     }
 
-    fn missing_wait_evidence(&self) -> MissingWaitEvidence {
-        MissingWaitEvidence::Unavailable {
-            explanation: key!("view.dashboard.waits.yugabyte"),
-            source: Some(crate::source_id::DOCDB_ACTIVITY_HISTORY),
-        }
+    fn wait_rules(&self) -> &'static culprit_protocol::wait_semantics::WaitRules {
+        &culprit_yugabyte_knowledge::wait_policy::RULES
     }
 
-    fn native_wait_class(&self, native_type: &str) -> Option<culprit_model::waits::WaitClass> {
-        culprit_yugabyte_knowledge::family::activity::wait_class(self.native_wait_mechanism(native_type), native_type)
+    fn waits(&self) -> &'static culprit_check_kit::wait_policy::WaitPolicy {
+        &culprit_yugabyte_knowledge::wait_policy::WAITS
     }
 
     fn shares_cluster_catalog_across_nodes(&self) -> bool {
@@ -171,15 +165,6 @@ impl NativeEngineSpec for Yugabyte {
             return change.separate_index(|| t!("common.widen_index.yugabyte", index = &change.index.name));
         }
         change.restore(None, t!("common.bring_back.yugabyte", index = &change.index.name))
-    }
-
-    fn wait_report_notes(
-        &self,
-        _snapshot: &crate::SnapshotDraft,
-        _scope: culprit_model::waits::WaitScope,
-        _io_timing_change: Option<&SettingChange>,
-    ) -> Vec<String> {
-        vec![t!("view.waits.note.yugabyte")]
     }
 
     fn table_ddl_source(&self, table: &crate::TableStat) -> culprit_model::catalog::TableDdlSource {

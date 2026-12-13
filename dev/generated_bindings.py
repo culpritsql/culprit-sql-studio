@@ -361,7 +361,7 @@ def binding_owners():
             PostgresSubtransactionCache PostgresTransactionMetadata
             TimescaleHistoryIdentity TimescaleErrorIdentity TimescaleExecutionDiagnostics
             TransactionMetadataAnswer TransactionMetadataReport
-            TransactionMetadataWait PostgresSlruChange PostgresSlruChangeGap PostgresSlruCounterChange PostgresSlruCounters PostgresSlruKind
+            PostgresDiagnosticSignal TransactionMetadataWait PostgresSlruChange PostgresSlruChangeGap PostgresSlruCounterChange PostgresSlruCounters PostgresSlruKind
             FreezeAge PostgresAnalyzeProgress PostgresClusterProgress PostgresCopyCommand
             PostgresCopyIo PostgresCopyProgress PostgresIndexBuildProgress PostgresIndexBuildWait
             PostgresIndexWaitPhase PostgresLogDeadlock PostgresLogDeadlockProcess
@@ -395,9 +395,10 @@ def binding_owners():
             ExecutionGrantObservation ExecutionGrantQueue ExecutionGrantResourceObservation ExecutionGrantState MssqlStoredTempdbDataLimits MssqlWorkloadGroupTempdbObservation RequestGrantAssociation RequestMemorySnapshot
             TaskRequestCheck TaskRequestContext TaskRequestState TaskSpaceObservation TaskSpaceSnapshot
             MssqlWorkerRequest MssqlWorkerStarvationPoint MssqlWorkerBinding MssqlWorkerTask MssqlWorkerWait WorkerContribution WorkerContributionKind WorkerBlockingContribution WorkerStarvationEvidence WorkerStarvationReport
-            CompilerWaiterObservation MssqlDiagnosticReport
+            CompilerWaiterObservation MssqlDiagnosticReport MssqlDiagnosticSignal
             ReadPhaseAccounting MssqlQualificationReadWork
             CurrentExecutionPrerequisite MssqlPrerequisite
+            MssqlDiagnosticFocus
             RecordedChangeCaptureHistories
             CompilationSnapshot CompilerAdmissionSnapshot CleanupSnapshot StorageRead
             MssqlPageTaskWait PageIndexOperationRelation PageIndexOperations PageWaitAddress PageWaitRecheck PageWaitResolution PageWaitObservation PageWaitSnapshot

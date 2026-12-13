@@ -81,7 +81,7 @@ impl DiagnosticFocus {
             Self::SourceRead { focus } => focus.question.selector(),
             Self::Blocking { .. } => RecipeSelector::Focused(FocusedRecipeKind::Blocking),
             Self::CurrentRequestWork { .. } => RecipeSelector::Focused(FocusedRecipeKind::CurrentRequestWork),
-            Self::Mssql(focus) => focus.selector(),
+            Self::Mssql(focus) => RecipeSelector::Focused(FocusedRecipeKind::Mssql(focus.recipe())),
         }
     }
     pub fn is_valid(&self) -> bool {
@@ -101,7 +101,7 @@ impl DiagnosticFocus {
             Self::CurrentRequestWork { focus } => {
                 CollectionSelection::focused_request_snapshot(SnapshotDataset::CurrentRequestWork, focus.clone())
             }
-            Self::Mssql(focus) => focus.activity_selection(),
+            Self::Mssql(focus) => return Self::mssql_selection(focus, None),
         })
     }
     pub fn from_selection(selection: &CollectionSelection) -> Option<Self> {
@@ -111,7 +111,7 @@ impl DiagnosticFocus {
             CollectionSelection::Snapshot {
                 dataset: SnapshotDataset::Native(NativeDataset::Mssql(dataset)),
                 input: Some(SnapshotInput::Focused { focus, partition }),
-            } => MssqlDiagnosticFocus::from_dataset(*dataset, focus, partition.is_some()),
+            } => Self::from_mssql_selection(*dataset, focus, partition.as_ref()),
             CollectionSelection::Snapshot {
                 dataset: SnapshotDataset::CurrentRequestWork,
                 input: Some(SnapshotInput::Focused { focus: SnapshotSelectionFocus::Request(focus), partition: None }),
@@ -133,7 +133,9 @@ impl DiagnosticFocus {
                 .activity_participant()
                 .is_some_and(|participant| participant.matches_parent(source, original, reference))
             && match self {
-                Self::Mssql(focus) => focus.matches_parent_context(source),
+                Self::Mssql(focus) => focus
+                    .original_context()
+                    .is_none_or(|original| source.activity_read_context().is_ok_and(|context| context == *original)),
                 _ => true,
             }
     }

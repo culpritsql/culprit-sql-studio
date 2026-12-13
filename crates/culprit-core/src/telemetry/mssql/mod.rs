@@ -1,7 +1,6 @@
 //! SQL Server telemetry observations, catalog definitions, and operational snapshots.
-use super::{CollectionDescription, CollectionSelection, Result, SnapshotDataset};
-use culprit_mssql::request_work::page_waits::capture::ActivityRequestSelector;
-use culprit_protocol::{DiagnosticCaptureRef, NativeReadContext};
+use super::{CollectionDescription, Result, SnapshotDataset};
+use culprit_protocol::NativeReadContext;
 
 #[cfg(test)]
 mod azure_replica_state;
@@ -92,14 +91,6 @@ pub(crate) use suspect_pages::{
 pub use table_memory::table_memory_point_fits_source;
 pub use table_memory::{table_memory_context, table_memory_from_capture, table_memory_from_original};
 pub use worker_starvation::{MssqlWorkerRequest, MssqlWorkerStarvationPoint, worker_point_fits_source};
-
-pub(in crate::telemetry) fn page_wait_tasks_selection(
-    activity: DiagnosticCaptureRef,
-    original_context: Box<NativeReadContext>,
-    original_requests: Vec<ActivityRequestSelector>,
-) -> CollectionSelection {
-    crate::facts::mssql::page_wait_tasks_selection(activity, original_context, original_requests)
-}
 
 mod grants;
 pub use grants::StatementGrantSnapshot;

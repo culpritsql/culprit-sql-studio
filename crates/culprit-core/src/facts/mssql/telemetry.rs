@@ -1,7 +1,6 @@
 //! SQL Server telemetry capture scope, selection target, and row-admission helpers.
 
 use crate::telemetry::NativeDataset;
-use culprit_mssql::request_work::page_waits::capture::ActivityPageRoster;
 
 use culprit_mssql::{
     plan_cache::memory::CacheEntryMemoryFocus,
@@ -9,20 +8,13 @@ use culprit_mssql::{
     resources::{performance::database_performance_candidate, pool::settings::MSSQL_POOL_SETTINGS_SOURCE},
 };
 
-use culprit_mssql::columnstore_rowgroups::ColumnstoreSelection;
-use culprit_mssql::operations::full_text_populations::FullTextSelection;
-
 use culprit_mssql_portable::reports::{columnstore::MssqlColumnstoreTarget, full_text::MssqlFullTextPopulationTarget};
 
 use culprit_mssql_portable::capture::MssqlDataset;
 
-use crate::telemetry::MssqlDiagnosticFocus;
-use culprit_model::{coverage::StateSourceCoverage, time::ObservationBounds};
-use culprit_mssql_portable::capture::MssqlFocusedRecipeKind;
+use culprit_model::time::ObservationBounds;
 use culprit_mssql_portable::plan::MssqlObjectIdentity;
-use culprit_protocol::{
-    CollectionSubject, DiagnosticCaptureRef, NativeReadContext, NativeRecordIdentity, SourcePartition,
-};
+use culprit_protocol::{CollectionSubject, DiagnosticCaptureRef, NativeReadContext};
 
 use super::MssqlFact;
 use crate::facts::EngineFact;
@@ -39,10 +31,6 @@ impl From<culprit_mssql::query_store::fragment::QueryStoreFragment> for Telemetr
 }
 
 pub(crate) trait MssqlCaptureFact {
-    fn scope_activity_focus(&self) -> Option<&ActivityRequestFocus>;
-    fn scope_diagnostic_focus(&self) -> Option<DiagnosticFocus>;
-    fn scope_focus_key(&self) -> culprit_model::error::Result<Option<String>>;
-    fn investigation_database_writable(&self, is_shared_target: bool) -> Option<Option<bool>>;
     fn scope_partition_is_consistent(
         &self,
         source: &CollectionDescription,
@@ -52,13 +40,9 @@ pub(crate) trait MssqlCaptureFact {
         &self,
         source: &CollectionDescription,
         snapshot: &StateSnapshotDescription,
-        request: &CollectionRequest,
+        subject: &CollectionSubject,
+        input: Option<&SnapshotInput>,
     ) -> bool;
-    fn selection_recipe_kind(&self, dataset: SnapshotDataset) -> Option<FocusedRecipeKind>;
-    fn is_valid_snapshot_selection(&self, subject: &CollectionSubject, dataset: SnapshotDataset) -> bool;
-    fn selection_activity_focus(&self) -> Option<&ActivityRequestFocus>;
-    fn selection_requires_authenticated_parent(&self) -> bool;
-    fn selection_diagnostic_focus(&self, dataset: SnapshotDataset) -> Option<DiagnosticFocus>;
     fn accepts_retained_operational_row(&self, snapshot: &StateSnapshotDescription, row: &crate::Observation) -> bool;
     fn accepts_scoped_operational_row(
         &self,
@@ -81,99 +65,12 @@ pub(crate) trait MssqlCaptureFact {
 }
 
 impl MssqlCaptureFact for MssqlFact {
-    fn scope_activity_focus(&self) -> Option<&ActivityRequestFocus> {
-        match self {
-            Self::FocusedRequestMemoryScope { result } => Some(&result.focus),
-            Self::FocusedPageWaitScope { result } => Some(&result.focus.participant),
-            Self::PageWaitWritersScope { focus, .. } => Some(&focus.waiter.participant),
-            Self::PageTaskHoldersScope { focus, .. } => Some(&focus.participant),
-            Self::FocusedCompilationAdmissionScope { result } => Some(&result.focus),
-            _ => None,
-        }
-    }
-
-    fn scope_diagnostic_focus(&self) -> Option<DiagnosticFocus> {
-        match self {
-            Self::FocusedRequestMemoryScope { result } => {
-                Some(DiagnosticFocus::Mssql(MssqlDiagnosticFocus::RequestMemory {
-                    focus: Box::new(result.focus.clone()),
-                }))
-            }
-            Self::FocusedCompilationAdmissionScope { result } => {
-                Some(DiagnosticFocus::Mssql(MssqlDiagnosticFocus::CompilationAdmission {
-                    focus: Box::new(result.focus.clone()),
-                }))
-            }
-            Self::FocusedPageWaitScope { result } => Some(result.focus.clone().into()),
-            Self::PageWaitWritersScope { focus, .. } => {
-                Some(DiagnosticFocus::Mssql(MssqlDiagnosticFocus::PageWaitWriters { focus: focus.clone() }))
-            }
-            Self::PageTaskHoldersScope { focus, .. } => {
-                Some(DiagnosticFocus::Mssql(MssqlDiagnosticFocus::PageTaskHolders { focus: focus.clone() }))
-            }
-            _ => None,
-        }
-    }
-
-    fn scope_focus_key(&self) -> culprit_model::error::Result<Option<String>> {
-        match self {
-            Self::FocusedRequestMemoryScope { result } => result.focus.key().map(Some),
-            Self::CacheEntryMemoryScope { focus } => focus.key().map(Some),
-            Self::TableMemoryScope { target, .. } => target.key().map(Some),
-            Self::ColumnstoreRowgroupsScope { target, .. } => target.key().map(Some),
-            Self::FullTextPopulationsScope { target, .. } => target.key().map(Some),
-            Self::FocusedPageWaitScope { result } => result.focus.key().map(Some),
-            Self::PageWaitWritersScope { focus, .. } => focus.key().map(Some),
-            Self::PageTaskHoldersScope { focus, .. } => focus.key().map(Some),
-            Self::FocusedCompilationAdmissionScope { result } => result.focus.key().map(Some),
-            Self::PageWaitTargetsScope { original_activity: Some(activity), .. } => {
-                culprit_mssql::request_work::page_waits::task_population_focus_key(activity).map(Some)
-            }
-            _ => Ok(None),
-        }
-    }
-
-    fn investigation_database_writable(&self, is_shared_target: bool) -> Option<Option<bool>> {
-        match self {
-            Self::FocusedRequestMemoryScope { result } => Some(result.focus.database_writable),
-            Self::FocusedPageWaitScope { result } => {
-                culprit_mssql::request_work::page_waits::investigation_database_writable(
-                    is_shared_target,
-                    result.focus.participant().database_writable,
-                )
-            }
-            Self::FocusedCompilationAdmissionScope { result } => {
-                culprit_mssql::request_work::compiler::investigation_database_writable(
-                    is_shared_target,
-                    result.focus.database_writable,
-                )
-            }
-            Self::CacheEntryMemoryScope { focus } => Some(focus.investigation_database_writable()),
-            _ => None,
-        }
-    }
-
     fn scope_partition_is_consistent(
         &self,
         source: &CollectionDescription,
         snapshot: &StateSnapshotDescription,
     ) -> bool {
-        let partial = |coverage: &StateSourceCoverage| {
-            !coverage.complete_scope
-                && matches!(
-                    coverage.state,
-                    culprit_model::coverage::SourceState::Partial
-                        | culprit_model::coverage::SourceState::Unavailable
-                        | culprit_model::coverage::SourceState::NotApplicable
-                )
-        };
         match self {
-            Self::FocusedRequestMemoryScope { result } => {
-                source.target.database().is_some()
-                    && source.is_partition_qualified()
-                    && result.focus.matches_target_partition(source)
-                    && self.snapshot_scope_covers_request(snapshot)
-            }
             Self::MssqlPoolCurrentScope { .. } => {
                 mssql_pool_current_authority(source).is_ok_and(|authority| authority.is_some())
             }
@@ -181,29 +78,6 @@ impl MssqlCaptureFact for MssqlFact {
             Self::DatabasePerformanceCountersScope { .. } => database_performance_context(source).is_ok(),
             Self::BackupHistoryScope { .. } => backup_history_context(source).is_ok(),
             Self::MssqlAgentJobsScope { metadata } => agent_metadata_matches_source(metadata, source, snapshot),
-            Self::PageWaitTargetsScope { database_writable, original_activity } => {
-                source.observation.covers_request()
-                    && (source.target.database().is_some()
-                        || (database_writable.is_none() && original_activity.is_none()))
-                    && (source.is_partition_qualified() || snapshot.sources.iter().all(partial))
-            }
-            Self::PageTaskHoldersScope { focus, .. } => {
-                source.observation.covers_request()
-                    && source.target == focus.participant.target
-                    && source.partition == focus.participant.partition
-                    && matches!(
-                        (&focus.page.native_key, snapshot.sources.as_slice()),
-                        (NativeRecordIdentity::Operational { source, .. }, [coverage]) if coverage.source == *source
-                    )
-                    && matches!(source.partition, SourcePartition::InstanceLocal { member: Some(_), epoch: Some(_) })
-            }
-            Self::PageWaitWritersScope { focus, .. } => {
-                let original = &focus.waiter.participant;
-                source.observation.covers_request()
-                    && source.target == original.target
-                    && source.partition == original.partition
-                    && matches!(source.partition, SourcePartition::InstanceLocal { member: Some(_), epoch: Some(_) })
-            }
             Self::MssqlPoolSettingsScope { .. } => {
                 mssql_pool_settings_membership(source).is_ok() && source.is_partition_qualified()
             }
@@ -217,23 +91,7 @@ impl MssqlCaptureFact for MssqlFact {
             Self::FullTextPopulationsScope { .. } => {
                 full_text_population_context(source).is_ok() && source.is_partition_qualified()
             }
-            Self::CacheEntryMemoryScope { focus } => {
-                focus.is_valid()
-                    && focus.context.target == source.target
-                    && focus.context.partition == source.partition
-                    && snapshot.is_valid()
-                    && snapshot.dataset == SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CacheEntryMemory))
-                    && ObservationBounds::new(&focus.context.observed_until, &snapshot.observed_from).is_some()
-                    && source.is_partition_qualified()
-            }
-            Self::FocusedPageWaitScope { .. } => {
-                self.snapshot_scope_covers_request(snapshot) && source.is_partition_qualified()
-            }
-            Self::FocusedCompilationAdmissionScope { .. } => {
-                snapshot.dataset == SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CompilerAdmission))
-                    && source.is_partition_qualified()
-            }
-            _ => false,
+            _ => self.focused_partition_is_consistent(source, snapshot),
         }
     }
 
@@ -241,180 +99,22 @@ impl MssqlCaptureFact for MssqlFact {
         &self,
         source: &CollectionDescription,
         snapshot: &StateSnapshotDescription,
-        request: &CollectionRequest,
+        subject: &CollectionSubject,
+        input: Option<&SnapshotInput>,
     ) -> bool {
-        let CollectionSelection::Snapshot { dataset, input } = &request.selection else {
-            return false;
-        };
-        if self.snapshot_dataset().as_ref() != Some(dataset) {
+        if !self.snapshot_scope_covers_request(snapshot) {
             return false;
         }
         match input {
             Some(SnapshotInput::Focused { focus, partition }) => {
-                if partition.as_ref().is_some_and(|expected| &source.partition != expected) {
-                    return false;
-                }
-                match (self, focus) {
-                    (Self::FocusedRequestMemoryScope { result }, SnapshotSelectionFocus::Request(original)) => {
-                        partition.is_none()
-                            && request.subject == CollectionSubject::Database
-                            && &result.focus == original.as_ref()
-                            && original.matches_capture_scope(source)
-                            && self.snapshot_scope_covers_request(snapshot)
-                    }
-                    (Self::FocusedPageWaitScope { result }, SnapshotSelectionFocus::Wait(original)) => {
-                        &result.focus == original.as_ref()
-                            && original.is_valid_for(&request.subject)
-                            && original.matches_capture_scope(source)
-                            && self.snapshot_scope_covers_request(snapshot)
-                    }
-                    (Self::FocusedCompilationAdmissionScope { result }, SnapshotSelectionFocus::Request(original)) => {
-                        &result.focus == original.as_ref()
-                            && original.matches_capture_scope(source)
-                            && source.observation.covers_request()
-                    }
-                    _ => false,
-                }
+                self.matches_focused_selection(source, subject, focus, partition.as_ref())
             }
             Some(SnapshotInput::Target(target)) => {
-                let EngineFact::Mssql(target) = target.as_ref() else {
-                    return false;
-                };
-                if request.subject != CollectionSubject::Database {
-                    return false;
-                }
-                match (self, target) {
-                    (Self::PageTaskHoldersScope { focus, .. }, Self::PageTaskHoldersSelection(selected)) => {
-                        focus == selected && source.observation.covers_request()
-                    }
-                    (Self::PageWaitWritersScope { focus, .. }, Self::PageWaitWritersSelection(selected)) => {
-                        focus == selected && source.observation.covers_request()
-                    }
-                    (Self::TableMemoryScope { target, .. }, Self::TableMemorySelection(selected)) => {
-                        target == selected && table_memory_context(source).is_ok()
-                    }
-                    (Self::ColumnstoreRowgroupsScope { target, .. }, Self::ColumnstoreRowgroupsSelection(selected)) => {
-                        target == selected && columnstore_rowgroup_context(source).is_ok()
-                    }
-                    (Self::FullTextPopulationsScope { target, .. }, Self::FullTextPopulationsSelection(selected)) => {
-                        target == selected && full_text_population_context(source).is_ok()
-                    }
-                    (Self::CacheEntryMemoryScope { focus }, Self::CacheEntryMemorySelection(selected)) => {
-                        focus == selected && selected.is_valid() && snapshot.is_valid()
-                    }
-                    (
-                        Self::PageWaitTargetsScope { original_activity, .. },
-                        Self::PageWaitTasksSelection { activity, original_context, .. },
-                    ) => {
-                        original_activity.as_ref() == Some(activity)
-                            && source
-                                .snapshot_read_context()
-                                .is_ok_and(|current| current.matches_earlier_scope(original_context))
-                            && source.observation.covers_request()
-                    }
-                    _ => false,
-                }
+                let EngineFact::Mssql(selected) = target.as_ref() else { return false };
+                self.matches_target_selection(source, snapshot, subject, selected)
             }
-            Some(SnapshotInput::Source(selected)) => {
-                matches!(self, Self::MssqlPoolSettingsScope { .. })
-                    && selected == MSSQL_POOL_SETTINGS_SOURCE
-                    && source.observation.covers_request()
-            }
-            None => match self {
-                Self::MssqlAgentJobsScope { metadata } => agent_metadata_matches_source(metadata, source, snapshot),
-                Self::PageWaitTargetsScope { original_activity: None, .. }
-                | Self::MssqlPoolCurrentScope { .. }
-                | Self::BackupHistoryScope { .. }
-                | Self::MssqlReplicationScope { .. }
-                | Self::SuspectPagesScope { .. }
-                | Self::DatabasePerformanceCountersScope { .. } => source.observation.covers_request(),
-                _ => false,
-            },
-        }
-    }
-
-    fn selection_recipe_kind(&self, dataset: SnapshotDataset) -> Option<FocusedRecipeKind> {
-        match (dataset, self) {
-            (
-                SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::TableMemory)),
-                Self::TableMemorySelection(_),
-            ) => Some(FocusedRecipeKind::Mssql(MssqlFocusedRecipeKind::TableMemory)),
-            (
-                SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::ColumnstoreRowgroups)),
-                Self::ColumnstoreRowgroupsSelection(_),
-            ) => Some(FocusedRecipeKind::Mssql(MssqlFocusedRecipeKind::ColumnstoreRowgroups)),
-            (
-                SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::FullTextPopulations)),
-                Self::FullTextPopulationsSelection(_),
-            ) => Some(FocusedRecipeKind::Mssql(MssqlFocusedRecipeKind::FullTextPopulations)),
-            (
-                SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CacheEntryMemory)),
-                Self::CacheEntryMemorySelection(_),
-            ) => Some(FocusedRecipeKind::Mssql(MssqlFocusedRecipeKind::CacheEntryMemory)),
-            (
-                SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::PageWaitTargets)),
-                Self::PageWaitTasksSelection { .. },
-            ) => Some(FocusedRecipeKind::Mssql(MssqlFocusedRecipeKind::PageWaitTasks)),
-            (
-                SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::PageWaitWriters)),
-                Self::PageWaitWritersSelection(_),
-            ) => Some(FocusedRecipeKind::Mssql(MssqlFocusedRecipeKind::PageWaitWriters)),
-            (
-                SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::PageTaskHolders)),
-                Self::PageTaskHoldersSelection(_),
-            ) => Some(FocusedRecipeKind::Mssql(MssqlFocusedRecipeKind::PageTaskHolders)),
-            _ => None,
-        }
-    }
-
-    fn is_valid_snapshot_selection(&self, subject: &CollectionSubject, dataset: SnapshotDataset) -> bool {
-        if *subject != CollectionSubject::Database || self.selection_recipe_kind(dataset).is_none() {
-            return false;
-        }
-        match self {
-            Self::TableMemorySelection(target) => culprit_mssql::operations::table_memory::is_valid_target(target),
-            Self::ColumnstoreRowgroupsSelection(target) => target.is_valid(),
-            Self::FullTextPopulationsSelection(target) => target.is_valid(),
-            Self::CacheEntryMemorySelection(focus) => focus.is_valid(),
-            Self::PageWaitTasksSelection { activity, original_context, original_requests } => {
-                activity.is_valid()
-                    && ActivityRequestSelector::is_canonical(original_requests)
-                    && original_context.has_qualified_local_owner()
-                    && original_context.target.database().is_some()
-                    && original_context.database_writable.is_some()
-            }
-            Self::PageWaitWritersSelection(focus) => focus.is_valid(),
-            Self::PageTaskHoldersSelection(focus) => focus.is_valid(),
-            _ => false,
-        }
-    }
-
-    fn selection_activity_focus(&self) -> Option<&ActivityRequestFocus> {
-        match self {
-            Self::PageWaitWritersSelection(focus) => Some(&focus.waiter.participant),
-            Self::PageTaskHoldersSelection(focus) => Some(&focus.participant),
-            _ => None,
-        }
-    }
-
-    fn selection_requires_authenticated_parent(&self) -> bool {
-        matches!(
-            self,
-            Self::PageWaitTasksSelection { .. } | Self::PageWaitWritersSelection(_) | Self::PageTaskHoldersSelection(_)
-        )
-    }
-
-    fn selection_diagnostic_focus(&self, dataset: SnapshotDataset) -> Option<DiagnosticFocus> {
-        match (dataset, self) {
-            (
-                SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::PageWaitWriters)),
-                Self::PageWaitWritersSelection(focus),
-            ) => Some(DiagnosticFocus::Mssql(MssqlDiagnosticFocus::PageWaitWriters { focus: focus.clone() })),
-            (
-                SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::PageTaskHolders)),
-                Self::PageTaskHoldersSelection(focus),
-            ) => Some(DiagnosticFocus::Mssql(MssqlDiagnosticFocus::PageTaskHolders { focus: focus.clone() })),
-            _ => None,
+            Some(SnapshotInput::Source(selected)) => self.matches_source_selection(Some(selected)),
+            None => self.matches_source_selection(None),
         }
     }
 

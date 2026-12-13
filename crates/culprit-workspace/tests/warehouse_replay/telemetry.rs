@@ -95,7 +95,7 @@ async fn wait_capture<'a>(
                 source: culprit_core::source_id::WAITS.into(),
                 scope: MeasurementScope::Database,
                 wait_type: name.into(),
-                mechanism: native.native_wait_mechanism(name),
+                mechanism: native.wait_rules().mechanism(name),
                 reset: ResetMarker::Generation("shared-generation".into()),
                 wait_time_ms: total_ms.to_string(),
                 waiting_tasks_count: "2".into(),

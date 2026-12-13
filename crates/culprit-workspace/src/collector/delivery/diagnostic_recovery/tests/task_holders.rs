@@ -1,5 +1,6 @@
 //! Synthetic native inputs use the existing manifest writer and actual recovery commit/EOF verification.
 
+use culprit_core::telemetry::MssqlDiagnosticSignal;
 use culprit_core::telemetry::NativeDataset;
 use culprit_mssql::request_work::mssql_request_statement_identity;
 
@@ -185,14 +186,14 @@ async fn explicit_manual_unpaired_focus_authenticates_after_cold_reopen_but_cann
     super::super::task_holders::authenticate_focus(&cold, &fixture.contract, &fixture.focus).await.unwrap();
     let episode = DiagnosticEpisode::start(
         fixture.original.source.diagnostic_scope().unwrap(),
-        DiagnosticSignal::PageTaskWait {
+        DiagnosticSignal::Mssql(MssqlDiagnosticSignal::PageTaskWait {
             key: fixture.focus.participant.original.key.clone(),
             statement_identity: fixture.focus.participant.statement_identity.clone(),
             parent: Box::new(fixture.focus.participant.parent.clone()),
             page: Box::new(fixture.focus.page.clone()),
             task: Box::new(fixture.focus.task.clone()),
             database_writable: true,
-        },
+        }),
         fixture.focus.task.observed_at.clone(),
         fixture.focus.page.clone(),
     )

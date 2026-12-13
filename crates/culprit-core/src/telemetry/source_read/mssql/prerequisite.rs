@@ -1,5 +1,6 @@
 //! Match SQL Server prerequisites to the host's authenticated episode and record variants.
 use super::{CurrentExecutionPrerequisite, MssqlPrerequisite, NativeQueryIdentity, TelemetryRecord, cleanup_attention};
+use crate::telemetry::MssqlDiagnosticSignal;
 use crate::telemetry::mssql::worker_starvation;
 use crate::telemetry::{
     CollectionDescription, DiagnosticEpisode, DiagnosticOriginalCondition, DiagnosticReport, DiagnosticSignal,
@@ -11,6 +12,21 @@ use culprit_mssql::query_store::identity::same_query_incarnation;
 use culprit_mssql_portable::capture::MssqlQuestion;
 use culprit_protocol::{ActivityCondition, DiagnosticEvidenceRef, NativeReadContext};
 
+impl CollectionDescription {
+    pub(in crate::telemetry::source_read) fn mssql_prerequisite_context(
+        &self,
+        prerequisite: &MssqlPrerequisite,
+    ) -> Result<NativeReadContext> {
+        match prerequisite {
+            MssqlPrerequisite::ObservedQueryHistoryFailure { .. } | MssqlPrerequisite::ObservedWorkerQueue => {
+                SourceReadExecutionScope::context_from_source(self)
+            }
+            MssqlPrerequisite::ObservedCleanupBoundary { .. } => self.snapshot_read_context(),
+            _ => self.activity_read_context(),
+        }
+    }
+}
+
 impl DiagnosticEpisode {
     pub(in crate::telemetry::source_read) fn nominate_mssql_question(
         &self,
@@ -18,7 +34,7 @@ impl DiagnosticEpisode {
     ) -> Option<SourceReadFocus> {
         let prerequisite = match (&self.signal, &self.report) {
             (
-                DiagnosticSignal::CompilationAdmission { .. },
+                DiagnosticSignal::Mssql(MssqlDiagnosticSignal::CompilationAdmission { .. }),
                 Some(DiagnosticReport::Native(NativeDiagnosticReport::CompilationAdmission { report })),
             ) => MssqlPrerequisite::CompilationAdmission { report: report.clone() },
             (
@@ -30,14 +46,16 @@ impl DiagnosticEpisode {
             ) => MssqlPrerequisite::ObservedQueryHistoryFailure {
                 query: NativeQueryIdentity { query_id: query.id.clone(), qualifiers: query.qualifiers.clone() },
             },
-            (DiagnosticSignal::WorkerStarvation { .. }, None)
+            (DiagnosticSignal::Mssql(MssqlDiagnosticSignal::WorkerStarvation { .. }), None)
             | (
                 DiagnosticSignal::OriginalObservation {
                     condition: DiagnosticOriginalCondition::MssqlWorkerQueue, ..
                 },
                 Some(DiagnosticReport::OriginalObservation { .. }),
             ) => MssqlPrerequisite::ObservedWorkerQueue,
-            (DiagnosticSignal::LogRateGovernance { .. }, None) => MssqlPrerequisite::ObservedLogRateWait,
+            (DiagnosticSignal::Mssql(MssqlDiagnosticSignal::LogRateGovernance { .. }), None) => {
+                MssqlPrerequisite::ObservedLogRateWait
+            }
             (
                 DiagnosticSignal::OriginalObservation {
                     condition: DiagnosticOriginalCondition::MssqlCleanupBoundary { session, transaction },
@@ -90,7 +108,7 @@ impl DiagnosticEpisode {
     ) -> bool {
         match (&self.signal, prerequisite, &self.report) {
             (
-                DiagnosticSignal::CompilationAdmission { .. },
+                DiagnosticSignal::Mssql(MssqlDiagnosticSignal::CompilationAdmission { .. }),
                 MssqlPrerequisite::CompilationAdmission { report },
                 Some(DiagnosticReport::Native(NativeDiagnosticReport::CompilationAdmission { report: original })),
             ) => report == original,
@@ -102,8 +120,16 @@ impl DiagnosticEpisode {
                 MssqlPrerequisite::ObservedQueryHistoryFailure { query },
                 Some(DiagnosticReport::OriginalObservation { .. }),
             ) => query.native() == *original,
-            (DiagnosticSignal::LogRateGovernance { .. }, MssqlPrerequisite::ObservedLogRateWait, None) => true,
-            (DiagnosticSignal::WorkerStarvation { .. }, MssqlPrerequisite::ObservedWorkerQueue, None) => true,
+            (
+                DiagnosticSignal::Mssql(MssqlDiagnosticSignal::LogRateGovernance { .. }),
+                MssqlPrerequisite::ObservedLogRateWait,
+                None,
+            ) => true,
+            (
+                DiagnosticSignal::Mssql(MssqlDiagnosticSignal::WorkerStarvation { .. }),
+                MssqlPrerequisite::ObservedWorkerQueue,
+                None,
+            ) => true,
             (
                 DiagnosticSignal::ClientResultOutput { key, statement_identity: Some(statement) },
                 MssqlPrerequisite::ObservedClientOutputWait { request },

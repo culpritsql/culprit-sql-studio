@@ -3295,6 +3295,7 @@ fn round44b_h1_class1_and_class2_reject_cc_and_cf_format_chars() {
                 props: Default::default(),
                 facts: PlanFacts {
                     changed_columns: vec![PlanChangedColumn {
+                        catalog: None,
                         schema: Some(ident.clone()),
                         table: ident.clone(),
                         column: ident.clone(),
@@ -3702,6 +3703,7 @@ fn round44b_h1_class1_hostile_names_survive_single_component_and_render_strictly
                 props: Default::default(),
                 facts: PlanFacts {
                     changed_columns: vec![PlanChangedColumn {
+                        catalog: None,
                         schema: Some(SqlIdent::new(chg_sch_raw).unwrap()),
                         table: SqlIdent::new(rel_raw).unwrap(),
                         column: SqlIdent::new(idx_raw).unwrap(),

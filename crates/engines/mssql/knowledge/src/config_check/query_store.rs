@@ -14,7 +14,7 @@ use culprit_model::{
     workload::Workload,
 };
 
-use crate::agent_jobs::query_store as native;
+use crate::query_store::settings as native;
 
 #[derive(Clone)]
 pub struct CaptureCase<'a> {
@@ -77,7 +77,9 @@ pub fn selected<'a>(
     workload: Option<&'a Workload>,
     state: Option<&str>,
 ) -> impl Iterator<Item = CaptureCase<'a>> + 'a {
-    let configure_on_primary = state == Some("READ_CAPTURE_SECONDARY");
+    use crate::query_store::{QueryStoreReadMode, RecordedMode};
+    let configure_on_primary = state.and_then(RecordedMode::from_setting)
+        == Some(RecordedMode::Readable(QueryStoreReadMode::ReadCaptureSecondary));
     let state_observed = state.is_some();
     cases.map(move |kind| CaptureCase { kind, workload, configure_on_primary, state_observed })
 }

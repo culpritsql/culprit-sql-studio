@@ -1,6 +1,6 @@
 //! Stable configuration subjects and the native fields supporting each verdict.
-use crate::agent_jobs::query_store as capture;
 use crate::catalog::settings::{QUERY_STORE_PREFIX, SettingsCatalog};
+use crate::query_store::settings as capture;
 
 pub(super) const QUERY_STORE: &str = "query-store";
 pub(super) const QUERY_STORE_SIZE: &str = "query-store-size";

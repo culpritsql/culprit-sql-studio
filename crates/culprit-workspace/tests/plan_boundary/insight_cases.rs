@@ -101,13 +101,14 @@ fn names_in_scripts_cannot_break_out_of_their_quotes() {
     assert_eq!(quote(ids::MSSQL, &clean_identifier("[a]]b]")), "[a]]b]");
 }
 
+use super::fixture::apply_changed_columns;
 use super::fixture::mark_parallel_settings;
 use super::insight_items;
-use culprit_checks::plan_catalog::{CatalogIndex, CatalogTable, apply_index_methods};
-use culprit_core::analysis::plan_catalog::{
-    apply_changed_columns, apply_possible_keys, mark_query_in, statistics_maintenance_note,
-};
+use culprit_checks::plan_catalog::statistics_maintenance_note;
+use culprit_checks::plan_catalog::{CatalogIndex, CatalogIndexes, CatalogTable};
+use culprit_core::analysis::plan_catalog::mark_query_with;
 use culprit_core::engines::PlanView;
+use culprit_core::engines::builtin_analysis_policies;
 use culprit_model::plan::{InsightDraft as Draft, fixed_filtered_guess};
 use culprit_model::sql::lexer::clean_identifier;
 use culprit_model::{
@@ -115,12 +116,11 @@ use culprit_model::{
     plan::{NodeKind, PlanKind, PlanNode, PlanWarning},
 };
 use culprit_model::{PlanRuleId, Properties};
-use culprit_mssql_portable::plan::{MssqlPlanRule, convert_operands};
+use culprit_mssql_portable::plan::{MssqlPlanRule, convert_operands, converts_column};
 use culprit_plans::insights::{
     COST_THRESHOLD, ConversionEffect, DATABASE_MAXDOP, InsightArea, MismatchAdvice, PlanInput, PlanInsight,
     SERVER_MAXDOP, StaleIndexStatistics, TABLE_INDEXES, associated_insights, changes_schema, conversion_evidence_in,
-    converts_column, coverage_note_in, mismatch_fix, stale_index_statistics_detail, stale_index_statistics_in,
-    whole_read_matters_in,
+    coverage_note_in, mismatch_fix, stale_index_statistics_detail, stale_index_statistics_in, whole_read_matters_in,
 };
 use culprit_portable_roster::{BuiltinPlan as Plan, engine_ids as ids};
 
@@ -474,7 +474,7 @@ fn statistics_sample_sorts_are_maintenance_not_application_tuning() {
     ] {
         crate::plan_boundary::fixture::edit(&mut p, |p| p.statement = Some(sql.into()));
         let policy = crate::fixture_admission::admit_plan(&p).policy();
-        mark_query_in(&mut p, sql, policy).unwrap();
+        mark_query_with(&mut p, sql, policy, builtin_analysis_policies()).unwrap();
         assert!(insight_items(&p).is_empty(), "{sql}");
         assert!(coverage_note_in(crate::plan_boundary::portable_input(&p)).unwrap().contains("maintenance work"));
     }
@@ -482,7 +482,8 @@ fn statistics_sample_sorts_are_maintenance_not_application_tuning() {
         p.statement = Some("UPDATE dbo.statistics SET n = n + 1 WHERE id = @id".into())
     });
     let policy = crate::fixture_admission::admit_plan(&p).policy();
-    mark_query_in(&mut p, "UPDATE dbo.statistics SET n = n + 1 WHERE id = @id", policy).unwrap();
+    mark_query_with(&mut p, "UPDATE dbo.statistics SET n = n + 1 WHERE id = @id", policy, builtin_analysis_policies())
+        .unwrap();
     assert!(rules(&p).contains(&"big-sort".to_string()), "a table named statistics is ordinary SQL");
     crate::plan_boundary::fixture::edit(&mut p, |p| {
         p.statement =
@@ -490,10 +491,10 @@ fn statistics_sample_sorts_are_maintenance_not_application_tuning() {
     });
     assert!(rules(&p).contains(&"big-sort".to_string()), "the outer operation is not yet known");
     let policy = crate::fixture_admission::admit_plan(&p).policy();
-    mark_query_in(&mut p, "UPDATE STATISTICS dbo.orders WITH FULLSCAN", policy).unwrap();
+    mark_query_with(&mut p, "UPDATE STATISTICS dbo.orders WITH FULLSCAN", policy, builtin_analysis_policies()).unwrap();
     assert!(insight_items(&p).is_empty(), "the recorded operation identifies internal sample work");
     let policy = crate::fixture_admission::admit_plan(&p).policy();
-    mark_query_in(&mut p, "SELECT id FROM dbo.orders ORDER BY id", policy).unwrap();
+    mark_query_with(&mut p, "SELECT id FROM dbo.orders ORDER BY id", policy, builtin_analysis_policies()).unwrap();
     assert!(rules(&p).contains(&"big-sort".to_string()), "a stale context mark must clear");
 }
 
@@ -1136,7 +1137,12 @@ fn mysql_guesses_are_not_evidence() {
         let mut j = join.clone();
         j.children[0] = scan("0.50", Some(keys));
         let mut p = plan(ids::MYSQL, j);
-        apply_possible_keys(&mut p, catalog);
+        let policy = crate::fixture_admission::admit_plan(&p).policy();
+        CatalogIndexes::new("shop", catalog.iter().cloned()).apply_possible_keys(
+            &mut p,
+            policy,
+            culprit_core::engines::builtin_analysis_policies(),
+        );
         rules(&p)
     };
     let promo = [index("idx_a", &["promo_code", "created_at"]), index("fk_orders_customer", &["customer_id"])];
@@ -1750,10 +1756,10 @@ fn a_brin_bitmap_scan_is_no_misestimate() {
         enabled: true,
         columns: Vec::new(),
     };
-    apply_index_methods(&mut scan, std::slice::from_ref(&index));
+    CatalogIndexes::new("shop", [index.clone()]).apply_index_methods(&mut scan);
     assert_eq!(scan.misestimate(), None);
     let btree_index = CatalogIndex { name: "events_at", kind: "btree", ..index };
-    apply_index_methods(&mut btree, &[btree_index]);
+    CatalogIndexes::new("shop", [btree_index]).apply_index_methods(&mut btree);
     assert!(btree.misestimate().is_some());
 }
 
@@ -2405,7 +2411,8 @@ fn said_words() -> String {
     notes.push(("generic sqlite", generic));
     let mut stats = noted(ids::MSSQL, false);
     let policy = crate::fixture_admission::admit_plan(&stats).policy();
-    mark_query_in(&mut stats, "UPDATE STATISTICS dbo.orders WITH FULLSCAN", policy).unwrap();
+    mark_query_with(&mut stats, "UPDATE STATISTICS dbo.orders WITH FULLSCAN", policy, builtin_analysis_policies())
+        .unwrap();
     notes.push(("statistics maintenance", stats));
     let mut schema = noted(ids::POSTGRES, false);
     super::edit(&mut schema, |plan| plan.statement = Some("CREATE INDEX ix_orders_status ON orders (status)".into()));
@@ -2430,7 +2437,11 @@ fn said_words() -> String {
     let _ = writeln!(
         out,
         "statistics note: {:?}",
-        statistics_maintenance_note(ids::MSSQL, "UPDATE STATISTICS dbo.orders WITH FULLSCAN")
+        statistics_maintenance_note(
+            crate::fixture_admission::fixture_engine(ids::MSSQL).plan_policy(),
+            "UPDATE STATISTICS dbo.orders WITH FULLSCAN",
+            builtin_analysis_policies()
+        )
     );
     for (column, target) in [
         (Some("customers.email"), Some("nvarchar(256)")),

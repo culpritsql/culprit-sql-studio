@@ -23,6 +23,7 @@ pub mod dataset;
 pub mod deadlock_history;
 pub mod declared_read;
 pub mod diagnostic_report;
+pub mod diagnostic_signal;
 pub mod focused_recipe;
 pub mod heap_table;
 pub mod included_columns;
@@ -71,6 +72,7 @@ pub mod storage_file_census;
 pub mod subject;
 pub mod suspect_pages;
 pub mod synthesis;
+pub mod wait_policy;
 pub mod worker_queue;
 
 mod authority;

@@ -6,6 +6,7 @@ use super::{
     recipe, result_capture,
 };
 use crate::telemetry::DiagnosticFocusPlan;
+use crate::telemetry::MssqlDiagnosticSignal;
 use crate::telemetry::NativeDataset;
 use crate::telemetry::{DiagnosticActivityRow, observe_diagnostic_activity};
 use culprit_mssql_portable::capture::MssqlDataset;
@@ -32,10 +33,10 @@ pub(super) fn original_log_wait() -> Original {
     let TelemetryRecord::Activity(actor) = &value.row.record else { panic!() };
     value.episode = DiagnosticEpisode::start(
         value.source.diagnostic_scope().unwrap(),
-        DiagnosticSignal::LogRateGovernance {
+        DiagnosticSignal::Mssql(MssqlDiagnosticSignal::LogRateGovernance {
             key: actor.key.clone(),
             statement_identity: actor.statement_identity.clone(),
-        },
+        }),
         value.source.observation.activity().unwrap().at.clone(),
         reference,
     )
@@ -255,7 +256,10 @@ fn only_source_classified_request_waits_create_log_incidents_not_matching_displa
                 .checkpoint
                 .episodes
                 .iter()
-                .filter(|episode| matches!(episode.signal, DiagnosticSignal::LogRateGovernance { .. }))
+                .filter(|episode| matches!(
+                    episode.signal,
+                    DiagnosticSignal::Mssql(MssqlDiagnosticSignal::LogRateGovernance { .. })
+                ))
                 .count(),
             usize::from(classified)
         );

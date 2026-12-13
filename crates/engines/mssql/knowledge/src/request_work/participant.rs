@@ -68,7 +68,8 @@ pub trait MssqlRequestFocus {
 
 impl<N: RequestSession, L: ActivityLock> MssqlRequestFocus for ActivityRequestFocus<RequestPoint<N, L>> {
     fn is_page_wait_tasks_focus(&self, context: &NativeReadContext) -> bool {
-        self.is_valid()
+        self.target.engine() == crate::ID
+            && self.is_valid()
             && self.original.scope == ActivityScopeBasis::RequestDatabase
             && context.has_qualified_local_owner()
             && context.target.database().is_some()

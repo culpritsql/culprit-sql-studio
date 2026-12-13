@@ -14,6 +14,7 @@
 //!    `PostgresSlruChange::Observed` on `multixact_offset` / `multixact_member` with `view.transaction_metadata.multixact.{mechanism,action}`
 //!    and zero culprits, then resolves cleanly after actor retirement (`records == 0`).
 
+use culprit_core::telemetry::PostgresDiagnosticSignal;
 use culprit_postgres_knowledge::transaction_metadata::{
     PostgresSlruChange, PostgresSlruKind, TransactionMetadataWait, report::TransactionMetadataReport,
 };
@@ -470,7 +471,9 @@ async fn build_basis_episode(
         .checkpoint
         .episodes
         .into_iter()
-        .find(|ep| matches!(ep.signal, DiagnosticSignal::TransactionMetadataWait { .. }))
+        .find(|ep| {
+            matches!(ep.signal, DiagnosticSignal::Postgres(PostgresDiagnosticSignal::TransactionMetadataWait { .. }))
+        })
         .unwrap();
     let focus = episode
         .source_read_focus(SourceReadQuestion::Postgres(PostgresQuestion::TransactionMetadata))

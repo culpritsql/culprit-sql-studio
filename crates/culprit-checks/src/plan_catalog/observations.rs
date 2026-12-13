@@ -1,0 +1,222 @@
+//! Catalog observations for one admitted database. Only a typed plan relation can select its facts.
+use super::{
+    CatalogColumn, CatalogTable, TABLE_GONE, TABLE_INDEXES, apply_changed_columns, catalog_columns,
+    mark_parallel_settings, parallel_settings,
+};
+use crate::indexes::catalog::{KeyLayout, SearchIndex};
+use crate::table_catalog::{TableCatalogIndex, TableMatch, folded_key};
+use culprit_check_kit::engine_policy::AnalysisPolicies;
+use culprit_model::catalog::{ColumnInfo, Setting, TableStat};
+use culprit_model::plan::{
+    NativePlanFacts, NodeKind, PlanIndexColumns, PlanNode, PlanRelationName, PlanWire, SqlIdent,
+};
+use culprit_model::{EngineId, PlanPolicy, ResolvedEngine};
+use culprit_plans::insights::{relation_label_for_grammar, relational_input_kind};
+use std::collections::HashMap;
+
+struct Relation<'a> {
+    parent: Option<PlanRelationName>,
+    kind: Option<&'a str>,
+    rows: Option<f64>,
+}
+
+type Relations<'a> = HashMap<&'a str, HashMap<&'a str, Option<Relation<'a>>>>;
+
+/// The original schema and relation names qualify exact metadata. Access paths
+/// also support a unique unqualified name, with separate evidence for absence.
+pub struct CatalogContext<'a> {
+    owner: EngineId,
+    database: &'a str,
+    columns: Vec<CatalogColumn<'a>>,
+    relations: Relations<'a>,
+    tables: Vec<CatalogTable>,
+    index_lookup: TableCatalogIndex,
+    logical_rows: bool,
+    parallel: Option<Vec<(&'static str, String)>>,
+    policies: &'a AnalysisPolicies,
+    preserved_kinds: &'static [&'static str],
+}
+
+impl<'a> CatalogContext<'a> {
+    pub fn new<S: 'a, Chunks: IntoIterator<Item = (&'a str, &'a str)>>(
+        owner: ResolvedEngine,
+        policies: &'a AnalysisPolicies,
+        database: &'a str,
+        columns: &'a [ColumnInfo],
+        settings: &[Setting],
+        tables: impl Iterator<Item = (&'a TableStat<S>, Chunks)> + Clone,
+        indexes: impl Iterator<Item = SearchIndex<'a>>,
+    ) -> Self {
+        let numbers = owner.plan_policy().catalog_numbers();
+        let analysis = policies.plan_for_engine(owner);
+        let mut indexes = indexes.peekable();
+        let has_indexes = indexes.peek().is_some();
+        let parents = partition_candidates(tables.clone().map(|(table, _)| table));
+        let mut relations = HashMap::new();
+        let mut catalog = Vec::new();
+        for (table, chunks) in tables {
+            if has_indexes {
+                catalog.push(CatalogTable {
+                    schema: table.schema.clone(),
+                    name: table.name.clone(),
+                    indexes: Vec::new(),
+                });
+            }
+            let parent =
+                table.partition_of.as_ref().and_then(|id| parents.get(id).copied().flatten()).and_then(relation_name);
+            let original = Relation {
+                parent,
+                kind: table.kind.as_deref(),
+                rows: table.rows.filter(|value| value.is_finite() && *value >= 0.0),
+            };
+            record(&mut relations, &table.schema, &table.name, original);
+            for (schema, name) in chunks {
+                record(
+                    &mut relations,
+                    schema,
+                    name,
+                    Relation { parent: relation_name(table), kind: analysis.hypertable_chunk_table_kind, rows: None },
+                );
+            }
+        }
+        let index_lookup = TableCatalogIndex::new(catalog.iter().map(|table| folded_key(&table.schema, &table.name)));
+        for index in indexes.filter(|entry| !entry.index.is_disabled) {
+            attach_index(&mut catalog, &index_lookup, index);
+        }
+        Self {
+            owner: owner.id(),
+            database,
+            columns: catalog_columns(columns),
+            tables: catalog,
+            index_lookup,
+            relations,
+            logical_rows: numbers.logical_table_row_estimates,
+            parallel: numbers.parallel_settings.map(|names| parallel_settings(settings, names)),
+            policies,
+            preserved_kinds: analysis.preserved_table_kinds,
+        }
+    }
+
+    /// The caller has authorized the exact plan against the acquisition. An
+    /// attached plan from a different owner may use only portable index columns.
+    pub fn apply_attached<F: NativePlanFacts>(&self, plan: &mut PlanWire<F>, stopped: bool, policy: PlanPolicy) {
+        if &plan.engine != policy.id {
+            return;
+        }
+        let local = &self.owner == policy.id;
+        if local {
+            apply_changed_columns(plan, &self.columns, self.database, policy, self.policies);
+        }
+        plan.edit_portable(|plan| {
+            self.mark_node(&mut plan.root, stopped && local, policy);
+            Ok(())
+        })
+        .expect("catalog enrichment preserves the paired plan");
+        if local && let Some(settings) = &self.parallel {
+            mark_parallel_settings(plan, &self.owner, settings);
+        }
+    }
+
+    fn mark_node(&self, node: &mut PlanNode, stopped: bool, policy: PlanPolicy) {
+        if &self.owner == policy.id {
+            self.mark_relation(node, policy);
+        }
+        self.mark_indexes(node, stopped, policy);
+        for child in &mut node.children {
+            self.mark_node(child, stopped, policy);
+        }
+    }
+
+    fn mark_relation(&self, node: &mut PlanNode, policy: PlanPolicy) {
+        let relation = node.names.relation.as_ref().and_then(|name| {
+            if !super::in_database(name, self.database) {
+                return None;
+            }
+            let schema = name.schema.as_ref()?.as_str();
+            self.relations.get(schema)?.get(name.relation.as_str())?.as_ref()
+        });
+        node.names.partition_parent = relation.and_then(|table| table.parent.clone());
+        node.props.remove("Partition Of");
+        if let Some(parent) = &node.names.partition_parent {
+            node.props.insert("Partition Of".into(), relation_label_for_grammar(parent, policy.grammar()));
+        }
+        let preserved = node.facts().table_kind.as_deref().filter(|kind| self.preserved_kinds.contains(kind));
+        let kind = relation.and_then(|table| table.kind).or(preserved).map(str::to_owned);
+        node.facts_mut().table_kind = kind;
+        if self.logical_rows {
+            node.table_rows = relation.and_then(|table| table.rows);
+        }
+    }
+
+    fn mark_indexes(&self, node: &mut PlanNode, stopped: bool, policy: PlanPolicy) {
+        node.facts_mut().table_indexes = None;
+        node.facts_mut().table_missing = None;
+        node.props.remove(TABLE_INDEXES);
+        node.props.remove(TABLE_GONE);
+        let Some(name) = node.advice_relation(policy.plan).filter(|name| {
+            super::in_database(name, self.database) && relational_input_kind(node).is_none() && !self.tables.is_empty()
+        }) else {
+            return;
+        };
+        let schema = name.schema.as_ref().map(|name| name.as_str().to_ascii_lowercase());
+        match self.index_lookup.lookup(schema, name.relation.as_str().to_ascii_lowercase()) {
+            Some(TableMatch::Unique(position)) if node.kind == NodeKind::Scan => {
+                let mut indexes = self.tables[position].indexes.clone();
+                if &self.owner != policy.id {
+                    for index in &mut indexes {
+                        index.hash_columns = None;
+                    }
+                }
+                node.props.insert(TABLE_INDEXES.into(), super::display_columns(&indexes));
+                node.facts_mut().table_indexes = Some(indexes);
+            }
+            None if stopped && name.schema.is_some() && name.catalog.is_none() => {
+                let object = relation_label_for_grammar(name, policy.grammar());
+                if !object.starts_with('<') && !policy.is_system_object(&object) {
+                    node.facts_mut().table_missing = Some(object.clone());
+                    node.props.insert(TABLE_GONE.into(), object);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+fn record<'a>(relations: &mut Relations<'a>, schema: &'a str, name: &'a str, relation: Relation<'a>) {
+    relations.entry(schema).or_default().entry(name).and_modify(|previous| *previous = None).or_insert(Some(relation));
+}
+
+fn relation_name<S>(table: &TableStat<S>) -> Option<PlanRelationName> {
+    Some(PlanRelationName {
+        catalog: None,
+        schema: Some(SqlIdent::new(table.schema.as_str()).ok()?),
+        relation: SqlIdent::new(table.name.as_str()).ok()?,
+    })
+}
+
+/// The stored partition reference is a single qualified string. A collision
+/// cannot identify one parent, even when both actual names are well formed.
+fn partition_candidates<'a, S: 'a>(
+    tables: impl Iterator<Item = &'a TableStat<S>> + Clone,
+) -> HashMap<String, Option<&'a TableStat<S>>> {
+    let mut parents = HashMap::new();
+    if tables.clone().any(|table| table.partition_of.is_some()) {
+        for table in tables {
+            parents.entry(table.qualified()).and_modify(|previous| *previous = None).or_insert(Some(table));
+        }
+    }
+    parents
+}
+
+fn attach_index(tables: &mut [CatalogTable], names: &TableCatalogIndex, index: SearchIndex<'_>) {
+    let (schema, name) = folded_key(&index.index.schema, &index.index.table);
+    let Some(TableMatch::Unique(position)) = names.lookup(Some(schema), name) else { return };
+    tables[position].indexes.push(PlanIndexColumns {
+        name: index.index.name.clone(),
+        hash_columns: match index.layout {
+            KeyLayout::HashGroup(columns) => Some(columns.to_vec()),
+            KeyLayout::Ordered | KeyLayout::Unknown => None,
+        },
+        columns: index.index.key_names().into_iter().map(str::to_owned).collect(),
+    });
+}

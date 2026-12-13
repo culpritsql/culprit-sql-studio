@@ -122,7 +122,7 @@ pub fn explain_in(
         session_qualified: frame.has_session_generation_authority(&actor.key.session),
         observed_rows: rows.len(),
     }
-    .report(|native| owner.commit_wait_stage(native))?;
+    .report(|native| owner.wait_rules().commit_stage(native))?;
     let frames = facts::observe(originals, &mut report, engine.resolved())?;
     frames.finish(&mut report)?;
     render(&mut report, CommitPipelineFact::describe);

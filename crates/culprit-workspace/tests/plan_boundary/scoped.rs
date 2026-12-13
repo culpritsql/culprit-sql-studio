@@ -233,7 +233,7 @@ fn scoped_catalog_marks_preserve_workload_slots_and_plan_owners() {
             let view = PlanView::resolve(plan, &roster).unwrap();
             let detached = insights::mark_plan_in(view, admitted).unwrap();
             let mut query_mark = plan.clone();
-            insights::mark_query_in(&mut query_mark, &query.text, view.policy()).unwrap();
+            insights::mark_query_with(&mut query_mark, &query.text, view.policy(), admitted.policies()).unwrap();
             for plan in [&detached, &query_mark, workload[index].as_ref().unwrap(), keys[index].as_ref().unwrap()] {
                 assert_eq!(plan.engine, view.id());
                 assert_eq!(plan.root.id, view.wire().root.id);
@@ -270,7 +270,7 @@ fn mixed_owner_catalog_uses_the_snapshot_and_the_plans_own_native_policy() {
 
     let foreign_policy = admitted.engine().plan_policy();
     let before = serde_json::to_vec(&plan).unwrap();
-    assert!(insights::mark_query_in(&mut plan, "SELECT * FROM orders", foreign_policy).is_err());
+    assert!(insights::mark_query_with(&mut plan, "SELECT * FROM orders", foreign_policy, admitted.policies()).is_err());
     assert_eq!(serde_json::to_vec(&plan).unwrap(), before);
 }
 
@@ -454,6 +454,43 @@ fn workload_marks_use_the_rows_own_statement_clock_and_plan_system_objects() {
     let full = culprit_portable_roster::builtin_roster();
     let control = insights::mark_snapshot_in(ResolvedSnapshot::resolve(&snapshot, &full).unwrap()).unwrap();
     same_bytes(&plans, &control, "stopped workload", ids::MSSQL);
+}
+
+#[test]
+fn catalog_rows_and_kinds_require_a_typed_relation_in_the_captured_database() {
+    let roster = builtin_roster();
+    let mut snapshot: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/yugabyte-demo.json")).unwrap();
+    let table = snapshot.tables.iter_mut().find(|table| table.qualified() == "public.orders").unwrap();
+    table.kind = Some("base-table".into());
+
+    let mut elsewhere = scan_plan(ids::YUGABYTE, "public.orders", 1.0);
+    super::edit(&mut elsewhere, |plan| {
+        plan.root.names.relation.as_mut().unwrap().catalog =
+            Some(culprit_model::SqlIdent::new("other_database").unwrap());
+    });
+    let mut label_only = scan_plan(ids::YUGABYTE, "public.orders", 1.0);
+    super::edit(&mut label_only, |plan| plan.root.names.relation = None);
+    let mut recorded = scan_plan(ids::YUGABYTE, "different.display", 1.0);
+    super::edit(&mut recorded, |plan| {
+        plan.root.names.relation = super::fixture::relation("public.orders");
+    });
+    let rows = [elsewhere, label_only, recorded]
+        .into_iter()
+        .map(|plan| workload_row(&snapshot, plan, "SELECT * FROM public.orders", "2026-10-11T11:00:00Z"))
+        .collect();
+    snapshot.workload.as_mut().unwrap().queries = rows;
+    let marked = insights::mark_snapshot_in(ResolvedSnapshot::resolve(&snapshot, &roster).unwrap()).unwrap();
+    let [Some(foreign), Some(unbound), Some(local)] = marked.as_slice() else {
+        panic!("all three workload plans must retain their slot");
+    };
+    for unqualified in [foreign, unbound] {
+        assert_eq!(unqualified.root.table_rows, None);
+        assert!(unqualified.root.facts().table_kind.is_none());
+        assert!(unqualified.root.facts().table_indexes.is_none());
+    }
+    assert_eq!(local.root.table_rows, Some(20_000.0));
+    assert_eq!(local.root.facts().table_kind.as_deref(), Some("base-table"));
+    assert!(local.root.facts().table_indexes.is_some());
 }
 
 #[test]
@@ -791,6 +828,96 @@ fn catalog_marks_require_the_recorded_plan_and_its_own_catalog() {
     }
     let scoped = insights::mark_plan_in(view, ResolvedSnapshot::resolve(&postgres, &full).unwrap()).unwrap();
     assert!(scoped.root.facts().table_indexes.is_none());
+}
+
+#[test]
+fn same_engine_index_columns_and_methods_require_the_captured_database() {
+    let roster = builtin_roster();
+    let mut snapshot: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/mysql-demo.json")).unwrap();
+    let index =
+        snapshot.indexes.iter().find(|i| !i.is_disabled && !i.key_names().is_empty() && !i.kind.is_empty()).unwrap();
+    let method = index.kind.to_ascii_lowercase();
+    let rows = [snapshot.server.database.as_str(), "other_database"]
+        .into_iter()
+        .map(|catalog| {
+            let mut plan = scan_plan(ids::MYSQL, &format!("{}.{}", index.schema, index.table), 1.0);
+            super::edit(&mut plan, |plan| {
+                let node = &mut plan.root;
+                node.names.relation.as_mut().unwrap().catalog = Some(culprit_model::SqlIdent::new(catalog).unwrap());
+                node.names.index = Some(culprit_model::SqlIdent::new(index.name.as_str()).unwrap());
+                node.facts_mut().possible_index_names = vec![index.name.clone()];
+            });
+            workload_row(&snapshot, plan, "SELECT 1", "2026-10-11T11:00:00Z")
+        })
+        .collect();
+    snapshot.workload.as_mut().unwrap().queries = rows;
+    let admitted = ResolvedSnapshot::resolve(&snapshot, &roster).unwrap();
+    let batch = insights::mark_snapshot_keys_in(admitted).unwrap();
+    for (position, row) in snapshot.queries().iter().enumerate() {
+        let view = PlanView::resolve(row.plan.as_ref().unwrap(), &roster).unwrap();
+        let marked = insights::mark_plan_in(view, admitted).unwrap();
+        let local = position == 0;
+        assert_eq!(marked.root.facts().index_method.as_deref(), local.then_some(method.as_str()));
+        for plan in [&marked, batch[position].as_ref().unwrap()] {
+            assert_eq!(plan.root.facts().possible_index_columns.is_some(), local);
+        }
+    }
+}
+
+fn mixed_database_conversions() -> (Snapshot, String, String) {
+    let mut snapshot: Snapshot = serde_json::from_str(MSSQL).unwrap();
+    let database = "private_conversion_owner_7823";
+    snapshot.server.database = database.into();
+    if let Some(identity) = &mut snapshot.identity {
+        identity.database = database.into();
+    }
+    let column = snapshot.columns.iter_mut().find(|c| c.table == "orders" && c.name == "status").unwrap();
+    column.data_type = "nvarchar(64)".into();
+    let expression =
+        |database: &str| format!("CONVERT_IMPLICIT(nvarchar(64),[{database}].[shop].[orders].[status],0)=[@p1]");
+    let local = expression(database);
+    let foreign = expression("other_conversion_owner_5278");
+    let mut plan = scan_plan(ids::MSSQL, "shop.orders", 1.0);
+    super::edit(&mut plan, |plan| plan.root.predicate = Some(format!("{local} AND {foreign}")));
+    snapshot.workload.as_mut().unwrap().queries[0].plan = Some(plan);
+    (snapshot, local, foreign)
+}
+
+#[test]
+fn same_named_foreign_columns_keep_their_warning_when_only_the_local_type_changed() {
+    let (snapshot, local, foreign) = mixed_database_conversions();
+    let roster = builtin_roster();
+    let admitted = ResolvedSnapshot::resolve(&snapshot, &roster).unwrap();
+    let plans = insights::mark_snapshot_in(admitted).unwrap();
+    let plan = plans[0].as_ref().unwrap();
+    let policy = admitted.engine().plan_policy();
+    assert_eq!(plan.facts().changed_columns.len(), 1);
+    for (expression, warnings) in [(&local, 0), (&foreign, 1)] {
+        let portable = culprit_plans::insights::predicates::current_conversions_in(
+            plan.portable(),
+            policy.dialect(),
+            policy.grammar(),
+            expression,
+        );
+        let native = culprit_mssql_portable::plan::current_conversions(plan.portable(), expression);
+        assert_eq!(portable.len(), warnings);
+        assert_eq!(native, portable);
+    }
+}
+
+#[test]
+fn shared_conversion_evidence_cannot_turn_a_database_qualified_fact_into_a_local_one() {
+    let (snapshot, _, _) = mixed_database_conversions();
+    let roster = builtin_roster();
+    let plans = insights::mark_snapshot_in(ResolvedSnapshot::resolve(&snapshot, &roster).unwrap()).unwrap();
+    let plan = plans[0].as_ref().unwrap();
+    assert_eq!(plan.facts().changed_columns.len(), 1);
+    let shared = super::redact_fixture(PlanView::resolve(plan, &roster).unwrap());
+    assert!(shared.facts().changed_columns.is_empty());
+    let json = serde_json::to_string(&shared).unwrap();
+    assert!(!json.contains("private_conversion_owner_7823"));
+    assert!(!json.contains("other_conversion_owner_5278"));
+    assert_eq!(plan.facts().changed_columns.len(), 1);
 }
 
 #[test]

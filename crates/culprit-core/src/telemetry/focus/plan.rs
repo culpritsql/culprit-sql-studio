@@ -4,6 +4,7 @@ use super::{
     CollectionStop, DiagnosticEvidenceRef, DiagnosticFocus, ObservationBounds, Result,
 };
 use crate::telemetry::CapturedActivity;
+use crate::telemetry::MssqlDiagnosticSignal;
 use crate::telemetry::{DiagnosticActivityRow, DiagnosticEpisode, DiagnosticSignal};
 use culprit_model::error::Error;
 use culprit_protocol::collector_fleet::DiagnosticAnalysisIssue;
@@ -104,7 +105,9 @@ impl DiagnosticEpisode {
         if !self.is_valid() {
             return Err(culprit_model::locate_error!(invalid()));
         }
-        let DiagnosticSignal::PageWait { key, statement_identity, resource } = &self.signal else {
+        let DiagnosticSignal::Mssql(MssqlDiagnosticSignal::PageWait { key, statement_identity, resource }) =
+            &self.signal
+        else {
             return Ok(PageWaitFocusPlan::NotRequired);
         };
         if !self.owes_primary_analysis() {

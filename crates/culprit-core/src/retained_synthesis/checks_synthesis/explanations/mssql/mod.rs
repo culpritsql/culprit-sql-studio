@@ -7,6 +7,7 @@ use crate::LocalCaptureAnalysisKind as Kind;
 use crate::evidence::NativeProjection;
 use crate::local_capture_analysis::MssqlCaptureAnalysis;
 use crate::local_capture_analysis::MssqlSnapshotReport;
+use crate::telemetry::MssqlDiagnosticSignal;
 use crate::telemetry::NativeDataset;
 use crate::telemetry::NativeDiagnosticReport;
 use crate::telemetry::{
@@ -287,7 +288,9 @@ impl DiagnosticEpisode {
         originals: &super::IncidentReferences<'_>,
     ) -> Result<Option<bool>> {
         let scope = &self.scope;
-        if let DiagnosticSignal::PageTaskWait { page, key, statement_identity, task, .. } = &self.signal
+        if let DiagnosticSignal::Mssql(MssqlDiagnosticSignal::PageTaskWait {
+            page, key, statement_identity, task, ..
+        }) = &self.signal
             && page.as_ref() == reference
         {
             return Ok(Some(

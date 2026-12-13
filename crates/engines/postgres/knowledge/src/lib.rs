@@ -14,6 +14,7 @@ pub mod reads;
 pub mod settings;
 pub mod sql_lint;
 pub mod statements;
+pub mod wait_policy;
 
 pub mod autovacuum;
 pub mod backend_activity;
@@ -21,6 +22,7 @@ pub mod checkpoint_pressure;
 pub mod checks;
 pub mod commit_evidence;
 pub mod dead_rows;
+pub mod diagnostic_signal;
 pub mod facts;
 pub mod json_columns;
 pub mod maintenance;

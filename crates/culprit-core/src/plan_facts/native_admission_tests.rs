@@ -192,6 +192,7 @@ fn each_showplan_annotation_is_sufficient_to_claim_sql_server() {
     let query_hash = plans.iter().find_map(|plan| plan.facts.query_hash.clone()).unwrap();
     // The catalog annotates these independently of the parser's warning list.
     let column = PlanChangedColumn {
+        catalog: None,
         schema: Some(culprit_model::SqlIdent::new("dbo").unwrap()),
         table: culprit_model::SqlIdent::new("orders").unwrap(),
         column: culprit_model::SqlIdent::new("customer_id").unwrap(),

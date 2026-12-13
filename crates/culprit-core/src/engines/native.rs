@@ -1,6 +1,5 @@
-use super::{ExistingIndexAdvice, ExistingIndexChange, MissingWaitEvidence, OperationalDashboard};
+use super::{ExistingIndexAdvice, ExistingIndexChange, OperationalDashboard};
 use culprit_model::Engine;
-use culprit_model::SettingChange;
 use culprit_model::reports::dashboard::{Tile, TileStatus};
 use culprit_protocol::editor::EditorCatalogQueries;
 use culprit_protocol::scan_sources::{OptionalSources, ScanSources};
@@ -65,11 +64,6 @@ pub trait NativeEngineSpec: Send + Sync {
     /// key cannot be dropped when the storage engine requires a backing index.
     fn required_foreign_key_index_note(&self) -> Option<culprit_model::i18n::CatalogKey<'static>> {
         None
-    }
-
-    /// Node table kinds preserved across plan catalog enrichment when no catalog override applies.
-    fn preserved_plan_table_kinds(&self) -> &'static [&'static str] {
-        &[]
     }
 
     /// Synthetic computed-expression output column prefixes omitted from lookup include suggestions.
@@ -235,7 +229,13 @@ pub trait NativeEngineSpec: Send + Sync {
         false
     }
 
-    fn missing_wait_evidence(&self) -> MissingWaitEvidence;
+    fn wait_rules(&self) -> &'static culprit_protocol::wait_semantics::WaitRules;
+
+    fn observe_request_waits(&self, observation: crate::telemetry::RequestWaitObservation<'_>) {
+        observation.record(None, []);
+    }
+
+    fn waits(&self) -> &'static culprit_check_kit::wait_policy::WaitPolicy;
 
     fn operational_dashboard(&self) -> OperationalDashboard {
         OperationalDashboard::ReplicaLag {
@@ -277,10 +277,6 @@ pub trait NativeEngineSpec: Send + Sync {
         _tables: &[culprit_model::catalog::TableStat],
     ) -> culprit_check_kit::plan_warnings::NativeWarnings {
         Default::default()
-    }
-
-    fn local_wait_words(&self) -> Option<fn() -> String> {
-        None
     }
 
     fn large_value_advice(&self) -> Option<&'static culprit_check_kit::table_advice::NativeTableAdvice> {
@@ -337,17 +333,6 @@ pub trait NativeEngineSpec: Send + Sync {
         None
     }
 
-    /// Native wait that observes a stalled result transfer. Only a source that declares it can produce that signal.
-    fn client_result_output_wait_type(&self) -> Option<&'static str> {
-        None
-    }
-
-    /// Exact, argument-free catalog phrases this owner emits in saved wait rows.
-    /// Recognition permits display only. It never establishes a wait mechanism.
-    fn wait_display_labels(&self) -> &'static [culprit_model::i18n::CatalogKey<'static>] {
-        &[]
-    }
-
     /// Optional explanation and next step for one qualified, direct blocking edge.
     fn focused_lock_guidance(
         &self,
@@ -355,42 +340,6 @@ pub trait NativeEngineSpec: Send + Sync {
         _wait_type: &str,
         _lock: &crate::blocking::LockWait,
     ) -> Option<(culprit_model::i18n::Message, culprit_model::i18n::Message)> {
-        None
-    }
-
-    /// Meaning of an individual source-native wait type, independently of translated category labels.
-    fn native_wait_mechanism(&self, native_type: &str) -> Option<culprit_model::waits::WaitMechanism> {
-        (self.client_result_output_wait_type() == Some(native_type))
-            .then_some(culprit_model::waits::WaitMechanism::ClientResultOutput)
-    }
-
-    /// Broad wait class for an individual source-native wait type when its mechanism does not already imply one.
-    fn native_wait_class(&self, _native_type: &str) -> Option<culprit_model::waits::WaitClass> {
-        None
-    }
-
-    /// Exact native commit-stage meaning, separate from historical wait-counter classification.
-    fn commit_wait_stage(
-        &self,
-        native_type: &str,
-    ) -> Option<culprit_protocol::reports::commit_pipeline::CommitPipelineStage> {
-        match self.native_wait_mechanism(native_type) {
-            Some(culprit_model::waits::WaitMechanism::LogRateGovernance(component)) => {
-                Some(culprit_protocol::reports::commit_pipeline::CommitPipelineStage::RateGovernance {
-                    component: Some(component),
-                })
-            }
-            _ => None,
-        }
-    }
-
-    /// Native log-counter meaning. Source/type/unit/reset/scope are preserved by the pure consumer.
-    fn commit_counter_kind(
-        &self,
-        _source: &str,
-        _set: &culprit_model::native_counters::NativeCounterSet,
-        _counter: &culprit_model::native_counters::NativeCounterSample,
-    ) -> Option<culprit_protocol::reports::commit_pipeline::CommitPipelineCounterKind> {
         None
     }
 
@@ -417,16 +366,6 @@ pub trait NativeEngineSpec: Send + Sync {
 
     /// A safe edit of the recorded definition, or the reason a separate index is needed.
     fn modify_existing_index(&self, change: &ExistingIndexChange<'_>) -> ExistingIndexAdvice;
-
-    /// Engine-specific explanatory notes for the Waits report.
-    fn wait_report_notes(
-        &self,
-        _snapshot: &crate::SnapshotDraft,
-        _scope: culprit_model::waits::WaitScope,
-        _io_timing_change: Option<&SettingChange>,
-    ) -> Vec<String> {
-        Vec::new()
-    }
 
     /// Attach prior-scan baselines to engine-specific operational observations when comparing two snapshots.
     fn compare_engine_observations(&self, _previous: &crate::SnapshotDraft, _current: &mut crate::SnapshotDraft) {}
@@ -476,11 +415,6 @@ pub trait NativeEngineSpec: Send + Sync {
     /// Whether `table_ddl` skips secondary indexes that have no captured `CREATE INDEX` definition (`SQLite`).
     fn table_ddl_skips_undefined_secondary_indexes(&self) -> bool {
         false
-    }
-
-    /// Retained interval-history store policy and wording keys for portable workload checks and summaries.
-    fn interval_history_policy(&self) -> culprit_check_kit::recorded_waits::IntervalHistoryPolicy {
-        culprit_check_kit::recorded_waits::IntervalHistoryPolicy::NONE
     }
 }
 
@@ -548,8 +482,12 @@ impl NativeEngineSpec for UnregisteredNativeSpec {
         &ScanSources { archive: &[], retained_plans: None, optional: OptionalSources::NONE }
     }
 
-    fn missing_wait_evidence(&self) -> MissingWaitEvidence {
-        MissingWaitEvidence::Unavailable { explanation: culprit_model::key!("view.dashboard.waits.none"), source: None }
+    fn wait_rules(&self) -> &'static culprit_protocol::wait_semantics::WaitRules {
+        &culprit_protocol::wait_semantics::WaitRules::NONE
+    }
+
+    fn waits(&self) -> &'static culprit_check_kit::wait_policy::WaitPolicy {
+        &culprit_check_kit::wait_policy::WaitPolicy::UNAVAILABLE
     }
 
     fn modify_existing_index(&self, change: &ExistingIndexChange<'_>) -> ExistingIndexAdvice {

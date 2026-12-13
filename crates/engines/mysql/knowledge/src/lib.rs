@@ -47,6 +47,7 @@ pub mod source_question;
 pub mod sql_lint;
 pub mod synthesis;
 pub mod thread_pool;
+pub mod wait_policy;
 pub mod workload;
 
 fn invalid() -> culprit_model::Error {

@@ -208,7 +208,7 @@ pub(super) fn project(
                 let class = row
                     .mechanism
                     .map(|mechanism| mechanism.class())
-                    .or_else(|| native.native_wait_class(&row.wait_type))
+                    .or_else(|| native.wait_rules().class(&row.wait_type))
                     .unwrap_or(WaitClass::Other);
                 (row, class)
             });

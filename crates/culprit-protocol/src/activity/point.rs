@@ -84,6 +84,15 @@ impl<Session, Lock> crate::StatementPayload for ActivityPoint<Session, Lock> {
 }
 
 impl<Session, Lock> ActivityPoint<Session, Lock> {
+    /// A wait from a blocking reference or another database cannot identify this request.
+    pub fn request_wait(&self) -> Option<&ActivityWait<Lock>> {
+        self.key.request.as_ref()?;
+        if matches!(self.scope, ActivityScopeBasis::OtherDatabase | ActivityScopeBasis::BlockingReference) {
+            return None;
+        }
+        self.wait.as_ref()
+    }
+
     /// Bind native context and locks without decoding, cloning or reinterpreting a row.
     pub fn map_native<BoundSession, BoundLock>(
         self,

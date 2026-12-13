@@ -4,6 +4,7 @@ use crate::capture_fixtures::transaction_metadata::transaction_metadata_answer;
 use crate::capture_fixtures::transaction_metadata::transaction_metadata_original;
 use crate::capture_fixtures::transaction_metadata::transaction_metadata_result;
 use culprit_core::evidence::EvidenceCapture;
+use culprit_core::telemetry::PostgresDiagnosticSignal;
 use culprit_model::{
     coverage::{SourceState, StateSourceCoverage},
     derived_diagnosis::DerivedAttributionStatus,
@@ -51,11 +52,11 @@ async fn scenario_point(
     let TelemetryRecord::Activity(actor) = &basis.records()[0].row().record else { panic!() };
     let episode = DiagnosticEpisode::start(
         basis.source().diagnostic_scope().unwrap(),
-        DiagnosticSignal::TransactionMetadataWait {
+        DiagnosticSignal::Postgres(PostgresDiagnosticSignal::TransactionMetadataWait {
             key: actor.key.clone(),
             statement_identity: actor.statement_identity.clone(),
             mechanism,
-        },
+        }),
         basis.source().observation.activity().unwrap().at.clone(),
         reference,
     )
@@ -480,11 +481,16 @@ async fn live_wait_family_discrimination_separates_subtransaction_multixact_and_
             .checkpoint
             .episodes
             .into_iter()
-            .find(|ep| matches!(ep.signal, DiagnosticSignal::TransactionMetadataWait { .. }))
+            .find(|ep| {
+                matches!(
+                    ep.signal,
+                    DiagnosticSignal::Postgres(PostgresDiagnosticSignal::TransactionMetadataWait { .. })
+                )
+            })
             .expect("metadata LWLock wait starts a TransactionMetadataWait episode");
         assert!(matches!(
             episode.signal,
-            DiagnosticSignal::TransactionMetadataWait { mechanism: actual, .. } if actual == mechanism
+            DiagnosticSignal::Postgres(PostgresDiagnosticSignal::TransactionMetadataWait { mechanism: actual, .. }) if actual == mechanism
         ));
         let focus = episode
             .source_read_focus(SourceReadQuestion::Postgres(PostgresQuestion::TransactionMetadata))
@@ -561,11 +567,10 @@ async fn live_wait_family_discrimination_separates_subtransaction_multixact_and_
         )
         .unwrap();
         assert!(
-            !update
-                .checkpoint
-                .episodes
-                .iter()
-                .any(|ep| matches!(ep.signal, DiagnosticSignal::TransactionMetadataWait { .. })),
+            !update.checkpoint.episodes.iter().any(|ep| matches!(
+                ep.signal,
+                DiagnosticSignal::Postgres(PostgresDiagnosticSignal::TransactionMetadataWait { .. })
+            )),
             "competing {native_wait} must never start a TransactionMetadataWait episode"
         );
     }
@@ -587,11 +592,11 @@ async fn competing_prepared_slot_and_xmin_session_retainers_select_the_actual_ol
         let TelemetryRecord::Activity(actor) = &basis.records()[0].row().record else { panic!() };
         let episode = DiagnosticEpisode::start(
             basis.source().diagnostic_scope().unwrap(),
-            DiagnosticSignal::TransactionMetadataWait {
+            DiagnosticSignal::Postgres(PostgresDiagnosticSignal::TransactionMetadataWait {
                 key: actor.key.clone(),
                 statement_identity: actor.statement_identity.clone(),
                 mechanism: TransactionMetadataWait::Subtransaction,
-            },
+            }),
             basis.source().observation.activity().unwrap().at.clone(),
             first_ref,
         )

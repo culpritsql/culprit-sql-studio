@@ -92,7 +92,7 @@ mod tests {
         let mut snapshot = crate::analysis::waits::snapshot_with(culprit_portable_roster::engine_ids::MSSQL);
         snapshot
             .settings
-            .retain(|setting| !setting.name.eq_ignore_ascii_case(culprit_mssql::agent_jobs::query_store::ACTUAL_STATE));
+            .retain(|setting| !setting.name.eq_ignore_ascii_case(culprit_mssql::query_store::settings::ACTUAL_STATE));
         let origin = culprit_model::SectionProvenance {
             engine: snapshot.server.engine.clone(),
             scan_id: Some(snapshot.id.clone()),

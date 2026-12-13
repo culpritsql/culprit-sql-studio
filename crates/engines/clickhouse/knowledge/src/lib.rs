@@ -8,3 +8,4 @@ pub mod guidance;
 pub mod health;
 pub mod reads;
 pub mod sql_lint;
+pub mod wait_policy;

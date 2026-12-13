@@ -1,10 +1,7 @@
 //! PostgreSQL, including the managed services (RDS, Aurora, Azure, Cloud SQL).
 
-use super::{
-    ExistingIndexAdvice, ExistingIndexChange, MissingWaitEvidence, NativeEngineSpec, OperationalDashboard, key, t,
-};
+use super::{ExistingIndexAdvice, ExistingIndexChange, NativeEngineSpec, OperationalDashboard, key, t};
 use crate::retained_synthesis::collected_evidence::catalogs;
-use culprit_model::SettingChange;
 
 use culprit_postgres_portable as portable;
 pub(super) use portable::PRIMARY_PRODUCT;
@@ -15,6 +12,7 @@ static PLAN_ANALYSIS_POLICY: culprit_check_kit::engine_policy::PlanAnalysisPolic
     culprit_check_kit::engine_policy::PlanAnalysisPolicy {
         insight_rules: culprit_postgres_knowledge::plan_labels::PLAN_RULES,
         hypertable_chunk_table_kind: Some(portable::CHUNK_TABLE_KIND),
+        preserved_table_kinds: portable::PRESERVED_TABLE_KINDS,
         ..culprit_check_kit::engine_policy::PlanAnalysisPolicy::DEFAULT
     };
 
@@ -93,10 +91,6 @@ impl NativeEngineSpec for Postgres {
 
     fn signal_rules(&self) -> &'static [culprit_model::resources::SignalRule] {
         portable::SIGNAL_RULES
-    }
-
-    fn preserved_plan_table_kinds(&self) -> &'static [&'static str] {
-        portable::PRESERVED_TABLE_KINDS
     }
 
     fn evidence_policy(&self) -> culprit_check_kit::evidence::requirements::EvidencePolicy {
@@ -233,37 +227,6 @@ impl NativeEngineSpec for Postgres {
         Some(culprit_postgres_knowledge::family::catalog::EDITOR_CATALOG)
     }
 
-    fn commit_counter_kind(
-        &self,
-        source: &str,
-        set: &culprit_model::native_counters::NativeCounterSet,
-        counter: &culprit_model::native_counters::NativeCounterSample,
-    ) -> Option<culprit_protocol::reports::commit_pipeline::CommitPipelineCounterKind> {
-        culprit_postgres_knowledge::commit_evidence::counter_kind(source, set, counter)
-    }
-
-    fn commit_wait_stage(
-        &self,
-        native_type: &str,
-    ) -> Option<culprit_protocol::reports::commit_pipeline::CommitPipelineStage> {
-        culprit_postgres_knowledge::commit_evidence::wait_stage(native_type)
-    }
-
-    fn wait_display_labels(&self) -> &'static [culprit_model::i18n::CatalogKey<'static>] {
-        &[
-            culprit_model::catalog_key!("provider.postgres.wait.data_files"),
-            culprit_model::catalog_key!("provider.postgres.wait.running"),
-        ]
-    }
-
-    fn client_result_output_wait_type(&self) -> Option<&'static str> {
-        Some("Client: ClientWrite")
-    }
-
-    fn native_wait_class(&self, native_type: &str) -> Option<culprit_model::waits::WaitClass> {
-        culprit_postgres_knowledge::family::activity::wait_class(self.native_wait_mechanism(native_type), native_type)
-    }
-
     fn operational_dashboard(&self) -> OperationalDashboard {
         OperationalDashboard::ReplicaLag {
             empty_status: culprit_model::reports::dashboard::TileStatus::Good,
@@ -271,8 +234,18 @@ impl NativeEngineSpec for Postgres {
         }
     }
 
-    fn missing_wait_evidence(&self) -> MissingWaitEvidence {
-        MissingWaitEvidence::SampledSessions
+    fn observe_request_waits(&self, observation: crate::telemetry::RequestWaitObservation<'_>) {
+        use crate::telemetry::{DiagnosticSignal, PostgresDiagnosticSignal as Signal};
+        let point = observation.point();
+        observation.record(Signal::request(point).map(DiagnosticSignal::Postgres), []);
+    }
+
+    fn wait_rules(&self) -> &'static culprit_protocol::wait_semantics::WaitRules {
+        &culprit_postgres_knowledge::wait_policy::RULES
+    }
+
+    fn waits(&self) -> &'static culprit_check_kit::wait_policy::WaitPolicy {
+        &culprit_postgres_knowledge::wait_policy::WAITS
     }
 
     fn normalize_native_settings_version(
@@ -328,50 +301,5 @@ impl NativeEngineSpec for Postgres {
             )
             .fragment(sql::family::SEMICOLON);
         change.restore(Some(builder.build().into()), summary)
-    }
-
-    fn wait_report_notes(
-        &self,
-        snapshot: &crate::SnapshotDraft,
-        _scope: culprit_model::waits::WaitScope,
-        io_timing_change: Option<&SettingChange>,
-    ) -> Vec<String> {
-        let computed = io_timing_change.is_none().then(|| {
-            let timing_off = match snapshot.setting("track_io_timing") {
-                Some(s) => !matches!(s.value.trim().to_ascii_lowercase().as_str(), "on" | "true" | "1"),
-                None => !snapshot.waits.iter().any(|w| {
-                    culprit_model::waits::WaitClass::classify(&w.category) == culprit_model::waits::WaitClass::Io
-                        && w.measured_wait_ms().is_some()
-                }),
-            };
-            timing_off.then(|| {
-                culprit_check_kit::settings::setting_change(
-                    &snapshot.server,
-                    "track_io_timing",
-                    &portable::PROFILE.setting_on(),
-                    &portable::PROFILE,
-                )
-            })
-        });
-        let computed = computed.flatten();
-        let change = io_timing_change.or(computed.as_ref());
-        let mut notes = vec![t!("view.waits.note.postgres", now = t!("core.dashboard.tile.now"))];
-        if let Some(change) = change {
-            let profile = &portable::PROFILE;
-            let sql = change.sql.as_ref().and_then(|sql| {
-                culprit_model::present_advice(
-                    sql,
-                    culprit_model::AdviceDisclosure::Redacted,
-                    profile.dialect(),
-                    profile.grammar(),
-                )
-                .ok()
-            });
-            notes.push(match sql {
-                Some(sql) => t!("view.waits.note.track_io_timing_sql", how = &change.how, sql = sql.replace('\n', " ")),
-                None => t!("view.waits.note.track_io_timing", how = &change.how),
-            });
-        }
-        notes
     }
 }

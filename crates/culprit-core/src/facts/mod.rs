@@ -17,6 +17,7 @@ pub mod postgres;
 pub mod recorded;
 pub mod sqlite;
 mod synthesis;
+use culprit_protocol::collection_selection::SelectionTarget;
 use culprit_protocol::source_observation::SampleScope;
 pub mod yugabyte;
 
@@ -541,7 +542,7 @@ impl EngineFact {
 
     pub(crate) fn scope_diagnostic_focus(&self) -> Option<crate::telemetry::DiagnosticFocus> {
         match self {
-            Self::Mssql(fact) => fact.scope_diagnostic_focus(),
+            Self::Mssql(fact) => fact.scope_diagnostic_focus().map(crate::telemetry::DiagnosticFocus::Mssql),
             Self::Mysql(_) | Self::Postgres(_) | Self::Yugabyte(_) | Self::Clickhouse(_) | Self::Sqlite(_) => None,
         }
     }
@@ -583,14 +584,14 @@ impl EngineFact {
         snapshot: &crate::telemetry::StateSnapshotDescription,
         request: &crate::telemetry::CollectionRequest,
     ) -> bool {
-        let crate::telemetry::CollectionSelection::Snapshot { dataset, .. } = &request.selection else {
+        let crate::telemetry::CollectionSelection::Snapshot { dataset, input } = &request.selection else {
             return false;
         };
         if *dataset != snapshot.dataset || snapshot.records > request.budget.max_snapshot_rows {
             return false;
         }
         match self {
-            Self::Mssql(fact) => fact.matches_selection_scope(source, snapshot, request),
+            Self::Mssql(fact) => fact.matches_selection_scope(source, snapshot, &request.subject, input.as_ref()),
             Self::Postgres(fact) => fact.matches_selection_scope(source, snapshot, request),
             Self::Mysql(fact) => fact.matches_selection_scope(source, snapshot, request),
             Self::Yugabyte(_) => false,
@@ -604,7 +605,9 @@ impl EngineFact {
         dataset: crate::telemetry::SnapshotDataset,
     ) -> Option<crate::telemetry::FocusedRecipeKind> {
         match self {
-            Self::Mssql(fact) => fact.selection_recipe_kind(dataset),
+            Self::Mssql(fact) => fact
+                .selection_recipe_kind(dataset.try_map_native(crate::telemetry::NativeDataset::mssql)?)
+                .map(crate::telemetry::FocusedRecipeKind::Mssql),
             Self::Mysql(_) | Self::Postgres(_) | Self::Yugabyte(_) => None,
             Self::Clickhouse(fact) => fact.selection_recipe_kind(dataset),
             Self::Sqlite(_) => None,
@@ -616,7 +619,9 @@ impl EngineFact {
         dataset: crate::telemetry::SnapshotDataset,
     ) -> Option<crate::telemetry::DiagnosticFocus> {
         match self {
-            Self::Mssql(fact) => fact.selection_diagnostic_focus(dataset),
+            Self::Mssql(fact) => fact
+                .selection_diagnostic_focus(dataset.try_map_native(crate::telemetry::NativeDataset::mssql)?)
+                .map(crate::telemetry::DiagnosticFocus::Mssql),
             Self::Mysql(_) | Self::Postgres(_) | Self::Yugabyte(_) | Self::Clickhouse(_) | Self::Sqlite(_) => None,
         }
     }
@@ -1180,7 +1185,7 @@ fn collect_owner_limitations<'a, T: MaintenanceLimitations + 'a>(facts: Vec<&'a 
 
 mod publication;
 
-impl culprit_protocol::collection_selection::SelectionTarget<crate::telemetry::ActivityObservation> for EngineFact {
+impl SelectionTarget<crate::telemetry::ActivityObservation> for EngineFact {
     type Dataset = crate::telemetry::NativeDataset;
     fn is_valid_snapshot_selection(
         &self,
@@ -1188,7 +1193,9 @@ impl culprit_protocol::collection_selection::SelectionTarget<crate::telemetry::A
         dataset: crate::telemetry::SnapshotDataset,
     ) -> bool {
         match self {
-            Self::Mssql(fact) => fact.is_valid_snapshot_selection(subject, dataset),
+            Self::Mssql(fact) => dataset
+                .try_map_native(crate::telemetry::NativeDataset::mssql)
+                .is_some_and(|dataset| fact.is_valid_snapshot_selection(subject, dataset)),
             Self::Mysql(_) | Self::Postgres(_) | Self::Yugabyte(_) => false,
             Self::Clickhouse(fact) => fact.is_valid_snapshot_selection(subject, dataset),
             Self::Sqlite(_) => false,

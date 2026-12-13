@@ -37,9 +37,7 @@ impl CollectionDescription {
     }
 
     pub fn is_partition_qualified(&self) -> bool {
-        !matches!(self.target, CollectionTarget::ConfiguredConnection(_))
-            && self.partition.is_valid_for(&self.target)
-            && self.partition.is_qualified()
+        self.partition.is_qualified_for(&self.target)
     }
 
     /// Contradictory observation carriers are invalid independently of native interpretation.

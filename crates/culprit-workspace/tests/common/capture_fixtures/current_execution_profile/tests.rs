@@ -4,6 +4,7 @@ use super::{
     TelemetryRecord, capture, current_execution_profile_fixture,
     current_execution_profile_fixture_without_exchange_wait,
 };
+use culprit_core::telemetry::MssqlDiagnosticSignal;
 use culprit_core::telemetry::{
     CurrentExecutionPrerequisite, MssqlAnswer, MssqlPrerequisite, SourceReadAnswer, SourceReadPrerequisite,
     SourceReadStageState,
@@ -84,10 +85,10 @@ fn a_native_parallel_wait_without_an_adverse_original_or_exact_current_work_cann
         let mut fixture = current_execution_profile_fixture(ExecutionProfileCase::Observed);
         match defect {
             "adverse" => {
-                fixture.episode.signal = DiagnosticSignal::WorkerStarvation {
+                fixture.episode.signal = DiagnosticSignal::Mssql(MssqlDiagnosticSignal::WorkerStarvation {
                     key: fixture.episode.signal.activity_key().unwrap().clone(),
                     statement_identity: None,
-                };
+                });
             }
             "report" => fixture.episode.report = None,
             _ => {

@@ -1,5 +1,6 @@
 use super::*;
 use crate::collector::fleet::investigations::tests::page_task_holders::{paired_harness, task_episode};
+use culprit_core::telemetry::MssqlDiagnosticSignal;
 use culprit_protocol::batch_id;
 use culprit_read::cancellation::CollectionCancellation;
 
@@ -48,7 +49,9 @@ async fn task_cost_unknown_route_and_stricter_budget_are_withheld_before_native_
 async fn missing_original_task_page_never_chooses_a_current_actor_or_opens_a_source() {
     let mut harness = paired_harness().await;
     let mut episode = task_episode(&harness).await;
-    let DiagnosticSignal::PageTaskWait { page, .. } = &mut episode.signal else { panic!() };
+    let DiagnosticSignal::Mssql(MssqlDiagnosticSignal::PageTaskWait { page, .. }) = &mut episode.signal else {
+        panic!()
+    };
     page.capture.observation_id = "unavailable-original-task-page".into();
     page.batch_id = batch_id(&page.capture.observation_id, page.stream).unwrap();
     episode.first = page.as_ref().clone();

@@ -10,10 +10,19 @@ use std::collections::{BTreeMap, HashMap};
 pub const CLIENT_RESULT_OUTPUT_WAIT: &str = "ASYNC_NETWORK_IO";
 pub(crate) const SYNC_STATS_WAIT: &str = "WAIT_ON_SYNC_STATISTICS_REFRESH";
 
+pub const RULES: culprit_protocol::wait_semantics::WaitRules = culprit_protocol::wait_semantics::WaitRules {
+    client_output: Some(CLIENT_RESULT_OUTPUT_WAIT),
+    mechanism_for: log_rate_mechanism,
+    class_for: classify_wait_name,
+    commit_stage_for: crate::commit_evidence::wait_stage,
+    commit_counter_for: crate::commit_evidence::counter_kind,
+};
+
 pub fn mechanism(native_type: &str) -> Option<WaitMechanism> {
-    if native_type == CLIENT_RESULT_OUTPUT_WAIT {
-        return Some(WaitMechanism::ClientResultOutput);
-    }
+    RULES.mechanism(native_type)
+}
+
+fn log_rate_mechanism(native_type: &str) -> Option<WaitMechanism> {
     // Native role mapping, not translated role_desc. Keep DESTAGE (long-term log storage) separate from
     // LOCALDESTAGE (log service). https://learn.microsoft.com/sql/relational-databases/system-functions/sys-dm-hs-database-log-rate
     let reason = match native_type {
@@ -30,9 +39,10 @@ pub fn mechanism(native_type: &str) -> Option<WaitMechanism> {
 }
 
 pub fn native_class(native_type: &str) -> Option<WaitClass> {
-    if let Some(mechanism) = mechanism(native_type) {
-        return Some(mechanism.class());
-    }
+    RULES.class(native_type)
+}
+
+fn classify_wait_name(native_type: &str) -> Option<WaitClass> {
     let upper = native_type.to_ascii_uppercase();
     Some(match upper.as_str() {
         "ASYNC_IO_COMPLETION" | "IO_COMPLETION" => WaitClass::Io,

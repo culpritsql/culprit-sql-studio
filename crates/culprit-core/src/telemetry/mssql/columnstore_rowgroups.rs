@@ -36,13 +36,7 @@ pub(crate) fn qualified_columnstore_original(
     else {
         return Err(culprit_model::locate_error!(invalid()));
     };
-    let context = NativeReadContext {
-        target: source.target.clone(),
-        partition: source.partition.clone(),
-        observed_from: snapshot.observed_from.clone(),
-        observed_until: snapshot.observed_until.clone(),
-        database_writable: Some(*database_writable),
-    };
+    let context = snapshot.read_context(&source.target, &source.partition, Some(*database_writable));
     if source.source != MSSQL_COLUMNSTORE_ROWGROUPS_SOURCE
         || source.continuity != SourceContinuity::Unverified
         || !target.is_valid()
