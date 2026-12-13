@@ -134,7 +134,6 @@ prefixes = [
   "check.tier_limit.",
   "check.tuning_advice.",
   "collected.memory_clerks.",
-  "engine.cached_plans.",
   "incident.agent.",
   "native_logs.mssql.",
   "view.backup_history.",
@@ -2233,6 +2232,7 @@ keys = [
 [owners."feature.reports"]
 fragment = "crates/culprit-checks/locales/reports"
 prefixes = [
+  "engine.cached_plans.",
   "view.advisor.cleanup.",
   "view.advisor.engine_built.",
   "view.advisor.foreign_key.",
