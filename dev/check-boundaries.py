@@ -116,7 +116,8 @@ PORTABLE_FORBIDDEN = (FLEET | SOURCES | PGWIRE_SHARED | AUTHENTICATION | CLOUD |
                       {"culprit-core", "culprit-auth", "culprit-http", "culprit-process", "process-wrap", "culprit-read", "culprit-admission", "culprit-evidence", "culprit-synthesis", "culprit-warehouse", "culprit-workspace", "culprit-checks"})
 WASM_MODEL_ROOTS = {"Plan", "PlanDiff", "Deadlock", "Engine", "CompareContext", "ExportFile", "ExportFormat",
                     "ExportOptions", "ExtendedEventsBatch", "ExtendedEventsFormat", "NativeLogLimits", "Error",
-                    "PlanFormat", "PlanRule", "PortablePlan", "AnyNativePlan"}
+                    "PlanFormat", "PlanRule", "PortablePlan", "AnyNativePlan",
+                    "TablePreviewOptions", "PreparedEditorSql", "CapturedEditorQuery", "EditorPreview"}
 FOUNDATION_LAYERS = {
     "culprit-model": {"culprit-engine-owners-derive"},
     "culprit-http": {"culprit-model"},
