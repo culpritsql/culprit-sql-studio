@@ -46,7 +46,7 @@ fn run(source: crate::ResolvedSnapshot<'_>, scan: &Scan<'_>) -> culprit_model::e
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::untrusted_constraint_info;
     use culprit_model::{Profile, Roster, profile::CapabilityProfile};
     use culprit_postgres_portable::PROFILE as RELATIONAL;
     use culprit_sqlite_portable::PROFILE as FILE;
