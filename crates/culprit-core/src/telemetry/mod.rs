@@ -32,7 +32,7 @@ pub mod publication;
 mod primitives;
 use culprit_model::error_detail::CollectionStop;
 pub use primitives::{ConfiguredConnectionIdentityExt, DatabaseIdentityExt};
-pub(crate) use primitives::{exact_counter, valid_key, valid_utc_instant};
+pub(crate) use primitives::{valid_key, valid_utc_instant};
 
 mod activity;
 mod activity_census;
