@@ -80,6 +80,26 @@ impl MssqlDiagnosticSignal {
             })
     }
 
+    /// A primary report and a separately enrolled source read have independent lifecycles.
+    pub fn has_primary_question(&self) -> bool {
+        matches!(
+            self,
+            Self::PageWait { .. }
+                | Self::PageTaskWait { .. }
+                | Self::RequestMemory { .. }
+                | Self::CompilationAdmission { .. }
+        )
+    }
+
+    pub fn unenrolled_wait_question(&self) -> Option<crate::source_read::MssqlQuestion> {
+        match self {
+            Self::WorkerStarvation { .. } => {
+                crate::source_read::from_observed_wait(culprit_model::waits::WaitClass::Workers, None)
+            }
+            _ => None,
+        }
+    }
+
     pub fn activity_key(&self) -> &ActivityKey {
         match self {
             Self::PageWait { key, .. }
