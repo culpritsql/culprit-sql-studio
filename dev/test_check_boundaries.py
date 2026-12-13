@@ -5755,6 +5755,30 @@ class SemanticBoundaryTests(unittest.TestCase):
             (projection, "dataset: SnapshotDataset::Cleanup", "dataset: SnapshotDataset::Other"),
         ))
 
+    def test_frozen_replication_keeps_the_bound_session_and_native_frame(self):
+        reader = "crates/engines/mssql/provider/src/telemetry/replication.rs"
+        native = "crates/engines/mssql/knowledge/src/replication/reads/capture.rs"
+        projection = "crates/culprit-core/src/facts/mssql/replication_capture.rs"
+        self.assert_frozen_dataset_route("Replication", (
+            (reader, "FrozenReader::bind(io, Capture::new", "FrozenReader::bind(other, Capture::new"),
+            (reader, "Capture::new(limit", "Other::new(limit"),
+            (native, "type Frame = ReplicationFrame", "type Frame = OtherFrame"),
+            (projection, "|frame, _| bind_replication_frame(frame)", "|frame, _| bind_replication_frame(other)"),
+            (projection, "dataset: SnapshotDataset::Replication", "dataset: SnapshotDataset::Other"),
+        ))
+
+    def test_job_capture_reaches_the_registered_inventory_via_its_own_session(self):
+        reader = "crates/engines/mssql/provider/src/jobs.rs"
+        native = "crates/engines/mssql/knowledge/src/agent_jobs/reads/inventory.rs"
+        projection = "crates/culprit-core/src/facts/mssql/agent_capture.rs"
+        self.assert_frozen_dataset_route("Jobs", (
+            (reader, "reads::inventory::Capture", "reads::other::Capture"),
+            (reader, "FrozenReader::bind(io, capture)", "FrozenReader::bind(other, capture)"),
+            (native, "capture(io, ReadSubject::Selected", "capture(other, ReadSubject::Selected"),
+            (projection, "new(reader, bind_agent_read", "new(reader, unrelated)"),
+            (projection, "dataset: SnapshotDataset::Jobs", "dataset: SnapshotDataset::Other"),
+        ))
+
     def test_secondary_recovery_requires_the_original_point_and_returned_source_read(self):
         native = "crates/engines/mssql/provider/src/telemetry/readable_secondary_recovery.rs"
         host = "crates/culprit-workspace/src/registry/mssql.rs"
@@ -5771,10 +5795,14 @@ class SemanticBoundaryTests(unittest.TestCase):
             (held + "/recovery.rs", "type Frame = RecoveryRead", "type Frame = OtherFrame"),
             (held + "/recovery.rs", "Ok((captured, proof))", "Ok((other, proof))"),
             (projection, "let point = bind_recovery_point(read,", "let point = bind_recovery_point(other,"),
-            (projection, "point.into_source_read(focus)", "other.into_source_read(focus)"),
+            (projection, "recovery_source_read(point, focus)", "recovery_source_read(other, focus)"),
             (projection, "records: vec![record]", "records: vec![other]"),
-            (source + "/mssql.rs", "into_recovery_source_read(\n", "into_other_read(\n"),
-            (source + "/mssql.rs", "ReadableSecondaryRecovery(Box::new(self))", "ReadableSecondaryRecovery(Box::new(other))"),
+            (source + ".rs", "let fact = point.into()", "let fact = other.into()"),
+            (source + ".rs", "MssqlFact::ReadableSecondaryRecovery(Box::new(point))",
+             "MssqlFact::ReadableSecondaryRecovery(Box::new(other))"),
+            (source + ".rs", "Self::Mssql(MssqlFact::ReadableSecondaryRecovery(point)) => point.verified_window()",
+             "Self::Mssql(MssqlFact::ReadableSecondaryRecovery(point)) => other.verified_window()"),
+            (source + ".rs", "fact.recovery_window().ok_or_else", "other.recovery_window().ok_or_else"),
             (source + ".rs", "dataset: SnapshotDataset::ReadableSecondaryRecovery", "dataset: SnapshotDataset::Other"),
             (source + ".rs", "Ok((description, record))", "Ok((description, other))"),
         ))

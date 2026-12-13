@@ -1544,6 +1544,11 @@ def bound_frozen_declaration(reader):
     io = acquire[1]
     delegated = re.search(rf"\bOk\(\s*(\w+)\(\s*{io},[^;]*\)\s*\)\s*$", opening)
     constructor = rust_function_body(reader, delegated[1]) if delegated else opening
+    inline = re.search(
+        rf"\bBox::new\(\s*FrozenReader::bind\({io},\s*(\w+)::new\([^();]*\)\s*\)\s*\)\s*\)?\s*$", constructor
+    )
+    if inline:
+        return inline[1]
     binding = re.search(rf"\bBox::new\(\s*FrozenReader::bind\({io},\s*(\w+)\s*\)\s*\)\s*\)?\s*$", constructor)
     if not binding:
         return None
@@ -1694,7 +1699,7 @@ def frozen_projection_mapper(projection, binding, frame):
     return ""
 
 
-def projects_focused_point(projection, mapper, frame, dataset, point_owner, source_owner):
+def projects_recovery_point(projection, mapper, frame, dataset, source_owner):
     """Follow the acquired point into the returned source description and its original native record."""
     parameter = re.search(rf"\bfn {mapper}\(\s*(\w+):\s*{frame}\b", projection)
     if not parameter:
@@ -1707,20 +1712,33 @@ def projects_focused_point(projection, mapper, frame, dataset, point_owner, sour
     typed = re.search(rf"\bfn {convert}\(\s*\w+:\s*{frame}\b[^{{;]*?->\s*Result<(\w+)>", projection)
     if not typed:
         return False
-    receipt = re.search(rf"let \((\w+),\s*(\w+)\)\s*=\s*{point}\.(\w+)\(focus\)\?;", callback)
-    implementation = re.search(rf"\bimpl {typed[1]}\s*\{{", point_owner)
-    if not receipt or not implementation:
+    receipt = re.search(
+        rf"let \((\w+),\s*(\w+)\)\s*=\s*(?:\w+::)*(\w+)\({point},\s*focus\)\?;", callback
+    )
+    if not receipt:
         return False
     description, record, method = receipt.groups()
     published = rf"Ok\(FrozenObservation\s*\{{\s*{description},\s*records:\s*vec!\[{record}\]\s*\}}\)\s*$"
     if not re.search(published, callback):
         return False
-    end = after_balanced(point_owner, implementation.end(), BRACES, "{")
-    emit = rust_function_body(point_owner[implementation.end():end - 1], method)
-    delegated = re.search(rf"\b(\w+)\(\s*[^;]*?\bEngineFact::\w+\([^;]*?::{dataset}\(Box::new\(self\)\)\),?\s*\)\s*$", emit)
-    if not delegated:
+    # Trace the actual From impl into the verified native window. A sibling point or a
+    # separately constructed record cannot authenticate the frame the provider returned.
+    conversion = re.search(
+        rf"\bimpl From<{typed[1]}> for EngineFact\s*\{{\s*fn from\((\w+):\s*{typed[1]}\)\s*->\s*Self\s*\{{"
+        rf"\s*(\w+)Fact::{dataset}\(Box::new\(\1\)\)\.into\(\)\s*\}}", source_owner
+    )
+    if not conversion:
         return False
-    source = rust_function_body(source_owner, delegated[1])
+    owner = conversion[2]
+    window = rust_function_body(source_owner, "recovery_window")
+    if not re.search(rf"Self::{owner}\({owner}Fact::{dataset}\((\w+)\)\)\s*=>\s*\1\.verified_window\(\)", window):
+        return False
+    source = rust_function_body(source_owner, method)
+    member = re.search(rf"\bfn {method}\(\s*(\w+):\s*impl Into<EngineFact>,", source_owner)
+    if not member or not re.search(
+        rf"let fact\s*=\s*{member[1]}\.into\(\);\s*let window\s*=\s*fact\.recovery_window\(\)", source
+    ):
+        return False
     return (re.search(rf"observation:\s*SourceObservation::source_read\(\s*StateSnapshotDescription\s*\{{\s*dataset:\s*SnapshotDataset::{dataset},", source)
             and re.search(r"let record\s*=\s*TelemetryRecord::Operational\([^;]*,\s*fact\)\);\s*Ok\(\(description,\s*record\)\)\s*$", source))
 
@@ -1779,8 +1797,8 @@ def installed_frozen_datasets(root, engine, rust):
                 continue
             emission = rf"\bStateSnapshotDescription\s*\{{\s*dataset:\s*SnapshotDataset::{dataset}\b"
             if (re.search(emission, rust_function_body(projection, mapper))
-                    or projects_focused_point(projection, mapper, frame, dataset,
-                                              syntax(telemetry / f"{engine}.rs"), syntax(telemetry.with_suffix(".rs")))):
+                    or projects_recovery_point(projection, mapper, frame, dataset,
+                                              syntax(telemetry.with_suffix(".rs")))):
                 found.add(dataset)
                 break
     return found
