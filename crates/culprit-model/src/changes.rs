@@ -280,7 +280,7 @@ pub struct Changes<Identity> {
     #[ts(optional)]
     pub periods_from_scans: Option<String>,
     /// What changed around the two periods (marks, schema, settings, restarts, throttling), oldest first.
-    #[serde(default)]
+    #[serde(default = "Vec::new")]
     pub events: Vec<crate::events::ChangeEvent<Identity>>,
 }
 
