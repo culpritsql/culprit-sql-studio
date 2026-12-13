@@ -1,12 +1,12 @@
 //! A round keeps one native counter reader through both endpoints and its confirmed close.
 use super::invalid;
 use crate::{
-    index_operations::{self, Layout},
     local_source::Context,
     read::{NativeRead, Parameter, ReadError},
 };
 use culprit_model::Result;
 use culprit_mssql_knowledge::catalog::index_operations::{MssqlIndexCounter, MssqlIndexOperations};
+use culprit_mssql_knowledge::catalog::reads::index_operations::{self, Layout};
 use culprit_protocol::{CollectionBudget, CollectionStop, NativeReadContext, SourceShutdown};
 use std::collections::BTreeMap;
 

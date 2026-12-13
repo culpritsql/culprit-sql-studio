@@ -406,7 +406,7 @@ async fn native_query_store_fragments_definitions_and_interactive_projections_ag
     let gauges = topology.gauges();
     assert_eq!(gauges.len(), 3);
     assert!(gauges.iter().all(|value| value.is_valid() && value.scope == MeasurementScope::Server));
-    let cache = crate::cache_summary::read(&mut operations).await.unwrap();
+    let cache = culprit_mssql_knowledge::plan_cache::reads::summary::read(&mut operations).await.unwrap();
     assert!(cache.application().total_plans > 0.0, "the fixture has compiled its own native workload");
     assert_eq!(cache.counters().len(), 6);
     batch(
