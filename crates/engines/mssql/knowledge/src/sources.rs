@@ -5,6 +5,7 @@
 
 use crate::read_sources;
 use culprit_model::{Capability, Coverage, Error, ErrorCode, Source, i18n::Message};
+use culprit_protocol::scan_sources::{ArchiveSources, OptionalSources, ScanSources};
 pub const MANAGED_INSTANCE_RESOURCES: Source = Source {
     name: read_sources::resources::MANAGED_INSTANCE_RESOURCES.id,
     reads: read_sources::resources::MANAGED_INSTANCE_RESOURCES.reads,
@@ -607,6 +608,37 @@ pub const CPU_HISTORY: Source = Source {
     name: crate::resources::processor::MSSQL_CPU_HISTORY_SOURCE,
     reads: culprit_model::key!("provider.mssql.source.cpu_history"),
     delivers: &[],
+};
+
+/// The availability and geo-replication reports carry independent coverage.
+pub const SCAN_SOURCES: ScanSources<ArchiveSources> = ScanSources {
+    archive: ArchiveSources {
+        scan: ALL,
+        independent: &[AVAILABILITY_GROUP_STATE.name, GEO_REPLICATION_LINKS.name],
+        additional: &[
+            crate::request_work::execution_profile::CURRENT_EXECUTION_PROFILE_SOURCE,
+            culprit_model::coverage::sources::DEADLOCKS,
+            culprit_protocol::READABLE_SECONDARY_RECOVERY_SOURCE,
+            culprit_protocol::activity::ACTIVITY_SESSIONS_SOURCE,
+            culprit_model::coverage::sources::WORKLOAD,
+        ],
+    },
+    retained_plans: Some(RETAINED_PLANS),
+    optional: OptionalSources {
+        request_memory: &[CURRENT_REQUEST_MEMORY.name],
+        session_memory: &[],
+        page_wait_targets: &[PAGE_WAIT_TARGETS.name],
+        task_space: &[TASK_SPACE.name],
+        memory_failures: &[MEMORY_FAILURES.name],
+        native_failures: &[
+            NATIVE_FAILURES.name,
+            AGENT_JOBS.name,
+            AGENT_STEPS.name,
+            AGENT_HISTORY.name,
+            AGENT_CONTEXT.name,
+        ],
+        shared_resources: &[MEMORY_CLERKS.name, SCHEDULERS.name, INSTANCE_RESOURCES.name],
+    },
 };
 
 #[cfg(test)]

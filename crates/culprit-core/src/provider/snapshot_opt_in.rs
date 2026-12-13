@@ -2,7 +2,7 @@ use crate::{SnapshotDraft as Snapshot, source_id};
 use culprit_model::snapshot_options::SnapshotOptions;
 
 macro_rules! snapshot_opt_ins {
-    ($($kind:ident => ($field:ident, $source:ident)),+ $(,)?) => {
+    ($($kind:ident => ($field:ident, $answers:ident, $source:ident)),+ $(,)?) => {
         /// A scan option that requires explicit source accounting.
         #[derive(Clone, Copy, Debug, PartialEq, Eq)]
         pub enum SnapshotOptIn {
@@ -25,6 +25,12 @@ macro_rules! snapshot_opt_ins {
                     .filter_map(|(enabled, opt_in)| enabled.then_some(opt_in))
             }
 
+            pub(crate) fn sources(self, declarations: &culprit_protocol::scan_sources::OptionalSources) -> &'static [&'static str] {
+                match self {
+                    $(Self::$kind => declarations.$answers),+
+                }
+            }
+
             /// The canonical outcome ID when a scan cannot account for the request.
             pub fn fallback_source(self) -> &'static str {
                 match self {
@@ -36,13 +42,13 @@ macro_rules! snapshot_opt_ins {
 }
 
 snapshot_opt_ins! {
-    RequestMemory => (collect_request_memory, CURRENT_REQUEST_MEMORY),
-    SessionMemory => (collect_session_memory, SESSION_MEMORY),
-    PageWaitTargets => (collect_page_wait_targets, PAGE_WAIT_TARGETS),
-    TaskSpace => (collect_task_space, TASK_SPACE),
-    MemoryFailures => (collect_memory_failures, MEMORY_FAILURES),
-    NativeFailures => (collect_native_failures, NATIVE_FAILURES),
-    SharedResources => (collect_shared_resources, SHARED_RESOURCE_DETAILS),
+    RequestMemory => (collect_request_memory, request_memory, CURRENT_REQUEST_MEMORY),
+    SessionMemory => (collect_session_memory, session_memory, SESSION_MEMORY),
+    PageWaitTargets => (collect_page_wait_targets, page_wait_targets, PAGE_WAIT_TARGETS),
+    TaskSpace => (collect_task_space, task_space, TASK_SPACE),
+    MemoryFailures => (collect_memory_failures, memory_failures, MEMORY_FAILURES),
+    NativeFailures => (collect_native_failures, native_failures, NATIVE_FAILURES),
+    SharedResources => (collect_shared_resources, shared_resources, SHARED_RESOURCE_DETAILS),
 }
 
 impl SnapshotOptIn {

@@ -11,41 +11,6 @@ mod connection_outcome_tests;
 
 pub(super) struct Mysql;
 
-const ARCHIVE_PLACEHOLDERS: &[&str] = &{
-    const SOURCES: &[culprit_model::coverage::Source] = culprit_mysql_knowledge::reads::sources::ALL;
-    const OWNED_COUNT: usize = SOURCES.len() - 1;
-    let mut owned = [""; OWNED_COUNT];
-    let mut next = 0;
-    let mut index = 0;
-    while index < SOURCES.len() {
-        let name = SOURCES[index].name;
-        // The framework supplies query logs. MySQL's Galera report carries independent coverage.
-        if !same_source_name(name.as_bytes(), culprit_mysql_knowledge::reads::GALERA_SOURCE.as_bytes()) {
-            owned[next] = name;
-            next += 1;
-        }
-        index += 1;
-    }
-    assert!(next == OWNED_COUNT);
-    crate::source_id::ordered_archive_sources::<{ OWNED_COUNT + crate::source_id::ARCHIVE_FRAMEWORK_SOURCES.len() }>(
-        &owned,
-    )
-};
-
-const fn same_source_name(left: &[u8], right: &[u8]) -> bool {
-    if left.len() != right.len() {
-        return false;
-    }
-    let mut index = 0;
-    while index < left.len() {
-        if left[index] != right[index] {
-            return false;
-        }
-        index += 1;
-    }
-    true
-}
-
 static PLAN_ANALYSIS_POLICY: culprit_check_kit::engine_policy::PlanAnalysisPolicy =
     culprit_check_kit::engine_policy::PlanAnalysisPolicy {
         insight_rules: culprit_mysql_knowledge::plan_labels::PLAN_RULES,
@@ -166,22 +131,8 @@ impl NativeEngineSpec for Mysql {
         Some(&culprit_mysql_portable::PROFILE)
     }
 
-    fn archive_placeholder_sources(&self) -> &'static [&'static str] {
-        ARCHIVE_PLACEHOLDERS
-    }
-    fn snapshot_opt_in_sources(&self, opt_in: crate::SnapshotOptIn) -> &'static [&'static str] {
-        use crate::{SnapshotOptIn::*, source_id};
-        use culprit_mysql_knowledge::jobs::SOURCE as MYSQL_SCHEDULED_EVENTS_SOURCE;
-
-        match opt_in {
-            SharedResources => &[source_id::SHARED_RESOURCE_DETAILS],
-            RequestMemory => &[source_id::CURRENT_REQUEST_MEMORY],
-            SessionMemory => &[source_id::SESSION_MEMORY],
-            PageWaitTargets => &[],
-            TaskSpace => &[],
-            MemoryFailures => &[],
-            NativeFailures => &[source_id::NATIVE_FAILURES, MYSQL_SCHEDULED_EVENTS_SOURCE],
-        }
+    fn scan_sources(&self) -> &'static culprit_protocol::scan_sources::ScanSources<&'static [&'static str]> {
+        crate::source_id::bind_scan_sources!(culprit_mysql_knowledge::reads::sources::SCAN_SOURCES)
     }
 
     fn snapshot_opt_in_has_evidence(&self, opt_in: crate::SnapshotOptIn, snapshot: &crate::SnapshotDraft) -> bool {

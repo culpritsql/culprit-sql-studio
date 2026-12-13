@@ -31,8 +31,8 @@ pub use parameters::{
 };
 pub use query_log::{ComparedPeriods, FamilyPeriods, TERMINAL_HISTORY_WORDING};
 pub use recipes::{
-    ARCHIVE_PLACEHOLDER_SOURCES, Availability, HISTORY_MINUTES, IDENTITY_READS, MAX_ROWS_PER_SOURCE, Recipe,
-    RecipeKind, SNAPSHOT_OPT_IN_SATISFYING_SOURCES, recipes, scan_health_reads,
+    Availability, HISTORY_MINUTES, IDENTITY_READS, MAX_ROWS_PER_SOURCE, Recipe, RecipeKind, SCAN_SOURCES, recipes,
+    scan_health_reads,
 };
 pub use recorded::{
     MAX_RETENTION_PARTS, MAX_SAMPLE_PLAN_BYTES, compare_terminal_plans, keeps_retention_context,

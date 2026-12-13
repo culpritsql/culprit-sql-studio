@@ -3,6 +3,7 @@ use culprit_model::Engine;
 use culprit_model::SettingChange;
 use culprit_model::reports::dashboard::{Tile, TileStatus};
 use culprit_protocol::editor::EditorCatalogQueries;
+use culprit_protocol::scan_sources::{OptionalSources, ScanSources};
 
 /// Only native statuses explicitly declared for a replica role can be shared.
 #[derive(Clone, Copy, Default)]
@@ -222,20 +223,12 @@ pub trait NativeEngineSpec: Send + Sync {
         None
     }
 
-    /// Ordered archive coverage placeholders contributed by this native owner.
-    fn archive_placeholder_sources(&self) -> &'static [&'static str] {
-        &[]
-    }
+    /// The same declaration accounts for the live scan and archived coverage.
+    fn scan_sources(&self) -> &'static ScanSources<&'static [&'static str]>;
 
-    /// Optional native source accounting for plans recovered from retained workloads.
-    /// Other owners can still supply parsed plans without claiming this source was read.
-    fn archive_retained_plan_source(&self) -> Option<culprit_model::Source> {
-        None
+    fn snapshot_opt_in_sources(&self, opt_in: crate::SnapshotOptIn) -> &'static [&'static str] {
+        opt_in.sources(&self.scan_sources().optional)
     }
-
-    /// Source IDs the built-in collector reports in response to this request.
-    /// An empty slice means the collector leaves accounting to the scan backstop.
-    fn snapshot_opt_in_sources(&self, opt_in: crate::SnapshotOptIn) -> &'static [&'static str];
 
     /// Whether the engine's typed snapshot evidence accounts for this request without a top-level source outcome.
     fn snapshot_opt_in_has_evidence(&self, _opt_in: crate::SnapshotOptIn, _snapshot: &crate::SnapshotDraft) -> bool {
@@ -551,8 +544,8 @@ struct UnregisteredNativeSpec;
 static UNREGISTERED_NATIVE_SPEC: UnregisteredNativeSpec = UnregisteredNativeSpec;
 
 impl NativeEngineSpec for UnregisteredNativeSpec {
-    fn snapshot_opt_in_sources(&self, _: crate::SnapshotOptIn) -> &'static [&'static str] {
-        &[]
+    fn scan_sources(&self) -> &'static ScanSources<&'static [&'static str]> {
+        &ScanSources { archive: &[], retained_plans: None, optional: OptionalSources::NONE }
     }
 
     fn missing_wait_evidence(&self) -> MissingWaitEvidence {

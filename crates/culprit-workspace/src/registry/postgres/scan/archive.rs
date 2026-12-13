@@ -6,8 +6,7 @@ use std::collections::BTreeSet;
 fn archive_sources_match_provider_coverage() {
     let roster = inspection::roster();
     let owner = roster.require(&culprit_postgres_portable::ID).unwrap();
-    let declared =
-        culprit_core::native_spec(owner).archive_placeholder_sources().iter().copied().collect::<BTreeSet<_>>();
+    let declared = culprit_core::native_spec(owner).scan_sources().archive.iter().copied().collect::<BTreeSet<_>>();
     let mut expected = ALL.iter().map(|source| source.name).collect::<BTreeSet<_>>();
     // The focused readable-secondary recipe records its own shared recovery coverage ID.
     expected.insert(culprit_protocol::READABLE_SECONDARY_RECOVERY_SOURCE);
