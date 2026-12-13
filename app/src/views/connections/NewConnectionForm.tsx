@@ -2,14 +2,14 @@ import { NativeErrorDetail } from "../../components/NativeErrorDetail";
 import type { ProviderAcquisitionReport } from "../../gen/ProviderAcquisitionReport";
 import { ProviderAcquisition } from "../../components/ProviderAcquisition";
 import { Check, Database, FolderOpen } from "lucide-react";
-import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ConnectionSecurity } from "../../gen/ConnectionSecurity";
 import type { Engine } from "../../gen/Engine";
 import type { Environment } from "../../gen/Environment";
-import type { ParsedConnection } from "../../gen/ParsedConnection";
 import { api, errorMessage, operationError, type ApiError } from "../../lib/api";
-import { admitEngine, connectionSecurityFacts, connectFacts, engineFacts, ENGINES, unsupportedEngineMessage } from "../../lib/engines";
-import { t } from "../../lib/i18n";
+import { admitEngine, connectionSecurityFacts, connectFacts, engineFacts, ENGINES } from "../../lib/engines";
+import { t, useLanguage } from "../../lib/i18n";
+import { useResource } from "../../lib/use-resource";
 import { LatestRequest } from "../../lib/requests";
 import { loadConnections, openConnection } from "../../lib/store";
 import { remember, rememberedChoice } from "../../lib/prefs";
@@ -26,6 +26,23 @@ type TestState = { status: "idle" } | { status: "busy" } | { status: "ok"; label
 
 /** The engine picked last time, picked again on the next new connection. */
 const ENGINE_KEY = "culprit.new.engine";
+const PARSE_DELAY_MS = 150;
+
+/** Stop a superseded paste before dispatch, including while the API is still loading. */
+async function parseConnection(input: string, engine: Engine | null, viaSsh: boolean, signal: AbortSignal) {
+  await new Promise<void>((resolve) => {
+    const finish = () => {
+      clearTimeout(timer);
+      signal.removeEventListener("abort", finish);
+      resolve();
+    };
+    const timer = setTimeout(finish, PARSE_DELAY_MS);
+    signal.addEventListener("abort", finish, { once: true });
+  });
+  const result = await (await api(signal)).parseConnection(input, engine, viaSsh);
+  if (result.engine) engineFacts(result.engine);
+  return result;
+}
 
 /**
  * The engine first, then what it needs: a connection string for a server, the file for SQLite. The pick settles what
@@ -39,14 +56,10 @@ export function NewConnectionForm({ onDone, canCancel }: { onDone: () => void; c
   });
   const [switched, setSwitched] = useState(false);
   const [input, setInput] = useState("");
-  const [parsed, setParsed] = useState<ParsedConnection | null>(null);
-  const acceptedParse = useRef<{ input: string; viaSsh: boolean; route: string } | null>(null);
   const [acquisition, setAcquisition] = useState<ProviderAcquisitionReport | null>(null);
-  const [parseError, setParseError] = useState<ApiError | null>(null);
-  const [name, setName] = useState("");
-  const [nameTouched, setNameTouched] = useState(false);
-  const [environment, setEnvironment] = useState<Environment>("development");
-  const [environmentTouched, setEnvironmentTouched] = useState(false);
+  const [chooseError, setChooseError] = useState<ApiError | null>(null);
+  const [customName, setName] = useState<string | null>(null);
+  const [customEnvironment, setEnvironment] = useState<Environment | null>(null);
   const [user, setUser] = useState("");
   const [password, setPassword] = useState("");
   const [security, setSecurity] = useState<ConnectionSecurity | null>(null);
@@ -62,6 +75,14 @@ export function NewConnectionForm({ onDone, canCancel }: { onDone: () => void; c
   const facts = engine ? connectFacts(engine) : null;
   const viaSsh = ssh !== null && !!facts?.ssh;
   const action = useRef(new LatestRequest());
+  const language = useLanguage();
+  const key = useMemo(() => input.trim() ? { input, engine, viaSsh, language } : null,
+    [input, engine, viaSsh, language]);
+  const preview = useResource(key, ({ input, engine, viaSsh }, signal) => parseConnection(input, engine, viaSsh, signal));
+  const parsed = preview.status === "ready" ? preview.value : null;
+  const parseError = preview.status === "error" ? preview.error : chooseError;
+  const name = customName ?? parsed?.suggested_name ?? "";
+  const environment = customEnvironment ?? parsed?.environment ?? "development";
 
   useLayoutEffect(() => {
     action.current.invalidate();
@@ -69,65 +90,20 @@ export function NewConnectionForm({ onDone, canCancel }: { onDone: () => void; c
     setTest({ status: "idle" });
     setAcquisition(null);
     return () => { action.current.invalidate(); testAbort.current?.abort(); };
-  }, [input, engine, name, environment, user, password, ssh, security]);
-
-  useEffect(() => { setSecurity(null); }, [input, engine]);
+  }, [input, engine, name, environment, user, password, ssh, security, parsed]);
 
   useEffect(() => {
-    const retire = () => {
-      action.current.invalidate();
-      testAbort.current?.abort();
-      setTest({ status: "idle" });
-      setAcquisition(null);
-    };
-    const refuse = () => {
-      acceptedParse.current = null;
-      retire();
-      setParsed(null);
-    };
-    if (!input.trim()) {
-      refuse();
-      setParseError(null);
-      return;
-    }
-    let live = true;
-    const handle = setTimeout(async () => {
-      try {
-        const p = await (await api()).parseConnection(input, engine, viaSsh);
-        if (!live) return;
-        if (p.engine && !admitEngine(p.engine)) {
-          refuse();
-          setParseError({ code: "unsupported", message: unsupportedEngineMessage(p.engine), hint: null });
-          return;
-        }
-        // The text names another engine than the one picked (or none was): it's that engine's, read again as it.
-        if (p.engine && p.engine !== engine) {
-          refuse();
-          focusInput.current = true;
-          setSwitched(engine !== null);
-          setEngine(p.engine);
-          return;
-        }
-        const route = JSON.stringify([input, viaSsh, p.engine, p.host, p.port, p.database, p.user, p.auth, p.has_password, p.security]);
-        if (acceptedParse.current?.route !== route) {
-          retire();
-          acceptedParse.current = { input, viaSsh, route };
-        }
-        setParsed(p);
-        setParseError(null);
-        if (!nameTouched) setName(p.suggested_name);
-        if (!environmentTouched) setEnvironment(p.environment);
-      } catch (e) {
-        if (!live) return;
-        refuse();
-        setParseError(errorMessage(e));
-      }
-    }, 150);
-    return () => {
-      live = false;
-      clearTimeout(handle);
-    };
-  }, [input, engine, viaSsh, nameTouched, environmentTouched]);
+    setSecurity(null);
+    setChooseError(null);
+  }, [input, engine]);
+
+  // An explicit engine in the pasted text takes precedence. Parse again for that engine's defaults.
+  useEffect(() => {
+    if (!parsed?.engine || parsed.engine === engine) return;
+    focusInput.current = true;
+    setSwitched(engine !== null);
+    setEngine(parsed.engine);
+  }, [parsed, engine]);
 
   // Restore the input on opening or after paste detection. Manual selection keeps focus in the picker for Tab.
   useEffect(() => {
@@ -159,18 +135,19 @@ export function NewConnectionForm({ onDone, canCancel }: { onDone: () => void; c
   const onChoose = async () => {
     if (!engine) return;
     const current = action.current.start();
+    setChooseError(null);
     try {
       const chosen = await (await api()).chooseDatabaseFile(engine);
       if (current() && chosen) setInput(chosen);
     } catch (err) {
-      if (current()) setParseError(errorMessage(err));
+      if (current()) setChooseError(errorMessage(err));
     }
   };
 
   // What was read is the picked engine's: the details and the buttons follow.
-  const ready = !!parsed && !!engine && parsed.engine === engine && acceptedParse.current?.input === input;
+  const ready = !!parsed && !!engine && parsed.engine === engine;
   const securityFacts = engine ? connectionSecurityFacts(engine) : null;
-  const defaultsCurrent = ready && (securityFacts !== null || facts?.file) && acceptedParse.current?.viaSsh === viaSsh;
+  const defaultsCurrent = ready && (securityFacts !== null || facts?.file);
   const needsUser = ready && parsed.auth === "password" && !parsed.user;
   const needsPassword = ready && parsed.auth === "password" && !parsed.has_password;
 
@@ -194,9 +171,7 @@ export function NewConnectionForm({ onDone, canCancel }: { onDone: () => void; c
   });
 
   const startTest = () => {
-    const owns = action.current.start();
-    const accepted = acceptedParse.current;
-    const current = () => owns() && accepted !== null && accepted === acceptedParse.current;
+    const current = action.current.start();
     testAbort.current?.abort();
     const controller = new AbortController();
     testAbort.current = controller;
@@ -209,39 +184,23 @@ export function NewConnectionForm({ onDone, canCancel }: { onDone: () => void; c
     setTest({ status: "error", ...failure, rawInputRefused: !securityChanged && failure.error.code === "invalid_input" });
   };
 
-  const onTest = async () => {
-    if (!defaultsCurrent) return;
-    if (!form.current?.reportValidity()) return;
+  const submit = async (operation: "test" | "save") => {
+    if (!defaultsCurrent || test.status === "busy" || !form.current?.reportValidity()) return;
     const { current, signal } = startTest();
+    const candidate = request();
     setTest({ status: "busy" });
     try {
-      const client = await api();
-      if (!current()) return;
-      const server = await client.testConnection(request(), signal, (report) => {
-        if (current()) setAcquisition(report);
-      }, true);
-      if (!current()) return;
-      engineFacts(server.engine);
-      setTest({ status: "ok", label: `${server.product} · ${server.database}` });
-    } catch (e) {
-      if (current()) showConnectionError(e);
-    }
-  };
-
-  const onSave = async () => {
-    if (!defaultsCurrent) return;
-    if (!form.current?.reportValidity()) return;
-    const { current, signal } = startTest();
-    setTest({ status: "busy" });
-    try {
-      const candidate = request();
-      const client = await api();
+      const client = await api(signal);
       if (!current()) return;
       const server = await client.testConnection(candidate, signal, (report) => {
         if (current()) setAcquisition(report);
       }, true);
       if (!current()) return;
       engineFacts(server.engine);
+      if (operation === "test") {
+        setTest({ status: "ok", label: `${server.product} · ${server.database}` });
+        return;
+      }
       setSaving(true);
       const saved = await client.addConnection(candidate);
       if (engine) remember(ENGINE_KEY, engine);
@@ -251,7 +210,10 @@ export function NewConnectionForm({ onDone, canCancel }: { onDone: () => void; c
       openConnection(saved.name);
     } catch (e) {
       if (current()) showConnectionError(e);
-    } finally { setSaving(false); }
+    } finally {
+      if (operation === "save") setSaving(false);
+      if (testAbort.current?.signal === signal) testAbort.current = null;
+    }
   };
 
   return (
@@ -261,7 +223,7 @@ export function NewConnectionForm({ onDone, canCancel }: { onDone: () => void; c
       onPaste={onPaste}
       onSubmit={(e) => {
         e.preventDefault();
-        if (defaultsCurrent && name && test.status !== "busy") onSave();
+        if (name) void submit("save");
       }}
       onKeyDown={(e) => {
         if (e.key === "Escape" && canCancel && !saving) onDone();
@@ -316,13 +278,10 @@ export function NewConnectionForm({ onDone, canCancel }: { onDone: () => void; c
               id={`${ids}-name`}
               value={name}
               spellCheck={false}
-              onChange={(e) => {
-                setName(e.target.value);
-                setNameTouched(true);
-              }}
+              onChange={(e) => setName(e.target.value)}
             />
             <span id={`${ids}-environment`} className="form-grid-label">{t("ui.new_connection_form.environment")}</span>
-            <EnvironmentPicker value={environment} labelledBy={`${ids}-environment`} onChange={(value) => { setEnvironment(value); setEnvironmentTouched(true); }} />
+            <EnvironmentPicker value={environment} labelledBy={`${ids}-environment`} onChange={setEnvironment} />
             {needsUser && (
               <>
                 <label htmlFor={`${ids}-user`}>{t("ui.new_connection_form.user")}</label>
@@ -346,7 +305,7 @@ export function NewConnectionForm({ onDone, canCancel }: { onDone: () => void; c
               <button type="submit" className="btn primary" disabled={!name || !defaultsCurrent || test.status === "busy"}>
                 {t("ui.new_connection_form.connect")}
               </button>
-              <button type="button" className="btn" disabled={!defaultsCurrent || test.status === "busy"} onClick={onTest}>
+              <button type="button" className="btn" disabled={!defaultsCurrent || test.status === "busy"} onClick={() => void submit("test")}>
                 {t("ui.new_connection_form.test")}
               </button>
               {canCancel && (
