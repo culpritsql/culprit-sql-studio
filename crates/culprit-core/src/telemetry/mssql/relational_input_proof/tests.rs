@@ -341,3 +341,18 @@ fn retained_and_cached_proofs_are_distinct_and_missing_payloads_never_reuse_posi
     retained.relational_input_proof = None;
     assert!(retained.is_valid());
 }
+
+#[test]
+fn only_native_definition_datasets_can_offer_an_original_statement_namespace() {
+    for (dataset, relational, parameters) in [
+        (SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CachedDefinitions)), true, false),
+        (SnapshotDataset::RetainedPlans, true, true),
+        (SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CachedRuntime)), false, false),
+        (SnapshotDataset::Operational, false, false),
+    ] {
+        let source = source(dataset);
+        assert!(source.partition.is_qualified_for(&source.target));
+        assert_eq!(super::source_supports_relational_inputs(&source), relational, "{dataset:?}");
+        assert_eq!(crate::telemetry::source_supports_parameter_context(&source), parameters, "{dataset:?}");
+    }
+}
