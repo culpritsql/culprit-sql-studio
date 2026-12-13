@@ -133,10 +133,10 @@ fn report_json<'a>(report: &'a Report, report_path: Option<&'a Path>) -> impl se
     }
 }
 
-#[derive(Clone, Copy)]
 pub struct Out {
     pub(super) format: Format,
     color: bool,
+    documents: std::sync::Mutex<Box<dyn Write + Send>>,
 }
 
 pub(super) struct Style(&'static str);
@@ -151,7 +151,16 @@ pub(super) const GREEN: Style = Style("32");
 impl Out {
     pub fn new(format: Format) -> Out {
         let color = format == Format::Text && std::io::stdout().is_terminal() && std::env::var_os("NO_COLOR").is_none();
-        Out { format, color }
+        Self::with_writer(format, color, std::io::stdout())
+    }
+
+    pub(super) fn with_writer(format: Format, color: bool, writer: impl Write + Send + 'static) -> Self {
+        Self { format, color, documents: std::sync::Mutex::new(Box::new(writer)) }
+    }
+
+    pub(super) fn document(&self, render: impl FnOnce(&mut dyn Write)) {
+        let mut writer = self.documents.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        render(writer.as_mut());
     }
 
     pub(super) fn paint(&self, style: Style, text: &str) -> String {
@@ -205,9 +214,10 @@ impl Out {
     }
 
     pub(super) fn json(&self, value: &impl serde::Serialize) {
-        let mut stdout = std::io::stdout().lock();
-        let _ = serde_json::to_writer_pretty(&mut stdout, value);
-        let _ = writeln!(stdout);
+        self.document(|writer| {
+            let _ = serde_json::to_writer_pretty(&mut *writer, value);
+            let _ = writeln!(writer);
+        });
     }
 
     pub fn progress(&self, message: &str) {

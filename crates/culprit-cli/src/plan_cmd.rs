@@ -93,7 +93,7 @@ pub async fn run(ws: &Workspace, command: PlanCommand, out: &Out) -> Result<u8> 
                 }
                 None => ws.export_plan_in(ws.plan_view(plan_a.plan())?, &name_a, format, &options)?,
             };
-            return crate::share_cmd::write_file(&file, path.as_ref(), no_redact);
+            return crate::share_cmd::write_file(&file, path.as_ref(), no_redact, out);
         }
     }
     Ok(0)

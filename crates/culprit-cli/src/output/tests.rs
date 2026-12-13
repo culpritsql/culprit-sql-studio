@@ -8,12 +8,7 @@ use culprit_model::{
 use culprit_workspace::presentation::mask::IdentityMasker;
 use culprit_workspace::reports::fixtures::ReportFixture;
 
-#[path = "../../../../tests/support/disclosure.rs"]
-mod disclosure_probe;
-#[path = "../../../../tests/support/disclosure_scan.rs"]
-mod disclosure_scan;
-#[path = "../../../../tests/support/disclosure_snapshot.rs"]
-mod disclosure_snapshot;
+use crate::test_support::{disclosure_probe, disclosure_scan, disclosure_snapshot};
 
 #[test]
 fn marked_scan_json_publishes_only_redacted_reports_from_every_engine() {
@@ -326,7 +321,7 @@ fn cli_error_documents_add_only_the_rule_to_a_located_error() {
     let plain = DeliveryProblem::Transport.error();
     let located = culprit_model::locate_error!(plain.clone(), "delivery.operation.deadline");
     for format in [Format::Json, Format::Text] {
-        let out = Out { format, color: false };
+        let out = Out::with_writer(format, false, std::io::sink());
         let render = |error| {
             let mut bytes = vec![];
             out.write_error(&mut bytes, error, false);
@@ -356,7 +351,7 @@ fn service_text_and_json_show_the_storage_code_without_private_detail() {
     .unwrap();
     let code = std::fs::create_dir(&path).unwrap_err().raw_os_error().unwrap();
     for (format, expected) in [(Format::Text, format!("OS error {code}")), (Format::Json, format!("\"os\": {code}"))] {
-        let out = Out { format, color: false };
+        let out = Out::with_writer(format, false, std::io::sink());
         let mut bytes = Vec::new();
         out.write_error(&mut bytes, &error, false);
         let output = String::from_utf8(bytes).unwrap();
@@ -381,7 +376,7 @@ fn native_detail_is_only_in_immediate_text_error_output() {
         (Format::Text, false, false),
         (Format::Text, true, true),
     ] {
-        let out = Out { format, color: false };
+        let out = Out::with_writer(format, false, std::io::sink());
         let mut bytes = vec![];
         out.write_error(&mut bytes, &error, immediate_operation);
         let output = String::from_utf8(bytes).unwrap();
@@ -2003,7 +1998,7 @@ fn cli_import_review_renders_not_imported_options_counts_and_skipped_notices_wit
     assert_eq!(scan.skipped.len(), 2);
     let rows: Vec<_> =
         scan.candidates.iter().map(|candidate| (candidate, roster.require(&candidate.engine).unwrap())).collect();
-    let out = Out { format: Format::Text, color: false };
+    let out = Out::with_writer(Format::Text, false, std::io::sink());
     let rendered = out.format_imported_text(&rows, &[], &scan.skipped, true);
     assert!(rendered.contains("Options not imported:"), "{rendered}");
     assert!(rendered.contains("connect_timeout"), "{rendered}");

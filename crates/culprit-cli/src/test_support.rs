@@ -1,4 +1,11 @@
 //! Structural assertions shared by the CLI and its agent-facing output tests.
+#[path = "../../../tests/support/disclosure.rs"]
+pub(crate) mod disclosure_probe;
+#[path = "../../../tests/support/disclosure_scan.rs"]
+pub(crate) mod disclosure_scan;
+#[path = "../../../tests/support/disclosure_snapshot.rs"]
+pub(crate) mod disclosure_snapshot;
+
 pub(crate) fn assert_no_json_keys(value: &serde_json::Value, forbidden: &[&str]) {
     match value {
         serde_json::Value::Object(fields) => {

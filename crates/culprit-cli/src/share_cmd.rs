@@ -1,6 +1,6 @@
 //! `culprit verify` (did the fix work?) and `culprit export` (share a finding or a whole scan as Markdown or HTML).
 
-use std::io::{IsTerminal, Write};
+use std::io::IsTerminal;
 use std::path::PathBuf;
 
 use clap::Args;
@@ -211,18 +211,18 @@ fn verify_json_redacts_report_and_finding_ids_unless_no_redact() {
 }
 
 /// A finding or the whole latest scan as Markdown (for a PR) or one self-contained HTML page.
-pub fn export(ws: &Workspace, args: ExportArgs) -> Result<u8> {
+pub fn export(ws: &Workspace, args: ExportArgs, out: &Out) -> Result<u8> {
     let options = ExportOptions { redact: !args.no_redact, notes: Vec::new() };
     let format = if args.html { ExportFormat::Html } else { ExportFormat::Markdown };
     let file = match &args.finding {
         Some(id) => ws.reports().export_finding(&args.connection, Default::default(), id, format, &options)?,
         None => ws.reports().export_report(&args.connection, format, &options)?,
     };
-    write_file(&file, args.out.as_ref(), args.no_redact)
+    write_file(&file, args.out.as_ref(), args.no_redact, out)
 }
 
 /// Write an export to `path`, or to standard output.
-pub fn write_file(file: &ExportFile, path: Option<&PathBuf>, private: bool) -> Result<u8> {
+pub fn write_file(file: &ExportFile, path: Option<&PathBuf>, private: bool, out: &Out) -> Result<u8> {
     match path {
         Some(path) => {
             culprit_admission::durable_fs::replace_user_file(path, file.contents.as_bytes(), private)
@@ -230,13 +230,12 @@ pub fn write_file(file: &ExportFile, path: Option<&PathBuf>, private: bool) -> R
                 .map_err(|e| crate::input::invalid_file(path, e))?;
             eprintln!("{}", t!("cli.wrote", path = path.display().to_string()));
         }
-        None => {
-            let mut stdout = std::io::stdout().lock();
-            let _ = stdout.write_all(file.contents.as_bytes());
+        None => out.document(|writer| {
+            let _ = writer.write_all(file.contents.as_bytes());
             if !file.contents.ends_with('\n') {
-                let _ = writeln!(stdout);
+                let _ = writeln!(writer);
             }
-        }
+        }),
     }
     Ok(0)
 }
