@@ -40,9 +40,9 @@ pub fn agent_jobs_disposition(valid: bool) -> FactShareDisposition {
 }
 
 pub fn cached_runtime_disposition(source: &mut SourceId, result: Result<()>) -> FactShareDisposition {
-    match result {
-        Ok(()) => {
-            *source = CACHED_RUNTIME_READ_SOURCE.into();
+    match result.and_then(|()| SourceId::parse(CACHED_RUNTIME_READ_SOURCE)) {
+        Ok(registered) => {
+            *source = registered;
             FactShareDisposition::Keep
         }
         Err(_) => FactShareDisposition::DropAndRecordUnavailable {
