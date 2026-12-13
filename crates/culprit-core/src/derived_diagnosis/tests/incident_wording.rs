@@ -25,6 +25,35 @@ fn recorded() -> DerivedIncident {
 }
 
 #[test]
+fn historical_references_must_match_their_link_even_when_the_payload_was_not_reopened() {
+    let mut row = recorded();
+    // A prior capture can be mentioned without being selected as a new analysis input.
+    let link = &mut row.entry.evidence[0];
+    link.capture = capture("historical");
+    assert!(row.is_valid());
+    row.entry.evidence[0].reference = Some(super::reference("historical"));
+    assert!(row.is_valid());
+    for stale in ["capture", "manifest", "scope", "row", "missing"] {
+        let mut changed = row.clone();
+        let link = &mut changed.entry.evidence[0];
+        let other = capture("original");
+        match stale {
+            "capture" => link.capture.capture = other.capture,
+            "manifest" => link.capture.manifest_sha256 = other.manifest_sha256,
+            "scope" => link.capture.source_scope_id = other.manifest_sha256,
+            "row" => link.reference.as_mut().unwrap().payload_sha256.clear(),
+            "missing" => {
+                link.reference = None;
+                link.capture.manifest_sha256.clear();
+            }
+            _ => unreachable!(),
+        }
+        assert!(!changed.is_valid(), "{stale}");
+        assert!(serde_json::from_value::<DerivedIncident>(serde_json::to_value(changed).unwrap()).is_err());
+    }
+}
+
+#[test]
 fn every_display_field_requires_its_own_recipe_on_read() {
     let row = recorded();
     let saved = serde_json::to_value(&row).unwrap();
