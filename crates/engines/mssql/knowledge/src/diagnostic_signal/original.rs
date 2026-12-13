@@ -98,8 +98,7 @@ impl<Request, Managed, Pool, CachedRuntime, Operational, Row, History, Session>
     crate::facts::MssqlFact<Request, Managed, Pool, CachedRuntime, Operational, Row, History, Session>
 {
     pub fn original_failure_condition(&self) -> Option<MssqlOriginalCondition> {
-        let Self::MssqlExtendedEvent(event) = self else { return None };
-        crate::native_failures::extended_events::is_incident_event(event)
+        crate::native_failures::extended_events::is_incident_event(self.failure_point()?)
             .then_some(MssqlOriginalCondition::ExtendedEvent)
     }
 

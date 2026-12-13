@@ -333,7 +333,10 @@ impl EngineFact {
 
         match engine {
             ref owner if *owner == culprit_portable_roster::engine_ids::MSSQL => {
-                let rows = native_failure_rows(observations, Self::mssql_failure_point)?;
+                let rows = native_failure_rows(observations, |fact| {
+                    let Self::Mssql(native) = fact else { return None };
+                    native.failure_point()
+                })?;
                 let snapshot = MssqlExtendedEventsSnapshot::from_observations(
                     source,
                     observed_from,

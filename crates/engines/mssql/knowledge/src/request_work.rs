@@ -8,7 +8,7 @@ pub mod original;
 pub mod progress;
 
 use culprit_check_kit::request_work::{RequestWorkDetails, RequestWorkGuidance, counter_metrics};
-use culprit_model::{Metric, format, key, t};
+use culprit_model::{Metric, format, key};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 

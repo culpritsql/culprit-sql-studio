@@ -2,10 +2,6 @@
 use culprit_model::error_detail::CollectionStop;
 use culprit_model::{EngineId, error::Result, identity::DatabaseIdentity};
 
-pub(crate) fn exact_counter(value: &str) -> bool {
-    culprit_model::Counter::parse(value).is_ok()
-}
-
 pub(crate) use culprit_model::ids::valid_evidence_key as valid_key;
 
 pub(crate) use culprit_model::time::valid_local_time;
