@@ -188,8 +188,8 @@ OUTER APPLY sys.dm_exec_query_plan_stats(qs.plan_handle) ps
 {current_types_relation}
 WHERE {database} AND q.object_id=COALESCE(st.objectid,0) AND q.query_id=@P1 AND (@P2=-1 OR p.plan_id=@P2)
 ORDER BY qs.last_execution_time DESC,qs.creation_time DESC,qs.statement_start_offset OPTION(MAXDOP 1)"#,
-        query_identity = crate::query_store::catalog_sql::query_identity_columns!("q.query_id", "q", "query_store_"),
-        plan_identity = crate::query_store::catalog_sql::plan_identity_columns!("p", "query_store_"),
+        query_identity = crate::query_store::catalog_sql::RETAINED_QUERY_IDENTITY_COLUMNS,
+        plan_identity = crate::query_store::catalog_sql::RETAINED_PLAN_IDENTITY_COLUMNS,
         relation = cached_statements::relation(),
         database = cached_statements::DATABASE_PREDICATE,
         current_types_relation = crate::relational_inputs::type_schema::relation("st"),

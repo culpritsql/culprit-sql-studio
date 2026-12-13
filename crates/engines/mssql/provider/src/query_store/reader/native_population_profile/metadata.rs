@@ -30,7 +30,7 @@ JOIN sys.query_store_plan p ON p.query_id=q.query_id
 JOIN sys.query_store_runtime_stats r ON r.plan_id=p.plan_id
 WHERE q.query_id=@P1
 ORDER BY r.runtime_stats_id,r.plan_id OPTION(MAXDOP 1)"#,
-        catalog_sql::query_identity_columns!("q.query_id")
+        catalog_sql::QUERY_IDENTITY_COLUMNS
     )
 }
 

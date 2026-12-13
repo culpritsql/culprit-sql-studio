@@ -1,8 +1,8 @@
 //! Native Query Store operations shared by interactive projections and telemetry capture.
-pub(crate) mod catalog_sql;
+pub(crate) use culprit_mssql_knowledge::query_store::reads::catalog_sql;
 pub(crate) mod decode;
 pub(crate) mod intervals;
-pub(crate) mod layout;
+pub(crate) use culprit_mssql_knowledge::query_store::reads::layout;
 pub(crate) mod mode;
 pub(crate) mod options;
 pub(crate) mod page_server;
@@ -12,11 +12,11 @@ pub(crate) mod runtime;
 mod runtime_fields;
 pub(crate) use reader::Reader;
 pub(crate) mod definitions;
-pub(crate) mod payload;
-pub(crate) mod period_sql;
+pub(crate) use culprit_mssql_knowledge::query_store::reads::payload;
+pub(crate) use culprit_mssql_knowledge::query_store::reads::period_sql;
 pub(crate) mod plan_transport;
-pub(crate) mod series_sql;
-pub(crate) mod variants_sql;
+pub(crate) use culprit_mssql_knowledge::query_store::reads::series_sql;
+pub(crate) use culprit_mssql_knowledge::query_store::reads::variants_sql;
 pub(crate) mod waits;
 pub(crate) mod window_sql;
 
@@ -28,5 +28,5 @@ mod native_tests;
 
 pub(crate) mod costs;
 
-pub(crate) mod families;
+pub(crate) use culprit_mssql_knowledge::query_store::reads::families;
 pub(crate) mod tuning;

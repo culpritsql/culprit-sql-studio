@@ -1,41 +1,15 @@
 //! Query Store sends large allowed plans as gzip. Restore the original text before accounting or retaining a row.
-use super::layout::NativeLayout;
 use crate::{
     read::{Parameter, boolean, invalid_data, optional_integer},
     value::{Rec, Val},
 };
 use culprit_model::Result;
+#[cfg(test)]
+use culprit_mssql_knowledge::query_store::reads::plan_transport::COMPRESS_FROM_BYTES;
+pub(crate) use culprit_mssql_knowledge::query_store::reads::plan_transport::{ENCODED_COLUMN, Transfer};
 use culprit_protocol::CollectionBudget;
 use flate2::bufread::GzDecoder;
 use std::io::Read;
-
-const COMPRESS_FROM_BYTES: usize = 32 * 1024;
-const ENCODED_COLUMN: &str = "culprit_plan_bytes";
-
-pub(crate) enum Transfer {
-    Text,
-    GzipLargePlans,
-}
-impl Transfer {
-    pub(super) fn for_layout(layout: Option<NativeLayout>) -> Self {
-        // Boxed SQL Server with Query Store is 2016+. Azure SQL Database and Managed Instance also support COMPRESS.
-        match layout.map(|layout| layout.edition) {
-            Some(2..=5 | 8) => Self::GzipLargePlans,
-            _ => Self::Text,
-        }
-    }
-    pub(super) fn projection(self) -> (String, &'static str) {
-        match self {
-            Self::Text => ("p.query_plan".into(), "payload"),
-            Self::GzipLargePlans => (
-                format!(
-                    "CASE WHEN DATALENGTH(p.query_plan)>={COMPRESS_FROM_BYTES} THEN COMPRESS(p.query_plan) ELSE CONVERT(varbinary(max),p.query_plan) END"
-                ),
-                ENCODED_COLUMN,
-            ),
-        }
-    }
-}
 
 pub(crate) struct Decoder {
     column: usize,

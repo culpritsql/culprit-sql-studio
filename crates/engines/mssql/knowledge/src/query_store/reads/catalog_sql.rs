@@ -1,18 +1,18 @@
 // Stable templates and bound parameters keep page values out of SQL text and the plan-cache key.
-pub(crate) const EDITION: &str = "SELECT /* culprit */ CAST(SERVERPROPERTY('EngineEdition') AS int) AS edition";
-pub(crate) fn options() -> String {
+pub const EDITION: &str = "SELECT /* culprit */ CAST(SERVERPROPERTY('EngineEdition') AS int) AS edition";
+pub fn options() -> String {
     options_with_context("", "")
 }
 
-pub(crate) fn options_with_context(context_columns: &str, execution_parameters: &str) -> String {
+pub fn options_with_context(context_columns: &str, execution_parameters: &str) -> String {
     super::options::query(context_columns, execution_parameters)
 }
-pub(crate) const REPLICAS: &str = "SELECT TOP (101) /* culprit */ replica_group_id,role_type,replica_name FROM sys.query_store_replicas ORDER BY replica_group_id,role_type,replica_name OPTION (MAXDOP 1)";
-pub(crate) const MAX_PLAN: &str =
+pub const REPLICAS: &str = "SELECT TOP (101) /* culprit */ replica_group_id,role_type,replica_name FROM sys.query_store_replicas ORDER BY replica_group_id,role_type,replica_name OPTION (MAXDOP 1)";
+pub const MAX_PLAN: &str =
     "SELECT TOP (1) /* culprit */ plan_id FROM sys.query_store_plan ORDER BY plan_id DESC OPTION (MAXDOP 1)";
 macro_rules! query_identity_columns {
     ($query_id:literal) => {
-        $crate::query_store::catalog_sql::query_identity_columns!($query_id, "q", "")
+        $crate::query_store::reads::catalog_sql::query_identity_columns!($query_id, "q", "")
     };
     ($query_id:literal, $query_alias:literal, $prefix:literal) => {
         concat!(
@@ -41,7 +41,7 @@ macro_rules! query_identity_columns {
         )
     };
 }
-pub(crate) use query_identity_columns;
+pub(super) use query_identity_columns;
 
 macro_rules! plan_identity_columns {
     ($plan_alias:literal, $prefix:literal) => {
@@ -63,7 +63,7 @@ macro_rules! plan_identity_columns {
         )
     };
 }
-pub(crate) use plan_identity_columns;
+pub(super) use plan_identity_columns;
 
 macro_rules! definition_columns {
     () => {
@@ -90,9 +90,9 @@ fn history_range(population: Option<super::replicas::Population>) -> &'static st
 fn history_population(layout: &super::layout::NativeLayout) -> super::replicas::Population {
     if layout.partitioned { super::replicas::Population::AllGroups } else { super::replicas::Population::Unpartitioned }
 }
-pub(crate) fn runtime(range: Option<super::replicas::Population>, layout: &super::layout::NativeLayout) -> String {
+pub fn runtime(range: Option<super::replicas::Population>, layout: &super::layout::NativeLayout) -> String {
     let population = history_population(layout).projection("r");
-    let metrics = super::runtime_fields::columns(layout);
+    let metrics = crate::query_store::runtime_fields::columns(layout);
     let relation = super::runtime::relation(false);
     let page_server = super::page_server::columns(layout.page_server_reads, "r");
     let definitions = definition_columns!();
@@ -112,7 +112,7 @@ WHERE r.runtime_stats_interval_id=@P2{range}
 ORDER BY r.plan_id,r.execution_type{group_order},r.runtime_stats_id OPTION(MAXDOP 1)"#
     )
 }
-pub(crate) fn waits(range: Option<super::replicas::Population>, layout: &super::layout::NativeLayout) -> String {
+pub fn waits(range: Option<super::replicas::Population>, layout: &super::layout::NativeLayout) -> String {
     let population = history_population(layout).projection("r");
     let relation = super::waits::RELATION;
     let definitions = definition_columns!();
@@ -133,7 +133,7 @@ ORDER BY r.plan_id,r.execution_type{group_order},r.wait_category,r.wait_stats_id
 }
 
 // Read lengths first. Payload queries return complete bounded values or NULL, never truncated definitions.
-pub(crate) const QUERY_LENGTHS: &str = r#"
+pub const QUERY_LENGTHS: &str = r#"
 DECLARE /* culprit */ @ids xml=CONVERT(xml,@P1);
 SELECT /* culprit */ ids.id, DATALENGTH(t.query_sql_text) AS source_bytes
 FROM @ids.nodes('/ids/id') n(x)
@@ -141,7 +141,7 @@ CROSS APPLY(SELECT x.value('@id[1]','bigint') AS id) ids
 LEFT JOIN sys.query_store_query q ON q.query_id = ids.id
 LEFT JOIN sys.query_store_query_text t ON t.query_text_id = q.query_text_id
 ORDER BY ids.id OPTION (MAXDOP 1)"#;
-pub(crate) const PLAN_LENGTHS: &str = r#"
+pub const PLAN_LENGTHS: &str = r#"
 DECLARE /* culprit */ @ids xml=CONVERT(xml,@P1);
 SELECT /* culprit */ ids.id, DATALENGTH(p.query_plan) AS source_bytes
 FROM @ids.nodes('/ids/id') n(x)
@@ -171,7 +171,7 @@ LEFT JOIN sys.query_store_query_text t ON t.query_text_id = q.query_text_id
 LEFT JOIN sys.query_context_settings c ON c.context_settings_id = q.context_settings_id"#;
 const DEFINITION_ORDER: &str = "\nORDER BY ids.id OPTION (MAXDOP 1)";
 
-pub(crate) fn query_definitions(with_families: bool) -> String {
+pub fn query_definitions(with_families: bool) -> String {
     let (columns, joins) =
         if with_families { (super::variants_sql::COLUMNS, super::variants_sql::JOINS) } else { ("", "") };
     format!(
@@ -179,7 +179,7 @@ pub(crate) fn query_definitions(with_families: bool) -> String {
     )
 }
 
-pub(crate) fn plan_definitions(transfer: super::plan_transport::Transfer) -> String {
+pub fn plan_definitions(transfer: super::plan_transport::Transfer) -> String {
     let (value, column) = transfer.projection();
     let identity = definition_columns!();
     format!(
@@ -201,7 +201,7 @@ ORDER BY ids.id OPTION (MAXDOP 1)"#
 
 /// Query Store's queries behind the database's missing-index requests: the optimizer's request groups name the
 /// query_hash of each query that asked (SQL Server 2019+, Azure SQL). DMVs and Query Store's catalog only.
-pub(crate) const MISSING_INDEX_ASKERS_SQL: &str = r#"
+pub const MISSING_INDEX_ASKERS_SQL: &str = r#"
 SELECT DISTINCT TOP (200) qsq.query_id
 FROM sys.dm_db_missing_index_group_stats_query m
 JOIN sys.dm_db_missing_index_groups g ON g.index_group_handle = m.group_handle
@@ -209,3 +209,10 @@ JOIN sys.dm_db_missing_index_details d ON d.index_handle = g.index_handle
 JOIN sys.query_store_query qsq ON qsq.query_hash = m.query_hash
 WHERE d.database_id = DB_ID()
 "#;
+
+/// Reusable typed projections for native diagnostics and selected execution identity.
+pub const QUERY_IDENTITY_COLUMNS: &str = query_identity_columns!("q.query_id");
+pub const QUERY_AND_PLAN_IDENTITY_COLUMNS: &str =
+    concat!(query_identity_columns!("q.query_id"), ",", plan_identity_columns!("p", ""));
+pub const RETAINED_QUERY_IDENTITY_COLUMNS: &str = query_identity_columns!("q.query_id", "q", "query_store_");
+pub const RETAINED_PLAN_IDENTITY_COLUMNS: &str = plan_identity_columns!("p", "query_store_");

@@ -1,5 +1,4 @@
 pub(crate) use super::fixture::{row, selection, target_row};
-use super::*;
 use crate::{resources::test_support::replace, value::Val};
 use culprit_model::time::canonical_time;
 use culprit_mssql_knowledge::columnstore_rowgroups::{ColumnstoreRowgroup, ColumnstoreTargetProbe, ROWGROUPS, TARGET};
