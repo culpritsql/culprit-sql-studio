@@ -5,7 +5,7 @@ mod file_identity;
 mod file_io;
 pub use connection_outcomes::{
     ConnectionOutcomeAvailability, ConnectionOutcomeMetricKind, ConnectionOutcomeMetricSpec,
-    ConnectionOutcomeObservation, ConnectionOutcomeProfile, native_connection_rate,
+    ConnectionOutcomeObservation, ConnectionOutcomeProfile, ConnectionOutcomeProperties, native_connection_rate,
 };
 pub use file_identity::StorageIdentities;
 pub use file_io::FileIoCounters;

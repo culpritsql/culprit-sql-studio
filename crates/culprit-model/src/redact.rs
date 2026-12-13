@@ -407,7 +407,7 @@ pub fn redact_resource_counters(
 /// A ratio refers to inputs by their original keys, including rejected native values.
 /// Resolve each input once so a declared key stays public and every other reference
 /// follows the exact same projection as its input. Callers validate both sets.
-fn project_counter_labels(
+pub fn project_counter_labels(
     sample: &mut NativeCounterSet,
     object_kind: SensitiveKind,
     declared: impl Fn(&str, &str) -> bool,
