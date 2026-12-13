@@ -1,7 +1,7 @@
 //! Owned-fixture instrumentation around the real reader. Observer and preparation work are separate from source work.
 use super::*;
 use crate::{activity::IdentityDetail, local_source};
-use culprit_model::NativeActivityIdentity;
+use culprit_model::{Error, NativeActivityIdentity};
 use culprit_model::{ObservationBounds, plan::digest, valid_digest};
 use culprit_mssql_knowledge::resources::session_read::MssqlSessionReadPoint;
 use culprit_mssql_knowledge::resources::session_read::observation::{
