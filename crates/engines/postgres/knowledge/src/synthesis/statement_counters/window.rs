@@ -10,7 +10,10 @@ use culprit_model::{
     time::canonical_time,
     workload::{QueryStat, StatementOrigin, StatementWorkBaseline},
 };
-use culprit_protocol::{DiagnosticEvidenceRef, NativeReadContext, StatementCounterSample, StatementQueryMetrics};
+use culprit_protocol::{
+    DiagnosticEvidenceRef, NativeReadContext, StatementCounterRow, StatementCounterSample, StatementQueryMetrics,
+    query_definitions::QueryDefinition,
+};
 use std::collections::BTreeMap;
 
 pub(super) const SOURCE: &str = "pg_stat_statements";
@@ -34,7 +37,20 @@ pub struct Definitions<'a> {
 }
 
 impl<'a> Definitions<'a> {
-    pub fn record(&mut self, definition: Definition<'a>) -> Result<()> {
+    pub fn from_entries(entries: impl IntoIterator<Item = &'a QueryDefinition>) -> Result<Self> {
+        let mut definitions = Self::default();
+        for (position, entry) in entries.into_iter().enumerate() {
+            definitions.record(Definition {
+                position,
+                identity: &entry.identity,
+                origin: entry.origin,
+                sql: &entry.sql,
+            })?;
+        }
+        Ok(definitions)
+    }
+
+    pub(super) fn record(&mut self, definition: Definition<'a>) -> Result<()> {
         let std::collections::btree_map::Entry::Vacant(slot) = self.entries.entry(entry_key(definition.identity))
         else {
             return Err(locate_error!(DeliveryProblem::Integrity.error()));
@@ -44,17 +60,11 @@ impl<'a> Definitions<'a> {
     }
 }
 
-pub struct CounterRow<'a> {
-    pub position: usize,
-    pub record_id: Option<String>,
-    pub sample: &'a StatementCounterSample,
-}
-
 #[derive(Clone, Copy)]
 pub struct CounterPoint<'a> {
     owner: Option<StatementOwner<'a>>,
     pub(super) context: &'a NativeReadContext,
-    pub(super) rows: &'a [CounterRow<'a>],
+    pub(super) rows: &'a [StatementCounterRow<'a>],
 }
 
 pub struct DeltaWindow {
@@ -89,7 +99,7 @@ impl StatementWindows {
 
 impl<'a> CounterPoint<'a> {
     /// The caller validates the source receipt and complete coverage before offering its rows.
-    pub fn guarded(context: &'a NativeReadContext, rows: &'a [CounterRow<'a>]) -> Option<Self> {
+    pub fn guarded(context: &'a NativeReadContext, rows: &'a [StatementCounterRow<'a>]) -> Option<Self> {
         let bounds = ObservationBounds::new(&context.observed_from, &context.observed_until)?;
         if context.target.engine() != crate::ID
             || context.target.database().is_none()
