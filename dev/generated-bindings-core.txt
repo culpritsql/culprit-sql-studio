@@ -4,8 +4,8 @@ Actionability.ts ActivityBlockingFocusResult.ts
 ActivityCensusRead.ts ActivityCompilationAdmissionFocusResult.ts
 ActivityEvent.ts ActivityHistory.ts
 ActivityPeriod.ts
-ActivityReferenceCoverage.ts ActivityRequestFocus.ts ActivityRequestMemoryFocusResult.ts
-ActivityWaitFocus.ts ActivityWaitFocusResult.ts
+ActivityReferenceCoverage.ts ActivityRequestMemoryFocusResult.ts
+ActivityWaitFocusResult.ts
 AdviceDisposition.ts AdviceFacts.ts
 ApplicationAdvice.ts AutomaticTuningOption.ts
 BlockNode.ts Blocking.ts BlockingChain.ts

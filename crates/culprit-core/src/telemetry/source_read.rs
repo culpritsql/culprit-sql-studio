@@ -1,7 +1,7 @@
 //! Finite source questions keep logical data identity separate from the qualified execution/cost owner.
 use super::{
-    ActivityRequestFocus, CollectionDescription, Deserialize, Error, ExportedRecord, Result, Serialize, TS,
-    TelemetryRecord,
+    ActivityRequestFocus, CollectionDescription, Deserialize, Error, ExportedRecord, RequestFocusPolicy, Result,
+    Serialize, TS, TelemetryRecord,
 };
 use culprit_model::{error_detail::CollectionStop, identity::SharedResourceKind, plan::digest, time::canonical_time};
 use culprit_mssql::operations::compiler_receipts::CompilationAdmissionReport;
