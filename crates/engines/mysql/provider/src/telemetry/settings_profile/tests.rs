@@ -180,11 +180,6 @@ async fn reader(
             },
             connector,
             read: PagedRead::new(MysqlSnapshotKind::Settings, budget),
-            pending: VecDeque::new(),
-            current: None,
-            unavailable: BTreeMap::new(),
-            not_applicable: BTreeSet::new(),
-            generation: None,
         },
         active,
     )
@@ -486,4 +481,21 @@ async fn the_same_settings_read_cannot_queue_a_second_show_or_finalize_before_na
     assert!(reader.begin().await.is_err());
     assert_eq!(reader.query_count(), 18);
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
+}
+
+#[tokio::test]
+async fn losing_the_original_generation_during_the_final_settings_read_stops_before_another_query() {
+    let budget = budget();
+    let (mut reader, _) = reader(&budget, true, true, true).await;
+    reader.describe().await.unwrap();
+    drain(&mut reader).await.unwrap();
+    let first_final_query = reader.io.native.queries.len() + 1;
+    reader.io.native.change_generation_after = Some(first_final_query);
+    let error = reader.recheck().await.err().expect("the final clock belongs to another connection");
+    assert_eq!(CollectionStop::from_error(&error), CollectionStop::SourceChanged);
+    assert_eq!(reader.io.native.queries.len(), first_final_query);
+    assert!(reader.recheck().await.is_err());
+    assert_eq!(reader.io.native.queries.len(), first_final_query);
+    assert_eq!(reader.close().await, SourceShutdown::Quiescent);
+    assert_eq!(reader.io.native.closed, 1);
 }
