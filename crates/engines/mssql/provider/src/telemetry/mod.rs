@@ -5,8 +5,8 @@ pub mod budgets;
 mod cache_entry_memory;
 pub use cache_entry_memory::CacheEntryCapture;
 pub(crate) use cache_entry_memory::open as open_cache_entry;
+#[cfg(test)]
 mod cached_definitions;
-mod cached_runtime;
 mod change_capture;
 pub use change_capture::ChangeCapture;
 pub(crate) use change_capture::open as open_change_capture;
@@ -56,7 +56,6 @@ pub(crate) use current_request_work::open as open_current_work;
 mod full_text_populations;
 pub use full_text_populations::FullTextPopulationCapture;
 pub(crate) use full_text_populations::open as open_full_text;
-mod grants;
 mod hyperscale_log_components;
 mod page_holders;
 pub use page_holders::PageHolderCapture;
@@ -86,9 +85,8 @@ pub use replication::{ReplicationQualificationHost, run_replication_qualificatio
 mod request_memory;
 pub use request_memory::GrantCapture;
 pub(crate) use request_memory::open as open_request_memory;
-mod retained_definitions;
 mod streamed;
-pub use retained_definitions::require_retained_cache_budget;
+pub use culprit_mssql_knowledge::plan_cache::reads::capture::retained_definitions::require_retained_cache_budget;
 pub use streamed::LogicalCapture;
 pub use streamed::cache::CacheCapture;
 pub(crate) use streamed::cache::open as open_cache;

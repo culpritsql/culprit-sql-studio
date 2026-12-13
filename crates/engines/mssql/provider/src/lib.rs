@@ -17,9 +17,11 @@ mod backup_history {
 }
 mod cache_entry_memory;
 mod cache_summary;
+#[cfg(any(test, feature = "native-test-support"))]
 mod cached_definitions;
 #[cfg(test)]
 mod cached_payload;
+#[cfg(any(test, feature = "native-test-support"))]
 mod cached_runtime;
 mod cached_statements;
 pub(crate) use culprit_mssql_knowledge::catalog::reads::{constraints, visibility as catalog_visibility};
@@ -101,6 +103,7 @@ mod replication;
 mod request_memory;
 mod resource_counters;
 mod resources;
+#[cfg(any(test, feature = "native-test-support"))]
 mod retained_definitions;
 pub mod safety;
 mod schedulers;
