@@ -5378,6 +5378,10 @@ class SemanticBoundaryTests(unittest.TestCase):
         recipes = "crates/engines/mysql/knowledge/src/reads/capture/recipes.rs"
         self.assert_installed_dataset("mysql", "NativeFailures", (
             (recipes, "Acquisition::NativeFailures", "Acquisition::Unused"),
+            (recipes, "Self::NativeFailures => ReadKind::NativeFailures", "Self::NativeFailures => ReadKind::ThreadPool"),
+            ("crates/culprit-core/src/read_adapter/mysql.rs",
+             "(SnapshotDataset::NativeFailures, InstanceRead::NativeFailures)",
+             "(SnapshotDataset::NativeFailures, InstanceRead::ThreadPool)"),
             (recipes, "REGISTRATIONS.iter().map(Registration::declaration)", "UNUSED.iter().map(Registration::declaration)"),
             (driver, "recipes::read_declarations()", "recipes::other()"),
             ("crates/engines/mysql/provider/src/telemetry/instance.rs",
