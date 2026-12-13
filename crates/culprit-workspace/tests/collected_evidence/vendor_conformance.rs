@@ -378,7 +378,8 @@ fn field_context_contracts() -> Vec<Value> {
         json!({"path":"crates/culprit-core/src/telemetry/performance_counters/mssql/database.rs","sha256":digest(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"),"/../culprit-core/src/telemetry/performance_counters/mssql/database.rs")))}),
         json!({"path":"crates/culprit-core/src/analysis/views/mssql/performance_counters.rs","sha256":digest(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"),"/../culprit-core/src/analysis/views/mssql/performance_counters.rs")))}),
         json!({"path":"crates/culprit-core/src/telemetry/publication/mssql/database_counter_contexts.rs","sha256":digest(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"),"/../culprit-core/src/telemetry/publication/mssql/database_counter_contexts.rs")))}),
-        json!({"path":"crates/culprit-core/src/telemetry/publication/context/mssql.rs","sha256":digest(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"),"/../culprit-core/src/telemetry/publication/context/mssql.rs")))}),
+        json!({"path":"crates/engines/mssql/knowledge/src/facts.rs","sha256":digest(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"),"/../engines/mssql/knowledge/src/facts.rs")))}),
+        json!({"path":"crates/engines/mssql/knowledge/src/publication.rs","sha256":digest(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"),"/../engines/mssql/knowledge/src/publication.rs")))}),
     ].into_iter().collect()
 }
 

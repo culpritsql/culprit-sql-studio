@@ -367,6 +367,7 @@ fn export_protocol_declarations() {
     activity::ActivityRequestFocus::<()>::export(&config).unwrap();
     activity::ActivityWaitFocus::<()>::export(&config).unwrap();
     activity::ActivityBlockingFocusResult::<()>::export(&config).unwrap();
+    request_work::FocusedRequestResult::<()>::export(&config).unwrap();
     activity::ActivityWait::<()>::export(&config).unwrap();
     activity::ActivityCounters::export(&config).unwrap();
     activity::RequestResourceCounters::export(&config).unwrap();

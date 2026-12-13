@@ -70,7 +70,6 @@ FileFeedPosition.ts FileFeedRange.ts
 Finding.ts FindingBloat.ts FindingCause.ts FindingFacts.ts FindingLargeRows.ts
 FindingLockWait.ts FindingLogWrite.ts FindingPlanChange.ts FindingPlanRecommendation.ts FindingRole.ts
 FindingRuntimeVariation.ts FixActionKind.ts FocusedRecipeKind.ts
-FocusedRequestResult.ts
 ForcedPlan.ts ForeignKeyIndex.ts
 HistoricalSourceOverhead.ts
 HyperscaleLogComponentRead.ts Impact.ts

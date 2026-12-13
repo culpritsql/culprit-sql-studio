@@ -213,7 +213,7 @@ fn activity(captured: ActivitySamples) -> FrozenObservation {
 }
 
 fn focused(frame: ActivityFrame, focus: &ActivityRequestFocus) -> Result<FrozenObservation> {
-    if !focused_request_original_scope_matches(focus, frame.context()) {
+    if !focus.matches_original_scope(frame.context()) {
         return Err(CollectionStop::SourceChanged.error());
     }
     let FocusedSample { context, binding, sample } = frame.focused(&focus.original.key, &focus.statement_identity)?;

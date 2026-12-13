@@ -336,26 +336,6 @@ pub fn scans_sentence(snapshot: &Snapshot, q: &QueryStat, of: &str) -> Option<St
     culprit_check_kit::workload_finding::scans_sentence(snapshot.workload.as_ref(), q, of)
 }
 
-pub(crate) fn top_findings_cost<'a>(
-    snapshot: &'a Snapshot,
-    findings: impl IntoIterator<Item = &'a Finding>,
-) -> Option<String> {
-    culprit_check_kit::workload_finding::top_findings_cost(
-        snapshot.workload.as_ref(),
-        findings.into_iter().map(|f| &f.base),
-    )
-}
-
-pub fn top_findings_share<'a>(
-    snapshot: &'a Snapshot,
-    findings: impl IntoIterator<Item = &'a crate::Finding>,
-) -> Option<f64> {
-    culprit_check_kit::workload_finding::top_findings_share(
-        snapshot.workload.as_ref(),
-        findings.into_iter().map(|f| &f.base),
-    )
-}
-
 pub fn counter_days_for_rate(snapshot: &Snapshot) -> Option<f64> {
     culprit_check_kit::settings::counter_days_for_rate(snapshot.pressure.as_ref().and_then(|p| p.uptime_hours))
 }
