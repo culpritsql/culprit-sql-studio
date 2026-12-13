@@ -1,9 +1,10 @@
-use super::*;
 use crate::read::SqlServerSession;
 use crate::{
     resources::test_support::{FakeRead, replace},
     value::{Rec, Val},
 };
+use culprit_model::ErrorCode;
+use culprit_mssql_knowledge::deadlock_history::reads::system_health::{ConfiguredTarget, configured_pattern};
 
 pub(crate) fn configuration() -> Rec {
     Rec::of(&[
