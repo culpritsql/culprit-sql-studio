@@ -179,7 +179,7 @@ fn preparation() -> Vec<Arc<dyn Prepare>> {
             project: crate::analysis::plan_catalog::mark_snapshot_in,
         }),
         Arc::new(PlanCatalogStep {
-            name: "MySQL's possible keys named with their columns",
+            name: "possible indexes matched to their columns",
             project: crate::analysis::plan_catalog::mark_snapshot_keys_in,
         }),
         step("plan operators marked with their index's kind", |snapshot, _| {
@@ -188,7 +188,7 @@ fn preparation() -> Vec<Arc<dyn Prepare>> {
         step("health counters graded only on the evidence", |snapshot, context| {
             crate::analysis::pressure::grade_on_evidence_in(snapshot, context.engine)
         }),
-        step("lock clocks that included the whole run", lock_time_that_counts_the_run),
+        step("lock time marked unknown when it covers the entire execution", lock_time_that_counts_the_run),
         step("a scan's filter judged by what its runs measured", |snapshot, context| {
             crate::analysis::indexes::mark_measured_kept(snapshot, context.engine)
         }),
