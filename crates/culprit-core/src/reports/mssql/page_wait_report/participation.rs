@@ -8,14 +8,22 @@ use culprit_model::{
     error_detail::{CollectionStop, DeliveryProblem},
     time::ObservationBounds,
 };
-use culprit_mssql::page_wait_blocking::{self, ContextIssue, ReportedOwner};
-use culprit_protocol::{ActivityBlockingStatus, ActivityWaitOwner, DiagnosticEvidenceRef, TelemetryStream};
-use {
-    culprit_mssql::request_work::page_waits::report::{
-        PageWaitActivityReference, PageWaitBlockingBasis, PageWaitBlockingContext, PageWaitBlockingParticipation,
-    },
-    culprit_mssql_portable::reports::page_waits::PageWaitBlockingIssue,
-};
+use culprit_mssql::page_wait_blocking::OriginalFrame;
+use culprit_mssql::request_work::page_waits::report::PageWaitBlockingParticipation;
+use culprit_protocol::{DiagnosticEvidenceRef, TelemetryStream};
+
+impl ActivityFrameEvidence<'_> {
+    pub(crate) fn page_activity(&self) -> OriginalFrame<'_, ActivityObservation> {
+        OriginalFrame {
+            source: &self.source().source,
+            native: self.native(),
+            context: self.context(),
+            index: self.index(),
+            references: self.references(),
+            read_complete: self.read_complete(),
+        }
+    }
+}
 
 impl CollectionDescription {
     pub fn page_wait_blocking_contexts(
@@ -40,52 +48,7 @@ pub fn page_wait_blocking_participation(
     frame: &ActivityFrameEvidence<'_>,
 ) -> Result<PageWaitBlockingParticipation> {
     validate_source_binding(source, page, original, frame)?;
-    let Some(parent) = frame.row(&original.original.key) else {
-        if frame.read_complete() {
-            return Err(CollectionStop::InvalidPage.error());
-        }
-        let mut unavailable = PageWaitBlockingParticipation::unavailable();
-        unavailable.issues.push(PageWaitBlockingIssue::ReadIncomplete);
-        return Ok(unavailable);
-    };
-    let native = frame.native();
-    let mut participation = PageWaitBlockingParticipation {
-        basis: Some(PageWaitBlockingBasis {
-            source: frame.source().source.clone(),
-            context: frame.context(),
-            native_epoch: native.epoch.clone(),
-            observed_at: native.at.clone(),
-            source_state: native.coverage.state,
-            read_complete: frame.read_complete(),
-            waiter: reference(parent),
-        }),
-        reported_owners: vec![],
-        contexts: vec![],
-        context_count: 0,
-        issues: vec![],
-    };
-    if !frame.read_complete() {
-        participation.issues.push(PageWaitBlockingIssue::ReadIncomplete);
-    }
-    if !native.coverage.complete_scope {
-        participation.issues.push(PageWaitBlockingIssue::NativePopulationPartial);
-    }
-    if page.task_wait.is_some() {
-        participation.issues.push(PageWaitBlockingIssue::ParallelTaskUnresolved);
-        return Ok(participation);
-    }
-    participation.reported_owners =
-        parent.observation.wait.as_ref().map(|wait| wait.owners.clone()).unwrap_or_default();
-    if !frame.context().has_qualified_local_owner() || native.epoch.is_none() {
-        participation.issues.push(PageWaitBlockingIssue::NativeScopeUnqualified);
-        return Ok(participation);
-    }
-    if parent.observation.blocking_status != ActivityBlockingStatus::Known {
-        participation.issues.push(PageWaitBlockingIssue::WaitOwnerUnavailable);
-        return Ok(participation);
-    }
-    add_contexts(&mut participation, parent.observation, frame);
-    Ok(participation)
+    frame.page_activity().participation(&original.original.key, page.task_wait.is_some())
 }
 
 fn validate_source_binding(
@@ -121,50 +84,6 @@ fn validate_source_binding(
         return Err(CollectionStop::InvalidPage.error());
     }
     Ok(())
-}
-
-fn add_contexts(
-    participation: &mut PageWaitBlockingParticipation,
-    waiter: &ActivityObservation,
-    frame: &ActivityFrameEvidence<'_>,
-) {
-    let owners = participation.reported_owners.iter().map(|owner| match owner {
-        ActivityWaitOwner::Session { generation: None, .. } => ReportedOwner::MissingGeneration,
-        owner => owner.session().map_or(ReportedOwner::Unavailable, ReportedOwner::Session),
-    });
-    let selected = page_wait_blocking::select_contexts(
-        &waiter.key.session,
-        owners,
-        |session| frame.session_rows(session).collect(),
-        |row| row.observation.key.request.is_some(),
-    );
-    participation.context_count = selected.count;
-    participation.contexts = selected
-        .rows
-        .into_iter()
-        .map(|row| PageWaitBlockingContext {
-            reference: reference(row),
-            scope: row.observation.scope,
-            state: row.observation.state.clone(),
-            command: row.observation.command.clone(),
-        })
-        .collect();
-    participation.issues.extend(selected.issues.into_iter().map(|issue| match issue {
-        ContextIssue::WaitOwnerUnavailable => PageWaitBlockingIssue::WaitOwnerUnavailable,
-        ContextIssue::OwnerGenerationUnavailable => PageWaitBlockingIssue::OwnerGenerationUnavailable,
-        ContextIssue::OwnerContextUnavailable => PageWaitBlockingIssue::OwnerContextUnavailable,
-        ContextIssue::SelfReference => PageWaitBlockingIssue::SelfReference,
-        ContextIssue::MultipleOwnerContexts => PageWaitBlockingIssue::MultipleOwnerContexts,
-        ContextIssue::ContextsLimited => PageWaitBlockingIssue::ContextsLimited,
-    }));
-}
-
-fn reference(row: ActivityFrameRow<'_>) -> PageWaitActivityReference {
-    PageWaitActivityReference {
-        activity: row.observation.key.clone(),
-        statement: row.observation.statement_identity.clone(),
-        evidence: row.reference.cloned(),
-    }
 }
 
 #[cfg(test)]

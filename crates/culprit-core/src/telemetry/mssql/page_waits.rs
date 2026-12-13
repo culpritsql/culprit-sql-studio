@@ -50,14 +50,7 @@ impl PageActivityFrame<ActivityObservation> for ActivityFrameEvidence<'_> {
     }
 
     fn established_request(&self, key: &ActivityKey) -> Option<(&ActivityObservation, &DiagnosticEvidenceRef)> {
-        if !self.read_complete()
-            || !self.context().has_qualified_local_owner()
-            || !self.has_session_generation_authority(&key.session)
-        {
-            return None;
-        }
-        let row = self.row(key)?;
-        Some((row.observation, row.reference?))
+        self.page_activity().established_request(key)
     }
 }
 
