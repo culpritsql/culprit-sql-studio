@@ -8,6 +8,7 @@ import type { MssqlPageWriteAccess } from "./MssqlPageWriteAccess";
 import type { NativeIdentity } from "./NativeIdentity";
 import type { PageWaitRequestState } from "./PageWaitRequestState";
 import type { PageWriterRelation } from "./PageWriterRelation";
+import type { ReportText } from "./ReportText";
 
 export type PageWaitWriterExplanation = { parent: DiagnosticEvidenceRef, request: ActivityKey, statement: NativeIdentity, 
 /**
@@ -18,4 +19,4 @@ sql: DefinitionPayload | null, client: ActivityClient | null, request_state: Pag
  * Current guarded SQL can identify maintenance syntax. This does not identify who acquired a latch or
  * establish that this statement allocated earlier temporary objects or caused another request's wait.
  */
-maintenance: MaintenanceClassification, title: string, explanation: string, investigation: string, verify: string, };
+maintenance: MaintenanceClassification, title: ReportText, explanation: ReportText, investigation: ReportText, verify: ReportText, };

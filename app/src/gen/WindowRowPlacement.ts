@@ -8,6 +8,6 @@ export type WindowRowPlacement = { time: WindowRowTime,
  */
 overlaps_window: boolean | null, read_complete: boolean, 
 /**
- * Rendered by the same Core qualification owner; never an evidence or admission discriminator.
+ * Rendered from this placement. The text never establishes evidence or admission.
  */
 qualification: string, };

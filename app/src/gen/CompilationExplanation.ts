@@ -2,9 +2,10 @@
 import type { Metric } from "./Metric";
 import type { NativeQueryIdentity } from "./NativeQueryIdentity";
 import type { QueryStoreStatementExplanation } from "./QueryStoreStatementExplanation";
+import type { ReportText } from "./ReportText";
 
-export type CompilationExplanation = { observation_key: string, identity: NativeQueryIdentity, title: string, explanation: string, metrics: Array<Metric>, investigation: string, verify: string, 
+export type CompilationExplanation<EvidenceRef> = { observation_key: string, identity: NativeQueryIdentity, title: string, explanation: ReportText, metrics: Array<Metric>, investigation: ReportText, verify: ReportText, 
 /**
  * Derived statement authority, separate from the immutable native compiler counters and their origin.
  */
-statement?: QueryStoreStatementExplanation, };
+statement?: QueryStoreStatementExplanation<EvidenceRef>, };

@@ -4,8 +4,9 @@ import type { ObservedWaitResource } from "./ObservedWaitResource";
 import type { PageWaitBlockingParticipation } from "./PageWaitBlockingParticipation";
 import type { PageWaitRecordedRequest } from "./PageWaitRecordedRequest";
 import type { PageWaitTaskReference } from "./PageWaitTaskReference";
+import type { ReportText } from "./ReportText";
 
-export type PageWaitExplanation = { observation_key: string, 
+export type PageWaitExplanation<EvidenceRef, NativeContext, WaitOwner> = { observation_key: string, 
 /**
  * Small exact references also locate the bare native row in a scan without implementing proof hashing in UI.
  */
@@ -18,9 +19,9 @@ task?: PageWaitTaskReference, resource: ObservedWaitResource,
 /**
  * Recorded earlier request SQL; it grants no current statement, task continuity or latch ownership.
  */
-recorded_request: PageWaitRecordedRequest | null, 
+recorded_request: PageWaitRecordedRequest<EvidenceRef> | null, 
 /**
  * Historical engine-reported blocking-session context from the authenticated original Activity frame.
  * This never identifies the request that acquired a latch, a present owner or a page-writing cause.
  */
-blocking: PageWaitBlockingParticipation, title: string, explanation: string, investigation: string, verify: string, };
+blocking: PageWaitBlockingParticipation<EvidenceRef, NativeContext, WaitOwner>, title: string, explanation: ReportText, investigation: ReportText, verify: ReportText, };

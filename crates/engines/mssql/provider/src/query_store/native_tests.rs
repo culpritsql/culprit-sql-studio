@@ -14,6 +14,7 @@ use culprit_model::{
     snapshot_options::SnapshotOptions,
     workload::StatementOrigin,
 };
+use culprit_mssql_knowledge::query_store::reads::families;
 use culprit_mssql_knowledge::{
     operations::{queues::QueueKind, storage::OperationalRows},
     query_store::fragment::QueryStoreFragment,

@@ -3,8 +3,8 @@ import type { Metric } from "./Metric";
 import type { SourceOutcome } from "./SourceOutcome";
 import type { TableMemoryOrigin } from "./TableMemoryOrigin";
 
-export type TableMemoryReport = { 
+export type TableMemoryReport<NativeContext> = { 
 /**
  * One indivisible original scope/target/clock; sharing withdraws it rather than manufacturing a masked owner.
  */
-original: TableMemoryOrigin | null, source: SourceOutcome, read_complete: boolean, native_rows: number | null, observed_rows: number, title: string, summary: string, metrics: Array<Metric>, limitations: Array<string>, };
+original: TableMemoryOrigin<NativeContext> | null, source: SourceOutcome, read_complete: boolean, native_rows: number | null, observed_rows: number, title: string, summary: string, metrics: Array<Metric>, limitations: Array<string>, };

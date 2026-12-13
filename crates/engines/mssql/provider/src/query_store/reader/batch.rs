@@ -8,7 +8,7 @@ mod datasets;
 const MAX_BATCH_ROWS: usize = 100_000;
 
 pub(super) struct Batch {
-    budget: culprit_read::ReadBudget,
+    budget: culprit_protocol::ReadBudget,
     definitions: BTreeMap<String, Definition>,
     askers: Option<Result<Vec<Rec>>>,
     waits: Option<Result<Vec<datasets::PlanWait>>>,
@@ -23,7 +23,7 @@ pub(super) struct Batch {
 impl Batch {
     fn new(top_queries: usize) -> Self {
         Self {
-            budget: culprit_read::ReadBudget::new(MAX_BATCH_ROWS, CollectionBudget::default().total_bytes as usize),
+            budget: culprit_protocol::ReadBudget::new(MAX_BATCH_ROWS, CollectionBudget::default().total_bytes as usize),
             definitions: BTreeMap::new(),
             askers: None,
             waits: None,
@@ -39,7 +39,7 @@ impl Batch {
     pub(super) fn charge(&mut self, rows: &[Rec]) -> Result<()> {
         for row in rows {
             self.budget.row_started()?;
-            self.budget.charge_values(crate::read::value_bytes(row))?;
+            self.budget.charge_values(row.value_bytes())?;
         }
         Ok(())
     }

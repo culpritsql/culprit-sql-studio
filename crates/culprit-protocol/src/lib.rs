@@ -117,7 +117,7 @@ pub use archive_metrics::{
 };
 pub use archive_outbox::{ArchiveCandidate, ArchiveOutbox, ArchivePage};
 pub use archive_selector::{IncidentDatabaseSelector, IncidentTarget};
-pub use budget::CollectionBudget;
+pub use budget::{CollectionBudget, ReadBudget};
 pub use capture::{
     CapturedRead, CapturedReadFields, CollectionDescription, CollectionDescriptionFields, CollectionReadFields,
     EngineTypes, MAX_CURSOR_BYTES, ObservationFrame, Sample, SourceCompletionFields,

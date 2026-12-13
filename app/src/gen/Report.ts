@@ -9,7 +9,6 @@ import type { Snapshot } from "./Snapshot";
 import type { Summary } from "./Summary";
 
 /**
- * One line under an index in the schema view ([`Summary::index_notes`]).
  * A snapshot together with everything derived from it. This is what a scan produces and what gets stored.
  */
 export type Report = { sections: SectionSet, snapshot: Snapshot, findings: Array<Finding>, locked: Array<LockedCheck>, summary: Summary, assessments: Array<CheckAssessment>, refinement?: Array<RefinementDecision>, provenance?: AnalysisProvenance, };

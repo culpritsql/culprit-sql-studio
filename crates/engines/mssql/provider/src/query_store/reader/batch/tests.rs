@@ -123,7 +123,7 @@ async fn a_transport_reconnect_after_native_authority_does_not_inherit_cached_po
 async fn the_shared_byte_budget_retires_cached_and_native_paths_without_a_per_population_reset() {
     let mut reader = reader(vec![Ok(vec![Rec::of(&[("payload", Val::Text("more than four bytes".into()))])])]);
     reader.prepare_population_batch(1, 60).await.unwrap();
-    reader.batch.as_mut().unwrap().budget = culprit_read::ReadBudget::new(MAX_BATCH_ROWS, 4);
+    reader.batch.as_mut().unwrap().budget = culprit_protocol::ReadBudget::new(MAX_BATCH_ROWS, 4);
     reader.select_batch_population(Some(&NativeIdentity::new("1"))).await.unwrap();
     let error = reader.read_rows("SELECT /* culprit */ bounded payload").await.unwrap_err();
     assert_eq!(CollectionStop::from_error(&error), CollectionStop::ByteLimit);

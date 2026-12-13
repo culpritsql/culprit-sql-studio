@@ -168,8 +168,7 @@ impl Fixture {
                         let results = Box::pin(response.into_results()).await.map_err(ControlFailure::from)?;
                         let rows =
                             results.into_iter().flatten().map(|row| crate::value::from_tds(&row)).collect::<Vec<_>>();
-                        if rows.len() > CONTROL_ROWS
-                            || rows.iter().map(crate::read::value_bytes).sum::<usize>() > CONTROL_BYTES
+                        if rows.len() > CONTROL_ROWS || rows.iter().map(Rec::value_bytes).sum::<usize>() > CONTROL_BYTES
                         {
                             return Err(ControlFailure::from(invalid_data()));
                         }

@@ -1,7 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import english from "../../locales/en.json" with { type: "json" };
 import type { CompilationMemory } from "../src/gen/CompilationMemory";
-import type { CompilationReport } from "../src/gen/CompilationReport";
+import type { CompilationReport } from "../src/views/mssql/reports";
 import type { CompilationSnapshot } from "../src/gen/CompilationSnapshot";
 import type { SourceOutcome } from "../src/gen/SourceOutcome";
 import type { State } from "../src/lib/store";
