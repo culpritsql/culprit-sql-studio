@@ -447,9 +447,9 @@ impl CommandRunner for ProgramRunner {
 #[cfg(test)]
 mod tests {
     use super::{
-        BASE_ENV, Command, MAX_OUTPUT, MAX_STDERR, OwnedChild, ProgramRunner, absolute_search_paths, command,
-        command_with_env_sets, forward_validated_proxy_env_from, read_bounded, resolve_executable, run_output,
-        run_output_within, validate_proxy_url,
+        BASE_ENV, Command, MAX_OUTPUT, MAX_STDERR, OwnedChild, ProgramRunner, StatusError, absolute_search_paths,
+        command, command_with_env_sets, forward_validated_proxy_env_from, read_bounded, resolve_executable, run_output,
+        run_output_within, run_status_within, validate_proxy_url,
     };
     use culprit_auth::CommandRunner;
     use culprit_model::ErrorCode;
@@ -458,6 +458,8 @@ mod tests {
     use std::time::Duration;
 
     use crate::fixture::{TEST_RUNTIME_ENV, test_process_command as test_child};
+
+    const STATUS_TEST_BUDGET: Duration = Duration::from_secs(10);
 
     #[tokio::test]
     async fn output_limits_are_enforced_while_reading() {
