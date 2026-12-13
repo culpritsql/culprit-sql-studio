@@ -6,7 +6,10 @@ use culprit_protocol::connection::ConnectionSpec;
 use culprit_yugabyte_portable::ID;
 
 use culprit_yugabyte_knowledge::{
-    family::session::{self, planner},
+    family::{
+        hypopg,
+        session::{self, planner},
+    },
     probe,
 };
 pub(crate) static POLICY: WirePolicy = WirePolicy {
@@ -52,21 +55,10 @@ pub(crate) fn decode_plan(
 }
 
 pub(crate) static VIRTUAL_INDEXES: VirtualIndexes = VirtualIndexes {
-    namespace_sql: culprit_yugabyte_knowledge::family::hypopg::NAMESPACE_SQL,
-    statements: |namespace| {
-        let experiment = culprit_yugabyte_knowledge::family::hypopg::Experiment::from_namespace(
-            namespace,
-            culprit_yugabyte_portable::PROFILE.dialect(),
-        )?;
-        Ok((experiment.reset_sql, experiment.create_sql))
-    },
-    candidate: |statement, grammar| {
-        if !culprit_model::sql::creates_index_for_grammar(statement, grammar) {
-            return Err(Error::invalid(t!("provider.pgwire.error.not_create_index")));
-        }
-        Ok(culprit_yugabyte_knowledge::family::hypopg::candidate_argument(statement))
-    },
-    created: culprit_yugabyte_knowledge::family::hypopg::require_created,
+    namespace_sql: hypopg::NAMESPACE_SQL,
+    statements: hypopg::statements,
+    candidate: hypopg::candidate,
+    created: hypopg::require_created,
 };
 
 #[cfg(test)]
