@@ -4858,6 +4858,7 @@
   "engine.workspace.query_without_connection": "'{name}' isn't tied to a connection",
   "engine.workspace.query_without_connection_hint": "Pass the connection to run it on.",
   "engine.workspace.unreadable": "This workspace could not be prepared.",
+  "engine.workspace.wait_sample_duration": "Choose a wait sample duration between {min} and {max} seconds.",
   "evidence.captured_plans": "Captured plans were inspected. Actual rows, timing and runtime-only problems are assessed only where that plan records them.",
   "evidence.cli.about": "Read or analyze a committed capture without contacting a source database",
   "evidence.cli.activity_page_waits_only": "An activity range can be used only with page-wait analysis.",

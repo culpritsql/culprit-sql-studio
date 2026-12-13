@@ -58,43 +58,66 @@ pub fn validate_optional_minutes(window_minutes: Option<u32>) -> culprit_core::R
         .transpose()
 }
 
-/// Validate a raw lookback duration in hours (`1m..=90d`), rejecting non-finite, subnormal, `< 1m`, or `> 90d`.
-pub fn validate_since_hours(hours: f64) -> culprit_core::Result<f64> {
-    if !hours.is_finite() || !hours.is_normal() || hours < MIN_SINCE_HOURS {
-        return Err(Error::invalid(culprit_core::parse_window("0m").unwrap_err()));
-    }
-    if hours > MAX_SINCE_HOURS {
-        return Err(Error::invalid(too_long_message(&format!("{hours}h"))));
-    }
-    Ok(hours)
-}
-
-/// Validate a live wait-sample duration (`MIN_WAIT_SAMPLE_SECONDS..=max_seconds`), rejecting `0` or above ceiling.
-pub fn validate_wait_sample_seconds(seconds: u32, max_seconds: u32) -> culprit_core::Result<u32> {
-    if (MIN_WAIT_SAMPLE_SECONDS..=max_seconds).contains(&seconds) {
-        return Ok(seconds);
-    }
-    if seconds < MIN_WAIT_SAMPLE_SECONDS {
-        return Err(Error::invalid(culprit_core::parse_window("0m").unwrap_err()));
-    }
-    Err(Error::invalid(format!("wait sample duration {seconds}s exceeds the {max_seconds}s maximum")))
-}
-
-/// Format the localized over-ceiling error message for a rejected duration string.
-pub fn too_long_message(given: &str) -> String {
-    match culprit_core::parse_window("91d") {
-        Err(message) => message.replace("\"91d\"", &format!("\"{given}\"")),
-        Ok(_) => unreachable!("91d always exceeds MAX_WINDOW_MINUTES"),
-    }
-}
-
-/// Failure when parsing a bounded lookback duration (`--since`).
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// Failure when parsing a bounded lookback. The rejected input stays with the caller.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SinceParseError {
-    Unreadable(String),
-    UnknownUnit(String),
+    Unreadable,
+    UnknownUnit,
     NotPositive,
-    TooLong(String),
+    TooLong,
+}
+
+fn bounded_hours(hours: f64) -> Result<f64, SinceParseError> {
+    if hours.is_nan() || hours < MIN_SINCE_HOURS {
+        Err(SinceParseError::NotPositive)
+    } else if hours > MAX_SINCE_HOURS {
+        Err(SinceParseError::TooLong)
+    } else {
+        Ok(hours)
+    }
+}
+
+/// Apply the same range to numeric lookbacks from desktop, agent and embedded callers.
+pub fn validate_since_hours(hours: f64) -> culprit_core::Result<f64> {
+    let hidden = culprit_model::REDACTED_PLACEHOLDER;
+    bounded_hours(hours).map_err(|error| {
+        Error::invalid(match error {
+            SinceParseError::TooLong => culprit_core::t!("model.window_input.too_long", text = hidden),
+            SinceParseError::NotPositive => culprit_core::t!("model.window_input.empty", text = hidden),
+            SinceParseError::Unreadable | SinceParseError::UnknownUnit => {
+                culprit_core::t!("model.window_input.invalid", text = hidden)
+            }
+        })
+    })
+}
+
+/// A validated wait sample. Agent reads apply a tighter limit before acquiring a provider.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct WaitSampleDuration(u32);
+
+impl WaitSampleDuration {
+    pub fn local(seconds: u32) -> culprit_core::Result<Self> {
+        Self::bounded(seconds, MAX_WAIT_SAMPLE_SECONDS)
+    }
+
+    pub fn agent(seconds: u32) -> culprit_core::Result<Self> {
+        Self::bounded(seconds, MAX_AGENT_WAIT_SAMPLE_SECONDS)
+    }
+
+    fn bounded(seconds: u32, max: u32) -> culprit_core::Result<Self> {
+        if (MIN_WAIT_SAMPLE_SECONDS..=max).contains(&seconds) {
+            return Ok(Self(seconds));
+        }
+        Err(Error::invalid(culprit_core::t!(
+            "engine.workspace.wait_sample_duration",
+            min = MIN_WAIT_SAMPLE_SECONDS.to_string(),
+            max = max.to_string()
+        )))
+    }
+
+    pub fn seconds(self) -> u32 {
+        self.0
+    }
 }
 
 /// Parse a lookback duration (`90m`, `24h`, `7d`, `hour`/`hours`, `min`/`minutes`, `day`/`days`, or bare hours)
@@ -102,16 +125,16 @@ pub enum SinceParseError {
 pub fn parse_since_hours(text: &str) -> Result<f64, SinceParseError> {
     let trimmed = text.trim();
     if trimmed.is_empty() {
-        return Err(SinceParseError::Unreadable(trimmed.to_owned()));
+        return Err(SinceParseError::Unreadable);
     }
     let lowered = trimmed.to_ascii_lowercase();
     let split = lowered.find(|c: char| c.is_ascii_alphabetic()).unwrap_or(lowered.len());
     let (number, unit) = lowered.split_at(split);
     // Reject non-numeric prefixes like "NaN" or "inf" (where split == 0 so number is empty).
     if number.trim().is_empty() {
-        return Err(SinceParseError::Unreadable(trimmed.to_owned()));
+        return Err(SinceParseError::Unreadable);
     }
-    let value: f64 = number.trim().parse().map_err(|_| SinceParseError::Unreadable(trimmed.to_owned()))?;
+    let value: f64 = number.trim().parse().map_err(|_| SinceParseError::Unreadable)?;
     if value.is_nan() || value <= 0.0 {
         return Err(SinceParseError::NotPositive);
     }
@@ -119,15 +142,9 @@ pub fn parse_since_hours(text: &str) -> Result<f64, SinceParseError> {
         "" | "h" | "hour" | "hours" => value,
         "m" | "min" | "minutes" => value / 60.0,
         "d" | "day" | "days" => value * 24.0,
-        _ => return Err(SinceParseError::UnknownUnit(unit.to_owned())),
+        _ => return Err(SinceParseError::UnknownUnit),
     };
-    if !hours.is_finite() || hours > MAX_SINCE_HOURS {
-        return Err(SinceParseError::TooLong(trimmed.to_owned()));
-    }
-    if !hours.is_normal() || hours < MIN_SINCE_HOURS {
-        return Err(SinceParseError::NotPositive);
-    }
-    Ok(hours)
+    bounded_hours(hours)
 }
 
 #[cfg(test)]
@@ -258,6 +275,14 @@ mod tests {
         );
     }
 
+    #[test]
+    fn sample_limits_are_applied_before_a_provider_can_observe_the_request() {
+        assert_eq!(WaitSampleDuration::local(60).unwrap().seconds(), 60);
+        assert_eq!(WaitSampleDuration::agent(30).unwrap().seconds(), 30);
+        assert!(WaitSampleDuration::local(0).is_err());
+        assert!(WaitSampleDuration::agent(31).is_err());
+    }
+
     #[tokio::test]
     async fn wait_sample_rejects_out_of_range_seconds_without_clamping() {
         let dir = tempfile::tempdir().unwrap();
@@ -271,6 +296,12 @@ mod tests {
                 ..Default::default()
             })
             .unwrap();
+        let source = ws.agent_read("shop").unwrap();
+        for bad in [0, 31, 60, u32::MAX] {
+            let error = source.wait_sample(bad).await.unwrap_err();
+            assert_eq!(error.code, culprit_core::ErrorCode::InvalidInput);
+            assert_eq!(error.message, culprit_core::t!("engine.workspace.wait_sample_duration", min = "1", max = "30"));
+        }
         for bad in [0, 61, u32::MAX] {
             let err = ws.execution().wait_sample("shop", bad).await.unwrap_err();
             assert_eq!(err.code, culprit_core::ErrorCode::InvalidInput, "wait_sample seconds={bad}: {err:?}");

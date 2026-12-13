@@ -724,13 +724,17 @@ impl Execution<'_> {
 
     /// What the server waits on right now: a sample `seconds` long (`1..=60`). Reads statistics views only.
     pub async fn wait_sample(&self, name: &str, seconds: u32) -> Result<culprit_core::WaitSample> {
-        let seconds = crate::window::validate_wait_sample_seconds(seconds, crate::window::MAX_WAIT_SAMPLE_SECONDS)?;
+        let duration = crate::window::WaitSampleDuration::local(seconds)?;
         let route = self.connections.saved_route(name)?;
-        self.wait_sample_on(&route, seconds).await
+        self.wait_sample_on(&route, duration).await
     }
 
-    pub(crate) async fn wait_sample_on(&self, route: &SavedRoute, seconds: u32) -> Result<culprit_core::WaitSample> {
-        let seconds = crate::window::validate_wait_sample_seconds(seconds, crate::window::MAX_WAIT_SAMPLE_SECONDS)?;
+    pub(crate) async fn wait_sample_on(
+        &self,
+        route: &SavedRoute,
+        duration: crate::window::WaitSampleDuration,
+    ) -> Result<culprit_core::WaitSample> {
+        let seconds = duration.seconds();
         self.connections.require_current_route(route)?;
         let owner = EngineAccess::admitted(self.reports.roster.require(&route.stored.engine)?);
         let observed = self.connections.observed_provider_at_route_in(route, self.reports.roster).await?;
