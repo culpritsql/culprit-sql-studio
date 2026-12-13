@@ -47,10 +47,6 @@ pub use window::analyze_originals as analyze_window_originals;
 pub use window::analyze_window_with_in;
 #[cfg(any(test, feature = "test-support"))]
 pub use window::{analyze_window, analyze_window_with};
-#[cfg(any(test, feature = "test-support"))]
-pub mod window_fixture;
-#[cfg(any(test, feature = "test-support"))]
-pub use window_fixture::case as window_test_original;
 
 pub const MAX_RETAINED_ANALYSIS_BYTES: usize = 256 * 1024 * 1024;
 

@@ -18,11 +18,12 @@ fn add_query_roster(source: &CollectionDescription, rows: &mut Vec<TelemetryReco
     }
 }
 async fn busy_archive() -> (Fixture, WarehouseWindowQuery) {
-    let (source, mut rows) = crate::collected_evidence::window_test_original(6, Some("window-original-epoch"));
+    let (source, mut rows) = culprit_core::evidence::test_support::window::case(6, Some("window-original-epoch"));
     add_query_roster(&source, &mut rows, 1000);
     let fixture = Fixture::capture(source, rows).await;
     for (sequence, hour) in (7..18).enumerate() {
-        let (source, mut rows) = crate::collected_evidence::window_test_original(hour, Some("window-original-epoch"));
+        let (source, mut rows) =
+            culprit_core::evidence::test_support::window::case(hour, Some("window-original-epoch"));
         add_query_roster(&source, &mut rows, 1000);
         fixture.append_capture(source, rows, 100_001 + sequence as u64).await;
     }

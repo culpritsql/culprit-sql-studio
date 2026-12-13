@@ -72,7 +72,7 @@ impl AnalyticalReadStore for PublishedFixture {
 }
 
 async fn archive(engine: EngineId, plan_text: Option<&str>) -> (EvidenceService, RangeManifest) {
-    use culprit_core::retained_synthesis::collected_evidence::window_fixture;
+    use culprit_core::evidence::test_support::window as window_fixture;
     let (mut source, mut records) = window_fixture::case(6, Some("orders-generation"));
     let CollectionTarget::Database(database) = &mut source.target else { panic!("expected database target") };
     database.engine = engine.clone();
@@ -111,7 +111,8 @@ async fn queries(
     service: &EvidenceService,
     manifest: &RangeManifest,
 ) -> (WarehouseArtifactQuery, WarehouseWindowQuery, culprit_core::evidence::EvidenceCapture) {
-    use culprit_core::retained_synthesis::{collected_evidence::window_fixture, collected_resources::references};
+    use culprit_core::evidence::test_support::window as window_fixture;
+    use culprit_core::retained_synthesis::collected_resources::references;
     let token = CollectionCancellation::default();
     let window = window_fixture::window(6, 7);
     let material =
@@ -282,7 +283,7 @@ async fn selected_sql_artifacts_require_the_original_owner_in_all_views() {
 
 #[tokio::test]
 async fn unavailable_plan_still_requires_the_authenticated_owner_of_its_record() {
-    use culprit_core::retained_synthesis::collected_evidence::window_fixture;
+    use culprit_core::evidence::test_support::window as window_fixture;
     let (mut source, mut records) = window_fixture::case(6, Some("orders-generation"));
     let CollectionTarget::Database(database) = &mut source.target else { panic!("expected database target") };
     database.engine = culprit_core::engine_ids::MSSQL;
@@ -537,7 +538,7 @@ async fn missing_positive_detail_is_refused_before_compatible_workload_admission
     let material = service.resources(&PublishedResourceRequest::default(), budget, &token).await.unwrap();
     let request = NamedWindowQuery {
         resource_name: &material.resources[0].database_name,
-        window: &culprit_core::retained_synthesis::collected_evidence::window_fixture::window(6, 7),
+        window: &culprit_core::evidence::test_support::window::window(6, 7),
         as_of: "2030-01-01T00:00:00Z",
         view: WarehouseWindowView::CompatibleWorkload,
         page_rows: DEFAULT_WAREHOUSE_WINDOW_PAGE_ROWS,

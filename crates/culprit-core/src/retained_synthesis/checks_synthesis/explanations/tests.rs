@@ -2,7 +2,6 @@ use super::{
     DiagnosticEpisode, DiagnosticSignal, IncidentExplanations, NativeProjection, OriginalProjection, TelemetryRecord,
 };
 use crate::evidence::test_support::{self, ReadOnlyFixture};
-use crate::retained_synthesis::collected_evidence::window_fixture::{capture_selected, read_selected_fixture};
 use crate::telemetry::{
     ActivityCondition, ActivityPolicy, DiagnosticScope, MysqlSessionContext, SessionNativeContext, SourceObservation,
 };
@@ -15,7 +14,8 @@ async fn malformed_later_original_precedes_membership_and_any_explanation_builde
     // Use a scheduled Activity frame so the original receipt is independent of request focus.
     source.observation = SourceObservation::plain_activity(source.observation.activity().unwrap().clone());
     let families = &[EvidenceFamily::ActivityObservations];
-    let first = capture_selected(source.clone(), rows.clone(), 590, "2020-01-01T12:00:00Z", families).await;
+    let first =
+        ReadOnlyFixture::capture_selected(source.clone(), rows.clone(), 590, "2020-01-01T12:00:00Z", families).await;
     let first = first.verified_original().unwrap();
     let TelemetryRecord::Activity(actor) = &first.records()[0].row().record else { panic!("expected activity") };
     let episode = DiagnosticEpisode::start(
@@ -49,7 +49,7 @@ async fn malformed_later_original_precedes_membership_and_any_explanation_builde
         "2020-01-01T12:00:02Z",
     )
     .await;
-    let later = read_selected_fixture(fixture, families, EvidenceReadBudget::default()).await;
+    let later = fixture.read_selected(families, EvidenceReadBudget::default()).await;
     let later = later.verified_original().unwrap();
 
     let full = culprit_portable_roster::builtin_roster();

@@ -9,6 +9,7 @@ mod compatible_read;
 pub mod page_holder;
 pub mod page_writer;
 pub mod scalar_plan_diagnostics;
+pub mod window;
 pub use compatible_read::{require_readable_source, require_successful_reads};
 
 mod collector_connections;

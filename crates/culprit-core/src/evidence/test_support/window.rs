@@ -1,16 +1,6 @@
-//! Deterministic query-cohort window fixture shared by pure synthesis and engine window tests.
-use crate::evidence::EvidenceCapture;
-use crate::evidence::ObjectRecoveryReader;
-use crate::evidence::test_support;
-use crate::evidence::test_support::QueryCohortCase;
-use crate::evidence::test_support::ReadOnlyFixture;
-use crate::{PublishedResourceWindow, RuntimePopulationMembership, telemetry::*};
-use culprit_evidence::analytical::evidence::EvidenceFamily;
-use culprit_evidence::analytical::evidence::EvidenceReadBudget;
-use culprit_evidence::analytical::evidence::EvidenceReader;
-use culprit_evidence::analytical::indexes::ProjectionIndexes;
-use culprit_evidence::delivery::recovery::reopen;
-use std::sync::Arc;
+//! Controlled native query histories for warehouse and archive window comparisons.
+use super::{QueryCohortCase, query_cohort_evidence};
+use culprit_core::{PublishedResourceWindow, RuntimePopulationMembership, telemetry::*};
 
 pub fn window(from: u32, until: u32) -> PublishedResourceWindow {
     PublishedResourceWindow {
@@ -20,7 +10,7 @@ pub fn window(from: u32, until: u32) -> PublishedResourceWindow {
 }
 
 pub fn case(hour: u32, epoch: Option<&str>) -> (CollectionDescription, Vec<TelemetryRecord>) {
-    let (mut source, mut rows) = test_support::query_cohort_evidence(QueryCohortCase::PlanVariation);
+    let (mut source, mut rows) = query_cohort_evidence(QueryCohortCase::PlanVariation);
     let CollectionTarget::Database(database) = &mut source.target else { panic!() };
     database.incarnation = epoch.map(str::to_owned);
     move_interval(&mut source, &mut rows, hour, hour + 1);
@@ -83,56 +73,4 @@ fn rebind_key(source: &CollectionDescription, key: &mut NativeMeasurementKey) {
             .unwrap(),
         );
     }
-}
-
-pub async fn capture_selected_for_foreign_owner_refusal(
-    source: CollectionDescription,
-    rows: Vec<TelemetryRecord>,
-    sequence: u64,
-    at: &str,
-    families: &[EvidenceFamily],
-) -> EvidenceCapture {
-    let until = fixture_until(at);
-    let fixture = ReadOnlyFixture::capture_for_foreign_owner_refusal_at(source, rows, sequence, at, &until).await;
-    read_selected_fixture(fixture, families, EvidenceReadBudget::default()).await
-}
-
-pub async fn capture_selected(
-    source: CollectionDescription,
-    rows: Vec<TelemetryRecord>,
-    sequence: u64,
-    at: &str,
-    families: &[EvidenceFamily],
-) -> EvidenceCapture {
-    capture_selected_with_budget(source, rows, sequence, at, families, EvidenceReadBudget::default()).await
-}
-
-pub(super) async fn capture_selected_with_budget(
-    source: CollectionDescription,
-    rows: Vec<TelemetryRecord>,
-    sequence: u64,
-    at: &str,
-    families: &[EvidenceFamily],
-    budget: EvidenceReadBudget,
-) -> EvidenceCapture {
-    let until = fixture_until(at);
-    let fixture = ReadOnlyFixture::capture_at(source, rows, sequence, at, &until).await;
-    read_selected_fixture(fixture, families, budget).await
-}
-
-pub(super) fn fixture_until(at: &str) -> String {
-    (chrono::DateTime::parse_from_rfc3339(at).unwrap() + chrono::Duration::seconds(1)).to_rfc3339()
-}
-
-pub(in crate::retained_synthesis) async fn read_selected_fixture(
-    fixture: ReadOnlyFixture,
-    families: &[EvidenceFamily],
-    budget: EvidenceReadBudget,
-) -> EvidenceCapture {
-    let recovery = ObjectRecoveryReader::open(fixture.transport(), fixture.contract.clone()).await.unwrap();
-    let range = reopen(&recovery, &fixture.manifest.range_id).await.unwrap();
-    EvidenceReader::new(fixture.store.clone(), Arc::new(ProjectionIndexes::new(fixture.transport())))
-        .read_capture(&range, families, budget, Some(&recovery))
-        .await
-        .unwrap()
 }

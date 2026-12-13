@@ -1,0 +1,414 @@
+use culprit_core::evidence::EvidenceCapture;
+use culprit_core::evidence::test_support::ReadOnlyFixture;
+use culprit_core::evidence::{NativeProjection, test_support};
+use culprit_core::{EngineId, Roster, SourceState, source_id, telemetry::*};
+use culprit_evidence::analytical::evidence::*;
+use culprit_evidence::original_projection::OriginalProjection;
+
+fn assert_owner_refusal(error: culprit_core::Error, roster: &Roster, engine: EngineId) {
+    let expected = roster.require(&engine).unwrap_err();
+    assert_eq!((error.code, error.message, error.hint), (expected.code, expected.message, expected.hint));
+}
+
+#[tokio::test]
+async fn the_cache_archive_reports_the_recorded_child_source() {
+    let (source, rows) = test_support::completed_spill_evidence_cases()
+        .into_iter()
+        .find(|case| case.name == "recorded_spills")
+        .unwrap()
+        .runtime;
+    assert_eq!(source.source, CACHED_RUNTIME_READ_SOURCE);
+    let native_sources = source.observation.snapshot().unwrap().sources.clone();
+    let archive = ReadOnlyFixture::capture_selected(
+        source,
+        rows,
+        1,
+        "2020-01-01T12:00:00Z",
+        &[EvidenceFamily::OperationalSamples],
+    )
+    .await;
+    let replay = culprit_core::retained_synthesis::collected_resources::completed_spills(&archive, None).unwrap();
+    let [original] = native_sources.as_slice() else { panic!("expected one native read") };
+    let [outcome] = replay.report.sources.as_slice() else { panic!("expected the native read's coverage") };
+    assert_eq!(outcome.source, original.source.as_str());
+    assert_eq!(outcome.state, SourceState::Collected);
+    assert_eq!(replay.report.observed_rows, 1);
+}
+
+#[tokio::test]
+async fn captured_property_reports_keep_their_words_and_require_the_original_owner() {
+    let (source, rows) = test_support::database_properties_evidence(test_support::DatabasePropertiesCase::Exact);
+    let archive = ReadOnlyFixture::capture_selected(
+        source,
+        rows,
+        1,
+        "2020-01-01T12:00:00Z",
+        &[EvidenceFamily::OperationalSamples],
+    )
+    .await;
+    let full = culprit_portable_roster::builtin_roster();
+    let legacy = culprit_core::retained_synthesis::collected_resources::database_properties_in(
+        &archive,
+        &culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::MSSQL]).unwrap(),
+    )
+    .unwrap();
+    let scoped =
+        culprit_core::retained_synthesis::collected_resources::database_properties_in(&archive, &full).unwrap();
+    assert_eq!(serde_json::to_vec(&legacy).unwrap(), serde_json::to_vec(&scoped).unwrap());
+
+    let excluded = culprit_portable_roster::builtin_subset(&[]).unwrap();
+    let error =
+        culprit_core::retained_synthesis::collected_resources::database_properties_in(&archive, &excluded).unwrap_err();
+    assert_eq!(error.code, culprit_core::ErrorCode::InvalidInput);
+    assert_eq!(error.message, "Can't tell which database engine this is");
+    assert_eq!(error.hint.as_deref(), Some("mssql"));
+}
+
+#[tokio::test]
+async fn original_observation_checks_native_dataset_and_siblings_before_admission() {
+    use culprit_core::retained_synthesis::checks_synthesis::explanations::original_observation_in;
+    let (cleanup, cleanup_rows) = test_support::cleanup_evidence(test_support::CleanupCase::LocalSnapshotProtector);
+    assert_eq!(cleanup.observation.snapshot().unwrap().dataset, SnapshotDataset::Cleanup);
+    let (_, memory_rows) = test_support::memory_failure_evidence();
+    let failures = test_support::native_failure_evidence_cases();
+    let (mysql, mysql_rows) =
+        failures.iter().find(|(source, _)| source.target.engine() == culprit_core::engine_ids::MYSQL).unwrap();
+    let (_, mssql_rows) =
+        failures.iter().find(|(source, _)| source.target.engine() == culprit_core::engine_ids::MSSQL).unwrap();
+    let full = culprit_portable_roster::builtin_roster();
+    let excluding = culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::SQLITE]).unwrap();
+
+    for (seq, source, rows, foreign, replace_selected) in
+        [(401, &cleanup, &cleanup_rows, &memory_rows[0], true), (403, mysql, mysql_rows, &mssql_rows[0], false)]
+    {
+        let archive = |rows| {
+            ReadOnlyFixture::capture_selected(
+                source.clone(),
+                rows,
+                seq,
+                "2020-01-01T12:00:00Z",
+                &[EvidenceFamily::OperationalSamples],
+            )
+        };
+        let valid = archive(rows.clone()).await;
+        let valid = valid.verified_original().unwrap();
+        let selected = if replace_selected {
+            valid
+                .records()
+                .iter()
+                .position(|row| row.row().record.operational().unwrap().source == source_id::OPEN_TRANSACTIONS)
+                .unwrap()
+        } else {
+            0
+        };
+        original_observation_in(&valid, selected, &full).expect("a matching original can be presented");
+        assert_owner_refusal(
+            original_observation_in(&valid, selected, &excluding).err().unwrap(),
+            &excluding,
+            source.target.engine(),
+        );
+
+        let selected = &valid.records()[selected].row().record.operational().unwrap().key;
+        let mut malformed = rows.clone();
+        let position =
+            rows.iter().position(|row| (row.operational().unwrap().key == *selected) == replace_selected).unwrap();
+        let foreign = foreign.operational().unwrap();
+        let original_source = malformed[position].operational().unwrap().source.clone();
+        malformed[position] = TelemetryRecord::Operational(culprit_core::Observation::sample(
+            original_source,
+            foreign.key.clone(),
+            foreign.body.clone(),
+        ));
+        let capture = if replace_selected {
+            // The selected replacement has the same owner and the wrong dataset.
+            archive(malformed).await
+        } else {
+            ReadOnlyFixture::capture_selected_for_foreign_owner_refusal(
+                source.clone(),
+                malformed,
+                seq,
+                "2020-01-01T12:00:00Z",
+                &[EvidenceFamily::OperationalSamples],
+            )
+            .await
+        };
+        let original = capture.verified_original().unwrap();
+        let key = if replace_selected { &foreign.key } else { selected };
+        let selected =
+            original.records().iter().position(|row| row.row().record.operational().unwrap().key == *key).unwrap();
+        let expected = serde_json::to_value(DeliveryProblem::Integrity.error()).unwrap();
+        for roster in [&full, &excluding, &culprit_portable_roster::builtin_subset(&[source.target.engine()]).unwrap()]
+        {
+            let error = original_observation_in(&original, selected, roster).err().expect("malformed original");
+            assert_eq!(serde_json::to_value(error).unwrap(), expected);
+        }
+    }
+}
+
+#[tokio::test]
+async fn request_and_task_replay_match_across_the_original_and_operational_views() {
+    use culprit_core::local_capture_analysis::{MssqlCaptureAnalysis as Kind, MssqlSnapshotReport as Report};
+    use culprit_core::retained_synthesis::collected_resources::{
+        explain_operational_in, request_memory_in, task_space_in,
+    };
+    let roster = culprit_portable_roster::builtin_roster();
+    let cases = test_support::task_space_evidence_cases()
+        .into_iter()
+        .map(|point| (Kind::TaskSpace, point))
+        .chain(test_support::request_memory_evidence_cases().into_iter().map(|point| (Kind::RequestMemory, point)));
+    for (index, (kind, (source, rows))) in cases.enumerate() {
+        let captured = ReadOnlyFixture::capture_selected(
+            source,
+            rows,
+            800 + index as u64,
+            "2020-01-01T12:00:00Z",
+            &[EvidenceFamily::OperationalSamples],
+        )
+        .await;
+        let (context, report) = explain_operational_in(
+            &captured,
+            culprit_core::LocalCaptureAnalysisKind::Mssql(kind),
+            &roster,
+            &Default::default(),
+        )
+        .unwrap();
+        assert_eq!(context.capture_manifest_sha256, captured.capture_manifest_sha256());
+        assert_eq!(context.records.len(), captured.records().len());
+        match (kind, report) {
+            (Kind::TaskSpace, culprit_core::LocalSnapshotReport::Mssql(Report::TaskSpace(report))) => {
+                let archived = task_space_in(&captured, &roster).unwrap();
+                assert_eq!(archived.report, *report);
+            }
+            (Kind::RequestMemory, culprit_core::LocalSnapshotReport::Mssql(Report::RequestMemory(report))) => {
+                let archived = request_memory_in(&captured, &roster).unwrap();
+                assert_eq!(archived.report, *report);
+            }
+            _ => panic!("unexpected retained report"),
+        }
+    }
+}
+
+#[tokio::test]
+async fn standalone_empty_failure_and_memory_reports_are_bound_to_the_original_source() {
+    use culprit_core::local_capture_analysis::MssqlCaptureAnalysis;
+    use culprit_core::retained_synthesis::collected_resources::{
+        memory_failures_in, native_failures_in, request_memory_in,
+    };
+
+    let full = culprit_portable_roster::builtin_roster();
+    let excluding = culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::SQLITE]).unwrap();
+    let (source, rows) = test_support::request_memory_evidence_cases()
+        .into_iter()
+        .find(|(source, rows)| {
+            rows.is_empty() && source.observation.snapshot().unwrap().sources[0].state == SourceState::Empty
+        })
+        .unwrap();
+    let archive = |source, rows| {
+        ReadOnlyFixture::capture_selected(
+            source,
+            rows,
+            419,
+            "2020-01-01T12:00:00Z",
+            &[EvidenceFamily::OperationalSamples],
+        )
+    };
+    let empty = archive(source.clone(), rows).await;
+    let result = request_memory_in(&empty, &full).unwrap();
+    assert!(result.report.entries.is_empty());
+    assert_eq!(result.context.source, source);
+    assert_owner_refusal(
+        request_memory_in(&empty, &excluding).unwrap_err(),
+        &excluding,
+        culprit_core::engine_ids::MSSQL,
+    );
+
+    let kind = culprit_core::LocalCaptureAnalysisKind::Mssql(MssqlCaptureAnalysis::RequestMemory);
+    let mut local =
+        culprit_core::retained_synthesis::operational_read_from_original(&empty.verified_original().unwrap()).unwrap();
+    let owner = full.require(&local.description.target.engine()).unwrap();
+    assert!(matches!(
+        culprit_core::retained_synthesis::operational_reports::explain_in(kind, &local, owner, &full, &Default::default())
+            .unwrap(),
+        culprit_core::LocalSnapshotReport::Mssql(culprit_core::local_capture_analysis::MssqlSnapshotReport::RequestMemory(report))
+            if report.entries.is_empty()
+    ));
+    let refused = culprit_core::retained_synthesis::operational_reports::explain_in(
+        kind,
+        &local,
+        owner,
+        &excluding,
+        &Default::default(),
+    )
+    .unwrap_err();
+    assert_owner_refusal(refused, &excluding, culprit_core::engine_ids::MSSQL);
+    let CollectionTarget::Database(target) = &mut local.description.target else { panic!("database read") };
+    target.engine = culprit_core::engine_ids::POSTGRES;
+    if let SourcePartition::InstanceLocal { member: Some(member), .. } = &mut local.description.partition {
+        member.engine = culprit_core::engine_ids::POSTGRES;
+    }
+    let foreign = ReadOnlyFixture::capture_selected_for_foreign_owner_refusal(
+        local.description,
+        vec![],
+        419,
+        "2020-01-01T12:00:00Z",
+        &[EvidenceFamily::OperationalSamples],
+    )
+    .await;
+    let foreign =
+        culprit_core::retained_synthesis::operational_read_from_original(&foreign.verified_original().unwrap())
+            .unwrap();
+    assert_eq!(
+        culprit_core::retained_synthesis::operational_reports::explain_in(
+            kind,
+            &foreign,
+            full.require(&foreign.description.target.engine()).unwrap(),
+            &full,
+            &Default::default(),
+        )
+        .unwrap_err()
+        .detail,
+        DeliveryProblem::Integrity.error().detail,
+    );
+
+    let (memory, _) = test_support::memory_failure_evidence();
+    let (failure, _) = test_support::native_failure_evidence_cases()
+        .into_iter()
+        .find(|(source, _)| source.target.engine() == culprit_core::engine_ids::MSSQL)
+        .unwrap();
+    for (mut source, analyze) in
+        [(memory, memory_failures_in as fn(&EvidenceCapture, &Roster) -> _), (failure, native_failures_in)]
+    {
+        let SourceObservation::Snapshot { snapshot, .. } = &mut source.observation else { panic!("native read") };
+        snapshot.records = 0;
+        snapshot.sources[0] = StateSourceCoverage::unavailable(
+            snapshot.sources[0].source.clone(),
+            culprit_core::ErrorCode::PermissionDenied,
+            None,
+        );
+        let empty = archive(source.clone(), vec![]).await;
+        let report = analyze(&empty, &full).unwrap();
+        assert!(report.report.entries.is_empty());
+        assert_eq!(report.context.source, source);
+        assert_owner_refusal(analyze(&empty, &excluding).unwrap_err(), &excluding, culprit_core::engine_ids::MSSQL);
+    }
+}
+
+#[tokio::test]
+async fn scoped_blocking_and_cached_plans_bind_the_original_before_interpretation() {
+    let (source, rows) = test_support::blocking_evidence(test_support::BlockingCase::Matched);
+    let activity = ReadOnlyFixture::capture_selected(
+        source,
+        rows,
+        303,
+        "2020-01-01T12:00:00Z",
+        &[EvidenceFamily::ActivityObservations],
+    )
+    .await;
+    let (source, rows) = test_support::object_definition_retained_input_evidence();
+    let cached = ReadOnlyFixture::capture_selected_with_budget(
+        source,
+        rows,
+        304,
+        "2020-01-01T12:00:00Z",
+        &[EvidenceFamily::ObjectDefinitions],
+        EvidenceReadBudget { recovery_payloads: Some(RecoveryPayloadBudget::default()), ..Default::default() },
+    )
+    .await;
+    use culprit_core::retained_synthesis::collected_resources::{blocking_in, cached_plans_in};
+    let full = culprit_portable_roster::builtin_roster();
+    let owner = activity.source().target.engine();
+    let subset = culprit_portable_roster::builtin_subset(&[owner]).unwrap();
+    let legacy = blocking_in(&activity, &subset).unwrap();
+    let admitted = blocking_in(&activity, &full).unwrap();
+    assert_eq!(serde_json::to_vec(&legacy).unwrap(), serde_json::to_vec(&admitted).unwrap());
+    let legacy =
+        cached_plans_in(&cached, &culprit_portable_roster::builtin_subset(&[cached.source().target.engine()]).unwrap())
+            .unwrap();
+    assert!(legacy.report.entries.iter().any(|entry| entry.plan.is_some()));
+    let admitted = cached_plans_in(&cached, &full).unwrap();
+    assert_eq!(serde_json::to_vec(&legacy).unwrap(), serde_json::to_vec(&admitted).unwrap());
+
+    let excluded = culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::SQLITE]).unwrap();
+    assert_owner_refusal(blocking_in(&activity, &excluded).unwrap_err(), &excluded, activity.source().target.engine());
+    assert_owner_refusal(cached_plans_in(&cached, &excluded).unwrap_err(), &excluded, cached.source().target.engine());
+}
+
+#[tokio::test]
+async fn empty_excluded_cached_plan_capture_does_not_return_an_empty_typed_report() {
+    let (mut source, _) = test_support::object_definition_retained_input_evidence();
+    let SourceObservation::Snapshot { snapshot, .. } = &mut source.observation else { panic!() };
+    snapshot.records = 0;
+    snapshot.sources = vec![StateSourceCoverage::observed(source.source.clone(), 0, true)];
+    let empty = ReadOnlyFixture::capture_selected(
+        source,
+        vec![],
+        415,
+        "2020-01-01T12:00:00Z",
+        &[EvidenceFamily::ObjectDefinitions],
+    )
+    .await;
+    use culprit_core::retained_synthesis::collected_resources::cached_plans_in;
+    let admitted =
+        cached_plans_in(&empty, &culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::MSSQL]).unwrap())
+            .unwrap();
+    assert!(admitted.report.entries.is_empty());
+    let excluded = culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::SQLITE]).unwrap();
+    assert_owner_refusal(cached_plans_in(&empty, &excluded).unwrap_err(), &excluded, culprit_core::engine_ids::MSSQL);
+}
+
+#[tokio::test]
+async fn standalone_incident_qualifies_execution_profile_even_without_a_report_or_first_basis() {
+    use culprit_core::retained_synthesis::checks_synthesis::explanations::{
+        IncidentExplanations, original_observation_in,
+    };
+    let fixture = test_support::current_execution_profile_fixture(test_support::ExecutionProfileCase::Observed);
+    let profile = ReadOnlyFixture::capture_selected_with_budget(
+        fixture.source,
+        vec![fixture.row.record],
+        416,
+        "2020-01-01T12:00:00Z",
+        &[EvidenceFamily::OperationalSamples],
+        EvidenceReadBudget { recovery_payloads: Some(RecoveryPayloadBudget::default()), ..Default::default() },
+    )
+    .await;
+    let original = profile.verified_original().unwrap();
+    let reference = original.reference(0).unwrap();
+    let answer = CurrentExecutionProfileAnswer::from_originals(
+        &fixture.focus,
+        &fixture.basis_source,
+        &fixture.basis,
+        original.source(),
+        original.original(),
+        &[(&reference, original.records()[0].row())],
+    )
+    .unwrap();
+    let focus = fixture.focus;
+    let mut episode = fixture
+        .episode
+        .enroll_source_read(focus.clone())
+        .unwrap()
+        .transition_source_read(&focus, SourceReadStageState::Collecting)
+        .unwrap()
+        .transition_source_read(
+            &focus,
+            SourceReadStageState::Answered {
+                answer: Box::new(SourceReadAnswer::Mssql(MssqlAnswer::CurrentExecutionProfile(Box::new(answer)))),
+            },
+        )
+        .unwrap();
+    episode.report = None;
+    let originals: [&dyn OriginalProjection<NativeProjection>; 1] = [&original];
+    let explanations = IncidentExplanations::new(&originals);
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::MSSQL]).unwrap();
+    assert!(explanations.for_episode_in(&episode, &roster).unwrap().mechanism.is_some());
+    let excluding = culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::POSTGRES]).unwrap();
+    let Err(error) = explanations.for_episode_in(&episode, &excluding) else {
+        panic!("excluded execution profile was interpreted");
+    };
+    assert_owner_refusal(error, &excluding, culprit_core::engine_ids::MSSQL);
+
+    let Err(error) = original_observation_in(&original, original.records().len(), &excluding) else {
+        panic!("invalid row position was accepted");
+    };
+    assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
+}

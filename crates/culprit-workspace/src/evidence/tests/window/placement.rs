@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 async fn two_original_diagnosis() -> (Fixture, WarehouseWindowQuery, DerivedDiagnosis) {
     let (fixture, mut request) = fixture().await;
-    let (source, rows) = crate::collected_evidence::window_test_original(12, Some("window-original-epoch"));
+    let (source, rows) = culprit_core::evidence::test_support::window::case(12, Some("window-original-epoch"));
     let other = fixture.append_capture(source, rows, 100_001).await;
     let token = CollectionCancellation::default();
     let mut session = fixture.service.session(EvidenceReadBudget::default(), &token).unwrap();
