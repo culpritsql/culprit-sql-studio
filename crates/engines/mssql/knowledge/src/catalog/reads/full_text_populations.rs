@@ -1,4 +1,5 @@
 //! One selected native runtime reader. It never starts indexing, scans user data or walks population ranges.
+pub mod capture;
 use crate::operations::full_text_populations::{
     FullTextSelection, MAX_FULL_TEXT_POPULATIONS, MSSQL_FULL_TEXT_POPULATIONS_SOURCE, MssqlFullTextPopulation,
     MssqlFullTextPopulationMetadata, MssqlFullTextPopulationTarget,

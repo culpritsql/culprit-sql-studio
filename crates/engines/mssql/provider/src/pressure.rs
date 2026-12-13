@@ -24,8 +24,7 @@ use crate::{probe::Probe, waits};
 use culprit_mssql_knowledge::resources::scan_pressure::history::{HistoryRead, project_history};
 #[cfg(test)]
 pub(crate) use culprit_mssql_knowledge::resources::scan_pressure::signals::{
-    compilation_waiting_signal, oldest_transaction_signal, pending_grants_signal, resource_signals,
-    threadpool_now_signal, version_store_signal,
+    oldest_transaction_signal, pending_grants_signal, resource_signals, threadpool_now_signal, version_store_signal,
 };
 #[cfg(test)]
 pub(crate) use culprit_mssql_knowledge::resources::scan_pressure::{
