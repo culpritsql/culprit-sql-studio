@@ -4,16 +4,39 @@ use crate::telemetry::source_read::{
     SourceReadExecutionScope, SourceReadFocus, SourceReadQuestion, invalid, receipts::verify_export,
 };
 use crate::telemetry::{
-    CollectionDescription, ExportedRecord, SnapshotCaptureHeader, SourceObservation, TelemetryRecord,
+    CollectionDescription, ExportedRecord, SnapshotCaptureHeader, SourceObservation, StateSnapshotDescription,
+    TelemetryRecord,
 };
 use culprit_model::Result;
-use culprit_protocol::{DiagnosticCaptureRef, DiagnosticEvidenceRef, source_read::SnapshotReceipts};
+use culprit_protocol::{DiagnosticCaptureRef, DiagnosticEvidenceRef, SourceReadHeader, source_read::SnapshotReceipts};
 
 pub(in crate::telemetry::source_read) struct SourceReadSnapshot<'a> {
     pub receipts: SnapshotReceipts,
     pub records: u32,
     source: &'a CollectionDescription,
     rows: &'a [(&'a DiagnosticEvidenceRef, &'a ExportedRecord)],
+}
+
+impl CollectionDescription {
+    /// A native point is only meaningful in its own snapshot. Require the complete header
+    /// proof here so standalone checks and canonical replay use the same target and clocks.
+    pub(crate) fn bound_read_snapshot(
+        &self,
+        expected: SourceReadQuestion,
+    ) -> Option<(&StateSnapshotDescription, &SourceReadHeader)> {
+        let SourceObservation::Snapshot {
+            snapshot,
+            header: Some(SnapshotCaptureHeader::SourceRead(header)),
+            scope: Some(_),
+        } = &self.observation
+        else {
+            return None;
+        };
+        (expected.accepts_dataset(snapshot.dataset)
+            && self.observation.source_read_question() == Some(expected)
+            && self.partition_is_consistent())
+        .then_some((snapshot, header))
+    }
 }
 
 impl SourceReadFocus {
@@ -26,18 +49,11 @@ impl SourceReadFocus {
         capture: &DiagnosticCaptureRef,
         rows: &'a [(&'a DiagnosticEvidenceRef, &'a ExportedRecord)],
     ) -> Result<SourceReadSnapshot<'a>> {
-        let SourceObservation::Snapshot {
-            snapshot,
-            header: Some(SnapshotCaptureHeader::SourceRead(header)),
-            scope: Some(_),
-        } = &source.observation
-        else {
-            return Err(culprit_model::locate_error!(invalid()));
-        };
+        let (snapshot, header) =
+            source.bound_read_snapshot(expected).ok_or_else(|| culprit_model::locate_error!(invalid()))?;
         // The canonical reader can retain a subset only for a native query selection.
         let declared = snapshot.records as usize;
         if self.question != expected
-            || source.observation.source_read_question() != Some(expected)
             || !self.retains_result_rows()
             || rows.len() > declared
             || rows.len() < declared && !self.selects_result_rows()
@@ -49,7 +65,6 @@ impl SourceReadFocus {
             .authorized_original_context(original_source, &execution)
             .ok_or_else(|| culprit_model::locate_error!(invalid()))?;
         if !self.matches_original(original_source, original)
-            || !source.partition_is_consistent()
             || header.focus_key != self.key()?
             || !capture.follows_native_read(self.target.engine(), &self.basis, &basis_context, &header.execution)
             || source.captured_range()?.scope_id != capture.source_scope_id
@@ -69,6 +84,7 @@ impl SourceReadFocus {
 
 impl<'a> SourceReadSnapshot<'a> {
     /// Canonical validation reconstructs an export. Also verify the actual supplied envelope.
+    /// Re-export binds each native point to this source before interpretation.
     fn record<'r>(&self, receipt: &DiagnosticEvidenceRef, row: &'r ExportedRecord) -> Result<&'r TelemetryRecord> {
         if !receipt.belongs_to(&self.receipts.result) {
             return Err(culprit_model::locate_error!(invalid()));

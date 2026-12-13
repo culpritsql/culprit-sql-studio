@@ -35,9 +35,6 @@ impl SourceReadFocus {
                 else {
                     return Err(culprit_model::locate_error!(invalid()));
                 };
-                if result.receipts.result_context.target != source.target {
-                    return Err(culprit_model::locate_error!(invalid()));
-                }
                 Some((receipt, point.as_ref()))
             }
             None => None,

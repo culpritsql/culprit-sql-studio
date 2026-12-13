@@ -1,11 +1,9 @@
-use super::{
-    CollectionDescription, MssqlWorkerRequest, MssqlWorkerStarvationPoint, SnapshotDataset, worker_point_fits_source,
-};
-use crate::telemetry::NativeDataset;
+use super::{CollectionDescription, MssqlWorkerRequest, MssqlWorkerStarvationPoint, worker_point_fits_source};
 use crate::telemetry::{
     ExportedRecord, SnapshotCaptureHeader, SourceObservation, SourceReadExecutionScope, SourceReadQuestion,
     StateSnapshotDescription, TelemetryRecord,
 };
+use crate::telemetry::{NativeDataset, SnapshotDataset};
 use culprit_model::plan::digest;
 use culprit_model::{CaptureIdentity, NativeIdentity, SourceContinuity, StateSourceCoverage};
 use culprit_mssql::operations::queues::{QueueKind, QueueSample};

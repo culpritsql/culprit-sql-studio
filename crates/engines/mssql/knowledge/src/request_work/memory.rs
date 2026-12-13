@@ -10,7 +10,7 @@ use culprit_model::{
     plan::digest,
     time::{ObservationBounds, canonical_time, valid_local_time},
 };
-use culprit_protocol::{CollectionStop, NativeReadContext, SourcePartition};
+use culprit_protocol::{CollectionStop, CollectionTarget, NativeReadContext, SourcePartition};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use ts_rs::TS;
@@ -330,6 +330,19 @@ impl<Request: RequestObservation> ExecutionGrantObservation<Request> {
         if let Some(request) = &mut self.request {
             request.redact_for_grammar(grammar);
         }
+    }
+
+    /// Every output follow-up has its own point clock and database boundary, even when the
+    /// optional workload-group observation was unavailable.
+    pub fn fits_output_read(&self, execution: &NativeReadContext, target: &CollectionTarget) -> bool {
+        execution.target.engine() == crate::ID
+            && execution.has_qualified_local_owner()
+            && execution.database_writable.is_some()
+            && execution.target.same_resource(target)
+            && target.database().is_some_and(|database| self.fits_database_capture(&database.database))
+            && ObservationBounds::new(&execution.observed_from, &execution.observed_until)
+                .is_some_and(|bounds| bounds.contains(&self.observed_at))
+            && self.fits_context(execution)
     }
 
     pub fn fits_context(&self, context: &NativeReadContext) -> bool {

@@ -104,9 +104,6 @@ impl SourceReadFocus {
             else {
                 return Err(culprit_model::locate_error!(invalid()));
             };
-            if !crate::telemetry::request_grant_fits_source(grant, source) {
-                return Err(culprit_model::locate_error!(invalid()));
-            }
             grants.push((receipt, grant.as_ref()));
         }
         OutputGrantRetentionAnswer::from_grants(result.receipts, request, &grants)
