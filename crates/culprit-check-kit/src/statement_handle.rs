@@ -180,6 +180,13 @@ pub fn names_table(object: &str, schema: &str, table: &str) -> bool {
     o == qualified || o.ends_with(&format!(".{qualified}")) || o == table.to_ascii_lowercase()
 }
 
+pub fn is_write_statement(text: &str) -> bool {
+    let verb = main_statement(text).split(|c: char| !c.is_ascii_alphabetic()).next().unwrap_or("");
+    ["insert", "update", "delete", "merge", "copy", "replace", "upsert"]
+        .iter()
+        .any(|keyword| verb.eq_ignore_ascii_case(keyword))
+}
+
 /// Where a statement's first SELECT, INSERT, UPDATE, DELETE or MERGE is, as a whole word, and which it is: past any
 /// parameter declarations and comments the engine kept with the text (Query Store's `(@p0 int)UPDATE …`).
 pub fn first_verb(text: &str) -> Option<(usize, &'static str)> {

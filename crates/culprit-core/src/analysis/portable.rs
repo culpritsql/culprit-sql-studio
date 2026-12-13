@@ -155,7 +155,7 @@ fn snapshot_checks<'a>(inputs: &'a ScanInputs<'a>, scan: &Scan<'a>) -> Result<Ve
         Box::new(checks::signals::lock_time::bind(source, scan)),
         Box::new(checks::signals::failing_query::bind()),
         Box::new(checks::signals::planning_time::bind(source, scan.base())),
-        Box::new(checks::signals::big_result::bind(source, scan.base())),
+        Box::new(checks::signals::big_result::bind(source, scan)),
         Box::new(checks::signals::replica_lag::bind(source)),
         Box::new(checks::signals::sequence_capacity::bind(source, scan.base())),
         Box::new(checks::signals::log_volume::bind(source, scan.base())),

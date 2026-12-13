@@ -13,6 +13,7 @@ use culprit_model::finding::{
     Actionability, Category, Confidence, ElapsedTimeExplanation, FindingCause, FindingFacts, Subject, SubjectKind,
 };
 use culprit_model::span::span_words;
+use culprit_model::sql::{ReadDestination, read_destination_for_grammar};
 use culprit_model::workload::{PER_DAY_MIN_HOURS, QueryStat, Workload};
 use culprit_model::{CheckId, Engine, EngineRefusal, Fix, Result, ServerInfo, Severity, Unit, format, key, t};
 
@@ -22,16 +23,12 @@ const BYTES: &str = key!("check.big_result.metric.bytes_per_run");
 
 pub struct BigResultDiagnosis {
     declaration: CheckDecl,
-    queries: Contributed<BTreeMap<usize, Option<f64>>>,
+    plan_widths: Contributed<BTreeMap<usize, f64>>,
     handle: fn(&QueryStat) -> Handle,
 }
 
 impl BigResultDiagnosis {
-    pub fn bind(
-        id: CheckId,
-        queries: Contributed<BTreeMap<usize, Option<f64>>>,
-        handle: fn(&QueryStat) -> Handle,
-    ) -> Self {
+    pub fn bind(id: CheckId, plan_widths: Contributed<BTreeMap<usize, f64>>, handle: fn(&QueryStat) -> Handle) -> Self {
         let mut declaration = CheckDecl::new(id, Category::Queries);
         declaration.applicability =
             Applicability::Where(|engine| engine.spec().check_support().query_plans_or_regression);
@@ -41,7 +38,7 @@ impl BigResultDiagnosis {
                 query.rows_per_execution().is_some_and(|rows| rows.is_finite() && rows >= 0.0)
             })
         })];
-        Self { declaration, queries, handle }
+        Self { declaration, plan_widths, handle }
     }
 }
 
@@ -53,20 +50,19 @@ impl Diagnosis for BigResultDiagnosis {
     }
 
     fn decide<'s>(&self, scan: &Scan<'s>) -> Result<Vec<Decision<Self::Case<'s>>>> {
-        let queries = scan.contribution(&self.queries)?;
+        let widths = scan.contribution(&self.plan_widths)?;
         let fields = scan.base().fields();
-        let Some(workload) = fields.workload.as_ref() else {
-            return if queries.is_empty() { Ok(Vec::new()) } else { Err(EngineRefusal::InvalidSource.into()) };
-        };
-        let observed = queries
-            .iter()
-            .map(|(position, width)| {
-                let query = workload.queries.get(*position).ok_or(EngineRefusal::InvalidSource)?;
-                Ok((query, *width))
-            })
-            .collect::<Result<Vec<_>>>()?;
+        if widths.keys().next_back().is_some_and(|position| *position >= scan.base().queries().len()) {
+            return Err(EngineRefusal::InvalidSource.into());
+        }
+        let Some(workload) = fields.workload.as_ref() else { return Ok(Vec::new()) };
+        let observed = scan.application_queries().map(|(position, query)| {
+            let width =
+                query.costs.as_ref().and_then(|costs| costs.row_bytes).or_else(|| widths.get(&position).copied());
+            (query, width)
+        });
         let complete = complete_workload(workload, &fields.sources);
-        Ok(cases(workload, scan.server(), scan.engine(), observed.into_iter(), |query| {
+        Ok(cases(workload, scan.server(), scan.engine(), observed, |query| {
             query_stopped(workload, query, complete).is_some()
         })
         .into_iter()
@@ -120,7 +116,9 @@ fn cases<'s>(
         .filter(|(q, _)| q.executions >= 20.0)
         .filter_map(|(q, width)| {
             let rows = q.rows? / q.executions;
-            (rows >= 10_000.0).then_some((q, rows, width))
+            (rows >= 10_000.0
+                && read_destination_for_grammar(&q.text, engine.spec().grammar()) == Some(ReadDestination::Client))
+            .then_some((q, rows, width))
         })
         .map(|(q, rows, width)| {
             let export = workload_export(Some(workload), q);
