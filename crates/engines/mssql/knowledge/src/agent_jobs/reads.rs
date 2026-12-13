@@ -1,4 +1,6 @@
 //! Bounded SQL Server Agent capability, admission and metadata reads.
+mod inventory;
+pub use inventory::Capture;
 mod decode;
 pub mod layout;
 mod native;

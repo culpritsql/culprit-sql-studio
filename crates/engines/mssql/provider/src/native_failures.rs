@@ -1,20 +1,12 @@
-//! Settle interactive and background Extended Event reads on the originating SQL Server connection.
-use crate::{
-    conn::Pool,
-    read::{FrozenReader, NativeRead, ReadSession},
-    sources,
-};
-#[cfg(test)]
-use crate::{
-    database_identity,
-    read::{Parameter, ReadError},
-};
-use culprit_model::{Coverage, Result};
-#[cfg(test)]
-use culprit_model::{Error, ErrorCode};
-use culprit_mssql_knowledge::native_failures::extended_events::{ExtendedEventsFrame, MssqlExtendedEventsSnapshot};
+//! Bind the declared Extended Events read to an owned native session.
+use crate::conn::Pool;
+use crate::read::{FrozenReader, ReadSession};
+
+use culprit_model::Result;
+
+use culprit_mssql_knowledge::native_failures::extended_events::ExtendedEventsFrame;
 pub(crate) use culprit_mssql_knowledge::native_failures::reads::*;
-use culprit_protocol::{CollectionBudget, CollectionStop, CollectionSubject, SourceShutdown};
+use culprit_protocol::{CollectionBudget, CollectionSubject};
 use culprit_read::NativeFrozenCapture;
 use std::sync::Arc;
 
@@ -37,45 +29,20 @@ pub(crate) fn open(
     Ok(Box::new(FrozenReader::bind(io, capture)))
 }
 
-pub(crate) async fn collect(pool: Arc<Pool>, host: &str, port: u16) -> (Option<MssqlExtendedEventsSnapshot>, Coverage) {
-    let budget = bounded_budget(&CollectionBudget::default());
-    let mut io = ReadSession::new(pool, budget);
-    collect_from(&mut io, host, port).await
-}
+#[cfg(test)]
+use crate::sources;
+#[cfg(test)]
+use crate::{
+    database_identity,
+    read::{Parameter, ReadError},
+};
+#[cfg(test)]
+use culprit_mssql_knowledge::scan::areas::native_failures::collect_from;
+#[cfg(test)]
+use culprit_protocol::CollectionStop;
 
-pub(crate) async fn collect_from<R: NativeRead>(
-    io: &mut R,
-    host: &str,
-    port: u16,
-) -> (Option<MssqlExtendedEventsSnapshot>, Coverage) {
-    let mut coverage = Coverage::default();
-    let outcome = collect_staged(io, host, port).await;
-    let outcome = if io.close().await == SourceShutdown::Unconfirmed {
-        Err(CollectionStop::CancellationUnconfirmed.error())
-    } else {
-        outcome
-    };
-    match outcome {
-        Ok((snapshot, complete_scope)) => {
-            if complete_scope {
-                coverage.completed(&sources::NATIVE_FAILURES, snapshot.observations.len());
-            } else {
-                coverage.partial(
-                    &sources::NATIVE_FAILURES,
-                    culprit_model::message!("provider.mssql.native_failures.partial"),
-                );
-            }
-            (Some(snapshot), coverage)
-        }
-        Err(error) => {
-            coverage.source_failed(&sources::NATIVE_FAILURES, &error);
-            if let Some(hint) = error.hint_source() {
-                coverage.note(sources::NATIVE_FAILURES.name, hint);
-            }
-            (None, coverage)
-        }
-    }
-}
+#[cfg(test)]
+use culprit_model::{Error, ErrorCode};
 
 #[cfg(test)]
 mod tests;

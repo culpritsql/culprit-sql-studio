@@ -4,19 +4,12 @@ use crate::{
     read::{NativeRead, ReadSession},
 };
 pub(crate) use culprit_mssql_knowledge::query_store::reads::reader::Reader;
-use culprit_protocol::CollectionBudget;
 use std::sync::Arc;
 
-const SNAPSHOT_BYTES: u32 = 8 * 1024 * 1024;
-const SNAPSHOT_TIMEOUT_MS: u32 = 120_000;
 pub(crate) fn open(pool: Arc<Pool>) -> Reader<ReadSession> {
-    let budget = CollectionBudget {
-        page_bytes: SNAPSHOT_BYTES,
-        total_timeout_ms: SNAPSHOT_TIMEOUT_MS,
-        ..CollectionBudget::default()
-    };
-    Reader::new(ReadSession::new(pool, budget))
+    Reader::new(ReadSession::new(pool, culprit_mssql_knowledge::scan::query_store_budget()))
 }
+
 impl<R: NativeRead> NativeRead for Reader<R> {
     fn source_metrics(&self) -> Option<crate::SourceReadMetrics> {
         self.session().source_metrics()

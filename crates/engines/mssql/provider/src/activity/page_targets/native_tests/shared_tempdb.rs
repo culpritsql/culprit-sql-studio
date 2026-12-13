@@ -165,7 +165,8 @@ fn native_temporary_object_ids_can_be_negative_without_losing_application_scope(
 }
 
 fn reader(fixture: &Fixture, readiness_remaining: Option<Duration>) -> Result<ActivityReader> {
-    let mut budget = crate::page_waits::bounded_budget(&CollectionBudget::default());
+    let mut budget =
+        culprit_mssql_knowledge::request_work::page_waits::budget::bounded_budget(&CollectionBudget::default());
     if let Some(remaining) = readiness_remaining {
         let milliseconds = u32::try_from(remaining.as_millis()).unwrap_or(u32::MAX);
         budget.total_timeout_ms = budget.total_timeout_ms.min(milliseconds);
