@@ -500,7 +500,7 @@ fn a_valid_page_report_cannot_be_attached_to_another_native_actor_in_the_same_da
     files
         .commit_diagnostics(
             input.clone(),
-            update(&input, vec![first_episode.clone(), second_episode.clone()], vec![None, None], "two-waiters"),
+            update(&input, vec![first_episode.clone(), second_episode.clone()], "two-waiters"),
         )
         .unwrap();
     let page = PageWaitObservation {
@@ -616,10 +616,7 @@ async fn parent_pin_survives_checkpoint_eviction_race_and_transfers_until_result
     let input = files.next_diagnostic_input(DIAGNOSTIC_CONTROLLER_VERSION).unwrap().unwrap();
     let question = focus(&input);
     let initial = files
-        .commit_diagnostics(
-            input.clone(),
-            update(&input, vec![page_episode(&input, &question)], vec![None], "initial-page-wait"),
-        )
+        .commit_diagnostics(input.clone(), update(&input, vec![page_episode(&input, &question)], "initial-page-wait"))
         .unwrap();
     let prepared = files.prepare_delivery(&native.observation_id, contract.clone(), vec![]).unwrap();
     let native_commit = stage_and_commit(&store, owner.fence(), None, &prepared).await.unwrap();
@@ -685,9 +682,8 @@ async fn parent_pin_survives_checkpoint_eviction_race_and_transfers_until_result
         capture: current.parent.clone(),
         parent: Box::new(input.rows[0].reference.clone()),
     });
-    let final_capture = files
-        .commit_diagnostics(current.clone(), update(&current, vec![episode], vec![Some("1".into())], "focused-gone"))
-        .unwrap();
+    let final_capture =
+        files.commit_diagnostics(current.clone(), update(&current, vec![episode], "focused-gone")).unwrap();
     assert!(!pin(&files, &focus_owner));
     assert!(pin(&files, &format!("derived:{}", final_capture.observation_id)));
     assert!(!files.evict(&native_commit).unwrap());

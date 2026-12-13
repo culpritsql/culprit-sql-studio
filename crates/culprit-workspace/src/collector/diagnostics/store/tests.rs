@@ -126,20 +126,15 @@ fn start(input: &DiagnosticInput) -> DiagnosticUpdate {
         row.reference.clone(),
     )
     .unwrap();
-    update(input, vec![episode], vec![None], "initial")
+    update(input, vec![episode], "initial")
 }
-fn update(
-    input: &DiagnosticInput,
-    episodes: Vec<DiagnosticEpisode>,
-    previous: Vec<Option<String>>,
-    step: &str,
-) -> DiagnosticUpdate {
+fn update(input: &DiagnosticInput, episodes: Vec<DiagnosticEpisode>, step: &str) -> DiagnosticUpdate {
     let at = "2026-11-14T08:03:00Z".to_owned();
     let revisions = episodes
         .iter()
         .cloned()
-        .zip(previous)
-        .map(|(episode, previous_revision)| {
+        .map(|episode| {
+            let previous_revision = episode.revision.previous();
             let mut inputs = vec![episode.first.clone()];
             for reference in [&episode.latest].into_iter().chain(episode.peak.iter()) {
                 if !inputs.contains(reference) {
@@ -329,7 +324,7 @@ fn a_partial_or_empty_later_population_cannot_silently_drop_old_episodes() {
     resolved.revision = "2".parse().unwrap();
     resolved.lifecycle = DiagnosticLifecycle::Resolved;
     resolved.recovery = Some(DiagnosticRecoveryProof::CompleteScope { capture: partial.parent.clone() });
-    forged = update(&partial, vec![resolved], vec![Some("1".into())], "false-recovery");
+    forged = update(&partial, vec![resolved], "false-recovery");
     assert!(files.commit_diagnostics(partial, forged).is_err(), "unknown native visibility cannot prove resolution");
 }
 #[test]
@@ -534,7 +529,7 @@ async fn publication_before_analysis_survives_volume_loss_and_preserves_the_full
         input.rows[1].reference.clone(),
     )
     .unwrap();
-    initial.revisions.extend(update(&input, vec![second.clone()], vec![None], "second").revisions);
+    initial.revisions.extend(update(&input, vec![second.clone()], "second").revisions);
     initial.checkpoint.episodes.push(second);
     let expected = initial.checkpoint.clone();
     let derived = cold.commit_diagnostics(input, initial).unwrap();
@@ -588,9 +583,7 @@ fn recovery_before_enrichment_retains_pending_analysis_and_a_later_result_does_n
     episode.revision = "2".parse().unwrap();
     episode.lifecycle = DiagnosticLifecycle::Resolved;
     episode.recovery = Some(DiagnosticRecoveryProof::CompleteScope { capture: input.parent.clone() });
-    files
-        .commit_diagnostics(input.clone(), update(&input, vec![episode], vec![Some("1".into())], "resolved-pending"))
-        .unwrap();
+    files.commit_diagnostics(input.clone(), update(&input, vec![episode], "resolved-pending")).unwrap();
     let input = files.diagnostic_input(&empty.observation_id, DIAGNOSTIC_CONTROLLER_VERSION).unwrap();
     let mut episode = input.checkpoint.as_ref().unwrap().episodes[0].clone();
     assert_eq!(episode.lifecycle, DiagnosticLifecycle::Resolved);
@@ -599,9 +592,7 @@ fn recovery_before_enrichment_retains_pending_analysis_and_a_later_result_does_n
     episode.revision = "3".parse().unwrap();
     episode.analysis = DiagnosticAnalysisStatus::Unresolved;
     episode.issue = Some(DiagnosticAnalysisIssue::EvidenceUnavailable);
-    files
-        .commit_diagnostics(input.clone(), update(&input, vec![episode], vec![Some("2".into())], "no-more-evidence"))
-        .unwrap();
+    files.commit_diagnostics(input.clone(), update(&input, vec![episode], "no-more-evidence")).unwrap();
     assert!(
         files
             .diagnostic_input(&empty.observation_id, DIAGNOSTIC_CONTROLLER_VERSION)
@@ -729,12 +720,7 @@ fn a_complete_inventory_cannot_resolve_a_present_actor_whose_required_measuremen
     episode.recovery = Some(DiagnosticRecoveryProof::CompleteScope { capture: current.parent.clone() });
     episode.revision = "2".parse().unwrap();
     assert!(
-        files
-            .commit_diagnostics(
-                current.clone(),
-                update(&current, vec![episode], vec![Some("1".into())], "false-present-recovery")
-            )
-            .is_err()
+        files.commit_diagnostics(current.clone(), update(&current, vec![episode], "false-present-recovery")).is_err()
     );
     assert!(files.next_diagnostic_input(DIAGNOSTIC_CONTROLLER_VERSION).unwrap().is_some());
     assert_eq!(files.journal.status(10, None).unwrap().captures, 3);

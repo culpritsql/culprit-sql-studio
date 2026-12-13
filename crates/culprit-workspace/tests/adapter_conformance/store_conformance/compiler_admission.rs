@@ -95,7 +95,7 @@ pub async fn a_missing_waiter_or_gateway_keeps_the_original_roster_and_an_explic
         assert_eq!(result.gateways.len(), 2);
         assert_eq!(result.membership, CompilationAdmissionMembership::Observed);
         let observations = decoded_observations(&capture);
-        assert!(observations.iter().all(|row| result.accepts_observation(row)));
+        assert!(observations.iter().all(|&row| result.accepts_observation(row)));
         assert!(!result.matches_observations(observations));
         assert_eq!(capture.metrics().recovery_objects, 0);
         assert_eq!(fixture.recovery.object_reads.load(Ordering::SeqCst), before);
