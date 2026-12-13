@@ -3144,6 +3144,55 @@ fn admitted_lint_and_rewrite_match_saved_entry_output() {
 }
 
 #[test]
+fn admitted_plan_references_require_the_recorded_relation_in_both_consumers() {
+    use culprit_check_kit::sql_lint::SqlLintWorkload;
+    let mut snapshot = lint_target_snapshot("shop", "orders");
+    snapshot.server.database = "app".into();
+    let queries = &mut snapshot.workload.as_mut().unwrap().queries;
+    let mut query = queries.iter().find(|q| q.plan.is_some()).unwrap().clone();
+    query.text = "SELECT * FROM shop.orders".into();
+    query.last_seen = None;
+    query.executions = 10.0;
+    query.plan =
+        Some(crate::analysis::plan_fixture::for_owner(query.plan.as_ref().unwrap(), snapshot.server.engine.clone()));
+    crate::analysis::plan_fixture::edit(query.plan.as_mut().unwrap(), |plan| {
+        plan.root.children.clear();
+        plan.root.object = Some("shop.orders".into());
+    });
+    *queries = vec![query];
+    let roster = culprit_portable_roster::builtin_roster();
+    let profile = roster.require(&snapshot.server.engine).unwrap().spec();
+    let plans = crate::CheckEngines::Admitted(&roster).plans();
+    let check = |snapshot: &mut Snapshot, name: &str, expected: usize| {
+        let plan = snapshot.workload.as_mut().unwrap().queries[0].plan.as_mut().unwrap();
+        crate::analysis::plan_fixture::edit(plan, |plan| {
+            plan.root.names.relation = crate::analysis::plan_fixture::relation(name);
+        });
+        let workload = super::SnapshotWorkload { snapshot, profile, plans: Some(plans) };
+        assert_eq!(workload.active_queries_touching("shop", "orders", None).len(), expected, "{name}");
+        let touching = crate::analysis::support::check_queries_touching(
+            snapshot,
+            "shop",
+            "orders",
+            profile.grammar(),
+            Some(plans),
+        );
+        assert_eq!(touching.count(), expected, "{name}");
+    };
+    for name in ["app.shop.orders", "shop.orders", "orders"] {
+        check(&mut snapshot, name, 1);
+    }
+    for name in ["remote.shop.orders", "other.orders", r#""shop.orders""#, ""] {
+        check(&mut snapshot, name, 0);
+    }
+    let mut other = snapshot.tables[0].clone();
+    other.schema = "archive".into();
+    snapshot.tables.push(other);
+    check(&mut snapshot, "orders", 0);
+    check(&mut snapshot, "shop.orders", 1);
+}
+
+#[test]
 fn refused_plan_lint_references_match_missing_plan() {
     let mut snapshot = lint_target_snapshot("shop", "orders");
     let queries = &mut snapshot.workload.as_mut().unwrap().queries;

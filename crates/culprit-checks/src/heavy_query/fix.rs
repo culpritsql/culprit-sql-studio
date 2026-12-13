@@ -646,9 +646,10 @@ fn storage_fix(
 /// A seek followed by a filter, beside a statement that reads many pages and returns little. The plan's estimates
 /// and the statement's recorded reads are separate evidence: pages cannot establish how many rows a lookup handled.
 pub struct ResidualRead<'a> {
-    /// The seek, and the step that checks each row it finds: the seek itself, or a lookup into the table.
+    /// The typed seek and any direct lookup that checks the rows it finds.
     seek: &'a PlanNode,
-    pub(super) check: &'a PlanNode,
+    lookup: Option<&'a PlanNode>,
+    index: &'a culprit_model::SqlIdent,
     pub(super) schema: String,
     pub(super) table: String,
     /// The columns it seeks on, and those it checks afterwards.
@@ -669,22 +670,23 @@ pub(super) fn residual_read<'a>(
     let plan = input.wire();
     let read_unit = input.policy().read_unit();
     let nodes = plan.nodes();
-    let (seek, check) = nodes
+    let (seek, lookup) = nodes
         .iter()
         .copied()
-        .filter(|n| n.kind == NodeKind::Lookup && n.op.contains("Lookup") && n.predicate.is_some())
-        .find_map(|lookup| {
-            let seek = nodes.iter().copied().find(|s| {
-                s.kind == NodeKind::Seek && s.index.is_some() && s.object.is_some() && s.object == lookup.object
-            })?;
-            Some((seek, lookup))
-        })
+        .filter_map(PlanNode::direct_index_lookup)
+        .find(|(seek, lookup)| seek.kind == NodeKind::Seek && lookup.predicate.is_some())
+        .map(|(seek, lookup)| (seek, Some(lookup)))
         .or_else(|| {
-            let seek = nodes.iter().copied().find(|s| {
-                s.kind == NodeKind::Seek && s.index.is_some() && s.object.is_some() && s.predicate.is_some()
+            let seek = nodes.iter().copied().find(|node| {
+                node.kind == NodeKind::Seek
+                    && node.names.index.is_some()
+                    && node.names.relation.is_some()
+                    && node.predicate.is_some()
             })?;
-            Some((seek, seek))
+            Some((seek, None))
         })?;
+    let index = seek.names.index.as_ref()?;
+    let check = lookup.unwrap_or(seek);
     let mut keys = predicate_columns(seek.seek_predicate.as_deref().unwrap_or_default());
     keys.equality.append(&mut keys.range);
     let checked_columns = predicate_columns(check.predicate.as_deref()?);
@@ -696,19 +698,23 @@ pub(super) fn residual_read<'a>(
     {
         return None;
     }
-    let (schema, table) = plan_target_in(&cx.snapshot.server.database, cx.profile.plan, seek)?;
-    Some(ResidualRead { seek, check, schema, table, sought: keys.equality, checked, read_unit, reads, returns })
+    let (schema, table) = plan_target_in(&cx.snapshot.server.database, input.policy().plan, seek)?;
+    Some(ResidualRead { seek, lookup, index, schema, table, sought: keys.equality, checked, read_unit, reads, returns })
 }
 
 impl ResidualRead<'_> {
+    pub(super) fn check(&self) -> &PlanNode {
+        self.lookup.unwrap_or(self.seek)
+    }
+
     /// What the plan estimates of the seek and its check, beside what the statement's runs read and return.
     pub(super) fn evidence(&self) -> String {
         let seek = self.seek;
-        let index = seek.index.as_deref().unwrap_or_default().trim_matches(['[', ']', '"', '`']);
+        let index = self.index.as_str();
         let expected = seek.est_rows_total().round().max(1.0);
         let (rows, sought, checked) =
             (format::count(expected), format::list(&self.sought), format::list(&self.checked));
-        let shape = if std::ptr::eq(seek, self.check) {
+        let shape = if self.lookup.is_none() {
             t!(
                 "check.heavy_query.lookups.checks",
                 rows = rows,

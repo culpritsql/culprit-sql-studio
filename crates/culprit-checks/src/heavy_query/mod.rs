@@ -473,7 +473,7 @@ pub fn decide<'a>(
             // The next steps tied to one operator: measure a seek's residual filter, or inspect a whole-table read.
             let step = match (&lookups, whole_scan) {
                 (Some(lookups), _) => Some((
-                    lookups.check.id,
+                    lookups.check().id,
                     Remedy::Measure { schema: lookups.schema.clone(), table: lookups.table.clone() },
                 )),
                 (None, Some((plan, node))) => {
