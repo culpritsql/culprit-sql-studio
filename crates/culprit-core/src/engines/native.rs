@@ -350,7 +350,7 @@ pub trait NativeEngineSpec: Send + Sync {
     /// Optional explanation and next step for one qualified, direct blocking edge.
     fn focused_lock_guidance(
         &self,
-        _head: &str,
+        _head: &culprit_model::ActivityKey,
         _wait_type: &str,
         _lock: &crate::blocking::LockWait,
     ) -> Option<(culprit_model::i18n::Message, culprit_model::i18n::Message)> {

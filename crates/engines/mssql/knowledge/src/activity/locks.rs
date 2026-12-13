@@ -19,9 +19,10 @@ pub use object::{
 /// A matching object data-lock request allows investigating escalation. It cannot
 /// identify the acquiring statement or establish that escalation actually occurred.
 pub fn focused_lock_guidance<Native>(
-    head: &str,
+    head: &ActivityKey,
     wait_type: &str,
     lock: &culprit_protocol::activity::LockWait<Native>,
+    object_point: impl FnOnce(&Native) -> Option<&MssqlObjectLockPoint>,
 ) -> Option<(Message, Message)> {
     let mode = lock.mode.as_deref()?;
     if !lock.resource.as_deref()?.eq_ignore_ascii_case("OBJECT")
@@ -30,11 +31,18 @@ pub fn focused_lock_guidance<Native>(
     {
         return None;
     }
+    // A native point can retain an earlier mode and label even when the settling read
+    // lost visibility. These display fields cannot override incomplete native evidence.
+    if let Some(native) = lock.native.as_deref()
+        && !object_point(native)?.granted_data_conflict(head)
+    {
+        return None;
+    }
     let object = lock.object.as_deref().unwrap_or_default();
     Some((
         message!(
             "view.blocking.synthesis.object_escalation.mechanism",
-            head = head,
+            head = head.session.id.as_str(),
             has_object = MessageValue::keyword(if object.is_empty() { "no" } else { "yes" }),
             object = object
         ),
@@ -84,6 +92,17 @@ pub enum MssqlActivityLock {
 }
 
 impl MssqlObjectLockPoint {
+    fn granted_data_conflict(&self, head: &ActivityKey) -> bool {
+        let Some(requested) = &self.requested_mode else { return false };
+        self.blockers.iter().any(|owner| {
+            owner.context.actor.as_ref() == Some(head)
+                && self.edge(owner) == culprit_protocol::activity::NativeRelationLockEdge::GrantedConflict
+                && owner.granted_modes.iter().any(|granted| {
+                    matches!(granted, MssqlObjectLockMode::Other(_)) && requested.conflicts_with(granted) == Some(true)
+                })
+        })
+    }
+
     pub fn matches_lock<Native>(&self, key: &ActivityKey, lock: &culprit_protocol::activity::LockWait<Native>) -> bool {
         self.is_valid_for(key)
             && self.resource.as_ref().is_none_or(|_| lock.resource.as_deref() == Some("OBJECT"))

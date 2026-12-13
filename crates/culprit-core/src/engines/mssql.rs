@@ -497,11 +497,14 @@ impl NativeEngineSpec for Mssql {
 
     fn focused_lock_guidance(
         &self,
-        head: &str,
+        head: &culprit_model::ActivityKey,
         wait_type: &str,
         lock: &crate::blocking::LockWait,
     ) -> Option<(culprit_model::i18n::Message, culprit_model::i18n::Message)> {
-        culprit_mssql::activity::locks::focused_lock_guidance(head, wait_type, lock)
+        culprit_mssql::activity::locks::focused_lock_guidance(head, wait_type, lock, |native| match native {
+            crate::blocking::NativeLockEvidence::MssqlObject(point) => Some(point.as_ref()),
+            _ => None,
+        })
     }
 
     fn native_wait_mechanism(&self, native_type: &str) -> Option<culprit_model::waits::WaitMechanism> {

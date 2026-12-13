@@ -374,7 +374,8 @@ fn enrich_blocking_root_cause(
     // provides context for a single qualified observation, and multiple roots are ambiguous.
     let mut chains = blocking.chains.iter().filter(|chain| contains_request(&chain.tree, victim));
     let Some(chain) = chains.next() else { return };
-    if chains.next().is_some() || chain.tree.context.is_none() {
+    let Some(head) = activity_key(&chain.tree) else { return };
+    if chains.next().is_some() {
         return;
     }
     if idle_transaction(chain, rows) {
@@ -385,8 +386,7 @@ fn enrich_blocking_root_cause(
     if let Some(waiter) = chain.tree.children.iter().find(|child| activity_key(child) == Some(victim))
         && let Some(lock) = &waiter.lock
         && let Some(wait) = waiter.context.as_ref().and_then(|context| context.wait.as_deref())
-        && let Some((mechanism, action)) =
-            crate::engines::native_spec(engine).focused_lock_guidance(&chain.head, wait, lock)
+        && let Some((mechanism, action)) = crate::engines::native_spec(engine).focused_lock_guidance(head, wait, lock)
     {
         append_paragraph(&mut explanation.mechanism, Some(mechanism));
         append_paragraph(&mut explanation.action, Some(action));
