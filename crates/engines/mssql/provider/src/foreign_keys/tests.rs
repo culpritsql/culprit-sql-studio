@@ -4,6 +4,7 @@ use crate::{
     resources::test_support::{FakeRead, replace},
     value::Val,
 };
+use culprit_mssql_knowledge::catalog::foreign_keys::MssqlForeignKey;
 
 #[tokio::test]
 async fn native_column_pairs_preserve_names_and_order_through_app_and_export_projections() {

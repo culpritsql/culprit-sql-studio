@@ -5,7 +5,6 @@ use crate::value::Rec;
 use culprit_model::Result;
 #[cfg(test)]
 use culprit_mssql_knowledge::catalog::check_constraints::MssqlCheckConstraint;
-pub(crate) use culprit_mssql_knowledge::catalog::sql::check_constraint_relation_issues as issues_sql;
 
 pub(crate) use culprit_mssql_knowledge::catalog::sql::check_constraints as select_sql;
 
