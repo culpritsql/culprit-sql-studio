@@ -210,7 +210,7 @@ fn focused(files: &mut Files, request_state: PageWaitRequestState, with_row: boo
                 observed_from: result.observed_from.clone(),
                 observed_until: result.observed_until.clone(),
                 records: rows.len() as u32,
-                sources: vec![StateSourceCoverage::observed("native-page-point".into(), rows.len() as u32, !with_row)],
+                sources: vec![StateSourceCoverage::observed("native-page-point".into(), rows.len() as u32, false)],
             },
             culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedPageWaitScope {
                 result: Box::new(result),
@@ -281,6 +281,7 @@ fn missing_changed_and_empty_focus_results_remain_exact_empty_points_not_origina
             panic!()
         };
         assert_eq!(snapshot.records, 0);
+        assert!(!snapshot.sources[0].complete_scope);
         assert_eq!(result.request, request);
         assert_eq!(result.wait, PageWaitRelation::Unqualified);
         assert_ne!(result.focus.participant.parent.capture, capture);
