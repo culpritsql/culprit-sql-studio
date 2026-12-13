@@ -129,7 +129,7 @@ pub trait NativeSummary {
 #[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
 pub struct ReadWorkMetrics<Native> {
     /// Capture-route self-observation only; no current database identity or full connectivity population.
-    #[serde(deserialize_with = "required_field")]
+    #[serde(deserialize_with = "crate::required_nullable")]
     pub connection_work: Option<Box<ReadConnectionWork>>,
     pub active_tasks: u32,
     pub untracked_tasks: u32,
@@ -146,12 +146,12 @@ pub struct ReadWorkMetrics<Native> {
 #[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
 #[serde(bound(deserialize = "Summary: Deserialize<'de>"))]
 pub struct ReadWorkSummary<Summary> {
-    #[serde(deserialize_with = "required_field")]
+    #[serde(deserialize_with = "crate::required_nullable")]
     pub connection_work: Option<Box<ReadConnectionWork>>,
     pub active_tasks: u32,
     pub untracked_tasks: u32,
     pub templates: Vec<ReadQueryMetrics>,
-    #[serde(deserialize_with = "required_field")]
+    #[serde(deserialize_with = "crate::required_nullable")]
     pub native_session_work: Option<Box<Summary>>,
 }
 
@@ -228,11 +228,5 @@ impl<Summary: NativeSummary> ReadWorkSummary<Summary> {
             && self.templates.iter().all(|metric| matches!(metric.statement, DefinitionPayload::Unavailable { .. }))
     }
 }
-fn required_field<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
-    reader: D,
-) -> std::result::Result<Option<T>, D::Error> {
-    Option::<T>::deserialize(reader)
-}
-
 #[cfg(test)]
 mod tests;

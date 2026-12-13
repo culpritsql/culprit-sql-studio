@@ -581,6 +581,8 @@ fn export_protocol_declarations() {
     ScheduledCollection::<()>::export(&config).unwrap();
     provider_observation::ProviderReadCoverage::export(&config).unwrap();
     provider_observation::ProviderReadDisposition::export(&config).unwrap();
+    provider_observation::ProviderReaderSummary::<()>::export(&config).unwrap();
+    provider_observation::ProviderAcquisitionSummary::<()>::export(&config).unwrap();
     provider_observation::ProviderReadKind::export(&config).unwrap();
     provider_observation::ProviderReaderDisposition::export(&config).unwrap();
     provider_observation::ProviderFactoryOutcome::export(&config).unwrap();

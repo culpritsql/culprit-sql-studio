@@ -109,9 +109,8 @@ PopulationSnapshots.ts PostgresAnswer.ts
 PostgresCopyWorkObservation.ts
 PostgresPrerequisite.ts
 Pressure.ts
-ProviderAcquisitionReport.ts ProviderAcquisitionSummary.ts
+ProviderAcquisitionReport.ts
 ProviderIncident.ts ProviderIncidentSource.ts
-ProviderReaderSummary.ts
 QueryCosts.ts
 QueryHint.ts QueryHistoryFragment.ts
 QueryProgress.ts QueryRef.ts

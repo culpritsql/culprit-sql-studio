@@ -18,6 +18,7 @@ pub use history_capture::NativeHistoryCapture;
 mod paged_capture;
 pub use paged_capture::NativePagedCapture;
 mod profile;
+pub mod provider_observation;
 mod session;
 mod statement_accounting;
 pub use statement_accounting::{ReadMetricsRecorder, ReadTaskOutcome};

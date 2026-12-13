@@ -3,16 +3,16 @@ use super::{
     CollectionStop, EngineId, Instant, ProviderAcquisitionSummary, ProviderFactorySpan, ProviderReadContext,
     ProviderReadFailure, ProviderReadKind, Result, SourceAdmissionRoute, freeze, invalid, locked, now,
 };
-use culprit_protocol::provider_observation::ProviderFactoryOutcome;
 use culprit_protocol::provider_observation::{ProviderReadDisposition, ProviderReadGap};
-pub struct ProviderOperationObservation {
-    pub(super) context: ProviderReadContext,
+use culprit_protocol::{provider_observation::ProviderFactoryOutcome, read_metrics::NativeWork};
+pub struct ProviderOperationObservation<Native: NativeWork> {
+    pub(super) context: ProviderReadContext<Native>,
 }
-impl ProviderOperationObservation {
+impl<Native: NativeWork<Summary: Clone + serde::Serialize>> ProviderOperationObservation<Native> {
     pub fn unobserved() -> Self {
         Self { context: ProviderReadContext::unobserved() }
     }
-    pub fn context(&self) -> ProviderReadContext {
+    pub fn context(&self) -> ProviderReadContext<Native> {
         self.context.clone()
     }
     pub fn is_observed(&self) -> bool {
@@ -67,7 +67,7 @@ impl ProviderOperationObservation {
         original: &Result<T>,
         disposition: ProviderReadDisposition,
         finalization: Result<()>,
-    ) -> Option<ProviderAcquisitionSummary> {
+    ) -> Option<ProviderAcquisitionSummary<Native::Summary>> {
         let state = self.context.state.as_ref()?;
         let mut state = locked(state);
         if state.closed {
@@ -82,7 +82,7 @@ impl ProviderOperationObservation {
         }
         Some(freeze(&mut state, original.as_ref().err().map(ProviderReadFailure::from_error)))
     }
-    pub fn factory(&self) -> ProviderFactoryObservation {
+    pub fn factory(&self) -> ProviderFactoryObservation<Native> {
         let began = now();
         let mut active = false;
         self.context.update(|state| {
@@ -101,13 +101,13 @@ impl ProviderOperationObservation {
         ProviderFactoryObservation { context: self.context.clone(), started: Instant::now(), active, finished: false }
     }
 }
-pub struct ProviderFactoryObservation {
-    context: ProviderReadContext,
+pub struct ProviderFactoryObservation<Native: NativeWork> {
+    context: ProviderReadContext<Native>,
     started: Instant,
     active: bool,
     finished: bool,
 }
-impl ProviderFactoryObservation {
+impl<Native: NativeWork> ProviderFactoryObservation<Native> {
     pub fn finish<T>(mut self, result: &Result<T>) {
         let outcome = match result {
             Ok(_) => ProviderFactoryOutcome::Constructed,
@@ -133,7 +133,7 @@ impl ProviderFactoryObservation {
         });
     }
 }
-impl Drop for ProviderFactoryObservation {
+impl<Native: NativeWork> Drop for ProviderFactoryObservation<Native> {
     fn drop(&mut self) {
         if !self.finished {
             self.record(ProviderFactoryOutcome::Abandoned);
