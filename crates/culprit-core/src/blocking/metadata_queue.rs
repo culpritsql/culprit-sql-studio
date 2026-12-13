@@ -11,18 +11,15 @@ use culprit_model::{
     time::canonical_time,
 };
 use culprit_mssql::activity::locks::MssqlObjectLockResource;
-use culprit_mysql_knowledge::metadata_locks::MysqlMetadataLockResource;
+use culprit_mysql_knowledge::metadata_locks::queue::MetadataQueueCandidate;
 use culprit_postgres_knowledge::secondary_recovery::PostgresRelationLockTag;
-use culprit_protocol::{MAX_BLOCKING_PARTICIPANTS, activity::BlockingClosureStatus};
-use culprit_protocol::{MAX_NATIVE_RELATION_LOCK_MODES, activity::NativeRelationLockEdge};
+use culprit_protocol::activity::{BlockingClosureStatus, NativeRelationLockEdge};
 use std::collections::{BTreeMap, BTreeSet};
 mod candidates;
 mod native;
 use native::{QueueEdge, QueuePoint, point};
 
-use culprit_model::blocking::{
-    MetadataQueueAffected, MetadataQueueCandidateActor, MetadataQueueHolder, MetadataQueueIssue, MetadataQueueStatus,
-};
+use culprit_model::blocking::{MetadataQueueAffected, MetadataQueueHolder, MetadataQueueIssue, MetadataQueueStatus};
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(tag = "kind", content = "native", rename_all = "kebab-case", deny_unknown_fields)]
@@ -57,65 +54,6 @@ pub struct MetadataQueueEvidence {
     pub candidates: Vec<MetadataQueueCandidate>,
     pub cascades: Vec<MetadataQueueCascade>,
     pub issues: Vec<MetadataQueueIssue>,
-}
-
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-#[ts(export)]
-#[derive(culprit_model::EngineOwners)]
-pub struct MetadataQueueCandidate {
-    pub key: String,
-    pub observed_at: String,
-    pub resource: MysqlMetadataLockResource,
-    pub affected: ActivityKey,
-    pub requested_mode: String,
-    pub pending_exclusive: Vec<MetadataQueueCandidateActor>,
-    pub granted_holders: Vec<MetadataQueueCandidateActor>,
-}
-
-impl MetadataQueueCandidate {
-    pub fn is_valid(&self) -> bool {
-        let actor = |actor: &MetadataQueueCandidateActor| {
-            actor.actor.is_valid()
-                && actor.actor != self.affected
-                && !actor.modes.is_empty()
-                && actor.modes.len() <= MAX_NATIVE_RELATION_LOCK_MODES
-                && actor.modes.iter().all(|mode| !mode.is_empty() && mode.len() <= 64)
-                && !actor.durations.is_empty()
-                && actor.durations.len() <= 3
-                && actor
-                    .durations
-                    .iter()
-                    .all(|duration| matches!(duration.as_str(), "STATEMENT" | "TRANSACTION" | "EXPLICIT"))
-                && !actor.requesting_events.is_empty()
-                && actor.requesting_events.len() <= MAX_BLOCKING_PARTICIPANTS as usize
-                && actor
-                    .requesting_events
-                    .iter()
-                    .all(|id| id.parse::<u64>().is_ok_and(|value| value > 0 && value.to_string() == *id))
-        };
-        self.key.len() == 64
-            && self.key.bytes().all(|ch| ch.is_ascii_hexdigit() && !ch.is_ascii_uppercase())
-            && canonical_time(&self.observed_at).is_ok()
-            && self.resource.is_valid()
-            && self.affected.is_valid()
-            && self.affected.request.is_some()
-            && !self.requested_mode.is_empty()
-            && self.requested_mode.len() <= 64
-            && !self.pending_exclusive.is_empty()
-            && !self.granted_holders.is_empty()
-            && self.pending_exclusive.len() + self.granted_holders.len() < MAX_BLOCKING_PARTICIPANTS as usize
-            && self.pending_exclusive.iter().chain(&self.granted_holders).all(actor)
-            && self.pending_exclusive.iter().all(|actor| actor.modes.iter().all(|mode| mode == "EXCLUSIVE"))
-            && self
-                .pending_exclusive
-                .iter()
-                .chain(&self.granted_holders)
-                .map(|actor| &actor.actor)
-                .collect::<BTreeSet<_>>()
-                .len()
-                == self.pending_exclusive.len() + self.granted_holders.len()
-    }
 }
 
 pub fn metadata_queue(frame: &ActivityFrameEvidence<'_>) -> Result<MetadataQueueEvidence> {

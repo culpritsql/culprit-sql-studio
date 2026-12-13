@@ -11,7 +11,6 @@ use crate::telemetry::{
     MetadataLockContextDescription, SourceObservation, SourceReadExecutionScope, SourceReadPrerequisite,
     SourceReadQuestion, TelemetryRecord,
 };
-use culprit_model::blocking::{MetadataQueueIssue, MetadataQueueStatus};
 use culprit_mysql_knowledge::source_question::MysqlQuestion;
 use culprit_protocol::{ActivitySnapshotDescription, SourceReadHeader};
 use culprit_protocol::{DiagnosticCaptureRef, MAX_BLOCKING_PARTICIPANTS};
@@ -151,14 +150,4 @@ pub fn reopen_mysql_metadata_lock_answer(
         return Err(culprit_model::locate_error!(invalid()));
     }
     Ok(answer)
-}
-
-impl culprit_mysql_knowledge::source_question::MetadataLockQueueEvidence for MetadataQueueEvidence {
-    fn reports_no_pending_blocker_edges(&self) -> bool {
-        self.status == MetadataQueueStatus::Unavailable
-            && self.cascades.is_empty()
-            && self.issues.contains(&MetadataQueueIssue::PendingBlockerNotExposed)
-            && self.candidates.len() <= MAX_BLOCKING_PARTICIPANTS as usize
-            && self.candidates.iter().all(|candidate| candidate.is_valid())
-    }
 }

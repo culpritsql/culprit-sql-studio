@@ -23,6 +23,7 @@ fn export_engine_declarations() {
     crate::request_work::MysqlStageObservation::export(&config).unwrap();
     crate::request_work::MysqlStageUnavailable::export(&config).unwrap();
     crate::metadata_locks::MetadataLockContextDescription::<()>::export(&config).unwrap();
+    crate::metadata_locks::queue::MetadataQueueCandidate::export(&config).unwrap();
     crate::metadata_locks::MysqlMetadataLockAvailability::export(&config).unwrap();
     crate::metadata_locks::MysqlMetadataLockOrigin::export(&config).unwrap();
     crate::metadata_locks::MysqlMetadataLockPoint::export(&config).unwrap();

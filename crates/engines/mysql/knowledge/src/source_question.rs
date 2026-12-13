@@ -1,13 +1,12 @@
 //! The native follow-up question and the typed witness it publishes.
-use culprit_model::i18n::Message;
-use std::collections::BTreeSet;
-
-use culprit_model::{ActivityKey, NativeIdentity, ObservationBounds, SourceState};
+use crate::metadata_locks::queue::{MetadataLockQueueEvidence, valid_projection};
+use culprit_model::{ActivityKey, NativeIdentity, ObservationBounds, SourceState, i18n::Message};
 use culprit_protocol::{
     CollectionTarget, DiagnosticCaptureRef, DiagnosticEvidenceRef, MAX_BLOCKING_PARTICIPANTS, NativeReadContext,
     SourcePartition, TelemetryStream,
 };
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
 use ts_rs::TS;
 
 pub const MYSQL_METADATA_LOCK_CONTEXT_SOURCE: &str = "mysql-metadata-lock-context";
@@ -65,11 +64,6 @@ pub struct MetadataLockContextAnswer<Evidence> {
     pub evidence: Evidence,
 }
 
-/// The host queue projection must preserve the owner's restriction on pending blockers.
-pub trait MetadataLockQueueEvidence {
-    fn reports_no_pending_blocker_edges(&self) -> bool;
-}
-
 impl<Evidence: MetadataLockQueueEvidence> MetadataLockContextAnswer<Evidence> {
     pub fn is_valid(&self) -> bool {
         let mut record_ids = BTreeSet::new();
@@ -90,7 +84,7 @@ impl<Evidence: MetadataLockQueueEvidence> MetadataLockContextAnswer<Evidence> {
                     && reference.row_ordinal as usize == ordinal
                     && record_ids.insert(&reference.record_id)
             })
-            && self.evidence.reports_no_pending_blocker_edges()
+            && valid_projection(&self.evidence)
     }
 }
 
