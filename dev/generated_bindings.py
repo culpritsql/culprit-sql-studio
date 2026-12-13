@@ -57,6 +57,7 @@ NATIVE_PLAN = {
         CachedStatementIdentity CompletedSpillEntry CompletedSpillReference CompletedSpillReport
         CompletedSpillState CompletedSpillStatementBinding StatementGrantExplanation StatementGrantRead
         StatementGrantReport
+        StatementGrantReference
         FullTextPopulationEntry FullTextPopulationOrigin FullTextPopulationReport MssqlFullTextPopulationMetadata
         MssqlFullTextPopulationTarget
         ColumnstoreRowgroupEntry ColumnstoreRowgroupReport MssqlColumnstoreTarget
@@ -163,7 +164,7 @@ MODEL = PLAN_MODEL | frozenset(name + ".ts" for name in """
     AnalysisStage AnalysisExtension PipelineProvenance AnalysisOrigin CollectionProvenance AnalysisProvenance
     FixWithholdingBasis HistoryBasis PresentationAspect RefinementDecision RefinementOutcome
     EventKind EventSource EventAction EventLink ChangeRequest ChangeStatus PlanSwitch QueryChange
-    MetadataQueueExplanation OutputBlockingExplanation SourceNativeIntervalExplanation SourceConnectionExplanation
+    BlockingExplanation SourceNativeIntervalExplanation SourceConnectionExplanation
     ReadWorkExplanation ProviderReaderExplanation OriginalProbeResult ProbeOutcome
     JobAcquisitionReference JobExecutionKind JobExecutionPlacement JobExecutionSourceCoverage JobExecutionAssessment
     ChangeEvent Changes JobExecutionReference JobExecutionEvent JobExecution JobExecutionProjection
@@ -267,6 +268,7 @@ PROTOCOL = frozenset(name + ".ts" for name in """
     CollectedQueryAnalysis CollectedQueryAnalysisResult
     DiagnosticScope DiagnosticPopulation
     OutputBlockingDependency OutputBlockingCase OutputBlockingEvidence OutputBlockingReport
+    MetadataQueueCascade MetadataQueueEvidence MetadataQueueReport
     HeadKind
 """.split())
 
