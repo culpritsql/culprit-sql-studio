@@ -400,3 +400,15 @@ fn sharing_withdraws_each_original_indivisibly_and_is_idempotent_without_source_
     );
     assert_eq!(serde_json::to_value(crate::facts::mssql::TABLE_MEMORY.copies(&snapshot)).unwrap(), before);
 }
+
+#[test]
+fn a_partial_source_with_no_records_does_not_authorize_a_memory_point() {
+    let point = point();
+    let mut source = source();
+    assert!(table_memory_point_fits_source(&point, &source));
+    let SourceObservation::Snapshot { snapshot, .. } = &mut source.observation else { panic!() };
+    snapshot.records = 0;
+    snapshot.sources = vec![StateSourceCoverage::observed(MSSQL_TABLE_MEMORY_SOURCE.into(), 0, false)];
+    assert!(source.partition_is_consistent());
+    assert!(!table_memory_point_fits_source(&point, &source));
+}

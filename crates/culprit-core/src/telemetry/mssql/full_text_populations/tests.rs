@@ -287,3 +287,39 @@ fn a_selected_runtime_recipe_cannot_be_invoked_by_an_unqualified_broad_snapshot_
         .matches(&request)
     );
 }
+
+#[test]
+fn full_text_rows_keep_their_original_positions_even_in_a_partial_replay() {
+    let roster = culprit_portable_roster::builtin_roster();
+    let (mut source, rows) = full_text_population_evidence(FullTextPopulationCase::Partial);
+    let TelemetryRecord::Operational(mut row) = rows.into_iter().next().unwrap() else { panic!() };
+    let crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
+        crate::facts::MssqlFact::MssqlFullTextPopulation(point),
+    )) = &mut row.body
+    else {
+        panic!()
+    };
+    point.position = 2;
+    row.key = point.key().unwrap();
+    assert!(point.is_valid());
+    assert!(!full_text_point_fits_source(point, &source));
+    assert!(row.is_valid());
+    let export = |source: &CollectionDescription| {
+        ExportedRecord::new_in(
+            source,
+            &CaptureIdentity { observation_id: "partial-fts".into(), revision: None },
+            TelemetryRecord::Operational(row.clone()),
+            crate::test_support::engine(&roster, &source.target.engine()),
+        )
+    };
+    assert!(export(&source).is_err());
+    assert!(super::full_text_populations_from_original(&source, &[&row], false).is_err());
+
+    // A surviving second position is valid when the original capture really contained two rows.
+    let SourceObservation::Snapshot { snapshot, .. } = &mut source.observation else { panic!() };
+    snapshot.records = 2;
+    snapshot.sources[0].records = 2;
+    assert!(export(&source).is_ok());
+    assert!(super::full_text_populations_from_original(&source, &[&row], false).is_ok());
+    assert!(super::full_text_populations_from_original(&source, &[&row], true).is_err());
+}
