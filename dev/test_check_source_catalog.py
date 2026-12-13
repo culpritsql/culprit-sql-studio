@@ -155,6 +155,21 @@ pub const ALL: &[Source] = &[HISTORY];
 pub const HISTORY: Source = Source {{ name: {source}, reads: label, delivers: &[] }};
 """), [])
 
+    def test_direct_sql_server_owner_path_must_be_registered_in_the_core_list(self):
+        module = "resources::processor"
+        self.write(Path("crates/engines/mssql/knowledge/src/resources/processor.rs"), """
+pub const NATIVE_ID: &str = "native-cpu-rows";
+pub const OTHER: &str = "unregistered-rows";
+""")
+        registration = f"culprit_mssql::{module}::NATIVE_ID"
+        self.write(CHECK.CORE_COVERAGE, COVERAGE.replace("crate::telemetry::LATE_SOURCE", registration))
+        sources = f"""pub const ALL: &[Source] = &[CPU];
+pub const CPU: Source = Source {{ name: crate::{module}::NATIVE_ID, reads: label, delivers: &[] }};"""
+        self.assertEqual(self.owner_errors("mssql", sources), [])
+        errors = self.owner_errors("mssql", sources.replace("::NATIVE_ID", "::OTHER"))
+        self.assertEqual(len(errors), 1)
+        self.assertIn("missing from core's source catalog", errors[0])
+
     def test_nested_sql_owner_constants_require_a_matching_registered_id(self):
         module = "resources::processor"
         self.write(Path("crates/engines/mssql/knowledge/src/resources/processor.rs"), """
@@ -239,6 +254,20 @@ pub const SOURCES: &[Source] = &[INVENTORY, Source::QUERY_LOG];
         self.write(inventory, owner.replace('"tables";', '"query log";'))
         with self.assertRaisesRegex(ValueError, "duplicate source IDs"):
             self.owner_errors("sqlite", sources)
+
+    def test_direct_catalog_reference_follows_the_parent_descriptor_name(self):
+        owner = Path("crates/engines/postgres/knowledge/src/timescale")
+        self.write(owner / "jobs.rs", 'pub const JOBS: Source = source("scheduled-jobs", label);')
+        self.write(owner / "jobs/evidence/mod.rs", "pub const SCHEDULED: &str = super::JOBS.name;")
+        reference = "culprit_postgres_knowledge::timescale::jobs::evidence::SCHEDULED"
+        self.write(CHECK.CORE_COVERAGE, COVERAGE.replace("crate::telemetry::LATE_SOURCE", reference))
+        inventory = "pub use crate::timescale::jobs::{JOBS};\npub const ALL: &[Source] = &[JOBS];"
+        self.write(owner.parent / "scan_sources.rs", inventory)
+        exports = "pub use culprit_postgres_knowledge::scan_sources::*;"
+        self.assertEqual(self.owner_errors("postgres", exports), [])
+        self.write(owner / "jobs/evidence/mod.rs", "pub const SCHEDULED: &str = super::UNKNOWN.name;")
+        with self.assertRaisesRegex(ValueError, "missing parent source UNKNOWN"):
+            self.owner_errors("postgres", exports)
 
     def test_postgres_selectors_resolve_real_owner_sources_and_require_catalog_membership(self):
         owner = Path("crates/engines/postgres/knowledge/src")
