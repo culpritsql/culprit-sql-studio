@@ -265,6 +265,23 @@ mod tests {
     }
 
     #[test]
+    fn a_small_table_needs_measured_demand_before_counter_based_advice() {
+        use crate::optimizer_index_check::assessment::Assessment;
+        use culprit_model::workload::Workload;
+
+        let request = MissingIndex { seeks: 999.0, scans: 1.0, avg_impact_pct: 70.0, ..request() };
+        let candidate = Candidate::qualify(&request).unwrap();
+        let assess = |hours| Assessment::measure(&candidate, None::<&Workload>, &[], hours, None);
+        let small = Some(culprit_model::plan::SCAN_ROWS - 1.0);
+        assert!(!assess(None).permits_advice(small, None));
+        assert!(!assess(Some(0.5)).permits_advice(small, None));
+        assert!(!assess(Some(48.0)).permits_advice(small, None));
+        assert!(assess(Some(24.0)).permits_advice(small, None));
+        assert!(assess(None).permits_advice(Some(culprit_model::plan::SCAN_ROWS), None));
+        assert!(assess(None).permits_advice(None, None));
+    }
+
+    #[test]
     fn merging_by_shape_preserves_the_optimizer_sources_and_workload_weight() {
         let request = request();
         let other = MissingIndex {

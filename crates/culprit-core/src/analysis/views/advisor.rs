@@ -742,6 +742,27 @@ mod tests {
     }
 
     #[test]
+    fn optimizer_advice_preserves_the_selected_index_when_catalog_casing_differs() {
+        let mut report = report("mssql-demo.report.json");
+        let index = report.snapshot.indexes.iter_mut().find(|index| index.name == "ix_orders_channel").unwrap();
+        index.schema = "SHOP".into();
+        index.columns = vec!["shipped_at".into(), "created_at DESC".into()];
+        index.include = vec!["customer_id".into()];
+        let advice = advice_for(&report);
+        let rebuilt = advice
+            .candidates
+            .iter()
+            .find(|entry| {
+                entry.source == CandidateSource::Optimizer && entry.widens.as_deref() == Some("ix_orders_channel")
+            })
+            .expect("the selected definition should be widened");
+        assert!(rebuilt.sql.is_some());
+        assert_eq!(rebuilt.keys, ["shipped_at", "created_at"]);
+        assert_eq!(rebuilt.include, ["customer_id", "total"]);
+        assert_eq!(rebuilt.finding_id.as_deref(), Some("missing-index:shop.orders(shipped_at)"));
+    }
+
+    #[test]
     fn sql_server_candidates_carry_their_queries_and_requests() {
         let report = report("mssql-demo.report.json");
         let advice = advice_for(&report);
