@@ -1,8 +1,5 @@
 import type { CachedRuntimeRead } from "../../gen/CachedRuntimeRead";
 import type { CapturedOperationalRead } from "../../gen/CapturedOperationalRead";
-import type { CleanupSnapshot } from "../../gen/CleanupSnapshot";
-import type { CompilationSnapshot } from "../../gen/CompilationSnapshot";
-import type { CompilerAdmissionSnapshot } from "../../gen/CompilerAdmissionSnapshot";
 import type { DatabasePropertiesRead } from "../../gen/DatabasePropertiesRead";
 import type { EngineFact } from "../../gen/EngineFact";
 import type { MemoryFailureSnapshot } from "../../gen/MemoryFailureSnapshot";
@@ -13,13 +10,16 @@ import type { RecordedOperationalRead } from "../../gen/RecordedOperationalRead"
 import type { RecordedPerformanceCounters } from "../../gen/RecordedPerformanceCounters";
 import type { RecordedPoolSettingsRead } from "../../gen/RecordedPoolSettingsRead";
 import type { Snapshot } from "../../gen/Snapshot";
-import type { StorageRead } from "../../gen/StorageRead";
 
 type HasObservations = Pick<Snapshot, "observations">;
 type MssqlFact = Extract<EngineFact, { engine: "mssql" }>["fact"];
 type MssqlPayloadFact = Extract<MssqlFact, { data: unknown }>;
 type MssqlPayloadByKind = { [F in MssqlPayloadFact as F["kind"]]: F["data"] };
 
+type CleanupSnapshot = MssqlPayloadByKind["cleanup"];
+export type CompilationSnapshot = MssqlPayloadByKind["query-compilation"];
+export type CompilerAdmissionSnapshot = MssqlPayloadByKind["compiler-admission"];
+type StorageRead = MssqlPayloadByKind["storage"];
 export type PageWaitSnapshot = MssqlPayloadByKind["page-waits"];
 export type PageWaitObservation = PageWaitSnapshot["observations"][number];
 export type TaskSpaceSnapshot = MssqlPayloadByKind["task-space-read"];

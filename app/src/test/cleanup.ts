@@ -43,7 +43,7 @@ export function persistentVersionObservation(): Observation {
   };
 }
 
-export function persistentVersionRead(observations = [persistentVersionObservation()]): CleanupSnapshot {
+export function persistentVersionRead(observations = [persistentVersionObservation()]): CleanupSnapshot<Observation> {
   return { source: PVS_SOURCE, observed_from: "2026-11-13T10:00:00Z", observed_until: "2026-11-13T10:00:01Z", observations };
 }
 

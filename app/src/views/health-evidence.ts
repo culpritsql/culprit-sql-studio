@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import type { ActivityHistory } from "../gen/ActivityHistory";
-import type { CleanupSnapshot } from "../gen/CleanupSnapshot";
+import type { CleanupRead } from "../components/CleanupEvidence";
 import type { Engine } from "../gen/Engine";
 import type { ObservationBody } from "../gen/ObservationBody";
 import type { Report } from "../gen/Report";
@@ -21,7 +21,7 @@ export type HealthReader = {
   hasHealthReadIssue?: (report: Report) => boolean;
   configuredLogRateHealth?: (report: Report) => HealthSection;
   instanceHealth?: (props: InstanceHealthProps) => HealthSection;
-  extractCleanupReads?: (snapshot: Pick<Snapshot, "observations">) => CleanupSnapshot[];
+  extractCleanupReads?: (snapshot: Pick<Snapshot, "observations">) => CleanupRead[];
   matchCleanupFact?: (body?: ObservationBody) => { detail: ReactNode } | null;
   extractActivityHistory?: (snapshot: Pick<Snapshot, "observations">) => ActivityHistory | null;
   extractSessionMemory?: (snapshot: Pick<Snapshot, "observations">) => SessionMemorySnapshot | null;
@@ -49,7 +49,7 @@ export function hasNativeHealthReadIssue(report: Report): boolean {
   return ENGINES.some((engine) => healthReader(engine)?.hasHealthReadIssue?.(report) === true);
 }
 
-export function extractNativeCleanupReads(snapshot: Pick<Snapshot, "observations">): CleanupSnapshot[] {
+export function extractNativeCleanupReads(snapshot: Pick<Snapshot, "observations">): CleanupRead[] {
   return ENGINES.flatMap((engine) => healthReader(engine)?.extractCleanupReads?.(snapshot) ?? []);
 }
 

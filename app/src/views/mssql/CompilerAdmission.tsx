@@ -1,6 +1,6 @@
 import type { ActivityKey } from "../../gen/ActivityKey";
 import type { CompilerAdmissionReport } from "../../gen/CompilerAdmissionReport";
-import type { CompilerAdmissionSnapshot } from "../../gen/CompilerAdmissionSnapshot";
+import type { CompilerAdmissionSnapshot } from "./facts";
 import { digits } from "../../lib/format";
 import { t } from "../../lib/i18n";
 import { nativeIdentityKey } from "../../lib/native-identity";
