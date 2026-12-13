@@ -471,7 +471,7 @@ pub use investigation_events::{
 };
 pub use investigations::{
     DiagnosticExecutionBinding, DiagnosticInvestigationIntent, DiagnosticInvestigationLineage, DiagnosticSharedOwner,
-    RecipeCostReceipt, RecipeCostScope, qualification_component_is_valid,
+    RecipeCostReceipt, RecipeCostScope,
 };
 pub use io::{FileIoCounters, FileSize, FileSizeLimit};
 pub use jobs::{

@@ -833,7 +833,7 @@ impl Workspace {
         Box::pin(self.scan_observation_on(&route, options, query_log, captured, observation)).await
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, feature = "collector"))]
     pub(crate) async fn scan_on(
         &self,
         route: &connection::SavedRoute,

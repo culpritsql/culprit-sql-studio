@@ -23,8 +23,7 @@ impl RecipeCostReceipt {
             && self.scope.is_valid()
             && self.scope.native_epoch().is_some()
             && self.scope.partition().is_qualified()
-            && qualification_component_is_valid(&self.component)
-            && self.tested_budget.validate().is_ok()
+            && self.component.identifies_build()
             && self.evidence.is_valid()
             && settled_accounting(&self.read_metrics, &self.tested_budget)
     }
@@ -54,7 +53,7 @@ impl RecipeCostReceipt {
             && recipe.purpose == self.purpose
             && recipe.selector == self.selector
             && recipe.subjects.iter().any(|subject| subject.accepts(&self.scope.subject()))
-            && within(&self.tested_budget, &recipe.budget)
+            && self.tested_budget.fits_within(&recipe.budget)
     }
 }
 
@@ -170,38 +169,20 @@ impl DiagnosticInvestigationIntent {
             && self.qualification.matches_recipe(recipe)
             && recipe.admission.matches_component(component)
             && *component == *self.qualification.component()
-            && within(&self.budget, caller_budget)
+            && self.budget.fits_within(caller_budget)
     }
-}
-
-/// A package version alone cannot identify native reader changes across private builds.
-pub fn qualification_component_is_valid(component: &ComponentVersion) -> bool {
-    valid_key(&component.component)
-        && component.version.as_deref().is_some_and(valid_key)
-        && component.revision.as_deref().is_some_and(valid_key)
 }
 
 fn settled_accounting(metrics: &ReadWorkMetrics, budget: &CollectionBudget) -> bool {
-    if !metrics.is_valid()
-        || metrics.active_tasks != 0
-        || metrics.native_session_work.as_ref().is_some_and(|work| work.settlement() != NativeReadSettlement::Quiescent)
-        || metrics.untracked_tasks != 0
-        || metrics.templates.is_empty()
-        || metrics.templates.iter().any(|metric| metric.completed_tasks == 0 || metric.failures != 0)
-    {
-        return false;
-    }
-    let totals = metrics.templates.iter().try_fold((0u64, 0u64), |(queries, bytes), metric| {
-        Some((
-            queries.checked_add(u64::from(metric.completed_tasks))?,
-            bytes.checked_add(metric.charged_value_bytes.parse::<u64>().ok()?)?,
-        ))
-    });
-    totals.is_some_and(|(queries, bytes)| {
-        queries <= u64::from(budget.max_queries) && bytes <= u64::from(budget.total_bytes)
-    })
-}
-
-fn within(budget: &CollectionBudget, ceiling: &CollectionBudget) -> bool {
-    budget.validate().is_ok() && ceiling.validate().is_ok() && budget.intersection(ceiling) == *budget
+    metrics
+        .native_session_work
+        .as_ref()
+        .is_none_or(|work| work.is_valid() && work.settlement() == NativeReadSettlement::Quiescent)
+        && culprit_read::client_cost_fits(
+            metrics.connection_work.as_deref(),
+            metrics.active_tasks,
+            metrics.untracked_tasks,
+            &metrics.templates,
+            budget,
+        )
 }
