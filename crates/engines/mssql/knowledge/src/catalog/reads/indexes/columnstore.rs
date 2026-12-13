@@ -25,13 +25,13 @@ pub(super) fn query(parts: QueryParts) -> String {
         capability("clustering", "sys.index_columns", "data_clustering_ordinal", "tinyint", 17, false),
     ]
     .join("\n");
-    let before = crate::catalog::visibility::sql_literal(&format!(
+    let before = crate::sql_parameter::nested_sql(&format!(
         "{}\n{}",
         crate::statement_origin::OWN_QUERY_MARKER,
         parts.before_configuration
     ));
-    let columns = crate::catalog::visibility::sql_literal(&parts.before_ordinals);
-    let after = crate::catalog::visibility::sql_literal(&parts.after_ordinals);
+    let columns = crate::sql_parameter::nested_sql(&parts.before_ordinals);
+    let after = crate::sql_parameter::nested_sql(&parts.after_ordinals);
     format!(
         r#"DECLARE /* culprit */ @culprit_index_major int=TRY_CONVERT(int,SERVERPROPERTY('ProductMajorVersion')),
  @culprit_index_edition int=TRY_CONVERT(int,SERVERPROPERTY('EngineEdition')),

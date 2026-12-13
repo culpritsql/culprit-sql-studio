@@ -128,7 +128,8 @@ pub async fn read<R: SqlServerSession>(
 // DB_ID() is returned by that same native batch, rather than inferred from a three-part DMV/catalog name.
 // https://learn.microsoft.com/sql/relational-databases/system-stored-procedures/sp-executesql-transact-sql
 pub fn in_tempdb(sql: &'static str) -> String {
-    format!("EXEC /* culprit */ sys.sp_executesql N'USE /* culprit */ [tempdb]; {}'", sql.replace('\'', "''"))
+    let statement = crate::sql_parameter::nested_sql(&format!("USE /* culprit */ [tempdb]; {sql}"));
+    format!("EXEC /* culprit */ sys.sp_executesql {statement}")
 }
 
 fn feature(layout: &Layout, owner: &instance::Context, enabled: Option<bool>) -> Result<NativeCounterSet> {

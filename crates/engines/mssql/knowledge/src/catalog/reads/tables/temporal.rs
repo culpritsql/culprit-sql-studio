@@ -83,8 +83,8 @@ pub(super) fn expression(parts: QueryParts) -> String {
     // target is nvarchar(max). Otherwise SQL Server truncates the intermediate statement before execution.
     format!(
         "CAST({} AS nvarchar(max))+{fields}+N','+{companion}+{}",
-        crate::catalog::visibility::sql_literal(&before),
-        crate::catalog::visibility::sql_literal(&parts.after_temporal)
+        crate::sql_parameter::nested_sql(&before),
+        crate::sql_parameter::nested_sql(&parts.after_temporal)
     )
 }
 pub(super) fn parameters() -> String {

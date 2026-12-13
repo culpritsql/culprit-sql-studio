@@ -22,10 +22,10 @@ pub async fn read<R: SqlServerSession>(reader: &mut R, sql: &str, limit: usize) 
 fn guarded_sql(sql: &str) -> String {
     // Only this module's fixed metadata SELECTs enter this boundary. The nested native statement carries its
     // own monitoring marker because it can be recorded independently from the outer batch.
-    let sql = crate::statement_origin::monitoring_batch(sql).replace('\'', "''");
+    let sql = crate::sql_parameter::nested_sql(&crate::statement_origin::monitoring_batch(sql));
     let expected = PERMISSION_ERRORS.iter().chain(INTERFACE_ERRORS).map(i64::to_string).collect::<Vec<_>>().join(",");
     format!(
-        "BEGIN TRY\n EXEC sys.sp_executesql N'{sql}';\nEND TRY\nBEGIN CATCH\n IF ERROR_NUMBER() NOT IN({expected}) THROW;\n SELECT CAST(ERROR_NUMBER() AS bigint) AS {AVAILABILITY_ERROR};\nEND CATCH"
+        "BEGIN TRY\n EXEC sys.sp_executesql {sql};\nEND TRY\nBEGIN CATCH\n IF ERROR_NUMBER() NOT IN({expected}) THROW;\n SELECT CAST(ERROR_NUMBER() AS bigint) AS {AVAILABILITY_ERROR};\nEND CATCH"
     )
 }
 
